@@ -6,6 +6,7 @@
 // Columns move in that sheet, so every one is found by its header (and group name), never by letter.
 
 import type { WorkSheet } from 'xlsx'
+import { isIsoDate } from '@/lib/store-shifts/date-range'
 
 export const ORIGINALS_DOC_KEYS = ['drug_test', 'nbi_clearance', 'barangay_clearance', 'police_clearance'] as const
 export type OriginalsDocKey = (typeof ORIGINALS_DOC_KEYS)[number]
@@ -108,25 +109,28 @@ function docsInText(text: string): OriginalsDocKey[] {
   return out
 }
 
-/** The documents a note says to verify. The phrase with no readable document after it holds back all of them. */
+/** The documents a note says to verify. Any phrase with no readable document after it holds back all of them. */
 function verifyExpiryDocs(notes: string): Set<OriginalsDocKey> {
   const named = [...notes.matchAll(VERIFY_RE)]
-  if (named.length === 0 && /verify\s+expiry/i.test(notes)) return new Set(ORIGINALS_DOC_KEYS)
+  if ((notes.match(/verify\s+expiry/gi)?.length ?? 0) > named.length) return new Set(ORIGINALS_DOC_KEYS)
   return new Set(named.flatMap((m) => docsInText(m[1])))
 }
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
 
-/** Every "passed Mon DD, YYYY" in a To Check details cell, as YYYY-MM-DD. */
-function passedDates(details: string): string[] {
-  return [...details.matchAll(/passed\s+([a-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})/gi)].flatMap((m) => {
-    const month = MONTHS.indexOf(m[1].slice(0, 3).toLowerCase()) + 1
-    return month ? [`${m[3]}-${String(month).padStart(2, '0')}-${m[2].padStart(2, '0')}`] : []
-  })
-}
-
-/** A To Check entry with no readable date: the paper is doubted whatever its date. */
+/** A To Check entry with a date that cannot be read: the paper is doubted whatever its date. */
 const ANY_DATE = '*'
+
+/** Every "passed Mon DD, YYYY" in a To Check details cell, as YYYY-MM-DD; plus ANY_DATE when a "passed" date there is unreadable. */
+function passedDates(details: string): string[] {
+  const read = [...details.matchAll(/passed\s+([a-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})/gi)].flatMap((m) => {
+    const month = MONTHS.indexOf(m[1].slice(0, 3).toLowerCase()) + 1
+    const iso = `${m[3]}-${String(month).padStart(2, '0')}-${m[2].padStart(2, '0')}`
+    return isIsoDate(iso) ? [iso] : [] // an unknown month or a day like 30 Feb is not a date
+  })
+  const mentions = details.match(/passed/gi)?.length ?? 0
+  return read.length > 0 && read.length >= mentions ? read : [...read, ANY_DATE]
+}
 
 /** `code|docKey` → the passed dates the re-audit did not find an original for. Null when the header row is not there. */
 function readToCheck(cell: Cell, lastRow: number, lastCol: number): Map<string, Set<string>> | null {
@@ -142,8 +146,7 @@ function readToCheck(cell: Cell, lastRow: number, lastCol: number): Map<string, 
       for (const key of docsInText(String(cell(i, doc)))) {
         const id = `${guardCodeText(cell(i, code))}|${key}`
         const dates = doubted.get(id) ?? new Set<string>()
-        const read = passedDates(String(cell(i, details)))
-        for (const d of read.length > 0 ? read : [ANY_DATE]) dates.add(d)
+        for (const d of passedDates(String(cell(i, details)))) dates.add(d)
         doubted.set(id, dates)
       }
     }

@@ -54,7 +54,7 @@ const OUTCOME_LABELS: Record<OriginalsOutcome, string> = {
   marked: 'Marked received',
   already_or_changed: 'Already marked or changed',
   refused: 'Refused',
-  failed: 'Not saved yet',
+  failed: 'Not confirmed yet',
 }
 
 /** One paper as the preview offered it: a retry sends it only while the app still offers exactly this. */
@@ -264,7 +264,7 @@ export default function OriginalsImportCard() {
             )}
             <PlanTable plan={plan} />
             {total > 0 && phase !== 'saving' && (
-              <Button type="button" variant="outline" className={TAP_MD} onClick={() => downloadToMark(plan.toMark, outcomes, phase === 'preview' ? 'To mark' : 'Not saved yet')}>
+              <Button type="button" variant="outline" className={TAP_MD} onClick={() => downloadToMark(plan.toMark, outcomes, phase === 'preview' ? 'To mark' : 'Not confirmed yet')}>
                 Download list
               </Button>
             )}
@@ -279,7 +279,7 @@ export default function OriginalsImportCard() {
                   <li>Marked received: {count('marked')}</li>
                   <li>Already marked or changed since the preview: {count('already_or_changed')}</li>
                   <li>Refused: {count('refused')}</li>
-                  <li>Not sent yet: {total - checked}</li>
+                  <li>Not confirmed yet: {total - checked}</li>
                 </ul>
                 <Link href={AUDIT_PATH} className={cn(TAP_MD, 'inline-flex items-center text-link underline')}>
                   Open the 201 Files Audit

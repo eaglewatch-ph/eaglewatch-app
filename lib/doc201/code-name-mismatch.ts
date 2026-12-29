@@ -4,7 +4,7 @@ import type { Doc201CodeNameMismatch, Doc201ParsedRow, Doc201SharedCodes } from 
 const SUFFIXES = new Set(['jr', 'sr', 'ii', 'iii', 'iv', 'v'])
 
 /** Accent-folded lowercase alphabetic tokens (suffixes such as "Jr." dropped). */
-function nameTokens(value: string): string[] {
+export function nameTokens(value: string): string[] {
   return value
     .normalize('NFD').replace(/[̀-ͯ]/g, '')
     .toLowerCase()
@@ -30,7 +30,7 @@ export function isDifferentPerson(fileName: string | null | undefined, appFullNa
 
 /** Equal, or (both 3+ letters) one insert, delete or substitution apart, so HR's
  *  respelled duplicates ("Kay" for "Kai") still count as the same word. */
-function sameWord(a: string, b: string): boolean {
+export function sameWord(a: string, b: string): boolean {
   if (a === b) return a.length >= 2
   if (a.length < 3 || b.length < 3 || Math.abs(a.length - b.length) > 1) return false
   const [s, l] = a.length <= b.length ? [a, b] : [b, a]

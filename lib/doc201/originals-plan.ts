@@ -3,7 +3,7 @@
 // offered to it.
 
 import { EMPLOYEE_INACTIVE_STATUSES } from '@/lib/employee-statuses'
-import { hasGivenNameEvidence, isDifferentPerson } from './code-name-mismatch'
+import { hasGivenNameEvidence, isDifferentPerson, nameTokens, sameWord } from './code-name-mismatch'
 import type { OriginalsDoc, OriginalsDocKey, OriginalsRow } from './originals-sheet'
 
 export interface OriginalsEmployee {
@@ -95,6 +95,21 @@ function twelveMonthsAfter(date: string): string {
   return `${y + 1}-${String(m).padStart(2, '0')}-${String(Math.min(d, lastDay)).padStart(2, '0')}`
 }
 
+/**
+ * Stricter than the shared name checks, which forgive what they cannot judge: a receipt is only offered when the sheet's
+ * FIRST given name is one of the app's (a shared middle name is not enough). Anything inconclusive is left to a person.
+ */
+function givenNameMatches(sheetName: string, appName: string | null): boolean {
+  const app = nameTokens(appName ?? '')
+  const comma = sheetName.indexOf(',')
+  if (comma < 0) return app.length > 0 && nameTokens(sheetName).some((t) => t.length >= 2) && hasGivenNameEvidence(sheetName, appName)
+  const surnames = new Set(nameTokens(sheetName.slice(0, comma)))
+  const first = nameTokens(sheetName.slice(comma + 1))[0]
+  const given = app.filter((t) => !surnames.has(t))
+  if (!first) return false
+  return given.some((a) => (first.length === 1 ? a.startsWith(first) : sameWord(first, a)))
+}
+
 function group<T>(items: T[], keyOf: (item: T) => string[]): Map<string, T[]> {
   const out = new Map<string, T[]>()
   for (const item of items) {
@@ -152,7 +167,7 @@ export function planOriginals(input: {
     if (!guard) return skip('not_found')
     if (guard.status && LEFT.has(guard.status)) return skip('left_in_app')
     // Surname alone is not enough: a reused code may belong to another guard of the same surname.
-    if (isDifferentPerson(row.name, guard.fullName) || !hasGivenNameEvidence(row.name, guard.fullName)) return skip('name_differs')
+    if (isDifferentPerson(row.name, guard.fullName) || !givenNameMatches(row.name, guard.fullName)) return skip('name_differs')
     const { passed, expiry } = doc
     if (!passed || doc.flags.includes('unreadable_date')) return skip('unreadable_date')
     if (passed > today) return skip('passed_future')

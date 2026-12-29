@@ -9,6 +9,7 @@
 --    stays editable.
 --    zz_detachments_dar_needs_post_ins_trg (deferred constraint trigger AFTER INSERT on detachments, same function): a site inserted with DAR on, or a start date, must have an active post at COMMIT, so a site
 --    and its first post can be created in one transaction.
+--    The BEFORE UPDATE trigger also fires when such a site's id changes: the deferred insert check looks the site up by the id it was inserted with, and posts reference the id without ON UPDATE CASCADE.
 -- B. zz_detachment_posts_keep_one_for_dar_trg / _del_trg (deferred constraint triggers on detachment_posts): the last active post of a DAR site cannot be deactivated, deleted or moved away. Two triggers so
 --    their WHEN clauses queue no event for an ordinary edit.
 --    DEFERRED, because only the state at COMMIT counts: apply_post_proposal applies its items in no fixed order (a deactivate can come before a create), and merge_detachment moves every post off a site and
@@ -86,7 +87,8 @@ begin
     before update on public.detachments
     for each row
     when ((new.is_dar_enabled is true and old.is_dar_enabled is not true)
-          or (new.dar_owns_hours_from is not null and new.dar_owns_hours_from is distinct from old.dar_owns_hours_from))
+          or (new.dar_owns_hours_from is not null and new.dar_owns_hours_from is distinct from old.dar_owns_hours_from)
+          or (new.id is distinct from old.id and (new.is_dar_enabled is true or new.dar_owns_hours_from is not null)))
     execute function public.detachments_dar_needs_post();
   -- CREATE CONSTRAINT TRIGGER has no OR REPLACE: drop it if present (a re-apply), then create it
   drop trigger if exists zz_detachments_dar_needs_post_ins_trg on public.detachments;

@@ -53,6 +53,10 @@ select lives_ok($$ select pg_temp.site(25, true); select pg_temp.post(25, 1); se
 set constraints all deferred;
 -- catches: the insert check reaching sites that do not file DARs
 select lives_ok($$ select pg_temp.site(26, false); set constraints all immediate $$, 'insert with DAR off is not checked');
+set constraints all deferred;
+-- catches: a new site's id changed before commit, so the insert check looks for a site that is no longer there
+select throws_ok($$ select pg_temp.site(27, true); update public.detachments set id = pg_temp.u(28) where id = pg_temp.u(27); set constraints all immediate $$,
+  'P0001', :'off_msg', 'a new DAR site with no post cannot be given another id before commit');
 set constraints all immediate;
 
 -- ===== switching DAR on / giving it a start date ==============================================================================

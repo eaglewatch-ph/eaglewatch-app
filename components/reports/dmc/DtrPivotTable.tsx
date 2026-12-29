@@ -34,6 +34,7 @@ import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { isOwnDtrCell } from '@/lib/dtr/own-record-text'
 import { isNonWorkingStatus } from '@/lib/dtr/hours'
 import { splitGuardsByShift, type ShiftSectionKey, type ShiftSectionRow } from './shift-sections'
+import FilledShiftRow from './FilledShiftRow'
 
 type PayrollPeriod = { id: string; start: string; end: string }
 
@@ -137,6 +138,11 @@ interface Props {
   dtrCompliance?: boolean
   /** Supervisors portal DMC only (opt-in): each site is split into Day shift / Night shift sections (./shift-sections). */
   splitByShift?: boolean
+  /**
+   * Supervisors portal DMC only (opt-in; the McDonald's and Planet Sports DTR pages omit it and render exactly as before): "Filled DS / NS"
+   * present / authorized rows in place of the "Auth" rows.
+   */
+  supervisorView?: boolean
 }
 
 const STATUS_CHIPS: { id: string; label: string }[] = [
@@ -257,7 +263,7 @@ function fmtPeriod(start: string, end: string) {
 /** `split`: the shift-section export, where an absent / leave day sits on both of a rotating guard's lines and in neither total. */
 function csvDayValue(g: GuardRow, date: string, split = false): string {
   const cell = g.days[date]
-  if (!cell) return 'x'
+  if (!cell) return g.blankDays?.[date] === 'off' ? 'Off' : 'x'
   if (cell.status === 'day_off') return 'D'
   if (split && isNonWorkingStatus(cell.status)) return 'x' // any hours left on the row are stale
   return cell.hours != null ? String(cell.hours) : 'x'
@@ -317,6 +323,7 @@ export default function DtrPivotTable({
   darNotice,
   dtrCompliance = false,
   splitByShift = false,
+  supervisorView = false,
 }: Props) {
   // Non-admins lose write access on closed periods; admins keep access but
   // see a warning chip so they know they're acting on a billed period.
@@ -687,6 +694,11 @@ export default function DtrPivotTable({
 
   // The two grid rows, shared by the flat list and the Day / Night sections.
   function renderAuthRow(block: DetachmentBlock, shiftKey: 'DS' | 'NS') {
+    if (supervisorView) {
+      // Counted over ALL the site's guards, not the ones the search or filter kept.
+      const site = detachmentBlocks.find((b) => b.detachmentId === block.detachmentId) ?? block
+      return <FilledShiftRow key={`auth-${shiftKey}`} block={site} shift={shiftKey} dates={dates} />
+    }
     return (
       <tr key={`auth-${shiftKey}`} className="bg-slate-50 border-b border-slate-100">
         <td className="px-3 py-1 text-[11px] italic text-slate-500 sticky left-0 z-20 bg-slate-50">
@@ -798,12 +810,24 @@ export default function DtrPivotTable({
                 </td>
               )
             }
+            if (guard.blankDays?.[d] === 'off') {
+              return (
+                <td
+                  key={d}
+                  onClick={onClick}
+                  className={`${TAP_CELL_MD} text-center py-2 text-xs text-muted-foreground cursor-pointer hover:bg-muted`}
+                  title="Not on the submitted DAR this day"
+                >
+                  Off
+                </td>
+              )
+            }
             return (
               <td
                 key={d}
                 onClick={onClick}
                 className={`${TAP_CELL_MD} text-center py-2 text-gray-300 font-mono cursor-pointer hover:bg-blue-50`}
-                title={owned ? 'No DAR entry — open the DAR' : 'Click to add entry'}
+                title={guard.blankDays?.[d] === 'elsewhere' ? 'Has a record at another site this day' : owned ? 'No DAR entry — open the DAR' : 'Click to add entry'}
               >
                 x
               </td>
@@ -1506,7 +1530,8 @@ export default function DtrPivotTable({
                                 detachmentId: block.detachmentId,
                                 detachmentName: block.detachmentName,
                                 clientGuardPool: block.clientGuardPool ?? [],
-                                existingGuardIds: block.guards.map((g) => g.guardId),
+                                // A guard listed only from the roster has nothing saved on this DMC: still offered.
+                                existingGuardIds: block.guards.filter((g) => !g.rosterOnly).map((g) => g.guardId),
                               })
                             }}
                             className={`${TAP_MD} text-xs text-blue-600 hover:text-blue-800 hover:underline font-medium`}

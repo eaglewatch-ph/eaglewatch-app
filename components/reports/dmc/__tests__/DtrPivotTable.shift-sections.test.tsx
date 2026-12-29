@@ -9,7 +9,9 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(),
 }))
 vi.mock('@/lib/dmc-add-guard', () => ({ removeAddedGuard: vi.fn() }))
-vi.mock('@/components/reports/AddGuardToDmcModal', () => ({ default: () => null }))
+vi.mock('@/components/reports/AddGuardToDmcModal', () => ({
+  default: ({ existingGuardIds }: { existingGuardIds: string[] }) => <div data-testid="add-guard" data-existing={existingGuardIds.join(',')} />,
+}))
 vi.mock('@/components/reports/dmc/SoundoffCellCard', () => ({ default: () => null }))
 vi.mock('@/components/reports/dmc/EditCellModal', () => ({
   default: ({ target }: { target: { entryId?: string; guardName: string; workDate: string; shift?: string } }) => (
@@ -159,5 +161,59 @@ describe('DtrPivotTable split by shift', () => {
       ['Branch A', 'NS', 'Guard B', 'DS', '12', '12'],
       ['Branch A', 'NS', 'Guard C', '12', '12', '24'],
     ])
+  })
+})
+
+/** The supervisors portal view (supervisorView): the props its page adds on top of the split. */
+const viewProps = (over: Record<string, unknown> = {}) => ({
+  splitByShift: true,
+  supervisorView: true,
+  detachmentBlocks: [{
+    ...props.detachmentBlocks[0],
+    authByDate: { [D1]: { ds: 3, ns: 0 }, [D2]: { ds: 3, ns: 1 } },
+    filled: { hasAuthorization: true, finished: { [D1]: { ds: true, ns: true }, [D2]: { ds: false, ns: false } } },
+    ...over,
+  }],
+})
+/** [data-fill, visible text] per day of the row carrying this label. */
+const fills = (label: string) =>
+  [...rows().find((r) => r.querySelector('td')!.textContent === label)!.querySelectorAll('td[data-fill]')]
+    .map((td) => [(td as HTMLElement).dataset.fill, td.querySelector('[aria-hidden]')!.textContent])
+
+describe('DtrPivotTable supervisors view: filled rows', () => {
+  it('counts every guard of the site under a search, and is short only for a shift that has finished', () => {
+    renderIt({ ...viewProps(), currentSearch: 'guard b' })
+    expect(labels()).not.toContain('Guard A')
+    expect(fills('Filled DS')).toEqual([['short', '2/3'], ['neutral', '1/3']])
+    expect(fills('Filled NS')).toEqual([['over', '1/0'], ['over', '2/1']])
+    expect(screen.getByText('2 present of 3 authorized on DS, short 1')).toBeTruthy()
+  })
+
+  it('shows the present count only, never short or over, for a site with no authorization on record', () => {
+    renderIt(viewProps({ authByDate: {}, filled: { hasAuthorization: false, finished: {} } }))
+    expect(fills('Filled DS')).toEqual([['neutral', '2'], ['neutral', '1']])
+  })
+})
+
+describe('DtrPivotTable supervisors view: empty days and rostered guards', () => {
+  const rosterOnly = { guardId: 'r', guardName: 'Guard R', totalHours: 0, rosterOnly: true, days: {}, blankDays: { [D1]: 'off', [D2]: 'elsewhere' } }
+  const withRoster = () => viewProps({ guards: [...props.detachmentBlocks[0].guards, rosterOnly], clientGuardPool: [{ id: 'z' }] })
+
+  it('reads "Off" or "x" with its reason, keeps them clickable, and says "Off" in the CSV', async () => {
+    renderIt(withRoster())
+    expect(rowText('Guard R')).toEqual(['Off', 'x', '0'])
+    expect(screen.getByTitle('Has a record at another site this day').textContent).toBe('x')
+    fireEvent.click(screen.getByTitle('Not on the submitted DAR this day'))
+    expect(screen.getByTestId('edit-modal').dataset).toMatchObject({ guard: 'Guard R', date: D1 })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }))
+    const csv = await (download.mock.calls[0][0] as Blob).text()
+    expect(csv.split('\n').map((l) => l.replaceAll('"', '')).find((l) => l.includes('Guard R'))).toBe('Branch A,,Guard R,Off,x,0')
+  })
+
+  it('still offers a guard listed only from the roster to "+ Add Guard"', () => {
+    renderIt(withRoster())
+    fireEvent.click(screen.getByRole('button', { name: '+ Add Guard' }))
+    expect(screen.getByTestId('add-guard').dataset.existing).toBe('a,b,c')
   })
 })

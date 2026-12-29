@@ -11,60 +11,67 @@ type Json = Record<string, any>
 
 const state = vi.hoisted(() => ({
   access: { detachmentIds: ['det-1'], detachments: [] as Json[], supervisors: [] as Json[], isAdmin: false, isSupervisor: true, userId: 'u-1' },
-  adminDmcDoc: null as Json | null,
-  adminDmcError: null as unknown,
-  sessionDmcDoc: null as Json | null,
-  adminReads: [] as { table: string; select: string; eqs: Record<string, unknown> }[],
-  sessionDmcReads: 0,
+  /** Rows per table, as the session client and as the service client see them. */
+  session: {} as Record<string, Json[]>,
+  admin: {} as Record<string, Json[]>,
+  /** `session:table` / `admin:table` reads that fail. */
+  errors: [] as string[],
+  reads: [] as { db: string; table: string; select: string; eqs: Json }[],
+  pool: [] as Json[],
+  darError: null as string | null,
+  suggestions: {} as Json,
+  /** The props the page handed the grid. */
+  pivot: null as Json | null,
 }))
 
 vi.mock('@/lib/auth', () => ({ requireSupervisorOrAdminPage: async () => state.access }))
 vi.mock('@/lib/admin-rbac/access', () => ({ getAdminAccess: async () => null }))
-vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-12-05' }))
-vi.mock('@/components/reports/dmc/DtrPivotTable', () => ({ default: () => <div data-testid="pivot" /> }))
-vi.mock('@/lib/dmc/guard-pool', () => ({ loadDmcGuardPool: async () => [] }))
-vi.mock('@/lib/dmc/dar-context', () => ({ loadDarContext: async () => ({ error: null, ownedByDet: new Map() }) }))
+// Saturday 2026-12-05, noon in Manila.
+vi.mock('@/lib/datetime/request-now', () => ({
+  getRequestTodayPHT: () => '2026-12-05',
+  getRequestNow: () => Date.parse('2026-12-05T12:00:00+08:00'),
+}))
+vi.mock('@/components/reports/dmc/DtrPivotTable', () => ({
+  default: (p: Json) => { state.pivot = p; return <div data-testid="pivot" /> },
+}))
+vi.mock('@/lib/dmc/guard-pool', () => ({ loadDmcGuardPool: async () => state.pool }))
+vi.mock('@/lib/dmc/dar-context', () => ({ loadDarContext: async () => ({ error: state.darError, ownedByDet: new Map() }) }))
 vi.mock('@/lib/dmc/load-soundoff-anchor-rows', () => ({ loadSoundoffAnchorRows: async () => [] }))
 vi.mock('@/lib/dmc/decorate-dar-blocks', () => ({
-  decorateDarBlocks: () => ({ darConflictCount: 0 }),
+  decorateDarBlocks: ({ blocks }: { blocks: Json[] }) => {
+    for (const b of blocks) b.dar = { suggestions: state.suggestions }
+    return { darConflictCount: 0 }
+  },
   joinDarNotices: () => null,
 }))
 vi.mock('@/lib/dar-scope', () => ({ darAmendableDates: async () => ({ byDetachment: new Map(), error: null }) }))
-vi.mock('@/lib/dashboard/fetch-all-rows', () => ({ fetchAllRows: async () => [] }))
-vi.mock('@/lib/supabase/chunked-in', () => ({ selectInChunks: async () => [] }))
 
-function chain(table: string, onDmcRead: (eqs: Json, select: string) => Json | null, dmcError: () => unknown = () => null) {
-  const eqs: Json = {}
-  let selected = ''
+/** A query over the rows above. A filter on a column a row does not carry keeps the row. */
+function chain(db: 'session' | 'admin', table: string) {
+  const read = { db, table, select: '', eqs: {} as Json }
+  const filters: ((r: Json) => boolean)[] = []
   const b: Json = {}
-  for (const m of ['in', 'lte', 'gte', 'or', 'not', 'order', 'is', 'limit']) b[m] = () => b
-  b.select = (s: string) => { selected = s; return b }
-  b.eq = (col: string, val: unknown) => { eqs[col] = val; return b }
-  b.maybeSingle = async () => {
-    if (table === 'payroll_periods') return { data: { period_code: '2026-12A' }, error: null }
-    if (table === 'dmc_documents') { const data = onDmcRead(eqs, selected); return { data, error: dmcError() } }
-    return { data: null, error: null }
-  }
-  b.then = (resolve: (v: unknown) => void) =>
-    resolve({ data: table === 'detachments' ? [{ id: 'det-1', name: 'Site 1', batch_id: null, client_id: 'c-1' }] : [], error: null })
+  const when = (col: string, test: (v: any) => boolean) => { filters.push((r) => !(col in r) || test(r[col])); return b }
+  for (const m of ['or', 'not', 'order', 'limit']) b[m] = () => b
+  b.select = (s: string) => { read.select = s; state.reads.push(read); return b }
+  b.eq = (col: string, val: unknown) => { read.eqs[col] = val; return when(col, (v) => v === val) }
+  b.in = (col: string, vals: unknown[]) => when(col, (v) => vals.includes(v))
+  b.is = (col: string, val: unknown) => when(col, (v) => v === val)
+  b.gte = (col: string, val: string) => when(col, (v) => v >= val)
+  b.lte = (col: string, val: string) => when(col, (v) => v <= val)
+  const result = () => state.errors.includes(`${db}:${table}`)
+    ? { data: null as Json[] | null, error: { message: 'boom' }, status: 500 }
+    : { data: (state[db][table] ?? []).filter((r) => filters.every((f) => f(r))), error: null, status: 200 }
+  b.range = async (from: number, to: number) => { const r = result(); return { ...r, data: r.data?.slice(from, to + 1) ?? null } }
+  b.maybeSingle = async () => { const r = result(); return { ...r, data: r.data?.[0] ?? null } }
+  b.then = (resolve: (v: unknown) => void) => resolve(result())
   return b
 }
 
-vi.mock('@/lib/supabase/server', () => ({
-  createClient: async () => ({
-    from: (table: string) => chain(table, () => { state.sessionDmcReads += 1; return state.sessionDmcDoc }),
-  }),
-}))
+vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ from: (table: string) => chain('session', table) }) }))
 // The own-employee lookup (the viewer's own DTR cells) is irrelevant here and would read through the mocked service-role client.
 vi.mock('@/lib/dtr/own-record', () => ({ viewerOwnEmployeeIds: async () => [] }))
-vi.mock('@/lib/supabase/admin', () => ({
-  createAdminClient: () => ({
-    from: (table: string) => chain(table, (eqs, select) => {
-      state.adminReads.push({ table, select, eqs })
-      return state.adminDmcError ? null : state.adminDmcDoc
-    }, () => state.adminDmcError),
-  }),
-}))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ from: (table: string) => chain('admin', table) }) }))
 
 import SupervisorDmcPage from '../page'
 
@@ -76,32 +83,42 @@ async function render(search: Json) {
   return renderToStaticMarkup(el)
 }
 
+const SITE = {
+  id: 'det-1', name: 'Site 1', batch_id: null, client_id: 'c-1', status: 'operational', start_date: null,
+  ds_count: 2, ns_count: 1, duty_ds_start: null, duty_ds_end: null, duty_ns_start: null, duty_ns_end: null,
+}
+const serviceReads = () => state.reads.filter((r) => r.db === 'admin')
+const dmcDoc = (doc: Json) => { state.admin.dmc_documents = [doc] }
+
 beforeEach(() => {
   state.access = { detachmentIds: ['det-1'], detachments: [], supervisors: [], isAdmin: false, isSupervisor: true, userId: 'u-1' }
-  state.adminDmcDoc = null
-  state.adminDmcError = null
-  state.sessionDmcDoc = null
-  state.adminReads = []
-  state.sessionDmcReads = 0
+  state.session = { detachments: [SITE], payroll_periods: [{ period_code: '2026-12A' }] }
+  state.admin = {}
+  state.errors = []
+  state.reads = []
+  state.pool = []
+  state.darError = null
+  state.suggestions = {}
+  state.pivot = null
 })
 
 describe('supervisor DMC page — signed badge', () => {
   it('a supervisor the portal admits but whose session read of dmc_documents returns nothing (RLS helper resolves no store) still sees "DMC signed" for a signed DMC', async () => {
-    state.sessionDmcDoc = null // RLS: dmc_viewer_detachment_ids() does not include this store
-    state.adminDmcDoc = { signed_at: '2026-12-04T03:00:00Z', sign_method: 'wet', client_id: 'c-1', detachments: { client_id: 'c-1' } }
+    // RLS: dmc_viewer_detachment_ids() does not include this store, so the session client sees no row.
+    dmcDoc({ signed_at: '2026-12-04T03:00:00Z', sign_method: 'wet', client_id: 'c-1', detachments: { client_id: 'c-1' } })
     const html = await render({ det: 'det-1' })
     expect(html).toContain('DMC signed')
     expect(html).not.toContain('DMC not signed')
     expect(html).toContain('(wet)')
     // Only the status fields (plus client_id for the current-client check), for the shown detachment, never the document itself.
-    expect(state.adminReads).toEqual([
-      { table: 'dmc_documents', select: 'signed_at, sign_method, client_id, detachments!detachment_id(client_id)', eqs: expect.objectContaining({ detachment_id: 'det-1', period_code: '2026-12A', period_type: 'payroll' }) },
+    expect(serviceReads()).toEqual([
+      { db: 'admin', table: 'dmc_documents', select: 'signed_at, sign_method, client_id, detachments!detachment_id(client_id)', eqs: expect.objectContaining({ detachment_id: 'det-1', period_code: '2026-12A', period_type: 'payroll' }) },
     ])
-    expect(state.sessionDmcReads).toBe(0)
+    expect(state.reads.filter((r) => r.db === 'session' && r.table === 'dmc_documents')).toEqual([])
   })
 
   it('a non-admin never sees a signed status of a PREVIOUS client of a store that moved clients', async () => {
-    state.adminDmcDoc = { signed_at: '2026-12-04T03:00:00Z', sign_method: 'wet', client_id: 'c-old', detachments: { client_id: 'c-new' } }
+    dmcDoc({ signed_at: '2026-12-04T03:00:00Z', sign_method: 'wet', client_id: 'c-old', detachments: { client_id: 'c-new' } })
     const html = await render({ det: 'det-1' })
     expect(html).toContain('DMC not signed')
     expect(html).not.toContain('(wet)')
@@ -110,14 +127,14 @@ describe('supervisor DMC page — signed badge', () => {
   // The store's current client comes back IN the status query (same statement as the policy's own check). If it cannot
   // be established the viewer must not be told "not signed" (a signed row compared with an unknown client).
   it('a non-admin whose row comes back without the store\'s current client sees "DMC status unavailable", never "not signed"', async () => {
-    state.adminDmcDoc = { signed_at: '2026-12-04T03:00:00Z', sign_method: 'wet', client_id: 'c-1' }
+    dmcDoc({ signed_at: '2026-12-04T03:00:00Z', sign_method: 'wet', client_id: 'c-1' })
     const html = await render({ det: 'det-1' })
     expect(html).toContain('DMC status unavailable')
     expect(html).not.toContain('DMC not signed')
   })
 
   it('a failed status read shows a neutral "DMC status unavailable", never "DMC not signed", and the chart still renders', async () => {
-    state.adminDmcError = { message: 'boom' }
+    state.errors = ['admin:dmc_documents']
     const html = await render({ det: 'det-1' })
     expect(html).toContain('DMC status unavailable')
     expect(html).not.toContain('DMC not signed')
@@ -125,9 +142,82 @@ describe('supervisor DMC page — signed badge', () => {
   })
 
   it('a detachment outside access.detachmentIds is denied and triggers no service-client read', async () => {
-    state.adminDmcDoc = { signed_at: '2026-12-04T03:00:00Z', sign_method: 'wet' }
+    dmcDoc({ signed_at: '2026-12-04T03:00:00Z', sign_method: 'wet' })
     const html = await render({ det: 'det-other' })
     expect(html).toContain('Access denied')
-    expect(state.adminReads).toEqual([])
+    expect(serviceReads()).toEqual([])
   })
+})
+
+describe('supervisor DMC page — filled vs required', () => {
+  it('a site with saved counts and no permanent IDOF rows gets its real authorization, and only finished shifts are judged', async () => {
+    await render({ det: 'det-1', periodStart: '2026-12-01', periodEnd: '2026-12-15' })
+    const block = state.pivot!.detachmentBlocks[0]
+    expect(block.authByDate['2026-12-01']).toEqual({ ds: 2, ns: 1 })
+    expect(block.filled.hasAuthorization).toBe(true)
+    // Yesterday's shifts are over; today's day shift (no end time) is not.
+    expect(block.filled.finished['2026-12-04']).toEqual({ ds: true, ns: true })
+    expect(block.filled.finished['2026-12-05']).toEqual({ ds: false, ns: false })
+  })
+})
+
+describe('supervisor DMC page — rostered guards and "Off"', () => {
+  const rostered = (id: string, fullName: string, addability = 'on_duty') => ({ id, fullName, detachmentId: 'det-1', addability })
+  const guards = () => state.pivot!.detachmentBlocks[0].guards as Json[]
+  const blanks = () => Object.fromEntries(guards().map((g) => [g.guardId, g.blankDays]))
+  const current = { det: 'det-1', periodStart: '2026-12-01', periodEnd: '2026-12-15' }
+  const line = (work_date: string, draft_or_submitted: string, guard_id: string | null = 'other') =>
+    ({ detachment_id: 'det-1', work_date, guard_id, draft_or_submitted })
+
+  it('lists rostered guards with no record in the period that contains today, and not in a past one', async () => {
+    state.pool = [rostered('g-1', 'Guard One'), rostered('g-2', 'Guard Two', 'addable')]
+    await render(current)
+    expect(guards().map((g) => [g.guardName, g.totalHours, g.rosterOnly, g.manuallyAdded])).toEqual([['Guard One', 0, true, undefined]])
+    expect(state.pivot!.stats.totalGuards).toBe(1)
+
+    await render({ det: 'det-1', periodStart: '2026-11-16', periodEnd: '2026-11-30' })
+    expect(guards()).toEqual([])
+  })
+
+  const seed = () => {
+    state.pool = [rostered('g-1', 'Guard One'), rostered('g-3', 'Guard Three')]
+    state.session.employees = [{ id: 'g-1', start_date: null }, { id: 'g-3', start_date: '2026-12-03' }]
+    state.session.dar_entries = [
+      line('2026-12-01', 'submitted'),
+      line('2026-12-02', 'submitted'), line('2026-12-02', 'draft'),
+      line('2026-12-03', 'amended', 'g-1'),
+      line('2026-12-04', 'submitted'),
+      line('2026-12-05', 'submitted'),
+    ]
+    // Only the service client sees g-1's record at a site outside the viewer's scope.
+    state.admin.dtr_entries = [{ guard_id: 'g-1', work_date: '2026-12-04', detachment_id: 'det-9' }]
+  }
+
+  it('reads "Off" only for a past date with a fully submitted DAR that does not name the guard, on or after the start date', async () => {
+    seed()
+    await render(current)
+    expect(blanks()).toEqual({
+      'g-1': { '2026-12-01': 'off', '2026-12-04': 'elsewhere' },
+      'g-3': { '2026-12-03': 'off', '2026-12-04': 'off' },
+    })
+  })
+
+  it('never reads "Off" on a date with a sound-off suggestion', async () => {
+    seed()
+    state.suggestions = { 'g-3': { '2026-12-04': { label: '≈12.0', title: 'Sounded off' } } }
+    await render(current)
+    expect(blanks()['g-3']).toEqual({ '2026-12-03': 'off' })
+  })
+
+  it.each(['session:dar_entries', 'admin:dtr_entries', 'session:employees', 'sound-offs'])(
+    'shows no "Off" anywhere when the %s read fails, and still renders', async (read) => {
+      seed()
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      if (read === 'sound-offs') state.darError = 'Could not load sound-off comparisons for DAR sites.'
+      else state.errors = [read]
+      const html = await render(current)
+      expect(html).toContain('data-testid="pivot"')
+      expect(guards().flatMap((g) => Object.values(g.blankDays ?? {})).filter((v) => v === 'off')).toEqual([])
+      vi.restoreAllMocks()
+    })
 })

@@ -213,3 +213,41 @@ describe('<BulkInviteDialog> a list that is not current', () => {
     expect(screen.getByText(/Nobody in this cohort/)).toBeInTheDocument()
   })
 })
+
+describe('<BulkInviteDialog> a run that loses a call', () => {
+  beforeEach(() => {
+    nav.search = ''
+    sendInvites.mockReset()
+  })
+
+  // The failures caught: the box stuck on "Sending…" for good with the sent results lost; the lost batch offered
+  // for a retry (those people could be mailed twice); the people never tried not mentioned anywhere.
+  it('shows what was sent, says what is not confirmed and not sent, retries only the failed, and can be closed', async () => {
+    const many = Array.from({ length: 60 }, (_, i) => guard(`g${i + 1}`, `Sample Guard ${i + 1}`))
+    type Target = { employeeId: string; email: string }
+    sendInvites
+      .mockImplementationOnce(async (batch: Target[]) => ({
+        ok: true,
+        results: batch.map((t, i) => ({ employeeId: t.employeeId, email: t.email, ok: i !== 0, ...(i === 0 ? { error: 'Refused' } : {}) })),
+      }))
+      .mockRejectedValueOnce(new Error('dropped'))
+    render(<BulkInviteDialog initial={{ ...initial, candidates: many }} />)
+    await click(/bulk invite/i)
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Select all/ }))
+    await click('Send 60 invites')
+
+    expect(screen.getByText('24 sent · 1 failed · 25 not confirmed · 10 not sent')).toBeInTheDocument()
+    expect(screen.queryByText(/dropped/)).not.toBeInTheDocument()
+
+    sendInvites.mockImplementationOnce(async (batch: Target[]) => ({
+      ok: true, results: batch.map((t) => ({ employeeId: t.employeeId, email: t.email, ok: true })),
+    }))
+    await click('Retry 1 failed')
+    expect(sendInvites.mock.calls[2][0].map((t: Target) => t.employeeId)).toEqual(['g1'])
+    // The people the first run left behind are still counted after the retry.
+    expect(screen.getByText('25 sent · 0 failed · 25 not confirmed · 10 not sent')).toBeInTheDocument()
+
+    await click('Done')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+})

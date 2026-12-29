@@ -120,6 +120,16 @@ type DerivedFlag = {
   category: 'over' | 'under' | 'attention' | 'duplicate'
 }
 
+// A DAR day counts the scheduled hours, not the time on duty (20270315100000): both figures, when they differ on a DAR-owned cell.
+function darCapped(target: ResolvedTarget): { onDuty: string; counted: string } | null {
+  if (!target.darOwned || target.hours == null || !target.timeIn || !target.timeOut) return null
+  const onDuty = Math.round((Date.parse(target.timeOut) - Date.parse(target.timeIn)) / 36_000) / 100
+  const counted = Number(target.hours)
+  if (!(onDuty - counted >= 0.05)) return null
+  const oneDecimal = (n: number) => String(Math.round(n * 10) / 10)
+  return { onDuty: oneDecimal(onDuty), counted: oneDecimal(counted) }
+}
+
 function deriveFlags(target: ResolvedTarget): DerivedFlag[] {
   const flags: DerivedFlag[] = []
   // dtrStatus is optional (present only when mounted from DMC). Treat
@@ -127,7 +137,10 @@ function deriveFlags(target: ResolvedTarget): DerivedFlag[] {
   // surfaces on the Sound-off surface.
   const isPresent = (target.dtrStatus ?? 'present') === 'present'
 
-  if (target.isExtension) {
+  const capped = darCapped(target)
+  if (capped) {
+    flags.push({ key: 'over', label: `On duty ${capped.onDuty} h, ${capped.counted} h counted`, category: 'over' })
+  } else if (target.isExtension) {
     const ext = target.endSoundoff?.extensionDetail
     let label: string
     if (ext?.minutesPastEnd != null) {
@@ -491,6 +504,11 @@ export default function SoundoffCellCard({
                 </span>
               ))}
             </div>
+          )}
+          {detailsLoaded && darCapped(resolved) && (
+            <p className="mt-1.5 text-xs text-gray-500">
+              Extra time counts once a Beyond 12 report for this shift is acknowledged by Post Deployment and Manhour.
+            </p>
           )}
         </div>
 

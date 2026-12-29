@@ -3,7 +3,7 @@
 The direct script's main() does a single un-chunked _reseed_employees_run POST
 (the multi-MB hang the chunked runner exists to avoid), so we never call it here.
 Instead: import the module, re-run the local RPC-free load_rows/dedupe/resolver
-for structural + resolver + dedup stats, and hand write_report the match /
+for structural + resolver + same-code stats, and hand write_report the match /
 changes / trans / post values captured from the chunked --apply run.
 
 The round's narrative note carries prod findings and never lives in the repo: pass it as a private
@@ -11,8 +11,9 @@ file outside the repo (a real file, not a symlink):
 
     python3 scripts/gen_ship_report.py --sheet <export.xlsx> [--report-dir DIR] --note-file <note.html>
 
-The rows the apply held back are read from the file the runner saved beside the report (same sheet, same --report-dir); without it
-this script refuses rather than report "None" (#503).
+The rows the apply held back and its dedup result (survivor count, same-name merges, namesakes kept apart) are read from the file the
+runner saved beside the report (same sheet, same --report-dir); without it, or without the dedup result, this script refuses rather than
+report "None" or zero (#503, #527).
 """
 import hashlib, importlib.util, sys
 from pathlib import Path
@@ -30,7 +31,7 @@ spec.loader.exec_module(m)
 # The sheet and the report (it carries names) both live OUTSIDE the repo: --sheet is the fresh Glide
 # export, --report-dir (default: the sheet's folder) is where the round's report was written.
 import argparse
-from reseed_sheet_args import add_sheet_args, inside_repo, read_held_back, require_sheet, resolve_paths  # noqa: E402
+from reseed_sheet_args import add_sheet_args, inside_repo, read_apply_dedup, read_held_back, require_sheet, resolve_paths  # noqa: E402
 from reseed_round import sheet_date  # noqa: E402  (the date a sheet's file name starts with)
 
 _ap = argparse.ArgumentParser(description="Append this round's captured notes to its ship report.")
@@ -64,6 +65,7 @@ except (OSError, UnicodeDecodeError) as e:
     sys.exit(f"REFUSED: cannot read the note file ({_note_file}): {type(e).__name__}.")
 try:
     held_back = read_held_back(m.REPORT_PATH, m.XLSX_PATH)
+    apply_dedup = read_apply_dedup(m.REPORT_PATH, m.XLSX_PATH)
 except ValueError as e:
     sys.exit(f"REFUSED: {e}.")
 
@@ -91,11 +93,11 @@ if _drift:
     print("REFUSED: detachment resolution differs from the apply, so this report would no longer describe it "
           "(" + "; ".join(_drift) + "). Regenerate only against the apply-time detachments.", file=sys.stderr)
     sys.exit(2)
-rows, skipped_same_code, merged_same_name, _kept_namesakes = m.dedupe(raw_rows)  # no DB read here: reproduces the dedup the apply ran
-# Same note as prior rounds: this local re-run drops the codeless shadow row but
-# KEEPS the codeless-unmatched row (that guard lives in the chunked runner and
-# needs DB names), so the survivor count here is 1 higher than the count
-# the apply actually sent. Different sets, same size logic — not a discrepancy.
+# No employees read here, so this dedup would merge the namesakes the apply kept apart (#527): the survivor count, the merges and the
+# kept-apart groups are the apply's own, from apply_dedup. The same-code skips and the codeless rows do not depend on that read.
+rows, skipped_same_code, _, _ = m.dedupe(raw_rows)
+# The apply's survivor count is taken after the codeless shadow drop and BEFORE the codeless-unmatched and name/code drops, so it is
+# higher than the count the apply actually sent by those rows. Different sets, same size logic — not a discrepancy.
 shadow_codeless = m.drop_codeless_shadow_rows(rows)
 
 # --- captured from the CAPTURED_FOR chunked --apply run ---
@@ -156,8 +158,9 @@ trans = [
 stale_exits = []
 
 m.write_report(
-    raw_count=len(raw_rows), survivor_count=len(rows),
-    skipped_same_code=skipped_same_code, merged_same_name=merged_same_name,
+    raw_count=len(raw_rows), survivor_count=apply_dedup["survivors"],
+    skipped_same_code=skipped_same_code, merged_same_name=apply_dedup["merged"],
+    kept_namesakes=apply_dedup["namesakes"],
     resolver=resolver, match=match, changes=changes, trans=trans,
     samples={}, post=post, applied=True, code_supp=1, markers=1,
     stale_exits=stale_exits,
@@ -177,7 +180,7 @@ html = Path(p).read_text()
 html = html.replace("</body>", note + "\n</body>") if "</body>" in html else html + note
 Path(p).write_text(html)
 print(f"Wrote ship report -> {p}")
-print(f"local re-run: raw={len(raw_rows)} survivors={len(rows)} "
+print(f"local re-run: raw={len(raw_rows)} survivors={apply_dedup['survivors']} (the apply's) "
       f"shadow_dropped={len(shadow_codeless)} "
       f"alias={resolver.matched_alias} redirect={resolver.matched_redirect} "
       f"unmatched={sum(resolver.unmatched.values())}")

@@ -118,7 +118,7 @@ async function loadDarHours(supabase: Awaited<ReturnType<typeof createClient>>, 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data, error } = await (supabase as any)
     .from('dtr_entries')
-    .select('source, status, hours_worked, hours_rendered, manually_edited_at')
+    .select('source, status, shift, hours_worked, hours_rendered, manually_edited_at')
     .eq('guard_id', row.guard_id)
     .eq('work_date', row.incident_date)
     .eq('detachment_id', row.detachment_id)
@@ -128,6 +128,8 @@ async function loadDarHours(supabase: Awaited<ReturnType<typeof createClient>>, 
     return null
   }
   if (!data || data.source !== 'dar' || data.status !== 'present' || data.manually_edited_at || data.hours_worked == null) return null
+  // The report approves time on its own shift only (dar__credited_hours): the other shift's hours say nothing about it.
+  if (row.shift && data.shift && data.shift !== (row.shift === 'day' ? 'DS' : 'NS')) return null
   const lock = await periodLockState(supabase, row.detachment_id, row.incident_date)
   if (lock === 'unknown') {
     console.error('[beyond12] counted hours period check failed', { reportId: row.id })

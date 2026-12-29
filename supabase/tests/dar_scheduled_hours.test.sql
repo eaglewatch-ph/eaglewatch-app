@@ -3,7 +3,7 @@
 -- Acknowledge and reopen go through the real RPCs as signed-in admins. Synthetic data only; all rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(23);
+select plan(24);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('b5c40000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
 create function pg_temp.d(n int) returns uuid language sql immutable as $$ select ('d5c40000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -195,6 +195,13 @@ select is(pg_temp.counted(10, '2026-08-12'), 12::numeric, 'an owned cell in a cl
 -- FAILS IF the recount rewrites dates the DAR does not own, or a hand correction
 select is(pg_temp.counted(11, '2025-12-15'), 12.77::numeric, 'a date the DAR does not own is left alone');
 select is(pg_temp.counted(12, '2026-08-13'), 12.77::numeric, 'a hand-edited cell is left alone');
+
+-- 12. FAILS IF capping a cell saved before its site had a schedule turns it into a "needs attention" mismatch
+insert into public.idof_entries (detachment_id, request_type, shift, post_type, start_date, hours_per_day,
+  sun_ds_count, mon_ds_count, tue_ds_count, wed_ds_count, thu_ds_count, fri_ds_count, sat_ds_count)
+values (pg_temp.d(2), 'increase', 'day', 'permanent', date '2025-01-01', 12, 9, 9, 9, 9, 9, 9, 9);
+select public.dar__recredit_cell(pg_temp.g(3), '2026-09-01');
+select is((select (c.hours_rendered, c.is_extension, c.flag_type)::text from pg_temp.cell(3, '2026-09-01') c), '(12.00,t,extension)', 'a re-counted cell is an extension, not a mismatch');
 
 select * from finish();
 rollback;

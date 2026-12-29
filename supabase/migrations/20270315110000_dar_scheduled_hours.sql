@@ -59,7 +59,11 @@ BEGIN
     RETURN 'closed';
   END IF;
   UPDATE public.dtr_entries c
-     SET hours_rendered = v_credited, confirmed_by = NULL, confirmed_at = NULL, updated_at = now()
+     SET hours_rendered = v_credited,
+         -- a cell saved under another (or no) schedule may not carry the flag: capped without it, it would read as a mismatch
+         is_extension = c.is_extension
+           OR coalesce(c.hours_worked > public.prescribed_hours_for_shift(c.detachment_id, c.work_date, c.shift), false),
+         confirmed_by = NULL, confirmed_at = NULL, updated_at = now()
    WHERE c.id = v_cell.id;
   RETURN 'changed';
 END
@@ -132,7 +136,9 @@ $r$]),
        ARRAY[
          $a$  v_und int;
 $a$,
-         $a$  -- 1. Refresh dtr_entries flags. Strict comparison; null prescribed
+         -- code, not the comment above it: the installed body may carry no comments
+         $a$  WITH updated AS (
+    UPDATE public.dtr_entries d
 $a$,
          $a$        THEN d.hours_rendered > public.prescribed_hours_for_shift(d.detachment_id, d.work_date, d.shift)
 $a$],
@@ -151,9 +157,10 @@ $r$,
     PERFORM public.dar__recredit_cell(v_cell.guard_id, v_cell.work_date);
   END LOOP;
 
-  -- 1. Refresh dtr_entries flags. Strict comparison; null prescribed
+  WITH updated AS (
+    UPDATE public.dtr_entries d
 $r$,
-         $r$        THEN (CASE WHEN d.source = 'dar' THEN coalesce(d.hours_worked, d.hours_rendered) ELSE d.hours_rendered END) > public.prescribed_hours_for_shift(d.detachment_id, d.work_date, d.shift)
+         $r$        THEN (CASE WHEN d.source = 'dar' AND d.manually_edited_at IS NULL THEN coalesce(d.hours_worked, d.hours_rendered) ELSE d.hours_rendered END) > public.prescribed_hours_for_shift(d.detachment_id, d.work_date, d.shift)
 $r$])
     ) AS t(sig, marker, anchors, replacements)
   LOOP

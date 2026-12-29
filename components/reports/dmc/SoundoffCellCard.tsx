@@ -122,7 +122,7 @@ type DerivedFlag = {
 
 // A DAR day counts the scheduled hours, not the time on duty (20270315110000): both figures, when they differ on a DAR-owned cell.
 function darCapped(target: ResolvedTarget): { onDuty: string; counted: string } | null {
-  if (!target.darOwned || target.hours == null || !target.timeIn || !target.timeOut) return null
+  if (!target.darOwned || target.manuallyEdited || target.hours == null || !target.timeIn || !target.timeOut) return null
   const onDuty = Math.round((Date.parse(target.timeOut) - Date.parse(target.timeIn)) / 36_000) / 100
   const counted = Number(target.hours)
   if (!(onDuty - counted >= 0.05)) return null
@@ -507,7 +507,7 @@ export default function SoundoffCellCard({
           )}
           {detailsLoaded && darCapped(resolved) && (
             <p className="mt-1.5 text-xs text-muted-foreground">
-              Extra time counts once a Beyond 12 report for this shift is acknowledged by Post Deployment and Manhour.
+              Time over the schedule counts only when a Beyond 12 report for this shift is acknowledged by Post Deployment and Manhour.
             </p>
           )}
         </div>

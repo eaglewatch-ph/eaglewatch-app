@@ -13,7 +13,7 @@ const DIR = fileURLToPath(new URL('../../supabase/migrations/', import.meta.url)
 const FIRST = '20261019121900_storage_retirements.sql'
 const FIRST_MD5 = '77a06ad4f08bcb045e64285401a56540'
 const DEFINING = '20270314100000_media_link_cleanup.sql'
-const PINNED_MD5 = 'caf9a72c0a7b7a5d84f40f85422db797'
+const PINNED_MD5 = 'b9f95bc2e6d75ebf6008049a686024d9'
 // The scans that skip a reference before storage_ref_candidates sees it: md5 of the body DEFINING writes, and how often it lets through a reference
 // holding %, ?, #, a backslash, a space or a control character.
 const SCANS = [

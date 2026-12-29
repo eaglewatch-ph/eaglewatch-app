@@ -28,7 +28,8 @@ describe('isMediaLike', () => {
   // Failure caught: a spelling parseMediaRef refuses but a browser still resolves to one of our objects is rendered with no parsed key.
   it('flags every refused spelling of a stored-object address, and leaves other links alone', () => {
     const plain = ['one-segment bare key', 'private document reference', 'external link', 'data link', 'bundled asset',
-      'bare key with a query', 'bare videos key with a query', 'private document reference with a query']
+      'bare key with a query', 'bare videos key with a query', 'private document reference with a query', 'bare key with a leading slash',
+      'bare videos key with an encoded folder before a parent segment', 'bare key with a dot segment, ending in a space']
     for (const row of rows.filter((r) => r.display === null)) expect([row.name, isMediaLike(row.value)]).toEqual([row.name, !plain.includes(row.name)])
     expect(isMediaLike('/me\ndia/photos/a/b.jpg')).toBe(true)
   })

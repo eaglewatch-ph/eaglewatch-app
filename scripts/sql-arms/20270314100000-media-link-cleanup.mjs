@@ -402,6 +402,11 @@ const SPELLINGS = [
   ['relative parent segment', BV('climb'), `../videos/${BV('climb')}`],
   ['signed address', BV('signed'), `https://demo.supabase.co/storage/v1/object/sign/videos/${BV('signed')}?token=x`],
   ['render address', BV('render'), `https://demo.supabase.co/storage/v1/render/image/public/videos/${BV('render')}`],
+  // the storage library drops leading slashes, and encodes a public address: there %2e stays a folder name and an edge space stays in the name
+  ['leading slash', BV('lead'), `/${BV('lead')}`],
+  ['encoded folder before a parent segment', BV('pct-climb'), `../videos/incidents/%2e/../video/u/pct-climb.mp4`],
+  ['name ending in a space', `${BV('spaced')} `, `x/../${BV('spaced')} `],
+  ['leading slash and dot segment', BV('lead-dot'), `/incidents/video/u/./lead-dot.mp4\n`],   // signed: the line break is dropped
 ]
 const OTHER_VIDEO = BV('other')
 const spellingSetup = (rows) => `
@@ -423,7 +428,7 @@ ${claims([OTHER_VIDEO], [OTHER_VIDEO], 'browser spelling: an unnamed video must 
 // one pass over the text: a long crafted value must not take work that grows with the square of its length
 const longChecks = `
 SET statement_timeout = '5s';
-${[`repeat('./ ', 66667)`, `repeat('a/../', 40000)`].map((v) => assert(`(SELECT count(*) FROM public.storage_ref_candidates(${v}, 'videos')) > 0`, 'browser spelling: a long value must still be read')).join('\n')}
+${[`repeat('./ ', 66667)`, `repeat('a/../', 40000)`, `'/' || repeat('./ ', 66667)`].map((v) => assert(`(SELECT count(*) FROM public.storage_ref_candidates(${v}, 'videos')) > 0`, 'browser spelling: a long value must still be read')).join('\n')}
 RESET statement_timeout;
 `
 // the two retention scans skip on the last segment too

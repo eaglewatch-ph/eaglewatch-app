@@ -105,6 +105,7 @@ export default function ProposalExpandedPanel({ row }: { row: ProposalQueueRow }
           idofOptions={state.ctx.idofOptions}
           detachmentId={row.detachmentId ?? ''}
           canEdit={state.ctx.canEdit}
+          darOn={state.ctx.darOn}
         />
       )}
       {state.status === 'ready' && row.status !== 'submitted' && <ReadOnlyProposalSummary ctx={state.ctx} />}

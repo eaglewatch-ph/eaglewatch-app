@@ -37,7 +37,7 @@ import { PhtDate } from '@/components/datetime/PhtDate'
 import { evaluateGate } from '@/lib/post-proposals/gate'
 import { validateProposal } from '@/lib/post-proposals/validate'
 import { summarizeDiff, describeDiff } from '@/lib/post-proposals/diff'
-import { applyItemsToPosts } from '@/lib/post-proposals/apply-preview'
+import { DAR_ON_NO_POSTS_TEXT, ENABLE_DAR_NO_POSTS_TEXT, leavesDarWithoutPosts } from '@/lib/post-proposals/dar-posts'
 import { approveProposal, rejectProposal, linkProposalIdof } from '@/lib/post-proposals/actions'
 import { ReconciliationCounter } from './ReconciliationCounter'
 import { KindChip } from './ProposalRow'
@@ -51,6 +51,8 @@ export type ReviewPanelProps = {
   idofOptions: { id: string; label: string }[]
   detachmentId: string
   canEdit: boolean
+  /** detachments.is_dar_enabled: whether DAR is already on at the site. */
+  darOn: boolean
   backHref?: string
 }
 
@@ -198,7 +200,7 @@ function ItemDiffCard({ item, live }: { item: ProposalItem; live: LivePost | nul
 }
 
 export function ReviewPanel(props: ReviewPanelProps) {
-  const { proposal, live, idofs, todayStr, idofOptions, canEdit, backHref } = props
+  const { proposal, live, idofs, todayStr, idofOptions, canEdit, darOn, backHref } = props
   const safeRefresh = useSafeRefresh()
 
   const liveById = useMemo(() => new Map(live.map(p => [p.id, p])), [live])
@@ -220,8 +222,8 @@ export function ReviewPanel(props: ReviewPanelProps) {
   const headline = describeDiff(diffSummary)
 
   const noChanges = proposal.items.length === 0
-  // Same rule as approveProposal: DAR is not switched on at a site this request would leave with no active post.
-  const noPostsForDar = enableDar && !applyItemsToPosts(live, proposal.items).some(p => p.is_active)
+  // Same rule as approveProposal: a site with DAR on (already, or ticked here) keeps at least one active post.
+  const noPostsForDar = leavesDarWithoutPosts({ live, items: proposal.items, darOn, enableDar })
   const canApprove = canEdit && !noChanges && !noPostsForDar && gate.canApprove && issues.length === 0
 
   async function handleLinkIdof(value: string) {
@@ -330,7 +332,7 @@ export function ReviewPanel(props: ReviewPanelProps) {
         Enable DAR on approval
       </label>
       {noPostsForDar && (
-        <p className="text-xs text-rose-700">After this request the site would have no active posts, so DAR cannot be turned on. Untick &apos;Enable DAR&apos; first.</p>
+        <p className="text-xs text-rose-700">{darOn ? DAR_ON_NO_POSTS_TEXT : ENABLE_DAR_NO_POSTS_TEXT}</p>
       )}
 
       {actionError && (

@@ -44,6 +44,7 @@ import type { IdofEntry } from '@/types/master-lists'
 import { CloneError, prepareClone, readClonePosts, resolveCloneAreas, type CloneSource, type CloneTargetVersion } from './clone'
 import { cloneItems, refreshReopenedItems } from './seed'
 import { applyItemsToPosts } from './apply-preview'
+import { DAR_ON_NO_POSTS_TEXT, ENABLE_DAR_NO_POSTS_TEXT, leavesDarWithoutPosts } from './dar-posts'
 
 type Result<T = undefined> = { ok: true; data: T } | { ok: false; error: string }
 
@@ -523,8 +524,11 @@ export async function approveProposal(proposalId: string, opts: { enableDar: boo
         return { ok: false, error: `Cannot approve: ${issues[0].message}${extra}` }
       }
       // DAR on with no post to file it against leaves nobody able to enter the site's hours.
-      if (opts.enableDar && !applyItemsToPosts((liveRows ?? []) as LivePost[], items).some(p => p.is_active)) {
-        return { ok: false, error: "After this request the site would have no active posts, so DAR cannot be turned on. Untick 'Enable DAR' first." }
+      const { data: site, error: siteErr } = await admin.from('detachments').select('is_dar_enabled').eq('id', detachmentId).maybeSingle()
+      if (siteErr) return { ok: false, error: 'Could not validate this proposal against the live posts. Please try again.' }
+      const darOn = site?.is_dar_enabled === true
+      if (leavesDarWithoutPosts({ live: (liveRows ?? []) as LivePost[], items, darOn, enableDar })) {
+        return { ok: false, error: darOn ? DAR_ON_NO_POSTS_TEXT : ENABLE_DAR_NO_POSTS_TEXT }
       }
     }
 
@@ -656,10 +660,20 @@ export async function bulkApproveProposals(ids: string[]): Promise<Result<{ resu
         continue
       }
 
-      const [{ data: liveRows }, { data: idofRows }] = await Promise.all([
+      const [{ data: liveRows, error: liveErr }, { data: idofRows }, { data: site, error: siteErr }] = await Promise.all([
         admin.from('detachment_posts').select(LIVE_POST_COLUMNS).eq('detachment_id', proposal.detachment_id),
         admin.from('idof_entries').select('*').eq('detachment_id', proposal.detachment_id),
+        admin.from('detachments').select('is_dar_enabled').eq('id', proposal.detachment_id).maybeSingle(),
       ])
+      if (liveErr || siteErr) {
+        results.push({ id, ok: false, error: 'Skipped — could not validate this proposal against the live posts. Please try again.' })
+        continue
+      }
+      const darOn = site?.is_dar_enabled === true
+      if (leavesDarWithoutPosts({ live: (liveRows ?? []) as LivePost[], items, darOn, enableDar: proposal.enable_dar === true })) {
+        results.push({ id, ok: false, error: `Skipped — ${darOn ? DAR_ON_NO_POSTS_TEXT : ENABLE_DAR_NO_POSTS_TEXT}` })
+        continue
+      }
 
       const verdict = evaluateGate({
         live: (liveRows ?? []) as LivePost[],

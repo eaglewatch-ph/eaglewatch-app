@@ -3,7 +3,7 @@
 import { guardLabel, isOwnSubmission, MAX_DAYS_PER_WRITE } from '@/components/seven-day/helpers'
 import { diffDaysPHT, phtDateOf } from '@/lib/datetime/pht'
 import { APPROVAL_CLIENTS } from '@/lib/seven-day/approvals'
-import { waitingSinceOf, type CaseStatus, type OverviewCase } from '@/lib/seven-day/overview'
+import { reasonsOf, waitingSinceOf, type CaseStatus, type OverviewCase } from '@/lib/seven-day/overview'
 import { REASON_PRESET_LABELS } from '@/lib/seven-day/presets'
 import type { SummaryRef } from '@/lib/seven-day/summary'
 import type { SevenDayClientKind, SevenDayDay, SevenDayGroup } from '@/lib/seven-day/types'
@@ -43,7 +43,7 @@ export function casesAtSa(cases: readonly OverviewCase[], sa: string): OverviewC
   if (!sa) return [...cases]
   return cases.flatMap((c) => {
     const days = c.days.filter((d) => d.sas.some((s) => s.id === sa))
-    return days.length ? [{ ...c, days }] : []
+    return days.length ? [{ ...c, days, reasons: reasonsOf(days), dutyId: days[0].id }] : []
   })
 }
 

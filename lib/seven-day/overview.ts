@@ -22,6 +22,7 @@ export type CaseDay = {
   siteId: string
   /** The current SAs of this day's site; NO_SA alone when it has none. */
   sas: SummaryRef[]
+  reason: ReasonPreset | null
   /** When the day's current reason was filed. Waiting cases only; null otherwise, or when it is not readable. */
   waitingSince: string | null
 }
@@ -88,6 +89,9 @@ export function waitingSinceOf(days: readonly CaseDay[]): string | null {
   return days.reduce<string | null>((best, d) => (d.waitingSince && (best === null || Date.parse(d.waitingSince) < Date.parse(best)) ? d.waitingSince : best), null)
 }
 
+/** Distinct, in the days' order. */
+export const reasonsOf = (days: readonly CaseDay[]): ReasonPreset[] => [...new Set(days.flatMap((d) => (d.reason ? [d.reason] : [])))]
+
 /** Cases in the order their first day was given. */
 function toCases(inputs: readonly CaseInput[], sasBySite: ReadonlyMap<string, readonly SummaryRef[]>): OverviewCase[] {
   const groups = new Map<string, CaseInput[]>()
@@ -100,7 +104,7 @@ function toCases(inputs: readonly CaseInput[], sasBySite: ReadonlyMap<string, re
   return [...groups].map(([key, list]): OverviewCase => {
     const sorted = [...list].sort((a, b) => a.workDate.localeCompare(b.workDate))
     const first = sorted[0]
-    const days = sorted.map((d) => ({ id: d.id, workDate: d.workDate, siteId: d.siteId, sas: sasOfSite(sasBySite, d.siteId), waitingSince: d.waitingSince }))
+    const days = sorted.map((d) => ({ id: d.id, workDate: d.workDate, siteId: d.siteId, sas: sasOfSite(sasBySite, d.siteId), reason: d.reason, waitingSince: d.waitingSince }))
     return {
       key,
       client: first.client,
@@ -112,7 +116,7 @@ function toCases(inputs: readonly CaseInput[], sasBySite: ReadonlyMap<string, re
       days,
       sites: uniqueRefs(sorted.map((d) => ({ id: d.siteId, name: d.siteName }))),
       sas: uniqueRefs(days.flatMap((d) => d.sas)),
-      reasons: [...new Set(sorted.flatMap((d) => (d.reason ? [d.reason] : [])))],
+      reasons: reasonsOf(days),
       dutyId: first.id,
     }
   })

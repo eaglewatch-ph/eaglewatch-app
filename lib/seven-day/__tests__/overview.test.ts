@@ -1,6 +1,7 @@
 // The counting behind 7th-Day Approvals. Failures caught: a total that differs from the list it opens; a case with two SAs counted twice in the
 // page total; an SA still charged with a case, or an old wait, after their day was decided; one guard's streak at two clients merged into one.
 import { describe, expect, it } from 'vitest'
+import { casesAtSa } from '@/components/seven-day/approvals/model'
 import type { ApprovalRow } from '../approvals'
 import { buildOverview, countBySa, waitingCases, waitingSinceOf, type OverviewDuty } from '../overview'
 import { NO_SA } from '../summary'
@@ -45,6 +46,17 @@ describe('buildOverview', () => {
       expect(listed.filter((c) => c.status === 'returned')).toHaveLength(r.returned)
       expect(listed.filter((c) => c.status === 'pending_sa')).toHaveLength(r.noReason)
     }
+  })
+})
+
+describe('casesAtSa', () => {
+  // Another SA's reason shown beside this SA's dates reads as this SA's reason, and "Open case" lands on the other SA's day.
+  it("keeps only the reasons and first day of the SA's own days", () => {
+    const cases = buildOverview([
+      duty('d1', 'returned', { workDate: '2027-01-10', reason: 'emergency' }),
+      duty('d2', 'returned', { workDate: '2027-01-11', reason: 'no_reliever', siteId: 'site-b' }),
+    ], SAS)
+    expect(casesAtSa(cases, 'sa-2').map((c) => [c.reasons, c.dutyId])).toEqual([[['no_reliever'], 'd2']])
   })
 })
 

@@ -59,7 +59,7 @@ const MODULES: TrainingDashboardModule[] = [
   { id: 'm1', title: 'Attendance', position: 1, curriculumId: 'c-onb', curriculumName: 'New Guard Onboarding' },
 ]
 
-type Over = { isAdminSurface?: boolean; audience?: 'guards' | 'office'; canEdit?: boolean; rows?: TrainingDashboardRow[] }
+type Over = { isAdminSurface?: boolean; audience?: 'guards' | 'office'; canEdit?: boolean; rows?: TrainingDashboardRow[]; loadFailed?: boolean }
 function view(over: Over = {}) {
   return (
     <TrainingDashboardClient
@@ -71,6 +71,7 @@ function view(over: Over = {}) {
       canEdit={over.canEdit ?? true}
       exportParams={{ scope: null, detachmentId: null }}
       modules={MODULES}
+      loadFailed={over.loadFailed}
     />
   )
 }
@@ -226,5 +227,42 @@ describe('TrainingDashboardClient: nothing is lost or silently wrong', () => {
     nav.search = 'q=oscar'
     rerender(view())
     expect(screen.queryByText('1 selected')).toBeNull()
+  })
+
+  // The failure caught: a refresh that lost the list left the bulk bar up, nudging guards nobody could see.
+  it('a selection does not survive the list going away', { timeout: 30_000 }, () => {
+    const { rerender } = mount()
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }))
+    fireEvent.click(within(tableRow('Olivia Overdue')).getByRole('checkbox'))
+    expect(screen.getByText('1 selected')).toBeTruthy()
+    rerender(view({ loadFailed: true }))
+    expect(screen.queryByText('1 selected')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Nudge supervisors' })).toBeNull()
+  })
+})
+
+describe('TrainingDashboardClient: a link to one row (?row=)', () => {
+  const openDetails = () => screen.getAllByRole('button', { name: 'Details' }).filter((b) => b.getAttribute('aria-expanded') === 'true')
+
+  // The failure caught: the employee profile's "View module checklist" link landed on a closed row.
+  it('opens its checklist on the table and its Details on the phone card, and closing stays closed', { timeout: 30_000 }, () => {
+    nav.search = 'row=e2%3Ac-onb'
+    mount()
+    expect(document.getElementById('training-modules-e2-c-onb')).toBeTruthy()
+    expect(openDetails()).toHaveLength(1)
+    expect(openDetails()[0].closest('.rounded-lg')?.textContent).toContain('Oscar Overdue')
+    fireEvent.click(openDetails()[0])
+    expect(openDetails()).toHaveLength(0)
+    expect(document.getElementById('training-modules-e2-c-onb')).toBeNull()
+  })
+
+  // The failure caught: the linked row sat on page 2 of its section, so the link showed a page without it, or pinned the person there.
+  it('opens the page holding a linked row when the address names none, and lets the person page away', { timeout: 30_000 }, () => {
+    nav.search = 'row=e29%3Ac-onb'
+    mount({ rows: Array.from({ length: 30 }, (_, i) => row(`e${i}`, 'overdue', `Guard ${i + 1}`)) })
+    expect(screen.getAllByText('Guard 30').length).toBeGreaterThan(0)
+    expect(screen.queryByText('Guard 1')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /prev/i }))
+    expect(screen.getAllByText('Guard 1').length).toBeGreaterThan(0)
   })
 })

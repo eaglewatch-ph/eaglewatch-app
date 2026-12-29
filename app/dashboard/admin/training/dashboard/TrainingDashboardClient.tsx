@@ -65,6 +65,7 @@ function dropPages(p: URLSearchParams) {
   for (const k of PAGE_PARAMS) p.delete(k)
 }
 const NO_LINKS = { employees: false, detachments: false }
+const NOBODY: ReadonlySet<string> = new Set()
 
 const METRIC_ICONS: Record<string, React.ReactNode> = {
   'In onboarding':   <Users className="h-3.5 w-3.5 text-info-fg" aria-hidden="true" />,
@@ -202,7 +203,10 @@ export default function TrainingDashboardClient(props: Props) {
   const [pending, startTransition] = useTransition()
   const [nudged, setNudged] = useState<Record<string, NudgeState>>({})
   const [bulkMode, setBulkMode] = useState(false)
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
+  // `?row=` (the employee profile's "View module checklist") opens that row on arrival: read once, never written back.
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set(sp.getAll('row')))
+  /** The address the page was opened with; while it stands, the linked row's section shows the page holding it. Null once the person pages. */
+  const [arrival, setArrival] = useState<string | null>(() => sp.toString())
   /** Complete, folded or open by the person's own click; `q` ties the choice to the search it was made under. */
   const [fold, setFold] = useState<{ q: string; open: boolean } | null>(null)
   const searchReset = useRef<(() => void) | null>(null)
@@ -373,7 +377,9 @@ export default function TrainingDashboardClient(props: Props) {
   })
 
   const completeOpen = fold && fold.q === q ? fold.open : Boolean(q) || sp.has('complete_page')
+  const linkedRow = arrival === sp.toString() ? sp.get('row') : null
   const goToPage = (id: string, n: number) => {
+    setArrival(null)
     // Page 1 drops `complete_page`, which would otherwise fold the section under the person's thumb.
     if (id === 'complete') setFold({ q, open: true })
     const key = `${id}_page`
@@ -465,8 +471,10 @@ export default function TrainingDashboardClient(props: Props) {
             {TRAINING_STATE_TAXONOMY.map((t) => {
               const all = sortedRows.filter((r) => r.state === t.id)
               const last = Math.max(1, Math.ceil(all.length / PER_PAGE))
-              // A page past the end (an old link, a narrower filter) shows the last page.
-              const page = Math.min(last, Math.max(1, parseInt(sp.get(`${t.id}_page`) ?? '1', 10) || 1))
+              // An address naming no page opens the one holding the linked row. A page past the end (an old link, a narrower filter) shows the last page.
+              const linkedAt = linkedRow ? all.findIndex((r) => trainingRowId(r) === linkedRow) : -1
+              const asked = sp.get(`${t.id}_page`) ?? String(Math.floor(Math.max(0, linkedAt) / PER_PAGE) + 1)
+              const page = Math.min(last, Math.max(1, parseInt(asked, 10) || 1))
               const rows = all.slice((page - 1) * PER_PAGE, page * PER_PAGE)
               const foldable = t.id === 'complete' && all.length > 0
               const open = !foldable || completeOpen
@@ -493,6 +501,7 @@ export default function TrainingDashboardClient(props: Props) {
                         rowPadClass="py-3"
                         tableMinWidth={office ? '1200px' : '1400px'}
                         page={page}
+                        cardDetails={{ open: (r) => expanded.has(trainingRowId(r)), onToggle: (r) => onToggle(trainingRowId(r)) }}
                         expandedRow={(r) => (expanded.has(trainingRowId(r)) ? <div id={modulesId(r)}><TrainingModuleChecklist row={r} /></div> : null)}
                         emptyState={filtersActive
                           ? <EmptyState kind="no-match" message="No enrollments match these filters." onClearFilters={clearAllFilters} />
@@ -518,7 +527,7 @@ export default function TrainingDashboardClient(props: Props) {
           </div>
         )}
       </div>
-      {listShown && <DropHiddenFromSelection visible={tickable} />}
+      <DropHiddenFromSelection visible={listShown ? tickable : NOBODY} />
       <BulkBar actions={bulkActions} />
       <BackToTop />
     </BulkSelectionProvider>

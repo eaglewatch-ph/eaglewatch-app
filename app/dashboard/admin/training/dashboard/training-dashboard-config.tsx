@@ -100,7 +100,7 @@ export type TrainingColumnOpts = SortOpts & {
   onNudge: (employeeId: string) => void
   /** Select mode: a tick column on the table, a tick in front of the name on the phone (not on finished rows). */
   bulk: boolean
-  /** Desktop only: which rows show their module checklist under them. */
+  /** Which rows are open: the checklist under the table row, the Details of the phone card. */
   expanded: ReadonlySet<string>
   onToggle: (id: string) => void
 }

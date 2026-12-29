@@ -160,6 +160,9 @@ RETIRED_DETACHMENT_REDIRECTS: dict[str, str] = {
     # "Planet Sports Tacloban" (terminated) IS "Robinsons Place Planet Sports Tacloban": owner confirmed
     # 2026-12-28 (round 27). Without this redirect the sheet moves its guard back to the closed record.
     "planet sports tacloban": "Robinsons Place Planet Sports Tacloban",
+    # "Mcdo Blas Ople Malolos" (terminated) IS "McDo Blas Oples": same store entered twice, owner
+    # confirmed 2026-12-29. Without this redirect the sheet keeps its guard on the closed record.
+    "mcdo blas ople malolos": "McDo Blas Oples",
 }
 
 

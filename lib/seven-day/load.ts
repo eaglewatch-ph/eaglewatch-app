@@ -12,7 +12,7 @@ import { selectInChunksStrict } from '@/lib/supabase/chunked-in'
 import { isNextControlFlowError } from '@/lib/pdf/error-response'
 import { isUuid } from '@/lib/uuid'
 import { loadFailedText } from '@/lib/ui/failure-text'
-import { APPROVAL_CLIENTS, approvalKey, mergeApprovals, type ApprovalClientRead, type SevenDayApprovalList } from './approvals'
+import { APPROVAL_CLIENTS, mergeApprovals, type ApprovalClientRead, type SevenDayApprovalList } from './approvals'
 import type {
   SevenDayAdvance,
   SevenDayClientKind,
@@ -31,11 +31,8 @@ import type {
 export const SEVEN_DAY_LOOKUP_CHUNK = 500
 const DEFAULT_LIMIT = 25
 const SEARCH_MAX = 200
-export const APPROVALS_PAGE_SIZE = 100
-/** Per client: 1,000 streaks waiting at once is far past anything real, so the loop stops there and says the list is cut. */
-export const APPROVALS_MAX_PAGES = 10
-/** Passes over a list of several pages before giving up on two equal ones. */
-const APPROVALS_MAX_PASSES = 4
+/** The most groups seven_day_page returns in one call. A whole list is one call, so one database snapshot; 1,000 streaks waiting at once is far past anything real, and more is said to be cut. */
+export const SEVEN_DAY_LIST_LIMIT = 1000
 
 const loadError = (what: string) => ({ error: loadFailedText(what) })
 
@@ -143,7 +140,7 @@ export async function loadSevenDayPage(input: SevenDayPageInput): Promise<SevenD
       p_client_kind: input.clientKind,
       p_overdue_only: input.overdueOnly === true,
       p_offset: Math.max(0, Math.trunc(input.offset ?? 0)),
-      p_limit: Math.min(100, Math.max(1, Math.trunc(input.limit ?? DEFAULT_LIMIT))),
+      p_limit: Math.min(SEVEN_DAY_LIST_LIMIT, Math.max(1, Math.trunc(input.limit ?? DEFAULT_LIMIT))),
     }
     if (input.statuses?.length) args.p_status = input.statuses
     if (input.detachmentId) args.p_detachment_id = input.detachmentId
@@ -162,56 +159,14 @@ export async function loadSevenDayPage(input: SevenDayPageInput): Promise<SevenD
   }
 }
 
-type PagedRead = ApprovalClientRead & { advanceTotal: number; pages: number }
-
-/** One pass over every page of a list. */
-async function readApprovalPages(input: SevenDayPageInput): Promise<SevenDayLoadResult<PagedRead>> {
-  const read = { groups: [] as SevenDayGroup[], totalGroups: 0, truncated: false, advance: [] as SevenDayAdvance[], advanceForApproval: 0, advanceTotal: 0, pages: 0 }
-  do {
-    const page = await loadSevenDayPage({ ...input, offset: read.pages * APPROVALS_PAGE_SIZE, limit: APPROVALS_PAGE_SIZE })
-    if ('error' in page) return page
-    // The advance list and its counts are the same on every page of one list.
-    if (read.pages === 0) {
-      read.advance = page.data.advance
-      read.advanceForApproval = page.data.counts.advance_for_approval
-      read.advanceTotal = page.data.advance_total
-    }
-    read.groups.push(...page.data.groups)
-    read.totalGroups = page.data.total_groups
-    read.pages++
-  } while (read.pages * APPROVALS_PAGE_SIZE < read.totalGroups && read.pages < APPROVALS_MAX_PAGES)
-  read.truncated = read.pages * APPROVALS_PAGE_SIZE < read.totalGroups
-  return { ok: true, data: read }
-}
-
-/** What a pass saw: which cases, in which order, at which version. */
-const passSignature = (read: ApprovalClientRead) => JSON.stringify([read.totalGroups, read.groups.map((g) => [approvalKey(g), g.days.map((d) => [d.id, d.version])])])
-
-/** Each page is its own database read, so a decision or a new reason in between can move a waiting case into neither page. A list of more than one
- *  page therefore counts only when two passes in a row saw exactly the same, each case once; if it never settles, it is passed on as cut. */
-async function readSettledList(input: SevenDayPageInput): Promise<SevenDayLoadResult<PagedRead>> {
-  let last = await readApprovalPages(input)
-  for (let pass = 2; pass <= APPROVALS_MAX_PASSES; pass++) {
-    if ('error' in last || last.data.pages === 1 || last.data.truncated) return last
-    const next = await readApprovalPages(input)
-    if ('error' in next) return next
-    const { groups, totalGroups } = next.data
-    const eachOnce = groups.length === totalGroups && new Set(groups.map(approvalKey)).size === totalGroups
-    if (eachOnce && passSignature(next.data) === passSignature(last.data)) return next
-    last = next
-  }
-  return 'error' in last ? last : { ok: true, data: { ...last.data, truncated: true } }
-}
-
-/** Every open case the filters pick (a day waiting for a reason, or returned), each once, with every open advance request. */
+/** Every open case the filters pick (a day waiting for a reason, or returned), with every open advance request. */
 export async function loadSevenDayOpen(input: {
   clientKind: SevenDayClientKind; detachmentId?: string; saId?: string; search?: string; overdueOnly?: boolean
 }): Promise<SevenDayLoadResult<SevenDayOpenList>> {
-  const read = await readSettledList({ ...input, statuses: ['pending_sa', 'returned'] })
+  const read = await loadSevenDayPage({ ...input, statuses: ['pending_sa', 'returned'], limit: SEVEN_DAY_LIST_LIMIT })
   if ('error' in read) return read
-  // A cut read can still hold one case on two pages.
-  const groups = [...new Map(read.data.groups.map((g) => [approvalKey(g), g])).values()]
-  return { ok: true, data: { groups, truncated: read.data.truncated, advance: read.data.advance, advanceTotal: read.data.advanceTotal } }
+  const { groups, total_groups, advance, advance_total } = read.data
+  return { ok: true, data: { groups, truncated: total_groups > groups.length, advance, advanceTotal: advance_total } }
 }
 
 /** The sites whose days the viewer may file for (their own and their head client's). A dated coverage window lets them read more than this. */
@@ -240,11 +195,18 @@ export async function loadSaSites(saId: string): Promise<SevenDayLoadResult<stri
   }
 }
 
-/** Both clients go through the same settle loop. */
+/** One client's whole list of cases and advance requests waiting for a decision. */
 async function readClientApprovals(clientKind: SevenDayClientKind): Promise<SevenDayLoadResult<ApprovalClientRead>> {
-  const read = await readSettledList({ clientKind, statuses: ['for_approval'] })
+  const read = await loadSevenDayPage({ clientKind, statuses: ['for_approval'], limit: SEVEN_DAY_LIST_LIMIT })
   if ('error' in read) return read
-  return { ok: true, data: { ...read.data, advance: read.data.advance.filter((a) => a.status === 'for_approval') } }
+  const { groups, total_groups, advance, counts } = read.data
+  return {
+    ok: true,
+    data: {
+      groups, totalGroups: total_groups, truncated: total_groups > groups.length,
+      advance: advance.filter((a) => a.status === 'for_approval'), advanceForApproval: counts.advance_for_approval,
+    },
+  }
 }
 
 /** Everything waiting for an approver's decision, both clients merged (see approvals.ts). One client failing fails the whole list: half a list would look complete. */

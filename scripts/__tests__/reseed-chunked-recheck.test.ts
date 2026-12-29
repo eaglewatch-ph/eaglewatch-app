@@ -757,6 +757,9 @@ describe('the rows the run held back reach the ship report (#503)', () => {
       expect(html).toContain('2 row(s) held back: rows of the sheet name the same previous code')
       expect(html).toContain('<td>80000</td><td>Tavolo, Quenti V.</td>')
       expect(html).toContain('<td>70000</td><td>Tavolo, Quenti</td>')
+      // bug caught: the run summary HR reads first saying 0 held back above a section that lists two
+      expect(html).toContain('Held back (shared previous code)</div><div class="val">2</div>')
+      expect(html).toContain('Held back (same name, see reason)</div><div class="val">0</div>')
 
       // bug caught: another export of the same day reported with this run's rows
       rmSync(report)

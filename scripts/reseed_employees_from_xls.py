@@ -1618,7 +1618,8 @@ Policy: <b>sheet is the master</b> (xls wins per-field; addresses protected) &mi
   {stat("Skipped (same code, diff names)", len(skipped_same_code))}
   {stat("Merged (same name, diff codes)", len(merged_same_name))}
   {stat("Kept apart (namesakes)", len(kept_namesakes))}
-  {stat("Held back (not sent, see reason)", sum(len(k.get('held_back', [])) for k in kept_namesakes))}
+  {stat("Held back (same name, see reason)", sum(len(k.get('held_back', [])) for k in kept_namesakes))}
+  {stat("Held back (shared previous code)", len(shared_prev))}
 </div>
 
 <h2>Match cascade</h2>

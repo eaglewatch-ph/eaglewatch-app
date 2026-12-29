@@ -11,7 +11,7 @@ import type { EditableProposalFields } from '@/lib/post-proposals/fields'
 
 const toInputTime = (v: string | null): string => (v ? v.slice(0, 5) : '')
 const fromInputTime = (v: string): string | null => (v ? `${v}:00` : null)
-const LINK = 'rounded px-1 text-xs font-medium text-muted-foreground underline hover:text-foreground'
+const LINK = 'rounded px-1 text-xs font-medium text-muted-foreground underline hover:text-foreground disabled:opacity-40'
 
 type PairProps = {
   /** "DS" / "NS" beside the pair, only when the post works both. */
@@ -21,11 +21,14 @@ type PairProps = {
   siteStart: string | null; siteEnd: string | null
   /** A temporary post must carry its own hours. */
   required: boolean
+  /** View only: the hours are text. */
+  readOnly: boolean
+  /** A write is running: the same controls, switched off. */
   disabled: boolean
   onCommit: (start: string | null, end: string | null) => void
 }
 
-function HoursPair({ tag, label, start, end, siteStart, siteEnd, required, disabled, onCommit }: PairProps) {
+function HoursPair({ tag, label, start, end, siteStart, siteEnd, required, readOnly, disabled, onCommit }: PairProps) {
   const own = !!(start || end)
   // Where the inputs start from: the post's own hours, else (after "Set own hours") the site's.
   const baseStart = toInputTime(own || required ? start : siteStart)
@@ -43,7 +46,7 @@ function HoursPair({ tag, label, start, end, siteStart, siteEnd, required, disab
   }
 
   const site = siteStart && siteEnd ? `${toInputTime(siteStart)}–${toInputTime(siteEnd)}` : null
-  const showInputs = !disabled && (own || required || open)
+  const showInputs = !readOnly && (own || required || open)
 
   return (
     <div className="flex flex-wrap items-center gap-1">
@@ -51,18 +54,18 @@ function HoursPair({ tag, label, start, end, siteStart, siteEnd, required, disab
       {showInputs ? (
         <>
           <input
-            type="time" value={localStart} aria-label={`${label} start`}
+            type="time" value={localStart} disabled={disabled} aria-label={`${label} start`}
             onChange={e => setLocalStart(e.target.value)} onBlur={commit}
-            className={cn(TAP_MD, 'w-[6.5rem] rounded border border-input px-1 text-xs md:text-sm')}
+            className={cn(TAP_MD, 'w-[6.5rem] rounded border border-input px-1 text-xs md:text-sm disabled:opacity-50')}
           />
           <span aria-hidden className="text-muted-foreground">–</span>
           <input
-            type="time" value={localEnd} aria-label={`${label} end`}
+            type="time" value={localEnd} disabled={disabled} aria-label={`${label} end`}
             onChange={e => setLocalEnd(e.target.value)} onBlur={commit}
-            className={cn(TAP_MD, 'w-[6.5rem] rounded border border-input px-1 text-xs md:text-sm')}
+            className={cn(TAP_MD, 'w-[6.5rem] rounded border border-input px-1 text-xs md:text-sm disabled:opacity-50')}
           />
           {!required && (
-            <button type="button" onClick={() => { setOpen(false); if (own) onCommit(null, null) }} className={cn(TAP_MD, LINK)}>
+            <button type="button" disabled={disabled} onClick={() => { setOpen(false); if (own) onCommit(null, null) }} className={cn(TAP_MD, LINK)}>
               Use site hours
             </button>
           )}
@@ -74,8 +77,8 @@ function HoursPair({ tag, label, start, end, siteStart, siteEnd, required, disab
           {required ? <span className="text-xs text-amber-700">No hours set</span>
             : site ? <span className="text-xs text-muted-foreground">Site hours {site}</span>
               : <span className="text-xs text-amber-700">No site hours set</span>}
-          {!disabled && (
-            <button type="button" onClick={() => setOpen(true)} className={cn(TAP_MD, LINK)}>Set own hours</button>
+          {!readOnly && (
+            <button type="button" disabled={disabled} onClick={() => setOpen(true)} className={cn(TAP_MD, LINK)}>Set own hours</button>
           )}
         </>
       )}
@@ -84,10 +87,11 @@ function HoursPair({ tag, label, start, end, siteStart, siteEnd, required, disab
 }
 
 export function PostHoursField({
-  fields: f, dutyWindows: w, disabled, onCommit,
+  fields: f, dutyWindows: w, readOnly, disabled, onCommit,
 }: {
   fields: EditableProposalFields
   dutyWindows: DetachmentDutyWindows
+  readOnly: boolean
   disabled: boolean
   onCommit: (patch: Partial<EditableProposalFields>) => void
 }) {
@@ -98,14 +102,14 @@ export function PostHoursField({
       {f.shift_filter !== 'NS' && (
         <HoursPair
           tag={both ? 'DS' : null} label="Day-shift" start={f.ds_start} end={f.ds_end}
-          siteStart={w.duty_ds_start} siteEnd={w.duty_ds_end} required={required} disabled={disabled}
+          siteStart={w.duty_ds_start} siteEnd={w.duty_ds_end} required={required} readOnly={readOnly} disabled={disabled}
           onCommit={(ds_start, ds_end) => onCommit({ ds_start, ds_end })}
         />
       )}
       {f.shift_filter !== 'DS' && (
         <HoursPair
           tag={both ? 'NS' : null} label="Night-shift" start={f.ns_start} end={f.ns_end}
-          siteStart={w.duty_ns_start} siteEnd={w.duty_ns_end} required={required} disabled={disabled}
+          siteStart={w.duty_ns_start} siteEnd={w.duty_ns_end} required={required} readOnly={readOnly} disabled={disabled}
           onCommit={(ns_start, ns_end) => onCommit({ ns_start, ns_end })}
         />
       )}

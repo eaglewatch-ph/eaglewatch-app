@@ -14,7 +14,7 @@ import type { EditableProposalFields } from '@/lib/post-proposals/fields'
 import type { EditorAction } from './editor-state'
 import { editorActions } from './editor-state'
 import type { EditorRow } from './ProposalEditor'
-import { AreaField, CommittedTextField, DeactivateAction, KindChip } from './ProposalRow'
+import { AreaField, CommittedTextField, DeactivateAction, KindChip, ROW_ACTION } from './ProposalRow'
 import { SelectBox } from './PostSelectBox'
 import { PostHoursField } from './PostHoursField'
 
@@ -23,16 +23,17 @@ export type ProposalCardProps = {
   areas: DetachmentArea[]
   dutyWindows: DetachmentDutyWindows
   readOnly: boolean
+  busy: boolean
   dispatch: Dispatch<EditorAction>
   onDuplicate: (clientKey: string) => void
   selected?: boolean
   onToggle: (clientKey: string) => void
 }
 
-function ProposalCardImpl({ row, areas, dutyWindows, readOnly, dispatch, onDuplicate, selected, onToggle }: ProposalCardProps) {
+function ProposalCardImpl({ row, areas, dutyWindows, readOnly, busy, dispatch, onDuplicate, selected, onToggle }: ProposalCardProps) {
   const [expanded, setExpanded] = useState(false)
   const f = row.fields
-  const locked = readOnly || row.kind === 'deactivate'
+  const locked = readOnly || busy || row.kind === 'deactivate'
   const cmdRoleLocked = f.command_role !== null
 
   const commit = (patch: Partial<EditableProposalFields>) => dispatch(editorActions.editRow(row.clientKey, patch))
@@ -51,7 +52,7 @@ function ProposalCardImpl({ row, areas, dutyWindows, readOnly, dispatch, onDupli
     >
       <div className="flex items-center">
       {selected !== undefined && (
-        <SelectBox label={`Select ${f.post_code || 'new row'}`} checked={selected} disabled={readOnly} onChange={() => onToggle(row.clientKey)} />
+        <SelectBox label={`Select ${f.post_code || 'new row'}`} checked={selected} disabled={busy} onChange={() => onToggle(row.clientKey)} />
       )}
       <button
         type="button"
@@ -155,34 +156,34 @@ function ProposalCardImpl({ row, areas, dutyWindows, readOnly, dispatch, onDupli
           <div className="text-xs text-zinc-500">
             Hours
             <div className="mt-1">
-              <PostHoursField fields={f} dutyWindows={dutyWindows} disabled={locked} onCommit={commit} />
+              <PostHoursField fields={f} dutyWindows={dutyWindows} readOnly={readOnly || row.kind === 'deactivate'} disabled={busy} onCommit={commit} />
             </div>
           </div>
 
           {!readOnly && (
             <div className="flex flex-wrap items-center justify-end gap-2 border-t border-zinc-100 pt-2">
               {row.kind !== 'deactivate' && (
-                <button type="button" onClick={() => onDuplicate(row.clientKey)} className={cn(TAP_MD, 'rounded px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted')}>
+                <button type="button" disabled={busy} onClick={() => onDuplicate(row.clientKey)} className={cn(TAP_MD, ROW_ACTION, 'text-muted-foreground hover:bg-muted')}>
                   Duplicate
                 </button>
               )}
               {row.kind === 'update' && (
-                <button type="button" onClick={onRemove} className={cn(TAP_MD, 'rounded px-2 py-1 text-xs font-medium text-zinc-600 hover:bg-zinc-100')}>
+                <button type="button" disabled={busy} onClick={onRemove} className={cn(TAP_MD, ROW_ACTION, 'text-zinc-600 hover:bg-zinc-100')}>
                   Revert changes
                 </button>
               )}
               {row.kind === 'create' && (
-                <button type="button" onClick={onRemove} className={cn(TAP_MD, 'rounded px-2 py-1 text-xs font-medium text-zinc-600 hover:bg-zinc-100')}>
+                <button type="button" disabled={busy} onClick={onRemove} className={cn(TAP_MD, ROW_ACTION, 'text-zinc-600 hover:bg-zinc-100')}>
                   Remove row
                 </button>
               )}
               {row.kind === 'deactivate' && (
-                <button type="button" onClick={onRemove} className={cn(TAP_MD, 'rounded px-2 py-1 text-xs font-medium text-zinc-600 hover:bg-zinc-100')}>
+                <button type="button" disabled={busy} onClick={onRemove} className={cn(TAP_MD, ROW_ACTION, 'text-zinc-600 hover:bg-zinc-100')}>
                   Undo deactivation
                 </button>
               )}
               {(row.kind === 'live' || row.kind === 'update') && (
-                <DeactivateAction postLabel={f.post_name || f.post_code || 'this post'} onConfirm={onDeactivate} />
+                <DeactivateAction postLabel={f.post_name || f.post_code || 'this post'} onConfirm={onDeactivate} disabled={busy} />
               )}
             </div>
           )}

@@ -693,7 +693,7 @@ export function ProposalEditor(props: ProposalEditorProps) {
           </thead>
           <tbody>
             {rows.map(row => (
-              <ProposalRow key={row.clientKey} row={row} areas={areas} dutyWindows={dutyWindows} readOnly={readOnly || controlsLocked} dispatch={dispatch} onDuplicate={duplicateRow} selected={readOnly ? undefined : selected.has(row.clientKey)} onToggle={toggleRow} />
+              <ProposalRow key={row.clientKey} row={row} areas={areas} dutyWindows={dutyWindows} readOnly={readOnly} busy={controlsLocked} dispatch={dispatch} onDuplicate={duplicateRow} selected={readOnly ? undefined : selected.has(row.clientKey)} onToggle={toggleRow} />
             ))}
           </tbody>
         </table>
@@ -708,7 +708,7 @@ export function ProposalEditor(props: ProposalEditorProps) {
 
       <ul className="space-y-2 pb-16 md:hidden">
         {rows.map(row => (
-          <ProposalCard key={row.clientKey} row={row} areas={areas} dutyWindows={dutyWindows} readOnly={readOnly || controlsLocked} dispatch={dispatch} onDuplicate={duplicateRow} selected={readOnly ? undefined : selected.has(row.clientKey)} onToggle={toggleRow} />
+          <ProposalCard key={row.clientKey} row={row} areas={areas} dutyWindows={dutyWindows} readOnly={readOnly} busy={controlsLocked} dispatch={dispatch} onDuplicate={duplicateRow} selected={readOnly ? undefined : selected.has(row.clientKey)} onToggle={toggleRow} />
         ))}
       </ul>
 

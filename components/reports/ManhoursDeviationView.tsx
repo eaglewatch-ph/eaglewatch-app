@@ -351,6 +351,7 @@ export default function ManhoursDeviationView({
             {closedStoresWithOpenIdof.map((s, i) => (
               <Fragment key={s.id}>
                 {i > 0 && ', '}
+                {/* tap-ok: inline prose link mid-sentence */}
                 <Link href={`/dashboard/admin/clients/detachments/${s.id}?tab=manhours`} className="font-medium underline">{s.name}</Link>
               </Fragment>
             ))}

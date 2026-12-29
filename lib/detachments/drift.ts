@@ -88,7 +88,7 @@ export async function driftingIdsForRows(
   return [...driftingIdSet(cells)]
 }
 
-/** DB wrapper: bulk-load permanent-increase, date-effective IDOFs (chunked <=50,
+/** DB wrapper: bulk-load permanent, date-effective IDOFs (chunked <=50,
  *  parallel) for explicit-window detachments, then buildDriftCells. A failed
  *  chunk degrades those stores to 'none' rather than throwing. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -105,7 +105,7 @@ export async function loadDetachmentDrift(
   const results = await Promise.all(chunks.map((chunk) =>
     supabase.from('idof_entries').select('*')
       .in('detachment_id', chunk)
-      .eq('post_type', 'permanent').eq('request_type', 'increase')
+      .eq('post_type', 'permanent') // increases AND decreases: the drift rule nets cancellations out
       .lte('start_date', today).or(`end_date.is.null,end_date.gte.${today}`),
   ))
 

@@ -520,3 +520,36 @@ describe('darAuthorizedForDate', () => {
     expect(after).toEqual({ idofCovers: true, dsPerm: 2, dsTotal: 2, nsPerm: 0, nsTotal: 0 })
   })
 })
+
+// #544: an IDOF cancellation is a NEW `decrease` row, so a rate list built from the increases alone keeps the
+// cancelled rate forever.
+describe('authorized rates net out cancelled guard orders', () => {
+  const ref = '2026-06-01'
+  const tenHourWindow = { duty_ds_start: '06:00:00', duty_ds_end: '16:00:00', duty_ns_start: null, duty_ns_end: null, shift_cutoff_time: null }
+  const line = (id: string, rate: number, extra: Partial<IdofEntry> = {}, guards = 1) =>
+    idof({ id, hours_per_day: rate, ...everyDayDs(guards), ...extra })
+  const cancel = (id: string, rate: number, extra: Partial<IdofEntry> = {}) =>
+    line(id, rate, { request_type: 'decrease', start_date: '2026-03-01', ...extra })
+
+  it('drops a fully cancelled rate, so a correct 10h shift is not a mismatch', () => {
+    const rows = [line('old', 12), cancel('cut', 12), line('new', 10, { start_date: '2026-04-01' })]
+    expect(idofRatesForShift(rows, 'ds', ref)).toEqual([10])
+    expect(distinctIdofHours(rows, 'day', ref)).toEqual([10])
+    // "Resolve mismatch" rewrites these rows: a cancelled order must not be among them.
+    expect(idofRowsForShift(rows, 'ds', ref).map((r) => r.id)).toEqual(['new'])
+    expect(driftSummary(tenHourWindow, rows, { date: ref }).anyDrift).toBe(false)
+  })
+
+  it('keeps both of two rates that are really live', () => {
+    expect(distinctIdofHours([line('a', 12), line('b', 10)], 'day', ref)).toEqual([10, 12])
+  })
+
+  it('does not let a future-dated cancellation hide the rate that is live today', () => {
+    const rows = [line('a', 12), cancel('cut', 12, { start_date: '2026-12-01' })]
+    expect(idofRatesForShift(rows, 'ds', ref)).toEqual([12])
+  })
+
+  it('keeps a rate that is only partly reduced', () => {
+    expect(idofRatesForShift([line('a', 12, {}, 2), cancel('cut', 12)], 'ds', ref)).toEqual([12])
+  })
+})

@@ -497,16 +497,33 @@ export interface DutyWindowInput {
   shift_cutoff_time: string | null
 }
 
-/** Real permanent-increase IDOF rows contributing to a shift (date-effective). */
+/** The rate a row authorizes; null / 0 / NaN read as 12. */
+const rateOf = (e: IdofEntry): number => Number(e.hours_per_day) || 12
+
+/**
+ * Real permanent `increase` IDOF rows contributing to a shift (date-effective) whose rate is still authorized.
+ * A cancellation is a NEW `decrease` row, so with a date the rows are netted: per weekday, increases minus decreases
+ * for each rate and over all rates. A rate is live when some weekday has both nets above 0; a decrease at a rate no
+ * increase carries cancels another rate only by taking the weekday's total to 0 or less. `idofs` must therefore
+ * include the decrease rows. Without a date nothing is netted: a decrease that has not started would cancel early.
+ */
 export function idofRowsForShift(idofs: IdofEntry[], shift: 'ds' | 'ns', dateStr?: string): IdofEntry[] {
   const keys = shift === 'ds' ? DS_DOW_KEYS : NS_DOW_KEYS
-  return idofs.filter((e) => {
+  const count = (e: IdofEntry, k: (typeof keys)[number]) => Number((e as unknown as Record<string, number | null>)[k] ?? 0)
+  const effective = idofs.filter((e) => {
     if (isSavedCountStandIn(e)) return false // count-only stand-in: never an IDOF line, rate or window
-    if (e.request_type !== 'increase' || e.post_type !== 'permanent') return false
+    if (e.post_type !== 'permanent') return false
     if (dateStr && e.start_date && dateStr < e.start_date) return false
     if (dateStr && e.end_date && dateStr > e.end_date) return false
-    const r = e as unknown as Record<string, number | null>
-    return keys.some((k) => Number(r[k] ?? 0) > 0)
+    return true
+  })
+  const increases = effective.filter((e) => e.request_type === 'increase' && keys.some((k) => count(e, k) > 0))
+  if (!dateStr) return increases
+  const net = (k: (typeof keys)[number], rows: IdofEntry[]) =>
+    rows.reduce((n, e) => n + (e.request_type === 'increase' ? 1 : -1) * count(e, k), 0)
+  return increases.filter((row) => {
+    const sameRate = effective.filter((e) => rateOf(e) === rateOf(row))
+    return keys.some((k) => count(row, k) > 0 && net(k, sameRate) > 0 && net(k, effective) > 0)
   })
 }
 
@@ -516,11 +533,11 @@ export function activeIdofForShift(idofs: IdofEntry[], shift: 'ds' | 'ns', dateS
 }
 
 /** Distinct, normalized hours_per_day rates among the rows contributing to a
- *  shift (date-effective permanent-increase). Same coercion as the single-value
+ *  shift (idofRowsForShift: date-effective, cancelled rates netted out). Same coercion as the single-value
  *  path: null/0/NaN → 12. Sorted ascending, deduped; [] when none contribute. */
 export function idofRatesForShift(idofs: IdofEntry[], shift: 'ds' | 'ns', dateStr?: string): number[] {
   const set = new Set<number>()
-  for (const r of idofRowsForShift(idofs, shift, dateStr)) set.add(Number(r.hours_per_day) || 12)
+  for (const r of idofRowsForShift(idofs, shift, dateStr)) set.add(rateOf(r))
   return [...set].sort((a, b) => a - b)
 }
 

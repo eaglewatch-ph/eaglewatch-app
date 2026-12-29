@@ -10,7 +10,7 @@ import { UndoRedoProvider, UndoRedoToolbar } from '../_shared/UndoRedoProvider'
 import { loadGuardOptions } from '../_shared/guard-options-loader'
 import BranchPicker from './BranchPicker'
 import { DutyDsCell, DutyNsCell, DutyHoursDisplay } from './DutyCells'
-import { hoursBetween, requiredGuardsForStore, shiftHasPostForStore } from './duty-utils'
+import { hoursBetween, idofRowsForShift, requiredGuardsForStore, shiftHasPostForStore } from './duty-utils'
 import TempOutSection from './TempOutSection'
 import UnlinkedSlotsSection from './UnlinkedSlotsSection'
 import type { Detachment, IdofEntry } from '@/types/master-lists'
@@ -40,16 +40,9 @@ interface Slot {
   employee_id: string | null
 }
 
-const DS_KEYS = ['mon_ds_count', 'tue_ds_count', 'wed_ds_count', 'thu_ds_count', 'fri_ds_count', 'sat_ds_count', 'sun_ds_count'] as const
-const NS_KEYS = ['mon_ns_count', 'tue_ns_count', 'wed_ns_count', 'thu_ns_count', 'fri_ns_count', 'sat_ns_count', 'sun_ns_count'] as const
-function rowSum(e: IdofEntry, keys: readonly string[]): number {
-  const r = e as unknown as Record<string, number | null>
-  return keys.reduce((acc, k) => acc + Number(r[k] ?? 0), 0)
-}
-function dutyTimeForBranch(idofs: IdofEntry[]): { ds: string; ns: string } {
-  const active = idofs.filter((e) => e.request_type === 'increase' && e.post_type === 'permanent')
-  const dayIdof   = active.find((e) => rowSum(e, DS_KEYS) > 0)
-  const nightIdof = active.find((e) => rowSum(e, NS_KEYS) > 0)
+function dutyTimeForBranch(idofs: IdofEntry[], today: string): { ds: string; ns: string } {
+  const dayIdof   = idofRowsForShift(idofs, 'ds', today)[0]
+  const nightIdof = idofRowsForShift(idofs, 'ns', today)[0]
   const dsHours = dayIdof   ? Number(dayIdof.hours_per_day)   : 0
   const nsHours = nightIdof ? Number(nightIdof.hours_per_day) : 0
   const ds = dsHours === 12 ? '7AM - 7PM' : dsHours === 10 ? '8AM - 6PM' : dsHours > 0 ? `${dsHours} hrs` : '—'
@@ -419,7 +412,7 @@ export default async function McDonaldsPage({ searchParams }: {
                     {/* Branch cards */}
                     {branchList.map((b) => {
                       const bIdofs = idofsByBranch.get(b.id) ?? []
-                      const derived = dutyTimeForBranch(bIdofs)
+                      const derived = dutyTimeForBranch(bIdofs, today)
                       const dsHasPost = shiftHasPostForStore(bIdofs, 'ds', today, b)
                       const nsHasPost = shiftHasPostForStore(bIdofs, 'ns', today, b)
                       const dsHrs = hoursBetween(b.duty_ds_start, b.duty_ds_end)
@@ -571,7 +564,7 @@ export default async function McDonaldsPage({ searchParams }: {
 
                           {branchList.map((b, idx) => {
                             const bIdofs = idofsByBranch.get(b.id) ?? []
-                            const derived = dutyTimeForBranch(bIdofs)
+                            const derived = dutyTimeForBranch(bIdofs, today)
                             const dsHasPost = shiftHasPostForStore(bIdofs, 'ds', today, b)
                             const nsHasPost = shiftHasPostForStore(bIdofs, 'ns', today, b)
                             const dsHrs = hoursBetween(b.duty_ds_start, b.duty_ds_end)

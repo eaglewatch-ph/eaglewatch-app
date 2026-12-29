@@ -3,7 +3,7 @@ import { suggestDqFix, suggestWindow, suggestWindowDetailed, idofNewHref, dqFixK
 import type { DqItem } from '../manpower-rollup'
 
 const CTX = { today: '2026-10-05', dashboardPath: '/dashboard/reports/securityassistant/mcdonalds/dashboard', hasDrift: false, dayOnly: false }
-const noEv = { soundoffs45d: 0, modalStartHour: null, modalStartCount: 0, ends: 0, modalEndCount: 0, modalEndHour: null, lastSoundoffDate: null }
+const noEv = { soundoffs45d: 0, timedStarts: 0, modalStartHour: null, modalStartCount: 0, lateShare: null, startMoved: false, mostOnTimeEarlier: false, weekendStartHour: null, ends: 0, modalEndCount: 0, modalEndHour: null, lastSoundoffDate: null }
 
 function ev(p: Partial<StoreEvidence> & { detId: string }): StoreEvidence {
   return {
@@ -78,7 +78,7 @@ describe('suggestDqFix — real 2026-10-05 cases', () => {
     expect(night.primary).toMatchObject({ action: 'fill_window', shift: 'night', section: 'master-lists', window: { start: '18:00', end: '06:00' } })
     expect(night.warnings).toEqual([])
     expect(night.evidence).toContain('4 night sound-offs in 45 days')
-    expect(night.evidence).toContain('clock-in usually 18:00')
+    expect(night.evidence).toContain('start time that fits best: 18:00')
     expect(night.evidence).toContain('authorized 12h')
     expect(night.alternatives.map((a) => a.action)).toEqual(['file_idof_decrease'])
   })

@@ -61,6 +61,11 @@ function phtMinuteOfDay(ms: number): number {
   return Math.floor((((ms + PHT_OFFSET_MS) % 86400000) + 86400000) % 86400000 / 60000)
 }
 
+/** A Start's minute of the day against a shift start's, the difference wrapped into (-720, 720] (as v_dtr_noncompliance_incidents). */
+export function wrappedStartDiff(startedMinute: number, startMinute: number): number {
+  return ((((startedMinute - startMinute + HALF_DAY_MINUTES - 1) % 1440) + 1440) % 1440) - (HALF_DAY_MINUTES - 1)
+}
+
 /**
  * Minutes a Start sound-off came after the store's shift start, with the labels for the message; null when it is not comparable.
  * The Start's PHT minute of the day against the shift start's minute of the day, the difference wrapped into (-720, 720] (the same rule
@@ -78,9 +83,8 @@ export function minutesAfterShiftStart(input: {
   // Whole-minute precision (seconds dropped, like the Start's label). A derived night start can be 24+ (a DS window ending at midnight).
   const startMinute = ((Math.round(input.startH * 60) % 1440) + 1440) % 1440
   const startedMinute = phtMinuteOfDay(startedMs)
-  const diffMin = ((((startedMinute - startMinute + HALF_DAY_MINUTES - 1) % 1440) + 1440) % 1440) - (HALF_DAY_MINUTES - 1)
   return {
-    minutes: diffMin,
+    minutes: wrappedStartDiff(startedMinute, startMinute),
     startedLabel: clockLabel(startedMinute),
     storeStartLabel: clockLabel(startMinute),
   }

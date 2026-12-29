@@ -9,7 +9,7 @@ import type { ShiftConfidence, Tier } from '../evidence-strength'
 import type { BackfillSuggestion } from '../load-dq-fix-context'
 
 const conf = (o: Partial<ShiftConfidence> = {}): ShiftConfidence => ({
-  starts: 48, startShare: 0.81, ends: 0, endShare: null, lastDate: '2026-10-08', endBasis: 'rate', tier: 'strong', ...o,
+  starts: 48, startShare: 0.81, ends: 0, endShare: null, lastDate: '2026-10-08', endBasis: 'rate', tier: 'strong', lateShare: 0, weekendStartHour: null, ...o,
 })
 
 function site(detId: string, store: string, strength: Tier | null, missing = { day: true, night: false }): ModelSite {
@@ -56,26 +56,45 @@ describe('initialSelection / chips', () => {
 describe('evidenceText', () => {
   const win = { start: '09:00', end: '21:00' }
   it('strong rate', () => {
-    expect(evidenceText(conf(), 'day', win)).toBe('48 sound-offs · 81% start 09:00 · ends start + 12 h (authorized)')
+    expect(evidenceText(conf(), 'day', win)).toBe('48 sound-offs · 81% fit a 09:00 start · ends start + 12 h (authorized)')
   })
   it('clock_out', () => {
     const c = conf({ starts: 20, startShare: 0.9, ends: 15, endShare: 0.8, endBasis: 'clock_out' })
-    expect(evidenceText(c, 'day', win)).toBe('20 sound-offs · 90% start 09:00 · ends 21:00 (usual clock-out, 12 of 15)')
+    expect(evidenceText(c, 'day', win)).toBe('20 sound-offs · 90% fit a 09:00 start · ends 21:00 (usual clock-out, 12 of 15)')
   })
   it('min_rate and fallback', () => {
     expect(evidenceText(conf({ endBasis: 'min_rate' }), 'day', { start: '09:00', end: '17:00' }))
-      .toBe('48 sound-offs · 81% start 09:00 · ends start + 8 h (shortest authorized rate)')
+      .toBe('48 sound-offs · 81% fit a 09:00 start · ends start + 8 h (shortest authorized rate)')
     expect(evidenceText(conf({ endBasis: 'fallback' }), 'day', win))
-      .toBe('48 sound-offs · 81% start 09:00 · ends start + 12 h (no authorized rate)')
+      .toBe('48 sound-offs · 81% fit a 09:00 start · ends start + 12 h (no authorized rate)')
   })
   it('mixed by share', () => {
-    expect(evidenceText(conf({ starts: 20, startShare: 0.41, tier: 'mixed' }), 'day', win)).toBe('Start times vary (41% at 09:00)')
+    expect(evidenceText(conf({ starts: 20, startShare: 0.41, tier: 'mixed' }), 'day', win)).toBe('Start times vary (41% fit a 09:00 start)')
   })
   it('few', () => {
     expect(evidenceText(conf({ starts: 3, startShare: 1, tier: 'few' }), 'day', win)).toBe('3 sound-offs · start 09:00')
   })
+  it('sound-offs with no sign-in time (no window to show)', () => {
+    expect(evidenceText(conf({ starts: 15, startShare: 0, lateShare: null, tier: 'mixed' }), 'day', null))
+      .toBe('15 sound-offs without a sign-in time — enter hours')
+    expect(evidenceText(conf({ starts: 1, startShare: 0, lateShare: null, tier: 'few' }), 'day', null))
+      .toBe('1 sound-off without a sign-in time — enter hours')
+  })
+  // The % is of timed sign-ins only: beside the full sound-off count it would claim more than was measured.
+  it('says how many sign-in times the fit % covers when some sound-offs carry none', () => {
+    expect(evidenceText(conf({ timedStarts: 40 }), 'day', win))
+      .toBe('48 sound-offs · 81% of 40 sign-in times fit a 09:00 start · ends start + 12 h (authorized)')
+    expect(evidenceText(conf({ starts: 7, timedStarts: 3, startShare: 1, tier: 'few' }), 'day', win)).toBe('7 sound-offs · start 09:00')
+  })
   it('none', () => {
     expect(evidenceText(conf({ starts: 0, startShare: null, tier: 'none' }), 'night', null)).toBe('No sound-offs in 45 days — enter hours')
+  })
+  it('warns about late marks and a different weekend hour, which the suggested time alone would hide', () => {
+    expect(evidenceText(conf({ lateShare: 0.14, weekendStartHour: 10 }), 'day', win))
+      .toBe('48 sound-offs · 81% fit a 09:00 start · ends start + 12 h (authorized) · would mark 14% of recent starts late · weekends usually start 10:00')
+    expect(evidenceText(conf({ starts: 20, startShare: 0.41, lateShare: 0.5, tier: 'mixed' }), 'day', win))
+      .toBe('Start times vary (41% fit a 09:00 start) · would mark 50% of recent starts late')
+    expect(evidenceText(conf({ lateShare: 0.004 }), 'day', win)).not.toContain('late')
   })
 })
 

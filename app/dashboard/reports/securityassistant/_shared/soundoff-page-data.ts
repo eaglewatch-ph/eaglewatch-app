@@ -761,7 +761,7 @@ export async function buildSoundoffPageData(
       hasDayOff: hasDayOffAtDet, shiftStartH: nsStartH, shiftEndH: nsEndH,
     })
 
-    const win = expectedShiftWindows(d, detIdofs)
+    const win = expectedShiftWindows(d, detIdofs, { date: dateStr })
     const dsDriftTip = driftForShift(win.ds) ? driftTipText(win.ds.hours, win.ds.idofRates) : null
     const nsDriftTip = driftForShift(win.ns) ? driftTipText(win.ns.hours, win.ns.idofRates) : null
 

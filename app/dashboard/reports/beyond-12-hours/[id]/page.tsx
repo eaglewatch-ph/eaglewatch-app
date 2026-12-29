@@ -7,7 +7,7 @@ import AckChips from '@/components/beyond-12/AckChips'
 import SendTextCard from '@/components/beyond-12/SendTextCard'
 import { durationLabel } from '@/lib/beyond-12/clock'
 import { BEYOND_12_LIST_PATH } from '@/lib/beyond-12/paths'
-import { getBeyond12ForView } from '@/lib/beyond-12/read'
+import { getBeyond12ForView, type DarHoursNote } from '@/lib/beyond-12/read'
 import { beyond12Recipients } from '@/lib/beyond-12/recipients'
 import { buildReportText } from '@/lib/beyond-12/text'
 import { TAP_ALWAYS } from '@/lib/ui/tap-target'
@@ -15,6 +15,13 @@ import { TAP_ALWAYS } from '@/lib/ui/tap-target'
 export const metadata = { title: 'Beyond 12 Hours Report' }
 
 export const dynamic = 'force-dynamic'
+
+const DAR_HOURS_NOTE: Record<DarHoursNote, string> = {
+  closed: 'The pay period for this day is closed. Acknowledging or reopening this report no longer changes the counted hours.',
+  counted: 'The approved extra time is counted.',
+  waiting: 'The extra time counts once Post Deployment and Manhour both acknowledge this report.',
+  not_updated: 'These hours have not been updated yet. An admin can press Recalculate deviations on the Manpower Deviation page for this site.',
+}
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return <div><dt className="text-xs text-gray-500">{label}</dt><dd className="text-sm text-gray-900">{children}</dd></div>
@@ -134,13 +141,7 @@ export default async function Beyond12HoursDetailPage({
             <div className="col-span-2" data-testid="counted-hours">
               <dt className="text-xs text-muted-foreground">Hours counted</dt>
               <dd className="text-sm text-foreground">{oneDecimal(hours.counted)} h of {oneDecimal(hours.onDuty)} h on duty</dd>
-              <dd className="text-xs text-muted-foreground mt-0.5">
-                {hours.periodClosed
-                  ? 'The pay period for this day is closed. Acknowledging or reopening this report no longer changes the counted hours.'
-                  : acknowledged
-                    ? 'The approved extra time is counted.'
-                    : 'The extra time counts once Post Deployment and Manhour both acknowledge this report.'}
-              </dd>
+              {hours.note && <dd className="text-xs text-muted-foreground mt-0.5">{DAR_HOURS_NOTE[hours.note]}</dd>}
             </div>
           )}
           {!unmanned && <Field label="Eligible for hazard pay">{row.hazard_pay === null ? 'To follow' : row.hazard_pay ? 'Yes' : 'No'}</Field>}

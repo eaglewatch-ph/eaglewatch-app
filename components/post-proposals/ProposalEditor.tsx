@@ -50,6 +50,7 @@ import { TemplateMenu } from './TemplateMenu'
 
 const SAVED_NOT_SUBMITTED_TEXT = 'Your changes were saved, but the proposal has not been submitted yet. Press Submit for approval again to submit it.'
 const DRAFT_ARRIVED_WHILE_EDITING_TEXT = 'A draft for this site was saved while you were editing. Your changes are still on screen but cannot be saved over it: copy what you need, then reload the page.'
+const DECIDED_WHILE_EDITING_TEXT = 'This request was approved or rejected while you were editing. Your unsaved changes are still here but are no longer part of a request. Check them, then save them as a new draft.'
 
 export type EditorRow = {
   clientKey: string
@@ -240,8 +241,34 @@ export function ProposalEditor(props: ProposalEditorProps) {
   const attemptsRef = useRef<SaveAttempt[]>([])
   // The error text a Submit's save step showed: when the refresh then proves that save landed, the draft is saved but still not submitted, and the note must say so.
   const submitSaveErrorRef = useRef<string | null>(null)
+  // The last `proposal` prop, to tell "the request was closed" (non-null -> null) from "there never was one in the props".
+  const shownProposalRef = useRef(props.proposal)
+  // The held request's rows as last saved or loaded: saveProposalDraft does not revalidate the posts page, so a prop can be behind.
+  const requestItemsRef = useRef<ProposalItem[]>(props.proposal?.items ?? [])
+  // Counts closed requests: an action answering after its request was closed must not put the dead id or status back.
+  const closedCountRef = useRef(0)
   useEffect(() => {
     const incomingId = props.proposal?.id ?? null
+    const previous = shownProposalRef.current
+    shownProposalRef.current = props.proposal
+    // getOpenProposal returns only drafts and submitted requests: the one being held going away means it was approved or rejected.
+    if (previous && !props.proposal && previous.id === lastProposalId.current) {
+      const closed = editorActions.requestClosed(requestItemsRef.current, latestRejected?.id === previous.id)
+      const keptRows = editorReducer(state, closed, live).items.length > 0
+      dispatch(closed)
+      closedCountRef.current++
+      lastProposalId.current = null
+      reopenPendingId.current = null
+      draftSeenWhileDirtyId.current = null
+      attemptsRef.current = []
+      submitSaveErrorRef.current = null
+      requestItemsRef.current = []
+      setProposalMeta({ id: null, status: null, updatedAt: null, idofEntryId: null })
+      setMatchBanner(null)
+      setActionError(keptRows ? DECIDED_WHILE_EDITING_TEXT : null)
+      return
+    }
+    if (props.proposal && incomingId === lastProposalId.current) requestItemsRef.current = props.proposal.items
     // An empty attempt proves nothing (any empty draft equals it), so it never reconciles. A FIRST save's draft is adopted only when this user proposed it:
     // two admins can draft identical rows, and adopting the other's draft would let the next save overwrite it.
     const attempt = props.proposal && props.proposal.status === 'draft' ? attemptsRef.current.find(a => !a.ruledOut && a.items.length > 0
@@ -262,6 +289,7 @@ export function ProposalEditor(props: ProposalEditorProps) {
       // The "Save failed, retry" note is stale: the save did land and nothing newer is unsaved. After a Submit's save step it becomes "saved, not submitted".
       if (sameSavedContent(state.items, p.items)) setActionError(cur => (cur !== null && cur === submitErr ? SAVED_NOT_SUBMITTED_TEXT : null))
       lastProposalId.current = p.id
+      requestItemsRef.current = p.items
       setProposalMeta({ id: p.id, status: p.status, updatedAt: p.updated_at, idofEntryId: p.idof_entry_id })
       if (sameSavedContent(state.items, p.items)) dispatch(editorActions.loadProposal(p))
       if (reopenPendingId.current === p.id) { reopenPendingId.current = null; setBusy(null) }
@@ -292,6 +320,7 @@ export function ProposalEditor(props: ProposalEditorProps) {
     }
     lastProposalId.current = incomingId
     if (props.proposal) {
+      requestItemsRef.current = props.proposal.items
       dispatch(editorActions.loadProposal(props.proposal))
       setProposalMeta({
         id: props.proposal.id, status: props.proposal.status,
@@ -299,8 +328,6 @@ export function ProposalEditor(props: ProposalEditorProps) {
       })
       if (reopenPendingId.current === props.proposal.id) { reopenPendingId.current = null; setBusy(null) }
     }
-    // proposal -> null (e.g. withdrawn/applied elsewhere) intentionally does
-    // NOT clear local edits out from under whoever is mid-edit.
   }, [props.proposal])
 
   const rows = useEditorRows(live, state.items)
@@ -350,16 +377,26 @@ export function ProposalEditor(props: ProposalEditorProps) {
     return live
   }
 
+  // True when the request was closed while an action was in flight: its answer is about a request that no longer exists.
+  async function closedMeanwhile(closedBefore: number): Promise<boolean> {
+    if (closedCountRef.current === closedBefore) return false
+    if (noteServerReached()) await safeRefresh()
+    setBusy(null)
+    return true
+  }
+
   async function handleSaveDraft() {
     setActionError(null)
     submitSaveErrorRef.current = null
     setBusy('save')
+    const closedBefore = closedCountRef.current
     const attempt: SaveAttempt = { items: state.items, proposalId: proposalMeta.id }
     attemptsRef.current = [...attemptsRef.current, attempt]
     try {
       const res = await saveProposalDraft({
         detachmentId, proposalId: proposalMeta.id, expectedUpdatedAt: proposalMeta.updatedAt, items: state.items,
       })
+      if (await closedMeanwhile(closedBefore)) return
       if (!res.ok) {
         // The server answered, and a returned error revalidated nothing: run the recovery refresh an earlier rejected call may owe (see handleSubmit), or this unconfirmed
         // save itself (it may have committed, and the editor still holds the old id/version).
@@ -373,6 +410,7 @@ export function ProposalEditor(props: ProposalEditorProps) {
       setBusy(null)
       attemptsRef.current = []
       setProposalMeta(m => ({ ...m, id: res.data.proposalId, status: m.status ?? 'draft', updatedAt: res.data.updatedAt }))
+      requestItemsRef.current = state.items
       dispatch({ type: 'savedItems', items: state.items })
       lastProposalId.current = res.data.proposalId
       toast.success('Draft saved.')
@@ -389,12 +427,14 @@ export function ProposalEditor(props: ProposalEditorProps) {
     setBusy('submit')
     // Which step a rejection came from: only a rejected submit call may say the proposal might already be submitted.
     let submitting = false
+    const closedBefore = closedCountRef.current
     const attempt: SaveAttempt = { items: state.items, proposalId: proposalMeta.id }
     attemptsRef.current = [...attemptsRef.current, attempt]
     try {
       const saveRes = await saveProposalDraft({
         detachmentId, proposalId: proposalMeta.id, expectedUpdatedAt: proposalMeta.updatedAt, items: state.items,
       })
+      if (await closedMeanwhile(closedBefore)) return
       if (!saveRes.ok) {
         const saveRefreshOwed = noteServerReached() // see handleSaveDraft
         if (saveRefreshOwed || saveRes.unconfirmed) await safeRefresh()
@@ -407,11 +447,13 @@ export function ProposalEditor(props: ProposalEditorProps) {
         return
       }
       attemptsRef.current = []
+      requestItemsRef.current = state.items
       dispatch({ type: 'savedItems', items: state.items })
       lastProposalId.current = saveRes.data.proposalId
       setProposalMeta(m => ({ ...m, id: saveRes.data.proposalId, status: 'draft', updatedAt: saveRes.data.updatedAt }))
       submitting = true
       const subRes = await submitProposal(saveRes.data.proposalId)
+      if (await closedMeanwhile(closedBefore)) return
       // The server answered. An ok submit already revalidated the posts / queue routes (actions.ts), so that re-render is the repaint: no second refresh
       // (h21). A returned error revalidated nothing, so it runs the recovery refresh an earlier rejected call may owe.
       const refreshOwed = noteServerReached()
@@ -436,8 +478,10 @@ export function ProposalEditor(props: ProposalEditorProps) {
     if (!proposalMeta.id) return
     setActionError(null)
     setBusy('withdraw')
+    const closedBefore = closedCountRef.current
     try {
       const res = await withdrawProposal(proposalMeta.id)
+      if (await closedMeanwhile(closedBefore)) return
       const refreshOwed = noteServerReached() // see handleSubmit: an ok result's revalidation is the repaint; a returned error runs the owed refresh
       if (!res.ok) { if (refreshOwed) await safeRefresh(); setBusy(null); setActionError(res.error); return }
       setProposalMeta(m => ({ ...m, status: 'draft' }))
@@ -473,6 +517,7 @@ export function ProposalEditor(props: ProposalEditorProps) {
   }
 
   function handleCloneSaved(saved: { proposalId: string; updatedAt: string; items: ProposalItem[] }) {
+    requestItemsRef.current = saved.items
     dispatch({ type: 'savedItems', items: saved.items })
     lastProposalId.current = saved.proposalId
     setProposalMeta(m => ({ ...m, id: saved.proposalId, status: 'draft', updatedAt: saved.updatedAt }))

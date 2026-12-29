@@ -32,6 +32,7 @@ export type EditorAction =
   | { type: 'pasteAccept'; items: ProposalItem[] }
   | { type: 'setArea'; clientKey: string; areaId: string | null; areaName: string | null }
   | { type: 'loadProposal'; proposal: Proposal }
+  | { type: 'requestClosed'; closedItems: ProposalItem[]; rejected: boolean }
 
 /** Action-creator helpers — ergonomic `dispatch(editorActions.editRow(...))` call sites. */
 export const editorActions = {
@@ -43,6 +44,7 @@ export const editorActions = {
   pasteAccept: (items: ProposalItem[]): EditorAction => ({ type: 'pasteAccept', items }),
   setArea: (clientKey: string, areaId: string | null, areaName: string | null): EditorAction => ({ type: 'setArea', clientKey, areaId, areaName }),
   loadProposal: (proposal: Proposal): EditorAction => ({ type: 'loadProposal', proposal }),
+  requestClosed: (closedItems: ProposalItem[], rejected: boolean): EditorAction => ({ type: 'requestClosed', closedItems, rejected }),
 }
 
 // ---------------------------------------------------------------------
@@ -235,6 +237,39 @@ function handleLoadProposal(proposal: Proposal): EditorState {
   return { items: [...proposal.items], dirty: false }
 }
 
+/** What a row would write, without its place in the list or the version it was captured against. */
+function contentKey(item: ProposalItem): string {
+  const [op, postId, , , ...fields] = savedShape(item, 0)
+  return JSON.stringify([op, postId, ...fields])
+}
+
+/**
+ * The open request was approved or rejected while the editor held it. Nothing unsaved: start clean. Unsaved rows are
+ * kept as the start of a new request. After a rejection the live posts did not move, so every row stands. After an
+ * approval, a row still equal to what the request held is live now and goes; a change to a post that is no longer
+ * active goes; and a row on a post the approval itself wrote takes that post's new version.
+ * `closedItems` = the request's rows as last saved or loaded.
+ */
+function handleRequestClosed(
+  state: EditorState, live: LivePost[], closedItems: ProposalItem[], rejected: boolean,
+): EditorState {
+  if (!state.dirty) return initialEditorState
+  let items = state.items
+  if (!rejected) {
+    const applied = new Set(closedItems.map(contentKey))
+    const writtenPosts = new Set(closedItems.map(i => i.post_id))
+    const activeById = new Map(live.filter(p => p.is_active).map(p => [p.id, p]))
+    items = items.flatMap(item => {
+      if (applied.has(contentKey(item))) return []
+      if (!item.post_id) return [item]
+      const post = activeById.get(item.post_id)
+      if (!post) return []
+      return [writtenPosts.has(item.post_id) ? { ...item, expected_updated_at: post.updated_at } : item]
+    })
+  }
+  return items.length ? { items, dirty: true } : initialEditorState
+}
+
 // ---------------------------------------------------------------------
 // The reducer
 // ---------------------------------------------------------------------
@@ -267,5 +302,7 @@ export function editorReducer(state: EditorState, action: EditorAction, live: Li
       return { items: action.items, dirty: false }
     case 'loadProposal':
       return handleLoadProposal(action.proposal)
+    case 'requestClosed':
+      return handleRequestClosed(state, live, action.closedItems, action.rejected)
   }
 }

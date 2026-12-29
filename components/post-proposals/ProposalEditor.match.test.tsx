@@ -867,3 +867,62 @@ describe('ProposalEditor — a rejected server-action call', () => {
     expect(nav.refresh).not.toHaveBeenCalled()
   })
 })
+
+// Catches: the request is approved or rejected, the refresh turns `proposal` into null, and the editor kept the dead id and status: the pill stayed on "Awaiting
+// approval" and the next Save failed with "changed since you loaded it".
+describe('ProposalEditor — the request is decided while the editor is open', () => {
+  const renamed = {
+    clientKey: 'row-1', id: 'row-1', op: 'update', post_id: live[0].id, expected_updated_at: 't0', sort_order: 1,
+    post_code: live[0].post_code, post_name: 'Renamed Post', shift_filter: 'DS', command_role: null, days_active: live[0].days_active,
+    post_type: 'permanent', area_id: live[0].area_id, area_name: live[0].area_name, ds_start: null, ds_end: null, ns_start: null, ns_end: null, note: null,
+  } as const
+  const submitted = { ...openProposal, status: 'submitted', items: [renamed] } as unknown as Proposal
+  const props = {
+    live, idofs, areas: [], dutyWindows, mode: 'admin' as const, todayStr: '2026-09-16',
+    detachmentId: 'target', detachmentName: 'Target', latestRejected: null,
+  }
+
+  it('with nothing unsaved: shows the no-request state and the next Save starts a new draft', async () => {
+    const { rerender } = render(<ProposalEditor {...props} proposal={submitted} />)
+    expect(screen.getByText('Awaiting approval')).toBeInTheDocument()
+
+    rerender(<ProposalEditor {...props} proposal={null} />)
+    await waitFor(() => expect(screen.queryByText('Awaiting approval')).toBeNull())
+    expect(screen.getByText('New draft')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
+    await waitFor(() => expect(actions.saveProposalDraft).toHaveBeenCalled())
+    expect(actions.saveProposalDraft.mock.calls[0][0]).toMatchObject({ proposalId: null, expectedUpdatedAt: null, items: [] })
+  })
+
+  it('with unsaved edits: keeps the unsaved rows with a note, drops what was approved, and saves them as a new draft', async () => {
+    const { rerender } = render(<ProposalEditor {...props} proposal={submitted} />)
+    fireEvent.click(screen.getByRole('button', { name: '+ Add row' }))
+
+    rerender(<ProposalEditor {...props} proposal={null} />)
+    expect(await screen.findByText(/approved or rejected while you were editing/i)).toBeInTheDocument()
+    expect(screen.getByText('New draft')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
+    await waitFor(() => expect(actions.saveProposalDraft).toHaveBeenCalled())
+    const sent = actions.saveProposalDraft.mock.calls[0][0]
+    expect(sent).toMatchObject({ proposalId: null, expectedUpdatedAt: null })
+    expect(sent.items.map((i: { op: string }) => i.op)).toEqual(['create'])
+  })
+
+  // Catches: a save answering after the request was closed putting the dead id back, so the next Save fails again.
+  it('a save that answers after the request was closed does not bring its id back', async () => {
+    let answer: (v: unknown) => void = () => {}
+    actions.saveProposalDraft.mockReturnValueOnce(new Promise(r => { answer = r }))
+    const { rerender } = render(<ProposalEditor {...props} proposal={submitted} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
+    await waitFor(() => expect(actions.saveProposalDraft).toHaveBeenCalledTimes(1))
+
+    rerender(<ProposalEditor {...props} proposal={null} />)
+    await act(async () => { answer({ ok: true, data: { proposalId: 'draft', updatedAt: 'v2' } }) })
+    expect(screen.getByText('New draft')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
+    await waitFor(() => expect(actions.saveProposalDraft).toHaveBeenCalledTimes(2))
+    expect(actions.saveProposalDraft.mock.calls[1][0]).toMatchObject({ proposalId: null, expectedUpdatedAt: null })
+  })
+})

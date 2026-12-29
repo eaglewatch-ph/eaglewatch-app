@@ -5,7 +5,7 @@
 -- WHY. revoke_account_on_employee_offboard (20260603160001) turns every linked login 'inactive' when an employee leaves, and nothing turned it on again at
 -- rehire (most rehires arrive through the roster import), so returning guards could not sign in. Its "FORWARD-ONLY: reinstatement does NOT
 -- auto-reactivate" choice is SUPERSEDED by the owner on 2026-12-29 ("automatic, with limits"): a plain guard login turns back on by itself; a
--- supervisor / other-role login and a person who was EVER marked 'deceased' need an admin's click; an unsafe login stays off.
+-- supervisor / other-role login and a person who was EVER marked 'deceased' need an admin's click; an unconfirmed login stays off.
 --
 -- WHAT.
 --   1. public._restore_rehired_logins(employee, source): the one rule for the automatic path. Not callable through the API.
@@ -69,7 +69,7 @@ BEGIN
         v_n := v_n + 1;
       END IF;
     EXCEPTION WHEN OTHERS THEN
-      -- EWA01 (unsafe login) and EWA02 (cannot verify) from trg_profiles_activation_self_signup land here too: the login stays off.
+      -- EWA01 (unconfirmed login) and EWA02 (cannot verify) from trg_profiles_activation_self_signup land here too: the login stays off.
       v_code := SQLSTATE;
       BEGIN
         INSERT INTO public.audit_log (actor_role, action, resource_type, resource_id, metadata)

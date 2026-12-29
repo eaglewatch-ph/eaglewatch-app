@@ -13,7 +13,7 @@ export type ReturnedLogin = {
   emails: string[]
 }
 
-/** People who are back while a linked login is still off (supervisors, returns from deceased, unsafe logins): the button is on their profile. */
+/** People who are back while a linked login is still off (supervisors, returns from deceased, unconfirmed logins): the button is on their profile. */
 export default function ReturnedLoginsSection({ anchorId, rows, canOpenEmployees }: { anchorId: string; rows: ReturnedLogin[]; canOpenEmployees: boolean }) {
   if (rows.length === 0) return null
   return (

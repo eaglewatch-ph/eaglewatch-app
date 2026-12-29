@@ -144,7 +144,7 @@ ${assert(`fx.pstatus(15) = 'inactive'`, 'stays off: a login a departed record al
 ${assert(`(SELECT count(*) FROM public.audit_log) = 0`, 'stays off: a login that does not qualify writes no audit row')}`,
       expect: 'pass' },
 
-    { name: 'ERRORS: an unsafe (EWA01) login and any other error leave that login off, are recorded, and the employee write still commits',
+    { name: 'ERRORS: an unconfirmed (EWA01) login and any other error leave that login off, are recorded, and the employee write still commits',
       setup: `
 CREATE FUNCTION public.t_boom() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'synthetic failure'; END $f$;`,
       check: `
@@ -159,7 +159,7 @@ UPDATE public.employees SET status = 'on_duty';
 ${assert(`fx.estatus(20) = 'on_duty' AND fx.estatus(21) = 'on_duty'`, 'errors: the employee writes must commit')}
 ${assert(`fx.pstatus(20) = 'inactive' AND fx.pstatus(22) = 'inactive'`, 'errors: the failing logins stay off')}
 ${assert(`fx.pstatus(21) = 'active' AND fx.pstatus(23) = 'active'`, 'errors: the other logins still turn on')}
-${assert(`(SELECT metadata ->> 'sqlstate' FROM public.audit_log WHERE action = 'user.login.restore_skipped' AND resource_id = fx.a(20)::text AND actor_role = 'system') = 'EWA01'`, 'errors: the unsafe login is recorded as skipped with EWA01')}
+${assert(`(SELECT metadata ->> 'sqlstate' FROM public.audit_log WHERE action = 'user.login.restore_skipped' AND resource_id = fx.a(20)::text AND actor_role = 'system') = 'EWA01'`, 'errors: the unconfirmed login is recorded as skipped with EWA01')}
 ${assert(`(SELECT metadata FROM public.audit_log WHERE action = 'user.login.restore_skipped' AND resource_id = fx.a(22)::text) = jsonb_build_object('employee_id', fx.e(20), 'source', 'rehire', 'sqlstate', 'P0001')`, 'errors: another error is recorded by SQLSTATE only')}`,
       expect: 'pass' },
 
@@ -189,7 +189,7 @@ ${assert(`fx.pstatus(51) = 'active' AND fx.roles(51) = '{guard}'`, 'button allow
 ${assert(`fx.btn(90, 52, 52, '{guard,admin}') = 'ok' AND fx.roles(52) = '{guard,admin}'`, 'button allow: a super admin keeps the admin role the login already had')}`,
       expect: 'pass' },
 
-    { name: 'BUTTON deny: wrong actor, terminal employee, unlinked login, admin-tier login or role, stale screen, unsafe or unverifiable login',
+    { name: 'BUTTON leaves it off: wrong actor, terminal employee, unlinked login, admin-tier login or role, stale screen, unconfirmed or unverifiable login',
       check: `
 ${actors}
 SELECT fx.acct(60); SELECT fx.acct(61, '{admin,guard}'); SELECT fx.acct(62); SELECT fx.acct(63); SELECT fx.acct(64); SELECT fx.acct(65);
@@ -197,22 +197,22 @@ SELECT fx.emp(60, 60); SELECT fx.emp(61, 61); SELECT fx.emp(63, 63); SELECT fx.e
 SELECT fx.go(60, 'deceased'); SELECT fx.go(61, 'deceased'); SELECT fx.go(63, 'resigned'); SELECT fx.go(64, 'deceased'); SELECT fx.go(65, 'deceased');
 SELECT fx.go(60, 'on_duty'); SELECT fx.go(61, 'on_duty'); SELECT fx.go(64, 'on_duty'); SELECT fx.go(65, 'on_duty');
 UPDATE public.profiles SET status = 'inactive' WHERE id = fx.a(62);
-${assert(`fx.btn(93, 60, 60) = 'forbidden'`, 'button deny: a guard')}
-${assert(`fx.btn(94, 60, 60) = 'forbidden'`, 'button deny: a deactivated admin')}
-${assert(`fx.btn(92, 60, 60) = 'forbidden/human_resources'`, 'button deny: an admin without the HR edit right')}
-${assert(`fx.btn(91, 63, 63) = 'employee_inactive'`, 'button deny: a terminal employee')}
-${assert(`fx.btn(91, 62, 60) = 'not_linked'`, 'button deny: a login not linked to this employee')}
-${assert(`fx.btn(91, 61, 61, '{guard,admin}') = 'forbidden/admin_account'`, 'button deny: a plain admin on an admin-tier login')}
-${assert(`fx.btn(90, 60, 60, '{guard,admin}') = 'forbidden/roles'`, 'button deny: granting an admin role the login did not have')}
-${assert(`fx.btn(91, 60, 60, '{guard}', '{"employee_status":"for_interview"}') = 'changed/employee_status'`, 'button deny: stale employee status')}
-${assert(`fx.btn(91, 60, 60, '{guard}', '{"employee_type":"supervisor"}') = 'changed/employee_type'`, 'button deny: stale employee type')}
-${assert(`fx.btn(91, 60, 60, '{guard}', '{"profile_roles":["guard","supervisor"]}') = 'changed/profile_roles'`, 'button deny: stale roles')}
+${assert(`fx.btn(93, 60, 60) = 'forbidden'`, 'button leaves it off: a guard')}
+${assert(`fx.btn(94, 60, 60) = 'forbidden'`, 'button leaves it off: a deactivated admin')}
+${assert(`fx.btn(92, 60, 60) = 'forbidden/human_resources'`, 'button leaves it off: an admin without the HR edit right')}
+${assert(`fx.btn(91, 63, 63) = 'employee_inactive'`, 'button leaves it off: a terminal employee')}
+${assert(`fx.btn(91, 62, 60) = 'not_linked'`, 'button leaves it off: a login not linked to this employee')}
+${assert(`fx.btn(91, 61, 61, '{guard,admin}') = 'forbidden/admin_account'`, 'button leaves it off: a plain admin on an admin-tier login')}
+${assert(`fx.btn(90, 60, 60, '{guard,admin}') = 'forbidden/roles'`, 'button leaves it off: granting an admin role the login did not have')}
+${assert(`fx.btn(91, 60, 60, '{guard}', '{"employee_status":"for_interview"}') = 'changed/employee_status'`, 'button leaves it off: stale employee status')}
+${assert(`fx.btn(91, 60, 60, '{guard}', '{"employee_type":"supervisor"}') = 'changed/employee_type'`, 'button leaves it off: stale employee type')}
+${assert(`fx.btn(91, 60, 60, '{guard}', '{"profile_roles":["guard","supervisor"]}') = 'changed/profile_roles'`, 'button leaves it off: stale roles')}
 UPDATE auth.users SET confirmation_sent_at = now(), encrypted_password = 'synthetic' WHERE id = fx.a(64);
 UPDATE auth.users SET email = '' WHERE id = fx.a(65);
-${assert(`fx.btn(91, 64, 64) = 'refused/self_signup'`, 'button deny: an unsafe login is a refused status, not an exception')}
-${assert(`fx.btn(91, 65, 65) = 'refused/unverified'`, 'button deny: an unverifiable login is a refused status, not an exception')}
-${assert(`(SELECT count(*) FROM public.profiles WHERE id IN (fx.a(60), fx.a(61), fx.a(62), fx.a(63), fx.a(64), fx.a(65)) AND status = 'inactive') = 6`, 'button deny: every refused login stays off')}
-${assert(`(SELECT count(*) FROM public.audit_log WHERE action = 'user.login.turned_on') = 0`, 'button deny: nothing is audited as turned on')}`,
+${assert(`fx.btn(91, 64, 64) = 'refused/self_signup'`, 'button leaves it off: an unconfirmed login is a refused status, not an exception')}
+${assert(`fx.btn(91, 65, 65) = 'refused/unverified'`, 'button leaves it off: an unverifiable login is a refused status, not an exception')}
+${assert(`(SELECT count(*) FROM public.profiles WHERE id IN (fx.a(60), fx.a(61), fx.a(62), fx.a(63), fx.a(64), fx.a(65)) AND status = 'inactive') = 6`, 'button leaves it off: every refused login stays off')}
+${assert(`(SELECT count(*) FROM public.audit_log WHERE action = 'user.login.turned_on') = 0`, 'button leaves it off: nothing is audited as turned on')}`,
       expect: 'pass' },
 
     // deceased EVER, not only as the previous status: a return in steps must not turn the login on
@@ -233,7 +233,7 @@ ${assert(`fx.pstatus(71) = 'inactive' AND fx.nlog('user.login.restored', 71) = 0
 ${assert(`fx.btn(91, 71, 71) = 'ok' AND fx.pstatus(71) = 'active'`, 'ever deceased: the button must still work')}`,
       expect: 'pass' },
 
-    { name: 'BUTTON deny: a login a departed record also holds (as alias or primary), until it is unlinked there',
+    { name: 'BUTTON leaves it off: a login a departed record also holds (as alias or primary), until it is unlinked there',
       check: `
 ${actors}
 SELECT fx.acct(72); SELECT fx.acct(73); SELECT fx.acct(74);
@@ -241,9 +241,9 @@ SELECT fx.emp(72, 72); SELECT fx.emp(73, 73); UPDATE public.employees SET linked
 SELECT fx.emp(74, 74); SELECT fx.emp(75, 74);
 SELECT fx.go(73, 'resigned'); SELECT fx.go(72, 'resigned'); SELECT fx.go(72, 'on_duty');
 SELECT fx.go(75, 'deceased'); SELECT fx.go(74, 'resigned'); SELECT fx.go(74, 'on_duty');
-${assert(`fx.btn(91, 72, 72) = 'refused/departed_holder'`, 'button deny: a departed record holds the login as an alias')}
-${assert(`fx.btn(91, 74, 74) = 'refused/departed_holder'`, 'button deny: a departed record holds the login as its primary')}
-${assert(`fx.pstatus(72) = 'inactive' AND fx.pstatus(74) = 'inactive' AND (SELECT count(*) FROM public.audit_log WHERE action = 'user.login.turned_on') = 0`, 'button deny: a refused click changes and audits nothing')}
+${assert(`fx.btn(91, 72, 72) = 'refused/departed_holder'`, 'button leaves it off: a departed record holds the login as an alias')}
+${assert(`fx.btn(91, 74, 74) = 'refused/departed_holder'`, 'button leaves it off: a departed record holds the login as its primary')}
+${assert(`fx.pstatus(72) = 'inactive' AND fx.pstatus(74) = 'inactive' AND (SELECT count(*) FROM public.audit_log WHERE action = 'user.login.turned_on') = 0`, 'button leaves it off: a refused click changes and audits nothing')}
 UPDATE public.employees SET linked_user_ids = '{}' WHERE id = fx.e(73);
 ${assert(`fx.btn(91, 72, 72) = 'ok' AND fx.pstatus(72) = 'active'`, 'button allow: once unlinked from the departed record')}`,
       expect: 'pass' },

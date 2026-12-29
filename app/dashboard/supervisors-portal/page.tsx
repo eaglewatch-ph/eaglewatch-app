@@ -1,3 +1,4 @@
+import { Suspense } from 'react'
 import Link from 'next/link'
 import { requireSupervisorOrAdminPage } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
@@ -8,6 +9,8 @@ import { RoleHomeHeader } from '@/components/dashboard/role-home/RoleHomeHeader'
 import { RoleHomeGrid } from '@/components/dashboard/role-home/RoleHomeGrid'
 import type { RoleHomeContext } from '@/lib/dashboard/role-home/types'
 import { TAP_ALWAYS } from '@/lib/ui/tap-target'
+import { getCurrentUserRoles } from '@/lib/settings/get-display-prefs'
+import { ReasonsToFile } from '@/components/seven-day/ReasonsToFile'
 
 export const metadata = { title: 'Supervisors Portal' }
 
@@ -45,10 +48,18 @@ export default async function SupervisorsPortalHome({
     )
   }
 
+  // A head SA can have open 7th-day reasons with no detachment of their own, so the no-scope view shows them too.
+  const reasonsToFile = (
+    <Suspense fallback={null}>
+      <ReasonsToFile roles={(await getCurrentUserRoles()) as string[]} />
+    </Suspense>
+  )
+
   if (scopeIds.length === 0) {
     return (
       <div className="mx-auto w-full max-w-2xl p-4 sm:p-6 space-y-4">
         <h1 className="text-lg font-bold text-gray-900">At a glance</h1>
+        {reasonsToFile}
         <Panel
           title="No detachments in scope"
           body="You don't currently have any assigned detachments to summarize."
@@ -90,6 +101,8 @@ export default async function SupervisorsPortalHome({
   return (
     <div className="mx-auto w-full max-w-2xl p-4 sm:p-6 space-y-4">
       <RoleHomeHeader name={displayName} roleLabel="Supervisor" />
+
+      {reasonsToFile}
 
       <Link
         href="/dashboard/supervisors-portal/guide"

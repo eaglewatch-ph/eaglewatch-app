@@ -155,29 +155,31 @@ export function suggestDqFix(item: DqItem, ev: StoreEvidence, ctx: SuggestCtx): 
     }),
   })
   const clearWindow: FixOption = {
-    action: 'clear_window', label: `Remove the ${shift} window`, shift, section: 'master-lists',
+    action: 'clear_window', label: `Remove the ${shift} shift times`, shift, section: 'master-lists',
     expected: { start: hm(ev.window[shift].start), end: hm(ev.window[shift].end) },
   }
   const openLink: FixOption = { action: 'open_link', label: 'Open the store page', shift, section: 'clients', href: detachmentHref(item.detId) }
 
+  // A night post on a day-only client: the backfill rejects night times there, so a fill primary could never succeed.
+  // The only real fix is to file the reduction.
+  const removeNightPost = (): DqFix => ({
+    ...base,
+    primary: fileIdof('decrease', 'This client has no night shift — file a reduction'),
+    alternatives: [],
+    evidence: [...evidence, 'day-only client'], warnings, saNote,
+  })
+
   switch (item.kind) {
+    case 'night_idof_dayonly':
+      return removeNightPost()
     case 'idof_no_window': {
-      // A night item on a day-only client: the backfill rejects night windows there, so a
-      // fill primary could never succeed. The only real fix is to file the reduction.
-      if (shift === 'night' && ctx.dayOnly) {
-        return {
-          ...base,
-          primary: fileIdof('decrease', 'This client has no night shift — file a reduction'),
-          alternatives: [],
-          evidence: [...evidence, 'day-only client'], warnings, saNote,
-        }
-      }
+      if (shift === 'night' && ctx.dayOnly) return removeNightPost()
       const window = suggestWindow(shift, ev)
       // Exactly one of start/end set: the backfill only fills fully-blank shifts,
       // so fill_window would be a dead end — send the user to fix it by hand.
       const w = ev.window[shift]
       const halfFilled = !!w.start !== !!w.end
-      if (halfFilled) warnings.push(`The ${shift} window is half-filled (start or end missing) — fix it on the store page.`)
+      if (halfFilled) warnings.push(`The ${shift} shift times are half-filled (start or end missing) — fix them on the store page.`)
       if (ev.shifts[shift].soundoffs45d === 0) {
         warnings.push(`No ${shift} sound-offs in the last ${EVIDENCE_LOOKBACK_DAYS} days — confirm with the SA before scheduling this shift.`)
         saNote = buildSaNote(item.store, shift)
@@ -186,7 +188,7 @@ export function suggestDqFix(item: DqItem, ev: StoreEvidence, ctx: SuggestCtx): 
         ...base,
         primary: halfFilled
           ? openLink
-          : { action: 'fill_window', label: `Add ${shift} window ${window.start}–${window.end}`, shift, section: 'master-lists', window },
+          : { action: 'fill_window', label: `Add ${shift} shift times ${window.start}–${window.end}`, shift, section: 'master-lists', window },
         alternatives: [fileIdof('decrease', `The ${shift} post was cut — file a reduction`)],
         evidence, warnings, saNote,
       }

@@ -140,7 +140,7 @@ describe('suggestDqFix — idof_no_window with a half-filled window', () => {
       shifts: { day: { ...noEv, soundoffs45d: 3, modalStartHour: 6, modalEndHour: 18, lastSoundoffDate: '2026-09-29' }, night: { ...noEv } } })
     const fix = suggestDqFix(item({ detId: 'hf', shift: 'day', kind: 'idof_no_window' }), e, CTX)
     expect(fix.primary).toMatchObject({ action: 'open_link', section: 'clients', href: '/dashboard/admin/clients/detachments/hf' })
-    expect(fix.warnings).toContain('The day window is half-filled (start or end missing) — fix it on the store page.')
+    expect(fix.warnings).toContain('The day shift times are half-filled (start or end missing) — fix them on the store page.')
     expect(fix.alternatives.map((a) => a.action)).toEqual(['file_idof_decrease'])
   })
   it('a fully blank shift still suggests fill_window with no half-filled warning', () => {
@@ -235,7 +235,7 @@ describe('suggestDqFix — other kinds', () => {
     expect(suggestDqFix(i, ev({ detId: 'h' }), { ...CTX, hasDrift: true }).primary.action).toBe('resolve_drift')
     expect(suggestDqFix(i, ev({ detId: 'h' }), CTX).primary).toMatchObject({ action: 'open_link', href: '/dashboard/admin/clients/detachments/h' })
   })
-  it.each(['no_idof', 'night_idof_dayonly', 'nonstandard_hours'] as const)('%s → open_link to the detachment', (kind) => {
+  it.each(['no_idof', 'nonstandard_hours'] as const)('%s → open_link to the detachment', (kind) => {
     expect(suggestDqFix(item({ detId: 'p', shift: 'day', kind }), ev({ detId: 'p' }), CTX).primary)
       .toMatchObject({ action: 'open_link', section: 'clients', href: '/dashboard/admin/clients/detachments/p' })
   })
@@ -260,6 +260,12 @@ describe('suggestDqFix — night idof_no_window on a day-only client', () => {
     expect(fix.alternatives).toEqual([])
     expect([fix.primary, ...fix.alternatives].some((o) => o.action === 'fill_window')).toBe(false)
     expect(fix.evidence).toContain('day-only client')
+  })
+
+  it('the "night post on a day-only client" item offers the same reduction, not just the store page', () => {
+    const fix = suggestDqFix(item({ detId: 'ps', shift: 'night', kind: 'night_idof_dayonly', store: 'PS Store' }), e, { ...CTX, dayOnly: true })
+    expect(fix.primary).toMatchObject({ action: 'file_idof_decrease', label: 'This client has no night shift — file a reduction', shift: 'night' })
+    expect(fix.alternatives).toEqual([])
   })
 
   it('a day shift on a day-only client still gets the normal fill', () => {

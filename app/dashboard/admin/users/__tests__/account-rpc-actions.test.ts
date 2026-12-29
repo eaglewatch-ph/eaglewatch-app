@@ -102,8 +102,9 @@ vi.mock('@/lib/supabase/admin', () => ({
   },
 }))
 
-import { linkEmployeeByGuardCode, deleteUserAccount, bulkDeleteAccounts, resetProfileSetup } from '../actions'
+import { linkEmployeeByGuardCode, deleteUserAccount, bulkDeleteAccounts, resetProfileSetup, turnLoginBackOn } from '../actions'
 import type { UserEditAuth } from '@/lib/auth'
+import type { UserRole } from '@/types/auth'
 
 const ACCT = 'acct-1'
 const rowsOf = (...ids: string[]) => ids.map((id) => ({ id, formSubmittedAt: null }))
@@ -583,5 +584,27 @@ describe('resetProfileSetup', () => {
     mocks.hasAdmin = false
     expect(await resetProfileSetup(ACCT)).toEqual({ error: 'Service-role key not configured on this environment.' })
     expect(mocks.rpc).not.toHaveBeenCalled()
+  })
+})
+
+describe('turnLoginBackOn', () => {
+  const seen = { employeeStatus: 'on_duty', employeeType: 'guard', roles: ['guard', 'supervisor'] as UserRole[] }
+
+  // Catches: a demoted supervisor's login coming back with supervisor access because the old roles were sent on.
+  it('sends the roles of the current employee type, keeping admin roles, with the snapshot the admin saw', async () => {
+    mocks.gate.mockResolvedValue(gateResult({ targetRoles: ['guard', 'supervisor', 'discipline_officer'], targetStatus: 'inactive' }))
+    mocks.rpc.mockResolvedValue({ data: { status: 'ok' }, error: null })
+    expect(await turnLoginBackOn(ACCT, 'emp-1', seen)).toEqual({ ok: true, data: { roles: ['guard', 'discipline_officer'] } })
+    expect(lastRpc()[0]).toBe('turn_login_back_on')
+    expect(args()).toMatchObject({
+      p_actor_id: 'admin-1', p_account_id: ACCT, p_employee_id: 'emp-1', p_new_roles: ['guard', 'discipline_officer'],
+      p_expect: { employee_status: 'on_duty', employee_type: 'guard', profile_roles: ['guard', 'supervisor'] },
+    })
+  })
+
+  // Catches: the raw PostgREST "could not find the function" text reaching the screen between the deploy and the owner's apply.
+  it('a database without the function yet gets a fixed "not available" sentence', async () => {
+    mocks.rpc.mockResolvedValue({ data: null, error: { code: 'PGRST202', message: 'Could not find the function' } })
+    expect(await turnLoginBackOn(ACCT, 'emp-1', seen)).toEqual({ error: 'Turning a login back on is not available yet. Try again later.' })
   })
 })

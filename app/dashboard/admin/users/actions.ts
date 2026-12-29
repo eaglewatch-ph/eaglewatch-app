@@ -4,7 +4,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient, hasAdminClient } from '@/lib/supabase/admin'
 import { requireAdmin, requireUserEditPermission, authorizeUserEdit, type UserEditAuth } from '@/lib/auth'
 import type { UserRole, OperationalRole } from '@/types/auth'
-import { ROLES, withPreservedRbacRoles, isAdminRole } from '@/lib/roles'
+import { ROLES, withPreservedRbacRoles, isAdminRole, computeRolesForEmployeeType } from '@/lib/roles'
 import { fetchSupervisorTitles } from '@/lib/employees/link-defaults'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { resolveLinkOutcome, type LinkEmployeeFields, type LinkOutcome } from '@/lib/employees/link-outcome'
@@ -505,19 +505,87 @@ export async function linkEmployeeByGuardCode(
       // #2598: a login the app cannot prove who holds (the database wrote nothing). The marker has three arms (see self-signup-refusal-text.ts):
       // read the login to tell the admin the true one (#2929); a failed lookup gets the general sentence.
       if (result.detail !== 'self_signup') return { error: LINK_FAILED_TEXT }
-      let login: LoginFacts | null = null
-      try {
-        const { data } = await adminClient.auth.admin.getUserById(userId)
-        login = (data?.user as LoginFacts | null | undefined) ?? null
-      } catch {
-        login = null
-      }
-      return { error: selfSignupRefusalText(login) }
+      return { error: await selfSignupText(userId) }
     }
     case 'email_conflict':
       return { error: "This login's email address is already on another employee record. Remove it there first, then link." }
     default:
       return { error: LINK_FAILED_TEXT }
+  }
+}
+
+// The true sentence for a 'self_signup' refusal needs the Auth login; a failed lookup gets the general one.
+async function selfSignupText(userId: string): Promise<string> {
+  try {
+    const { data } = await createAdminClient().auth.admin.getUserById(userId)
+    return selfSignupRefusalText((data?.user as LoginFacts | null | undefined) ?? null)
+  } catch {
+    return selfSignupRefusalText(null)
+  }
+}
+
+const TURN_ON_UNAVAILABLE_TEXT = 'Turning a login back on is not available yet. Try again later.'
+const TURN_ON_FAILED_TEXT = "Couldn't turn the login on. Refresh the page and try again."
+const TURN_ON_FORBIDDEN_TEXT = 'You do not have permission to turn this login on.'
+
+/** What the admin's screen showed; the database step refuses when any of it has changed. */
+export type TurnLoginOnSeen = { employeeStatus: string; employeeType: string; roles: UserRole[] }
+
+// The profile card's button for a returned employee whose login stayed off at rehire (turn_login_back_on, 20270316100000: it
+// re-checks the admin, the employee, the link and the screen's snapshot under row locks, and writes the audit row itself). The
+// roles are the ones for the employee's current type, computed here as the link does.
+export async function turnLoginBackOn(
+  userId: string,
+  employeeId: string,
+  seen: TurnLoginOnSeen,
+): Promise<{ ok: true; data: { roles: UserRole[] } } | { error: string }> {
+  let auth: UserEditAuth
+  try {
+    auth = await authorizeUserEdit(userId)
+  } catch (e) {
+    if (isNextRedirect(e)) throw e
+    return { error: e instanceof Error ? e.message : 'Forbidden' }
+  }
+  if (!canEditSection(await getAdminAccess(), 'human-resources')) return { error: TURN_ON_FORBIDDEN_TEXT }
+  if (!auth.targetFound || !auth.targetRoles) return { error: 'Account no longer exists. Refresh the page.' }
+  if (!hasAdminClient()) return { error: 'Service-role key not configured on this environment.' }
+
+  const roles = withPreservedRbacRoles(auth.targetRoles as UserRole[], computeRolesForEmployeeType(seen.employeeType))
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data: res, error: rpcErr } = await (createAdminClient() as any).rpc('turn_login_back_on', {
+    p_actor_id: auth.actorId,
+    p_account_id: userId,
+    p_employee_id: employeeId,
+    p_new_roles: roles,
+    p_expect: { employee_status: seen.employeeStatus, employee_type: seen.employeeType, profile_roles: seen.roles },
+  })
+  if (rpcErr) {
+    // The code ships before the owner applies the migration: PostgREST / Postgres then know no such function.
+    if (rpcErr.code === 'PGRST202' || rpcErr.code === '42883') return { error: TURN_ON_UNAVAILABLE_TEXT }
+    return { error: rpcErr.code === '40P01' ? RETRY_TEXT : TURN_ON_FAILED_TEXT }
+  }
+
+  const result = (res ?? {}) as { status?: string; detail?: string | null }
+  switch (result.status) {
+    case 'ok':
+      // No revalidatePath: the caller router.refresh()es (one render per click).
+      return { ok: true, data: { roles } }
+    case 'forbidden':
+      return { error: TURN_ON_FORBIDDEN_TEXT }
+    case 'not_found':
+      return { error: result.detail === 'employee' ? 'Employee no longer exists. Refresh the page.' : 'Account no longer exists. Refresh the page.' }
+    case 'employee_inactive':
+      return { error: 'This employee is not active, so the login stays off. Refresh the page.' }
+    case 'not_linked':
+      return { error: 'This login is no longer linked to this employee. Refresh the page.' }
+    case 'not_off':
+      return { error: 'This login is no longer off. Refresh the page.' }
+    case 'changed':
+      return { error: 'This account or employee changed since you opened the page. Refresh and try again.' }
+    case 'refused':
+      return { error: result.detail === 'self_signup' ? await selfSignupText(userId) : 'This login could not be verified, so it stays off. Try again.' }
+    default:
+      return { error: TURN_ON_FAILED_TEXT }
   }
 }
 

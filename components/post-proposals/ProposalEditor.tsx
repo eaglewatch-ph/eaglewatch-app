@@ -15,7 +15,7 @@
 // other 133 rows when one is edited.
 'use client'
 
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -36,7 +36,7 @@ import { hasPermanentAuthorisation, permanentAuthorisation } from '@/lib/post-pr
 import { draftToMatchIdof } from '@/lib/post-proposals/match'
 import { saveProposalDraft, submitProposal, withdrawProposal, reopenFromRejected } from '@/lib/post-proposals/actions'
 import {
-  editorActions, editorReducer, initialEditorState, sameSavedContent,
+  editorActions, editorReducer, initialEditorState, itemToFields, sameSavedContent,
   type EditorAction, type EditorState,
 } from './editor-state'
 import { ProposalStatusPill } from './ProposalStatusPill'
@@ -75,24 +75,6 @@ export type ProposalEditorProps = {
   requestReadFailed?: boolean
   /** The signed-in user's id. A lost-response recovery adopts a FIRST save's draft only when this user proposed it; without it, never. */
   currentUserId?: string
-}
-
-/** Mirrors lib/post-proposals/apply-preview.ts's applyItemsToPosts COALESCE
- *  rules exactly — the canonical merge semantics for an op:'update' item
- *  against its live post (five fields fall back to live when null, five
- *  apply unconditionally so a proposal can clear them). */
-function itemToFields(item: ProposalItem, live: LivePost | null): EditableProposalFields {
-  return {
-    post_code: item.post_code ?? live?.post_code ?? '',
-    post_name: item.post_name ?? live?.post_name ?? '',
-    shift_filter: item.shift_filter ?? live?.shift_filter ?? 'DS',
-    days_active: item.days_active ?? live?.days_active ?? [],
-    post_type: item.post_type ?? live?.post_type ?? 'permanent',
-    command_role: item.command_role,
-    ds_start: item.ds_start, ds_end: item.ds_end, ns_start: item.ns_start, ns_end: item.ns_end,
-    area_id: item.area_id, area_name: item.area_name,
-    note: item.note,
-  }
 }
 
 /** Builds the merged live+proposal row list, reusing the previous render's
@@ -366,6 +348,16 @@ export function ProposalEditor(props: ProposalEditorProps) {
     }
     dispatch(editorActions.seed(items))
   }
+
+  // The first new row of a duplicate is scrolled to and ringed once it is on screen.
+  const [newRowKey, setNewRowKey] = useState<string | null>(null)
+  useEffect(() => { if (newRowKey) scrollToRow(newRowKey) }, [newRowKey])
+  const duplicateRows = useCallback((keys: string[]) => {
+    const action = editorActions.duplicate(keys)
+    dispatch(action)
+    setNewRowKey(action.newKeys[0] ?? null)
+  }, [])
+  const duplicateRow = useCallback((key: string) => duplicateRows([key]), [duplicateRows])
 
   function handlePasteAccept(items: ProposalItem[]) {
     dispatch(editorActions.pasteAccept(items))
@@ -683,7 +675,7 @@ export function ProposalEditor(props: ProposalEditorProps) {
           </thead>
           <tbody>
             {rows.map(row => (
-              <ProposalRow key={row.clientKey} row={row} areas={areas} dutyWindows={dutyWindows} readOnly={readOnly || controlsLocked} dispatch={dispatch} />
+              <ProposalRow key={row.clientKey} row={row} areas={areas} dutyWindows={dutyWindows} readOnly={readOnly || controlsLocked} dispatch={dispatch} onDuplicate={duplicateRow} />
             ))}
           </tbody>
         </table>
@@ -691,7 +683,7 @@ export function ProposalEditor(props: ProposalEditorProps) {
 
       <ul className="space-y-2 pb-16 md:hidden">
         {rows.map(row => (
-          <ProposalCard key={row.clientKey} row={row} areas={areas} dutyWindows={dutyWindows} readOnly={readOnly || controlsLocked} dispatch={dispatch} />
+          <ProposalCard key={row.clientKey} row={row} areas={areas} dutyWindows={dutyWindows} readOnly={readOnly || controlsLocked} dispatch={dispatch} onDuplicate={duplicateRow} />
         ))}
       </ul>
 

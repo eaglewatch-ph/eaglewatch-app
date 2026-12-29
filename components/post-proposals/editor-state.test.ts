@@ -23,6 +23,14 @@ function dispatch(state: EditorState, live: LivePost[], action: EditorAction): E
 }
 
 describe('editorReducer', () => {
+  // The database's unique code rule counts deactivated posts, so a copy taking one is refused at approval.
+  it('duplicate takes the next code no post of the site holds, deactivated ones included, without the command role', () => {
+    const posts = [live({ id: 'p6', post_code: 'DS-6', command_role: 'dc' }), live({ id: 'p7', post_code: 'DS-7', is_active: false })]
+    const once = dispatch(initialEditorState, posts, editorActions.duplicate(['p6']))
+    const twice = dispatch(once, posts, editorActions.duplicate(['p6']))
+    expect(twice.items.map(i => [i.op, i.post_code, i.command_role])).toEqual([['create', 'DS-8', null], ['create', 'DS-9', null]])
+  })
+
   // The hidden pair would still be saved and applied to the post.
   it('a shift change clears the other shift hours', () => {
     const p1 = live({ id: 'p1', shift_filter: 'BOTH', ds_start: '07:00', ds_end: '19:00', ns_start: '19:00', ns_end: '07:00' })

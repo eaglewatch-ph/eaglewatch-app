@@ -12,6 +12,7 @@
 // present.
 import type { LivePost, Proposal, ProposalItem } from '@/lib/post-proposals/types'
 import { EDITABLE_KEYS, liveFieldSnapshot, type EditableProposalFields } from '@/lib/post-proposals/fields'
+import { nextPostCode } from '@/lib/post-proposals/seed'
 
 export type EditorState = { items: ProposalItem[]; dirty: boolean }
 
@@ -27,6 +28,7 @@ export type EditorAction =
   | { type: 'addRow' }
   | { type: 'editRow'; clientKey: string; patch: Partial<EditableProposalFields> }
   | { type: 'removeRow'; clientKey: string }
+  | { type: 'duplicate'; keys: string[]; newKeys: string[] }
   | { type: 'markDeactivate'; clientKey: string; note: string }
   | { type: 'seed'; items: ProposalItem[] }
   | { type: 'pasteAccept'; items: ProposalItem[] }
@@ -39,6 +41,8 @@ export const editorActions = {
   addRow: (): EditorAction => ({ type: 'addRow' }),
   editRow: (clientKey: string, patch: Partial<EditableProposalFields>): EditorAction => ({ type: 'editRow', clientKey, patch }),
   removeRow: (clientKey: string): EditorAction => ({ type: 'removeRow', clientKey }),
+  /** The new rows' keys are minted here, so the caller can find the rows afterwards and the reducer stays pure. */
+  duplicate: (keys: string[]): Extract<EditorAction, { type: 'duplicate' }> => ({ type: 'duplicate', keys, newKeys: keys.map(() => `new:${genClientKey()}`) }),
   markDeactivate: (clientKey: string, note: string): EditorAction => ({ type: 'markDeactivate', clientKey, note }),
   seed: (items: ProposalItem[]): EditorAction => ({ type: 'seed', items }),
   pasteAccept: (items: ProposalItem[]): EditorAction => ({ type: 'pasteAccept', items }),
@@ -50,6 +54,24 @@ export const editorActions = {
 // ---------------------------------------------------------------------
 // Field snapshots
 // ---------------------------------------------------------------------
+
+/** Mirrors lib/post-proposals/apply-preview.ts's applyItemsToPosts COALESCE
+ *  rules exactly — the canonical merge semantics for an op:'update' item
+ *  against its live post (five fields fall back to live when null, five
+ *  apply unconditionally so a proposal can clear them). */
+export function itemToFields(item: ProposalItem, live: LivePost | null): EditableProposalFields {
+  return {
+    post_code: item.post_code ?? live?.post_code ?? '',
+    post_name: item.post_name ?? live?.post_name ?? '',
+    shift_filter: item.shift_filter ?? live?.shift_filter ?? 'DS',
+    days_active: item.days_active ?? live?.days_active ?? [],
+    post_type: item.post_type ?? live?.post_type ?? 'permanent',
+    command_role: item.command_role,
+    ds_start: item.ds_start, ds_end: item.ds_end, ns_start: item.ns_start, ns_end: item.ns_end,
+    area_id: item.area_id, area_name: item.area_name,
+    note: item.note,
+  }
+}
 
 function itemFieldSnapshot(item: ProposalItem): EditableProposalFields {
   return {
@@ -204,6 +226,24 @@ function handleEditRow(
   return addItem(state, newItem)
 }
 
+/** A new post per key with the same fields: no command role (one per site), no note, the next free code. A post being
+ *  deactivated is not copied. */
+function handleDuplicate(state: EditorState, live: LivePost[], keys: string[], newKeys: string[]): EditorState {
+  const taken = [...live.map(p => p.post_code), ...state.items.map(i => i.post_code ?? '')]
+  return keys.reduce((next, key, n) => {
+    const item = state.items.find(i => i.clientKey === key) ?? null
+    const liveP = live.find(p => p.id === key) ?? null
+    if (item?.op === 'deactivate' || (!item && !liveP)) return next
+    const fields = item ? itemToFields(item, liveP) : liveFieldSnapshot(liveP!)
+    const post_code = nextPostCode(fields.post_code, taken)
+    taken.push(post_code)
+    return addItem(next, clearOtherShiftHours({
+      ...fields, post_code, command_role: null, note: null,
+      clientKey: newKeys[n], op: 'create' as const, post_id: null, expected_updated_at: null, sort_order: nextSortOrder(next.items),
+    }))
+  }, state)
+}
+
 /** A `create` row disappears entirely; an `update` or `deactivate` row
  *  reverts to its live values by simply dropping its item — with no item for
  *  that post_id, the post is unchanged on the live table again. */
@@ -321,6 +361,8 @@ export function editorReducer(state: EditorState, action: EditorAction, live: Li
       return { ...handleEditRow(state, live, action.clientKey, action.patch), dirty: true }
     case 'removeRow':
       return { ...handleRemoveRow(state, action.clientKey), dirty: true }
+    case 'duplicate':
+      return { ...handleDuplicate(state, live, action.keys, action.newKeys), dirty: true }
     case 'markDeactivate':
       return { ...handleMarkDeactivate(state, live, action.clientKey, action.note), dirty: true }
     case 'seed':

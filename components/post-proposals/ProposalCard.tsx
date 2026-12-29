@@ -23,9 +23,10 @@ export type ProposalCardProps = {
   dutyWindows: DetachmentDutyWindows
   readOnly: boolean
   dispatch: Dispatch<EditorAction>
+  onDuplicate: (clientKey: string) => void
 }
 
-function ProposalCardImpl({ row, areas, dutyWindows, readOnly, dispatch }: ProposalCardProps) {
+function ProposalCardImpl({ row, areas, dutyWindows, readOnly, dispatch, onDuplicate }: ProposalCardProps) {
   const [expanded, setExpanded] = useState(false)
   const f = row.fields
   const locked = readOnly || row.kind === 'deactivate'
@@ -151,7 +152,12 @@ function ProposalCardImpl({ row, areas, dutyWindows, readOnly, dispatch }: Propo
           </div>
 
           {!readOnly && (
-            <div className="flex items-center justify-end gap-2 border-t border-zinc-100 pt-2">
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-zinc-100 pt-2">
+              {row.kind !== 'deactivate' && (
+                <button type="button" onClick={() => onDuplicate(row.clientKey)} className={cn(TAP_MD, 'rounded px-2 py-1 text-xs font-medium text-zinc-600 hover:bg-zinc-100')}>
+                  Duplicate
+                </button>
+              )}
               {row.kind === 'update' && (
                 <button type="button" onClick={onRemove} className={cn(TAP_MD, 'rounded px-2 py-1 text-xs font-medium text-zinc-600 hover:bg-zinc-100')}>
                   Revert changes

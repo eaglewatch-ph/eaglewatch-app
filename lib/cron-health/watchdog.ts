@@ -137,7 +137,7 @@ export async function runCronHealthWatchdog(
           // Same episode, still unhealthy: a daily reminder until the job recovers, or is snoozed or muted.
           const nowMs = Date.now()
           if (muted || isSnoozedUntil(kv.get(r.cron.snoozeUntilKey), nowMs)) continue
-          if (!isReminderDue({ verdict: alertVerdict, nowMs, lastAlertAt: kv.get(r.cron.lastAlertAtKey), lastRunAt: r.lastCronAt })) continue
+          if (!isReminderDue({ verdict: alertVerdict, nowMs, lastAlertAt: kv.get(r.cron.lastAlertAtKey), lastRunAt: r.lastCronAt, staleHours: r.staleHours })) continue
           const nowIso = new Date(nowMs).toISOString()
           // Stamp first, send only if it landed: a persistent write problem can never turn this into an hourly resend.
           const { error: stampErr } = await sb.from('app_settings').upsert([

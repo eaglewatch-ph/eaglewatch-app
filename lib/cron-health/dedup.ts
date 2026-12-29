@@ -27,18 +27,21 @@ export function decideAlertAction(
 const REMINDER_AFTER_MS = 23.5 * 3600_000
 
 /** Is the daily reminder of an open episode due? `lastAlertAt` is the last alert or reminder stamp (missing / unreadable = due).
- *  A `failing` job must also have run since that stamp, so a weekly or monthly job does not nag daily about the same old run;
- *  an unknown last run reminds. */
-export function isReminderDue({ verdict, nowMs, lastAlertAt, lastRunAt }: {
+ *  A `failing` job that has not run since that stamp is not reminded while its last run is still inside its `staleHours` window
+ *  (a weekly or monthly job waiting for its next run); past the window it has stopped running and is reminded, because
+ *  `failing` outranks `stale`. An unknown last run reminds. */
+export function isReminderDue({ verdict, nowMs, lastAlertAt, lastRunAt, staleHours }: {
   verdict: AlertState
   nowMs: number
   lastAlertAt: string | undefined
   lastRunAt: string | null
+  staleHours: number
 }): boolean {
   if (verdict === 'ok') return false
   const alertedMs = Date.parse(lastAlertAt ?? '')
   if (!Number.isFinite(alertedMs)) return true
   if (nowMs - alertedMs < REMINDER_AFTER_MS) return false
   // Date.parse of an unknown run is NaN, which is never <= the stamp.
-  return !(verdict === 'failing' && Date.parse(lastRunAt ?? '') <= alertedMs)
+  const ranMs = Date.parse(lastRunAt ?? '')
+  return !(verdict === 'failing' && ranMs <= alertedMs && nowMs - ranMs <= staleHours * 3600_000)
 }

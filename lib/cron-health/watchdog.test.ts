@@ -129,7 +129,7 @@ describe('runCronHealthWatchdog: an unreadable cause holds the episode (#82)', (
     snoozeUntilKey: 'k.snooze', lastAlertAtKey: 'k.lastAlertAt', lastFiredAtKey: 'k.lastFiredAt', firstSeenAtKey: 'k.firstSeen',
   }
   const report = (over: Record<string, unknown>) => ({
-    cron, verdict: 'ok', consecutiveFailures: 0, failStreak: 3, lastError: null, detail: '', partialFailure: null, causeUnreadable: false, ...over,
+    cron, verdict: 'ok', consecutiveFailures: 0, failStreak: 3, lastError: null, detail: '', partialFailure: null, causeUnreadable: false, staleHours: 30, ...over,
   })
   const stuck = report({ verdict: 'failing', partialFailure: { errors: 1, firstSqlstate: 'P0001' } })
   const unreadable = report({ verdict: 'ok', causeUnreadable: true })
@@ -254,9 +254,17 @@ describe('runCronHealthWatchdog: an unreadable cause holds the episode (#82)', (
 
     it('a failing job that has not run since the last alert is not reminded; a stalled one is', async () => {
       openEpisode('failing')
-      expect(await passAt(T0, failing(T0 - 72 * HOUR))).toMatchObject({ reminded: 0 })
+      // a weekly job (8-day window) waiting for its next run
+      const waiting = report({ verdict: 'failing', consecutiveFailures: 3, lastCronAt: iso(T0 - 72 * HOUR), staleHours: 192 })
+      expect(await passAt(T0, waiting)).toMatchObject({ reminded: 0 })
       openEpisode('stale')
       expect(await passAt(T0, report({ verdict: 'stale', lastCronAt: iso(T0 - 72 * HOUR) }))).toMatchObject({ reminded: 1 })
+    })
+
+    // `failing` outranks `stale`, so a dead job never changes verdict: its silence past its own window must still remind.
+    it('a failing job that has stopped running (last run older than its stale window) is reminded', async () => {
+      openEpisode('failing')
+      expect(await passAt(T0, failing(T0 - 72 * HOUR))).toMatchObject({ reminded: 1 })
     })
 
     it('the stamp cannot be written: nothing is sent (no hourly resend) and the job is reported', async () => {

@@ -35,7 +35,7 @@ const ACTOR_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 // token, taken from getClaims() (which verifies the token with the auth server), and only when that token's sub is `actorId`. Never from
 // request input. null outside a request (cron) or for a plain session. A FAILED lookup (auth error or throw) INSIDE a request throws instead: the write
 // would otherwise commit under the impersonated user alone (the backup cookie is browser-controlled, so it cannot be the signal). One lookup per request and actor.
-const verifiedImpersonatorId = cache(async (actorId: string): Promise<string | null> => {
+export const verifiedImpersonatorId = cache(async (actorId: string): Promise<string | null> => {
   try {
     const { createClient: createSessionClient } = await import('@/lib/supabase/server')
     const { data, error } = await (await createSessionClient()).auth.getClaims()

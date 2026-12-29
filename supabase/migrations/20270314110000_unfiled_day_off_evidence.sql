@@ -17,8 +17,8 @@
 --   compute_gds_without_dayoff()                           counts every start except 'unknown' (was: 'rested' only)
 --   seven_day_notify_upcoming()                            one line: every start except 'unknown', so nobody drops out
 --   deployment_stat_daily                                  gds_without_dayoff_4_1 (source app) restated from 2026-04-27
---   get_consecutive_streaks() + get_current_duty_streaks() below the admin tier, `absent` is returned (and filtered on) only when the
---                                                          caller may read the absent row; otherwise NULL. Bodies otherwise as 20261201100300
+--   get_consecutive_streaks() + get_current_duty_streaks() below the admin tier, `absent`, `after_break` and `filing_gap` are all returned (and
+--                                                          filtered on) as one value, `no_duty`. Bodies otherwise as 20261201100300
 --
 -- admin-tier-ok: get_consecutive_streaks — the unchanged page gate (is_active_user() and is_sa_supervisor_or_admin(), 20260908000000) stays; the admin tier is then tested with is_admin_tier() to decide scoping
 -- admin-tier-ok: get_current_duty_streaks — same: unchanged gate, scoping decided by is_admin_tier()
@@ -35,7 +35,7 @@
 --           where s.work_date = d.day and s.duty_streak_days >= 7 and s.streak_bounded)
 --         where d.metric_key = 'gds_without_dayoff_4_1' and d.source = 'app' and d.day >= date '2026-04-27';
 --   4. Re-run the two `create or replace function` statements of 20261201100300_streaks_row_scope.sql (after step 1, so no
---      `absent` value is left to disclose).
+--      stored value is left that they would pass to a caller below the admin tier).
 
 SET LOCAL lock_timeout = '5s';
 
@@ -391,9 +391,9 @@ grant execute on function public.seven_day_notify_upcoming() to service_role;
 
 
 -- ---------------------------------------------------------------------------
--- 5. The two caller-reachable streak RPCs (bodies otherwise as 20261201100300). `absent` says where nothing was: the absent row may sit at
---    another site than the duty row the caller reads, so below the admin tier it is returned only when the dtr_entries row for the day
---    before the run is at a site in the caller's scope, or covered by them on THAT row's date. Otherwise NULL (the plain day count).
+-- 5. The two caller-reachable streak RPCs (bodies otherwise as 20261201100300). The absent row may sit at another site than the duty row the
+--    caller reads, so below the admin tier a blank day and a filed absence read the same: `absent`, `after_break` and `filing_gap` come back as
+--    `no_duty`, wherever the absence was filed. `after_break` too, because after a long break a filed absence takes its place.
 -- ---------------------------------------------------------------------------
 create or replace function public.get_consecutive_streaks(
   p_guard_id uuid default null::uuid,
@@ -432,15 +432,7 @@ begin
     select s.guard_id, s.detachment_id, s.work_date,
            s.duty_streak_days, s.off_streak_days, s.shift,
            s.streak_bounded,
-           -- nested so the absent row is looked up for `absent` values only
-           case when s.streak_start_evidence = 'absent' and v_scoped then
-                  case when exists (
-                         select 1 from public.dtr_entries r
-                          where r.guard_id = s.guard_id and r.work_date = s.work_date - s.duty_streak_days::int and r.status = 'absent'
-                            and (r.detachment_id = any(v_scope)
-                                 or exists (select 1 from unnest(v_cov_d, v_cov_f, v_cov_u) as c(d, f, u)
-                                             where c.d = r.detachment_id and r.work_date between c.f and c.u)))
-                       then 'absent' end
+           case when v_scoped and s.streak_start_evidence in ('absent', 'after_break', 'filing_gap') then 'no_duty'
                 else s.streak_start_evidence end
     from public.v_dtr_consecutive_streaks s
     where (not v_scoped or s.detachment_id = any(v_scope)
@@ -490,14 +482,7 @@ begin
     from public.v_dtr_duty_streak_current d
     -- what this caller may be told; p_evidence_in filters on this, never on the stored value
     cross join lateral (select
-           case when d.streak_start_evidence = 'absent' and v_scoped then
-                  case when exists (
-                         select 1 from public.dtr_entries r
-                          where r.guard_id = d.guard_id and r.work_date = d.latest_work_date - d.current_duty_streak::int and r.status = 'absent'
-                            and (r.detachment_id = any(v_scope)
-                                 or exists (select 1 from unnest(v_cov_d, v_cov_f, v_cov_u) as c(cd, cf, cu)
-                                             where c.cd = r.detachment_id and r.work_date between c.cf and c.cu)))
-                       then 'absent' end
+           case when v_scoped and d.streak_start_evidence in ('absent', 'after_break', 'filing_gap') then 'no_duty'
                 else d.streak_start_evidence end as evidence) p
     where (not v_scoped or d.detachment_id = any(v_scope)
            or exists (select 1 from unnest(v_cov_d, v_cov_f, v_cov_u) as w(cd, cf, cu)

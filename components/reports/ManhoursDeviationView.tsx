@@ -385,7 +385,7 @@ export default function ManhoursDeviationView({
               label="Short hours"
               value={totalGap.shortHrs.toFixed(1)}
               tone={hasHrs(totalGap.shortHrs) ? 'red' : undefined}
-              sub={hasHrs(totalGap.noEndReportHrs) ? `incl. ${totalGap.noEndReportHrs.toFixed(1)} hrs with no end report` : undefined}
+              sub={hasHrs(totalGap.noEndReportHrs) ? `incl. ${totalGap.noEndReportHrs.toFixed(1)} hrs on shifts missing an end report` : undefined}
             />
             <StatCard label="Extra hours" value={totalGap.extraHrs.toFixed(1)} tone={hasHrs(totalGap.extraHrs) ? 'green' : undefined} />
           </div>

@@ -2,6 +2,7 @@
 // shift, so one never cancels the other, and "nothing filed" stays separate from "filed short".
 import { describe, it, expect } from 'vitest'
 import { countedDates, storeShiftHours } from '@/lib/deviations/shift-hours'
+import { deriveDeviationFlag } from '@/lib/deviations/home-summary'
 
 const DOW = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
 /** 1 DS × 12h and 1 NS × 12h every day. */
@@ -16,13 +17,15 @@ describe('storeShiftHours — the breakdown', () => {
       // DS: nothing on the 14th, double on the 15th, filed without an end report on the 16th.
       { work_date: '2026-09-15', shift: 'DS', hours_rendered: 12 },
       { work_date: '2026-09-15', shift: 'day', hours_rendered: '12' },
-      { work_date: '2026-09-16', shift: 'DS', hours_rendered: null },
-      // NS: 8 of 12 on the 14th, nothing afterwards. A row with no shift belongs to no cell.
+      { work_date: '2026-09-16', shift: 'DS', hours_rendered: null, status: 'present', time_in: '2026-09-15T23:00:00Z' },
+      // NS: 8 of 12 on the 14th, a leave with no hours on the 15th (short, not a missing end report), nothing on the 16th.
+      // A row with no shift belongs to no cell.
+      { work_date: '2026-09-15', shift: 'NS', hours_rendered: null, status: 'leave', time_in: '2026-09-15T11:00:00Z' },
       { work_date: '2026-09-14', shift: 'NS', hours_rendered: 8 },
       { work_date: '2026-09-15', shift: null, hours_rendered: 12 },
     ])
     expect(h.dsGap).toEqual({ noRecordHrs: 12, shortHrs: 12, noEndReportHrs: 12, extraHrs: 12 })
-    expect(h.nsGap).toEqual({ noRecordHrs: 24, shortHrs: 4, noEndReportHrs: 0, extraHrs: 0 })
+    expect(h.nsGap).toEqual({ noRecordHrs: 12, shortHrs: 16, noEndReportHrs: 0, extraHrs: 0 })
     expect([h.dsActualHrs, h.nsActualHrs]).toEqual([24, 8])
     for (const [gap, actual, auth, temp] of [
       [h.dsGap, h.dsActualHrs, h.dsAuthHrs, h.dsTempHrs],
@@ -30,5 +33,13 @@ describe('storeShiftHours — the breakdown', () => {
     ] as const) {
       expect(gap.extraHrs - gap.shortHrs - gap.noRecordHrs).toBeCloseTo(actual - (auth + temp))
     }
+  })
+
+  it('quarter-hour temporary authorization worked exactly is neither a gap nor a deviation', () => {
+    const h = storeShiftHours([], [{ ...LINE, hours_per_day: 8.25, mon_ns_count: 0 }], countedDates('2026-09-14', '2026-09-14'), () => true, [
+      { work_date: '2026-09-14', shift: 'DS', hours_rendered: 8.25, status: 'present', time_in: '2026-09-13T23:00:00Z' },
+    ])
+    expect(h.dsGap).toEqual({ noRecordHrs: 0, shortHrs: 0, noEndReportHrs: 0, extraHrs: 0 })
+    expect(deriveDeviationFlag([h]).hasDeviation).toBe(false)
   })
 })

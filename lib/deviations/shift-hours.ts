@@ -11,7 +11,8 @@ export type ShiftGap = {
   noRecordHrs: number
   /** Filed, but less than authorized. */
   shortHrs: number
-  /** The part of shortHrs on shifts with a row that has no hours yet (no end report). Already inside shortHrs. */
+  /** The part of shortHrs on shifts where a duty is still open (present, timed in, no hours yet: no end report). It is the
+   *  shortfall of the whole shift, not of that one guard. Already inside shortHrs. */
   noEndReportHrs: number
   /** Worked above the authorization. */
   extraHrs: number
@@ -29,7 +30,13 @@ export type IdofLine = {
 }
 
 /** A dtr_entries row of one store. */
-export type DutyRow = { work_date: string; shift: string | null; hours_rendered: number | string | null }
+export type DutyRow = {
+  work_date: string
+  shift: string | null
+  status: string | null
+  time_in: string | null
+  hours_rendered: number | string | null
+}
 
 export type StoreShiftHours = {
   dsAuthHrs: number
@@ -87,8 +94,9 @@ export function storeShiftHours(
     if (shift === null) continue
     const key = `${r.work_date}|${shift}`
     const cell = cells.get(key) ?? { hrs: 0, open: false }
-    if (r.hours_rendered == null) cell.open = true
-    else cell.hrs += Number(r.hours_rendered)
+    // An absence / leave / day-off row has no hours either: only a present guard who timed in still owes an end report.
+    if (r.hours_rendered != null) cell.hrs += Number(r.hours_rendered)
+    else if (r.status === 'present' && r.time_in) cell.open = true
     cells.set(key, cell)
   }
 
@@ -134,8 +142,9 @@ export function storeShiftHours(
   return {
     dsAuthHrs: ds.auth,
     nsAuthHrs: ns.auth,
-    dsTempHrs: Math.round(ds.temp * 10) / 10,
-    nsTempHrs: Math.round(ns.temp * 10) / 10,
+    // Unrounded, like the figures the gaps are measured against: rounding belongs to whoever displays them.
+    dsTempHrs: ds.temp,
+    nsTempHrs: ns.temp,
     dsActualHrs: ds.actual,
     nsActualHrs: ns.actual,
     dsGap: ds.gap,

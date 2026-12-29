@@ -107,7 +107,7 @@ export async function computeDeviationBlocks(
     !through ? Promise.resolve([]) : fetchAllRows<DutyRow & { detachment_id: string }>(() =>
       (supabase as any)
         .from('dtr_entries')
-        .select('detachment_id, work_date, hours_rendered, shift')
+        .select('detachment_id, work_date, hours_rendered, shift, status, time_in')
         // wide-scope-ok: both callers are supervisor-portal surfaces, max 26 detachments
         .in('detachment_id', detIds)
         .gte('work_date', periodStart).lte('work_date', through)

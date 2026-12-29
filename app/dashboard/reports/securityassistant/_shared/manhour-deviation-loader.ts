@@ -236,7 +236,7 @@ export async function loadManhourDeviationData(p: ManhourDeviationLoadParams): P
     const dutyRead = async (): Promise<(DutyRow & { detachment_id: string })[]> => {
       if (p.lean || !through) return []
       return selectAllInChunks<DutyRow & { detachment_id: string }>(visibleIds, (chunk) =>
-        supabase.from('dtr_entries').select('id, detachment_id, work_date, shift, hours_rendered')
+        supabase.from('dtr_entries').select('id, detachment_id, work_date, shift, status, time_in, hours_rendered')
           .in('detachment_id', chunk)
           .gte('work_date', periodStart).lte('work_date', through))
     }

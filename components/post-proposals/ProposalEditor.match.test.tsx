@@ -939,7 +939,7 @@ describe('ProposalEditor — the request is decided while the editor is open', (
   // Catches: a row edited on top of an older revision taking the approved post's new version, so approving it undoes another tab's change.
   it('a kept edit made before a newer revision of the request arrived keeps its old version', async () => {
     const { rerender } = render(<ProposalEditor {...props} proposal={submitted} />)
-    act(() => (grid.dispatch as (a: EditorAction) => void)(editorActions.editRow(live[1].id, { post_name: 'My name' })))
+    await act(async () => (grid.dispatch as (a: EditorAction) => void)(editorActions.editRow(live[1].id, { post_name: 'My name' })))
 
     const otherTab = { ...renamed, clientKey: 'row-2', id: 'row-2', post_id: live[1].id, post_code: live[1].post_code, post_name: live[1].post_name, shift_filter: 'NS' as const, sort_order: 2 }
     rerender(<ProposalEditor {...props} proposal={{ ...submitted, updated_at: 'v2', items: [renamed, otherTab] } as unknown as Proposal} />)

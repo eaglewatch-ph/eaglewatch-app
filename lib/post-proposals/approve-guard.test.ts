@@ -81,4 +81,11 @@ describe('approveProposal — structural re-validation before the write', () => 
     expect(res).toEqual({ ok: true, data: { postIds: ['post-1'] } })
     expect(mocks.rpc).toHaveBeenCalledOnce()
   })
+
+  // Catches: a posted call without enableDar dropping p_enable_dar, so the RPC's default of TRUE switches DAR on.
+  it('sends enableDar as false to the RPC when the caller leaves it out', async () => {
+    mocks.items = [createItem({})]
+    await approveProposal('p1', {} as { enableDar: boolean })
+    expect(mocks.rpc).toHaveBeenCalledWith('apply_post_proposal', expect.objectContaining({ p_enable_dar: false }))
+  })
 })

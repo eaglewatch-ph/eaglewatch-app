@@ -357,6 +357,9 @@ export async function reopenFromRejected(detachmentId: string): Promise<Result<{
     } catch {
       return { ok: false, error: 'Could not check the current posts for this detachment. Please try again.' }
     }
+    if (!refreshed.items.length) {
+      return { ok: false, error: 'The posts in the rejected request are no longer at this site, so there is nothing to start from. Build a new request instead.' }
+    }
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { data: created, error: insErr } = await (supabase as any)
@@ -367,32 +370,30 @@ export async function reopenFromRejected(detachmentId: string): Promise<Result<{
     if (insErr || !created) return { ok: false, error: 'Could not start a new proposal from the rejected one. Please try again.' }
     const proposalId = created.id as string
 
-    if (refreshed.items.length) {
-      const rows = refreshed.items.map((item, idx) => ({
-        proposal_id: proposalId,
-        op: item.op,
-        post_id: item.post_id,
-        expected_updated_at: item.expected_updated_at,
-        sort_order: idx,
-        post_code: item.post_code,
-        post_name: item.post_name,
-        shift_filter: item.shift_filter,
-        command_role: item.command_role,
-        days_active: item.days_active,
-        post_type: item.post_type,
-        area_id: item.area_id,
-        area_name: item.area_name,
-        ds_start: item.ds_start,
-        ds_end: item.ds_end,
-        ns_start: item.ns_start,
-        ns_end: item.ns_end,
-        note: item.note,
-      }))
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { error: itemsErr } = await (supabase as any).from('detachment_post_proposal_items').insert(rows)
-      if (itemsErr) {
-        return { ok: false, error: 'Started the new draft, but could not copy its items. Reload and try again.' }
-      }
+    const rows = refreshed.items.map((item, idx) => ({
+      proposal_id: proposalId,
+      op: item.op,
+      post_id: item.post_id,
+      expected_updated_at: item.expected_updated_at,
+      sort_order: idx,
+      post_code: item.post_code,
+      post_name: item.post_name,
+      shift_filter: item.shift_filter,
+      command_role: item.command_role,
+      days_active: item.days_active,
+      post_type: item.post_type,
+      area_id: item.area_id,
+      area_name: item.area_name,
+      ds_start: item.ds_start,
+      ds_end: item.ds_end,
+      ns_start: item.ns_start,
+      ns_end: item.ns_end,
+      note: item.note,
+    }))
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { error: itemsErr } = await (supabase as any).from('detachment_post_proposal_items').insert(rows)
+    if (itemsErr) {
+      return { ok: false, error: 'Started the new draft, but could not copy its items. Reload and try again.' }
     }
 
     void logAuditEvent({
@@ -486,6 +487,8 @@ export async function approveProposal(proposalId: string, opts: { enableDar: boo
   try {
     const gateRes = await requireAdminSectionEdit('clients', 'approve post proposals')
     if (!gateRes.ok) return { ok: false, error: gateRes.error }
+    // A server action takes whatever is posted, and a dropped p_enable_dar falls back to the RPC's default of TRUE.
+    const enableDar = opts?.enableDar === true
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const admin = createAdminClient() as any
@@ -524,7 +527,7 @@ export async function approveProposal(proposalId: string, opts: { enableDar: boo
     const { data: postIds, error } = await admin.rpc('apply_post_proposal', {
       p_proposal_id: proposalId,
       p_reviewer: gateRes.access.userId,
-      p_enable_dar: opts.enableDar,
+      p_enable_dar: enableDar,
     })
     if (error) return { ok: false, error: friendlyRpcError(error) }
 
@@ -541,7 +544,7 @@ export async function approveProposal(proposalId: string, opts: { enableDar: boo
       action: AUDIT_ACTIONS.post_proposal.approved,
       resourceType: 'detachment_post_proposals',
       resourceId: proposalId,
-      metadata: { post_ids: ids, enable_dar: opts.enableDar },
+      metadata: { post_ids: ids, enable_dar: enableDar },
     }).catch(() => {})
 
     await emitProposalReviewed(proposalId, true)

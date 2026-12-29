@@ -371,3 +371,15 @@ it('refuses to reopen a rejected proposal with no items, without inserting a dra
   expect(await reopenFromRejected('target')).toMatchObject({ ok: false, error: expect.stringContaining('no post changes') })
   expect(writes).toEqual([])
 })
+
+// Catches: "Start from it" leaving an empty draft behind when every post the rejected request changed is gone from the site.
+it('refuses to reopen when none of the rejected posts is still at the site, without inserting a draft', async () => {
+  tables.detachment_post_proposals.push({ id: 'old', detachment_id: 'target', status: 'rejected', template_name: null, reviewed_at: 'r' })
+  tables.detachment_posts.push(post('OFF', 'target', { is_active: false }))
+  tables.detachment_post_proposal_items.push(
+    item({ id: 'i1', proposal_id: 'old', op: 'update', post_id: 'OFF' }),
+    item({ id: 'i2', proposal_id: 'old', op: 'update', post_id: 'GONE', sort_order: 1 }),
+  )
+  expect(await reopenFromRejected('target')).toMatchObject({ ok: false, error: expect.stringContaining('no longer at this site') })
+  expect(writes).toEqual([])
+})

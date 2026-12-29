@@ -127,6 +127,20 @@ describe('DtrPivotTable split by shift', () => {
     expect(clickD2('Guard C')).toBeUndefined()
   })
 
+  it('keeps an authorized shift with no guards when a search matches the site, and hides a section the search emptied', () => {
+    const detachmentBlocks = [{ ...props.detachmentBlocks[0], guards: [guard('a', 'Guard A', 'DS', 'DS')] }]
+    renderIt({ splitByShift: true, detachmentBlocks, currentSearch: 'branch' })
+    expect(labels()).toEqual([
+      'Branch A0/2 confirmed', 'Day shift · 1 guard', 'Auth DS', 'Guard A', 'DS total', 'Night shift · 0 guards', 'Auth NS', 'Grand Total',
+    ])
+    cleanup()
+
+    // Guard A is filtered out by name: Day shift had rows, so its empty section goes; Night shift never had any.
+    const both = [{ ...props.detachmentBlocks[0], guards: [guard('a', 'Guard A', 'DS', 'DS'), guard('c', 'Guard C', 'NS', 'NS')] }]
+    renderIt({ splitByShift: true, detachmentBlocks: both, currentSearch: 'guard c' })
+    expect(labels()).toEqual(['Branch A0/2 confirmed', 'Night shift · 1 guard', 'Auth NS', 'Guard C', 'NS total', 'Grand Total'])
+  })
+
   it('without the prop keeps one list per site, both Auth rows together', () => {
     renderIt()
     expect(labels()).toEqual(['Branch A0/6 confirmed', 'Auth DS', 'Auth NS', 'Guard A', 'Guard B', 'Guard C', 'Grand Total'])

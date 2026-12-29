@@ -907,13 +907,15 @@ export default function DtrPivotTable({
   }
 
   function renderShiftSections(block: DetachmentBlock) {
-    const filtersActive = !!debouncedSearch || !!currentStatusFilter
-    return splitGuardsByShift(block.guards, dates).map((section) => {
+    // `block` holds only the guards the search / status chip kept; these are the site's sections before that.
+    const unfiltered = splitGuardsByShift(detachmentBlocks.find((b) => b.detachmentId === block.detachmentId)?.guards ?? [], dates)
+    return splitGuardsByShift(block.guards, dates).map((section, i) => {
       const { key, rows } = section
       // No authorization after a closed store's last day, same as the Auth row's cells.
       const authorized = key !== 'none' && dates.some((d) =>
         !(block.closedAfter && d > block.closedAfter) && (block.authByDate[d]?.[key === 'DS' ? 'ds' : 'ns'] ?? 0) > 0)
-      if (rows.length === 0 && (filtersActive || !authorized)) return null
+      // An empty section shows only for an authorized shift that nobody works, not one the filter emptied.
+      if (rows.length === 0 && (!authorized || unfiltered[i].rows.length > 0)) return null
       return (
         <Fragment key={key}>
           <tr className="border-t border-border bg-muted">

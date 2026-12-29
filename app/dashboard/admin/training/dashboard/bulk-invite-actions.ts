@@ -102,6 +102,11 @@ export async function fetchBulkInviteCandidates(
   const g = await requireSectionEdit('training')
   if (!g.ok) return { ok: false, error: g.error }
   if (!g.access.isAdmin) return { ok: false, error: 'Admin access required' }
-  const data = await getBulkInviteCandidates(isBulkInviteCohort(cohort) ? cohort : BULK_INVITE_COHORT_DEFAULT)
-  return { ok: true, data }
+  try {
+    const data = await getBulkInviteCandidates(isBulkInviteCohort(cohort) ? cohort : BULK_INVITE_COHORT_DEFAULT)
+    return { ok: true, data }
+  } catch (error) {
+    console.error('[training] the invite candidates did not load', { error })
+    return { ok: false, error: 'Could not load the people to invite. Please try again.' }
+  }
 }

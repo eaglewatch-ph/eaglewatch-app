@@ -8,7 +8,7 @@
 // guard_soundoffs.shift is 'DS' | 'NS'; type is 'start' | 'end' | 'day_off'.
 
 import { dayOfWeekPHT, isNoonPhtAnchor, phtDateOf } from '@/lib/datetime/pht'
-import { LATE_GRACE_MINUTES } from '@/lib/dmc/cell-compliance'
+import { LATE_GRACE_MINUTES, wrappedStartDiff } from '@/lib/dmc/cell-compliance'
 import { MAX_LATE_SHARE, MIN_SHARE, SOME_MIN_STARTS } from './evidence-strength'
 
 export type EvShift = 'day' | 'night'
@@ -23,11 +23,12 @@ export interface SoundoffEvidenceRow {
 export interface ShiftEvidence {
   /** count of `start` sound-offs in the lookback window */
   soundoffs45d: number
-  /** The suggested whole start hour (suggestStart): not always the usual clock-in, since guards sign in early. */
+  /** The suggested whole start hour (suggestStart): not always the usual clock-in, since guards sign in early.
+   *  null when no start carries a clock-in time (none, or only SA-entered noon placeholders). */
   modalStartHour: number | null
   /** how many start sound-offs fit it: at most the late grace after it, less than 60 min before it */
   modalStartCount: number
-  /** share of start sound-offs that hour would mark late; null with none */
+  /** share of timed start sound-offs that hour would mark late; null with none */
   lateShare: number | null
   /** true when the hour is one later than the rounded usual clock-in, to keep late marks down */
   startMoved: boolean
@@ -89,8 +90,8 @@ type Start = { minute: number; weekend: boolean; anchor: boolean }
 /** A sign-in this many minutes (or more) before an hour does not fit it. */
 const EARLY_MINUTES = 60
 
-/** Signed minutes from a whole hour to a sign-in, on the 24 h circle: -720..719. */
-const minutesAfter = (minute: number, hour: number): number => ((((minute - hour * 60 + 720) % 1440) + 1440) % 1440) - 720
+/** Signed minutes from a whole hour to a sign-in, wrapped as the late-start rule does: exactly 12 h is late. */
+const minutesAfter = (minute: number, hour: number): number => wrappedStartDiff(minute, hour * 60)
 
 const lateShareAt = (starts: Start[], hour: number): number =>
   starts.filter((s) => minutesAfter(s.minute, hour) > LATE_GRACE_MINUTES).length / starts.length
@@ -165,10 +166,10 @@ export function aggregateSoundoffEvidence(rows: SoundoffEvidenceRow[]): Map<stri
   for (const [detId, byShift] of acc) {
     const toEv = (a: Acc): ShiftEvidence => {
       const end = modal(a.ends)
-      const timed = a.starts.filter((s) => !s.anchor)
       return {
         soundoffs45d: a.starts.length,
-        ...suggestStart(timed.length > 0 ? timed : a.starts),
+        // A placeholder proves the shift was worked, not when: only timed starts suggest an hour.
+        ...suggestStart(a.starts.filter((s) => !s.anchor)),
         ends: a.ends.length,
         modalEndCount: end.count,
         modalEndHour: end.hour,

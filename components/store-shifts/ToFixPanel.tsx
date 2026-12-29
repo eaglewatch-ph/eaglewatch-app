@@ -160,9 +160,11 @@ export default function ToFixPanel({
         {!dayOnly && <span className="font-medium md:w-12">{item.shift === 'day' ? 'Day' : 'Night'}</span>}
         {noSoundoffs ? (
           <span className="text-muted-foreground md:w-48">{sg.asked?.[item.shift] ? 'Asked this week' : `No sound-offs in ${EVIDENCE_LOOKBACK_DAYS} days`}</span>
+        ) : !times ? (
+          <span className="text-muted-foreground md:w-48">No sign-in times</span>
         ) : (
           <>
-            {times && <span className="tabular-nums md:w-24">{times.start}–{times.end}</span>}
+            <span className="tabular-nums md:w-24">{times.start}–{times.end}</span>
             {pct != null && (
               <span className="md:w-48">
                 {pct < LOW_MATCH_PCT

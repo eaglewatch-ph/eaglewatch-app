@@ -59,6 +59,14 @@ describe('aggregateSoundoffEvidence', () => {
     expect(ev).toMatchObject({ soundoffs45d: 3, modalStartHour: 9, lateShare: 0 })
   })
 
+  // With no clock-in time at all there is nothing to suggest: noon is only the date stamp, not a 12:00 shift.
+  it('suggests no hour when every start is a noon placeholder, but still counts the shifts', () => {
+    const ev = aggregateSoundoffEvidence(
+      Array.from({ length: 15 }, (_, i) => row('DS', 'start', `2026-09-${String(i + 1).padStart(2, '0')}T04:00:00Z`)),
+    ).get('d1')!.day
+    expect(ev).toMatchObject({ soundoffs45d: 15, modalStartHour: null, modalStartCount: 0, lateShare: null })
+  })
+
   it('breaks modal ties by the smaller hour and ignores unknown shifts', () => {
     const m = aggregateSoundoffEvidence([
       row('DS', 'start', '2026-09-25T01:00:00Z'), // 09
@@ -142,6 +150,12 @@ describe('suggested start hour', () => {
   it('suggests the weekday 11:00 and records the weekend 10:00 (a mixed count would hide the second pattern)', () => {
     const ev = day([...WEEK.map((d) => at(d, '10:50')), ...WEEKEND.map((d) => at(d, '09:50'))])
     expect(ev).toMatchObject({ modalStartHour: 11, weekendStartHour: 10, modalStartCount: 5, lateShare: 0 })
+  })
+
+  // Non-Compliance wraps into (-720, 720]: 21:00 against a 09:00 start is 12 h late there, not 12 h early.
+  it('counts a sign-in exactly 12 h after the suggested start as late, as Non-Compliance does', () => {
+    expect(onDays(['09:00', '09:00', '09:00', '09:00', '21:00', '21:00'], [...WEEK, '2026-10-05']))
+      .toMatchObject({ modalStartHour: 9, lateShare: 1 / 3 })
   })
 
   it('suggests 00:00 for night sign-ins just before midnight (the hour and the lateness must wrap the day)', () => {

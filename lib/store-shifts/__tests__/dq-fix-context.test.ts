@@ -256,6 +256,18 @@ describe('buildDqFixContext', () => {
       expect(ctx.backfill.s1.evidence.day!.starts).toBe(6)
     })
 
+    it('a store with only noon-placeholder starts: no times offered (never 06:00), and no "no sound-offs" note', () => {
+      const placeholders = soundoffs('s1', 'DS', 'start', 15, 12)
+        .map((r) => ({ ...r, submitted_at: r.submitted_at.replace('T04:05:00', 'T04:00:00') }))
+      const ctx = buildDqFixContext({ ...base, dayOnly: false, idofs, dets: [det('s1', 'S1')], soundoffs: placeholders, dq: [dq('s1', 'S1', 'day', 'idof_no_window')] })
+      expect(ctx.backfill.s1.day).toBeNull()
+      expect(ctx.backfill.s1.strength).toBe('mixed') // "Check the times", not "Ask the SA"
+      const fix = ctx.fixes['s1:day:idof_no_window']
+      expect(fix.primary.window).toBeUndefined()
+      expect(fix.warnings).toEqual([])
+      expect(fix.saNote).toBeNull()
+    })
+
     it('a store with no starts: window null, tier none, strength none', () => {
       const ctx = buildDqFixContext({ ...base, dayOnly: false, idofs, dets: [det('s1', 'S1')], soundoffs: [], dq: [dq('s1', 'S1', 'day', 'idof_no_window')] })
       expect(ctx.backfill.s1.day).toBeNull()

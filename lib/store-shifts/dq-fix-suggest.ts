@@ -178,9 +178,9 @@ export function suggestDqFix(item: DqItem, ev: StoreEvidence, ctx: SuggestCtx): 
       return removeNightPost()
     case 'idof_no_window': {
       if (shift === 'night' && ctx.dayOnly) return removeNightPost()
-      // No sound-offs: offer no times at all (never the conventional 06:00 / 18:00), as the bulk fill dialog does.
+      // No start with a clock-in time: offer no times at all (never the conventional 06:00 / 18:00), as the bulk fill dialog does.
       const noStarts = ev.shifts[shift].soundoffs45d === 0
-      const window = noStarts ? undefined : suggestWindow(shift, ev)
+      const window = ev.shifts[shift].modalStartHour == null ? undefined : suggestWindow(shift, ev)
       // Exactly one of start/end set: the backfill only fills fully-blank shifts,
       // so fill_window would be a dead end — send the user to fix it by hand.
       const w = ev.window[shift]

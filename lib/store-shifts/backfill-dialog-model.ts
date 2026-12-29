@@ -113,13 +113,14 @@ function timesText(
   window: { start: string; end: string } | null,
 ): string {
   if (c.starts === 0) return `No sound-offs in ${EVIDENCE_LOOKBACK_DAYS} days — enter hours`
-  const start = window?.start ?? ''
   const count = `${c.starts} ${plural(c.starts, 'sound-off', 'sound-offs')}`
+  // No window despite sound-offs: they are all SA-entered date stamps, so there is no time to suggest.
+  if (!window) return `${count} without a sign-in time — enter hours`
+  const { start } = window
   if (c.starts < SOME_MIN_STARTS) return `${count} · start ${start}`
   const pct = Math.round((c.startShare ?? 0) * 100)
-  if ((c.startShare ?? 0) < MIN_SHARE) return `Start times vary (${pct}% at ${start})`
-  const head = `${count} · ${pct}% start ${start}`
-  if (!window) return head
+  if ((c.startShare ?? 0) < MIN_SHARE) return `Start times vary (${pct}% fit a ${start} start)`
+  const head = `${count} · ${pct}% fit a ${start} start`
   if (c.endBasis === 'clock_out') {
     const modal = Math.round((c.endShare ?? 0) * c.ends)
     return `${head} · ends ${window.end} (usual clock-out, ${modal} of ${c.ends})`

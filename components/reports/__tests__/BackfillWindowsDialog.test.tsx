@@ -288,7 +288,7 @@ describe('BackfillWindowsDialog — evidence ranking', () => {
     render(<BackfillWindowsDialog dayOnly={false} sites={RANKED} />)
     await open()
     expect(rowOf('strong').textContent).toContain('Strong')
-    expect(rowOf('strong').textContent).toContain('48 sound-offs · 81% start 09:00 · ends start + 12 h (authorized)')
+    expect(rowOf('strong').textContent).toContain('48 sound-offs · 81% fit a 09:00 start · ends start + 12 h (authorized)')
     expect(rowOf('strong').querySelector('time')?.getAttribute('datetime')).toBe('2026-10-04')
     expect(rowOf('some').textContent).toContain('Some')
     expect(rowOf('few').textContent).toContain('Few')

@@ -84,6 +84,14 @@ describe('ToFixPanel', () => {
     expect(screen.getByText('would mark 14% of recent starts late · weekends usually start 09:00')).toBeTruthy()
   })
 
+  it('says "No sign-in times", not "0% match", when no sound-off carries a time', () => {
+    const one: BackfillSuggestion = { ...sg('one'), day: null, strength: 'mixed' }
+    one.evidence.day = { ...one.evidence.day!, startShare: 0, lateShare: null, tier: 'mixed' }
+    render(ui([DQ[0]], { ...CTX, backfill: { one } }))
+    expect(screen.getByText('No sign-in times')).toBeTruthy()
+    expect(screen.queryByText(/% match/)).toBeNull()
+  })
+
   it('a viewer without edit rights sees the stores and no action buttons, and nothing once the list is empty', () => {
     const { rerender, container } = render(ui(DQ, null, false))
     expect(screen.getByRole('link', { name: 'Store one' })).toBeTruthy()

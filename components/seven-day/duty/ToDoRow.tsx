@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { StatusChip } from '@/components/ui/status-chip'
+import { startUncertain } from '@/lib/seven-day/format-copy'
 import { TAP_ICON_MD, TAP_MD } from '@/lib/ui/tap-target'
 import { guardLabel } from '../helpers'
 import { CaseDays } from './CaseDays'
@@ -53,7 +54,7 @@ export function ToDoRow({ item: c, canFile, busy, tick, button, menuGive, overdu
         {children}
         <p className="flex flex-wrap gap-2 empty:hidden">
           {overdueChip && c.days.some((d) => d.overdue) && <StatusChip tone="danger">Overdue</StatusChip>}
-          {!c.group.streak_bounded && <StatusChip tone="neutral">Start uncertain</StatusChip>}
+          {startUncertain(c.group) && <StatusChip tone="neutral">Start uncertain</StatusChip>}
           {c.group.repeat_this_month >= 3 && <StatusChip tone="danger">3+ streaks this month</StatusChip>}
         </p>
         {canFile && c.tooMany && <p>Too many days. Contact an admin.</p>}

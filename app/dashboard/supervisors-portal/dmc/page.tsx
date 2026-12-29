@@ -435,14 +435,15 @@ async function DmcContent({
     loadBlankDayFacts(supabase, {
       detachmentIds: targetDetIds,
       guardIds: [...new Set([...rosteredByDet.values()].flatMap((rows) => rows.map((r) => r.id)))],
-      periodStart, periodEnd, today,
+      periodStart, periodEnd, today, anchorRows,
     }),
   ])
   const { darConflictCount } = decorateDarBlocks({
     blocks: detachmentBlocks, darCtx, amendable: amendable.byDetachment, entriesByDet: guardsByDet, dates, today,
   })
   const darNotice = joinDarNotices(darCtx.error, amendable.error)
-  // "Off" or not recorded, for rostered guards' empty dates. After the DAR decoration: a date with a sound-off suggestion is never "Off".
+  // "Off" or not recorded, for rostered guards' empty dates. After the DAR decoration: a date with a sound-off (a suggestion
+  // here, or one at any site) is never "Off".
   for (const block of detachmentBlocks) {
     const rosteredIds = new Set((rosteredByDet.get(block.detachmentId) ?? []).map((r) => r.id))
     for (const guard of block.guards) {
@@ -482,7 +483,8 @@ async function DmcContent({
 
   // The signed chip, per site, only for sites the portal's own access check admits.
   const dmcStatuses = await loadSiteDmcStatuses(supabase, {
-    detachmentIds: targetDetIds.filter((id) => accessDetachmentIds.includes(id)), periodStart, periodEnd, isAdmin,
+    sites: targetDetIds.filter((id) => accessDetachmentIds.includes(id)).map((id) => ({ id, batchId: detMap.get(id)?.batch_id ?? null })),
+    periodStart, periodEnd, isAdmin,
   })
   for (const block of detachmentBlocks) block.dmcStatus = dmcStatuses.get(block.detachmentId)
 

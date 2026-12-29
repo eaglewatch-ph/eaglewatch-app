@@ -31,12 +31,15 @@ export type BlankDayFacts = {
   records: Map<string, string | null>
   /** guard id -> employees.start_date. A guard missing here is unknown and never reads "Off". */
   startDates: Map<string, string | null>
+  /** `guard|work date` of a live sound-off at any site. */
+  soundedOff: Set<string>
 }
 
 export function buildBlankDayFacts(
   lines: readonly DarLine[],
   records: readonly DutyRecord[],
   starts: readonly { id: string; start_date: string | null }[],
+  soundoffs: readonly { guard_id: string; work_date: string }[],
 ): BlankDayFacts {
   const submitted = new Set<string>()
   const drafts = new Set<string>()
@@ -54,6 +57,7 @@ export function buildBlankDayFacts(
     listed,
     records: new Map(records.map((r) => [`${r.guard_id}|${r.work_date}`, r.detachment_id])),
     startDates: new Map(starts.map((s) => [s.id, s.start_date])),
+    soundedOff: new Set(soundoffs.map((s) => `${s.guard_id}|${s.work_date}`)),
   }
 }
 
@@ -82,7 +86,7 @@ export function blankDays(input: {
     const at = facts.records.get(`${guardId}|${date}`)
     if (at && at !== detachmentId) { out[date] = 'elsewhere'; continue }
     // A record at this site that the grid does not show is still a record.
-    if (at === detachmentId || !allowOff || date >= today || suggested?.[date]) continue
+    if (at === detachmentId || !allowOff || date >= today || suggested?.[date] || facts.soundedOff.has(`${guardId}|${date}`)) continue
     if (startDate === undefined || (startDate !== null && date < startDate)) continue
     if (facts.submitted.has(`${detachmentId}|${date}`) && !facts.listed.has(`${detachmentId}|${guardId}|${date}`)) out[date] = 'off'
   }

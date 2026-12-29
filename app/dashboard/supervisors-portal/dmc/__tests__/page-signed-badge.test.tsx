@@ -20,6 +20,8 @@ const state = vi.hoisted(() => ({
   pool: [] as Json[],
   darError: null as string | null,
   suggestions: {} as Json,
+  /** Sound-offs at every site, as the service-role anchor read returns them (no site). */
+  anchorRows: [] as Json[],
   /** The props the page handed the grid. */
   pivot: null as Json | null,
 }))
@@ -47,7 +49,12 @@ vi.mock('@/components/reports/dmc/DtrPivotTable', async () => {
 })
 vi.mock('@/lib/dmc/guard-pool', () => ({ loadDmcGuardPool: async () => state.pool }))
 vi.mock('@/lib/dmc/dar-context', () => ({ loadDarContext: async () => ({ error: state.darError, ownedByDet: new Map() }) }))
-vi.mock('@/lib/dmc/load-soundoff-anchor-rows', () => ({ loadSoundoffAnchorRows: async () => [] }))
+vi.mock('@/lib/dmc/load-soundoff-anchor-rows', () => ({
+  loadSoundoffAnchorRows: async (guardIds: string[]) => {
+    if (guardIds.length && state.errors.includes('admin:guard_soundoffs')) throw new Error('boom')
+    return state.anchorRows.filter((r) => guardIds.includes(r.guard_id))
+  },
+}))
 vi.mock('@/lib/dmc/decorate-dar-blocks', () => ({
   decorateDarBlocks: ({ blocks }: { blocks: Json[] }) => {
     for (const b of blocks) b.dar = { suggestions: state.suggestions }
@@ -94,22 +101,26 @@ async function render(search: Json) {
   return renderToStaticMarkup(el)
 }
 
+const PERIOD = { batch_id: 'b-1', period_code: '2026-12A', start_date: '2026-12-01', end_date: '2026-12-15' }
+/** The identity a saved DMC carries for PERIOD. */
+const DOC_PERIOD = { period_code: PERIOD.period_code, period_start: PERIOD.start_date, period_end: PERIOD.end_date }
 const SITE = {
-  id: 'det-1', name: 'Site 1', batch_id: null, client_id: 'c-1', status: 'operational', start_date: null,
+  id: 'det-1', name: 'Site 1', batch_id: 'b-1', client_id: 'c-1', status: 'operational', start_date: null,
   ds_count: 2, ns_count: 1, duty_ds_start: null, duty_ds_end: null, duty_ns_start: null, duty_ns_end: null,
 }
 const serviceReads = () => state.reads.filter((r) => r.db === 'admin')
-const dmcDoc = (doc: Json) => { state.admin.dmc_documents = [{ detachment_id: 'det-1', ...doc }] }
+const dmcDoc = (doc: Json) => { state.admin.dmc_documents = [{ detachment_id: 'det-1', ...DOC_PERIOD, ...doc }] }
 
 beforeEach(() => {
   state.access = { detachmentIds: ['det-1'], detachments: [], supervisors: [], isAdmin: false, isSupervisor: true, userId: 'u-1' }
-  state.session = { detachments: [SITE], payroll_periods: [{ period_code: '2026-12A' }] }
+  state.session = { detachments: [SITE], payroll_periods: [PERIOD] }
   state.admin = {}
   state.errors = []
   state.reads = []
   state.pool = []
   state.darError = null
   state.suggestions = {}
+  state.anchorRows = []
   state.pivot = null
 })
 
@@ -124,8 +135,9 @@ describe('supervisor DMC page — signed badge', () => {
     // Only the status fields (plus client_id for the current-client check), for the shown detachment, never the document itself.
     expect(serviceReads()).toEqual([
       {
-        db: 'admin', table: 'dmc_documents', select: 'detachment_id, signed_at, sign_method, client_id, detachments!detachment_id(client_id)',
-        ins: { detachment_id: ['det-1'] }, eqs: expect.objectContaining({ period_code: '2026-12A', period_type: 'payroll' }),
+        db: 'admin', table: 'dmc_documents',
+        select: 'detachment_id, period_code, period_start, period_end, signed_at, sign_method, client_id, detachments!detachment_id(client_id)',
+        ins: { detachment_id: ['det-1'], period_code: ['2026-12A'] }, eqs: expect.objectContaining({ period_type: 'payroll' }),
       },
     ])
     expect(state.reads.filter((r) => r.db === 'session' && r.table === 'dmc_documents')).toEqual([])
@@ -160,14 +172,41 @@ describe('supervisor DMC page — signed badge', () => {
     state.access = { ...state.access, detachmentIds: ['det-1', 'det-2', 'det-3'] }
     state.session.detachments = [SITE, { ...SITE, id: 'det-2', name: 'Site 2' }, { ...SITE, id: 'det-3', name: 'Site 3' }]
     state.admin.dmc_documents = [
-      { detachment_id: 'det-2', signed_at: null, sign_method: null, client_id: 'c-1', detachments: { client_id: 'c-1' } },
-      { detachment_id: 'det-3', signed_at: '2026-12-04T03:00:00Z', sign_method: 'wet', client_id: 'c-1', detachments: { client_id: 'c-1' } },
+      { detachment_id: 'det-2', ...DOC_PERIOD, signed_at: null, sign_method: null, client_id: 'c-1', detachments: { client_id: 'c-1' } },
+      { detachment_id: 'det-3', ...DOC_PERIOD, signed_at: '2026-12-04T03:00:00Z', sign_method: 'wet', client_id: 'c-1', detachments: { client_id: 'c-1' } },
     ]
     await render({})
     expect(state.pivot!.detachmentBlocks.map((b: Json) => [b.detachmentId, b.dmcStatus?.state])).toEqual([
       ['det-1', undefined], ['det-2', 'unsigned'], ['det-3', 'signed'],
     ])
     expect(serviceReads().filter((r) => r.table === 'dmc_documents')).toHaveLength(1)
+  })
+
+  // Period codes are unique per batch only, and an admin can move a period's dates with its code kept.
+  it('judges each site by its own batch\'s period and dates, never by the period code alone', async () => {
+    const ids = ['det-1', 'det-2', 'det-3', 'det-4']
+    state.access = { ...state.access, detachmentIds: ids }
+    state.session.detachments = ids.map((id, i) => ({ ...SITE, id, name: `Site ${i + 1}`, batch_id: `b-${i + 1}` }))
+    state.session.payroll_periods = [
+      PERIOD,
+      // Another cut-off schedule, its own code.
+      { batch_id: 'b-2', period_code: 'B2-CODE', start_date: '2026-11-28', end_date: '2026-12-15' },
+      // Same code as batch 1, other dates: does not hold the period shown.
+      { ...PERIOD, batch_id: 'b-3', start_date: '2026-11-26', end_date: '2026-12-10' },
+      { ...PERIOD, batch_id: 'b-4' },
+    ]
+    const signed = { signed_at: '2026-12-04T03:00:00Z', sign_method: 'wet', client_id: 'c-1', detachments: { client_id: 'c-1' } }
+    state.admin.dmc_documents = [
+      { detachment_id: 'det-1', ...DOC_PERIOD, ...signed },
+      { detachment_id: 'det-2', period_code: 'B2-CODE', period_start: '2026-11-28', period_end: '2026-12-15', ...signed },
+      { detachment_id: 'det-3', ...DOC_PERIOD, period_start: '2026-11-26', period_end: '2026-12-10', ...signed },
+      // Saved before batch 4's period dates moved.
+      { detachment_id: 'det-4', ...DOC_PERIOD, period_end: '2026-12-14', ...signed },
+    ]
+    await render({ periodStart: '2026-12-01', periodEnd: '2026-12-15' })
+    expect(state.pivot!.detachmentBlocks.map((b: Json) => [b.detachmentId, b.dmcStatus?.state])).toEqual([
+      ['det-1', 'signed'], ['det-2', 'signed'], ['det-3', undefined], ['det-4', undefined],
+    ])
   })
 
   it('a detachment outside access.detachmentIds is denied and triggers no service-client read', async () => {
@@ -238,7 +277,19 @@ describe('supervisor DMC page — rostered guards and "Off"', () => {
     expect(blanks()['g-3']).toEqual({ '2026-12-03': 'off' })
   })
 
-  it.each(['session:dar_entries', 'admin:dtr_entries', 'session:employees', 'sound-offs'])(
+  // A sound-off at a DAR-owned site leaves no duty record until that DAR names the guard: the sound-off is the only trace.
+  it('never reads "Off" on the work date of a sound-off at another site', async () => {
+    seed()
+    // A night shift elsewhere: the End next morning belongs to the Start's date, so the 4th can still read "Off".
+    state.anchorRows = [
+      { id: 's-1', guard_id: 'g-3', type: 'start', submitted_at: '2026-12-03T18:00:00+08:00' },
+      { id: 's-2', guard_id: 'g-3', type: 'end', submitted_at: '2026-12-04T06:00:00+08:00' },
+    ]
+    await render(current)
+    expect(blanks()['g-3']).toEqual({ '2026-12-04': 'off' })
+  })
+
+  it.each(['session:dar_entries', 'admin:dtr_entries', 'session:employees', 'admin:guard_soundoffs', 'sound-offs'])(
     'shows no "Off" anywhere when the %s read fails, and still renders', async (read) => {
       seed()
       vi.spyOn(console, 'error').mockImplementation(() => {})

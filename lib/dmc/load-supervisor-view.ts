@@ -6,6 +6,8 @@ import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 import { addDaysPHT } from '@/lib/datetime/pht'
 import { loadDmcGuardPool, type DmcPoolGuard } from '@/lib/dmc/guard-pool'
+import { loadSoundoffAnchorRows } from '@/lib/dmc/load-soundoff-anchor-rows'
+import { soundoffFetchWindow, soundoffWorkDates, type DmcAnchorRow } from '@/lib/dmc/soundoffs-by-guard-date'
 import { buildBlankDayFacts, type BlankDayFacts, type DarLine, type DutyRecord } from '@/lib/dmc/supervisor-view'
 import type { DmcSiteStatus } from '@/lib/dmc/cell-types'
 
@@ -37,10 +39,14 @@ export async function loadRosteredGuards(
 export async function loadBlankDayFacts(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   supabase: any,
-  input: { detachmentIds: string[]; guardIds: string[]; periodStart: string; periodEnd: string; today: string },
+  input: {
+    detachmentIds: string[]; guardIds: string[]; periodStart: string; periodEnd: string; today: string
+    /** The page's all-site sound-off rows (loadSoundoffAnchorRows) for the guards with a sound-off on screen. */
+    anchorRows: readonly DmcAnchorRow[]
+  },
 ): Promise<BlankDayFacts | null> {
-  const { detachmentIds, guardIds, periodStart, periodEnd, today } = input
-  if (guardIds.length === 0) return buildBlankDayFacts([], [], [])
+  const { detachmentIds, guardIds, periodStart, periodEnd, today, anchorRows } = input
+  if (guardIds.length === 0) return buildBlankDayFacts([], [], [], [])
   // Only a day before today can read "Off".
   const yesterday = addDaysPHT(today, -1)
   const linesTo = periodEnd < yesterday ? periodEnd : yesterday
@@ -49,7 +55,9 @@ export async function loadBlankDayFacts(
     // would read as "Off". The guard ids are rostered guards of the admitted sites; only the record's date and site are read.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const admin = createAdminClient() as any
-    const [lines, records, starts] = await Promise.all([
+    // A rostered guard with no sound-off on screen may still have one at another site.
+    const read = new Set(anchorRows.map((r) => r.guard_id))
+    const [lines, records, starts, otherRows] = await Promise.all([
       linesTo < periodStart
         ? []
         : fetchAllRows<DarLine>(() =>
@@ -70,8 +78,12 @@ export async function loadBlankDayFacts(
           .lte('work_date', periodEnd)),
       selectAllInChunks<{ id: string; start_date: string | null }>(guardIds, (chunk) =>
         supabase.from('employees').select('id, start_date').in('id', chunk)),
+      loadSoundoffAnchorRows(guardIds.filter((id) => !read.has(id)), soundoffFetchWindow(periodStart, periodEnd)),
     ])
-    return buildBlankDayFacts(lines, records, starts)
+    // Dated by the grid's own rule: a night End belongs to its Start's date. The rule has no site term.
+    const rows = [...anchorRows, ...otherRows].map((r) => ({ ...r, detachment_id: null }))
+    const workDates = soundoffWorkDates(rows)
+    return buildBlankDayFacts(lines, records, starts, rows.map((r) => ({ guard_id: r.guard_id, work_date: workDates.get(r.id)! })))
   } catch (e) {
     console.error('[dmc] blank-day read failed', e)
     return null
@@ -79,14 +91,16 @@ export async function loadBlankDayFacts(
 }
 
 type DmcDocRow = {
-  detachment_id: string; signed_at: string | null; sign_method: string | null; client_id: string | null
+  detachment_id: string; period_code: string; period_start: string; period_end: string
+  signed_at: string | null; sign_method: string | null; client_id: string | null
   detachments: { client_id: string | null } | null
 }
 
 /**
- * The signed status per site for the period; a site with no document is absent from the map. A failed read is
- * "unavailable" for every site, never "not signed", and never throws into the chart. `detachmentIds` must be sites the
- * portal's access check admitted.
+ * The signed status per site for the period; a site with no document is absent from the map. The period is the one of the
+ * site's OWN batch, and the document must carry that period's code and dates (codes repeat across batches, and a period's
+ * dates can move under its code). A failed read is "unavailable" for every site, never "not signed", and never throws into
+ * the chart. `sites` must be sites the portal's access check admitted.
  *
  * The session read of dmc_documents is limited by RLS to dmc_viewer_detachment_ids(). The portal's own gate
  * (detachment_supervisors rows of the resolved employee) can admit a viewer that helper does not (for example a login
@@ -99,35 +113,48 @@ type DmcDocRow = {
 export async function loadSiteDmcStatuses(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   supabase: any,
-  input: { detachmentIds: string[]; periodStart: string; periodEnd: string; isAdmin: boolean },
+  input: { sites: { id: string; batchId: string | null }[]; periodStart: string; periodEnd: string; isAdmin: boolean },
 ): Promise<Map<string, DmcSiteStatus>> {
-  const { detachmentIds, periodStart, periodEnd, isAdmin } = input
+  const { sites, periodStart, periodEnd, isAdmin } = input
+  const detachmentIds = sites.map((s) => s.id)
   const unavailable = () => new Map<string, DmcSiteStatus>(detachmentIds.map((id) => [id, { state: 'unavailable' }]))
   const out = new Map<string, DmcSiteStatus>()
-  if (detachmentIds.length === 0) return out
+  const batchIds = [...new Set(sites.map((s) => s.batchId).filter((b): b is string => !!b))]
+  if (batchIds.length === 0) return out
   try {
-    const { data: ppRow, error: ppErr } = await supabase
+    const { data: periods, error: ppErr } = await supabase
       .from('payroll_periods')
-      .select('period_code')
+      .select('batch_id, period_code, start_date, end_date')
+      // wide-scope-ok: one batch per site at most, max 26 sites
+      .in('batch_id', batchIds)
       .lte('start_date', periodStart)
       .gte('end_date', periodEnd)
-      .limit(1)
-      .maybeSingle()
+      .order('start_date')
+      .order('id')
     if (ppErr) return unavailable()
-    const periodCode = (ppRow as { period_code: string } | null)?.period_code
-    if (!periodCode) return out
+    type Period = { batch_id: string; period_code: string; start_date: string; end_date: string }
+    const periodOfBatch = new Map<string, Period>()
+    for (const p of (periods ?? []) as Period[]) if (!periodOfBatch.has(p.batch_id)) periodOfBatch.set(p.batch_id, p)
+    const periodOfSite = new Map<string, Period>()
+    for (const s of sites) {
+      const p = s.batchId ? periodOfBatch.get(s.batchId) : undefined
+      if (p) periodOfSite.set(s.id, p)
+    }
+    if (periodOfSite.size === 0) return out
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { data, error } = await (createAdminClient() as any)
       .from('dmc_documents')
-      .select('detachment_id, signed_at, sign_method, client_id, detachments!detachment_id(client_id)')
+      .select('detachment_id, period_code, period_start, period_end, signed_at, sign_method, client_id, detachments!detachment_id(client_id)')
       // wide-scope-ok: supervisor-portal scope, max 26 detachments
       .in('detachment_id', detachmentIds)
-      .eq('period_code', periodCode)
+      .in('period_code', [...new Set([...periodOfSite.values()].map((p) => p.period_code))])
       .eq('period_type', 'payroll')
       .is('voided_at', null)
     if (error) return unavailable()
     // One live document per site and period (dmc_documents_live_uniq).
     for (const doc of (data ?? []) as DmcDocRow[]) {
+      const p = periodOfSite.get(doc.detachment_id)
+      if (!p || doc.period_code !== p.period_code || doc.period_start !== p.start_date || doc.period_end !== p.end_date) continue
       // The store's CURRENT client rides in this same statement (as the policy checks it), not a snapshot taken earlier
       // in the render. Without it, ownership is unknown: unavailable, never "not signed".
       if (!isAdmin && (!doc.detachments || Array.isArray(doc.detachments))) {

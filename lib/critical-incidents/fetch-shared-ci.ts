@@ -1,3 +1,4 @@
+import { signSharedMedia } from '@/lib/storage/media-signed'
 import 'server-only'
 import { cache } from 'react'
 import { createAdminClient } from '@/lib/supabase/admin'
@@ -12,7 +13,7 @@ const PUBLIC_CI_SELECT = `
   who_text, what_text, when_text, where_text, why_text, how_text,
   actions_taken, recommendation, investigation_result, agency_notified,
   is_resolved, resolved_at, resolution_notes, cctv_requested, cctv_given_to_police,
-  latitude, longitude, photo_urls, video_urls,
+  latitude, longitude, photo_urls, video_urls, submitted_by,
   security_assistants:employees(full_name),
   stores(name, clients(name, logo_url, logo_public)),
   detachments!detachment_id(name, clients(name, logo_url, logo_public))
@@ -70,7 +71,16 @@ async function fetchSharedCiImpl(token: string): Promise<PublicCi | null | 'disa
     }).catch(() => {})
   }
 
-  return minimizeCiForPublic(data as unknown as RawSharedCiRow)
+  const row = data as unknown as RawSharedCiRow & { submitted_by: string | null }
+  const ci = minimizeCiForPublic(row)
+  const shared = async (values: string[], bucket: 'photos' | 'videos', folder: string) =>
+    (await signSharedMedia({ values, bucket, allowedFolders: [folder], ownerId: row.submitted_by, staffUploaderAllowed: true }))
+      .filter((url): url is string => url !== null)
+  const [photo_paths, video_paths] = await Promise.all([
+    shared(ci.photo_paths ?? [], 'photos', 'incidents'),
+    shared(ci.video_paths ?? [], 'videos', 'incidents/video'),
+  ])
+  return { ...ci, photo_paths, video_paths }
 }
 
 // cache()-wrapped: generateMetadata and the page both call this in one

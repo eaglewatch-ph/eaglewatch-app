@@ -1,5 +1,4 @@
 import { fetchSharedCi } from '@/lib/critical-incidents/fetch-shared-ci'
-import { publicCiPhotoUrl } from '@/lib/critical-incidents/public-share'
 import type { Metadata } from 'next'
 import { SharedCiView } from './SharedCiView'
 
@@ -52,8 +51,5 @@ export default async function SharedCiPage({ params }: { params: Promise<{ token
     )
   }
   const ci = result
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL ?? ''
-  const photoUrls = ci.photo_paths.map((p) => publicCiPhotoUrl(p, supabaseUrl))
-  const videoUrls = ci.video_paths.map((p) => publicCiPhotoUrl(p, supabaseUrl))
-  return <SharedCiView ci={ci} photoUrls={photoUrls} videoUrls={videoUrls} />
+  return <SharedCiView ci={ci} photoUrls={ci.photo_paths} videoUrls={ci.video_paths} />
 }

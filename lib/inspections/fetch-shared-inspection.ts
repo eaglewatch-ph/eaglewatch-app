@@ -1,3 +1,4 @@
+import { signSharedMedia } from '@/lib/storage/media-signed'
 import 'server-only'
 import { cache } from 'react'
 import { createAdminClient } from '@/lib/supabase/admin'
@@ -23,7 +24,7 @@ export type PublicInspection =
 const SP_SELECT = `
   inspection_ref, overall_score, submitted_at, guard_name,
   travel_time_mins, time_spent_mins, visit_date, end_date, start_time, end_time, time_since_last_activity_mins,
-  latitude, longitude, photo_url,
+  latitude, longitude, photo_url, submitted_by,
   bearing_rating, uniform_appearance_rating, alertness_rating, politeness_rating,
   cellphone_compliance_rating, uir_rating, critical_incident_rating, attendance_rating,
   logbook_rating, uniform_hygiene_deviations,
@@ -50,7 +51,7 @@ const DET_SELECT = `
   egts_chips_ok, motorcycle_standard_ok, agency_equipment_ok, client_equipment_ok,
   guard_appraisal_done,
   security_hazards_notes, total_violations, remarks,
-  latitude, longitude, photo_url,
+  latitude, longitude, photo_url, submitted_by,
   security_assistants:employees!sa_id(full_name),
   detachments!detachment_id(name, clients(name, logo_url, logo_public))
 `
@@ -123,10 +124,15 @@ async function fetchSharedInspectionImpl(
     }).catch(() => {})
   }
 
+  const row = data as unknown as { photo_url: string | null; submitted_by: string | null }
+  const [photo] = await signSharedMedia({
+    values: [row.photo_url], bucket: 'photos', ownerId: row.submitted_by, staffUploaderAllowed: true,
+    allowedFolders: [table.replace(/_/g, '-')],
+  })
   if (shape === 'sp') {
-    return { shape: 'sp', kind, data: minimizeInspectionSpForPublic(data as unknown as RawSharedSpRow) }
+    return { shape: 'sp', kind, data: { ...minimizeInspectionSpForPublic(data as unknown as RawSharedSpRow), photo_path: photo } }
   }
-  return { shape: 'det', kind, data: minimizeInspectionDetForPublic(data as unknown as RawSharedDetRow) }
+  return { shape: 'det', kind, data: { ...minimizeInspectionDetForPublic(data as unknown as RawSharedDetRow), photo_path: photo } }
 }
 
 // cache()-wrapped: generateMetadata and the page both call this in one

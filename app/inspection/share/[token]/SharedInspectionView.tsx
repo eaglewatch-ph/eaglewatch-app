@@ -5,7 +5,6 @@ import PhotoLightbox from '@/components/PhotoLightbox'
 import ClientLogo from '@/components/clients/ClientLogo'
 import { scoreBand, type ScoreBand } from '@/lib/soundoff/inspection-links'
 import {
-  publicInspectionPhotoUrl,
   type PublicInspectionSp,
   type PublicInspectionDet,
 } from '@/lib/inspections/public-share'
@@ -246,13 +245,13 @@ function DeviationsView({ deviations }: { deviations: UniformHygieneDeviation[] 
   )
 }
 
-function SpBody({ data, supabaseUrl, brand }: { data: PublicInspectionSp; supabaseUrl: string; brand: SpInspectionBrand }) {
+function SpBody({ data, brand }: { data: PublicInspectionSp; brand: SpInspectionBrand }) {
   const hasLocation = data.latitude != null && data.longitude != null
   const mapHref = hasLocation
     ? `https://www.google.com/maps?q=${data.latitude},${data.longitude}`
     : null
 
-  const photoUrl = data.photo_path ? publicInspectionPhotoUrl(data.photo_path, supabaseUrl) : null
+  const photoUrl = data.photo_path
 
   const deviations = (data.uniform_hygiene_deviations ?? []) as UniformHygieneDeviation[]
 
@@ -613,13 +612,13 @@ const DET_CHECKS: { key: keyof PublicInspectionDet & string; label: string }[] =
   { key: 'guard_appraisal_done',   label: 'Guard Appraisal Done' },
 ]
 
-function DetBody({ data, supabaseUrl }: { data: PublicInspectionDet; supabaseUrl: string }) {
+function DetBody({ data }: { data: PublicInspectionDet }) {
   const hasLocation = data.latitude != null && data.longitude != null
   const mapHref = hasLocation
     ? `https://www.google.com/maps?q=${data.latitude},${data.longitude}`
     : null
 
-  const photoUrl = data.photo_path ? publicInspectionPhotoUrl(data.photo_path, supabaseUrl) : null
+  const photoUrl = data.photo_path
 
   return (
     <div className="space-y-5">
@@ -760,12 +759,11 @@ function DetBody({ data, supabaseUrl }: { data: PublicInspectionDet; supabaseUrl
 type Props = {
   shape: 'sp' | 'det'
   data: PublicInspectionSp | PublicInspectionDet
-  supabaseUrl: string
   /** Client brand — drives the SP check labels. Defaults to McDonald's. */
   brand?: SpInspectionBrand
 }
 
-export function SharedInspectionView({ shape, data, supabaseUrl, brand = 'mcdonalds' }: Props) {
+export function SharedInspectionView({ shape, data, brand = 'mcdonalds' }: Props) {
   if (shape === 'sp') {
     const spData = data as PublicInspectionSp
     return (
@@ -777,7 +775,7 @@ export function SharedInspectionView({ shape, data, supabaseUrl, brand = 'mcdona
           clientLogoUrl={spData.client_logo_url ?? null}
         />
         <div className="mt-5">
-          <SpBody data={spData} supabaseUrl={supabaseUrl} brand={brand} />
+          <SpBody data={spData} brand={brand} />
         </div>
         <footer className="mt-8 border-t border-zinc-200 pt-4 text-center text-xs text-zinc-400">
           Shared securely by Eagle Watch Security Services. This is a read-only summary.
@@ -795,7 +793,7 @@ export function SharedInspectionView({ shape, data, supabaseUrl, brand = 'mcdona
         clientLogoUrl={detData.client_logo_url ?? null}
       />
       <div className="mt-5">
-        <DetBody data={detData} supabaseUrl={supabaseUrl} />
+        <DetBody data={detData} />
       </div>
       <footer className="mt-8 border-t border-zinc-200 pt-4 text-center text-xs text-zinc-400">
         Shared securely by Eagle Watch Security Services. This is a read-only summary.

@@ -1,3 +1,4 @@
+import { signSharedMedia } from '@/lib/storage/media-signed'
 import 'server-only'
 import { cache } from 'react'
 import { createAdminClient } from '@/lib/supabase/admin'
@@ -10,7 +11,7 @@ import { logPublicShareFailure } from '@/lib/sharing/sharing-settings-core'
 const PUBLIC_UIR_SELECT = `
   uir_ref, incident_type, risk_category, incident_date, created_at,
   who_text, what_text, when_text, where_text, why_text, how_text,
-  actions_taken, agency_notified, latitude, longitude, photo_urls,
+  actions_taken, agency_notified, latitude, longitude, photo_urls, submitted_by,
   guards:employees!guard_id(full_name),
   stores(name, clients(name, logo_url, logo_public)),
   detachments!detachment_id(name, clients(name, logo_url, logo_public))
@@ -75,7 +76,10 @@ async function fetchSharedUirImpl(token: string): Promise<PublicUir | null | 'di
     }).catch(() => {})
   }
 
-  return minimizeUirForPublic(data as unknown as RawSharedUirRow)
+  const row = data as unknown as RawSharedUirRow & { submitted_by: string | null }
+  const uir = minimizeUirForPublic(row)
+  const photos = await signSharedMedia({ values: uir.photo_paths ?? [], bucket: 'photos', allowedFolders: ['uir'], ownerId: row.submitted_by, staffUploaderAllowed: false })
+  return { ...uir, photo_paths: photos.filter((url): url is string => url !== null) }
 }
 
 export const fetchSharedUir = cache(fetchSharedUirImpl)

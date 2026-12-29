@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest'
-import { minimizeCiForPublic, publicCiPhotoUrl, type RawSharedCiRow } from './public-share'
+import { photoHref } from '@/lib/storage/media-href'
+import { describe, it, expect, vi } from 'vitest'
+import { minimizeCiForPublic, type RawSharedCiRow } from './public-share'
 
 const ALLOWED_KEYS = [
   'incident_ref','incident_type','risk_category','incident_date','created_at',
@@ -82,9 +83,9 @@ describe('minimizeCiForPublic — security gate', () => {
     expect(out.client_name).toBe('StoreClient')
     expect(out.location_name).toBe('Store A')
   })
-  it('publicCiPhotoUrl builds the public bucket URL and passes absolutes through', () => {
-    expect(publicCiPhotoUrl('a/b.jpg', 'https://x.supabase.co')).toBe('https://x.supabase.co/storage/v1/object/public/photos/a/b.jpg')
-    expect(publicCiPhotoUrl('https://cdn/x.jpg', 'https://x.supabase.co/')).toBe('https://cdn/x.jpg')
+  it('photoHref builds the public bucket URL and passes absolutes through', () => {
+    expect((vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://x.supabase.co'), photoHref('a/b.jpg'))).toBe('https://x.supabase.co/storage/v1/object/public/photos/a/b.jpg')
+    expect((vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://x.supabase.co'), photoHref('https://cdn/x.jpg'))).toBe('https://cdn/x.jpg')
   })
   it('empty/missing photo & video arrays become []', () => {
     const raw = rawWithEverything(); raw.photo_urls = null; raw.video_urls = null

@@ -180,7 +180,7 @@ select pg_temp.e(v.g), pg_temp.d(v.det), v.day::date, v.st
     (36, 3, '2025-03-10', 'present'),                                                                     -- first duty ever
     (37, 3, '2025-03-07', 'present'), (37, 5, '2025-03-09', 'present'), (37, 3, '2025-03-10', 'present')  -- the day before was worked at E
   ) v(g, det, day, st);
--- statistic guards: 41 filing gap 7 days · 42 first-ever 7 days · 43 after a filed absence 7 days · 44 rested 7 days · 45 filing gap 6 days · 46 unknown 7 days
+-- statistic guards: 41 unfiled day off 7 days · 42 first-ever 7 days · 43 after a filed absence 7 days · 44 rested 7 days · 45 unfiled day off 6 days · 46 unknown 7 days
 insert into public.dtr_entries (guard_id, detachment_id, work_date, status)
 select pg_temp.e(v.g), pg_temp.d(v.det), date '2025-05-20' - o, 'present'
   from (values (41, 3, 7), (42, 3, 7), (43, 3, 7), (44, 3, 7), (45, 3, 6), (46, 6, 7)) v(g, det, days), generate_series(0, v.days - 1) o;
@@ -197,16 +197,16 @@ create function pg_temp.ev(p_g int) returns text language sql as $$
 select is(pg_temp.ev(31), '1:rested:true', 'evidence: a filed day off is rested, the only bounded value');
 select is(pg_temp.ev(32), '1:unknown:false', 'evidence: a site with no filing start is unknown');
 select is(pg_temp.ev(33), '1:absent:false', 'evidence: a filed absence is absent, never a day off');
-select is(pg_temp.ev(34), '1:filing_gap:false', 'evidence: 6 blank days after the last duty is still a filing gap (day off, not filed)');
+select is(pg_temp.ev(34), '1:unfiled_off:false', 'evidence: 6 blank days after the last duty is still a day off that was not filed');
 select is(pg_temp.ev(35), '1:after_break:false', 'evidence: 7 blank days after the last duty is after_break');
 select is(pg_temp.ev(36), '1:after_break:false', 'evidence: the first duty ever is after_break');
-select is(pg_temp.ev(37), '2:filing_gap:false', 'evidence: a duty at another site the day before continues the run; the blank day is the one before it');
+select is(pg_temp.ev(37), '2:unfiled_off:false', 'evidence: a duty at another site the day before continues the run; the blank day is the one before it');
 select is((select count(*)::int from public.v_dtr_consecutive_streaks s
             where s.guard_id::text like '27000000-0000-4000-8000-0000000b00%' and s.duty_streak_days is not null
               and s.streak_start_evidence is distinct from public.duty_streak_start_evidence(s.guard_id, s.work_date - s.duty_streak_days::int, s.detachment_id)),
   0, 'evidence: duty_streak_start_evidence() gives the matview''s answer on every fixture duty row');
 select is(public.compute_gds_without_dayoff(date '2025-05-20'), 4,
-  'statistic: 7-day runs after a filing gap, a first duty, a filed absence and a rest day count; a 6-day run and an unknown start do not');
+  'statistic: 7-day runs after an unfiled day off, a first duty, a filed absence and a rest day count; a 6-day run and an unknown start do not');
 select ok(not has_table_privilege('authenticated', 'public.v_dtr_consecutive_streaks', 'select') and not has_table_privilege('anon', 'public.v_dtr_consecutive_streaks', 'select')
           and not has_table_privilege('authenticated', 'public.v_dtr_duty_streak_current', 'select') and not has_table_privilege('anon', 'public.v_dtr_duty_streak_current', 'select'),
   'grants: no session role can read the streak matview or the current-streak view');
@@ -259,7 +259,7 @@ select is(pg_temp.revs(array[38,39,48,49,50,51,52]), '38=no_duty 39=no_duty 48=n
   'SA of A, get_consecutive_streaks: absent at own or another site, blank day, first duty and absence after a long break all read no_duty; rested and unknown stay');
 select is(pg_temp.curs(array[38,39,48,49,50,51,52]), '38=no_duty 39=no_duty 48=no_duty 49=no_duty 50=no_duty 51=rested 52=unknown',
   'SA of A, get_current_duty_streaks: the same answers');
-select is(pg_temp.curs(array[38,39,48,49,50], array['absent','after_break','filing_gap']), '38= 39= 48= 49= 50=',
+select is(pg_temp.curs(array[38,39,48,49,50], array['absent','after_break','unfiled_off']), '38= 39= 48= 49= 50=',
   'SA of A, p_evidence_in on the stored values finds none of them');
 select is(pg_temp.curs(array[38,39,48,49,50,51], array['no_duty']), '38=no_duty 39=no_duty 48=no_duty 49=no_duty 50=no_duty 51=',
   'SA of A, p_evidence_in {no_duty} finds the hidden absence and the blank day alike');
@@ -269,9 +269,9 @@ select is(pg_temp.curs(array[40,53], array['no_duty']), '40=no_duty 53=no_duty',
 select set_config('request.jwt.claims', '{"sub":"27000000-0000-4000-8000-0000000a0008","role":"authenticated"}', true);
 select is(pg_temp.rev(47) || ',' || pg_temp.cur(47), 'no_duty,no_duty', 'a coverer whose window holds the duty day but not the absent day gets no_duty from both');
 select set_config('request.jwt.claims', '{"sub":"27000000-0000-4000-8000-0000000a0004","role":"authenticated"}', true);
-select is(pg_temp.revs(array[38,39,48,49,50,51,52]), '38=absent 39=absent 48=filing_gap 49=after_break 50=absent 51=rested 52=unknown',
+select is(pg_temp.revs(array[38,39,48,49,50,51,52]), '38=absent 39=absent 48=unfiled_off 49=after_break 50=absent 51=rested 52=unknown',
   'admin, get_consecutive_streaks: the stored values');
-select is(pg_temp.curs(array[38,39,48,49,50,51,52]), '38=absent 39=absent 48=filing_gap 49=after_break 50=absent 51=rested 52=unknown',
+select is(pg_temp.curs(array[38,39,48,49,50,51,52]), '38=absent 39=absent 48=unfiled_off 49=after_break 50=absent 51=rested 52=unknown',
   'admin, get_current_duty_streaks: the stored values');
 select is(pg_temp.curs(array[39,48], array['absent']), '39=absent 48=', 'admin: p_evidence_in {absent} finds the absence and not the blank day');
 reset role;

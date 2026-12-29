@@ -50,7 +50,7 @@ describe('streakStartCaveat', () => {
 describe('evidenceBelowAdmin', () => {
   // Failure caught: text built from a service-key read telling a supervisor a blank day from a filed absence.
   it('gives a blank day, a long break and a filed absence one value and leaves the others', () => {
-    expect((['absent', 'after_break', 'filing_gap'] as const).map(evidenceBelowAdmin)).toEqual(['no_duty', 'no_duty', 'no_duty'])
+    expect((['absent', 'after_break', 'unfiled_off', 'filing_gap'] as const).map(evidenceBelowAdmin)).toEqual(['no_duty', 'no_duty', 'no_duty', 'no_duty'])
     expect((['rested', 'unknown', null] as const).map(evidenceBelowAdmin)).toEqual(['rested', 'unknown', null])
   })
 })
@@ -61,7 +61,7 @@ describe('sevenDayDetail', () => {
   })
   // The last duty day of the run is what the callers hold; the caveat must date the day before the run.
   it('dates the unfiled day off from the last day of the run', () => {
-    expect(sevenDayDetail(10, 'filing_gap', '2026-12-19')).toBe('10 consecutive days · no duty Dec 9 (day off, not filed)')
+    expect(sevenDayDetail(10, 'unfiled_off', '2026-12-19')).toBe('10 consecutive days · no duty Dec 9 (day off, not filed)')
   })
   // The RPC gained streak_start_evidence in migration 20260818140000. A deploy
   // that runs ahead of it must fall back to the plain label, not brand every row.

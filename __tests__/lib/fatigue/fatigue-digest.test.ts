@@ -29,7 +29,7 @@ describe('shortDatePHT', () => {
 
 describe('fatigueLine', () => {
   it('uses the shared streak wording and dates the unfiled day off', () => {
-    const line = fatigueLine(row({ streak: 18, evidence: 'filing_gap' }))
+    const line = fatigueLine(row({ streak: 18, evidence: 'unfiled_off' }))
     // 18 days ending Aug 18 began Aug 1: the day off that was not filed is Jul 31, and the count is exact.
     expect(line).toContain('18 consecutive days · no duty Jul 31 (day off, not filed)')
     expect(line).not.toContain('18+')
@@ -122,10 +122,11 @@ describe('buildSupervisorFatigueDigests', () => {
   // Failure caught: a supervisor's digest wording a filed absence differently from a blank day, which gives the absence away.
   it('words a filed absence, a blank day and a long break identically; the admin alert keeps the difference', () => {
     const body = (evidence: FatigueRow['evidence']) => buildSupervisorFatigueDigests([row({ evidence })]).get('d1')!.body
+    expect(body('unfiled_off')).toBe(body('absent'))
     expect(body('filing_gap')).toBe(body('absent'))
     expect(body('after_break')).toBe(body('absent'))
     expect(body('absent')).toContain('14 consecutive days · no duty Aug 4 — since')
-    expect(buildAdminFatigueAlert([fired({ evidence: 'filing_gap' })])!.body).toContain('no duty Aug 4 (day off, not filed)')
+    expect(buildAdminFatigueAlert([fired({ evidence: 'unfiled_off' })])!.body).toContain('no duty Aug 4 (day off, not filed)')
   })
 
   it('splits urgent from watch, urgent first', () => {

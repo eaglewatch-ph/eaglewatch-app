@@ -8,7 +8,9 @@
 --   'unknown'     the site was not filing yet on that day, or has no filing start date (unchanged)
 --   'absent'      NEW: the guard has a dtr_entries row with status absent on that day (never called a day off)
 --   'after_break' NEW: no present row for the guard in [prev_date - 6, prev_date - 1]: a first duty, or a break of 7+ days
---   'filing_gap'  narrower, name kept: a blank day within a week of the last duty (day off, not filed)
+--   'unfiled_off' NEW: a blank day within a week of the last duty (day off, not filed)
+-- `filing_gap` is no longer returned. Before this it covered every start at a filing site that was not rested, so the app, which goes
+-- live first, never words it as a day off.
 -- streak_bounded is unchanged ('rested' only), and so are streak lengths.
 --
 -- What moves with it:
@@ -17,7 +19,7 @@
 --   compute_gds_without_dayoff()                           counts every start except 'unknown' (was: 'rested' only)
 --   seven_day_notify_upcoming()                            one line: every start except 'unknown', so nobody drops out
 --   deployment_stat_daily                                  gds_without_dayoff_4_1 (source app) restated from 2026-04-27
---   get_consecutive_streaks() + get_current_duty_streaks() below the admin tier, `absent`, `after_break` and `filing_gap` are all returned (and
+--   get_consecutive_streaks() + get_current_duty_streaks() below the admin tier, `absent`, `after_break` and `unfiled_off` are all returned (and
 --                                                          filtered on) as one value, `no_duty`. Bodies otherwise as 20261201100300
 --
 -- admin-tier-ok: get_consecutive_streaks — the unchanged page gate (is_active_user() and is_sa_supervisor_or_admin(), 20260908000000) stays; the admin tier is then tested with is_admin_tier() to decide scoping
@@ -73,12 +75,12 @@ AS $function$
          AND r.status    = 'present'
          AND r.work_date BETWEEN p_day_before - 6 AND p_day_before - 1
     ) THEN 'after_break'
-    ELSE 'filing_gap'
+    ELSE 'unfiled_off'
   END;
 $function$;
 
 COMMENT ON FUNCTION public.duty_streak_start_evidence(uuid, date, uuid) IS
-  'How a consecutive-duty run began, judged on the day before it. rested = a filed rest day or acknowledged leave; unknown = the site was not filing yet (or has no filing start date); absent = that day is filed absent; after_break = no duty in the six days before it; filing_gap = a blank day within a week of the last duty (a day off that was not filed). Everything except unknown has an observed start.';
+  'How a consecutive-duty run began, judged on the day before it. rested = a filed rest day or acknowledged leave; unknown = the site was not filing yet (or has no filing start date); absent = that day is filed absent; after_break = no duty in the six days before it; unfiled_off = a blank day within a week of the last duty (a day off that was not filed). Everything except unknown has an observed start.';
 
 REVOKE EXECUTE ON FUNCTION public.duty_streak_start_evidence(uuid, date, uuid) FROM PUBLIC, anon, authenticated;
 GRANT  EXECUTE ON FUNCTION public.duty_streak_start_evidence(uuid, date, uuid) TO service_role;
@@ -204,7 +206,7 @@ SELECT b.guard_id,
             WHEN fa.guard_id IS NOT NULL THEN 'absent'
             -- no duty in the six days before prev_date: a first duty, or a break of 7+ days
             WHEN b.duty_before IS NULL OR b.duty_before < b.prev_date - 6 THEN 'after_break'
-            ELSE 'filing_gap'
+            ELSE 'unfiled_off'
        END AS streak_start_evidence
   FROM base b
   LEFT JOIN bounded bd ON bd.guard_id = b.guard_id AND bd.prev_date = b.prev_date
@@ -392,7 +394,7 @@ grant execute on function public.seven_day_notify_upcoming() to service_role;
 
 -- ---------------------------------------------------------------------------
 -- 5. The two caller-reachable streak RPCs (bodies otherwise as 20261201100300). The absent row may sit at another site than the duty row the
---    caller reads, so below the admin tier a blank day and a filed absence read the same: `absent`, `after_break` and `filing_gap` come back as
+--    caller reads, so below the admin tier a blank day and a filed absence read the same: `absent`, `after_break` and `unfiled_off` come back as
 --    `no_duty`, wherever the absence was filed. `after_break` too, because after a long break a filed absence takes its place.
 -- ---------------------------------------------------------------------------
 create or replace function public.get_consecutive_streaks(
@@ -432,7 +434,7 @@ begin
     select s.guard_id, s.detachment_id, s.work_date,
            s.duty_streak_days, s.off_streak_days, s.shift,
            s.streak_bounded,
-           case when v_scoped and s.streak_start_evidence in ('absent', 'after_break', 'filing_gap') then 'no_duty'
+           case when v_scoped and s.streak_start_evidence in ('absent', 'after_break', 'unfiled_off') then 'no_duty'
                 else s.streak_start_evidence end
     from public.v_dtr_consecutive_streaks s
     where (not v_scoped or s.detachment_id = any(v_scope)
@@ -482,7 +484,7 @@ begin
     from public.v_dtr_duty_streak_current d
     -- what this caller may be told; p_evidence_in filters on this, never on the stored value
     cross join lateral (select
-           case when v_scoped and d.streak_start_evidence in ('absent', 'after_break', 'filing_gap') then 'no_duty'
+           case when v_scoped and d.streak_start_evidence in ('absent', 'after_break', 'unfiled_off') then 'no_duty'
                 else d.streak_start_evidence end as evidence) p
     where (not v_scoped or d.detachment_id = any(v_scope)
            or exists (select 1 from unnest(v_cov_d, v_cov_f, v_cov_u) as w(cd, cf, cu)

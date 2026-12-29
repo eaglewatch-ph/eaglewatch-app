@@ -24,6 +24,8 @@ describe('isFatigued', () => {
   // simply blank. That is a missed filing, not a rest day — and the true run
   // may be even longer, so it belongs on the alarm.
   it('true when the site was already filing and the day is merely unfiled', () => {
+    expect(isFatigued(30, '2026-05-30', '2026-05-30', '2026-05-29', 'unfiled_off')).toBe(true)
+    // What the database still answers until 20270314110000 is applied.
     expect(isFatigued(30, '2026-05-30', '2026-05-30', '2026-05-29', 'filing_gap')).toBe(true)
   })
   it('still respects the threshold and staleness for a filing gap', () => {

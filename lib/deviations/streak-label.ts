@@ -10,9 +10,12 @@ import { addDaysPHT, formatShortDatePHT } from '@/lib/datetime/pht'
  *  - `unknown`     the day predates the site's `dtr_filing_start_date`: no system was there to record anything.
  *  - `absent`      that day is filed absent. Never called a day off; the wording leaves the absence out.
  *  - `after_break` no duty in the six days before it: a first duty, or a break of 7+ days.
- *  - `filing_gap`  a blank day within a week of the last duty, with no duty at any site: a day off that was not filed.
+ *  - `unfiled_off` a blank day within a week of the last duty, with no duty at any site: a day off that was not filed.
  *
- * Below the admin tier `absent`, `after_break` and `filing_gap` are one value, `no_duty` (owner 2026-12-29): any difference
+ * `filing_gap` stays because the app goes live before the migration: until then the database returns it for absences and
+ * long breaks too, so it is never worded as a day off.
+ *
+ * Below the admin tier `absent`, `after_break`, `unfiled_off` and `filing_gap` are one value, `no_duty` (owner 2026-12-29): any difference
  * would let a reader work out an absence filed at a site they do not handle. The two streak RPCs do this for a signed-in
  * caller; text built for such a reader from a service-key read goes through `evidenceBelowAdmin`.
  *
@@ -21,11 +24,13 @@ import { addDaysPHT, formatShortDatePHT } from '@/lib/datetime/pht'
  * Shared by the SA Non-Compliance report, the per-guard deviations panel, the Guard Fatigue anomaly card and the
  * fatigue digest so none of them words it differently.
  */
-export type StreakStartEvidence = 'rested' | 'filing_gap' | 'absent' | 'after_break' | 'no_duty' | 'unknown'
+export type StreakStartEvidence = 'rested' | 'unfiled_off' | 'filing_gap' | 'absent' | 'after_break' | 'no_duty' | 'unknown'
 
 /** What a reader below the admin tier may be told about a stored value. */
 export function evidenceBelowAdmin(evidence: StreakStartEvidence | null): StreakStartEvidence | null {
-  return evidence === 'absent' || evidence === 'after_break' || evidence === 'filing_gap' ? 'no_duty' : evidence
+  return evidence === 'absent' || evidence === 'after_break' || evidence === 'unfiled_off' || evidence === 'filing_gap'
+    ? 'no_duty'
+    : evidence
 }
 
 export function streakDaysLabel(days: number): string {
@@ -47,8 +52,8 @@ export function streakStartCaveat(
   evidence: StreakStartEvidence | null | undefined,
   dayBefore: string,
 ): string | null {
-  if (evidence === 'filing_gap') return `no duty ${formatShortDatePHT(dayBefore)} (day off, not filed)`
-  if (evidence === 'absent' || evidence === 'no_duty') return `no duty ${formatShortDatePHT(dayBefore)}`
+  if (evidence === 'unfiled_off') return `no duty ${formatShortDatePHT(dayBefore)} (day off, not filed)`
+  if (evidence === 'absent' || evidence === 'no_duty' || evidence === 'filing_gap') return `no duty ${formatShortDatePHT(dayBefore)}`
   if (evidence === 'after_break') return 'first duty in over a week'
   if (evidence === 'unknown') return 'start unverified'
   return null

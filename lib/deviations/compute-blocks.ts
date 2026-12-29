@@ -85,6 +85,8 @@ export async function computeDeviationBlocks(
   // 1000-row cap and would silently drop authorization lines as the history
   // grows. (.lte on start_date assumes it is never NULL — true on live, same
   // assumption as the manhour-period snapshot.)
+  // The clock is read first, so a shift is never judged finished against duty read before its cut.
+  const now = getRequestNow()
   const [idofRows, tempIdofRows, shiftCells, closures, saLoad] = await Promise.all([
     fetchAllRows<Record<string, unknown>>(() =>
       (supabase as any)
@@ -135,7 +137,6 @@ export async function computeDeviationBlocks(
   const blocks: DetDevBlock[] = []
   const closedStoresWithIdofHours: { id: string; name: string }[] = []
   const datesWithDow = countedDates(periodStart, through)
-  const now = getRequestNow()
   let shiftsStillOpen = 0
   for (const tDetId of detIds) {
     const det = detMap.get(tDetId)

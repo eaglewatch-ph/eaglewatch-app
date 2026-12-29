@@ -351,6 +351,19 @@ describe('loadManhourDeviationData — what is counted', () => {
     expect(allIn).toEqual({ auth: 84, actual: 102, noRecord: 60, open: 0 })
   })
 
+  it('a duty read that crosses the cut is judged at the time it started, not after it', async () => {
+    const w = world()
+    w.tables.detachments = DETACHMENTS.map((d) => (d.id === 'd-alpha' ? { ...d, duty_ns_start: '18:00:00', duty_ns_end: '06:00:00' } : d))
+    const read = w.rpc.manhour_shift_cells
+    // Outside a page render (the PDF export) the clock is not frozen: it passes 08:00 while the duty is being read.
+    w.rpc.manhour_shift_cells = (a) => { const r = read(a); clock.now = Date.parse('2026-09-21T08:00:01+08:00'); return r }
+    clock.now = Date.parse('2026-09-21T07:59:59+08:00')
+    const r = await load(w, null, { periodEnd: TODAY })
+    clock.now = Date.parse('2026-09-21T12:00:00+08:00')
+    const alpha = r.blocks.find((b) => b.name === 'Alpha')!
+    expect({ auth: alpha.nsAuthHrs, noRecord: alpha.nsGap?.noRecordHrs, open: r.shiftsStillOpen }).toEqual({ auth: 72, noRecord: 60, open: 3 })
+  })
+
   it('a closed store with an open IDOF adds nothing after its last served day, is dropped when idle, and is named', async () => {
     const closed = (id: string, name: string, end_date: string | null) => det(id, name, { status: 'terminated', end_date })
     const w = world()

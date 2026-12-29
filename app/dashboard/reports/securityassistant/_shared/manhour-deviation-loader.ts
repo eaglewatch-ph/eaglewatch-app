@@ -234,6 +234,9 @@ export async function loadManhourDeviationData(p: ManhourDeviationLoadParams): P
         ? fetchAllRows<{ detachment_id: string; post_type: string }>(() => build())
         : selectAllInChunks<{ detachment_id: string; post_type: string }>(visibleIds, (chunk) => build().in('detachment_id', chunk))
     }
+    // Taken before the duty is read: outside a page render the clock moves on, and a shift must not be judged
+    // finished against duty read before its cut.
+    const now = getRequestNow()
     const leanRows = leanIdof()
     const [idofRows, tempIdofRows, shiftCells, closures, saLoad] = await Promise.all([
       p.lean
@@ -301,7 +304,6 @@ export async function loadManhourDeviationData(p: ManhourDeviationLoadParams): P
     const startDow = new Date(periodStart + 'T12:00:00Z').getUTCDay()
     const dsKeyP   = DS_DOW_KEYS[startDow]
     const nsKeyP   = NS_DOW_KEYS[startDow]
-    const now      = getRequestNow()
 
     for (const det of visibleDets) {
       const detIdofRows = idofByDet.get(det.id) ?? []

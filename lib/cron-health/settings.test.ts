@@ -15,7 +15,7 @@ describe('parseStaleHours', () => {
     expect(parseStaleHours('192')).toBe(192)
     expect(parseStaleHours(String(MAX_STALE_HOURS))).toBe(MAX_STALE_HOURS)
   })
-  it('defaults when out of range (1–400)', () => {
+  it('defaults when out of range (1–800)', () => {
     expect(parseStaleHours('0')).toBe(DEFAULT_STALE_HOURS)
     expect(parseStaleHours('999')).toBe(DEFAULT_STALE_HOURS)
   })

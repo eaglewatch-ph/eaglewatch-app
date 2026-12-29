@@ -68,7 +68,8 @@ function fireNotice(r: CronHealthReport): { title: string; body: string; payload
 }
 
 /** Check every monitored cron and fire/clear `cron.health_alert`: one alert when an
- *  episode starts, then a daily reminder while it stays open (not muted or snoozed), and run an escalation pass: unread `cron.health_alert` rows older than
+ *  episode starts, then a daily reminder while it stays open (not muted or snoozed).
+ *  Then run an escalation pass: unread `cron.health_alert` rows older than
  *  the global escalation window get ONE louder `cron.health_escalation` per job,
  *  and the original rows are stamped `escalated_at` so they never re-escalate.
  *  notifyAdmins self-gates on the registry `enabled` flag (master off ⇒ no-op)

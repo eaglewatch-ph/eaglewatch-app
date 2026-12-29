@@ -6,6 +6,7 @@ import type { DetachmentHeadcount, TierRow } from '@/lib/allowance/types'
 import { SUPPORT_POSITIONS } from '@/lib/allowance/types'
 import { formatAllowance } from '@/lib/allowance/format'
 import AllowanceHistoryChart from '@/components/admin/AllowanceHistoryChart'
+import { PhtDate } from '@/components/datetime/PhtDate'
 import {
   Sheet,
   SheetContent,
@@ -29,13 +30,15 @@ interface Props {
    * the open state.
    */
   triggerRef?: RefObject<HTMLElement | null>
+  /** The date the headcount is for, when it is not today; omit for a live view. */
+  asOf?: string
 }
 
 // Sheet handles focus trap, inert background, Escape, click-outside, and
 // overscroll-behavior. Open is driven by the parent passing/not-passing a
 // row. Focus restoration is wired explicitly via triggerRef + the
 // onCloseAutoFocus handler below.
-export default function AllowanceMathDrawer({ row, headcount, tiers, onClose, triggerRef }: Props) {
+export default function AllowanceMathDrawer({ row, headcount, tiers, onClose, triggerRef, asOf }: Props) {
   const sortedTiers = [...tiers].sort((a, b) => a.threshold - b.threshold)
   const matchedThreshold = row.handled !== null
     ? sortedTiers.filter(t => t.threshold <= (row.handled ?? -Infinity)).slice(-1)[0]?.threshold ?? null
@@ -93,10 +96,10 @@ export default function AllowanceMathDrawer({ row, headcount, tiers, onClose, tr
           </SheetDescription>
         </SheetHeader>
 
-        {/* Live headcount */}
+        {/* Headcount */}
         <section className="mb-5">
           <h4 className="text-xs font-semibold uppercase text-gray-500 mb-2">
-            Live headcount (from IDOF, today){pooledMain ? ` — pooled with ${subWord(pooledMain.subCount)}` : ''}
+            {asOf ? <>Headcount on <PhtDate ymd={asOf} /></> : 'Live headcount (from IDOF, today)'}{pooledMain ? ` — pooled with ${subWord(pooledMain.subCount)}` : ''}
           </h4>
           <div className="bg-gray-50 border border-gray-200 rounded px-3 py-2 text-sm">
             <span className="text-gray-700">{hc.ds_count} DS + {hc.ns_count} NS = </span>

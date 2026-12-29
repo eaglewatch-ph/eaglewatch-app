@@ -17,12 +17,7 @@ export async function exportBySupervisorCsv(filters: ReviewFilters): Promise<str
   await assertSectionView('human-resources')
   const { rows } = await getAllowanceReview(filters.asOf)
 
-  const filtered = rows.filter((r) =>
-    matchesReviewFilter(
-      { client_id: r.client_id, city: r.city, position: r.position, excess_lacking: r.excess_lacking },
-      filters,
-    ),
-  )
+  const filtered = rows.filter((r) => matchesReviewFilter(r, filters))
   const sorted = sortByAbsExcessDesc(filtered)
 
   const header = [

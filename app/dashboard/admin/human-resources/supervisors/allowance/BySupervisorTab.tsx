@@ -1,37 +1,44 @@
-import { getAllowanceReview } from '@/lib/allowance/review'
+import type { AllowanceReviewResult } from '@/lib/allowance/review'
 import { matchesReviewFilter, sortByAbsExcessDesc, type ReviewFilters } from '@/lib/allowance/review-filters'
+import TabPager from '../TabPager'
 import BySupervisorTable from './BySupervisorTable'
 import FiltersBar from './FiltersBar'
 
-export default async function BySupervisorTab({ filters }: { filters: ReviewFilters }) {
-  const { rows, headcountByDet, tiers, clients, cities } = await getAllowanceReview(filters.asOf)
+const PAGE_SIZE = 50
 
-  // Filter + sort server-side so SSR is fully computed (snappy print + share-link).
-  const filtered = rows.filter((r) =>
-    matchesReviewFilter(
-      {
-        client_id: r.client_id,
-        city: r.city,
-        position: r.position,
-        excess_lacking: r.excess_lacking,
-      },
-      filters,
-    ),
-  )
-  const sorted = sortByAbsExcessDesc(filtered)
+export default function BySupervisorTab({ filters, review, page, today }: {
+  filters: ReviewFilters
+  review: AllowanceReviewResult
+  page: number
+  today: string
+}) {
+  const { rows, headcountByDet, tiers, clients, cities } = review
+
+  // Filter, sort and page server-side: only this page's rows and headcounts go to the browser.
+  const sorted = sortByAbsExcessDesc(rows.filter((r) => matchesReviewFilter(r, filters)))
+  const pages = Math.max(1, Math.ceil(sorted.length / PAGE_SIZE))
+  const safePage = Math.min(Math.max(1, Math.floor(page)), pages)
+  const shown = sorted.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
+  const headcounts = Object.fromEntries(shown.flatMap((r) => {
+    const headcount = headcountByDet.get(r.detachment_id)
+    return headcount ? [[r.detachment_id, headcount]] : []
+  }))
 
   return (
-    <div className="space-y-4">
-      <FiltersBar filters={filters} clients={clients} cities={cities} />
-      <div className="text-xs text-gray-500">
-        Showing <span className="font-semibold text-gray-900">{sorted.length}</span> of {rows.length} (detachment, supervisor) rows
-        {filters.nonzeroOnly && ' with non-zero Excess/Lacking'}.
-      </div>
+    <div className="space-y-3">
+      <FiltersBar tab="by-supervisor" clients={clients} cities={cities} today={today} />
+      <p className="text-sm text-muted-foreground">
+        {sorted.length.toLocaleString('en-PH')} of {rows.length.toLocaleString('en-PH')} supervisor assignments
+      </p>
       <BySupervisorTable
-        rows={sorted}
-        headcountByDet={Object.fromEntries(headcountByDet)}
+        rows={shown}
+        headcountByDet={headcounts}
         tiers={tiers}
+        page={safePage}
+        hasRows={rows.length > 0}
+        headcountDate={filters.asOf === today ? undefined : filters.asOf}
       />
+      <TabPager view="allowance" page={safePage} pages={pages} />
     </div>
   )
 }

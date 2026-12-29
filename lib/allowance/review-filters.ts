@@ -13,6 +13,8 @@ export interface ReviewFilters {
   position: Position | null
   nonzeroOnly: boolean
   asOf: string  // YYYY-MM-DD, in PHT
+  /** Name, guard code or detachment search (By Supervisor only; the client roll-up ignores it). */
+  q?: string
 }
 
 // Position short codes used in the URL.
@@ -37,6 +39,12 @@ const POSITION_TO_SHORT: Record<Position, string> = {
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
+/** A day that exists: JS rolls 2026-02-31 over to March, so the noon-UTC parse must round-trip. The database refuses the others. */
+function isRealDate(ymd: string): boolean {
+  if (!ISO_DATE_RE.test(ymd) || ymd.startsWith('0000')) return false
+  const d = new Date(`${ymd}T12:00:00Z`)
+  return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(ymd)
+}
 
 /**
  * The default filters. `today` is REQUIRED (no clock-reading default): this
@@ -75,9 +83,11 @@ export function parseReviewFilters(search: SearchRecord, today: string): ReviewF
   const nonzeroOnly = nonzeroRaw === '0' ? false : true
 
   const asOfRaw = first(search.asOf)
-  const asOf = asOfRaw && ISO_DATE_RE.test(asOfRaw) ? asOfRaw : today
+  const asOf = asOfRaw && isRealDate(asOfRaw) ? asOfRaw : today
 
-  return { tab, clientId, city, position, nonzeroOnly, asOf }
+  const q = first(search.q)?.trim()
+
+  return { tab, clientId, city, position, nonzeroOnly, asOf, ...(q ? { q } : {}) }
 }
 
 export function serializeReviewFilters(filters: ReviewFilters, today: string): Record<string, string> {
@@ -91,6 +101,7 @@ export function serializeReviewFilters(filters: ReviewFilters, today: string): R
     out.nonzero = filters.nonzeroOnly ? '1' : '0'
   }
   if (filters.asOf !== defaults.asOf) out.asOf = filters.asOf
+  if (filters.q?.trim()) out.q = filters.q.trim()
   return out
 }
 
@@ -99,6 +110,10 @@ export interface ReviewRowForFilter {
   city: string | null
   position: Position | null
   excess_lacking: number | null
+  /** Searched by `q`. */
+  full_name?: string | null
+  guard_code?: string | null
+  detachment_name?: string | null
 }
 
 export function matchesReviewFilter(row: ReviewRowForFilter, filter: ReviewFilters): boolean {
@@ -109,6 +124,10 @@ export function matchesReviewFilter(row: ReviewRowForFilter, filter: ReviewFilte
     if (!hay.includes(needle)) return false
   }
   if (filter.position && row.position !== filter.position) return false
+  if (filter.q) {
+    const needle = filter.q.toLowerCase()
+    if (![row.full_name, row.guard_code, row.detachment_name].some((v) => v?.toLowerCase().includes(needle))) return false
+  }
   if (filter.nonzeroOnly) {
     if (row.excess_lacking === null || row.excess_lacking === 0) return false
   }
@@ -229,7 +248,7 @@ export type RollupSourceRow = ReviewRowForFilter & RollupInputRow
  *  keeps only the SUB keeps none of it, so Client + Agency = Total for any selected population. Shared by the By Client page and
  *  its CSV export. */
 export function buildClientRollups(rows: RollupSourceRow[], filters: ReviewFilters): { rolled: ClientRollup[]; visible: ClientRollup[] } {
-  const filterWithoutNonzero: ReviewFilters = { ...filters, nonzeroOnly: false }
+  const filterWithoutNonzero: ReviewFilters = { ...filters, nonzeroOnly: false, q: undefined }
   const rolled = rollUpByClient(rows.filter((r) => matchesReviewFilter(r, filterWithoutNonzero)))
   return { rolled, visible: filters.nonzeroOnly ? rolled.filter((c) => c.total_excess !== 0) : rolled }
 }

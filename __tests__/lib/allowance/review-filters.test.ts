@@ -60,6 +60,13 @@ describe('parseReviewFilters', () => {
   test('invalid asOf falls back to today PHT', () => {
     expect(parseReviewFilters({ asOf: 'not-a-date' }, TODAY).asOf).toBe(TODAY)
   })
+
+  // The database refuses a date that does not exist, so a hand-edited link took the whole review down.
+  test('a date that does not exist falls back to today PHT', () => {
+    expect(parseReviewFilters({ asOf: '2026-02-31' }, TODAY).asOf).toBe(TODAY)
+    expect(parseReviewFilters({ asOf: '2026-13-01' }, TODAY).asOf).toBe(TODAY)
+    expect(parseReviewFilters({ asOf: '2028-02-29' }, TODAY).asOf).toBe('2028-02-29')
+  })
 })
 
 describe('serializeReviewFilters', () => {

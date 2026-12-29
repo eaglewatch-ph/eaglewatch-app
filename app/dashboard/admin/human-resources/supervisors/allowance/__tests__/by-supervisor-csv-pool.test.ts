@@ -42,3 +42,14 @@ describe('exportBySupervisorCsv Pool column (plan E2)', () => {
     expect(line).toContain('Pooled with 1 sub-detachment,')
   })
 })
+
+describe('exportBySupervisorCsv search', () => {
+  // The CSV ignored the search box, so it listed people the screen had filtered out.
+  it('keeps only rows matching the name, guard code or detachment', async () => {
+    h.rows = [rows[0], { ...rows[3], full_name: 'Someone Else', guard_code: 'G-9' }]
+    const names = async (q: string) => (await exportBySupervisorCsv({ ...filters, q })).split('\n').slice(1).map((l) => l.split(',')[0])
+    expect(await names('dee')).toEqual(['Omega Ortigas'])
+    expect(await names('g-9')).toEqual(['Solo'])
+    expect(await names('ortigas')).toEqual(['Omega Ortigas'])
+  })
+})

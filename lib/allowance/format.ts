@@ -12,3 +12,10 @@ export function formatAllowance(raw: string | null | undefined): string {
   if (Number.isFinite(num)) return PHP_FMT.format(num)
   return trimmed
 }
+
+/** An Excess/Lacking figure in words, so it never rests on colour or a minus sign. */
+export function excessText(n: number): string {
+  if (n < 0) return `Lacking ${formatAllowance(String(-n))}`
+  if (n > 0) return `Excess ${formatAllowance(String(n))}`
+  return 'Matches standard'
+}

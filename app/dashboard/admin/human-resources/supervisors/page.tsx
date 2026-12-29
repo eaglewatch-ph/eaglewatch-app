@@ -23,7 +23,7 @@ import PermanentOutTab from './PermanentOutTab'
 import PermanentOutBookmarkNotice from '../PermanentOutBookmarkNotice'
 import AllowanceTab from './allowance/AllowanceTab'
 import { PERMANENT_OUT_STATUS_IN_LIST, EMPLOYEE_INACTIVE_STATUSES } from '@/lib/employee-statuses'
-import { formatAllowance } from '@/lib/allowance/format'
+import { excessText, formatAllowance } from '@/lib/allowance/format'
 import { normalizeCity, cityRank, sectionForCluster, type DemandSection } from '@/lib/demand/city-rules'
 import { positionRank, SUPPORT_POSITIONS, type Position } from '@/lib/allowance/types'
 import { formatTenure } from '@/lib/tenure'
@@ -423,9 +423,7 @@ async function loadRoster(supabase: Awaited<ReturnType<typeof createClient>>, pa
       total: computed.total_actual !== null ? formatAllowance(String(computed.total_actual)) : null,
       excess: excess === null ? null : {
         sign: excess < 0 ? -1 : excess > 0 ? 1 : 0,
-        text: excess < 0 ? `Lacking ${formatAllowance(String(-excess))}`
-          : excess > 0 ? `Excess ${formatAllowance(String(excess))}`
-          : formatAllowance(String(excess)),
+        text: excess === 0 ? formatAllowance(String(excess)) : excessText(excess),
       },
       health,
       standardNote: pooledMain ? `Standard for the whole pool of ${cluster?.name ?? '—'}` : null,

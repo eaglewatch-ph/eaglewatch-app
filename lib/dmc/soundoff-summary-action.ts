@@ -101,10 +101,11 @@ export async function loadDtrCellSoundoffs(input: DtrCellSoundoffsInput): Promis
   }
 }
 
-export type DtrCellDarPostResult = { ok: true; data: { post: string | null } } | { error: string }
+export type DtrCellDarPostResult = { ok: true; data: { post: string | null; filed: boolean } } | { error: string }
 
 // The post(s) the guard was entered on in the filed DAR that day (drafts are not filed), asked for only when a DAR-owned cell's card opens.
-// The name is the one snapshotted at submit, as the DAR prints read it.
+// The name is the one snapshotted at submit, as the DAR prints read it. `filed` false = no line was readable: the gate admits
+// viewers whose row security hides the site's DAR (zero rows, no error), so that is not "no post entered".
 // authz-ok: same gateFor + inScope as loadDtrCellSoundoffs
 export async function loadDtrCellDarPost(input: {
   surface: DtrCellSoundoffsInput['surface']
@@ -133,7 +134,7 @@ export async function loadDtrCellDarPost(input: {
     if (error) throw error
     const rows = (data ?? []) as { post_name_at_submit: string | null; detachment_posts: { post_name: string | null } | null }[]
     const names = [...new Set(rows.map((r) => r.post_name_at_submit ?? r.detachment_posts?.post_name).filter(Boolean))]
-    return { ok: true, data: { post: names.join(', ') || null } }
+    return { ok: true, data: { post: names.join(', ') || null, filed: rows.length > 0 } }
   } catch (e) {
     if (isNextRedirect(e)) throw e
     console.error('[dtr-cell-dar-post] load failed', { surface, detachmentId, error: e })

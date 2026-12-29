@@ -1016,7 +1016,7 @@ function DarDayBlock({ target, surface }: { target: TargetBase; surface: DtrSoun
     ;(async () => {
       try {
         const res = await loadDtrCellDarPost({ surface, detachmentId, workDate, guardId })
-        if (!cancelled) setPost('ok' in res ? res.data.post ?? '—' : 'Not loaded — close and reopen to try again')
+        if (!cancelled) setPost('ok' in res ? (res.data.filed ? res.data.post ?? '—' : 'Not available') : 'Not loaded — close and reopen to try again')
       } catch (e) {
         if (cancelled || isNextRedirect(e)) return
         addBreadcrumbLazy('action.rejected', 'dmc:load-cell-dar-post')

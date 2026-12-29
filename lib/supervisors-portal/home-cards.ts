@@ -94,10 +94,10 @@ export async function getHomeCards(scopeIds: string[], addressActor: AddressCard
 
     // 4. Manhour deviation flag for the current period.
     (async () => {
-      const { blocks, countedThrough, shiftsStillOpen } = await computeDeviationBlocks(supabase, scopeIds)
+      const { blocks, countedThrough } = await computeDeviationBlocks(supabase, scopeIds)
       // Nothing counted: no day has finished, or all the period has so far is in shifts that have not.
       const nothingCounted = countedThrough === null ||
-        (shiftsStillOpen > 0 && !blocks.some((b) => hasAuthorization(b) || b.dsActualHrs || b.nsActualHrs))
+        (blocks.some((b) => b.dsPending || b.nsPending) && !blocks.some((b) => hasAuthorization(b) || b.dsActualHrs || b.nsActualHrs))
       return { ...deriveDeviationFlag(blocks), nothingCounted }
     })(),
 

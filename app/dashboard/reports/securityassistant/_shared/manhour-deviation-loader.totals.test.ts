@@ -339,16 +339,16 @@ describe('loadManhourDeviationData — what is counted', () => {
       clock.now = Date.parse(`2026-09-21T${time}:00+08:00`)
       const r = await load(w, null, { periodEnd: TODAY })
       const alpha = r.blocks.find((b) => b.name === 'Alpha')!
-      return { auth: alpha.nsAuthHrs, actual: alpha.nsActualHrs, noRecord: alpha.nsGap?.noRecordHrs, open: r.shiftsStillOpen }
+      return { auth: alpha.nsAuthHrs, actual: alpha.nsActualHrs, noRecord: alpha.nsGap?.noRecordHrs, open: [r.blocks.filter((b) => b.dsPending).length, r.blocks.filter((b) => b.nsPending).length] }
     }
     const before = await at('07:59')
     const alphaIn = await at('08:00')
     const allIn = await at('10:00')
     clock.now = Date.parse('2026-09-21T12:00:00+08:00')
     // Alpha, Charlie and Delta have night posts; only Alpha has a window, the other two wait until 10:00.
-    expect(before).toEqual({ auth: 72, actual: 90, noRecord: 60, open: 3 })
-    expect(alphaIn).toEqual({ auth: 84, actual: 102, noRecord: 60, open: 2 })
-    expect(allIn).toEqual({ auth: 84, actual: 102, noRecord: 60, open: 0 })
+    expect(before).toEqual({ auth: 72, actual: 90, noRecord: 60, open: [0, 3] })
+    expect(alphaIn).toEqual({ auth: 84, actual: 102, noRecord: 60, open: [0, 2] })
+    expect(allIn).toEqual({ auth: 84, actual: 102, noRecord: 60, open: [0, 0] })
   })
 
   it('a duty read that crosses the cut is judged at the time it started, not after it', async () => {
@@ -361,7 +361,7 @@ describe('loadManhourDeviationData — what is counted', () => {
     const r = await load(w, null, { periodEnd: TODAY })
     clock.now = Date.parse('2026-09-21T12:00:00+08:00')
     const alpha = r.blocks.find((b) => b.name === 'Alpha')!
-    expect({ auth: alpha.nsAuthHrs, noRecord: alpha.nsGap?.noRecordHrs, open: r.shiftsStillOpen }).toEqual({ auth: 72, noRecord: 60, open: 3 })
+    expect({ auth: alpha.nsAuthHrs, noRecord: alpha.nsGap?.noRecordHrs, open: [r.blocks.filter((b) => b.dsPending).length, r.blocks.filter((b) => b.nsPending).length] }).toEqual({ auth: 72, noRecord: 60, open: [0, 3] })
   })
 
   it('a just-closed store whose only shift is still running is counted as waiting', async () => {
@@ -375,7 +375,7 @@ describe('loadManhourDeviationData — what is counted', () => {
       userId: 'u1', isAdmin: true, isSA: false, clientName: null, periodStart: '2026-09-20', periodEnd: '2026-09-20',
     })
     clock.now = Date.parse('2026-09-21T12:00:00+08:00')
-    expect({ listed: r.blocks.map((b) => b.name), open: r.shiftsStillOpen }).toEqual({ listed: ['Foxtrot'], open: 1 })
+    expect({ listed: r.blocks.map((b) => b.name), open: [r.blocks.filter((b) => b.dsPending).length, r.blocks.filter((b) => b.nsPending).length] }).toEqual({ listed: ['Foxtrot'], open: [0, 1] })
   })
 
   it('a closed store with an open IDOF adds nothing after its last served day, is dropped when idle, and is named', async () => {

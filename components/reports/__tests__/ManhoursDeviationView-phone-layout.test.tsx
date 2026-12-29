@@ -3,7 +3,7 @@
 // keep its roomy 240-320px size from `sm` (real geometry: e2e/phone-layout-1509.spec.ts).
 
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }))
 vi.mock('@/lib/use-url-params', () => ({ useUrlParams: () => ({ writeParams: vi.fn() }) }))
@@ -25,7 +25,7 @@ describe('<ManhoursDeviationView> phone layout', () => {
     const { container } = render(
       <ManhoursDeviationView
         blocks={[BLOCK]} periods={[]} periodStart="2026-10-01" periodEnd="2026-10-15" detFilter="" shiftFilter="DS"
-        allDetachments={[{ id: 'det-1', name: NAME }]} isAdmin viewerIsAdmin userId="u1" today="2026-10-07" countedThrough="2026-10-06" shiftsStillOpen={0}
+        allDetachments={[{ id: 'det-1', name: NAME }]} isAdmin viewerIsAdmin userId="u1" today="2026-10-07" countedThrough="2026-10-06"
       />,
     )
     const sticky = container.querySelectorAll('th.sticky, td.sticky')
@@ -51,7 +51,7 @@ describe('<ManhoursDeviationView> breakdown', () => {
   const view = (countedThrough: string | null) => render(
     <ManhoursDeviationView
       blocks={BLOCKS} periods={[]} periodStart="2026-10-01" periodEnd="2026-10-15" detFilter="" shiftFilter=""
-      allDetachments={[]} isAdmin userId="u1" today="2026-10-07" countedThrough={countedThrough} shiftsStillOpen={0}
+      allDetachments={[]} isAdmin userId="u1" today="2026-10-07" countedThrough={countedThrough}
     />,
   )
 
@@ -71,7 +71,7 @@ describe('<ManhoursDeviationView> breakdown', () => {
       const r = render(
         <ManhoursDeviationView
           blocks={BLOCKS} periods={[]} periodStart="2026-10-01" periodEnd="2026-10-15" detFilter="" shiftFilter=""
-          allDetachments={[]} isAdmin viewerIsAdmin canOpenClients={canOpenClients} userId="u1" today="2026-10-07" countedThrough="2026-10-06" shiftsStillOpen={0}
+          allDetachments={[]} isAdmin viewerIsAdmin canOpenClients={canOpenClients} userId="u1" today="2026-10-07" countedThrough="2026-10-06"
           closedStoresWithIdofHours={[{ id: 'x', name: 'Xray' }]}
         />,
       )
@@ -90,5 +90,43 @@ describe('<ManhoursDeviationView> breakdown', () => {
     expect(screen.getByText(/No finished shifts in this period yet/)).toBeInTheDocument()
     expect(screen.queryByText('Authorized Hours')).toBeNull()
     expect(screen.queryByRole('table')).toBeNull()
+  })
+})
+
+describe('<ManhoursDeviationView> not-counted-yet notice', () => {
+  const NONE = { dsAuthHrs: 0, dsActualHrs: 0 }
+  const view = (shiftFilter: string, blocks: DetDevBlock[]) => render(
+    <ManhoursDeviationView
+      blocks={blocks} periods={[]} periodStart="2026-10-01" periodEnd="2026-10-15" detFilter="" shiftFilter={shiftFilter}
+      allDetachments={[]} isAdmin userId="u1" today="2026-10-07" countedThrough="2026-10-06"
+    />,
+  )
+  const search = (value: string) => fireEvent.change(screen.getByRole('searchbox'), { target: { value } })
+
+  it('follows the shift filter and the store search', () => {
+    const blocks: DetDevBlock[] = [{ ...BLOCK, id: 'a', name: 'Alpha', nsPending: true }, { ...BLOCK, id: 'b', name: 'Bravo' }]
+    const notice = () => screen.queryByText(/not counted yet/)
+    const dayOnly = view('DS', blocks)
+    expect(notice()).toBeNull()
+    dayOnly.unmount()
+    view('', blocks)
+    expect(notice()).toHaveTextContent("Last night's shift at 1 store is not counted yet: it is added 2 hours after the shift ends.")
+    search('Bravo')
+    expect(notice()).toBeNull()
+  })
+
+  it('words the no-authorization list by how many of its own stores are waiting on a shown shift', () => {
+    const blocks: DetDevBlock[] = [
+      { ...BLOCK, ...NONE, id: 'c', name: 'Charlie', nsPending: true },
+      { ...BLOCK, ...NONE, id: 'd', name: 'Delta' },
+      { ...BLOCK, id: 'e', name: 'Echo', nsPending: true },   // authorized: not part of the list's count
+    ]
+    view('', blocks)
+    const label = () => screen.getByRole('button', { name: /without authorized manhours/ }).querySelector('p')!.textContent
+    expect(label()).toBe('2 detachments with no authorized hours in this period; 1 of them still has a shift not counted yet.')
+    search('Charlie')
+    expect(label()).toBe('1 detachment with no authorized hours counted yet.')
+    search('Delta')
+    expect(label()).toBe('1 detachment with no IDOF authorization for this period.')
   })
 })

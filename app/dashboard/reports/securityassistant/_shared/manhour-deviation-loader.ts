@@ -60,8 +60,6 @@ export type ManhourDeviationLoadResult = {
   periodEnd: string
   /** The last finished day the figures cover (periodEnd or yesterday, whichever is earlier); null = no day has finished. */
   countedThrough: string | null
-  /** Listed stores with a shift of a counted day that has not finished yet, so it is not counted. */
-  shiftsStillOpen: number
   /** Closed stores whose IDOF authorizes hours on a counted day they were not served; those hours are left out. */
   closedStoresWithIdofHours: { id: string; name: string }[]
   allDetachments: { id: string; name: string }[]
@@ -116,7 +114,6 @@ export async function loadManhourDeviationData(p: ManhourDeviationLoadParams): P
         periodStart: getRequestTodayPHT(),
         periodEnd: getRequestTodayPHT(),
         countedThrough: null,
-        shiftsStillOpen: 0,
         closedStoresWithIdofHours: [],
         allDetachments: [],
         driftingStores: [],
@@ -197,7 +194,6 @@ export async function loadManhourDeviationData(p: ManhourDeviationLoadParams): P
   // 5) Compute per-detachment authorized + actual hours
   const blocks: DetDevBlock[] = []
   const closedStoresWithIdofHours: { id: string; name: string }[] = []
-  let shiftsStillOpen = 0
   let driftingStores: DriftingStore[] = []
   let saBuckets = new Map<string, SaBucket>()
   let saBucketsError: string | null = null
@@ -319,9 +315,8 @@ export async function loadManhourDeviationData(p: ManhourDeviationLoadParams): P
         if (hours.hasUnservedAuth) closedStoresWithIdofHours.push({ id: det.id, name: det.name })
         // A closed store with nothing authorized and nothing worked in the counted days, and no shift still to count,
         // is not listed at all.
-        if (!hasAuthorization(hours) && !dsActualHrs && !nsActualHrs && !hours.hasOpenShift) continue
+        if (!hasAuthorization(hours) && !dsActualHrs && !nsActualHrs && !hours.dsPending && !hours.nsPending) continue
       }
-      if (hours.hasOpenShift) shiftsStillOpen++
 
       // Daily headcount + daily authorized hours, evaluated at the period start
       // for the at-a-glance "DAY SHIFT / NIGHT SHIFT" columns; 0 for a store not served that day.
@@ -387,6 +382,7 @@ export async function loadManhourDeviationData(p: ManhourDeviationLoadParams): P
         id: det.id, name: det.name,
         dsAuthHrs, dsActualHrs, nsAuthHrs, nsActualHrs,
         dsTempHrs, nsTempHrs,
+        dsPending: hours.dsPending, nsPending: hours.nsPending,
         ...(p.lean ? {} : { dsGap: hours.dsGap, nsGap: hours.nsGap }),
         dsHeadcount, nsHeadcount,
         dsHrsDaily, nsHrsDaily,
@@ -440,7 +436,6 @@ export async function loadManhourDeviationData(p: ManhourDeviationLoadParams): P
     periodStart,
     periodEnd,
     countedThrough: through,
-    shiftsStillOpen,
     closedStoresWithIdofHours,
     allDetachments: allDets.map((d) => ({ id: d.id, name: d.name })),
     driftingStores,

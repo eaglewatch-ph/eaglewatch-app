@@ -3,7 +3,7 @@ import { BackLink } from '@/components/nav/BackLink'
 import { redirect } from 'next/navigation'
 import { requireSupervisorOrAdminPage } from '@/lib/auth'
 import { requireSupervisorCoverageOrAdmin } from '@/lib/dar-scope'
-import { getLatestRejected, getOpenProposal, loadEditorContext } from '@/lib/post-proposals/read'
+import { loadEditorContext, readLatestRejected, readOpenProposal } from '@/lib/post-proposals/read'
 import { ProposalEditor } from '@/components/post-proposals/ProposalEditor'
 import EmptyState from '@/components/supervisors-portal/EmptyState'
 import { PORTAL_BASE, portalScopeHref } from '@/components/nav/portal-nav-config'
@@ -48,8 +48,8 @@ export default async function PostSetupPage({ searchParams }: {
   const det = params.det
   const today = getRequestTodayPHT()
   await requireSupervisorCoverageOrAdmin(det, today)
-  const [context, proposal, latestRejected] = await Promise.all([
-    loadEditorContext(det), getOpenProposal(det), getLatestRejected(det),
+  const [context, open, rejected] = await Promise.all([
+    loadEditorContext(det), readOpenProposal(det), readLatestRejected(det),
   ])
 
   return (
@@ -57,7 +57,7 @@ export default async function PostSetupPage({ searchParams }: {
       <BackLink href={portalScopeHref(`${PORTAL_BASE}/daily-reports`, params, { det })}>Back to daily reports</BackLink>
       <h1 className="text-xl font-semibold">Set up posts — {context.detachmentName}</h1>
       <p className="text-sm text-zinc-600">List every post here, one row per physical post. Admin approves it; only then does it become the DAR roster.</p>
-      <ProposalEditor key={det} {...context} detachmentId={det} mode="supervisor" todayStr={today} proposal={proposal} latestRejected={latestRejected} currentUserId={access.userId} />
+      <ProposalEditor key={det} {...context} detachmentId={det} mode="supervisor" todayStr={today} proposal={open.proposal} latestRejected={rejected.proposal} requestReadFailed={open.failed || rejected.failed} currentUserId={access.userId} />
     </div>
   )
 }

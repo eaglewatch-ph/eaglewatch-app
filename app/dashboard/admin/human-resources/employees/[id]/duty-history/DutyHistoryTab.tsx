@@ -30,11 +30,14 @@ const STATUS_TONE: Record<string, string> = {
   on_time:   'bg-green-300',
   undertime: 'bg-amber-300',
   day_off:   'bg-gray-200',
+  unfiled_off: 'bg-muted border border-dashed border-muted-foreground',
   leave:     'bg-blue-200',
   absent:    'bg-red-300',
 }
 
-const LEGEND: readonly DtrDayStatus[] = ['on_time', 'undertime', 'absent', 'day_off', 'leave']
+const LEGEND: readonly DtrDayStatus[] = ['on_time', 'undertime', 'absent', 'day_off', 'unfiled_off', 'leave']
+
+const statusText = (s: DtrDayStatus): string => (s === 'unfiled_off' ? 'no duty (day off, not filed)' : s.replace('_', ' '))
 
 const PERIODS_PER_PAGE = 10
 
@@ -89,7 +92,7 @@ export default async function DutyHistoryTab({
     rowId: d.date.slice(0, 7),
     startIso: d.date.slice(-2),
     endIso: d.date.slice(-2),
-    label: `${d.status} · ${d.date}`,
+    label: `${d.status === 'unfiled_off' ? statusText(d.status) : d.status} · ${d.date}`,
     toneClass: STATUS_TONE[d.status] ?? 'bg-gray-100',
   }))
 
@@ -118,7 +121,7 @@ export default async function DutyHistoryTab({
         <div className="mt-2 flex flex-wrap gap-3 text-xs text-muted-foreground">
           {LEGEND.map((s) => (
             <span key={s} className="inline-flex items-center gap-1">
-              <span className={`inline-block w-3 h-3 rounded-sm ${STATUS_TONE[s]}`} />{s.replace('_', ' ')}
+              <span className={`inline-block w-3 h-3 rounded-sm ${STATUS_TONE[s]}`} />{statusText(s)}
             </span>
           ))}
         </div>

@@ -19,6 +19,7 @@ import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 import { MAX_DAYS_PER_WRITE, SECTION_TITLES, STATUS_TONE, guardLabel, isOwnDecision, isOwnSubmission } from './helpers'
 import type { DecideOutcome } from './DecideDialog'
+import { startUncertain } from '@/lib/seven-day/format-copy'
 
 export type RowActions = {
   onJustify: (group: SevenDayGroup, days: SevenDayDay[]) => void
@@ -100,7 +101,7 @@ export function StreakGroupRow({ group, status, rights, viewerId, highlighted, s
         {clientLabel && <StatusChip tone="neutral">{clientLabel}</StatusChip>}
         <span className="text-sm text-muted-foreground break-words">{sites}</span>
         <span className="text-sm text-muted-foreground">Straight duty from <PhtDate ymd={group.streak_start} /></span>
-        {!group.streak_bounded && <StatusChip tone="neutral">Start uncertain</StatusChip>}
+        {startUncertain(group) && <StatusChip tone="neutral">Start uncertain</StatusChip>}
         {group.repeat_this_month >= 3 && <StatusChip tone="danger">3+ streaks this month</StatusChip>}
         {waitingSince && <span className="text-sm text-muted-foreground">Waiting since <PhtDate instant={waitingSince} /></span>}
       </div>

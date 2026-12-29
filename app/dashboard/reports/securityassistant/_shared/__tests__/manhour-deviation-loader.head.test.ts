@@ -24,6 +24,8 @@ function makeQuery(rows: Row[]) {
       return q
     },
     in: (col: string, vs: unknown[]) => { out = out.filter((r) => vs.includes(r[col])); return q },
+    gte: () => q,
+    lte: () => q,
     range: (a: number, b: number) => { from = a; to = b; return q },
     single: async (): Promise<Result> => ({ data: out[0] ?? null, error: null }),
     // PostgREST semantics: >1 row is an error (data null), 0 rows is data null

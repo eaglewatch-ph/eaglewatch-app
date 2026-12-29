@@ -3,7 +3,7 @@ import { getFatigueForDetachments } from '@/lib/dashboard/role-home/fetchers/fat
 import type { RoleHomeContext } from '@/lib/dashboard/role-home/types'
 
 export default async function FatigueCard({ ctx }: { ctx: RoleHomeContext }) {
-  const { count, boundedCount, minStreak } = await getFatigueForDetachments(ctx.detachmentIds, 7)
+  const { count, afterBreakCount, minStreak } = await getFatigueForDetachments(ctx.detachmentIds, 7)
   return (
     <CardShell
       cardKey="sup-fatigue"
@@ -14,9 +14,9 @@ export default async function FatigueCard({ ctx }: { ctx: RoleHomeContext }) {
       viewAllHref="/dashboard/supervisors-portal/roster"
     >
       <p className="text-sm text-slate-600">guards on {minStreak}+ day streaks</p>
-      {count > boundedCount && (
+      {count > afterBreakCount && (
         <p className="text-xs text-slate-500 mt-0.5">
-          {boundedCount} with a verified rest day before the streak
+          {afterBreakCount} with a day without duty before the streak
         </p>
       )}
     </CardShell>

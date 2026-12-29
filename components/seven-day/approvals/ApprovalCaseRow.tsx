@@ -17,6 +17,7 @@ import type { DecideOutcome } from '../DecideDialog'
 import { CLIENT_LABELS, guardLabel, MAX_DAYS_PER_WRITE } from '../helpers'
 import { decidableDays, filedBy, reasonLines, siteNames, tickedDays, waitedText, type Ticks, type WaitingRow } from './model'
 import { WaitedSince } from './WaitedSince'
+import { startUncertain } from '@/lib/seven-day/format-copy'
 
 export type ApprovalCaseRowProps = {
   layout: 'row' | 'card'
@@ -93,7 +94,7 @@ export function ApprovalCaseRow({ layout, row, alsoUnder, viewerId, canDecide, t
   const nameLink = <Link href={`/dashboard/employees/${group.guard_id}/deviations`} className={`${TAP_MD} inline-flex items-center break-words font-medium hover:underline`}>{name}</Link>
   const chips = [
     group.repeat_this_month >= 3 && <StatusChip key="repeat" tone="danger">3+ streaks this month</StatusChip>,
-    !group.streak_bounded && <StatusChip key="start" tone="neutral">Start uncertain</StatusChip>,
+    startUncertain(group) && <StatusChip key="start" tone="neutral">Start uncertain</StatusChip>,
   ].filter((c) => c !== false)
   const multiSite = new Set(days.map((d) => d.detachment_id)).size > 1
   const dates = (
@@ -150,7 +151,7 @@ export function ApprovalCaseRow({ layout, row, alsoUnder, viewerId, canDecide, t
           details={[
             { id: 'filed', label: 'Filed by', value: filedBy(days) },
             { id: 'waiting', label: 'Waiting', value: waited },
-            ...(!group.streak_bounded ? [{ id: 'start', label: 'Start', value: START_UNCERTAIN }] : []),
+            ...(startUncertain(group) ? [{ id: 'start', label: 'Start', value: START_UNCERTAIN }] : []),
           ]}
         />
         {notes}
@@ -167,7 +168,7 @@ export function ApprovalCaseRow({ layout, row, alsoUnder, viewerId, canDecide, t
           <div className="flex flex-wrap items-center gap-x-2">{nameLink}{group.guard_code && <span className="text-xs text-muted-foreground">{group.guard_code}</span>}</div>
           <p className="text-xs text-muted-foreground">{client}</p>
           {chips.length > 0 && <div className="flex flex-wrap gap-1">{chips}</div>}
-          {!group.streak_bounded && <p className="text-xs text-muted-foreground">{START_UNCERTAIN}</p>}
+          {startUncertain(group) && <p className="text-xs text-muted-foreground">{START_UNCERTAIN}</p>}
           {also}
         </th>
         <td className="space-y-1 break-words p-2"><p>{siteNames(days)}</p>{dates}</td>

@@ -1,7 +1,10 @@
 // The 7th-Day Approvals list (issue #393): the merge of the two clients' reads, and the loader that pages through them.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const m = vi.hoisted(() => ({ rpc: vi.fn() }))
+const m = vi.hoisted(() => ({ rpc: vi.fn(), evidence: vi.fn() }))
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => ({ from: () => ({ select: () => ({ in: (_c: string, guards: string[]) => ({ in: async (_d: string, dates: string[]) => m.evidence(guards, dates) }) }) }) }),
+}))
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({ rpc: m.rpc, from: () => ({ select: () => ({ in: async () => ({ data: [], error: null }) }) }) }),
 }))
@@ -64,7 +67,35 @@ const page = (groups: SevenDayGroup[], total: number) => ({
 })
 
 describe('loadSevenDayApprovals', () => {
-  beforeEach(() => { m.rpc.mockReset() })
+  beforeEach(() => {
+    m.rpc.mockReset()
+    m.evidence.mockReset()
+    m.evidence.mockResolvedValue({ data: [], error: null })
+  })
+
+  // The chip would otherwise doubt every start that was not a filed rest day, or (on a failed read) lose the doubt altogether.
+  it('says "start uncertain" from the live evidence for the rows returned, and from the stored flag when that cannot be read', async () => {
+    const rows = () => [
+      { ...group('g-gap', 'mcdonalds', [{ date: '2026-10-07' }]), streak_bounded: false },
+      { ...group('g-unknown', 'mcdonalds', [{ date: '2026-10-07' }]), streak_bounded: false },
+      { ...group('g-missing', 'mcdonalds', [{ date: '2026-10-07' }]), streak_bounded: false },
+    ]
+    m.rpc.mockImplementation(async (_fn: string, args: { p_client_kind: string }) => (args.p_client_kind === 'mcdonalds' ? page(rows(), 3) : page([], 0)))
+    m.evidence.mockResolvedValue({ data: [
+      { guard_id: 'g-gap', work_date: '2026-10-01', streak_start_evidence: 'filing_gap' },
+      { guard_id: 'g-unknown', work_date: '2026-10-01', streak_start_evidence: 'unknown' },
+    ], error: null })
+    const flags = async () => {
+      const r = await loadSevenDayApprovals()
+      if ('error' in r) throw new Error(r.error)
+      return Object.fromEntries(r.data.rows.map((row) => [row.group.guard_id, row.group.start_uncertain]))
+    }
+    expect(await flags()).toEqual({ 'g-gap': false, 'g-unknown': true, 'g-missing': true })
+    expect(m.evidence).toHaveBeenCalledWith(['g-gap', 'g-unknown', 'g-missing'], ['2026-10-01'])
+
+    m.evidence.mockResolvedValue({ data: null, error: { message: 'boom' } })
+    expect(await flags()).toEqual({ 'g-gap': true, 'g-unknown': true, 'g-missing': true })
+  })
 
   // A half list (one client only) would look complete, and the other client's cases would wait unseen.
   it('answers an error when either client cannot be read', async () => {

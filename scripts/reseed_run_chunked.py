@@ -47,7 +47,7 @@ guard confirmed in ewiapp and saves the old site's raw cells per run, and it ref
 Since #1828 the wrong-person guard knows the sheet is applied in chunks. Before the first chunk the guard SIMULATES the run
 (drop_name_code_conflicts_from_db(..., chunk_size=args.chunk) -> reseed_name_code_guard.drop_chunked_name_code_conflicts): a code an
 earlier chunk of THIS sheet creates or re-codes counts as a holder for the later chunks, in a dry run too (such rows are listed as
-prev_code_sheet). On --apply the chunk loop also re-reads the employees before every chunk after the first and re-runs the guard on
+prev_code_sheet). Two or more rows of one chunk reaching one employee by previous code are all held back (prev_code_shared, #487). On --apply the chunk loop also re-reads the employees before every chunk after the first and re-runs the guard on
 that chunk's rows (recheck_batch), which catches another writer and any effect the simulation modelled wrongly (a mismatch is printed
 as a WARNING line naming only the code). KEEP BOTH when editing this runner for a new round.
 
@@ -210,7 +210,8 @@ def run_stale_leave_sweep(url: str, key: str, apply: bool) -> None:
 def recheck_batch(batch_rows: list[dict], chunk_no: int, url: str, key: str,
                   expected: dict | None, name_code_conflicts: list[dict]) -> list[dict]:
     """Layer 2 of #1828 (apply only): re-read the employees and drop, from THIS chunk, the rows whose code now
-    resolves to a different person. Drops are appended to `name_code_conflicts` and printed; the payload is rebuilt
+    resolves to a different person, or that reach one employee by the same previous code (#487; the batch is judged as
+    ONE chunk, as the RPC matches it). Drops are appended to `name_code_conflicts` and printed; the payload is rebuilt
     from the kept rows (`_row_to_json` stays the only serializer). `expected` is the simulated code -> name index
     after the previous chunk: any difference from the re-read is a WARNING line naming only the code (another
     writer, or an RPC effect the simulation modelled wrongly)."""
@@ -222,7 +223,7 @@ def recheck_batch(batch_rows: list[dict], chunk_no: int, url: str, key: str,
         if len(differ) > 20:
             print(f"  WARNING: {len(differ) - 20} more codes differ from the simulated run")
     kept = list(batch_rows)
-    dropped = r.drop_name_code_conflicts(kept, name_by_code)
+    dropped = r.drop_chunked_name_code_conflicts(kept, name_by_code, len(kept))
     r.tag_sheet_rows(dropped, batch_rows)
     if dropped:
         name_code_conflicts.extend(dropped)
@@ -741,8 +742,10 @@ def main() -> int:
         print(f"  guard_code rewrites suppressed (invariant #16): {code_supp}")
         print(f"  stale offboardings suppressed (exit date predates current episode): "
               f"{len(stale_exits)}")
+        shared_prev = sum(d.get("matched_by") == "prev_code_shared" for d in name_code_conflicts)
         print(f"  name/code conflicts dropped (code belongs to a different person): "
-              f"{len(name_code_conflicts)}")
+              f"{len(name_code_conflicts) - shared_prev}")
+        print(f"  rows held back (same previous code as another row of their chunk): {shared_prev}")
         print(f"  app reassignments protected (AO newer than the export): "
               f"{len(app_reassigns)}")
         print(f"  moves through UNCONFIRMED aliases (confirm placement before apply; listed above): "

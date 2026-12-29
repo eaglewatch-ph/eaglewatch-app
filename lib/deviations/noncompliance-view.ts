@@ -339,7 +339,7 @@ export function mapNcRow(
     case 'seven_day':
       return {
         ...common, kind: 'seven_day', time: null,
-        detail: sevenDayDetail(r.duty_streak_days ?? 0, r.streak_start_evidence),
+        detail: sevenDayDetail(r.duty_streak_days ?? 0, r.streak_start_evidence, r.row_date),
         href: dutyHref(r.guard_id, r.row_date),
       }
     case 'two_off':

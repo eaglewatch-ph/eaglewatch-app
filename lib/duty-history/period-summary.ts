@@ -13,6 +13,8 @@
 // `status` keys and where each one comes from:
 //   - 'on_time' / 'undertime' = the `present` rows, split by is_undertime
 //   - 'day_off'               = literal day_off rows
+//   - 'unfiled_off'           = no row at all, between two duty days 1-6 blank days apart (per-day.ts). Counts as
+//                               a day off.
 //   - 'absent'                = literal absent rows. Reachable from the DMC edit
 //                               modal, and what upsert_dtr_from_dar writes for
 //                               AWOL / SUSP / UI / RTB.
@@ -42,7 +44,7 @@
 
 import { eachDayPHT } from '@/lib/datetime/pht'
 
-export type DtrDayStatus = 'on_time' | 'undertime' | 'day_off' | 'leave' | 'absent'
+export type DtrDayStatus = 'on_time' | 'undertime' | 'day_off' | 'unfiled_off' | 'leave' | 'absent'
 
 export type DtrPerDay = {
   date: string       // YYYY-MM-DD
@@ -69,7 +71,7 @@ export type PeriodSummary = {
   daysInPeriod: number
   /** What is left after rest and absence are removed: on_time + undertime. */
   daysOfDuty: number
-  /** Rest: day_off + leave. */
+  /** Rest: day_off + unfiled_off + leave. */
   daysOff: number
   /** Neither duty nor rest: absent. */
   daysAbsent: number
@@ -120,7 +122,7 @@ export function summarizePeriods(
       if (det) detsInPeriod.set(det.id, det)
     }
     const daysInPeriod = days.length
-    const daysOff = days.filter((d) => d.status === 'day_off' || d.status === 'leave').length
+    const daysOff = days.filter((d) => d.status === 'day_off' || d.status === 'unfiled_off' || d.status === 'leave').length
     const daysAbsent = days.filter((d) => d.status === 'absent').length
     const daysOfDuty = daysInPeriod - daysOff - daysAbsent
     // Keyed on daysOff alone: an absence can neither create an Excess Day-off

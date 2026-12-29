@@ -108,7 +108,9 @@ export default function ProposalQueueClient(props: Props) {
             .filter((id) => rowsById.get(id)?.gateKey !== 'ready')
             .map((id) => ({
               id,
-              reason: 'Not ready — blocked or needs an IDOF link before approval.',
+              reason: rowsById.get(id)?.gateKey === 'empty'
+                ? 'Not ready — no post changes. Reject it with a note instead.'
+                : 'Not ready — blocked or needs an IDOF link before approval.',
               label: rowsById.get(id)?.detachmentName ?? undefined,
             }))
 

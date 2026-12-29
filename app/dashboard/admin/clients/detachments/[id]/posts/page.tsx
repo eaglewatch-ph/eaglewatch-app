@@ -6,7 +6,7 @@ import { PoolEditor } from './PoolEditor';
 import { PoolPreview } from './PoolPreview'
 import { PendingChangesPanel } from './PendingChangesPanel'
 import { ProposalEditor } from '@/components/post-proposals/ProposalEditor'
-import { loadEditorContext, getOpenProposal, getLatestRejected } from '@/lib/post-proposals/read'
+import { loadEditorContext, readOpenProposal, readLatestRejected } from '@/lib/post-proposals/read'
 import { cn } from '@/lib/utils'
 import { DOCUMENT_PAGE } from '@/lib/ui/page-width';
 import { TAP_MD } from '@/lib/ui/tap-target'
@@ -31,13 +31,13 @@ export default async function DetachmentPostsPage({
   const access = await getAdminAccess();
 
   let editorContext: Awaited<ReturnType<typeof loadEditorContext>>
-  let openProposal: Awaited<ReturnType<typeof getOpenProposal>>
-  let latestRejected: Awaited<ReturnType<typeof getLatestRejected>>
+  let openRead: Awaited<ReturnType<typeof readOpenProposal>>
+  let rejectedRead: Awaited<ReturnType<typeof readLatestRejected>>
   try {
-    [editorContext, openProposal, latestRejected] = await Promise.all([
+    [editorContext, openRead, rejectedRead] = await Promise.all([
       loadEditorContext(id),
-      getOpenProposal(id),
-      getLatestRejected(id),
+      readOpenProposal(id),
+      readLatestRejected(id),
     ]);
   } catch (err) {
     // loadEditorContext throws "... detachment <id> not found" for a bad id
@@ -50,6 +50,7 @@ export default async function DetachmentPostsPage({
   }
 
   const { live, idofs, areas, dutyWindows, detachmentName } = editorContext;
+  const openProposal = openRead.proposal;
 
   return (
     <div className={cn(DOCUMENT_PAGE, 'py-6 space-y-4')}>
@@ -101,7 +102,8 @@ export default async function DetachmentPostsPage({
         todayStr={getRequestTodayPHT()}
         detachmentId={id}
         detachmentName={detachmentName}
-        latestRejected={latestRejected}
+        latestRejected={rejectedRead.proposal}
+        requestReadFailed={openRead.failed || rejectedRead.failed}
         currentUserId={access?.userId}
       />
 

@@ -16,11 +16,18 @@
 // the streak RPC (counts include days worked at other sites; it only tints / labels rendered rows) and the leave-window
 // closure (a leave closes at the guard's first duty day, which may be at another site; the client component receives
 // per-rendered-row "Leave-covered" labels, never the duty dates).
+//
+// DAYS WITHOUT DUTY: the admin tier sees "No duty (day off, not filed)" for blank days. Below it a blank day and a day
+// filed absent (or anything else the viewer cannot read) must look the same (owner 2026-12-29), so those rows read
+// "No duty" and are worked out from the viewer's own rows and leave.
+// Owner decision 2026-12-29, over showing no row at all: these rows stay, accepting that they do not appear when the guard
+// was on duty at another site during the gap (so a reader can tell that something was worked elsewhere, not where or when).
 
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import DeviationLoadBanner from '@/components/deviations/DeviationLoadBanner'
 import { createLoadErrorTracker } from '@/lib/deviations/load-error'
+import { unfiledDaysOff } from '@/lib/duty-history/per-day'
 import { REST_CREDITING_LEAVE_TYPES, isDateOnLeave, type LeaveMovement } from '@/lib/movements/leave-window'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import DutyPatternClient, { type DutyPatternRow } from './DutyPatternClient'
@@ -29,6 +36,8 @@ import { addDaysPHT } from '@/lib/datetime/pht'
 
 // Days of context shown on either side of the focus date.
 const CONTEXT_DAYS = 14
+// An unfiled day off is at most six days long, so the duties bounding one in the window are at most this far outside it.
+const EDGE_DAYS = 7
 
 export default async function DutyPatternPanel({
   guardId,
@@ -55,10 +64,10 @@ export default async function DutyPatternPanel({
       .from('dtr_entries')
       .select('work_date, status, shift, time_in, time_out, hours_rendered, detachment_id, flag_type, is_extension, is_undertime')
       .eq('guard_id', guardId)
-      .gte('work_date', startStr)
-      .lte('work_date', endStr)
+      .gte('work_date', addDaysPHT(startStr, -EDGE_DAYS))
+      .lte('work_date', addDaysPHT(endStr, EDGE_DAYS))
       .order('work_date', { ascending: false }),
-    // 🚨 SERVICE KEY, for this read and the duty-dates read below ONLY — every other query here stays on the session
+    // 🚨 SERVICE KEY, for this read and the duty-dates read ONLY — every other query here stays on the session
     // client so RLS still applies. The RPC reads a matview REVOKE'd from authenticated. For an authenticated
     // non-admin caller it is now row-scoped in SQL (streak-RPC row-scope migration), but the streak COUNTS must still
     // include days worked at other sites (owner "totals only"), which only the service path returns. The gate is
@@ -85,13 +94,13 @@ export default async function DutyPatternPanel({
     // about three years, and truncation drops the NEWEST dates, which is exactly
     // the half this rule reads. fetchAllRows, therefore, not a bare select; it
     // throws, so adapt it to the { data, error } shape the tracker expects.
-    fetchAllRows<{ work_date: string }>(
+    // Every status, not only `present`: for the admin tier a date with any row at any site is not an unfiled day off.
+    fetchAllRows<{ work_date: string; status: string | null }>(
       () =>
         adminClient
           .from('dtr_entries')
-          .select('work_date')
+          .select('work_date, status')
           .eq('guard_id', guardId)
-          .eq('status', 'present')
           .order('work_date', { ascending: true }),
     ).then(
       (data) => ({ data, error: null }),
@@ -158,7 +167,9 @@ export default async function DutyPatternPanel({
   // purple indefinitely while the streak column beside it counted the same days
   // as duty. The caption below promises those two agree; this is what keeps it
   // honest.
-  const dutyDates = ((dutyDatesRes.data ?? []) as Array<{ work_date: string }>)
+  const allDays = (dutyDatesRes.data ?? []) as Array<{ work_date: string; status: string | null }>
+  const dutyDates = allDays
+    .filter((d) => d.status === 'present')
     .map((d) => d.work_date)
     .sort()
   const leaveMovements = (leaveRows ?? []) as LeaveMovement[]
@@ -179,7 +190,9 @@ export default async function DutyPatternPanel({
     is_extension: boolean | null
     is_undertime: boolean | null
   }
-  const rows = (dtrRows ?? []) as Row[]
+  // The read reaches past the window to judge the days off at its edges; only the window is rendered.
+  const readRows = (dtrRows ?? []) as Row[]
+  const rows = readRows.filter((r) => r.work_date >= startStr && r.work_date <= endStr)
   const PHT = new Intl.DateTimeFormat('en-PH', { timeZone: 'Asia/Manila', hour: '2-digit', minute: '2-digit', hour12: false })
 
   const view: DutyPatternRow[] = rows.map((r) => {
@@ -222,6 +235,37 @@ export default async function DutyPatternPanel({
       startSoundoffId: startSoundoffIdByDate.get(r.work_date) ?? null,
     }
   })
+
+  // Days without duty, inside the window. A leave read with an error would turn leave days into them, so it adds none
+  // (nor does a duty-dates read with one: it leaves no dates). The admin tier's own session reads every row and leave.
+  // Below it, only breaks between two duties the viewer can read themselves (any other break would tell them when the
+  // guard was on duty at another site), and only the viewer's own rows take a date out of one.
+  const noDutyLabel = isAdmin ? 'No duty (day off, not filed)' : 'No duty'
+  if (!leaveRes.error) {
+    const ownDates = new Set(readRows.map((r) => r.work_date))
+    const mayBound = (date: string) => isAdmin || ownDates.has(date)
+    // Admin: a row filed between the two DTR reads is only in the session read, and is not a blank day either.
+    const rowDates = isAdmin ? new Set([...allDays.map((d) => d.work_date), ...ownDates]) : ownDates
+    for (const date of unfiledDaysOff(dutyDates, rowDates, isOnLeave, mayBound)) {
+      if (date < startStr || date > endStr) continue
+      view.push({
+        workDate: date,
+        statusLabel: noDutyLabel,
+        statusCls: 'bg-sky-50 text-sky-700 border-sky-300 border-dashed',
+        rowCls: date === focusDate ? 'hover:bg-muted border-l-4 border-l-amber-500' : 'hover:bg-muted',
+        isFocus: date === focusDate,
+        dutyStreak: null,
+        offStreak: null,
+        shift: null,
+        hoursRendered: null,
+        hoursWindow: null,
+        detachmentName: '',
+        detachmentId: null,
+        startSoundoffId: null,
+      })
+    }
+    view.sort((a, b) => b.workDate.localeCompare(a.workDate))
+  }
 
   const streaksFailed = loadError?.sources.includes('consecutive-duty streaks') ?? false
 
@@ -268,6 +312,10 @@ export default async function DutyPatternPanel({
           <span className="inline-flex items-center gap-1.5">
             <span className="inline-block w-4 h-4 rounded bg-emerald-200 border border-emerald-400" />
             3+ day-off
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block w-4 h-4 rounded bg-sky-50 border border-dashed border-sky-300" />
+            {noDutyLabel}
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="inline-block w-1 h-4 rounded-sm bg-amber-500" />

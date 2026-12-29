@@ -134,6 +134,12 @@ describe('formatSevenDayCopy', () => {
     expect(lines(formatSevenDayCopy(g, ['day-8'], ORIGIN))[3]).toBe('Straight duty: Mar 1, 2027 to Mar 8, 2027 (8 days; 7th day: Mar 7, 2027, shift unknown)')
   })
 
+  // A day off that was not filed leaves the stored flag false, but the start is known: the copied report must not doubt it.
+  it('does not say "start uncertain" when the loader found an observed start', () => {
+    const g = group([day(7)], { streak_bounded: false, start_uncertain: false })
+    expect(lines(formatSevenDayCopy(g, ['day-7'], ORIGIN))[3]).toBe('Straight duty: Mar 1, 2027 to Mar 7, 2027 (7 days; 7th day: Mar 7, 2027, Night)')
+  })
+
   it('marks an unbounded streak "start uncertain"', () => {
     const g = group([day(7)], { streak_bounded: false })
     expect(lines(formatSevenDayCopy(g, ['day-7'], ORIGIN))[3]).toBe(

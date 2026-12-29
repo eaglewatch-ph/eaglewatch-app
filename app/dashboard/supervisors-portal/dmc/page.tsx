@@ -1,10 +1,8 @@
 import { Suspense } from 'react'
 import { requireSupervisorOrAdminPage } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
-import { createAdminClient } from '@/lib/supabase/admin'
 import DtrPivotTable from '@/components/reports/dmc/DtrPivotTable'
 import { Skeleton } from '@/components/ui/skeleton'
-import { StatusChip } from '@/components/ui/status-chip'
 import { loadDmcGuardPool, type DmcPoolGuard } from '@/lib/dmc/guard-pool'
 import { dtrEntryHours } from '@/lib/dtr/hours'
 import { viewerOwnEmployeeIds } from '@/lib/dtr/own-record'
@@ -29,7 +27,7 @@ import { getAdminAccess } from '@/lib/admin-rbac/access'
 import { canResolveDmcConflicts } from '@/lib/dmc/can-resolve-conflicts'
 import { eachDayPHT, validPeriodParams } from '@/lib/datetime/pht'
 import { buildSoundoffSlots, slotSoundoffIds } from '@/lib/dmc/soundoff-slots'
-import { loadBlankDayFacts, loadRosteredGuards } from '@/lib/dmc/load-supervisor-view'
+import { loadBlankDayFacts, loadRosteredGuards, loadSiteDmcStatuses } from '@/lib/dmc/load-supervisor-view'
 import { blankDays } from '@/lib/dmc/supervisor-view'
 
 export const metadata = { title: 'DMC' }
@@ -482,116 +480,40 @@ async function DmcContent({
     ownEmployeeIds: await viewerOwnEmployeeIds(viewerUserId, isAdmin),
   }
 
-  // F5: DMC signed badge — read-only status for the primary detachment + period.
-  // The session read of dmc_documents is limited by RLS to dmc_viewer_detachment_ids(). The portal's own gate
-  // (detachment_supervisors rows of the resolved employee) can admit a viewer that helper does not (for example a
-  // login linked to two primary employee rows), so the session read returned nothing and the badge wrongly said
-  // "not signed" (#2540). So the status comes from the service client, reading ONLY signed_at / sign_method (never
-  // the document; client_id only for the check below), and only for a detachment the portal's own access check
-  // (access.detachmentIds) admits. Like the staff policy, a non-admin sees only a row of the store's CURRENT client
-  // (a store that moved clients must not show the old client's signature); the current client is embedded in the same query. payroll_periods stays on the session
-  // client: any active user reads it. A failed read is "unavailable", never "not signed", and never throws into the chart.
-  let dmcSignedAt: string | null = null
-  let dmcSignMethod: string | null = null
-  let dmcStatusUnavailable = false
-  const primaryDetId = targetDetIds[0] ?? null
-  if (primaryDetId && accessDetachmentIds.includes(primaryDetId)) {
-    try {
-      const { data: ppRow, error: ppErr } = await (supabase as any)
-        .from('payroll_periods')
-        .select('period_code')
-        .lte('start_date', periodStart)
-        .gte('end_date', periodEnd)
-        .limit(1)
-        .maybeSingle()
-      if (ppErr) {
-        dmcStatusUnavailable = true
-      } else {
-        const periodCode = (ppRow as { period_code: string } | null)?.period_code
-        if (periodCode) {
-          const { data: dmcDoc, error: dmcErr } = await (createAdminClient() as any)
-            .from('dmc_documents')
-            .select('signed_at, sign_method, client_id, detachments!detachment_id(client_id)')
-            .eq('detachment_id', primaryDetId)
-            .eq('period_code', periodCode)
-            .eq('period_type', 'payroll')
-            .is('voided_at', null)
-            .limit(1)
-            .maybeSingle()
-          if (dmcErr) {
-            dmcStatusUnavailable = true
-          } else {
-            const doc = dmcDoc as {
-              signed_at: string | null; sign_method: string | null; client_id: string | null
-              detachments: { client_id: string | null } | null
-            } | null
-            if (doc) {
-              // The store's CURRENT client rides in this same statement (as the policy checks it), not a snapshot
-              // taken earlier in the render. Without it, ownership is unknown: unavailable, never "not signed".
-              if (!isAdmin && (!doc.detachments || Array.isArray(doc.detachments))) {
-                dmcStatusUnavailable = true
-              } else if (isAdmin || doc.client_id === doc.detachments?.client_id) {
-                dmcSignedAt = doc.signed_at ?? null
-                dmcSignMethod = doc.sign_method ?? null
-              }
-            }
-          }
-        }
-      }
-    } catch {
-      dmcStatusUnavailable = true
-    }
-  }
-
-  const dmcBadge = dmcStatusUnavailable
-    ? (
-      <StatusChip tone="neutral">DMC status unavailable</StatusChip>
-    )
-    : dmcSignedAt
-    ? (
-      <span className="inline-flex items-center gap-1 rounded-full bg-green-50 border border-green-200 px-2.5 py-0.5 text-xs font-medium text-green-700">
-        DMC signed &#10003; {dmcSignMethod ? `(${dmcSignMethod})` : ''}
-      </span>
-    )
-    : (
-      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-xs font-medium text-amber-700">
-        DMC not signed
-      </span>
-    )
+  // The signed chip, per site, only for sites the portal's own access check admits.
+  const dmcStatuses = await loadSiteDmcStatuses(supabase, {
+    detachmentIds: targetDetIds.filter((id) => accessDetachmentIds.includes(id)), periodStart, periodEnd, isAdmin,
+  })
+  for (const block of detachmentBlocks) block.dmcStatus = dmcStatuses.get(block.detachmentId)
 
   return (
-    <>
-      <div className="px-6 pt-4 pb-0 flex items-center gap-3">
-        {dmcBadge}
-      </div>
-      <DtrPivotTable
-        detachmentBlocks={detachmentBlocks}
-        dates={dates}
-        periodStart={periodStart}
-        periodEnd={periodEnd}
-        payrollPeriods={payrollPeriodsForClient}
-        stats={{ totalGuards, totalConfirmed, totalExtensions, unconfirmedCount, needsAttentionCount, editedCount }}
-        confirmedDetachmentIds={targetDetIds}
-        realtimeDetachmentIds={targetDetIds}
-        saOptions={[]}
-        currentSaFilter={null}
-        isAdmin={isAdmin}
-        periodLocked={periodLocked}
-        currentStatusFilter={params.status ?? ''}
-        currentSearch={params.q ?? ''}
-        revalidatePath="/dashboard/supervisors-portal/dmc"
-        viewer={viewer}
-        soundoffSurface="supervisor-dmc"
-        // Every target detachment comes from access.detachmentIds (admin: all; supervisor: their
-        // detachment_supervisors rows) — the same scope scopeError checks — so all are editable.
-        rosterEditableDetachmentIds={targetDetIds}
-        canResolveConflicts={canResolveConflicts}
-        darNotice={darNotice}
-        // Owner decision 2026-12-29: day and night are listed apart, so each section compares with its authorized headcount.
-        splitByShift
-        supervisorView
-      />
-    </>
+    <DtrPivotTable
+      detachmentBlocks={detachmentBlocks}
+      dates={dates}
+      periodStart={periodStart}
+      periodEnd={periodEnd}
+      payrollPeriods={payrollPeriodsForClient}
+      stats={{ totalGuards, totalConfirmed, totalExtensions, unconfirmedCount, needsAttentionCount, editedCount }}
+      confirmedDetachmentIds={targetDetIds}
+      realtimeDetachmentIds={targetDetIds}
+      saOptions={[]}
+      currentSaFilter={null}
+      isAdmin={isAdmin}
+      periodLocked={periodLocked}
+      currentStatusFilter={params.status ?? ''}
+      currentSearch={params.q ?? ''}
+      revalidatePath="/dashboard/supervisors-portal/dmc"
+      viewer={viewer}
+      soundoffSurface="supervisor-dmc"
+      // Every target detachment comes from access.detachmentIds (admin: all; supervisor: their
+      // detachment_supervisors rows) — the same scope scopeError checks — so all are editable.
+      rosterEditableDetachmentIds={targetDetIds}
+      canResolveConflicts={canResolveConflicts}
+      darNotice={darNotice}
+      // Owner decision 2026-12-29: day and night are listed apart, so each section compares with its authorized headcount.
+      splitByShift
+      supervisorView
+    />
   )
 }
 

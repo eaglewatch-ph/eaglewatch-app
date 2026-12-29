@@ -35,6 +35,7 @@ import { isOwnDtrCell } from '@/lib/dtr/own-record-text'
 import { isNonWorkingStatus } from '@/lib/dtr/hours'
 import { splitGuardsByShift, type ShiftSectionKey, type ShiftSectionRow } from './shift-sections'
 import FilledShiftRow from './FilledShiftRow'
+import DmcSiteChip from './DmcSiteChip'
 
 type PayrollPeriod = { id: string; start: string; end: string }
 
@@ -1462,6 +1463,12 @@ export default function DtrPivotTable({
                               >
                                 {allConfirmed && <span className="inline-block w-1.5 h-1.5 rounded-full bg-green-500" />}
                                 {branchConfirmed}/{branchTotal} confirmed
+                              </span>
+                            )}
+                            {supervisorView && (
+                              // The site's own status and controls, on their own wrapping line.
+                              <span className="mt-1 flex flex-wrap items-center gap-2 font-normal empty:hidden">
+                                <DmcSiteChip status={block.dmcStatus} />
                               </span>
                             )}
                             {dmcPrintUrl && (

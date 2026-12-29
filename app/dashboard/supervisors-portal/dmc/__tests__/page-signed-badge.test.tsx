@@ -16,7 +16,7 @@ const state = vi.hoisted(() => ({
   admin: {} as Record<string, Json[]>,
   /** `session:table` / `admin:table` reads that fail. */
   errors: [] as string[],
-  reads: [] as { db: string; table: string; select: string; eqs: Json }[],
+  reads: [] as { db: string; table: string; select: string; eqs: Json; ins: Json }[],
   pool: [] as Json[],
   darError: null as string | null,
   suggestions: {} as Json,
@@ -31,9 +31,20 @@ vi.mock('@/lib/datetime/request-now', () => ({
   getRequestTodayPHT: () => '2026-12-05',
   getRequestNow: () => Date.parse('2026-12-05T12:00:00+08:00'),
 }))
-vi.mock('@/components/reports/dmc/DtrPivotTable', () => ({
-  default: (p: Json) => { state.pivot = p; return <div data-testid="pivot" /> },
-}))
+// The grid renders each site's chip in its header row; the stand-in renders the same chips, tagged with their site.
+vi.mock('@/components/reports/dmc/DtrPivotTable', async () => {
+  const { default: DmcSiteChip } = await import('@/components/reports/dmc/DmcSiteChip')
+  return {
+    default: (p: Json) => {
+      state.pivot = p
+      return (
+        <div data-testid="pivot">
+          {p.detachmentBlocks.map((b: Json) => <div key={b.detachmentId} data-site={b.detachmentId}><DmcSiteChip status={b.dmcStatus} /></div>)}
+        </div>
+      )
+    },
+  }
+})
 vi.mock('@/lib/dmc/guard-pool', () => ({ loadDmcGuardPool: async () => state.pool }))
 vi.mock('@/lib/dmc/dar-context', () => ({ loadDarContext: async () => ({ error: state.darError, ownedByDet: new Map() }) }))
 vi.mock('@/lib/dmc/load-soundoff-anchor-rows', () => ({ loadSoundoffAnchorRows: async () => [] }))
@@ -48,14 +59,14 @@ vi.mock('@/lib/dar-scope', () => ({ darAmendableDates: async () => ({ byDetachme
 
 /** A query over the rows above. A filter on a column a row does not carry keeps the row. */
 function chain(db: 'session' | 'admin', table: string) {
-  const read = { db, table, select: '', eqs: {} as Json }
+  const read = { db, table, select: '', eqs: {} as Json, ins: {} as Json }
   const filters: ((r: Json) => boolean)[] = []
   const b: Json = {}
   const when = (col: string, test: (v: any) => boolean) => { filters.push((r) => !(col in r) || test(r[col])); return b }
   for (const m of ['or', 'not', 'order', 'limit']) b[m] = () => b
   b.select = (s: string) => { read.select = s; state.reads.push(read); return b }
   b.eq = (col: string, val: unknown) => { read.eqs[col] = val; return when(col, (v) => v === val) }
-  b.in = (col: string, vals: unknown[]) => when(col, (v) => vals.includes(v))
+  b.in = (col: string, vals: unknown[]) => { read.ins[col] = vals; return when(col, (v) => vals.includes(v)) }
   b.is = (col: string, val: unknown) => when(col, (v) => v === val)
   b.gte = (col: string, val: string) => when(col, (v) => v >= val)
   b.lte = (col: string, val: string) => when(col, (v) => v <= val)
@@ -88,7 +99,7 @@ const SITE = {
   ds_count: 2, ns_count: 1, duty_ds_start: null, duty_ds_end: null, duty_ns_start: null, duty_ns_end: null,
 }
 const serviceReads = () => state.reads.filter((r) => r.db === 'admin')
-const dmcDoc = (doc: Json) => { state.admin.dmc_documents = [doc] }
+const dmcDoc = (doc: Json) => { state.admin.dmc_documents = [{ detachment_id: 'det-1', ...doc }] }
 
 beforeEach(() => {
   state.access = { detachmentIds: ['det-1'], detachments: [], supervisors: [], isAdmin: false, isSupervisor: true, userId: 'u-1' }
@@ -112,7 +123,10 @@ describe('supervisor DMC page — signed badge', () => {
     expect(html).toContain('(wet)')
     // Only the status fields (plus client_id for the current-client check), for the shown detachment, never the document itself.
     expect(serviceReads()).toEqual([
-      { db: 'admin', table: 'dmc_documents', select: 'signed_at, sign_method, client_id, detachments!detachment_id(client_id)', eqs: expect.objectContaining({ detachment_id: 'det-1', period_code: '2026-12A', period_type: 'payroll' }) },
+      {
+        db: 'admin', table: 'dmc_documents', select: 'detachment_id, signed_at, sign_method, client_id, detachments!detachment_id(client_id)',
+        ins: { detachment_id: ['det-1'] }, eqs: expect.objectContaining({ period_code: '2026-12A', period_type: 'payroll' }),
+      },
     ])
     expect(state.reads.filter((r) => r.db === 'session' && r.table === 'dmc_documents')).toEqual([])
   })
@@ -120,7 +134,8 @@ describe('supervisor DMC page — signed badge', () => {
   it('a non-admin never sees a signed status of a PREVIOUS client of a store that moved clients', async () => {
     dmcDoc({ signed_at: '2026-12-04T03:00:00Z', sign_method: 'wet', client_id: 'c-old', detachments: { client_id: 'c-new' } })
     const html = await render({ det: 'det-1' })
-    expect(html).toContain('DMC not signed')
+    expect(html).not.toContain('DMC signed')
+    expect(html).not.toContain('DMC not signed')
     expect(html).not.toContain('(wet)')
   })
 
@@ -139,6 +154,20 @@ describe('supervisor DMC page — signed badge', () => {
     expect(html).toContain('DMC status unavailable')
     expect(html).not.toContain('DMC not signed')
     expect(html).toContain('data-testid="pivot"')
+  })
+
+  it('shows one chip per site with a document, and none for a site without one', async () => {
+    state.access = { ...state.access, detachmentIds: ['det-1', 'det-2', 'det-3'] }
+    state.session.detachments = [SITE, { ...SITE, id: 'det-2', name: 'Site 2' }, { ...SITE, id: 'det-3', name: 'Site 3' }]
+    state.admin.dmc_documents = [
+      { detachment_id: 'det-2', signed_at: null, sign_method: null, client_id: 'c-1', detachments: { client_id: 'c-1' } },
+      { detachment_id: 'det-3', signed_at: '2026-12-04T03:00:00Z', sign_method: 'wet', client_id: 'c-1', detachments: { client_id: 'c-1' } },
+    ]
+    await render({})
+    expect(state.pivot!.detachmentBlocks.map((b: Json) => [b.detachmentId, b.dmcStatus?.state])).toEqual([
+      ['det-1', undefined], ['det-2', 'unsigned'], ['det-3', 'signed'],
+    ])
+    expect(serviceReads().filter((r) => r.table === 'dmc_documents')).toHaveLength(1)
   })
 
   it('a detachment outside access.detachmentIds is denied and triggers no service-client read', async () => {

@@ -534,9 +534,14 @@ export const TL_SECTIONS: GuideSection[] = [
           Ang DMC (Detachment Manhour Chart) ang grid na nakaharap sa payroll:{' '}
           <strong>isang row bawat guard, isang column bawat araw</strong>, buo
           mula sa sound-offs mismo ng mga guards (ang kanilang time-in/time-out
-          selfies). Ang mga italic na <strong>Auth DS / Auth NS</strong> row ang
-          authorized headcount bawat araw; ang <strong>Total</strong> column ang
-          suma ng bawat guard.
+          selfies). Hati ang bawat site sa <strong>Day shift</strong> at{' '}
+          <strong>Night shift</strong>. Ang guard na nag-duty sa dalawa ay
+          lalabas sa pareho, at ang oras lang ng shift na &rsquo;yon ang bilang
+          sa bawat isa; ang maliit na gray na <strong>DS</strong> /{' '}
+          <strong>NS</strong> ay araw na nag-duty siya sa kabilang shift. Ang
+          italic na <strong>Auth DS</strong> o <strong>Auth NS</strong> row sa
+          taas ng bawat section ang authorized headcount bawat araw; ang{' '}
+          <strong>Total</strong> column ang suma ng bawat row.
         </p>
         <Fig src="dmc-pivot.png" narrow
           alt="Ang DMC pivot grid na may legend"

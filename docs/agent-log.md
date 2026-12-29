@@ -289,3 +289,4 @@ full record.
 - 2026-12-29 · #519 · Manhour Deviation waits for last night's shift to end, and loads long periods in one request (#506, #507) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 521 runs (205 high)
 - 2026-12-29 · #481 · Stored photo clean-up can no longer remove a photo that is still in use · risk high · rounds 6 · arbiter 6 · awaiting-owner-merge · Codex 7d: 528 runs (209 high)
 - 2026-12-29 · #526 · Printed DMC lists day and night shifts in their own sections (#508) · risk high · rounds 3 · arbiter 3 (fix-verify 2) · awaiting-owner-merge · Codex 7d: 531 runs (210 high)
+- 2026-12-29 · #514 · 7th-Day Duty pages: one to-do list, several guards at a time · risk high · rounds 4 · arbiter 4 (fix-verify 2, opus 3) · awaiting-owner-merge · Codex 7d: 547 runs (215 high)

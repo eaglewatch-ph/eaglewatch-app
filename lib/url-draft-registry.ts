@@ -4,7 +4,7 @@
 type MountedDraft = {
   /** Commit the waiting write now, if one is waiting. */
   flush: () => void
-  /** Drop the waiting write. */
+  /** Drop the waiting write, if one is waiting, and put the box back to what was last committed. */
   cancel: () => void
   /** The pathname the waiting write was typed on. */
   typedOn: () => string

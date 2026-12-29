@@ -158,7 +158,12 @@ export function useUrlDraft(
     if (!debounceMs) return
     return registerUrlDraft({
       flush: () => { if (debounceRef.current) commit(draftRef.current) },
-      cancel: cancelPendingCommit,
+      cancel: () => {
+        if (!debounceRef.current) return
+        cancelPendingCommit()
+        // The write will never run, so its text must not stay in the box.
+        setDraft(lastCommittedRef.current)
+      },
       typedOn: () => typedOnRef.current,
     })
   }, [debounceMs, commit, cancelPendingCommit])

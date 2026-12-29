@@ -183,11 +183,13 @@ describe('useUrlDraft', () => {
 
   // The tabs keep the pathname, so the navigation itself cannot tell them from a filter write.
   // The current tab's own link changes nothing, and dropping the search there left typed text that never ran.
+  // With another param in the URL that link does reset it: the search is dropped, and its text must go too.
   it.each([
-    { tab: 'Other tab', writes: 0 },
-    { tab: 'This tab', writes: 1 },
-  ])('a click on $tab leaves $writes waiting write(s)', async ({ tab, writes }) => {
-    window.history.replaceState(null, '', '/list?view=a')
+    { at: '/list?view=a', tab: 'Other tab', writes: 0, box: '' },
+    { at: '/list?view=a', tab: 'This tab', writes: 1, box: 'ana' },
+    { at: '/list?view=a&page=2', tab: 'This tab', writes: 0, box: '' },
+  ])('at $at a click on $tab leaves $writes waiting write(s)', async ({ at, tab, writes, box }) => {
+    window.history.replaceState(null, '', at)
     const onCommit = vi.fn()
     const { result } = renderHook(() => useUrlDraft('', onCommit, { debounceMs: 300 }))
     render(<LinkTabs label="Views" current="a" items={[{ id: 'a', label: 'This tab', href: '/list?view=a' }, { id: 'b', label: 'Other tab', href: '/list?view=b' }]} />)
@@ -197,6 +199,7 @@ describe('useUrlDraft', () => {
     await act(async () => { vi.advanceTimersByTime(1000) })
 
     expect(onCommit).toHaveBeenCalledTimes(writes)
+    expect(result.current.draft).toBe(box)
     window.history.replaceState(null, '', '/')
   })
 })

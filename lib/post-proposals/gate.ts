@@ -30,6 +30,18 @@ export function sampleDateForDow(todayStr: string, dow: Weekday): string {
   return addDaysPHT(todayStr, offset)
 }
 
+/** The IDOF to pre-select when hours change and none is linked: the entry in force on `today` (permanent before temporary,
+ *  then the latest start), else the newest one filed. Null when the site has none. */
+export function suggestIdofEntryId(idofs: IdofEntry[], today: string): string | null {
+  const newest = (a: IdofEntry, b: IdofEntry) => (b.created_at ?? '').localeCompare(a.created_at ?? '')
+  const inForce = idofs.filter(i => (!i.start_date || i.start_date <= today) && (!i.end_date || i.end_date >= today))
+  const best = inForce.length
+    ? inForce.sort((a, b) => Number(a.post_type !== 'permanent') - Number(b.post_type !== 'permanent')
+        || (b.start_date ?? '').localeCompare(a.start_date ?? '') || newest(a, b))
+    : [...idofs].sort(newest)
+  return best[0]?.id ?? null
+}
+
 export function evaluateGate(input: {
   live: LivePost[]; items: ProposalItem[]; idofs: IdofEntry[]; todayStr: string; idofLinked: boolean
 }): GateResult {

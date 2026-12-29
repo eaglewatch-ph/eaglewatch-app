@@ -1,6 +1,6 @@
 // lib/post-proposals/gate.test.ts
 import { describe, it, expect } from 'vitest'
-import { evaluateGate, sampleDateForDow } from './gate'
+import { evaluateGate, sampleDateForDow, suggestIdofEntryId } from './gate'
 import { WEEKDAYS, type LivePost, type ProposalItem, type Weekday } from './types'
 import type { IdofEntry } from '@/types/master-lists'
 
@@ -242,5 +242,26 @@ describe('evaluateGate', () => {
     })
     expect(r.hoursChanged).toBe(false)
     expect(r.hasDeactivation).toBe(true)
+  })
+})
+
+// Catches: the Apply dialog and the review panel offering a lapsed, future or temporary IDOF as the reason for an hours change.
+describe('suggestIdofEntryId', () => {
+  const today = '2026-09-14'
+  const lapsed = idof({ id: 'lapsed', start_date: '2026-01-01', end_date: '2026-09-13', created_at: '2026-01-01T00:00:00Z' })
+  const older = idof({ id: 'older', start_date: '2026-02-01', created_at: '2026-02-01T00:00:00Z' })
+  const current = idof({ id: 'current', start_date: '2026-09-14', end_date: '2026-09-14', created_at: '2026-03-01T00:00:00Z' })
+  const temporary = idof({ id: 'temporary', post_type: 'temporary', start_date: '2026-09-14', created_at: '2026-04-01T00:00:00Z' })
+  const future = idof({ id: 'future', start_date: '2026-10-01', created_at: '2026-08-01T00:00:00Z' })
+
+  it('takes the permanent entry in force today with the latest start', () => {
+    expect(suggestIdofEntryId([lapsed, older, temporary, future, current], today)).toBe('current')
+  })
+  it('takes a temporary entry in force over a permanent one that is not', () => {
+    expect(suggestIdofEntryId([lapsed, future, temporary], today)).toBe('temporary')
+  })
+  it('falls back to the newest entry filed when none is in force, and to none when there is no entry', () => {
+    expect(suggestIdofEntryId([future, lapsed], today)).toBe('future')
+    expect(suggestIdofEntryId([], today)).toBeNull()
   })
 })

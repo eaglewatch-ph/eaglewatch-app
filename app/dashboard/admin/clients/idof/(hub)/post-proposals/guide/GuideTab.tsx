@@ -21,6 +21,7 @@ import { makeH2, GuideHeader, GuideToc, GuidePrintStyles } from '@/components/gu
 const TOC = [
   { id: 'guide-what', label: 'What this queue is' },
   { id: 'guide-rule', label: 'The approval rule' },
+  { id: 'guide-edit', label: 'Changing posts yourself' },
   { id: 'guide-queue', label: 'Working the queue' },
   { id: 'guide-review', label: 'Reviewing one proposal' },
   { id: 'guide-idof', label: 'When it needs an IDOF' },
@@ -38,9 +39,10 @@ export default function GuideTab() {
       <GuideHeader
         titleAs="h2"
         title="Post Proposals — Admin Guide"
-        intro={<>For whoever approves post tables: what the gate actually checks,
-          how to clear the queue, and what to do when a proposal is blocked.
-          Last updated 19&nbsp;October&nbsp;2026.</>}
+        intro={<>For whoever changes or approves post tables: what the gate
+          actually checks, how to apply your own changes, how to clear the
+          queue, and what to do when a proposal is blocked.
+          Last updated 29&nbsp;December&nbsp;2026.</>}
         actions={<GuidePrintButton />}
       />
 
@@ -58,19 +60,23 @@ export default function GuideTab() {
         </p>
         <p>
           Supervisors build that table themselves in the Supervisors Portal
-          (Daily Reports → <strong>Post setup</strong>) and submit it. Admins can
-          build one too, from the detachment&rsquo;s own{' '}
-          <strong>Posts</strong> page. Either way the result is a{' '}
-          <em>proposal</em>, and <strong>nothing becomes the live roster until
-          an admin approves it</strong>. This page is where every site&rsquo;s
-          proposal lands: <strong>Management → Post Proposals</strong>, with a
-          badge counting what is waiting.
+          (Daily Reports → <strong>Post setup</strong>) and submit it. Their
+          request is a <em>proposal</em>: <strong>nothing in it becomes the live
+          roster until one admin approves it</strong>. This page is where every
+          site&rsquo;s proposal lands: <strong>Management → Post
+          Proposals</strong>, with a badge counting what is waiting.
         </p>
         <p>
-          Approving is what writes the posts: it creates, updates and
-          deactivates rows in one transaction, creates any new areas the
-          proposal named, and can switch the site&rsquo;s DAR on at the same
-          moment.
+          Admins with edit access on <strong>Clients</strong> do not need the
+          queue for their own changes: on the detachment&rsquo;s{' '}
+          <strong>Posts</strong> page, <strong>Apply changes</strong> saves and
+          approves in one step.
+        </p>
+        <p>
+          Approving and applying write the posts the same way: rows are created,
+          updated and deactivated in one transaction, and any new areas are
+          created. The site&rsquo;s DAR is switched on only if you tick the box
+          for it.
         </p>
 
         {/* ── 2 ─────────────────────────────────────────────────────── */}
@@ -80,6 +86,8 @@ export default function GuideTab() {
           — fourteen cells, not two. It objects to one thing only: a change
           that pushes a day&rsquo;s <em>permanent</em> headcount above what the
           IDOF authorises for that day. Temporary posts never count toward it.
+          The same limit applies to <strong>Apply changes</strong> and to
+          approving a request.
         </p>
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left text-sm">
@@ -133,6 +141,50 @@ export default function GuideTab() {
         </p>
 
         {/* ── 3 ─────────────────────────────────────────────────────── */}
+        <H2 id="guide-edit">Changing posts yourself</H2>
+        <p>
+          Open the detachment&rsquo;s <strong>Posts</strong> page. The{' '}
+          <strong>Site shift hours</strong> card above the grid holds the hours
+          used by every post that has none of its own.
+        </p>
+        <ul className="list-inside list-disc space-y-1 pl-2">
+          <li><strong>Hours</strong> — one column, showing only the shift or shifts the post works. <strong>Site hours</strong> means the post follows the card above. <strong>Set own hours</strong> gives this post its own start and end; <strong>Use site hours</strong> goes back. A temporary post must have its own hours. Changing the shift clears the hours of the shift the post no longer works.</li>
+          <li><strong>Duplicate</strong> — adds a new row with the same details and the next free code. The command role and any note are not copied.</li>
+          <li><strong>Bulk actions</strong> — tick rows (or <strong>Select all</strong>) and use the bar at the bottom: <strong>Deactivate</strong> (one reason for all; ticked new rows are simply removed), <strong>Duplicate</strong>, <strong>Set days</strong>, <strong>Set area</strong>, <strong>Use site hours</strong> (temporary posts keep their own) and <strong>Clear</strong>.</li>
+          <li><strong>Move up / Move down</strong> — reorders existing posts in the main table. A move takes effect at once, so it is available only when the site has no open request and you have no unsaved changes.</li>
+        </ul>
+        <p>
+          <strong>Apply changes</strong> opens a confirmation that says what
+          will change. There is no second approval: the posts go live as soon as
+          you confirm. The button stays disabled while something blocks it,
+          such as a day over the authorised headcount, and says why. If the changes touch
+          duty hours, the current IDOF is already selected there; check it and
+          change it if it is the wrong one, or file one if the site has none.{' '}
+          <strong>Save draft</strong> keeps your work without applying it. If
+          your access on Clients is read-only, you get{' '}
+          <strong>Submit for approval</strong> instead.
+        </p>
+        <p>
+          While a request is waiting for approval the grid is read-only, for
+          admins too. Approve or reject it, or withdraw it to make changes.
+        </p>
+        <h3 className="mt-4 font-medium text-foreground">Turning DAR on</h3>
+        <p>
+          When the site&rsquo;s DAR is off, the Apply confirmation and the review
+          panel have a tick box, <strong>Also turn DAR on for this
+          site</strong>. It is <strong>off by default</strong>. It changes
+          payroll: from that day, payroll hours at the site come only from the
+          DAR, and guards&rsquo; sound-offs stop filling them. Tick it only when
+          somebody is ready to file the DAR every day.
+        </p>
+        <p>
+          Approving from the queue without opening a request, one row or several
+          at once, never turns DAR on. Do that on the site&rsquo;s{' '}
+          <strong>DAR</strong> tab, which also shows what the site still needs
+          before it is ready.
+        </p>
+
+        {/* ── 4 ─────────────────────────────────────────────────────── */}
         <H2 id="guide-queue">Working the queue</H2>
         <p>Rows are grouped by status:</p>
         <ul className="list-inside list-disc space-y-1 pl-2">
@@ -154,12 +206,11 @@ export default function GuideTab() {
         <p>
           Filter with the <strong>Ready</strong> / <strong>Blocked</strong> pills
           and the detachment picker. The <strong>DAR</strong> column shows
-          whether approving will also switch daily reporting on for that site —
-          worth a glance, because it is the difference between configuring a
-          site and putting it into daily operation.
+          whether the site&rsquo;s DAR is on now. Bulk approve does not change
+          it; if it is off, the result tells you DAR was not turned on.
         </p>
 
-        {/* ── 4 ─────────────────────────────────────────────────────── */}
+        {/* ── 5 ─────────────────────────────────────────────────────── */}
         <H2 id="guide-review">Reviewing one proposal</H2>
         <p>
           Expand a row to get the review panel. It shows every item as a
@@ -169,9 +220,9 @@ export default function GuideTab() {
           the same reconciliation counter the filer saw, then the controls.
         </p>
         <ul className="list-inside list-disc space-y-1 pl-2">
-          <li><strong>Linked IDOF</strong> — attach the authorising paperwork. Required only when duty hours changed.</li>
-          <li><strong>Enable DAR on approval</strong> — carried from the proposal; on by default when the filer set it. Unticking it configures the posts without starting daily reporting.</li>
-          <li><strong>Approve</strong> — enabled only when the gate passes <em>and</em> the proposal is structurally valid. Both are checked, because the database hard-rejects some things the gate does not look at (a new post with no active days, a duplicate code, two Detachment Commanders).</li>
+          <li><strong>Linked IDOF</strong> — the authorising paperwork, required only when duty hours changed. In that case the current IDOF is already selected and is linked when you approve; change it if it is the wrong one.</li>
+          <li><strong>Also turn DAR on for this site</strong> — off by default, and hidden when the site&rsquo;s DAR is already on. Left unticked, approving configures the posts without starting daily reporting.</li>
+          <li><strong>Approve</strong> — one click applies the whole request. It is enabled only when the gate passes <em>and</em> the proposal is structurally valid. Both are checked, because the database hard-rejects some things the gate does not look at (a new post with no active days, a duplicate code, two Detachment Commanders).</li>
           <li><strong>Reject</strong> — opens a reason box. The reason is <strong>mandatory</strong>, and it is what the filer sees; they can reopen from the rejected proposal and fix it rather than starting over, so name the actual problem.</li>
         </ul>
         <p>
@@ -191,7 +242,7 @@ export default function GuideTab() {
           you have view but not edit on the <strong>Clients</strong> section.
         </p>
 
-        {/* ── 5 ─────────────────────────────────────────────────────── */}
+        {/* ── 6 ─────────────────────────────────────────────────────── */}
         <H2 id="guide-idof">When it needs an IDOF</H2>
         <p>
           A blocked proposal is not a mistake to be argued with — it means the
@@ -215,7 +266,7 @@ export default function GuideTab() {
           over on <em>both</em> shifts needs a second line filed by hand.
         </p>
 
-        {/* ── 6 ─────────────────────────────────────────────────────── */}
+        {/* ── 7 ─────────────────────────────────────────────────────── */}
         <H2 id="guide-bulk">Bulk approve</H2>
         <p>
           Select rows in <strong>Awaiting approval</strong> and use{' '}
@@ -229,10 +280,10 @@ export default function GuideTab() {
           client-side split is a convenience, not the enforcement — a row that
           went stale between page load and click is skipped by the database, not
           waved through. Read the skipped list; it is the whole point of the
-          bulk action.
+          bulk action. Bulk approve never turns DAR on.
         </p>
 
-        {/* ── 7 ─────────────────────────────────────────────────────── */}
+        {/* ── 8 ─────────────────────────────────────────────────────── */}
         <H2 id="guide-faq">FAQ &amp; gotchas</H2>
         <ul className="list-inside list-disc space-y-1 pl-2">
           <li>
@@ -242,33 +293,25 @@ export default function GuideTab() {
             change nothing there.
           </li>
           <li>
-            <strong>Approving puts the site into the deadline sweep.</strong>{' '}
-            A site with no posts is deliberately skipped by the missed-deadline
-            sweeper, because such a day cannot be encoded at all. The moment
-            posts exist, its supervisors start getting deadline escalations —
-            so approving a table for a site nobody can sign in to converts
-            silence into a daily false alarm.
+            <strong>Turning DAR on puts the site into the deadline
+            sweep.</strong>{' '}
+            From then on a day that is not filed is reported as missed, so
+            switching it on for a site nobody can sign in to converts silence
+            into a daily false alarm.
           </li>
           <li>
-            <strong>A post cannot be reactivated through a proposal.</strong>{' '}
-            There is no reactivate operation, and post codes are unique per
-            detachment — so a proposal that recreates a deactivated post under
-            its old code will pass the editor&rsquo;s validation and then fail
-            at approval. Bring it back under a new code.
-          </li>
-          <li>
-            <strong>Admins can bypass this entirely.</strong> The detachment&rsquo;s
-            Posts page has a <em>&ldquo;Direct edit (bypasses approval — admin
-            only)&rdquo;</em> section. Use it for genuine one-off corrections;
-            everything routine should go through a proposal so it is reviewed
-            and audited.
+            <strong>A deactivated post cannot be brought back here.</strong>{' '}
+            Its code is still taken at that site, and the editor says so. Add
+            the post again under a new code.
           </li>
           <li>
             <strong>Who gets told.</strong> Submitting notifies the deployment
             and manhour admins and the deployment manager. Approving or
             rejecting notifies <em>only the person who filed it</em> — not the
-            site — and the rejection carries your reason. Both are in-app and
-            respect the notification registry.
+            site — and the rejection carries your reason. <strong>Apply
+            changes</strong> sends no &ldquo;filed&rdquo; notice; if somebody
+            else started the draft, that person is told it was approved. All
+            are in-app and respect the notification registry.
           </li>
           <li>
             <strong>Templates.</strong> A proposal saved as a template by an

@@ -5,11 +5,11 @@ import type { SevenDayAdvance, SevenDayClientKind, SevenDayGroup } from './types
 
 export const APPROVAL_CLIENTS: readonly SevenDayClientKind[] = ['mcdonalds', 'planet-sports']
 
-/** What one client's read gave: its groups with a for-approval day (all pages), and its for-approval advance requests (the database cuts the list). */
+/** What one client's read gave: its groups with a for-approval day, and its for-approval advance requests (the database cuts the list). */
 export type ApprovalClientRead = {
   groups: SevenDayGroup[]
   totalGroups: number
-  /** The page loop hit its cap before `totalGroups`. */
+  /** The database has more groups than the one call returned. */
   truncated: boolean
   advance: SevenDayAdvance[]
   /** All advance requests for approval, also those the database's cut left out. */
@@ -39,7 +39,7 @@ function earliest(values: string[]): string | null {
 export const approvalKey = (g: SevenDayGroup) => `${g.client_kind}:${g.guard_id}:${g.streak_start}`
 
 export function mergeApprovals(reads: readonly ApprovalClientRead[]): SevenDayApprovalList {
-  // Keyed: a decision made while the pages were being read can shift a group onto two of them.
+  // Keyed by client, guard and streak: the row's identity on screen.
   const rows = new Map<string, ApprovalRow & { sortAt: number }>()
   for (const group of reads.flatMap((r) => r.groups)) {
     const waiting = group.days.filter((d) => d.status === 'for_approval')

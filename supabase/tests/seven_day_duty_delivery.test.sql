@@ -479,14 +479,14 @@ delete from public.notifications where kind like 'seven_day.%';
 select pg_temp.mk('cov3');
 select pg_temp.ev('submitted', 35, 25, null, 5); select pg_temp.ev('submitted', 36, 25, null, 5);
 select pg_temp.run();
-update public.notifications set payload = (payload - 'event_ids') || jsonb_build_object('event_id', pg_temp.first_after('cov3')) where kind = 'seven_day.submitted';
+update public.notifications set payload = (payload - array['event_ids', 'work_dates', 'guards', 'guard_count', 'case_count', 'more', 'submitted_by_name', 'sa_id']) || jsonb_build_object('event_id', pg_temp.first_after('cov3')) where kind = 'seven_day.submitted';
 select pg_temp.cur((select v from pg_temp.mark where k = 'cov3'));
 select pg_temp.run();
 select is((select count(*)::int from public.notifications where kind = 'seven_day.submitted' and recipient_id = pg_temp.u(4)), 1, 'replay: a notice in the old format is recognised');
 select pg_temp.cur((select v from pg_temp.mark where k = 'cov3'));
 select pg_temp.ev('submitted', 37, 26, null, 5);
 select pg_temp.run();
-select is((select string_agg((select string_agg(g ->> 'name', '; ') from jsonb_array_elements(payload -> 'guards') g), ' + ' order by (payload ->> 'event_id')::bigint) from public.notifications
+select is((select string_agg(coalesce((select string_agg(g ->> 'name', '; ') from jsonb_array_elements(payload -> 'guards') g), payload ->> 'guard_name'), ' + ' order by (payload ->> 'event_id')::bigint) from public.notifications
             where kind = 'seven_day.submitted' and recipient_id = pg_temp.u(4)), 'Sample, Guard 65 + Sample, Guard 66', 'replay: a newer reason beside an old-format notice is told on its own');
 
 -- ===== DATED COVER ===========================================================================================================================

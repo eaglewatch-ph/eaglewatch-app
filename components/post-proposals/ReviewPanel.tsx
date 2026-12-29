@@ -13,6 +13,10 @@
 // (linkProposalIdof / approveProposal / rejectProposal) is imported and
 // called directly from here, exactly like ProposalEditor.tsx.
 //
+// When hours change and no IDOF is linked, one is pre-selected and linked by
+// the approval itself. The DAR tick starts off: the stored enable_dar is a
+// column default, not somebody's choice.
+//
 // Approve is gated on BOTH `evaluateGate(...).canApprove` (the IDOF
 // reconciliation the reviewer can see and reason about) AND
 // `validateProposal(...)` (structural rules — e.g. a `create` item with an
@@ -34,10 +38,10 @@ import type { IdofEntry } from '@/types/master-lists'
 import type { DetachmentArea } from '@/lib/detachment-areas/types'
 import type { CommandRole, LivePost, Proposal, ProposalItem, Weekday } from '@/lib/post-proposals/types'
 import { PhtDate } from '@/components/datetime/PhtDate'
-import { evaluateGate } from '@/lib/post-proposals/gate'
+import { evaluateGate, suggestIdofEntryId } from '@/lib/post-proposals/gate'
 import { validateProposal } from '@/lib/post-proposals/validate'
 import { summarizeDiff, describeDiff } from '@/lib/post-proposals/diff'
-import { DAR_ON_NO_POSTS_TEXT, ENABLE_DAR_NO_POSTS_TEXT, leavesDarWithoutPosts } from '@/lib/post-proposals/dar-posts'
+import { DAR_ON_NO_POSTS_TEXT, DAR_TICK_TEXT, ENABLE_DAR_NO_POSTS_TEXT, leavesDarWithoutPosts } from '@/lib/post-proposals/dar-posts'
 import { approveProposal, rejectProposal, linkProposalIdof } from '@/lib/post-proposals/actions'
 import { ReconciliationCounter } from './ReconciliationCounter'
 import { KindChip } from './ProposalRow'
@@ -205,8 +209,14 @@ export function ReviewPanel(props: ReviewPanelProps) {
 
   const liveById = useMemo(() => new Map(live.map(p => [p.id, p])), [live])
 
-  const [idofEntryId, setIdofEntryId] = useState<string | null>(proposal.idof_entry_id)
-  const [enableDar, setEnableDar] = useState<boolean>(proposal.enable_dar)
+  // What the request has linked, and what the select shows: they differ only while a pre-selection waits for the approval.
+  const [linkedIdofId, setLinkedIdofId] = useState<string | null>(proposal.idof_entry_id)
+  const [idofEntryId, setIdofEntryId] = useState<string | null>(() =>
+    proposal.idof_entry_id
+    ?? (evaluateGate({ live, items: proposal.items, idofs, todayStr, idofLinked: false }).hoursChanged ? suggestIdofEntryId(idofs, todayStr) : null),
+  )
+  const [darTicked, setDarTicked] = useState(false)
+  const enableDar = darTicked && !darOn
   const [rejecting, setRejecting] = useState(false)
   const [rejectReason, setRejectReason] = useState('')
   const [busy, setBusy] = useState<'approve' | 'reject' | 'link' | null>(null)
@@ -234,15 +244,16 @@ export function ReviewPanel(props: ReviewPanelProps) {
     setBusy(null)
     if (!res.ok) { setActionError(res.error); return }
     setIdofEntryId(nextId)
+    setLinkedIdofId(nextId)
     toast.success(nextId ? 'IDOF linked.' : 'IDOF unlinked.')
   }
 
   async function handleApprove() {
     setActionError(null)
     setBusy('approve')
-    const res = await approveProposal(proposal.id, { enableDar })
-    // The server answered. An ok approve already revalidated this page (queue, posts page), so no second refresh; a returned error
-    // revalidated nothing, so it runs the recovery refresh an earlier rejected call may owe.
+    const res = await approveProposal(proposal.id, { enableDar, idofEntryId: idofEntryId === linkedIdofId ? null : idofEntryId })
+    // The server answered. An ok approve already revalidated this page (queue, posts page), so no second refresh; after a returned
+    // error it runs the recovery refresh an earlier rejected call may owe.
     const refreshOwed = noteServerReached()
     if (!res.ok && refreshOwed) await safeRefresh()
     setBusy(null)
@@ -320,17 +331,22 @@ export function ReviewPanel(props: ReviewPanelProps) {
         >
           File IDOF
         </Link>
+        {idofEntryId && idofEntryId !== linkedIdofId && (
+          <span className="text-xs text-muted-foreground">Pre-selected. It is linked when you approve.</span>
+        )}
       </div>
 
-      <label className={cn(TAP_MD, 'flex w-fit items-center gap-2 text-sm text-zinc-700')}>
-        <Checkbox
-          className={TAP_SLOP_FIXED_MD}
-          checked={enableDar}
-          disabled={!canEdit || busy !== null}
-          onCheckedChange={v => setEnableDar(v === true)}
-        />
-        Enable DAR on approval
-      </label>
+      {!darOn && (
+        <label className={cn(TAP_MD, 'flex w-fit items-center gap-2 text-sm text-zinc-700')}>
+          <Checkbox
+            className={TAP_SLOP_FIXED_MD}
+            checked={darTicked}
+            disabled={!canEdit || busy !== null}
+            onCheckedChange={v => setDarTicked(v === true)}
+          />
+          {DAR_TICK_TEXT}
+        </label>
+      )}
       {noPostsForDar && (
         <p className="text-xs text-rose-700">{darOn ? DAR_ON_NO_POSTS_TEXT : ENABLE_DAR_NO_POSTS_TEXT}</p>
       )}

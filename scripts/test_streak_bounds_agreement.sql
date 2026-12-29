@@ -33,6 +33,12 @@
 -- PER ROW" below) or re-execute the definition per arm.
 --
 -- ---------------------------------------------------------------------------
+-- THE FIVE EVIDENCE VALUES (20270314110000), in this order of precedence, on the day before a run:
+--   rested · unknown · absent (that day is filed absent) · after_break (no duty in the six days before it) ·
+--   unfiled_off (a blank day within a week of the last duty). Both sides judge all five; C3 compares them.
+--   The summary counts keys per value: a 0 means this run never exercised that rule.
+--
+-- ---------------------------------------------------------------------------
 -- WHAT IS COMPARED, AND WHY IT IS NOT FLAKY
 --
 -- The matview is a SNAPSHOT; the reference functions read the LIVE tables. Every
@@ -569,7 +575,9 @@ SELECT
   c.by_holiday                                                     AS bounded_by_holiday,
   c.by_leave_movement                                              AS bounded_by_leave_movement,
   c.ev_rested                                                      AS evidence_rested,
-  c.ev_filing_gap                                                  AS evidence_filing_gap,
+  c.ev_absent                                                      AS evidence_absent,
+  c.ev_after_break                                                 AS evidence_after_break,
+  c.ev_unfiled_off                                                 AS evidence_unfiled_off,
   c.ev_unknown                                                     AS evidence_unknown,
   (SELECT count(*) FROM public.v_dtr_consecutive_streaks)          AS matview_rows,
   -- C6 context. `duty_rows_swallowed` is asserted 0 above and repeated here so a
@@ -636,7 +644,9 @@ CROSS JOIN (
                                            AND r.work_date >= m.effective_date)))))
                                                                          AS by_leave_movement,
     count(*) FILTER (WHERE k.claimed_evidence = 'rested')                AS ev_rested,
-    count(*) FILTER (WHERE k.claimed_evidence = 'filing_gap')            AS ev_filing_gap,
+    count(*) FILTER (WHERE k.claimed_evidence = 'absent')                AS ev_absent,
+    count(*) FILTER (WHERE k.claimed_evidence = 'after_break')           AS ev_after_break,
+    count(*) FILTER (WHERE k.claimed_evidence = 'unfiled_off')           AS ev_unfiled_off,
     count(*) FILTER (WHERE k.claimed_evidence = 'unknown')               AS ev_unknown
   FROM _streak_findings k
  WHERE k.source = 'live'

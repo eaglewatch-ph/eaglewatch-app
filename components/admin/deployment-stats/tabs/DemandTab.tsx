@@ -308,7 +308,7 @@ export function DemandTab({ rows, range, ratio, group }: Props) {
       <StatChartCard
         title="Guards without a day off"
         metricKeys={['gds_without_dayoff_4_1']}
-        description={`Counts guards seen on duty for at least ${GDS_WITHOUT_DAYOFF_THRESHOLD_DAYS} days in a row, so the real number may be higher. The old spreadsheet row used a different formula (lacking relievers × 6), so it is not plotted.`}
+        description={`Guards with ${GDS_WITHOUT_DAYOFF_THRESHOLD_DAYS}+ recorded duty days in a row. Streaks at sites that had not started filing are left out. Rule changed 30 Dec 2026 to include streaks after an unfiled day off; earlier days were recalculated, so reports sent before then show lower numbers.`}
         filename="guards-without-dayoff"
         tableRows={gdsTableRows}
         tableColumns={gdsTableColumns}

@@ -18,8 +18,9 @@ import { withCronHealth } from '@/lib/cron-health/with-cron-health'
 import { selfieRetention } from '@/lib/cron-health/registry'
 import { CLAIM_SLOW_MS, CLAIM_TIMEOUT_MS } from '@/lib/storage/retire-orphans'
 import {
-  SELFIE_RETENTION_KIND, SELFIE_RETENTION_CAP_KEY, isRetentionEnabled, markCount, parseBatchCap, repairStaleClaimsDeletionFree, runSelfieRetention,
+  SELFIE_RETENTION_KIND, SELFIE_RETENTION_CAP_KEY, markCount, parseBatchCap, repairStaleClaimsDeletionFree, runSelfieRetention,
 } from '@/lib/storage/retire-selfies'
+import { readStorageSwitch } from '@/lib/storage/storage-switch'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -27,14 +28,10 @@ export const maxDuration = 300
 
 export const GET = withCronHealth(selfieRetention, async (sb) => {
   // Kill switch, pattern of awol-batch-reminder: a disabled / missing / null row is a healthy skip (no deletion: only the repair + label steps below).
-  const { data: reg, error: regErr } = await sb
-    .from('notification_registry')
-    .select('enabled')
-    .eq('source', 'admin')
-    .eq('key', SELFIE_RETENTION_KIND)
-    .maybeSingle()
-  if (regErr) throw new Error('selfie retention switch could not be read')
-  if (!isRetentionEnabled(reg)) {
+  const state = await readStorageSwitch(sb, SELFIE_RETENTION_KIND).catch(() => {
+    throw new Error('selfie retention switch could not be read')
+  })
+  if (state !== 'on') {
     // Deletion-free repair, then the labels (see the header): settle claims whose object an earlier run already removed, then stamp the rows.
     // A failure in either step fails the run so it shows up; neither can delete.
     // If the settle throws after it moved some claims, those rows are 'removed' under an earlier run's id and unstamped: stamp them best effort

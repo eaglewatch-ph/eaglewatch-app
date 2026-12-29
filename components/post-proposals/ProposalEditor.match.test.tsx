@@ -5,6 +5,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProposalEditor } from './ProposalEditor'
+import { editorActions, type EditorAction } from './editor-state'
 import { __resetUrlParamsOptimistic } from '@/lib/use-url-params'
 import { resetSafeRefresh, settleProbes, stubPing } from '@/__tests__/helpers/safe-refresh'
 import { PING_URL } from '@/lib/ui/safe-refresh'
@@ -27,7 +28,9 @@ vi.mock('next/navigation', () => ({
 }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }))
 vi.mock('./ReconciliationCounter', () => ({ ReconciliationCounter: () => null }))
-vi.mock('./ProposalRow', () => ({ ProposalRow: () => null }))
+// The rows render nothing; their dispatch is kept so a test can edit a cell.
+const grid = vi.hoisted(() => ({ dispatch: null as unknown }))
+vi.mock('./ProposalRow', () => ({ ProposalRow: (p: { dispatch: unknown }) => { grid.dispatch = p.dispatch; return null } }))
 vi.mock('./ProposalCard', () => ({ ProposalCard: () => null }))
 vi.mock('./SeedFromIdofDialog', () => ({ SeedFromIdofDialog: () => null }))
 vi.mock('./PasteDialog', () => ({ PasteDialog: () => null }))
@@ -50,6 +53,13 @@ const dutyWindows = { duty_ds_start: null, duty_ds_end: null, duty_ns_start: nul
 const live = etonPosts()
 const idofs = [idofLine({ ds: 80, ns: 60 })]
 const openProposal = { id: 'draft', status: 'draft', updated_at: 'v1', items: [], idof_entry_id: null } as unknown as Proposal
+// One valid change: Submit is off for a request with no items.
+const renamed = {
+  clientKey: 'row-1', id: 'row-1', op: 'update', post_id: live[0].id, expected_updated_at: 't0', sort_order: 1,
+  post_code: live[0].post_code, post_name: 'Renamed Post', shift_filter: 'DS', command_role: null, days_active: live[0].days_active,
+  post_type: 'permanent', area_id: live[0].area_id, area_name: live[0].area_name, ds_start: null, ds_end: null, ns_start: null, ns_end: null, note: null,
+} as const
+const filledDraft = { ...openProposal, items: [renamed] } as unknown as Proposal
 
 function renderEditor(overrides: Partial<React.ComponentProps<typeof ProposalEditor>> = {}) {
   return render(
@@ -216,7 +226,7 @@ describe('ProposalEditor — seed from ?match=idof', () => {
   it.each(['admin', 'supervisor'] as const)('%s submit succeeds: no probe, no refresh and no connection toast even when the server is unreachable, Submit is usable again', async (mode) => {
     const ping = stubPing({ reachable: false }) // a refresh would probe and toast; the revalidation is the repaint, so neither may happen
     actions.submitProposal.mockResolvedValue({ ok: true })
-    renderEditor({ mode })
+    renderEditor({ mode, proposal: filledDraft })
     fireEvent.click(await screen.findByRole('button', { name: 'Submit for approval' }))
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Submitted for approval.'))
     await settleProbes()
@@ -317,7 +327,7 @@ describe('ProposalEditor — start from a rejected proposal', () => {
   it('stays locked after a successful reopen until the returned draft is showing, then unlocks on it, with no probe or refresh', async () => {
     const ping = stubPing({ reachable: false }) // a refresh would probe and toast; none may happen
     actions.reopenFromRejected.mockResolvedValue({ ok: true, data: { proposalId: 'new-draft', changes: [] } })
-    const rejected = { id: 'old', status: 'rejected', reject_reason: 'Too many posts', updated_at: 'v0', items: [], idof_entry_id: null } as unknown as Proposal
+    const rejected = { id: 'old', status: 'rejected', reject_reason: 'Too many posts', updated_at: 'v0', items: [renamed], idof_entry_id: null } as unknown as Proposal
     const props = {
       live, idofs, areas: [], dutyWindows, mode: 'supervisor' as const, todayStr: '2026-09-16',
       detachmentId: 'target', detachmentName: 'Target', latestRejected: rejected,
@@ -349,7 +359,7 @@ describe('ProposalEditor — start from a rejected proposal', () => {
     actions.saveProposalDraft.mockReturnValue(new Promise((resolve) => {
       releaseSave = () => resolve({ ok: true, data: { proposalId: 'new-draft', updatedAt: 'v3' } })
     }))
-    const rejected = { id: 'old', status: 'rejected', reject_reason: 'Too many posts', updated_at: 'v0', items: [], idof_entry_id: null } as unknown as Proposal
+    const rejected = { id: 'old', status: 'rejected', reject_reason: 'Too many posts', updated_at: 'v0', items: [renamed], idof_entry_id: null } as unknown as Proposal
     const props = {
       live, idofs, areas: [], dutyWindows, mode: 'supervisor' as const, todayStr: '2026-09-16',
       detachmentId: 'target', detachmentName: 'Target', latestRejected: rejected,
@@ -789,7 +799,7 @@ describe('ProposalEditor — a committed save whose response was lost', () => {
 describe('ProposalEditor — a reopen that succeeds over unsaved rows', () => {
   it('keeps the rows, shows the note and leaves the editor usable', async () => {
     actions.reopenFromRejected.mockResolvedValue({ ok: true, data: { proposalId: 'new-draft', changes: [] } })
-    const rejected = { id: 'old', status: 'rejected', reject_reason: 'Too many posts', updated_at: 'v0', items: [], idof_entry_id: null } as unknown as Proposal
+    const rejected = { id: 'old', status: 'rejected', reject_reason: 'Too many posts', updated_at: 'v0', items: [renamed], idof_entry_id: null } as unknown as Proposal
     const props = {
       live, idofs, areas: [], dutyWindows, mode: 'supervisor' as const, todayStr: '2026-09-16',
       detachmentId: 'target', detachmentName: 'Target', latestRejected: rejected,
@@ -816,7 +826,7 @@ describe('ProposalEditor — the reopened draft arrives before the reopen answer
   it('unlocks when the answer lands', async () => {
     let answer: () => void = () => {}
     actions.reopenFromRejected.mockReturnValue(new Promise((resolve) => { answer = () => resolve({ ok: true, data: { proposalId: 'new-draft', changes: [] } }) }))
-    const rejected = { id: 'old', status: 'rejected', reject_reason: 'Too many posts', updated_at: 'v0', items: [], idof_entry_id: null } as unknown as Proposal
+    const rejected = { id: 'old', status: 'rejected', reject_reason: 'Too many posts', updated_at: 'v0', items: [renamed], idof_entry_id: null } as unknown as Proposal
     const props = {
       live, idofs, areas: [], dutyWindows, mode: 'supervisor' as const, todayStr: '2026-09-16',
       detachmentId: 'target', detachmentName: 'Target', latestRejected: rejected,
@@ -838,11 +848,11 @@ describe('ProposalEditor — the reopened draft arrives before the reopen answer
 // the user must instead see the fixed retry note, get the button back, and have the page re-read (the write may have landed). h34, #2837.
 describe('ProposalEditor — a rejected server-action call', () => {
   const submitted = { ...openProposal, status: 'submitted' } as unknown as Proposal
-  const rejected = { id: 'old', status: 'rejected', reject_reason: 'Too many posts', updated_at: 'v0', items: [], idof_entry_id: null } as unknown as Proposal
+  const rejected = { id: 'old', status: 'rejected', reject_reason: 'Too many posts', updated_at: 'v0', items: [renamed], idof_entry_id: null } as unknown as Proposal
   const cases = [
     { name: 'save draft', button: 'Save draft', text: 'Save failed — check your connection and try again. It may already be saved.', arrange: () => actions.saveProposalDraft.mockRejectedValue(new TypeError('Failed to fetch')), props: {} },
-    { name: 'submit (the save step rejects)', button: 'Submit for approval', text: 'Submit failed — check your connection and try again. Your draft may already be saved, but it has not been submitted yet.', arrange: () => actions.saveProposalDraft.mockRejectedValue(new TypeError('Failed to fetch')), props: {} },
-    { name: 'submit (the submit step rejects)', button: 'Submit for approval', text: 'Submit failed — check your connection and try again. It may already be submitted.', arrange: () => actions.submitProposal.mockRejectedValue(new TypeError('Failed to fetch')), props: {} },
+    { name: 'submit (the save step rejects)', button: 'Submit for approval', text: 'Submit failed — check your connection and try again. Your draft may already be saved, but it has not been submitted yet.', arrange: () => actions.saveProposalDraft.mockRejectedValue(new TypeError('Failed to fetch')), props: { proposal: filledDraft } },
+    { name: 'submit (the submit step rejects)', button: 'Submit for approval', text: 'Submit failed — check your connection and try again. It may already be submitted.', arrange: () => actions.submitProposal.mockRejectedValue(new TypeError('Failed to fetch')), props: { proposal: filledDraft } },
     { name: 'withdraw', button: 'Withdraw', text: 'Withdraw failed — check your connection and try again. It may already be withdrawn.', arrange: () => actions.withdrawProposal.mockRejectedValue(new TypeError('Failed to fetch')), props: { proposal: submitted, mode: 'supervisor' as const } },
     { name: 'reopen', button: 'Start from rejected proposal', text: 'Reopen failed — check your connection and try again. It may already be reopened.', arrange: () => actions.reopenFromRejected.mockRejectedValue(new TypeError('Failed to fetch')), props: { latestRejected: rejected, mode: 'supervisor' as const } },
   ]
@@ -859,11 +869,114 @@ describe('ProposalEditor — a rejected server-action call', () => {
   // Catches: the rejection note telling a signed-out user to "check your connection", and the recovery refresh bouncing a session-less page to /login.
   it('a signed-out rejection reads as the signed-out note and does not refresh', async () => {
     actions.submitProposal.mockRejectedValue(new Error(SIGNED_OUT_BODY))
-    renderEditor()
+    renderEditor({ proposal: filledDraft })
     fireEvent.click(await screen.findByRole('button', { name: 'Submit for approval' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Submit for approval' })).not.toBeDisabled())
     expect(screen.getByText(SIGNED_OUT_NOTE)).toBeInTheDocument()
     await settleProbes()
     expect(nav.refresh).not.toHaveBeenCalled()
+  })
+})
+
+// Catches: the request is approved or rejected, the refresh turns `proposal` into null, and the editor kept the dead id and status: the pill stayed on "Awaiting
+// approval" and the next Save failed with "changed since you loaded it".
+describe('ProposalEditor — the request is decided while the editor is open', () => {
+  const submitted = { ...openProposal, status: 'submitted', items: [renamed] } as unknown as Proposal
+  const props = {
+    live, idofs, areas: [], dutyWindows, mode: 'admin' as const, todayStr: '2026-09-16',
+    detachmentId: 'target', detachmentName: 'Target', latestRejected: null,
+  }
+
+  it('with nothing unsaved: shows the no-request state and the next Save starts a new draft', async () => {
+    const { rerender } = render(<ProposalEditor {...props} proposal={submitted} />)
+    expect(screen.getByText('Awaiting approval')).toBeInTheDocument()
+
+    rerender(<ProposalEditor {...props} proposal={null} />)
+    await waitFor(() => expect(screen.queryByText('Awaiting approval')).toBeNull())
+    expect(screen.getByText('New draft')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
+    await waitFor(() => expect(actions.saveProposalDraft).toHaveBeenCalled())
+    expect(actions.saveProposalDraft.mock.calls[0][0]).toMatchObject({ proposalId: null, expectedUpdatedAt: null, items: [] })
+  })
+
+  it('with unsaved edits: keeps the unsaved rows with a note, drops what was approved, and saves them as a new draft', async () => {
+    const { rerender } = render(<ProposalEditor {...props} proposal={submitted} />)
+    fireEvent.click(screen.getByRole('button', { name: '+ Add row' }))
+
+    rerender(<ProposalEditor {...props} proposal={null} />)
+    expect(await screen.findByText(/approved or rejected while you were editing/i)).toBeInTheDocument()
+    expect(screen.getByText('New draft')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
+    await waitFor(() => expect(actions.saveProposalDraft).toHaveBeenCalled())
+    const sent = actions.saveProposalDraft.mock.calls[0][0]
+    expect(sent).toMatchObject({ proposalId: null, expectedUpdatedAt: null })
+    expect(sent.items.map((i: { op: string }) => i.op)).toEqual(['create'])
+  })
+
+  // Catches: a failed re-read being taken for a decision, which drops the open request's id and rows, so the next Save is refused and the edits are lost.
+  it('a failed re-read keeps the pill, id and rows, and the next good "none" closes the request', async () => {
+    actions.saveProposalDraft.mockResolvedValueOnce({ ok: false, error: 'Not saved.' })
+    const { rerender } = render(<ProposalEditor {...props} proposal={submitted} />)
+
+    rerender(<ProposalEditor {...props} proposal={null} requestReadFailed />)
+    expect(screen.getByText(/could not be re-read/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled()
+    expect(screen.getByText('Awaiting approval')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
+    await screen.findByText('Not saved.')
+    expect(actions.saveProposalDraft.mock.calls[0][0]).toMatchObject({ proposalId: 'draft', items: [renamed] })
+
+    rerender(<ProposalEditor {...props} proposal={null} requestReadFailed={false} />)
+    await waitFor(() => expect(screen.getByText('New draft')).toBeInTheDocument())
+    expect(screen.queryByText(/could not be re-read/i)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
+    await waitFor(() => expect(actions.saveProposalDraft).toHaveBeenCalledTimes(2))
+    expect(actions.saveProposalDraft.mock.calls[1][0]).toMatchObject({ proposalId: null, items: [] })
+  })
+
+  // Catches: a row edited on top of an older revision taking the approved post's new version, so approving it undoes another tab's change.
+  it('a kept edit made before a newer revision of the request arrived keeps its old version', async () => {
+    const { rerender } = render(<ProposalEditor {...props} proposal={submitted} />)
+    await act(async () => (grid.dispatch as (a: EditorAction) => void)(editorActions.editRow(live[1].id, { post_name: 'My name' })))
+
+    const otherTab = { ...renamed, clientKey: 'row-2', id: 'row-2', post_id: live[1].id, post_code: live[1].post_code, post_name: live[1].post_name, shift_filter: 'NS' as const, sort_order: 2 }
+    rerender(<ProposalEditor {...props} proposal={{ ...submitted, updated_at: 'v2', items: [renamed, otherTab] } as unknown as Proposal} />)
+    const written = { command_role: null, ds_start: null, ds_end: null, ns_start: null, ns_end: null, updated_at: 't1' }
+    const approved = [{ ...live[0], ...written, post_name: 'Renamed Post' }, { ...live[1], ...written, shift_filter: 'NS' as const }, ...live.slice(2)]
+    rerender(<ProposalEditor {...props} live={approved} proposal={null} />)
+
+    expect(await saveAndReadItems()).toEqual([expect.objectContaining({ post_name: 'My name', expected_updated_at: 't0' })])
+  })
+
+  // Catches: a save answering after the request was closed putting the dead id back, so the next Save fails again.
+  it('a save that answers after the request was closed does not bring its id back', async () => {
+    let answer: (v: unknown) => void = () => {}
+    actions.saveProposalDraft.mockReturnValueOnce(new Promise(r => { answer = r }))
+    const { rerender } = render(<ProposalEditor {...props} proposal={submitted} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
+    await waitFor(() => expect(actions.saveProposalDraft).toHaveBeenCalledTimes(1))
+
+    rerender(<ProposalEditor {...props} proposal={null} />)
+    await act(async () => { answer({ ok: true, data: { proposalId: 'draft', updatedAt: 'v2' } }) })
+    expect(screen.getByText('New draft')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
+    await waitFor(() => expect(actions.saveProposalDraft).toHaveBeenCalledTimes(2))
+    expect(actions.saveProposalDraft.mock.calls[1][0]).toMatchObject({ proposalId: null, expectedUpdatedAt: null })
+  })
+})
+
+// Catches: an empty request being sent from the editor, and "Start from it?" offered for a rejected request with nothing in it.
+describe('ProposalEditor — a request with no post changes', () => {
+  it('keeps Submit off with a visible reason, and shows an empty rejection\'s reason without the offer to start from it', () => {
+    renderEditor({ latestRejected: { ...openProposal, status: 'rejected', reject_reason: 'Add the posts first' } as unknown as Proposal })
+    expect((screen.getByRole('button', { name: 'Submit for approval' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Submit' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getAllByText('Add or change a post to submit.')).toHaveLength(2)
+    expect((screen.getByRole('button', { name: 'Save draft' }) as HTMLButtonElement).disabled).toBe(false)
+    expect(screen.getByText(/Add the posts first/)).toBeInTheDocument()
+    expect(screen.queryByText(/Start from it/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Start from rejected proposal' })).toBeNull()
   })
 })

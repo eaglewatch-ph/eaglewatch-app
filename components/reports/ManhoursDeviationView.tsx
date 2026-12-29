@@ -5,6 +5,7 @@ import { useUrlParams } from '@/lib/use-url-params'
 import { Fragment, useEffect, useMemo, useState, useTransition } from 'react'
 import Link from 'next/link'
 import PeriodFilterChips from '@/components/PeriodFilterChips'
+import { PhtDate } from '@/components/datetime/PhtDate'
 import { formatTime12, hoursBetween } from '@/app/dashboard/admin/master-lists/stores/duty-utils'
 import type { DriftingStore } from '@/app/dashboard/admin/master-lists/stores/duty-utils'
 import { ResolveDriftRowButton } from '@/app/dashboard/admin/master-lists/stores/BulkResolveDrift'
@@ -15,6 +16,7 @@ import { useDisplayPrefs } from '@/components/settings/DisplayPrefsProvider'
 import { densityPadY } from '@/lib/ui/density'
 import { TAP_MD, TAP_SELECT_MD, TAP_ROW_MD } from '@/lib/ui/tap-target'
 import { hasAuthorization } from '@/lib/deviations/home-summary'
+import type { ShiftGap } from '@/lib/deviations/shift-hours'
 
 
 export type DetDevBlock = {
@@ -33,6 +35,9 @@ export type DetDevBlock = {
   // that haven't been upgraded — falls back to 0 (no temp adjustment).
   dsTempHrs?: number
   nsTempHrs?: number
+  /** Per-shift breakdown of the deviation (missing / short / extra hours); missing = zeros. */
+  dsGap?: ShiftGap
+  nsGap?: ShiftGap
   // SA grouping + shift-time reference are optional so pages that haven't
   // been upgraded keep type-checking. The view falls back to "Unassigned"
   // and "—" when missing.
@@ -67,6 +72,12 @@ type Props = {
   periods: { id: string; start: string; end: string }[]
   periodStart: string
   periodEnd: string
+  /** The last finished day the figures cover; null = no day of the period has finished yet. */
+  countedThrough: string | null
+  /** Listed stores with a shift not counted yet (it has not finished). */
+  shiftsStillOpen: number
+  /** Closed stores with IDOF hours on days they were closed (left out); named in a note so someone corrects the IDOF. */
+  closedStoresWithIdofHours?: { id: string; name: string }[]
   detFilter: string
   shiftFilter: string
   allDetachments: { id: string; name: string }[]
@@ -74,6 +85,9 @@ type Props = {
   // viewerIsAdmin is the admin tier (isAdminRole), not supervisor — controls
   // whether EditShiftTimesModal short-circuits the proof-photo flow.
   viewerIsAdmin?: boolean
+  /** Admin tier with the Clients section. Only then does the closed-store note link to the client pages: their layout
+   *  sends everyone else to the dashboard. */
+  canOpenClients?: boolean
   userId?: string
   /** When true, render the opt-in "Drift" column in the deviation table
    *  (admin-only; must never be passed to the SA / supervisor callers). */
@@ -118,6 +132,30 @@ function devCls(dev: number) {
   return 'text-gray-500'
 }
 
+// The deviation breakdown of the shown shifts, summed over the given rows.
+function shownGap(blocks: DetDevBlock[], showDS: boolean, showNS: boolean): ShiftGap {
+  const sum: ShiftGap = { noRecordHrs: 0, shortHrs: 0, noEndReportHrs: 0, extraHrs: 0 }
+  for (const b of blocks) {
+    for (const g of [showDS ? b.dsGap : undefined, showNS ? b.nsGap : undefined]) {
+      if (!g) continue
+      sum.noRecordHrs    += g.noRecordHrs
+      sum.shortHrs       += g.shortHrs
+      sum.noEndReportHrs += g.noEndReportHrs
+      sum.extraHrs       += g.extraHrs
+    }
+  }
+  return sum
+}
+
+const GAP_COLUMNS = [
+  { key: 'noRecordHrs', label: 'No record', title: 'Authorized shifts with nothing filed', cls: 'text-danger-fg' },
+  { key: 'shortHrs',    label: 'Short',     title: 'Filed, but less than authorized',      cls: 'text-danger-fg' },
+  { key: 'extraHrs',    label: 'Extra',     title: 'Worked above the authorization',       cls: 'text-success-fg' },
+] as const
+
+// 0 (or float noise) reads as a dash.
+const hasHrs = (n: number) => n >= 0.05
+
 function fmt(n: number) {
   const s = Math.abs(n).toLocaleString('en-PH', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
   return (n < -0.005 ? '−' : n > 0.005 ? '+' : '') + s
@@ -128,11 +166,15 @@ export default function ManhoursDeviationView({
   periods,
   periodStart,
   periodEnd,
+  countedThrough,
+  shiftsStillOpen,
+  closedStoresWithIdofHours = [],
   detFilter,
   shiftFilter,
   allDetachments,
   isAdmin,
   viewerIsAdmin = false,
+  canOpenClients = false,
   userId = '',
   showDrift = false,
   canResolveDrift = false,
@@ -207,6 +249,9 @@ export default function ManhoursDeviationView({
   const totalTemp = withAuth.reduce((s, b) =>
     s + (showDS ? (b.dsTempHrs ?? 0) : 0) + (showNS ? (b.nsTempHrs ?? 0) : 0), 0)
   const totalDev    = totalActual - (totalAuth + totalTemp)
+  const totalGap    = shownGap(withAuth, showDS, showNS)
+  // With a shift still left out, a store listed as without authorization may only be waiting for it.
+  const noAuthReason = shiftsStillOpen > 0 ? 'no authorized hours counted yet' : 'no IDOF authorization for this period'
 
   function applyFilters(overrides: Record<string, string>) {
     startTransition(() => {
@@ -226,6 +271,17 @@ export default function ManhoursDeviationView({
           Authorized vs. actual hours worked per detachment. Period: {periodStart} – {periodEnd}.
           Deviation is judged against permanent + temporary authorization — billed (Auth) hours stay permanent-only.
         </p>
+        {countedThrough && countedThrough < periodEnd && (
+          <p className="text-sm text-muted-foreground">
+            Counted through <PhtDate ymd={countedThrough} />: later shifts are not finished yet.
+          </p>
+        )}
+        {shiftsStillOpen > 0 && (
+          <p className="text-sm text-muted-foreground">
+            Last night&apos;s shift at {shiftsStillOpen} {shiftsStillOpen === 1 ? 'store' : 'stores'} is not counted yet: it is
+            added 2 hours after the shift ends.
+          </p>
+        )}
       </div>
 
       {/* Top progress bar */}
@@ -297,88 +353,133 @@ export default function ManhoursDeviationView({
         </div>
       )}
 
-      {/* Summary cards */}
-      <div className={`grid grid-cols-2 gap-3 ${Math.abs(totalTemp) > 0.05 ? 'sm:grid-cols-4' : 'sm:grid-cols-3'}`}>
-        <StatCard label="Authorized Hours"  value={totalAuth.toFixed(1)}   />
-        <StatCard label="Actual Hours"      value={totalActual.toFixed(1)} />
-        {Math.abs(totalTemp) > 0.05 && (
-          <StatCard
-            label={totalTemp > 0 ? 'Augmentation (tenant-paid)' : 'Temporary reduction'}
-            value={(totalTemp >= 0 ? '+' : '') + totalTemp.toFixed(1) + ' hrs'}
-            tone={totalTemp > 0 ? 'green' : 'red'}
-          />
-        )}
-        <StatCard
-          label="Deviation"
-          value={(totalDev >= 0 ? '+' : '') + totalDev.toFixed(1) + ' hrs'}
-          tone={totalDev < -0.01 ? 'red' : totalDev > 0.01 ? 'green' : undefined}
-        />
-      </div>
-
-      {/* Main table — detachments WITH authorized manhours */}
-      {withAuth.length === 0 && noAuth.length === 0 ? (
-        <div className="bg-white border border-gray-200 rounded-lg px-4 py-6 text-sm text-gray-500 text-center">
-          No data for this period.
+      {countedThrough === null ? (
+        <div className="bg-card border border-border rounded-lg px-4 py-6 text-sm text-muted-foreground text-center">
+          No finished shifts in this period yet. Pick a period that includes yesterday or earlier.
         </div>
       ) : (
         <>
-          {withAuth.length > 0 && (
-            <DeviationTable
-              title="Manhour Deviation"
-              subtitle={`${withAuth.length} detachment${withAuth.length === 1 ? '' : 's'} with authorized hours this period.`}
-              blocks={withAuth}
-              showDS={showDS}
-              showNS={showNS}
-              showDevColumn
-              showDrift={showDrift}
-              canResolveDrift={canResolveDrift}
-              driftStoresByDet={driftStoresByDet}
-              onEditShift={setEditTarget}
-              canEditTimes={canEditTimes}
+        {closedStoresWithIdofHours.length > 0 && (
+          <div role="status" className="rounded-lg border border-warning-border bg-warning-bg px-4 py-2 text-sm text-warning-fg break-words">
+            {closedStoresWithIdofHours.length} closed {closedStoresWithIdofHours.length === 1 ? 'store has' : 'stores have'} IDOF
+            hours on days the store was closed, so those hours are left out:{' '}
+            {closedStoresWithIdofHours.map((s, i) => (
+              <Fragment key={s.id}>
+                {i > 0 && ', '}
+                {canOpenClients ? (
+                  // tap-ok: inline prose link mid-sentence
+                  <Link href={`/dashboard/admin/clients/detachments/${s.id}?tab=manhours`} className="font-medium underline">{s.name}</Link>
+                ) : (
+                  <span className="font-medium">{s.name}</span>
+                )}
+              </Fragment>
+            ))}
+            .{' '}
+            {canOpenClients
+              ? 'Correct the IDOF dates, or reopen the store if it is running again.'
+              : 'Ask the office to correct the IDOF dates, or to reopen the store if it is running again.'}
+          </div>
+        )}
+
+        {/* Summary cards */}
+        <div className={`grid grid-cols-2 gap-3 ${Math.abs(totalTemp) > 0.05 ? 'sm:grid-cols-4' : 'sm:grid-cols-3'}`}>
+          <StatCard label="Authorized Hours"  value={totalAuth.toFixed(1)}   />
+          <StatCard label="Actual Hours"      value={totalActual.toFixed(1)} />
+          {Math.abs(totalTemp) > 0.05 && (
+            <StatCard
+              label={totalTemp > 0 ? 'Augmentation (tenant-paid)' : 'Temporary reduction'}
+              value={(totalTemp >= 0 ? '+' : '') + totalTemp.toFixed(1) + ' hrs'}
+              tone={totalTemp > 0 ? 'green' : 'red'}
             />
           )}
-          {noAuth.length > 0 && (
-            <div className="border border-amber-300 rounded-lg overflow-hidden bg-white">
-              <button
-                type="button"
-                onClick={() => setShowNoAuth((v) => !v)}
-                aria-expanded={showNoAuth}
-                className={cn(TAP_MD, 'w-full px-4 py-2.5 bg-amber-50 hover:bg-amber-100 border-b border-amber-200 text-left flex items-center justify-between gap-3 transition-colors')}
-              >
-                <div className="min-w-0">
-                  <h2 className="text-sm font-semibold text-amber-900 flex items-center gap-2">
-                    <svg className={`h-3.5 w-3.5 transition-transform ${showNoAuth ? 'rotate-90' : ''}`} viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-                      <path fillRule="evenodd" d="M7.293 4.293a1 1 0 0 1 1.414 0l5 5a1 1 0 0 1 0 1.414l-5 5a1 1 0 0 1-1.414-1.414L11.586 10 7.293 5.707a1 1 0 0 1 0-1.414z" clipRule="evenodd" />
-                    </svg>
-                    Detachments without authorized manhours
-                    <span className="text-xs font-medium text-amber-700 bg-amber-100 border border-amber-200 rounded-full px-2 py-0.5">
-                      {noAuth.length}
-                    </span>
-                  </h2>
-                  <p className="text-xs text-gray-500 mt-0.5 ml-5">
-                    {noAuth.length} detachment{noAuth.length === 1 ? '' : 's'} with no IDOF authorization for this period.
-                  </p>
-                </div>
-                <span className="shrink-0 text-xs font-medium text-amber-700">
-                  {showNoAuth ? 'Hide' : 'Show'}
-                </span>
-              </button>
-              {showNoAuth && (
-                <DeviationTable
-                  embedded
-                  title="Detachments without authorized manhours"
-                  subtitle={`${noAuth.length} detachment${noAuth.length === 1 ? '' : 's'} with no IDOF authorization for this period — actual hours shown for reference.`}
-                  blocks={noAuth}
-                  showDS={showDS}
-                  showNS={showNS}
-                  showDevColumn={false}
-                  tone="amber"
-                  onEditShift={setEditTarget}
-                  canEditTimes={canEditTimes}
-                />
-              )}
-            </div>
-          )}
+          <StatCard
+            label="Deviation"
+            value={(totalDev >= 0 ? '+' : '') + totalDev.toFixed(1) + ' hrs'}
+            tone={totalDev < -0.01 ? 'red' : totalDev > 0.01 ? 'green' : undefined}
+          />
+        </div>
+
+        {/* Why the hours differ: per store, date and shift, so extra hours never hide missing ones. */}
+        <div className="space-y-2">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            <StatCard label="No duty record" value={totalGap.noRecordHrs.toFixed(1)} tone={hasHrs(totalGap.noRecordHrs) ? 'red' : undefined} />
+            <StatCard
+              label="Short hours"
+              value={totalGap.shortHrs.toFixed(1)}
+              tone={hasHrs(totalGap.shortHrs) ? 'red' : undefined}
+              sub={hasHrs(totalGap.noEndReportHrs) ? `incl. ${totalGap.noEndReportHrs.toFixed(1)} hrs on shifts missing an end report` : undefined}
+            />
+            <StatCard label="Extra hours" value={totalGap.extraHrs.toFixed(1)} tone={hasHrs(totalGap.extraHrs) ? 'green' : undefined} />
+          </div>
+          <p className="text-xs text-muted-foreground">Deviation = extra − no record − short.</p>
+        </div>
+
+        {/* Main table — detachments WITH authorized manhours */}
+        {withAuth.length === 0 && noAuth.length === 0 ? (
+          <div className="bg-white border border-gray-200 rounded-lg px-4 py-6 text-sm text-gray-500 text-center">
+            No data for this period.
+          </div>
+        ) : (
+          <>
+            {withAuth.length > 0 && (
+              <DeviationTable
+                title="Manhour Deviation"
+                subtitle={`${withAuth.length} detachment${withAuth.length === 1 ? '' : 's'} with authorized hours this period.`}
+                blocks={withAuth}
+                showDS={showDS}
+                showNS={showNS}
+                showDevColumn
+                showDrift={showDrift}
+                canResolveDrift={canResolveDrift}
+                driftStoresByDet={driftStoresByDet}
+                onEditShift={setEditTarget}
+                canEditTimes={canEditTimes}
+              />
+            )}
+            {noAuth.length > 0 && (
+              <div className="border border-amber-300 rounded-lg overflow-hidden bg-white">
+                <button
+                  type="button"
+                  onClick={() => setShowNoAuth((v) => !v)}
+                  aria-expanded={showNoAuth}
+                  className={cn(TAP_MD, 'w-full px-4 py-2.5 bg-amber-50 hover:bg-amber-100 border-b border-amber-200 text-left flex items-center justify-between gap-3 transition-colors')}
+                >
+                  <div className="min-w-0">
+                    <h2 className="text-sm font-semibold text-amber-900 flex items-center gap-2">
+                      <svg className={`h-3.5 w-3.5 transition-transform ${showNoAuth ? 'rotate-90' : ''}`} viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                        <path fillRule="evenodd" d="M7.293 4.293a1 1 0 0 1 1.414 0l5 5a1 1 0 0 1 0 1.414l-5 5a1 1 0 0 1-1.414-1.414L11.586 10 7.293 5.707a1 1 0 0 1 0-1.414z" clipRule="evenodd" />
+                      </svg>
+                      Detachments without authorized manhours
+                      <span className="text-xs font-medium text-amber-700 bg-amber-100 border border-amber-200 rounded-full px-2 py-0.5">
+                        {noAuth.length}
+                      </span>
+                    </h2>
+                    <p className="text-xs text-gray-500 mt-0.5 ml-5">
+                      {noAuth.length} detachment{noAuth.length === 1 ? '' : 's'} with {noAuthReason}.
+                    </p>
+                  </div>
+                  <span className="shrink-0 text-xs font-medium text-amber-700">
+                    {showNoAuth ? 'Hide' : 'Show'}
+                  </span>
+                </button>
+                {showNoAuth && (
+                  <DeviationTable
+                    embedded
+                    title="Detachments without authorized manhours"
+                    subtitle={`${noAuth.length} detachment${noAuth.length === 1 ? '' : 's'} with ${noAuthReason} — actual hours shown for reference.`}
+                    blocks={noAuth}
+                    showDS={showDS}
+                    showNS={showNS}
+                    showDevColumn={false}
+                    tone="amber"
+                    onEditShift={setEditTarget}
+                    canEditTimes={canEditTimes}
+                  />
+                )}
+              </div>
+            )}
+          </>
+        )}
         </>
       )}
 
@@ -504,7 +605,7 @@ function DeviationTable({
   // label "SA · Name", so a per-row SA column just repeats that label.
   const dsDevCols = showDS ? 3 : 0
   const nsDevCols = showNS ? 3 : 0
-  const totalDevCols = showDevColumn ? 1 : 0
+  const totalDevCols = showDevColumn ? 1 + GAP_COLUMNS.length : 0
   const driftColCount = showDrift ? 1 : 0
   const devGroupCols = dsDevCols + nsDevCols + totalDevCols + driftColCount
 
@@ -635,6 +736,9 @@ function DeviationTable({
               {showDevColumn && (
                 <th className="px-3 py-2.5 text-right text-[11px] font-semibold text-rose-800 uppercase tracking-wider whitespace-nowrap bg-rose-50 border-b border-slate-200 border-l border-slate-300">Total Dev</th>
               )}
+              {showDevColumn && GAP_COLUMNS.map((c) => (
+                <th key={c.key} title={c.title} className="px-3 py-2.5 text-right text-xs font-semibold text-rose-800 uppercase tracking-wider whitespace-nowrap bg-rose-50 border-b border-border">{c.label}</th>
+              ))}
               {showDrift && (
                 <th
                   className="px-3 py-2.5 text-center text-[11px] font-semibold text-amber-800 uppercase tracking-wider whitespace-nowrap bg-amber-50 border-b border-slate-200 border-l border-slate-300"
@@ -682,7 +786,7 @@ function DeviationTable({
                         <span className="text-slate-500 font-medium normal-case tracking-normal">({g.blocks.length})</span>
                       </span>
                     </th>
-                    <TotalsCells agg={g.agg} kind="subtotal" showDS={showDS} showNS={showNS} showDevColumn={showDevColumn} showDrift={showDrift} />
+                    <TotalsCells agg={g.agg} gap={shownGap(g.blocks, showDS, showNS)} kind="subtotal" showDS={showDS} showNS={showNS} showDevColumn={showDevColumn} showDrift={showDrift} />
                   </tr>
                   {/* Detachment rows — hidden when the SA group is collapsed.
                       When driftSortDir is 'asc', drift rows bubble to the top
@@ -707,6 +811,7 @@ function DeviationTable({
                     const dsDev = b.dsActualHrs - (b.dsAuthHrs + dsTemp)
                     const nsDev = b.nsActualHrs - (b.nsAuthHrs + nsTemp)
                     const totalBDev = (showDS ? dsDev : 0) + (showNS ? nsDev : 0)
+                    const gap = shownGap([b], showDS, showNS)
                     const dsTime = b.dutyDsStart && b.dutyDsEnd
                       ? `${formatTime12(b.dutyDsStart)} – ${formatTime12(b.dutyDsEnd)}` : '—'
                     const nsTime = b.dutyNsStart && b.dutyNsEnd
@@ -776,6 +881,11 @@ function DeviationTable({
                             <DevPill value={totalBDev} />
                           </td>
                         )}
+                        {showDevColumn && GAP_COLUMNS.map((c) => (
+                          <td key={c.key} className={`px-3 ${padY} text-right tabular-nums bg-rose-50/10 group-hover:bg-blue-50/60 border-b border-border ${hasHrs(gap[c.key]) ? c.cls : 'text-muted-foreground'}`}>
+                            {hasHrs(gap[c.key]) ? gap[c.key].toFixed(1) : '—'}
+                          </td>
+                        ))}
                         {showDrift && (() => {
                           const status = b.driftStatus
                           const stores = driftStoresByDet?.get(b.id) ?? []
@@ -813,7 +923,7 @@ function DeviationTable({
                 <th scope="row" className={`sticky left-0 z-20 bg-slate-200/70 px-3 py-2.5 text-left text-[11px] font-bold text-slate-900 uppercase tracking-wider whitespace-normal sm:whitespace-nowrap border-t-2 border-slate-400 border-b border-slate-300 shadow-[8px_0_8px_-8px_rgba(15,23,42,0.18)] ${STICKY_COL_W}`}>
                   Grand Total <span className="text-slate-600 font-medium normal-case tracking-normal">({blocks.length})</span>
                 </th>
-                <TotalsCells agg={grandAgg} kind="grand" showDS={showDS} showNS={showNS} showDevColumn={showDevColumn} showDrift={showDrift} />
+                <TotalsCells agg={grandAgg} gap={shownGap(blocks, showDS, showNS)} kind="grand" showDS={showDS} showNS={showNS} showDevColumn={showDevColumn} showDrift={showDrift} />
               </tr>
             )}
           </tbody>
@@ -826,9 +936,10 @@ function DeviationTable({
 // Row of summary cells used by both the SA-subtotal row and the grand-total
 // row. `kind` controls visual weight (subtotal = light, grand = bolder).
 function TotalsCells({
-  agg, kind, showDS, showNS, showDevColumn, showDrift = false,
+  agg, gap, kind, showDS, showNS, showDevColumn, showDrift = false,
 }: {
   agg: { dsHc: number; nsHc: number; dsHr: number; nsHr: number; dsAuth: number; dsAct: number; nsAuth: number; nsAct: number; dsTemp: number; nsTemp: number }
+  gap: ShiftGap
   kind: 'subtotal' | 'grand'
   showDS: boolean
   showNS: boolean
@@ -892,6 +1003,11 @@ function TotalsCells({
           <DevPill value={tDev} />
         </td>
       )}
+      {showDevColumn && GAP_COLUMNS.map((c) => (
+        <td key={c.key} className={`${devCellBase} ${devBg} ${hasHrs(gap[c.key]) ? c.cls : 'text-muted-foreground'}`}>
+          {hasHrs(gap[c.key]) ? gap[c.key].toFixed(1) : '—'}
+        </td>
+      ))}
       {showDrift && (
         <td className={`${kind === 'grand' ? 'px-3 py-2.5 border-t-2 border-slate-400 border-b border-slate-300' : 'px-3 py-2 border-y border-slate-200'} text-center bg-amber-50/20 border-l border-slate-300 text-slate-400 text-xs`}>
           —
@@ -901,12 +1017,13 @@ function TotalsCells({
   )
 }
 
-function StatCard({ label, value, tone }: { label: string; value: string; tone?: 'red' | 'green' }) {
+function StatCard({ label, value, tone, sub }: { label: string; value: string; tone?: 'red' | 'green'; sub?: string }) {
   const cls = tone === 'red' ? 'text-red-700' : tone === 'green' ? 'text-green-700' : 'text-gray-900'
   return (
     <div className="bg-white border border-gray-200 rounded-lg px-4 py-3">
       <div className="text-xs uppercase text-gray-500 tracking-wide">{label}</div>
       <div className={`text-2xl font-bold mt-0.5 ${cls}`}>{value}</div>
+      {sub && <div className="text-xs text-muted-foreground">{sub}</div>}
     </div>
   )
 }

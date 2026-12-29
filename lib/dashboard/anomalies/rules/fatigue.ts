@@ -3,13 +3,12 @@ import { THRESHOLDS } from '../thresholds'
 import { addDaysPHT } from '@/lib/datetime/pht'
 import { createAdminClient } from '@/lib/supabase/admin'
 import {
+  dayBeforeRun,
   streakDaysLabel,
   streakStartCaveat,
   type StreakStartEvidence,
 } from '@/lib/deviations/streak-label'
-
-/** The streak-start verdicts this card acts on — see isFatigued() below. */
-const ACTIONABLE_EVIDENCE: StreakStartEvidence[] = ['rested', 'filing_gap']
+import { ACTIONABLE_EVIDENCE } from '@/lib/fatigue/fatigue-rules'
 
 /** Chunk an array into sub-arrays of at most `size` items. */
 function chunk<T>(arr: T[], size: number): T[][] {
@@ -25,9 +24,9 @@ function chunk<T>(arr: T[], size: number): T[][] {
  *  - the streak reaches THRESHOLDS.fatigueDays;
  *  - it is "current" — the guard worked at or after recentCutoff (yesterday),
  *    so stale high-streak guards who have since rested are excluded;
- *  - it is BOUNDED — the day before it started is an observed rest day.
+ *  - its start is observed — the site was filing on the day before it.
  *
- * The bounded test is the same defect PR1.5 fixed for the Statistics metric
+ * The last test guards the defect first fixed for the Statistics metric
  * (migration 20260817170000). v_dtr_consecutive_streaks builds its islands out
  * of dtr_entries rows, so a streak also "starts" wherever the DTR data merely
  * begins — a detachment onboarding, a guard transferring in, a filing gap.
@@ -37,20 +36,14 @@ function chunk<T>(arr: T[], size: number): T[][] {
  * purely an artifact of that detachment's DTR start date.
  *
  * `evidence` comes straight from the RPC (see duty_streak_start_evidence()).
- * The card acts on the two verdicts that mean something:
+ * The card acts on every verdict in ACTIONABLE_EVIDENCE: a filed rest, an
+ * unfiled day off, a filed absence or a long break all show where the run began.
+ * Only `unknown` (the day predates the site's filing start, the SLT1 case) is
+ * excluded.
  *
- *  - `rested`     proven — an observed rest day precedes the run.
- *  - `filing_gap` the site was filing that day and nothing was filed for this
- *                 guard. Not proof of rest, and the run may be LONGER than we
- *                 can see, so this belongs on the alarm (labelled).
- *  - `unknown`    the day predates the site's filing start — no system was
- *                 there to record anything. Excluded; this is the SLT1 case.
- *
- * Bounding alone (migration 20260818090000) was too blunt: it swept away the
- * 14 SLT1 guards correctly, but also hid four real ones — including
- * Pufoti, Difoce S. at 30 consecutive days, dropped over a single blank day
- * at a site that had been filing for two weeks by then. Splitting "no system
- * yet" from "somebody missed a filing" is what 20260818140000 added.
+ * Acting on `rested` alone (migration 20260818090000) was too blunt: it also
+ * hid long runs that began after a single blank day at a site that had been
+ * filing for weeks. 20260818140000 separated that from "no system yet".
  */
 export function isFatigued(
   streak: number,
@@ -61,7 +54,7 @@ export function isFatigued(
 ): boolean {
   return streak >= THRESHOLDS.fatigueDays
     && latestWorkDate >= recentCutoff
-    && (evidence === 'rested' || evidence === 'filing_gap')
+    && evidence != null && ACTIONABLE_EVIDENCE.includes(evidence)
 }
 
 // ---------------------------------------------------------------------------
@@ -153,11 +146,11 @@ export const fatigueRule: AnomalyRule = {
       const guardName = guardMap.get(r.guard_id) ?? 'Guard'
       const detName = detMap.get(r.detachment_id) ?? 'Unknown detachment'
       const streak = Number(r.current_duty_streak)
-      // "30+ consecutive days · A&F MOA · prior day unfiled" — the caveat is
-      // shown, not hidden, so nobody mistakes an incomplete record for a
-      // clean one when they act on the row.
-      const caveat = streakStartCaveat(r.streak_start_evidence)
-      const parts = [streakDaysLabel(streak, r.streak_start_evidence), detName]
+      // "30 consecutive days · A&F MOA · no duty Dec 9 (day off, not filed)" —
+      // the caveat is shown, not hidden, so an unfiled day is still seen when
+      // someone acts on the row.
+      const caveat = streakStartCaveat(r.streak_start_evidence, dayBeforeRun(r.latest_work_date, streak))
+      const parts = [streakDaysLabel(streak), detName]
       if (caveat) parts.push(caveat)
       return {
         id: r.guard_id,

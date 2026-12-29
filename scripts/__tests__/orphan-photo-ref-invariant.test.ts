@@ -1,15 +1,22 @@
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import {
   buildCandidatesSql, parseReferencedPairs, parseInventory, compareInventory, censusProblems, countArms,
   encodedObjectFindings, ENCODE_URI_SAFE_NAME, NAME_PATTERN, CANDIDATE_FLOOR, REFERENCED_FLOOR, REQUIRED_REFS,
-  parseReferencedArms, registryFindings, registryCensusProblems, REGISTRY_FLOOR, BARRIER_TRIGGER,
+  parseReferencedArms, registryFindings, registryCensusProblems, REGISTRY_FLOOR, BARRIER_TRIGGER, APP_LINK_BRANCH,
 } from '../lib/orphan-photo-ref-invariant.mjs'
 
 const p = (rel: string) => fileURLToPath(new URL(rel, import.meta.url))
-// The real body, as the migration that last restated it wrote it (pg_get_functiondef returns the same text).
-const FN_DEF = readFileSync(p('../../supabase/migrations/20261019121500_photo_paths_decode_before_compare.sql'), 'utf8')
+// The real body, as the NEWEST migration that restates it wrote it (pg_get_functiondef returns the same text).
+const MIGRATIONS = p('../../supabase/migrations/')
+const FN_DEF = (() => {
+  const head = 'CREATE OR REPLACE FUNCTION public.get_orphan_storage_paths'
+  const newest = readdirSync(MIGRATIONS).filter((f) => f.endsWith('.sql')).sort().reverse()
+    .map((f) => readFileSync(MIGRATIONS + f, 'utf8')).find((sql) => sql.includes(head))!
+  const start = newest.indexOf(head)
+  return newest.slice(start, newest.indexOf('$function$;', start))
+})()
 
 const INV = { reasonCodes: { 'other-bucket': 'x' }, skipped: [{ table: 'b', column: 'logo_url', reason: 'other-bucket' }] }
 const inv = (o: Partial<typeof INV> = {}) => parseInventory(JSON.stringify({ ...INV, ...o }))
@@ -128,6 +135,12 @@ describe('compareInventory', () => {
 })
 
 describe('censusProblems', () => {
+  it('the newest body reads the app link form; a restatement that drops it is reported', () => {
+    expect(FN_DEF).toContain(APP_LINK_BRANCH)
+    const without = FN_DEF.split(APP_LINK_BRANCH).join('FROM referenced_raw WHERE false')
+    const candidates = Array.from({ length: CANDIDATE_FLOOR }, (_, i) => ({ table: 't', column: `photo_${i}` }))
+    expect(censusProblems(candidates, parseReferencedPairs(without), without)).toEqual([expect.stringContaining('/media/photos/')])
+  })
   const manyCands = cols(...Array.from({ length: CANDIDATE_FLOOR }, (_, i) => `t${i}.photo_url`))
   const manyRefs = [...cols(...Array.from({ length: REFERENCED_FLOOR }, (_, i) => `r${i}.photo_url`)), ...REQUIRED_REFS.map(([table, column]) => ({ table, column }))]
   it('passes at the floors with the required references present', () => {

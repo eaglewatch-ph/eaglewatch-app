@@ -537,6 +537,8 @@ async function DmcContent({
         rosterEditableDetachmentIds={targetDetIds}
         canResolveConflicts={canResolveConflicts}
         darNotice={darNotice}
+        // Owner decision 2026-12-29: day and night are listed apart, so each section compares with its authorized headcount.
+        splitByShift
       />
     </>
   )

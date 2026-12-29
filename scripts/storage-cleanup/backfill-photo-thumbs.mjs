@@ -3,6 +3,8 @@
 // OWNER-RUN backfill of photo thumbnails (PR #1533 part B). New photos get their `<key>.thumb.jpg` from the phone at upload; this makes
 // the thumbnails of the photos that already exist. DRY RUN by default; nothing is written or deleted without --apply.
 //
+// NOTE: its removals (thumbnails only) call the Storage API directly and bypass the storage retirement claim every other clean-up goes through.
+//
 //   node --env-file=<worktree>/.env.local scripts/storage-cleanup/backfill-photo-thumbs.mjs            # dry run: plan + counts only
 //   node --env-file=<worktree>/.env.local scripts/storage-cleanup/backfill-photo-thumbs.mjs --apply    # make the thumbnails
 //   --limit N          at most N thumbnails this run (default: all)

@@ -218,7 +218,8 @@ export function ReviewPanel(props: ReviewPanelProps) {
   const diffSummary = useMemo(() => summarizeDiff(live, proposal.items), [live, proposal.items])
   const headline = describeDiff(diffSummary)
 
-  const canApprove = canEdit && gate.canApprove && issues.length === 0
+  const noChanges = proposal.items.length === 0
+  const canApprove = canEdit && !noChanges && gate.canApprove && issues.length === 0
 
   async function handleLinkIdof(value: string) {
     setActionError(null)
@@ -368,6 +369,9 @@ export function ReviewPanel(props: ReviewPanelProps) {
           </Button>
           {!canEdit && (
             <span className="text-xs text-zinc-500">Your admin classification has read-only access here.</span>
+          )}
+          {noChanges && (
+            <span className="text-xs text-muted-foreground">No post changes, so there is nothing to approve. Reject it with a note instead.</span>
           )}
         </div>
       )}

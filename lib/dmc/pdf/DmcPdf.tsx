@@ -5,6 +5,7 @@ import type { ReactNode } from 'react'
 import { s, COL, FIXED_PCT } from './styles'
 import { groupNoText } from './labels'
 import type { DmcGuardRow } from '../types'
+import { dmcShiftSections, type DmcSectionRow } from '../generate'
 
 const LOGO_PATH = path.join(process.cwd(), 'public', 'logo.png')
 
@@ -31,9 +32,47 @@ function dow(d: string) {
   return ['Su','Mo','Tu','We','Th','Fr','Sa'][new Date(d + 'T12:00:00Z').getUTCDay()]
 }
 
+const LABEL_PCT = COL.no + COL.dayoff + COL.code + COL.last + COL.first + COL.mi + COL.shift
+
+function sumOf(guards: DmcGuardRow[], key: 'reg' | 'ot' | 'total'): string {
+  return guards.reduce((acc, g) => acc + g[key], 0).toFixed(2)
+}
+
+function GuardLine({ row, no, dates, dateW }: { row: DmcSectionRow; no: number; dates: string[]; dateW: number }) {
+  const g = row.guard
+  return (
+    <View style={s.row} wrap={false}>
+      <Text style={[s.cell, { width: `${COL.no}%` }]}>{no}</Text>
+      <Text style={[s.cell, { width: `${COL.dayoff}%` }]} />
+      <Text style={[s.cell, { width: `${COL.code}%` }]}>{g.guardCode}</Text>
+      <Text style={[s.cellName, { width: `${COL.last}%` }]}>{g.last}</Text>
+      <Text style={[s.cellName, { width: `${COL.first}%` }]}>{g.first}</Text>
+      <Text style={[s.cell, { width: `${COL.mi}%` }]}>{g.mi}</Text>
+      <Text style={[s.cell, { width: `${COL.shift}%` }]}>{row.shift}</Text>
+      {dates.map((d) => {
+        const has = d in row.byDate
+        const v = row.byDate[d]
+        const isDayOff = has && v == null
+        return (
+          <Text key={d} style={[s.cell, { width: `${dateW}%` }, isDayOff ? s.dayoff : {}]}>
+            {isDayOff ? 'D' : (v != null ? String(v) : '')}
+          </Text>
+        )
+      })}
+      <Text style={[s.cell, { width: `${COL.reg}%` }]}>{row.reg.toFixed(2)}</Text>
+      <Text style={[s.cell, { width: `${COL.ot}%` }]}>{row.ot.toFixed(2)}</Text>
+      <Text style={[s.cell, { width: `${COL.total}%` }]}>{row.total.toFixed(2)}</Text>
+      <Text style={[s.cell, { width: `${COL.sig}%`, borderRightWidth: 0 }]} />
+    </View>
+  )
+}
+
 /** Inner <Page> content — shared by DmcPdf, SignedDmcPdf, DmcBundlePdf. */
 export function DmcPageBody(p: DmcPdfProps) {
   const dateW = (100 - FIXED_PCT) / Math.max(1, p.dates.length)
+  const sections = dmcShiftSections(p.guards, p.dates)
+  // A chart saved before shiftByDate keeps its old last row (words only), so a reprint matches what was signed.
+  const grandSums = p.guards.length > 0 && p.guards.every((g) => g.shiftByDate)
   return (
     <>
       {p.watermark ? <Text style={s.preview} fixed>{p.watermark}</Text> : null}
@@ -77,43 +116,56 @@ export function DmcPageBody(p: DmcPdfProps) {
         <Text style={[s.cell, s.headCell, { width: `${COL.sig}%`, borderRightWidth: 0 }]}>SIGNATURE</Text>
       </View>
 
-      {p.guards.map((g, i) => (
-        <View key={g.guardId} style={s.row} wrap={false}>
-          <Text style={[s.cell, { width: `${COL.no}%` }]}>{i + 1}</Text>
-          <Text style={[s.cell, { width: `${COL.dayoff}%` }]} />
-          <Text style={[s.cell, { width: `${COL.code}%` }]}>{g.guardCode}</Text>
-          <Text style={[s.cellName, { width: `${COL.last}%` }]}>{g.last}</Text>
-          <Text style={[s.cellName, { width: `${COL.first}%` }]}>{g.first}</Text>
-          <Text style={[s.cell, { width: `${COL.mi}%` }]}>{g.mi}</Text>
-          <Text style={[s.cell, { width: `${COL.shift}%` }]}>{g.shift}</Text>
-          {p.dates.map((d) => {
-            const has = d in g.byDate
-            const v = g.byDate[d]
-            const isDayOff = has && v == null
-            return (
-              <Text key={d} style={[s.cell, { width: `${dateW}%` }, isDayOff ? s.dayoff : {}]}>
-                {isDayOff ? 'D' : (v != null ? String(v) : '')}
-              </Text>
-            )
-          })}
-          <Text style={[s.cell, { width: `${COL.reg}%` }]}>{g.reg.toFixed(2)}</Text>
-          <Text style={[s.cell, { width: `${COL.ot}%` }]}>{g.ot.toFixed(2)}</Text>
-          <Text style={[s.cell, { width: `${COL.total}%` }]}>{g.total.toFixed(2)}</Text>
-          <Text style={[s.cell, { width: `${COL.sig}%`, borderRightWidth: 0 }]} />
-        </View>
-      ))}
+      {sections.map((section, i) => {
+        const before = sections.slice(0, i).reduce((n, x) => n + x.rows.length, 0)
+        const rows = section.rows.map((row, j) => (
+          <GuardLine key={`${row.guard.guardId}-${row.shift}`} row={row} no={before + j + 1} dates={p.dates} dateW={dateW} />
+        ))
+        if (section.shift === null) return <React.Fragment key="all">{rows}</React.Fragment>
+        const name = section.shift === 'DS' ? 'Day' : 'Night'
+        return (
+          <React.Fragment key={section.shift}>
+            {/* Header and first row move to the next page together, so a header is never left at the foot of one. */}
+            <View wrap={false}>
+              <Text style={s.sectionHead}>{name.toUpperCase()} SHIFT</Text>
+              {rows[0]}
+            </View>
+            {rows.slice(1)}
+            <View style={s.subtotal} wrap={false}>
+              <Text style={[s.cell, { width: `${LABEL_PCT}%`, textAlign: 'right' }]}>{name} total</Text>
+              {p.dates.map((d) => (
+                <Text key={d} style={[s.cell, { width: `${dateW}%` }]}>{section.dailyTotals[d] || ''}</Text>
+              ))}
+              <Text style={[s.cell, { width: `${COL.reg}%` }]}>{section.reg.toFixed(2)}</Text>
+              <Text style={[s.cell, { width: `${COL.ot}%` }]}>{section.ot.toFixed(2)}</Text>
+              <Text style={[s.cell, { width: `${COL.total}%` }]}>{section.total.toFixed(2)}</Text>
+              <Text style={[s.cell, { width: `${COL.sig}%`, borderRightWidth: 0 }]} />
+            </View>
+          </React.Fragment>
+        )
+      })}
 
       <View style={s.totals}>
-        <Text style={[s.cell, { width: `${COL.no + COL.dayoff + COL.code + COL.last + COL.first + COL.mi + COL.shift}%`, textAlign: 'right' }]}>
+        <Text style={[s.cell, { width: `${LABEL_PCT}%`, textAlign: 'right' }]}>
           Total Rendered Manhour per day:
         </Text>
         {p.dates.map((d) => (
           <Text key={d} style={[s.cell, { width: `${dateW}%` }]}>{p.dailyTotals[d] || ''}</Text>
         ))}
-        <Text style={[s.cell, { width: `${COL.reg + COL.ot + COL.total + COL.sig}%`, borderRightWidth: 0 }]}>Grand Total</Text>
+        {grandSums ? (
+          <>
+            <Text style={[s.cell, { width: `${COL.reg}%` }]}>{sumOf(p.guards, 'reg')}</Text>
+            <Text style={[s.cell, { width: `${COL.ot}%` }]}>{sumOf(p.guards, 'ot')}</Text>
+            <Text style={[s.cell, { width: `${COL.total}%` }]}>{sumOf(p.guards, 'total')}</Text>
+            <Text style={[s.cell, { width: `${COL.sig}%`, borderRightWidth: 0 }]}>Grand Total</Text>
+          </>
+        ) : (
+          <Text style={[s.cell, { width: `${COL.reg + COL.ot + COL.total + COL.sig}%`, borderRightWidth: 0 }]}>Grand Total</Text>
+        )}
       </View>
 
-      <View style={s.sigFooter}>
+      {/* The signature block moves to the next page whole, never split (old saved charts keep their pagination). */}
+      <View style={s.sigFooter} wrap={!grandSums}>
         <View style={s.sigCell}>
           <Text style={s.sigRole}>Prepared by:</Text>
           <View style={s.sigLine}><Text>{p.preparedBy}</Text></View>

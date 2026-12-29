@@ -6,7 +6,7 @@ import { listDarRows } from '@/lib/dar/list-dar-rows'
 import { computeComplianceSummary } from '@/lib/dar/compliance-summary'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { computeDeviationBlocks } from '@/lib/deviations/compute-blocks'
-import { deriveDeviationFlag } from '@/lib/deviations/home-summary'
+import { deriveDeviationFlag, hasAuthorization } from '@/lib/deviations/home-summary'
 
 const BASE = '/dashboard/supervisors-portal'
 
@@ -94,8 +94,11 @@ export async function getHomeCards(scopeIds: string[], addressActor: AddressCard
 
     // 4. Manhour deviation flag for the current period.
     (async () => {
-      const { blocks } = await computeDeviationBlocks(supabase, scopeIds)
-      return deriveDeviationFlag(blocks)
+      const { blocks, countedThrough, shiftsStillOpen } = await computeDeviationBlocks(supabase, scopeIds)
+      // Nothing counted: no day has finished, or all the period has so far is in shifts that have not.
+      const nothingCounted = countedThrough === null ||
+        (shiftsStillOpen > 0 && !blocks.some((b) => hasAuthorization(b) || b.dsActualHrs || b.nsActualHrs))
+      return { ...deriveDeviationFlag(blocks), nothingCounted }
     })(),
 
     // 5. Addresses waiting for this supervisor: the list function's own count (its scope and eligibility rules, one definition). null = not live, not
@@ -155,8 +158,9 @@ export async function getHomeCards(scopeIds: string[], addressActor: AddressCard
   const deviationCard: HomeCard = {
     key: 'deviation',
     label: 'Manpower Deviation',
-    value: deviation.undermannedCount > 0 ? String(deviation.undermannedCount) : 'OK',
-    sub: deviation.undermannedCount > 0 ? 'under hours this period' : 'on target this period',
+    // Early in a period there is no finished shift yet: no verdict, not "OK".
+    value: deviation.nothingCounted ? '—' : deviation.undermannedCount > 0 ? String(deviation.undermannedCount) : 'OK',
+    sub: deviation.nothingCounted ? 'no finished shifts yet' : deviation.undermannedCount > 0 ? 'under hours this period' : 'on target this period',
     severity: deviation.hasDeviation ? 'warn' : 'ok',
     href: `${BASE}/manhour-deviation${detQs}`,
   }

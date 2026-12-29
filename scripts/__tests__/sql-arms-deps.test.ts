@@ -62,6 +62,7 @@ describe('SQL_ARMS_DEP_GLOBS', () => {
         'lib/movements/status-transitions.ts',
         'lib/option-lists/normalisation-cases.json',
         'lib/movements/attachment-ref.fixture.json',
+        'lib/storage/media-ref.fixture.json',
         '__tests__/fixtures/sa-corrections/golden.json',
         'docs/audits/**',
         'docs/superpowers/specs/2026-10-02-store-group-names-rollback.sql',

@@ -18,6 +18,8 @@ export const s = StyleSheet.create({
   cell: { borderRightWidth: 0.5, borderColor: '#000', paddingVertical: 1.5, paddingHorizontal: 1, textAlign: 'center' },
   cellName: { borderRightWidth: 0.5, borderColor: '#000', paddingVertical: 1.5, paddingHorizontal: 2, textAlign: 'left' },
   headCell: { fontFamily: 'Helvetica-Bold', fontSize: 6.5 },
+  sectionHead: { borderBottomWidth: 0.5, borderColor: '#000', paddingVertical: 2, paddingHorizontal: 2, fontFamily: 'Helvetica-Bold', color: '#0b2545' },
+  subtotal: { flexDirection: 'row', borderBottomWidth: 0.75, borderColor: '#000', backgroundColor: '#f7f7f7', fontFamily: 'Helvetica-Bold' },
   dayoff: { backgroundColor: '#cccccc', fontFamily: 'Helvetica-Bold' },
   totals: { flexDirection: 'row', borderTopWidth: 1, borderColor: '#000', backgroundColor: '#ececec', fontFamily: 'Helvetica-Bold' },
   sigFooter: { flexDirection: 'row', marginTop: 8, borderWidth: 0.5, borderColor: '#000' },

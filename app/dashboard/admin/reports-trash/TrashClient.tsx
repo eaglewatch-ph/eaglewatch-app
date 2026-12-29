@@ -416,7 +416,7 @@ export default function TrashClient({
               Permanently delete {pendingPurge?.length ?? 0} item{(pendingPurge?.length ?? 0) > 1 ? 's' : ''}?
             </DialogTitle>
             <DialogDescription>
-              This cannot be undone. Attached photos/videos are removed from storage. Type{' '}
+              This cannot be undone. Attached photos and videos are removed too, now or by the nightly clean-up, unless another report still uses them. Type{' '}
               <span className="font-mono font-semibold">DELETE</span> to confirm.
             </DialogDescription>
           </DialogHeader>

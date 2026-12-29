@@ -9,7 +9,7 @@
 //
 // RSC boundary: ProposalQueueRow is plain, string-keyed data assembled
 // server-side in page.tsx — in particular `gateKey` is a plain string
-// ('ready' | 'blocked' | 'needs-idof' | null), never a function. See
+// ('ready' | 'blocked' | 'needs-idof' | 'empty' | null), never a function. See
 // page.tsx's own header comment for how it's computed (evaluateGate, run
 // server-side, never shipped to the client as code).
 
@@ -23,7 +23,7 @@ import { PhtDateTime } from '@/components/datetime/PhtDateTime'
 
 // ── Row shape ────────────────────────────────────────────────────────────
 // Flattened, string-keyed, plain data assembled server-side in page.tsx.
-export type ProposalGateKey = 'ready' | 'blocked' | 'needs-idof'
+export type ProposalGateKey = 'ready' | 'blocked' | 'needs-idof' | 'empty'
 
 export type ProposalQueueRow = {
   id: string
@@ -71,6 +71,7 @@ const GATE_CHIP: Record<ProposalGateKey, { label: string; className: string }> =
   ready: { label: '✓ ready', className: 'bg-emerald-100 text-emerald-800' },
   blocked: { label: 'IDOF needed', className: 'bg-rose-100 text-rose-800' },
   'needs-idof': { label: 'hours — link IDOF', className: 'bg-amber-100 text-amber-800' },
+  empty: { label: 'empty', className: 'bg-muted text-muted-foreground' },
 }
 
 export function GateChip({ gateKey }: { gateKey: ProposalGateKey | null }) {

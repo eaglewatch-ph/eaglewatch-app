@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { requireSupervisorOrAdminPage } from '@/lib/auth'
 import { requireSupervisorCoverageOrAdmin } from '@/lib/dar-scope'
-import { getLatestRejected, getOpenProposal, loadEditorContext } from '@/lib/post-proposals/read'
+import { readLatestRejected, readOpenProposal, loadEditorContext } from '@/lib/post-proposals/read'
 import { ProposalEditor } from '@/components/post-proposals/ProposalEditor'
 import PostSetupPage from './page'
 
@@ -11,7 +11,7 @@ vi.mock('@/lib/auth', () => ({ requireSupervisorOrAdminPage: vi.fn() }))
 vi.mock('@/lib/dar-scope', () => ({ requireSupervisorCoverageOrAdmin: vi.fn() }))
 vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-09-16' }))
 vi.mock('@/lib/post-proposals/read', () => ({
-  getLatestRejected: vi.fn(), getOpenProposal: vi.fn(), loadEditorContext: vi.fn(),
+  readLatestRejected: vi.fn(), readOpenProposal: vi.fn(), loadEditorContext: vi.fn(),
 }))
 vi.mock('@/components/post-proposals/ProposalEditor', () => ({ ProposalEditor: vi.fn(() => <div>Editor</div>) }))
 vi.mock('next/navigation', () => ({ redirect: (href: string) => { throw new Error(`redirect:${href}`) } }))
@@ -32,8 +32,8 @@ beforeEach(() => {
     live: [], idofs: [], areas: [], detachmentName: 'Site A',
     dutyWindows: { duty_ds_start: null, duty_ds_end: null, duty_ns_start: null, duty_ns_end: null },
   })
-  vi.mocked(getOpenProposal).mockResolvedValue(null)
-  vi.mocked(getLatestRejected).mockResolvedValue(null)
+  vi.mocked(readOpenProposal).mockResolvedValue({ proposal: null, failed: false })
+  vi.mocked(readLatestRejected).mockResolvedValue({ proposal: null, failed: false })
 })
 
 describe('supervisor post setup route', () => {
@@ -84,7 +84,7 @@ describe('supervisor post setup route', () => {
     expect(requireSupervisorCoverageOrAdmin).toHaveBeenCalledWith('site-a', '2026-09-16')
     expect(screen.getByRole('heading', { name: 'Set up posts — Site A' })).toBeInTheDocument()
     expect(vi.mocked(ProposalEditor).mock.calls[0][0]).toMatchObject({ mode: 'supervisor', detachmentId: 'site-a', proposal: null })
-    expect(getLatestRejected).toHaveBeenCalledWith('site-a')
+    expect(readLatestRejected).toHaveBeenCalledWith('site-a')
   })
 
   it('does not read proposal data when the role gate denies access', async () => {
@@ -98,7 +98,7 @@ describe('supervisor post setup route', () => {
     vi.mocked(requireSupervisorCoverageOrAdmin).mockRejectedValueOnce(new Error('coverage denied'))
     await expect(PostSetupPage({ searchParams: Promise.resolve({ det: 'site-a' }) })).rejects.toThrow('coverage denied')
     expect(loadEditorContext).not.toHaveBeenCalled()
-    expect(getOpenProposal).not.toHaveBeenCalled()
-    expect(getLatestRejected).not.toHaveBeenCalled()
+    expect(readOpenProposal).not.toHaveBeenCalled()
+    expect(readLatestRejected).not.toHaveBeenCalled()
   })
 })

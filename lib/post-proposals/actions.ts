@@ -211,6 +211,7 @@ export async function submitProposal(proposalId: string): Promise<Result> {
     if (liveErr) return { ok: false, error: 'Could not validate this proposal against the live posts. Please try again.' }
 
     const items = mapProposalItemRows(proposal.items)
+    if (!items.length) return { ok: false, error: 'Nothing to send yet. Add or change at least one post first.' }
     const issues = validateProposal((liveRows ?? []) as LivePost[], items)
     if (issues.length) {
       const extra = issues.length > 1 ? ` (+${issues.length - 1} more issue${issues.length > 2 ? 's' : ''})` : ''
@@ -345,6 +346,9 @@ export async function reopenFromRejected(detachmentId: string): Promise<Result<{
 
     const rejected = await getLatestRejected(detachmentId)
     if (!rejected) return { ok: false, error: 'No rejected proposal found for this detachment.' }
+    if (!rejected.items.length) {
+      return { ok: false, error: 'The rejected request had no post changes, so there is nothing to start from. Build a new request instead.' }
+    }
 
     // Read the live posts BEFORE inserting the draft, so a failed read leaves no empty draft behind.
     let refreshed: ReturnType<typeof refreshReopenedItems>
@@ -352,6 +356,9 @@ export async function reopenFromRejected(detachmentId: string): Promise<Result<{
       refreshed = refreshReopenedItems(rejected.items, await readClonePosts(detachmentId))
     } catch {
       return { ok: false, error: 'Could not check the current posts for this detachment. Please try again.' }
+    }
+    if (!refreshed.items.length) {
+      return { ok: false, error: 'The posts in the rejected request are no longer at this site, so there is nothing to start from. Build a new request instead.' }
     }
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -363,32 +370,30 @@ export async function reopenFromRejected(detachmentId: string): Promise<Result<{
     if (insErr || !created) return { ok: false, error: 'Could not start a new proposal from the rejected one. Please try again.' }
     const proposalId = created.id as string
 
-    if (refreshed.items.length) {
-      const rows = refreshed.items.map((item, idx) => ({
-        proposal_id: proposalId,
-        op: item.op,
-        post_id: item.post_id,
-        expected_updated_at: item.expected_updated_at,
-        sort_order: idx,
-        post_code: item.post_code,
-        post_name: item.post_name,
-        shift_filter: item.shift_filter,
-        command_role: item.command_role,
-        days_active: item.days_active,
-        post_type: item.post_type,
-        area_id: item.area_id,
-        area_name: item.area_name,
-        ds_start: item.ds_start,
-        ds_end: item.ds_end,
-        ns_start: item.ns_start,
-        ns_end: item.ns_end,
-        note: item.note,
-      }))
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { error: itemsErr } = await (supabase as any).from('detachment_post_proposal_items').insert(rows)
-      if (itemsErr) {
-        return { ok: false, error: 'Started the new draft, but could not copy its items. Reload and try again.' }
-      }
+    const rows = refreshed.items.map((item, idx) => ({
+      proposal_id: proposalId,
+      op: item.op,
+      post_id: item.post_id,
+      expected_updated_at: item.expected_updated_at,
+      sort_order: idx,
+      post_code: item.post_code,
+      post_name: item.post_name,
+      shift_filter: item.shift_filter,
+      command_role: item.command_role,
+      days_active: item.days_active,
+      post_type: item.post_type,
+      area_id: item.area_id,
+      area_name: item.area_name,
+      ds_start: item.ds_start,
+      ds_end: item.ds_end,
+      ns_start: item.ns_start,
+      ns_end: item.ns_end,
+      note: item.note,
+    }))
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { error: itemsErr } = await (supabase as any).from('detachment_post_proposal_items').insert(rows)
+    if (itemsErr) {
+      return { ok: false, error: 'Started the new draft, but could not copy its items. Reload and try again.' }
     }
 
     void logAuditEvent({
@@ -482,16 +487,23 @@ export async function approveProposal(proposalId: string, opts: { enableDar: boo
   try {
     const gateRes = await requireAdminSectionEdit('clients', 'approve post proposals')
     if (!gateRes.ok) return { ok: false, error: gateRes.error }
+    // A server action takes whatever is posted, and a dropped p_enable_dar falls back to the RPC's default of TRUE.
+    const enableDar = opts?.enableDar === true
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const admin = createAdminClient() as any
 
-    const { data: proposalRow } = await admin
+    const { data: proposalRow, error: rowErr } = await admin
       .from('detachment_post_proposals')
       .select('detachment_id, items:detachment_post_proposal_items(*)')
       .eq('id', proposalId)
       .maybeSingle()
-    const detachmentId = (proposalRow?.detachment_id as string | undefined) ?? undefined
+    if (rowErr || !proposalRow) return { ok: false, error: 'Could not read this proposal. Please try again.' }
+    const detachmentId = (proposalRow.detachment_id as string | undefined) ?? undefined
+    const items = mapProposalItemRows(proposalRow.items)
+    if (!items.length) {
+      return { ok: false, error: 'This request has no post changes, so there is nothing to approve. Reject it with a note instead.' }
+    }
 
     // Re-run the structural rules at the WRITE boundary, not only at submit:
     // a proposal submitted before a rule existed (e.g. "a temporary post must
@@ -505,7 +517,7 @@ export async function approveProposal(proposalId: string, opts: { enableDar: boo
         .select(LIVE_POST_COLUMNS)
         .eq('detachment_id', detachmentId)
       if (liveErr) return { ok: false, error: 'Could not validate this proposal against the live posts. Please try again.' }
-      const issues = validateProposal((liveRows ?? []) as LivePost[], mapProposalItemRows(proposalRow?.items))
+      const issues = validateProposal((liveRows ?? []) as LivePost[], items)
       if (issues.length) {
         const extra = issues.length > 1 ? ` (+${issues.length - 1} more issue${issues.length > 2 ? 's' : ''})` : ''
         return { ok: false, error: `Cannot approve: ${issues[0].message}${extra}` }
@@ -515,7 +527,7 @@ export async function approveProposal(proposalId: string, opts: { enableDar: boo
     const { data: postIds, error } = await admin.rpc('apply_post_proposal', {
       p_proposal_id: proposalId,
       p_reviewer: gateRes.access.userId,
-      p_enable_dar: opts.enableDar,
+      p_enable_dar: enableDar,
     })
     if (error) return { ok: false, error: friendlyRpcError(error) }
 
@@ -532,7 +544,7 @@ export async function approveProposal(proposalId: string, opts: { enableDar: boo
       action: AUDIT_ACTIONS.post_proposal.approved,
       resourceType: 'detachment_post_proposals',
       resourceId: proposalId,
-      metadata: { post_ids: ids, enable_dar: opts.enableDar },
+      metadata: { post_ids: ids, enable_dar: enableDar },
     }).catch(() => {})
 
     await emitProposalReviewed(proposalId, true)
@@ -634,12 +646,17 @@ export async function bulkApproveProposals(ids: string[]): Promise<Result<{ resu
         continue
       }
 
+      const items = mapProposalItemRows(proposal.items)
+      if (!items.length) {
+        results.push({ id, ok: false, error: 'Skipped — this request has no post changes. Reject it with a note instead.' })
+        continue
+      }
+
       const [{ data: liveRows }, { data: idofRows }] = await Promise.all([
         admin.from('detachment_posts').select(LIVE_POST_COLUMNS).eq('detachment_id', proposal.detachment_id),
         admin.from('idof_entries').select('*').eq('detachment_id', proposal.detachment_id),
       ])
 
-      const items = mapProposalItemRows(proposal.items)
       const verdict = evaluateGate({
         live: (liveRows ?? []) as LivePost[],
         items,

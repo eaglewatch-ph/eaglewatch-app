@@ -24,6 +24,8 @@ function makeQuery(rows: Row[]) {
       return q
     },
     in: (col: string, vs: unknown[]) => { out = out.filter((r) => vs.includes(r[col])); return q },
+    gte: () => q,
+    lte: () => q,
     range: (a: number, b: number) => { from = a; to = b; return q },
     single: async (): Promise<Result> => ({ data: out[0] ?? null, error: null }),
     // PostgREST semantics: >1 row is an error (data null), 0 rows is data null
@@ -99,7 +101,7 @@ describe('loadManhourDeviationData — headClientIds', () => {
   })
 })
 
-// Row-scoped RLS (dtr_entries via compute_dtr_shift_sums) shows a supervisor only their own sites' rows, so the page passes
+// Row-scoped RLS (dtr_entries via manhour_shift_cells) shows a supervisor only their own sites' rows, so the page passes
 // isAdmin = the ADMIN TIER only and the loader lists just the supervisor's own stores instead of other stores at zero hours.
 describe('loadManhourDeviationData — a supervisor with no SA role is scoped to own stores', () => {
   const sup = (extra: Record<string, unknown> = {}) => load({ userId: 'u-sup', isSA: false, ...extra })

@@ -100,7 +100,7 @@ describe('describeCoverage', () => {
   })
   it('singulars, omitted zero clauses, off-today prefix', () => {
     expect(describeCoverage(cov(1, 0, 1, 1, 3), { isToday: false })).toEqual({
-      headline: 'Duty windows today: Scheduled fully covers 1 of 3 stores.',
+      headline: 'Shift times today: Scheduled fully covers 1 of 3 stores.',
       clauses: ['1 can be filled in bulk', '1 has no authorization'],
     })
     expect(describeCoverage(cov(0, 1, 0), { isToday: true })!.clauses).toEqual(['1 needs a manual fix'])

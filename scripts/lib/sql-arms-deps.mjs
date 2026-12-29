@@ -100,6 +100,7 @@ export const SQL_ARMS_DEP_GLOBS = Object.freeze([
   'lib/movements/status-transitions.ts',
   'lib/option-lists/normalisation-cases.json',
   'lib/movements/attachment-ref.fixture.json',
+  'lib/storage/media-ref.fixture.json',
   '__tests__/fixtures/sa-corrections/golden.json', // the SA sound-off corrections golden cases (20261010100100 spec)
 
   // The rule's own inputs: the rule and the CI job that must keep running the arms. The step applying the rule (sql-arms-step.mjs) is

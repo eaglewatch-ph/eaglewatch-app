@@ -1,13 +1,27 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 // The orphan cleanup deletes storage objects for good, so the tests pin the ORDER of the protocol (recovery sweep -> pre-filter -> claim
 // -> remove -> finish -> log) and that only names the claim call RETURNED ever reach storage.remove.
-const h = vi.hoisted(() => ({ rpc: vi.fn(), remove: vi.fn(), insert: vi.fn(), storageFrom: vi.fn(), from: vi.fn(), calls: [] as string[], removals: [] as Array<{ bucket: string; names: string[] }> }))
+const h = vi.hoisted(() => ({
+  rpc: vi.fn(), remove: vi.fn(), insert: vi.fn(), storageFrom: vi.fn(), from: vi.fn(), calls: [] as string[], removals: [] as Array<{ bucket: string; names: string[] }>,
+  reg: { data: null as unknown, error: null as unknown },
+  prune: { error: null as unknown, count: 0, cutoffs: [] as Array<[string, string]> },
+}))
 vi.mock('@/lib/cron-health/with-cron-health', () => ({
   withCronHealth: (_cron: unknown, handler: (sb: unknown, req: Request) => unknown) => (req: Request) =>
     handler({
       rpc: (fn: string, args: unknown) => { h.calls.push(`rpc:${fn}`); return h.rpc(fn, args) },
       storage: { from: (bucket: string) => { h.storageFrom(bucket); return { remove: (p: string[]) => { h.calls.push('remove'); h.removals.push({ bucket, names: p }); return h.remove(p) } } } },
-      from: (table: string) => { h.from(table); return { insert: (row: unknown) => { h.calls.push('log'); return h.insert(row) } } },
+      from: (table: string) => {
+        h.from(table)
+        const chain: Record<string, unknown> = {
+          select: () => chain,
+          eq: () => chain,
+          maybeSingle: async () => h.reg,
+          delete: () => ({ lt: async (col: string, value: string) => { h.prune.cutoffs.push([col, value]); return { error: h.prune.error, count: h.prune.count } } }),
+          insert: (row: unknown) => { h.calls.push('log'); return h.insert(row) },
+        }
+        return chain
+      },
     }, req),
 }))
 import { GET } from '../route'
@@ -24,6 +38,9 @@ interface World {
   staleMovement?: string[]
   orphans?: ReturnType<typeof row>[]
   movementOrphans?: ReturnType<typeof row>[]
+  videoOrphans?: ReturnType<typeof row>[]
+  /** get_orphan_video_paths is not in the database yet (the API's answer for an unknown function). */
+  videoPrefilterMissing?: boolean
   claim?: (names: string[]) => string[]
   claimError?: boolean
   /** Milliseconds the (mocked) clock advances while a claim rpc runs. */
@@ -45,11 +62,13 @@ const world = (w: World = {}) => {
     switch (fn) {
       case 'storage_retire_stale_claims': {
         const mv = args.p_bucket === 'movement-documents'
-        const list = mv ? w.staleMovement : ++photoReads > 1 && w.staleAfter ? w.staleAfter : w.stale
+        const list = args.p_bucket === 'videos' ? [] : mv ? w.staleMovement : ++photoReads > 1 && w.staleAfter ? w.staleAfter : w.stale
         return { data: (list ?? []).map((name) => ({ bucket_id: args.p_bucket, name })), error: null }
       }
       case 'get_orphan_storage_paths': return { data: w.orphans ?? [], error: null }
       case 'get_orphan_movement_document_paths': return { data: w.movementOrphans ?? [], error: null }
+      case 'get_orphan_video_paths':
+        return w.videoPrefilterMissing ? { data: null, error: { code: 'PGRST202', message: 'no function' } } : { data: w.videoOrphans ?? [], error: null }
       case 'storage_retire_claim':
         clock.t += w.claimMs ?? 0
         if (w.claimError) return { data: null, error: { message: 'claim denied' } }
@@ -72,6 +91,11 @@ beforeEach(() => {
   h.calls.length = 0
   h.removals.length = 0
   h.insert.mockResolvedValue({ error: null })
+  h.reg.data = { enabled: true }
+  h.reg.error = null
+  h.prune.error = null
+  h.prune.count = 0
+  h.prune.cutoffs.length = 0
 })
 
 describe('pairWithThumbs / batchGroups (F5)', () => {
@@ -97,8 +121,8 @@ describe('cleanup-orphan-storage route', () => {
     world()
     expect(await run()).toMatchObject({ candidates: 0, claimed: 0, deleted: 0, failures: [] })
     expect(h.calls).toEqual([
-      'rpc:storage_retire_stale_claims', 'rpc:storage_retire_stale_claims', 'rpc:get_orphan_storage_paths', 'rpc:get_orphan_movement_document_paths',
-      'log', 'rpc:storage_retire_prune',
+      'rpc:storage_retire_stale_claims', 'rpc:storage_retire_stale_claims', 'rpc:storage_retire_stale_claims', 'rpc:get_orphan_storage_paths', 'rpc:get_orphan_movement_document_paths',
+      'rpc:get_orphan_video_paths', 'log', 'rpc:storage_retire_prune',
     ])
     expect(h.insert).toHaveBeenCalledWith({ folder: null, deleted_count: 0, deleted_bytes: 0 })
     expect(callsTo('get_orphan_storage_paths')).toEqual([{ limit_n: 5000 }])
@@ -154,8 +178,8 @@ describe('cleanup-orphan-storage route', () => {
     removeAll()
     await run()
     expect(h.calls).toEqual([
-      'rpc:storage_retire_stale_claims', 'rpc:storage_retire_stale_claims', 'rpc:get_orphan_storage_paths', 'rpc:storage_retire_claim', 'remove',
-      'rpc:storage_retire_finish', 'rpc:get_orphan_movement_document_paths', 'log', 'rpc:storage_retire_prune',
+      'rpc:storage_retire_stale_claims', 'rpc:storage_retire_stale_claims', 'rpc:storage_retire_stale_claims', 'rpc:get_orphan_storage_paths', 'rpc:storage_retire_claim', 'remove',
+      'rpc:storage_retire_finish', 'rpc:get_orphan_movement_document_paths', 'rpc:get_orphan_video_paths', 'log', 'rpc:storage_retire_prune',
     ])
   })
 
@@ -164,8 +188,8 @@ describe('cleanup-orphan-storage route', () => {
     world({ stale: ['a/crashed.jpg', 'a/gone.jpg'], finish: (_n, removed) => (removed.some(Boolean) ? 2 : 0) })
     h.remove.mockImplementation(async (p: string[]) => ({ data: p.filter((n) => n !== 'a/gone.jpg').map((name) => ({ name })), error: null }))
     const res = await run()
-    expect(h.calls.slice(0, 6)).toEqual([
-      'rpc:storage_retire_stale_claims', 'rpc:storage_retire_finish', 'remove', 'rpc:storage_retire_finish', 'rpc:storage_retire_stale_claims', 'rpc:get_orphan_storage_paths',
+    expect(h.calls.slice(0, 7)).toEqual([
+      'rpc:storage_retire_stale_claims', 'rpc:storage_retire_finish', 'remove', 'rpc:storage_retire_finish', 'rpc:storage_retire_stale_claims', 'rpc:storage_retire_stale_claims', 'rpc:get_orphan_storage_paths',
     ])
     expect(h.remove).toHaveBeenCalledWith(['a/crashed.jpg', 'a/gone.jpg'])
     expect(callsTo('storage_retire_finish')[0].p_removed).toEqual([false, false])   // the settle never claims a removal
@@ -222,7 +246,7 @@ describe('cleanup-orphan-storage route', () => {
     h.rpc.mockResolvedValueOnce({ data: null, error: { message: 'denied' } })
     await expect(run()).rejects.toThrow(/stale claims rpc: denied/)
     h.rpc.mockReset()
-    h.rpc.mockResolvedValueOnce({ data: [], error: null }).mockResolvedValueOnce({ data: [], error: null })
+    h.rpc.mockResolvedValueOnce({ data: [], error: null }).mockResolvedValueOnce({ data: [], error: null }).mockResolvedValueOnce({ data: [], error: null })
       .mockResolvedValueOnce({ data: null, error: { message: 'nope' } })
     await expect(run()).rejects.toThrow(/^rpc: nope/)
     world({ orphans: [row('a/1.jpg')], claimError: true })
@@ -244,6 +268,80 @@ describe('cleanup-orphan-storage route', () => {
     await run()
     expect(h.insert).toHaveBeenCalledWith({ folder: 'guard-soundoffs', deleted_count: 2, deleted_bytes: 7 })   // original + its thumbnail
     expect(h.insert).toHaveBeenCalledWith({ folder: 'sa-soundoffs', deleted_count: 2, deleted_bytes: 9 })
+  })
+})
+
+describe('cleanup-orphan-storage route: the switch and the dry run', () => {
+  const work = (): World => ({
+    stale: ['a/crashed.jpg'], staleMovement: ['ias/u/crashed.pdf'],
+    orphans: [row('guard-soundoffs/1.jpg'), row('guard-soundoffs/2.jpg')], movementOrphans: [row('ias/u/3.pdf')],
+  })
+  const nothingRemoved = () => {
+    expect(callsTo('storage_retire_claim')).toEqual([])
+    expect(h.remove).not.toHaveBeenCalled()
+    expect(h.insert).not.toHaveBeenCalled()
+    expect(callsTo('storage_retire_prune')).toEqual([])
+    expect(callsTo('storage_retire_finish').every((c) => (c.p_removed as boolean[]).every((x) => x === false))).toBe(true)
+  }
+
+  // Failure caught: the owner switches the clean-up off and the next night still removes files (a claim, or the recovery sweep's retry).
+  for (const [label, data] of [['enabled false', { enabled: false }], ['enabled null', { enabled: null }], ['enabled the string "true"', { enabled: 'true' }]] as const) {
+    it(`${label}: a healthy skip that reads what it would remove, with no claim and no removal (recovery sweep included)`, async () => {
+      world(work())
+      h.reg.data = data
+      const res = await run()
+      nothingRemoved()
+      expect(res).toEqual({
+        skipped: true, dry_run: true, reason: 'switch_off', recovered: 0, stale_pending: 2, access_log_pruned: 0,
+        candidates_sample: { 'guard-soundoffs': 2, 'movement-documents/ias': 1 },
+      })
+    })
+  }
+
+  // Failure caught: a migration that never added the row leaves the clean-up off for good while Cron Health stays green.
+  it('a missing row: the same dry run, reported degraded', async () => {
+    world(work())
+    h.reg.data = null
+    const res = await run()
+    nothingRemoved()
+    expect(res).toMatchObject({ skipped: true, dry_run: true, reason: 'switch_missing', degraded: true })
+    expect(String(res.degraded_detail)).toContain('switch row is missing')
+  })
+
+  // Failure caught: a failed read of the switch is taken as "on" and files are removed.
+  it('a failed read fails the run before anything is read, pruned or removed', async () => {
+    world(work())
+    h.reg.error = { message: 'boom' }
+    await expect(run()).rejects.toThrow('switch could not be read')
+    expect(h.rpc).not.toHaveBeenCalled()
+    expect(h.remove).not.toHaveBeenCalled()
+    expect(h.prune.cutoffs).toEqual([])
+  })
+
+  // Failure caught: the access log grows for ever (never pruned while the switch is off), or recent rows are pruned.
+  it.each([true, false])('prunes access log rows older than 180 days (switch enabled: %s)', async (enabled) => {
+    world()
+    h.reg.data = { enabled }
+    h.prune.count = 3
+    const res = await withClock(run)
+    expect(h.from).toHaveBeenCalledWith('media_access_log')
+    expect(h.prune.cutoffs).toEqual([['at', new Date(1_000_000 - 180 * 86_400_000).toISOString()]])
+    expect(res.access_log_pruned).toBe(3)
+  })
+
+  // Failure caught: a prune problem fails the whole night's clean-up, is swallowed, or a database without the table reads as degraded.
+  it('a failed prune is reported, never fatal; a missing table is silent', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    world({ orphans: [row('a/1.jpg')] })
+    removeAll()
+    h.prune.error = { code: '57014', message: 'timeout' }
+    const res = await run()
+    expect(res).toMatchObject({ deleted: 2, degraded: true, failures: ['access log prune failed'] })
+    h.prune.error = { code: 'PGRST205', message: 'no table' }
+    const quiet = await run()
+    expect(quiet).toMatchObject({ failures: [] })
+    expect(quiet.degraded).toBeUndefined()
+    err.mockRestore()
   })
 })
 
@@ -298,13 +396,14 @@ describe('cleanup-orphan-storage route: the movement-documents pass', () => {
     expect(h.removals).toEqual([{ bucket: 'movement-documents', names: ['guard-movements/s/u/1-a.pdf'] }])
   })
 
-  it('recovery sweeps BOTH buckets before any new claim; a stale movement claim is removed from the movement bucket and finished', async () => {
+  it('recovery sweeps EVERY bucket before any new claim; a stale movement claim is removed from the movement bucket and finished', async () => {
     world({ staleMovement: ['guard-movements/s/u/crashed.pdf'], movementOrphans: [mrow('ias/u/new.pdf')] })
     removeAll()
     const res = await run()
     expect(callsTo('storage_retire_stale_claims')).toEqual([
       { p_purpose: 'orphan', p_bucket: 'photos', p_limit: 1000 },
       { p_purpose: 'orphan', p_bucket: 'movement-documents', p_limit: 1000 },
+      { p_purpose: 'orphan', p_bucket: 'videos', p_limit: 1000 },
     ])
     expect(h.removals[0]).toEqual({ bucket: 'movement-documents', names: ['guard-movements/s/u/crashed.pdf'] })
     expect(idx('storage_retire_stale_claims', 'movement-documents')).toBeLessThan(idx('get_orphan_storage_paths'))
@@ -342,6 +441,35 @@ describe('cleanup-orphan-storage route: the movement-documents pass', () => {
     world({ movementOrphans: [mrow('ias/u/1.pdf')], claimError: true })
     await expect(run()).rejects.toThrow(/movement-documents claim rpc \(batch 1, \d+ ms\): claim denied/)
     expect(h.removals.filter((r) => r.bucket === 'movement-documents')).toEqual([])
+  })
+})
+
+describe('cleanup-orphan-storage route: the videos pass', () => {
+  // Failure caught: old videos are never cleaned up, or are claimed with thumbnail names / removed from the wrong bucket.
+  it('claims the listed videos without thumbnail names and removes them from the videos bucket', async () => {
+    world({ videoOrphans: [row('incidents/video/u/v.mp4', 30)] })
+    removeAll()
+    const res = await run()
+    expect(callsTo('storage_retire_claim')).toEqual([expect.objectContaining({ p_bucket: 'videos', p_names: ['incidents/video/u/v.mp4'] })])
+    expect(h.removals).toEqual([{ bucket: 'videos', names: ['incidents/video/u/v.mp4'] }])
+    expect(res).toMatchObject({ deleted: 1, by_bucket: { videos: { candidates: 1, deleted: 1 } } })
+    expect(h.insert).toHaveBeenCalledWith({ folder: 'videos/incidents', deleted_count: 1, deleted_bytes: 30 })
+  })
+
+  // Failure caught: before the database has the video pre-filter, the nightly dry run fails instead of reporting.
+  it('dry run without the video pre-filter: still the degraded dry run', async () => {
+    world({ orphans: [row('a/1.jpg')], videoPrefilterMissing: true })
+    h.reg.data = null
+    expect(await run()).toMatchObject({ skipped: true, dry_run: true, degraded: true, candidates_sample: { a: 1 } })
+    expect(h.remove).not.toHaveBeenCalled()
+  })
+
+  // Failure caught: a real run claims or removes videos although their pre-filter could not be read.
+  it('real run without the video pre-filter: no video is claimed or removed', async () => {
+    world({ videoPrefilterMissing: true })
+    await expect(run()).rejects.toThrow(/^videos rpc: no function/)
+    expect(callsTo('storage_retire_claim')).toEqual([])
+    expect(h.remove).not.toHaveBeenCalled()
   })
 })
 

@@ -152,11 +152,19 @@ const PROPOSAL_WITH_ITEMS_SELECT = '*, items:detachment_post_proposal_items(*)'
 // Single-proposal readers
 // ---------------------------------------------------------------------
 
+/** `failed` tells a read that errored from one that found nothing: both have a null `proposal`. */
+export type ProposalRead = { proposal: Proposal | null; failed: boolean }
+
 /**
  * The single open (draft or submitted) proposal for a detachment, or null.
  * The DB enforces at most one via detachment_post_proposals_one_open_per_det.
  */
 export async function getOpenProposal(detachmentId: string): Promise<Proposal | null> {
+  return (await readOpenProposal(detachmentId)).proposal
+}
+
+/** getOpenProposal for the editor pages, which must not take a failed read for a decided request. */
+export async function readOpenProposal(detachmentId: string): Promise<ProposalRead> {
   const supabase = await createClient()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data, error } = await (supabase as any)
@@ -166,8 +174,7 @@ export async function getOpenProposal(detachmentId: string): Promise<Proposal | 
     .in('status', ['draft', 'submitted'])
     .is('template_name', null)
     .maybeSingle()
-  if (error || !data) return null
-  return mapProposalRow(data)
+  return { proposal: error || !data ? null : mapProposalRow(data), failed: !!error }
 }
 
 /**
@@ -213,6 +220,10 @@ export async function getProposal(id: string): Promise<Proposal | null> {
  * reviewed_at desc (nulls last) then created_at desc as a tiebreak.
  */
 export async function getLatestRejected(detachmentId: string): Promise<Proposal | null> {
+  return (await readLatestRejected(detachmentId)).proposal
+}
+
+export async function readLatestRejected(detachmentId: string): Promise<ProposalRead> {
   const supabase = await createClient()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data, error } = await (supabase as any)
@@ -225,8 +236,7 @@ export async function getLatestRejected(detachmentId: string): Promise<Proposal 
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle()
-  if (error || !data) return null
-  return mapProposalRow(data)
+  return { proposal: error || !data ? null : mapProposalRow(data), failed: !!error }
 }
 
 // ---------------------------------------------------------------------

@@ -1,0 +1,163 @@
+import type { ComponentProps } from 'react'
+import { describe, it, expect, afterEach, vi } from 'vitest'
+import { render, screen, fireEvent, cleanup } from '@testing-library/react'
+
+vi.mock('sonner', async () => (await import('@/__tests__/helpers/sonner-mock')).sonnerMock)
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => '/dashboard/supervisors-portal/dmc',
+  useSearchParams: () => new URLSearchParams(),
+}))
+vi.mock('@/lib/dmc-add-guard', () => ({ removeAddedGuard: vi.fn() }))
+vi.mock('@/components/reports/AddGuardToDmcModal', () => ({ default: () => null }))
+vi.mock('@/components/reports/dmc/SoundoffCellCard', () => ({ default: () => null }))
+vi.mock('@/components/reports/dmc/EditCellModal', () => ({
+  default: ({ target }: { target: { entryId?: string; guardName: string; workDate: string; shift?: string } }) => (
+    <div data-testid="edit-modal" data-entry={target.entryId} data-guard={target.guardName} data-date={target.workDate} data-shift={target.shift} />
+  ),
+}))
+const download = vi.fn()
+vi.mock('@/lib/share-or-download', () => ({ download: (...a: unknown[]) => download(...a) }))
+
+import DtrPivotTable from '../DtrPivotTable'
+
+const D1 = '2026-06-01'
+const D2 = '2026-06-02'
+
+const cell = (entryId: string, shift: 'DS' | 'NS') => ({
+  entryId, hours: 12, isExtension: false, status: 'present', shift, confirmed: false, edited: false,
+  editReasonCode: null, editReasonDetail: null, editedByName: null, editedAt: null, confirmedByName: null, confirmedAt: null,
+  flagType: null, soundoffIds: { start: null, end: null, dayOff: null }, source: 'other', darConflict: null,
+})
+const guard = (guardId: string, guardName: string, s1: 'DS' | 'NS', s2: 'DS' | 'NS') => ({
+  guardId, guardName, totalHours: 24, days: { [D1]: cell(`${guardId}-1`, s1), [D2]: cell(`${guardId}-2`, s2) },
+})
+
+const props = {
+  detachmentBlocks: [{
+    detachmentId: 'det-1', detachmentName: 'Branch A',
+    guards: [guard('a', 'Guard A', 'DS', 'DS'), guard('b', 'Guard B', 'DS', 'NS'), guard('c', 'Guard C', 'NS', 'NS')],
+    totalHours: 72, authByDate: { [D1]: { ds: 2, ns: 1 }, [D2]: { ds: 1, ns: 2 } }, primarySa: null,
+  }],
+  dates: [D1, D2],
+  periodStart: D1, periodEnd: '2026-06-15', payrollPeriods: [],
+  stats: { totalGuards: 3, totalConfirmed: 0, totalExtensions: 0, unconfirmedCount: 6, needsAttentionCount: 0, editedCount: 0 },
+  confirmedDetachmentIds: [], saOptions: [], currentSaFilter: null, isAdmin: true,
+  currentStatusFilter: '', currentSearch: '', revalidatePath: '/dashboard/supervisors-portal/dmc',
+  viewer: { userId: 'u1', isAdmin: true, saDetachmentIds: [] },
+  soundoffSurface: 'supervisor-dmc' as const,
+  rosterEditableDetachmentIds: ['det-1'],
+  canResolveConflicts: true,
+}
+const renderIt = (extra: Record<string, unknown> = {}) =>
+  render(<DtrPivotTable {...({ ...props, ...extra } as unknown as ComponentProps<typeof DtrPivotTable>)} />)
+
+const rows = () => [...document.querySelectorAll('tbody tr')]
+const labels = () => rows().map((r) => r.querySelector('td')!.textContent)
+/** The cells' text of the n-th grid row carrying this first-column label. */
+const rowText = (label: string, n = 0) =>
+  [...rows().filter((r) => r.querySelector('td')!.textContent === label)[n].querySelectorAll('td')].slice(1).map((td) => td.textContent)
+
+afterEach(() => { cleanup(); vi.clearAllMocks() })
+
+describe('DtrPivotTable split by shift', () => {
+  it('lists a rotating guard under both shifts, with that shift\'s hours and a marker that opens the other day', () => {
+    renderIt({ splitByShift: true })
+    expect(labels()).toEqual([
+      'Branch A0/6 confirmed',
+      'Day shift · 2 guards', 'Auth DS', 'Guard A', 'Guard B', 'DS total',
+      'Night shift · 2 guards', 'Auth NS', 'Guard B', 'Guard C', 'NS total',
+      'Grand Total',
+    ])
+    // Hours with no D / N superscript; the other shift's day is the marker (grid text + its spoken title).
+    expect(rowText('Guard B', 0)).toEqual(['12', 'NSWorked the night shift this day', '12'])
+    expect(rowText('Guard B', 1)).toEqual(['DSWorked the day shift this day', '12', '12'])
+    expect(rowText('DS total')).toEqual(['24', '12', '36'])
+    expect(rowText('NS total')).toEqual(['12', '24', '36'])
+
+    fireEvent.click(screen.getByTitle('Worked the night shift this day'))
+    const modal = screen.getByTestId('edit-modal')
+    expect(modal.dataset).toMatchObject({ entry: 'b-2', guard: 'Guard B', date: D2 })
+  })
+
+  it('keeps an absent day\'s stale hours out of both shift rows, on screen and in the CSV', async () => {
+    const D3 = '2026-06-03'
+    const rotating = guard('b', 'Guard B', 'DS', 'NS')
+    const absent = { ...cell('b-3', 'DS'), status: 'absent' } // still carries 12 hours
+    renderIt({
+      splitByShift: true,
+      dates: [D1, D2, D3],
+      detachmentBlocks: [{ ...props.detachmentBlocks[0], guards: [{ ...rotating, days: { ...rotating.days, [D3]: absent } }] }],
+    })
+    expect(rowText('Guard B', 0)).toEqual(['12', 'NSWorked the night shift this day', '—', '12'])
+    expect(rowText('Guard B', 1)).toEqual(['DSWorked the day shift this day', '12', '—', '12'])
+    expect(rowText('DS total')).toEqual(['12', '0', '0', '12'])
+    expect(rowText('NS total')).toEqual(['0', '12', '0', '12'])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }))
+    const csv = await (download.mock.calls[0][0] as Blob).text()
+    expect(csv.split('\n').slice(1).map((l) => l.replaceAll('"', '').split(','))).toEqual([
+      ['Branch A', 'DS', 'Guard B', '12', 'NS', 'x', '12'],
+      ['Branch A', 'NS', 'Guard B', 'DS', '12', 'x', '12'],
+    ])
+  })
+
+  it('starts a new entry on the shift of the section whose empty cell was clicked, and on no shift elsewhere', () => {
+    // Guard B has nothing on D2; Guard E has no duty at all yet (No shift yet).
+    const b = guard('b', 'Guard B', 'DS', 'NS')
+    const guards = [
+      { ...b, days: { [D1]: b.days[D1] } },
+      { ...guard('c', 'Guard C', 'NS', 'NS'), days: { [D1]: cell('c-1', 'NS') } },
+      { guardId: 'e', guardName: 'Guard E', totalHours: 0, days: {} },
+    ]
+    const detachmentBlocks = [{ ...props.detachmentBlocks[0], guards }]
+    /** Clicks the D2 cell of the grid row carrying this label and returns the shift the modal was handed. */
+    const clickD2 = (label: string) => {
+      fireEvent.click(rows().find((r) => r.querySelector('td')!.textContent === label)!.querySelectorAll('td')[2])
+      expect(screen.getByTestId('edit-modal').dataset).toMatchObject({ guard: label, date: D2 })
+      return screen.getByTestId('edit-modal').dataset.shift
+    }
+    renderIt({ splitByShift: true, detachmentBlocks })
+    expect(clickD2('Guard B')).toBe('DS')
+    expect(clickD2('Guard C')).toBe('NS')
+    expect(clickD2('Guard E')).toBeUndefined()
+    cleanup()
+
+    renderIt({ detachmentBlocks })
+    expect(clickD2('Guard C')).toBeUndefined()
+  })
+
+  it('keeps an authorized shift with no guards when a search matches the site, and hides a section the search emptied', () => {
+    const detachmentBlocks = [{ ...props.detachmentBlocks[0], guards: [guard('a', 'Guard A', 'DS', 'DS')] }]
+    renderIt({ splitByShift: true, detachmentBlocks, currentSearch: 'branch' })
+    expect(labels()).toEqual([
+      'Branch A0/2 confirmed', 'Day shift · 1 guard', 'Auth DS', 'Guard A', 'DS total', 'Night shift · 0 guards', 'Auth NS', 'Grand Total',
+    ])
+    cleanup()
+
+    // Guard A is filtered out by name: Day shift had rows, so its empty section goes; Night shift never had any.
+    const both = [{ ...props.detachmentBlocks[0], guards: [guard('a', 'Guard A', 'DS', 'DS'), guard('c', 'Guard C', 'NS', 'NS')] }]
+    renderIt({ splitByShift: true, detachmentBlocks: both, currentSearch: 'guard c' })
+    expect(labels()).toEqual(['Branch A0/2 confirmed', 'Night shift · 1 guard', 'Auth NS', 'Guard C', 'NS total', 'Grand Total'])
+  })
+
+  it('without the prop keeps one list per site, both Auth rows together', () => {
+    renderIt()
+    expect(labels()).toEqual(['Branch A0/6 confirmed', 'Auth DS', 'Auth NS', 'Guard A', 'Guard B', 'Guard C', 'Grand Total'])
+    expect(rowText('Guard B')).toEqual(['12D', '12N', '24'])
+  })
+
+  it('exports one CSV line per shift row, so the hours are not doubled', async () => {
+    renderIt({ splitByShift: true })
+    fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }))
+    const csv = await (download.mock.calls[0][0] as Blob).text()
+    const lines = csv.split('\n').map((l) => l.replaceAll('"', '').split(','))
+    expect(lines).toEqual([
+      ['Branch', 'Shift', 'Guard', '01', '02', 'Total Hrs'],
+      ['Branch A', 'DS', 'Guard A', '12', '12', '24'],
+      ['Branch A', 'DS', 'Guard B', '12', 'NS', '12'],
+      ['Branch A', 'NS', 'Guard B', 'DS', '12', '12'],
+      ['Branch A', 'NS', 'Guard C', '12', '12', '24'],
+    ])
+  })
+})

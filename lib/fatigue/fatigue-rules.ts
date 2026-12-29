@@ -13,13 +13,14 @@ import { THRESHOLDS } from '@/lib/dashboard/anomalies/thresholds'
 import type { StreakStartEvidence } from '@/lib/deviations/streak-label'
 
 /**
- * Streak-start verdicts the alarm acts on — identical to the anomaly card's
- * ACTIONABLE_EVIDENCE. `unknown` means the day before the run predates the
- * site's dtr_filing_start_date, so no system was there to record a rest day;
- * counting those asserts a violation the data cannot support (on 2026-08-17 it
- * produced 14 phantom guards from one detachment's DTR start date alone).
+ * Streak-start verdicts the alarms act on: every one except `unknown`. Shared by
+ * the anomaly card, the fatigue sweep and the day-6 email recheck. `unknown`
+ * means the day before the run predates the site's dtr_filing_start_date, so no
+ * system was there to record a rest day; counting those asserts a violation the
+ * data cannot support (on 2026-08-17 it produced 14 phantom guards from one
+ * detachment's DTR start date alone).
  */
-export const ACTIONABLE_EVIDENCE: StreakStartEvidence[] = ['rested', 'filing_gap']
+export const ACTIONABLE_EVIDENCE: StreakStartEvidence[] = ['rested', 'unfiled_off', 'filing_gap', 'absent', 'after_break', 'no_duty']
 
 /** 14 — the admin alarm threshold, shared with the anomaly card. */
 export const FATIGUE_ALERT_DAYS = THRESHOLDS.fatigueDays

@@ -24,7 +24,7 @@
 
 import { isDateOnLeave, type LeaveMovement } from '@/lib/movements/leave-window'
 import type { DtrPerDay } from './period-summary'
-import { addDaysPHT } from '@/lib/datetime/pht'
+import { addDaysPHT, diffDaysPHT } from '@/lib/datetime/pht'
 
 /** The three dtr_entries columns the heatmap status is derived from. */
 export type DtrDayRow = {
@@ -34,6 +34,57 @@ export type DtrDayRow = {
 }
 
 const addUtcDay = (iso: string): string => addDaysPHT(iso, 1)
+
+/** The longest run of blank days between two duty days that still reads as days off (matches the SQL `after_break` rule). */
+const MAX_UNFILED_GAP = 6
+
+/** A dtr row read with the embed `detachments!detachment_id(dtr_filing_start_date)`. */
+export type DutyDateRow = {
+  work_date: string
+  status: string | null
+  detachments?: { dtr_filing_start_date: string | null } | null
+}
+
+/** The filing start date of each duty day's site, keyed by the duty date (one dtr row per guard and day). */
+export function filingStartsByDutyDate(rows: readonly DutyDateRow[]): Map<string, string | null> {
+  return new Map(
+    rows.filter((r) => r.status === 'present').map((r) => [r.work_date, r.detachments?.dtr_filing_start_date ?? null]),
+  )
+}
+
+/**
+ * Days off that were not filed: blank dates between two consecutive duty days with 1 to 6 days between them. A date with
+ * ANY dtr row, at any site, or on leave is not one. Never before the first duty, after the last, or inside a longer break.
+ *
+ * Nor is a date on which the site of the NEXT duty (the first after the gap) was not filing yet, or a date before a site
+ * with no filing start. The SQL `duty_streak_start_evidence` answers `unknown` there, ahead of `unfiled_off`. Each date of
+ * a gap is judged on its own; the site of the duty before the gap plays no part.
+ *
+ * @param dutyDates every `present` work_date of the guard at any site, ASCENDING.
+ * @param rowDates every work_date that has a dtr row of any status, among the rows the reader is to see.
+ * @param filingStarts the filing start date of each duty date's site (`filingStartsByDutyDate`); a missing date is unknown.
+ * @param mayBound row scope: whether the viewer may read the duty on that date. A break is left out unless both its duties qualify.
+ */
+export function unfiledDaysOff(
+  dutyDates: readonly string[],
+  rowDates: ReadonlySet<string>,
+  onLeave: (date: string) => boolean,
+  filingStarts: ReadonlyMap<string, string | null>,
+  mayBound: (date: string) => boolean = () => true,
+): string[] {
+  const out: string[] = []
+  for (let i = 1; i < dutyDates.length; i++) {
+    const gap = diffDaysPHT(dutyDates[i - 1]!, dutyDates[i]!) - 1
+    if (gap < 1 || gap > MAX_UNFILED_GAP) continue
+    if (!mayBound(dutyDates[i - 1]!) || !mayBound(dutyDates[i]!)) continue
+    const filingStart = filingStarts.get(dutyDates[i]!)
+    if (!filingStart) continue
+    for (let iso = addUtcDay(dutyDates[i - 1]!); iso < dutyDates[i]!; iso = addUtcDay(iso)) {
+      if (iso >= filingStart && !rowDates.has(iso) && !onLeave(iso)) out.push(iso)
+    }
+  }
+  return out
+}
 
 /**
  * Per-day heatmap statuses for one guard over one year.
@@ -66,15 +117,17 @@ const addUtcDay = (iso: string): string => addDaysPHT(iso, 1)
  * @param throughIso last date to manufacture a leave day for. Callers pass
  *   min(end of year, today): an open-ended leave has a null window end, and
  *   without this bound it would paint the rest of the calendar year blue.
+ * @param filingStarts see `unfiledDaysOff`.
  */
 export function buildPerDay(args: {
   dtrRows: readonly DtrDayRow[]
   leaveMovements: readonly LeaveMovement[]
   dutyDates: readonly string[]
+  filingStarts: ReadonlyMap<string, string | null>
   firstIso: string
   throughIso: string
 }): DtrPerDay[] {
-  const { dtrRows, leaveMovements, dutyDates, firstIso, throughIso } = args
+  const { dtrRows, leaveMovements, dutyDates, filingStarts, firstIso, throughIso } = args
 
   const onLeave = (date: string) => isDateOnLeave(date, leaveMovements, dutyDates)
 
@@ -101,6 +154,12 @@ export function buildPerDay(args: {
   for (let iso = firstIso; iso <= throughIso; iso = addUtcDay(iso)) {
     if (seen.has(iso)) continue
     if (onLeave(iso)) perDay.push({ date: iso, status: 'leave' })
+  }
+
+  // Days off nobody filed, within the same bounds. `seen` holds every dtr row of the year, and the reader is all-site
+  // (the page is requireAdmin-gated), so a day worked or filed anywhere is never one.
+  for (const date of unfiledDaysOff(dutyDates, seen, onLeave, filingStarts)) {
+    if (date >= firstIso && date <= throughIso) perDay.push({ date, status: 'unfiled_off' })
   }
 
   perDay.sort((a, b) => a.date.localeCompare(b.date))

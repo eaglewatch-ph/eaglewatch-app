@@ -516,13 +516,19 @@ export const EN_SECTIONS: GuideSection[] = [
         <p>
           The DMC (Detachment Manhour Chart) is the payroll-facing grid:{' '}
           <strong>one row per guard, one column per day</strong>, built from the
-          guards&rsquo; own sound-offs (their time-in/time-out selfies). The
-          italic <strong>Auth DS / Auth NS</strong> rows show the authorized
-          headcount per day; the <strong>Total</strong> column sums each guard.
+          guards&rsquo; own sound-offs (their time-in/time-out selfies). Each
+          site is split into <strong>Day shift</strong> and{' '}
+          <strong>Night shift</strong>. A guard who worked both appears in both,
+          each with only that shift&rsquo;s hours; a small grey{' '}
+          <strong>DS</strong> / <strong>NS</strong> marks a day worked on the
+          other shift. The italic <strong>Auth DS</strong> or{' '}
+          <strong>Auth NS</strong> row at the top of each section shows the
+          authorized headcount per day; the <strong>Total</strong> column sums
+          each row.
         </p>
         <Fig src="dmc-pivot.png" narrow
           alt="The DMC pivot grid with its legend"
-          caption="The DMC pivot. The legend above the grid is the key to every color and mark." />
+          caption="The DMC pivot. The legend above the grid is the key to every color and mark. This picture still shows the older single list; the page now lists Day shift and Night shift separately." />
         <p>Cell colors and marks (from the on-page legend):</p>
         <ul className="list-inside list-disc space-y-1 pl-2">
           <li><strong>Amber</strong> — over authorized hours (a duty extension).</li>

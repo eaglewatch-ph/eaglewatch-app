@@ -10,7 +10,7 @@ vi.mock('@/lib/datetime/request-now', async (orig) => ({
 import { loadManhourDeviationData } from './manhour-deviation-loader'
 
 type Row = Record<string, unknown>
-type Result = { data: unknown; error: { message: string } | null }
+type Result = { data: unknown; error: { message: string } | null; status?: number }
 
 const calls: { table: string; select: string | null; ors: string[]; hasIn: boolean }[] = []
 let rpcCalls: string[] = []
@@ -35,6 +35,8 @@ function makeQuery(table: string, rows: Row[]) {
       out = out.filter((r) => r[col] == null || (op === 'lte' ? (r[col] as string) <= val : (r[col] as string) >= val))
       return q
     },
+    gte: (col: string, v: string) => { out = out.filter((r) => (r[col] as string) >= v); return q },
+    lte: (col: string, v: string) => { out = out.filter((r) => (r[col] as string) <= v); return q },
     range: (a: number, b: number) => { from = a; to = b; return q },
     single: async (): Promise<Result> => ({ data: out[0] ?? null, error: null }),
     then: (res: (r: Result) => unknown, rej?: (e: unknown) => unknown) =>
@@ -74,13 +76,30 @@ const DTR: Row[] = [
   { detachment_id: 'd1', ds_actual_hrs: 100, ns_actual_hrs: 40 },
   { detachment_id: 'd2', ds_actual_hrs: 150.5, ns_actual_hrs: 0 },
 ]
+// The same duty as dtr_entries rows, which manhour_shift_cells groups.
+TABLES.dtr_entries = DTR.flatMap((r) => (['DS', 'NS'] as const).map((shift) => ({
+  id: `${r.detachment_id}-${shift}`, detachment_id: r.detachment_id, work_date: '2026-09-14', shift,
+  hours_rendered: shift === 'DS' ? r.ds_actual_hrs : r.ns_actual_hrs,
+})))
+
+/** manhour_shift_cells over the fixture's duty rows (the SQL itself is covered by supabase/tests). */
+function shiftCells(rows: Row[], a: Record<string, unknown>) {
+  const out: Record<string, [string, string, number, boolean][]> = {}
+  for (const r of rows) {
+    const date = r.work_date as string
+    if (!(a.p_detachment_ids as string[]).includes(r.detachment_id as string)) continue
+    if (date < (a.p_period_start as string) || date > (a.p_period_end as string)) continue
+    ;(out[r.detachment_id as string] ??= []).push([date, r.shift as string, r.hours_rendered as number, false])
+  }
+  return out
+}
 
 function fakeSupabase() {
   return {
     from: (table: string) => makeQuery(table, TABLES[table] ?? []),
-    rpc: async (name: string): Promise<Result> => {
+    rpc: async (name: string, args: Record<string, unknown>): Promise<Result> => {
       rpcCalls.push(name)
-      if (name === 'compute_dtr_shift_sums') return { data: DTR, error: null }
+      if (name === 'manhour_shift_cells') return { data: shiftCells(TABLES.dtr_entries, args), error: null }
       if (name === 'store_group_sa_keys') return { data: [], error: null }
       return { data: null, error: { message: `unexpected rpc ${name}` } }
     },
@@ -116,8 +135,18 @@ describe('loadManhourDeviationData lean', () => {
     expect(idofReads[0].select).not.toBe('*')
     expect(idofReads[0].hasIn).toBe(false)
     expect(idofReads[0].ors).toHaveLength(2)
-    expect(rpcCalls).toEqual(['compute_dtr_shift_sums'])
+    expect(rpcCalls).toEqual(['manhour_shift_cells'])
     expect(calls.some((c) => c.table === 'detachment_supervisors')).toBe(false)
+  })
+
+  it('throws on a failed duty-hours RPC instead of reading it as zero hours', async () => {
+    const supabase = { ...fakeSupabase(), rpc: async (): Promise<Result> => ({ data: null, error: { message: 'down' } }) }
+    await expect(loadManhourDeviationData({ ...base, supabase: supabase as never, lean: true })).rejects.toThrow('manhour_shift_cells')
+  })
+
+  it('throws on a duty-hours RPC that never reached the server (status 0, no error)', async () => {
+    const supabase = { ...fakeSupabase(), rpc: async (): Promise<Result> => ({ data: null, error: null, status: 0 }) }
+    await expect(loadManhourDeviationData({ ...base, supabase: supabase as never, lean: true })).rejects.toThrow('manhour_shift_cells')
   })
 
   it('chunks the idof read by detachment when only some detachments are visible', async () => {

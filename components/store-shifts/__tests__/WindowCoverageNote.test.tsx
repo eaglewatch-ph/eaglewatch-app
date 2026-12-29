@@ -34,19 +34,19 @@ describe('WindowCoverageNote', () => {
     expect(note.textContent).toContain('Scheduled fully covers 6 of 71 stores.')
     expect(note.textContent).toContain('4 can be filled in bulk (2 with strong sound-off evidence) · 1 needs a manual fix · 2 have no authorization')
     expect(within(note).getByRole('button', { name: 'Show stores' })).toBeTruthy()
-    expect(within(note).getByRole('button', { name: 'Fill duty windows' })).toBeTruthy()
+    expect(within(note).getByRole('button', { name: 'Fill shift times' })).toBeTruthy()
   })
 
   it('clicking the Fill button inside the note opens the dialog', async () => {
     render(<WindowCoverageNote {...base} coverage={cov({ fillable: ['a'] })} canEdit canFill sites={[site('a', 'strong')]} />)
     expect(screen.queryByRole('dialog')).toBeNull()
-    await userEvent.click(within(screen.getByRole('note')).getByRole('button', { name: 'Fill duty windows' }))
+    await userEvent.click(within(screen.getByRole('note')).getByRole('button', { name: 'Fill shift times' }))
     expect(await screen.findByRole('dialog')).toBeTruthy()
   })
 
   it('closing the dialog (Cancel) returns focus to the Fill button', async () => {
     render(<WindowCoverageNote {...base} coverage={cov({ fillable: ['a'] })} canEdit canFill sites={[site('a', 'strong')]} />)
-    const fill = within(screen.getByRole('note')).getByRole('button', { name: 'Fill duty windows' })
+    const fill = within(screen.getByRole('note')).getByRole('button', { name: 'Fill shift times' })
     await userEvent.click(fill)
     await screen.findByRole('dialog')
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
@@ -58,7 +58,7 @@ describe('WindowCoverageNote', () => {
     render(<WindowCoverageNote {...base} coverage={cov()} canEdit canFill sites={[site('a', 'strong')]} />)
     expect(screen.queryByRole('note')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Show stores' })).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: 'Fill duty windows' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Fill shift times' }))
     expect(await screen.findByRole('dialog')).toBeTruthy()
   })
 
@@ -67,13 +67,13 @@ describe('WindowCoverageNote', () => {
     render(<WindowCoverageNote {...base} coverage={cov({ fillable: ['a'] })} canEdit={false} canFill={false} sites={sites} />)
     expect(screen.getByRole('note').textContent).toContain('1 can be filled in bulk')
     expect(screen.getByRole('note').textContent).not.toContain('strong sound-off evidence')
-    expect(screen.queryByRole('button', { name: 'Fill duty windows' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Fill shift times' })).toBeNull()
   })
 
   it('editor without a fixContext (no sites): the note shows, no Fill button, no strong-evidence clause', () => {
     render(<WindowCoverageNote {...base} coverage={cov({ fillable: ['a'] })} canEdit canFill={false} sites={[]} />)
     expect(screen.getByRole('note').textContent).not.toContain('strong sound-off evidence')
-    expect(screen.queryByRole('button', { name: 'Fill duty windows' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Fill shift times' })).toBeNull()
   })
 
   it('renders nothing when there is no problem and the viewer cannot fill', () => {
@@ -93,8 +93,8 @@ describe('WindowCoverageNote', () => {
     expect(onShowStores).toHaveBeenCalledTimes(1)
   })
 
-  it('isToday=false: headline starts "Duty windows today:"', () => {
+  it('isToday=false: headline starts "Shift times today:"', () => {
     render(<WindowCoverageNote {...base} isToday={false} coverage={cov({ manual: ['m'] })} canEdit={false} canFill={false} sites={[]} />)
-    expect(screen.getByRole('note').textContent).toMatch(/^Duty windows today: Scheduled fully covers 6 of 71 stores\./)
+    expect(screen.getByRole('note').textContent).toMatch(/^Shift times today: Scheduled fully covers 6 of 71 stores\./)
   })
 })

@@ -5,6 +5,7 @@ import { PhtDate } from '@/components/datetime/PhtDate'
 import { emptyTextFor } from '@/lib/deviations/load-error'
 import { SEVEN_DAY_STATUS_LABELS, type SevenDayClientKind, type SevenDayGroup } from '@/lib/seven-day/types'
 import { STATUS_TONE } from './helpers'
+import { startUncertain } from '@/lib/seven-day/format-copy'
 
 const CLIENT_LABEL: Record<SevenDayClientKind, string> = { mcdonalds: 'McDonalds', 'planet-sports': 'Planet Sports' }
 const FATAL = { sources: [] as string[], fatal: true, timedOut: false, detail: null }
@@ -19,7 +20,7 @@ export function SevenDayHistoryList({ groups, totalGroups, loadFailed }: { group
         <div key={`${g.guard_id}:${g.streak_start}`} className="border-t border-border pt-2 first:border-t-0 first:pt-0">
           <div className="flex flex-wrap items-center gap-2 text-sm text-foreground">
             <span>Streak from <PhtDate ymd={g.streak_start} /></span>
-            {!g.streak_bounded && <StatusChip tone="neutral">Start uncertain</StatusChip>}
+            {startUncertain(g) && <StatusChip tone="neutral">Start uncertain</StatusChip>}
             {g.repeat_this_month >= 3 && <StatusChip tone="danger">3+ streaks this month</StatusChip>}
           </div>
           <ul className="mt-1 space-y-1">

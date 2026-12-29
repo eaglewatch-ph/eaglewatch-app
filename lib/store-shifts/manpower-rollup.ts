@@ -298,14 +298,14 @@ export function computeManpowerRollup(
 
     // ---- data-quality items ----
     // window present but IDOF says no post (phantom window / schedule drift)
-    if (hasDayWindow && !hasDayPostIdof) dq.push({ detId: d.id, store: d.name, region, shift: 'day', kind: 'window_no_idof', detail: `Day window ${dayHours}h scheduled but no authorized IDOF day post`, saRefs })
-    if (hasNightWindow && !hasNightPostIdof) dq.push({ detId: d.id, store: d.name, region, shift: 'night', kind: 'window_no_idof', detail: `Night window ${nightHours}h scheduled but no authorized IDOF night post`, saRefs })
+    if (hasDayWindow && !hasDayPostIdof) dq.push({ detId: d.id, store: d.name, region, shift: 'day', kind: 'window_no_idof', detail: `Day shift times of ${dayHours}h saved but no authorized IDOF day post`, saRefs })
+    if (hasNightWindow && !hasNightPostIdof) dq.push({ detId: d.id, store: d.name, region, shift: 'night', kind: 'window_no_idof', detail: `Night shift times of ${nightHours}h saved but no authorized IDOF night post`, saRefs })
     // IDOF says post but no window recorded (can't schedule hours)
-    if (!hasDayWindow && hasDayPostIdof) dq.push({ detId: d.id, store: d.name, region, shift: 'day', kind: 'idof_no_window', detail: hasStandIn ? 'Authorized day post (saved guard count, no IDOF) but no scheduled day window' : `Authorized IDOF day post but no scheduled day window`, saRefs })
-    if (!hasNightWindow && hasNightPostIdof) dq.push({ detId: d.id, store: d.name, region, shift: 'night', kind: 'idof_no_window', detail: hasStandIn ? 'Authorized night post (saved guard count, no IDOF) but no scheduled night window' : `Authorized IDOF night post but no scheduled night window`, saRefs })
+    if (!hasDayWindow && hasDayPostIdof) dq.push({ detId: d.id, store: d.name, region, shift: 'day', kind: 'idof_no_window', detail: hasStandIn ? 'Authorized day post (saved guard count, no IDOF) but no day shift times saved' : `Authorized IDOF day post but no day shift times saved`, saRefs })
+    if (!hasNightWindow && hasNightPostIdof) dq.push({ detId: d.id, store: d.name, region, shift: 'night', kind: 'idof_no_window', detail: hasStandIn ? 'Authorized night post (saved guard count, no IDOF) but no night shift times saved' : `Authorized IDOF night post but no night shift times saved`, saRefs })
     // window hours drift vs IDOF rate
-    if (dayDrift) dq.push({ detId: d.id, store: d.name, region, shift: 'day', kind: 'hours_drift', detail: `Day window ${dayHours}h ≠ authorized IDOF ${dsRates.map((r) => `${r}h`).join(', ')}`, saRefs })
-    if (nightDrift) dq.push({ detId: d.id, store: d.name, region, shift: 'night', kind: 'hours_drift', detail: `Night window ${nightHours}h ≠ authorized IDOF ${nsRates.map((r) => `${r}h`).join(', ')}`, saRefs })
+    if (dayDrift) dq.push({ detId: d.id, store: d.name, region, shift: 'day', kind: 'hours_drift', detail: `Day shift times ${dayHours}h ≠ authorized IDOF ${dsRates.map((r) => `${r}h`).join(', ')}`, saRefs })
+    if (nightDrift) dq.push({ detId: d.id, store: d.name, region, shift: 'night', kind: 'hours_drift', detail: `Night shift times ${nightHours}h ≠ authorized IDOF ${nsRates.map((r) => `${r}h`).join(', ')}`, saRefs })
     // NOTE: we intentionally do NOT flag ddo_shift_hours ≠ window — that column
     // is a flat, unreliable "12" everywhere, so it would fire on every 10h post
     // (pure cry-wolf noise). Window↔IDOF drift above is the real signal.
@@ -319,7 +319,7 @@ export function computeManpowerRollup(
     if (idofs.length === 0 && (hasStandIn || (fallbackBasis && basis === 'none'))) {
       dq.push({
         detId: d.id, store: d.name, region, shift: 'day', kind: 'no_idof',
-        detail: hasStandIn ? "No IDOF entries — counts come from the store's saved guard counts" : 'No IDOF entries and no duty window — no authorization data',
+        detail: hasStandIn ? "No IDOF entries — counts come from the store's saved guard counts" : 'No IDOF entries and no shift times — no authorization data',
         saRefs,
       })
     }

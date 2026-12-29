@@ -11,7 +11,7 @@
 //
 // RSC boundary: everything handed to <ProposalQueueClient> is plain,
 // serializable data. In particular `gateKey` on each row is a plain string
-// ('ready' | 'blocked' | 'needs-idof' | null) computed HERE via
+// ('ready' | 'blocked' | 'needs-idof' | 'empty' | null) computed HERE via
 // evaluateGate() — never a function shipped across the server→client
 // boundary (that crashes SSR render; see CLAUDE.md's RSC boundary rule).
 import Link from 'next/link'
@@ -157,6 +157,8 @@ export default async function PostProposalsQueuePage({ searchParams }: { searchP
 
   function gateKeyFor(row: ProposalListRow, items: ProposalItem[]): ProposalGateKey | null {
     if (row.status !== 'submitted' || !row.detachmentId) return null
+    // No item changes no headcount, so evaluateGate would call it approvable; approveProposal refuses it.
+    if (items.length === 0) return 'empty'
     const live = liveByDet.get(row.detachmentId) ?? []
     const idofs = idofByDet.get(row.detachmentId) ?? []
     const verdict = evaluateGate({ live, items, idofs, todayStr, idofLinked: !!row.idofEntryId })

@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { buildDriftReport } from '@/lib/dmc/drift'
+import { aggregateDmc } from '@/lib/dmc/generate'
+import { toLineItems } from '@/lib/dmc/line-items'
 import type { DriftSnapshotRow } from '@/lib/dmc/drift'
 import type { DmcAggregate, DmcGuardRow } from '@/lib/dmc/types'
 
@@ -187,5 +189,20 @@ describe('buildDriftReport', () => {
       ['g2', 'removed'],
       ['g3', 'added'],
     ])
+  })
+})
+
+describe('buildDriftReport — a guard who worked both shifts', () => {
+  const row = (work_date: string, shift: string) => ({
+    guard_id: 'g1', detachment_id: 'd1', work_date, shift, hours_rendered: 12, hours_worked: 12, status: 'present', is_extension: false,
+    employees: { guard_code: 'EWI-001', first_name: 'Juan', middle_name: 'D', last_name: 'Reyes', shift: 'DS' },
+  })
+
+  it('is not reported as changed when the hours did not move, whatever shift the saved line says', () => {
+    const current = aggregateDmc([row('2026-05-01', 'DS'), row('2026-05-02', 'NS')], ['2026-05-01', '2026-05-02'])
+    const saved = JSON.parse(JSON.stringify(toLineItems('doc', current.guards))) as DriftSnapshotRow[]
+    expect(buildDriftReport(saved, current).hasDrift).toBe(false)
+    // A line saved before DS/NS existed carries the first row's shift only.
+    expect(buildDriftReport(saved.map((r) => ({ ...r, shift: 'DS' })), current).hasDrift).toBe(false)
   })
 })

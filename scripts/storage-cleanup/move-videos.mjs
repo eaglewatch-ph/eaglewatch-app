@@ -1,5 +1,7 @@
 // scripts/storage-cleanup/move-videos.mjs
 //
+// DO NOT RE-RUN: the move is done, and this script does not know the `/media/<bucket>/<key>` app link form of a stored reference.
+//
 // One-time migration: move every file referenced by
 // sa_critical_incidents.video_urls from the `photos` bucket to the new
 // `videos` bucket, and rewrite the DB references.

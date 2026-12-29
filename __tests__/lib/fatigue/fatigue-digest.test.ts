@@ -28,18 +28,18 @@ describe('shortDatePHT', () => {
 })
 
 describe('fatigueLine', () => {
-  it('uses the shared streak wording and carries the caveat for an unfiled prior day', () => {
-    const line = fatigueLine(row({ streak: 18, evidence: 'filing_gap' }))
-    // "+" is the honest claim when the day before the run was never filed.
-    expect(line).toContain('18+ consecutive days')
-    expect(line).toContain('prior day unfiled')
+  it('uses the shared streak wording and dates the unfiled day off', () => {
+    const line = fatigueLine(row({ streak: 18, evidence: 'unfiled_off' }))
+    // 18 days ending Aug 18 began Aug 1: the day off that was not filed is Jul 31, and the count is exact.
+    expect(line).toContain('18 consecutive days · no duty Jul 31 (day off, not filed)')
+    expect(line).not.toContain('18+')
   })
 
   it('omits the caveat when the start is proven', () => {
     const line = fatigueLine(row({ streak: 18, evidence: 'rested' }))
     expect(line).toContain('18 consecutive days')
     expect(line).not.toContain('+ consecutive')
-    expect(line).not.toContain('prior day unfiled')
+    expect(line).not.toContain('not filed')
   })
 
   it('parses back into a structured digest row', () => {
@@ -117,6 +117,16 @@ describe('buildSupervisorFatigueDigests', () => {
       row({ guardId: 'b', detachmentId: 'd2' }),
     ])
     expect([...out.keys()].sort()).toEqual(['d1', 'd2'])
+  })
+
+  // Failure caught: a supervisor's digest wording a filed absence differently from a blank day, which gives the absence away.
+  it('words a filed absence, a blank day and a long break identically; the admin alert keeps the difference', () => {
+    const body = (evidence: FatigueRow['evidence']) => buildSupervisorFatigueDigests([row({ evidence })]).get('d1')!.body
+    expect(body('unfiled_off')).toBe(body('absent'))
+    expect(body('filing_gap')).toBe(body('absent'))
+    expect(body('after_break')).toBe(body('absent'))
+    expect(body('absent')).toContain('14 consecutive days · no duty Aug 4 — since')
+    expect(buildAdminFatigueAlert([fired({ evidence: 'unfiled_off' })])!.body).toContain('no duty Aug 4 (day off, not filed)')
   })
 
   it('splits urgent from watch, urgent first', () => {

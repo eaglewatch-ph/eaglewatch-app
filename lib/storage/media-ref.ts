@@ -7,10 +7,10 @@
 //   2. /media/<bucket>/<key>, and the same path behind http(s)://<host>
 //   3. a bare key (its bucket is the column's own default bucket)
 //
-// SQL's reader is public.storage_ref_candidates(text, text). It reads the text as stored, so any tidying done HERE (a trim, a decode) would
-// show an object the database clean-up cannot see is in use. The contract, tested on both sides with media-ref.fixture.json: whenever
-// parseMediaRef returns (bucket, key), storage_ref_candidates returns that same pair among its candidates. SQL may return more names (it
-// protects too much on purpose), never fewer.
+// SQL's reader is public.storage_ref_candidates(text, text). It reads the text as stored, and also as a browser would tidy it (which only
+// adds names). Nothing is tidied HERE: a trim or a decode could show an object the database clean-up does not see is in use. The contract,
+// tested on both sides with media-ref.fixture.json: whenever parseMediaRef returns (bucket, key), storage_ref_candidates returns that same
+// pair among its candidates. SQL may return more names (it protects too much on purpose), never fewer.
 
 export type MediaBucket = 'photos' | 'videos'
 

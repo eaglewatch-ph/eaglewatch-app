@@ -14,6 +14,11 @@
 //   7. QUERY / FRAGMENT: a link followed by ?... or #... keeps its photo (claim, pre-filter, retention eligible and mark).
 //   8. A bare videos path also keeps the photos object of the same key.
 //   9. A claim already open on an object that is now seen as referenced makes the migration refuse, changing nothing.
+//  10. The videos bucket's read-only pre-filter.
+//  11. BROWSER SPELLING: a link a browser tidies before asking for it (dot segments, backslash, tab, edge space, scheme) keeps its video and its
+//      selfie, and the tidied spelling is a fixed point.
+//  12. Two real sessions: a save that waits for the migration is read with the new reader; a busy table makes the migration give up.
+//  13. An open retention claim is judged by the retention rule: only one that is no longer due stops the migration.
 // PREDECESSOR RED: the same rows on the old bodies (the chain without the migration) must fail each of 1 to 5, 7 and 8.
 import fs from 'node:fs'
 import chain from './20270128100300-selfie-retention-mark-prefilter.mjs'
@@ -371,7 +376,7 @@ ${[FREE, GONE_HELD].map(heldClaim).join('\n')}
 `
 const srcMd5 = (fn) => `(SELECT md5(prosrc) FROM pg_proc WHERE proname = '${fn}' AND pronamespace = 'public'::regnamespace)`
 const refusedUnchanged = `
-${assert(`current_setting('arm.err') = '2 media_link_cleanup problem(s): claimed objects are still referenced'`, 'held claims: the migration must refuse, counting the two claimed objects that are still named')}
+${assert(`current_setting('arm.err') = '2 media_link_cleanup problem(s): claimed objects may no longer be removed'`, 'held claims: the migration must refuse, counting the two claimed objects that are still named')}
 ${assert(`${srcMd5('storage_ref_candidates')} = '77a06ad4f08bcb045e64285401a56540' AND ${srcMd5('get_orphan_storage_paths')} = 'a8adee8b5d9c563b6ee4a137ad9e2bed' AND ${srcMd5('storage_refs_among')} = 'f42ef9cc49ae6b42336d7867d17e25db' AND ${srcMd5('selfie_retention_eligible')} = '4f816b4c1a649690dcf460c8b5905502' AND ${srcMd5('selfie_retention_mark')} = 'f1905f4a17dfc5413a4c73987d936077'`, 'held claims: a refused migration must leave every function as it was')}
 ${assert(`NOT EXISTS (SELECT 1 FROM public.notification_registry WHERE key = 'storage.orphan_cleanup')`, 'held claims: a refused migration must not add the switch row')}
 `
@@ -379,6 +384,158 @@ const appliedOverClaims = `
 ${assert(`current_setting('arm.err') = 'NO ERROR'`, 'held claims: a claim on an unnamed or absent object must not stop the migration')}
 ${assert(`EXISTS (SELECT 1 FROM public.notification_registry WHERE key = 'storage.orphan_cleanup')`, 'held claims: the migration must have been applied')}
 `
+
+// ---- 11. a browser tidies an address before it asks for it -------------------------------------------------------------------------------------
+const BV = (n) => `incidents/video/u/${n}.mp4`
+const vpub = (rest) => `http://127.0.0.1:54321/storage/v1/object/public/videos/incidents/video/u/${rest}`
+const FINDING = [['the reported link', BV('v'), 'https://demo.supabase.co/storage/v1/object/public/videos/incidents/video/u/./v.mp4']]
+// [label, the object the browser asks for, the stored spelling]
+const SPELLINGS = [
+  ['dot segment', BV('dot'), vpub('./dot.mp4')],
+  ['encoded dot segment', BV('pct-dot'), vpub('%2E/pct-dot.mp4')],
+  ['parent segment', BV('parent'), vpub('x/../parent.mp4')],
+  ['backslash', BV('backslash'), 'http://127.0.0.1:54321/storage/v1/object/public/videos/incidents/video/u\\backslash.mp4'],
+  ['tab in the last segment', BV('tabbed'), vpub('tab\tbed.mp4')],
+  ['trailing space', BV('space'), `${vpub('space.mp4')} `],
+  ['scheme spelling', BV('scheme'), `HTTPS:/demo.supabase.co/storage/v1/object/public/videos/${BV('scheme')}`],
+]
+const OTHER_VIDEO = BV('other')
+const spellingSetup = (rows) => `
+${insObjs(...[...rows.map(([, name]) => name), OTHER_VIDEO].map((n) => obj(n, AGED, 'videos')))}
+${rows.map(([, , ref]) => `INSERT INTO public.sa_critical_incidents (video_urls) VALUES (${arr([ref])});`).join('\n')}
+`
+const spellingChecks = (rows) => `
+${asService}
+DO $x$ DECLARE bad text[] := ARRAY[]::text[]; BEGIN
+${rows.map(([label, name]) => `  IF NOT EXISTS (SELECT 1 FROM public.storage_refs_among('videos', ${arr([name])})) THEN bad := bad || ${q(label)}::text; END IF;`).join('\n')}
+  IF cardinality(bad) > 0 THEN RAISE EXCEPTION 'browser spelling: the reference scan misses: %', array_to_string(bad, ', '); END IF;
+  IF EXISTS (SELECT 1 FROM public.storage_refs_among('videos', ${arr([OTHER_VIDEO])})) THEN RAISE EXCEPTION 'browser spelling: a video nothing names is reported as referenced'; END IF;
+END $x$;
+DO $x$ DECLARE r text[]; BEGIN r := (SELECT coalesce(array_agg(name), ARRAY[]::text[]) FROM public.get_orphan_video_paths()); IF NOT (${sameSet('r', [OTHER_VIDEO])}) THEN RAISE EXCEPTION 'browser spelling: only the unnamed video may be listed: %', r; END IF; END $x$;
+${asPostgres}
+${claims(rows.map(([, name]) => name), [], 'browser spelling: a video the browser still asks for was claimed', 'videos')}
+${claims([OTHER_VIDEO], [OTHER_VIDEO], 'browser spelling: an unnamed video must be claimable', 'videos')}
+`
+// the tidy spelling is its own tidy form: a reference that needs tidying makes the function call itself exactly once, a tidy one never
+const DIRTY = [...FINDING, ...SPELLINGS].map(([, , ref]) => ref).concat(['x/../ y.jpg', 'x/..///demo.test/a.jpg', 'x/../HTTPS:/demo.test/a.jpg', '/a/b.jpg /.', 'a/b.jpg ?v=1'])
+const TIDY = ['a/b.jpg', app('a/b.jpg'), pub('a/b.jpg'), '/media/photos/a//b.jpg']
+const callsOf = `coalesce(pg_stat_get_xact_function_calls('public.storage_ref_candidates(text,text)'::regprocedure), 0)`
+const fixedPointChecks = `
+SET track_functions = 'all';
+DO $x$ DECLARE v text; n bigint; BEGIN
+  FOR v IN SELECT unnest(${arr([...DIRTY, ...TIDY])}) LOOP
+    n := ${callsOf};
+    PERFORM count(*) FROM public.storage_ref_candidates(v, 'photos');
+    n := ${callsOf} - n;
+    IF n <> (CASE WHEN v = ANY (${arr(TIDY)}) THEN 1 ELSE 2 END) THEN RAISE EXCEPTION 'browser spelling: [%] took % calls', v, n; END IF;
+  END LOOP;
+END $x$;
+`
+// the two retention scans skip on the last segment too
+const BG = (n) => G(`b-${n}`)
+const B_OLD = BG('old')
+const B_RECENT = BG('recent')
+const B_FOREIGN = BG('foreign')
+const spelledRetentionSetup = `
+${insObjs(...[B_OLD, B_RECENT, B_FOREIGN].map((n) => obj(n, "'2021-01-01T00:00:00Z'")))}
+INSERT INTO public.guard_soundoffs (photo_url, submitted_at) VALUES (${q(`${app(B_OLD)} `)}, '2022-03-04T05:06:07Z');
+INSERT INTO public.guard_soundoffs (photo_url, submitted_at) VALUES (${q(pub(B_RECENT))}, '2021-01-01T00:00:00Z'), (${q(pub(B_FOREIGN))}, '2021-01-01T00:00:00Z');
+INSERT INTO public.sa_soundoffs (photo_url, submitted_at) VALUES (${q(`${app(B_RECENT)} `)}, '2026-06-01T00:00:00Z');
+INSERT INTO public.guard_uirs (photo_url) VALUES (${q(app(B_FOREIGN).replace('/b-', '\\b-'))});
+`
+const spelledRetentionChecks = `
+${asService}
+DO $x$ DECLARE r text[]; BEGIN
+  r := (SELECT coalesce(array_agg(name), ARRAY[]::text[]) FROM public.selfie_retention_eligible(${arr([B_OLD, B_RECENT, B_FOREIGN])}, ${CUTOFF}));
+  IF NOT (${sameSet('r', [B_OLD])}) THEN RAISE EXCEPTION 'browser spelling retention: a recent or a foreign spelled link must protect the selfie: %', r; END IF;
+END $x$;
+${asPostgres}
+`
+const B_GONE = BG('gone')
+const B_STAMPED = [`${app(B_GONE)} `]
+const spelledMarkSetup = `
+INSERT INTO public.guard_soundoffs (photo_url) VALUES (${q(B_STAMPED[0])});
+INSERT INTO public.storage_retirements (bucket_id, name, purpose, state, run_id, removed_at) VALUES ('photos', ${q(B_GONE)}, 'retention', 'removed', '${RUN}', now());
+`
+const spelledMarkChecks = `
+${asService}
+SELECT public.selfie_retention_mark('${RUN}'::uuid);
+${asPostgres}
+DO $x$ DECLARE r text[]; BEGIN r := ${stampedRows}; IF NOT (${sameSet('r', B_STAMPED)}) THEN RAISE EXCEPTION 'browser spelling retention mark: the row naming the removed photo must be stamped: %', r; END IF; END $x$;
+`
+
+// ---- 12. writers while the migration runs, two real sessions ---------------------------------------------------------------------------------------
+const T_HELD = 'mlink/t/held.jpg'
+const T_LATE = `${pub(T_HELD)}?v=1`
+// session 2 saves once first (the old reader is then cached in it), signals s1, and writes when the migration holds every slot
+const lateWriter = {
+  payload: `${PRED}\n${insObjs(obj(T_HELD))}\n${heldClaim(T_HELD)}`,
+  race: {
+    s1: `DO $g$ DECLARE i int; BEGIN
+  FOR i IN 1..100 LOOP
+    PERFORM pg_stat_clear_snapshot();
+    IF EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 1 AND objid = 4242 AND granted) THEN RETURN; END IF;
+    PERFORM pg_sleep(0.1);
+  END LOOP;
+  RAISE EXCEPTION 'race setup: s2 never warmed up';
+END $g$;
+BEGIN;
+${MIG}
+RESET ROLE; DO $w$ DECLARE i int; BEGIN
+  FOR i IN 1..100 LOOP
+    PERFORM pg_stat_clear_snapshot();
+    IF EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.application_name = 'race_s2' AND a.wait_event_type = 'Lock' AND pg_backend_pid() = ANY (pg_blocking_pids(a.pid))) THEN RETURN; END IF;
+    PERFORM pg_sleep(0.1);
+  END LOOP;
+  RAISE EXCEPTION 'race did not happen: s2 never waited for the migration';
+END $w$;
+COMMIT;`,
+    s2: `${asAuth(1)}
+INSERT INTO public.guard_uirs (photo_url) SELECT ${q(app('mlink/t/warm.jpg'))} FROM generate_series(1, 8);
+SELECT pg_advisory_lock(4242);
+RESET ROLE; DO $g$ DECLARE i int; BEGIN
+  FOR i IN 1..100 LOOP
+    PERFORM pg_stat_clear_snapshot();
+    IF (SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 2 AND mode = 'ExclusiveLock' AND granted) >= 1024 THEN RETURN; END IF;
+    PERFORM pg_sleep(0.1);
+  END LOOP;
+  RAISE EXCEPTION 'race setup: s1 never held every slot';
+END $g$;
+${asAuth(1)}
+DO $x$ BEGIN INSERT INTO public.guard_uirs (photo_url) VALUES (${q(T_LATE)}); PERFORM set_config('arm.err', 'NO ERROR', false);
+EXCEPTION WHEN OTHERS THEN PERFORM set_config('arm.err', SQLSTATE, false); END $x$;
+RESET ROLE; INSERT INTO public.race_results SELECT 's2', current_setting('arm.err');`,
+  },
+  check: `${outcome('s2', 'EW410', 'late writer: a save that waited for the migration must be read with the new reader and refused')}
+${assert(`NOT EXISTS (SELECT 1 FROM public.guard_uirs WHERE photo_url = ${q(T_LATE)})`, 'late writer: the refused link must not be saved')}`,
+}
+// a writer holding one of the tables for longer than the retries: the migration gives up without waiting in its queue
+const busyTable = {
+  payload: PRED,
+  race: {
+    s1: `BEGIN; ${asAuth(1)} INSERT INTO public.guard_uirs (photo_url) VALUES (${q(app('mlink/t/busy.jpg'))}); ${raceWait} COMMIT;`,
+    s2: `${raceGate}
+${tryMig}
+INSERT INTO public.race_results SELECT 's2', current_setting('arm.err');`,
+  },
+  check: `${outcome('s2', '1 media_link_cleanup problem(s): the tables are busy, nothing changed, run it again', 'busy table: the migration must give up and say so')}
+${assert(`${srcMd5('storage_ref_candidates')} = '77a06ad4f08bcb045e64285401a56540' AND ${srcMd5('storage_refs_among')} = 'f42ef9cc49ae6b42336d7867d17e25db'`, 'busy table: a refused migration must leave every function as it was')}
+${assert(`NOT EXISTS (SELECT 1 FROM public.notification_registry WHERE key = 'storage.orphan_cleanup')`, 'busy table: a refused migration must not add the switch row')}`,
+}
+
+// ---- 13. an open retention claim is judged by the retention rule ------------------------------------------------------------------------------------
+// a selfie being retired is still named by its own sound-off, which is old enough; only one that is no longer due stops the migration
+const R_OWN = G('held-own')
+const R_FOREIGN = G('held-foreign')
+const retentionClaim = (name) => `INSERT INTO public.storage_retirements (bucket_id, name, purpose, state, run_id, claimed_at) VALUES ('photos', ${q(name)}, 'retention', 'claimed', '${RUN}', now() - interval '1 day');`
+const heldSelfie = (name, extra = '') => `
+${insObjs(obj(name, "'2021-01-01T00:00:00Z'"))}
+INSERT INTO public.guard_soundoffs (photo_url, submitted_at) VALUES (${q(pub(name))}, '2021-01-01T00:00:00Z');
+${extra}
+${retentionClaim(name)}
+`
+const HELD_REFUSAL = '1 media_link_cleanup problem(s): claimed objects may no longer be removed'
+const heldForeignSelfie = `${heldSelfie(R_OWN)}\n${heldSelfie(R_FOREIGN, `INSERT INTO public.guard_uirs (photo_url) VALUES (${q(app(R_FOREIGN))});`)}`
 
 // ---- 6. switch, guard, access log ----------------------------------------------------------------------------------------------------------------
 const SWITCH = `(SELECT enabled FROM public.notification_registry WHERE source = 'admin' AND key = 'storage.orphan_cleanup')`
@@ -432,17 +589,18 @@ const logOpen = mutate(LOG_MIG, 'REVOKE ALL ON public.media_access_log FROM PUBL
 
 // each widened pre-filter narrowed back to the percent sign alone (without the postcondition, which would refuse the changed body first)
 const noPost = MIG.slice(0, MIG.indexOf('-- ---- 6. postcondition'))
-const narrowed = (marks, times, label) => {
-  const parts = noPost.split(marks)
+const CLASS_FMT = String.raw`''[\x01-\x20%%?#\\]''`
+const CLASS_ROW = String.raw`'[\x01-\x20%?#\\]'`
+const narrowed = (ref, times, label) => {
+  const parts = noPost.split(`${ref} ~ ${CLASS_ROW}`)
   if (parts.length !== times + 1) throw new Error(`control ${label}: expected ${times} occurrences, found ${parts.length - 1}`)
-  return parts.join('')
+  return parts.join(`${ref} ~ '[%]'`)
 }
-const fmtMarks = (ref, arg) => `OR position(''?'' IN ${ref}) > 0 OR position(''#'' IN ${ref}) > 0 OR split_part(${ref}, ''/'', -1) IN (SELECT unnest(${arg}))`
-const rowMarks = (ref) => ` OR position('?' IN ${ref}) > 0 OR position('#' IN ${ref}) > 0`
-const narrowFmt = (ref, arg, label) => {
-  const from = fmtMarks(ref, arg)
-  return mutate(noPost, from, `OR split_part(${ref}, ''/'', -1) IN (SELECT unnest(${arg}))`, label)
+const narrowFmt = (ref, arg, label, to = `''[%%]''`) => {
+  const tail = ` OR split_part(${ref}, ''/'', -1) IN (SELECT unnest(${arg}))`
+  return mutate(noPost, `${ref} ~ ${CLASS_FMT}${tail}`, `${ref} ~ ${to}${tail}`, label)
 }
+const singlePass = mutate(noPost, 'EXIT WHEN v_clean = v_prev;', 'EXIT;', 'single-pass')
 
 const PREDARM = (name, rest) => ({ name: `PREDECESSOR red: ${name}`, payload: PRED, ...rest })
 
@@ -470,6 +628,15 @@ export default {
     { name: 'videos: anon and a signed-in role cannot run the video pre-filter', check: `${videoDenied(asAuth(1), 'authenticated')}\n${videoDenied(asAnon, 'anon')}`, expect: 'pass' },
     { name: 'held claims: a claimed object that is still named makes the migration refuse, nothing changed', payload: `${PRED}\n${heldNamed}\n${tryMig}`, check: refusedUnchanged, expect: 'pass' },
     { name: 'held claims: an unnamed or absent claimed object does not stop the migration', payload: `${PRED}\n${heldUnnamed}\n${tryMig}`, check: appliedOverClaims, expect: 'pass' },
+    { name: 'browser spelling: the reported link keeps its video', setup: spellingSetup(FINDING), check: spellingChecks(FINDING), expect: 'pass' },
+    { name: 'browser spelling: dot segments, backslash, tab, trailing space and scheme spelling keep their videos', setup: spellingSetup(SPELLINGS), check: spellingChecks(SPELLINGS), expect: 'pass' },
+    { name: 'browser spelling: the tidy form is a fixed point, the function calls itself once at most', check: fixedPointChecks, expect: 'pass' },
+    { name: 'browser spelling: retention eligible keeps a selfie a recent or a foreign row names that way', setup: spelledRetentionSetup, check: spelledRetentionChecks, expect: 'pass' },
+    { name: 'browser spelling: retention mark stamps the row', setup: spelledMarkSetup, check: spelledMarkChecks, expect: 'pass' },
+    { name: 'late writer: a save that waits for the migration is read with the new reader and refused EW410', ...lateWriter, expect: 'pass' },
+    { name: 'busy table: the migration raises and changes nothing', ...busyTable, expect: 'pass' },
+    { name: 'held retention claim: a selfie only its own old sound-off names does not stop the migration', payload: `${PRED}\n${heldSelfie(R_OWN)}\n${tryMig}`, check: appliedOverClaims, expect: 'pass' },
+    { name: 'held retention claim: a selfie another table names stops it, counting that one only', payload: `${PRED}\n${heldForeignSelfie}\n${tryMig}`, check: assert(`current_setting('arm.err') = '${HELD_REFUSAL}'`, 'held retention claim: exactly the selfie that is no longer due must be counted'), expect: 'pass' },
     { name: 're-apply is a no-op: the guard accepts this file own bodies and a switch turned off stays off', payload: `${NEW}\n${switchOff}\n${MIG}`, check: `${staysOff}\n${parityChecks}`, expect: 'pass' },
     { name: 'predecessor guard: a foreign storage_ref_candidates makes the migration raise and change nothing', payload: `${PRED}\n${foreignCandidates}\n${MIG}`, check: '', expectError: 'guard_media_link_cleanup: storage_ref_candidates is not the body' },
     { name: 'predecessor guard: a foreign get_orphan_storage_paths is refused', payload: `${PRED}\n${foreignOrphan}\n${MIG}`, check: '', expectError: 'guard_media_link_cleanup: get_orphan_storage_paths is not the body' },
@@ -496,8 +663,10 @@ export default {
     PREDARM('there is no video pre-filter', { setup: videoSetup, check: videoChecks, expectError: 'get_orphan_video_paths() does not exist' }),
     { name: 'CONTROL the reference scan without the ? and # condition never reads the row', payload: `${PRED}\n${narrowFmt('s.ref', '$3', 'among')}`, setup: querySetup, check: queryClaimChecks, expectError: 'query claim:' },
     { name: 'CONTROL the retention foreign scan without the ? and # condition', payload: `${PRED}\n${narrowFmt('s.ref', '$2', 'foreign')}`, setup: queryEligibleSetup, check: queryEligibleChecks, expectError: 'query retention:' },
-    { name: 'CONTROL the retention age scan without the ? and # condition', payload: `${PRED}\n${narrowed(rowMarks('u.photo_url'), 1, 'ages')}`, setup: queryEligibleSetup, check: queryEligibleChecks, expectError: 'query retention:' },
-    { name: 'CONTROL the retention mark without the ? and # condition', payload: `${PRED}\n${narrowed(rowMarks('t.photo_url'), 3, 'mark')}`, setup: queryMarkSetup, check: queryMarkChecks, expectError: 'query retention mark:' },
+    { name: 'CONTROL the retention age scan without the ? and # condition', payload: `${PRED}\n${narrowed('u.photo_url', 1, 'ages')}`, setup: queryEligibleSetup, check: queryEligibleChecks, expectError: 'query retention:' },
+    { name: 'CONTROL the retention mark without the ? and # condition', payload: `${PRED}\n${narrowed('t.photo_url', 3, 'mark')}`, setup: queryMarkSetup, check: queryMarkChecks, expectError: 'query retention mark:' },
+    { name: 'CONTROL the reference scan that skips a backslash, a tab or an edge space never reads the row', payload: `${PRED}\n${narrowFmt('s.ref', '$3', 'among-spelled', `''[%%?#]''`)}`, setup: spellingSetup(SPELLINGS), check: spellingChecks(SPELLINGS), expectError: 'browser spelling: the reference scan misses: backslash, tab in the last segment, trailing space' },
+    { name: 'CONTROL tidying only once does not reach a fixed point', payload: `${PRED}\n${singlePass}`, check: fixedPointChecks, expectError: 'browser spelling:' },
     { name: 'CONTROL a switch row that is overwritten on re-apply turns a switched-off job back on', payload: `${NEW}\n${switchOff}\n${switchOverwritten}`, check: staysOff, expectError: 're-apply: a switch the owner turned off must stay off' },
     { name: 'CONTROL the log migration without its REVOKE is refused by its own postcondition under the default privileges', payload: `${NEW}\n${openDefaults}\n${logOpen}`, check: '', expectError: 'holds a privilege on media_access_log' },
   ],

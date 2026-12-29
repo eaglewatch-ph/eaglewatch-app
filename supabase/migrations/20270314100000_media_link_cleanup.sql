@@ -7,27 +7,33 @@
 --   1. storage_ref_candidates (20261019121900, md5 77a06ad4f08bcb045e64285401a56540): a branch before the bare-key fallback,
 --      ^(?:https?://[^/]+)?/media/(photos|videos)/(.+)$ -> that bucket, the raw path, plus the percent-decoded path when it differs. In every branch
 --      but movement-documents, a path holding ? or # also yields the path cut before the first of them (raw and decoded). A bare key of a videos
---      column also yields every name under photos.
+--      column also yields every name under photos. A spelling a browser would tidy before asking for it also yields the names of the tidied one.
 --   2. get_orphan_storage_paths (20261019122000, md5 a8adee8b5d9c563b6ee4a137ad9e2bed): the `referenced` CTE also unions the paths behind
 --      /media/photos/ and the paths cut before ? or #, raw and decoded. The 46 arms are byte-identical. It can only return LESS than before.
+--      It does not read the tidied spellings: it is only a pre-filter, and the claim re-decides every name through storage_refs_among.
 --   3. storage_refs_among, selfie_retention_eligible (20261215100000) and selfie_retention_mark (20270128100300): the scan pre-filter also passes a
---      reference holding ? or #.
+--      reference holding ?, #, a backslash, a space or a control character.
 --      New: get_orphan_video_paths, the read-only pre-filter of the videos bucket (service_role only), so the clean-up also covers videos.
---   4. The migration refuses, changing nothing, while a claim is open on an object that is now seen as referenced.
+--   4. The migration refuses, changing nothing, while an orphan claim is open on an object that is now seen as referenced, while a retention claim
+--      is open on one that is no longer due, or while a registry table stays busy (about 5 seconds: run it again).
 --   5. The switch row ('admin', 'storage.orphan_cleanup') of the nightly clean-up job: seeded ON; a re-run keeps a switch that was turned off.
 --
 -- The reader changes are additive (candidates only grow) and safe with the code that is running when this is applied.
 --
 -- THE SCAN PRE-FILTER PROOF, RESTATED FOR THIS BODY OF storage_ref_candidates. storage_refs_among, selfie_retention_eligible and
--- selfie_retention_mark hand a reference to this function only when it holds a percent sign, a ? or a # OR its last path segment is the last
--- segment of a name looked up. That skips nothing the function could match:
---   * a reference containing a percent sign, a ? or a # always passes (the full function decides, decoded and cut names included);
---   * a reference without any of them: the function emits exactly ONE name (a bare key of a videos column emits that same name under videos and
---     photos), and in all four of its branches (storage URL, movement-documents prefix, app link, bare key) that name is a SUFFIX of the reference,
---     preceded by nothing or by a slash. The app link branch's name is the text right after the slash that ends /media/<bucket>/. A suffix that
---     starts at the string start or right after a slash has the same text after its last slash as the whole reference. So name = a looked-up name
---     implies last segment of the reference = last segment of that name.
--- THE PROOF HOLDS FOR THIS BODY OF public.storage_ref_candidates(text, text) (md5 f16a15dd093e26f4ce2619f3b3c1188e). Whoever changes it again must
+-- selfie_retention_mark hand a reference to this function only when it holds a percent sign, ?, #, a backslash or a character U+0001..U+0020
+-- OR its last path segment is the last segment of a name looked up. That skips nothing the function could match:
+--   * a reference holding one of those characters always passes (the full function decides, decoded, cut and tidied names included);
+--   * a reference holding none of them: all four branches (storage URL, movement-documents prefix, app link, bare key) emit ONE name (a bare key
+--     of a videos column emits that same name under videos and photos) that is a SUFFIX of the reference, preceded by nothing or by a slash. The
+--     app link branch's name is the text right after the slash that ends /media/<bucket>/. Such a suffix has the same text after its last slash
+--     as the whole reference;
+--   * and it may be tidied. With none of those characters (so no %2e either) tidying changes only the scheme and its slashes, a leading // and
+--     "." or ".." segments. A name read from the tidied text is a suffix of it, and the tidied text ends in the reference's own last segment,
+--     with two exceptions that name no object: a dot segment at the very end leaves a name that is empty or ends in a slash, and a scheme with no
+--     slash after it (http:x becomes http://x) leaves a bare web address.
+-- So a name = a looked-up name implies last segment of the reference = last segment of that name.
+-- THE PROOF HOLDS FOR THIS BODY OF public.storage_ref_candidates(text, text) (md5 effd927015a337dbec4988906413f14e). Whoever changes it again must
 -- re-prove the pre-filter first. The older files that pin md5 77a06ad4... run before this one in a replay; a later hand re-run of one of them refuses.
 --
 -- ONE transaction (SET LOCAL lock_timeout = '2s'). Section 0 is a predecessor guard: it raises, changing nothing, unless each rewritten function is the
@@ -42,11 +48,11 @@ DECLARE
   f record;
 BEGIN
   FOR f IN SELECT * FROM (VALUES
-    ('storage_ref_candidates', '77a06ad4f08bcb045e64285401a56540', 'f16a15dd093e26f4ce2619f3b3c1188e'),
+    ('storage_ref_candidates', '77a06ad4f08bcb045e64285401a56540', 'effd927015a337dbec4988906413f14e'),
     ('get_orphan_storage_paths', 'a8adee8b5d9c563b6ee4a137ad9e2bed', '4ee75506fb1ff635357588546da18fb3'),
-    ('storage_refs_among', 'f42ef9cc49ae6b42336d7867d17e25db', 'a7003d149947bb8f8a8d8bb63956bb2c'),
-    ('selfie_retention_eligible', '4f816b4c1a649690dcf460c8b5905502', '3686b7e5043a80818434431225400007'),
-    ('selfie_retention_mark', 'f1905f4a17dfc5413a4c73987d936077', 'a8d46fb9d32fbd72c6bbcdb7563acc71'),
+    ('storage_refs_among', 'f42ef9cc49ae6b42336d7867d17e25db', 'e5a1c57784a6ad2b6b496f267c0fae55'),
+    ('selfie_retention_eligible', '4f816b4c1a649690dcf460c8b5905502', '73ed7418b1937e6f633666dc0432b1e0'),
+    ('selfie_retention_mark', 'f1905f4a17dfc5413a4c73987d936077', '71a431bf071afe49cd8510ab97514178'),
     -- unchanged by this file
     ('storage_retire_claim', 'f33d63d49c45d2f6cbaf79a26623ace4', 'f33d63d49c45d2f6cbaf79a26623ace4')
   ) AS t(fn, pred, fresh) LOOP
@@ -122,6 +128,54 @@ BEGIN
       END IF;
     END IF;
   END IF;
+  -- 20270314100000: a browser tidies an address before it asks for it (tabs and line breaks, backslashes, query and fragment, edge spaces, the
+  -- scheme's spelling, "." and ".." segments), so the names of the tidied spelling count too. Tidied until it stops changing: the result is
+  -- its own tidy form, so the call below goes one level deep.
+  DECLARE
+    v_clean text := p_ref;
+    v_prev text;
+    v_head text;
+    v_segs text[];
+    v_kept text[];
+  BEGIN
+    LOOP
+      v_prev := v_clean;
+      v_clean := translate(v_clean, chr(9) || chr(10) || chr(13), '');
+      v_clean := replace(v_clean, '\', '/');
+      v_clean := split_part(split_part(v_clean, '?', 1), '#', 1);
+      v_clean := regexp_replace(v_clean, '^[\x01-\x20]+|[\x01-\x20]+$', '', 'g');
+      v_m := regexp_match(v_clean, '^(https?):/*(.*)$', 'i');
+      IF v_m IS NOT NULL THEN
+        v_clean := lower(v_m[1]) || '://' || v_m[2];
+      ELSIF v_clean LIKE '//%' THEN
+        v_clean := 'https://' || ltrim(v_clean, '/');
+      END IF;
+      IF v_clean ~* '(^|/)(\.|%2e){1,2}(/|$)' THEN
+        -- the host of an absolute address, or the root of a relative one, is never climbed past; empty segments stay
+        v_head := substring(v_clean FROM '^(?:https?://[^/]*)?/?');
+        v_segs := string_to_array(substr(v_clean, length(v_head) + 1), '/');
+        v_kept := ARRAY[]::text[];
+        FOR i IN 1 .. cardinality(v_segs) LOOP
+          IF v_segs[i] !~* '^(\.|%2e){1,2}$' THEN
+            v_kept := array_append(v_kept, v_segs[i]);
+            CONTINUE;
+          END IF;
+          IF v_segs[i] ~* '^(\.|%2e){2}$' THEN
+            v_kept := v_kept[1:cardinality(v_kept) - 1];
+          END IF;
+          -- as in a browser, a dot segment at the very end leaves a trailing slash
+          IF i = cardinality(v_segs) THEN
+            v_kept := array_append(v_kept, '');
+          END IF;
+        END LOOP;
+        v_clean := v_head || array_to_string(v_kept, '/');
+      END IF;
+      EXIT WHEN v_clean = v_prev;
+    END LOOP;
+    IF v_clean <> p_ref AND v_clean <> '' THEN
+      RETURN QUERY SELECT c.bucket_id, c.name FROM public.storage_ref_candidates(v_clean, p_default_bucket) c;
+    END IF;
+  END;
 END;
 $function$;
 
@@ -277,9 +331,9 @@ BEGIN
       v_sql := format('SELECT %1$I AS ref FROM public.%2$I WHERE %1$I IS NOT NULL', r.col, r.tbl);
     END IF;
     -- #1856: a reference is handed to storage_ref_candidates only when it holds a percent sign or shares its last segment with a name looked up
-    -- 20270314100000: a reference holding a query or fragment mark passes too (the name it holds ends before the mark)
+    -- 20270314100000: a reference holding ? # \ a space or a control character passes too (the name it holds may not end like the reference)
     EXECUTE format(
-      'SELECT array_agg(DISTINCT c.name) FROM (%s) s CROSS JOIN LATERAL public.storage_ref_candidates(s.ref, %L) c WHERE (position(''%%'' IN s.ref) > 0 OR position(''?'' IN s.ref) > 0 OR position(''#'' IN s.ref) > 0 OR split_part(s.ref, ''/'', -1) IN (SELECT unnest($3))) AND c.bucket_id = $1 AND c.name = ANY ($2)',
+      'SELECT array_agg(DISTINCT c.name) FROM (%s) s CROSS JOIN LATERAL public.storage_ref_candidates(s.ref, %L) c WHERE (s.ref ~ ''[\x01-\x20%%?#\\]'' OR split_part(s.ref, ''/'', -1) IN (SELECT unnest($3))) AND c.bucket_id = $1 AND c.name = ANY ($2)',
       v_sql, r.bucket)
       INTO v_part USING p_bucket, v_all, v_segs;
     IF v_part IS NOT NULL THEN
@@ -340,9 +394,9 @@ BEGIN
       v_sql := format('SELECT %1$I AS ref FROM public.%2$I WHERE %1$I IS NOT NULL', r.col, r.tbl);
     END IF;
     -- #1856: pre-filter, same rule as storage_refs_among
-    -- 20270314100000: a reference holding a query or fragment mark passes too (the name it holds ends before the mark)
+    -- 20270314100000: a reference holding ? # \ a space or a control character passes too (the name it holds may not end like the reference)
     EXECUTE format(
-      'SELECT array_agg(DISTINCT CASE WHEN c.name LIKE ''%%.thumb.jpg'' THEN left(c.name, -10) ELSE c.name END) FROM (%s) s CROSS JOIN LATERAL public.storage_ref_candidates(s.ref, %L) c WHERE (position(''%%'' IN s.ref) > 0 OR position(''?'' IN s.ref) > 0 OR position(''#'' IN s.ref) > 0 OR split_part(s.ref, ''/'', -1) IN (SELECT unnest($2))) AND c.bucket_id = ''photos'' AND c.name = ANY ($1)',
+      'SELECT array_agg(DISTINCT CASE WHEN c.name LIKE ''%%.thumb.jpg'' THEN left(c.name, -10) ELSE c.name END) FROM (%s) s CROSS JOIN LATERAL public.storage_ref_candidates(s.ref, %L) c WHERE (s.ref ~ ''[\x01-\x20%%?#\\]'' OR split_part(s.ref, ''/'', -1) IN (SELECT unnest($2))) AND c.bucket_id = ''photos'' AND c.name = ANY ($1)',
       v_sql, r.bucket)
       INTO v_part USING v_match, v_segs;
     IF v_part IS NOT NULL THEN
@@ -358,7 +412,7 @@ BEGIN
     -- (a row naming the thumbnail <k>.thumb.jpg counts for <k>, the pair's base)
     SELECT CASE WHEN c.name LIKE '%.thumb.jpg' THEN left(c.name, -10) ELSE c.name END AS base, max(coalesce(s.age, 'infinity'::timestamptz)) AS age
       FROM (
-        -- #1856: pre-filter over the union of the three tables (a percent sign, or the last segment of a name matched)
+        -- #1856: pre-filter over the union of the three tables (a character of the class below, or the last segment of a name matched)
         SELECT u.photo_url, u.age FROM (
           SELECT g.photo_url, g.submitted_at AS age FROM public.guard_soundoffs g WHERE g.photo_url IS NOT NULL
           UNION ALL
@@ -366,8 +420,8 @@ BEGIN
           UNION ALL
           SELECT d.photo_url, GREATEST(d.sounded_off_at, d.created_at) FROM public.deployment_soundoffs d WHERE d.photo_url IS NOT NULL
         ) u
-         -- 20270314100000: a reference holding a query or fragment mark passes too (the name it holds ends before the mark)
-         WHERE position('%' IN u.photo_url) > 0 OR position('?' IN u.photo_url) > 0 OR position('#' IN u.photo_url) > 0 OR split_part(u.photo_url, '/', -1) IN (SELECT unnest(v_segs))
+         -- 20270314100000: a reference holding ? # \ a space or a control character passes too (the name it holds may not end like the reference)
+         WHERE u.photo_url ~ '[\x01-\x20%?#\\]' OR split_part(u.photo_url, '/', -1) IN (SELECT unnest(v_segs))
       ) s
      CROSS JOIN LATERAL public.storage_ref_candidates(s.photo_url, 'photos') c
      WHERE c.bucket_id = 'photos' AND c.name = ANY (v_match)
@@ -427,20 +481,20 @@ BEGIN
            AND NOT EXISTS (SELECT 1 FROM public.storage_retirements sr WHERE sr.bucket_id = 'photos' AND sr.name = left(t, -10))) q;
     -- #2297: the last path segment of every name stamped on, for the scan pre-filter below. Never test v_segs with a plain array-membership operator, see the header.
     SELECT coalesce(array_agg(DISTINCT split_part(m, '/', -1)), ARRAY[]::text[]) INTO v_segs FROM unnest(v_omatch) AS m;
-    -- 20270314100000: a reference holding a query or fragment mark passes too (the name it holds ends before the mark)
+    -- 20270314100000: a reference holding ? # \ a space or a control character passes too (the name it holds may not end like the reference)
     UPDATE public.guard_soundoffs t SET photo_lost_at = now(), photo_lost_reason = 'retention'
      WHERE t.photo_lost_at IS NULL AND t.photo_url IS NOT NULL
-       AND (position('%' IN t.photo_url) > 0 OR position('?' IN t.photo_url) > 0 OR position('#' IN t.photo_url) > 0 OR split_part(t.photo_url, '/', -1) IN (SELECT unnest(v_segs)))
+       AND (t.photo_url ~ '[\x01-\x20%?#\\]' OR split_part(t.photo_url, '/', -1) IN (SELECT unnest(v_segs)))
        AND EXISTS (SELECT 1 FROM public.storage_ref_candidates(t.photo_url, 'photos') c WHERE c.bucket_id = 'photos' AND c.name = ANY (v_omatch));
     GET DIAGNOSTICS v_g = ROW_COUNT;
     UPDATE public.sa_soundoffs t SET photo_lost_at = now(), photo_lost_reason = 'retention'
      WHERE t.photo_lost_at IS NULL AND t.photo_url IS NOT NULL
-       AND (position('%' IN t.photo_url) > 0 OR position('?' IN t.photo_url) > 0 OR position('#' IN t.photo_url) > 0 OR split_part(t.photo_url, '/', -1) IN (SELECT unnest(v_segs)))
+       AND (t.photo_url ~ '[\x01-\x20%?#\\]' OR split_part(t.photo_url, '/', -1) IN (SELECT unnest(v_segs)))
        AND EXISTS (SELECT 1 FROM public.storage_ref_candidates(t.photo_url, 'photos') c WHERE c.bucket_id = 'photos' AND c.name = ANY (v_omatch));
     GET DIAGNOSTICS v_s = ROW_COUNT;
     UPDATE public.deployment_soundoffs t SET photo_lost_at = now(), photo_lost_reason = 'retention'
      WHERE t.photo_lost_at IS NULL AND t.photo_url IS NOT NULL
-       AND (position('%' IN t.photo_url) > 0 OR position('?' IN t.photo_url) > 0 OR position('#' IN t.photo_url) > 0 OR split_part(t.photo_url, '/', -1) IN (SELECT unnest(v_segs)))
+       AND (t.photo_url ~ '[\x01-\x20%?#\\]' OR split_part(t.photo_url, '/', -1) IN (SELECT unnest(v_segs)))
        AND EXISTS (SELECT 1 FROM public.storage_ref_candidates(t.photo_url, 'photos') c WHERE c.bucket_id = 'photos' AND c.name = ANY (v_omatch));
     GET DIAGNOSTICS v_d = ROW_COUNT;
   END IF;
@@ -456,22 +510,45 @@ GRANT EXECUTE ON FUNCTION public.selfie_retention_mark(uuid) TO service_role;
 
 -- ---- 4. claims taken before this file ---------------------------------------------------------------------------------------------
 -- The recovery sweep removes a claimed object with no second look, so no claim may be open on an object the new readers see as referenced.
--- Every slot lock first (waits for claims and writes in flight, holds off new ones until commit; 1024 is what one claim may hold), then read.
+-- Tables first, then every slot (1024 is what one claim may hold), the order a writer takes them. The table locks wait out each writer that read with
+-- the old reader and hold off new ones until commit; NOWAIT with a retry, so no save queues behind this file and no wait cycle forms. The slots do
+-- the same for claims. An orphan claim must name nothing referenced; a retention claim (its own sound-off names it) must still be due.
 DO $claims_media_link_cleanup$
 DECLARE
   v_held integer;
+  v_tables text;
 BEGIN
+  SELECT string_agg(format('public.%I', t.tbl), ', ' ORDER BY t.tbl) INTO v_tables
+    FROM (SELECT DISTINCT a.tbl FROM public.storage_reference_arms() a) t;
+  FOR attempt IN 1..50 LOOP
+    BEGIN
+      EXECUTE 'LOCK TABLE ' || v_tables || ' IN SHARE ROW EXCLUSIVE MODE NOWAIT';
+      EXIT;
+    EXCEPTION WHEN lock_not_available THEN
+      -- leaving the sub-block gives back the locks it did take
+      IF attempt = 50 THEN
+        RAISE EXCEPTION '% media_link_cleanup problem(s): the tables are busy, nothing changed, run it again', 1;
+      END IF;
+    END;
+    PERFORM pg_sleep(0.1);
+  END LOOP;
   FOR s IN 0..1023 LOOP
     PERFORM pg_advisory_xact_lock(public.storage_ref_lock_ns(), s);
   END LOOP;
   SELECT count(*) INTO v_held
-    FROM (SELECT r.bucket_id, array_agg(r.name) AS names
+    FROM (SELECT r.bucket_id, r.purpose, array_agg(r.name) AS names
             FROM public.storage_retirements r
            WHERE r.state = 'claimed' AND EXISTS (SELECT 1 FROM storage.objects o WHERE o.bucket_id = r.bucket_id AND o.name = r.name)
-           GROUP BY r.bucket_id) c
-   CROSS JOIN LATERAL public.storage_refs_among(c.bucket_id, c.names) AS referenced;
+           GROUP BY r.bucket_id, r.purpose) c
+   CROSS JOIN LATERAL (
+     SELECT x AS name FROM public.storage_refs_among(c.bucket_id, c.names) AS x WHERE c.purpose = 'orphan'
+     UNION ALL
+     SELECT n FROM unnest(c.names) AS n
+      WHERE c.purpose = 'retention'
+        AND n NOT IN (SELECT e.name FROM public.selfie_retention_eligible(c.names, public.selfie_retention_cutoff(now(), 3)) e)
+   ) AS held;
   IF v_held > 0 THEN
-    RAISE EXCEPTION '% media_link_cleanup problem(s): claimed objects are still referenced', v_held;
+    RAISE EXCEPTION '% media_link_cleanup problem(s): claimed objects may no longer be removed', v_held;
   END IF;
 END
 $claims_media_link_cleanup$;
@@ -501,7 +578,7 @@ BEGIN
          'get_orphan_video_paths')) <> 6 THEN
     problems := problems || 'a rewritten function has more than one overload'::text;
   END IF;
-  IF (SELECT md5(prosrc) FROM pg_proc WHERE oid = v_cand) <> 'f16a15dd093e26f4ce2619f3b3c1188e' THEN
+  IF (SELECT md5(prosrc) FROM pg_proc WHERE oid = v_cand) <> 'effd927015a337dbec4988906413f14e' THEN
     problems := problems || 'storage_ref_candidates prosrc md5 is not the one this file writes'::text;
   END IF;
   IF (SELECT md5(prosrc) FROM pg_proc WHERE oid = v_orphan) <> '4ee75506fb1ff635357588546da18fb3' THEN
@@ -516,9 +593,9 @@ BEGIN
     problems := problems || 'get_orphan_storage_paths is not VOLATILE SECURITY DEFINER with exactly search_path=public, pg_temp'::text;
   END IF;
   FOR f IN SELECT * FROM (VALUES
-    ('public.storage_refs_among(text,text[])'::regprocedure, 's', 'a7003d149947bb8f8a8d8bb63956bb2c'),
-    ('public.selfie_retention_eligible(text[],timestamptz)'::regprocedure, 's', '3686b7e5043a80818434431225400007'),
-    ('public.selfie_retention_mark(uuid)'::regprocedure, 'v', 'a8d46fb9d32fbd72c6bbcdb7563acc71')
+    ('public.storage_refs_among(text,text[])'::regprocedure, 's', 'e5a1c57784a6ad2b6b496f267c0fae55'),
+    ('public.selfie_retention_eligible(text[],timestamptz)'::regprocedure, 's', '73ed7418b1937e6f633666dc0432b1e0'),
+    ('public.selfie_retention_mark(uuid)'::regprocedure, 'v', '71a431bf071afe49cd8510ab97514178')
   , ('public.get_orphan_video_paths(integer)'::regprocedure, 's', '5c072266cbda3fd26079ea9f48f721a1')
   ) AS t(o, vol, want_md5) LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = f.o AND p.prosecdef AND p.provolatile::text = f.vol AND p.proconfig = ARRAY['search_path=public, pg_temp']) THEN

@@ -1,7 +1,7 @@
 'use client'
 // components/store-shifts/ToFixPanel.tsx
 //
-// "To fix: N stores" near the top of both store-shifts dashboards: the data-quality items grouped by the next step
+// "To fix: N stores" at the top of both store-shifts dashboards: the data-quality items grouped by the next step
 // (lib/store-shifts/to-fix.ts). Its filters are local state and never touch the store list's URL filters; counts and
 // bulk buttons follow them. The fill dialog is CONTROLLED from here and sits at one fixed position, so the persistent
 // Undo survives the refresh after a full fill (same pattern as WindowCoverageNote). Do not add role="note": the
@@ -33,7 +33,7 @@ import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 
 /** Rows a step shows before "Show all". Print shows every row. */
-const ROWS_SHOWN = 10
+const ROWS_SHOWN = 5
 /** Under this share of sound-offs at the suggested start, the match is flagged. */
 const LOW_MATCH_PCT = 75
 
@@ -148,21 +148,25 @@ export default function ToFixPanel({
     const sg = row.suggestion
     if (!sg?.missing[item.shift]) return problemLine(item) // half-typed: nothing to suggest for this shift
     const evidence = sg.evidence[item.shift]
-    const window = sg[item.shift]
+    const times = sg[item.shift]
     const noSoundoffs = evidence?.starts === 0
     const pct = evidence?.startShare == null ? null : Math.round(evidence.startShare * 100)
     const count = evidence && evidence.starts < SOME_MIN_STARTS ? ` (${evidence.starts} sound-off${evidence.starts === 1 ? '' : 's'})` : ''
     return (
       <div key={item.shift} className="flex flex-wrap items-center gap-2 text-sm">
-        {!dayOnly && <span className="font-medium">{item.shift === 'day' ? 'Day' : 'Night'}</span>}
+        {!dayOnly && <span className="font-medium md:w-12">{item.shift === 'day' ? 'Day' : 'Night'}</span>}
         {noSoundoffs ? (
-          <span className="text-muted-foreground">{sg.asked?.[item.shift] ? 'Asked this week' : `No sound-offs in ${EVIDENCE_LOOKBACK_DAYS} days`}</span>
+          <span className="text-muted-foreground md:w-48">{sg.asked?.[item.shift] ? 'Asked this week' : `No sound-offs in ${EVIDENCE_LOOKBACK_DAYS} days`}</span>
         ) : (
           <>
-            {window && <span className="tabular-nums">{window.start}–{window.end}</span>}
-            {pct != null && (pct < LOW_MATCH_PCT
-              ? <StatusChip tone="warning" icon="attention">{`${pct}% match${count}`}</StatusChip>
-              : <span className="text-muted-foreground">{`${pct}% match${count}`}</span>)}
+            {times && <span className="tabular-nums md:w-24">{times.start}–{times.end}</span>}
+            {pct != null && (
+              <span className="md:w-48">
+                {pct < LOW_MATCH_PCT
+                  ? <StatusChip tone="warning" icon="attention">{`${pct}% match${count}`}</StatusChip>
+                  : <span className="text-muted-foreground">{`${pct}% match${count}`}</span>}
+              </span>
+            )}
           </>
         )}
         {fixButton(item, noSoundoffs ? 'Ask' : 'Set times')}
@@ -255,7 +259,7 @@ export default function ToFixPanel({
                   ))}
                 </ul>
                 {rows.length > ROWS_SHOWN && !all && (
-                  <Button type="button" variant="outline" size="sm" className={cn(TAP_MD, 'print:hidden')} onClick={() => setShowAll((prev) => new Set(prev).add(step))}>
+                  <Button type="button" variant="outline" size="sm" className={cn(TAP_MD, 'mt-3 print:hidden')} onClick={() => setShowAll((prev) => new Set(prev).add(step))}>
                     Show all {rows.length}
                   </Button>
                 )}

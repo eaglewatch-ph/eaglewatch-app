@@ -255,9 +255,9 @@ function useRunUndo(ctl: BackfillController) {
       const owed = noteServerReached()
       if ('ok' in res && res.ok) {
         if (res.skipped > 0) {
-          toast.warning(`Undone ${res.applied} site(s); ${res.skipped} skipped — changed since`)
+          toast.warning(`Undone ${res.applied} store(s); ${res.skipped} skipped — changed since`)
         } else {
-          toast.success(`Undone — restored ${res.applied} site${res.applied === 1 ? '' : 's'}`)
+          toast.success(`Undone — restored ${res.applied} store${res.applied === 1 ? '' : 's'}`)
         }
         ctl.setUndo(null)
         // Awaited inside the transition: `undoPending` (the dialog's `busy`, Apply included) holds until the refreshed sites land.
@@ -430,7 +430,7 @@ export default function BackfillWindowsDialog({ sites: allSites, dayOnly, trigge
           // R12: nothing written is never a success — no Undo of its own, but the list still refreshes.
           // The stored token from an EARLIER apply is left alone: this one wrote nothing to undo.
           toast.error(
-            `Nothing filled — ${res.skipped} site(s) already had shift times or changed since${failedCount ? `, ${failedCount} failed` : ''}. Reload to see the current list.`,
+            `Nothing filled — ${res.skipped} store(s) already had shift times or changed since${failedCount ? `, ${failedCount} failed` : ''}. Reload to see the current list.`,
           )
         } else {
           const msg = `Filled ${res.applied}, skipped ${res.skipped}${failedCount ? `, ${failedCount} failed` : ''}`
@@ -562,7 +562,7 @@ export default function BackfillWindowsDialog({ sites: allSites, dayOnly, trigge
 
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
-                    <div className="flex flex-wrap gap-2" role="group" aria-label="Filter sites">
+                    <div className="flex flex-wrap gap-2" role="group" aria-label="Filter stores">
                       {([
                         ['all', 'All'],
                         ['strong', 'Strong evidence'],
@@ -585,7 +585,7 @@ export default function BackfillWindowsDialog({ sites: allSites, dayOnly, trigge
                     {clientKey ? <AskSasButton client={clientKey} targets={askTargets} alreadyAsked={distinctStores(askedPairs)} onRefreshNeeded={() => { refreshOnClose.current = true }} /> : null}
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="text-sm font-medium">Sites ({sites.length})</span>
+                    <span className="text-sm font-medium">Stores ({sites.length})</span>
                     <div className="flex gap-3 text-xs">
                       <button type="button" className={cn(TAP_MD, 'text-blue-600 hover:underline')} onClick={selectAll}>Select all</button>
                       <button type="button" className={cn(TAP_MD, 'text-blue-600 hover:underline')} onClick={selectNone}>Select none</button>
@@ -612,7 +612,7 @@ export default function BackfillWindowsDialog({ sites: allSites, dayOnly, trigge
                 <p className="text-xs text-gray-500">
                   {hiddenSelected > 0
                     ? `${selectedCount} selected (${hiddenSelected} hidden by filter)`
-                    : `Will fill ${selectedCount} selected site${selectedCount === 1 ? '' : 's'}.`}
+                    : `Will fill ${selectedCount} selected store${selectedCount === 1 ? '' : 's'}.`}
                 </p>
                 {blockedCount > 0 ? (
                   <p className="text-xs text-red-600">
@@ -663,7 +663,7 @@ export default function BackfillWindowsDialog({ sites: allSites, dayOnly, trigge
                     {!dayOnly && uniformWindow.nsStart && uniformWindow.nsEnd ? (
                       <>{uniformWindow.dsStart && uniformWindow.dsEnd ? ' and' : ''} night shift times <strong>{uniformWindow.nsStart}–{uniformWindow.nsEnd}</strong></>
                     ) : null}
-                    {' '}to <strong>{selectedCount}</strong> site{selectedCount === 1 ? '' : 's'}.
+                    {' '}to <strong>{selectedCount}</strong> store{selectedCount === 1 ? '' : 's'}.
                   </p>
                 ) : null}
                 {summary.dayOnlyFills > 0 ? (

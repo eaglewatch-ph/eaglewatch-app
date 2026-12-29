@@ -639,6 +639,14 @@ export default function PsStoreShiftsClient({
         </Button>
       </div>
 
+      <ToFixPanel
+        dq={dq} fixContext={fixContext} dayOnly={PS_CONFIG.dayOnly} clientKey="ps"
+        scheduledHours={agg.manHoursTotal} authorizedHours={agg.authManHoursTotal}
+        canEditMasterLists={canEditMasterLists} canEditClients={canEditClients} canViewDetachments={canViewDetachments}
+        manpowerHref={`${BASE}/manpower`} manhourHref={(d) => mhd({ det: d.detId, shift: d.shift })}
+        renderSa={(refs) => renderSaNames(refs)}
+      />
+
       <DateRangeBar from={trend.range.from} to={trend.range.to} today={trend.today} earliest={trend.earliest} adjusted={trend.adjusted} clampedToEarliest={trend.clampedToEarliest} />
       <ShiftTrendCard trend={trend} views={PS_TREND_VIEWS} regionOrder={PS_CONFIG.regions} combinedLabel="All areas" />
       <h2 className="pt-2 text-sm font-semibold text-gray-900">Live roster — today ({formatShortDatePHT(trend.today)})</h2>
@@ -665,14 +673,6 @@ export default function PsStoreShiftsClient({
           {...tile('vacancies')}
         />
       </div>
-
-      <ToFixPanel
-        dq={dq} fixContext={fixContext} dayOnly={PS_CONFIG.dayOnly} clientKey="ps"
-        scheduledHours={agg.manHoursTotal} authorizedHours={agg.authManHoursTotal}
-        canEditMasterLists={canEditMasterLists} canEditClients={canEditClients} canViewDetachments={canViewDetachments}
-        manpowerHref={`${BASE}/manpower`} manhourHref={(d) => mhd({ det: d.detId, shift: d.shift })}
-        renderSa={(refs) => renderSaNames(refs)}
-      />
 
       {/* Reliever-shortfall headline — the "N guards short" insight (spec §2) */}
       <div className={`flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border p-3 text-sm ${staffingGap > 0 ? 'border-red-200 bg-red-50/60' : 'border-emerald-200 bg-emerald-50/60'}`}>

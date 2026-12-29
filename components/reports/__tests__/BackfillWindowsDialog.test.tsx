@@ -138,7 +138,7 @@ describe('BackfillWindowsDialog — evidence-prefilled', () => {
     render(<BackfillWindowsDialog dayOnly sites={dayOnlySites} />)
     await userEvent.click(screen.getByRole('button', { name: 'Fill shift times' }))
     expect(screen.queryByText(/McDo Gapan/)).toBeNull()
-    expect(screen.getByText('Sites (1)')).toBeTruthy()
+    expect(screen.getByText('Stores (1)')).toBeTruthy()
     expect((screen.getByRole('button', { name: /Review/ }) as HTMLButtonElement).disabled).toBe(false)
     await userEvent.click(screen.getByRole('button', { name: /Review/ }))
     await userEvent.click(screen.getByRole('button', { name: /Apply/ }))
@@ -150,7 +150,7 @@ describe('BackfillWindowsDialog — evidence-prefilled', () => {
     render(<BackfillWindowsDialog dayOnly={false} sites={[half, SITES[0]]} />)
     await userEvent.click(screen.getByRole('button', { name: 'Fill shift times' }))
     expect(screen.queryByText(/Half Store/)).toBeNull()
-    expect(screen.getByText('Sites (1)')).toBeTruthy()
+    expect(screen.getByText('Stores (1)')).toBeTruthy()
   })
 
   it('renders no trigger when every site is unfillable', () => {
@@ -169,7 +169,7 @@ describe('BackfillWindowsDialog — result handling (R12)', () => {
     expect(toastApi.warning).not.toHaveBeenCalled()
     expect(toastApi.error).toHaveBeenCalledTimes(1)
     const [msg, opts] = toastApi.error.mock.calls[0]
-    expect(msg).toBe('Nothing filled — 2 site(s) already had shift times or changed since, 1 failed. Reload to see the current list.')
+    expect(msg).toBe('Nothing filled — 2 store(s) already had shift times or changed since, 1 failed. Reload to see the current list.')
     expect(opts).toBeUndefined()
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
   })
@@ -196,7 +196,7 @@ describe('BackfillWindowsDialog — result handling (R12)', () => {
     render(<BackfillWindowsDialog dayOnly={false} sites={SITES} />)
     await openReviewApply()
     toastApi.success.mock.calls[0][1].action.onClick()
-    await vi.waitFor(() => expect(toastApi.warning).toHaveBeenCalledWith('Undone 1 site(s); 1 skipped — changed since'))
+    await vi.waitFor(() => expect(toastApi.warning).toHaveBeenCalledWith('Undone 1 store(s); 1 skipped — changed since'))
   })
 
   it('a failed backfill shows the error and does not refresh', async () => {
@@ -319,7 +319,7 @@ describe('BackfillWindowsDialog — evidence ranking', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Select all' }))
     await userEvent.click(screen.getByRole('button', { name: /^All/ }))
     expect([checkbox('strong').checked, checkbox('some').checked, checkbox('few').checked, checkbox('none').checked]).toEqual([true, true, true, true])
-    expect(sitesText()).toBe('Will fill 4 selected sites.')
+    expect(sitesText()).toBe('Will fill 4 selected stores.')
   })
 
   it('Select all under a chip never ticks a hidden row', async () => {
@@ -342,7 +342,7 @@ describe('BackfillWindowsDialog — evidence ranking', () => {
     expect(sitesText()).toBe('1 selected (1 hidden by filter)')
     await userEvent.click(screen.getByRole('button', { name: /^All/ }))
     expect([checkbox('strong').checked, checkbox('some').checked, checkbox('few').checked]).toEqual([false, false, true])
-    expect(sitesText()).toBe('Will fill 1 selected site.')
+    expect(sitesText()).toBe('Will fill 1 selected store.')
   })
 
   it('chip labels carry the counts', async () => {
@@ -496,7 +496,7 @@ describe('BackfillWindowsDialog — opening', () => {
     expect(screen.getByRole('button', { name: 'Strong evidence (2)' }).getAttribute('aria-pressed')).toBe('true')
     expect((screen.getByRole('checkbox', { name: /McDo Gapan/ }) as HTMLInputElement).checked).toBe(true)
     expect((screen.getByRole('checkbox', { name: /NLEX/ }) as HTMLInputElement).checked).toBe(false)
-    expect(screen.getByText('Will fill 1 selected site.')).toBeTruthy()
+    expect(screen.getByText('Will fill 1 selected store.')).toBeTruthy()
   })
 })
 
@@ -529,7 +529,7 @@ describe('BackfillWindowsDialog — Ask SAs', () => {
     expect(checkbox('none').checked).toBe(false)
     expect(checkbox('none2').checked).toBe(false)
     expect(screen.getByRole('button', { name: 'Ask SAs about 2 stores with no sound-offs' })).toBeTruthy()
-    expect(screen.getByRole('group', { name: 'Filter sites' }).parentElement).toContainElement(askBtn())
+    expect(screen.getByRole('group', { name: 'Filter stores' }).parentElement).toContainElement(askBtn())
   })
 
   it('ticking, unticking or filtering by chip does not change who is asked', async () => {

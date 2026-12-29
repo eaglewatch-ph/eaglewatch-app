@@ -663,6 +663,14 @@ export default function StoreShiftsClient({
         </Button>
       </div>
 
+      <ToFixPanel
+        dq={dq} fixContext={fixContext} dayOnly={MCDO_CONFIG.dayOnly} clientKey="mcdo"
+        scheduledHours={agg.manHoursTotal} authorizedHours={agg.authManHoursTotal}
+        canEditMasterLists={canEditMasterLists} canEditClients={canEditClients} canViewDetachments={canViewDetachments}
+        manpowerHref={`${BASE}/manpower`} manhourHref={(d) => mhd({ det: d.detId, shift: d.shift })}
+        renderSa={(refs) => renderSaNames(refs)}
+      />
+
       <DateRangeBar from={trend.range.from} to={trend.range.to} today={trend.today} earliest={trend.earliest} adjusted={trend.adjusted} clampedToEarliest={trend.clampedToEarliest} />
       <ShiftTrendCard trend={trend} views={MCDO_TREND_VIEWS} regionOrder={MCDO_CONFIG.regions} regionLabel={MCDO_CONFIG.regionLabel} />
       <h2 className="pt-2 text-sm font-semibold text-gray-900">Live roster — today ({formatShortDatePHT(trend.today)})</h2>
@@ -677,14 +685,6 @@ export default function StoreShiftsClient({
         <StatTile icon={Users} label="Net relievers" value={fmt1(agg.relieverTotal)} sub="required" tone="amber" {...tile('netRelievers')} />
         <StatTile icon={AlertTriangle} label="Vacancies" value={agg.vacancies} sub={`${agg.slotsTotal - agg.vacancies}/${agg.slotsTotal} posts filled`} tone={agg.vacancies > 0 ? 'red' : 'green'} {...tile('vacancies')} />
       </div>
-
-      <ToFixPanel
-        dq={dq} fixContext={fixContext} dayOnly={MCDO_CONFIG.dayOnly} clientKey="mcdo"
-        scheduledHours={agg.manHoursTotal} authorizedHours={agg.authManHoursTotal}
-        canEditMasterLists={canEditMasterLists} canEditClients={canEditClients} canViewDetachments={canViewDetachments}
-        manpowerHref={`${BASE}/manpower`} manhourHref={(d) => mhd({ det: d.detId, shift: d.shift })}
-        renderSa={(refs) => renderSaNames(refs)}
-      />
 
       {/* Shift-count matrix */}
       <SectionCard

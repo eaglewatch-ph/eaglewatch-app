@@ -136,11 +136,14 @@ export type DtrCellUir = {
    * lacking       fewer UIRs than the Non-Compliance page's rule asks (v_uir_deviations 'lacking')
    * ok            UIRs are required for the day and none is lacking
    * not_required  the store's client does not require UIRs on this date
-   * none_owed     UIRs are required here but this guard has no counted duty day (no start recorded), so nothing is owed
+   * none_owed     UIRs are required here but this guard has no counted duty day (no start recorded, or the count read returns no row
+   *               for it), so nothing is owed
    */
   state: 'lacking' | 'ok' | 'not_required' | 'none_owed'
-  /** UIRs filed for the guard's duty day (counted by the database view when the day counts). */
+  /** UIRs filed for the guard's duty day: at any site when the day counts (dtr_cell_uirs), else the listed ones. */
   filed: number
+  /** How many `filed` has beyond the viewer's own list: filed at another site, or listed there under another duty day. */
+  elsewhere: number
   /** The UIRs the viewer may read: id (detail page `/dashboard/reports/securityassistant/uir/<id>`), reference and review status. */
   uirs: { id: string; ref: string | null; status: string }[]
 }

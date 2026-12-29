@@ -9,6 +9,11 @@ const m = vi.hoisted(() => ({
   windowBounds: [] as unknown[],
   orArgs: [] as string[],
   viewRows: [] as Array<Record<string, unknown>>,
+  viewError: null as { message: string } | null,
+  /** null = the function returns the view's own count for every listed guard-day. */
+  countRows: null as Array<Record<string, unknown>> | null,
+  countError: null as { message: string } | null,
+  rpcCalls: [] as Array<[string, unknown]>,
   uirRows: [] as Array<Record<string, unknown>>,
   classified: [] as string[][],
   clients: [{ id: 'c1', name: 'McDonalds', uirs_required: true, uirs_required_since: null }] as Array<Record<string, unknown>>,
@@ -27,7 +32,7 @@ vi.mock('@/lib/ai-grammar/pending', () => ({
 function builder(table: string) {
   const self: any = new Proxy({}, {
     get: (_t, k: string) => {
-      if (k === 'then') return (ok: (v: unknown) => void) => ok({ data: table === 'v_uir_shortfall_daily' ? m.viewRows : table === 'clients' ? m.clients : [], error: null })
+      if (k === 'then') return (ok: (v: unknown) => void) => ok({ data: table === 'v_uir_shortfall_daily' ? m.viewRows : table === 'clients' ? m.clients : [], error: table === 'v_uir_shortfall_daily' ? m.viewError : null })
       if (k === 'range') return () => Promise.resolve({ data: table === 'guard_uirs' ? m.uirRows : [], error: null, status: 200 })
       if (k === 'or') return (arg: string) => { m.orArgs.push(arg); return self }
       return () => self
@@ -35,7 +40,13 @@ function builder(table: string) {
   })
   return self
 }
-vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ from: (t: string) => builder(t) }) }))
+function countsRpc(fn: string, args: unknown) {
+  m.rpcCalls.push([fn, args])
+  const rows = m.countRows ?? m.viewRows.map((r) => ({ guard_id: r.guard_id, duty_date: r.report_date, uir_count: r.uir_count }))
+  const self = { order: () => self, range: async () => ({ data: m.countError ? null : rows, error: m.countError, status: 200 }) }
+  return self
+}
+vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ from: (t: string) => builder(t), rpc: countsRpc }) }))
 const sa = { userId: 'sa-1', isAdmin: false, roles: ['sa'], stores: [], storeIds: ['store-own'], detachmentIds: ['det-own'], headClientIds: [], ownStoreIds: ['store-own'], ownDetachmentIds: ['det-own'] }
 vi.mock('@/lib/auth', () => ({
   requireSaOrAdminPage: async () => sa,
@@ -81,6 +92,10 @@ beforeEach(() => {
   m.orArgs.length = 0
   m.classified.length = 0
   m.uirRows = []
+  m.viewError = null
+  m.countRows = null
+  m.countError = null
+  m.rpcCalls.length = 0
   m.clients = [{ id: 'c1', name: 'McDonalds', uirs_required: true, uirs_required_since: null }]
   m.viewRows = [vrow('g-own', 'store-own', 'det-own'), vrow('g-cov', 'store-x', 'det-cov'), vrow('g-cov-ownstore', 'store-own', 'det-cov')]
 })
@@ -196,5 +211,24 @@ describe('UIR compliance board: UIRs required note', () => {
     m.clients = [{ id: 'c1', name: 'McDonalds', uirs_required: true, uirs_required_since: '2026-11-10' }]
     expect((await run('2026-11-03')).beforeSinceNote).toBe("UIRs are counted for McDonald's from 10 Nov 2026.")
     expect((await run('2026-11-10')).beforeSinceNote).toBeNull()
+  })
+})
+
+// Issue 411: the view counts only the UIRs the viewer's own row security shows, so the board takes each guard-day's count at ANY site.
+describe('UIR compliance board: counts from any site', () => {
+  it('shows the any-site count for a UIR filed at another SA\'s site, and leaves out a guard-day with no returned row', async () => {
+    m.viewRows = [vrow('g-own', 'store-own', 'det-own'), { ...vrow('g-two', 'store-own', 'det-own'), uir_count: 1 }]
+    m.countRows = [{ guard_id: 'g-own', duty_date: '2026-11-03', uir_count: 2 }]
+    const p = await run()
+    expect(p.rows.map((r: { guard_id: string; uir_count: number }) => [r.guard_id, r.uir_count])).toEqual([['g-own', 2]])
+    // every guard on screen is asked about, not only the short ones
+    expect(m.rpcCalls).toEqual([['uir_guard_day_counts', { p_guard_ids: ['g-own', 'g-two'], p_from: '2026-11-03', p_to: '2026-11-03' }]])
+  })
+
+  it.each([['board read', 'viewError'], ['count read', 'countError']] as const)('a failed %s throws, never an empty or uncorrected board', async (_label, key) => {
+    m[key] = { message: 'boom' }
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await expect(run()).rejects.toThrow('UIR compliance board unavailable')
+    spy.mockRestore()
   })
 })

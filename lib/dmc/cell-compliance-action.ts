@@ -12,7 +12,9 @@
 // reads with the service role to resolve a night End's work date (lib/dmc/load-soundoff-anchor-rows.ts): only the computed slot and
 // a yes/no (is there a day-off sound-off on the date) leave this function, never an out-of-scope row.
 // The rules live in pure modules: cell-compliance.ts (violations) and store-duty-info.ts (windows, counts, manhours). The UIR answer
-// is read from the database views the Non-Compliance page reads (v_uir_deviations / v_uir_shortfall_daily), never re-derived.
+// is read from the database, never re-derived: whether the day is counted from v_uir_shortfall_daily; the reports the caller may read,
+// their number and the day's total of UIRs filed at any site from dtr_cell_uirs (20270312100200), one statement, so they describe one
+// moment. A day it has no total for is not counted. Of another site only that number leaves the database: its report is never linked.
 import { createClient } from '@/lib/supabase/server'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { gateFor, inScope, isRealDate, type DtrCellSurface } from '@/lib/dmc/cell-scope'
@@ -64,36 +66,47 @@ function rows<T>(res: { data: unknown; error: unknown }): T[] {
 /** A counted duty day is "lacking" under 2 UIRs: v_uir_deviations' own rule (`where s.uir_count < 2`, 20260622130001_uir_ci_soft_delete.sql:94-95). */
 const UIR_LACKING_BELOW = 2
 
+/** dtr_cell_uirs's one row. `total` is null when the day is not counted for this caller. */
+type CellUirsRow = { total: number | null; listed: number; reports: { id: string; ref: string | null; status: string }[] }
+
+/** Throws on a missing or malformed answer: it must never read as "nothing filed". */
+function cellUirsRow(res: { data: unknown; error: unknown }): CellUirsRow {
+  const [row] = rows<CellUirsRow>(res)
+  if (!row || typeof row.listed !== 'number' || (row.total !== null && typeof row.total !== 'number') || !Array.isArray(row.reports)) {
+    throw new Error('dtr_cell_uirs returned no usable row')
+  }
+  return row
+}
+
 async function loadUir(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   sb: any,
   p: { guardId: string; detachmentId: string; date: string },
 ): Promise<DtrCellUir> {
-  // Count, verdict and links all come from the SAME query (v_uir_duty_day -> guard_uirs): a second filing between parallel reads could
-  // otherwise print "1 of 2 filed" beside two linked reports. v_uir_shortfall_daily only decides whether UIRs are owed on the day.
-  const [shortfall, dutyDay] = await Promise.all([
+  // v_uir_shortfall_daily only decides whether UIRs are owed on the day; the count and the links come from the one RPC row.
+  const [shortfall, cell] = await Promise.all([
     sb.from('v_uir_shortfall_daily').select('uir_count').eq('guard_id', p.guardId).eq('detachment_id', p.detachmentId).eq('report_date', p.date),
-    sb.from('v_uir_duty_day').select('uir_id', { count: 'exact' }).eq('guard_id', p.guardId).eq('duty_date', p.date).is('deleted_at', null).limit(50),
+    sb.rpc('dtr_cell_uirs', { p_guard_id: p.guardId, p_date: p.date }),
   ])
   const counted = rows<{ uir_count: number | null }>(shortfall)
-  const uirIds = rows<{ uir_id: string }>(dutyDay).map((r) => r.uir_id)
-  // Count, verdict and links all describe the FIRST read's moment: `filed` is that query's exact count, and the details read fetches exactly
-  // those ids WITHOUT a deleted_at filter (the read policy has none), so a report deleted or a filing made in between cannot split them.
-  const uirs = uirIds.length === 0
-    ? []
-    : rows<{ id: string; uir_ref: string | null; review_status: string | null }>(
-        await sb.from('guard_uirs').select('id, uir_ref, review_status').in('id', uirIds).order('incident_date', { ascending: true }),
-      ).map((u) => ({ id: u.id, ref: u.uir_ref ?? null, status: u.review_status ?? 'pending' }))
-  const filed = typeof dutyDay.count === 'number' ? dutyDay.count : uirIds.length
+  const answer = cellUirsRow(cell)
+  const uirs = answer.reports.map((u) => ({ id: u.id, ref: u.ref, status: u.status }))
+  // No total (the view does not count the day, or the database has no count row: a start the viewer cannot see cancels it) = not a counted
+  // day, and the caller's own exact count stands.
+  const total = counted.length > 0 ? answer.total : null
+  const filed = total ?? answer.listed
+  // A difference of the two totals, so it names no site: they can also put a report on different duty days, each under the attendance it
+  // can see. A hidden report and a listed report that belongs to another duty day cancel out, so neither line shows.
+  const elsewhere = Math.max(0, filed - answer.listed)
 
-  if (counted.length > 0) return { state: filed < UIR_LACKING_BELOW ? 'lacking' : 'ok', filed, uirs }
+  if (total !== null) return { state: filed < UIR_LACKING_BELOW ? 'lacking' : 'ok', filed, elsewhere, uirs }
 
   // No counted duty day: either the store's client does not require UIRs on this date, or there is nothing owed (no start). The
   // switch is read from uir_required_since_map, the same rule v_uir_shortfall_daily writes out as client joins, not re-derived.
   const map = rows<{ since: string | null }>(await sb.rpc('uir_required_since_map').eq('detachment_id', p.detachmentId))
   const since = map[0]?.since ?? null
   const required = since !== null && (since === '-infinity' || since <= p.date)
-  return { state: required ? 'none_owed' : 'not_required', filed, uirs }
+  return { state: required ? 'none_owed' : 'not_required', filed, elsewhere, uirs }
 }
 
 // authz-ok: delegates to gateFor in lib/dmc/cell-scope.ts, which calls requireSectionView('reports-sa') / requireSupervisorOrAdmin

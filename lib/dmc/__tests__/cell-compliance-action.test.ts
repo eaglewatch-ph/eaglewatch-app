@@ -6,6 +6,10 @@ type Row = Record<string, unknown>
 const h = vi.hoisted(() => ({
   tables: {} as Record<string, Row[]>,
   rpcRows: [] as Row[],
+  /** What dtr_cell_uirs answers: the day's any-site total, the caller's own count and reports, from one snapshot. */
+  cellRows: [] as Row[],
+  cellError: null as { message: string } | null,
+  rpcCalls: [] as Array<[string, unknown]>,
   fromTables: [] as string[],
   requireSectionView: vi.fn(),
   requireSupervisorOrAdmin: vi.fn(),
@@ -37,9 +41,14 @@ vi.mock('@/lib/supabase/server', () => ({
         res({ data: cap === null ? rows() : rows().slice(0, cap), error: null, ...(wantCount ? { count: rows().length } : {}) })
       return q
     },
-    rpc: () => {
-      const q: Record<string, unknown> = { eq: () => q }
-      q.then = (res: (v: { data: unknown[]; error: null }) => unknown) => res({ data: h.rpcRows, error: null })
+    rpc: (fn: string, args?: unknown) => {
+      h.rpcCalls.push([fn, args])
+      const q: Record<string, unknown> = {}
+      for (const m of ['eq', 'order', 'range']) q[m] = () => q
+      q.then = (res: (v: { data: unknown[] | null; error: unknown }) => unknown) => res(
+        fn !== 'dtr_cell_uirs' ? { data: h.rpcRows, error: null }
+          : h.cellError ? { data: null, error: h.cellError }
+          : { data: h.cellRows, error: null })
       return q
     },
   }),
@@ -65,10 +74,15 @@ const detRow = (id: string): Row => ({
 const idofRow: Row = { id: 'i1', detachment_id: DET, request_type: 'increase', post_type: 'permanent', start_date: '2026-01-01', end_date: null, hours_per_day: 12,
   ...Object.fromEntries(['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].flatMap((d) => [[`${d}_ds_count`, 2], [`${d}_ns_count`, 1]])) }
 
+const report = (id: string) => ({ id, ref: `UIR-${id.replace(/^u/, '')}`, status: 'pending' })
+/** total null = no count row for this caller (not a counted day). */
+const cell = (total: number | null, ids: string[], listed = ids.length): Row => ({ total, listed, reports: ids.map(report) })
+
 let errorSpy: ReturnType<typeof vi.spyOn>
 beforeEach(() => {
   vi.clearAllMocks()
   h.fromTables.length = 0
+  h.rpcCalls.length = 0
   h.tables = {
     detachments: [detRow(DET), detRow(OTHER_DET)],
     idof_entries: [idofRow],
@@ -80,6 +94,8 @@ beforeEach(() => {
     guard_uirs: [{ id: 'u1', uir_ref: 'UIR-1', review_status: 'pending' }],
   }
   h.rpcRows = []
+  h.cellRows = [cell(1, ['u1'])]
+  h.cellError = null
   h.loadAnchors.mockResolvedValue([{ id: 's1', guard_id: GUARD, type: 'start', submitted_at: '2026-10-05T07:32:00+08:00' }])
   h.requireSectionView.mockResolvedValue({ ok: true, access: { userId: 'u1', roles: ['sa'], isAdmin: false } })
   h.getSaActionableDetachmentIds.mockResolvedValue([DET])
@@ -99,7 +115,30 @@ describe('loadDtrCellCompliance', () => {
     expect(r.data.ownShift).toBe('DS')
     expect(r.data.violations.map((v) => v.text)).toEqual(['Late by 32 min (started 7:32 AM, store start 7:00 AM)'])
     expect(r.data.lateStartUnchecked).toBe(false)
-    expect(r.data.uir).toEqual({ state: 'lacking', filed: 1, uirs: [{ id: 'u1', ref: 'UIR-1', status: 'pending' }] })
+    expect(r.data.uir).toEqual({ state: 'lacking', filed: 1, elsewhere: 0, uirs: [{ id: 'u1', ref: 'UIR-1', status: 'pending' }] })
+  })
+
+  // Issue 411: the second report was filed at another SA's site, so the viewer's own list holds only one.
+  it('counts a UIR filed at another site: 2 filed / ok, one of them elsewhere, only the readable one linked', async () => {
+    h.cellRows = [cell(2, ['u1'])]
+    const r = await loadDtrCellCompliance(input())
+    if (!('ok' in r)) throw new Error('expected ok')
+    expect(r.data.uir).toEqual({ state: 'ok', filed: 2, elsewhere: 1, uirs: [{ id: 'u1', ref: 'UIR-1', status: 'pending' }] })
+  })
+
+  // No row = the day is cancelled by a start the viewer cannot see, so it is not a duty day and nothing is lacking.
+  it('a day the view counts but the function returns no row for reads "none owed" with the list\'s own count, never "lacking"', async () => {
+    h.cellRows = [cell(null, ['u1'])]
+    h.rpcRows = [{ since: '-infinity' }]
+    const r = await loadDtrCellCompliance(input())
+    if (!('ok' in r)) throw new Error('expected ok')
+    expect(r.data.uir).toMatchObject({ state: 'none_owed', filed: 1, elsewhere: 0 })
+    expect(r.data.uir.uirs).toHaveLength(1)
+  })
+
+  it('a failed count read is the error result, never the viewer\'s own count shown as the total', async () => {
+    h.cellError = { message: 'boom' }
+    expect(await loadDtrCellCompliance(input())).toEqual({ error: expect.stringContaining("Couldn't load") })
   })
 
   it('refuses a detachment outside the caller\'s scope and reads none of the cell data (a leak of another store\'s UIRs / hours)', async () => {
@@ -107,6 +146,7 @@ describe('loadDtrCellCompliance', () => {
     expect(r).toEqual({ error: expect.stringContaining("don't have access") })
     expect(r).not.toHaveProperty('data')
     for (const t of READS) expect(h.fromTables).not.toContain(t)
+    expect(h.rpcCalls.map(([fn]) => fn)).not.toContain('dtr_cell_uirs')
   })
 
   it('refuses a caller whose section gate fails, and a malformed input before any gate', async () => {
@@ -129,8 +169,7 @@ describe('loadDtrCellCompliance', () => {
 
   it('takes the UIR count and verdict from the linked list: a stale shortfall row of 1 beside two linked UIRs reads "2 filed, ok", never "1 of 2 lacking"', async () => {
     h.tables.v_uir_shortfall_daily = [{ uir_count: 1 }]
-    h.tables.v_uir_duty_day = [{ uir_id: 'u1' }, { uir_id: 'u2' }]
-    h.tables.guard_uirs = [{ id: 'u1', uir_ref: 'UIR-1', review_status: 'pending' }, { id: 'u2', uir_ref: 'UIR-2', review_status: 'pending' }]
+    h.cellRows = [cell(2, ['u1', 'u2'])]
     const r = await loadDtrCellCompliance(input())
     if (!('ok' in r)) throw new Error('expected ok')
     expect(r.data.uir.state).toBe('ok')
@@ -139,21 +178,22 @@ describe('loadDtrCellCompliance', () => {
     expect(h.fromTables).not.toContain('v_uir_deviations')
   })
 
+  // The 50 cap itself is dtr_cell_uirs's (pgTAP); here the total must not collapse to the number of links.
   it('counts every UIR filed on the duty day, not just the 50 it links: 60 filed read "60 filed", with the linked list kept under 100 ids', async () => {
     h.tables.v_uir_shortfall_daily = [{ uir_count: 60 }]
-    h.tables.v_uir_duty_day = Array.from({ length: 60 }, (_, i) => ({ uir_id: `u${i}` }))
-    h.tables.guard_uirs = Array.from({ length: 60 }, (_, i) => ({ id: `u${i}`, uir_ref: `UIR-${i}`, review_status: 'pending' }))
+    h.cellRows = [cell(60, Array.from({ length: 50 }, (_, i) => `u${i}`), 60)]
     const r = await loadDtrCellCompliance(input())
     if (!('ok' in r)) throw new Error('expected ok')
     expect(r.data.uir.state).toBe('ok')
     expect(r.data.uir.filed).toBe(60)
+    expect(r.data.uir.elsewhere).toBe(0)
     expect(r.data.uir.uirs).toHaveLength(50)
   })
 
   it('a UIR deleted after the first read still counts and links: count, verdict and links describe one moment, so 2 filed / ok with 2 links (never 2 filed beside 1 link)', async () => {
     h.tables.v_uir_shortfall_daily = [{ uir_count: 2 }]
-    h.tables.v_uir_duty_day = [{ uir_id: 'u1' }, { uir_id: 'u2' }]
-    // u2 was soft-deleted after the duty-day read: the details read must not filter deleted_at (the fake client drops it if it does).
+    h.cellRows = [cell(2, ['u1', 'u2'])]
+    // u2 is soft-deleted by now: the links are the snapshot's, never re-read from the table.
     h.tables.guard_uirs = [
       { id: 'u1', uir_ref: 'UIR-1', review_status: 'pending', deleted_at: null },
       { id: 'u2', uir_ref: 'UIR-2', review_status: 'pending', deleted_at: '2026-10-05T10:00:00Z' },
@@ -167,17 +207,38 @@ describe('loadDtrCellCompliance', () => {
 
   it('one report deleted and another filed between the reads still reads 2 filed / ok, never 1 / lacking', async () => {
     h.tables.v_uir_shortfall_daily = [{ uir_count: 2 }]
-    h.tables.v_uir_duty_day = [{ uir_id: 'a' }, { uir_id: 'b' }] // the first read's moment: A and B active
+    h.cellRows = [cell(2, ['a', 'b'])] // the snapshot's moment: A and B active
     h.tables.guard_uirs = [
       { id: 'a', uir_ref: 'UIR-A', review_status: 'pending', deleted_at: '2026-10-05T10:00:00Z' }, // A deleted afterwards
       { id: 'b', uir_ref: 'UIR-B', review_status: 'pending', deleted_at: null },
-      { id: 'c', uir_ref: 'UIR-C', review_status: 'pending', deleted_at: null }, // C filed afterwards: not in the first read
+      { id: 'c', uir_ref: 'UIR-C', review_status: 'pending', deleted_at: null }, // C filed afterwards: not in the snapshot
     ]
     const r = await loadDtrCellCompliance(input())
     if (!('ok' in r)) throw new Error('expected ok')
     expect(r.data.uir.state).toBe('ok')
     expect(r.data.uir.filed).toBe(2)
     expect(r.data.uir.uirs.map((u) => u.id)).toEqual(['a', 'b'])
+  })
+
+  // A list read apart from the count can disagree with it (a report deleted and restored in between), so there is none.
+  it('takes the count and the links from one dtr_cell_uirs call, with no separate list read', async () => {
+    h.cellRows = [cell(2, ['u1'])]
+    const r = await loadDtrCellCompliance(input())
+    if (!('ok' in r)) throw new Error('expected ok')
+    expect(r.data.uir).toMatchObject({ filed: 2, uirs: [{ id: 'u1' }] })
+    expect(h.rpcCalls.filter(([fn]) => fn === 'dtr_cell_uirs' || fn === 'uir_guard_day_counts'))
+      .toEqual([['dtr_cell_uirs', { p_guard_id: GUARD, p_date: DATE }]])
+    expect(h.fromTables).not.toContain('v_uir_duty_day')
+    expect(h.fromTables).not.toContain('guard_uirs')
+  })
+
+  it.each([
+    ['no row', []],
+    ['no report list', [{ total: 1, listed: 1 }]],
+    ['a count that is not a number', [{ total: '1', listed: 1, reports: [] }]],
+  ] as const)('a malformed UIR answer (%s) is the error result, never a made-up count', async (_label, data) => {
+    h.cellRows = [...data]
+    expect(await loadDtrCellCompliance(input())).toEqual({ error: expect.stringContaining("Couldn't load") })
   })
 
   it('a store with no saved shift times gets no Late flag and says so (a false Late judged against the 7 AM default)', async () => {

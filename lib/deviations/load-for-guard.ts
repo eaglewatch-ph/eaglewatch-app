@@ -9,6 +9,8 @@ import { addDaysPHT, phtDateOf, phtDayBoundsUtc } from '@/lib/datetime/pht'
 import { createLoadErrorTracker, type DeviationLoadFailure } from '@/lib/deviations/load-error'
 import { uirLackingLabel } from '@/lib/deviations/labels'
 import { sevenDayDetail, type StreakStartEvidence } from '@/lib/deviations/streak-label'
+import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
+import { loadUirGuardDayCounts, withGuardDayCounts } from '@/lib/uir/guard-day-counts'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnySupabase = any
@@ -16,6 +18,64 @@ type AnySupabase = any
 /** `.error` off a PostgREST result that may instead be a plain `{ data }` stub. */
 function errorOf(res: unknown): unknown {
   return (res as { error?: unknown } | null | undefined)?.error ?? null
+}
+
+type UirDeviationRow = {
+  guard_id: string; detachment_id: string; deviation_date: string
+  kind: 'lacking' | 'for_revision' | 'rejected'; uir_id: string | null
+  uir_count: number | null; deviation_at: string | null; shift: string | null
+}
+
+type ShortfallDayRow = {
+  guard_id: string; detachment_id: string; report_date: string; uir_count: number; shift: string | null
+}
+
+/**
+ * The guard's UIR deviation rows. The `lacking` ones are rebuilt from the shortfall view with each day's UIR count at ANY site
+ * (issue 411): v_uir_deviations filters on the count the viewer's row security shows, so it is read for the other two kinds only.
+ * A listed day with no count row (cancelled by a start the viewer cannot see) is left out.
+ * A failed read comes back as `error` with NO rows, never an uncorrected list.
+ */
+async function loadUirDeviationRows(
+  supabase: AnySupabase,
+  p: { guardId: string; periodStart: string; periodEnd: string },
+): Promise<{ data: UirDeviationRow[]; error: unknown }> {
+  const lacking = async (): Promise<UirDeviationRow[]> => {
+    const days = await fetchAllRows<ShortfallDayRow>(
+      () => supabase
+        .from('v_uir_shortfall_daily')
+        .select('guard_id, detachment_id, store_id, report_date, uir_count, shift')
+        .eq('guard_id', p.guardId)
+        .gte('report_date', p.periodStart)
+        .lte('report_date', p.periodEnd),
+      1000,
+      { tiebreak: ['report_date', 'detachment_id', 'store_id', 'shift'] },
+    )
+    const counts = await loadUirGuardDayCounts(supabase, days.map((d) => d.guard_id), p.periodStart, p.periodEnd)
+    return withGuardDayCounts(days, counts)
+      .filter((d) => d.uir_count < 2)
+      .map((d) => ({
+        guard_id: d.guard_id, detachment_id: d.detachment_id, deviation_date: d.report_date, kind: 'lacking',
+        uir_id: null, uir_count: d.uir_count, deviation_at: null, shift: d.shift,
+      }))
+  }
+  try {
+    const [short, flagged] = await Promise.all([
+      lacking(),
+      supabase
+        .from('v_uir_deviations')
+        .select('guard_id, detachment_id, store_id, deviation_date, kind, uir_id, uir_count, deviation_at, shift')
+        .eq('guard_id', p.guardId)
+        .gte('deviation_date', p.periodStart)
+        .lte('deviation_date', p.periodEnd)
+        .in('kind', ['for_revision', 'rejected']),
+    ])
+    const error = errorOf(flagged)
+    if (error) return { data: [], error }
+    return { data: [...short, ...((flagged.data ?? []) as UirDeviationRow[])], error: null }
+  } catch (error) {
+    return { data: [], error }
+  }
 }
 
 const TIME_FMT = new Intl.DateTimeFormat('en-PH', {
@@ -113,12 +173,7 @@ export async function loadDeviationsForGuard(p: {
         p_start: p.periodStart,
         p_end: p.periodEnd,
       }),
-    supabase
-      .from('v_uir_deviations')
-      .select('guard_id, detachment_id, store_id, deviation_date, kind, uir_id, uir_count, deviation_at, shift')
-      .eq('guard_id', p.guardId)
-      .gte('deviation_date', p.periodStart)
-      .lte('deviation_date', p.periodEnd),
+    loadUirDeviationRows(supabase, p),
     supabase
       .from('v_inspection_deviations')
       .select('id, client_kind, guard_id, guard_name, detachment_id, sa_id, submitted_at, haircut_flagged, uniform_flagged, bearing_low, attitude_low, logbook_flagged, sec_procedures_low')
@@ -132,14 +187,14 @@ export async function loadDeviationsForGuard(p: {
   // failure instead of "no deviations in this period".
   track.note('attendance incidents', errorOf(incidentsRes), { fatal: true })
   track.note('duty streaks', errorOf(streaksRes), { fatal: true })
-  track.note('UIR deviations', errorOf(uirDevRes), { fatal: true })
+  track.note('UIR deviations', uirDevRes.error, { fatal: true })
   track.note('inspection deviations', errorOf(inspectionDevRes), { fatal: true })
 
   // Build a detachment-name lookup from the touched detachment_ids
   const touchedDetIds = new Set<string>()
   for (const r of (incidentsRes.data ?? []) as Array<{ detachment_id: string }>) touchedDetIds.add(r.detachment_id)
   for (const r of (streaksRes.data ?? []) as Array<{ detachment_id: string }>) touchedDetIds.add(r.detachment_id)
-  for (const r of (uirDevRes.data ?? []) as Array<{ detachment_id: string }>) touchedDetIds.add(r.detachment_id)
+  for (const r of uirDevRes.data) touchedDetIds.add(r.detachment_id)
   for (const r of (inspectionDevRes.data ?? []) as Array<{ detachment_id: string }>) touchedDetIds.add(r.detachment_id)
   if (empAny?.detachment_id) touchedDetIds.add(empAny.detachment_id)
 
@@ -262,11 +317,7 @@ export async function loadDeviationsForGuard(p: {
   }
 
   const uir: UirDeviation[] = []
-  for (const r of (uirDevRes.data ?? []) as Array<{
-    guard_id: string; detachment_id: string; deviation_date: string;
-    kind: 'lacking' | 'for_revision' | 'rejected'; uir_id: string | null;
-    uir_count: number | null; deviation_at: string | null; shift: string | null
-  }>) {
+  for (const r of uirDevRes.data) {
     uir.push({
       // Same-day, same-guard, multiple-detachment lacking rows can occur;
       // include detachment_id in the React key.

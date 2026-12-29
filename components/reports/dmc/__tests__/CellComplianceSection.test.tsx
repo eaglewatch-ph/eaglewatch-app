@@ -55,6 +55,19 @@ describe('CellComplianceSection', () => {
     expect(screen.getByText('No sound-off violations on this date.')).toBeInTheDocument()
   })
 
+  it('a report counted but not listed shows as "1 more counted", claiming no site, never as "No UIRs filed"', async () => {
+    load.mockResolvedValue({
+      ok: true,
+      data: {
+        duty: { ds: null, ns: null, manhoursText: null }, ownShift: null, violations: [], lateStartUnchecked: false,
+        uir: { state: 'lacking', filed: 1, elsewhere: 1, uirs: [] },
+      },
+    })
+    render(<CellComplianceSection {...props} />)
+    expect(await screen.findByText('1 more counted for this day, not listed here (another site, or filed on another duty day).')).toBeInTheDocument()
+    expect(screen.queryByText('No UIRs filed for this duty date.')).toBeNull()
+  })
+
   it('a store without saved shift times shows the neutral "not checked" line beside the all-clear, and a store with them does not', async () => {
     const data = (lateStartUnchecked: boolean) => ({
       ok: true,

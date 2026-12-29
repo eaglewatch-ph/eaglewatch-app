@@ -148,7 +148,11 @@ function Ready({ data }: { data: DtrCellCompliance }) {
             ))}
           </ul>
         )}
-        {uir.uirs.length === 0 && uir.state !== 'not_required' && <p className="text-muted-foreground">No UIRs filed for this duty date.</p>}
+        {uir.elsewhere > 0 && <p className="mt-1 text-muted-foreground">{uir.elsewhere} more counted for this day, not listed here (another site, or filed on another duty day).</p>}
+        {(uir.state === 'lacking' || uir.state === 'ok') && uir.uirs.length > uir.filed && (
+          <p className="mt-1 text-muted-foreground">A report listed here counts toward another duty day.</p>
+        )}
+        {uir.uirs.length === 0 && uir.filed === 0 && uir.state !== 'not_required' && <p className="text-muted-foreground">No UIRs filed for this duty date.</p>}
       </div>
     </>
   )

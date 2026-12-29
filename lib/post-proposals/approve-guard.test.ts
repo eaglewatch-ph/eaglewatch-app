@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   darOn: false,
   // The one request the session client holds, for applyProposalChanges and the IDOF link.
   request: { status: 'draft', updated_at: 'v0' },
+  savedOver: false, // someone else saves the draft right after ours
   filedBy: 'admin',
   idofSite: 'site',
   writes: [] as string[],
@@ -23,7 +24,7 @@ vi.mock('@/lib/supabase/server', () => ({
     rpc: (name: string) => ({
       single: async () => {
         mocks.writes.push(name)
-        mocks.request = { status: 'draft', updated_at: 'v1' }
+        mocks.request = { status: 'draft', updated_at: mocks.savedOver ? 'v2' : 'v1' }
         return { data: { proposal_id: 'p1', updated_at: 'v1' }, error: null }
       },
     }),
@@ -98,6 +99,7 @@ beforeEach(() => {
   mocks.live = []
   mocks.darOn = false
   mocks.request = { status: 'draft', updated_at: 'v0' }
+  mocks.savedOver = false
   mocks.filedBy = 'admin'
   mocks.idofSite = 'site'
   mocks.writes = []
@@ -187,6 +189,14 @@ describe('applyProposalChanges', () => {
       current: { proposalId: 'p1', updatedAt: 'v1++' }, pending: false,
     })
     expect(mocks.request.status).toBe('draft')
+  })
+
+  // Catches: a supervisor's save of the same draft landing right after the admin's, so the admin applies changes they never saw.
+  it('applies nothing when someone else saved the draft in between', async () => {
+    mocks.savedOver = true
+    expect(await apply()).toEqual({ ok: false, error: expect.stringContaining('Someone else changed this draft'), current: null, pending: false })
+    expect(mocks.rpc).not.toHaveBeenCalled()
+    expect(mocks.request).toEqual({ status: 'draft', updated_at: 'v2' })
   })
 
   // Catches: an admin's own Apply notifying everybody, or a supervisor never hearing that their draft went live.

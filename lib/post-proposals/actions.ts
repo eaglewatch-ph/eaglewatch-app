@@ -738,7 +738,10 @@ export async function applyProposalChanges(input: ApplyProposalChangesInput): Pr
   try {
     const supabase = await createClient()
     const read = await readForSubmit(supabase, proposalId)
-    const sent = read.ok ? await submitDraft(supabase, read.data, { notify: false }) : read
+    // Only the version just saved: a save by someone else in between would put changes live that this admin never saw. From 'submitted' on, items cannot be edited.
+    const sent = !read.ok ? read
+      : read.data.updated_at !== saved.data.updatedAt ? { ok: false as const, error: 'Someone else changed this draft while you were applying it. Reload the page to see their changes, then apply again.' }
+        : await submitDraft(supabase, read.data, { notify: false })
     const res = sent.ok
       ? await approveSubmitted(proposalId, {
           reviewerId: gateRes.access.userId,

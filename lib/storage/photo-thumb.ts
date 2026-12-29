@@ -40,13 +40,18 @@ export function originalKeyOf(key: string): string | null {
 
 const PUBLIC_PHOTOS_URL = /^(https?:\/\/[^/?#]+\/storage\/v1\/object\/public\/photos\/)([^?#]+)([?#].*)?$/
 
+// The app's own link (`/media/photos/<key>`, relative or behind a host). An object name here has no encoding, query or fragment.
+const APP_PHOTOS_LINK = /^(?:https?:\/\/[^/?#]+)?\/media\/photos\/([A-Za-z0-9._\/-]+)$/
+
 /**
- * The public URL of the thumbnail of a public photos URL, or null when none applies (not a photos URL, guard-movements/, already a
- * thumbnail). The key part of a stored URL is percent-encoded (getPublicUrl writes encodeURI(key)), so the suffix is appended to the
- * encoded text unchanged; the encoded form is decoded only to apply thumbKeyFor's rules.
+ * The thumbnail address of a public photos URL or of the app's own photo link, or null when none applies (neither, guard-movements/,
+ * already a thumbnail). The key part of a stored public URL is percent-encoded (getPublicUrl writes encodeURI(key)), so the suffix is
+ * appended to the encoded text unchanged; the encoded form is decoded only to apply thumbKeyFor's rules.
  */
 export function thumbUrlFor(url: string | null | undefined): string | null {
   if (typeof url !== 'string') return null
+  const app = APP_PHOTOS_LINK.exec(url)
+  if (app) return thumbKeyFor('photos', app[1]) === null ? null : `${url}${THUMB_SUFFIX}`
   const m = PUBLIC_PHOTOS_URL.exec(url.trim())
   if (!m) return null
   let key = m[2]

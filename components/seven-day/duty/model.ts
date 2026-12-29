@@ -1,0 +1,93 @@
+// The to-do list of the 7th-Day Duty page: which block each open case belongs to. Pure: `today` is the server's PHT date.
+import { addDaysPHT } from '@/lib/datetime/pht'
+import { approvalKey } from '@/lib/seven-day/approvals'
+import type { SevenDayDay, SevenDayGroup, SevenDaySubmission } from '@/lib/seven-day/types'
+import { MAX_DAYS_PER_WRITE, guardLabel } from '../helpers'
+
+export type ToDoCase = {
+  key: string
+  group: SevenDayGroup
+  /** The open days a reason would be filed for, oldest first. */
+  days: SevenDayDay[]
+  /** The newest reason on a day listed for this viewer. */
+  last: SevenDaySubmission | null
+  tooMany: boolean
+}
+export type ToDoLists = { confirm: ToDoCase[]; fresh: ToDoCase[]; older: ToDoCase[]; returned: ToDoCase[] }
+
+const isOpen = (d: SevenDayDay) => d.status === 'pending_sa' || d.status === 'returned'
+const isFiled = (d: SevenDayDay) => d.status === 'for_approval' || d.status === 'approved'
+
+function newestReason(days: readonly SevenDayDay[]): SevenDaySubmission | null {
+  let best: SevenDaySubmission | null = null
+  for (const d of days) {
+    const s = d.current_submission
+    if (s && (!best || s.created_at > best.created_at)) best = s
+  }
+  return best
+}
+
+/** "Still on duty. Is the reason the same?": may `last` be filed again for the open days, with one tap? */
+function sameReasonStands(
+  listed: readonly SevenDayDay[], offSite: readonly SevenDayDay[], open: readonly SevenDayDay[], last: SevenDaySubmission, today: string,
+): boolean {
+  const carrying = listed.filter((d) => d.current_submission?.id === last.id)
+  return carrying.every(isFiled)
+    // A reason only goes forward: it must stand on an earlier duty day than every open one.
+    && open.every((d) => d.work_date > carrying[0].work_date)
+    // A night guard's last duty date is yesterday until the evening.
+    && listed[listed.length - 1].work_date >= addDaysPHT(today, -1)
+    // A manager turned a day down after this reason was given.
+    && !listed.some((d) => (d.status === 'returned' || d.status === 'rejected') && !(d.current_decision && d.current_decision.created_at <= last.created_at))
+    // A day just filed and not re-read yet: the newest reason is not known.
+    && !listed.some((d) => isFiled(d) && !d.current_submission)
+    // Someone gave a newer reason at a site that is not on this list.
+    && !offSite.some((d) => d.current_submission && d.current_submission.created_at > last.created_at)
+}
+
+const byDate = (a: SevenDayDay, b: SevenDayDay) => a.work_date.localeCompare(b.work_date) || a.id.localeCompare(b.id)
+const byName = (a: ToDoCase, b: ToDoCase) => guardLabel(a.group).localeCompare(guardLabel(b.group)) || a.key.localeCompare(b.key)
+const oldestFirst = (a: ToDoCase, b: ToDoCase) => a.days[0].work_date.localeCompare(b.days[0].work_date) || byName(a, b)
+const newestFirst = (a: ToDoCase, b: ToDoCase) => b.days[b.days.length - 1].work_date.localeCompare(a.days[a.days.length - 1].work_date) || byName(a, b)
+
+/**
+ * `fileSites` = where the viewer may file, `saSites` = the chosen SA's sites (null = no limit); a streak can span sites, and only days inside
+ * both are listed. A chosen store narrows the days to file, not what is known about the case. Each case sits in the first block that fits.
+ */
+export function buildToDo(
+  groups: readonly SevenDayGroup[],
+  o: { today: string; fileSites: string[] | null; saSites: string[] | null; detachmentId: string; overdueOnly: boolean },
+): ToDoLists {
+  const lists: ToDoLists = { confirm: [], fresh: [], older: [], returned: [] }
+  const within = (sites: string[] | null, d: SevenDayDay) => !sites || sites.includes(d.detachment_id)
+  for (const group of groups) {
+    const live = group.days.filter((d) => d.status !== 'void').sort(byDate)
+    const listed = live.filter((d) => within(o.fileSites, d) && within(o.saSites, d))
+    const days = listed.filter((d) => isOpen(d) && (!o.detachmentId || d.detachment_id === o.detachmentId))
+    if (days.length === 0) continue
+    // The database may have picked this streak as overdue by a day that is not listed here.
+    const overdue = days.some((d) => d.overdue)
+    if (o.overdueOnly && !overdue) continue
+    const last = newestReason(listed)
+    const item: ToDoCase = { key: approvalKey(group), group, days, last, tooMany: days.length > MAX_DAYS_PER_WRITE }
+    if (days.some((d) => d.status === 'returned')) lists.returned.push(item)
+    else if (last && sameReasonStands(listed, live.filter((d) => !listed.includes(d)), days, last, o.today)) lists.confirm.push(item)
+    else if (overdue) lists.older.push(item)
+    else lists.fresh.push(item)
+  }
+  lists.confirm.sort(byName)
+  lists.fresh.sort(newestFirst)
+  lists.older.sort(oldestFirst)
+  lists.returned.sort(oldestFirst)
+  return lists
+}
+
+export function toDoTotals(l: ToDoLists): { cases: number; days: number } {
+  const all = [...l.confirm, ...l.fresh, ...l.older, ...l.returned]
+  return { cases: all.length, days: all.reduce((n, c) => n + c.days.length, 0) }
+}
+
+/** The exact days and versions a tick stands for. */
+export function caseSignature(c: ToDoCase): string {
+  return c.days.map((d) => `${d.id}.${d.version}`).join(',')
+}

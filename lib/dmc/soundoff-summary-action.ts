@@ -103,7 +103,8 @@ export async function loadDtrCellSoundoffs(input: DtrCellSoundoffsInput): Promis
 
 export type DtrCellDarPostResult = { ok: true; data: { post: string | null } } | { error: string }
 
-// The post(s) the guard was entered on in the DAR that day, asked for only when a DAR-owned cell's card opens.
+// The post(s) the guard was entered on in the filed DAR that day (drafts are not filed), asked for only when a DAR-owned cell's card opens.
+// The name is the one snapshotted at submit, as the DAR prints read it.
 // authz-ok: same gateFor + inScope as loadDtrCellSoundoffs
 export async function loadDtrCellDarPost(input: {
   surface: DtrCellSoundoffsInput['surface']
@@ -124,13 +125,14 @@ export async function loadDtrCellDarPost(input: {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { data, error } = await (supabase as any)
       .from('dar_entries')
-      .select('detachment_posts!post_id(post_name)')
+      .select('post_name_at_submit, detachment_posts!post_id(post_name)')
       .eq('detachment_id', det)
       .eq('guard_id', guardId)
       .eq('work_date', workDate)
+      .in('draft_or_submitted', ['submitted', 'amended'])
     if (error) throw error
-    const rows = (data ?? []) as { detachment_posts: { post_name: string | null } | null }[]
-    const names = [...new Set(rows.map((r) => r.detachment_posts?.post_name).filter(Boolean))]
+    const rows = (data ?? []) as { post_name_at_submit: string | null; detachment_posts: { post_name: string | null } | null }[]
+    const names = [...new Set(rows.map((r) => r.post_name_at_submit ?? r.detachment_posts?.post_name).filter(Boolean))]
     return { ok: true, data: { post: names.join(', ') || null } }
   } catch (e) {
     if (isNextRedirect(e)) throw e

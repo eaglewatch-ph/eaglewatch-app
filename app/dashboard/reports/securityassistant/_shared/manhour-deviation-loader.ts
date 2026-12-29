@@ -131,7 +131,7 @@ export async function loadManhourDeviationData(p: ManhourDeviationLoadParams): P
   const allDets: DetRow[] = (detachmentsData ?? []) as DetRow[]
 
   // 2) Own-stores scoping for everyone who is not in the admin tier (`isAdmin` is the ADMIN TIER only) and not a head SA of
-  // this client. Row-scoped RLS (dtr_entries, read by compute_dtr_shift_sums as the viewer) returns such a viewer only the
+  // this client. Row-scoped RLS (dtr_entries, read by manhour_shift_cells as the viewer) returns such a viewer only the
   // rows of their own sites, so listing the whole client would show other stores with false zero hours. An SA: their own
   // assignments; a supervisor with no SA role: their own detachment_supervisors stores (every position).
   let visibleDets = allDets

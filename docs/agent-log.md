@@ -287,3 +287,4 @@ full record.
 - 2026-12-29 · #512 · Supervisors DMC: each site split into Day shift and Night shift · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 497 runs (200 high)
 - 2026-12-29 · #525 · McDonald's and Planet Sports dashboards open with a "To fix" list, sorted by what to do next · risk high · rounds 3 · arbiter 3 (fix-verify 2, opus 2) · awaiting-owner-merge · Codex 7d: 518 runs (205 high)
 - 2026-12-29 · #519 · Manhour Deviation waits for last night's shift to end, and loads long periods in one request (#506, #507) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 521 runs (205 high)
+- 2026-12-29 · #481 · Stored photo clean-up can no longer remove a photo that is still in use · risk high · rounds 6 · arbiter 6 · awaiting-owner-merge · Codex 7d: 528 runs (209 high)

@@ -18,6 +18,12 @@ vi.mock('@/components/reports/dmc/EditCellModal', () => ({
     <div data-testid="edit-modal" data-entry={target.entryId} data-guard={target.guardName} data-date={target.workDate} data-shift={target.shift} />
   ),
 }))
+const writeParams = vi.fn()
+vi.mock('@/lib/use-url-params', () => ({
+  useUrlParams: () => ({
+    writeParams: (mutate: (sp: URLSearchParams) => void) => { const sp = new URLSearchParams('det=det-1'); mutate(sp); writeParams(sp.toString()) },
+  }),
+}))
 const download = vi.fn()
 vi.mock('@/lib/share-or-download', () => ({ download: (...a: unknown[]) => download(...a) }))
 
@@ -215,5 +221,37 @@ describe('DtrPivotTable supervisors view: empty days and rostered guards', () =>
     renderIt(withRoster())
     fireEvent.click(screen.getByRole('button', { name: '+ Add Guard' }))
     expect(screen.getByTestId('add-guard').dataset.existing).toBe('a,b,c')
+  })
+})
+
+describe('DtrPivotTable supervisors view: tiles and totals', () => {
+  it('applies a tile filter in one click and clears it on the second, with no Apply button', () => {
+    renderIt(viewProps())
+    expect(screen.queryByRole('button', { name: 'Apply' })).toBeNull()
+    const tile = screen.getByRole('button', { name: /Unconfirmed/ })
+    fireEvent.click(tile)
+    expect(tile.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(tile)
+    expect(tile.getAttribute('aria-pressed')).toBe('false')
+    expect(writeParams.mock.calls.map((c) => c[0])).toEqual(['det=det-1&status=unconfirmed', 'det=det-1'])
+  })
+
+  it('totals each day of every site in the Grand Total row, with thousands separators', () => {
+    const big = (id: string, shift: 'DS' | 'NS') => ({ ...guard(id, `Guard ${id}`, shift, shift), totalHours: 1200, days: { [D1]: { ...cell(`${id}-1`, shift), hours: 1200 } } })
+    const [first] = viewProps().detachmentBlocks
+    renderIt({ ...viewProps(), detachmentBlocks: [first, { ...first, detachmentId: 'det-2', detachmentName: 'Branch B', guards: [big('x', 'DS'), big('y', 'NS')], totalHours: 2400 }] })
+    // Branch A: 36 a day. Branch B: 2,400 on the first day.
+    expect(rowText('Grand Total')).toEqual(['2,436', '36', '2,472'])
+  })
+
+  // The McDonald's and Planet Sports DTR pages mount this grid without the prop: none of the portal's view may reach them.
+  it('without the view keeps the status chips with Apply, the legend strip and no day totals', () => {
+    renderIt()
+    expect(screen.getAllByRole('button', { name: 'Apply' })).toHaveLength(2) // the date range's and the chips'
+    expect(screen.getByRole('button', { name: 'Day-off' })).toBeTruthy()
+    expect(screen.getByText('Legend:')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Custom dates' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'What the colours mean' })).toBeNull()
+    expect(rowText('Grand Total')).toEqual(['', '', '72'])
   })
 })

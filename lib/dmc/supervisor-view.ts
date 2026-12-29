@@ -88,3 +88,8 @@ export function blankDays(input: {
   }
   return out
 }
+
+/** A total with thousands separators ("1,248.5"). */
+export function formatTotal(n: number): string {
+  return n.toLocaleString('en-PH', { maximumFractionDigits: 2 })
+}

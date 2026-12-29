@@ -6,6 +6,8 @@ import 'server-only'
 import { requireSupervisorOrAdmin, type SupervisorPortalAccess } from '@/lib/auth'
 import { canEditSection, getAdminAccess, type AdminAccess } from '@/lib/admin-rbac/access'
 import { createClient } from '@/lib/supabase/server'
+import { periodLockState } from '@/lib/dtr-scope'
+import { dtrEntryHours } from '@/lib/dtr/hours'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { isUuid } from '@/lib/uuid'
 import type { Beyond12Dept, Beyond12Hours } from '@/types/reports'
@@ -28,6 +30,8 @@ export type Beyond12View = {
   /** Departments this caller may acknowledge right now (Final, not yet acknowledged by that department). */
   canAck: Beyond12Dept[]
   canReopen: boolean
+  /** What pay counts for this shift when its time record comes from the DAR (20270315100000); null = nothing to say, or unreadable. */
+  darHours: { counted: number; onDuty: number; periodClosed: boolean } | null
 }
 
 export type Beyond12ListFilters = {
@@ -105,6 +109,33 @@ async function loadAckNames(supabase: unknown, ids: Array<string | null>): Promi
   return names
 }
 
+/**
+ * The counted and on-duty hours of the DAR record behind a supervisor's Beyond 12 report. A failed or partial read says nothing: never a
+ * wrong figure. A hand-edited record is left out, as an acknowledgement does not change it.
+ */
+async function loadDarHours(supabase: Awaited<ReturnType<typeof createClient>>, row: Beyond12Hours): Promise<Beyond12View['darHours']> {
+  if (row.filed_via !== 'supervisor' || row.report_type !== 'beyond_12_hours' || !row.detachment_id) return null
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data, error } = await (supabase as any)
+    .from('dtr_entries')
+    .select('source, status, hours_worked, hours_rendered, manually_edited_at')
+    .eq('guard_id', row.guard_id)
+    .eq('work_date', row.incident_date)
+    .eq('detachment_id', row.detachment_id)
+    .maybeSingle()
+  if (error) {
+    console.error('[beyond12] counted hours read failed', { reportId: row.id, error })
+    return null
+  }
+  if (!data || data.source !== 'dar' || data.status !== 'present' || data.manually_edited_at || data.hours_worked == null) return null
+  const lock = await periodLockState(supabase, row.detachment_id, row.incident_date)
+  if (lock === 'unknown') {
+    console.error('[beyond12] counted hours period check failed', { reportId: row.id })
+    return null
+  }
+  return { counted: dtrEntryHours(data), onDuty: Number(data.hours_worked), periodClosed: lock === 'closed' }
+}
+
 export async function getBeyond12ForView(id: string): Promise<Beyond12View | null> {
   if (!isUuid(id)) return null
   const supabase = await createClient()
@@ -120,7 +151,10 @@ export async function getBeyond12ForView(id: string): Promise<Beyond12View | nul
   const row = rest as Beyond12Hours
   const [supervisor, admin] = await Promise.all([supervisorAccessOrNull(), getAdminAccess()])
   const caps = beyond12Caps(row, supervisor, admin)
-  const ackNames = await loadAckNames(supabase, [row.deployment_ack_by, row.manhour_ack_by, row.updated_by, row.reopened_by])
+  const [ackNames, darHours] = await Promise.all([
+    loadAckNames(supabase, [row.deployment_ack_by, row.manhour_ack_by, row.updated_by, row.reopened_by]),
+    loadDarHours(supabase, row),
+  ])
   return {
     row,
     guardName: guard?.full_name ?? null,
@@ -154,6 +188,7 @@ export async function getBeyond12ForView(id: string): Promise<Beyond12View | nul
       reported_by_name: row.reported_by_name,
     },
     updatedAt: row.updated_at,
+    darHours,
     ...caps,
   }
 }

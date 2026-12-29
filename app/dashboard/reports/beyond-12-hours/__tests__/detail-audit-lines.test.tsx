@@ -27,7 +27,7 @@ function viewOf(row: Record<string, unknown> = {}, audit: { editedByName: string
       updated_by: null, edited_at: null, reopened_by: null, reopened_at: null, reopen_reason: null, initial_reminder_at: null, ...row,
     },
     guardName: 'Guard', recalledGuardName: null, detachmentName: 'Site', ackNames: { deployment: null, manhour: null }, audit,
-    report: {}, updatedAt: '2026-11-16T10:00:00Z', canEdit: false, canAck: [], canReopen: false,
+    report: {}, updatedAt: '2026-11-16T10:00:00Z', canEdit: false, canAck: [], canReopen: false, darHours: null as { counted: number; onDuty: number; periodClosed: boolean } | null,
   }
 }
 async function renderPage(view: unknown) {
@@ -63,5 +63,26 @@ describe('Beyond 12 detail page: edit and reopen lines', () => {
   it('a reopen whose reopener has no readable name still shows, as "someone"', async () => {
     await renderPage(viewOf({ reopened_by: null, reopened_at: '2026-11-16T11:00:00Z', reopen_reason: 'Typo in the post name' }))
     expect(screen.getByTestId('reopened-note').textContent).toContain('Reopened by someone')
+  })
+})
+
+// Approvers decide on this page: it must say what pay counts now, and whether their click still changes it.
+describe('Beyond 12 detail page: counted hours of the DAR record', () => {
+  const withHours = (periodClosed: boolean, row: Record<string, unknown> = {}) => ({ ...viewOf(row), darHours: { counted: 12, onDuty: 16.6, periodClosed } })
+
+  it.each([
+    ['open, not yet acknowledged', false, {}, 'The extra time counts once Post Deployment and Manhour both acknowledge this report.'],
+    ['open, acknowledged', false, { review_status: 'acknowledged' }, 'The approved extra time is counted.'],
+    ['closed pay period', true, { review_status: 'acknowledged' }, 'The pay period for this day is closed.'],
+  ])('%s', async (_name, closed, row, line) => {
+    await renderPage(withHours(closed, row))
+    const text = screen.getByTestId('counted-hours').textContent
+    expect(text).toContain('12 h of 16.6 h on duty')
+    expect(text).toContain(line)
+  })
+
+  it('shows nothing when there is no readable DAR record', async () => {
+    await renderPage(viewOf())
+    expect(screen.queryByTestId('counted-hours')).toBeNull()
   })
 })

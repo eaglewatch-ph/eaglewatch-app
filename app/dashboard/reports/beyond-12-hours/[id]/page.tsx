@@ -49,6 +49,8 @@ export default async function Beyond12HoursDetailPage({
       ? { label: 'Final', cls: 'bg-green-100 text-green-800' }
       : { label: 'Initial', cls: 'bg-amber-100 text-amber-800' }
   const r = view.report
+  const hours = view.darHours
+  const oneDecimal = (n: number) => Math.round(n * 10) / 10
 
   return (
     <div className="p-6 max-w-2xl space-y-6">
@@ -128,6 +130,19 @@ export default async function Beyond12HoursDetailPage({
           {!unmanned && <Field label="Recalled guard duty end"><At value={row.recalled_duty_end_at} /></Field>}
           {!unmanned && <Field label="No. of Hours Duty">{durationLabel(row.recalled_time_in_at, row.recalled_duty_end_at) ?? 'To follow'}</Field>}
           {unmanned && <Field label="Hours Unmanned">{durationLabel(row.unmanned_from_at, row.recalled_time_in_at) ?? 'To follow'}</Field>}
+          {hours && (
+            <div className="col-span-2" data-testid="counted-hours">
+              <dt className="text-xs text-gray-500">Hours counted</dt>
+              <dd className="text-sm text-gray-900">{oneDecimal(hours.counted)} h of {oneDecimal(hours.onDuty)} h on duty</dd>
+              <dd className="text-xs text-gray-600 mt-0.5">
+                {hours.periodClosed
+                  ? 'The pay period for this day is closed. Acknowledging or reopening this report no longer changes the counted hours.'
+                  : acknowledged
+                    ? 'The approved extra time is counted.'
+                    : 'The extra time counts once Post Deployment and Manhour both acknowledge this report.'}
+              </dd>
+            </div>
+          )}
           {!unmanned && <Field label="Eligible for hazard pay">{row.hazard_pay === null ? 'To follow' : row.hazard_pay ? 'Yes' : 'No'}</Field>}
           <Field label="Reported by">{row.reported_by_name ?? 'To follow'}</Field>
           {row.reason && (

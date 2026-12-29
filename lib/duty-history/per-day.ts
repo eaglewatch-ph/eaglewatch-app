@@ -43,23 +43,20 @@ const MAX_UNFILED_GAP = 6
  * ANY dtr row, at any site, or on leave is not one. Never before the first duty, after the last, or inside a longer break.
  *
  * @param dutyDates every `present` work_date of the guard at any site, ASCENDING.
- * @param rowDates every work_date that has a dtr row of any status at any site.
- * @param mayUse row scope: whether the viewer may read the record on that date. A break that uses any other record is left out.
+ * @param rowDates every work_date that has a dtr row of any status, among the rows the reader is to see.
+ * @param mayBound row scope: whether the viewer may read the duty on that date. A break is left out unless both its duties qualify.
  */
 export function unfiledDaysOff(
   dutyDates: readonly string[],
   rowDates: ReadonlySet<string>,
   onLeave: (date: string) => boolean,
-  mayUse: (date: string) => boolean = () => true,
+  mayBound: (date: string) => boolean = () => true,
 ): string[] {
   const out: string[] = []
   for (let i = 1; i < dutyDates.length; i++) {
     const gap = diffDaysPHT(dutyDates[i - 1]!, dutyDates[i]!) - 1
     if (gap < 1 || gap > MAX_UNFILED_GAP) continue
-    // Row scope: a break is described only when the viewer may read every record it is worked out from.
-    const used = [dutyDates[i - 1]!, dutyDates[i]!]
-    for (let iso = addUtcDay(dutyDates[i - 1]!); iso < dutyDates[i]!; iso = addUtcDay(iso)) if (rowDates.has(iso)) used.push(iso)
-    if (!used.every(mayUse)) continue
+    if (!mayBound(dutyDates[i - 1]!) || !mayBound(dutyDates[i]!)) continue
     for (let iso = addUtcDay(dutyDates[i - 1]!); iso < dutyDates[i]!; iso = addUtcDay(iso)) {
       if (!rowDates.has(iso) && !onLeave(iso)) out.push(iso)
     }

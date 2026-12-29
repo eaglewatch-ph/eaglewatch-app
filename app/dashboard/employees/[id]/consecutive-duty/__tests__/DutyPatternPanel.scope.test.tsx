@@ -107,10 +107,10 @@ beforeEach(() => {
 })
 
 describe('DutyPatternPanel row scope', () => {
-  it('day rows come from the session client; the all-site duty-date and leave reads and the streak RPC use the admin client', async () => {
+  it('day rows and leave come from the session client; only the all-site duty-date read and the streak RPC use the admin client', async () => {
     await render()
     expect(state.sessionReads.filter((t) => t === 'dtr_entries')).toHaveLength(1) // day rows only, no unbounded duty-dates read
-    expect(state.adminReads).toEqual(['dtr_entries', 'guard_movement_reports'])
+    expect(state.adminReads).toEqual(['dtr_entries'])
     expect(state.adminRpcArgs).toEqual([expect.objectContaining({ p_guard_id: 'g1' })])
   })
 
@@ -130,30 +130,47 @@ describe('DutyPatternPanel row scope', () => {
     expect(rows.filter((r) => r.statusLabel === UNFILED).map((r) => r.workDate)).toEqual(['2026-10-09', '2026-10-08', '2026-10-06'])
     expect(rows.some((r) => r.workDate === '2026-10-05')).toBe(false)
     // Below the admin tier the same break starts at a duty of site B, so describing it would give that duty away.
-    expect((await render()).rows.some((r) => r.statusLabel === UNFILED)).toBe(false)
-  })
-
-  // Failure caught: a viewer below the admin tier told about a break that holds another site's record, or not told about their own site's.
-  it('below the admin tier, lists a break only between two duties of the viewer own sites with nothing filed elsewhere in it', async () => {
-    const own = (d: string) => ({ ...(sessionTables.dtr_entries![0] as object), work_date: d })
-    state.session = client({ ...sessionTables, guard_movement_reports: [], dtr_entries: ['2026-10-10', '2026-10-07', '2026-10-05'].map(own) }, state.sessionReads)
-    const present = ['2026-10-05', '2026-10-07', '2026-10-10'].map((d) => ({ work_date: d, status: 'present' }))
-    state.admin = client({ dtr_entries: [...present, { work_date: '2026-10-08', status: 'absent' }] }, state.adminReads, streakRows, state.adminRpcArgs)
-    const { rows } = await render()
-    expect(rows.filter((r) => r.statusLabel === UNFILED).map((r) => r.workDate)).toEqual(['2026-10-06'])
+    expect((await render()).rows.some((r) => r.statusLabel.startsWith('No duty'))).toBe(false)
   })
 
   const ownDay = (d: string) => ({ ...(sessionTables.dtr_entries![0] as object), work_date: d })
   const onDuty = (d: string) => ({ work_date: d, status: 'present' })
+  const noDuty = (rows: DutyPatternRow[]) => rows.filter((r) => r.statusLabel.startsWith('No duty')).map((r) => [r.workDate, r.statusLabel])
 
-  // Failure caught: a leave filed by someone else is hidden from this viewer by RLS, and its day is stated as a day off nobody filed.
-  it('a leave the viewer cannot read still stops an unfiled day off, and nothing of it is shown', async () => {
-    const duties = ['2026-10-07', '2026-10-05']
-    const hiddenLeave = { movement_type: 'on_sick_leave', effective_date: '2026-10-06', expected_return: '2026-10-07', review_status: 'acknowledged' }
+  // Failure caught: a viewer below the admin tier telling a blank day from a day filed absent at a site they do not handle.
+  it('below the admin tier, a blank day and a day with a hidden absence between two own duties give identical rows', async () => {
+    const duties = ['2026-10-10', '2026-10-07', '2026-10-05']
     state.session = client({ ...sessionTables, guard_movement_reports: [], dtr_entries: duties.map(ownDay) }, state.sessionReads)
-    state.admin = client({ dtr_entries: duties.map(onDuty), guard_movement_reports: [hiddenLeave] }, state.adminReads, streakRows, state.adminRpcArgs)
-    const { rows } = await render()
-    expect(rows.map((r) => [r.workDate, r.statusLabel])).toEqual([['2026-10-07', 'present'], ['2026-10-05', 'present']])
+    const view = async (elsewhere: unknown[], isAdmin = false) => {
+      state.admin = client({ dtr_entries: [...[...duties].reverse().map(onDuty), ...elsewhere] }, state.adminReads, streakRows, state.adminRpcArgs)
+      return render(isAdmin)
+    }
+    const hidden = [{ work_date: '2026-10-08', status: 'absent' }]
+    const blank = await view([])
+    const absent = await view(hidden)
+    expect(absent.rows).toEqual(blank.rows)
+    expect(noDuty(absent.rows)).toEqual([['2026-10-09', 'No duty'], ['2026-10-08', 'No duty'], ['2026-10-06', 'No duty']])
+    expect(textOf(absent.tree)).not.toContain('day off, not filed')
+    // The admin tier reads every row, so it keeps the full wording and only for truly blank days.
+    const admin = await view(hidden, true)
+    expect(noDuty(admin.rows)).toEqual([['2026-10-09', UNFILED], ['2026-10-06', UNFILED]])
+    expect(textOf(admin.tree)).toContain(UNFILED)
+  })
+
+  // Failure caught: a leave day the viewer can read listed as a day without duty, or every leave day listed when the leave read fails.
+  it('adds no row for a day inside a leave the viewer can read, and none at all when that read fails', async () => {
+    const duties = ['2026-10-07', '2026-10-05']
+    const leave = { movement_type: 'on_sick_leave', effective_date: '2026-10-06', expected_return: '2026-10-07', review_status: 'acknowledged' }
+    const session = client({ ...sessionTables, guard_movement_reports: [leave], dtr_entries: duties.map(ownDay) }, state.sessionReads)
+    state.session = session
+    state.admin = client({ dtr_entries: duties.map(onDuty) }, state.adminReads, streakRows, state.adminRpcArgs)
+    expect(noDuty((await render()).rows)).toEqual([])
+
+    const failed: Record<string, unknown> = {}
+    for (const m of ['select', 'eq', 'in']) failed[m] = () => failed
+    failed.then = (ok: (v: unknown) => unknown) => Promise.resolve({ data: null, error: { message: 'boom' }, status: 500 }).then(ok)
+    state.session = { ...session, from: (table: string) => (table === 'guard_movement_reports' ? failed : session.from(table)) }
+    expect(noDuty((await render()).rows)).toEqual([])
   })
 
   // Failure caught: a day off on the first or last day of the window dropped below the admin tier, because the duty on the
@@ -164,7 +181,7 @@ describe('DutyPatternPanel row scope', () => {
     state.admin = client({ dtr_entries: [...duties].reverse().map(onDuty) }, state.adminReads, streakRows, state.adminRpcArgs)
     const { rows } = await render()
     expect(rows.map((r) => r.workDate)).toEqual(['2026-10-21', '2026-10-20', '2026-09-24', '2026-09-23'])
-    expect(rows.filter((r) => r.statusLabel === UNFILED).map((r) => r.workDate)).toEqual(['2026-10-21', '2026-09-23'])
+    expect(noDuty(rows)).toEqual([['2026-10-21', 'No duty'], ['2026-09-23', 'No duty']])
   })
 
   it('only in-scope rendered rows are tinted by the streak output, and the streak numbers still count other sites', async () => {

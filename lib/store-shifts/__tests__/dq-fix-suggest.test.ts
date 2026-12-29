@@ -88,7 +88,9 @@ describe('suggestDqFix — real 2026-10-05 cases', () => {
       window: { day: { start: null, end: null }, night: { start: '18:00', end: '06:00' } },
       shifts: { day: { ...noEv }, night: { ...noEv, soundoffs45d: 29, modalStartHour: 18, modalEndHour: 6, lastSoundoffDate: '2026-09-29' } } })
     const fix = suggestDqFix(item({ detId: 'blas', shift: 'day', kind: 'idof_no_window', store: 'McDo Blas Oples' }), e, CTX)
-    expect(fix.primary).toMatchObject({ action: 'fill_window', window: { start: '06:00', end: '18:00' } })
+    // No sound-offs: nothing is guessed, so the dialog opens with blank times.
+    expect(fix.primary).toMatchObject({ action: 'fill_window', label: 'Add day shift times' })
+    expect(fix.primary.window).toBeUndefined()
     expect(fix.warnings[0]).toMatch(/No day sound-offs in the last 45 days/)
     expect(fix.saNote).toMatch(/McDo Blas Oples/)
     expect(fix.saNote).toMatch(/day shift/)
@@ -276,5 +278,13 @@ describe('suggestDqFix — night idof_no_window on a day-only client', () => {
 
   it('a night shift on a client with nights keeps the normal fill', () => {
     expect(suggestDqFix(nightItem, e, CTX).primary.action).toBe('fill_window')
+  })
+
+  // A lone permanent decrease makes the store "IDOF covered", which drops the saved DAY guards too.
+  it.each(['idof_no_window', 'night_idof_dayonly'] as const)('a saved-count store is never offered the lone night reduction (%s)', (kind) => {
+    const fix = suggestDqFix(item({ detId: 'ps', shift: 'night', kind }), { ...e, savedCount: true, savedDs: 1, savedNs: 1 }, { ...CTX, dayOnly: true })
+    expect(fix.primary).toMatchObject({ action: 'open_link', label: 'Open the store page', href: '/dashboard/admin/clients/detachments/ps' })
+    expect(fix.alternatives).toEqual([])
+    expect(fix.warnings).toEqual(['This store runs on its saved guard count, so filing only a night reduction would also remove its day guards. Sort out its guard orders on the store page.'])
   })
 })

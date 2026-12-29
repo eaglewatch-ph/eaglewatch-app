@@ -161,26 +161,32 @@ export function suggestDqFix(item: DqItem, ev: StoreEvidence, ctx: SuggestCtx): 
   const openLink: FixOption = { action: 'open_link', label: 'Open the store page', shift, section: 'clients', href: detachmentHref(item.detId) }
 
   // A night post on a day-only client: the backfill rejects night times there, so a fill primary could never succeed.
-  // The only real fix is to file the reduction.
-  const removeNightPost = (): DqFix => ({
-    ...base,
-    primary: fileIdof('decrease', 'This client has no night shift — file a reduction'),
-    alternatives: [],
-    evidence: [...evidence, 'day-only client'], warnings, saNote,
-  })
+  // The only real fix is to file the reduction. Not on a saved-count store: one permanent row makes the ledger drop the
+  // saved DAY count too (idofCoversStore), so the lone night decrease is never offered there.
+  const removeNightPost = (): DqFix => {
+    if (ev.savedCount) warnings.push('This store runs on its saved guard count, so filing only a night reduction would also remove its day guards. Sort out its guard orders on the store page.')
+    return {
+      ...base,
+      primary: ev.savedCount ? openLink : fileIdof('decrease', 'This client has no night shift — file a reduction'),
+      alternatives: [],
+      evidence: [...evidence, 'day-only client'], warnings, saNote,
+    }
+  }
 
   switch (item.kind) {
     case 'night_idof_dayonly':
       return removeNightPost()
     case 'idof_no_window': {
       if (shift === 'night' && ctx.dayOnly) return removeNightPost()
-      const window = suggestWindow(shift, ev)
+      // No sound-offs: offer no times at all (never the conventional 06:00 / 18:00), as the bulk fill dialog does.
+      const noStarts = ev.shifts[shift].soundoffs45d === 0
+      const window = noStarts ? undefined : suggestWindow(shift, ev)
       // Exactly one of start/end set: the backfill only fills fully-blank shifts,
       // so fill_window would be a dead end — send the user to fix it by hand.
       const w = ev.window[shift]
       const halfFilled = !!w.start !== !!w.end
       if (halfFilled) warnings.push(`The ${shift} shift times are half-filled (start or end missing) — fix them on the store page.`)
-      if (ev.shifts[shift].soundoffs45d === 0) {
+      if (noStarts) {
         warnings.push(`No ${shift} sound-offs in the last ${EVIDENCE_LOOKBACK_DAYS} days — confirm with the SA before scheduling this shift.`)
         saNote = buildSaNote(item.store, shift)
       }
@@ -188,7 +194,7 @@ export function suggestDqFix(item: DqItem, ev: StoreEvidence, ctx: SuggestCtx): 
         ...base,
         primary: halfFilled
           ? openLink
-          : { action: 'fill_window', label: `Add ${shift} shift times ${window.start}–${window.end}`, shift, section: 'master-lists', window },
+          : { action: 'fill_window', label: window ? `Add ${shift} shift times ${window.start}–${window.end}` : `Add ${shift} shift times`, shift, section: 'master-lists', window },
         alternatives: [fileIdof('decrease', `The ${shift} post was cut — file a reduction`)],
         evidence, warnings, saNote,
       }

@@ -57,6 +57,22 @@ describe('FixDqDialog', () => {
     await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
   })
 
+  it('with no suggested times it opens blank, Confirm waits for both, and Notify SA stays available', async () => {
+    const blank: DqFix = { ...blas, primary: { action: 'fill_window', label: 'Add day shift times', shift: 'day', section: 'master-lists' } }
+    render(<FixDqDialog fix={blank} options={[blank.primary]} dayOnly={false} canNotifySa open onOpenChange={() => {}} />)
+    expect(screen.getByRole('dialog').getAttribute('aria-describedby')).toBeTruthy()
+    expect(screen.getByText('Add day shift times')).toBeTruthy()
+    const confirm = screen.getByRole('button', { name: 'Confirm' }) as HTMLButtonElement
+    expect((screen.getByLabelText('Shift start') as HTMLInputElement).value).toBe('')
+    expect((screen.getByLabelText('Shift end') as HTMLInputElement).value).toBe('')
+    expect(confirm.disabled).toBe(true)
+    await userEvent.type(screen.getByLabelText('Shift start'), '07:00')
+    expect(confirm.disabled).toBe(true)
+    await userEvent.type(screen.getByLabelText('Shift end'), '19:00')
+    expect(confirm.disabled).toBe(false)
+    expect(screen.getByRole('button', { name: 'Notify SA' })).toBeTruthy()
+  })
+
   it('a night fill sends an NS-only item', async () => {
     backfill.mockResolvedValue({ ok: true, applied: 1, skipped: 0, failed: [] })
     const night: DqFix = { ...blas, shift: 'night', warnings: [], saNote: null,

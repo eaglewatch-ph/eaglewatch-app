@@ -70,7 +70,7 @@ const isLink = (o: FixOption) => o.action === 'file_idof_increase' || o.action =
 // The heading under the title follows what Confirm will send: the option's own label embeds the
 // SUGGESTED window / end date, which the admin may have edited since.
 function describe(o: FixOption, start: string, end: string, endDate: string): string {
-  if (o.action === 'fill_window') return `Add ${o.shift} shift times ${start || '–'}–${end || '–'}`
+  if (o.action === 'fill_window') return `Add ${o.shift} shift times${start || end ? ` ${start || '–'}–${end || '–'}` : ''}`
   if (o.action === 'terminate') return `Terminate store (termination date ${endDate || '–'})`
   return o.label
 }

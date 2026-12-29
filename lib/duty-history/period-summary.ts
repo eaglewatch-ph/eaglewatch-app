@@ -13,8 +13,8 @@
 // `status` keys and where each one comes from:
 //   - 'on_time' / 'undertime' = the `present` rows, split by is_undertime
 //   - 'day_off'               = literal day_off rows
-//   - 'unfiled_off'           = no row at all, between two duty days 1-6 blank days apart (per-day.ts). Counts as
-//                               a day off.
+//   - 'unfiled_off'           = no row at all, between two duty days 1-6 blank days apart, once the next duty's site
+//                               was filing (per-day.ts). Counts as a day off.
 //   - 'absent'                = literal absent rows. Reachable from the DMC edit
 //                               modal, and what upsert_dtr_from_dar writes for
 //                               AWOL / SUSP / UI / RTB.

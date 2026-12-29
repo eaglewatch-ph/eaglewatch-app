@@ -19,7 +19,8 @@
 //
 // DAYS WITHOUT DUTY: the admin tier sees "No duty (day off, not filed)" for blank days. Below it a blank day and a day
 // filed absent (or anything else the viewer cannot read) must look the same (owner 2026-12-29), so those rows read
-// "No duty" and are worked out from the viewer's own rows and leave.
+// "No duty" and are worked out from the viewer's own rows and leave. In both tiers a blank day before the next duty's
+// site was filing is not listed (per-day.ts).
 // Owner decision 2026-12-29, over showing no row at all: these rows stay, accepting that they do not appear when the guard
 // was on duty at another site during the gap (so a reader can tell that something was worked elsewhere, not where or when).
 
@@ -27,7 +28,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import DeviationLoadBanner from '@/components/deviations/DeviationLoadBanner'
 import { createLoadErrorTracker } from '@/lib/deviations/load-error'
-import { unfiledDaysOff } from '@/lib/duty-history/per-day'
+import { filingStartsByDutyDate, unfiledDaysOff, type DutyDateRow } from '@/lib/duty-history/per-day'
 import { REST_CREDITING_LEAVE_TYPES, isDateOnLeave, type LeaveMovement } from '@/lib/movements/leave-window'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import DutyPatternClient, { type DutyPatternRow } from './DutyPatternClient'
@@ -95,11 +96,12 @@ export default async function DutyPatternPanel({
     // the half this rule reads. fetchAllRows, therefore, not a bare select; it
     // throws, so adapt it to the { data, error } shape the tracker expects.
     // Every status, not only `present`: for the admin tier a date with any row at any site is not an unfiled day off.
-    fetchAllRows<{ work_date: string; status: string | null }>(
+    // The embed is the filing start of each day's site: no unfiled day off before the next duty's site was filing.
+    fetchAllRows<DutyDateRow>(
       () =>
         adminClient
           .from('dtr_entries')
-          .select('work_date, status')
+          .select('work_date, status, detachments!detachment_id(dtr_filing_start_date)')
           .eq('guard_id', guardId)
           .order('work_date', { ascending: true }),
     ).then(
@@ -167,11 +169,12 @@ export default async function DutyPatternPanel({
   // purple indefinitely while the streak column beside it counted the same days
   // as duty. The caption below promises those two agree; this is what keeps it
   // honest.
-  const allDays = (dutyDatesRes.data ?? []) as Array<{ work_date: string; status: string | null }>
+  const allDays = dutyDatesRes.data ?? []
   const dutyDates = allDays
     .filter((d) => d.status === 'present')
     .map((d) => d.work_date)
     .sort()
+  const filingStarts = filingStartsByDutyDate(allDays)
   const leaveMovements = (leaveRows ?? []) as LeaveMovement[]
 
   function isOnLeave(date: string): boolean {
@@ -246,7 +249,7 @@ export default async function DutyPatternPanel({
     const mayBound = (date: string) => isAdmin || ownDates.has(date)
     // Admin: a row filed between the two DTR reads is only in the session read, and is not a blank day either.
     const rowDates = isAdmin ? new Set([...allDays.map((d) => d.work_date), ...ownDates]) : ownDates
-    for (const date of unfiledDaysOff(dutyDates, rowDates, isOnLeave, mayBound)) {
+    for (const date of unfiledDaysOff(dutyDates, rowDates, isOnLeave, filingStarts, mayBound)) {
       if (date < startStr || date > endStr) continue
       view.push({
         workDate: date,

@@ -3,7 +3,7 @@ import { buildDriftReport } from '@/lib/dmc/drift'
 import { aggregateDmc } from '@/lib/dmc/generate'
 import { toLineItems } from '@/lib/dmc/line-items'
 import type { DriftSnapshotRow } from '@/lib/dmc/drift'
-import type { DmcAggregate, DmcGuardRow } from '@/lib/dmc/types'
+import type { DmcAggregate, DmcEntry, DmcGuardRow, DmcShift } from '@/lib/dmc/types'
 
 function makeGuardRow(overrides: Partial<DmcGuardRow> & { guardId: string }): DmcGuardRow {
   return {
@@ -204,5 +204,36 @@ describe('buildDriftReport — a guard who worked both shifts', () => {
     expect(buildDriftReport(saved, current).hasDrift).toBe(false)
     // A line saved before DS/NS existed carries the first row's shift only.
     expect(buildDriftReport(saved.map((r) => ({ ...r, shift: 'DS' })), current).hasDrift).toBe(false)
+  })
+})
+
+// The chart prints Day and Night sections, so a frozen copy keeps a moved date under the old shift.
+describe('buildDriftReport — a date moved between day and night with the same hours', () => {
+  const agg = (shift: DmcShift | null) => aggregateDmc([{
+    guard_id: 'g1', detachment_id: 'd1', work_date: '2026-05-01', hours_rendered: 12, hours_worked: 12,
+    status: 'present', is_extension: false, shift,
+    employees: { guard_code: 'EWI-001', first_name: 'Juan', middle_name: 'D', last_name: 'Reyes', shift: null },
+  } satisfies DmcEntry], ['2026-05-01'])
+  const frozen = (shift: DmcShift | null) => {
+    const [g] = agg(shift).guards
+    return [snap({ guard_id: 'g1', by_date: g.byDate, total: g.total, shift_by_date: g.shiftByDate })]
+  }
+
+  it('reports the date, with the shift before and after', () => {
+    const report = buildDriftReport(frozen('DS'), agg('NS'))
+    expect([report.inSync, report.hasDrift, report.changedGuardDays, report.totalDelta]).toEqual([false, true, 1, 0])
+    expect(report.rows.map((r) => [r.kind, r.dates])).toEqual([
+      ['changed', [{ date: '2026-05-01', before: 12, after: 12, beforeShift: 'DS', afterShift: 'NS' }]],
+    ])
+  })
+
+  // Each of these would mark an already-signed chart as drifted when nothing is known to have moved.
+  it('is silent for a chart saved without per-date shifts', () => {
+    const lineItemOnly = frozen('DS').map(({ shift_by_date: _omit, ...row }) => row)
+    expect(buildDriftReport(lineItemOnly, agg('NS')).hasDrift).toBe(false)
+  })
+
+  it.each([[null, 'NS'], ['DS', null]] as const)('is silent when a shift is not recorded (%s -> %s)', (before, after) => {
+    expect(buildDriftReport(frozen(before), agg(after)).hasDrift).toBe(false)
   })
 })

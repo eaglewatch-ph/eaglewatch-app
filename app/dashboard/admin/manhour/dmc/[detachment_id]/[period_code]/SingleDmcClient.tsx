@@ -20,6 +20,7 @@ import type { DmcDriftCheck } from '@/lib/dmc/drift-check'
 import { compressImage } from '@/lib/compress-image'
 import { SIGNED_SCAN_MSG } from '@/lib/dmc/signed-scan'
 import type { DriftGuardRow } from '@/lib/dmc/drift'
+import type { DmcShift } from '@/lib/dmc/types'
 import type { PreflightResult, PreflightItem } from '@/lib/dmc/preflight'
 import type { DmcDocVariant, DmcTokenStatus } from './page'
 import { cn } from '@/lib/utils'
@@ -216,6 +217,8 @@ function fmtDay(date: string): string {
   })
 }
 
+const SHIFT_WORD: Record<DmcShift, string> = { DS: 'Day', NS: 'Night' }
+
 const KIND_CHIP: Record<DriftGuardRow['kind'], { label: string; className: string }> = {
   added: { label: 'added', className: 'border-blue-200 text-blue-700 bg-blue-50' },
   removed: { label: 'removed', className: 'border-rose-200 text-rose-700 bg-rose-50' },
@@ -224,6 +227,7 @@ const KIND_CHIP: Record<DriftGuardRow['kind'], { label: string; className: strin
 
 function DriftRow({ row }: { row: DriftGuardRow }) {
   const chip = KIND_CHIP[row.kind]
+  const shiftOnly = row.dates.length > 0 && row.dates.every((d) => d.beforeShift && d.before === d.after)
   return (
     <article className="border-l-2 border-zinc-200 pl-3 py-1.5">
       <div className="flex flex-wrap items-center gap-2">
@@ -236,10 +240,10 @@ function DriftRow({ row }: { row: DriftGuardRow }) {
       </div>
       <div className="mt-0.5 text-xs text-zinc-600 tabular-nums">
         {hrs(row.beforeTotal)} → {hrs(row.afterTotal)} hrs
-        {/* A zero delta is not "no change" — hours moved between days. Say so
-            rather than printing a bare "0", which reads as noise. */}
+        {/* A zero delta is not "no change" — hours moved between days, or between
+            day and night. Say so rather than printing a bare "0". */}
         {row.delta === 0 ? (
-          <span className="ml-2 text-zinc-500">same total, different days</span>
+          <span className="ml-2 text-zinc-500">{shiftOnly ? 'same hours, different shift' : 'same total, different days'}</span>
         ) : (
           <span className={`ml-2 font-medium ${row.delta > 0 ? 'text-blue-700' : 'text-rose-700'}`}>
             {signed(row.delta)}
@@ -248,15 +252,19 @@ function DriftRow({ row }: { row: DriftGuardRow }) {
       </div>
       {row.dates.length > 0 && (
         <div className="mt-1 flex flex-wrap gap-1">
-          {row.dates.map((d) => (
-            <span
-              key={d.date}
-              className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-zinc-50 border border-zinc-200 text-zinc-600 tabular-nums"
-              title={`${d.date}: ${hrs(d.before)} → ${hrs(d.after)}`}
-            >
-              {fmtDay(d.date)}: {hrs(d.before)} → {hrs(d.after)}
-            </span>
-          ))}
+          {row.dates.map((d) => {
+            const side = (n: number | null, shift?: DmcShift) => shift ? `${hrs(n)} ${SHIFT_WORD[shift]}` : hrs(n)
+            const change = `${side(d.before, d.beforeShift)} → ${side(d.after, d.afterShift)}`
+            return (
+              <span
+                key={d.date}
+                className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-zinc-50 border border-zinc-200 text-zinc-600 tabular-nums"
+                title={`${d.date}: ${change}`}
+              >
+                {fmtDay(d.date)}: {change}
+              </span>
+            )
+          })}
         </div>
       )}
     </article>
@@ -309,7 +317,7 @@ function DmcDriftDrawer({
 
           {report && !report.hasDrift && (
             <div className="rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
-              ✓ Still matches. The hours behind this chart are unchanged since it was generated.
+              ✓ Still matches. The duty behind this chart is unchanged since it was generated.
             </div>
           )}
 
@@ -324,12 +332,12 @@ function DmcDriftDrawer({
               {data?.signedAt ? (
                 <>
                   <span className="font-medium">This chart was signed on <PhtDateTime value={data.signedAt} preset="numeric" />.</span>{' '}
-                  The hours behind it have changed since — the signed copy no longer matches the
+                  The duty behind it has changed since — the signed copy no longer matches the
                   database.
                 </>
               ) : (
                 <span className="font-medium">
-                  The hours have changed since this chart was generated. Regenerate before sending it
+                  The duty has changed since this chart was generated. Regenerate before sending it
                   out.
                 </span>
               )}

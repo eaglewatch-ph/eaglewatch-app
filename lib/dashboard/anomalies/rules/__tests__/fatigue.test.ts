@@ -24,11 +24,19 @@ describe('isFatigued', () => {
   // simply blank. That is a missed filing, not a rest day — and the true run
   // may be even longer, so it belongs on the alarm.
   it('true when the site was already filing and the day is merely unfiled', () => {
+    expect(isFatigued(30, '2026-05-30', '2026-05-30', '2026-05-29', 'unfiled_off')).toBe(true)
+    // What the database still answers until 20270314110000 is applied.
     expect(isFatigued(30, '2026-05-30', '2026-05-30', '2026-05-29', 'filing_gap')).toBe(true)
   })
   it('still respects the threshold and staleness for a filing gap', () => {
     expect(isFatigued(13, '2026-05-30', '2026-05-30', '2026-05-29', 'filing_gap')).toBe(false)
     expect(isFatigued(30, '2026-05-20', '2026-05-30', '2026-05-29', 'filing_gap')).toBe(false)
+  })
+
+  // The two values 20270314110000 split off `filing_gap`: left off the list, those guards silently drop off the card.
+  it('true after a filed absence or a long break: the run still has an observed start', () => {
+    expect(isFatigued(14, '2026-05-30', '2026-05-30', '2026-05-29', 'absent')).toBe(true)
+    expect(isFatigued(14, '2026-05-30', '2026-05-30', '2026-05-29', 'after_break')).toBe(true)
   })
 
   // Deploy that lands ahead of the migration: no verdict at all. Better to say

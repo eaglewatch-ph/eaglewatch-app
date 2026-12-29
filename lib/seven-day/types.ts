@@ -109,8 +109,10 @@ export type SevenDayGroup = {
   guard_first_name: string | null
   guard_code: string | null
   streak_start: string
-  /** False = the streak's real start is uncertain ("start uncertain"). */
+  /** The stored flag: a rest day was filed before the streak. */
   streak_bounded: boolean
+  /** Attached by the loaders from the live streak view: true only when its start evidence is `unknown`. Read it through startUncertain(). */
+  start_uncertain?: boolean
   client_kind: SevenDayClientKind
   first_work_date: string
   last_work_date: string

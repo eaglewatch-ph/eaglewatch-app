@@ -1,13 +1,16 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import { addDaysPHT } from '@/lib/datetime/pht'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
+import type { StreakStartEvidence } from '@/lib/deviations/streak-label'
+import { ACTIONABLE_EVIDENCE } from '@/lib/fatigue/fatigue-rules'
 
 export type FatigueSummary = {
   count: number
-  /** Subset of `count` whose streak began after an OBSERVED rest day
-   *  (`streak_start_evidence = 'rested'`). The rest either sit at a site that
-   *  missed a filing, or predate that site's attendance filing entirely. */
-  boundedCount: number
+  /** Subset of `count` with a day without duty before the streak: every start
+   *  in ACTIONABLE_EVIDENCE. The others predate that site's attendance filing.
+   *  A filed absence is counted like a blank day, so the two numbers cannot
+   *  give one away (the reader is below the admin tier). */
+  afterBreakCount: number
   minStreak: number
 }
 
@@ -16,13 +19,13 @@ export type FatigueSummary = {
  *  `p_detachment_ids` (first arg) so scoping happens server-side; args POST in the
  *  request body, so the .in()-URL-length limit doesn't apply (no chunking needed).
  *
- *  Deliberately NOT filtered to bounded streaks, unlike the ≥14 anomaly rule in
- *  lib/dashboard/anomalies/rules/fatigue.ts. This card is a preventive nudge —
- *  "these guards need a rest day" — and that call holds whether or not day 0 is
- *  observable, so hiding the unprovable ones would hide guards who need rest.
- *  It reports the provable subset alongside instead. */
+ *  Deliberately NOT filtered by start evidence, unlike the ≥14 anomaly rule in
+ *  lib/dashboard/anomalies/rules/fatigue.ts (which drops `unknown`). This card
+ *  is a preventive nudge — "these guards need a rest day" — and that call holds
+ *  whether or not day 0 is observable, so hiding those would hide guards who
+ *  need rest. It reports the subset with a day without duty before the streak alongside. */
 export async function getFatigueForDetachments(detIds: string[], minStreak = 7): Promise<FatigueSummary> {
-  const empty = { count: 0, boundedCount: 0, minStreak }
+  const empty = { count: 0, afterBreakCount: 0, minStreak }
   if (detIds.length === 0) return empty
   const recentCutoff = addDaysPHT(getRequestTodayPHT(), -1)
   // 🚨 SERVICE KEY. The RPC does no authorization of its own, so p_detachment_ids
@@ -37,10 +40,10 @@ export async function getFatigueForDetachments(detIds: string[], minStreak = 7):
     p_since: recentCutoff,
   })
   if (error || !Array.isArray(data)) return empty
-  const rows = data as Array<{ streak_start_evidence: string | null }>
+  const rows = data as Array<{ streak_start_evidence: StreakStartEvidence | null }>
   return {
     count: rows.length,
-    boundedCount: rows.filter((r) => r.streak_start_evidence === 'rested').length,
+    afterBreakCount: rows.filter((r) => r.streak_start_evidence != null && ACTIONABLE_EVIDENCE.includes(r.streak_start_evidence)).length,
     minStreak,
   }
 }

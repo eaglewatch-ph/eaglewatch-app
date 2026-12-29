@@ -14,7 +14,7 @@
 -- (DAR wins, owner 2026-11-14; the DAR-vs-DAR follow-up PR changes this deliberately).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(36);
+select plan(58);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27000000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('27000000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -157,6 +157,124 @@ select is((select detachment_id from public.dtr_entries where guard_id = pg_temp
 select is((select source from public.dtr_entries where guard_id = pg_temp.e(26) and work_date = '2026-11-12'), 'dar', 'DAR wins: the row is now DAR-sourced');
 select is((select count(*)::int from public.dtr_source_conflicts where guard_id = pg_temp.e(26) and work_date = '2026-11-12' and resolution = 'overwritten' and from_source = 'soundoff'), 1,
   'DAR wins: one `overwritten` conflict is recorded against the sound-off row');
+
+-- ---- unfiled day off: the five start-evidence values and the statistic (20270314110000) ------------------------------------------------------
+-- Production failures caught: a blank day within a week of a duty read as something else (or a filed absence read as a day off); a duty at another
+-- site ignored, so a continuous run is split; a 7-day run after an unfiled day off missing from "Guards without a day off"; a rebuild that
+-- leaves the matview readable by session roles.
+-- Detachments C and E file DTR from 2025-01-01, F has no filing start. Guards 31-37: one run each starting on 2025-03-10. Guards 41-46: runs ending 2025-05-20.
+insert into public.detachments (id, name, area, city, start_date, dtr_filing_start_date) values
+  (pg_temp.d(3), 'pgTAP STR C', 'NCR', 'Pgtap City', '2025-01-01', '2025-01-01'),
+  (pg_temp.d(5), 'pgTAP STR E', 'NCR', 'Pgtap City', '2025-01-01', '2025-01-01'),
+  (pg_temp.d(6), 'pgTAP STR F', 'NCR', 'Pgtap City', '2025-01-01', null);
+insert into public.employees (id, employee_type, status, linked_user_ids) select pg_temp.e(n), 'guard', 'on_duty', '{}'::uuid[] from unnest(array[31,32,33,34,35,36,37,41,42,43,44,45,46]) n;
+set local session_replication_role = replica;
+insert into public.dtr_entries (guard_id, detachment_id, work_date, status)
+select pg_temp.e(v.g), pg_temp.d(v.det), v.day::date, v.st
+  from (values
+    (31, 3, '2025-03-09', 'day_off'), (31, 3, '2025-03-10', 'present'),
+    (32, 6, '2025-03-07', 'present'), (32, 6, '2025-03-10', 'present'),
+    (33, 3, '2025-03-08', 'present'), (33, 3, '2025-03-09', 'absent'),  (33, 3, '2025-03-10', 'present'),
+    (34, 3, '2025-03-03', 'present'), (34, 3, '2025-03-10', 'present'),                                   -- 6 blank days
+    (35, 3, '2025-03-02', 'present'), (35, 3, '2025-03-10', 'present'),                                   -- 7 blank days
+    (36, 3, '2025-03-10', 'present'),                                                                     -- first duty ever
+    (37, 3, '2025-03-07', 'present'), (37, 5, '2025-03-09', 'present'), (37, 3, '2025-03-10', 'present')  -- the day before was worked at E
+  ) v(g, det, day, st);
+-- statistic guards: 41 unfiled day off 7 days · 42 first-ever 7 days · 43 after a filed absence 7 days · 44 rested 7 days · 45 unfiled day off 6 days · 46 unknown 7 days
+insert into public.dtr_entries (guard_id, detachment_id, work_date, status)
+select pg_temp.e(v.g), pg_temp.d(v.det), date '2025-05-20' - o, 'present'
+  from (values (41, 3, 7), (42, 3, 7), (43, 3, 7), (44, 3, 7), (45, 3, 6), (46, 6, 7)) v(g, det, days), generate_series(0, v.days - 1) o;
+insert into public.dtr_entries (guard_id, detachment_id, work_date, status) values
+  (pg_temp.e(41), pg_temp.d(3), '2025-05-12', 'present'),
+  (pg_temp.e(43), pg_temp.d(3), '2025-05-13', 'absent'),
+  (pg_temp.e(44), pg_temp.d(3), '2025-05-13', 'day_off'),
+  (pg_temp.e(45), pg_temp.d(3), '2025-05-13', 'present');
+set local session_replication_role = origin;
+refresh materialized view public.v_dtr_consecutive_streaks;
+
+create function pg_temp.ev(p_g int) returns text language sql as $$
+  select s.duty_streak_days || ':' || s.streak_start_evidence || ':' || s.streak_bounded from public.v_dtr_consecutive_streaks s where s.guard_id = pg_temp.e(p_g) and s.work_date = '2025-03-10' $$;
+select is(pg_temp.ev(31), '1:rested:true', 'evidence: a filed day off is rested, the only bounded value');
+select is(pg_temp.ev(32), '1:unknown:false', 'evidence: a site with no filing start is unknown');
+select is(pg_temp.ev(33), '1:absent:false', 'evidence: a filed absence is absent, never a day off');
+select is(pg_temp.ev(34), '1:unfiled_off:false', 'evidence: 6 blank days after the last duty is still a day off that was not filed');
+select is(pg_temp.ev(35), '1:after_break:false', 'evidence: 7 blank days after the last duty is after_break');
+select is(pg_temp.ev(36), '1:after_break:false', 'evidence: the first duty ever is after_break');
+select is(pg_temp.ev(37), '2:unfiled_off:false', 'evidence: a duty at another site the day before continues the run; the blank day is the one before it');
+select is((select count(*)::int from public.v_dtr_consecutive_streaks s
+            where s.guard_id::text like '27000000-0000-4000-8000-0000000b00%' and s.duty_streak_days is not null
+              and s.streak_start_evidence is distinct from public.duty_streak_start_evidence(s.guard_id, s.work_date - s.duty_streak_days::int, s.detachment_id)),
+  0, 'evidence: duty_streak_start_evidence() gives the matview''s answer on every fixture duty row');
+select is(public.compute_gds_without_dayoff(date '2025-05-20'), 4,
+  'statistic: 7-day runs after an unfiled day off, a first duty, a filed absence and a rest day count; a 6-day run and an unknown start do not');
+select ok(not has_table_privilege('authenticated', 'public.v_dtr_consecutive_streaks', 'select') and not has_table_privilege('anon', 'public.v_dtr_consecutive_streaks', 'select')
+          and not has_table_privilege('authenticated', 'public.v_dtr_duty_streak_current', 'select') and not has_table_privilege('anon', 'public.v_dtr_duty_streak_current', 'select'),
+  'grants: no session role can read the streak matview or the current-streak view');
+select ok(has_table_privilege('service_role', 'public.v_dtr_consecutive_streaks', 'select') and has_table_privilege('service_role', 'public.v_dtr_duty_streak_current', 'select'),
+  'grants: service_role can read both');
+select ok((select 'security_invoker=true' = any(c.reloptions) from pg_class c where c.oid = 'public.v_dtr_duty_streak_current'::regclass),
+  'grants: the current-streak view stays security_invoker');
+
+-- ---- below the admin tier a blank day and a filed absence read the same (20270314110000) ------------------------------------------------------
+-- Production failure caught: a viewer below the admin tier learns from either streak RPC (value or p_evidence_in filter) that a guard was filed
+-- absent, at a site they cannot read or at their own, because a blank day reads differently. Guards with one duty on 03-10 (47: 04-10):
+-- 38 absent A, duty A · 39 absent B, duty A · 40 absent B, duty B (u7 covers B on both days) · 47 absent B, duty B (u8 covers the duty day only) ·
+-- 48 blank day, duty A · 49 first duty, A · 50 absent B at the end of a long break, duty A · 51 rest day, duty A · 52 before A was filing ·
+-- 53 blank day, duty B.
+update public.detachments set dtr_filing_start_date = '2025-01-01' where id in (pg_temp.d(1), pg_temp.d(2));
+insert into public.employees (id, employee_type, status, linked_user_ids) select pg_temp.e(n), 'guard', 'on_duty', '{}'::uuid[] from unnest(array[38,39,40,47,48,49,50,51,52,53]) n;
+insert into public.dar_supervisor_coverage (detachment_id, covering_employee_id, covering_from, covering_until, revoked_at) values
+  (pg_temp.d(2), pg_temp.e(7), '2025-03-09', '2025-03-10', null),
+  (pg_temp.d(2), pg_temp.e(8), '2025-04-10', '2025-04-10', null);
+set local session_replication_role = replica;
+insert into public.dtr_entries (guard_id, detachment_id, work_date, status) values
+  (pg_temp.e(38), pg_temp.d(1), '2025-03-09', 'absent'), (pg_temp.e(38), pg_temp.d(1), '2025-03-10', 'present'),
+  (pg_temp.e(39), pg_temp.d(2), '2025-03-09', 'absent'), (pg_temp.e(39), pg_temp.d(1), '2025-03-10', 'present'),
+  (pg_temp.e(40), pg_temp.d(2), '2025-03-09', 'absent'), (pg_temp.e(40), pg_temp.d(2), '2025-03-10', 'present'),
+  (pg_temp.e(47), pg_temp.d(2), '2025-04-09', 'absent'), (pg_temp.e(47), pg_temp.d(2), '2025-04-10', 'present'),
+  (pg_temp.e(48), pg_temp.d(1), '2025-03-08', 'present'), (pg_temp.e(48), pg_temp.d(1), '2025-03-10', 'present'),
+  (pg_temp.e(49), pg_temp.d(1), '2025-03-10', 'present'),
+  (pg_temp.e(50), pg_temp.d(1), '2025-03-01', 'present'), (pg_temp.e(50), pg_temp.d(2), '2025-03-09', 'absent'), (pg_temp.e(50), pg_temp.d(1), '2025-03-10', 'present'),
+  (pg_temp.e(51), pg_temp.d(1), '2025-03-09', 'day_off'), (pg_temp.e(51), pg_temp.d(1), '2025-03-10', 'present'),
+  (pg_temp.e(52), pg_temp.d(1), '2024-12-01', 'present'),
+  (pg_temp.e(53), pg_temp.d(2), '2025-03-08', 'present'), (pg_temp.e(53), pg_temp.d(2), '2025-03-10', 'present');
+set local session_replication_role = origin;
+refresh materialized view public.v_dtr_consecutive_streaks;
+
+-- the evidence on the guard's latest duty row the caller gets from each RPC ('null' = returned as NULL, '' = no row)
+create function pg_temp.rev(p_g int) returns text language sql as $$
+  select coalesce((select coalesce(s.streak_start_evidence, 'null') from public.get_consecutive_streaks(pg_temp.e(p_g)) s order by s.work_date desc limit 1), '') $$;
+create function pg_temp.cur(p_g int, p_in text[] default null) returns text language sql as $$
+  select coalesce(string_agg(coalesce(s.streak_start_evidence, 'null'), ','), '') from public.get_current_duty_streaks(null, pg_temp.e(p_g), null, null, null, p_in) s $$;
+-- 'guard=value' for each guard asked about, from either function
+create function pg_temp.revs(p_gs int[]) returns text language sql as $$
+  select string_agg(g || '=' || pg_temp.rev(g), ' ' order by g) from unnest(p_gs) g $$;
+create function pg_temp.curs(p_gs int[], p_in text[] default null) returns text language sql as $$
+  select string_agg(g || '=' || pg_temp.cur(g, p_in), ' ' order by g) from unnest(p_gs) g $$;
+grant execute on function pg_temp.rev(int), pg_temp.cur(int, text[]), pg_temp.revs(int[]), pg_temp.curs(int[], text[]) to public;
+
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"27000000-0000-4000-8000-0000000a0002","role":"authenticated"}', true);
+select is(pg_temp.revs(array[38,39,48,49,50,51,52]), '38=no_duty 39=no_duty 48=no_duty 49=no_duty 50=no_duty 51=rested 52=unknown',
+  'SA of A, get_consecutive_streaks: absent at own or another site, blank day, first duty and absence after a long break all read no_duty; rested and unknown stay');
+select is(pg_temp.curs(array[38,39,48,49,50,51,52]), '38=no_duty 39=no_duty 48=no_duty 49=no_duty 50=no_duty 51=rested 52=unknown',
+  'SA of A, get_current_duty_streaks: the same answers');
+select is(pg_temp.curs(array[38,39,48,49,50], array['absent','after_break','unfiled_off']), '38= 39= 48= 49= 50=',
+  'SA of A, p_evidence_in on the stored values finds none of them');
+select is(pg_temp.curs(array[38,39,48,49,50,51], array['no_duty']), '38=no_duty 39=no_duty 48=no_duty 49=no_duty 50=no_duty 51=',
+  'SA of A, p_evidence_in {no_duty} finds the hidden absence and the blank day alike');
+select set_config('request.jwt.claims', '{"sub":"27000000-0000-4000-8000-0000000a0007","role":"authenticated"}', true);
+select is(pg_temp.revs(array[40,53]), '40=no_duty 53=no_duty', 'a coverer, get_consecutive_streaks: a covered absence and a blank day read the same');
+select is(pg_temp.curs(array[40,53], array['no_duty']), '40=no_duty 53=no_duty', 'a coverer, get_current_duty_streaks: the same, and filterable by no_duty');
+select set_config('request.jwt.claims', '{"sub":"27000000-0000-4000-8000-0000000a0008","role":"authenticated"}', true);
+select is(pg_temp.rev(47) || ',' || pg_temp.cur(47), 'no_duty,no_duty', 'a coverer whose window holds the duty day but not the absent day gets no_duty from both');
+select set_config('request.jwt.claims', '{"sub":"27000000-0000-4000-8000-0000000a0004","role":"authenticated"}', true);
+select is(pg_temp.revs(array[38,39,48,49,50,51,52]), '38=absent 39=absent 48=unfiled_off 49=after_break 50=absent 51=rested 52=unknown',
+  'admin, get_consecutive_streaks: the stored values');
+select is(pg_temp.curs(array[38,39,48,49,50,51,52]), '38=absent 39=absent 48=unfiled_off 49=after_break 50=absent 51=rested 52=unknown',
+  'admin, get_current_duty_streaks: the stored values');
+select is(pg_temp.curs(array[39,48], array['absent']), '39=absent 48=', 'admin: p_evidence_in {absent} finds the absence and not the blank day');
+reset role;
 
 select * from finish();
 rollback;

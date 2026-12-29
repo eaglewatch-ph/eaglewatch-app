@@ -544,14 +544,16 @@ describe('sweepSevenDayEmails: a queued notice that is no longer true is settled
   // failure caught: a day-6 email that is still right being dropped: on the expected day itself before the 7th duty starts (a night duty past midnight), because of another guard's rows,
   // an absent row on day 7, or an advance request that lapsed
   it.each([
-    ['the day before day 7', '2027-03-03'],
-    ['on day 7 before the duty starts', '2027-03-02'],
-  ])('sends the day-6 email %s', async (_n, expected) => {
+    ['the day before day 7', '2027-03-03', 'rested'],
+    ['on day 7 before the duty starts', '2027-03-02', 'filing_gap'],
+    // the streak view's value for a run that began after a week or more without duty: left out of ACTIONABLE_EVIDENCE, the email is dropped
+    ['for a run that began after a long break', '2027-03-03', 'after_break'],
+  ])('sends the day-6 email %s', async (_n, expected, evidence) => {
     registry.emailKinds = new Set(['seven_day.upcoming'])
     const before = expected === '2027-03-03' ? '2027-03-02' : '2027-03-01'
     const { sb, db } = fakeSb([upcoming('u1', expected, retried)], both)
     db.dtr_entries = [duty6(before), duty6(expected, { status: 'absent' }), duty6(expected, { guard_id: G2 })]
-    db.v_dtr_duty_streak_current = [streak6(before, expected === '2027-03-02' ? { streak_start_evidence: 'filing_gap' } : {})]
+    db.v_dtr_duty_streak_current = [streak6(before, { streak_start_evidence: evidence })]
     db.seven_day_advance_requests = [
       { id: 'q1', guard_id: G1, expected_date: expected, status: 'expired' },
       { id: 'q2', guard_id: G1, expected_date: expected, status: 'used' },

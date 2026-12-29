@@ -11,8 +11,8 @@ export type ShiftGap = {
   noRecordHrs: number
   /** Filed, but less than authorized. */
   shortHrs: number
-  /** The part of shortHrs on shifts where a duty is still open (present, timed in, no hours yet: no end report). It is the
-   *  shortfall of the whole shift, not of that one guard. Already inside shortHrs. */
+  /** The part of shortHrs on shifts where a duty is still open (present, timed in, no time out and no hours: no end
+   *  report). It is the shortfall of the whole shift, not of that one guard. Already inside shortHrs. */
   noEndReportHrs: number
   /** Worked above the authorization. */
   extraHrs: number
@@ -35,6 +35,7 @@ export type DutyRow = {
   shift: string | null
   status: string | null
   time_in: string | null
+  time_out: string | null
   hours_rendered: number | string | null
 }
 
@@ -94,9 +95,10 @@ export function storeShiftHours(
     if (shift === null) continue
     const key = `${r.work_date}|${shift}`
     const cell = cells.get(key) ?? { hrs: 0, open: false }
-    // An absence / leave / day-off row has no hours either: only a present guard who timed in still owes an end report.
+    // Absence / leave / day-off rows and some ended duties have no hours either: only a present guard who timed in and
+    // has no time out still owes an end report.
     if (r.hours_rendered != null) cell.hrs += Number(r.hours_rendered)
-    else if (r.status === 'present' && r.time_in) cell.open = true
+    else if (r.status === 'present' && r.time_in && !r.time_out) cell.open = true
     cells.set(key, cell)
   }
 

@@ -21,7 +21,7 @@ function makeGuardRow(overrides: Partial<DmcGuardRow> & { guardId: string }): Dm
 }
 
 function makeAggregate(guards: DmcGuardRow[]): DmcAggregate {
-  return { guards, beyond: [], dailyTotals: {} }
+  return { guards, beyond: [], dailyTotals: {}, recordedShifts: {} }
 }
 
 function snap(overrides: Partial<DriftSnapshotRow> & { guard_id: string }): DriftSnapshotRow {
@@ -209,13 +209,13 @@ describe('buildDriftReport — a guard who worked both shifts', () => {
 
 // The chart prints Day and Night sections, so a frozen copy keeps a moved date under the old shift.
 describe('buildDriftReport — a date moved between day and night with the same hours', () => {
-  const agg = (shift: DmcShift | null) => aggregateDmc([{
+  const agg = (shift: DmcShift | null, profile: DmcShift | null = null) => aggregateDmc([{
     guard_id: 'g1', detachment_id: 'd1', work_date: '2026-05-01', hours_rendered: 12, hours_worked: 12,
     status: 'present', is_extension: false, shift,
-    employees: { guard_code: 'EWI-001', first_name: 'Juan', middle_name: 'D', last_name: 'Reyes', shift: null },
+    employees: { guard_code: 'EWI-001', first_name: 'Juan', middle_name: 'D', last_name: 'Reyes', shift: profile },
   } satisfies DmcEntry], ['2026-05-01'])
-  const frozen = (shift: DmcShift | null) => {
-    const [g] = agg(shift).guards
+  const frozen = (shift: DmcShift | null, profile: DmcShift | null = null) => {
+    const [g] = agg(shift, profile).guards
     return [snap({ guard_id: 'g1', by_date: g.byDate, total: g.total, shift_by_date: g.shiftByDate })]
   }
 
@@ -235,5 +235,10 @@ describe('buildDriftReport — a date moved between day and night with the same 
 
   it.each([[null, 'NS'], ['DS', null]] as const)('is silent when a shift is not recorded (%s -> %s)', (before, after) => {
     expect(buildDriftReport(frozen(before), agg(after)).hasDrift).toBe(false)
+  })
+
+  // A guard moved to night duty changes the profile, not the old duty row: the signed chart must not be flagged.
+  it('is silent when only the profile shift changed under a duty row with no shift of its own', () => {
+    expect(buildDriftReport(frozen(null, 'DS'), agg(null, 'NS')).hasDrift).toBe(false)
   })
 })

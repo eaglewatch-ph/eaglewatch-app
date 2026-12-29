@@ -13,7 +13,8 @@
 // same counts plus display-ready per-guard rows. Both run the one algorithm.
 //
 // A date differs when its hours do, or when they moved between day and night:
-// the chart prints the two in their own sections.
+// the chart prints the two in their own sections. Only a shift on the duty row
+// itself counts as moved: the guard's profile shift changes without the duty.
 import type { DmcAggregate, DmcShift } from './types'
 
 /** Hours agree within a hundredth of an hour (~36s). `reg`/`ot`/`total` are
@@ -134,7 +135,7 @@ export function buildDriftReport(snapshot: DriftSnapshotRow[], current: DmcAggre
       const before = cell(snap.by_date, d)
       const after = cur ? cell(cur.byDate, d) : null
       const beforeShift = snap.shift_by_date?.[d]
-      const afterShift = cur?.shiftByDate?.[d]
+      const afterShift = current.recordedShifts[id]?.[d]
       // A shift not recorded on either side is never a difference.
       const moved = beforeShift && afterShift && beforeShift !== afterShift ? { beforeShift, afterShift } : null
       if (sameHours(before, after) && !moved) continue

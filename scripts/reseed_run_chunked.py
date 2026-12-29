@@ -78,6 +78,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import re
 import sys
 import urllib.error
@@ -656,17 +657,12 @@ def main() -> int:
             return 2
 
     # The earlier apply's list must be gone before anything is sent: one still there after this run would be read as this run's (#503). Until the run
-    # is open it is still the last apply's, so here it is only proved removable (renamed and straight back); it is deleted once the run is open.
+    # is open it is still the last apply's, so here only its folder's permissions are checked; it is deleted once the run is open.
     earlier = held_back_path(report_file, True)
-    if args.apply:
-        try:
-            earlier.replace(earlier.with_name(f"{earlier.name}.check")).replace(earlier)
-        except FileNotFoundError:
-            pass  # no earlier list
-        except OSError as e:
-            print(f"REFUSED: cannot remove the earlier held-back list ({type(e).__name__}): {earlier} - nothing was imported; "
-                  "make it removable, then run again", file=sys.stderr)
-            return 2
+    if args.apply and earlier.exists() and not os.access(earlier.parent, os.W_OK | os.X_OK):
+        print(f"REFUSED: cannot remove the earlier held-back list: {earlier} - nothing was imported; "
+              "make its folder writable, then run again", file=sys.stderr)
+        return 2
 
     # Record the import run around the writes (Deployment Statistics, Rev 3 F2): opened before the
     # first chunk, closed after the stale-leave sweep (so its writes sit inside the run) even when a
@@ -679,8 +675,8 @@ def main() -> int:
         if args.apply:
             try:
                 earlier.unlink(missing_ok=True)
-            except OSError as e:
-                print(f"  note: the earlier held-back list could not be deleted ({type(e).__name__}): {earlier} - this run's own list replaces it at the end")
+            except OSError as e:  # closes the run as not ok, before the first chunk
+                raise import_run.ImportRunError(f"the earlier held-back list could not be deleted ({type(e).__name__}): {earlier}") from None
         match = defaultdict(int)
         changes = defaultdict(int)
         code_supp = 0

@@ -83,6 +83,9 @@ const DRIVER = [
   '    if case.get("stop_at") == "open":',
   '        raise RuntimeError("stubbed stop")',
   '    print("<run opened>")',
+  '    if case.get("stop_at") == "lock":',
+  '        import os',
+  '        os.chmod(os.path.dirname(case["sheet"]), 0o500)',
   '    yield 7',
   'r = m.r',
   'r.http_get = http_get',
@@ -149,8 +152,9 @@ const DRIVER = [
   '    try:',
   '        code = m.main()',
   '    except RuntimeError as e:',
-  '        if str(e) != "stubbed stop":',
+  '        if str(e) != "stubbed stop" and not isinstance(e, m.import_run.ImportRunError):',
   '            raise',
+  '        print(e, file=sys.stderr)',
   '        code = 1',
   'print(json.dumps({"code": code, "calls": calls, "out": buf.getvalue(), "err": errbuf.getvalue()}))',
 ].join('\n')
@@ -819,7 +823,7 @@ describe('the rows the run held back reach the ship report (#503)', () => {
 
   // bug caught: an apply the database refuses sends nothing, yet the last apply's list (the only record of what it held back) is gone;
   // and the other way round, the old list coming back after a chunk was sent, so the report takes it for this run's
-  it('an apply whose run does not open keeps the earlier list; one that opened and stopped does not bring it back', () => {
+  it('an apply whose run does not open keeps the earlier list; one that cannot delete it sends nothing; one that stopped later does not bring it back', () => {
     const dir = mkdtempSync(join(tmpdir(), 'reseed-held-'))
     try {
       const sheet = join(dir, `${day}-guards.xlsx`)
@@ -827,7 +831,7 @@ describe('the rows the run held back reach the ship report (#503)', () => {
       const list = join(dir, name)
       const lists = () => readdirSync(dir).filter((f) => f.includes('held-back'))
       writeFileSync(sheet, 'synthetic sheet bytes')
-      const importRun = (stopAt?: 'open' | 'send') =>
+      const importRun = (stopAt?: 'open' | 'lock' | 'send') =>
         run(held(), [[emp('90000', TAVOLO)]], true, 1, [], [], false, stopAt ? 1 : 0, [], [], false, day, { sheet, today: day, stop_at: stopAt })
       importRun()
       const earlier = readFileSync(list, 'utf8')
@@ -836,9 +840,17 @@ describe('the rows the run held back reach the ship report (#503)', () => {
       expect(lists()).toEqual([name])
       expect(readFileSync(list, 'utf8')).toBe(earlier)
 
+      // the folder is locked between the check and the deletion: nothing may be sent while that list is still there
+      const locked = importRun('lock')
+      chmodSync(dir, 0o700)
+      expect(locked.calls.rpc).toEqual([])
+      expect(locked.err).toContain('the earlier held-back list could not be deleted')
+      expect(readFileSync(list, 'utf8')).toBe(earlier)
+
       expect(importRun('send').calls.rpc).toHaveLength(1)
       expect(lists()).toEqual([])
     } finally {
+      chmodSync(dir, 0o700)
       rmSync(dir, { recursive: true, force: true })
     }
   })

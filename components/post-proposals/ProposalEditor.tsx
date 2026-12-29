@@ -71,6 +71,8 @@ export type ProposalEditorProps = {
   detachmentId: string
   detachmentName: string
   latestRejected: Proposal | null
+  /** The server could not read the open or rejected request: a null prop then says nothing about either. */
+  requestReadFailed?: boolean
   /** The signed-in user's id. A lost-response recovery adopts a FIRST save's draft only when this user proposed it; without it, never. */
   currentUserId?: string
 }
@@ -248,6 +250,8 @@ export function ProposalEditor(props: ProposalEditorProps) {
   // Counts closed requests: an action answering after its request was closed must not put the dead id or status back.
   const closedCountRef = useRef(0)
   useEffect(() => {
+    // Change nothing, the last shown request included, so a later good read that says "none" still closes it.
+    if (props.requestReadFailed) return
     const incomingId = props.proposal?.id ?? null
     const previous = shownProposalRef.current
     shownProposalRef.current = props.proposal
@@ -328,7 +332,7 @@ export function ProposalEditor(props: ProposalEditorProps) {
       })
       if (reopenPendingId.current === props.proposal.id) { reopenPendingId.current = null; setBusy(null) }
     }
-  }, [props.proposal])
+  }, [props.proposal, props.requestReadFailed])
 
   const rows = useEditorRows(live, state.items)
 
@@ -554,6 +558,12 @@ export function ProposalEditor(props: ProposalEditorProps) {
             </Button>
           )}
         </div>
+      )}
+
+      {props.requestReadFailed && (
+        <p className="rounded-md border bg-muted px-3 py-2 text-sm text-muted-foreground">
+          This site&apos;s post request could not be re-read. Reload the page before saving.
+        </p>
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-3">

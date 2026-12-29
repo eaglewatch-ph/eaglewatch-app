@@ -912,6 +912,26 @@ describe('ProposalEditor — the request is decided while the editor is open', (
     expect(sent.items.map((i: { op: string }) => i.op)).toEqual(['create'])
   })
 
+  // Catches: a failed re-read being taken for a decision, which drops the open request's id and rows, so the next Save is refused and the edits are lost.
+  it('a failed re-read keeps the pill, id and rows, and the next good "none" closes the request', async () => {
+    actions.saveProposalDraft.mockResolvedValueOnce({ ok: false, error: 'Not saved.' })
+    const { rerender } = render(<ProposalEditor {...props} proposal={submitted} />)
+
+    rerender(<ProposalEditor {...props} proposal={null} requestReadFailed />)
+    expect(screen.getByText(/could not be re-read/i)).toBeInTheDocument()
+    expect(screen.getByText('Awaiting approval')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
+    await screen.findByText('Not saved.')
+    expect(actions.saveProposalDraft.mock.calls[0][0]).toMatchObject({ proposalId: 'draft', items: [renamed] })
+
+    rerender(<ProposalEditor {...props} proposal={null} requestReadFailed={false} />)
+    await waitFor(() => expect(screen.getByText('New draft')).toBeInTheDocument())
+    expect(screen.queryByText(/could not be re-read/i)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
+    await waitFor(() => expect(actions.saveProposalDraft).toHaveBeenCalledTimes(2))
+    expect(actions.saveProposalDraft.mock.calls[1][0]).toMatchObject({ proposalId: null, items: [] })
+  })
+
   // Catches: a save answering after the request was closed putting the dead id back, so the next Save fails again.
   it('a save that answers after the request was closed does not bring its id back', async () => {
     let answer: (v: unknown) => void = () => {}

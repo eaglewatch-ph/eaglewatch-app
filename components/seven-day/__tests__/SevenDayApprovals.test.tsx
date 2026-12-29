@@ -163,7 +163,7 @@ describe("an SA's \"Tick all\"", () => {
     expect(bar()).toHaveTextContent('50 cases, 50 days selected')
     expect(tickAll(ANA)).toBePartiallyChecked()
     expect(tickAll(BEN)).toBeDisabled()
-    expect(screen.getAllByText(/50 cases ticked, the most one approval takes/)).toHaveLength(2)
+    expect(screen.getAllByText(/One approval takes up to 50 cases/)).toHaveLength(2)
     fireEvent.click(tickAll(ANA))
     expect(bar()).not.toBeInTheDocument()
   })

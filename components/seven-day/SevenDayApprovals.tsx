@@ -146,7 +146,7 @@ export default function SevenDayApprovals({ viewerId, rights, list, loadError, l
             </label>
           )}
         </div>
-        {all?.limited && <p className="text-sm text-muted-foreground">{SEVEN_DAY_MAX_BULK_CASES} cases ticked, the most one approval takes. Approve these, then tick the rest.</p>}
+        {all?.limited && <p className="text-sm text-muted-foreground">One approval takes up to {SEVEN_DAY_MAX_BULK_CASES} cases. Approve the ticked ones, then tick the rest.</p>}
       </div>
     )
   }

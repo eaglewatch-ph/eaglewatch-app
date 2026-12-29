@@ -166,16 +166,37 @@ describe('useUrlDraft', () => {
     window.history.replaceState(null, '', '/')
   })
 
-  // The tabs keep the pathname, so the navigation itself cannot tell them from a filter write.
-  it('a tab link click drops a waiting search', async () => {
+  // On Back the address has already moved when the navigation starts, so the late write pulled the user forward again.
+  it('Back to another page drops a waiting search', async () => {
+    window.history.replaceState(null, '', '/dashboard/list')
     const onCommit = vi.fn()
     const { result } = renderHook(() => useUrlDraft('', onCommit, { debounceMs: 300 }))
-    render(<LinkTabs label="Views" current="a" items={[{ id: 'b', label: 'Other tab', href: '/list?view=b' }]} />)
 
     await act(async () => { result.current.setDraft('ana') })
-    await act(async () => { fireEvent.click(screen.getByRole('link', { name: 'Other tab' })) })
+    window.history.replaceState(null, '', '/dashboard/home')
+    await act(async () => { onRouterTransitionStart(window.location.href) })
     await act(async () => { vi.advanceTimersByTime(1000) })
 
     expect(onCommit).not.toHaveBeenCalled()
+    window.history.replaceState(null, '', '/')
+  })
+
+  // The tabs keep the pathname, so the navigation itself cannot tell them from a filter write.
+  // The current tab's own link changes nothing, and dropping the search there left typed text that never ran.
+  it.each([
+    { tab: 'Other tab', writes: 0 },
+    { tab: 'This tab', writes: 1 },
+  ])('a click on $tab leaves $writes waiting write(s)', async ({ tab, writes }) => {
+    window.history.replaceState(null, '', '/list?view=a')
+    const onCommit = vi.fn()
+    const { result } = renderHook(() => useUrlDraft('', onCommit, { debounceMs: 300 }))
+    render(<LinkTabs label="Views" current="a" items={[{ id: 'a', label: 'This tab', href: '/list?view=a' }, { id: 'b', label: 'Other tab', href: '/list?view=b' }]} />)
+
+    await act(async () => { result.current.setDraft('ana') })
+    await act(async () => { fireEvent.click(screen.getByRole('link', { name: tab })) })
+    await act(async () => { vi.advanceTimersByTime(1000) })
+
+    expect(onCommit).toHaveBeenCalledTimes(writes)
+    window.history.replaceState(null, '', '/')
   })
 })

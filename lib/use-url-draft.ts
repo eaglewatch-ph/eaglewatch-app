@@ -41,7 +41,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { registerUrlDraft } from '@/lib/url-draft-registry'
 
-export { cancelPendingUrlDrafts, cancelUrlDraftsOnNavigation, flushPendingUrlDrafts } from '@/lib/url-draft-registry'
+export { flushPendingUrlDrafts } from '@/lib/url-draft-registry'
 
 export interface UseUrlDraftOptions {
   /** Auto-commit `debounceMs` after the last keystroke. 0 (default) disables
@@ -84,6 +84,7 @@ export function useUrlDraft(
   const draftRef = useRef(draft)
   draftRef.current = draft
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const typedOnRef = useRef('')
 
   // What WE last committed. Only `commit()` writes to it — never a keystroke
   // handler — so a value in flight (debounced, not yet actually sent) never
@@ -146,6 +147,7 @@ export function useUrlDraft(
   useEffect(() => {
     if (!debounceMs) return
     if (draft === lastCommittedRef.current) return
+    typedOnRef.current = window.location.pathname
     debounceRef.current = setTimeout(() => commit(draft), debounceMs)
     // Nulls the ref too: a non-null ref is what tells a flush a write is still owed.
     return cancelPendingCommit
@@ -157,6 +159,7 @@ export function useUrlDraft(
     return registerUrlDraft({
       flush: () => { if (debounceRef.current) commit(draftRef.current) },
       cancel: cancelPendingCommit,
+      typedOn: () => typedOnRef.current,
     })
   }, [debounceMs, commit, cancelPendingCommit])
 

@@ -6,6 +6,8 @@ type MountedDraft = {
   flush: () => void
   /** Drop the waiting write. */
   cancel: () => void
+  /** The pathname the waiting write was typed on. */
+  typedOn: () => string
 }
 
 const drafts = new Set<MountedDraft>()
@@ -27,5 +29,14 @@ export function cancelPendingUrlDrafts(): void {
 
 /** For the start of a navigation to `url`. The same pathname is a filter, sort or page write, which the search belongs to. */
 export function cancelUrlDraftsOnNavigation(url: string): void {
-  if (new URL(url, window.location.href).pathname !== window.location.pathname) cancelPendingUrlDrafts()
+  const { pathname } = new URL(url, window.location.href)
+  for (const draft of drafts) {
+    // Not `window.location`: on Back it has already moved when the navigation starts.
+    if (draft.typedOn() !== pathname) draft.cancel()
+  }
+}
+
+/** For a tab link: it keeps the pathname, so the navigation cannot tell it from a filter write. A link to this very URL changes nothing, so the search stays. */
+export function cancelUrlDraftsOnTab(href: string): void {
+  if (new URL(href, window.location.href).href !== window.location.href) cancelPendingUrlDrafts()
 }

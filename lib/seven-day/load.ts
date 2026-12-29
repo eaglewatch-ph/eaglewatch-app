@@ -31,7 +31,8 @@ import type {
 export const SEVEN_DAY_LOOKUP_CHUNK = 500
 const DEFAULT_LIMIT = 25
 const SEARCH_MAX = 200
-/** The most groups seven_day_page returns in one call. A whole list is one call, so one database snapshot; 1,000 streaks waiting at once is far past anything real, and more is said to be cut. */
+/** The most groups seven_day_page returns in one call. A whole list is one call, so one database snapshot; 1,000 streaks waiting at once is far past anything real, and more is said to be cut.
+ *  The function refuses a larger limit than its own maximum (20270318100000 raised that to 1000), and the lists then fail to load: raise it in the live database BEFORE the app that asks for more. */
 export const SEVEN_DAY_LIST_LIMIT = 1000
 
 const loadError = (what: string) => ({ error: loadFailedText(what) })

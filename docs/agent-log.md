@@ -316,3 +316,4 @@ full record.
 - 2026-12-29 · #569 · Training dashboard side panels: standard look, and a dropped invite run says who was sent (EWDS H14) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 596 runs (230 high)
 - 2026-12-29 · #574 · Supervisors guide shows the DMC Day and Night shift sections; printable copies updated (#510) · risk high · rounds 1 · arbiter 0 · blocked · Codex 7d: 597 runs (231 high)
 - 2026-12-29 · #545 · Supervisors roster: shorter rows and one summary line; four wrong-information fixes in the portal · risk high · rounds 3 · arbiter 3 (fix-verify 2, opus 1) · merged · Codex 7d: 594 runs (229 high)
+- 2026-12-29 · #575 · Guard Experience: a filter change no longer jumps the screen up to the Gained table (#562) · risk low · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 599 runs (232 high)

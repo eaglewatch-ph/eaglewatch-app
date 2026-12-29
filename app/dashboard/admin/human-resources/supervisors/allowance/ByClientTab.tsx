@@ -3,7 +3,7 @@ import { buildClientRollups, type ReviewFilters } from '@/lib/allowance/review-f
 import RollupTable from './RollupTable'
 import FiltersBar from './FiltersBar'
 
-export default function ByClientTab({ filters, review }: { filters: ReviewFilters; review: AllowanceReviewResult }) {
+export default function ByClientTab({ filters, review, today }: { filters: ReviewFilters; review: AllowanceReviewResult; today: string }) {
   const { rows, clients, cities } = review
 
   // Pre-filter -> roll up -> non-zero toggle on the TOTALS, pool-aware (shared with the CSV export; E-R4).
@@ -11,7 +11,7 @@ export default function ByClientTab({ filters, review }: { filters: ReviewFilter
 
   return (
     <div className="space-y-3">
-      <FiltersBar tab="by-client" clients={clients} cities={cities} />
+      <FiltersBar tab="by-client" clients={clients} cities={cities} today={today} />
       <div className="text-sm text-muted-foreground">
         <p>{visible.length.toLocaleString('en-PH')} of {rolled.length.toLocaleString('en-PH')} clients</p>
         <p>Supervisors: each person is counted once per detachment, or once across a main detachment and its subs.</p>

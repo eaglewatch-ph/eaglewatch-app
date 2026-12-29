@@ -26,7 +26,7 @@ export default function BySupervisorTab({ filters, review, page, today }: {
 
   return (
     <div className="space-y-3">
-      <FiltersBar tab="by-supervisor" clients={clients} cities={cities} />
+      <FiltersBar tab="by-supervisor" clients={clients} cities={cities} today={today} />
       <p className="text-sm text-muted-foreground">
         {sorted.length.toLocaleString('en-PH')} of {rows.length.toLocaleString('en-PH')} supervisor assignments
       </p>

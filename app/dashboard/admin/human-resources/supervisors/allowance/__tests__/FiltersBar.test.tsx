@@ -27,14 +27,15 @@ import FiltersBar from '../FiltersBar'
 
 const clients = [{ id: 'c1', name: 'Omega Corp' }]
 const cities = ['Makati', 'Pasig']
-const bar = () => <FiltersBar tab="by-supervisor" clients={clients} cities={cities} />
-const mount = (query: string) => {
+/** `today` is the day the server rendered the page's rows for. */
+const bar = (today = '2026-10-14') => <FiltersBar tab="by-supervisor" clients={clients} cities={cities} today={today} />
+const mount = (query: string, today?: string) => {
   h.query = query
-  const view = render(bar())
+  const view = render(bar(today))
   /** The URL lands on `next` (a navigation, or Back). */
   return (next: string) => {
     h.query = next
-    view.rerender(bar())
+    view.rerender(bar(today))
   }
 }
 const control = (label: string) => screen.getByLabelText(label) as HTMLInputElement
@@ -57,6 +58,23 @@ describe('Allowance FiltersBar', () => {
     expect(control('Client').value).toBe('c1')
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Download CSV' })) })
     expect(h.bySupervisor).toHaveBeenCalledWith(expect.objectContaining({ clientId: 'c1', city: 'Pasig' }))
+  })
+
+  // A hand-edited URL repeats a key: the page shows the first value, and the CSV exported the last.
+  it('a repeated URL parameter exports the first value, as the page shows', async () => {
+    mount('view=allowance&asOf=2026-01-01&asOf=2026-02-01&client=c1&client=')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Download CSV' })) })
+    expect(h.bySupervisor).toHaveBeenCalledWith(expect.objectContaining({ asOf: '2026-01-01', clientId: 'c1' }))
+  })
+
+  // Left open past midnight, the box and the CSV moved to the new day while the table still showed the one before.
+  it('after midnight the box and CSV keep the page day, and picking the new day writes it', async () => {
+    mount('view=allowance', '2026-10-13')
+    expect(control('As of').value).toBe('2026-10-13')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Download CSV' })) })
+    expect(h.bySupervisor).toHaveBeenCalledWith(expect.objectContaining({ asOf: '2026-10-13' }))
+    pick('As of', '2026-10-14')
+    expect(lastPushed()).toEqual({ view: 'allowance', asOf: '2026-10-14' })
   })
 
   // Every keystroke in the year was written: years 0002, 0020 and 0202 each started a heavy load and left a Back step.

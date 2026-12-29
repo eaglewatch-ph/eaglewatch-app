@@ -44,11 +44,11 @@ describe('pooled roll-up through the CSV and the page', () => {
     const review = await getAllowanceReview('2026-10-14')
     // The table and the phone cards are both in the DOM: read the table.
     const omegaRow = () => within(screen.getByRole('table')).getByRole('link', { name: 'Omega Corp' }).closest('tr') as HTMLElement
-    render(ByClientTab({ filters: filters('pasig'), review }))
+    render(ByClientTab({ filters: filters('pasig'), review, today: '2026-10-14' }))
     const cells = within(omegaRow()).getAllByRole('cell').map((c) => c.textContent ?? '')
     expect(cells[3]).toMatch(/2,700/); expect(cells[4]).toMatch(/₱0/); expect(cells[5]).toMatch(/2,700/)
     cleanup()
-    render(ByClientTab({ filters: filters('makati'), review }))
+    render(ByClientTab({ filters: filters('makati'), review, today: '2026-10-14' }))
     const zero = within(omegaRow()).getAllByRole('cell').map((c) => c.textContent ?? '')
     expect(zero[3]).toMatch(/₱0/); expect(zero[5]).toMatch(/₱0/)
     expect(zero[7]).toBe('₱0') // nobody was graded: "Matches standard" would be untrue
@@ -58,7 +58,7 @@ describe('pooled roll-up through the CSV and the page', () => {
 describe('the client link of the roll-up', () => {
   // The list it opened was for today and every city and position, so it did not add up to the row that was clicked.
   it('keeps As of, city and position', async () => {
-    render(ByClientTab({ filters: { ...filters('pasig'), position: 'Detachment Commander' }, review: await getAllowanceReview('2026-10-14') }))
+    render(ByClientTab({ filters: { ...filters('pasig'), position: 'Detachment Commander' }, review: await getAllowanceReview('2026-10-14'), today: '2026-10-14' }))
     const link = screen.getAllByRole('link', { name: 'Omega Corp' })[0]
     const params = Object.fromEntries(new URL(link.getAttribute('href')!, 'http://localhost').searchParams)
     expect(params).toEqual({ view: 'allowance', client: 'c1', nonzero: '0', asOf: '2026-10-14', city: 'Pasig', position: 'DC' })

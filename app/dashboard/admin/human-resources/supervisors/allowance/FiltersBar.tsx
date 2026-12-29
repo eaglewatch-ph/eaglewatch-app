@@ -44,14 +44,16 @@ const keyOf = (f: Filters) => JSON.stringify([f.q, f.client, f.city, f.position,
 
 const SELECT_CLASS = cn(TAP_SELECT_MD, 'w-full rounded-md border border-input bg-background px-2 py-1 text-base md:w-auto md:max-w-64 md:text-sm')
 
-export default function FiltersBar({ tab, clients, cities }: {
+export default function FiltersBar({ tab, clients, cities, today }: {
   tab: ReviewTab
   clients: { id: string; name: string }[]
   cities: string[]
+  /** The server's day when it rendered the rows: what a URL with no As of shows. */
+  today: string
 }) {
   const sp = useSearchParams()
   const { readParams, writeParams } = useUrlParams()
-  const today = useToday()
+  const liveToday = useToday() // moves on at midnight; the rows on screen stay on `today`
   const urlFilters = filtersIn(sp)
   const [picks, setPicks] = useState(urlFilters)
   // What the date box holds while it is being typed; null = the date in the filters.
@@ -111,14 +113,15 @@ export default function FiltersBar({ tab, clients, cities }: {
   // A date box reports every keystroke: typing a year passes through 0002, 0020 and 0202.
   function typeDate(value: string) {
     setTypedDate(value)
-    if (/^\d{4}-\d{2}-\d{2}$/.test(value) && value >= '2000') change({ asOf: value === today ? '' : value })
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value) && value >= '2000') change({ asOf: value === liveToday && value === today ? '' : value })
   }
 
   async function downloadCsv() {
     setDownloading(true)
     try {
       flushPendingUrlDrafts() // the CSV follows what the controls show, not what the page has drawn
-      const filters = { ...parseReviewFilters(Object.fromEntries(readParams()), today), tab }
+      // filtersIn takes the first value of a repeated key, as the page and the controls do.
+      const filters = { ...parseReviewFilters(filtersIn(readParams()), today), tab }
       const csv = tab === 'by-client' ? await exportByClientCsv(filters) : await exportBySupervisorCsv(filters)
       download(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `allowance-review-${tab}-${filters.asOf}.csv`)
     } catch (e) {

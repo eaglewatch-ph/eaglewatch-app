@@ -39,7 +39,7 @@ export default async function AllowanceTab({
       {!review ? (
         <LoadFailedAlert what="the allowance review" />
       ) : filters.tab === 'by-client' ? (
-        <ByClientTab filters={filters} review={review} />
+        <ByClientTab filters={filters} review={review} today={today} />
       ) : (
         <BySupervisorTab filters={filters} review={review} page={Number(searchParams.page) || 1} today={today} />
       )}

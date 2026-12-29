@@ -5,13 +5,14 @@
 -- WHY. revoke_account_on_employee_offboard (20260603160001) turns every linked login 'inactive' when an employee leaves, and nothing turned it on again at
 -- rehire (most rehires arrive through the roster import), so returning guards could not sign in. Its "FORWARD-ONLY: reinstatement does NOT
 -- auto-reactivate" choice is SUPERSEDED by the owner on 2026-12-29 ("automatic, with limits"): a plain guard login turns back on by itself; a
--- supervisor / other-role login and a person who was 'deceased' need an admin's click; an unsafe login stays off.
+-- supervisor / other-role login and a person who was EVER marked 'deceased' need an admin's click; an unsafe login stays off.
 --
 -- WHAT.
 --   1. public._restore_rehired_logins(employee, source): the one rule for the automatic path. Not callable through the API.
 --   2. trg_restore_account_on_rehire on public.employees: runs it when a dismissed / backout / resigned / awol_permanent employee gets a non-terminal
 --      status. ANY non-terminal status counts: a return happens in steps (resigned -> for_interview -> on_duty).
---   3. public.turn_login_back_on(...): the admin's button (service role only; the app computes the roles).
+--   3. public.turn_login_back_on(...): the admin's button (service role only; the app computes the roles). It refuses a login that a departed
+--      record also holds.
 --   4. A one-time run of 1 for the people who already came back. A no-op on an empty database.
 --
 -- ROLLBACK. DROP TRIGGER trg_restore_account_on_rehire ON public.employees, then the three functions. Logins already turned on stay on (their audit
@@ -38,6 +39,11 @@ BEGIN
   -- FOR SHARE: the one-time run holds no row lock of its own, and an offboarding must not slip in between this read and the activation.
   SELECT status, employee_type, user_id, linked_user_ids INTO v_emp FROM public.employees WHERE id = p_employee_id FOR SHARE;
   IF NOT FOUND OR v_emp.status IS NULL OR v_emp.status = ANY(c_terminal) OR v_emp.employee_type IS DISTINCT FROM 'guard' THEN
+    RETURN 0;
+  END IF;
+  -- EVER deceased, not only just before this return (deceased -> resigned -> on_duty): an admin's click.
+  IF EXISTS (SELECT 1 FROM public.employees_status_audit a
+              WHERE a.employee_id = p_employee_id AND 'deceased' IN (a.old_status, a.new_status)) THEN
     RETURN 0;
   END IF;
 
@@ -94,7 +100,7 @@ $$;
 
 REVOKE ALL ON FUNCTION public.restore_account_on_employee_rehire() FROM PUBLIC, anon, authenticated;
 
--- 'deceased' is left out of the OLD list on purpose: bringing that login back takes an admin.
+-- 'deceased' is left out of the OLD list on purpose: bringing that login back takes an admin. The helper also refuses an earlier 'deceased'.
 CREATE OR REPLACE TRIGGER trg_restore_account_on_rehire
   AFTER UPDATE OF status ON public.employees
   FOR EACH ROW
@@ -106,7 +112,7 @@ CREATE OR REPLACE TRIGGER trg_restore_account_on_rehire
   EXECUTE FUNCTION public.restore_account_on_employee_rehire();
 
 -- The admin's button. Gates and lock order follow link_account_to_employee: K shared -> the actor's and the login's profiles (id order) -> the
--- employee row. p_expect is what the admin's screen showed: {employee_status, employee_type, profile_roles}.
+-- employee row, locked in id order with every other record that holds the login. p_expect is what the admin's screen showed: {employee_status, employee_type, profile_roles}.
 -- active-gate-ok: turn_login_back_on — an explicit-actor function reachable only by the service role; it requires the actor's profile to be active and admin tier under the profiles lock
 CREATE OR REPLACE FUNCTION public.turn_login_back_on(
   p_actor_id    uuid,
@@ -179,7 +185,11 @@ BEGIN
   -- audit triggers record the admin, not NULL (transaction-local)
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', p_actor_id, 'role', 'service_role')::text, true);
 
-  SELECT status, employee_type, user_id, linked_user_ids INTO v_t FROM public.employees WHERE id = p_employee_id FOR UPDATE;
+  -- the employee and every holder of the login, by id (as link_account_to_employee locks them)
+  PERFORM 1 FROM public.employees
+   WHERE id = p_employee_id OR user_id = p_account_id OR linked_user_ids @> ARRAY[p_account_id]
+   ORDER BY id FOR UPDATE;
+  SELECT status, employee_type, user_id, linked_user_ids INTO v_t FROM public.employees WHERE id = p_employee_id;
   IF NOT FOUND THEN
     RETURN jsonb_build_object('status', 'not_found', 'detail', 'employee');
   END IF;
@@ -210,6 +220,13 @@ BEGIN
     RETURN jsonb_build_object('status', 'forbidden', 'detail', 'roles');
   END IF;
 
+  -- as on the automatic path: a login that a departed record also holds stays off
+  IF EXISTS (SELECT 1 FROM public.employees o
+              WHERE o.id <> p_employee_id AND o.status = ANY(c_terminal)
+                AND (o.user_id = p_account_id OR o.linked_user_ids @> ARRAY[p_account_id])) THEN
+    RETURN jsonb_build_object('status', 'refused', 'detail', 'departed_holder');
+  END IF;
+
   BEGIN
     UPDATE public.profiles SET status = 'active', roles = p_new_roles WHERE id = p_account_id;
   EXCEPTION
@@ -232,8 +249,8 @@ $$;
 REVOKE ALL ON FUNCTION public.turn_login_back_on(uuid, uuid, uuid, text[], jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.turn_login_back_on(uuid, uuid, uuid, text[], jsonb) TO service_role;
 
--- One time: people who came back before the trigger existed. "Came back" = their LATEST terminal -> non-terminal status change did not leave
--- 'deceased' (no such row: left alone). The helper applies every other limit. Nothing matches on an empty database.
+-- One time: people who came back before the trigger existed. "Came back" = a recorded terminal -> non-terminal status change (no such row:
+-- left alone). The helper applies every limit, the ever-'deceased' one included. Nothing matches on an empty database.
 DO $repair$
 DECLARE
   c_terminal CONSTANT text[] := ARRAY['dismissed','backout','resigned','awol_permanent','deceased'];
@@ -242,9 +259,8 @@ BEGIN
   FOR v_id IN
     SELECT e.id FROM public.employees e
      WHERE e.status <> ALL(c_terminal)
-       AND (SELECT a.old_status FROM public.employees_status_audit a
-             WHERE a.employee_id = e.id AND a.old_status = ANY(c_terminal) AND a.new_status <> ALL(c_terminal)
-             ORDER BY a.changed_at DESC, a.id DESC LIMIT 1) <> 'deceased'
+       AND EXISTS (SELECT 1 FROM public.employees_status_audit a
+                    WHERE a.employee_id = e.id AND a.old_status = ANY(c_terminal) AND a.new_status <> ALL(c_terminal))
        AND EXISTS (SELECT 1 FROM public.profiles p
                     WHERE p.status = 'inactive' AND (p.id = e.user_id OR p.id = ANY(e.linked_user_ids)))
      ORDER BY e.id

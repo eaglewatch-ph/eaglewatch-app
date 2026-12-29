@@ -215,17 +215,52 @@ ${assert(`(SELECT count(*) FROM public.profiles WHERE id IN (fx.a(60), fx.a(61),
 ${assert(`(SELECT count(*) FROM public.audit_log WHERE action = 'user.login.turned_on') = 0`, 'button deny: nothing is audited as turned on')}`,
       expect: 'pass' },
 
+    // deceased EVER, not only as the previous status: a return in steps must not turn the login on
+    { name: 'STAYS OFF: deceased -> resigned -> on_duty needs an admin, and the button still turns it on',
+      check: `
+${actors}
+SELECT fx.acct(70); SELECT fx.emp(70, 70);
+SELECT fx.go(70, 'deceased'); SELECT fx.go(70, 'resigned'); SELECT fx.go(70, 'on_duty');
+${assert(`fx.pstatus(70) = 'inactive' AND fx.nlog('user.login.restored', 70) = 0`, 'ever deceased: deceased -> resigned -> on_duty must stay off')}
+${assert(`fx.btn(91, 70, 70) = 'ok' AND fx.pstatus(70) = 'active'`, 'ever deceased: the button must still work')}`,
+      expect: 'pass' },
+    { name: 'STAYS OFF: deceased -> on_duty -> resigned -> on_duty needs an admin, and the button still turns it on',
+      check: `
+${actors}
+SELECT fx.acct(71); SELECT fx.emp(71, 71);
+SELECT fx.go(71, 'deceased'); SELECT fx.go(71, 'on_duty'); SELECT fx.go(71, 'resigned'); SELECT fx.go(71, 'on_duty');
+${assert(`fx.pstatus(71) = 'inactive' AND fx.nlog('user.login.restored', 71) = 0`, 'ever deceased: a later resignation and return must stay off')}
+${assert(`fx.btn(91, 71, 71) = 'ok' AND fx.pstatus(71) = 'active'`, 'ever deceased: the button must still work')}`,
+      expect: 'pass' },
+
+    { name: 'BUTTON deny: a login a departed record also holds (as alias or primary), until it is unlinked there',
+      check: `
+${actors}
+SELECT fx.acct(72); SELECT fx.acct(73); SELECT fx.acct(74);
+SELECT fx.emp(72, 72); SELECT fx.emp(73, 73); UPDATE public.employees SET linked_user_ids = ARRAY[fx.a(72)] WHERE id = fx.e(73);
+SELECT fx.emp(74, 74); SELECT fx.emp(75, 74);
+SELECT fx.go(73, 'resigned'); SELECT fx.go(72, 'resigned'); SELECT fx.go(72, 'on_duty');
+SELECT fx.go(75, 'deceased'); SELECT fx.go(74, 'resigned'); SELECT fx.go(74, 'on_duty');
+${assert(`fx.btn(91, 72, 72) = 'refused/departed_holder'`, 'button deny: a departed record holds the login as an alias')}
+${assert(`fx.btn(91, 74, 74) = 'refused/departed_holder'`, 'button deny: a departed record holds the login as its primary')}
+${assert(`fx.pstatus(72) = 'inactive' AND fx.pstatus(74) = 'inactive' AND (SELECT count(*) FROM public.audit_log WHERE action = 'user.login.turned_on') = 0`, 'button deny: a refused click changes and audits nothing')}
+UPDATE public.employees SET linked_user_ids = '{}' WHERE id = fx.e(73);
+${assert(`fx.btn(91, 72, 72) = 'ok' AND fx.pstatus(72) = 'active'`, 'button allow: once unlinked from the departed record')}`,
+      expect: 'pass' },
+
     { name: 'ONE-TIME RUN: turns on the logins of people who already came back, and leaves the others',
       // the world before the migration: no rehire trigger yet, so every returned employee still has an inactive login
       setup: `
-SELECT fx.acct(40); SELECT fx.acct(41); SELECT fx.acct(42, '{guard}', 'inactive'); SELECT fx.acct(43); SELECT fx.acct(44, '{guard,supervisor}'); SELECT fx.acct(45); SELECT fx.acct(46);
-SELECT fx.emp(40, 40); SELECT fx.emp(41, 41); SELECT fx.emp(42, 42); SELECT fx.emp(43, 43); SELECT fx.emp(44, 44); SELECT fx.emp(45, 45); SELECT fx.emp(46, 46);
+SELECT fx.acct(40); SELECT fx.acct(41); SELECT fx.acct(42, '{guard}', 'inactive'); SELECT fx.acct(43); SELECT fx.acct(44, '{guard,supervisor}'); SELECT fx.acct(45); SELECT fx.acct(46); SELECT fx.acct(47);
+SELECT fx.emp(40, 40); SELECT fx.emp(41, 41); SELECT fx.emp(42, 42); SELECT fx.emp(43, 43); SELECT fx.emp(44, 44); SELECT fx.emp(45, 45); SELECT fx.emp(46, 46); SELECT fx.emp(47, 47);
 SELECT fx.go(40, 'resigned'); SELECT fx.go(41, 'deceased'); SELECT fx.go(43, 'resigned'); SELECT fx.go(44, 'resigned'); SELECT fx.go(45, 'dismissed'); SELECT fx.go(46, 'resigned');
 SELECT fx.go(40, 'on_duty'); SELECT fx.go(41, 'on_duty'); SELECT fx.go(44, 'on_duty'); SELECT fx.go(45, 'for_interview'); SELECT fx.go(46, 'on_duty');
-SELECT fx.go(45, 'on_duty'); SELECT fx.go(46, 'deceased'); SELECT fx.go(46, 'on_duty');`,
+SELECT fx.go(45, 'on_duty'); SELECT fx.go(46, 'deceased'); SELECT fx.go(46, 'on_duty');
+SELECT fx.go(47, 'deceased'); SELECT fx.go(47, 'resigned'); SELECT fx.go(47, 'on_duty');`,
       check: `
 ${assert(`fx.pstatus(40) = 'active' AND fx.pstatus(45) = 'active'`, 'one-time run: the qualifying logins are on')}
 ${assert(`fx.pstatus(41) = 'inactive' AND fx.pstatus(46) = 'inactive'`, 'one-time run: a return from deceased is left off')}
+${assert(`fx.pstatus(47) = 'inactive'`, 'one-time run: ever deceased, with a later return from resigned, is left off')}
 ${assert(`fx.pstatus(42) = 'inactive'`, 'one-time run: no recorded return, left off')}
 ${assert(`fx.pstatus(43) = 'inactive' AND fx.pstatus(44) = 'inactive'`, 'one-time run: still gone, or supervisor roles, left off')}
 ${assert(`(SELECT count(*) FROM public.audit_log WHERE action = 'user.login.restored' AND metadata ->> 'source' = 'rehire_repair') = 2`, 'one-time run: the two restores are audited as the repair')}`,

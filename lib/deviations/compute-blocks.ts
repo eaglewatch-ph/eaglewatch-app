@@ -2,9 +2,10 @@ import 'server-only'
 import type { DetDevBlock } from '@/components/reports/ManhoursDeviationView'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { halfMonthPeriodsThrough } from '@/lib/payroll/periods'
-import { getRequestTodayPHT } from '@/lib/datetime/request-now'
+import { getRequestNow, getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { validPeriodParams } from '@/lib/datetime/pht'
-import { countedDates, countedThrough, storeShiftHours, type DutyRow } from '@/lib/deviations/shift-hours'
+import { countedDates, countedThrough, shiftFinished, storeShiftHours, type DutyWindow, type ShiftCell } from '@/lib/deviations/shift-hours'
+import { loadShiftCells } from '@/lib/deviations/shift-cells'
 import { hasAuthorization } from '@/lib/deviations/home-summary'
 import { isServedOn, loadClosedPeriods } from '@/lib/detachments/served-on'
 import { UNASSIGNED_SA_KEY, dcHeadingFor } from '@/lib/deviations/sa-label'
@@ -22,6 +23,8 @@ export type DeviationComputation = {
   periodEnd: string
   /** The last finished day the figures cover (periodEnd or yesterday, whichever is earlier); null = no day has finished. */
   countedThrough: string | null
+  /** Listed stores with a shift of a counted day that has not finished yet, so it is not counted. */
+  shiftsStillOpen: number
   /** Closed stores whose IDOF authorizes hours on a counted day they were not served; those hours are left out. */
   closedStoresWithIdofHours: { id: string; name: string }[]
   allDetachments: { id: string; name: string }[]
@@ -43,8 +46,9 @@ export async function computeDeviationBlocks(
   opts: { periodStart?: string; periodEnd?: string } = {},
 ): Promise<DeviationComputation> {
   const { data: detRows } = await (supabase as any)
-    .from('detachments').select('id, name, status, end_date, batch_id').in('id', detIds) as {
-      data: { id: string; name: string; status: string; end_date: string | null; batch_id: string | null }[] | null
+    .from('detachments').select('id, name, status, end_date, batch_id, duty_ds_start, duty_ds_end, duty_ns_start, duty_ns_end')
+    .in('id', detIds) as {
+      data: (DutyWindow & { id: string; name: string; status: string; end_date: string | null; batch_id: string | null })[] | null
     }
   const detMap = new Map((detRows ?? []).map((d) => [d.id, d]))
 
@@ -72,7 +76,7 @@ export async function computeDeviationBlocks(
   const validPeriod = validPeriodParams(opts.periodStart ?? defaultStart, opts.periodEnd ?? defaultEnd)
   const periodStart = validPeriod?.start ?? defaultStart
   const periodEnd   = validPeriod?.end   ?? defaultEnd
-  // Only finished days are counted: today's shifts are still running and later ones have not started.
+  // Only finished shifts are counted: never today's or a later day's, and yesterday's only once it has ended (shiftFinished).
   const through     = countedThrough(periodStart, periodEnd, today)
   const periods     = payrollPeriods.map((p) => ({ id: p.id, start: p.start_date, end: p.end_date }))
 
@@ -81,7 +85,7 @@ export async function computeDeviationBlocks(
   // 1000-row cap and would silently drop authorization lines as the history
   // grows. (.lte on start_date assumes it is never NULL — true on live, same
   // assumption as the manhour-period snapshot.)
-  const [idofRows, tempIdofRows, dtrRows, closures, saLoad] = await Promise.all([
+  const [idofRows, tempIdofRows, shiftCells, closures, saLoad] = await Promise.all([
     fetchAllRows<Record<string, unknown>>(() =>
       (supabase as any)
         .from('idof_entries')
@@ -101,17 +105,7 @@ export async function computeDeviationBlocks(
         .in('detachment_id', detIds).eq('post_type', 'temporary')
         .lte('start_date', periodEnd)
         .or(`end_date.is.null,end_date.gte.${periodStart}`)),
-    // Page through ALL rows — PostgREST caps any single request at 1000, so the
-    // old .limit(5000) silently truncated a long-period / many-detachment set.
-    // (.order('id') gives offset paging a stable total order.)
-    !through ? Promise.resolve([]) : fetchAllRows<DutyRow & { detachment_id: string }>(() =>
-      (supabase as any)
-        .from('dtr_entries')
-        .select('detachment_id, work_date, hours_rendered, shift, status, time_in, time_out')
-        // wide-scope-ok: both callers are supervisor-portal surfaces, max 26 detachments
-        .in('detachment_id', detIds)
-        .gte('work_date', periodStart).lte('work_date', through)
-        .order('id', { ascending: true })),
+    through ? loadShiftCells(supabase, detIds, periodStart, through) : Promise.resolve(new Map<string, ShiftCell[]>()),
     // Closed periods of reopened stores, for the "was it served on this day" rule; no read without a candidate.
     loadClosedPeriods(supabase, (detRows ?? []).filter((d) => d.status === 'terminated' && d.end_date).map((d) => d.id)),
     // The canonical SA per detachment for the group rows: ONE SQL rule
@@ -141,23 +135,27 @@ export async function computeDeviationBlocks(
   const blocks: DetDevBlock[] = []
   const closedStoresWithIdofHours: { id: string; name: string }[] = []
   const datesWithDow = countedDates(periodStart, through)
+  const now = getRequestNow()
+  let shiftsStillOpen = 0
   for (const tDetId of detIds) {
     const det = detMap.get(tDetId)
     if (!det) continue
     const ofStore = <T extends { detachment_id?: unknown }>(rows: T[]) => rows.filter((r) => r.detachment_id === tDetId)
-    const { hasUnservedAuth, ...hours } = storeShiftHours(
-      ofStore(idofRows), ofStore(tempIdofRows), datesWithDow, (date) => isServedOn(det, date, closures), ofStore(dtrRows),
+    const { hasUnservedAuth, hasOpenShift, ...hours } = storeShiftHours(
+      ofStore(idofRows), ofStore(tempIdofRows), datesWithDow, (date) => isServedOn(det, date, closures),
+      (date, shift) => shiftFinished(det, date, shift, now), shiftCells.get(tDetId) ?? [],
     )
     if (det.status === 'terminated') {
       if (hasUnservedAuth) closedStoresWithIdofHours.push({ id: det.id, name: det.name })
       // A closed store with nothing authorized and nothing worked in the counted days is not listed at all.
       if (!hasAuthorization(hours) && !hours.dsActualHrs && !hours.nsActualHrs) continue
     }
+    if (hasOpenShift) shiftsStillOpen++
     blocks.push({
       id: det.id, name: det.name, ...hours,
       ...dcHeadingFor(saBuckets.get(det.id) ?? UNASSIGNED, dcByDet.get(det.id), dcNameById),
     })
   }
 
-  return { blocks, periods, periodStart, periodEnd, countedThrough: through, closedStoresWithIdofHours, allDetachments, saBucketsError }
+  return { blocks, periods, periodStart, periodEnd, countedThrough: through, shiftsStillOpen, closedStoresWithIdofHours, allDetachments, saBucketsError }
 }

@@ -150,6 +150,18 @@ describe('buttons follow the matrix', () => {
     expect(names()).not.toContain('Reject')
   })
 
+  // Just filed and not re-read: the day has no submission yet, but it is the filer's own and the database refuses their decision (P0403).
+  it('shows the admin who just filed a linked case no decision before the day is re-read', async () => {
+    renderQueue({ rights: ADMIN, ownList: false, caseRequested: true, linkedGroup: group([open7('a')]) })
+    click('Give a reason')
+    const dlg = await form()
+    pick(dlg, 'Client request')
+    send(dlg)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByText('For approval', { exact: true })).toBeInTheDocument()
+    for (const w of ['Approve', 'Return', 'Reject']) expect(names()).not.toContain(w)
+  })
+
   it('offers Reopen on an approved day to another approver, but not to the one who approved it', () => {
     const approved = day('c', 'approved', { current_submission: SUB, current_decision: { ...DEC, outcome: 'approved', decided_by_login: ME } })
     renderQueue({ rights: ADMIN, page: pageOf([group([approved])]) })
@@ -396,6 +408,74 @@ describe('what is sent is what the person saw', () => {
     expect(screen.getByText(/^Not sent: Alpha, Test/)).toBeInTheDocument()
     expect(tickOf('Bravo, Test')).not.toBeChecked()
     expect(tickOf('Alpha, Test')).toBeChecked()
+  })
+
+  // The linked case shows the whole streak: a day outside the chosen SA or store would be filed in another SA's name without anyone choosing it.
+  it('starts a linked case\'s days outside the chosen SA or store unticked, and still files them when ticked by hand', async () => {
+    const own = open7('a', { work_date: '2026-10-07' })
+    const other = open7('b', { day_number: 8, detachment_id: 'det2', detachment_name: 'Store Two' })
+    const dayBoxes = (dlg: HTMLElement) => within(within(dlg).getByRole('group', { name: 'Which days?' })).getAllByRole('checkbox')
+    renderQueue({ rights: ADMIN, ownList: false, caseRequested: true, linkedGroup: group([own, other]), saSites: ['det1'], filters: { ...FILTERS, sa: 'sa1' } })
+    click('Give a reason')
+    let dlg = await form()
+    pick(dlg, 'Client request')
+    send(dlg)
+    await waitFor(() => expect(sent()).toEqual([{ ids: ['a'], versions: [3], preset: 'client_request', text: '' }]))
+    cleanup()
+    // Its only day is outside the store: it must still be possible to tick it.
+    m.submitSevenDayCases.mockClear()
+    renderQueue({ rights: ADMIN, ownList: false, caseRequested: true, linkedGroup: group([other]), filters: { ...FILTERS, detachment: 'det1', detachmentName: 'Store One' } })
+    click('Give a reason')
+    dlg = await form()
+    pick(dlg, 'Client request')
+    expect(within(dlg).getByRole('button', { name: 'Send' })).toBeDisabled()
+    fireEvent.click(dayBoxes(dlg)[0])
+    send(dlg)
+    await waitFor(() => expect(sent()).toEqual([{ ids: ['b'], versions: [3], preset: 'client_request', text: '' }]))
+  })
+
+  // The open days did not change, but what one tap would now send did: the old tick would file a reason the admin never picked.
+  it('drops a hand tick when the case moves to another block or gets another last reason', () => {
+    const earlier = (over: Partial<SevenDayDay>) => guard(1, 'Alpha', [day('f1', 'approved', { current_submission: SUB, ...over }), open7('o1', { day_number: 8 })])
+    const view = renderQueue({ rights: ADMIN, ownList: false, open: openOf([earlier({ status: 'rejected', current_decision: { ...DEC, outcome: 'rejected' } })]) })
+    fireEvent.click(tickOf('Alpha, Test'))
+    view.again({ open: openOf([earlier({ status: 'for_approval', version: 4 })]) })
+    expect(screen.getByText('Confirm today', { exact: false })).toBeInTheDocument()
+    expect(tickOf('Alpha, Test')).not.toBeChecked()
+    fireEvent.click(tickOf('Alpha, Test'))
+    expect(tickOf('Alpha, Test')).toBeChecked()
+    view.again({ open: openOf([earlier({ version: 6, current_submission: { ...SUB, id: 's2', reason_text: 'Another reason.' } })]) })
+    expect(tickOf('Alpha, Test')).not.toBeChecked()
+  })
+
+  // Nothing was filed: a form that closes throws the typed explanation away.
+  it.each([
+    ['could not be confirmed', { outcome: 'unknown' }, 'We could not confirm. Check the list before trying again.'],
+    ['was refused', { outcome: 'refused', error: "You can't file a reason for this case." }, "You can't file a reason for this case."],
+  ])('keeps the form and the typed words when the only case %s', async (_what, result, shown) => {
+    answer(result)
+    renderQueue({ open: openOf([group([open7('a')])]) })
+    click('Give a reason')
+    const dlg = await form()
+    pick(dlg, 'Emergency')
+    typed(dlg, 'Typhoon closed the road to the relief post.')
+    send(dlg)
+    expect(await within(dlg).findByRole('alert')).toHaveTextContent(shown)
+    expect(within(dlg).getByRole('textbox')).toHaveValue('Typhoon closed the road to the relief post.')
+    expect(within(dlg).getByRole('button', { name: 'Send' })).toBeEnabled()
+    expect(screen.queryByText(/Sent for approval/)).toBeNull()
+  })
+
+  // A stale case cannot be sent again as it was: the form closes and the page says why.
+  it('closes the form when the case changed since it was opened', async () => {
+    answer({ outcome: 'refused', error: 'Changed since you opened it, or already sent. Check it in the list.' })
+    renderQueue({ open: openOf([group([open7('a')])]) })
+    click('Give a reason')
+    const dlg = await form()
+    pick(dlg, 'Client request')
+    send(dlg)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByText(/^Not sent: Dela Cruz, Juan: Changed since/)).toBeInTheDocument()
   })
 
   // A second tap while the first send is out would report the just-filed days as changed, or file under another reason.

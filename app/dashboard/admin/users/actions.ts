@@ -530,6 +530,10 @@ const TURN_ON_FORBIDDEN_TEXT = 'You do not have permission to turn this login on
 const TURN_ON_DEPARTED_HOLDER_TEXT =
   'This login is also on the record of someone who has left, so it stays off. Unlink it from that record first, then try again.'
 
+// This login is linked and off, so Manage Users cannot delete it yet: the reset comes first, then the delete (UserActions.tsx).
+const TURN_ON_SELF_SIGNUP_TEXT =
+  "The app can't confirm who holds this login, so it stays off. In Manage Users, press Manage on this login, then “× Delete — force re-submit” and confirm. Find it again (usually under “Pending access”), press Manage, then “× Delete account” and confirm. Then have the employee sign in with Google again."
+
 /** What the admin's screen showed; the database step refuses when any of it has changed. */
 export type TurnLoginOnSeen = { employeeStatus: string; employeeType: string; roles: UserRole[] }
 
@@ -586,7 +590,7 @@ export async function turnLoginBackOn(
       return { error: 'This account or employee changed since you opened the page. Refresh and try again.' }
     case 'refused':
       if (result.detail === 'departed_holder') return { error: TURN_ON_DEPARTED_HOLDER_TEXT }
-      return { error: result.detail === 'self_signup' ? await selfSignupText(userId) : 'This login could not be verified, so it stays off. Try again.' }
+      return { error: result.detail === 'self_signup' ? TURN_ON_SELF_SIGNUP_TEXT : 'This login could not be verified, so it stays off. Try again.' }
     default:
       return { error: TURN_ON_FAILED_TEXT }
   }

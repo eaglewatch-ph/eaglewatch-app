@@ -131,6 +131,32 @@ describe('what a bulk approve sends', () => {
   })
 })
 
+describe('a case shown under two SAs with "Choose days" open', () => {
+  const choose = () => fireEvent.click(within(rows()[0]).getByRole('button', { name: 'Choose days' }))
+  const sa = (id: string) => fireEvent.change(screen.getByLabelText('Security Assistant'), { target: { value: id } })
+
+  // A tick on the other copy would read as selected while the bar and the confirm leave the case out.
+  it('offers no tick on either copy', () => {
+    render(view({ list: listOf([twoSites()]) }))
+    choose()
+    expect(rows()).toHaveLength(2)
+    expect(screen.queryByRole('checkbox', { name: /^Select/ })).not.toBeInTheDocument()
+  })
+
+  // The other SA's day, hidden while "Choose days" was opened, must not come back ticked and join the bulk approval.
+  it('leaves nothing of the case ticked after it is closed', () => {
+    // Two of Ana's days, so "Choose days" is offered under her filter.
+    const days = [day('c1'), day('c2', { detachment_id: 'det2' }), day('c3', { work_date: '2026-10-09', day_number: 9 })]
+    render(view({ list: listOf([group('Charlie', days)]) }))
+    tick('Charlie')
+    sa(ANA.id)
+    choose()
+    sa('')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Close day choice' })[0])
+    expect(bar()).not.toBeInTheDocument()
+  })
+})
+
 describe('the row buttons', () => {
   // Under Ana's filter the row shows her store only: approving must not reach Ben's day.
   it("act only on the filtered SA's days", async () => {

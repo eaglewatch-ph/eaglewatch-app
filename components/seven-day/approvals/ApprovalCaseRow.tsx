@@ -1,7 +1,7 @@
 'use client'
 
 // One case waiting for a decision: a table row from `md`, a ListCard below it. Its tick and its buttons use exactly the row's days, without the
-// viewer's own submissions. "Choose days" narrows the buttons to the days ticked there, and takes the row out of the bulk tick.
+// viewer's own submissions. "Choose days" narrows the buttons to the days ticked there, and takes the whole case out of the bulk tick.
 import Link from 'next/link'
 import { toast } from 'sonner'
 import RowMenu, { type RowMenuItem } from '@/components/admin/list/RowMenu'
@@ -67,7 +67,8 @@ export function ApprovalCaseRow({ layout, row, alsoUnder, viewerId, canDecide, t
   }
   function toggleChoose() {
     if (chosen) return onChoose(null)
-    onTick(days, false)
+    // The whole case, not only this row's days: under an SA filter the other SA's ticks are out of sight.
+    onTick(group.days, false)
     onChoose(new Map(decidable.map((d) => [d.id, d.version])))
   }
   function toggleDay(d: SevenDayDay, on: boolean) {

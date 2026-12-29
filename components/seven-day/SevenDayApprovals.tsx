@@ -56,7 +56,7 @@ export default function SevenDayApprovals({ viewerId, rights, list, loadError, l
   const { filters, setFilter, pickedMonth, pickMonth, monthPending } = useApprovalFilters(month)
   const [decide, setDecide] = useState<{ target: DecideTarget; outcome: DecideOutcome } | null>(null)
   const [history, setHistory] = useState<SevenDayGroup | null>(null)
-  /** Rows with "Choose days" open, by row id. */
+  /** Cases with "Choose days" open, by case key: a case shown under two SAs shares it, so neither copy keeps a bulk tick. */
   const [choosing, setChoosing] = useState<Record<string, Ticks>>({})
 
   const sasOk = sasBySite !== null
@@ -99,7 +99,7 @@ export default function SevenDayApprovals({ viewerId, rights, list, loadError, l
 
   // The bulk bar works on the rows on screen only.
   const bulkRows = view === 'for_approval' && rights.canDecide ? rowGroups.flatMap((g) => g.items) : []
-  const excluded = new Set(rowGroups.flatMap((g) => g.items.filter((r) => choosing[rowId(g, r)]).map((r) => r.caseKey)))
+  const excluded = new Set(Object.keys(choosing))
   const bulk = useBulkApprove({ rows: bulkRows, viewerId, excluded, onDone })
   const listed = new Set(view === 'for_approval' ? rows.map((r) => r.caseKey) : [])
 
@@ -110,7 +110,6 @@ export default function SevenDayApprovals({ viewerId, rights, list, loadError, l
   const advanceDecide = (request: SevenDayAdvance, outcome: Exclude<DecideOutcome, 'reopen'>) => openDecide({ kind: 'advance', request }, outcome)
 
   const caseProps = (group: SaGroup<WaitingRow>, row: WaitingRow): Omit<ApprovalCaseRowProps, 'layout'> => {
-    const id = rowId(group, row)
     return {
       row,
       alsoUnder: group.sa ? row.sas.filter((s) => s.id !== group.sa!.id).map((s) => s.name).join(', ') : '',
@@ -119,11 +118,11 @@ export default function SevenDayApprovals({ viewerId, rights, list, loadError, l
       today,
       ticks: bulk.ticks,
       onTick: bulk.tick,
-      chosen: choosing[id] ?? null,
+      chosen: choosing[row.caseKey] ?? null,
       onChoose: (next) => setChoosing((c) => {
         const copy = { ...c }
-        if (next) copy[id] = next
-        else delete copy[id]
+        if (next) copy[row.caseKey] = next
+        else delete copy[row.caseKey]
         return copy
       }),
       refusal: bulk.outcome?.refused.find((r) => r.caseKey === row.caseKey)?.error,

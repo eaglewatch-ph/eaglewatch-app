@@ -36,7 +36,7 @@ export type GuardArrivalAggregate = {
   guardCode: string | null
   detachmentId: string | null
   detachmentName: string | null
-  total: number // settled obligations (missed + late + onTime); pending excluded
+  total: number // settled obligations (missed + late + onTime); pending and unrecorded arrivals excluded
   onTime: number
   missed: ArrivalMiss[]
   late: ArrivalLate[]
@@ -50,7 +50,8 @@ export function aggregateArrivalCompliance(rows: ArrivalObligationRow[]): GuardA
   const byKey = new Map<string, GuardArrivalAggregate>()
   for (const r of rows) {
     const st = r.status.state
-    if (st === 'pending') continue
+    // Nor is an arrival nobody recorded (arrival-status.ts): neither on time nor late, so it stays out of the rates.
+    if (st === 'pending' || r.status.arrivalUnrecorded) continue
     const key = `${r.guardId}|${r.detachmentId ?? ''}`
     let g = byKey.get(key)
     if (!g) {

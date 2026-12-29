@@ -20,6 +20,8 @@ import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 import { PhtDateTime } from '@/components/datetime/PhtDateTime'
 import { useCellSoundoffs } from './useCellSoundoffs'
+import { loadDtrCellDarPost } from '@/lib/dmc/soundoff-summary-action'
+import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import PhotoThumb from '@/components/PhotoThumb'
 import ReusedPhotoBadge from './ReusedPhotoBadge'
 import CellComplianceSection from './CellComplianceSection'
@@ -162,10 +164,10 @@ function deriveFlags(target: ResolvedTarget): DerivedFlag[] {
       category: 'under',
     })
   }
-  if (isPresent && !target.startSoundoff) {
+  if (isPresent && !target.darOwned && !target.startSoundoff) {
     flags.push({ key: 'missing_start', label: 'Missing start sound-off', category: 'attention' })
   }
-  if (isPresent && !target.endSoundoff) {
+  if (isPresent && !target.darOwned && !target.endSoundoff) {
     flags.push({ key: 'missing_end', label: 'Missing end sound-off', category: 'attention' })
   }
   if (target.flagType === 'mismatch') {
@@ -256,11 +258,16 @@ export default function SoundoffCellCard({
   const dayOffMode = has.dayOff && !has.start && !has.end
   const flags = detailsLoaded ? deriveFlags(resolved) : []
   const [activeTab, setActiveTab] = useState<'start' | 'end'>(() => {
-    if (initialTab) return initialTab
+    // A DAR-owned day only has tabs for the sides that were filed.
+    if (initialTab && (!target.darOwned || has[initialTab])) return initialTab
     if (has.start) return 'start'
     if (has.end) return 'end'
     return 'start'
   })
+
+  // DAR-owned: the hours come from the daily report, so a side with no sound-off is not "Pending" and has nothing to create.
+  const sides = (['start', 'end'] as const).filter((id) => !target.darOwned || has[id])
+  const showBody = dayOffMode || !target.darOwned || has[activeTab]
 
   const tab = dayOffMode
     ? resolved.dayOffSoundoff
@@ -512,10 +519,12 @@ export default function SoundoffCellCard({
           )}
         </div>
 
+        {target.darOwned && <DarDayBlock target={target} surface={idTarget?.surface ?? null} />}
+
         {/* Tabs (skipped for day-off) */}
-        {!dayOffMode && (
+        {!dayOffMode && sides.length > 0 && (
           <div className="px-6 pt-3 flex gap-1 border-b border-gray-100">
-            {(['start', 'end'] as const).map((id) => {
+            {sides.map((id) => {
               const label = id === 'start' ? 'Start of Duty' : 'End of Duty'
               const active = activeTab === id
               return (
@@ -534,7 +543,7 @@ export default function SoundoffCellCard({
         )}
 
         {/* Body */}
-        <div className="px-6 py-4">
+        {showBody && <div className="px-6 py-4">
           {tabNeedsDetails ? (
             remote.phase === 'error' ? (
               <div role="alert" className="space-y-2">
@@ -612,7 +621,7 @@ export default function SoundoffCellCard({
             />
             </>
           )}
-        </div>
+        </div>}
 
         {showCompliance && idTarget && (
           <CellComplianceSection key={complianceKey} surface={idTarget.surface} detachmentId={idTarget.detachmentId} guardId={idTarget.guardId} date={idTarget.workDate} />
@@ -997,6 +1006,41 @@ function SoundoffPanel({
 // inline form so the SA/admin can backfill a sound-off the guard didn't file.
 // The create call goes through createGuardSoundoffAsSA — no photo / GPS, so
 // admins can record the duty when the guard's phone died, signal was bad, etc.
+/** What the daily report says about a DAR-owned day. The times and hours are the cell's own; the post is read when the card opens. */
+function DarDayBlock({ target, surface }: { target: TargetBase; surface: DtrSoundoffSurface | null }) {
+  const { detachmentId, workDate, guardId } = target
+  const [post, setPost] = useState<string | null>(null)
+  useEffect(() => {
+    if (!surface) return
+    let cancelled = false
+    ;(async () => {
+      try {
+        const res = await loadDtrCellDarPost({ surface, detachmentId, workDate, guardId })
+        if (!cancelled) setPost('ok' in res ? res.data.post ?? '—' : 'Not loaded — close and reopen to try again')
+      } catch (e) {
+        if (cancelled || isNextRedirect(e)) return
+        addBreadcrumbLazy('action.rejected', 'dmc:load-cell-dar-post')
+        setPost(actionFailureText(e, 'Not loaded — close and reopen to try again'))
+      }
+    })()
+    return () => { cancelled = true }
+  }, [surface, detachmentId, workDate, guardId])
+  return (
+    <div className="px-6 pt-4 pb-2 text-sm">
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">From the daily report (DAR)</h3>
+      <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5 text-foreground">
+        <dt className="text-muted-foreground">Time in</dt>
+        <dd><PhtDateTime value={target.timeIn} preset="medium" fallback="—" /></dd>
+        <dt className="text-muted-foreground">Time out</dt>
+        <dd><PhtDateTime value={target.timeOut} preset="medium" fallback="—" /></dd>
+        <dt className="text-muted-foreground">Hours</dt>
+        <dd>{target.hours ?? '—'}</dd>
+        {surface && (<><dt className="text-muted-foreground">Post</dt><dd>{post ?? 'Loading…'}</dd></>)}
+      </dl>
+    </div>
+  )
+}
+
 function PendingTab({
   type,
   canCreate,

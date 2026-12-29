@@ -402,18 +402,21 @@ export const TL_SECTIONS: GuideSection[] = [
           alt="Ang manpower computation table"
           caption="Ang Manpower Roster Computation Table: required kontra on-duty, reliever math, at ang day-off health check (MDDBDO)." />
         <p>
-          Ang computation table sa taas ang gagawa ng math para sa&rsquo;yo:
+          Ang summary strip sa taas ang gagawa ng math para sa&rsquo;yo:
           required headcount (mula sa authorization ng site) kontra on-duty, may
           verdict na <strong>LACKING / COMPLETE / WITH DAY-OFF</strong>, ang
-          reliever requirement, at ang <strong>MDDBDO</strong> (ilang araw ang
-          pagitan ng mga day-off ng guards mo — sukatan ng pagod).
+          reliever requirement, at ang <strong>days between day-offs</strong>{' '}
+          (MDDBDO, ilang araw ang pagitan ng mga day-off ng guards mo — sukatan
+          ng pagod). I-tap ang <strong>How this is computed</strong> para buksan
+          ang buong computation table.
         </p>
         <p>
           Sa header ng <strong>On Duty</strong> section, ang amber na{' '}
           <strong>⚠ Arrivals due</strong> pill ang bilang ng mga guard na hindi
           pa kumpirmadong nakarating sa post; i-tap para sila lang ang makita,
           at gamitin ang <strong>Record Arrival</strong> kapag nag-report ang
-          guard sa tawag o text.
+          guard sa tawag o text. Lumalabas lang ang <strong>Sound-off</strong>{' '}
+          column ng table kapag may guard doon na may arrival na ipapakita.
         </p>
         <Fig src="roster-onduty.png" narrow
           alt="Ang On Duty section na may arrivals-due pill"

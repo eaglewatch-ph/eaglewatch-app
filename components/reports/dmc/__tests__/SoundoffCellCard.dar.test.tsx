@@ -47,3 +47,25 @@ describe('SoundoffCellCard at a DAR-owned date', () => {
     expect(screen.getByRole('button', { name: 'Delete entry' })).toBeInTheDocument()
   })
 })
+
+// Failure caught: a day whose hours come from the daily report reading as two missing sound-offs, with a
+// button that creates a sound-off the DAR would override.
+describe('SoundoffCellCard at a DAR-owned day with no sound-off', () => {
+  const NONE = { startSoundoff: null, endSoundoff: null, timeIn: '2026-10-02T22:00:00Z', timeOut: '2026-10-03T10:00:00Z', hours: 12 }
+
+  it('shows the DAR times, with no missing flags, tabs or create button', () => {
+    renderIt({ ...NONE, darOwned: true })
+    expect(screen.getByText('From the daily report (DAR)')).toBeInTheDocument()
+    expect(screen.getByText(/6:00.?AM/i)).toBeInTheDocument()
+    expect(screen.getByText(/6:00.?PM/i)).toBeInTheDocument()
+    expect(screen.queryByText(/Missing (start|end) sound-off/)).toBeNull()
+    expect(screen.queryByRole('button', { name: /Start of Duty|End of Duty/ })).toBeNull()
+  })
+
+  it('off the DAR the same day still shows both', () => {
+    renderIt({ ...NONE, darOwned: false })
+    expect(screen.getByText(/Missing start sound-off/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Create Start of Duty/ })).toBeInTheDocument()
+    expect(screen.queryByText('From the daily report (DAR)')).toBeNull()
+  })
+})

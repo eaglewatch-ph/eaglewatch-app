@@ -32,6 +32,7 @@ import type { DmcDayCell as DayCell, DmcGuardRow as GuardRow, DmcDetachmentBlock
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { isOwnDtrCell } from '@/lib/dtr/own-record-text'
+import { splitGuardsByShift, type ShiftSectionKey, type ShiftSectionRow } from './shift-sections'
 
 type PayrollPeriod = { id: string; start: string; end: string }
 
@@ -133,6 +134,8 @@ interface Props {
    * modal gets a lazy "Store & compliance" section (loadDtrCellCompliance). The store-name shift label is driven by `block.shiftTimes`.
    */
   dtrCompliance?: boolean
+  /** Supervisors portal DMC only (opt-in): each site is split into Day shift / Night shift sections (./shift-sections). */
+  splitByShift?: boolean
 }
 
 const STATUS_CHIPS: { id: string; label: string }[] = [
@@ -152,6 +155,15 @@ const FLAG_LABEL: Record<string, string> = {
   undertime: 'Undertime',
   duplicate_soundoff: 'Duplicate sound-off',
   day_off_conflict: 'Day-off conflict',
+}
+
+const SECTION_LABEL: Record<ShiftSectionKey, string> = { DS: 'Day shift', NS: 'Night shift', none: 'No shift yet' }
+
+// A day the guard worked under another section (split view): grid text and CSV value, plus the spoken / hover title.
+const OTHER_SHIFT: Record<ShiftSectionKey, { text: string; title: string }> = {
+  DS: { text: 'DS', title: 'Worked the day shift this day' },
+  NS: { text: 'NS', title: 'Worked the night shift this day' },
+  none: { text: '?', title: 'Worked with no shift recorded this day' },
 }
 
 function fmtDateHeader(iso: string) {
@@ -241,19 +253,30 @@ function fmtPeriod(start: string, end: string) {
   return `${months[s.getUTCMonth()]} ${s.getUTCDate()} – ${months[e.getUTCMonth()]} ${e.getUTCDate()}, ${e.getUTCFullYear()}`
 }
 
-function exportCsv(detachmentBlocks: DetachmentBlock[], dates: string[]) {
+function csvDayValue(g: GuardRow, date: string): string {
+  const cell = g.days[date]
+  if (!cell) return 'x'
+  if (cell.status === 'day_off') return 'D'
+  return cell.hours != null ? String(cell.hours) : 'x'
+}
+
+function exportCsv(detachmentBlocks: DetachmentBlock[], dates: string[], splitByShift: boolean) {
   const rows: string[][] = []
-  const header = ['Branch', 'Guard', ...dates.map((d) => d.slice(-2)), 'Total Hrs']
+  const header = ['Branch', ...(splitByShift ? ['Shift'] : []), 'Guard', ...dates.map((d) => d.slice(-2)), 'Total Hrs']
   rows.push(header)
   for (const block of detachmentBlocks) {
-    for (const g of block.guards) {
-      const cells = dates.map((d) => {
-        const cell = g.days[d]
-        if (!cell) return 'x'
-        if (cell.status === 'day_off') return 'D'
-        return cell.hours != null ? String(cell.hours) : 'x'
-      })
-      rows.push([block.detachmentName, g.guardName, ...cells, String(g.totalHours)])
+    if (!splitByShift) {
+      for (const g of block.guards) {
+        rows.push([block.detachmentName, g.guardName, ...dates.map((d) => csvDayValue(g, d)), String(g.totalHours)])
+      }
+      continue
+    }
+    // One line per section row: each carries only that shift's hours, so the column still sums to the true total.
+    for (const { key, rows: sectionRows } of splitGuardsByShift(block.guards, dates)) {
+      for (const { guard, otherShift, totalHours } of sectionRows) {
+        const days = dates.map((d) => (otherShift[d] ? OTHER_SHIFT[otherShift[d]].text : csvDayValue(guard, d)))
+        rows.push([block.detachmentName, key === 'none' ? '' : key, guard.guardName, ...days, String(totalHours)])
+      }
     }
   }
   const csv = rows.map((r) => r.map((c) => escapeCsvCell(c)).join(',')).join('\n')
@@ -290,6 +313,7 @@ export default function DtrPivotTable({
   canResolveConflicts,
   darNotice,
   dtrCompliance = false,
+  splitByShift = false,
 }: Props) {
   // Non-admins lose write access on closed periods; admins keep access but
   // see a warning chip so they know they're acting on a billed period.
@@ -656,6 +680,262 @@ export default function DtrPivotTable({
     if (refresh) void safeRefresh({ startTransition })
   }
 
+  // The two grid rows, shared by the flat list and the Day / Night sections.
+  function renderAuthRow(block: DetachmentBlock, shiftKey: 'DS' | 'NS') {
+    return (
+      <tr key={`auth-${shiftKey}`} className="bg-slate-50 border-b border-slate-100">
+        <td className="px-3 py-1 text-[11px] italic text-slate-500 sticky left-0 z-20 bg-slate-50">
+          Auth {shiftKey}
+        </td>
+        {dates.map((d) => {
+          const a = block.authByDate[d]
+          const auth = shiftKey === 'DS' ? (a?.ds ?? 0) : (a?.ns ?? 0)
+          // After a closed store's last day nothing is authorized: no figure, and never "over".
+          if (block.closedAfter && d > block.closedAfter) {
+            return <td key={d} className="text-center py-1 text-[11px] text-slate-300" title="Store closed">·</td>
+          }
+          const present = block.guards.filter((g) => {
+            const c = g.days[d]
+            return c && c.status === 'present' && c.shift === shiftKey
+          }).length
+          const over = present > auth
+          return (
+            <td
+              key={d}
+              className={`text-center py-1 text-[11px] tabular-nums ${over ? 'text-red-600 font-semibold' : 'text-slate-500'}`}
+              title={`${present} present / ${auth} authorized on ${shiftKey}`}
+            >
+              {auth}
+            </td>
+          )
+        })}
+        <td className="bg-slate-50" />
+      </tr>
+    )
+  }
+
+  /** `split` is set inside a shift section: its own total, and markers for the days worked in another section. */
+  function renderGuardRow(block: DetachmentBlock, guard: GuardRow, split?: ShiftSectionRow & { section: ShiftSectionKey }) {
+    return (
+      <tr
+        key={`${block.detachmentId}-${split?.section ?? ''}-${guard.guardId}`}
+        className="border-t border-gray-100 hover:bg-gray-50 transition-colors"
+      >
+        <td className="px-3 py-2 text-gray-700 sticky left-0 z-20 bg-white">
+          <span>{guard.guardName}</span>
+          {guard.manuallyAdded && (
+            <span
+              className="ml-1.5 inline-flex items-center justify-center w-4 h-4 rounded-full bg-blue-100 text-blue-700 text-[10px] font-bold leading-none"
+              title="Manually added to this DMC"
+              aria-label="Manually added to this DMC"
+            >+</span>
+          )}
+          {guard.manuallyAdded && guard.dmcAddedGuardId && rosterEditable.has(block.detachmentId) && (
+            <button
+              type="button"
+              title="Remove from DMC"
+              onClick={(e) => {
+                // Synchronous, BEFORE the dialog opens — otherwise the click reaches the
+                // cell/row handlers and opens the edit modal.
+                e.stopPropagation()
+                setRemoveTarget({ id: guard.dmcAddedGuardId!, guardName: guard.guardName })
+                setRemoveOpen(true)
+              }}
+              className={`${TAP_MD} ml-1 text-[11px] text-red-400 hover:text-red-600 font-bold leading-none`}
+            >
+              ×
+            </button>
+          )}
+        </td>
+        {dates.map((d) => {
+          const cell = guard.days[d]
+          const onClick = () => openEdit(guard, block.detachmentId, d)
+
+          const other = split?.otherShift[d]
+          if (other) {
+            // Worked under another section: no hours and no marks here, they show once in the cell's own section.
+            const { text, title } = OTHER_SHIFT[other]
+            return (
+              <td key={d} onClick={onClick} className={`${TAP_CELL_MD} text-center py-2 text-xs text-muted-foreground cursor-pointer hover:bg-muted`} title={title}>
+                <span aria-hidden>{text}</span>
+                <span className="sr-only">{title}</span>
+              </td>
+            )
+          }
+
+          const owned = !!block.dar?.ownedDates[d]
+          if (!cell && block.closedAfter && d > block.closedAfter) {
+            // The store was closed: not "no entry", not clickable, nothing to attend to.
+            return (
+              <td
+                key={d}
+                data-closed-day={d}
+                className={`${TAP_CELL_MD} text-center py-2 text-slate-300 bg-slate-50`}
+                title={`Store closed after ${formatDatePHT(block.closedAfter)}`}
+              >
+                ·
+              </td>
+            )
+          }
+          if (!cell) {
+            const sug = owned ? block.dar?.suggestions[guard.guardId]?.[d] : undefined
+            if (sug) {
+              return (
+                <td
+                  key={d}
+                  onClick={onClick}
+                  className={`${TAP_CELL_MD} text-center py-2 font-mono italic text-slate-600 cursor-pointer hover:bg-blue-50 relative`}
+                  title={sug.title}
+                >
+                  {sug.label}
+                  <span aria-hidden className="absolute bottom-0 left-0.5 text-[8px] leading-none not-italic font-sans font-semibold text-slate-600">SO</span>
+                  <span className="sr-only">{sug.title}</span>
+                </td>
+              )
+            }
+            return (
+              <td
+                key={d}
+                onClick={onClick}
+                className={`${TAP_CELL_MD} text-center py-2 text-gray-300 font-mono cursor-pointer hover:bg-blue-50`}
+                title={owned ? 'No DAR entry — open the DAR' : 'Click to add entry'}
+              >
+                x
+              </td>
+            )
+          }
+          if (cell.readOnly) {
+            // A no-post Day-Off shown under the guard's home-store site: it belongs to no post here, so nothing opens or edits it.
+            return (
+              <td
+                key={d}
+                data-readonly-dayoff={d}
+                className={`${TAP_CELL_MD} text-center py-2 text-blue-500 font-semibold relative`}
+                title="Day-off with no post (home store), read-only"
+              >
+                D
+              </td>
+            )
+          }
+          if (cell.status === 'day_off') {
+            return (
+              <td
+                key={d}
+                onClick={onClick}
+                className={`${TAP_CELL_MD} text-center py-2 text-blue-500 font-semibold cursor-pointer hover:bg-blue-50 relative${cell.darConflict?.open ? ' ring-2 ring-inset ring-amber-400' : ''}`}
+                title={[CELL_SOURCE_BADGE[cell.source]?.title, cell.darConflict?.open && 'DAR and sound-off disagree', 'Day-off — click to edit'].filter(Boolean).join(' · ')}
+              >
+                D
+                <CellSourceMark cell={cell} />
+              </td>
+            )
+          }
+
+          // Background reflects the cell's status; confirmation is
+          // signaled separately by the green corner badge (see below)
+          // so it survives any flag color rather than getting masked.
+          let bg = ''
+          let fg = 'text-gray-800'
+          if (cell.flagType === 'duplicate_soundoff') { bg = 'bg-purple-50'; fg = 'text-purple-800' }
+          else if (cell.flagType === 'undertime') { bg = 'bg-sky-50'; fg = 'text-sky-800' }
+          else if (cell.flagType && cell.flagType !== 'extension') { bg = 'bg-red-50'; fg = 'text-red-800' }
+          else if (cell.isExtension) { bg = 'bg-amber-50'; fg = 'text-amber-800' }
+
+          const hrs = cell.hours != null ? cell.hours : '—'
+          // Hover tooltip: flag label + edit attribution + confirm
+          // attribution + free-text reason. Shift is intentionally
+          // omitted (the cell shows a D/N superscript already).
+          const editAttribution = cell.edited
+            ? `edited by ${cell.editedByName ?? 'SA'}${cell.editedAt ? ` ${formatPhtDateTime(cell.editedAt, 'medium', { fallback: '' })}` : ''}`
+            : null
+          const confirmAttribution = cell.confirmed
+            ? `confirmed by ${cell.confirmedByName ?? 'SA'}${cell.confirmedAt ? ` ${formatPhtDateTime(cell.confirmedAt, 'medium', { fallback: '' })}` : ''}`
+            : null
+          const tooltip = [
+            cell.flagType && FLAG_LABEL[cell.flagType],
+            cell.darConflict?.open && 'DAR and sound-off disagree',
+            CELL_SOURCE_BADGE[cell.source]?.title,
+            confirmAttribution,
+            editAttribution,
+            cell.editReasonDetail,
+          ].filter(Boolean).join(' · ')
+
+          // Inside a shift section the header already says which shift.
+          const shiftChar = split ? null : cell.shift === 'DS' ? 'D' : cell.shift === 'NS' ? 'N' : null
+          return (
+            <td
+              key={d}
+              data-entry-date={d}
+              onClick={onClick}
+              className={`${TAP_CELL_MD} text-center py-2 font-mono font-medium cursor-pointer hover:brightness-95 ${bg} ${fg} relative${cell.darConflict?.open ? ' ring-2 ring-inset ring-amber-400' : ''}`}
+              title={tooltip || 'Click to edit'}
+            >
+              <span>{hrs}</span>
+              {shiftChar && (
+                <sup className="ml-0.5 text-[9px] text-slate-500 font-semibold">{shiftChar}</sup>
+              )}
+              {cell.edited && (
+                <span className="absolute top-0 right-0.5 text-[9px] text-purple-600" aria-hidden>✎</span>
+              )}
+              {cell.flagType && cell.flagType !== 'extension' && (
+                <span className="absolute top-0 left-0.5 text-[9px]" aria-hidden>⚠</span>
+              )}
+              {/* Confirmed indicator: small filled circle that survives any
+                  flag background. Distinct from the per-day "✓" Confirm
+                  button glyph (action) so legend and buttons don't clash. */}
+              {cell.confirmed && (
+                <span
+                  className="absolute bottom-0 right-0.5 inline-block w-1.5 h-1.5 rounded-full bg-green-500 ring-1 ring-white"
+                  aria-hidden
+                />
+              )}
+              <CellSourceMark cell={cell} />
+            </td>
+          )
+        })}
+        <td className="px-3 py-2 text-right font-semibold tabular-nums text-gray-900">
+          {split ? split.totalHours : guard.totalHours}
+        </td>
+      </tr>
+    )
+  }
+
+  function renderShiftSections(block: DetachmentBlock) {
+    const filtersActive = !!debouncedSearch || !!currentStatusFilter
+    return splitGuardsByShift(block.guards, dates).map((section) => {
+      const { key, rows } = section
+      // No authorization after a closed store's last day, same as the Auth row's cells.
+      const authorized = key !== 'none' && dates.some((d) =>
+        !(block.closedAfter && d > block.closedAfter) && (block.authByDate[d]?.[key === 'DS' ? 'ds' : 'ns'] ?? 0) > 0)
+      if (rows.length === 0 && (filtersActive || !authorized)) return null
+      return (
+        <Fragment key={key}>
+          <tr className="border-t border-border bg-muted">
+            <td className="px-3 py-1.5 font-semibold text-foreground sticky left-0 z-20 bg-muted">
+              {`${SECTION_LABEL[key]} · ${rows.length} guard${rows.length === 1 ? '' : 's'}`}
+            </td>
+            <td colSpan={dates.length + 1} />
+          </tr>
+          {key !== 'none' && renderAuthRow(block, key)}
+          {rows.map((row) => renderGuardRow(block, row.guard, { ...row, section: key }))}
+          {rows.length > 0 && (key !== 'none' || section.totalHours > 0) && (
+            <tr className="border-t border-border">
+              <td className="px-3 py-1.5 font-semibold text-foreground sticky left-0 z-20 bg-card">
+                {key === 'none' ? 'No shift total' : `${key} total`}
+              </td>
+              {dates.map((d) => (
+                <td key={d} className="text-center py-1.5 font-mono font-semibold tabular-nums text-foreground">
+                  {section.dailyHours[d]}
+                </td>
+              ))}
+              <td className="px-3 py-1.5 text-right font-semibold tabular-nums text-foreground">{section.totalHours}</td>
+            </tr>
+          )}
+        </Fragment>
+      )
+    })
+  }
+
   return (
     <div className="min-h-dvh bg-gray-50">
       {realtimeDetachmentIds && realtimeDetachmentIds.length > 0 && (
@@ -907,7 +1187,7 @@ export default function DtrPivotTable({
                 </button>
               )}
               <button
-                onClick={() => exportCsv(detachmentBlocks, dates)}
+                onClick={() => exportCsv(detachmentBlocks, dates, splitByShift)}
                 className={`${TAP_MD} text-sm border border-gray-300 rounded-lg px-3 py-1.5 bg-white hover:bg-gray-50 text-gray-700 transition-colors`}
               >
                 Export CSV
@@ -1004,6 +1284,12 @@ export default function DtrPivotTable({
             <span className="font-sans text-[10px] font-semibold text-slate-600">DAR / SO / M</span>
             — where the hours came from
           </span>
+          {splitByShift && (
+            <span className="flex items-center gap-1.5">
+              <span className="font-semibold text-muted-foreground">DS / NS</span>
+              — worked the other shift that day
+            </span>
+          )}
           {detachmentBlocks.some((b) => b.dar) && (
             <>
               <span className="flex items-center gap-1.5">
@@ -1192,207 +1478,12 @@ export default function DtrPivotTable({
                       )
                     })()}
 
+                    {splitByShift ? renderShiftSections(block) : (<>
                     {/* Authorized guards rows — DS and NS */}
-                    {(['DS', 'NS'] as const).map((shiftKey) => (
-                      <tr key={`auth-${shiftKey}`} className="bg-slate-50 border-b border-slate-100">
-                        <td className="px-3 py-1 text-[11px] italic text-slate-500 sticky left-0 z-20 bg-slate-50">
-                          Auth {shiftKey}
-                        </td>
-                        {dates.map((d) => {
-                          const a = block.authByDate[d]
-                          const auth = shiftKey === 'DS' ? (a?.ds ?? 0) : (a?.ns ?? 0)
-                          // After a closed store's last day nothing is authorized: no figure, and never "over".
-                          if (block.closedAfter && d > block.closedAfter) {
-                            return <td key={d} className="text-center py-1 text-[11px] text-slate-300" title="Store closed">·</td>
-                          }
-                          const present = block.guards.filter((g) => {
-                            const c = g.days[d]
-                            return c && c.status === 'present' && c.shift === shiftKey
-                          }).length
-                          const over = present > auth
-                          return (
-                            <td
-                              key={d}
-                              className={`text-center py-1 text-[11px] tabular-nums ${over ? 'text-red-600 font-semibold' : 'text-slate-500'}`}
-                              title={`${present} present / ${auth} authorized on ${shiftKey}`}
-                            >
-                              {auth}
-                            </td>
-                          )
-                        })}
-                        <td className="bg-slate-50" />
-                      </tr>
-                    ))}
+                    {(['DS', 'NS'] as const).map((shiftKey) => renderAuthRow(block, shiftKey))}
 
-                    {block.guards.map((guard) => (
-                      <tr
-                        key={`${block.detachmentId}-${guard.guardId}`}
-                        className="border-t border-gray-100 hover:bg-gray-50 transition-colors"
-                      >
-                        <td className="px-3 py-2 text-gray-700 sticky left-0 z-20 bg-white">
-                          <span>{guard.guardName}</span>
-                          {guard.manuallyAdded && (
-                            <span
-                              className="ml-1.5 inline-flex items-center justify-center w-4 h-4 rounded-full bg-blue-100 text-blue-700 text-[10px] font-bold leading-none"
-                              title="Manually added to this DMC"
-                              aria-label="Manually added to this DMC"
-                            >+</span>
-                          )}
-                          {guard.manuallyAdded && guard.dmcAddedGuardId && rosterEditable.has(block.detachmentId) && (
-                            <button
-                              type="button"
-                              title="Remove from DMC"
-                              onClick={(e) => {
-                                // Synchronous, BEFORE the dialog opens — otherwise the click reaches the
-                                // cell/row handlers and opens the edit modal.
-                                e.stopPropagation()
-                                setRemoveTarget({ id: guard.dmcAddedGuardId!, guardName: guard.guardName })
-                                setRemoveOpen(true)
-                              }}
-                              className={`${TAP_MD} ml-1 text-[11px] text-red-400 hover:text-red-600 font-bold leading-none`}
-                            >
-                              ×
-                            </button>
-                          )}
-                        </td>
-                        {dates.map((d) => {
-                          const cell = guard.days[d]
-                          const onClick = () => openEdit(guard, block.detachmentId, d)
-
-                          const owned = !!block.dar?.ownedDates[d]
-                          if (!cell && block.closedAfter && d > block.closedAfter) {
-                            // The store was closed: not "no entry", not clickable, nothing to attend to.
-                            return (
-                              <td
-                                key={d}
-                                data-closed-day={d}
-                                className={`${TAP_CELL_MD} text-center py-2 text-slate-300 bg-slate-50`}
-                                title={`Store closed after ${formatDatePHT(block.closedAfter)}`}
-                              >
-                                ·
-                              </td>
-                            )
-                          }
-                          if (!cell) {
-                            const sug = owned ? block.dar?.suggestions[guard.guardId]?.[d] : undefined
-                            if (sug) {
-                              return (
-                                <td
-                                  key={d}
-                                  onClick={onClick}
-                                  className={`${TAP_CELL_MD} text-center py-2 font-mono italic text-slate-600 cursor-pointer hover:bg-blue-50 relative`}
-                                  title={sug.title}
-                                >
-                                  {sug.label}
-                                  <span aria-hidden className="absolute bottom-0 left-0.5 text-[8px] leading-none not-italic font-sans font-semibold text-slate-600">SO</span>
-                                  <span className="sr-only">{sug.title}</span>
-                                </td>
-                              )
-                            }
-                            return (
-                              <td
-                                key={d}
-                                onClick={onClick}
-                                className={`${TAP_CELL_MD} text-center py-2 text-gray-300 font-mono cursor-pointer hover:bg-blue-50`}
-                                title={owned ? 'No DAR entry — open the DAR' : 'Click to add entry'}
-                              >
-                                x
-                              </td>
-                            )
-                          }
-                          if (cell.readOnly) {
-                            // A no-post Day-Off shown under the guard's home-store site: it belongs to no post here, so nothing opens or edits it.
-                            return (
-                              <td
-                                key={d}
-                                data-readonly-dayoff={d}
-                                className={`${TAP_CELL_MD} text-center py-2 text-blue-500 font-semibold relative`}
-                                title="Day-off with no post (home store), read-only"
-                              >
-                                D
-                              </td>
-                            )
-                          }
-                          if (cell.status === 'day_off') {
-                            return (
-                              <td
-                                key={d}
-                                onClick={onClick}
-                                className={`${TAP_CELL_MD} text-center py-2 text-blue-500 font-semibold cursor-pointer hover:bg-blue-50 relative${cell.darConflict?.open ? ' ring-2 ring-inset ring-amber-400' : ''}`}
-                                title={[CELL_SOURCE_BADGE[cell.source]?.title, cell.darConflict?.open && 'DAR and sound-off disagree', 'Day-off — click to edit'].filter(Boolean).join(' · ')}
-                              >
-                                D
-                                <CellSourceMark cell={cell} />
-                              </td>
-                            )
-                          }
-
-                          // Background reflects the cell's status; confirmation is
-                          // signaled separately by the green corner badge (see below)
-                          // so it survives any flag color rather than getting masked.
-                          let bg = ''
-                          let fg = 'text-gray-800'
-                          if (cell.flagType === 'duplicate_soundoff') { bg = 'bg-purple-50'; fg = 'text-purple-800' }
-                          else if (cell.flagType === 'undertime') { bg = 'bg-sky-50'; fg = 'text-sky-800' }
-                          else if (cell.flagType && cell.flagType !== 'extension') { bg = 'bg-red-50'; fg = 'text-red-800' }
-                          else if (cell.isExtension) { bg = 'bg-amber-50'; fg = 'text-amber-800' }
-
-                          const hrs = cell.hours != null ? cell.hours : '—'
-                          // Hover tooltip: flag label + edit attribution + confirm
-                          // attribution + free-text reason. Shift is intentionally
-                          // omitted (the cell shows a D/N superscript already).
-                          const editAttribution = cell.edited
-                            ? `edited by ${cell.editedByName ?? 'SA'}${cell.editedAt ? ` ${formatPhtDateTime(cell.editedAt, 'medium', { fallback: '' })}` : ''}`
-                            : null
-                          const confirmAttribution = cell.confirmed
-                            ? `confirmed by ${cell.confirmedByName ?? 'SA'}${cell.confirmedAt ? ` ${formatPhtDateTime(cell.confirmedAt, 'medium', { fallback: '' })}` : ''}`
-                            : null
-                          const tooltip = [
-                            cell.flagType && FLAG_LABEL[cell.flagType],
-                            cell.darConflict?.open && 'DAR and sound-off disagree',
-                            CELL_SOURCE_BADGE[cell.source]?.title,
-                            confirmAttribution,
-                            editAttribution,
-                            cell.editReasonDetail,
-                          ].filter(Boolean).join(' · ')
-
-                          const shiftChar = cell.shift === 'DS' ? 'D' : cell.shift === 'NS' ? 'N' : null
-                          return (
-                            <td
-                              key={d}
-                              data-entry-date={d}
-                              onClick={onClick}
-                              className={`${TAP_CELL_MD} text-center py-2 font-mono font-medium cursor-pointer hover:brightness-95 ${bg} ${fg} relative${cell.darConflict?.open ? ' ring-2 ring-inset ring-amber-400' : ''}`}
-                              title={tooltip || 'Click to edit'}
-                            >
-                              <span>{hrs}</span>
-                              {shiftChar && (
-                                <sup className="ml-0.5 text-[9px] text-slate-500 font-semibold">{shiftChar}</sup>
-                              )}
-                              {cell.edited && (
-                                <span className="absolute top-0 right-0.5 text-[9px] text-purple-600" aria-hidden>✎</span>
-                              )}
-                              {cell.flagType && cell.flagType !== 'extension' && (
-                                <span className="absolute top-0 left-0.5 text-[9px]" aria-hidden>⚠</span>
-                              )}
-                              {/* Confirmed indicator: small filled circle that survives any
-                                  flag background. Distinct from the per-day "✓" Confirm
-                                  button glyph (action) so legend and buttons don't clash. */}
-                              {cell.confirmed && (
-                                <span
-                                  className="absolute bottom-0 right-0.5 inline-block w-1.5 h-1.5 rounded-full bg-green-500 ring-1 ring-white"
-                                  aria-hidden
-                                />
-                              )}
-                              <CellSourceMark cell={cell} />
-                            </td>
-                          )
-                        })}
-                        <td className="px-3 py-2 text-right font-semibold tabular-nums text-gray-900">
-                          {guard.totalHours}
-                        </td>
-                      </tr>
-                    ))}
+                    {block.guards.map((guard) => renderGuardRow(block, guard))}
+                    </>)}
 
                     {block.clientGuardPool && block.clientGuardPool.length > 0 && (!block.dar || dates.some((d) => !block.dar!.ownedDates[d])) && rosterEditable.has(block.detachmentId) && (
                       <tr className="border-t border-dashed border-gray-200">

@@ -7,7 +7,7 @@
 --   * a short shift keeps its clock hours (undertime unchanged); is_extension is still judged from the clock hours, so a capped cell is an extension, not a mismatch.
 -- WHEN IT IS RE-COUNTED: a DAR save (an unchanged line of a closed pay period keeps its hours); an acknowledgement or a reopen of the report for the cell's own site and shift (never in a closed pay period, never a
 --   hand-edited cell); the admin "Recalculate" after an IDOF fix (same limits).
--- ALSO: the closed-pay hold's confirmation token holds the previewed hours, and a DMC conflict resolution snapshots a DAR cell's time on duty.
+-- ALSO: the closed-pay hold's confirmation token holds the previewed hours, a Count that would write other hours is refused, and a DMC conflict resolution snapshots a DAR cell's time on duty.
 -- The past cells are re-counted by 20270315110100.
 SET LOCAL lock_timeout = '5s';
 
@@ -99,7 +99,7 @@ CREATE OR REPLACE TRIGGER dar_beyond12_recredit_trg
         AND (OLD.review_status = 'acknowledged') IS DISTINCT FROM (NEW.review_status = 'acknowledged'))
   EXECUTE FUNCTION public.dar__beyond12_recredit();
 
--- 4. The DAR apply, its preview, the closed-pay hold token, the admin recalculate and the DMC resolver: anchored edits of the installed bodies (pg_get_functiondef carries every SET and SECURITY mode; CREATE OR REPLACE keeps grants).
+-- 4. The DAR apply, its preview, the closed-pay hold token and resolver, the admin recalculate and the DMC resolver: anchored edits of the installed bodies (pg_get_functiondef carries every SET and SECURITY mode; CREATE OR REPLACE keeps grants).
 -- replay-ok: edits bodies this repo's own migrations define; it names no production row and holds on a from-zero replay.
 DO $edit_bodies$
 DECLARE
@@ -153,6 +153,35 @@ $r$]),
          $a$(SELECT ROW(s.counts_as_present, s.dtr_status, s.propagates_to_dtr)::text FROM public.dar_status_codes s WHERE s.code = l.status_code))::text)$a$],
        ARRAY[
          $r$(SELECT ROW(s.counts_as_present, s.dtr_status, s.propagates_to_dtr)::text FROM public.dar_status_codes s WHERE s.code = l.status_code), public.dar__apply_preview(l))::text)$r$]),
+      -- Count at B: the confirmed preview is read in the same statement (one snapshot) as the token; an IDOF change after that must not write other closed pay
+      ('public.dar_resolve_closed_cell_hold(uuid,text,text,uuid[])', 'v_confirmed',
+       ARRAY[
+         $a$  v_preview  jsonb;
+$a$,
+         $a$  IF public.dar__closed_hold_token(h, c, l) IS DISTINCT FROM p_expected_token THEN
+$a$,
+         $a$    v_preview := public.dar__apply_preview(l);
+$a$,
+         $a$      RAISE EXCEPTION 'dar_resolve_closed_cell_hold: Count at B left the time record elsewhere' USING ERRCODE = 'XX000';
+    END IF;
+$a$],
+       ARRAY[
+         $r$  v_preview  jsonb;
+  v_token    text;
+  v_confirmed jsonb;
+$r$,
+         $r$  SELECT public.dar__closed_hold_token(h, c, l), public.dar__apply_preview(l) INTO v_token, v_confirmed;
+  IF v_token IS DISTINCT FROM p_expected_token THEN
+$r$,
+         $r$    v_preview := v_confirmed;
+$r$,
+         $r$      RAISE EXCEPTION 'dar_resolve_closed_cell_hold: Count at B left the time record elsewhere' USING ERRCODE = 'XX000';
+    END IF;
+    -- only a present line previews a time in
+    IF v_confirmed ->> 'time_in' IS NOT NULL AND v_confirmed ->> 'hours' IS NOT NULL AND c2.hours_rendered IS DISTINCT FROM (v_confirmed ->> 'hours')::numeric THEN
+      RAISE EXCEPTION 'This changed while you were looking.' USING ERRCODE = 'EWT01';
+    END IF;
+$r$]),
       -- recalculate: re-count the site's DAR cells first (closed days stay), then judge a DAR cell's extension from its clock hours
       ('public.recalc_deviations_for_detachment(uuid,date,date)', 'dar__recredit_cell',
        ARRAY[

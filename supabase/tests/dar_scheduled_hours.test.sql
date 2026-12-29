@@ -3,7 +3,7 @@
 -- Acknowledge and reopen go through the real RPCs as signed-in admins. Synthetic data only; all rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(36);
+select plan(38);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('b5c40000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
 create function pg_temp.d(n int) returns uuid language sql immutable as $$ select ('d5c40000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -284,6 +284,25 @@ select is((select pg_temp.count_at_b(h) from pgtap_hold), 'EWT01', 'an approval 
 select is((pg_temp.cell(16, '2026-08-20')).detachment_id, pg_temp.d(2), 'the refused confirmation moved nothing');
 -- FAILS IF the hold can no longer be confirmed at all
 select is((select (pg_temp.count_at_b(pg_temp.hold(16)), pg_temp.counted(16, '2026-08-20'))::text), '(ok,14.00)', 'a fresh confirmation counts what it previews');
+
+-- 16b. the schedule changes AFTER the token check and before the apply: a test-only trigger lowers the IDOF (12 h -> 8 h) as the hold is stamped
+create function pg_temp.lower_idof() returns trigger language plpgsql as $$
+begin
+  update public.idof_entries set hours_per_day = 8 where detachment_id = new.attempt_detachment_id;
+  return new;
+end $$;
+insert into public.dtr_entries (guard_id, detachment_id, work_date, status, source, hours_worked, hours_rendered)
+values (pg_temp.g(18), pg_temp.d(2), '2026-08-21', 'present', 'soundoff', 12, 12);
+insert into public.dar_entries (id, detachment_id, post_id, work_date, shift, guard_id, time_in, time_out, status_code, draft_or_submitted)
+values (pg_temp.r(103), pg_temp.d(1), pg_temp.r(100), '2026-08-21', 'DS', pg_temp.g(18), '2026-08-21 05:00+08', '2026-08-21 19:00+08', 'present', 'submitted');
+create trigger pgtap_lower_idof before update of outcome on public.dtr_source_conflicts for each row execute function pg_temp.lower_idof();
+-- FAILS IF an IDOF change committing mid-confirmation writes other closed pay than the office confirmed
+select is((select pg_temp.count_at_b(pg_temp.hold(18))), 'EWT01', 'a schedule change during the confirmation refuses it');
+drop trigger pgtap_lower_idof on public.dtr_source_conflicts;
+-- FAILS IF that refusal leaves part of the confirmation behind (cell moved, hold closed, or an audit row)
+select is((select ((pg_temp.cell(18, '2026-08-21')).detachment_id = pg_temp.d(2), pg_temp.counted(18, '2026-08-21'), x.resolved_at is null, x.outcome is null,
+    (select count(*) from public.audit_log a where a.resource_id = x.id::text))::text
+  from public.dtr_source_conflicts x where x.guard_id = pg_temp.g(18) and x.resolution = 'held_closed_period'), '(t,12.00,t,t,0)', 'the refused confirmation left the cell, the hold and the audit log alone');
 
 -- 17. the DMC resolution snapshot of a capped cell (13 h on duty, 12 counted)
 create function pg_temp.keep_dar(p_guard int, p_date date) returns text language plpgsql as $$

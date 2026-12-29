@@ -363,7 +363,7 @@ export default function TrainingDashboardClient(props: Props) {
   // matching the Refreshers lens where the KPI strip tracks the filtered view.
   const metrics = useMemo(
     () => buildTrainingDashboardMetrics(
-      filteredRows.map((r) => ({ state: r.state, enrollmentStatus: r.enrollmentStatus, completedAt: r.completedAt, overallPct: r.overallPct })),
+      filteredRows.map((r) => ({ employeeId: r.employeeId, state: r.state, enrollmentStatus: r.enrollmentStatus, completedAt: r.completedAt, overallPct: r.overallPct })),
       now,
       audience,
     ),

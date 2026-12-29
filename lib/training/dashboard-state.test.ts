@@ -77,12 +77,19 @@ describe('daysStuck', () => {
 })
 
 describe('buildTrainingDashboardMetrics', () => {
+  // The failure caught: the first tile counted enrollments, so a guard on two tracks was two people in onboarding.
+  it('counts a person on two tracks once, and says how many enrollments there are', () => {
+    const rows = ['c1', 'c2'].map(() => ({ employeeId: 'e1', state: 'on_track', enrollmentStatus: 'in_progress', completedAt: null, overallPct: 0 }))
+    const [first] = buildTrainingDashboardMetrics(rows as any, NOW)
+    expect(first).toMatchObject({ value: 1, hint: '2 enrollments' })
+  })
+
   it('counts cohort, in-progress, completed-30d, pass rate, overdue', () => {
     const rows = [
-      { state: 'complete', enrollmentStatus: 'complete', completedAt: daysAgo(5), overallPct: 100 },
-      { state: 'on_track', enrollmentStatus: 'in_progress', completedAt: null, overallPct: 40 },
-      { state: 'overdue', enrollmentStatus: 'in_progress', completedAt: null, overallPct: 10 },
-      { state: 'complete', enrollmentStatus: 'complete', completedAt: daysAgo(60), overallPct: 100 },
+      { employeeId: 'e1', state: 'complete', enrollmentStatus: 'complete', completedAt: daysAgo(5), overallPct: 100 },
+      { employeeId: 'e2', state: 'on_track', enrollmentStatus: 'in_progress', completedAt: null, overallPct: 40 },
+      { employeeId: 'e3', state: 'overdue', enrollmentStatus: 'in_progress', completedAt: null, overallPct: 10 },
+      { employeeId: 'e4', state: 'complete', enrollmentStatus: 'complete', completedAt: daysAgo(60), overallPct: 100 },
     ] as const
     const m = buildTrainingDashboardMetrics(rows as any, NOW)
     const byLabel = Object.fromEntries(m.map((x) => [x.label, x.value]))

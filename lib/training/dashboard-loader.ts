@@ -237,7 +237,7 @@ export async function loadTrainingDashboard(args: LoadArgs): Promise<LoadResult>
   // Metrics reflect every active filter (including the module chip), matching
   // the Refreshers lens where the KPI strip tracks the filtered view.
   const metrics = buildTrainingDashboardMetrics(
-    rows.map((r) => ({ state: r.state, enrollmentStatus: r.enrollmentStatus, completedAt: r.completedAt, overallPct: r.overallPct })),
+    rows.map((r) => ({ employeeId: r.employeeId, state: r.state, enrollmentStatus: r.enrollmentStatus, completedAt: r.completedAt, overallPct: r.overallPct })),
     now,
     args.audience ?? 'guards',
   )

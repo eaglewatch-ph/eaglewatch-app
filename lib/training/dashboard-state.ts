@@ -72,6 +72,7 @@ export function deriveTrainingState(a: DeriveStateArgs): TrainingState {
 }
 
 export interface MetricRowInput {
+  employeeId: string
   state: TrainingState
   enrollmentStatus: string
   completedAt: string | null
@@ -91,6 +92,8 @@ export function buildTrainingDashboardMetrics(
   audience: TrainingAudience = 'guards',
 ): MetricCardSpec[] {
   const total = rows.length
+  // One row per enrollment: the cohort tile counts people.
+  const people = new Set(rows.map((r) => r.employeeId)).size
   const inProgress = rows.filter((r) => r.enrollmentStatus !== 'complete').length
   const completed30d = rows.filter(
     (r) => r.completedAt && (now.getTime() - new Date(r.completedAt).getTime()) / 86400_000 <= 30,
@@ -102,7 +105,7 @@ export function buildTrainingDashboardMetrics(
   // emerald = achievement (recently completed), red = needs attention. Icons
   // are attached client-side (this helper stays pure / JSX-free).
   return [
-    { label: cohortLabel(audience), value: total, tone: 'indigo' },
+    { label: cohortLabel(audience), value: people, tone: 'indigo', ...(total > people ? { hint: `${total} enrollments` } : {}) },
     { label: 'In progress', value: inProgress, tone: 'neutral' },
     { label: 'Completed (30d)', value: completed30d, tone: 'emerald' },
     { label: 'Completion rate', value: `${passRate}%`, tone: 'indigo', hint: `${completedAll}/${total} complete` },

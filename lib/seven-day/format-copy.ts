@@ -55,6 +55,9 @@ function statusLine(selected: SevenDayDay[]): string {
   }
 }
 
+/** "Start uncertain": the loader's answer, or (where none was attached) the stored flag. */
+export const startUncertain = (group: Pick<SevenDayGroup, 'start_uncertain' | 'streak_bounded'>): boolean => group.start_uncertain ?? !group.streak_bounded
+
 /** One streak's report for the selected days (any ids not in the group are ignored; no selected day gives ''). */
 export function formatSevenDayCopy(group: SevenDayGroup, selectedDayIds: readonly string[], origin: string): string {
   const wanted = new Set(selectedDayIds)
@@ -85,7 +88,7 @@ export function formatSevenDayCopy(group: SevenDayGroup, selectedDayIds: readonl
     '7TH-DAY DUTY REPORT',
     `Guard: ${guardName(group)} (${group.guard_code || 'no code'})`,
     `Detachment: ${site}`,
-    `Straight duty: ${date(group.streak_start)} to ${date(last.work_date)} (${span} days; 7th day: ${date(seventhDate)}, ${seventhShift || 'shift unknown'})${group.streak_bounded ? '' : ' — start uncertain'}`,
+    `Straight duty: ${date(group.streak_start)} to ${date(last.work_date)} (${span} days; 7th day: ${date(seventhDate)}, ${seventhShift || 'shift unknown'})${startUncertain(group) ? ' — start uncertain' : ''}`,
     `SA: ${submitters.length ? submitters.join(', ') : '—'}`,
     `Reason: ${reason}`,
     `Status: ${statusLine(selected)}`,

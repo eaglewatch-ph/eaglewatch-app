@@ -6,6 +6,7 @@
 // (detachment, submitter, decider) are looked up here, best effort: a name that cannot be read is null and the screen shows a dash.
 import 'server-only'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { sevenDayDb } from './db'
 import { selectInChunksStrict } from '@/lib/supabase/chunked-in'
 import { isNextControlFlowError } from '@/lib/pdf/error-response'
@@ -96,6 +97,39 @@ async function attachNames(supabase: Supa, groups: SevenDayGroup[], advance: Sev
   for (const g of groups) for (const day of g.days) day.detachment_name = detachments.get(day.detachment_id) ?? null
 }
 
+/** Groups per evidence read: the two `.in` lists can match up to this many squared rows, which must stay under PostgREST's 1,000. */
+const EVIDENCE_CHUNK = 30
+
+/** Set `start_uncertain` on each group (in place): the streak view's row on `streak_start` says `unknown`. The view is service_role only, so
+ *  this is the admin client, asked ONLY for the guards and dates of rows the viewer was already given, never for anything from the request.
+ *  A failed read or a missing row falls back to the stored flag. */
+async function attachStartUncertain(groups: SevenDayGroup[]): Promise<void> {
+  for (let i = 0; i < groups.length; i += EVIDENCE_CHUNK) {
+    const chunk = groups.slice(i, i + EVIDENCE_CHUNK)
+    const evidence = new Map<string, string>()
+    try {
+      // The streak matview is not in the generated Database type.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data, error } = await (createAdminClient() as any)
+        .from('v_dtr_consecutive_streaks')
+        .select('guard_id, work_date, streak_start_evidence')
+        .in('guard_id', [...new Set(chunk.map((g) => g.guard_id))])
+        .in('work_date', [...new Set(chunk.map((g) => g.streak_start))])
+      if (!error) {
+        for (const r of (data ?? []) as { guard_id: string; work_date: string; streak_start_evidence: string | null }[]) {
+          if (r.streak_start_evidence) evidence.set(`${r.guard_id}|${r.work_date}`, r.streak_start_evidence)
+        }
+      }
+    } catch (e) {
+      rethrowControlFlow(e)
+    }
+    for (const g of chunk) {
+      const found = evidence.get(`${g.guard_id}|${g.streak_start}`)
+      g.start_uncertain = found ? found === 'unknown' : !g.streak_bounded
+    }
+  }
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------------
 // readers
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -119,7 +153,7 @@ export async function loadSevenDayPage(input: SevenDayPageInput): Promise<SevenD
     const { data, error } = await sevenDayDb(supabase).rpc('seven_day_page', args)
     if (error || !data) return loadError('the 7th-day duty list')
     const page = data as unknown as SevenDayPage
-    await attachNames(supabase, page.groups, page.advance)
+    await Promise.all([attachNames(supabase, page.groups, page.advance), attachStartUncertain(page.groups)])
     return { ok: true, data: page }
   } catch (e) {
     rethrowControlFlow(e)
@@ -184,7 +218,7 @@ export async function loadSevenDayById(dutyId: string): Promise<SevenDayLoadResu
     if (error) return error.code === 'P0002' ? { ok: true, data: null } : loadError('this case')
     if (!data) return { ok: true, data: null }
     const group = data as unknown as SevenDayGroup
-    await attachNames(supabase, [group], [])
+    await Promise.all([attachNames(supabase, [group], []), attachStartUncertain([group])])
     return { ok: true, data: group }
   } catch (e) {
     rethrowControlFlow(e)

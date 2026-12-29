@@ -33,6 +33,8 @@ interface Props {
   headcountDate?: string
 }
 
+const keyOfRow = (r: ReviewRow) => `${r.detachment_id}-${r.employee_id}`
+
 const dash = <span className="text-muted-foreground">—</span>
 const notApplicable = <span className="text-muted-foreground">n/a</span>
 
@@ -99,7 +101,8 @@ function excessChip(r: ReviewRow) {
 }
 
 export default function BySupervisorTable({ rows, headcountByDet, tiers, page, hasRows, headcountDate }: Props) {
-  const [openRow, setOpenRow] = useState<ReviewRow | null>(null)
+  // The key, not the row: an As of change brings new rows, and the drawer must show those.
+  const [openKey, setOpenKey] = useState<string | null>(null)
   const drawerFocus = useDrawerFocus()
   const { tableDensity } = useDisplayPrefs()
   const { writeParams } = useUrlParams()
@@ -140,7 +143,7 @@ export default function BySupervisorTable({ rows, headcountByDet, tiers, page, h
           aria-label={`Show math for ${r.full_name}`}
           onClick={() => {
             drawerFocus.captureTrigger()
-            setOpenRow(r)
+            setOpenKey(keyOfRow(r))
           }}
         >
           Show math
@@ -149,14 +152,17 @@ export default function BySupervisorTable({ rows, headcountByDet, tiers, page, h
     },
   ]
 
+  const openRow = rows.find((r) => keyOfRow(r) === openKey)
   const openHeadcount = openRow ? headcountByDet[openRow.detachment_id] : null
+  // The row has left the list: drop the key, or the drawer would open by itself when the row comes back.
+  if (openKey !== null && !openHeadcount) setOpenKey(null)
 
   return (
     <>
       <ResponsiveTable
         columns={columns}
         rows={rows}
-        rowKey={(r) => `${r.detachment_id}-${r.employee_id}`}
+        rowKey={keyOfRow}
         cardVariant="list"
         page={page}
         rowPadClass={densityPadY(tableDensity, 'py-2')}
@@ -183,7 +189,7 @@ export default function BySupervisorTable({ rows, headcountByDet, tiers, page, h
           headcount={openHeadcount}
           tiers={tiers}
           asOf={headcountDate}
-          onClose={() => setOpenRow(null)}
+          onClose={() => setOpenKey(null)}
           triggerRef={drawerFocus.triggerRef}
         />
       )}

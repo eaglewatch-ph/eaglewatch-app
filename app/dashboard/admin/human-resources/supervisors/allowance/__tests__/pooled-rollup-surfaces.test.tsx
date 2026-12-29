@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, cleanup, within } from '@testing-library/react'
+import { render, screen, cleanup, within, fireEvent } from '@testing-library/react'
 const h = vi.hoisted(() => ({ rows: [] as unknown[], fails: false }))
 vi.mock('@/lib/allowance/review', () => ({
   getAllowanceReview: async () => {
@@ -11,6 +11,7 @@ vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-1
 vi.mock('@/lib/auth', () => ({ requireAdmin: async () => undefined }))
 vi.mock('@/lib/admin-rbac/require', () => ({ assertSectionView: async () => undefined }))
 vi.mock('../FiltersBar', () => ({ default: () => null }))
+vi.mock('@/components/admin/AllowanceHistoryChart', () => ({ default: () => null }))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: () => {}, replace: () => {} }),
   usePathname: () => '/dashboard/admin/human-resources/supervisors',
@@ -20,7 +21,8 @@ vi.mock('next/navigation', () => ({
 import { exportByClientCsv } from '../actions'
 import ByClientTab from '../ByClientTab'
 import AllowanceTab from '../AllowanceTab'
-import { getAllowanceReview } from '@/lib/allowance/review'
+import BySupervisorTable from '../BySupervisorTable'
+import { getAllowanceReview, type ReviewRow } from '@/lib/allowance/review'
 import type { ReviewFilters } from '@/lib/allowance/review-filters'
 
 afterEach(cleanup)
@@ -60,6 +62,28 @@ describe('the client link of the roll-up', () => {
     const link = screen.getAllByRole('link', { name: 'Omega Corp' })[0]
     const params = Object.fromEntries(new URL(link.getAttribute('href')!, 'http://localhost').searchParams)
     expect(params).toEqual({ view: 'allowance', client: 'c1', nonzero: '0', asOf: '2026-10-14', city: 'Pasig', position: 'DC' })
+  })
+})
+
+describe('the math drawer', () => {
+  // The drawer held the row it was opened with, so after an As of change the old amounts sat under the new date.
+  it('shows the current row, and stays closed once that row has left the list', () => {
+    const row = (total_actual: number) => ({
+      ...common, detachment_id: 'd1', detachment_name: 'Post 1', employee_id: 'e1', full_name: 'Guard 1', guard_code: null,
+      shift: null, handled: 1, standard: '1000', client_subsidized: null, agency_subsidized: null, total_actual, excess_lacking: null,
+    }) as unknown as ReviewRow
+    const table = (rows: ReviewRow[]) => (
+      <BySupervisorTable rows={rows} headcountByDet={{ d1: { ds_count: 1, ns_count: 1 } }} tiers={[]} page={1} hasRows />
+    )
+    const view = render(table([row(1100)]))
+    fireEvent.click(screen.getAllByRole('button', { name: 'Show math for Guard 1' })[0])
+    expect(screen.getByRole('dialog')).toHaveTextContent('1,100')
+    view.rerender(table([row(2200)]))
+    expect(screen.getByRole('dialog')).toHaveTextContent('2,200')
+    view.rerender(table([]))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    view.rerender(table([row(1100)]))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })
 

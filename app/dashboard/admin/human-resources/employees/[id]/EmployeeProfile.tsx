@@ -46,13 +46,14 @@ import type { PriorEmploymentRow } from '@/lib/experience/prior'
 import type { ServiceAwardRow } from '@/lib/experience/types'
 import type { EpisodeWithContext } from '@/lib/episodes/types'
 import type { UserRole } from '@/types/auth'
-import { getRoleLabel, getRoleColor } from '@/lib/roles'
+import { getRoleLabel, getRoleColor, isAdminRole, withPreservedRbacRoles, computeRolesForEmployeeType } from '@/lib/roles'
 import { reclassifyDirectionLabel } from '@/lib/employees/reclassify-pure'
 import ChangeRoleDialog from './ChangeRoleDialog'
 
 const ROLE_CHANGE_TYPES = new Set(['guard', 'supervisor', 'sa'])
 import InviteToTrainingDialog from './InviteToTrainingDialog'
 import ClaimedAccountLink from './ClaimedAccountLink'
+import TurnLoginOnButton from './TurnLoginOnButton'
 import type { ArrivalOverlay } from '@/lib/deployment-soundoff/overlay'
 import { EMPLOYEE_INACTIVE_STATUSES } from '@/lib/employee-statuses'
 import { PhoneNumber } from '@/components/PhoneNumber'
@@ -338,16 +339,27 @@ function displayRoles(roles: UserRole[]): UserRole[] {
 // Manage Users section each one lives in.
 function LinkedAccountsCard({
   employeeId,
+  employeeStatus,
+  employeeType,
   accounts,
   claimCandidates = [],
+  canEditHr = false,
   isSuperAdmin = false,
 }: {
   employeeId: string
+  employeeStatus: string | null
+  employeeType: string
   accounts: LinkedAccount[]
   claimCandidates?: ClaimCandidate[]
+  /** The viewer may edit Human Resources: needed to turn a login back on. */
+  canEditHr?: boolean
   /** The viewer is a super admin: the link toast then offers Grant admin access for a head-office link. */
   isSuperAdmin?: boolean
 }) {
+  // Back = no longer terminal. A login still off then stayed off at rehire and waits for an admin.
+  const isBack = !!employeeStatus && !(EMPLOYEE_INACTIVE_STATUSES as readonly string[]).includes(employeeStatus)
+  const rolesOnceOn = (a: LinkedAccount) =>
+    displayRoles(withPreservedRbacRoles(a.roles, computeRolesForEmployeeType(employeeType))).map(getRoleLabel).join(', ') || 'none'
   return (
     <SectionCard title="Login Account(s)">
       {accounts.length === 0 ? (
@@ -383,10 +395,27 @@ function LinkedAccountsCard({
                       </span>
                     ))}
                   </div>
-                  {a.status === 'inactive' && (
+                  {a.status === 'inactive' && !isBack && (
                     <p className="text-xs text-danger-fg mt-1">
                       Access deactivated (employee offboarded).
                     </p>
+                  )}
+                  {a.status === 'inactive' && isBack && (
+                    <>
+                      <p className="text-xs text-warning-fg mt-1">
+                        Login is off since this employee left. They are back, so an admin can turn it on again.
+                      </p>
+                      {/* only a super admin may act on an admin-tier login */}
+                      {canEditHr && (isSuperAdmin || !isAdminRole(a.roles)) && (
+                        <TurnLoginOnButton
+                          profileId={a.id}
+                          employeeId={employeeId}
+                          email={a.email}
+                          seen={{ employeeStatus, employeeType, roles: a.roles }}
+                          roleNames={rolesOnceOn(a)}
+                        />
+                      )}
+                    </>
                   )}
                 </div>
                 <Link
@@ -593,7 +622,7 @@ function OverviewTab({ emp, detachmentName, employmentHistory, episodes, lastRep
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <div className="space-y-4">
-        <LinkedAccountsCard employeeId={emp.id} accounts={linkedAccounts} claimCandidates={claimCandidates} isSuperAdmin={isSuperAdmin} />
+        <LinkedAccountsCard employeeId={emp.id} employeeStatus={emp.status} employeeType={emp.employee_type} accounts={linkedAccounts} claimCandidates={claimCandidates} canEditHr={canEditHr} isSuperAdmin={isSuperAdmin} />
 
         {/* "Latest Uniform Release" read `employees.latest_uniform_release` — a
             Glide-port column that is 0/11,211 populated and that no form in the

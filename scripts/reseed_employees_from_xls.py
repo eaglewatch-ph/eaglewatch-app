@@ -778,10 +778,10 @@ def report_name_code_conflicts(dropped: list[dict], heading: str = "") -> None:
     Rows held back as `prev_code_shared` (#487) are not a different person's, so they get their own heading."""
     shared = [d for d in dropped if d.get("matched_by") == "prev_code_shared"]
     if shared:
-        print(f"\n⚠ HELD BACK {len(shared)} row(s){heading}: rows in the same part of the sheet name the same previous code.")
+        print(f"\n⚠ HELD BACK {len(shared)} row(s){heading}: rows of the sheet name the same previous code.")
         print("  → FIX AT SOURCE: correct the Previous Guard Code on the wrong row in Glide.")
         for d in shared:
-            print(f"    {who(d['guard_code'], d.get('sheet_row'))}: another row in the same part of the sheet names the same "
+            print(f"    {who(d['guard_code'], d.get('sheet_row'))}: another row of the sheet names the same "
                   f"previous code {d['matched_code']}; it is not clear which one is this guard")
     dropped = [d for d in dropped if d.get("matched_by") != "prev_code_shared"]
     if not dropped:
@@ -854,7 +854,7 @@ def drop_name_code_conflicts_from_db(rows: list[dict], url: str, key: str,
     `drop_chunked_name_code_conflicts`, which simulates the chunks so a code an
     EARLIER chunk of this sheet creates or re-codes counts as a holder for the later
     ones (`trace` receives the simulated index after each chunk); it also holds back
-    the rows of one chunk that reach one employee by previous code (#487). Without it
+    every row of the sheet that reaches one employee by one previous code (#487, #504). Without it
     every row is judged against the one DB snapshot, as before.
 
     Runs BEFORE `suppress_stale_exit_dates` so a mis-coded row is gone before
@@ -1517,12 +1517,12 @@ def write_report(*, raw_count, survivor_count, skipped_same_code, merged_same_na
     shared_prev = [d for d in name_code_conflicts if d.get('matched_by') == 'prev_code_shared']
     name_code_conflicts = [d for d in name_code_conflicts if d.get('matched_by') != 'prev_code_shared']
     shared_prev_html = "" if not shared_prev else (
-        f"<details open><summary>{len(shared_prev)} row(s) held back: rows in the same part of the sheet name the same previous code — NOT imported at all.</summary>"
+        f"<details open><summary>{len(shared_prev)} row(s) held back: rows of the sheet name the same previous code — NOT imported at all.</summary>"
         "<div class=\"sub\"><b>Fix at source in Glide</b> — correct the Previous Guard Code on the wrong row.</div>"
         "<table><thead><tr><th>Sheet code</th><th>Sheet name</th><th>Why</th><th>Sheet status</th></tr></thead><tbody>"
         + "".join(
             f"<tr><td>{_esc(d.get('guard_code'))}</td><td>{_esc(d.get('sheet_name'))}</td>"
-            f"<td>another row in the same part of the sheet names the same previous code {_esc(d.get('matched_code'))}; "
+            f"<td>another row of the sheet names the same previous code {_esc(d.get('matched_code'))}; "
             f"it is not clear which one is this guard</td><td>{_esc(d.get('status'))}</td></tr>"
             for d in shared_prev
         )

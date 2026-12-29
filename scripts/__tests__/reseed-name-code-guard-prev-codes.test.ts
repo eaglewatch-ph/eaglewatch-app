@@ -244,10 +244,10 @@ describe('drop_chunked_name_code_conflicts simulates the chunked run (#1828)', (
     expect(r.dropped).toEqual([])
   })
 
-  it('a code bump: P (14600, prev 14000 held by the same person) re-codes the employee, so Q is no longer matched through 14000', () => {
+  it('a code bump: P (14600, prev 14000 held by the same person) re-codes the employee, and Q naming 14000 is still judged against them (#504)', () => {
     const r = runChunks([P({ prev_codes: ['14000'] }), Q({ prev_codes: ['14000'] })], { '14000': TAVOLO }, 1)
-    expect(r.dropped).toEqual([])
-    expect(r.kept).toEqual(['14600', '20001'])
+    expect(r.kept).toEqual(['14600'])
+    expect(r.dropped.map((d) => [d.guard_code, d.matched_by, d.matched_code])).toEqual([['20001', 'prev_code', '14000']])
   })
 
   it('the same bump: Q reaching the NEW code 14600 through its previous code is dropped prev_code_sheet', () => {
@@ -295,6 +295,55 @@ describe('drop_chunked_name_code_conflicts simulates the chunked run (#1828)', (
       ['70000', 'prev_code_shared'],
       ['60000', 'prev_code_shared'],
     ])
+  })
+
+  // bug caught (#504): the pair held back only when both rows sat in one chunk; in different chunks the first re-coded the employee and the second,
+  // finding nobody under that previous code, was sent and updated the same employee by name or inserted a second one
+  it('two rows naming one previous code are both held back wherever they sit, for every chunk size (#504)', () => {
+    const [a, b] = ['80000', '70000'].map((code) => P({ guard_code: code, prev_codes: ['90000'] }))
+    const fill = P({ guard_code: '30000', name: 'Gamma, Three' })
+    for (const chunk of [1, 2, 1000]) {
+      const r = runChunks([a, fill, b], { '90000': TAVOLO }, chunk)
+      expect(r.kept).toEqual(['30000'])
+      expect(r.dropped.map((d) => [d.guard_code, d.matched_by, d.matched_code])).toEqual([
+        ['80000', 'prev_code_shared', '90000'],
+        ['70000', 'prev_code_shared', '90000'],
+      ])
+    }
+    // the same for an employee an earlier chunk of this sheet inserts
+    const [c, d] = ['20001', '20002'].map((code) => P({ guard_code: code, prev_codes: ['14600'] }))
+    const r = runChunks([P(), c, fill, d], {}, 1)
+    expect(r.kept).toEqual(['14600', '30000'])
+    expect(r.dropped.map((x) => [x.guard_code, x.matched_by])).toEqual([
+      ['20001', 'prev_code_shared'],
+      ['20002', 'prev_code_shared'],
+    ])
+  })
+
+  // bug caught (#504): a row naming a code an earlier chunk re-coded away is sent unchecked when its name is another person's
+  it('a later row naming a re-coded-away code under an unrelated name is dropped as prev_code, the first row is still sent (#504)', () => {
+    for (const chunk of [1, 1000]) {
+      const r = runChunks([P({ guard_code: '80000', prev_codes: ['90000'] }), Q({ prev_codes: ['90000'] })], { '90000': TAVOLO }, chunk)
+      expect(r.kept).toEqual(['80000'])
+      expect(r.dropped).toHaveLength(1)
+      expect(r.dropped[0]).toMatchObject({ guard_code: '20001', matched_by: 'prev_code', matched_code: '90000', db_name: TAVOLO })
+    }
+  })
+
+  // bugs caught: remembering re-coded codes holds back (or drops) a legitimate row: the new holder of the old code, a row matched by its own code, two
+  // rows about two employees, or a chain where the second row names the code the first one gave the guard (holding it would leave the other to insert)
+  it('no false hold after a re-code: new holder, direct match, two different previous codes, a chain (#504)', () => {
+    const bump = P({ guard_code: '80000', prev_codes: ['90000'] })
+    const db = { '90000': TAVOLO, '14000': 'Delta, Four', '50000': 'Gamma, Three' }
+    const newHolder = Q({ guard_code: '90000', prev_codes: [] })
+    const direct = P({ guard_code: '14000', name: 'Delta, Four', prev_codes: ['90000'] })
+    const other = P({ guard_code: '60000', name: 'Gamma, Three', prev_codes: ['50000'] })
+    const chain = P({ guard_code: '70000', prev_codes: ['80000'] })
+    for (const later of [newHolder, direct, other, chain]) {
+      const r = runChunks([bump, later], db, 1)
+      expect(r.dropped).toEqual([])
+      expect(r.kept).toEqual(['80000', later.guard_code])
+    }
   })
 
   it('a sheet holder re-coded in the simulation keeps its DB name (the RPC writes no full_name)', () => {

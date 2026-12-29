@@ -60,6 +60,8 @@ type EditTarget =
       guardName: string
       detachmentId: string
       workDate: string
+      /** The shift the Shift select starts on (the DMC section the cell was clicked in). DS when omitted. */
+      shift?: 'DS' | 'NS'
     }
 
 export default function EditCellModal({
@@ -92,7 +94,7 @@ export default function EditCellModal({
     target.mode === 'create' ? 'no_soundoff_submitted' : 'incorrect_soundoff_data',
   )
   const [shift, setShift] = useState<'DS' | 'NS'>(
-    target.mode === 'edit' && target.currentShift === 'NS' ? 'NS' : 'DS',
+    (target.mode === 'edit' ? target.currentShift : target.shift) === 'NS' ? 'NS' : 'DS',
   )
   const [reasonDetail, setReasonDetail] = useState('')
   const [error, setError] = useState<string | null>(null)

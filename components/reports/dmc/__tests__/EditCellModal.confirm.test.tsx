@@ -236,3 +236,10 @@ describe('EditCellModal delete-entry confirmation', () => {
     expect(refresh).not.toHaveBeenCalled()
   })
 })
+
+describe('EditCellModal new entry', () => {
+  it.each([['NS', 'NS'], [undefined, 'DS']] as const)('starts the Shift select from the create target (%s gives %s)', (shift, shown) => {
+    render(<EditCellModal target={{ mode: 'create', guardId: 'g1', guardName: 'Guard A', detachmentId: 'd1', workDate: '2026-10-03', shift }} revalidatePath="/dashboard/reports/dmc" onClose={onClose} />)
+    expect(screen.getByRole<HTMLSelectElement>('option', { name: /night/i }).closest('select')!.value).toBe(shown)
+  })
+})

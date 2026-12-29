@@ -1,3 +1,6 @@
+-- pipeline: apply-after-deploy
+-- Why after the deploy: code live before it accepts only `rested` and `filing_gap`, and would settle a day-6 email for the new values unsent.
+--
 -- Unfiled day off: a blank day just before a duty run, with no duty at any site, is a day off that nobody filed.
 --
 -- streak_start_evidence (text), in this order of precedence:
@@ -14,6 +17,11 @@
 --   compute_gds_without_dayoff()                           counts every start except 'unknown' (was: 'rested' only)
 --   seven_day_notify_upcoming()                            one line: every start except 'unknown', so nobody drops out
 --   deployment_stat_daily                                  gds_without_dayoff_4_1 (source app) restated from 2026-04-27
+--   get_consecutive_streaks() + get_current_duty_streaks() below the admin tier, `absent` is returned (and filtered on) only when the
+--                                                          caller may read the absent row; otherwise NULL. Bodies otherwise as 20261201100300
+--
+-- admin-tier-ok: get_consecutive_streaks — the unchanged page gate (is_active_user() and is_sa_supervisor_or_admin(), 20260908000000) stays; the admin tier is then tested with is_admin_tier() to decide scoping
+-- admin-tier-ok: get_current_duty_streaks — same: unchanged gate, scoping decided by is_admin_tier()
 --
 -- ROLLBACK (by hand):
 --   1. Rebuild the matview and current view with section 5 of 20260907220000_retire_dtr_holiday_status.sql (indexes, grants,
@@ -26,6 +34,8 @@
 --          select count(distinct s.guard_id) from public.v_dtr_consecutive_streaks s
 --           where s.work_date = d.day and s.duty_streak_days >= 7 and s.streak_bounded)
 --         where d.metric_key = 'gds_without_dayoff_4_1' and d.source = 'app' and d.day >= date '2026-04-27';
+--   4. Re-run the two `create or replace function` statements of 20261201100300_streaks_row_scope.sql (after step 1, so no
+--      `absent` value is left to disclose).
 
 SET LOCAL lock_timeout = '5s';
 
@@ -378,3 +388,131 @@ end;
 $fn$;
 revoke all on function public.seven_day_notify_upcoming() from public, anon, authenticated;
 grant execute on function public.seven_day_notify_upcoming() to service_role;
+
+
+-- ---------------------------------------------------------------------------
+-- 5. The two caller-reachable streak RPCs (bodies otherwise as 20261201100300). `absent` says where nothing was: the absent row may sit at
+--    another site than the duty row the caller reads, so below the admin tier it is returned only when the dtr_entries row for the day
+--    before the run is at a site in the caller's scope, or covered by them on THAT row's date. Otherwise NULL (the plain day count).
+-- ---------------------------------------------------------------------------
+create or replace function public.get_consecutive_streaks(
+  p_guard_id uuid default null::uuid,
+  p_detachment_ids uuid[] default null::uuid[],
+  p_start date default null::date,
+  p_end date default null::date)
+ returns table(guard_id uuid, detachment_id uuid, work_date date, duty_streak_days bigint, off_streak_days bigint, shift text, streak_bounded boolean, streak_start_evidence text)
+ language plpgsql
+ stable security definer
+ set search_path to 'public'
+as $function$
+declare
+  v_scoped boolean := false;
+  v_scope  uuid[]  := '{}'::uuid[];
+  v_cov_d  uuid[]  := '{}'::uuid[];
+  v_cov_f  date[]  := '{}'::date[];
+  v_cov_u  date[]  := '{}'::date[];
+begin
+  -- Null-safe: the service role has no auth.uid() and five call sites reach
+  -- this through createAdminClient(). For a signed-in caller the gate is the
+  -- page gate (active AND sa/supervisor/admin); p_guard_id is a FILTER, not a gate.
+  if auth.uid() is not null then
+    if not (public.is_active_user() and public.is_sa_supervisor_or_admin()) then
+      raise exception 'Not authorized' using errcode = '42501';
+    end if;
+    -- Below the admin tier the caller sees only guard-days at their own detachments (read once, not per row).
+    if not public.is_admin_tier() then
+      v_scoped := true;
+      v_scope  := public.viewer_scope_detachment_ids();
+      v_cov_d  := public.viewer_coverage_window_detachments();
+      v_cov_f  := public.viewer_coverage_window_froms();
+      v_cov_u  := public.viewer_coverage_window_untils();
+    end if;
+  end if;
+  return query
+    select s.guard_id, s.detachment_id, s.work_date,
+           s.duty_streak_days, s.off_streak_days, s.shift,
+           s.streak_bounded,
+           -- nested so the absent row is looked up for `absent` values only
+           case when s.streak_start_evidence = 'absent' and v_scoped then
+                  case when exists (
+                         select 1 from public.dtr_entries r
+                          where r.guard_id = s.guard_id and r.work_date = s.work_date - s.duty_streak_days::int and r.status = 'absent'
+                            and (r.detachment_id = any(v_scope)
+                                 or exists (select 1 from unnest(v_cov_d, v_cov_f, v_cov_u) as c(d, f, u)
+                                             where c.d = r.detachment_id and r.work_date between c.f and c.u)))
+                       then 'absent' end
+                else s.streak_start_evidence end
+    from public.v_dtr_consecutive_streaks s
+    where (not v_scoped or s.detachment_id = any(v_scope)
+           or exists (select 1 from unnest(v_cov_d, v_cov_f, v_cov_u) as w(d, f, u)
+                       where w.d = s.detachment_id and s.work_date between w.f and w.u))
+      and (p_guard_id is null or s.guard_id = p_guard_id)
+      and (p_detachment_ids is null or s.detachment_id = any(p_detachment_ids))
+      and (p_start is null or s.work_date >= p_start)
+      and (p_end   is null or s.work_date <= p_end);
+end;
+$function$;
+
+create or replace function public.get_current_duty_streaks(
+  p_detachment_ids uuid[] default null::uuid[],
+  p_guard_id uuid default null::uuid,
+  p_min_streak integer default null::integer,
+  p_since date default null::date,
+  p_bounded_only boolean default null::boolean,
+  p_evidence_in text[] default null::text[])
+ returns table(guard_id uuid, detachment_id uuid, latest_work_date date, current_duty_streak bigint, shift text, streak_bounded boolean, streak_start_evidence text)
+ language plpgsql
+ stable security definer
+ set search_path to 'public'
+as $function$
+declare
+  v_scoped boolean := false;
+  v_scope  uuid[]  := '{}'::uuid[];
+  v_cov_d  uuid[]  := '{}'::uuid[];
+  v_cov_f  date[]  := '{}'::date[];
+  v_cov_u  date[]  := '{}'::date[];
+begin
+  if auth.uid() is not null then
+    if not (public.is_active_user() and public.is_sa_supervisor_or_admin()) then
+      raise exception 'Not authorized' using errcode = '42501';
+    end if;
+    if not public.is_admin_tier() then
+      v_scoped := true;
+      v_scope  := public.viewer_scope_detachment_ids();
+      v_cov_d  := public.viewer_coverage_window_detachments();
+      v_cov_f  := public.viewer_coverage_window_froms();
+      v_cov_u  := public.viewer_coverage_window_untils();
+    end if;
+  end if;
+  return query
+    select d.guard_id, d.detachment_id, d.latest_work_date,
+           d.current_duty_streak, d.shift, d.streak_bounded, p.evidence
+    from public.v_dtr_duty_streak_current d
+    -- what this caller may be told; p_evidence_in filters on this, never on the stored value
+    cross join lateral (select
+           case when d.streak_start_evidence = 'absent' and v_scoped then
+                  case when exists (
+                         select 1 from public.dtr_entries r
+                          where r.guard_id = d.guard_id and r.work_date = d.latest_work_date - d.current_duty_streak::int and r.status = 'absent'
+                            and (r.detachment_id = any(v_scope)
+                                 or exists (select 1 from unnest(v_cov_d, v_cov_f, v_cov_u) as c(cd, cf, cu)
+                                             where c.cd = r.detachment_id and r.work_date between c.cf and c.cu)))
+                       then 'absent' end
+                else d.streak_start_evidence end as evidence) p
+    where (not v_scoped or d.detachment_id = any(v_scope)
+           or exists (select 1 from unnest(v_cov_d, v_cov_f, v_cov_u) as w(cd, cf, cu)
+                       where w.cd = d.detachment_id and d.latest_work_date between w.cf and w.cu))
+      and (p_detachment_ids is null or d.detachment_id = any(p_detachment_ids))
+      and (p_guard_id     is null or d.guard_id = p_guard_id)
+      and (p_min_streak   is null or d.current_duty_streak >= p_min_streak)
+      and (p_since        is null or d.latest_work_date >= p_since)
+      and (p_bounded_only is null or d.streak_bounded = p_bounded_only)
+      and (p_evidence_in  is null or p.evidence = any(p_evidence_in));
+end;
+$function$;
+
+-- CREATE OR REPLACE keeps privileges; restated so the end state is explicit (PUBLIC and anon closed).
+revoke execute on function public.get_consecutive_streaks(uuid, uuid[], date, date) from public, anon;
+revoke execute on function public.get_current_duty_streaks(uuid[], uuid, integer, date, boolean, text[]) from public, anon;
+grant execute on function public.get_consecutive_streaks(uuid, uuid[], date, date) to authenticated, service_role;
+grant execute on function public.get_current_duty_streaks(uuid[], uuid, integer, date, boolean, text[]) to authenticated, service_role;

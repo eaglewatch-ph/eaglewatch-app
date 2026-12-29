@@ -14,7 +14,7 @@
 -- (DAR wins, owner 2026-11-14; the DAR-vs-DAR follow-up PR changes this deliberately).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(48);
+select plan(57);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27000000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('27000000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -214,6 +214,47 @@ select ok(has_table_privilege('service_role', 'public.v_dtr_consecutive_streaks'
   'grants: service_role can read both');
 select ok((select 'security_invoker=true' = any(c.reloptions) from pg_class c where c.oid = 'public.v_dtr_duty_streak_current'::regclass),
   'grants: the current-streak view stays security_invoker');
+
+-- ---- `absent` evidence is row-scoped like the absent row itself (20270314110000) ------------------------------------------------------------
+-- Production failure caught: a viewer below the admin tier learns from either streak RPC (value or p_evidence_in filter) that a guard was filed
+-- absent at a site, or on a covered day, they cannot read. Guards 38-40 and 47: absent on 03-09 / 04-09, one duty the next day.
+-- 38 absent A, duty A · 39 absent B, duty A · 40 absent B, duty B (u7 covers B on both days) · 47 absent B, duty B (u8 covers the duty day only).
+update public.detachments set dtr_filing_start_date = '2025-01-01' where id in (pg_temp.d(1), pg_temp.d(2));
+insert into public.employees (id, employee_type, status, linked_user_ids) select pg_temp.e(n), 'guard', 'on_duty', '{}'::uuid[] from unnest(array[38,39,40,47]) n;
+insert into public.dar_supervisor_coverage (detachment_id, covering_employee_id, covering_from, covering_until, revoked_at) values
+  (pg_temp.d(2), pg_temp.e(7), '2025-03-09', '2025-03-10', null),
+  (pg_temp.d(2), pg_temp.e(8), '2025-04-10', '2025-04-10', null);
+set local session_replication_role = replica;
+insert into public.dtr_entries (guard_id, detachment_id, work_date, status) values
+  (pg_temp.e(38), pg_temp.d(1), '2025-03-09', 'absent'), (pg_temp.e(38), pg_temp.d(1), '2025-03-10', 'present'),
+  (pg_temp.e(39), pg_temp.d(2), '2025-03-09', 'absent'), (pg_temp.e(39), pg_temp.d(1), '2025-03-10', 'present'),
+  (pg_temp.e(40), pg_temp.d(2), '2025-03-09', 'absent'), (pg_temp.e(40), pg_temp.d(2), '2025-03-10', 'present'),
+  (pg_temp.e(47), pg_temp.d(2), '2025-04-09', 'absent'), (pg_temp.e(47), pg_temp.d(2), '2025-04-10', 'present');
+set local session_replication_role = origin;
+refresh materialized view public.v_dtr_consecutive_streaks;
+
+-- the evidence on the guard's duty row as each RPC returns it ('null' = returned as NULL, '' = no row)
+create function pg_temp.rev(p_g int) returns text language sql as $$
+  select coalesce(string_agg(coalesce(s.streak_start_evidence, 'null'), ','), '') from public.get_consecutive_streaks(pg_temp.e(p_g)) s $$;
+create function pg_temp.cur(p_g int, p_in text[] default null) returns text language sql as $$
+  select coalesce(string_agg(coalesce(s.streak_start_evidence, 'null'), ','), '') from public.get_current_duty_streaks(null, pg_temp.e(p_g), null, null, null, p_in) s $$;
+grant execute on function pg_temp.rev(int), pg_temp.cur(int, text[]) to public;
+
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"27000000-0000-4000-8000-0000000a0002","role":"authenticated"}', true);
+select is(pg_temp.rev(38), 'absent', 'SA of A, absence filed at A: get_consecutive_streaks says absent');
+select is(pg_temp.cur(38, array['absent']), 'absent', 'SA of A, absence filed at A: get_current_duty_streaks says absent and filters on it');
+select is(pg_temp.rev(39), 'null', 'SA of A, absence filed at B: get_consecutive_streaks does not say absent');
+select is(pg_temp.cur(39), 'null', 'SA of A, absence filed at B: get_current_duty_streaks keeps the row without saying absent');
+select is(pg_temp.cur(39, array['absent']), '', 'SA of A, absence filed at B: p_evidence_in {absent} does not find it');
+select set_config('request.jwt.claims', '{"sub":"27000000-0000-4000-8000-0000000a0007","role":"authenticated"}', true);
+select is(pg_temp.rev(40), 'absent', 'a coverer whose window holds the absent day sees absent');
+select set_config('request.jwt.claims', '{"sub":"27000000-0000-4000-8000-0000000a0008","role":"authenticated"}', true);
+select is(pg_temp.rev(47), 'null', 'a coverer whose window holds the duty day but not the absent day does not see absent');
+select set_config('request.jwt.claims', '{"sub":"27000000-0000-4000-8000-0000000a0004","role":"authenticated"}', true);
+select is(pg_temp.rev(39), 'absent', 'admin: absent wherever it was filed');
+select is(pg_temp.cur(39, array['absent']), 'absent', 'admin: p_evidence_in {absent} finds it');
+reset role;
 
 select * from finish();
 rollback;

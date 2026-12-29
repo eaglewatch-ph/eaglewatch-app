@@ -558,7 +558,8 @@ export const TL_SECTIONS: GuideSection[] = [
         <p>
           Nasa taas ang period; bubuksan ng <strong>Custom dates</strong> ang
           dalawang date box. Ang mga count tile ang mismong filter: i-tap para
-          gamitin, i-tap ulit para alisin. May sariling maliit na button ang{' '}
+          gamitin, i-tap ulit para alisin (bilang lang ang{' '}
+          <strong>Confirmed</strong> box at hindi ito filter). May sariling maliit na button ang{' '}
           <strong>Day-off</strong> sa ilalim nila. May{' '}
           <strong>DMC signed</strong> o <strong>DMC not signed</strong> sa tabi
           ng pangalan ng site kapag may DMC na para sa period.

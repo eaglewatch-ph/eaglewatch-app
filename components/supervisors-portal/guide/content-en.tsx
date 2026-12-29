@@ -539,7 +539,8 @@ export const EN_SECTIONS: GuideSection[] = [
         <p>
           The period is at the top; <strong>Custom dates</strong> opens the two
           date boxes. The count tiles are also the filters: tap one to apply it,
-          tap it again to clear. <strong>Day-off</strong> has its own small
+          tap it again to clear (the <strong>Confirmed</strong> box only counts
+          and does not filter). <strong>Day-off</strong> has its own small
           button under them. Each site&rsquo;s name carries{' '}
           <strong>DMC signed</strong> or <strong>DMC not signed</strong> once a
           DMC exists for the period.

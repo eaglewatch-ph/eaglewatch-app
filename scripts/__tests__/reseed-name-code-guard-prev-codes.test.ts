@@ -316,10 +316,11 @@ describe('drop_chunked_name_code_conflicts simulates the chunked run (#1828)', (
     // Two kept rows fill chunk 1, so Q and Q2 are judged against the index AFTER that chunk's effects.
     const fill = [P({ guard_code: '30000', name: 'Gamma, Three' }), P({ guard_code: '40000', name: 'Delta, Four' })]
     const r = runChunks([a, b, ...fill, q, q2], { '90000': TAVOLO }, 2)
-    expect(r.kept).toEqual(['30000', '40000', '20001'])
+    expect(r.kept).toEqual(['30000', '40000'])
     expect(r.dropped.map((d) => [d.guard_code, d.matched_by, d.matched_code])).toEqual([
       ['80000', 'prev_code_shared', '90000'],
       ['70000', 'prev_code_shared', '90000'],
+      ['20001', 'prev_code_sheet', '80000'], // the code a held-back row would have given, and another person's name
       ['20002', 'prev_code', '90000'],
     ])
     expect(r.dropped[0]).toMatchObject({ sheet_name: TAVOLO, db_name: TAVOLO, status: 'on_duty' })
@@ -359,6 +360,28 @@ describe('drop_chunked_name_code_conflicts simulates the chunked run (#1828)', (
       ['20001', 'prev_code_shared'],
       ['20002', 'prev_code_shared'],
     ])
+  })
+
+  // bug caught: holding a row back also removes the code it would have given the guard, so a row naming THAT code finds nobody and is
+  // inserted as a second employee
+  it('a row that chains onto a held-back row is held back too, transitively, for every row order and chunk size', () => {
+    const akin = 'Tavolo, Quenti'
+    const a = P({ guard_code: '80000', name: akin, prev_codes: ['90000'] })
+    const chained = P({ guard_code: '70000', name: akin, prev_codes: ['80000'] })
+    const b = P({ guard_code: '60000', prev_codes: ['90000'] })
+    const further = P({ guard_code: '50000', name: akin, prev_codes: ['70000'] })
+    const stranger = Q({ prev_codes: ['80000'] })
+    for (const rows of [[a, chained, b], [chained, a, b], [further, stranger, chained, a, b]]) {
+      for (const chunk of [1, 2, 1000]) {
+        const r = runChunks(rows, { '90000': TAVOLO }, chunk)
+        expect(r.kept).toEqual([])
+        expect(r.dropped.map((d) => [d.guard_code, d.matched_by, d.matched_code]).sort()).toEqual(
+          rows
+            .map((row) => [row.guard_code, row === stranger ? 'prev_code_sheet' : 'prev_code_shared', (row.prev_codes as string[])[0]])
+            .sort(),
+        )
+      }
+    }
   })
 
   // bug caught (#504): a row naming a code an earlier chunk re-coded away is sent unchecked when its name is another person's

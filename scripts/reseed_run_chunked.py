@@ -47,7 +47,8 @@ guard confirmed in ewiapp and saves the old site's raw cells per run, and it ref
 Since #1828 the wrong-person guard knows the sheet is applied in chunks. Before the first chunk the guard SIMULATES the run
 (drop_name_code_conflicts_from_db(..., chunk_size=args.chunk) -> reseed_name_code_guard.drop_chunked_name_code_conflicts): a code an
 earlier chunk of THIS sheet creates or re-codes counts as a holder for the later chunks, in a dry run too (such rows are listed as
-prev_code_sheet). Two or more rows of the sheet reaching one employee by one previous code are all held back, wherever they sit (prev_code_shared, #487, #504). On --apply the chunk loop also re-reads the employees before every chunk after the first and re-runs the guard on
+prev_code_sheet). Two or more rows of the sheet reaching one employee by one previous code are all held back, wherever they sit (prev_code_shared, #487, #504),
+and so is a row that reaches the employee by the code a held-back row would have given. On --apply the chunk loop also re-reads the employees before every chunk after the first and re-runs the guard on
 that chunk's rows (recheck_batch), which catches another writer and any effect the simulation modelled wrongly (a mismatch is printed
 as a WARNING line naming only the code). KEEP BOTH when editing this runner for a new round.
 
@@ -757,7 +758,10 @@ def main() -> int:
         shared_prev = sum(d.get("matched_by") == "prev_code_shared" for d in name_code_conflicts)
         print(f"  name/code conflicts dropped (code belongs to a different person): "
               f"{len(name_code_conflicts) - shared_prev}")
-        print(f"  rows held back (same previous code as another row of the sheet): {shared_prev}")
+        chained = sum(bool(d.get("from_held_row")) for d in name_code_conflicts)
+        print(f"  rows held back (same previous code as another row of the sheet): {shared_prev - chained}")
+        if chained:
+            print(f"  rows held back (previous code given by a held-back row): {chained}")
         print(f"  app reassignments protected (AO newer than the export): "
               f"{len(app_reassigns)}")
         print(f"  moves through UNCONFIRMED aliases (confirm placement before apply; listed above): "

@@ -235,14 +235,15 @@ def drop_chunked_name_code_conflicts(rows: list[dict], name_by_code: dict[str, s
     (iii) drops EVERY row of the SHEET that reaches an employee by a previous code another
     row also reaches it by ('prev_code_shared', #487, #504): the prev_code UPDATE would
     apply one of them, and nothing says which one is this guard, so wherever the rows sit
-    none is sent and the employee keeps its code; and (iv) applies the KEPT rows' effects.
+    none is sent and the employee keeps its code. A held-back row also never creates its own code, so a row that reaches the employee through
+    THAT code is held back as 'prev_code_shared' too (marked `from_held_row`), and so on down the chain; and (iv) applies the KEPT rows' effects.
     A dropped row is not sent, so it is neither judged later as a holder nor counted toward
     the chunk: chunks fill with KEPT rows, exactly as the runner slices the rebuilt payload.
     Chunk 1 is today's DB pass plus (iii).
 
     For (ii) and (iii) across chunks the walk remembers each code a kept row re-coded away
     (`former`), so a later row naming it is judged as it would be inside that row's chunk;
-    finding a new shared pair restarts the walk with that pair held. Two rows naming
+    finding a new shared pair, or a new code a held-back row would have given, restarts the walk with it. Two rows naming
     DIFFERENT previous codes are not a pair (a second row naming the code the first one
     gave the guard is a chain, and both go).
 
@@ -268,9 +269,10 @@ def drop_chunked_name_code_conflicts(rows: list[dict], name_by_code: dict[str, s
     each chunk, so the runner can compare it with the DB it re-reads between chunks.
     """
     held: set = set()  # (employee key, previous code) that two or more rows reach by: no row reaching by such a pair is sent
+    lost: dict = {}    # code a held-back row would have given -> the employee it reached; no row reaching by it is sent either
     run = None
-    while run is None:  # a pass that returns None added a new pair to `held`, so this ends
-        run = _walk_chunks(rows, name_by_code, max(1, int(chunk_size)), all_names, held)
+    while run is None:  # a pass that returns None added to `held` or `lost`, both bounded by the sheet's codes, so this ends
+        run = _walk_chunks(rows, name_by_code, max(1, int(chunk_size)), all_names, held, lost)
     keep, dropped, snapshots = run
     if trace is not None:
         trace.extend(snapshots)
@@ -279,10 +281,10 @@ def drop_chunked_name_code_conflicts(rows: list[dict], name_by_code: dict[str, s
     return dropped
 
 
-def _walk_chunks(rows: list[dict], name_by_code: dict[str, str], size: int, all_names, held: set):
-    """One pass of `drop_chunked_name_code_conflicts` with the pairs in `held` held back:
+def _walk_chunks(rows: list[dict], name_by_code: dict[str, str], size: int, all_names, held: set, lost: dict):
+    """One pass of `drop_chunked_name_code_conflicts` with the pairs in `held` and the codes in `lost` held back:
     (kept rows, drop records, code -> name index after each chunk), or None when it found a new
-    pair (added to `held`), so the walk has to start again."""
+    pair or lost code (added to `held` / `lost`), so the walk has to start again."""
     # "key" stays with the simulated employee when it is re-coded: its DB code, or the code the sheet inserted it under.
     index = {c: {"guard_code": c, "full_name": n, "key": (c, "db")} for c, n in name_by_code.items()}
     former: dict = {}  # code -> the employee a kept row re-coded away from it; a code held in `index` again wins over this
@@ -303,21 +305,33 @@ def _walk_chunks(rows: list[dict], name_by_code: dict[str, str], size: int, all_
             view, prevs = index, []
             if code and code not in index:  # the row's own code is looked up in `index` only
                 prevs = [str(p).strip() for p in (row.get("prev_codes") or []) if str(p).strip()]
-                if any(p in former for p in prevs):
-                    view = {p: index.get(p) or former[p] for p in prevs if p != code and (p in index or p in former)}
+                if any(p in former or p in lost for p in prevs):
+                    view = {p: index.get(p) or former.get(p) or lost[p]
+                            for p in prevs if p != code and (p in index or p in former or p in lost)}
             emp = match_employee(row, view, {}) if code else None
             used = None  # the code `emp` was reached by
+            from_held_row = False  # `used` exists only as the code a held-back row would have given
             if emp is not None:
                 used = code if code in view else max(p for p in prevs if p in view)
+                from_held_row = used not in index and used not in former
                 if emp["full_name"] and compare_sheet_guard_name(row.get("name"), emp["full_name"]) == "unrelated":
-                    matched_by = "direct" if used == code else "prev_code_sheet" if used in touched else "prev_code"
-                    dropped.append(_drop_record(row, emp, matched_by, used))
+                    matched_by = "direct" if used == code else "prev_code_sheet" if from_held_row or used in touched else "prev_code"
+                    record = _drop_record(row, emp, matched_by, used)
+                    if from_held_row:
+                        record["from_held_row"] = True
+                    dropped.append(record)
                     continue
             by_prev = emp is not None and used != code
             if by_prev:
                 pair = (emp["key"], used)
-                if pair in held:
-                    dropped.append(_drop_record(row, emp, "prev_code_shared", used))
+                if from_held_row or pair in held:
+                    if code not in lost:  # this row is not sent, so its code never exists
+                        lost[code] = {"guard_code": code, "full_name": emp["full_name"], "key": emp["key"]}
+                        return None
+                    record = _drop_record(row, emp, "prev_code_shared", used)
+                    if from_held_row:
+                        record["from_held_row"] = True
+                    dropped.append(record)
                     continue
                 if pair in reached:
                     held.add(pair)

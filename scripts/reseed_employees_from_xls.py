@@ -775,16 +775,28 @@ def fetch_name_by_code(url: str, key: str) -> tuple[dict[str, str], set[str]]:
     return name_by_code, all_names
 
 
+def _held_why(d: dict) -> str:
+    """Why one `prev_code_shared` row is held back (the console and the HTML report say the same)."""
+    if d.get("from_held_row"):
+        return f"its previous code {d['matched_code']} was given by a row that is itself held back"
+    return (f"another row of the sheet names the same previous code {d['matched_code']}; "
+            f"it is not clear which one is this guard")
+
+
+def _held_heading(shared: list[dict]) -> str:
+    follows = " (or follow from such a row)" if any(d.get("from_held_row") for d in shared) else ""
+    return f"rows of the sheet name the same previous code{follows}"
+
+
 def report_name_code_conflicts(dropped: list[dict], heading: str = "") -> None:
     """Print the dropped rows for HR (one place, so the pre-run pass and the between-chunk re-check read alike).
     Rows held back as `prev_code_shared` (#487) are not a different person's, so they get their own heading."""
     shared = [d for d in dropped if d.get("matched_by") == "prev_code_shared"]
     if shared:
-        print(f"\n⚠ HELD BACK {len(shared)} row(s){heading}: rows of the sheet name the same previous code.")
+        print(f"\n⚠ HELD BACK {len(shared)} row(s){heading}: {_held_heading(shared)}.")
         print("  → FIX AT SOURCE: correct the Previous Guard Code on the wrong row in Glide.")
         for d in shared:
-            print(f"    {who(d['guard_code'], d.get('sheet_row'))}: another row of the sheet names the same "
-                  f"previous code {d['matched_code']}; it is not clear which one is this guard")
+            print(f"    {who(d['guard_code'], d.get('sheet_row'))}: {_held_why(d)}")
     dropped = [d for d in dropped if d.get("matched_by") != "prev_code_shared"]
     if not dropped:
         return
@@ -794,7 +806,10 @@ def report_name_code_conflicts(dropped: list[dict], heading: str = "") -> None:
           "guard's data (the adjacent-code shape).")
     print("  → FIX AT SOURCE: correct the guard code, the Previous Guard Code or the name in Glide.")
     for d in dropped:
-        if d.get("matched_by") == "prev_code_sheet":
+        if d.get("from_held_row"):
+            print(f"    {who(d['guard_code'], d.get('sheet_row'))}: names differ - its previous code {d['matched_code']} "
+                  f"was given by a row that is itself held back, for a different employee")
+        elif d.get("matched_by") == "prev_code_sheet":
             print(f"    {who(d['guard_code'], d.get('sheet_row'))}: names differ - its previous code {d['matched_code']} "
                   f"will belong to a different employee (a row of this same sheet creates or re-codes it)")
         elif d.get("matched_by") == "prev_code":
@@ -1519,13 +1534,12 @@ def write_report(*, raw_count, survivor_count, skipped_same_code, merged_same_na
     shared_prev = [d for d in name_code_conflicts if d.get('matched_by') == 'prev_code_shared']
     name_code_conflicts = [d for d in name_code_conflicts if d.get('matched_by') != 'prev_code_shared']
     shared_prev_html = "" if not shared_prev else (
-        f"<details open><summary>{len(shared_prev)} row(s) held back: rows of the sheet name the same previous code — NOT imported at all.</summary>"
+        f"<details open><summary>{len(shared_prev)} row(s) held back: {_held_heading(shared_prev)} — NOT imported at all.</summary>"
         "<div class=\"sub\"><b>Fix at source in Glide</b> — correct the Previous Guard Code on the wrong row.</div>"
         "<table><thead><tr><th>Sheet code</th><th>Sheet name</th><th>Why</th><th>Sheet status</th></tr></thead><tbody>"
         + "".join(
             f"<tr><td>{_esc(d.get('guard_code'))}</td><td>{_esc(d.get('sheet_name'))}</td>"
-            f"<td>another row of the sheet names the same previous code {_esc(d.get('matched_code'))}; "
-            f"it is not clear which one is this guard</td><td>{_esc(d.get('status'))}</td></tr>"
+            f"<td>{_esc(_held_why(d))}</td><td>{_esc(d.get('status'))}</td></tr>"
             for d in shared_prev
         )
         + "</tbody></table></details>")
@@ -1533,7 +1547,9 @@ def write_report(*, raw_count, survivor_count, skipped_same_code, merged_same_na
     name_code_conflict_rows = "".join(
         f"<tr><td>{_esc(d.get('guard_code'))}</td><td>{_esc(d.get('sheet_name'))}</td>"
         f"<td>{_esc(d.get('db_name'))}"
-        + (f" <span class=\"muted\">(via previous code {_esc(d.get('matched_code'))})</span>"
+        + (f" <span class=\"muted\">(via previous code {_esc(d.get('matched_code'))}, given by a held-back row of this same sheet)</span>"
+           if d.get('from_held_row') else
+           f" <span class=\"muted\">(via previous code {_esc(d.get('matched_code'))})</span>"
            if d.get('matched_by') == 'prev_code' else
            f" <span class=\"muted\">(via previous code {_esc(d.get('matched_code'))}, held by a row of this same sheet)</span>"
            if d.get('matched_by') == 'prev_code_sheet' else "")

@@ -542,20 +542,41 @@ export const TL_SECTIONS: GuideSection[] = [
           lalabas sa pareho, at ang oras lang ng shift na &rsquo;yon ang bilang
           sa bawat isa; ang maliit na gray na <strong>DS</strong> /{' '}
           <strong>NS</strong> ay araw na nag-duty siya sa kabilang shift. Ang
-          italic na <strong>Auth DS</strong> o <strong>Auth NS</strong> row sa
-          taas ng bawat section ang authorized headcount bawat araw; ang{' '}
-          <strong>Total</strong> column ang suma ng bawat row.
+          italic na <strong>Filled DS</strong> o <strong>Filled NS</strong> row
+          sa taas ng bawat section ang nag-duty kumpara sa authorized bawat araw,
+          halimbawa <strong>1/2</strong>: <strong>pula</strong> kapag kulang ang
+          tapos nang shift, <strong>amber</strong> kapag sobra. Lahat ng guard ng
+          site ang bilang, kahit may search o filter ka. Ang{' '}
+          <strong>Total</strong> column ang suma ng bawat row, at ang Grand Total
+          row ang suma ng bawat araw.
+        </p>
+        <p>
+          Sa kasalukuyang period, nakalista ang lahat ng guard na naka-assign sa
+          site at naka-duty, kahit wala pang oras (nasa ilalim ng{' '}
+          <strong>No shift yet</strong>). Para sa kanila, ang{' '}
+          <strong>Off</strong> ay na-submit na ang DAR ng site sa araw na
+          &rsquo;yon at wala sila doon. Ang gray na <strong>x</strong> ay walang
+          record.
+        </p>
+        <p>
+          Nasa taas ang period; bubuksan ng <strong>Custom dates</strong> ang
+          dalawang date box. Ang mga count tile ang mismong filter: i-tap para
+          gamitin, i-tap ulit para alisin (bilang lang ang{' '}
+          <strong>Confirmed</strong> box at hindi ito filter). May sariling maliit na button ang{' '}
+          <strong>Day-off</strong> sa ilalim nila. May{' '}
+          <strong>DMC signed</strong> o <strong>DMC not signed</strong> sa tabi
+          ng pangalan ng site kapag may DMC na para sa period.
         </p>
         <Fig src="dmc-pivot.png" narrow
           alt="Ang DMC pivot grid na may legend"
-          caption="Ang DMC pivot. Ang legend sa taas ng grid ang susi sa bawat kulay at marka. Lumang iisang listahan pa ang nasa picture na ito; sa page ngayon, magkahiwalay na ang Day shift at Night shift." />
-        <p>Mga kulay at marka ng cell (mula sa legend mismo):</p>
+          caption="Ang DMC pivot. Lumang screen ang nasa picture na ito: iisang listahan bawat site at nasa taas ang legend. Sa page ngayon, magkahiwalay na ang Day shift at Night shift at nasa ? button ang legend." />
+        <p>Mga kulay at marka ng cell (i-tap ang <strong>?</strong> button, &ldquo;What the colours mean&rdquo;):</p>
         <ul className="list-inside list-disc space-y-1 pl-2">
           <li><strong>Amber</strong> — lampas sa authorized hours (duty extension).</li>
           <li><strong>Sky blue</strong> — kulang sa authorized hours (undertime).</li>
           <li><strong>Red</strong> — kailangan ng pansin (kulang ang start o end sound-off, hindi tugma ang oras, day-off conflict).</li>
           <li><strong>Purple</strong> — dobleng sound-off.</li>
-          <li><strong>Green dot</strong> — confirmed · <strong>✎</strong> — na-edit · <strong>+</strong> — manually added · <strong>D</strong> — day-off · <strong>x</strong> — walang record.</li>
+          <li><strong>Green dot</strong> — confirmed · <strong>✎</strong> — na-edit · <strong>+</strong> — manually added · <strong>D</strong> — day-off · <strong>Off</strong> — wala sa na-submit na DAR · <strong>x</strong> — walang record.</li>
         </ul>
         <p>
           I-tap ang cell para buksan ang detail card: ang{' '}
@@ -576,7 +597,8 @@ export const TL_SECTIONS: GuideSection[] = [
           haharangin: <em>&ldquo;Payroll period is closed. Ask an admin to
           reopen it.&rdquo;</em> Sinadya &rsquo;yan: na-bill na ang period. Iba
           ang <strong>&ldquo;DMC signed&rdquo;</strong> badge — ang pisikal na
-          sign-off document lang ang tinutukoy noon, hindi ang lock.
+          sign-off document lang ang tinutukoy noon, hindi ang lock. Walang badge
+          ang site na wala pang DMC para sa period.
         </p>
       </>
     ),

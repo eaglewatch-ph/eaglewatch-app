@@ -1,0 +1,99 @@
+// lib/dmc/supervisor-view.ts
+//
+// Pure, client-safe rules of the supervisors' portal DMC (DtrPivotTable's `supervisorView`).
+import type { DmcBlankDay, DmcGuardRow } from '@/lib/dmc/cell-types'
+
+/** Guards present on one shift of a date. Pass ALL the site's guards, never the ones a search or filter kept. */
+export function presentOnShift(guards: readonly DmcGuardRow[], date: string, shift: 'DS' | 'NS'): number {
+  return guards.filter((g) => {
+    const c = g.days[date]
+    return !!c && c.status === 'present' && c.shift === shift
+  }).length
+}
+
+export type ShiftFill = 'short' | 'over' | 'neutral'
+
+/** `short` is judged only for a shift that has finished: an unfinished or future shift may still fill. */
+export function shiftFill(present: number, authorized: number, finished: boolean): ShiftFill {
+  if (present > authorized) return 'over'
+  return finished && present < authorized ? 'short' : 'neutral'
+}
+
+export type DarLine = { detachment_id: string; work_date: string; guard_id: string | null; draft_or_submitted: string }
+export type DutyRecord = { guard_id: string; work_date: string; detachment_id: string | null }
+
+export type BlankDayFacts = {
+  /** `detachment|date` whose DAR is submitted: at least one submitted / amended line and no line still draft. */
+  submitted: Set<string>
+  /** `detachment|guard|date` named on a submitted or amended DAR line. */
+  listed: Set<string>
+  /** `guard|date` -> the site of the guard's duty record (null: a record with no post). dtr_entries is unique per guard and day. */
+  records: Map<string, string | null>
+  /** guard id -> employees.start_date. A guard missing here is unknown and never reads "Off". */
+  startDates: Map<string, string | null>
+  /** `guard|work date` of a live sound-off at any site. */
+  soundedOff: Set<string>
+}
+
+export function buildBlankDayFacts(
+  lines: readonly DarLine[],
+  records: readonly DutyRecord[],
+  starts: readonly { id: string; start_date: string | null }[],
+  soundoffs: readonly { guard_id: string; work_date: string }[],
+): BlankDayFacts {
+  const submitted = new Set<string>()
+  const drafts = new Set<string>()
+  const listed = new Set<string>()
+  for (const l of lines) {
+    const day = `${l.detachment_id}|${l.work_date}`
+    if (l.draft_or_submitted === 'draft') { drafts.add(day); continue }
+    if (l.draft_or_submitted !== 'submitted' && l.draft_or_submitted !== 'amended') continue
+    submitted.add(day)
+    if (l.guard_id) listed.add(`${l.detachment_id}|${l.guard_id}|${l.work_date}`)
+  }
+  for (const day of drafts) submitted.delete(day)
+  return {
+    submitted,
+    listed,
+    records: new Map(records.map((r) => [`${r.guard_id}|${r.work_date}`, r.detachment_id])),
+    startDates: new Map(starts.map((s) => [s.id, s.start_date])),
+    soundedOff: new Set(soundoffs.map((s) => `${s.guard_id}|${s.work_date}`)),
+  }
+}
+
+/**
+ * What a rostered guard's empty dates at one site read: "off" (not on the submitted DAR), "elsewhere" (a duty record at another site)
+ * or nothing (the grey "x" stays). `facts` null = a read failed: never guess.
+ */
+export function blankDays(input: {
+  facts: BlankDayFacts | null
+  detachmentId: string
+  guard: Pick<DmcGuardRow, 'guardId' | 'days'>
+  dates: readonly string[]
+  today: string
+  /** Dates with a sound-off suggestion (the "≈" cell). */
+  suggested?: Record<string, unknown>
+  /** False when the sound-off comparisons could not be read: a suggestion may be hidden. */
+  allowOff: boolean
+}): Record<string, DmcBlankDay> {
+  const { facts, detachmentId, guard, dates, today, suggested, allowOff } = input
+  const out: Record<string, DmcBlankDay> = {}
+  if (!facts) return out
+  const { guardId } = guard
+  const startDate = facts.startDates.get(guardId)
+  for (const date of dates) {
+    if (guard.days[date]) continue
+    const at = facts.records.get(`${guardId}|${date}`)
+    if (at && at !== detachmentId) { out[date] = 'elsewhere'; continue }
+    // A record at this site that the grid does not show is still a record.
+    if (at === detachmentId || !allowOff || date >= today || suggested?.[date] || facts.soundedOff.has(`${guardId}|${date}`)) continue
+    if (startDate === undefined || (startDate !== null && date < startDate)) continue
+    if (facts.submitted.has(`${detachmentId}|${date}`) && !facts.listed.has(`${detachmentId}|${guardId}|${date}`)) out[date] = 'off'
+  }
+  return out
+}
+
+/** A total with thousands separators ("1,248.5"). */
+export function formatTotal(n: number): string {
+  return n.toLocaleString('en-PH', { maximumFractionDigits: 2 })
+}

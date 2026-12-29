@@ -1,10 +1,8 @@
 import { Suspense } from 'react'
 import { requireSupervisorOrAdminPage } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
-import { createAdminClient } from '@/lib/supabase/admin'
 import DtrPivotTable from '@/components/reports/dmc/DtrPivotTable'
 import { Skeleton } from '@/components/ui/skeleton'
-import { StatusChip } from '@/components/ui/status-chip'
 import { loadDmcGuardPool, type DmcPoolGuard } from '@/lib/dmc/guard-pool'
 import { dtrEntryHours } from '@/lib/dtr/hours'
 import { viewerOwnEmployeeIds } from '@/lib/dtr/own-record'
@@ -12,7 +10,12 @@ import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { selectInChunks } from '@/lib/supabase/chunked-in'
 import EmptyState from '@/components/supervisors-portal/EmptyState'
 import { halfMonthPeriodsThrough } from '@/lib/payroll/periods'
-import { getRequestTodayPHT } from '@/lib/datetime/request-now'
+import { getRequestNow, getRequestTodayPHT } from '@/lib/datetime/request-now'
+import { shiftFinished } from '@/lib/deviations/shift-hours'
+import {
+  authorizedGdsForDateWithTemp, countLedgerForStore, idofCoversStore, sumDs, sumNs,
+} from '@/app/dashboard/admin/master-lists/stores/duty-utils'
+import type { IdofEntry } from '@/types/master-lists'
 import type { DmcDayCell as DayCell, DmcGuardRow as GuardRow, DmcDetachmentBlock } from '@/lib/dmc/cell-types'
 import { loadDarContext } from '@/lib/dmc/dar-context'
 import { buildDmcDayCell } from '@/lib/dmc/build-day-cell'
@@ -24,6 +27,8 @@ import { getAdminAccess } from '@/lib/admin-rbac/access'
 import { canResolveDmcConflicts } from '@/lib/dmc/can-resolve-conflicts'
 import { eachDayPHT, validPeriodParams } from '@/lib/datetime/pht'
 import { buildSoundoffSlots, slotSoundoffIds } from '@/lib/dmc/soundoff-slots'
+import { loadBlankDayFacts, loadRosteredGuards, loadSiteDmcStatuses } from '@/lib/dmc/load-supervisor-view'
+import { blankDays } from '@/lib/dmc/supervisor-view'
 
 export const metadata = { title: 'DMC' }
 
@@ -116,9 +121,13 @@ async function DmcContent({
 
   const { data: detRows } = await (supabase as any)
     .from('detachments')
-    .select('id, name, batch_id, client_id')
+    .select('id, name, batch_id, client_id, status, start_date, ds_count, ns_count, duty_ds_start, duty_ds_end, duty_ns_start, duty_ns_end')
     .in('id', targetDetIds) as {
-      data: { id: string; name: string; batch_id: string | null; client_id: string | null }[] | null
+      data: {
+        id: string; name: string; batch_id: string | null; client_id: string | null
+        status: string; start_date: string | null; ds_count: number | null; ns_count: number | null
+        duty_ds_start: string | null; duty_ds_end: string | null; duty_ns_start: string | null; duty_ns_end: string | null
+      }[] | null
     }
 
   const detMap = new Map((detRows ?? []).map((d) => [d.id, d]))
@@ -181,21 +190,23 @@ async function DmcContent({
   const soundoffWindow = soundoffFetchWindow(periodStart, periodEnd)
 
   const [
-    { data: idofRows },
+    idofRows,
     entriesData,
     { data: addedGuardsData },
     { data: siblingDets },
     soundoffsData,
   ] = await Promise.all([
-    (supabase as any)
-      .from('idof_entries')
-      .select('*')
-      // wide-scope-ok: supervisor-portal scope, max 26 detachments
-      .in('detachment_id', targetDetIds)
-      // Both post types: the per-date sum below nets permanent + temporary
-      // (augmentation / temporary reduction) and clamps once, so the "over"
-      // colouring judges against effective authorization (owner decision 2026-09-24).
-      .in('post_type', ['permanent', 'temporary']),
+    // ALL of each site's IDOF rows, paged: a missing row would let the saved counts stand in for a covered store.
+    fetchAllRows<IdofEntry>(() =>
+      (supabase as any)
+        .from('idof_entries')
+        .select('*')
+        // wide-scope-ok: supervisor-portal scope, max 26 detachments
+        .in('detachment_id', targetDetIds)
+        // Both post types: the per-date figure nets permanent + temporary
+        // (augmentation / temporary reduction) and clamps once, so the "over"
+        // colouring judges against effective authorization (owner decision 2026-09-24).
+        .in('post_type', ['permanent', 'temporary'])),
     // Page through ALL period DTR cells — PostgREST caps any single request at
     // 1000 rows, so the old .limit(5000) silently truncated a multi-detachment
     // supervisor's payroll period and dropped rows from the DMC grid.
@@ -245,25 +256,27 @@ async function DmcContent({
         .order('id', { ascending: true })),
   ])
 
-  const DS_DOW_KEYS = ['sun_ds_count', 'mon_ds_count', 'tue_ds_count', 'wed_ds_count', 'thu_ds_count', 'fri_ds_count', 'sat_ds_count'] as const
-  const NS_DOW_KEYS = ['sun_ns_count', 'mon_ns_count', 'tue_ns_count', 'wed_ns_count', 'thu_ns_count', 'fri_ns_count', 'sat_ns_count'] as const
+  // Authorization per site and date (CLAUDE.md invariant 3): permanent IDOF rows decide, else the saved counts; the live
+  // temporary delta on top. A shift is judged short only once it has finished, decided here on the server clock.
+  const nowMs = getRequestNow()
   const authByDet: Record<string, Record<string, { ds: number; ns: number }>> = {}
-  for (const detId2 of targetDetIds) {
-    authByDet[detId2] = {}
+  const filledByDet: Record<string, NonNullable<DmcDetachmentBlock['filled']>> = {}
+  for (const det of detRows ?? []) {
+    const rows = idofRows.filter((r) => r.detachment_id === det.id)
+    const ledger = countLedgerForStore(rows, det, idofCoversStore(rows))
+    const auth: Record<string, { ds: number; ns: number }> = {}
+    const finished: Record<string, { ds: boolean; ns: boolean }> = {}
     for (const date of dates) {
-      const dow = new Date(date + 'T12:00:00Z').getUTCDay()
-      const dsKey = DS_DOW_KEYS[dow]
-      const nsKey = NS_DOW_KEYS[dow]
-      let ds = 0, ns = 0
-      for (const r of (idofRows ?? []) as any[]) {
-        if (r.detachment_id !== detId2) continue
-        if (r.start_date && date < r.start_date) continue
-        if (r.end_date && date > r.end_date) continue
-        const sign = r.request_type === 'increase' ? 1 : -1
-        ds += sign * Number(r[dsKey] ?? 0)
-        ns += sign * Number(r[nsKey] ?? 0)
+      auth[date] = {
+        ds: authorizedGdsForDateWithTemp(ledger, date, 'day').effective,
+        ns: authorizedGdsForDateWithTemp(ledger, date, 'night').effective,
       }
-      authByDet[detId2][date] = { ds: Math.max(0, ds), ns: Math.max(0, ns) }
+      finished[date] = { ds: shiftFinished(det, date, 'DS', nowMs), ns: shiftFinished(det, date, 'NS', nowMs) }
+    }
+    authByDet[det.id] = auth
+    filledByDet[det.id] = {
+      hasAuthorization: ledger.some((r) => r.request_type === 'increase' && sumDs(r) + sumNs(r) > 0),
+      finished,
     }
   }
 
@@ -350,6 +363,13 @@ async function DmcContent({
     byGuard.get(e.guard_id)!.set(e.work_date, e)
   }
 
+  // Rostered guards (today's roster). Listed without records only when the period shown contains today: today's roster is not
+  // a past period's.
+  const rosteredByDet = await loadRosteredGuards(supabase, {
+    detachmentIds: targetDetIds, pool: clientGuardPool, poolDetachmentIds: allDetIds, periodStart, periodEnd,
+  })
+  const listRostered = periodStart <= today && today <= periodEnd
+
   const darCtx = await darCtxPromise
   const detachmentBlocks: DmcDetachmentBlock[] = []
   for (const tDetId of targetDetIds) {
@@ -387,6 +407,15 @@ async function DmcContent({
       for (const date of dates) emptyDays[date] = null
       guards.push({ guardId: a.guardId, guardName: a.guardName, days: emptyDays, totalHours: 0, manuallyAdded: true, dmcAddedGuardId: a.dmcAddedGuardId })
     }
+    if (listRostered) {
+      const listedIds = new Set(guards.map((g) => g.guardId))
+      for (const r of rosteredByDet.get(tDetId) ?? []) {
+        if (listedIds.has(r.id)) continue
+        const emptyDays: Record<string, DayCell> = {}
+        for (const date of dates) emptyDays[date] = null
+        guards.push({ guardId: r.id, guardName: r.fullName, days: emptyDays, totalHours: 0, rosterOnly: true })
+      }
+    }
     guards.sort((a, b) => a.guardName.localeCompare(b.guardName))
     const detTotal = guards.reduce((acc, g) => acc + g.totalHours, 0)
     detachmentBlocks.push({
@@ -395,21 +424,41 @@ async function DmcContent({
       guards,
       totalHours: Math.round(detTotal * 100) / 100,
       authByDate: authByDet[tDetId] ?? {},
+      filled: filledByDet[tDetId],
       primarySa: null as string | null,
       clientGuardPool,
     })
   }
 
-  const amendable = await darAmendableDates(supabase, { detachmentIds: [...darCtx.ownedByDet.keys()], dates })
+  const [amendable, blankDayFacts] = await Promise.all([
+    darAmendableDates(supabase, { detachmentIds: [...darCtx.ownedByDet.keys()], dates }),
+    loadBlankDayFacts(supabase, {
+      detachmentIds: targetDetIds,
+      guardIds: [...new Set([...rosteredByDet.values()].flatMap((rows) => rows.map((r) => r.id)))],
+      periodStart, periodEnd, today, anchorRows,
+    }),
+  ])
   const { darConflictCount } = decorateDarBlocks({
     blocks: detachmentBlocks, darCtx, amendable: amendable.byDetachment, entriesByDet: guardsByDet, dates, today,
   })
   const darNotice = joinDarNotices(darCtx.error, amendable.error)
+  // "Off" or not recorded, for rostered guards' empty dates. After the DAR decoration: a date with a sound-off (a suggestion
+  // here, or one at any site) is never "Off".
+  for (const block of detachmentBlocks) {
+    const rosteredIds = new Set((rosteredByDet.get(block.detachmentId) ?? []).map((r) => r.id))
+    for (const guard of block.guards) {
+      if (!rosteredIds.has(guard.guardId)) continue
+      guard.blankDays = blankDays({
+        facts: blankDayFacts, detachmentId: block.detachmentId, guard, dates, today,
+        suggested: block.dar?.suggestions[guard.guardId], allowOff: !darCtx.error,
+      })
+    }
+  }
   // Resolving a conflict can rewrite the DAR: an admin needs Manhour edit (resolveDarConflict gates on it).
   // A supervisor is admitted by per-date coverage, which `dar.canAmendDates` already carries.
   const canResolveConflicts = canResolveDmcConflicts(isAdmin, isAdmin ? await getAdminAccess() : null)
 
-  const totalGuards         = new Set(entries.map((e) => e.guard_id)).size
+  const totalGuards         = new Set(detachmentBlocks.flatMap((b) => b.guards.map((g) => g.guardId))).size
   const totalConfirmed      = entries.filter((e) => e.confirmed_at).length
   const totalExtensions     = entries.filter((e) => e.is_extension).length
   const unconfirmedCount    = entries.filter((e) => !e.confirmed_at).length
@@ -432,115 +481,41 @@ async function DmcContent({
     ownEmployeeIds: await viewerOwnEmployeeIds(viewerUserId, isAdmin),
   }
 
-  // F5: DMC signed badge — read-only status for the primary detachment + period.
-  // The session read of dmc_documents is limited by RLS to dmc_viewer_detachment_ids(). The portal's own gate
-  // (detachment_supervisors rows of the resolved employee) can admit a viewer that helper does not (for example a
-  // login linked to two primary employee rows), so the session read returned nothing and the badge wrongly said
-  // "not signed" (#2540). So the status comes from the service client, reading ONLY signed_at / sign_method (never
-  // the document; client_id only for the check below), and only for a detachment the portal's own access check
-  // (access.detachmentIds) admits. Like the staff policy, a non-admin sees only a row of the store's CURRENT client
-  // (a store that moved clients must not show the old client's signature); the current client is embedded in the same query. payroll_periods stays on the session
-  // client: any active user reads it. A failed read is "unavailable", never "not signed", and never throws into the chart.
-  let dmcSignedAt: string | null = null
-  let dmcSignMethod: string | null = null
-  let dmcStatusUnavailable = false
-  const primaryDetId = targetDetIds[0] ?? null
-  if (primaryDetId && accessDetachmentIds.includes(primaryDetId)) {
-    try {
-      const { data: ppRow, error: ppErr } = await (supabase as any)
-        .from('payroll_periods')
-        .select('period_code')
-        .lte('start_date', periodStart)
-        .gte('end_date', periodEnd)
-        .limit(1)
-        .maybeSingle()
-      if (ppErr) {
-        dmcStatusUnavailable = true
-      } else {
-        const periodCode = (ppRow as { period_code: string } | null)?.period_code
-        if (periodCode) {
-          const { data: dmcDoc, error: dmcErr } = await (createAdminClient() as any)
-            .from('dmc_documents')
-            .select('signed_at, sign_method, client_id, detachments!detachment_id(client_id)')
-            .eq('detachment_id', primaryDetId)
-            .eq('period_code', periodCode)
-            .eq('period_type', 'payroll')
-            .is('voided_at', null)
-            .limit(1)
-            .maybeSingle()
-          if (dmcErr) {
-            dmcStatusUnavailable = true
-          } else {
-            const doc = dmcDoc as {
-              signed_at: string | null; sign_method: string | null; client_id: string | null
-              detachments: { client_id: string | null } | null
-            } | null
-            if (doc) {
-              // The store's CURRENT client rides in this same statement (as the policy checks it), not a snapshot
-              // taken earlier in the render. Without it, ownership is unknown: unavailable, never "not signed".
-              if (!isAdmin && (!doc.detachments || Array.isArray(doc.detachments))) {
-                dmcStatusUnavailable = true
-              } else if (isAdmin || doc.client_id === doc.detachments?.client_id) {
-                dmcSignedAt = doc.signed_at ?? null
-                dmcSignMethod = doc.sign_method ?? null
-              }
-            }
-          }
-        }
-      }
-    } catch {
-      dmcStatusUnavailable = true
-    }
-  }
-
-  const dmcBadge = dmcStatusUnavailable
-    ? (
-      <StatusChip tone="neutral">DMC status unavailable</StatusChip>
-    )
-    : dmcSignedAt
-    ? (
-      <span className="inline-flex items-center gap-1 rounded-full bg-green-50 border border-green-200 px-2.5 py-0.5 text-xs font-medium text-green-700">
-        DMC signed &#10003; {dmcSignMethod ? `(${dmcSignMethod})` : ''}
-      </span>
-    )
-    : (
-      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-xs font-medium text-amber-700">
-        DMC not signed
-      </span>
-    )
+  // The signed chip, per site, only for sites the portal's own access check admits.
+  const dmcStatuses = await loadSiteDmcStatuses(supabase, {
+    sites: targetDetIds.filter((id) => accessDetachmentIds.includes(id)).map((id) => ({ id, batchId: detMap.get(id)?.batch_id ?? null })),
+    periodStart, periodEnd, isAdmin,
+  })
+  for (const block of detachmentBlocks) block.dmcStatus = dmcStatuses.get(block.detachmentId)
 
   return (
-    <>
-      <div className="px-6 pt-4 pb-0 flex items-center gap-3">
-        {dmcBadge}
-      </div>
-      <DtrPivotTable
-        detachmentBlocks={detachmentBlocks}
-        dates={dates}
-        periodStart={periodStart}
-        periodEnd={periodEnd}
-        payrollPeriods={payrollPeriodsForClient}
-        stats={{ totalGuards, totalConfirmed, totalExtensions, unconfirmedCount, needsAttentionCount, editedCount }}
-        confirmedDetachmentIds={targetDetIds}
-        realtimeDetachmentIds={targetDetIds}
-        saOptions={[]}
-        currentSaFilter={null}
-        isAdmin={isAdmin}
-        periodLocked={periodLocked}
-        currentStatusFilter={params.status ?? ''}
-        currentSearch={params.q ?? ''}
-        revalidatePath="/dashboard/supervisors-portal/dmc"
-        viewer={viewer}
-        soundoffSurface="supervisor-dmc"
-        // Every target detachment comes from access.detachmentIds (admin: all; supervisor: their
-        // detachment_supervisors rows) — the same scope scopeError checks — so all are editable.
-        rosterEditableDetachmentIds={targetDetIds}
-        canResolveConflicts={canResolveConflicts}
-        darNotice={darNotice}
-        // Owner decision 2026-12-29: day and night are listed apart, so each section compares with its authorized headcount.
-        splitByShift
-      />
-    </>
+    <DtrPivotTable
+      detachmentBlocks={detachmentBlocks}
+      dates={dates}
+      periodStart={periodStart}
+      periodEnd={periodEnd}
+      payrollPeriods={payrollPeriodsForClient}
+      stats={{ totalGuards, totalConfirmed, totalExtensions, unconfirmedCount, needsAttentionCount, editedCount }}
+      confirmedDetachmentIds={targetDetIds}
+      realtimeDetachmentIds={targetDetIds}
+      saOptions={[]}
+      currentSaFilter={null}
+      isAdmin={isAdmin}
+      periodLocked={periodLocked}
+      currentStatusFilter={params.status ?? ''}
+      currentSearch={params.q ?? ''}
+      revalidatePath="/dashboard/supervisors-portal/dmc"
+      viewer={viewer}
+      soundoffSurface="supervisor-dmc"
+      // Every target detachment comes from access.detachmentIds (admin: all; supervisor: their
+      // detachment_supervisors rows) — the same scope scopeError checks — so all are editable.
+      rosterEditableDetachmentIds={targetDetIds}
+      canResolveConflicts={canResolveConflicts}
+      darNotice={darNotice}
+      // Owner decision 2026-12-29: day and night are listed apart, so each section compares with its authorized headcount.
+      splitByShift
+      supervisorView
+    />
   )
 }
 

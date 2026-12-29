@@ -95,6 +95,12 @@ export type DmcDayCell = {
   readOnly?: true
 } | null
 
+/** One site's `dmc_documents` status for the period; no document = no status (and no chip). */
+export type DmcSiteStatus = { state: 'signed'; method: string | null } | { state: 'unsigned' } | { state: 'unavailable' }
+
+/** Why a rostered guard's date is empty here: `off` = not on the site's submitted DAR, `elsewhere` = a duty record at another site. */
+export type DmcBlankDay = 'off' | 'elsewhere'
+
 export type DmcGuardRow = {
   guardId: string
   guardName: string
@@ -102,6 +108,10 @@ export type DmcGuardRow = {
   totalHours: number
   manuallyAdded?: boolean
   dmcAddedGuardId?: string
+  /** Supervisors portal only: listed because the guard is rostered at the site, with no record and not added by hand. */
+  rosterOnly?: true
+  /** Supervisors portal only, by date, for rostered guards. An empty date not listed here is not recorded ("x"). */
+  blankDays?: Record<string, DmcBlankDay>
 }
 
 export type DmcDetachmentBlock = {
@@ -121,6 +131,13 @@ export type DmcDetachmentBlock = {
    * authorization figure, nothing to add. Absent / null = an active store. Cells that already hold an entry still render.
    */
   closedAfter?: string | null
+  /**
+   * Supervisors portal only: what the "Filled DS / NS" rows need beside `authByDate`. `finished` says per date whether that shift has ended
+   * (decided on the server); a site with no authorization on record at all shows the present count only.
+   */
+  filled?: { hasAuthorization: boolean; finished: Record<string, { ds: boolean; ns: boolean }> }
+  /** Supervisors portal only: the signed chip in the site's header row. */
+  dmcStatus?: DmcSiteStatus
   /**
    * The store's duty window per shift with a post ("7AM-7PM"; null = no post on that shift), shown beside the name. McDonald's DTR page
    * only (opt-in, like `dtrCompliance` on the table); absent elsewhere. Built by lib/dmc/store-duty-info.ts.

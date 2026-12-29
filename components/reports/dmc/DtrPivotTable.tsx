@@ -33,7 +33,13 @@ import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { isOwnDtrCell } from '@/lib/dtr/own-record-text'
 import { isNonWorkingStatus } from '@/lib/dtr/hours'
-import { splitGuardsByShift, type ShiftSectionKey, type ShiftSectionRow } from './shift-sections'
+import { grandDayTotals, splitGuardsByShift, type ShiftSectionKey, type ShiftSectionRow } from './shift-sections'
+import SupervisorDmcHeader from './SupervisorDmcHeader'
+import SupervisorDmcTiles from './SupervisorDmcTiles'
+import SupervisorDmcLegend from './SupervisorDmcLegend'
+import { formatTotal } from '@/lib/dmc/supervisor-view'
+import FilledShiftRow from './FilledShiftRow'
+import DmcSiteChip from './DmcSiteChip'
 
 type PayrollPeriod = { id: string; start: string; end: string }
 
@@ -137,6 +143,12 @@ interface Props {
   dtrCompliance?: boolean
   /** Supervisors portal DMC only (opt-in): each site is split into Day shift / Night shift sections (./shift-sections). */
   splitByShift?: boolean
+  /**
+   * Supervisors portal DMC only (opt-in; the McDonald's and Planet Sports DTR pages omit it and render exactly as before): "Filled DS / NS"
+   * present / authorized rows in place of the "Auth" rows, the signed chip per site, a slim period bar, count tiles that are the filters, the
+   * legend behind a button, and totals per day in the Grand Total row.
+   */
+  supervisorView?: boolean
 }
 
 const STATUS_CHIPS: { id: string; label: string }[] = [
@@ -257,7 +269,7 @@ function fmtPeriod(start: string, end: string) {
 /** `split`: the shift-section export, where an absent / leave day sits on both of a rotating guard's lines and in neither total. */
 function csvDayValue(g: GuardRow, date: string, split = false): string {
   const cell = g.days[date]
-  if (!cell) return 'x'
+  if (!cell) return g.blankDays?.[date] === 'off' ? 'Off' : 'x'
   if (cell.status === 'day_off') return 'D'
   if (split && isNonWorkingStatus(cell.status)) return 'x' // any hours left on the row are stale
   return cell.hours != null ? String(cell.hours) : 'x'
@@ -317,6 +329,7 @@ export default function DtrPivotTable({
   darNotice,
   dtrCompliance = false,
   splitByShift = false,
+  supervisorView = false,
 }: Props) {
   // Non-admins lose write access on closed periods; admins keep access but
   // see a warning chip so they know they're acting on a billed period.
@@ -532,7 +545,9 @@ export default function DtrPivotTable({
   }, [detachmentBlocks, dates])
 
   const grandTotal = filtered.reduce((acc, b) => acc + b.totalHours, 0)
-  const selectedPeriodId = payrollPeriods.find((p) => p.start === periodStart)?.id ?? ''
+  const dayTotals = supervisorView ? grandDayTotals(filtered, dates) : {}
+  const total = (n: number) => (supervisorView ? formatTotal(n) : n)
+  const selectedPeriodId = payrollPeriods.find((p) => p.start === periodStart && p.end === periodEnd)?.id ?? ''
 
   function onSearchBlur() {
     if (search !== currentSearch) navigate({ q: search || null })
@@ -687,6 +702,11 @@ export default function DtrPivotTable({
 
   // The two grid rows, shared by the flat list and the Day / Night sections.
   function renderAuthRow(block: DetachmentBlock, shiftKey: 'DS' | 'NS') {
+    if (supervisorView) {
+      // Counted over ALL the site's guards, not the ones the search or filter kept.
+      const site = detachmentBlocks.find((b) => b.detachmentId === block.detachmentId) ?? block
+      return <FilledShiftRow key={`auth-${shiftKey}`} block={site} shift={shiftKey} dates={dates} />
+    }
     return (
       <tr key={`auth-${shiftKey}`} className="bg-slate-50 border-b border-slate-100">
         <td className="px-3 py-1 text-[11px] italic text-slate-500 sticky left-0 z-20 bg-slate-50">
@@ -798,12 +818,24 @@ export default function DtrPivotTable({
                 </td>
               )
             }
+            if (guard.blankDays?.[d] === 'off') {
+              return (
+                <td
+                  key={d}
+                  onClick={onClick}
+                  className={`${TAP_CELL_MD} text-center py-2 text-xs text-muted-foreground cursor-pointer hover:bg-muted`}
+                  title="Not on the submitted DAR this day"
+                >
+                  Off
+                </td>
+              )
+            }
             return (
               <td
                 key={d}
                 onClick={onClick}
                 className={`${TAP_CELL_MD} text-center py-2 text-gray-300 font-mono cursor-pointer hover:bg-blue-50`}
-                title={owned ? 'No DAR entry — open the DAR' : 'Click to add entry'}
+                title={guard.blankDays?.[d] === 'elsewhere' ? 'Has a record at another site this day' : owned ? 'No DAR entry — open the DAR' : 'Click to add entry'}
               >
                 x
               </td>
@@ -900,7 +932,7 @@ export default function DtrPivotTable({
           )
         })}
         <td className="px-3 py-2 text-right font-semibold tabular-nums text-gray-900">
-          {split ? split.totalHours : guard.totalHours}
+          {total(split ? split.totalHours : guard.totalHours)}
         </td>
       </tr>
     )
@@ -934,16 +966,78 @@ export default function DtrPivotTable({
               {dates.map((d) => (
                 // Not font-mono like the cells above: a big site's total ("240.18") would run into the next day's column.
                 <td key={d} className="text-center py-1.5 font-semibold tabular-nums tracking-tight text-foreground">
-                  {section.dailyHours[d]}
+                  {total(section.dailyHours[d])}
                 </td>
               ))}
-              <td className="px-3 py-1.5 text-right font-semibold tabular-nums text-foreground">{section.totalHours}</td>
+              <td className="px-3 py-1.5 text-right font-semibold tabular-nums text-foreground">{total(section.totalHours)}</td>
             </tr>
           )}
         </Fragment>
       )
     })
   }
+
+  const periodSelect = (
+    <select
+      onChange={handlePeriodSelect}
+      value={selectedPeriodId}
+      className={`${TAP_SELECT_MD} text-base md:text-sm rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-400 min-w-[180px]`}
+      style={{ backgroundColor: '#334155', color: '#f8fafc', border: '1px solid #64748b' }}
+    >
+      {!selectedPeriodId && <option value="">Custom: {fmtPeriod(periodStart, periodEnd)}</option>}
+      {payrollPeriods.map((p) => (
+        <option key={p.id} value={p.id}>{fmtPeriod(p.start, p.end)}</option>
+      ))}
+    </select>
+  )
+  const dateControls = (
+    <div className="flex flex-wrap items-center gap-1.5 max-w-full">
+      <input
+        type="date"
+        value={customFrom}
+        onChange={(e) => {
+          // Honor the user's chosen Start date as-is. Auto-fill End
+          // with a 15-day inclusive period so they have a valid
+          // default — they can bump End by 1 day for a 16-day
+          // period (e.g., months ending on the 31st). The min/max
+          // on the End input enforces the 15-or-16-day rule.
+          const v = e.target.value
+          setCustomFrom(v)
+          if (v && /^\d{4}-\d{2}-\d{2}$/.test(v)) {
+            setCustomTo(addDays(v, 14))
+          }
+        }}
+        disabled={isPending}
+        className={`${TAP_MD} text-sm rounded-lg px-2 py-2 disabled:opacity-60`}
+        style={{ backgroundColor: '#334155', color: '#f8fafc', border: '1px solid #64748b' }}
+      />
+      <span className="text-slate-300 text-xs">to</span>
+      <input
+        type="date"
+        value={customTo}
+        onChange={(e) => setCustomTo(e.target.value)}
+        min={customFrom && /^\d{4}-\d{2}-\d{2}$/.test(customFrom) ? addDays(customFrom, 14) : undefined}
+        max={customFrom && /^\d{4}-\d{2}-\d{2}$/.test(customFrom) ? addDays(customFrom, 15) : undefined}
+        disabled={isPending}
+        className={`${TAP_MD} text-base md:text-sm rounded-lg px-2 py-2 disabled:opacity-60`}
+        style={{ backgroundColor: '#334155', color: '#f8fafc', border: '1px solid #64748b' }}
+      />
+      <button
+        type="button"
+        onClick={applyCustomRange}
+        disabled={!!customError || (customFrom === periodStart && customTo === periodEnd) || isPending}
+        className={`${TAP_MD} text-sm rounded-lg px-3 py-2 font-medium text-white disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1.5`}
+        style={{ backgroundColor: '#2563eb' }}
+      >
+        {isPending ? (
+          <>
+            <span className="inline-block h-3 w-3 rounded-full border-2 border-white border-t-transparent animate-spin" />
+            Applying…
+          </>
+        ) : 'Apply'}
+      </button>
+    </div>
+  )
 
   return (
     <div className="min-h-dvh bg-gray-50">
@@ -1004,6 +1098,7 @@ export default function DtrPivotTable({
       )}
 
       {/* Header */}
+      {supervisorView ? <SupervisorDmcHeader periodSelect={periodSelect} dateControls={dateControls} error={customError} /> : (
       <div style={{ backgroundColor: '#0F172A' }} className="px-6 py-4">
         <div className="max-w-full mx-auto flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <div>
@@ -1022,63 +1117,8 @@ export default function DtrPivotTable({
                 {saOptions.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
             )}
-            <select
-              onChange={handlePeriodSelect}
-              value={selectedPeriodId}
-              className={`${TAP_SELECT_MD} text-base md:text-sm rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-400 min-w-[180px]`}
-              style={{ backgroundColor: '#334155', color: '#f8fafc', border: '1px solid #64748b' }}
-            >
-              {!selectedPeriodId && <option value="">Custom: {fmtPeriod(periodStart, periodEnd)}</option>}
-              {payrollPeriods.map((p) => (
-                <option key={p.id} value={p.id}>{fmtPeriod(p.start, p.end)}</option>
-              ))}
-            </select>
-            <div className="flex flex-wrap items-center gap-1.5 max-w-full">
-              <input
-                type="date"
-                value={customFrom}
-                onChange={(e) => {
-                  // Honor the user's chosen Start date as-is. Auto-fill End
-                  // with a 15-day inclusive period so they have a valid
-                  // default — they can bump End by 1 day for a 16-day
-                  // period (e.g., months ending on the 31st). The min/max
-                  // on the End input enforces the 15-or-16-day rule.
-                  const v = e.target.value
-                  setCustomFrom(v)
-                  if (v && /^\d{4}-\d{2}-\d{2}$/.test(v)) {
-                    setCustomTo(addDays(v, 14))
-                  }
-                }}
-                disabled={isPending}
-                className={`${TAP_MD} text-sm rounded-lg px-2 py-2 disabled:opacity-60`}
-                style={{ backgroundColor: '#334155', color: '#f8fafc', border: '1px solid #64748b' }}
-              />
-              <span className="text-slate-300 text-xs">to</span>
-              <input
-                type="date"
-                value={customTo}
-                onChange={(e) => setCustomTo(e.target.value)}
-                min={customFrom && /^\d{4}-\d{2}-\d{2}$/.test(customFrom) ? addDays(customFrom, 14) : undefined}
-                max={customFrom && /^\d{4}-\d{2}-\d{2}$/.test(customFrom) ? addDays(customFrom, 15) : undefined}
-                disabled={isPending}
-                className={`${TAP_MD} text-base md:text-sm rounded-lg px-2 py-2 disabled:opacity-60`}
-                style={{ backgroundColor: '#334155', color: '#f8fafc', border: '1px solid #64748b' }}
-              />
-              <button
-                type="button"
-                onClick={applyCustomRange}
-                disabled={!!customError || (customFrom === periodStart && customTo === periodEnd) || isPending}
-                className={`${TAP_MD} text-sm rounded-lg px-3 py-2 font-medium text-white disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1.5`}
-                style={{ backgroundColor: '#2563eb' }}
-              >
-                {isPending ? (
-                  <>
-                    <span className="inline-block h-3 w-3 rounded-full border-2 border-white border-t-transparent animate-spin" />
-                    Applying…
-                  </>
-                ) : 'Apply'}
-              </button>
-            </div>
+            {periodSelect}
+            {dateControls}
           </div>
         </div>
         <p className="mt-1.5 text-[11px] text-slate-400">
@@ -1090,9 +1130,14 @@ export default function DtrPivotTable({
           </p>
         )}
       </div>
+      )}
 
       <div className="max-w-full mx-auto px-6 py-6 space-y-5">
         {/* Summary bar */}
+        {supervisorView ? (
+          // One click applies a tile's filter, a second click clears it; the pressed state moves before the page reloads.
+          <SupervisorDmcTiles stats={stats} active={pendingStatus} onSelect={(id) => { setPendingStatus(id); navigate({ status: id || null }) }} />
+        ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
           {[
             { label: 'Total Guards',     value: stats.totalGuards,         color: 'bg-blue-50 border-blue-200 text-blue-900' },
@@ -1108,6 +1153,7 @@ export default function DtrPivotTable({
             </div>
           ))}
         </div>
+        )}
 
         {/* Needs-attention queue */}
         {attentionQueue.length > 0 && (
@@ -1146,6 +1192,7 @@ export default function DtrPivotTable({
 
         {/* Toolbar: search + status chips + actions */}
         <div className="flex flex-col gap-3">
+          {!supervisorView && (
           <div className="flex flex-wrap items-center gap-1.5">
             {STATUS_CHIPS.map((chip) => {
               const active = pendingStatus === chip.id
@@ -1172,6 +1219,7 @@ export default function DtrPivotTable({
               Apply
             </button>
           </div>
+          )}
 
           <div className="flex flex-col sm:flex-row gap-2 items-start sm:items-center justify-between">
             <input
@@ -1195,6 +1243,7 @@ export default function DtrPivotTable({
                   {allExpanded ? 'Collapse all' : 'Expand all'}
                 </button>
               )}
+              {supervisorView && <SupervisorDmcLegend hasDar={detachmentBlocks.some((b) => b.dar)} />}
               <button
                 onClick={() => exportCsv(detachmentBlocks, dates, splitByShift)}
                 className={`${TAP_MD} text-sm border border-gray-300 rounded-lg px-3 py-1.5 bg-white hover:bg-gray-50 text-gray-700 transition-colors`}
@@ -1249,6 +1298,7 @@ export default function DtrPivotTable({
         )}
 
         {/* Legend — describes indicators used on branch/guard rows below */}
+        {!supervisorView && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-gray-600 bg-white border border-gray-200 rounded-lg px-4 py-2.5">
           <span className="text-xs font-semibold text-gray-700 uppercase tracking-wide mr-1">
             Legend:
@@ -1312,6 +1362,7 @@ export default function DtrPivotTable({
             </>
           )}
         </div>
+        )}
 
         {/* Pivot table */}
         <div className="rounded-xl border border-gray-200 bg-white overflow-hidden">
@@ -1440,6 +1491,12 @@ export default function DtrPivotTable({
                                 {branchConfirmed}/{branchTotal} confirmed
                               </span>
                             )}
+                            {supervisorView && (
+                              // The site's own status and controls, on their own wrapping line.
+                              <span className="mt-1 flex flex-wrap items-center gap-2 font-normal empty:hidden">
+                                <DmcSiteChip status={block.dmcStatus} />
+                              </span>
+                            )}
                             {dmcPrintUrl && (
                               <a
                                 href={`${dmcPrintUrl}?periodStart=${periodStart}&periodEnd=${periodEnd}&detachment=${block.detachmentId}`}
@@ -1456,7 +1513,7 @@ export default function DtrPivotTable({
                             <td key={d} className="bg-slate-100" />
                           ))}
                           <td className="px-3 py-2 text-right font-semibold text-slate-800 tabular-nums">
-                            {Math.round(block.totalHours * 100) / 100}
+                            {total(Math.round(block.totalHours * 100) / 100)}
                           </td>
                         </tr>
                         {block.dar && block.dar.missing.length > 0 && (
@@ -1506,7 +1563,8 @@ export default function DtrPivotTable({
                                 detachmentId: block.detachmentId,
                                 detachmentName: block.detachmentName,
                                 clientGuardPool: block.clientGuardPool ?? [],
-                                existingGuardIds: block.guards.map((g) => g.guardId),
+                                // A guard listed only from the roster has nothing saved on this DMC: still offered.
+                                existingGuardIds: block.guards.filter((g) => !g.rosterOnly).map((g) => g.guardId),
                               })
                             }}
                             className={`${TAP_MD} text-xs text-blue-600 hover:text-blue-800 hover:underline font-medium`}
@@ -1524,11 +1582,12 @@ export default function DtrPivotTable({
                 {filtered.length > 0 && (
                   <tr className="border-t-2 border-slate-300 bg-slate-50">
                     <td className="px-3 py-2.5 font-bold text-slate-800 sticky left-0 z-20 bg-slate-50">Grand Total</td>
-                    {dates.map((d) => (
-                      <td key={d} className="bg-slate-50" />
+                    {dates.map((d) => (supervisorView
+                      ? <td key={d} className="text-center py-2.5 font-bold tabular-nums tracking-tight text-foreground">{formatTotal(dayTotals[d])}</td>
+                      : <td key={d} className="bg-slate-50" />
                     ))}
                     <td className="px-3 py-2.5 text-right font-bold text-slate-800 tabular-nums">
-                      {Math.round(grandTotal * 100) / 100}
+                      {total(Math.round(grandTotal * 100) / 100)}
                     </td>
                   </tr>
                 )}

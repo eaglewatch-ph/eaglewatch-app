@@ -5,7 +5,7 @@
 // openpyxl stubbed, no network, no Supabase. Names are synthetic ("Tavolo"/"Morvel" are the issue's).
 import { describe, it, expect } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -38,7 +38,12 @@ const DRIVER = [
   '    i = min(calls["get"], len(reads) - 1)',
   '    calls["get"] += 1',
   '    return reads[i]',
+  '# another export lands on the same path while the sheet is read ("parse") or while a chunk is sent ("send")',
+  'def replace_sheet(at):',
+  '    if case.get("replace_sheet") == at:',
+  '        Path(case["sheet"]).write_text("another export of the same day")',
   'def call_rpc(url, key, batch, apply, export_day=None, import_run_id=None):',
+  '    replace_sheet("send")',
   '    calls["rpc_days"].append(export_day)',
   '    if not apply:',
   '        calls["read_only"].append([b["guard_code"] for b in batch])',
@@ -49,6 +54,8 @@ const DRIVER = [
   '        calls["rpc"].append([b["guard_code"] for b in batch])',
   '        calls["prev"].append([b.get("prev_codes") for b in batch])',
   '        calls["det"].append([b.get("detachment_id") for b in batch])',
+  '    if apply and case.get("stop_at") == "send":',
+  '        raise RuntimeError("stubbed stop")',
   '    res = {"match": {"direct": len(batch)}}',
   '    if not case.get("old_rpc"):',
   '        res["app_status_kept"] = {"guards": 0}',
@@ -73,7 +80,12 @@ const DRIVER = [
   '@contextlib.contextmanager',
   'def tracked(url, key, apply, export_day=None, accept_run_id=None):',
   '    calls["run_days"].append(export_day)',
+  '    if case.get("stop_at") == "open":',
+  '        raise RuntimeError("stubbed stop")',
   '    print("<run opened>")',
+  '    if case.get("stop_at") == "lock":',
+  '        import os',
+  '        os.chmod(os.path.dirname(case["sheet"]), 0o500)',
   '    yield 7',
   'r = m.r',
   'r.http_get = http_get',
@@ -113,7 +125,7 @@ const DRIVER = [
   'r.http_get_all = http_get_all',
   'r.DetachmentResolver = lambda dets: types.SimpleNamespace(matched_exact=0, matched_strip=0, matched_alias=0,',
   '    matched_redirect=0, none_or_blank=0, unmatched={})',
-  'r.load_rows = lambda resolver: case["rows"]',
+  'r.load_rows = lambda resolver: replace_sheet("parse") or case["rows"]',
   'if not case.get("real_dedupe"):',
   '    r.dedupe = lambda rows, code_owner=None, current_codes=None: (rows, [], [], [])',
   'r.drop_codeless_shadow_rows = lambda rows: []',
@@ -137,7 +149,13 @@ const DRIVER = [
   'sys.argv = ["runner", "--sheet", case["sheet"], "--chunk", str(case["chunk"])] + (["--apply"] if case["apply"] else []) + (["--accept-run", str(case["accept_run"])] if case.get("accept_run") else [])',
   'buf, errbuf = io.StringIO(), io.StringIO()',
   'with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(errbuf):',
-  '    code = m.main()',
+  '    try:',
+  '        code = m.main()',
+  '    except RuntimeError as e:',
+  '        if str(e) != "stubbed stop" and not isinstance(e, m.import_run.ImportRunError):',
+  '            raise',
+  '        print(e, file=sys.stderr)',
+  '        code = 1',
   'print(json.dumps({"code": code, "calls": calls, "out": buf.getvalue(), "err": errbuf.getvalue()}))',
 ].join('\n')
 
@@ -274,12 +292,21 @@ describe('the chunked runner re-checks each later chunk against a fresh DB read 
     ]
     const r = run(rows, [[], [emp('90000', TAVOLO)]], true, 3)
     expect(r.calls.rpc).toEqual([['10000', '30000', '20002'], ['40000']])
-    expect(r.out).toContain('HELD BACK 2 row(s) before chunk 2: rows in the same part of the sheet name the same previous code.')
-    expect(r.out).toContain('code 80000 (sheet row 5): another row in the same part of the sheet names the same previous code 90000')
-    expect(r.out).toContain('code 70000 (sheet row 6): another row in the same part of the sheet names the same previous code 90000')
-    expect(r.out).toContain('rows held back (same previous code as another row of their chunk): 2')
+    expect(r.out).toContain('HELD BACK 2 row(s) before chunk 2: rows of the sheet name the same previous code.')
+    expect(r.out).toContain('code 80000 (sheet row 5): another row of the sheet names the same previous code 90000')
+    expect(r.out).toContain('code 70000 (sheet row 6): another row of the sheet names the same previous code 90000')
+    expect(r.out).toContain('rows held back (same previous code as another row of the sheet): 2')
     expect(summaryCount(r.out)).toBe(0)
     expect(r.out).not.toContain('Tavolo')
+
+    // bug caught: another person's row naming a held-back code counted as a chained held-back row too, taking one off the shared count
+    const named = run(
+      [A(), row('80000', TAVOLO, ['90000'], 5), row('70000', 'Tavolo, Quenti', ['90000'], 6), row('20001', SHEET, ['80000'], 7)],
+      [[emp('90000', TAVOLO)]], true,
+    )
+    expect(named.out).toContain('rows held back (same previous code as another row of the sheet): 2')
+    expect(named.out).not.toContain('previous code given by a held-back row')
+    expect(summaryCount(named.out)).toBe(1)
   })
 })
 
@@ -673,6 +700,196 @@ describe('a same-name group whose codes belong to two different employees is not
 // R1-S1 of the fixed-names PR. Failure caught: a runner that hard-codes (or loses) the export day instead of reading it from the sheet's name still
 // passes every other case here, and then records the wrong day in the import run and sends it to the chunk RPC (its app-wins protection and the statistics
 // window key on it). A second sheet date shows the day follows the sheet, for the run, the read-only probe and every chunk.
+// #503. The shipped report is written by gen_ship_report.py, which is stubbed here only where it would read the sheet or the database: the round's
+// export day and resolver counters are read from its own source, so these tests survive the next round's figures.
+describe('the rows the run held back reach the ship report (#503)', () => {
+  const GEN = join(SCRIPTS, 'gen_ship_report.py')
+  const GEN_DRIVER = [
+    'import hashlib, importlib.util, json, re, runpy, sys, types',
+    'from collections import Counter',
+    'sys.modules["openpyxl"] = types.SimpleNamespace(load_workbook=None)',
+    'gen, scripts, sheet, note = sys.argv[1:5]',
+    'sys.path.insert(0, scripts)',
+    'src = open(gen, encoding="utf-8").read()',
+    'counts = {k: int(v) for k, v in re.findall(r\'"(\\w+)": (\\d+)\', re.search(r"_apply_resolver = \\{(.*?)\\}", src, re.S).group(1))}',
+    'names_digest = re.search(r\'"unmatched_names": "([0-9a-f]+)"\', src).group(1)',
+    'real_sha256 = hashlib.sha256',
+    'marker = ("marker\\t%d" % counts["unmatched"]).encode()',
+    'hashlib.sha256 = lambda data=b"": types.SimpleNamespace(hexdigest=lambda: names_digest) if data == marker else real_sha256(data)',
+    'real_spec = importlib.util.spec_from_file_location',
+    'def stubbed_spec(name, location, *a, **k):',
+    '    spec = real_spec(name, location, *a, **k)',
+    '    if name == "reseed_parser":',
+    '        load = spec.loader.exec_module',
+    '        def exec_module(m):',
+    '            load(m)',
+    '            m.load_env = lambda: {"NEXT_PUBLIC_SUPABASE_URL": "http://stub", "SUPABASE_SERVICE_ROLE_KEY": "stub"}',
+    '            m.http_get_all = lambda url, key, path: []',
+    '            m.DetachmentResolver = lambda dets: types.SimpleNamespace(matched_exact=counts["exact"], matched_strip=counts["strip"], matched_alias=counts["alias"],',
+    '                matched_redirect=counts["redirect"], none_or_blank=counts["none"], unmatched=Counter(marker=counts["unmatched"]))',
+    '            m.load_rows = lambda resolver: []',
+    '            m.dedupe = lambda rows: ([], [], [], [])',
+    '        spec.loader.exec_module = exec_module',
+    '    return spec',
+    'importlib.util.spec_from_file_location = stubbed_spec',
+    'sys.argv = ["gen", "--sheet", sheet, "--note-file", note]',
+    'runpy.run_path(gen, run_name="__main__")',
+  ].join('\n')
+  const day = /^CAPTURED_FOR = "([0-9-]+)"/m.exec(readFileSync(GEN, 'utf8'))![1]
+  const held = () => [A(), row('80000', TAVOLO, ['90000'], 5), row('70000', 'Tavolo, Quenti', ['90000'], 6)]
+
+  it('the run saves them beside the report, the generator lists them, and refuses a missing, dry-run or other-sheet list', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reseed-held-'))
+    try {
+      const sheet = join(dir, `${day}-guards.xlsx`)
+      const note = join(dir, 'note.html')
+      const stem = `${day}-guard-roster-reseed-deliverable`
+      const report = join(dir, `${stem}.html`)
+      const list = join(dir, `${stem}-held-back.json`)
+      const dryList = join(dir, `${stem}-held-back-dryrun.json`)
+      writeFileSync(sheet, 'synthetic sheet bytes')
+      writeFileSync(note, '<p>synthetic note</p>')
+      const importRun = (apply: boolean) =>
+        run(held(), [[emp('90000', TAVOLO)]], apply, 1, [], [], false, 0, [], [], false, day, { sheet, today: day })
+      const generate = (): string => {
+        try {
+          execFileSync(PYTHON, ['-c', GEN_DRIVER, GEN, SCRIPTS, sheet, note], { encoding: 'utf8', stdio: 'pipe' })
+          return ''
+        } catch (e) {
+          return (e as { stderr: string }).stderr
+        }
+      }
+
+      // bug caught: a report that says "None" because nothing told it what the run held back
+      expect(generate()).toContain('REFUSED: the list of rows the apply held back is missing')
+      const dry = importRun(false)
+      expect(existsSync(list)).toBe(false)
+      expect(JSON.parse(readFileSync(dryList, 'utf8'))).toMatchObject({ sheet: `${day}-guards.xlsx`, applied: false })
+      expect(dry.out).toContain(dryList)
+      expect(generate()).toContain('is missing')
+      copyFileSync(dryList, list) // a renamed dry-run list is still a dry run
+      expect(generate()).toContain('REFUSED: the list of rows the apply held back is from a dry run')
+      expect(existsSync(report)).toBe(false)
+
+      const applied = importRun(true)
+      expect(applied.out).toContain(list)
+      expect(applied.out).not.toContain('Tavolo')
+      expect(generate()).toBe('')
+      const html = readFileSync(report, 'utf8')
+      expect(html).toContain('2 row(s) held back: rows of the sheet name the same previous code')
+      expect(html).toContain('<td>80000</td><td>Tavolo, Quenti V.</td>')
+      expect(html).toContain('<td>70000</td><td>Tavolo, Quenti</td>')
+      // bug caught: the run summary HR reads first saying 0 held back above a section that lists two
+      expect(html).toContain('Held back (shared previous code)</div><div class="val">2</div>')
+      expect(html).toContain('Held back (same name, see reason)</div><div class="val">0</div>')
+
+      // bug caught: another export of the same day reported with this run's rows
+      rmSync(report)
+      writeFileSync(sheet, 'another export of the same day')
+      expect(generate()).toContain('REFUSED: the list of rows the apply held back was saved for another sheet')
+      writeFileSync(list, '{"sheet": ')
+      expect(generate()).toContain('REFUSED: cannot read the list of rows the apply held back')
+      expect(existsSync(report)).toBe(false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  // bug caught: the earlier apply's list could be neither removed nor rewritten after the chunks had gone, so the report generator took it for this run's
+  it('an apply that cannot remove the earlier list is refused before anything is sent; a dry run is not', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reseed-held-'))
+    try {
+      const sheet = join(dir, `${day}-guards.xlsx`)
+      const list = join(dir, `${day}-guard-roster-reseed-deliverable-held-back.json`)
+      writeFileSync(sheet, 'synthetic sheet bytes')
+      const importRun = (apply: boolean, expectCode = 0) =>
+        run(held(), [[emp('90000', TAVOLO)]], apply, 1, [], [], false, expectCode, [], [], false, day, { sheet, today: day })
+      importRun(true)
+      const earlier = readFileSync(list, 'utf8')
+      chmodSync(dir, 0o500)
+      const refused = importRun(true, 2)
+      expect(refused.calls.rpc).toEqual([])
+      expect(refused.calls.run_days).toEqual([])
+      expect(refused.calls.sweep).toEqual([])
+      expect(refused.err).toContain('REFUSED: cannot remove the earlier held-back list')
+      expect(refused.err).toContain(list)
+      expect(readFileSync(list, 'utf8')).toBe(earlier)
+      expect(importRun(false).calls.rpc.length).toBeGreaterThan(0)
+    } finally {
+      chmodSync(dir, 0o700)
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  // bug caught: an apply the database refuses sends nothing, yet the last apply's list (the only record of what it held back) is gone;
+  // and the other way round, the old list coming back after a chunk was sent, so the report takes it for this run's
+  it('an apply whose run does not open keeps the earlier list; one that cannot delete it sends nothing; one that stopped later does not bring it back', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reseed-held-'))
+    try {
+      const sheet = join(dir, `${day}-guards.xlsx`)
+      const name = `${day}-guard-roster-reseed-deliverable-held-back.json`
+      const list = join(dir, name)
+      const lists = () => readdirSync(dir).filter((f) => f.includes('held-back'))
+      writeFileSync(sheet, 'synthetic sheet bytes')
+      const importRun = (stopAt?: 'open' | 'lock' | 'send') =>
+        run(held(), [[emp('90000', TAVOLO)]], true, 1, [], [], false, stopAt ? 1 : 0, [], [], false, day, { sheet, today: day, stop_at: stopAt })
+      importRun()
+      const earlier = readFileSync(list, 'utf8')
+
+      expect(importRun('open').calls.rpc).toEqual([])
+      expect(lists()).toEqual([name])
+      expect(readFileSync(list, 'utf8')).toBe(earlier)
+
+      // the folder is locked between the check and the deletion: nothing may be sent while that list is still there
+      const locked = importRun('lock')
+      chmodSync(dir, 0o700)
+      expect(locked.calls.rpc).toEqual([])
+      expect(locked.err).toContain('the earlier held-back list could not be deleted')
+      expect(readFileSync(list, 'utf8')).toBe(earlier)
+
+      expect(importRun('send').calls.rpc).toHaveLength(1)
+      expect(lists()).toEqual([])
+    } finally {
+      chmodSync(dir, 0o700)
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  // bug caught: the export replaced at the same path mid-run and the list saved under the replacement's digest, so the other sheet's report accepts these rows
+  it('a sheet replaced during the run publishes no list; one replaced while it is read is refused before anything is sent', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reseed-held-'))
+    try {
+      const sheet = join(dir, `${day}-guards.xlsx`)
+      const importRun = (at: string, expectCode = 0) => {
+        writeFileSync(sheet, 'synthetic sheet bytes')
+        return run(held(), [[emp('90000', TAVOLO)]], true, 1, [], [], false, expectCode, [], [], false, day, { sheet, today: day, replace_sheet: at })
+      }
+      const during = importRun('send')
+      expect(during.calls.rpc).toEqual([['10000']])
+      expect(during.calls.sweep).toHaveLength(1)
+      expect(during.out).toContain('HELD-BACK LIST NOT SAVED (the sheet was replaced or removed during the run)')
+      expect(readdirSync(dir).filter((f) => f.includes('held-back'))).toEqual([])
+
+      const whileRead = importRun('parse', 2)
+      expect(whileRead.calls.rpc).toEqual([])
+      expect(whileRead.calls.probe).toBe(0)
+      expect(whileRead.calls.run_days).toEqual([])
+      expect(whileRead.err).toContain('REFUSED: the sheet was replaced or removed while it was being read')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  // bug caught: a full disk or an unwritable folder at the very end aborting a finished live import (the run then closes as failed), or passing silently
+  it('a list that cannot be written is reported and the import still completes', () => {
+    const r = run(held(), [[emp('90000', TAVOLO)]], true)
+    expect(r.calls.rpc).toEqual([['10000']])
+    expect(r.calls.sweep).toHaveLength(1)
+    expect(r.out).toContain('HELD-BACK LIST NOT SAVED')
+    expect(r.out).not.toContain('Tavolo')
+  })
+})
+
 describe('the runner forwards the sheet\'s own export day', () => {
   it.each(['2026-12-15', '2026-12-10'])('an apply of the %s sheet records that day on the run and on every chunk call', (day) => {
     const r = run([A(), R()], [[]], true, 1, [], [], false, 0, [], [], false, day)

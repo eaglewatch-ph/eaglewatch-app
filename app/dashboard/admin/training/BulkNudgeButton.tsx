@@ -19,6 +19,9 @@ import { Bell, Check } from 'lucide-react'
 import type { BulkNudgeResult } from './dashboard/nudge-actions'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
+import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
+import { actionFailureText, maybeDoneText } from '@/lib/ui/failure-text'
+import { isNextRedirect } from '@/lib/offline/queue-handlers'
 
 export default function BulkNudgeButton({
   guardCount, run, label, title,
@@ -35,7 +38,16 @@ export default function BulkNudgeButton({
 
   const go = async () => {
     setPhase('sending')
-    const r = await run()
+    let r: Awaited<ReturnType<typeof run>>
+    try {
+      r = await run()
+    } catch (e) {
+      if (isNextRedirect(e)) return
+      addBreadcrumbLazy('action.rejected', 'training:bulk-nudge')
+      setPhase('error')
+      setMessage(actionFailureText(e, maybeDoneText('Nudge', 'sent')))
+      return
+    }
     if (!r.ok) {
       setPhase('error')
       setMessage(r.error)

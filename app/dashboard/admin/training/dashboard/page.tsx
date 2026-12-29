@@ -6,7 +6,11 @@ import BulkInviteDialog from './BulkInviteDialog'
 import TrainingCoveragePanel from './TrainingCoveragePanel'
 import InviteFunnelStat from './InviteFunnelStat'
 import { getRequestNow } from '@/lib/datetime/request-now'
-import { getAdminAccess, canEditSection } from '@/lib/admin-rbac/access'
+import { getAdminAccess, canEditSection, canViewSection } from '@/lib/admin-rbac/access'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { isNextRedirect } from '@/lib/offline/queue-handlers'
+import { WIDE_PAGE } from '@/lib/ui/page-width'
+import { cn } from '@/lib/utils'
 
 export const metadata = { title: 'Training Dashboard' }
 
@@ -31,29 +35,46 @@ export default async function TrainingHrDashboardPage({
   // server-derived row states and the client-derived KPI cards can't disagree.
   const now = new Date(getRequestNow())
   // Layout gate (requireAdminSection('training')) already applied by the parent layout.
-  const [{ rows, noRequiredCurriculum, modules }, candidates, coverage, access] = await Promise.all([
-    loadTrainingDashboard({ scopeDetachmentIds: null, detachmentId, now }),
-    getBulkInviteCandidates(),
-    loadTrainingCoverage(),
+  // Each read fails on its own: a lost one is said in its own place and the rest of the page still shows.
+  const [list, candidates, coverage, access] = await Promise.all([
+    loadTrainingDashboard({ scopeDetachmentIds: null, detachmentId, now }).catch((error: unknown) => {
+      if (isNextRedirect(error)) throw error
+      console.error('[training-dashboard] the training list did not load', { error })
+      return null
+    }),
+    getBulkInviteCandidates().catch((error: unknown) => {
+      if (isNextRedirect(error)) throw error
+      console.error('[training-dashboard] the invite candidates did not load', { error })
+      return null
+    }),
+    loadTrainingCoverage().catch((error: unknown) => {
+      if (isNextRedirect(error)) throw error
+      console.error('[training-dashboard] the training coverage did not load', { error })
+      return null
+    }),
     getAdminAccess(),
   ])
+  const canEdit = canEditSection(access, 'training')
   return (
-    <div className="p-4 md:p-6">
+    <div className={cn(WIDE_PAGE, 'py-6 space-y-6')}>
       <TrainingDashboardClient
-        rows={rows}
+        rows={list?.rows ?? []}
+        loadFailed={!list}
         nowIso={now.toISOString()}
-        noRequiredCurriculum={noRequiredCurriculum}
-        modules={modules}
+        noRequiredCurriculum={list?.noRequiredCurriculum}
+        modules={list?.modules ?? []}
         initialDetachment={detachmentId}
         isAdminSurface
-        canEdit={canEditSection(access, 'training')}
-        bulkInviteSlot={
+        canEdit={canEdit}
+        links={{ employees: canViewSection(access, 'human-resources'), detachments: canViewSection(access, 'clients') }}
+        introSlot={
           <>
-            <InviteFunnelStat key="invite-funnel" />
-            {canEditSection(access, 'training') && <BulkInviteDialog key="bulk-invite" initial={candidates} />}
+            <InviteFunnelStat />
+            {canEdit && !candidates && <LoadFailedAlert what="the people to invite" />}
           </>
         }
-        coverageSlot={<TrainingCoveragePanel key="coverage" data={coverage} />}
+        bulkInviteSlot={canEdit && candidates ? <BulkInviteDialog initial={candidates} /> : undefined}
+        coverageSlot={coverage ? <TrainingCoveragePanel data={coverage} /> : <LoadFailedAlert what="the training coverage" />}
         exportParams={{ scope: null, detachmentId }}
       />
     </div>

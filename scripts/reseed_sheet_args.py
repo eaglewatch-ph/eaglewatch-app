@@ -16,6 +16,8 @@ Every script that reads a sheet imports from here, so the rule lives in one plac
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -130,6 +132,56 @@ def report_path(report_dir_arg, sheet: Path, name: str) -> Path:
         _die(f"Report file is a symlink ({out}): refusing to write through it - remove it or pick "
              "another --report-dir.")
     return out
+
+
+def held_back_path(report: Path, applied: bool) -> Path:
+    """Where an import run's held-back rows are saved: beside the round's report, named from its stem."""
+    return report.with_name(f"{report.stem}-held-back{'' if applied else '-dryrun'}.json")
+
+
+class SheetChanged(Exception):
+    """The sheet on disk is no longer the file the rows were read from."""
+
+
+def sheet_digest(sheet: Path) -> str | None:
+    """sha256 of the sheet as it is on disk now; None when it cannot be read."""
+    try:
+        return hashlib.sha256(sheet.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def write_held_back(report: Path, sheet: Path, digest: str | None, applied: bool, rows: list) -> Path:
+    """Save the rows the import held back (#503), for the ship report. It carries names, so it lives beside the report.
+    `digest` is the sheet's sha256 from before its rows were read: SheetChanged, and no list, when the file is no longer that one."""
+    out = held_back_path(report, applied)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.unlink(missing_ok=True)  # an older run's list must not outlive a write error; a planted link goes, not its target
+    if sheet_digest(sheet) != digest:
+        raise SheetChanged("the sheet was replaced or removed during the run")
+    out.write_text(json.dumps({"sheet": sheet.name, "sha256": digest, "applied": applied, "rows": rows},
+                              ensure_ascii=False, indent=1), encoding="utf-8")
+    return out
+
+
+def read_held_back(report: Path, sheet: Path) -> list:
+    """The rows the --apply run of exactly this sheet held back. ValueError (no names in it) when the saved list cannot say that."""
+    src = held_back_path(report, True)
+    what = "the list of rows the apply held back"
+    if not src.is_file():
+        raise ValueError(f"{what} is missing ({src}): reseed_run_chunked.py --apply saves it; pass the same --report-dir to both")
+    try:
+        data = json.loads(src.read_text(encoding="utf-8"))
+        rows, applied, digest = data["rows"], data["applied"], data["sha256"]
+        if not isinstance(rows, list) or not all(isinstance(d, dict) for d in rows):
+            raise TypeError("rows")
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise ValueError(f"cannot read {what} ({src}): {type(e).__name__}") from None
+    if applied is not True:
+        raise ValueError(f"{what} is from a dry run ({src})")
+    if digest != hashlib.sha256(sheet.read_bytes()).hexdigest():
+        raise ValueError(f"{what} was saved for another sheet ({src}), not {sheet.name}")
+    return rows
 
 
 def resolve_paths(sheet_arg, report_dir_arg, report_name: str) -> tuple[Path, Path]:

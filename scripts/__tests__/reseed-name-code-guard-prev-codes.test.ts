@@ -5,7 +5,8 @@
 // Python stdlib only; no network, no Supabase.
 import { describe, it, expect } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const SCRIPTS = join(__dirname, '..')
@@ -130,6 +131,46 @@ describe('parser drop_name_code_conflicts_from_db', () => {
         .pop() as string,
     )
 
+  // bug caught (#503): the parser's own dry run judged the sheet as one snapshot, so its HTML showed none of the rows the chunked import holds back
+  it('its own dry-run report lists the rows the chunked import holds back', () => {
+    const MAIN = [
+      'import importlib.util, io, contextlib, json, sys, types',
+      'from collections import Counter',
+      'sys.modules["openpyxl"] = types.SimpleNamespace(load_workbook=None)',
+      'spec = importlib.util.spec_from_file_location("parser_under_test", sys.argv[1])',
+      'p = importlib.util.module_from_spec(spec)',
+      'spec.loader.exec_module(p)',
+      'rows = json.loads(sys.argv[3])',
+      'p.load_env = lambda: {"NEXT_PUBLIC_SUPABASE_URL": "http://stub", "SUPABASE_SERVICE_ROLE_KEY": "stub"}',
+      'p.http_get_all = lambda url, key, path: []',
+      'p.http_get = lambda url, key, path: [{"guard_code": "90000", "full_name": "Tavolo, Quenti V."}] if "offset=0" in path else []',
+      'p.DetachmentResolver = lambda dets: types.SimpleNamespace(matched_exact=0, matched_strip=0, matched_alias=0, matched_redirect=0, none_or_blank=0, unmatched=Counter())',
+      'p.load_rows = lambda resolver: rows',
+      'p.dedupe = lambda raw: (raw, [], [], [])',
+      'p.drop_codeless_shadow_rows = lambda rows: []',
+      'p.suppress_app_reassigned_detachments = lambda rows, url, key: []',
+      'p.suppress_stale_exit_dates = lambda rows, url, key: []',
+      'p.list_unconfirmed_alias_moves = lambda rows, dets, url, key: []',
+      'p._row_to_json = lambda row: row',
+      'p.call_rpc = lambda url, key, payload, apply, export_day=None: {}',
+      'sys.argv = ["parser", "--sheet", sys.argv[2]]',
+      'with contextlib.redirect_stdout(io.StringIO()):',
+      '    code = p.main()',
+      'assert code == 0',
+    ].join('\n')
+    const dir = mkdtempSync(join(tmpdir(), 'reseed-parser-'))
+    try {
+      const sheet = join(dir, '2026-12-15-guards.xlsx')
+      writeFileSync(sheet, 'synthetic sheet bytes')
+      const rows = ['80000', '70000'].map((guard_code) => row({ guard_code, name: TAVOLO, prev_codes: ['90000'] }))
+      execFileSync(PYTHON, ['-c', MAIN, join(SCRIPTS, parser), sheet, JSON.stringify(rows)], { encoding: 'utf8' })
+      const html = readFileSync(join(dir, '2026-12-15-guard-roster-reseed-deliverable-dryrun.html'), 'utf8')
+      expect(html).toContain('2 row(s) held back: rows of the sheet name the same previous code')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('prints that a prev-code drop matched through the Previous Guard Code', () => {
     const r = wrap([{ guard_code: '14600', full_name: TAVOLO }])
     expect(r.kept).toBe(0)
@@ -244,10 +285,10 @@ describe('drop_chunked_name_code_conflicts simulates the chunked run (#1828)', (
     expect(r.dropped).toEqual([])
   })
 
-  it('a code bump: P (14600, prev 14000 held by the same person) re-codes the employee, so Q is no longer matched through 14000', () => {
+  it('a code bump: P (14600, prev 14000 held by the same person) re-codes the employee, and Q naming 14000 is still judged against them (#504)', () => {
     const r = runChunks([P({ prev_codes: ['14000'] }), Q({ prev_codes: ['14000'] })], { '14000': TAVOLO }, 1)
-    expect(r.dropped).toEqual([])
-    expect(r.kept).toEqual(['14600', '20001'])
+    expect(r.kept).toEqual(['14600'])
+    expect(r.dropped.map((d) => [d.guard_code, d.matched_by, d.matched_code])).toEqual([['20001', 'prev_code', '14000']])
   })
 
   it('the same bump: Q reaching the NEW code 14600 through its previous code is dropped prev_code_sheet', () => {
@@ -275,10 +316,11 @@ describe('drop_chunked_name_code_conflicts simulates the chunked run (#1828)', (
     // Two kept rows fill chunk 1, so Q and Q2 are judged against the index AFTER that chunk's effects.
     const fill = [P({ guard_code: '30000', name: 'Gamma, Three' }), P({ guard_code: '40000', name: 'Delta, Four' })]
     const r = runChunks([a, b, ...fill, q, q2], { '90000': TAVOLO }, 2)
-    expect(r.kept).toEqual(['30000', '40000', '20001'])
+    expect(r.kept).toEqual(['30000', '40000'])
     expect(r.dropped.map((d) => [d.guard_code, d.matched_by, d.matched_code])).toEqual([
       ['80000', 'prev_code_shared', '90000'],
       ['70000', 'prev_code_shared', '90000'],
+      ['20001', 'prev_code_sheet', '80000'], // the code a held-back row would have given, and another person's name
       ['20002', 'prev_code', '90000'],
     ])
     expect(r.dropped[0]).toMatchObject({ sheet_name: TAVOLO, db_name: TAVOLO, status: 'on_duty' })
@@ -295,6 +337,77 @@ describe('drop_chunked_name_code_conflicts simulates the chunked run (#1828)', (
       ['70000', 'prev_code_shared'],
       ['60000', 'prev_code_shared'],
     ])
+  })
+
+  // bug caught (#504): the pair held back only when both rows sat in one chunk; in different chunks the first re-coded the employee and the second,
+  // finding nobody under that previous code, was sent and updated the same employee by name or inserted a second one
+  it('two rows naming one previous code are both held back wherever they sit, for every chunk size (#504)', () => {
+    const [a, b] = ['80000', '70000'].map((code) => P({ guard_code: code, prev_codes: ['90000'] }))
+    const fill = P({ guard_code: '30000', name: 'Gamma, Three' })
+    for (const chunk of [1, 2, 1000]) {
+      const r = runChunks([a, fill, b], { '90000': TAVOLO }, chunk)
+      expect(r.kept).toEqual(['30000'])
+      expect(r.dropped.map((d) => [d.guard_code, d.matched_by, d.matched_code])).toEqual([
+        ['80000', 'prev_code_shared', '90000'],
+        ['70000', 'prev_code_shared', '90000'],
+      ])
+    }
+    // the same for an employee an earlier chunk of this sheet inserts
+    const [c, d] = ['20001', '20002'].map((code) => P({ guard_code: code, prev_codes: ['14600'] }))
+    const r = runChunks([P(), c, fill, d], {}, 1)
+    expect(r.kept).toEqual(['14600', '30000'])
+    expect(r.dropped.map((x) => [x.guard_code, x.matched_by])).toEqual([
+      ['20001', 'prev_code_shared'],
+      ['20002', 'prev_code_shared'],
+    ])
+  })
+
+  // bug caught: holding a row back also removes the code it would have given the guard, so a row naming THAT code finds nobody and is
+  // inserted as a second employee
+  it('a row that chains onto a held-back row is held back too, transitively, for every row order and chunk size', () => {
+    const akin = 'Tavolo, Quenti'
+    const a = P({ guard_code: '80000', name: akin, prev_codes: ['90000'] })
+    const chained = P({ guard_code: '70000', name: akin, prev_codes: ['80000'] })
+    const b = P({ guard_code: '60000', prev_codes: ['90000'] })
+    const further = P({ guard_code: '50000', name: akin, prev_codes: ['70000'] })
+    const stranger = Q({ prev_codes: ['80000'] })
+    for (const rows of [[a, chained, b], [chained, a, b], [further, stranger, chained, a, b]]) {
+      for (const chunk of [1, 2, 1000]) {
+        const r = runChunks(rows, { '90000': TAVOLO }, chunk)
+        expect(r.kept).toEqual([])
+        expect(r.dropped.map((d) => [d.guard_code, d.matched_by, d.matched_code]).sort()).toEqual(
+          rows
+            .map((row) => [row.guard_code, row === stranger ? 'prev_code_sheet' : 'prev_code_shared', (row.prev_codes as string[])[0]])
+            .sort(),
+        )
+      }
+    }
+  })
+
+  // bug caught (#504): a row naming a code an earlier chunk re-coded away is sent unchecked when its name is another person's
+  it('a later row naming a re-coded-away code under an unrelated name is dropped as prev_code, the first row is still sent (#504)', () => {
+    for (const chunk of [1, 1000]) {
+      const r = runChunks([P({ guard_code: '80000', prev_codes: ['90000'] }), Q({ prev_codes: ['90000'] })], { '90000': TAVOLO }, chunk)
+      expect(r.kept).toEqual(['80000'])
+      expect(r.dropped).toHaveLength(1)
+      expect(r.dropped[0]).toMatchObject({ guard_code: '20001', matched_by: 'prev_code', matched_code: '90000', db_name: TAVOLO })
+    }
+  })
+
+  // bugs caught: remembering re-coded codes holds back (or drops) a legitimate row: the new holder of the old code, a row matched by its own code, two
+  // rows about two employees, or a chain where the second row names the code the first one gave the guard (holding it would leave the other to insert)
+  it('no false hold after a re-code: new holder, direct match, two different previous codes, a chain (#504)', () => {
+    const bump = P({ guard_code: '80000', prev_codes: ['90000'] })
+    const db = { '90000': TAVOLO, '14000': 'Delta, Four', '50000': 'Gamma, Three' }
+    const newHolder = Q({ guard_code: '90000', prev_codes: [] })
+    const direct = P({ guard_code: '14000', name: 'Delta, Four', prev_codes: ['90000'] })
+    const other = P({ guard_code: '60000', name: 'Gamma, Three', prev_codes: ['50000'] })
+    const chain = P({ guard_code: '70000', prev_codes: ['80000'] })
+    for (const later of [newHolder, direct, other, chain]) {
+      const r = runChunks([bump, later], db, 1)
+      expect(r.dropped).toEqual([])
+      expect(r.kept).toEqual(['80000', later.guard_code])
+    }
   })
 
   it('a sheet holder re-coded in the simulation keeps its DB name (the RPC writes no full_name)', () => {

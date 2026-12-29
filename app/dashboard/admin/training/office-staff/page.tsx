@@ -2,6 +2,10 @@ import Link from 'next/link'
 import { loadTrainingDashboard } from '@/lib/training/dashboard-loader'
 import TrainingDashboardClient from '../dashboard/TrainingDashboardClient'
 import { getRequestNow } from '@/lib/datetime/request-now'
+import { getAdminAccess, canViewSection } from '@/lib/admin-rbac/access'
+import { isNextRedirect } from '@/lib/offline/queue-handlers'
+import { WIDE_PAGE } from '@/lib/ui/page-width'
+import { cn } from '@/lib/utils'
 
 export const metadata = { title: 'Office Staff Training' }
 
@@ -31,44 +35,54 @@ export default async function OfficeStaffTrainingPage() {
   // server-derived row states and the client-derived KPI cards can't disagree.
   const now = new Date(getRequestNow())
   // Layout gate (requireAdminSection('training')) already applied by the parent layout.
-  const { rows, noRequiredCurriculum, modules } =
-    await loadTrainingDashboard({
+  const [list, access] = await Promise.all([
+    loadTrainingDashboard({
       scopeDetachmentIds: null,
       // Office records carry no detachment, so there is nothing to filter by —
       // the lens deliberately offers no detachment picker.
       detachmentId: null,
       audience: 'office',
       now,
-    })
+    }).catch((error: unknown) => {
+      if (isNextRedirect(error)) throw error
+      console.error('[office-staff-training] the training list did not load', { error })
+      return null
+    }),
+    getAdminAccess(),
+  ])
   return (
-    <div className="p-4 md:p-6">
-      <p className="mb-4 text-sm text-slate-600">
-        Admin and manager accounts get a training profile automatically and are enrolled in{' '}
-        <span className="font-medium">every active track</span>, so they can take any course
-        themselves. They are listed here rather than on the{' '}
-        {/* tap-ok: inline prose link mid-sentence — 44px would break the paragraph */}
-        <Link href="/dashboard/admin/training/dashboard" className="font-medium text-indigo-600 hover:underline">
-          Onboarding
-        </Link>{' '}
-        roster, which measures guard compliance. Automated nudges never target them.{' '}
-        Their certificate renewals are split out the same way —{' '}
-        {/* tap-ok: inline prose link mid-sentence — 44px would break the paragraph */}
-        <Link href="/dashboard/admin/training/refreshers?audience=office" className="font-medium text-indigo-600 hover:underline">
-          office refreshers
-        </Link>{' '}and{' '}
-        {/* tap-ok: inline prose link mid-sentence — 44px would break the paragraph */}
-        <Link href="/dashboard/admin/training/analytics?audience=office" className="font-medium text-indigo-600 hover:underline">
-          office analytics
-        </Link>.
-      </p>
+    <div className={cn(WIDE_PAGE, 'py-6 space-y-6')}>
       <TrainingDashboardClient
-        rows={rows}
+        rows={list?.rows ?? []}
+        loadFailed={!list}
         nowIso={now.toISOString()}
-        noRequiredCurriculum={noRequiredCurriculum}
-        modules={modules}
+        noRequiredCurriculum={list?.noRequiredCurriculum}
+        modules={list?.modules ?? []}
         initialDetachment={null}
         isAdminSurface
         audience="office"
+        links={{ employees: canViewSection(access, 'human-resources'), detachments: false }}
+        introSlot={
+          <p className="text-sm text-muted-foreground">
+            Admin and manager accounts get a training profile automatically and are enrolled in{' '}
+            <span className="font-medium">every active track</span>, so they can take any course
+            themselves. They are listed here rather than on the{' '}
+            {/* tap-ok: inline prose link mid-sentence — 44px would break the paragraph */}
+            <Link href="/dashboard/admin/training/dashboard" className="font-medium text-link hover:underline">
+              Onboarding
+            </Link>{' '}
+            roster, which measures guard compliance. Automated nudges never target them.{' '}
+            Their certificate renewals are split out the same way —{' '}
+            {/* tap-ok: inline prose link mid-sentence — 44px would break the paragraph */}
+            <Link href="/dashboard/admin/training/refreshers?audience=office" className="font-medium text-link hover:underline">
+              office refreshers
+            </Link>{' '}and{' '}
+            {/* tap-ok: inline prose link mid-sentence — 44px would break the paragraph */}
+            <Link href="/dashboard/admin/training/analytics?audience=office" className="font-medium text-link hover:underline">
+              office analytics
+            </Link>.
+          </p>
+        }
         exportParams={{ scope: null, detachmentId: null, audience: 'office' }}
       />
     </div>

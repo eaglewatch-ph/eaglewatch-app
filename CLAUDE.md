@@ -12,7 +12,7 @@ Read linked rules before non-trivial work; write details in `docs/agent-guide/`.
 
 ## Public repo rules
 
-This tree is published. `docs/` is an allowlist enforced by `npm run lint:pii` (machine files a script, test or workflow reads, plus `docs/agent-guide/`). Plans, specs, ship reports, audits, investigation SQL, incident narratives, payroll disputes and prod data pulls never go in it (private archive or `~/claude-notes`). No real personal data anywhere: synthetic fixtures only. A new binary (image, font, PDF, sheet) needs a sha256 entry in `scripts/lib/public-asset-allowlist.json` (`npm run lint:pii:hashes`). Commits here use the owner's GitHub noreply identity.
+This tree is published. `docs/` is an allowlist enforced by `npm run lint:pii` (machine files a script, test or workflow reads, plus `docs/agent-guide/` + `docs/guides/`). Plans, specs, ship reports, audits, investigation SQL, incident narratives, payroll disputes and prod data pulls never go in it (private archive or `~/claude-notes`). No real personal data anywhere: synthetic fixtures only. A new binary (image, font, PDF, sheet) needs a sha256 entry in `scripts/lib/public-asset-allowlist.json` (`npm run lint:pii:hashes`). Commits here use the owner's GitHub noreply identity.
 
 ## Architecture invariants
 

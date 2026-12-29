@@ -141,6 +141,21 @@ describe('TiersEditor', () => {
     expect(save.mock.calls[1][0].expectedVersion).toBe(7)
   })
 
+  // The failure caught (#498): the save went in but its re-read did not come back, and the heading still said the old version was "In use".
+  it('after this form saves version 4, a read that does not come back shows Version 4, not Version 3', async () => {
+    save.mockReset()
+    save.mockResolvedValue({ ok: true, data: { version: 4 } })
+    const row = { version: 3, effective_from: '2027-01-01', effective_to: null, threshold: 5, amount: 1000, per_guard_addl: 100 }
+    const { rerender } = render(<TiersEditor current={[row]} currentVersion={3} today="2027-02-01" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Save as new version' }))
+    fireEvent.click(await dialogBtn('Save new version'))
+    await waitFor(() => expect(screen.getByText('Saved as version 4.')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save as new version' })).not.toHaveAttribute('aria-disabled'))
+    rerender(<TiersEditor current={null} currentVersion={null} today="2027-02-01" />)
+    expect(screen.getByRole('heading', { name: /Version 4/ })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /Version 3/ })).not.toBeInTheDocument()
+  })
+
   // The failure caught: a re-read that did not come back after a refused save took the editor away, with the typed tiers and the message.
   it('a tiers read that does not come back keeps the typed draft and the message of the refused save', async () => {
     save.mockReset()

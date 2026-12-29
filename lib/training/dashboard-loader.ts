@@ -2,8 +2,8 @@
 import 'server-only'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
-import { selectInChunks, IN_CHUNK_SIZE } from '@/lib/supabase/chunked-in'
-import { getTrainingDashboardSettings } from '@/lib/training/settings'
+import { selectAllInChunks, IN_CHUNK_SIZE } from '@/lib/supabase/chunked-in'
+import { getTrainingDashboardSettingsStrict } from '@/lib/training/settings'
 import { deriveTrainingState, daysStuck, buildTrainingDashboardMetrics, matchesAudience, type TrainingAudience, type TrainingState } from '@/lib/training/dashboard-state'
 import { isFixturePosition } from '@/lib/employees'
 import {
@@ -91,7 +91,7 @@ export async function loadTrainingDashboard(args: LoadArgs): Promise<LoadResult>
   // the surface must show an honest empty-state instead of a misleading
   // "everyone 100% complete" roster.
   const [settings, noRequiredCurriculum] = await Promise.all([
-    getTrainingDashboardSettings(admin),
+    getTrainingDashboardSettingsStrict(admin),
     noPublishedRequiredModule(admin),
   ])
 
@@ -119,14 +119,15 @@ export async function loadTrainingDashboard(args: LoadArgs): Promise<LoadResult>
   // per enrollment ever created, so it grows unbounded over time and would
   // eventually trip the PostgREST URL-length truncation documented in
   // CLAUDE.md (never 100+ UUIDs in .in()).
-  const [{ data: curricula }, emps] = await Promise.all([
+  const [curricula, emps] = await Promise.all([
     (admin as any).from('training_curricula').select('id, name'),
-    selectInChunks<any>(employeeIds, (chunk) => (admin as any)
+    selectAllInChunks<any>([...new Set(employeeIds)], (chunk) => (admin as any)
       .from('employees')
       .select('id, guard_code, full_name, status, position, start_date, detachments!detachment_id(name)')
       .in('id', chunk)),
   ])
-  const currNameById = new Map<string, string>((curricula ?? []).map((c: any) => [c.id, c.name]))
+  assertRead(curricula, 'curriculum names')
+  const currNameById = new Map<string, string>((curricula.data ?? []).map((c: any) => [c.id, c.name]))
   const empById = new Map(emps.map((e) => [e.id, e]))
 
   let baseRows: Omit<TrainingDashboardRow, 'moduleProgress'>[] = view.map((v) => {
@@ -236,7 +237,7 @@ export async function loadTrainingDashboard(args: LoadArgs): Promise<LoadResult>
   // Metrics reflect every active filter (including the module chip), matching
   // the Refreshers lens where the KPI strip tracks the filtered view.
   const metrics = buildTrainingDashboardMetrics(
-    rows.map((r) => ({ state: r.state, enrollmentStatus: r.enrollmentStatus, completedAt: r.completedAt, overallPct: r.overallPct })),
+    rows.map((r) => ({ employeeId: r.employeeId, state: r.state, enrollmentStatus: r.enrollmentStatus, completedAt: r.completedAt, overallPct: r.overallPct })),
     now,
     args.audience ?? 'guards',
   )
@@ -277,7 +278,7 @@ async function loadModuleProgress(
   // Mirrors the view's `req_mod` CTE: published + required, active curriculum.
   // The curriculum-active check is implicit — `curriculumIds` come from
   // enrollment rows the view already filtered through `training_curricula.active`.
-  const moduleRows = await selectInChunks<any>(curriculumIds, (chunk) => admin
+  const moduleRows = await selectAllInChunks<any>(curriculumIds, (chunk) => admin
     .from('training_modules')
     .select('id, curriculum_id, title, position')
     .in('curriculum_id', chunk)
@@ -303,11 +304,11 @@ async function loadModuleProgress(
   // `moduleIds` simply miss the lookup maps below and are ignored, which is the
   // same thing the view's joins do.
   const [lessons, exams, progress, acks, passes] = await Promise.all([
-    selectInChunks<any>(moduleIds, (chunk) => admin
+    selectAllInChunks<any>(moduleIds, (chunk) => admin
       .from('training_lessons')
       .select('id, module_id, type, ack_requires_signature')
       .in('module_id', chunk)),
-    selectInChunks<any>(moduleIds, (chunk) => admin
+    selectAllInChunks<any>(moduleIds, (chunk) => admin
       .from('training_exams').select('id, module_id').in('module_id', chunk)),
     fetchAllChunked<any>(employeeIds, (chunk) => admin
       .from('training_lesson_progress')
@@ -378,14 +379,21 @@ async function loadModuleProgress(
 async function noPublishedRequiredModule(
   admin = createAdminClient(),
 ): Promise<boolean> {
-  const { data: def } = await (admin as any)
+  const def = await (admin as any)
     .from('training_curricula').select('id').eq('is_default', true).eq('active', true).limit(1).maybeSingle()
-  if (!def) return true
-  const { count } = await (admin as any)
+  assertRead(def, 'default curriculum')
+  if (!def.data) return true
+  const required = await (admin as any)
     .from('training_modules')
     .select('id', { count: 'exact', head: true })
-    .eq('curriculum_id', def.id)
+    .eq('curriculum_id', def.data.id)
     .eq('status', 'published')
     .eq('is_required', true)
-  return (count ?? 0) === 0
+  assertRead(required, 'required module count')
+  return (required.count ?? 0) === 0
+}
+
+/** A read that did not load throws, never a wrong roster. An error-less status 0 reply is a network failure, not an empty result. */
+function assertRead(reply: { error?: unknown; status?: number }, what: string): void {
+  if (reply.error || reply.status === 0) throw new Error(`The training ${what} read did not load`, { cause: reply.error })
 }

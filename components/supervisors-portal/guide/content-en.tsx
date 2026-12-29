@@ -766,8 +766,8 @@ export const EN_SECTIONS: GuideSection[] = [
           <strong>Training</strong> shows your guards&rsquo; onboarding
           progress, grouped <strong>Overdue / stuck</strong>,{' '}
           <strong>Due soon</strong>, <strong>On track</strong>,{' '}
-          <strong>Complete</strong>, each with a progress bar (&ldquo;60% · 3/5
-          modules&rdquo;). The states are computed — you can&rsquo;t edit them.
+          <strong>Complete</strong> (folded until you tap <strong>Show</strong>),
+          each card with its progress (&ldquo;60% · 3/5 modules&rdquo;). The states are computed — you can&rsquo;t edit them.
           When a guard is overdue or due soon, the training team can{' '}
           <strong>Nudge</strong> from the admin side: the follow-up alert comes
           to the site&rsquo;s supervisors — you — rather than to the guard
@@ -775,7 +775,7 @@ export const EN_SECTIONS: GuideSection[] = [
         </p>
         <Fig src="training.png" narrow
           alt="The training compliance view"
-          caption="Your guards' onboarding progress: overdue and due-soon guards first, each with a progress bar." />
+          caption="Your guards' onboarding progress: overdue and due-soon guards first, each with their progress." />
       </>
     ),
   },

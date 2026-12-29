@@ -797,8 +797,9 @@ export const TL_SECTIONS: GuideSection[] = [
           Ang <strong>Training</strong> ang onboarding progress ng mga guards
           mo, naka-grupo sa <strong>Overdue / stuck</strong>,{' '}
           <strong>Due soon</strong>, <strong>On track</strong>,{' '}
-          <strong>Complete</strong>, bawat isa may progress bar (&ldquo;60% ·
-          3/5 modules&rdquo;). Computed ang mga state — hindi mo sila
+          <strong>Complete</strong> (nakatiklop hanggang i-tap ang{' '}
+          <strong>Show</strong>), bawat card may progress (&ldquo;60% · 3/5
+          modules&rdquo;). Computed ang mga state — hindi mo sila
           mae-edit. Kapag overdue o due soon ang isang guard, puwedeng mag-
           <strong>Nudge</strong> ang training team mula sa admin side: sa mga
           supervisor ng site — ikaw — dumarating ang follow-up alert, hindi
@@ -806,7 +807,7 @@ export const TL_SECTIONS: GuideSection[] = [
         </p>
         <Fig src="training.png" narrow
           alt="Ang training compliance view"
-          caption="Ang onboarding progress ng mga guards mo: nauuna ang overdue at due-soon, bawat isa may progress bar." />
+          caption="Ang onboarding progress ng mga guards mo: nauuna ang overdue at due-soon, bawat isa may progress." />
       </>
     ),
   },

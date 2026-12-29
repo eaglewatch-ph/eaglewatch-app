@@ -7,10 +7,12 @@
 --   1. storage_ref_candidates (20261019121900, md5 77a06ad4f08bcb045e64285401a56540): a branch before the bare-key fallback,
 --      ^(?:https?://[^/]+)?/media/(photos|videos)/(.+)$ -> that bucket, the raw path, plus the percent-decoded path when it differs. In every branch
 --      but movement-documents, a path holding ? or # also yields the path cut before the first of them (raw and decoded). A bare key of a videos
---      column also yields every name under photos. A spelling a browser would tidy before asking for it also yields the names of the tidied one.
+--      column also yields every name under photos. A spelling that is not plain is also read as the address it opens: tidied once, as a browser does;
+--      a value not starting with http:// or https:// also behind the photos (videos column: and videos) prefix a viewer puts in front of it; the first
+--      photos or videos segment then names the bucket, so signed, authenticated and render addresses are read too.
 --   2. get_orphan_storage_paths (20261019122000, md5 a8adee8b5d9c563b6ee4a137ad9e2bed): the `referenced` CTE also unions the paths behind
 --      /media/photos/ and the paths cut before ? or #, raw and decoded. The 46 arms are byte-identical. It can only return LESS than before.
---      It does not read the tidied spellings: it is only a pre-filter, and the claim re-decides every name through storage_refs_among.
+--      It does not read the other spellings: it is only a pre-filter, and the claim re-decides every name through storage_refs_among.
 --   3. storage_refs_among, selfie_retention_eligible (20261215100000) and selfie_retention_mark (20270128100300): the scan pre-filter also passes a
 --      reference holding ?, #, a backslash, a space or a control character.
 --      New: get_orphan_video_paths, the read-only pre-filter of the videos bucket (service_role only), so the clean-up also covers videos.
@@ -28,12 +30,14 @@
 --     of a videos column emits that same name under videos and photos) that is a SUFFIX of the reference, preceded by nothing or by a slash. The
 --     app link branch's name is the text right after the slash that ends /media/<bucket>/. Such a suffix has the same text after its last slash
 --     as the whole reference;
---   * and it may be tidied. With none of those characters (so no %2e either) tidying changes only the scheme and its slashes, a leading // and
---     "." or ".." segments. A name read from the tidied text is a suffix of it, and the tidied text ends in the reference's own last segment,
---     with two exceptions that name no object: a dot segment at the very end leaves a name that is empty or ends in a slash, and a scheme with no
---     slash after it (http:x becomes http://x) leaves a bare web address.
+--   * and the block for a spelling that is not plain may read it too. With none of those characters (so no %2e either) nothing is trimmed, cut,
+--     turned or decoded: only "." and ".." segments are resolved, in the reference from the first slash after its host (the whole of it when it
+--     starts with a slash), or in the reference behind a prefix that ends in a slash. Either text ends in the reference's own last segment, and so
+--     does the resolved path, as only segments before a segment can remove it. A name is the text after the slash of a /photos/ or /videos/ segment
+--     of that path, so it ends the same way. One exception names no object: a dot segment at the very end leaves a path, and so a name, that ends
+--     in a slash.
 -- So a name = a looked-up name implies last segment of the reference = last segment of that name.
--- THE PROOF HOLDS FOR THIS BODY OF public.storage_ref_candidates(text, text) (md5 effd927015a337dbec4988906413f14e). Whoever changes it again must
+-- THE PROOF HOLDS FOR THIS BODY OF public.storage_ref_candidates(text, text) (md5 caf9a72c0a7b7a5d84f40f85422db797). Whoever changes it again must
 -- re-prove the pre-filter first. The older files that pin md5 77a06ad4... run before this one in a replay; a later hand re-run of one of them refuses.
 --
 -- ONE transaction (SET LOCAL lock_timeout = '2s'). Section 0 is a predecessor guard: it raises, changing nothing, unless each rewritten function is the
@@ -48,7 +52,7 @@ DECLARE
   f record;
 BEGIN
   FOR f IN SELECT * FROM (VALUES
-    ('storage_ref_candidates', '77a06ad4f08bcb045e64285401a56540', 'effd927015a337dbec4988906413f14e'),
+    ('storage_ref_candidates', '77a06ad4f08bcb045e64285401a56540', 'caf9a72c0a7b7a5d84f40f85422db797'),
     ('get_orphan_storage_paths', 'a8adee8b5d9c563b6ee4a137ad9e2bed', '4ee75506fb1ff635357588546da18fb3'),
     ('storage_refs_among', 'f42ef9cc49ae6b42336d7867d17e25db', 'e5a1c57784a6ad2b6b496f267c0fae55'),
     ('selfie_retention_eligible', '4f816b4c1a649690dcf460c8b5905502', '73ed7418b1937e6f633666dc0432b1e0'),
@@ -73,7 +77,7 @@ $guard_media_link_cleanup$;
 
 -- ---- 1. storage_ref_candidates ----------------------------------------------------------------------------------------------------
 -- A raw path is always a candidate (a URL stored unencoded still matches its object); the percent-decoded path is added when the text
--- holds a '%'. `movement-documents/<k>` is the PRIVATE bucket's stored form and is matched RAW only.
+-- holds a '%'. `movement-documents/<k>` is the PRIVATE bucket's stored form: its name in that bucket is matched RAW only.
 CREATE OR REPLACE FUNCTION public.storage_ref_candidates(p_ref text, p_default_bucket text)
  RETURNS TABLE(bucket_id text, name text)
  LANGUAGE plpgsql
@@ -85,6 +89,68 @@ DECLARE
   v_bucket text;
   v_path text;
 BEGIN
+  -- 20270314100000: a browser tidies an address before it asks for it, and a viewer puts the storage prefix in front of a value that does not
+  -- start with http, so the names read from that address count too. A value already in its plain form is answered in full by the branches below.
+  -- One pass over the text and no second call: the work does not grow with the square of the length.
+  IF p_ref ~ '[\x01-\x20%?#\\]' OR p_ref ~ '(^|/)\.{1,2}(/|$)'
+     OR NOT (p_ref ~ '^https?://[^/]+/storage/v1/object/(public/)?(photos|videos)/'
+             OR p_ref ~ '^(https?://[^/]+)?/media/(photos|videos)/'
+             OR (p_ref !~ '^/' AND p_ref !~* '^https?:')) THEN
+    DECLARE
+      v_clean text;
+      v_paths text[] := ARRAY[]::text[];
+      v_seg text;
+      v_dot text;
+      v_kept text[];
+      v_top integer;
+    BEGIN
+      -- as a browser does: edge characters U+0001..U+0020, then tabs and line breaks, then the query or fragment, then backslashes
+      v_clean := btrim(p_ref, E'\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x20');
+      v_clean := translate(v_clean, E'\t\n\r', '');
+      v_clean := replace(split_part(split_part(v_clean, '?', 1), '#', 1), '\', '/');
+      -- the address itself, without scheme and host
+      IF v_clean ~* '^https?:' THEN
+        v_paths := ARRAY[regexp_replace(v_clean, '^https?:/*[^/]*', '', 'i')];
+      ELSIF v_clean LIKE '//%' THEN
+        v_paths := ARRAY[regexp_replace(v_clean, '^/+[^/]*', '')];
+      ELSIF v_clean LIKE '/%' THEN
+        v_paths := ARRAY[v_clean];
+      END IF;
+      IF p_ref !~ '^https?://' THEN
+        v_paths := v_paths || ('/storage/v1/object/public/photos/' || v_clean);
+        IF p_default_bucket = 'videos' THEN
+          v_paths := v_paths || ('/storage/v1/object/public/videos/' || v_clean);
+        END IF;
+      END IF;
+      FOREACH v_path IN ARRAY v_paths LOOP
+        -- "." and ".." segments (%2e is a dot); empty segments stay. Every path starts with a slash, so entry 1 is the root: never climbed past.
+        v_kept := ARRAY[]::text[];
+        v_top := 0;
+        v_dot := NULL;
+        FOREACH v_seg IN ARRAY string_to_array(v_path, '/') LOOP
+          v_dot := replace(lower(v_seg), '%2e', '.');
+          IF v_dot = '..' THEN
+            v_top := greatest(v_top - 1, 1);
+          ELSIF v_dot <> '.' THEN
+            v_top := v_top + 1;
+            v_kept[v_top] := v_seg;
+          END IF;
+        END LOOP;
+        -- as in a browser, a dot segment at the very end leaves a trailing slash
+        IF v_dot IN ('.', '..') THEN
+          v_top := v_top + 1;
+          v_kept[v_top] := '';
+        END IF;
+        v_path := array_to_string(v_kept[1:v_top], '/');
+        -- the first photos or videos segment names the bucket (object, signed, authenticated and render addresses, the app link); read as
+        -- written and percent-decoded as a whole
+        RETURN QUERY SELECT m[1], m[2]
+          FROM unnest(ARRAY[v_path, public.url_percent_decode(v_path)]) AS t(spelling),
+               regexp_match(t.spelling, '/(photos|videos)/(.+)$') AS m
+         WHERE m IS NOT NULL;
+      END LOOP;
+    END;
+  END IF;
   v_m := regexp_match(p_ref, '^https?://[^/]+/storage/v1/object/(?:public/)?([^/]+)/(.*)$');
   IF v_m IS NOT NULL THEN
     v_bucket := v_m[1];
@@ -128,54 +194,6 @@ BEGIN
       END IF;
     END IF;
   END IF;
-  -- 20270314100000: a browser tidies an address before it asks for it (tabs and line breaks, backslashes, query and fragment, edge spaces, the
-  -- scheme's spelling, "." and ".." segments), so the names of the tidied spelling count too. Tidied until it stops changing: the result is
-  -- its own tidy form, so the call below goes one level deep.
-  DECLARE
-    v_clean text := p_ref;
-    v_prev text;
-    v_head text;
-    v_segs text[];
-    v_kept text[];
-  BEGIN
-    LOOP
-      v_prev := v_clean;
-      v_clean := translate(v_clean, chr(9) || chr(10) || chr(13), '');
-      v_clean := replace(v_clean, '\', '/');
-      v_clean := split_part(split_part(v_clean, '?', 1), '#', 1);
-      v_clean := regexp_replace(v_clean, '^[\x01-\x20]+|[\x01-\x20]+$', '', 'g');
-      v_m := regexp_match(v_clean, '^(https?):/*(.*)$', 'i');
-      IF v_m IS NOT NULL THEN
-        v_clean := lower(v_m[1]) || '://' || v_m[2];
-      ELSIF v_clean LIKE '//%' THEN
-        v_clean := 'https://' || ltrim(v_clean, '/');
-      END IF;
-      IF v_clean ~* '(^|/)(\.|%2e){1,2}(/|$)' THEN
-        -- the host of an absolute address, or the root of a relative one, is never climbed past; empty segments stay
-        v_head := substring(v_clean FROM '^(?:https?://[^/]*)?/?');
-        v_segs := string_to_array(substr(v_clean, length(v_head) + 1), '/');
-        v_kept := ARRAY[]::text[];
-        FOR i IN 1 .. cardinality(v_segs) LOOP
-          IF v_segs[i] !~* '^(\.|%2e){1,2}$' THEN
-            v_kept := array_append(v_kept, v_segs[i]);
-            CONTINUE;
-          END IF;
-          IF v_segs[i] ~* '^(\.|%2e){2}$' THEN
-            v_kept := v_kept[1:cardinality(v_kept) - 1];
-          END IF;
-          -- as in a browser, a dot segment at the very end leaves a trailing slash
-          IF i = cardinality(v_segs) THEN
-            v_kept := array_append(v_kept, '');
-          END IF;
-        END LOOP;
-        v_clean := v_head || array_to_string(v_kept, '/');
-      END IF;
-      EXIT WHEN v_clean = v_prev;
-    END LOOP;
-    IF v_clean <> p_ref AND v_clean <> '' THEN
-      RETURN QUERY SELECT c.bucket_id, c.name FROM public.storage_ref_candidates(v_clean, p_default_bucket) c;
-    END IF;
-  END;
 END;
 $function$;
 
@@ -578,7 +596,7 @@ BEGIN
          'get_orphan_video_paths')) <> 6 THEN
     problems := problems || 'a rewritten function has more than one overload'::text;
   END IF;
-  IF (SELECT md5(prosrc) FROM pg_proc WHERE oid = v_cand) <> 'effd927015a337dbec4988906413f14e' THEN
+  IF (SELECT md5(prosrc) FROM pg_proc WHERE oid = v_cand) <> 'caf9a72c0a7b7a5d84f40f85422db797' THEN
     problems := problems || 'storage_ref_candidates prosrc md5 is not the one this file writes'::text;
   END IF;
   IF (SELECT md5(prosrc) FROM pg_proc WHERE oid = v_orphan) <> '4ee75506fb1ff635357588546da18fb3' THEN

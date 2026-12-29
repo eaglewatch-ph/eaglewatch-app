@@ -13,7 +13,7 @@ const DIR = fileURLToPath(new URL('../../supabase/migrations/', import.meta.url)
 const FIRST = '20261019121900_storage_retirements.sql'
 const FIRST_MD5 = '77a06ad4f08bcb045e64285401a56540'
 const DEFINING = '20270314100000_media_link_cleanup.sql'
-const PINNED_MD5 = 'effd927015a337dbec4988906413f14e'
+const PINNED_MD5 = 'caf9a72c0a7b7a5d84f40f85422db797'
 // The scans that skip a reference before storage_ref_candidates sees it: md5 of the body DEFINING writes, and how often it lets through a reference
 // holding %, ?, #, a backslash, a space or a control character.
 const SCANS = [
@@ -54,8 +54,8 @@ describe('public.storage_ref_candidates stays the body the scan pre-filter was p
 
   it('differs from the first body only by the four marked additions (the branches the proof rests on are untouched)', () => {
     const additions = [
-      // the browser spelling block, taken out first: the query block below is then again the last thing before END
-      /  -- 20270314100000: a browser tidies[\s\S]*?\n  END;\n(?=END;)/,
+      // the browser spelling block at the top, before the first branch
+      /  -- 20270314100000: a browser tidies[\s\S]*?\n  END IF;\n/,
       /  ELSIF p_ref ~ '\^\(\?:https\?:\/\/\[\^\/\]\+\)\?\/media\/[\s\S]*?    v_path := v_m\[2\];\n/,
       /    -- 20270314100000: a bare path of a videos column[^\n]*\n    IF p_default_bucket = 'videos' THEN\n[^\n]*\n    END IF;\n/,
       /  -- 20270314100000: the same object is served[^\n]*\n  IF position\('\?' IN v_path\)[\s\S]*?\n  END IF;\n(?=END;)/,

@@ -15,8 +15,8 @@
 //   8. A bare videos path also keeps the photos object of the same key.
 //   9. A claim already open on an object that is now seen as referenced makes the migration refuse, changing nothing.
 //  10. The videos bucket's read-only pre-filter.
-//  11. BROWSER SPELLING: a link a browser tidies before asking for it (dot segments, backslash, tab, edge space, scheme) keeps its video and its
-//      selfie, and the tidied spelling is a fixed point.
+//  11. BROWSER SPELLING: a link a browser tidies before asking for it (dot segments, backslash, tab, edge space, scheme), a bare value that climbs out
+//      of the photos prefix it is shown behind, and a signed or render address keep their videos and selfies; a very long crafted value is read quickly.
 //  12. Two real sessions: a save that waits for the migration is read with the new reader; a busy table makes the migration give up.
 //  13. An open retention claim is judged by the retention rule: only one that is no longer due stops the migration.
 // PREDECESSOR RED: the same rows on the old bodies (the chain without the migration) must fail each of 1 to 5, 7 and 8.
@@ -398,6 +398,10 @@ const SPELLINGS = [
   ['tab in the last segment', BV('tabbed'), vpub('tab\tbed.mp4')],
   ['trailing space', BV('space'), `${vpub('space.mp4')} `],
   ['scheme spelling', BV('scheme'), `HTTPS:/demo.supabase.co/storage/v1/object/public/videos/${BV('scheme')}`],
+  // a value with no host is shown behind /storage/v1/object/public/photos/, so it can climb into another bucket
+  ['relative parent segment', BV('climb'), `../videos/${BV('climb')}`],
+  ['signed address', BV('signed'), `https://demo.supabase.co/storage/v1/object/sign/videos/${BV('signed')}?token=x`],
+  ['render address', BV('render'), `https://demo.supabase.co/storage/v1/render/image/public/videos/${BV('render')}`],
 ]
 const OTHER_VIDEO = BV('other')
 const spellingSetup = (rows) => `
@@ -416,20 +420,11 @@ ${asPostgres}
 ${claims(rows.map(([, name]) => name), [], 'browser spelling: a video the browser still asks for was claimed', 'videos')}
 ${claims([OTHER_VIDEO], [OTHER_VIDEO], 'browser spelling: an unnamed video must be claimable', 'videos')}
 `
-// the tidy spelling is its own tidy form: a reference that needs tidying makes the function call itself exactly once, a tidy one never
-const DIRTY = [...FINDING, ...SPELLINGS].map(([, , ref]) => ref).concat(['x/../ y.jpg', 'x/..///demo.test/a.jpg', 'x/../HTTPS:/demo.test/a.jpg', '/a/b.jpg /.', 'a/b.jpg ?v=1'])
-const TIDY = ['a/b.jpg', app('a/b.jpg'), pub('a/b.jpg'), '/media/photos/a//b.jpg']
-const callsOf = `coalesce(pg_stat_get_xact_function_calls('public.storage_ref_candidates(text,text)'::regprocedure), 0)`
-const fixedPointChecks = `
-SET track_functions = 'all';
-DO $x$ DECLARE v text; n bigint; BEGIN
-  FOR v IN SELECT unnest(${arr([...DIRTY, ...TIDY])}) LOOP
-    n := ${callsOf};
-    PERFORM count(*) FROM public.storage_ref_candidates(v, 'photos');
-    n := ${callsOf} - n;
-    IF n <> (CASE WHEN v = ANY (${arr(TIDY)}) THEN 1 ELSE 2 END) THEN RAISE EXCEPTION 'browser spelling: [%] took % calls', v, n; END IF;
-  END LOOP;
-END $x$;
+// one pass over the text: a long crafted value must not take work that grows with the square of its length
+const longChecks = `
+SET statement_timeout = '5s';
+${[`repeat('./ ', 66667)`, `repeat('a/../', 40000)`].map((v) => assert(`(SELECT count(*) FROM public.storage_ref_candidates(${v}, 'videos')) > 0`, 'browser spelling: a long value must still be read')).join('\n')}
+RESET statement_timeout;
 `
 // the two retention scans skip on the last segment too
 const BG = (n) => G(`b-${n}`)
@@ -600,7 +595,6 @@ const narrowFmt = (ref, arg, label, to = `''[%%]''`) => {
   const tail = ` OR split_part(${ref}, ''/'', -1) IN (SELECT unnest(${arg}))`
   return mutate(noPost, `${ref} ~ ${CLASS_FMT}${tail}`, `${ref} ~ ${to}${tail}`, label)
 }
-const singlePass = mutate(noPost, 'EXIT WHEN v_clean = v_prev;', 'EXIT;', 'single-pass')
 
 const PREDARM = (name, rest) => ({ name: `PREDECESSOR red: ${name}`, payload: PRED, ...rest })
 
@@ -629,8 +623,8 @@ export default {
     { name: 'held claims: a claimed object that is still named makes the migration refuse, nothing changed', payload: `${PRED}\n${heldNamed}\n${tryMig}`, check: refusedUnchanged, expect: 'pass' },
     { name: 'held claims: an unnamed or absent claimed object does not stop the migration', payload: `${PRED}\n${heldUnnamed}\n${tryMig}`, check: appliedOverClaims, expect: 'pass' },
     { name: 'browser spelling: the reported link keeps its video', setup: spellingSetup(FINDING), check: spellingChecks(FINDING), expect: 'pass' },
-    { name: 'browser spelling: dot segments, backslash, tab, trailing space and scheme spelling keep their videos', setup: spellingSetup(SPELLINGS), check: spellingChecks(SPELLINGS), expect: 'pass' },
-    { name: 'browser spelling: the tidy form is a fixed point, the function calls itself once at most', check: fixedPointChecks, expect: 'pass' },
+    { name: 'browser spelling: tidied spellings, a climbing bare value, signed and render addresses keep their videos', setup: spellingSetup(SPELLINGS), check: spellingChecks(SPELLINGS), expect: 'pass' },
+    { name: 'browser spelling: a very long crafted value is read within the statement timeout', check: longChecks, expect: 'pass' },
     { name: 'browser spelling: retention eligible keeps a selfie a recent or a foreign row names that way', setup: spelledRetentionSetup, check: spelledRetentionChecks, expect: 'pass' },
     { name: 'browser spelling: retention mark stamps the row', setup: spelledMarkSetup, check: spelledMarkChecks, expect: 'pass' },
     { name: 'late writer: a save that waits for the migration is read with the new reader and refused EW410', ...lateWriter, expect: 'pass' },
@@ -666,7 +660,6 @@ export default {
     { name: 'CONTROL the retention age scan without the ? and # condition', payload: `${PRED}\n${narrowed('u.photo_url', 1, 'ages')}`, setup: queryEligibleSetup, check: queryEligibleChecks, expectError: 'query retention:' },
     { name: 'CONTROL the retention mark without the ? and # condition', payload: `${PRED}\n${narrowed('t.photo_url', 3, 'mark')}`, setup: queryMarkSetup, check: queryMarkChecks, expectError: 'query retention mark:' },
     { name: 'CONTROL the reference scan that skips a backslash, a tab or an edge space never reads the row', payload: `${PRED}\n${narrowFmt('s.ref', '$3', 'among-spelled', `''[%%?#]''`)}`, setup: spellingSetup(SPELLINGS), check: spellingChecks(SPELLINGS), expectError: 'browser spelling: the reference scan misses: backslash, tab in the last segment, trailing space' },
-    { name: 'CONTROL tidying only once does not reach a fixed point', payload: `${PRED}\n${singlePass}`, check: fixedPointChecks, expectError: 'browser spelling:' },
     { name: 'CONTROL a switch row that is overwritten on re-apply turns a switched-off job back on', payload: `${NEW}\n${switchOff}\n${switchOverwritten}`, check: staysOff, expectError: 're-apply: a switch the owner turned off must stay off' },
     { name: 'CONTROL the log migration without its REVOKE is refused by its own postcondition under the default privileges', payload: `${NEW}\n${openDefaults}\n${logOpen}`, check: '', expectError: 'holds a privilege on media_access_log' },
   ],

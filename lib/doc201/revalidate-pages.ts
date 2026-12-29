@@ -21,3 +21,10 @@ export const doc201CopyPages = (employeeId: string): string[] => [
 export function revalidateDoc201CopyPages(employeeId: string): void {
   for (const p of doc201CopyPages(employeeId)) revalidatePath(p)
 }
+
+/** The bulk form, for an action that changed many guards at once: every profile page through its dynamic route. */
+export function revalidateDoc201CopyPagesBulk(): void {
+  revalidatePath('/dashboard/admin/human-resources/employees/[id]', 'page')
+  for (const p of DOC201_COPY_LIST_PAGES) revalidatePath(p)
+  revalidatePath('/dashboard/documents')
+}

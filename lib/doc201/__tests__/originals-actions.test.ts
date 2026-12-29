@@ -1,0 +1,114 @@
+// The "Originals received" server actions. Synthetic data only.
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { makeFakeAdmin, type Handler, type RpcHandler } from '@/app/dashboard/admin/deployment/expiring-files/import/__tests__/fake-admin'
+
+const h = vi.hoisted(() => ({ documentEdit: vi.fn(), pageEdit: vi.fn(), admin: null as any, audit: vi.fn(), revalidate: vi.fn() }))
+
+vi.mock('@sentry/nextjs', () => ({ addBreadcrumb: vi.fn() }))
+vi.mock('next/cache', () => ({ revalidatePath: (...a: unknown[]) => h.revalidate(...a) }))
+vi.mock('@/lib/admin-rbac/document-edit', () => ({ requireDocumentEdit: () => h.documentEdit() }))
+vi.mock('@/lib/admin-rbac/require', () => ({ requireAdminSectionEdit: (...a: unknown[]) => h.pageEdit(...a) }))
+vi.mock('@/lib/rate-limit/wrap', () => ({ gate: vi.fn(async () => ({ allowed: true })), rateLimitError: () => ({ message: 'limited' }) }))
+vi.mock('@/lib/audit-log', () => ({ logAuditEvent: (a: unknown) => { h.audit(a); return Promise.resolve() } }))
+vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-12-29' }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => h.admin }))
+
+import { finishOriginalsImport, previewOriginals, recordOriginalsChunk } from '../originals-actions'
+
+const IMPORT = '99999999-9999-4999-8999-999999999999'
+const GEN = '11111111-1111-4111-8111-111111111111'
+const emp = (n: number) => `aaaaaaaa-aaaa-4aaa-8aaa-${String(n).padStart(12, '0')}`
+const item = (n: number, over: Record<string, unknown> = {}) =>
+  ({ employeeId: emp(n), docKey: 'nbi_clearance' as const, generation: GEN, receivedOn: '2026-03-10', ...over })
+const row = {
+  rowNo: 3, guardCode: 'G-1', name: 'Kilo, Alpha', active: true,
+  docs: [
+    { key: 'nbi_clearance' as const, expiry: '2027-03-01', passed: '2026-03-10', flags: [] },
+    { key: 'police_clearance' as const, expiry: '2027-03-01', passed: '2026-03-10', flags: [] },
+  ],
+}
+
+function fake(handler: Handler = () => ({ data: [] }), rpc: RpcHandler = () => ({ data: { status: 'ok' } })) {
+  const f = makeFakeAdmin(handler, rpc)
+  h.admin = f.admin
+  return f
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  h.documentEdit.mockResolvedValue({ ok: true, userId: 'u1' })
+  h.pageEdit.mockResolvedValue({ ok: true, access: {} })
+})
+
+describe('who may use them', () => {
+  it.each([
+    ['without document edit rights', () => h.documentEdit.mockResolvedValue({ ok: false, error: 'Read-only' })],
+    ['without edit rights on the Deployment page', () => h.pageEdit.mockResolvedValue({ ok: false, error: 'Read-only' })],
+  ])('an admin %s is refused: nothing read, written or revalidated', async (_n, deny) => {
+    deny()
+    const f = fake()
+    expect(await previewOriginals({ rows: [row] })).toEqual({ error: 'Read-only' })
+    expect(await recordOriginalsChunk({ importId: IMPORT, items: [item(1)] })).toEqual({ error: 'Read-only' })
+    expect(await finishOriginalsImport({ importId: IMPORT })).toEqual({ error: 'Read-only' })
+    expect(f.chains).toEqual([])
+    expect(f.rpcCalls).toEqual([])
+    expect(h.revalidate).not.toHaveBeenCalled()
+  })
+})
+
+describe('previewOriginals', () => {
+  it("joins the app's documents and receipts to the sheet by document type", async () => {
+    fake((table) => ({
+      data: {
+        document_types: [{ id: 't-nbi', key: 'nbi_clearance' }, { id: 't-pol', key: 'police_clearance' }],
+        employees: [{ id: emp(1), guard_code: 'G-1', previous_guard_codes: null, full_name: 'Kilo, Alpha', status: 'deployed' }],
+        employee_document_records: ['t-nbi', 't-pol'].map((t) => ({ employee_id: emp(1), document_type_id: t, expiry_date: '2027-03-01', issue_date: null, generation: GEN })),
+        doc201_hard_copy_receipts: [{ id: 4, employee_id: emp(1), doc_key: 'police_clearance', action: 'received', clears_id: null, for_generation: GEN }],
+      }[table],
+    }))
+    const res = await previewOriginals({ rows: [row] })
+    if (!('ok' in res)) throw new Error(res.error)
+    expect(res.data.toMark.map((i) => [i.docKey, i.generation])).toEqual([['nbi_clearance', GEN]])
+    expect(res.data.already.map((i) => i.docKey)).toEqual(['police_clearance'])
+    expect(res.data.skipped).toEqual([])
+  })
+
+  it('a failed read is an error, never a partial plan', async () => {
+    fake((table) => (table === 'doc201_hard_copy_receipts' ? { data: null, error: { message: 'down' } } : { data: [] }))
+    expect(await previewOriginals({ rows: [row] })).toEqual({ error: expect.stringContaining('Nothing was saved') })
+  })
+})
+
+describe('recordOriginalsChunk', () => {
+  it('one item failing does not lose the others, and each RPC answer is told apart', async () => {
+    const f = fake(undefined, (_fn, args) => {
+      if (args.p_employee_id === emp(2)) throw new Error('socket hang up')
+      if (args.p_employee_id === emp(3)) return { data: { status: 'stale' } }
+      if (args.p_employee_id === emp(4)) return { data: { status: 'no_document' } }
+      if (args.p_employee_id === emp(5)) return { data: null, error: { message: 'x' } }
+      return { data: { status: 'ok', receipt_id: 7 } }
+    })
+    const res = await recordOriginalsChunk({ importId: IMPORT, items: [1, 2, 3, 4, 5, 6].map((n) => item(n)) })
+    expect(res).toEqual({ ok: true, data: { outcomes: ['marked', 'failed', 'already_or_changed', 'refused', 'failed', 'marked'] } })
+    expect(f.rpcCalls[0]).toEqual({
+      fn: 'doc201_record_hard_copy',
+      args: {
+        p_employee_id: emp(1), p_doc_key: 'nbi_clearance', p_action: 'received', p_received_on: '2026-03-10',
+        p_note: "From HR's 201 tracker sheet", p_expected_generation: GEN, p_expected_receipt_id: null, p_clears_id: null,
+        p_actor: 'u1', p_today: '2026-12-29', p_for_submission_id: null,
+      },
+    })
+    expect(h.audit).toHaveBeenCalledTimes(1)
+    expect(h.audit.mock.calls[0][0].metadata).toEqual({ import_id: IMPORT, items: 6, marked: 2, already_or_changed: 1, refused: 1, failed: 2 })
+  })
+
+  it.each([
+    ['more than 200 items', Array.from({ length: 201 }, (_, n) => item(n))],
+    ['a document the upload does not load', [item(1), item(2, { docKey: 'neuro_psych' })]],
+    ['a received date in the future', [item(1), item(2, { receivedOn: '2026-12-30' })]],
+  ])('%s is refused before anything is written', async (_n, items) => {
+    const f = fake()
+    expect(await recordOriginalsChunk({ importId: IMPORT, items })).toHaveProperty('error')
+    expect(f.rpcCalls).toEqual([])
+  })
+})

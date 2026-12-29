@@ -6,7 +6,7 @@ import { listDarRows } from '@/lib/dar/list-dar-rows'
 import { computeComplianceSummary } from '@/lib/dar/compliance-summary'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { computeDeviationBlocks } from '@/lib/deviations/compute-blocks'
-import { deriveDeviationFlag } from '@/lib/deviations/home-summary'
+import { deriveDeviationFlag, hasAuthorization } from '@/lib/deviations/home-summary'
 import { portalScopeHref } from '@/components/nav/portal-nav-config'
 
 const BASE = '/dashboard/supervisors-portal'
@@ -100,8 +100,11 @@ export async function getHomeCards(
 
     // 4. Manhour deviation flag for the current period.
     (async () => {
-      const { blocks, countedThrough } = await computeDeviationBlocks(supabase, scopeIds)
-      return { ...deriveDeviationFlag(blocks), nothingCounted: countedThrough === null }
+      const { blocks, countedThrough, shiftsStillOpen } = await computeDeviationBlocks(supabase, scopeIds)
+      // Nothing counted: no day has finished, or all the period has so far is in shifts that have not.
+      const nothingCounted = countedThrough === null ||
+        (shiftsStillOpen > 0 && !blocks.some((b) => hasAuthorization(b) || b.dsActualHrs || b.nsActualHrs))
+      return { ...deriveDeviationFlag(blocks), nothingCounted }
     })(),
 
     // 5. Addresses waiting for this supervisor: the list function's own count (its scope and eligibility rules, one definition). null = not live, not
@@ -161,7 +164,7 @@ export async function getHomeCards(
   const deviationCard: HomeCard = {
     key: 'deviation',
     label: 'Manpower Deviation',
-    // The first day of a period has no finished shift yet: no verdict, not "OK".
+    // Early in a period there is no finished shift yet: no verdict, not "OK".
     value: deviation.nothingCounted ? '—' : deviation.undermannedCount > 0 ? String(deviation.undermannedCount) : 'OK',
     sub: deviation.nothingCounted ? 'no finished shifts yet' : deviation.undermannedCount > 0 ? 'under hours this period' : 'on target this period',
     severity: deviation.hasDeviation ? 'warn' : 'ok',

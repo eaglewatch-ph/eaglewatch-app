@@ -20,7 +20,7 @@ import type { DqFix } from '@/lib/store-shifts/dq-fix-suggest'
 
 const blas: DqFix = {
   key: 'b:day:idof_no_window', detId: 'b', store: 'McDo Blas Oples', shift: 'day',
-  primary: { action: 'fill_window', label: 'Add day window 06:00–18:00', shift: 'day', section: 'master-lists', window: { start: '06:00', end: '18:00' } },
+  primary: { action: 'fill_window', label: 'Add day shift times 06:00–18:00', shift: 'day', section: 'master-lists', window: { start: '06:00', end: '18:00' } },
   alternatives: [{ action: 'file_idof_decrease', label: 'The day post was cut — file a reduction', shift: 'day', section: 'clients', href: '/dashboard/admin/clients/detachments/b/idofs/new?fromDq=1' }],
   evidence: ['0 day sound-offs in 45 days', 'authorized 12h'],
   warnings: ['No day sound-offs in the last 45 days — confirm with the SA before scheduling this shift.'],
@@ -48,13 +48,29 @@ describe('FixDqDialog', () => {
     expect(screen.getByText('0 day sound-offs in 45 days')).toBeTruthy()
     expect(screen.getByText(/confirm with the SA/)).toBeTruthy()
     expect(screen.getByText(/is authorized for a day shift guard/)).toBeTruthy()
-    const start = screen.getByLabelText('Window start') as HTMLInputElement
+    const start = screen.getByLabelText('Shift start') as HTMLInputElement
     expect(start.value).toBe('06:00')
     await userEvent.clear(start); await userEvent.type(start, '07:00')
     await userEvent.click(screen.getByRole('button', { name: 'Confirm' }))
     expect(backfill).toHaveBeenCalledWith({ items: [{ detId: 'b', dsStart: '07:00', dsEnd: '18:00' }], dayOnly: false })
     expect(toastSuccess).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ duration: 10000, action: expect.objectContaining({ label: 'Undo' }) }))
     await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+  })
+
+  it('with no suggested times it opens blank, Confirm waits for both, and Notify SA stays available', async () => {
+    const blank: DqFix = { ...blas, primary: { action: 'fill_window', label: 'Add day shift times', shift: 'day', section: 'master-lists' } }
+    render(<FixDqDialog fix={blank} options={[blank.primary]} dayOnly={false} canNotifySa open onOpenChange={() => {}} />)
+    expect(screen.getByRole('dialog').getAttribute('aria-describedby')).toBeTruthy()
+    expect(screen.getByText('Add day shift times')).toBeTruthy()
+    const confirm = screen.getByRole('button', { name: 'Confirm' }) as HTMLButtonElement
+    expect((screen.getByLabelText('Shift start') as HTMLInputElement).value).toBe('')
+    expect((screen.getByLabelText('Shift end') as HTMLInputElement).value).toBe('')
+    expect(confirm.disabled).toBe(true)
+    await userEvent.type(screen.getByLabelText('Shift start'), '07:00')
+    expect(confirm.disabled).toBe(true)
+    await userEvent.type(screen.getByLabelText('Shift end'), '19:00')
+    expect(confirm.disabled).toBe(false)
+    expect(screen.getByRole('button', { name: 'Notify SA' })).toBeTruthy()
   })
 
   it('a night fill sends an NS-only item', async () => {
@@ -71,7 +87,7 @@ describe('FixDqDialog', () => {
     backfill.mockResolvedValue({ ok: true, applied: 0, skipped: 1, failed: [] })
     render(<FixDqDialog fix={blas} options={[blas.primary]} dayOnly={false} open onOpenChange={onOpenChange} />)
     await userEvent.click(screen.getByRole('button', { name: 'Confirm' }))
-    expect(await screen.findByText('Nothing was filled — that window was set or changed since. Reload to see it.')).toBeTruthy()
+    expect(await screen.findByText('Nothing was filled — those shift times were set or changed since. Reload to see them.')).toBeTruthy()
     expect(toastSuccess).not.toHaveBeenCalled()
     await settleProbes()
     expect(refresh).not.toHaveBeenCalled()
@@ -96,7 +112,7 @@ describe('FixDqDialog', () => {
     const opts = toastSuccess.mock.calls[0][1] as { action: { onClick: () => void } }
     refresh.mockClear()
     opts.action.onClick()
-    await vi.waitFor(() => expect(toastWarning).toHaveBeenCalledWith('Undo skipped — the window was changed since.'))
+    await vi.waitFor(() => expect(toastWarning).toHaveBeenCalledWith('Undo skipped — the shift times were changed since.'))
     expect(undoBackfill).toHaveBeenCalledWith({ token: 'tok' })
     expect(toastSuccess).toHaveBeenCalledTimes(1)
     await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
@@ -158,7 +174,7 @@ describe('FixDqDialog', () => {
     render(<FixDqDialog fix={blas} options={[blas.primary]} dayOnly={false} open onOpenChange={() => {}} />)
     await userEvent.click(screen.getByRole('button', { name: 'Confirm' }))
     expect(toastWarning).toHaveBeenCalledWith(
-      'McDo Blas Oples: window added, but 1 skipped and 1 failed.',
+      'McDo Blas Oples: shift times added, but 1 skipped and 1 failed.',
       expect.objectContaining({ duration: 10000, action: expect.objectContaining({ label: 'Undo' }) }),
     )
     expect(toastSuccess).not.toHaveBeenCalled()
@@ -207,7 +223,7 @@ describe('FixDqDialog', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Confirm' }))
     const opts = toastSuccess.mock.calls[0][1] as { action: { onClick: () => void } }
     opts.action.onClick()
-    await vi.waitFor(() => expect(toastSuccess).toHaveBeenCalledWith('Window restored'))
+    await vi.waitFor(() => expect(toastSuccess).toHaveBeenCalledWith('Shift times restored'))
     expect(toastWarning).not.toHaveBeenCalled()
   })
 
@@ -233,16 +249,16 @@ describe('FixDqDialog', () => {
     expect(screen.queryByRole('button', { name: /file a reduction/ })).toBeNull()
     rerender(<FixDqDialog fix={blas} options={clone(first)} dayOnly={false} open onOpenChange={() => {}} />)
     expect(screen.queryByRole('button', { name: /file a reduction/ })).toBeNull()
-    expect(screen.getByRole('button', { name: /Add day window/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Add day shift times/ })).toBeTruthy()
   })
 
   it('the description follows the edited window, not the suggested one baked into the label', async () => {
     render(<FixDqDialog fix={blas} options={[blas.primary]} dayOnly={false} open onOpenChange={() => {}} />)
-    expect(screen.getByText('Add day window 06:00–18:00')).toBeTruthy()
-    const start = screen.getByLabelText('Window start')
+    expect(screen.getByText('Add day shift times 06:00–18:00')).toBeTruthy()
+    const start = screen.getByLabelText('Shift start')
     await userEvent.clear(start); await userEvent.type(start, '07:30')
-    expect(screen.getByText('Add day window 07:30–18:00')).toBeTruthy()
-    expect(screen.queryByText('Add day window 06:00–18:00')).toBeNull()
+    expect(screen.getByText('Add day shift times 07:30–18:00')).toBeTruthy()
+    expect(screen.queryByText('Add day shift times 06:00–18:00')).toBeNull()
   })
 
   it('the terminate description follows the edited termination date', async () => {

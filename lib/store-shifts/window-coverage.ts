@@ -61,7 +61,7 @@ export function describeCoverage(
   opts: { isToday: boolean; strongEvidence?: number },
 ): { headline: string; clauses: string[] } | null {
   if (cov.problem.size === 0) return null
-  const headline = `${opts.isToday ? '' : 'Duty windows today: '}Scheduled fully covers ${cov.fullyCovered} of ${cov.total} stores.`
+  const headline = `${opts.isToday ? '' : 'Shift times today: '}Scheduled fully covers ${cov.fullyCovered} of ${cov.total} stores.`
   const clauses: string[] = []
   if (cov.fillable.size > 0) {
     const strong = opts.strongEvidence != null ? ` (${opts.strongEvidence} with strong sound-off evidence)` : ''

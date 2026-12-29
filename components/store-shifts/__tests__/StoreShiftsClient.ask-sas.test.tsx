@@ -56,7 +56,7 @@ const fixContext: DqFixContext = {
   backfill: {
     zero: sug('zero', { evidence: { day: conf(0) } }),
     night0: sug('night0', { missing: { day: true, night: true }, evidence: { day: conf(0), night: conf(0) } }),
-    some: sug('some', { evidence: { day: conf(7) } }),
+    some: sug('some', { evidence: { day: conf(7) }, strength: 'mixed' }),
     blind: sug('blind', { evidence: {} }),
   },
 }
@@ -78,8 +78,18 @@ beforeEach(() => {
   bulk.mockResolvedValue({ ok: true, sent: [], skipped: [], buckets: { already_sent: [], no_login: [], other: [], not_started: [] } })
 })
 
-describe('StoreShiftsClient — Ask SAs in the Data-quality panel', () => {
-  it('the idof_no_window header offers Ask SAs for known zero sound-offs only, with the right targets', async () => {
+describe('StoreShiftsClient — SA names in the To fix panel', () => {
+  it('the funnel beside an SA name filters the To fix panel itself', () => {
+    const by = (detId: string, name: string): DqItem => ({ ...item(detId), saRefs: [{ name, employeeId: null }] })
+    renderMcdo({ dq: [by('zero', 'Sample, Ana'), by('some', 'Example, Ben')] })
+    fireEvent.click(screen.getByRole('button', { name: 'Filter to Sample, Ana' }))
+    expect((screen.getByRole('combobox', { name: 'To fix: filter by SA' }) as HTMLSelectElement).value).toBe('Sample, Ana')
+    expect(screen.getByRole('heading', { name: 'To fix: 1 store' })).toBeTruthy()
+  })
+})
+
+describe('StoreShiftsClient — Ask SAs in the To fix panel', () => {
+  it('the "Ask the SA" step offers Ask SAs for known zero sound-offs only, with the right targets', async () => {
     renderMcdo()
     const btns = askBtn()
     expect(btns).toHaveLength(1)
@@ -100,7 +110,7 @@ describe('StoreShiftsClient — Ask SAs in the Data-quality panel', () => {
     expect(askBtn()).toHaveLength(0)
   })
 
-  it('is absent when the group has no idof_no_window rows', () => {
+  it('is absent when no store is missing shift times', () => {
     renderMcdo({ dq: [{ ...item('x'), kind: 'no_idof' }] })
     expect(askBtn()).toHaveLength(0)
   })
@@ -110,9 +120,9 @@ describe('StoreShiftsClient — Ask SAs in the Data-quality panel', () => {
     expect(askBtn()).toHaveLength(0)
   })
 
-  it('the DQ-panel Backfill dialog now shows Ask SAs too', async () => {
+  it('the fill dialog opened from the panel shows Ask SAs too', async () => {
     renderMcdo()
-    fireEvent.click(screen.getByRole('button', { name: 'Backfill windows' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Set several' }))
     const dlg = await screen.findByRole('dialog')
     expect(within(dlg).getByRole('button', { name: 'Ask SAs about 2 stores with no sound-offs' })).toBeTruthy()
   })

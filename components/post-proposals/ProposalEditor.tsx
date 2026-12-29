@@ -251,7 +251,7 @@ export function ProposalEditor(props: ProposalEditorProps) {
   const closedCountRef = useRef(0)
   useEffect(() => {
     // Change nothing, the last shown request included, so a later good read that says "none" still closes it.
-    if (props.requestReadFailed) return
+    if (props.requestReadFailed && !props.proposal) return
     const incomingId = props.proposal?.id ?? null
     const previous = shownProposalRef.current
     shownProposalRef.current = props.proposal
@@ -560,7 +560,7 @@ export function ProposalEditor(props: ProposalEditorProps) {
         </div>
       )}
 
-      {props.requestReadFailed && (
+      {props.requestReadFailed && !props.proposal && (
         <p className="rounded-md border bg-muted px-3 py-2 text-sm text-muted-foreground">
           This site&apos;s post request could not be re-read. Reload the page before saving.
         </p>

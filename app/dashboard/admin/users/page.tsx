@@ -10,6 +10,8 @@ import UsersTabs from './UsersTabs'
 import type { LinkMatch } from './InlineLinkMatch'
 import GlobalUserSearch, { type UserSearchRecord } from './GlobalUserSearch'
 import MultipleLoginsSection from './MultipleLoginsSection'
+import ReturnedLoginsSection, { type ReturnedLogin } from './ReturnedLoginsSection'
+import { EMPLOYEE_INACTIVE_STATUSES } from '@/lib/employee-statuses'
 import { groupMultiLoginEmployees, type EmployeeLinks } from '@/lib/account-links/multi-login'
 import { splitAdminAccounts, isAdminAccount } from '@/lib/account-links/user-buckets'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
@@ -280,6 +282,17 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
     },
   )
 
+  // Back (not a departed status) while a linked login is still off: rehire did not turn it on, so an admin has to.
+  const returnedLogins: ReturnedLogin[] = employees.flatMap((e) => {
+    if (!e.status || (EMPLOYEE_INACTIVE_STATUSES as readonly string[]).includes(e.status)) return []
+    const emails = [...new Set([e.user_id, ...(e.linked_user_ids ?? [])])].flatMap((uid) => {
+      const p = uid ? profileById.get(uid) : undefined
+      return p?.status === 'inactive' ? [p.email ?? '(no email)'] : []
+    })
+    if (emails.length === 0) return []
+    return [{ employeeId: e.id, name: e.full_name, guardCode: e.guard_code, status: e.status, detachmentName: e.detachment_name, emails }]
+  })
+
   // Flat index for the global "find a user" box — every account across all
   // four buckets, tagged with its bucket + section anchor.
   const toRecord = (
@@ -336,6 +349,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
           'admin-accounts': 'active',
           'linked-accounts': 'active',
           'multiple-logins': 'active',
+          'returned-logins': 'active',
         }}
         pendingLabel="Pending access"
         pendingCount={unlinkedRows.length + pendingRows.length}
@@ -371,14 +385,17 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
         }
         activeLabel="Active accounts"
         activeCount={adminRows.length + linkedRows.length}
-        activeCaption="Admins, linked guards, and multi-login accounts — people who can sign in and use the app."
+        activeCaption="Admins, linked guards, and multi-login accounts. A login that is off (for example, after the employee left) can't sign in."
         activeSections={[
+          ...(returnedLogins.length > 0 ? [{ id: 'returned-logins', label: 'Login still off', count: returnedLogins.length }] : []),
           { id: 'admin-accounts', label: 'Admin', count: adminRows.length },
           { id: 'linked-accounts', label: 'Linked', count: linkedRows.length },
           { id: 'multiple-logins', label: 'Multiple logins', count: multiLoginRows.length },
         ]}
         activePanel={
           <>
+            <ReturnedLoginsSection anchorId="returned-logins" rows={returnedLogins} canOpenEmployees={canOpenEmployees} />
+            {returnedLogins.length > 0 && <div className="h-8" />}
             <UsersSection anchorId="admin-accounts" title="Admin accounts" rows={adminRows} empty="No admin accounts yet." isSuperAdmin={ctx.isSuperAdmin} canOpenEmployees={canOpenEmployees} now={now} bulkAction="assign-role" />
             <div className="h-8" />
             <UsersSection anchorId="linked-accounts" title="Linked accounts" rows={linkedRows} empty="No linked accounts yet." isSuperAdmin={ctx.isSuperAdmin} canOpenEmployees={canOpenEmployees} now={now} bulkAction="assign-role" canPromote />

@@ -98,15 +98,24 @@ export default function Doc201SlotsPopover({ g, triggerLabel }: {
           rows, without role="dialog"'s promise that focus moves into the
           panel on open.
           IMPORTANT: role alone doesn't stop that promise — Radix's
-          FocusScope moves focus to the panel's first tabbable element on
-          every open REGARDLESS of role or the Popover's (default-false)
-          `modal` prop; only `onOpenAutoFocus`'s preventDefault() stops it.
-          Without it we'd have silently reintroduced the exact focus-moving
-          behaviour role="group" was chosen to avoid. */}
+          FocusScope moves focus into the panel on every open REGARDLESS of
+          role or the Popover's (default-false) `modal` prop; only
+          `onOpenAutoFocus`'s preventDefault() stops it, so a panel with no
+          link leaves focus on the trigger.
+          The exception is a panel with expired / expiring links: it is
+          portalled to the end of the body, so Tab from the trigger never
+          reaches them. Focus the first one ourselves (FocusScope's own
+          auto-focus skips <a> elements); Escape returns focus to the
+          trigger. */}
       <PopoverContent
         role="group"
         aria-label={`201 documents for ${g.fullName}`}
-        onOpenAutoFocus={(e) => e.preventDefault()}
+        onOpenAutoFocus={(e) => {
+          e.preventDefault()
+          // preventScroll: the panel may not be positioned yet.
+          const panel = e.currentTarget as HTMLElement
+          panel.querySelector('a')?.focus({ preventScroll: true })
+        }}
         align="start"
         collisionPadding={8}
         className="w-64 p-2"

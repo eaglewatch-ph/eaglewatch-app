@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
 import { describe, it, expect, afterEach } from 'vitest'
-import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import Doc201SlotsPopover, { slotsFor } from './Doc201SlotsPopover'
 import type { GuardRow } from './types'
 
@@ -147,3 +148,39 @@ describe('Doc201SlotsPopover links', () => {
   })
 })
 
+
+// Failure caught: a keyboard user opens "+N more" and Tab leaves the portalled panel before reaching its links.
+describe('Doc201SlotsPopover keyboard', () => {
+  const guard = (urgent: boolean) => ({
+    id: 'g1', detachmentId: 'd1', fullName: 'Test Guard',
+    doc201Expired: urgent ? [{ key: 'nbi_clearance', expiryLabel: 'Mar 6, 2026', daysOverdue: 142, overdueLabel: '142d overdue' }] : [],
+    doc201Expiring: urgent ? [{ key: 'drug_test', expiryLabel: 'Aug 7, 2026', daysLeft: 12, dueLabel: 'in 12d' }] : [],
+    doc201Ok: [{ key: 'neuro_psych', expiry: '2027-01-01' }],
+    doc201Missing: ['police_clearance'],
+    doc201Pending: [],
+  }) as unknown as GuardRow
+
+  async function openByKeyboard(g: GuardRow) {
+    const user = userEvent.setup()
+    render(createElement(Doc201SlotsPopover, { g }))
+    const trigger = screen.getByRole('button')
+    trigger.focus()
+    await user.keyboard('{Enter}')
+    await screen.findByRole('group')
+    return { user, trigger }
+  }
+
+  it('focuses the first link on open and Escape returns focus to the trigger', async () => {
+    const { user, trigger } = await openByKeyboard(guard(true))
+    expect(document.activeElement).toBe(screen.getAllByRole('link')[0])
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+    expect(screen.queryByRole('group')).toBeNull()
+  })
+
+  it('keeps focus on the trigger when the panel has no link', async () => {
+    const { trigger } = await openByKeyboard(guard(false))
+    expect(screen.queryByRole('link')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+  })
+})

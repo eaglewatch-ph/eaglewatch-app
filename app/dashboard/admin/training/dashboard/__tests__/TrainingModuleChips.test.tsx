@@ -1,8 +1,11 @@
 import { describe, it, expect, vi } from 'vitest'
 import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { toast } from '@/__tests__/helpers/sonner-mock'
 import TrainingModuleChips from '../TrainingModuleChips'
 import type { TrainingDashboardModule } from '@/lib/training/dashboard-loader'
+
+vi.mock('sonner', async () => (await import('@/__tests__/helpers/sonner-mock')).sonnerMock)
 
 const onboarding = (id: string, title: string, position: number): TrainingDashboardModule => ({
   id, title, position, curriculumId: 'c-onboarding', curriculumName: 'New Guard Onboarding',
@@ -109,6 +112,30 @@ describe('TrainingModuleChips', () => {
 
       expect(screen.getByText('Nudged 2 detachments for 7 guards')).toBeInTheDocument()
       expect(screen.getByRole('button', { name: /Nudge all 7/ })).toBeEnabled()
+    })
+
+    /** Sends from m1, clears the filter (the button goes) while the send is in flight, then settles it. */
+    const settleAfterFilterCleared = async (result: Record<string, unknown>) => {
+      const user = userEvent.setup()
+      let land!: (r: any) => void
+      const run = vi.fn(() => new Promise<any>((r) => { land = r }))
+      const view = render(picked('m1', run))
+      await user.click(screen.getByRole('button', { name: /Nudge all 7/ }))
+      await user.click(screen.getByRole('button', { name: 'Confirm' }))
+      view.rerender(<TrainingModuleChips modules={MODULES} pendingCounts={COUNTS} activeModuleId={null} onToggle={vi.fn()} />)
+      await act(async () => { land(result) })
+    }
+
+    // The failure caught: clearing the filter mid-send removes the button, so the skipped guards are never reported.
+    it('toasts the result when the filter was cleared while the nudge was being sent', async () => {
+      await settleAfterFilterCleared({ ok: true, data: { guards: 7, detachments: 2, skipped: 3 } })
+      expect(toast.success).toHaveBeenCalledWith('Nudged 2 detachments for 7 guards · 3 skipped')
+    })
+
+    // The failure caught: a nudge that failed after the filter was cleared reads as sent.
+    it('toasts the failure when the filter was cleared while the nudge was being sent', async () => {
+      await settleAfterFilterCleared({ ok: false, error: 'Too many nudges — try again later' })
+      expect(toast.error).toHaveBeenCalledWith('Too many nudges — try again later')
     })
 
     const nudgeProps = (run: () => Promise<any>) => ({

@@ -35,6 +35,7 @@ vi.mock('@/lib/supabase/server', () => ({
           return res({ data, error: h.soundoffsError })
         }
         if (table === 'detachment_closures') return res({ data: h.closures, error: null })
+        if (table === 'dar_entries') return res({ data: [{ detachment_posts: { post_name: 'Main Gate' } }], error: null })
         if (table === 'duty_extensions') return res({ data: h.extensions, error: null })
         return res({ data: [], error: null })
       }
@@ -48,7 +49,7 @@ vi.mock('@/lib/dtr-scope', () => ({ getSaActionableDetachmentIds: h.getSaActiona
 const loadWindows = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/coverage-windows', () => ({ loadViewerCoverageWindows: loadWindows }))
 
-import { loadDtrCellSoundoffs, type DtrCellSoundoffsInput } from '@/lib/dmc/soundoff-summary-action'
+import { loadDtrCellDarPost, loadDtrCellSoundoffs, type DtrCellSoundoffsInput } from '@/lib/dmc/soundoff-summary-action'
 
 const DET = '11111111-1111-4111-8111-111111111111'
 const OTHER_DET = '22222222-2222-4222-8222-222222222222'
@@ -323,5 +324,20 @@ describe('loadDtrCellSoundoffs — what comes back', () => {
     const r = await loadDtrCellSoundoffs(input())
     expect(r).toEqual({ error: "Couldn't load the sound-off details. Try again." })
     expect(h.fromTables).not.toContain('guard_soundoffs')
+  })
+})
+
+describe('loadDtrCellDarPost — the DAR card post, behind the same gate', () => {
+  const ask = (detachmentId: string) =>
+    loadDtrCellDarPost({ surface: 'reports-sa', detachmentId, workDate: '2026-10-01', guardId: S1 })
+
+  it('returns the post for a site the SA covers', async () => {
+    expect(await ask(DET)).toEqual({ ok: true, data: { post: 'Main Gate' } })
+  })
+
+  // Failure caught: the new action naming another site's post to a caller who cannot open that cell.
+  it('denies a site outside the SA scope without reading the DAR', async () => {
+    expect(await ask(OTHER_DET)).toEqual({ error: expect.stringContaining("don't have access") })
+    expect(h.fromTables).not.toContain('dar_entries')
   })
 })

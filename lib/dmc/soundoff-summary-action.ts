@@ -100,3 +100,41 @@ export async function loadDtrCellSoundoffs(input: DtrCellSoundoffsInput): Promis
     return { error: ERR_FAILED }
   }
 }
+
+export type DtrCellDarPostResult = { ok: true; data: { post: string | null } } | { error: string }
+
+// The post(s) the guard was entered on in the DAR that day, asked for only when a DAR-owned cell's card opens.
+// authz-ok: same gateFor + inScope as loadDtrCellSoundoffs
+export async function loadDtrCellDarPost(input: {
+  surface: DtrCellSoundoffsInput['surface']
+  detachmentId: string
+  workDate: string
+  guardId: string
+}): Promise<DtrCellDarPostResult> {
+  const { surface, detachmentId, workDate, guardId } = input
+  if ((surface !== 'reports-sa' && surface !== 'supervisor-dmc') || !UUID_RE.test(detachmentId) || !UUID_RE.test(guardId) || !isRealDate(workDate)) {
+    return { error: ERR_INVALID }
+  }
+  try {
+    const gate = await gateFor(surface)
+    if (!gate.ok) return { error: ERR_DENIED }
+    const supabase = await createClient()
+    const det = detachmentId.toLowerCase()
+    if (!(await inScope(supabase, gate, [det], workDate))?.has(det)) return { error: ERR_DENIED }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { data, error } = await (supabase as any)
+      .from('dar_entries')
+      .select('detachment_posts!post_id(post_name)')
+      .eq('detachment_id', det)
+      .eq('guard_id', guardId)
+      .eq('work_date', workDate)
+    if (error) throw error
+    const rows = (data ?? []) as { detachment_posts: { post_name: string | null } | null }[]
+    const names = [...new Set(rows.map((r) => r.detachment_posts?.post_name).filter(Boolean))]
+    return { ok: true, data: { post: names.join(', ') || null } }
+  } catch (e) {
+    if (isNextRedirect(e)) throw e
+    console.error('[dtr-cell-dar-post] load failed', { surface, detachmentId, error: e })
+    return { error: ERR_FAILED }
+  }
+}

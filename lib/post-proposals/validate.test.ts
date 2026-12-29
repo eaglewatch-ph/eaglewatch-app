@@ -29,6 +29,25 @@ describe('validateProposal', () => {
     expect(messagesFor(issues, 'post_code')[0].clientKey).toBe('new')
   })
 
+  // The database's unique code rule counts deactivated posts, so without this the request is only refused at approval.
+  it('flags a new or changed code held by a deactivated post or by one this request deactivates, not a post keeping its own', () => {
+    const issues = validateProposal(
+      [
+        live({ id: 'off', post_code: 'DS-3', is_active: false }),
+        live({ id: 'leaving', post_code: 'DS-4' }),
+        live({ id: 'kept', post_code: 'DS-5' }),
+      ],
+      [
+        item({ clientKey: 'new', post_code: ' ds-3 ' }),
+        item({ clientKey: 'leaving', op: 'deactivate', post_id: 'leaving', post_code: 'DS-4', note: 'closed' }),
+        item({ clientKey: 'kept', op: 'update', post_id: 'kept', post_code: 'DS-4' }),
+        item({ clientKey: 'same', op: 'create', post_code: 'DS-6' }),
+      ],
+    )
+    expect(messagesFor(issues, 'post_code').map(i => i.clientKey)).toEqual(['new', 'kept'])
+    expect(messagesFor(issues, 'post_code')[0].message).toBe('Code "ds-3" belongs to a deactivated post at this site. Use another code.')
+  })
+
   it('does not flag two distinct codes', () => {
     const issues = validateProposal(
       [live({ id: 'p1', post_code: 'DS-01' })],

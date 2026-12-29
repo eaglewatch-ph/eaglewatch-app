@@ -25,8 +25,23 @@ function isEmptyDays(op: ProposalOp, days: Weekday[] | null): boolean {
   return days.length === 0
 }
 
+const codeKey = (code: string | null | undefined) => (code ?? '').trim().toLowerCase()
+
+export function deactivatedCodeMessage(code: string): string {
+  return `Code "${code}" belongs to a deactivated post at this site. Use another code.`
+}
+
+/** Codes held by deactivated posts, and by posts this request deactivates. The database's unique code rule counts
+ *  them, so no other post may take one. */
+export function deactivatedPostCodes(live: LivePost[], items: ProposalItem[]): string[] {
+  const leaving = new Set(items.flatMap(i => (i.op === 'deactivate' && i.post_id ? [i.post_id] : [])))
+  return live.filter(p => !p.is_active || leaving.has(p.id)).map(p => p.post_code)
+}
+
 export function validateProposal(live: LivePost[], items: ProposalItem[]): ValidationIssue[] {
   const issues: ValidationIssue[] = []
+  const retired = new Set(deactivatedPostCodes(live, items).map(codeKey))
+  const liveById = new Map(live.map(p => [p.id, p]))
 
   // --- Per-item rules -------------------------------------------------
   for (const item of items) {
@@ -41,6 +56,12 @@ export function validateProposal(live: LivePost[], items: ProposalItem[]): Valid
         issues.push({ clientKey: item.clientKey, field: 'days_active', message: 'Select at least one day.' })
       } else if (item.days_active != null && item.days_active.some(d => !WEEKDAY_SET.has(d))) {
         issues.push({ clientKey: item.clientKey, field: 'days_active', message: 'Days active contains an invalid day.' })
+      }
+      // Only a new or changed code: a post keeping its own code takes nothing.
+      const code = codeKey(item.post_code)
+      const own = item.post_id ? liveById.get(item.post_id) : undefined
+      if (code && code !== codeKey(own?.post_code) && retired.has(code)) {
+        issues.push({ clientKey: item.clientKey, field: 'post_code', message: deactivatedCodeMessage(item.post_code.trim()) })
       }
     }
 

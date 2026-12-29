@@ -4,6 +4,7 @@
 import { authorizedGdsForDate } from '@/app/dashboard/admin/master-lists/stores/duty-utils'
 import type { IdofEntry } from '@/types/master-lists'
 import { sampleDateForDow } from './gate'
+import { deactivatedCodeMessage } from './validate'
 import { WEEKDAYS, type CommandRole, type LivePost, type PostType, type ProposalItem, type ShiftFilter, type Weekday } from './types'
 
 // ---------------------------------------------------------------------
@@ -22,9 +23,10 @@ import { WEEKDAYS, type CommandRole, type LivePost, type PostType, type Proposal
 export function seedFromIdof(
   idofs: IdofEntry[],
   todayStr: string,
-  opts: { codePrefix?: { DS: string; NS: string } } = {},
+  opts: { codePrefix?: { DS: string; NS: string }; takenCodes?: string[] } = {},
 ): ProposalItem[] {
   const prefix = opts.codePrefix ?? { DS: 'DS', NS: 'NS' }
+  const taken = new Set((opts.takenCodes ?? []).map(c => c.trim().toLowerCase()))
   const shifts: Array<{ code: ShiftFilter & ('DS' | 'NS'); key: 'day' | 'night'; prefix: string }> = [
     { code: 'DS', key: 'day', prefix: prefix.DS },
     { code: 'NS', key: 'night', prefix: prefix.NS },
@@ -39,8 +41,11 @@ export function seedFromIdof(
     const max = Math.max(0, ...perDow.values())
     if (max === 0) continue
     const width = String(max).length
+    let num = 0
     for (let n = 1; n <= max; n++) {
-      const code = `${s.prefix}-${String(n).padStart(width, '0')}`
+      // `n` is the slot (it decides the days); the code number also steps over codes already taken.
+      let code: string
+      do { code = `${s.prefix}-${String(++num).padStart(width, '0')}` } while (taken.has(code.toLowerCase()))
       const days_active = WEEKDAYS.filter(dow => (perDow.get(dow) ?? 0) >= n)
       items.push({
         clientKey: `seed:${code}`, op: 'create', post_id: null, expected_updated_at: null,
@@ -158,8 +163,9 @@ function splitRow(line: string): string[] | null {
   return [...head, days, ...tail]
 }
 
-export function parsePaste(text: string, existingCodes: string[]): PasteRow[] {
+export function parsePaste(text: string, existingCodes: string[], deactivatedCodes: string[] = []): PasteRow[] {
   const seenCodes = new Set(existingCodes.map(c => c.trim().toLowerCase()))
+  const retiredCodes = new Set(deactivatedCodes.map(c => c.trim().toLowerCase()))
   const rows: PasteRow[] = []
 
   text.split(/\r\n|\r|\n/).forEach((rawLine, idx) => {
@@ -182,7 +188,8 @@ export function parsePaste(text: string, existingCodes: string[]): PasteRow[] {
     const name = nameRaw.trim()
     if (!code) errors.push('Code is required.')
     if (!name) errors.push('Name is required.')
-    if (code && seenCodes.has(code.toLowerCase())) errors.push(`Code "${code}" already exists.`)
+    if (code && retiredCodes.has(code.toLowerCase())) errors.push(deactivatedCodeMessage(code))
+    else if (code && seenCodes.has(code.toLowerCase())) errors.push(`Code "${code}" already exists.`)
 
     const shift = parseShift(shiftRaw)
     if (!shift) errors.push(`Unrecognized shift "${shiftRaw}" (expected DS/NS/BOTH/day/night/both).`)

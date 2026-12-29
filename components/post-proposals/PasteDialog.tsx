@@ -18,12 +18,13 @@ export type PasteDialogProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
   existingCodes: string[]
+  deactivatedCodes: string[]
   onAccept: (items: ProposalItem[]) => void
 }
 
-export function PasteDialog({ open, onOpenChange, existingCodes, onAccept }: PasteDialogProps) {
+export function PasteDialog({ open, onOpenChange, existingCodes, deactivatedCodes, onAccept }: PasteDialogProps) {
   const [text, setText] = useState('')
-  const rows = useMemo(() => (text.trim() ? parsePaste(text, existingCodes) : []), [text, existingCodes])
+  const rows = useMemo(() => (text.trim() ? parsePaste(text, existingCodes, deactivatedCodes) : []), [text, existingCodes, deactivatedCodes])
   const errorCount = rows.filter(r => r.errors.length > 0).length
   const validItems = rows.filter(r => r.item !== null).map(r => r.item as ProposalItem)
 

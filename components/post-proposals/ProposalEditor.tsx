@@ -31,7 +31,7 @@ import type { IdofEntry } from '@/types/master-lists'
 import type { LivePost, Proposal, ProposalItem } from '@/lib/post-proposals/types'
 import { liveFieldSnapshot, type EditableProposalFields } from '@/lib/post-proposals/fields'
 import { evaluateGate } from '@/lib/post-proposals/gate'
-import { validateProposal } from '@/lib/post-proposals/validate'
+import { deactivatedPostCodes, validateProposal } from '@/lib/post-proposals/validate'
 import { hasPermanentAuthorisation, permanentAuthorisation } from '@/lib/post-proposals/compare'
 import { draftToMatchIdof } from '@/lib/post-proposals/match'
 import { saveProposalDraft, submitProposal, withdrawProposal, reopenFromRejected } from '@/lib/post-proposals/actions'
@@ -354,6 +354,7 @@ export function ProposalEditor(props: ProposalEditorProps) {
   const [actionError, setActionError] = useState<string | null>(null)
 
   const currentCodes = useMemo(() => rows.map(r => r.fields.post_code).filter(Boolean), [rows])
+  const retiredCodes = useMemo(() => deactivatedPostCodes(live, state.items), [live, state.items])
 
   function handleAddRow() {
     dispatch(editorActions.addRow())
@@ -710,8 +711,8 @@ export function ProposalEditor(props: ProposalEditorProps) {
       <CloneFromDetachmentDialog open={cloneKind !== null} onOpenChange={open => { if (!open) setCloneKind(null) }}
         kind={cloneKind ?? 'detachment'} detachmentId={detachmentId}
         version={{ proposalId: proposalMeta.id, expectedUpdatedAt: proposalMeta.updatedAt }} onSaved={handleCloneSaved} />
-      <SeedFromIdofDialog open={seedOpen} onOpenChange={setSeedOpen} idofs={idofs} todayStr={todayStr} onAccept={handleSeedAccept} />
-      <PasteDialog open={pasteOpen} onOpenChange={setPasteOpen} existingCodes={currentCodes} onAccept={handlePasteAccept} />
+      <SeedFromIdofDialog open={seedOpen} onOpenChange={setSeedOpen} idofs={idofs} todayStr={todayStr} takenCodes={retiredCodes} onAccept={handleSeedAccept} />
+      <PasteDialog open={pasteOpen} onOpenChange={setPasteOpen} existingCodes={currentCodes} deactivatedCodes={retiredCodes} onAccept={handlePasteAccept} />
     </div>
   )
 }

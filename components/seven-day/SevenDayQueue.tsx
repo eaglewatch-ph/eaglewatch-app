@@ -127,12 +127,12 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
     void send(chosen.flatMap((c) => (c.last ? [{ case: c, days: c.days, preset: c.last.reason_preset, text: c.last.reason_text }] : [])), 'confirm')
   }
 
-  const giveReason = (items: ToDoCase[]) => setSubmit({ kind: 'cases', items })
+  const giveReason = (items: ToDoCase[], unticked?: string[]) => setSubmit({ kind: 'cases', items, unticked })
   const actions: RowActions = {
-    onJustify: (group, days: SevenDayDay[]) => giveReason([{
+    onJustify: (group, days: SevenDayDay[], unticked) => giveReason([{
       key: approvalKey(group), group, days, tooMany: days.length > MAX_DAYS_PER_WRITE, block: null,
       last: newestReason(group.days.filter((d) => !fileSites || fileSites.includes(d.detachment_id))),
-    }]),
+    }], unticked),
     onDecide: (group, days, result) => setDecide({ target: { kind: 'days', days, guardName: guardLabel(group) }, outcome: result }),
     onHistory: setHistory,
   }

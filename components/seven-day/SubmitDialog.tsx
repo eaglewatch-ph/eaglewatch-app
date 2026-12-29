@@ -29,7 +29,8 @@ import { countWords, newestReason, returnNotes, type ToDoCase } from './duty/mod
 import type { FileItem, FileResult } from './duty/use-file-reasons'
 
 export type SubmitTarget =
-  | { kind: 'cases'; items: ToDoCase[] }
+  /** `unticked` = days of a single case the form starts without (outside the chosen store or SA); they can be ticked by hand. */
+  | { kind: 'cases'; items: ToDoCase[]; unticked?: string[] }
   /** `latestWorkDate` = the guard's latest duty date as the SA saw it (a stale date answers "changed since you opened it"). */
   | { kind: 'advance'; guardId: string; guardName: string; latestWorkDate: string; detachmentName: string }
   | { kind: 'resubmit'; request: SevenDayAdvance }
@@ -58,7 +59,8 @@ export function SubmitDialog({ target, sending, onFile, onClose, onDone }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const only = target.kind === 'cases' && target.items.length === 1 ? target.items[0] : null
-  const [dropped, setDropped] = useState<ReadonlySet<string>>(new Set())
+  const unticked = target.kind === 'cases' ? target.unticked ?? [] : []
+  const [dropped, setDropped] = useState<ReadonlySet<string>>(() => new Set(unticked))
 
   const notes = only ? returnNotes(only.days).map((n) => n.note) : target.kind === 'resubmit' && target.request.current_decision?.note ? [target.request.current_decision.note] : []
   const len = text.trim().length
@@ -137,7 +139,7 @@ export function SubmitDialog({ target, sending, onFile, onClose, onDone }: {
           </p>
         ))}
 
-        {only && only.days.length > 1 && (
+        {only && (only.days.length > 1 || unticked.length > 0) && (
           <fieldset className="grid gap-1" disabled={off}>
             <legend className="mb-1 text-sm font-medium">Which days?</legend>
             {only.days.map((d) => (

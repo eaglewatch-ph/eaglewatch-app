@@ -22,7 +22,8 @@ import type { DecideOutcome } from './DecideDialog'
 import { startUncertain } from '@/lib/seven-day/format-copy'
 
 export type RowActions = {
-  onJustify: (group: SevenDayGroup, days: SevenDayDay[]) => void
+  /** `unticked` = the ids of `days` the form starts without. */
+  onJustify: (group: SevenDayGroup, days: SevenDayDay[], unticked: string[]) => void
   onDecide: (group: SevenDayGroup, days: SevenDayDay[], outcome: DecideOutcome) => void
   onHistory: (group: SevenDayGroup) => void
 }
@@ -59,7 +60,8 @@ export function StreakGroupRow({ group, status, rights, viewerId, highlighted, s
   const decisionSection = status === 'for_approval' || status === 'approved' || status === 'rejected'
   // A day the viewer cannot decide (their own justification, or for a reopen their own decision) is shown but not selectable.
   const blocked = (d: SevenDayDay) => decisionSection && rights.canDecide && (isOwnSubmission(d, viewerId) || (status !== 'for_approval' && isOwnDecision(d, viewerId)))
-  const [selected, setSelected] = useState<Set<string>>(() => new Set(days.filter((d) => !blocked(d) && (!siteFilter || d.detachment_id === siteFilter) && (!saSites || saSites.includes(d.detachment_id))).map((d) => d.id)))
+  const inFilter = (d: SevenDayDay) => (!siteFilter || d.detachment_id === siteFilter) && (!saSites || saSites.includes(d.detachment_id))
+  const [selected, setSelected] = useState<Set<string>>(() => new Set(days.filter((d) => !blocked(d) && inFilter(d)).map((d) => d.id)))
   // Day ticks are for deciding, so they show only to someone who can decide.
   const ticks = decisionSection && rights.canDecide
   const picked = ticks ? days.filter((d) => selected.has(d.id) && !blocked(d)) : []
@@ -127,7 +129,7 @@ export function StreakGroupRow({ group, status, rights, viewerId, highlighted, s
           <p className="text-sm text-muted-foreground">Too many days. Contact an admin.</p>
         ) : (
           <>
-            {canJustify && <Button type="button" className={TAP_MD} disabled={busy} onClick={() => actions.onJustify(group, fileable)}>{status === 'returned' ? 'Fix the reason' : 'Give a reason'}</Button>}
+            {canJustify && <Button type="button" className={TAP_MD} disabled={busy} onClick={() => actions.onJustify(group, fileable, fileable.filter((d) => !inFilter(d)).map((d) => d.id))}>{status === 'returned' ? 'Fix the reason' : 'Give a reason'}</Button>}
             {canDecideNow && (
               <>
                 <Button type="button" variant="success" className={TAP_MD} disabled={picked.length === 0} onClick={() => actions.onDecide(group, picked, 'approved')}>Approve</Button>

@@ -25,7 +25,8 @@ vi.mock('@/lib/cron-health/with-cron-health', () => ({
 }))
 import { GET } from '../route'
 import { STALE_SETTLE_MAX_PASSES } from '@/lib/storage/retire-orphans'
-import { parseBatchCap, retentionLogFolder, isRetentionEnabled, runSelfieRetention, DEFAULT_BATCH_CAP, MAX_BATCH_CAP } from '@/lib/storage/retire-selfies'
+import { parseBatchCap, retentionLogFolder, runSelfieRetention, DEFAULT_BATCH_CAP, MAX_BATCH_CAP } from '@/lib/storage/retire-selfies'
+import { readStorageSwitch } from '@/lib/storage/storage-switch'
 
 type Args = Record<string, unknown>
 const run = () => GET(new Request('http://x/api/cron/selfie-retention')) as unknown as Promise<Record<string, unknown>>
@@ -125,9 +126,19 @@ describe('kill switch (strict: only an existing row with enabled === true remove
     expect(h.rpc).not.toHaveBeenCalled()
     expect(h.remove).not.toHaveBeenCalled()
   })
-  it('isRetentionEnabled', () => {
-    expect(isRetentionEnabled({ enabled: true })).toBe(true)
-    for (const v of [null, undefined, {}, { enabled: false }, { enabled: null }, { enabled: 'true' }, { enabled: 1 }]) expect(isRetentionEnabled(v as never)).toBe(false)
+  // Failure caught: the shared switch reader reports 'on' for a truthy value, or turns a read error into an answer, so a clean-up deletes
+  // while its owner believes it is off.
+  it('readStorageSwitch: on only for enabled === true, off for any other row, missing for no row, throws on a read error', async () => {
+    const reply = (data: unknown, error: unknown = null) => {
+      const chain: Record<string, unknown> = { select: () => chain, eq: () => chain, maybeSingle: async () => ({ data, error }) }
+      return { from: () => chain }
+    }
+    expect(await readStorageSwitch(reply({ enabled: true }), 'k')).toBe('on')
+    for (const v of [{}, { enabled: false }, { enabled: null }, { enabled: 'true' }, { enabled: 1 }]) {
+      expect(await readStorageSwitch(reply(v), 'k')).toBe('off')
+    }
+    expect(await readStorageSwitch(reply(null), 'k')).toBe('missing')
+    await expect(readStorageSwitch(reply(null, { message: 'boom' }), 'k')).rejects.toThrow('could not be read')
   })
 })
 

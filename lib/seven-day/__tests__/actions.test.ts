@@ -232,6 +232,13 @@ describe('bulk approve', () => {
     expect(mocks.revalidatePath).toHaveBeenCalledWith(`/dashboard/employees/${GUARD}/deviations`)
   })
 
+  // The database answers in lowercase: matched as typed, a saved approval reads as unknown and gets no audit row.
+  it('takes an id in capitals as the same day', async () => {
+    answers(saved(A))
+    expect(await approveSevenDayCases([one(A.toUpperCase())])).toMatchObject({ data: [{ outcome: 'approved' }] })
+    expect(mocks.audit).toHaveBeenCalledTimes(1)
+  })
+
   it('stops at a 42501, which would refuse every other case too', async () => {
     answers({ data: null, error: { code: '42501' } })
     expect(await approveSevenDayCases([one(A), one(B)])).toEqual({ ok: true, data: [

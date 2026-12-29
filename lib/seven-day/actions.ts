@@ -131,9 +131,12 @@ type DayInput = { ids: string[]; versions: number[] } | null
 function parseDays(dutyIds: unknown, versions: unknown): DayInput {
   if (!Array.isArray(dutyIds) || !Array.isArray(versions)) return null
   if (dutyIds.length < 1 || dutyIds.length > MAX_DAYS || dutyIds.length !== versions.length) return null
-  if (!dutyIds.every(isUuid) || new Set(dutyIds).size !== dutyIds.length) return null
+  if (!dutyIds.every(isUuid)) return null
+  // Postgres answers in lowercase, and the answer is matched back to what was sent.
+  const ids = (dutyIds as string[]).map((id) => id.toLowerCase())
+  if (new Set(ids).size !== ids.length) return null
   if (!versions.every((v) => Number.isInteger(v) && v >= 0 && v <= 2_147_483_647)) return null
-  return { ids: dutyIds as string[], versions: versions as number[] }
+  return { ids, versions: versions as number[] }
 }
 
 const validVersion = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 2_147_483_647

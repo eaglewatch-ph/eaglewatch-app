@@ -240,11 +240,20 @@ describe('TrainingDashboardClient: nothing is lost or silently wrong', () => {
       click(screen.getByRole('button', { name: /next/i }))
       expect(screen.queryByText('Guard 1')).toBeNull()
       expect(scrollIntoView).toHaveBeenCalledTimes(1)
+      const pageTwo = window.location.pathname + window.location.search
 
       const dueSoon = tableRow('Dora DueSoon').closest('table') as HTMLElement
       click(within(dueSoon).getByRole('button', { name: /^Guard$/ }))
       expect(nav.search).toContain('sort=fullName')
       expect(screen.getAllByText('Guard 1').length).toBeGreaterThan(0)
+      expect(scrollIntoView).toHaveBeenCalledTimes(1)
+
+      // Back to the address the pager made: the list returns to page 2, the window stays.
+      window.history.replaceState(null, '', pageTwo)
+      fireEvent.popState(window)
+      nav.search = window.location.search.slice(1)
+      rerender(view({ rows }))
+      expect(screen.queryByText('Guard 1')).toBeNull()
       expect(scrollIntoView).toHaveBeenCalledTimes(1)
     } finally {
       rect.mockRestore()

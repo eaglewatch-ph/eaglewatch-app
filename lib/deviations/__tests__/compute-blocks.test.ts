@@ -3,6 +3,12 @@
 // (store_group_sa_keys, via loadSaBuckets), with a Detachment Commander heading only for a
 // store the key leaves unassigned. Modelled on manhour-deviation-loader.totals.test.ts.
 import { describe, it, expect, vi } from 'vitest'
+
+vi.mock('@/lib/datetime/request-now', async (orig) => ({
+  ...(await orig<typeof import('@/lib/datetime/request-now')>()),
+  getRequestTodayPHT: () => '2026-09-21',
+}))
+
 import { computeDeviationBlocks } from '@/lib/deviations/compute-blocks'
 
 type Row = Record<string, unknown>
@@ -185,5 +191,17 @@ describe('computeDeviationBlocks — SA headings use the one canonical rule', ()
     expect(heading(blocks, 'Alpha').saKey).toBe('e2')
     expect(err).toHaveBeenCalledTimes(1)
     err.mockRestore()
+  })
+})
+
+describe('computeDeviationBlocks — only finished days', () => {
+  it('a period with future days counts authorization through yesterday only', async () => {
+    const r = await computeDeviationBlocks(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      fakeSupabase(world()) as any, ALL_IDS, { periodStart: '2026-09-14', periodEnd: '2026-09-30' },
+    )
+    const alpha = r.blocks.find((b) => b.name === 'Alpha')!
+    expect([alpha.dsAuthHrs, alpha.nsAuthHrs]).toEqual([168, 84])   // 7 finished days, not 17
+    expect([r.periodEnd, r.countedThrough]).toEqual(['2026-09-30', '2026-09-20'])
   })
 })

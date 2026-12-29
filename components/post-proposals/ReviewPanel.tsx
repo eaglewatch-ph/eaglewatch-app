@@ -26,7 +26,10 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
+import { UNSAVED_EDITS_TOAST_TEXT, noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
+import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
+import { actionFailureText, maybeDoneText } from '@/lib/ui/failure-text'
+import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { toast } from 'sonner'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
@@ -210,7 +213,8 @@ export function ReviewPanel(props: ReviewPanelProps) {
   const liveById = useMemo(() => new Map(live.map(p => [p.id, p])), [live])
 
   // What the request has linked, and what the select shows: they differ only while a pre-selection waits for the approval.
-  const [linkedIdofId, setLinkedIdofId] = useState<string | null>(proposal.idof_entry_id)
+  // Undefined: a link call's answer was lost, so what is linked is unknown and the approval sends what the select shows.
+  const [linkedIdofId, setLinkedIdofId] = useState<string | null | undefined>(proposal.idof_entry_id)
   const [idofEntryId, setIdofEntryId] = useState<string | null>(() =>
     proposal.idof_entry_id
     ?? (evaluateGate({ live, items: proposal.items, idofs, todayStr, idofLinked: false }).hoursChanged ? suggestIdofEntryId(idofs, todayStr) : null),
@@ -236,29 +240,49 @@ export function ReviewPanel(props: ReviewPanelProps) {
   const noPostsForDar = leavesDarWithoutPosts({ live, items: proposal.items, darOn, enableDar })
   const canApprove = canEdit && !noChanges && !noPostsForDar && gate.canApprove && issues.length === 0
 
+  // A server-action call that REJECTS must not escape the handler, or the page falls to the error screen with the busy flag stuck (h34). The write may have
+  // landed, so show the fixed note, unlock, and re-read once (never after a signed-out rejection).
+  function rejected(e: unknown, step: 'link' | 'approve' | 'reject', fallback: string) {
+    addBreadcrumbLazy('action.rejected', `post-proposals:${step}`)
+    setActionError(actionFailureText(e, fallback))
+    setBusy(null)
+    if (!isSignedOutRejection(e)) void safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
+  }
+
   async function handleLinkIdof(value: string) {
     setActionError(null)
     setBusy('link')
     const nextId = value === '' ? null : value
-    const res = await linkProposalIdof(proposal.id, nextId)
-    setBusy(null)
-    if (!res.ok) { setActionError(res.error); return }
-    setIdofEntryId(nextId)
-    setLinkedIdofId(nextId)
-    toast.success(nextId ? 'IDOF linked.' : 'IDOF unlinked.')
+    try {
+      const res = await linkProposalIdof(proposal.id, nextId)
+      const refreshOwed = noteServerReached() // as in handleApprove
+      if (!res.ok && refreshOwed) await safeRefresh()
+      setBusy(null)
+      if (!res.ok) { setActionError(res.error); return }
+      setIdofEntryId(nextId)
+      setLinkedIdofId(nextId)
+      toast.success(nextId ? 'IDOF linked.' : 'IDOF unlinked.')
+    } catch (e) {
+      setLinkedIdofId(undefined)
+      rejected(e, 'link', nextId ? maybeDoneText('Link', 'linked') : maybeDoneText('Unlink', 'unlinked'))
+    }
   }
 
   async function handleApprove() {
     setActionError(null)
     setBusy('approve')
-    const res = await approveProposal(proposal.id, { enableDar, idofEntryId: idofEntryId === linkedIdofId ? null : idofEntryId })
-    // The server answered. An ok approve already revalidated this page (queue, posts page), so no second refresh; after a returned
-    // error it runs the recovery refresh an earlier rejected call may owe.
-    const refreshOwed = noteServerReached()
-    if (!res.ok && refreshOwed) await safeRefresh()
-    setBusy(null)
-    if (!res.ok) { setActionError(res.error); return }
-    toast.success('Proposal approved.')
+    try {
+      const res = await approveProposal(proposal.id, { enableDar, idofEntryId: idofEntryId === linkedIdofId ? null : idofEntryId })
+      // The server answered. An ok approve already revalidated this page (queue, posts page), so no second refresh; after a returned
+      // error it runs the recovery refresh an earlier rejected call may owe.
+      const refreshOwed = noteServerReached()
+      if (!res.ok && refreshOwed) await safeRefresh()
+      setBusy(null)
+      if (!res.ok) { setActionError(res.error); return }
+      toast.success('Proposal approved.')
+    } catch (e) {
+      rejected(e, 'approve', maybeDoneText('Approve', 'approved'))
+    }
   }
 
   async function handleReject() {
@@ -266,12 +290,16 @@ export function ReviewPanel(props: ReviewPanelProps) {
     if (!trimmed) { setActionError('A reason is required to reject a proposal.'); return }
     setActionError(null)
     setBusy('reject')
-    const res = await rejectProposal(proposal.id, trimmed)
-    const refreshOwed = noteServerReached() // as in handleApprove: an ok reject revalidated this page
-    if (!res.ok && refreshOwed) await safeRefresh()
-    setBusy(null)
-    if (!res.ok) { setActionError(res.error); return }
-    toast.success('Proposal rejected.')
+    try {
+      const res = await rejectProposal(proposal.id, trimmed)
+      const refreshOwed = noteServerReached() // as in handleApprove: an ok reject revalidated this page
+      if (!res.ok && refreshOwed) await safeRefresh()
+      setBusy(null)
+      if (!res.ok) { setActionError(res.error); return }
+      toast.success('Proposal rejected.')
+    } catch (e) {
+      rejected(e, 'reject', maybeDoneText('Reject', 'rejected'))
+    }
   }
 
   return (

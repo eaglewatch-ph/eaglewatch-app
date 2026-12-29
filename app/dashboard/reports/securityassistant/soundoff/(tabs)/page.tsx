@@ -1,3 +1,4 @@
+import { Suspense } from 'react'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import { requireSaOrAdminPage } from '@/lib/auth'
@@ -14,6 +15,8 @@ import { parseSaIdParam } from '@/lib/soundoff/sa-id-param'
 import { PERMANENT_OUT_STATUS_IN_LIST } from '@/lib/employee-statuses'
 import { requireSectionViewPage } from '@/lib/admin-rbac/require'
 import { MERGE_MAX_GAP_MINUTES } from '@/lib/soundoff/sa-duty-timeline'
+import { getCurrentUserRoles } from '@/lib/settings/get-display-prefs'
+import { ReasonsToFile } from '@/components/seven-day/ReasonsToFile'
 
 export const metadata = { title: 'Sound-off & Inspection' }
 
@@ -27,6 +30,7 @@ export default async function SASoundoffPage({
   const access = await requireSaOrAdminPage()
   const { userId, isAdmin } = access
   const supabase = await createClient()
+  const roles = (await getCurrentUserRoles()) as string[]
 
   // Active SAs for filter dropdown + missing-today computation
   const { data: saList } = await supabase
@@ -297,6 +301,10 @@ export default async function SASoundoffPage({
     <div className={WIDE_PAGE_NOPAD}>
       <SoundoffInspectionHeader />
       <div className="p-4 sm:p-6 space-y-6">
+        <Suspense fallback={null}>
+          <ReasonsToFile roles={roles} />
+        </Suspense>
+
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 className="text-lg font-semibold text-gray-900">Sound-off</h2>

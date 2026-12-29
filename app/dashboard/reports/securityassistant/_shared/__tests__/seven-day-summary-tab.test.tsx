@@ -1,8 +1,9 @@
 // The monthly summary's page gate. Failures caught: a viewer the 7th-Day Duty tab turns away (no SA / supervisor role, or an admin whose SA reports
 // are view-restricted, even holding the SA role) reading the summary; an allowed SA turned away; a made-up ?month= reaching the database.
+// Last, the duty tab's own wiring: whose list starts with "Confirm today" ticked.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const m = vi.hoisted(() => ({ roles: [] as string[], canView: true, load: vi.fn(async () => ({ ok: true as const, data: [] })) }))
+const m = vi.hoisted(() => ({ roles: [] as string[], canView: true, load: vi.fn(async () => ({ ok: true as const, data: [] })), rpc: vi.fn() }))
 
 vi.mock('next/navigation', () => ({ redirect: (to: string) => { throw new Error(`redirect ${to}`) } }))
 vi.mock('@/lib/auth', () => ({ getAuthUser: async () => ({ id: 'u-viewer' }) }))
@@ -10,13 +11,32 @@ vi.mock('@/lib/settings/get-display-prefs', () => ({ getCurrentUserRoles: async 
 vi.mock('@/lib/admin-rbac/access', () => ({ getAdminAccess: async () => null, canViewSection: () => m.canView, canEditSection: () => true }))
 vi.mock('@/lib/admin-rbac/require', () => ({ requireSectionViewPage: async () => ({}) }))
 vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2027-02-15' }))
-vi.mock('@/lib/seven-day/load', () => ({ loadSevenDayStatus: async () => ({ ok: true, data: { active: true, floor: '2026-12-03', paused: false } }) }))
+vi.mock('@/lib/seven-day/load', () => ({
+  loadSevenDayStatus: async () => ({ ok: true, data: { active: true, floor: '2026-12-03', paused: false } }),
+  loadSevenDayOpen: async () => ({ ok: true, data: { groups: [], truncated: false, advance: [], advanceTotal: 0 } }),
+  loadSevenDayPage: async () => ({ ok: true, data: { groups: [] } }),
+  loadViewerSites: async () => ({ ok: true, data: ['det1'] }),
+  loadSaSites: async () => ({ ok: true, data: ['det1'] }),
+  loadSevenDayById: async () => ({ ok: true, data: null }),
+}))
+// The real head lookup runs; only the database answer is made up.
+vi.mock('server-only', () => ({}))
+vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ rpc: m.rpc }) }))
+vi.mock('@/lib/seven-day/payroll-options', () => ({ loadPayrollPickerOptions: async () => ({ ok: true, data: [] }) }))
+vi.mock('../noncompliance-loader', () => ({
+  defaultPeriod: () => ({ start: '2027-01-16', end: '2027-02-15' }),
+  loadNonComplianceData: async () => ({ dutyWarnings: [], loadError: null, saOptions: [], canFilterBySa: false, detachments: [], scopeDetachmentIds: [] }),
+}))
+vi.mock('@/components/seven-day/SevenDayQueue', () => ({ default: () => null }))
+vi.mock('@/components/seven-day/PayrollListButton', () => ({ PayrollListButton: () => null }))
 vi.mock('@/lib/seven-day/summary-load', () => ({ loadSevenDaySummary: m.load }))
 vi.mock('@/components/nav/McDonaldsTabBar', () => ({ default: () => null }))
 vi.mock('@/components/nav/PlanetSportsTabBar', () => ({ default: () => null }))
 vi.mock('@/components/seven-day/SevenDaySummary', () => ({ SevenDaySummary: () => null }))
 
+import SevenDayQueue from '@/components/seven-day/SevenDayQueue'
 import { SevenDaySummaryTab } from '../seven-day-summary-tab'
+import { SevenDayTab } from '../seven-day-tab'
 
 const open = (month?: string) => SevenDaySummaryTab({ clientKind: 'mcdonalds', searchParams: Promise.resolve({ month }) })
 
@@ -44,5 +64,29 @@ describe('7th-day monthly summary gate', () => {
     m.canView = false
     await expect(open()).rejects.toThrow('redirect /dashboard')
     expect(m.load).not.toHaveBeenCalled()
+  })
+})
+
+// The page returns a React element tree; find the queue element in it (nothing is rendered).
+type El = { type?: unknown; props?: { children?: unknown; ownList?: boolean } }
+function queueIn(node: unknown): El | null {
+  if (!node || typeof node !== 'object') return null
+  if (Array.isArray(node)) { for (const c of node) { const f = queueIn(c); if (f) return f } return null }
+  const el = node as El
+  return el.type === SevenDayQueue ? el : queueIn(el.props?.children)
+}
+
+// A head SA's unfiltered list is the whole client. A head lookup that FAILED must not read as "not a head": the viewer's sites still cover the
+// client, so its cases would start ticked and one tap would file them all.
+describe('7th-day duty tab: whose list starts ticked', () => {
+  it.each([
+    ['who is head of no client', { data: [], error: null }, true],
+    ['who is a head SA', { data: ['c1'], error: null }, false],
+    ['whose head lookup failed', { data: null, error: { message: 'boom' } }, false],
+  ])('for an SA %s', async (_who, head, ownList) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    m.rpc.mockResolvedValue(head)
+    const tree = await SevenDayTab({ clientKind: 'mcdonalds', searchParams: Promise.resolve({}) })
+    expect(queueIn(tree)?.props?.ownList).toBe(ownList)
   })
 })

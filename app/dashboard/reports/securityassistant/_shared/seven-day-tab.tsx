@@ -1,5 +1,6 @@
 // The 7th-Day Duty tab, shared by the McDonald's and Planet Sports pages. Server component: gate (reports-sa view, then the matrix), then the
-// queue read, the `?case=` deep link, the old Non-Compliance reasons for the history drawer, and the day 5-6 warning list.
+// open cases (To do), one page of the filed ones, the `?case=` deep link, the old Non-Compliance reasons for the history drawer, and the day 5-6
+// warning list.
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
@@ -9,11 +10,11 @@ import { canOpenSoundoffInspection } from '@/lib/soundoff/soundoff-inspection-ro
 import { canEditSection, canViewSection, getAdminAccess } from '@/lib/admin-rbac/access'
 import { requireSectionViewPage } from '@/lib/admin-rbac/require'
 import { isAdminRole } from '@/lib/roles'
-import { getHeadClientIds } from '@/lib/sa-scope/head'
+import { getHeadClientIdsOrNull } from '@/lib/sa-scope/head'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { fetchNonComplianceActions } from '@/lib/deviations/noncompliance-view'
 import { sevenDayRights } from '@/lib/seven-day/rights'
-import { loadSevenDayById, loadSevenDayPage, loadSevenDayStatus } from '@/lib/seven-day/load'
+import { loadSaSites, loadSevenDayById, loadSevenDayOpen, loadSevenDayPage, loadSevenDayStatus, loadViewerSites } from '@/lib/seven-day/load'
 import type { SevenDayClientKind, SevenDayGroup, SevenDayStatus } from '@/lib/seven-day/types'
 import McDonaldsTabBar from '@/components/nav/McDonaldsTabBar'
 import PlanetSportsTabBar from '@/components/nav/PlanetSportsTabBar'
@@ -23,7 +24,7 @@ import { Button } from '@/components/ui/button'
 import SevenDayQueue from '@/components/seven-day/SevenDayQueue'
 import { PayrollListButton } from '@/components/seven-day/PayrollListButton'
 import { loadPayrollPickerOptions } from '@/lib/seven-day/payroll-options'
-import { SECTION_ORDER, legacyKeyFor } from '@/components/seven-day/helpers'
+import { FILED_STATUSES, legacyKeyFor } from '@/components/seven-day/helpers'
 import { WIDE_PAGE } from '@/lib/ui/page-width'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
@@ -46,30 +47,35 @@ export async function SevenDayTab({ clientKind, searchParams }: { clientKind: Se
 
   const supabase = await createClient()
   const isSA = roles.includes('sa')
+  const ownSa = isSA && !isAdminRole(roles)
   const today = getRequestTodayPHT()
   const period = defaultPeriod()
-  const status = SECTION_ORDER.includes(params.status as SevenDayStatus) ? (params.status as SevenDayStatus) : ''
+  const status = FILED_STATUSES.includes(params.status as SevenDayStatus) || params.status === 'void' ? (params.status as SevenDayStatus) : ''
   const showVoid = params.void === '1'
   const offset = Math.max(0, Number.parseInt(params.offset ?? '0', 10) || 0)
   const caseId = params.case ?? ''
 
-  const [nc, page, linked, payrollOptions, switchRead] = await Promise.all([
-    loadNonComplianceData({
+  // Chained, so that the head lookup holds back only the read that needs it.
+  const head = ownSa ? getHeadClientIdsOrNull() : Promise.resolve<string[] | null>([])
+  const filters = { clientKind, detachmentId: params.detachment || undefined, saId: params.sa || undefined, search: params.q }
+
+  const [nc, open, page, linked, payrollOptions, switchRead, ownSites, chosenSites, headClientIds] = await Promise.all([
+    head.then((ids) => loadNonComplianceData({
       supabase, userId: user.id, isAdmin: isAdminRole(roles), isSA,
-      headClientIds: isSA && !isAdminRole(roles) ? await getHeadClientIds() : [],
+      headClientIds: ids ?? [],
       clientName: clientKind === 'mcdonalds' ? 'McDonalds' : 'Planet Sports', clientKind,
       viewerCanOpenInspection: canOpenSoundoffInspection(roles),
       saFilter: params.sa, detachmentFilter: params.detachment, search: params.q,
       periodStart: period.start, periodEnd: period.end, summaryOnly: true,
-    }),
-    loadSevenDayPage({
-      clientKind, statuses: status ? [status] : showVoid ? [...SECTION_ORDER] : undefined,
-      detachmentId: params.detachment || undefined, saId: params.sa || undefined, search: params.q,
-      overdueOnly: params.overdue === '1', offset, limit: LIMIT,
-    }),
+    })),
+    loadSevenDayOpen({ ...filters, overdueOnly: params.overdue === '1' }),
+    loadSevenDayPage({ ...filters, statuses: status ? [status] : showVoid ? [...FILED_STATUSES, 'void'] : [...FILED_STATUSES], offset, limit: LIMIT }),
     caseId ? loadSevenDayById(caseId) : Promise.resolve({ ok: true as const, data: null as SevenDayGroup | null }),
     loadPayrollPickerOptions(clientKind, today),
     loadSevenDayStatus(),
+    ownSa ? loadViewerSites() : Promise.resolve(null),
+    params.sa ? loadSaSites(params.sa) : Promise.resolve(null),
+    head,
   ])
 
   // Every write function refuses while the switch is off, so the write buttons are hidden then; an unreadable switch fails closed the same way.
@@ -77,20 +83,21 @@ export async function SevenDayTab({ clientKind, searchParams }: { clientKind: Se
   const switchOn = !switchUnread && switchRead.data.active
   const rights = sevenDayRights({ roles, viewSA: canViewSection(access, 'reports-sa'), editSA: canEditSection(access, 'reports-sa'), active: switchOn })
 
+  const openData = 'error' in open ? null : open.data
   const pageData = 'error' in page ? null : page.data
   const linkedGroup = 'error' in linked ? null : linked.data
   // Reasons and approvals recorded on the old Non-Compliance menu, for the history drawer (a failed read is passed on, never shown as none).
-  const keys = [...(pageData?.groups ?? []), ...(linkedGroup ? [linkedGroup] : [])].flatMap((g) => g.days.map((d) => legacyKeyFor(g.guard_id, d.work_date)))
+  // Read for every day either tab or the link can show.
+  const keys = [...new Set([...(openData?.groups ?? []), ...(pageData?.groups ?? []), ...(linkedGroup ? [linkedGroup] : [])]
+    .flatMap((g) => g.days.map((d) => legacyKeyFor(g.guard_id, d.work_date))))]
   const legacyRead = keys.length ? await fetchNonComplianceActions(supabase, { keys, detachmentIds: nc.scopeDetachmentIds }) : null
   const legacy = Object.fromEntries(legacyRead?.byKey ?? [])
 
-  // The chosen SA's sites (the same source seven_day_page filters on): the SA filter picks streaks, but a streak can span sites, so the row
-  // pre-ticks only days at these. A failed read leaves it empty: nothing is pre-ticked, the days stay visible and tickable by hand.
-  let saSites: string[] | null = null
-  if (params.sa) {
-    const { data: sup, error: supError } = await supabase.from('detachment_supervisors').select('detachment_id').eq('employee_id', params.sa)
-    saSites = supError ? [] : [...new Set((sup ?? []).map((r: { detachment_id: string }) => r.detachment_id))]
-  }
+  // A streak can span sites: To do lists only the days at the viewer's own sites and the chosen SA's. A failed read leaves no site, and the To do
+  // tab says it could not load rather than showing a short list.
+  const sitesError = ownSites && 'error' in ownSites ? ownSites.error : chosenSites && 'error' in chosenSites ? chosenSites.error : null
+  const fileSites = ownSites ? ('error' in ownSites ? [] : ownSites.data) : null
+  const saSites = chosenSites ? ('error' in chosenSites ? [] : chosenSites.data) : null
 
   const TabBar = clientKind === 'mcdonalds' ? McDonaldsTabBar : PlanetSportsTabBar
   return (
@@ -108,7 +115,9 @@ export async function SevenDayTab({ clientKind, searchParams }: { clientKind: Se
         <SevenDaySwitchAlerts unread={switchUnread} on={switchOn} />
         <SevenDayQueue
           clientKind={clientKind} today={today} viewerId={user.id} rights={rights}
+          open={openData} openError={'error' in open ? open.error : sitesError}
           page={pageData} loadError={'error' in page ? page.error : null}
+          fileSites={fileSites} ownList={ownSa && headClientIds !== null && (headClientIds.length === 0 || !!params.sa)}
           linkedGroup={linkedGroup} caseRequested={!!caseId} linkedLoadFailed={'error' in linked} legacy={legacy} legacyLoadFailed={!!legacyRead?.error} saSites={saSites}
           dutyWarnings={nc.dutyWarnings} warningsLoadFailed={!!nc.loadError?.fatal}
           saOptions={nc.saOptions} canFilterBySa={nc.canFilterBySa}

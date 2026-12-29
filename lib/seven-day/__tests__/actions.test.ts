@@ -27,11 +27,14 @@ vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }))
 vi.mock('../load', () => ({ loadSevenDayById: mocks.loadById }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: mocks.createClient }))
 
-import { approveSevenDayCases, decideAdvance, decideSevenDay, submitSevenDay } from '../actions'
+import { approveSevenDayCases, decideAdvance, decideSevenDay, submitAdvance, submitSevenDayCases } from '../actions'
 
 const DAY = '11111111-1111-4111-8111-111111111111'
 const GUARD = '22222222-2222-4222-8222-222222222222'
 const REASON = 'Reliever did not report, no other guard was free.'
+
+/** One case of one day, for the tests that are about something else. */
+const fileOne = (preset: string, text: string, version = 1) => submitSevenDayCases([{ ids: [DAY], versions: [version], preset, text }])
 
 function client(answer: { data?: unknown; error?: { code: string } | null }) {
   mocks.rpc.mockResolvedValue({ data: answer.data ?? null, error: answer.error ?? null })
@@ -77,8 +80,8 @@ describe('write error words', () => {
 describe('input checks before the database', () => {
   // A short or blank reason must be refused here, not cost a round trip (and never be saved by a database that is later loosened).
   it.each(['', '         ', 'too short'])('blocks the reason %j before the RPC', async (text) => {
-    const r = await submitSevenDay([DAY], [1], 'other', text)
-    expect(r).toEqual({ error: 'Reason must be 10–1000 characters.' })
+    const r = await fileOne('other', text)
+    expect(r).toEqual({ error: 'Nothing was sent. Reason must be 10–1000 characters.' })
     expect(mocks.rpc).not.toHaveBeenCalled()
   })
 
@@ -100,15 +103,15 @@ describe('NEXT_REDIRECT', () => {
   it('passes through instead of becoming an error result', async () => {
     const redirect = Object.assign(new Error('NEXT_REDIRECT'), { digest: 'NEXT_REDIRECT;replace;/login;307;' })
     mocks.createClient.mockRejectedValue(redirect)
-    await expect(submitSevenDay([DAY], [1], 'other', REASON)).rejects.toBe(redirect)
+    await expect(fileOne('other', REASON)).rejects.toBe(redirect)
   })
 })
 
 describe('audit', () => {
   // The audit table is read by many people: a reason or a return note typed by an SA must never be copied into it.
   it('carries ids and enums only, never the reason text', async () => {
-    const r = await submitSevenDay([DAY], [1], 'no_reliever', REASON)
-    expect(r).toEqual({ ok: true, data: [{ id: DAY, status: 'for_approval', version: 2, day: null }] })
+    const r = await fileOne('no_reliever', REASON)
+    expect(r).toEqual({ ok: true, data: [{ outcome: 'filed', rows: [{ id: DAY, status: 'for_approval', version: 2 }] }] })
     expect(mocks.audit).toHaveBeenCalledTimes(1)
     const payload = JSON.stringify(mocks.audit.mock.calls[0][0])
     expect(payload).not.toContain(REASON)
@@ -163,10 +166,10 @@ describe('the day re-read after a write', () => {
     expect(mocks.audit).toHaveBeenCalledTimes(1)
   })
 
-  it('does the same for a submit', async () => {
-    mocks.loadById.mockResolvedValue({ ok: true, data: { days: [approved] } })
-    const r = await submitSevenDay([DAY], [2], 'no_reliever', REASON)
-    expect(r).toEqual({ ok: true, data: [{ id: DAY, status: 'approved', version: 3, day: approved }] })
+  // A filing answered with another status is not a filing: the SA must check the list.
+  it('cannot confirm a filing answered as approved', async () => {
+    const r = await fileOne('no_reliever', REASON, 2)
+    expect(r).toEqual({ ok: true, data: [{ outcome: 'unknown' }] })
   })
 
   it('rethrows a redirect from the reload', async () => {
@@ -270,5 +273,90 @@ describe('bulk approve', () => {
     const redirect = Object.assign(new Error('NEXT_REDIRECT'), { digest: 'NEXT_REDIRECT;replace;/login;307;' })
     answers(redirect)
     await expect(approveSevenDayCases([one(A)])).rejects.toBe(redirect)
+  })
+})
+
+describe('bulk filing', () => {
+  const [A, B, C] = ['a', 'b', 'c'].map((x) => `${x.repeat(8)}-1111-4111-8111-111111111111`)
+  const one = (id: string, preset = 'no_reliever', text = REASON, version = 1) => ({ ids: [id], versions: [version], preset, text })
+  const saved = (id: string, version = 2, status = 'for_approval') => ({ data: [{ id, status, version }], error: null })
+  const refused = (code: string) => ({ data: null, error: { code } })
+  const filed = (id: string, version = 2) => ({ outcome: 'filed', rows: [{ id, status: 'for_approval', version }] })
+
+  /** Queues one database answer per case, in order. */
+  function answers(...list: unknown[]) {
+    mocks.rpc.mockReset()
+    mocks.createClient.mockImplementation(async () => client({}))
+    for (const a of list) mocks.rpc.mockResolvedValueOnce(a)
+  }
+  beforeEach(() => mocks.roles.mockResolvedValue(['sa']))
+
+  // Answers out of order would name the wrong guard as not sent.
+  it('keeps each case answer in the order sent and goes on past a refusal', async () => {
+    answers(saved(A), refused('P0409'), saved(C, 4))
+    const r = await submitSevenDayCases([one(A), one(B), one(C, 'other', REASON, 3)])
+    expect(r).toEqual({ ok: true, data: [
+      filed(A),
+      { outcome: 'refused', error: 'Changed since you opened it, or already sent. Check it in the list.' },
+      filed(C, 4),
+    ] })
+    expect(mocks.rpc).toHaveBeenNthCalledWith(3, 'seven_day_submit', { p_duty_ids: [C], p_expected_versions: [3], p_reason_preset: 'other', p_reason_text: REASON })
+    expect(mocks.gate).toHaveBeenCalledTimes(1)
+    expect(mocks.revalidatePath.mock.calls.filter(([p]) => p === '/dashboard/reports/securityassistant/mcdonalds/seven-day-duty')).toHaveLength(1)
+  })
+
+  // Called filed, a case nobody filed disappears from the SA's mind while it still waits.
+  it.each([
+    ['an empty answer', { data: null, error: null }],
+    ['no row', { data: [], error: null }],
+    ['another status', saved(A, 2, 'pending_sa')],
+    ['another version', saved(A, 3)],
+  ])('says unknown for %s and tries no further case', async (_n, answer) => {
+    answers(answer, saved(B))
+    expect(await submitSevenDayCases([one(A), one(B)])).toEqual({ ok: true, data: [{ outcome: 'unknown' }, { outcome: 'not_tried' }] })
+    expect(mocks.rpc).toHaveBeenCalledTimes(1)
+    expect(mocks.audit).not.toHaveBeenCalled()
+    expect(mocks.revalidatePath).toHaveBeenCalled()
+  })
+
+  // Stopping there, one guard moved to another SA would block every other reason of the send.
+  it('files the next case after a 42501', async () => {
+    answers(refused('42501'), saved(B))
+    expect(await submitSevenDayCases([one(A), one(B)])).toEqual({ ok: true, data: [
+      { outcome: 'refused', error: "You can't file a reason for this case." }, filed(B),
+    ] })
+  })
+
+  it('refuses a caller with neither role before the database', async () => {
+    mocks.roles.mockResolvedValue(['supervisor'])
+    await expect(submitSevenDayCases([one(A)])).rejects.toThrow('Forbidden')
+    expect(mocks.createClient).not.toHaveBeenCalled()
+  })
+
+  // The database wants 10 characters: with only a reason picked, an empty text would be refused every time.
+  it('stores the label when only a reason was picked, also for an advance request', async () => {
+    answers(saved(A), { data: [{ id: B, status: 'for_approval', version: 1, expected_date: '2027-03-07' }], error: null })
+    await submitSevenDayCases([one(A, 'client_request', '')])
+    expect(mocks.rpc).toHaveBeenLastCalledWith('seven_day_submit', expect.objectContaining({ p_reason_text: 'Client request' }))
+    await submitAdvance(GUARD, '2027-03-05', 'client_request', '')
+    expect(mocks.rpc).toHaveBeenLastCalledWith('seven_day_advance_submit', expect.objectContaining({ p_reason_text: 'Client request' }))
+  })
+
+  it('writes one audit row per filed case, without the reason text', async () => {
+    answers(saved(A), saved(B))
+    await submitSevenDayCases([one(A), one(B)])
+    expect(mocks.audit.mock.calls.map(([e]) => e.resourceId)).toEqual([A, B])
+    const payload = JSON.stringify(mocks.audit.mock.calls)
+    expect(payload).not.toContain('Reliever')
+    expect(payload).toContain('no_reliever')
+  })
+
+  // Sent twice in one run, the second would be reported as changed for a day this very send filed.
+  it.each([
+    ['the same day in two cases', [one(A), one(A)], 'Nothing was sent.'],
+    ['one reason that needs typing without it', [one(A), one(B, 'emergency', '')], 'Nothing was sent. Reason must be 10–1000 characters.'],
+  ])('sends nothing for %s', async (_n, cases, error) => {
+    expect(await submitSevenDayCases(cases)).toEqual({ error })
+    expect(mocks.createClient).not.toHaveBeenCalled()
   })
 })

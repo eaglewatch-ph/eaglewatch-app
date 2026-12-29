@@ -6,6 +6,7 @@ import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { StatusChip } from '@/components/ui/status-chip'
 import { PhtDate } from '@/components/datetime/PhtDate'
+import { reasonWords } from '@/lib/seven-day/presets'
 import type { SevenDayRights } from '@/lib/seven-day/rights'
 import type { SevenDayAdvance } from '@/lib/seven-day/types'
 import { TAP_MD } from '@/lib/ui/tap-target'
@@ -29,7 +30,7 @@ export function AdvanceRequestRow({ request: a, rights, viewerId, chip, onResubm
       {chip}
       <span className="text-muted-foreground">day 7 expected <PhtDate ymd={a.expected_date} /></span>
       <StatusChip tone={a.status === 'approved' ? 'success' : a.status === 'rejected' ? 'danger' : 'warning'}>{ADVANCE_STATUS_LABELS[a.status]}</StatusChip>
-      {a.current_submission && <span className="text-muted-foreground break-words">{a.current_submission.reason_text}</span>}
+      {a.current_submission && <span className="text-muted-foreground break-words">{reasonWords(a.current_submission.reason_preset, a.current_submission.reason_text)}</span>}
       {a.status === 'returned' && a.current_decision?.note && <span className="break-words">Returned: {a.current_decision.note}</span>}
       <span className="ml-auto flex flex-wrap gap-2">
         {onResubmit && rights.canSubmit && a.status === 'returned' && <Button type="button" className={TAP_MD} onClick={() => onResubmit(a)}>Resubmit</Button>}

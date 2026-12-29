@@ -1,4 +1,5 @@
 // components/sa-home/SaHomeView.tsx
+import { Suspense } from 'react'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { findEmployeeIdForUser, getAuthUser } from '@/lib/auth'
@@ -16,6 +17,7 @@ import { getSaScopeForEmployee, isOperationalDetachmentStatus, loadDetachmentSta
 import { getHeadClientIds, loadHeadDetachmentIds, loadHeadStores } from '@/lib/sa-scope/head'
 import { excludeTerminated, headBoardDetachmentIds, headDetachmentClients, withHeadScope } from '@/lib/sa-scope/home'
 import { HeadSaChip } from '@/components/sa-home/HeadSaChip'
+import { ReasonsToFile } from '@/components/seven-day/ReasonsToFile'
 import { getSaTodaySoundoffState, saDutyPill } from '@/lib/dashboard/role-home/fetchers/sa/soundoff-state'
 import type { RoleHomeContext, SaClientFilter } from '@/lib/dashboard/role-home/types'
 import type { UserRole } from '@/types/auth'
@@ -203,6 +205,12 @@ export async function SaHomeView({
       <RoleHomeHeader name={emp?.full_name ?? 'there'} roleLabel="Security Assistant" statusPill={pill} extraPills={<HeadSaChip clientNames={headClientNames} />} headingLevel={dash ? 2 : 1} />
       {!forcedClient && scope.clients.length > 1 && <SaClientTiles clients={scope.clients} selected={clientFilter} />}
       {showTerritories && <SaTerritoriesLink />}
+      {clientFilter !== 'Other' && (
+        <Suspense fallback={null}>
+          <ReasonsToFile roles={roles} saId={isAdminViewer ? subjectEmployeeId : null}
+            client={clientFilter === 'McDonalds' ? 'mcdonalds' : clientFilter === 'Planet Sports' ? 'planet-sports' : null} />
+        </Suspense>
+      )}
       <RoleHomeGrid ctx={ctx} />
       <SAHomeBottomBar inspectionHref={inspectionHref} showGuide={showGuide} />
     </Shell>

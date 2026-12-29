@@ -1,11 +1,15 @@
 // Small pure helpers shared by the 7th-Day Duty tab's components.
 import type { StatusTone } from '@/components/ui/status-chip'
+import { REASON_PRESET_LABELS } from '@/lib/seven-day/presets'
 import type { ReasonPreset, SevenDayAdvanceStatus, SevenDayClientKind, SevenDayDay, SevenDayGroup, SevenDayStatus, SevenDaySubmission } from '@/lib/seven-day/types'
 
 export const CLIENT_LABELS: Record<SevenDayClientKind, string> = { mcdonalds: "McDonald's", 'planet-sports': 'Planet Sports' }
 
 /** The sections of the queue, in the order they are listed (Void sits behind a toggle). */
 export const SECTION_ORDER: readonly SevenDayStatus[] = ['pending_sa', 'for_approval', 'returned', 'approved', 'rejected', 'void']
+
+/** The statuses of the Filed tab (a case that has its reason). Void sits behind its own switch. */
+export const FILED_STATUSES: readonly SevenDayStatus[] = ['for_approval', 'approved', 'rejected']
 
 export const SECTION_TITLES: Record<SevenDayStatus, string> = {
   pending_sa: 'Pending SA',
@@ -44,27 +48,12 @@ export function isOwnDecision(day: SevenDayDay, viewerId: string): boolean {
   return !!x && (x.viewer_is_decider ?? x.decided_by_login === viewerId)
 }
 
-/** The newest justification anywhere in the streak, used to pre-fill a form for days that come after an earlier one (an extension day). */
-export function lastSubmissionOf(group: SevenDayGroup): SevenDaySubmission | null {
-  let best: SevenDaySubmission | null = null
-  for (const d of group.days) {
-    const s = d.current_submission
-    if (s && (!best || s.created_at > best.created_at)) best = s
-  }
-  return best
-}
-
 export type ReasonDraft = { preset: ReasonPreset | ''; text: string }
 
-/** What a justification form starts with: the days' own latest reason (a returned day), else the streak's last one (an extension day), else empty. */
-export function prefillFor(group: SevenDayGroup, days: readonly SevenDayDay[]): ReasonDraft {
-  let own: SevenDaySubmission | null = null
-  for (const d of days) {
-    const s = d.current_submission
-    if (s && (!own || s.created_at > own.created_at)) own = s
-  }
-  const s = own ?? lastSubmissionOf(group)
-  return s ? { preset: s.reason_preset, text: s.reason_text } : { preset: '', text: '' }
+/** What a justification form starts with: a reason already given, else empty. A picked reason with nothing typed is stored as its label: the
+ *  form's text box starts empty then. */
+export function draftFrom(s: SevenDaySubmission | null): ReasonDraft {
+  return s ? { preset: s.reason_preset, text: s.reason_text === REASON_PRESET_LABELS[s.reason_preset] ? '' : s.reason_text } : { preset: '', text: '' }
 }
 
 /** "Last, First" when both are known, else the full name, else a dash. */
@@ -75,7 +64,8 @@ export function guardLabel(g: { guard_last_name?: string | null; guard_first_nam
 
 /** What a finished write tells the queue, so it can paint the new status and version before the page re-reads (h22). */
 export type WriteDone =
-  | { kind: 'days'; rows: { id: string; status: SevenDayStatus; version: number; day?: SevenDayDay | null }[] }
+  /** `filing` = a reason was just filed: the reason and decision on screen are the old ones and must not stand under the new status. */
+  | { kind: 'days'; rows: { id: string; status: SevenDayStatus; version: number; day?: SevenDayDay | null }[]; filing?: boolean }
   | { kind: 'advance'; row: { id: string; status: SevenDayAdvanceStatus; version: number }; guardId: string }
 
 export const ADVANCE_STATUS_LABELS: Record<SevenDayAdvanceStatus, string> = {

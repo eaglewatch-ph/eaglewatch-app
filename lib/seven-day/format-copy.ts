@@ -11,7 +11,7 @@
 //   Link: <origin>/dashboard/reports/securityassistant/<client>/seven-day-duty?case=<id of first selected day>
 import { addDaysPHT, diffDaysPHT, formatShortDatePHT } from '@/lib/datetime/pht'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
-import { REASON_PRESET_LABELS } from './presets'
+import { reasonWords } from './presets'
 import type { SevenDayDay, SevenDayGroup } from './types'
 
 const date = (d: string) => formatShortDatePHT(d, { year: true })
@@ -80,7 +80,7 @@ export function formatSevenDayCopy(group: SevenDayGroup, selectedDayIds: readonl
   const submitters = [...new Set(selected.map((d) => d.current_submission?.submitted_by_name).filter((n): n is string => !!n))]
   const submission = selected.map((d) => d.current_submission).find((s) => s != null)
   const reason = submission
-    ? `${REASON_PRESET_LABELS[submission.reason_preset] ?? submission.reason_preset} — ${oneLine(submission.reason_text)}`
+    ? reasonWords(submission.reason_preset, oneLine(submission.reason_text))
     : 'not yet given'
 
   const base = origin.replace(/\/+$/, '')
@@ -96,10 +96,13 @@ export function formatSevenDayCopy(group: SevenDayGroup, selectedDayIds: readonl
   ].join('\n')
 }
 
-/** Every streak that has a day that is not void, as one block each under a header with the count and today's PHT date (passed in: no clock here). */
-export function formatSevenDayBulkCopy(groups: readonly SevenDayGroup[], origin: string, todayPht: string): string {
-  const blocks = groups
-    .map((g) => formatSevenDayCopy(g, g.days.filter((d) => d.status !== 'void').map((d) => d.id), origin))
+/** One streak and the days of it that the list shows. */
+export type SevenDayCopyItem = { group: SevenDayGroup; dayIds: readonly string[] }
+
+/** The shown days of every item, void days never, as one block each under a header with the count and today's PHT date (passed in: no clock here). */
+export function formatSevenDayBulkCopy(items: readonly SevenDayCopyItem[], origin: string, todayPht: string): string {
+  const blocks = items
+    .map(({ group, dayIds }) => formatSevenDayCopy(group, group.days.filter((d) => d.status !== 'void' && dayIds.includes(d.id)).map((d) => d.id), origin))
     .filter((b) => b !== '')
   return [`7TH-DAY DUTY REPORT — ${blocks.length} streak(s) — ${date(todayPht)}`, ...blocks].join('\n\n')
 }

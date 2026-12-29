@@ -32,6 +32,7 @@ import type { DmcDayCell as DayCell, DmcGuardRow as GuardRow, DmcDetachmentBlock
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { isOwnDtrCell } from '@/lib/dtr/own-record-text'
+import { isNonWorkingStatus } from '@/lib/dtr/hours'
 import { splitGuardsByShift, type ShiftSectionKey, type ShiftSectionRow } from './shift-sections'
 
 type PayrollPeriod = { id: string; start: string; end: string }
@@ -253,10 +254,12 @@ function fmtPeriod(start: string, end: string) {
   return `${months[s.getUTCMonth()]} ${s.getUTCDate()} – ${months[e.getUTCMonth()]} ${e.getUTCDate()}, ${e.getUTCFullYear()}`
 }
 
-function csvDayValue(g: GuardRow, date: string): string {
+/** `split`: the shift-section export, where an absent / leave day sits on both of a rotating guard's lines and in neither total. */
+function csvDayValue(g: GuardRow, date: string, split = false): string {
   const cell = g.days[date]
   if (!cell) return 'x'
   if (cell.status === 'day_off') return 'D'
+  if (split && isNonWorkingStatus(cell.status)) return 'x' // any hours left on the row are stale
   return cell.hours != null ? String(cell.hours) : 'x'
 }
 
@@ -274,7 +277,7 @@ function exportCsv(detachmentBlocks: DetachmentBlock[], dates: string[], splitBy
     // One line per section row: each carries only that shift's hours, so the column still sums to the true total.
     for (const { key, rows: sectionRows } of splitGuardsByShift(block.guards, dates)) {
       for (const { guard, otherShift, totalHours } of sectionRows) {
-        const days = dates.map((d) => (otherShift[d] ? OTHER_SHIFT[otherShift[d]].text : csvDayValue(guard, d)))
+        const days = dates.map((d) => (otherShift[d] ? OTHER_SHIFT[otherShift[d]].text : csvDayValue(guard, d, true)))
         rows.push([block.detachmentName, key === 'none' ? '' : key, guard.guardName, ...days, String(totalHours)])
       }
     }
@@ -841,7 +844,8 @@ export default function DtrPivotTable({
           else if (cell.flagType && cell.flagType !== 'extension') { bg = 'bg-red-50'; fg = 'text-red-800' }
           else if (cell.isExtension) { bg = 'bg-amber-50'; fg = 'text-amber-800' }
 
-          const hrs = cell.hours != null ? cell.hours : '—'
+          // In a shift section an absent / leave day never shows its stale hours: no section total counts them.
+          const hrs = cell.hours == null || (split && isNonWorkingStatus(cell.status)) ? '—' : cell.hours
           // Hover tooltip: flag label + edit attribution + confirm
           // attribution + free-text reason. Shift is intentionally
           // omitted (the cell shows a D/N superscript already).

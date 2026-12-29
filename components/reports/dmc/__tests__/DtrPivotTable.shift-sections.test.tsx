@@ -80,6 +80,28 @@ describe('DtrPivotTable split by shift', () => {
     expect(modal.dataset).toMatchObject({ entry: 'b-2', guard: 'Guard B', date: D2 })
   })
 
+  it('keeps an absent day\'s stale hours out of both shift rows, on screen and in the CSV', async () => {
+    const D3 = '2026-06-03'
+    const rotating = guard('b', 'Guard B', 'DS', 'NS')
+    const absent = { ...cell('b-3', 'DS'), status: 'absent' } // still carries 12 hours
+    renderIt({
+      splitByShift: true,
+      dates: [D1, D2, D3],
+      detachmentBlocks: [{ ...props.detachmentBlocks[0], guards: [{ ...rotating, days: { ...rotating.days, [D3]: absent } }] }],
+    })
+    expect(rowText('Guard B', 0)).toEqual(['12', 'NSWorked the night shift this day', '—', '12'])
+    expect(rowText('Guard B', 1)).toEqual(['DSWorked the day shift this day', '12', '—', '12'])
+    expect(rowText('DS total')).toEqual(['12', '0', '0', '12'])
+    expect(rowText('NS total')).toEqual(['0', '12', '0', '12'])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }))
+    const csv = await (download.mock.calls[0][0] as Blob).text()
+    expect(csv.split('\n').slice(1).map((l) => l.replaceAll('"', '').split(','))).toEqual([
+      ['Branch A', 'DS', 'Guard B', '12', 'NS', 'x', '12'],
+      ['Branch A', 'NS', 'Guard B', 'DS', '12', 'x', '12'],
+    ])
+  })
+
   it('without the prop keeps one list per site, both Auth rows together', () => {
     renderIt()
     expect(labels()).toEqual(['Branch A0/6 confirmed', 'Auth DS', 'Auth NS', 'Guard A', 'Guard B', 'Guard C', 'Grand Total'])

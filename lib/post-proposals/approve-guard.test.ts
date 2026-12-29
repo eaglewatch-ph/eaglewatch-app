@@ -10,22 +10,57 @@ const mocks = vi.hoisted(() => ({
   items: [] as Record<string, unknown>[],
   live: [] as Record<string, unknown>[],
   darOn: false,
+  // The one request the session client holds, for applyProposalChanges and the IDOF link.
+  request: { status: 'draft', updated_at: 'v0' },
+  filedBy: 'admin',
+  idofSite: 'site',
+  writes: [] as string[],
 }))
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
-vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn() }))
-vi.mock('@/lib/auth', () => ({ requireSupervisorOrAdmin: vi.fn() }))
-vi.mock('@/lib/dar-scope', () => ({ hasSupervisorCoverage: vi.fn() }))
-vi.mock('@/lib/rate-limit/wrap', () => ({ gate: vi.fn(), rateLimitError: vi.fn() }))
+vi.mock('@/lib/supabase/server', () => ({
+  createClient: async () => ({
+    rpc: (name: string) => ({
+      single: async () => {
+        mocks.writes.push(name)
+        mocks.request = { status: 'draft', updated_at: 'v1' }
+        return { data: { proposal_id: 'p1', updated_at: 'v1' }, error: null }
+      },
+    }),
+    from: (table: string) => {
+      const eq: Record<string, unknown> = {}
+      let patch: { status?: string } | null = null
+      const row = () => ({ id: 'p1', detachment_id: 'site', items: mocks.items, ...mocks.request })
+      const q = {
+        select: () => q,
+        eq: (column: string, value: unknown) => { eq[column] = value; return q },
+        update: (values: { status?: string }) => { patch = values; mocks.writes.push(`update ${Object.keys(values)[0]}`); return q },
+        maybeSingle: async () => ({ data: table === 'idof_entries' ? { id: eq.id, detachment_id: mocks.idofSite } : row(), error: null }),
+        then: (resolve: (v: unknown) => unknown) => {
+          if (!patch) return Promise.resolve(resolve({ data: mocks.live, error: null }))
+          const hit = !eq.status || eq.status === mocks.request.status
+          // the touch trigger moves updated_at on every write
+          if (hit && patch.status) mocks.request = { status: patch.status, updated_at: `${mocks.request.updated_at}+` }
+          return Promise.resolve(resolve({ data: hit ? [row()] : [], error: null }))
+        },
+      }
+      return q
+    },
+  }),
+}))
+vi.mock('@/lib/auth', () => ({ requireSupervisorOrAdmin: vi.fn(async () => ({ userId: 'admin', isAdmin: true })) }))
+vi.mock('@/lib/dar-scope', () => ({ hasSupervisorCoverage: vi.fn(async () => true) }))
+vi.mock('@/lib/rate-limit/wrap', () => ({ gate: vi.fn(async () => ({ allowed: true })), rateLimitError: vi.fn() }))
 vi.mock('@/lib/audit-log', () => ({
   logAuditEvent: vi.fn(async () => undefined),
-  AUDIT_ACTIONS: { dar: { pool_change: 'x' }, post_proposal: { approved: 'y' } },
+  AUDIT_ACTIONS: { dar: { pool_change: 'x' }, post_proposal: { approved: 'y', draft_saved: 's', submitted: 't', withdrawn: 'w', idof_linked: 'l' } },
 }))
 vi.mock('@/lib/admin-rbac/require', () => ({
   requireAdminSectionEdit: vi.fn(async () => ({ ok: true, access: { userId: 'admin', isAdmin: true } })),
 }))
 vi.mock('./read', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./read')>()),
+  emitProposalFiled: vi.fn(async () => undefined),
   emitProposalReviewed: vi.fn(async () => undefined),
 }))
 vi.mock('@/lib/supabase/admin', () => ({
@@ -35,7 +70,7 @@ vi.mock('@/lib/supabase/admin', () => ({
       const q = {
         select: () => q,
         eq: () => q,
-        maybeSingle: async () => ({ data: table === 'detachments' ? { is_dar_enabled: mocks.darOn } : { detachment_id: 'site', items: mocks.items }, error: null }),
+        maybeSingle: async () => ({ data: table === 'detachments' ? { is_dar_enabled: mocks.darOn } : { detachment_id: 'site', proposed_by: mocks.filedBy, items: mocks.items }, error: null }),
         then: (resolve: (v: unknown) => unknown) =>
           Promise.resolve(resolve({ data: table === 'detachment_posts' ? mocks.live : null, error: null })),
       }
@@ -44,7 +79,9 @@ vi.mock('@/lib/supabase/admin', () => ({
   }),
 }))
 
-import { approveProposal } from './actions'
+import { applyProposalChanges, approveProposal } from './actions'
+import { emitProposalFiled, emitProposalReviewed } from './read'
+import { requireAdminSectionEdit } from '@/lib/admin-rbac/require'
 
 function createItem(overrides: Record<string, unknown>) {
   return {
@@ -60,6 +97,10 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.live = []
   mocks.darOn = false
+  mocks.request = { status: 'draft', updated_at: 'v0' }
+  mocks.filedBy = 'admin'
+  mocks.idofSite = 'site'
+  mocks.writes = []
   mocks.rpc.mockResolvedValue({ data: ['post-1'], error: null })
 })
 
@@ -110,5 +151,58 @@ describe('approveProposal — structural re-validation before the write', () => 
     mocks.items = [createItem({})]
     await approveProposal('p1', {} as { enableDar: boolean })
     expect(mocks.rpc).toHaveBeenCalledWith('apply_post_proposal', expect.objectContaining({ p_enable_dar: false }))
+  })
+
+  // Catches: an IDOF of another site accepted through the approval, which skips the check the separate link step makes.
+  it("REFUSES another site's idofEntryId, without linking it or calling the RPC", async () => {
+    mocks.items = [createItem({})]
+    mocks.request = { status: 'submitted', updated_at: 'v0' }
+    mocks.idofSite = 'other-site'
+    const res = await approveProposal('p1', { enableDar: false, idofEntryId: 'idof-9' })
+    expect(res).toEqual({ ok: false, error: 'This IDOF belongs to a different detachment.' })
+    expect(mocks.writes).toEqual([])
+    expect(mocks.rpc).not.toHaveBeenCalled()
+  })
+})
+
+describe('applyProposalChanges', () => {
+  const apply = (overrides: { enableDar?: boolean } = {}) => applyProposalChanges({
+    detachmentId: 'site', proposalId: null, expectedUpdatedAt: null, items: [], idofEntryId: null, enableDar: false, ...overrides,
+  })
+  beforeEach(() => { mocks.items = [createItem({})] })
+
+  // Catches: an admin without clients edit saving or applying posts through this endpoint.
+  it('writes nothing when the caller may not edit clients', async () => {
+    vi.mocked(requireAdminSectionEdit).mockResolvedValueOnce({ ok: false, error: 'No access.' })
+    expect(await apply()).toEqual({ ok: false, error: 'No access.' })
+    expect(mocks.writes).toEqual([])
+    expect(mocks.rpc).not.toHaveBeenCalled()
+  })
+
+  // Catches: a refused approval leaving the request waiting (the grid locks), or the editor keeping a version that can no longer save.
+  it('puts a refused request back to draft and returns its fresh version', async () => {
+    mocks.rpc.mockResolvedValue({ data: null, error: { code: 'P0001', message: 'Mon DS: 2 permanent posts vs 1 authorized by IDOF' } })
+    expect(await apply()).toEqual({
+      ok: false, error: 'Mon DS: 2 permanent posts vs 1 authorized by IDOF',
+      current: { proposalId: 'p1', updatedAt: 'v1++' }, pending: false,
+    })
+    expect(mocks.request.status).toBe('draft')
+  })
+
+  // Catches: an admin's own Apply notifying everybody, or a supervisor never hearing that their draft went live.
+  it.each([
+    { filedBy: 'admin', reviewed: 0 },
+    { filedBy: 'supervisor', reviewed: 1 },
+  ])('sends $reviewed "reviewed" notice(s) for a draft started by $filedBy, and never "filed"', async ({ filedBy, reviewed }) => {
+    mocks.filedBy = filedBy
+    expect(await apply()).toEqual({ ok: true, data: { postIds: ['post-1'] } })
+    expect(emitProposalReviewed).toHaveBeenCalledTimes(reviewed)
+    expect(emitProposalFiled).not.toHaveBeenCalled()
+  })
+
+  // Catches: DAR switched on by an Apply where the box was left unticked (the RPC's own default is TRUE).
+  it.each([true, false, undefined])('sends p_enable_dar as given (%s), false unless ticked', async (ticked) => {
+    await apply({ enableDar: ticked })
+    expect(mocks.rpc).toHaveBeenCalledWith('apply_post_proposal', expect.objectContaining({ p_enable_dar: ticked === true }))
   })
 })

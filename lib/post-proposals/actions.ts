@@ -13,8 +13,9 @@
 //     requireSupervisorOrAdmin() + hasSupervisorCoverage(detachmentId, todayPHT())
 //     — never requireSectionEdit alone (it passes every non-admin).
 //   linkProposalIdof / approveProposal / rejectProposal / bulkApproveProposals
+//   / applyProposalChanges
 //     requireAdminSectionEdit('clients', <label>) — detachment_post_proposals
-//     RLS is admin-or-scoped-supervisor, but these four are review-authority
+//     RLS is admin-or-scoped-supervisor, but these are review-authority
 //     decisions, not the filer's own draft, so they are admin-only regardless
 //     of RLS (mirrors approveAugmentation's reasoning).
 //
@@ -181,66 +182,92 @@ export async function saveProposalDraft(input: SaveProposalDraftInput): Promise<
   }
 }
 
+type SubmittableProposal = { id: string; detachment_id: string; status: string; updated_at: string; items: Parameters<typeof mapProposalItemRows>[0] }
+
+// The helpers below are shared by the single steps and applyProposalChanges. None is exported: an export from this file is a public
+// endpoint, and they check nobody. None revalidates either: the calling action does, once.
+
+async function readForSubmit(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  proposalId: string,
+): Promise<Result<SubmittableProposal>> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data: proposal, error } = await (supabase as any)
+    .from('detachment_post_proposals')
+    .select('id, detachment_id, status, updated_at, items:detachment_post_proposal_items(*)')
+    .eq('id', proposalId)
+    .maybeSingle()
+  if (error || !proposal) return { ok: false, error: 'Proposal not found.' }
+  if (!proposal.detachment_id) return { ok: false, error: 'Templates cannot be submitted.' }
+  return { ok: true, data: proposal as SubmittableProposal }
+}
+
+async function submitDraft(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  proposal: SubmittableProposal,
+  { notify }: { notify: boolean },
+): Promise<Result> {
+  if (proposal.status !== 'draft') {
+    return { ok: false, error: `This proposal is already ${proposal.status}.` }
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data: liveRows, error: liveErr } = await (supabase as any)
+    .from('detachment_posts')
+    .select(LIVE_POST_COLUMNS)
+    .eq('detachment_id', proposal.detachment_id)
+  if (liveErr) return { ok: false, error: 'Could not validate this proposal against the live posts. Please try again.' }
+
+  const items = mapProposalItemRows(proposal.items)
+  if (!items.length) return { ok: false, error: 'Nothing to send yet. Add or change at least one post first.' }
+  const issues = validateProposal((liveRows ?? []) as LivePost[], items)
+  if (issues.length) {
+    const extra = issues.length > 1 ? ` (+${issues.length - 1} more issue${issues.length > 2 ? 's' : ''})` : ''
+    return { ok: false, error: `${issues[0].message}${extra}` }
+  }
+
+  // (R6-B2) only the draft that was validated, at the site it was validated against: a merge that closed and moved it in between must not be turned back into 'submitted'
+  // (R7-B1) and at the version it was validated at: a draft save (items replaced, updated_at advanced in one transaction) landing in between would be filed unvalidated
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data: submitted, error: updErr } = await (supabase as any)
+    .from('detachment_post_proposals')
+    .update({ status: 'submitted' })
+    .eq('id', proposal.id)
+    .eq('status', 'draft')
+    .eq('detachment_id', proposal.detachment_id)
+    .eq('updated_at', proposal.updated_at)
+    .select('id')
+  if (updErr) return { ok: false, error: 'Could not submit this proposal. Please try again.' }
+  if (!submitted?.length) return { ok: false, error: 'This proposal changed while you were submitting it. Reload and try again.' }
+
+  void logAuditEvent({
+    action: AUDIT_ACTIONS.post_proposal.submitted,
+    resourceType: 'detachment_post_proposals',
+    resourceId: proposal.id,
+    metadata: { detachment_id: proposal.detachment_id, item_count: items.length },
+  }).catch(() => {})
+
+  if (notify) await emitProposalFiled(proposal.id)
+
+  return { ok: true, data: undefined }
+}
+
 /** Moves a draft to submitted after re-running validateProposal against
  *  fresh live posts (not the possibly-stale ones the editor loaded with). */
 export async function submitProposal(proposalId: string): Promise<Result> {
   try {
     const supabase = await createClient()
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { data: proposal, error } = await (supabase as any)
-      .from('detachment_post_proposals')
-      .select('id, detachment_id, status, updated_at, items:detachment_post_proposal_items(*)')
-      .eq('id', proposalId)
-      .maybeSingle()
-    if (error || !proposal) return { ok: false, error: 'Proposal not found.' }
-    if (!proposal.detachment_id) return { ok: false, error: 'Templates cannot be submitted.' }
+    const read = await readForSubmit(supabase, proposalId)
+    if (!read.ok) return read
+    const proposal = read.data
 
     await requireSupervisorOrAdmin()
     if (!(await hasSupervisorCoverage(proposal.detachment_id, todayPHT()))) {
       return { ok: false, error: 'You are not assigned to this detachment.' }
     }
 
-    if (proposal.status !== 'draft') {
-      return { ok: false, error: `This proposal is already ${proposal.status}.` }
-    }
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { data: liveRows, error: liveErr } = await (supabase as any)
-      .from('detachment_posts')
-      .select(LIVE_POST_COLUMNS)
-      .eq('detachment_id', proposal.detachment_id)
-    if (liveErr) return { ok: false, error: 'Could not validate this proposal against the live posts. Please try again.' }
-
-    const items = mapProposalItemRows(proposal.items)
-    if (!items.length) return { ok: false, error: 'Nothing to send yet. Add or change at least one post first.' }
-    const issues = validateProposal((liveRows ?? []) as LivePost[], items)
-    if (issues.length) {
-      const extra = issues.length > 1 ? ` (+${issues.length - 1} more issue${issues.length > 2 ? 's' : ''})` : ''
-      return { ok: false, error: `${issues[0].message}${extra}` }
-    }
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    // (R6-B2) only the draft that was validated, at the site it was validated against: a merge that closed and moved it in between must not be turned back into 'submitted'
-    // (R7-B1) and at the version it was validated at: a draft save (items replaced, updated_at advanced in one transaction) landing in between would be filed unvalidated
-    const { data: submitted, error: updErr } = await (supabase as any)
-      .from('detachment_post_proposals')
-      .update({ status: 'submitted' })
-      .eq('id', proposalId)
-      .eq('status', 'draft')
-      .eq('detachment_id', proposal.detachment_id)
-      .eq('updated_at', proposal.updated_at)
-      .select('id')
-    if (updErr) return { ok: false, error: 'Could not submit this proposal. Please try again.' }
-    if (!submitted?.length) return { ok: false, error: 'This proposal changed while you were submitting it. Reload and try again.' }
-
-    void logAuditEvent({
-      action: AUDIT_ACTIONS.post_proposal.submitted,
-      resourceType: 'detachment_post_proposals',
-      resourceId: proposalId,
-      metadata: { detachment_id: proposal.detachment_id, item_count: items.length },
-    }).catch(() => {})
-
-    await emitProposalFiled(proposalId)
+    const res = await submitDraft(supabase, proposal, { notify: true })
+    if (!res.ok) return res
 
     revalidatePath(POSTS_PATH(proposal.detachment_id))
     revalidatePath(QUEUE_PATH)
@@ -420,6 +447,49 @@ export async function reopenFromRejected(detachmentId: string): Promise<Result<{
 // Admin-only four
 // =======================================================================
 
+async function linkIdof(proposalId: string, idofEntryId: string | null): Promise<Result<{ detachmentId: string | null }>> {
+  const supabase = await createClient()
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data: proposal, error } = await (supabase as any)
+    .from('detachment_post_proposals')
+    .select('id, detachment_id, status')
+    .eq('id', proposalId)
+    .maybeSingle()
+  if (error || !proposal) return { ok: false, error: 'Proposal not found.' }
+  if (proposal.status !== 'draft' && proposal.status !== 'submitted') {
+    return { ok: false, error: 'This proposal has already been reviewed.' }
+  }
+
+  if (idofEntryId) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { data: idof, error: idofErr } = await (supabase as any)
+      .from('idof_entries')
+      .select('id, detachment_id')
+      .eq('id', idofEntryId)
+      .maybeSingle()
+    if (idofErr || !idof) return { ok: false, error: 'IDOF entry not found.' }
+    if (idof.detachment_id !== proposal.detachment_id) {
+      return { ok: false, error: 'This IDOF belongs to a different detachment.' }
+    }
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { error: updErr } = await (supabase as any)
+    .from('detachment_post_proposals')
+    .update({ idof_entry_id: idofEntryId })
+    .eq('id', proposalId)
+  if (updErr) return { ok: false, error: 'Could not link this IDOF. Please try again.' }
+
+  void logAuditEvent({
+    action: AUDIT_ACTIONS.post_proposal.idof_linked,
+    resourceType: 'detachment_post_proposals',
+    resourceId: proposalId,
+    metadata: { idof_entry_id: idofEntryId },
+  }).catch(() => {})
+
+  return { ok: true, data: { detachmentId: (proposal.detachment_id as string | null) ?? null } }
+}
+
 /** Admin only. Verifies the IDOF belongs to the same detachment before
  *  linking it — this is provenance for the duty-hour-change gate, not a
  *  headcount edit. Pass null to unlink. */
@@ -428,46 +498,10 @@ export async function linkProposalIdof(proposalId: string, idofEntryId: string |
     const gateRes = await requireAdminSectionEdit('clients', 'link an IDOF to a post proposal')
     if (!gateRes.ok) return { ok: false, error: gateRes.error }
 
-    const supabase = await createClient()
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { data: proposal, error } = await (supabase as any)
-      .from('detachment_post_proposals')
-      .select('id, detachment_id, status')
-      .eq('id', proposalId)
-      .maybeSingle()
-    if (error || !proposal) return { ok: false, error: 'Proposal not found.' }
-    if (proposal.status !== 'draft' && proposal.status !== 'submitted') {
-      return { ok: false, error: 'This proposal has already been reviewed.' }
-    }
+    const res = await linkIdof(proposalId, idofEntryId)
+    if (!res.ok) return res
 
-    if (idofEntryId) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { data: idof, error: idofErr } = await (supabase as any)
-        .from('idof_entries')
-        .select('id, detachment_id')
-        .eq('id', idofEntryId)
-        .maybeSingle()
-      if (idofErr || !idof) return { ok: false, error: 'IDOF entry not found.' }
-      if (idof.detachment_id !== proposal.detachment_id) {
-        return { ok: false, error: 'This IDOF belongs to a different detachment.' }
-      }
-    }
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { error: updErr } = await (supabase as any)
-      .from('detachment_post_proposals')
-      .update({ idof_entry_id: idofEntryId })
-      .eq('id', proposalId)
-    if (updErr) return { ok: false, error: 'Could not link this IDOF. Please try again.' }
-
-    void logAuditEvent({
-      action: AUDIT_ACTIONS.post_proposal.idof_linked,
-      resourceType: 'detachment_post_proposals',
-      resourceId: proposalId,
-      metadata: { idof_entry_id: idofEntryId },
-    }).catch(() => {})
-
-    if (proposal.detachment_id) revalidatePath(POSTS_PATH(proposal.detachment_id))
+    if (res.data.detachmentId) revalidatePath(POSTS_PATH(res.data.detachmentId))
     revalidatePath(QUEUE_PATH)
 
     return { ok: true, data: undefined }
@@ -478,96 +512,251 @@ export async function linkProposalIdof(proposalId: string, idofEntryId: string |
   }
 }
 
+/** `linkedSite`: the approval was refused after the IDOF link had been written, so that site's pages still owe a revalidation. */
+type ApproveOutcome =
+  | { ok: true; data: { postIds: string[]; detachmentId: string | undefined } }
+  | { ok: false; error: string; linkedSite?: string }
+
+async function approveSubmitted(proposalId: string, { reviewerId, enableDar, idofEntryId, notify }: {
+  reviewerId: string
+  enableDar: boolean
+  idofEntryId: string | null
+  /** Given the login that started the draft: whether to tell the filer it was reviewed. */
+  notify: (filedBy: string | null) => boolean
+}): Promise<ApproveOutcome> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const admin = createAdminClient() as any
+
+  const { data: proposalRow, error: rowErr } = await admin
+    .from('detachment_post_proposals')
+    .select('detachment_id, proposed_by, items:detachment_post_proposal_items(*)')
+    .eq('id', proposalId)
+    .maybeSingle()
+  if (rowErr || !proposalRow) return { ok: false, error: 'Could not read this proposal. Please try again.' }
+  const detachmentId = (proposalRow.detachment_id as string | undefined) ?? undefined
+  const items = mapProposalItemRows(proposalRow.items)
+  if (!items.length) {
+    return { ok: false, error: 'This request has no post changes, so there is nothing to approve. Reject it with a note instead.' }
+  }
+
+  // Re-run the structural rules at the WRITE boundary, not only at submit:
+  // a proposal submitted before a rule existed (e.g. "a temporary post must
+  // carry explicit shift, days and hours") would otherwise sail through
+  // bulk approval — which checks only evaluateGate — and apply_post_proposal
+  // writes whatever the items say. Same check submitProposal runs, against
+  // the live table as it is NOW.
+  if (detachmentId) {
+    const { data: liveRows, error: liveErr } = await admin
+      .from('detachment_posts')
+      .select(LIVE_POST_COLUMNS)
+      .eq('detachment_id', detachmentId)
+    if (liveErr) return { ok: false, error: 'Could not validate this proposal against the live posts. Please try again.' }
+    const issues = validateProposal((liveRows ?? []) as LivePost[], items)
+    if (issues.length) {
+      const extra = issues.length > 1 ? ` (+${issues.length - 1} more issue${issues.length > 2 ? 's' : ''})` : ''
+      return { ok: false, error: `Cannot approve: ${issues[0].message}${extra}` }
+    }
+    // DAR on with no post to file it against leaves nobody able to enter the site's hours.
+    const { data: site, error: siteErr } = await admin.from('detachments').select('is_dar_enabled').eq('id', detachmentId).maybeSingle()
+    if (siteErr) return { ok: false, error: 'Could not validate this proposal against the live posts. Please try again.' }
+    const darOn = site?.is_dar_enabled === true
+    if (leavesDarWithoutPosts({ live: (liveRows ?? []) as LivePost[], items, darOn, enableDar })) {
+      return { ok: false, error: darOn ? DAR_ON_NO_POSTS_TEXT : ENABLE_DAR_NO_POSTS_TEXT }
+    }
+  }
+
+  // Written after the checks above, so a request refused by them keeps the link it had.
+  let linkedSite: string | undefined
+  if (idofEntryId) {
+    const linked = await linkIdof(proposalId, idofEntryId)
+    if (!linked.ok) return linked
+    linkedSite = linked.data.detachmentId ?? undefined
+  }
+
+  const { data: postIds, error } = await admin.rpc('apply_post_proposal', {
+    p_proposal_id: proposalId,
+    p_reviewer: reviewerId,
+    p_enable_dar: enableDar,
+  })
+  if (error) return { ok: false, error: friendlyRpcError(error), linkedSite }
+
+  const ids = (postIds ?? []) as string[]
+  for (const id of ids) {
+    void logAuditEvent({
+      action: AUDIT_ACTIONS.dar.pool_change,
+      resourceType: 'detachment_posts',
+      resourceId: id,
+      metadata: { action: 'proposal_apply', proposal_id: proposalId },
+    }).catch(() => {})
+  }
+  void logAuditEvent({
+    action: AUDIT_ACTIONS.post_proposal.approved,
+    resourceType: 'detachment_post_proposals',
+    resourceId: proposalId,
+    metadata: { post_ids: ids, enable_dar: enableDar },
+  }).catch(() => {})
+
+  if (notify((proposalRow.proposed_by as string | null | undefined) ?? null)) await emitProposalReviewed(proposalId, true)
+
+  return { ok: true, data: { postIds: ids, detachmentId } }
+}
+
+function revalidateAppliedPages(detachmentId: string | undefined): void {
+  if (detachmentId) revalidatePath(POSTS_PATH(detachmentId))
+  revalidatePath(QUEUE_PATH)
+  revalidatePath(DAR_DASHBOARD_PATH)
+  revalidatePath(SUPERVISOR_DAILY_REPORTS_PATH)
+}
+
 /**
  * Admin only. Applies the proposal via the DEFINER RPC (service-role only —
  * see apply_post_proposal's own header comment), audits both the per-post
  * pool change and the workflow event, and revalidates every page that shows
- * this detachment's posts or the queue.
+ * this detachment's posts or the queue. `idofEntryId` links that IDOF as part
+ * of the approval, with linkProposalIdof's checks.
  */
-export async function approveProposal(proposalId: string, opts: { enableDar: boolean }): Promise<Result<{ postIds: string[] }>> {
+export async function approveProposal(proposalId: string, opts: { enableDar: boolean; idofEntryId?: string | null }): Promise<Result<{ postIds: string[] }>> {
   try {
     const gateRes = await requireAdminSectionEdit('clients', 'approve post proposals')
     if (!gateRes.ok) return { ok: false, error: gateRes.error }
-    // A server action takes whatever is posted, and a dropped p_enable_dar falls back to the RPC's default of TRUE.
-    const enableDar = opts?.enableDar === true
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const admin = createAdminClient() as any
-
-    const { data: proposalRow, error: rowErr } = await admin
-      .from('detachment_post_proposals')
-      .select('detachment_id, items:detachment_post_proposal_items(*)')
-      .eq('id', proposalId)
-      .maybeSingle()
-    if (rowErr || !proposalRow) return { ok: false, error: 'Could not read this proposal. Please try again.' }
-    const detachmentId = (proposalRow.detachment_id as string | undefined) ?? undefined
-    const items = mapProposalItemRows(proposalRow.items)
-    if (!items.length) {
-      return { ok: false, error: 'This request has no post changes, so there is nothing to approve. Reject it with a note instead.' }
-    }
-
-    // Re-run the structural rules at the WRITE boundary, not only at submit:
-    // a proposal submitted before a rule existed (e.g. "a temporary post must
-    // carry explicit shift, days and hours") would otherwise sail through
-    // bulk approval — which checks only evaluateGate — and apply_post_proposal
-    // writes whatever the items say. Same check submitProposal runs, against
-    // the live table as it is NOW.
-    if (detachmentId) {
-      const { data: liveRows, error: liveErr } = await admin
-        .from('detachment_posts')
-        .select(LIVE_POST_COLUMNS)
-        .eq('detachment_id', detachmentId)
-      if (liveErr) return { ok: false, error: 'Could not validate this proposal against the live posts. Please try again.' }
-      const issues = validateProposal((liveRows ?? []) as LivePost[], items)
-      if (issues.length) {
-        const extra = issues.length > 1 ? ` (+${issues.length - 1} more issue${issues.length > 2 ? 's' : ''})` : ''
-        return { ok: false, error: `Cannot approve: ${issues[0].message}${extra}` }
-      }
-      // DAR on with no post to file it against leaves nobody able to enter the site's hours.
-      const { data: site, error: siteErr } = await admin.from('detachments').select('is_dar_enabled').eq('id', detachmentId).maybeSingle()
-      if (siteErr) return { ok: false, error: 'Could not validate this proposal against the live posts. Please try again.' }
-      const darOn = site?.is_dar_enabled === true
-      if (leavesDarWithoutPosts({ live: (liveRows ?? []) as LivePost[], items, darOn, enableDar })) {
-        return { ok: false, error: darOn ? DAR_ON_NO_POSTS_TEXT : ENABLE_DAR_NO_POSTS_TEXT }
-      }
-    }
-
-    const { data: postIds, error } = await admin.rpc('apply_post_proposal', {
-      p_proposal_id: proposalId,
-      p_reviewer: gateRes.access.userId,
-      p_enable_dar: enableDar,
+    const res = await approveSubmitted(proposalId, {
+      reviewerId: gateRes.access.userId,
+      // A server action takes whatever is posted, and a dropped p_enable_dar falls back to the RPC's default of TRUE.
+      enableDar: opts?.enableDar === true,
+      idofEntryId: opts?.idofEntryId || null,
+      notify: () => true,
     })
-    if (error) return { ok: false, error: friendlyRpcError(error) }
-
-    const ids = (postIds ?? []) as string[]
-    for (const id of ids) {
-      void logAuditEvent({
-        action: AUDIT_ACTIONS.dar.pool_change,
-        resourceType: 'detachment_posts',
-        resourceId: id,
-        metadata: { action: 'proposal_apply', proposal_id: proposalId },
-      }).catch(() => {})
+    if (!res.ok) {
+      if (res.linkedSite) {
+        revalidatePath(POSTS_PATH(res.linkedSite))
+        revalidatePath(QUEUE_PATH)
+      }
+      return { ok: false, error: res.error }
     }
-    void logAuditEvent({
-      action: AUDIT_ACTIONS.post_proposal.approved,
-      resourceType: 'detachment_post_proposals',
-      resourceId: proposalId,
-      metadata: { post_ids: ids, enable_dar: enableDar },
-    }).catch(() => {})
 
-    await emitProposalReviewed(proposalId, true)
+    revalidateAppliedPages(res.data.detachmentId)
 
-    if (detachmentId) revalidatePath(POSTS_PATH(detachmentId))
-    revalidatePath(QUEUE_PATH)
-    revalidatePath(DAR_DASHBOARD_PATH)
-    revalidatePath(SUPERVISOR_DAILY_REPORTS_PATH)
-
-    return { ok: true, data: { postIds: ids } }
+    return { ok: true, data: { postIds: res.data.postIds } }
   } catch (err) {
     if (isNextRedirect(err)) throw err
     console.error('[approveProposal] unexpected error', err)
     return { ok: false, error: 'Could not approve this proposal. Please try again.' }
   }
+}
+
+// =======================================================================
+// Admin Apply: save, send and approve in one call
+// =======================================================================
+
+export type ApplyProposalChangesInput = SaveProposalDraftInput & {
+  /** IDOF to link with the approval; null leaves the draft's link as it is. */
+  idofEntryId: string | null
+  enableDar: boolean
+}
+
+/** A refusal after the draft was saved. `current` is the version the editor goes on with (null: reload first); `pending`: the draft
+ *  could not be put back, so the changes are waiting for approval. */
+export type ApplyRefusal = { ok: false; error: string; current: { proposalId: string; updatedAt: string } | null; pending: boolean }
+
+export type ApplyProposalChangesResult =
+  | { ok: true; data: { postIds: string[] } }
+  | { ok: false; error: string; unconfirmed?: boolean }   // not allowed, or the save failed: saveProposalDraft's own answer
+  | ApplyRefusal
+
+/** Puts a draft whose approval was refused back the way the editor can go on with it. */
+async function returnToDraft(detachmentId: string, saved: { proposalId: string; updatedAt: string }, refusal: string): Promise<ApplyRefusal> {
+  const { proposalId } = saved
+  const at = (updatedAt: string) => ({ proposalId, updatedAt })
+  const refused = (current: ApplyRefusal['current'], error = refusal): ApplyRefusal => ({ ok: false, error, current, pending: false })
+  const waiting = (current: ApplyRefusal['current']): ApplyRefusal => ({
+    ok: false,
+    error: `${refusal} Your changes are saved, but they are now waiting for approval. Approve or withdraw them in the panel above.`,
+    current,
+    pending: true,
+  })
+  try {
+    const supabase = await createClient()
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { data: reverted, error: revertErr } = await (supabase as any)
+      .from('detachment_post_proposals')
+      .update({ status: 'draft' })
+      .eq('id', proposalId)
+      .eq('status', 'submitted')
+      .eq('detachment_id', detachmentId)
+      .select('id, updated_at')
+    if (reverted?.length) {
+      void logAuditEvent({
+        action: AUDIT_ACTIONS.post_proposal.withdrawn,
+        resourceType: 'detachment_post_proposals',
+        resourceId: proposalId,
+        metadata: { detachment_id: detachmentId },
+      }).catch(() => {})
+      return refused(at(reverted[0].updated_at as string))
+    }
+
+    // Nothing to put back (the send never happened), or the put-back failed: see what is there.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { data: row, error: rowErr } = await (supabase as any)
+      .from('detachment_post_proposals')
+      .select('status, updated_at')
+      .eq('id', proposalId)
+      .maybeSingle()
+    if (rowErr || !row) return revertErr ? waiting(null) : refused(null)
+    if (row.status === 'submitted') return waiting(at(row.updated_at as string))
+    if (row.status === 'approved') return refused(null, 'This request has already been approved, so the posts are live. Reload to see them.')
+    if (row.status === 'rejected') return refused(null, 'This request was rejected while it was being applied. Reload to see it.')
+    // A draft at another version was written by somebody else: hand back nothing, so the editor reloads instead of saving over it.
+    return refused(row.updated_at === saved.updatedAt ? at(saved.updatedAt) : null)
+  } catch (err) {
+    if (isNextRedirect(err)) throw err
+    console.error('[applyProposalChanges] could not return the draft', { proposalId, error: err })
+    return waiting(null)
+  }
+}
+
+/**
+ * Admin only. Saves the editor's changes and makes them live in one call: save draft, send, link the IDOF, approve — the same steps,
+ * checks and audit events as doing them one by one. No "filed" notice; "reviewed" only when somebody else started the draft.
+ * A refusal after the save puts the request back to draft.
+ */
+export async function applyProposalChanges(input: ApplyProposalChangesInput): Promise<ApplyProposalChangesResult> {
+  const gateRes = await requireAdminSectionEdit('clients', 'apply post changes')
+  if (!gateRes.ok) return { ok: false, error: gateRes.error }
+
+  const { detachmentId, proposalId: existingId, expectedUpdatedAt, items } = input
+  const saved = await saveProposalDraft({ detachmentId, proposalId: existingId, expectedUpdatedAt, items })
+  if (!saved.ok) return saved
+  const { proposalId } = saved.data
+
+  let refusal: string
+  try {
+    const supabase = await createClient()
+    const read = await readForSubmit(supabase, proposalId)
+    const sent = read.ok ? await submitDraft(supabase, read.data, { notify: false }) : read
+    const res = sent.ok
+      ? await approveSubmitted(proposalId, {
+          reviewerId: gateRes.access.userId,
+          enableDar: input.enableDar === true,
+          idofEntryId: input.idofEntryId || null,
+          notify: filedBy => filedBy !== gateRes.access.userId,
+        })
+      : sent
+    if (res.ok) {
+      revalidateAppliedPages(detachmentId)
+      return { ok: true, data: { postIds: res.data.postIds } }
+    }
+    refusal = res.error
+  } catch (err) {
+    if (isNextRedirect(err)) throw err
+    console.error('[applyProposalChanges] unexpected error', { proposalId, error: err })
+    refusal = 'Could not apply these changes. Please try again.'
+  }
+
+  const left = await returnToDraft(detachmentId, saved.data, refusal)
+  revalidatePath(POSTS_PATH(detachmentId))
+  revalidatePath(QUEUE_PATH)
+  return left
 }
 
 /** Admin only. A reject reason is required — the RPC also enforces this, but

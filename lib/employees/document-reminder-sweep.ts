@@ -237,7 +237,7 @@ export async function runDocumentReminderSweep(): Promise<SweepResult> {
       // lazy + memoized — one claim per run across all detachments
       await supRun.send((gate) => notifySupervisors({
         allFailed: 'queue',
-        type: 'document.expiry_digest', priority: 'medium', detachmentId, title, body, payload: {},
+        inboxVia: 'daily-summary', type: 'document.expiry_digest', priority: 'medium', detachmentId, title, body, payload: {},
         restrictChannels: gate.send ? undefined : ['in_app'],
         idempotencyBase: `document.expiry_digest:${today}:${detachmentId}`,
       }))

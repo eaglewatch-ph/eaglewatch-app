@@ -213,6 +213,57 @@ async function emailGuardStuckNotice(
   }
 }
 
+/** Every enrollment as the classifier reads it (the sweep and the supervisors' daily summary share this read). */
+export async function loadStuckRows(admin: any): Promise<StuckRow[]> {
+  // Load view rows (employee_id, detachment, status, activity timestamps).
+  // curriculum_id is needed to disambiguate the enrollment when an employee is
+  // enrolled in more than one curriculum (training_enrollments is UNIQUE on
+  // (employee_id, curriculum_id); keying by employee_id alone would collide).
+  // v_training_required_complete is a VIEW with no `id` — one row per
+  // enrollment, so (employee_id, curriculum_id) is its natural key.
+  const view = await fetchAllRows<any>(
+    () =>
+      (admin as any)
+        .from('v_training_required_complete')
+        .select(
+          'employee_id, curriculum_id, detachment_id, enrollment_status, required_complete, assigned_at, last_activity_at',
+        ),
+    1000,
+    { tiebreak: ['employee_id', 'curriculum_id'] },
+  )
+
+  // Load enrollment rows for id + stuck_notified_days, keyed by
+  // employee_id:curriculum_id so the dedup stamp lands on the right enrollment.
+  const enr = await fetchAllRows<any>(() =>
+    (admin as any)
+      .from('training_enrollments')
+      .select('id, employee_id, curriculum_id, stuck_notified_days'),
+  )
+  const enrByKey = new Map(
+    enr.map((e: any) => [`${e.employee_id}:${e.curriculum_id}`, e]),
+  )
+
+  // Merge view + enrollment data into StuckRow[]
+  const rows: StuckRow[] = view
+    .map((v: any) => {
+      const e = enrByKey.get(`${v.employee_id}:${v.curriculum_id}`)
+      if (!e) return null
+      return {
+        id: e.id,
+        employee_id: v.employee_id,
+        curriculum_id: v.curriculum_id,
+        detachment_id: v.detachment_id ?? null,
+        enrollment_status: v.enrollment_status,
+        required_complete: v.required_complete,
+        assigned_at: v.assigned_at,
+        last_activity_at: v.last_activity_at ?? null,
+        stuck_notified_days: e.stuck_notified_days ?? [],
+      } satisfies StuckRow
+    })
+    .filter((r: StuckRow | null): r is StuckRow => r !== null)
+  return rows
+}
+
 /** IMPURE: run the sweep, fire notifications, stamp dedup (fire-then-stamp).
  *
  * Each hit's fan-out (supervisors + admins) and its stuck_notified_days stamp
@@ -260,52 +311,7 @@ export async function runTrainingStuckSweep(
     console.error('[training-stuck-sweep] backfill failed', { error: e })
   }
 
-  // Load view rows (employee_id, detachment, status, activity timestamps).
-  // curriculum_id is needed to disambiguate the enrollment when an employee is
-  // enrolled in more than one curriculum (training_enrollments is UNIQUE on
-  // (employee_id, curriculum_id); keying by employee_id alone would collide).
-  // v_training_required_complete is a VIEW with no `id` — one row per
-  // enrollment, so (employee_id, curriculum_id) is its natural key.
-  const view = await fetchAllRows<any>(
-    () =>
-      (admin as any)
-        .from('v_training_required_complete')
-        .select(
-          'employee_id, curriculum_id, detachment_id, enrollment_status, required_complete, assigned_at, last_activity_at',
-        ),
-    1000,
-    { tiebreak: ['employee_id', 'curriculum_id'] },
-  )
-
-  // Load enrollment rows for id + stuck_notified_days, keyed by
-  // employee_id:curriculum_id so the dedup stamp lands on the right enrollment.
-  const enr = await fetchAllRows<any>(() =>
-    (admin as any)
-      .from('training_enrollments')
-      .select('id, employee_id, curriculum_id, stuck_notified_days'),
-  )
-  const enrByKey = new Map(
-    enr.map((e: any) => [`${e.employee_id}:${e.curriculum_id}`, e]),
-  )
-
-  // Merge view + enrollment data into StuckRow[]
-  const rows: StuckRow[] = view
-    .map((v: any) => {
-      const e = enrByKey.get(`${v.employee_id}:${v.curriculum_id}`)
-      if (!e) return null
-      return {
-        id: e.id,
-        employee_id: v.employee_id,
-        curriculum_id: v.curriculum_id,
-        detachment_id: v.detachment_id ?? null,
-        enrollment_status: v.enrollment_status,
-        required_complete: v.required_complete,
-        assigned_at: v.assigned_at,
-        last_activity_at: v.last_activity_at ?? null,
-        stuck_notified_days: e.stuck_notified_days ?? [],
-      } satisfies StuckRow
-    })
-    .filter((r: StuckRow | null): r is StuckRow => r !== null)
+  const rows = await loadStuckRows(admin)
 
   const allHits = classifyStuckEnrollments(rows, settings, now)
   // Bound one run's fan-out. The first run after a backfill can surface a large
@@ -355,6 +361,7 @@ export async function runTrainingStuckSweep(
       // admin and guard legs below: those run once per tier (markers) and the supervisor leg retries on its own next run (#2520).
       const supRes = supDone ? null : await notifySupervisors({
         allFailed: 'queue',
+        inboxVia: 'daily-summary',
         type: 'training.guard_stuck',
         priority: 'high',
         detachmentId: h.detachmentId,

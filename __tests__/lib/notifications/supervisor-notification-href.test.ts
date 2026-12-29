@@ -84,3 +84,12 @@ describe('supervisorNotificationHref: beyond_12_initial_overdue_filer', () => {
     expect(supervisorNotificationHref('beyond_12_initial_overdue_filer', 'DAR & Coverage', { report_id: '../../x' }, DET)).toBe('/dashboard/reports/beyond-12-hours')
   })
 })
+
+describe('daily summary and getting-started links', () => {
+  // Catches: the summary falling through to no link, or the getting-started notice landing on the wrong first step.
+  it('opens the portal home, post setup when there are no posts, else daily reports', () => {
+    expect(supervisorNotificationHref('portal.daily_summary', 'Deployment', {}, null)).toBe('/dashboard/supervisors-portal')
+    expect(supervisorNotificationHref('dar.getting_started', null, { has_posts: false }, 'd1')).toBe('/dashboard/supervisors-portal/daily-reports/post-setup?det=d1')
+    expect(supervisorNotificationHref('dar.getting_started', null, { has_posts: true }, 'd1')).toBe('/dashboard/supervisors-portal/daily-reports?det=d1')
+  })
+})

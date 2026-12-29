@@ -125,8 +125,9 @@ describe('MONITORED_CRONS', () => {
     // +1 heartbeat (discipline-case notice outbox sweep: every 15 min, discipline-notice-sweep; #3416).
     // +3 pg_cron (7th-Day Duty: seven-day-reconcile, seven-day-reconcile-full, seven-day-hourly).
     // +1 heartbeat (7th-Day Duty notice delivery: every 15 min, seven-day-deliver).
-    expect(MONITORED_CRONS).toHaveLength(86)
-    expect(MONITORED_CRONS.filter((c) => c.mode === 'heartbeat')).toHaveLength(71)
+    // +1 heartbeat (supervisor daily summary, 06:30 PHT).
+    expect(MONITORED_CRONS).toHaveLength(87)
+    expect(MONITORED_CRONS.filter((c) => c.mode === 'heartbeat')).toHaveLength(72)
     expect(MONITORED_CRONS.filter((c) => c.mode === 'pg_cron')).toHaveLength(15)
   })
   it('pg_cron jobNames match the live cron.job names exactly (mixed hyphen/underscore)', () => {

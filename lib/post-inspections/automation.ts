@@ -389,7 +389,7 @@ export async function runShiftDigestForDetachment(
               emailSent = res.emailSent
               delivered = adminNoticeDelivered(res)
             } else {
-              const res = await notifySupervisors({ allFailed: 'queue', type: 'post_inspections.shift_digest', priority: 'medium',
+              const res = await notifySupervisors({ allFailed: 'queue', inboxVia: 'daily-summary', type: 'post_inspections.shift_digest', priority: 'medium',
                 detachmentId: det.id, title, body, payload, restrictChannels, idempotencyBase })
               emailSent = res.emailSent
               delivered = supervisorNoticeDelivered(res)

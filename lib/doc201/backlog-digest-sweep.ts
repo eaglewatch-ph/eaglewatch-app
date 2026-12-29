@@ -404,6 +404,7 @@ export async function runDoc201BacklogDigest(): Promise<BacklogDigestResult> {
     sendDigest: async (detachmentId, { title, body }) => {
       await supRun.send((g) => notifySupervisors({
         allFailed: 'queue',
+        inboxVia: 'daily-summary',
         type: DOC201_BACKLOG_DIGEST_KIND,
         priority: 'medium',
         detachmentId,

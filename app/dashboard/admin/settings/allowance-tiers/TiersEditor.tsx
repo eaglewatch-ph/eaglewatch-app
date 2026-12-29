@@ -260,7 +260,7 @@ export default function TiersEditor({ current, currentVersion, canEdit = true, t
         onConfirm={handleConfirm}
       >
         {changes.length > 0 ? (
-          <ul tabIndex={0} aria-label="Changes" className="max-h-[35vh] space-y-1 overflow-y-auto text-sm">
+          <ul tabIndex={0} aria-label="Changes" className="max-h-[35dvh] space-y-1 overflow-y-auto text-sm">
             {changes.map((line) => <li key={line}>{line}</li>)}
           </ul>
         ) : (

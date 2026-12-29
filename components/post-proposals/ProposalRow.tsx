@@ -9,6 +9,7 @@
 'use client'
 
 import { memo, useEffect, useState, type Dispatch } from 'react'
+import { ArrowDown, ArrowUp } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Textarea } from '@/components/ui/textarea'
@@ -144,11 +145,36 @@ export function DeactivateAction({
   )
 }
 
+export type MoveProps = {
+  /** Set only for an existing post, for someone who may reorder. Stable, so the row memo holds. */
+  onMove?: (postId: string, direction: 'up' | 'down') => void
+  moveDisabled?: boolean
+  isFirst?: boolean
+  isLast?: boolean
+}
+
+/** Up / down for an existing post. A move is saved at once, not as part of the request. */
+export function MoveButtons({ row, onMove, moveDisabled, isFirst, isLast }: MoveProps & { row: EditorRow }) {
+  const post = row.livePost
+  if (!onMove || !post) return null
+  const className = cn(TAP_ICON_MD, ROW_ACTION, 'inline-flex items-center justify-center text-muted-foreground hover:bg-muted')
+  return (
+    <>
+      <button type="button" aria-label={`Move ${post.post_code} up`} disabled={moveDisabled || isFirst} onClick={() => onMove(post.id, 'up')} className={className}>
+        <ArrowUp aria-hidden className="size-4" />
+      </button>
+      <button type="button" aria-label={`Move ${post.post_code} down`} disabled={moveDisabled || isLast} onClick={() => onMove(post.id, 'down')} className={className}>
+        <ArrowDown aria-hidden className="size-4" />
+      </button>
+    </>
+  )
+}
+
 // ---------------------------------------------------------------------
 // The row itself
 // ---------------------------------------------------------------------
 
-export type ProposalRowProps = {
+export type ProposalRowProps = MoveProps & {
   row: EditorRow
   areas: DetachmentArea[]
   dutyWindows: DetachmentDutyWindows
@@ -163,7 +189,7 @@ export type ProposalRowProps = {
   onToggle: (clientKey: string) => void
 }
 
-function ProposalRowImpl({ row, areas, dutyWindows, readOnly, busy, dispatch, onDuplicate, selected, onToggle }: ProposalRowProps) {
+function ProposalRowImpl({ row, areas, dutyWindows, readOnly, busy, dispatch, onDuplicate, selected, onToggle, ...move }: ProposalRowProps) {
   const f = row.fields
   const locked = readOnly || busy || row.kind === 'deactivate'
   const cmdRoleLocked = f.command_role !== null
@@ -254,6 +280,7 @@ function ProposalRowImpl({ row, areas, dutyWindows, readOnly, busy, dispatch, on
       <td className="px-2 py-2 text-right whitespace-nowrap">
         {!readOnly && row.kind !== 'deactivate' && (
           <div className="flex items-center justify-end gap-1">
+            <MoveButtons row={row} {...move} />
             <button type="button" disabled={busy} onClick={() => onDuplicate(row.clientKey)} className={cn(TAP_MD, ROW_ACTION, 'text-muted-foreground hover:bg-muted')}>
               Duplicate
             </button>
@@ -275,9 +302,12 @@ function ProposalRowImpl({ row, areas, dutyWindows, readOnly, busy, dispatch, on
           </div>
         )}
         {!readOnly && row.kind === 'deactivate' && (
-          <button type="button" disabled={busy} onClick={onRemove} className={cn(TAP_MD, ROW_ACTION, 'text-zinc-600 hover:bg-zinc-100')}>
-            Undo
-          </button>
+          <div className="flex items-center justify-end gap-1">
+            <MoveButtons row={row} {...move} />
+            <button type="button" disabled={busy} onClick={onRemove} className={cn(TAP_MD, ROW_ACTION, 'text-zinc-600 hover:bg-zinc-100')}>
+              Undo
+            </button>
+          </div>
         )}
       </td>
     </tr>

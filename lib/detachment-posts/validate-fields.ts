@@ -1,7 +1,7 @@
 // lib/detachment-posts/validate-fields.ts
 //
-// Pure validation shared by the Add-post forms (PoolEditor.tsx,
-// ManageAreasDrawer.tsx), createDetachmentPost (actions.ts) AND
+// Pure validation shared by the Add-post form in
+// ManageAreasDrawer.tsx, createDetachmentPost (actions.ts) AND
 // validateProposal (lib/post-proposals/validate.ts) — the same rule must
 // hold client-side (disable Save), server-side (a server action is directly
 // POSTable, so the UI check alone is not a gate) and proposal-side (approving

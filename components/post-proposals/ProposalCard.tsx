@@ -14,11 +14,11 @@ import type { EditableProposalFields } from '@/lib/post-proposals/fields'
 import type { EditorAction } from './editor-state'
 import { editorActions } from './editor-state'
 import type { EditorRow } from './ProposalEditor'
-import { AreaField, CommittedTextField, DeactivateAction, KindChip, ROW_ACTION } from './ProposalRow'
+import { AreaField, CommittedTextField, DeactivateAction, KindChip, MoveButtons, ROW_ACTION, type MoveProps } from './ProposalRow'
 import { SelectBox } from './PostSelectBox'
 import { PostHoursField } from './PostHoursField'
 
-export type ProposalCardProps = {
+export type ProposalCardProps = MoveProps & {
   row: EditorRow
   areas: DetachmentArea[]
   dutyWindows: DetachmentDutyWindows
@@ -30,7 +30,7 @@ export type ProposalCardProps = {
   onToggle: (clientKey: string) => void
 }
 
-function ProposalCardImpl({ row, areas, dutyWindows, readOnly, busy, dispatch, onDuplicate, selected, onToggle }: ProposalCardProps) {
+function ProposalCardImpl({ row, areas, dutyWindows, readOnly, busy, dispatch, onDuplicate, selected, onToggle, ...move }: ProposalCardProps) {
   const [expanded, setExpanded] = useState(false)
   const f = row.fields
   const locked = readOnly || busy || row.kind === 'deactivate'
@@ -162,6 +162,7 @@ function ProposalCardImpl({ row, areas, dutyWindows, readOnly, busy, dispatch, o
 
           {!readOnly && (
             <div className="flex flex-wrap items-center justify-end gap-2 border-t border-zinc-100 pt-2">
+              <MoveButtons row={row} {...move} />
               {row.kind !== 'deactivate' && (
                 <button type="button" disabled={busy} onClick={() => onDuplicate(row.clientKey)} className={cn(TAP_MD, ROW_ACTION, 'text-muted-foreground hover:bg-muted')}>
                   Duplicate

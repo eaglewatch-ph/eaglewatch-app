@@ -3,8 +3,6 @@ import { getAdminAccess, canEditSection } from '@/lib/admin-rbac/access';
 import ShiftTimesEditor from '../ShiftTimesEditor'
 import { redirect } from 'next/navigation';
 import { IdofMismatchWidget } from '@/components/admin/IdofMismatchWidget';
-import { PoolEditor } from './PoolEditor';
-import { PoolPreview } from './PoolPreview'
 import { PendingChangesPanel } from './PendingChangesPanel'
 import { ProposalEditor } from '@/components/post-proposals/ProposalEditor'
 import { loadEditorContext, readOpenProposal, readLatestRejected } from '@/lib/post-proposals/read'
@@ -60,8 +58,9 @@ export default async function DetachmentPostsPage({
         <div>
           <h1 className="text-xl font-semibold">DAR Post Pool — {detachmentName}</h1>
           <p className="text-sm text-zinc-600">
-            Manage the pool of named physical posts. DAR auto-fits to IDOF authorized
-            counts per day. Posts in excess of IDOF still render but flag as over-IDOF.
+            Posts are the places guards stand; the DAR lists one line for each post.
+            Changes to posts are saved as a request and take effect once it is approved.
+            Moving a post up or down takes effect at once.
           </p>
         </div>
         <a
@@ -120,17 +119,8 @@ export default async function DetachmentPostsPage({
         latestRejected={rejectedRead.proposal}
         requestReadFailed={openRead.failed || rejectedRead.failed}
         currentUserId={access?.userId}
+        canReorder={canEditSection(access, 'clients')}
       />
-
-      <details className="rounded-lg border border-zinc-200 bg-white">
-        <summary className={cn(TAP_MD, 'cursor-pointer select-none px-3 py-2 text-sm font-medium text-zinc-700')}>
-          Direct edit (bypasses approval — admin only)
-        </summary>
-        <div className="space-y-4 border-t border-zinc-100 p-3">
-          <PoolPreview posts={live as any} idofs={idofs as any} />
-          <PoolEditor detachmentId={id} posts={live as any} />
-        </div>
-      </details>
     </div>
   );
 }

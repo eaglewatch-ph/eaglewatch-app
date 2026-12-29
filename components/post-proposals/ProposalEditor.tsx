@@ -26,6 +26,8 @@ import { UNSAVED_EDITS_TOAST_TEXT, noteServerReached, useSafeRefresh } from '@/l
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { maybeDoneText, failedText, actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import { isNextRedirect } from '@/lib/offline/queue-handlers'
+import { moveDetachmentPost } from '@/app/dashboard/admin/clients/detachments/[id]/posts/actions'
 import type { DetachmentArea, DetachmentDutyWindows } from '@/lib/detachment-areas/types'
 import type { IdofEntry } from '@/types/master-lists'
 import type { LivePost, Proposal, ProposalItem } from '@/lib/post-proposals/types'
@@ -77,6 +79,8 @@ export type ProposalEditorProps = {
   requestReadFailed?: boolean
   /** The signed-in user's id. A lost-response recovery adopts a FIRST save's draft only when this user proposed it; without it, never. */
   currentUserId?: string
+  /** An admin who may edit clients: existing posts get Move up / down (the server action checks this itself). */
+  canReorder?: boolean
 }
 
 /** Builds the merged live+proposal row list, reusing the previous render's
@@ -121,7 +125,7 @@ function useEditorRows(live: LivePost[], items: ProposalItem[]): EditorRow[] {
 }
 
 export function ProposalEditor(props: ProposalEditorProps) {
-  const { live, idofs, areas, dutyWindows, mode, todayStr, detachmentId, detachmentName, latestRejected, currentUserId } = props
+  const { live, idofs, areas, dutyWindows, mode, todayStr, detachmentId, detachmentName, latestRejected, currentUserId, canReorder } = props
   const safeRefresh = useSafeRefresh()
 
   const [state, dispatch] = useReducer(
@@ -334,7 +338,7 @@ export function ProposalEditor(props: ProposalEditorProps) {
   const [pasteOpen, setPasteOpen] = useState(false)
   const [cloneKind, setCloneKind] = useState<'detachment' | 'template' | null>(null)
   const [templateOpen, setTemplateOpen] = useState(false)
-  const [busy, setBusy] = useState<'save' | 'submit' | 'withdraw' | 'reopen' | null>(null)
+  const [busy, setBusy] = useState<'save' | 'submit' | 'withdraw' | 'reopen' | 'move' | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
 
   const currentCodes = useMemo(() => rows.map(r => r.fields.post_code).filter(Boolean), [rows])
@@ -529,6 +533,26 @@ export function ProposalEditor(props: ProposalEditorProps) {
     }
   }
 
+  // A move is written at once, not through the request: the neighbours swap places and the page re-renders.
+  const handleMove = useCallback(async (postId: string, direction: 'up' | 'down') => {
+    setActionError(null)
+    setBusy('move')
+    // Also a toast: the note at the top of the editor is off screen from a row far down a long list.
+    const failed = (message: string) => { setActionError(message); toast.error(message) }
+    try {
+      const res = await moveDetachmentPost(postId, direction)
+      const refreshOwed = noteServerReached() // see handleSubmit
+      if (res.error) { if (refreshOwed) await safeRefresh(); setBusy(null); failed(res.error); return }
+      setBusy(null)
+    } catch (e) {
+      if (isNextRedirect(e)) return // navigating away
+      addBreadcrumbLazy('action.rejected', 'detachments:move-post')
+      failed(actionFailureText(e, maybeDoneText('Move', 'moved')))
+      setBusy(null)
+      if (!isSignedOutRejection(e)) void safeRefresh()
+    }
+  }, [safeRefresh])
+
   function handleCloneSaved(saved: { proposalId: string; updatedAt: string; items: ProposalItem[] }) {
     requestItemsRef.current = saved.items
     dispatch({ type: 'savedItems', items: saved.items })
@@ -541,6 +565,19 @@ export function ProposalEditor(props: ProposalEditorProps) {
   // An empty request cannot be sent (submitProposal refuses it too): say why beside the disabled button.
   const nothingToSend = state.items.length === 0
   const nothingToSendNote = nothingToSend && <span className="text-xs text-muted-foreground">Add or change a post to submit.</span>
+
+  // A move bumps both posts' updated_at, so a change waiting on either would be refused as stale. A saved draft with no rows holds none.
+  const unsaved = state.dirty && (proposalMeta.id !== null || !nothingToSend)
+  const requestOpen = status === 'submitted' || (proposalMeta.id !== null ? !nothingToSend : props.proposal !== null)
+  const moveBlocked = props.requestReadFailed && !props.proposal ? 'Posts cannot be moved until this site\u2019s post request can be read again.'
+    : unsaved ? 'Posts cannot be moved while you have unsaved changes.'
+      : requestOpen ? 'Posts cannot be moved while a request is open for this site.'
+        : null
+  const existingCount = rows.filter(r => r.livePost).length
+  /** Move props for the row at `index`; existing posts come first in `rows`, in their live order. */
+  const moveProps = (row: EditorRow, index: number) => (canReorder && row.livePost
+    ? { onMove: handleMove, moveDisabled: moveBlocked !== null || controlsLocked, isFirst: index === 0, isLast: index === existingCount - 1 }
+    : {})
 
   function scrollToRow(clientKey: string) {
     for (const id of [`prow-${clientKey}`, `pcard-${clientKey}`]) {
@@ -673,6 +710,8 @@ export function ProposalEditor(props: ProposalEditorProps) {
         </div>
       )}
 
+      {canReorder && existingCount > 0 && moveBlocked && <p className="text-xs text-muted-foreground">{moveBlocked}</p>}
+
       <div className="hidden overflow-x-auto rounded-lg border border-zinc-200 md:block">
         <table className="w-full min-w-[1100px] text-sm">
           <thead className="bg-zinc-50 text-left text-xs font-medium text-zinc-500">
@@ -692,8 +731,8 @@ export function ProposalEditor(props: ProposalEditorProps) {
             </tr>
           </thead>
           <tbody>
-            {rows.map(row => (
-              <ProposalRow key={row.clientKey} row={row} areas={areas} dutyWindows={dutyWindows} readOnly={readOnly} busy={controlsLocked} dispatch={dispatch} onDuplicate={duplicateRow} selected={readOnly ? undefined : selected.has(row.clientKey)} onToggle={toggleRow} />
+            {rows.map((row, index) => (
+              <ProposalRow key={row.clientKey} {...moveProps(row, index)} row={row} areas={areas} dutyWindows={dutyWindows} readOnly={readOnly} busy={controlsLocked} dispatch={dispatch} onDuplicate={duplicateRow} selected={readOnly ? undefined : selected.has(row.clientKey)} onToggle={toggleRow} />
             ))}
           </tbody>
         </table>
@@ -707,8 +746,8 @@ export function ProposalEditor(props: ProposalEditorProps) {
       )}
 
       <ul className="space-y-2 pb-16 md:hidden">
-        {rows.map(row => (
-          <ProposalCard key={row.clientKey} row={row} areas={areas} dutyWindows={dutyWindows} readOnly={readOnly} busy={controlsLocked} dispatch={dispatch} onDuplicate={duplicateRow} selected={readOnly ? undefined : selected.has(row.clientKey)} onToggle={toggleRow} />
+        {rows.map((row, index) => (
+          <ProposalCard key={row.clientKey} {...moveProps(row, index)} row={row} areas={areas} dutyWindows={dutyWindows} readOnly={readOnly} busy={controlsLocked} dispatch={dispatch} onDuplicate={duplicateRow} selected={readOnly ? undefined : selected.has(row.clientKey)} onToggle={toggleRow} />
         ))}
       </ul>
 

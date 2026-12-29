@@ -10,7 +10,7 @@
 // path below that produces an `op:'update'` item goes through
 // `liveFieldSnapshot` / `itemFieldSnapshot` so the full set is always
 // present.
-import type { LivePost, Proposal, ProposalItem } from '@/lib/post-proposals/types'
+import { WEEKDAYS, type LivePost, type Proposal, type ProposalItem } from '@/lib/post-proposals/types'
 import { EDITABLE_KEYS, liveFieldSnapshot, type EditableProposalFields } from '@/lib/post-proposals/fields'
 import { nextPostCode } from '@/lib/post-proposals/seed'
 
@@ -168,7 +168,7 @@ function handleAddRow(state: EditorState): EditorState {
   const item: ProposalItem = {
     clientKey: `new:${genClientKey()}`, op: 'create', post_id: null, expected_updated_at: null,
     sort_order: nextSortOrder(state.items),
-    post_code: '', post_name: '', shift_filter: 'DS', command_role: null, days_active: [],
+    post_code: '', post_name: '', shift_filter: 'DS', command_role: null, days_active: [...WEEKDAYS],
     post_type: 'permanent', area_id: null, area_name: null,
     ds_start: null, ds_end: null, ns_start: null, ns_end: null, note: null,
   }

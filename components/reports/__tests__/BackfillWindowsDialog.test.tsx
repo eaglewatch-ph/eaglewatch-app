@@ -251,7 +251,7 @@ function mk(
   const night = o.night === undefined ? (missing.night ? { start: '21:00', end: '09:00' } : null) : o.night
   const c = (): ShiftConfidence => ({
     starts: o.starts ?? 20, startShare: o.share === undefined ? 0.9 : o.share, ends: 0, endShare: null,
-    lastDate: o.starts === 0 ? null : '2026-10-04', endBasis: 'rate', tier: strength,
+    lastDate: o.starts === 0 ? null : '2026-10-04', endBasis: 'rate', tier: strength, lateShare: null, weekendStartHour: null,
   })
   return {
     detId, store, region: 'Region 3',

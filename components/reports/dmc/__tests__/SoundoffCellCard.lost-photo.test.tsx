@@ -65,7 +65,7 @@ describe('SoundoffCellCard — a DAR day capped at its scheduled hours', () => {
   it('shows the time on duty beside the counted hours, and how extra time gets counted', () => {
     darCard({ hours: 12 })
     expect(screen.getByText('⚠ On duty 12.8 h, 12 h counted')).toBeInTheDocument()
-    expect(screen.getByText(/Extra time counts once a Beyond 12 report/)).toBeInTheDocument()
+    expect(screen.getByText(/Time over the schedule counts only when a Beyond 12 report/)).toBeInTheDocument()
   })
 
   it('says neither when the whole time on duty counts, or the day is not DAR-owned', () => {

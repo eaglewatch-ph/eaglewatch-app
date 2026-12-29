@@ -13,7 +13,7 @@ import { getHeadClientIds } from '@/lib/sa-scope/head'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { fetchNonComplianceActions } from '@/lib/deviations/noncompliance-view'
 import { sevenDayRights } from '@/lib/seven-day/rights'
-import { loadSevenDayById, loadSevenDayPage, loadSevenDayStatus } from '@/lib/seven-day/load'
+import { loadSaSites, loadSevenDayById, loadSevenDayPage, loadSevenDayStatus } from '@/lib/seven-day/load'
 import type { SevenDayClientKind, SevenDayGroup, SevenDayStatus } from '@/lib/seven-day/types'
 import McDonaldsTabBar from '@/components/nav/McDonaldsTabBar'
 import PlanetSportsTabBar from '@/components/nav/PlanetSportsTabBar'
@@ -84,12 +84,12 @@ export async function SevenDayTab({ clientKind, searchParams }: { clientKind: Se
   const legacyRead = keys.length ? await fetchNonComplianceActions(supabase, { keys, detachmentIds: nc.scopeDetachmentIds }) : null
   const legacy = Object.fromEntries(legacyRead?.byKey ?? [])
 
-  // The chosen SA's sites (the same source seven_day_page filters on): the SA filter picks streaks, but a streak can span sites, so the row
-  // pre-ticks only days at these. A failed read leaves it empty: nothing is pre-ticked, the days stay visible and tickable by hand.
+  // The SA filter picks streaks, but a streak can span sites, so the row pre-ticks only days at the chosen SA's sites. A failed read leaves
+  // it empty: nothing is pre-ticked, the days stay visible and tickable by hand.
   let saSites: string[] | null = null
   if (params.sa) {
-    const { data: sup, error: supError } = await supabase.from('detachment_supervisors').select('detachment_id').eq('employee_id', params.sa)
-    saSites = supError ? [] : [...new Set((sup ?? []).map((r: { detachment_id: string }) => r.detachment_id))]
+    const sites = await loadSaSites(params.sa)
+    saSites = 'error' in sites ? [] : sites.data
   }
 
   const TabBar = clientKind === 'mcdonalds' ? McDonaldsTabBar : PlanetSportsTabBar

@@ -7,7 +7,7 @@ vi.mock('@/lib/supabase/server', () => ({
 }))
 
 import { mergeApprovals, type ApprovalClientRead } from '../approvals'
-import { APPROVALS_MAX_PAGES, loadSevenDayApprovals } from '../load'
+import { APPROVALS_MAX_PAGES, loadSevenDayApprovals, loadSevenDayOpen } from '../load'
 import type { SevenDayAdvance, SevenDayClientKind, SevenDayGroup, SevenDayStatus } from '../types'
 
 const group = (guard: string, clientKind: SevenDayClientKind, days: { date: string; status?: SevenDayStatus; filedAt?: string }[]): SevenDayGroup => ({
@@ -153,5 +153,26 @@ describe('loadSevenDayApprovals', () => {
     serve(groups(1_200))
     expect(await load()).toMatchObject({ truncated: true, totalGroups: 1_200 })
     expect(m.rpc.mock.calls.length).toBeLessThanOrEqual(2 * APPROVALS_MAX_PAGES + 1)
+  })
+})
+
+describe('loadSevenDayOpen', () => {
+  beforeEach(() => { m.rpc.mockReset() })
+
+  // A case listed twice is ticked and sent twice; a returned advance request left out is never resubmitted.
+  it('holds each case once over two pages and keeps every open advance request', async () => {
+    const waiting = Array.from({ length: 101 }, (_, i) => group(`g-${i}`, 'mcdonalds', [{ date: '2026-10-07', status: 'pending_sa' }]))
+    m.rpc.mockImplementation(async (_fn: string, args: { p_offset: number }) => ({
+      data: {
+        ...page(args.p_offset === 0 ? waiting.slice(0, 100) : [waiting[99]], 101).data,
+        advance_total: 1, advance: [advance('returned', '2026-10-09', 'returned')],
+      },
+      error: null,
+    }))
+    const r = await loadSevenDayOpen({ clientKind: 'mcdonalds' })
+    if ('error' in r) throw new Error('unexpected load error')
+    expect(r.data.groups.map((g) => g.guard_id)).toEqual(waiting.slice(0, 100).map((g) => g.guard_id))
+    expect(r.data).toMatchObject({ truncated: true, advanceTotal: 1, advance: [{ id: 'returned' }] })
+    expect(m.rpc).toHaveBeenCalledWith('seven_day_page', expect.objectContaining({ p_status: ['pending_sa', 'returned'] }))
   })
 })

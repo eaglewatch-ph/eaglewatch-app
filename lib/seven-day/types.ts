@@ -211,3 +211,12 @@ export type SevenDayFileCase = { ids: string[]; versions: number[]; preset: stri
 export type SevenDayApproveResult = SevenDayWriteResult<SevenDayApproveCaseResult[]>
 /** Every load answers `{ ok: true, data }` or `{ error }` (a failure is never an empty list). */
 export type SevenDayLoadResult<T> = { ok: true; data: T } | { error: string }
+/** Every open case of one client (a day waiting for a reason, or returned), with every open advance request. */
+export type SevenDayOpenList = {
+  groups: SevenDayGroup[]
+  /** The list is cut: never read as "all done", never totalled. */
+  truncated: boolean
+  advance: SevenDayAdvance[]
+  /** All open advance requests in scope; more than advance.length means a cut. */
+  advanceTotal: number
+}

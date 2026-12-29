@@ -24,7 +24,7 @@
 
 import { isDateOnLeave, type LeaveMovement } from '@/lib/movements/leave-window'
 import type { DtrPerDay } from './period-summary'
-import { addDaysPHT } from '@/lib/datetime/pht'
+import { addDaysPHT, diffDaysPHT } from '@/lib/datetime/pht'
 
 /** The three dtr_entries columns the heatmap status is derived from. */
 export type DtrDayRow = {
@@ -34,6 +34,32 @@ export type DtrDayRow = {
 }
 
 const addUtcDay = (iso: string): string => addDaysPHT(iso, 1)
+
+/** The longest run of blank days between two duty days that still reads as days off (matches the SQL `after_break` rule). */
+const MAX_UNFILED_GAP = 6
+
+/**
+ * Days off that were not filed: blank dates between two consecutive duty days with 1 to 6 days between them. A date with
+ * ANY dtr row, at any site, or on leave is not one. Never before the first duty, after the last, or inside a longer break.
+ *
+ * @param dutyDates every `present` work_date of the guard at any site, ASCENDING.
+ * @param rowDates every work_date that has a dtr row of any status at any site.
+ */
+export function unfiledDaysOff(
+  dutyDates: readonly string[],
+  rowDates: ReadonlySet<string>,
+  onLeave: (date: string) => boolean,
+): string[] {
+  const out: string[] = []
+  for (let i = 1; i < dutyDates.length; i++) {
+    const gap = diffDaysPHT(dutyDates[i - 1]!, dutyDates[i]!) - 1
+    if (gap < 1 || gap > MAX_UNFILED_GAP) continue
+    for (let iso = addUtcDay(dutyDates[i - 1]!); iso < dutyDates[i]!; iso = addUtcDay(iso)) {
+      if (!rowDates.has(iso) && !onLeave(iso)) out.push(iso)
+    }
+  }
+  return out
+}
 
 /**
  * Per-day heatmap statuses for one guard over one year.
@@ -101,6 +127,12 @@ export function buildPerDay(args: {
   for (let iso = firstIso; iso <= throughIso; iso = addUtcDay(iso)) {
     if (seen.has(iso)) continue
     if (onLeave(iso)) perDay.push({ date: iso, status: 'leave' })
+  }
+
+  // Days off nobody filed, within the same bounds. `seen` holds every dtr row of the year, and the reader is all-site
+  // (the page is requireAdmin-gated), so a day worked or filed anywhere is never one.
+  for (const date of unfiledDaysOff(dutyDates, seen, onLeave)) {
+    if (date >= firstIso && date <= throughIso) perDay.push({ date, status: 'unfiled_off' })
   }
 
   perDay.sort((a, b) => a.date.localeCompare(b.date))

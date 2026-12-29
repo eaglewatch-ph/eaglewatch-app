@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildPerDay, type DtrDayRow } from './per-day'
+import { buildPerDay, unfiledDaysOff, type DtrDayRow } from './per-day'
 import type { LeaveMovement } from '@/lib/movements/leave-window'
 
 // The Duty History heatmap's leave overlay. The window rule itself is tested
@@ -169,5 +169,28 @@ describe('buildPerDay — the leave overlay', () => {
 
   it('produces no leave days when the guard has no acknowledged leave', () => {
     expect(build({ dtrRows: [present('2026-03-11')] }).every((d) => d.status !== 'leave')).toBe(true)
+  })
+})
+
+describe('unfiledDaysOff', () => {
+  const none = () => false
+
+  // Failure caught: a long break painted as a string of days off, or a 6-day gap dropped.
+  it('names the blank days of a 6-day gap and nothing in a 7-day one', () => {
+    expect(unfiledDaysOff(['2026-03-01', '2026-03-08'], new Set(['2026-03-01', '2026-03-08']), none))
+      .toEqual(['2026-03-02', '2026-03-03', '2026-03-04', '2026-03-05', '2026-03-06', '2026-03-07'])
+    expect(unfiledDaysOff(['2026-03-01', '2026-03-09'], new Set(['2026-03-01', '2026-03-09']), none)).toEqual([])
+  })
+
+  // Failure caught: a day with a row the viewer cannot see (another site, any status), or a leave day, called an unfiled day off.
+  it('leaves out any date that has a dtr row or is on leave', () => {
+    const rows = new Set(['2026-03-01', '2026-03-02', '2026-03-05'])
+    expect(unfiledDaysOff(['2026-03-01', '2026-03-05'], rows, (d) => d === '2026-03-03')).toEqual(['2026-03-04'])
+  })
+
+  // Failure caught: the days since the last duty (or before the first) shown as days off.
+  it('never reaches before the first duty or past the last one', () => {
+    expect(unfiledDaysOff(['2026-03-10'], new Set(['2026-03-10']), none)).toEqual([])
+    expect(unfiledDaysOff([], new Set(), none)).toEqual([])
   })
 })

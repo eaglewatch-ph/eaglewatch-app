@@ -401,8 +401,8 @@ export const METRIC_COVERAGE: Record<MetricKey, MetricCoverage> = {
     appStart: '2026-04-27',
     reliableFrom: '2026-04-27',
     sheetEnd: '2026-04-30',
-    source: `Distinct guards whose consecutive duty streak reaches ${GDS_WITHOUT_DAYOFF_THRESHOLD_DAYS} days AND began after an observed rest day`,
-    note: 'An undercount by design. A guard is counted only when we can SEE the rest day before the streak began — a streak that merely starts where the DTR data starts (a new detachment onboarding, a filing gap) proves nothing and is excluded. Separately, the two eras are NOT on the same scale: the sheet row is a formula (lacking relievers x 6), the app figure is a real head count. Do not read them as one continuous series.',
+    source: `Guards with ${GDS_WITHOUT_DAYOFF_THRESHOLD_DAYS}+ recorded duty days in a row`,
+    note: 'Streaks at sites that had not started filing attendance are left out. The rule changed on 30 Dec 2026 to include streaks that start after a day off nobody filed. Earlier days were recalculated, so reports sent before then show lower numbers.',
     dimLabels: HR_DIMS,
   },
   guard_balance: {

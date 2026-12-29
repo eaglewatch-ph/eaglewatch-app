@@ -72,7 +72,12 @@ const sessionTables: Tables = {
 }
 // All-site view (admin client): the present days include the B day that closes the open-ended leave.
 const adminTables: Tables = {
-  dtr_entries: [{ work_date: '2026-10-05' }, { work_date: '2026-10-10' }],
+  dtr_entries: [
+    { work_date: '2026-10-02', status: 'day_off' }, { work_date: '2026-10-05', status: 'present' },
+    { work_date: '2026-10-07', status: 'day_off' }, { work_date: '2026-10-10', status: 'present' },
+    // rows filed at B: these days are not blank, so no unfiled day off is added in the shared fixture
+    { work_date: '2026-10-06', status: 'absent' }, { work_date: '2026-10-08', status: 'absent' }, { work_date: '2026-10-09', status: 'absent' },
+  ],
 }
 const streakRows = [
   { work_date: '2026-10-05', duty_streak_days: 5, off_streak_days: null }, // worked at B: not rendered
@@ -107,6 +112,15 @@ describe('DutyPatternPanel row scope', () => {
     expect(label('2026-10-02')).toBe('Leave-covered') // before the first duty day (the B day, 2026-10-05)
     expect(label('2026-10-07')).toBe('day_off')        // after it: leave closed by the other-site duty day
     expect(label('2026-10-10')).toBe('present')
+  })
+
+  // Failure caught: the other-site duty day (10-05) listed as an unfiled day off, which would also show that site's day to this viewer.
+  it('adds an unfiled day off only for dates with no row at any site', async () => {
+    const blank = ['2026-10-06', '2026-10-08', '2026-10-09']
+    state.admin = client({ dtr_entries: adminTables.dtr_entries!.filter((r) => !blank.includes((r as { work_date: string }).work_date)) }, state.adminReads, streakRows, state.adminRpcArgs)
+    const { rows } = await render()
+    expect(rows.filter((r) => r.statusLabel === 'No duty (day off, not filed)').map((r) => r.workDate)).toEqual(['2026-10-09', '2026-10-08', '2026-10-06'])
+    expect(rows.some((r) => r.workDate === '2026-10-05')).toBe(false)
   })
 
   it('only in-scope rendered rows are tinted by the streak output, and the streak numbers still count other sites', async () => {

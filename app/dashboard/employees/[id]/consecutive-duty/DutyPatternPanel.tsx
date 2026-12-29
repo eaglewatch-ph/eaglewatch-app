@@ -21,6 +21,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import DeviationLoadBanner from '@/components/deviations/DeviationLoadBanner'
 import { createLoadErrorTracker } from '@/lib/deviations/load-error'
+import { unfiledDaysOff } from '@/lib/duty-history/per-day'
 import { REST_CREDITING_LEAVE_TYPES, isDateOnLeave, type LeaveMovement } from '@/lib/movements/leave-window'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import DutyPatternClient, { type DutyPatternRow } from './DutyPatternClient'
@@ -85,13 +86,13 @@ export default async function DutyPatternPanel({
     // about three years, and truncation drops the NEWEST dates, which is exactly
     // the half this rule reads. fetchAllRows, therefore, not a bare select; it
     // throws, so adapt it to the { data, error } shape the tracker expects.
-    fetchAllRows<{ work_date: string }>(
+    // Every status, not only `present`: a date with any row at any site is not an unfiled day off. Only dates leave this read.
+    fetchAllRows<{ work_date: string; status: string | null }>(
       () =>
         adminClient
           .from('dtr_entries')
-          .select('work_date')
+          .select('work_date, status')
           .eq('guard_id', guardId)
-          .eq('status', 'present')
           .order('work_date', { ascending: true }),
     ).then(
       (data) => ({ data, error: null }),
@@ -158,7 +159,9 @@ export default async function DutyPatternPanel({
   // purple indefinitely while the streak column beside it counted the same days
   // as duty. The caption below promises those two agree; this is what keeps it
   // honest.
-  const dutyDates = ((dutyDatesRes.data ?? []) as Array<{ work_date: string }>)
+  const allDays = (dutyDatesRes.data ?? []) as Array<{ work_date: string; status: string | null }>
+  const dutyDates = allDays
+    .filter((d) => d.status === 'present')
     .map((d) => d.work_date)
     .sort()
   const leaveMovements = (leaveRows ?? []) as LeaveMovement[]
@@ -223,6 +226,30 @@ export default async function DutyPatternPanel({
     }
   })
 
+  // Days off nobody filed, inside the window. A failed leave read would turn leave days into them, so it adds none
+  // (a failed duty-dates read leaves no dates, so none either).
+  if (!leaveRes.error) {
+    for (const date of unfiledDaysOff(dutyDates, new Set(allDays.map((d) => d.work_date)), isOnLeave)) {
+      if (date < startStr || date > endStr) continue
+      view.push({
+        workDate: date,
+        statusLabel: 'No duty (day off, not filed)',
+        statusCls: 'bg-sky-50 text-sky-700 border-sky-300 border-dashed',
+        rowCls: date === focusDate ? 'hover:bg-gray-50 border-l-4 border-l-amber-500' : 'hover:bg-gray-50',
+        isFocus: date === focusDate,
+        dutyStreak: null,
+        offStreak: null,
+        shift: null,
+        hoursRendered: null,
+        hoursWindow: null,
+        detachmentName: '',
+        detachmentId: null,
+        startSoundoffId: null,
+      })
+    }
+    view.sort((a, b) => b.workDate.localeCompare(a.workDate))
+  }
+
   const streaksFailed = loadError?.sources.includes('consecutive-duty streaks') ?? false
 
   return (
@@ -268,6 +295,10 @@ export default async function DutyPatternPanel({
           <span className="inline-flex items-center gap-1.5">
             <span className="inline-block w-4 h-4 rounded bg-emerald-200 border border-emerald-400" />
             3+ day-off
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block w-4 h-4 rounded bg-sky-50 border border-dashed border-sky-300" />
+            No duty (day off, not filed)
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="inline-block w-1 h-4 rounded-sm bg-amber-500" />

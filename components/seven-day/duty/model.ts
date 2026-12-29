@@ -31,8 +31,10 @@ export function newestReason(days: readonly SevenDayDay[]): SevenDaySubmission |
 function sameReasonStands(
   listed: readonly SevenDayDay[], offSite: readonly SevenDayDay[], open: readonly SevenDayDay[], last: SevenDaySubmission, today: string,
 ): boolean {
-  const carrying = listed.filter((d) => d.current_submission?.id === last.id)
-  return carrying.every(isFiled)
+  const carries = (d: SevenDayDay) => d.current_submission?.id === last.id
+  const carrying = listed.filter(carries)
+  // One reason can cover days at several sites: a no on any of them is a no to the words.
+  return carrying.every(isFiled) && offSite.filter(carries).every(isFiled)
     // A reason only goes forward: it must stand on an earlier duty day than every open one.
     && open.every((d) => d.work_date > carrying[0].work_date)
     // A night guard's last duty date is yesterday until the evening.

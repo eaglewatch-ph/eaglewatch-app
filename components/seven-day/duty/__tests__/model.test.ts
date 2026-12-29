@@ -92,6 +92,13 @@ describe('blocks', () => {
     expect(where(build([filed(7, 's1', 8), filed(8, 's2', 9, 'approved', elsewhere), day(9)]))).toBe('fresh:9')
   })
 
+  // One reason covered two stores and the manager said no to the day the SA list leaves out: one tap would send the rejected words again.
+  it('does not offer a reason turned down on one of its own days outside the listed stores', () => {
+    const days = [filed(7, 's1', 8), filed(8, 's1', 8, 'rejected', { ...decided('rejected', 9), detachment_id: 'other' }), day(9)]
+    expect(where(build(days, { fileSites: null, saSites: ['own'] }))).toBe('fresh:9')
+    expect(where(build(days))).toBe('fresh:9')
+  })
+
   // Just filed and not re-read: the newest reason is not the one on screen.
   it('does not offer a reason while a filed day\'s own cannot be read', () => {
     expect(where(build([filed(7, 's1', 8), day(8, 'for_approval'), day(9)]))).toBe('fresh:9')

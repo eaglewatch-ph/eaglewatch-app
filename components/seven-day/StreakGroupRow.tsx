@@ -58,8 +58,10 @@ export function StreakGroupRow({ group, status, rights, viewerId, highlighted, s
 }) {
   const days = group.days.filter((d) => d.status === status)
   const decisionSection = status === 'for_approval' || status === 'approved' || status === 'rejected'
-  // A day the viewer cannot decide (their own justification, or for a reopen their own decision) is shown but not selectable.
-  const blocked = (d: SevenDayDay) => decisionSection && rights.canDecide && (isOwnSubmission(d, viewerId) || (status !== 'for_approval' && isOwnDecision(d, viewerId)))
+  // A day the viewer cannot decide (their own justification, or for a reopen their own decision) is shown but not selectable. A waiting day with no
+  // justification was painted from the viewer's own filing and is not re-read yet, so it is theirs too.
+  const blocked = (d: SevenDayDay) => decisionSection && rights.canDecide
+    && (isOwnSubmission(d, viewerId) || (status === 'for_approval' ? !d.current_submission : isOwnDecision(d, viewerId)))
   const inFilter = (d: SevenDayDay) => (!siteFilter || d.detachment_id === siteFilter) && (!saSites || saSites.includes(d.detachment_id))
   const [selected, setSelected] = useState<Set<string>>(() => new Set(days.filter((d) => !blocked(d) && inFilter(d)).map((d) => d.id)))
   // Day ticks are for deciding, so they show only to someone who can decide.

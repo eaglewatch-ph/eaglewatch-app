@@ -489,8 +489,7 @@ describe('batch export — the mailing list of an approved batch', () => {
     ],
   }
 
-  // The failure caught: a letter whose detach failed is on the approved batch's mailing list and is mailed with no record of it.
-  it('lists only recorded letters and mailed re-mails', async () => {
+  const csv = async (status: string) => {
     h.session = {
       from: (table: string) => {
         let rows = tables[table] ?? []
@@ -498,15 +497,30 @@ describe('batch export — the mailing list of an approved batch', () => {
         const q: any = {
           select: () => q, eq: () => q, order: () => q, limit: () => q,
           not: (col: string) => ((rows = rows.filter((r) => r[col] != null)), q),
+          maybeSingle: async () => ({ data: { status }, error: null }),
           then: (ok: (v: unknown) => unknown) => Promise.resolve({ data: rows, error: null }).then(ok),
         }
         return q
       },
     }
-    const file = await (await call(batch)).text()
+    return (await call(batch)).text()
+  }
+
+  // The failure caught: a letter whose detach failed is on the approved batch's mailing list and is mailed with no record of it.
+  it('lists only recorded letters and mailed re-mails', async () => {
+    const file = await csv('approved')
     expect(file).toContain('Recorded Street')
     expect(file).toContain('Mailed Avenue')
     expect(file).not.toContain('Unrecorded Street')
     expect(file).not.toContain('Waiting Avenue')
+  })
+
+  // The failure caught: nothing in a draft is stamped yet, so the same filters download a header-only file.
+  it('lists every attached letter and re-mail while the batch is a draft', async () => {
+    const file = await csv('draft')
+    expect(file).toContain('Recorded Street')
+    expect(file).toContain('Unrecorded Street')
+    expect(file).toContain('Mailed Avenue')
+    expect(file).toContain('Waiting Avenue')
   })
 })

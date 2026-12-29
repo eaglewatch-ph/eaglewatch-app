@@ -5,7 +5,8 @@
 // Python stdlib only; no network, no Supabase.
 import { describe, it, expect } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const SCRIPTS = join(__dirname, '..')
@@ -129,6 +130,46 @@ describe('parser drop_name_code_conflicts_from_db', () => {
         .split('\n')
         .pop() as string,
     )
+
+  // bug caught (#503): the parser's own dry run judged the sheet as one snapshot, so its HTML showed none of the rows the chunked import holds back
+  it('its own dry-run report lists the rows the chunked import holds back', () => {
+    const MAIN = [
+      'import importlib.util, io, contextlib, json, sys, types',
+      'from collections import Counter',
+      'sys.modules["openpyxl"] = types.SimpleNamespace(load_workbook=None)',
+      'spec = importlib.util.spec_from_file_location("parser_under_test", sys.argv[1])',
+      'p = importlib.util.module_from_spec(spec)',
+      'spec.loader.exec_module(p)',
+      'rows = json.loads(sys.argv[3])',
+      'p.load_env = lambda: {"NEXT_PUBLIC_SUPABASE_URL": "http://stub", "SUPABASE_SERVICE_ROLE_KEY": "stub"}',
+      'p.http_get_all = lambda url, key, path: []',
+      'p.http_get = lambda url, key, path: [{"guard_code": "90000", "full_name": "Tavolo, Quenti V."}] if "offset=0" in path else []',
+      'p.DetachmentResolver = lambda dets: types.SimpleNamespace(matched_exact=0, matched_strip=0, matched_alias=0, matched_redirect=0, none_or_blank=0, unmatched=Counter())',
+      'p.load_rows = lambda resolver: rows',
+      'p.dedupe = lambda raw: (raw, [], [], [])',
+      'p.drop_codeless_shadow_rows = lambda rows: []',
+      'p.suppress_app_reassigned_detachments = lambda rows, url, key: []',
+      'p.suppress_stale_exit_dates = lambda rows, url, key: []',
+      'p.list_unconfirmed_alias_moves = lambda rows, dets, url, key: []',
+      'p._row_to_json = lambda row: row',
+      'p.call_rpc = lambda url, key, payload, apply, export_day=None: {}',
+      'sys.argv = ["parser", "--sheet", sys.argv[2]]',
+      'with contextlib.redirect_stdout(io.StringIO()):',
+      '    code = p.main()',
+      'assert code == 0',
+    ].join('\n')
+    const dir = mkdtempSync(join(tmpdir(), 'reseed-parser-'))
+    try {
+      const sheet = join(dir, '2026-12-15-guards.xlsx')
+      writeFileSync(sheet, 'synthetic sheet bytes')
+      const rows = ['80000', '70000'].map((guard_code) => row({ guard_code, name: TAVOLO, prev_codes: ['90000'] }))
+      execFileSync(PYTHON, ['-c', MAIN, join(SCRIPTS, parser), sheet, JSON.stringify(rows)], { encoding: 'utf8' })
+      const html = readFileSync(join(dir, '2026-12-15-guard-roster-reseed-deliverable-dryrun.html'), 'utf8')
+      expect(html).toContain('2 row(s) held back: rows of the sheet name the same previous code')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 
   it('prints that a prev-code drop matched through the Previous Guard Code', () => {
     const r = wrap([{ guard_code: '14600', full_name: TAVOLO }])

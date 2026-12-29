@@ -51,6 +51,10 @@ prev_code_sheet). Two or more rows of the sheet reaching one employee by one pre
 that chunk's rows (recheck_batch), which catches another writer and any effect the simulation modelled wrongly (a mismatch is printed
 as a WARNING line naming only the code). KEEP BOTH when editing this runner for a new round.
 
+After the last chunk the rows the run held back are saved as JSON beside the round's report (`--report-dir`, default the sheet's folder;
+`<report>-held-back.json`, `-dryrun` for a dry run; it carries names), and gen_ship_report.py lists them from that file and refuses without
+it (#503). A save that does not work is printed and never stops the import. KEEP the write_held_back call when editing this runner for a new round.
+
 Since 20270216100100 an --apply does not start while the previous import run is unfinished or not ok: the database refuses, and the runner
 stops before any chunk with a message naming that run. After checking it, `--accept-run N` (apply only) names that run and the apply goes on.
 KEEP `--accept-run` and `accept_run_id=args.accept_run` on tracked_import_run when editing this runner for a new round. A dry run whose sheet goes in more than one chunk
@@ -80,7 +84,7 @@ from pathlib import Path
 _HERE_DIR = str(Path(__file__).resolve().parent)
 if _HERE_DIR not in sys.path:
     sys.path.insert(0, _HERE_DIR)
-from reseed_sheet_args import add_sheet_args, require_sheet  # noqa: E402  (--sheet / $RESEED_SHEET; never in the repo)
+from reseed_sheet_args import add_sheet_args, report_path, require_sheet, write_held_back  # noqa: E402  (--sheet / --report-dir; never in the repo)
 import reseed_import_run as import_run  # noqa: E402  (records the import run for the statistics)
 from reseed_round import live_import_day_problem, sheet_date  # noqa: E402  (the date a sheet's file name starts with; the live-import window check)
 
@@ -94,7 +98,6 @@ r = importlib.util.module_from_spec(spec)
 # sys.argv would silently strip OUR --apply flag (it did, in the first apply attempt).
 spec.loader.exec_module(r)
 
-CHUNK = 1000
 # The day the sheet was exported, from the sheet's file name (YYYY-MM-DD); set in main() once the sheet is resolved.
 # The statistics window of the run ends on it.
 EXPORT_DAY: str | None = None
@@ -444,9 +447,9 @@ def print_would_replace(run_id: int, hits: list[tuple], unchecked: list[tuple]) 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    add_sheet_args(ap, report=False)
+    add_sheet_args(ap)
     ap.add_argument("--apply", action="store_true")
-    ap.add_argument("--chunk", type=int, default=CHUNK)
+    ap.add_argument("--chunk", type=int, default=r.CHUNK)
     ap.add_argument("--accept-run", type=int, metavar="N",
                     help="apply only: accept previous import run N (unfinished or not ok) after checking it, and start anyway. KEEP when editing this runner for a new round.")
     args = ap.parse_args()
@@ -472,6 +475,8 @@ def main() -> int:
         return 2
     if problem:
         print(f"WARNING: {problem} — an --apply of this sheet would be refused", file=sys.stderr)
+    # Where the round's report goes (refused here, before anything is read, if that is inside the worktree): the held-back rows are saved beside it.
+    report_file = report_path(args.report_dir, r.XLSX_PATH, r.report_name())
 
     env = r.load_env()
     url = env.get("NEXT_PUBLIC_SUPABASE_URL", "")
@@ -735,6 +740,13 @@ def main() -> int:
                   f"direct={mb.get('direct',0)} name={mb.get('name',0)} ins={mb.get('inserted',0)} "
                   f"markers={res.get('prior_code_markers','-')} "
                   f"mv={mv.get('filed' if args.apply else 'would_file', '-')}")
+
+        # The ship report is written later, by gen_ship_report.py, and only this run knows what it held back (#503): names in the file, never here.
+        try:
+            saved = write_held_back(report_file, r.XLSX_PATH, args.apply, name_code_conflicts)
+            print(f"\nheld-back rows saved ({len(name_code_conflicts)}): {saved}")
+        except Exception as e:  # noqa: BLE001 - the chunks are already sent: report it, never fail the import; only the type is printed
+            print(f"\n⚠ HELD-BACK LIST NOT SAVED ({type(e).__name__}): gen_ship_report.py will refuse until an --apply of this sheet saves it")
 
         print("\n=== MATCH CASCADE ===")
         for k in ("direct", "prev_code", "name", "inserted"):

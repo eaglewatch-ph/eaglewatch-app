@@ -96,6 +96,8 @@ from roster_sheet_columns import resolve_exit_block  # noqa: E402  (exit-block s
 ROOT = Path(__file__).resolve().parent.parent
 XLSX_PATH = sheet_from_env()  # --sheet / $RESEED_SHEET (resolved in main()); NO in-repo default
 ENV_FILE = ROOT / ".env.local"
+# Rows per RPC call of the chunked runner (the only apply path); main()'s dry run judges the sheet in the same chunks (#503).
+CHUNK = 1000
 # (result key, console label) for the "protected by guard confirmation" counts line: the line prints counts only, and iterating pairs keeps it from reading as a dump of personal fields
 PROTECTED_COUNTS = (("contact_number", "contact"), ("civil_status", "civil status"), ("guards", "guard-rows"))
 REPORT_SUFFIX = "-guard-roster-reseed-deliverable.html"
@@ -1273,7 +1275,7 @@ def main() -> int:
     # code, not a rename — importing it would overwrite that employee's record
     # with another guard's data. Drop before the exit-date step, so the stale-exit
     # logic never reasons about a wrongly-resolved employee.
-    name_code_conflicts = drop_name_code_conflicts_from_db(rows, url, key)
+    name_code_conflicts = drop_name_code_conflicts_from_db(rows, url, key, chunk_size=CHUNK)
 
     # An Assignment Order filed after the export beats the sheet: the misfiled-
     # guards report moves a guard's home in-app, Glide never learns, and without

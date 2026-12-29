@@ -94,6 +94,7 @@ cleanup; TMP=$(mktemp -d)
 # Fixtures. O: DAR on and owning hours from a date before D1/D2, inserted as postgres
 # (no JWT role claim) so the guard keeps the supplied date. P: DAR off.
 "${DB[@]}" >/dev/null <<SQL
+begin; -- a site inserted with DAR on needs its post by commit
 insert into auth.users (id, email) values ('$U','zz-dar-race@example.test');
 insert into public.employees (id, employee_type, status, full_name)
   values ('$G','guard','on_duty','ZZ DAR Race Guard');
@@ -102,6 +103,7 @@ insert into public.detachments (id, name, area, city, is_dar_enabled, dar_owns_h
   ('$P','ZZ DAR Race Plain Site','NCR','Test', false, null);
 insert into public.detachment_posts (id, detachment_id, post_code, post_name, display_order)
   values ('$POST','$O','ZZ1','ZZ DAR Race Post',1);
+commit;
 SQL
 [ "$("${DB[@]}" -c "select public.dar_owns_hours('$O','$D1') and public.dar_owns_hours('$O','$D2') and not public.dar_owns_hours('$P','$D1')")" = "t" ] \
   || fail "fixture ownership is wrong (O must own $D1/$D2, P must not)"

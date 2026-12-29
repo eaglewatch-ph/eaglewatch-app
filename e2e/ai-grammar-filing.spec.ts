@@ -110,10 +110,13 @@ async function cleanup() {
 async function seedDar() {
   const sb = admin()
   const ins = async (table: string, row: Record<string, unknown>) => { const { data, error } = await sb.from(table).insert(row).select('id').maybeSingle(); if (error) throw new Error(`dar seed ${table}: ${error.message}`); return data }
-  await ins('detachments', { id: DAR_DET_ID, name: 'E2E DAR 3b', area: 'NCR', city: 'Makati', status: 'operational', allows_consecutive_do: false, is_dar_enabled: true, dar_submit_deadline_minutes: 120 })
+  await ins('detachments', { id: DAR_DET_ID, name: 'E2E DAR 3b', area: 'NCR', city: 'Makati', status: 'operational', allows_consecutive_do: false, dar_submit_deadline_minutes: 120 })
   const dow = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
   await ins('idof_entries', { detachment_id: DAR_DET_ID, post_assignment: 'E2E 3b', request_type: 'increase', post_type: 'permanent', start_date: '2020-01-01', end_date: null, hours_per_day: 12, idof_type: 'email', shift: 'day', idof_number: 'E2E-3B-DAR', ...Object.fromEntries(dow.map((d) => [`${d}_count`, 0])), ...Object.fromEntries(dow.map((d) => [`${d}_ds_count`, 1])), ...Object.fromEntries(dow.map((d) => [`${d}_ns_count`, 0])) })
   const post = await ins('detachment_posts', { detachment_id: DAR_DET_ID, post_code: 'P1', post_name: 'Main Lobby', shift_filter: 'DS', days_active: ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'], post_type: 'permanent', is_active: true })
+  // after the post: a site with DAR on needs an active one
+  const on = await sb.from('detachments').update({ is_dar_enabled: true }).eq('id', DAR_DET_ID)
+  if (on.error) throw new Error(`dar seed switch-on: ${on.error.message}`)
   await ins('dar_entries', { detachment_id: DAR_DET_ID, post_id: post!.id, work_date: DAR_DATE, shift: 'DS', guard_id: null, status_code: 'present', draft_or_submitted: 'draft', unmanned_reason: 'walang pumasok' })
 }
 

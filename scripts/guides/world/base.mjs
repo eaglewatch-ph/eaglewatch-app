@@ -148,7 +148,6 @@ export async function seed({ sb, run, password }) {
     duty_ns_start: d.ns[0], duty_ns_end: d.ns[1],
     allows_consecutive_do: false,
     reliever_ratio: '4:1',
-    is_dar_enabled: true,
     start_date: '2024-03-01',
   })), { onConflict: 'id' }))
 
@@ -175,6 +174,9 @@ export async function seed({ sb, run, password }) {
   ))
 
   await run('detachment_posts', sb.from('detachment_posts').upsert(ALL_POSTS, { onConflict: 'id' }))
+  // After the posts: a site with DAR on needs an active one. The upsert above leaves the column alone, so a re-run
+  // does not switch DAR off and restart the date it owns hours from.
+  await run('detachments (DAR on)', sb.from('detachments').update({ is_dar_enabled: true }).in('id', Object.values(DETACHMENTS).map((d) => d.id)))
   await run('idof_entries', sb.from('idof_entries').upsert(IDOF_ROWS, { onConflict: 'id' }))
 }
 

@@ -37,11 +37,15 @@ export function joinDarNotices(...errors: Array<string | null | undefined>): str
   return parts.length ? parts.join(' ') : null
 }
 
-/** One dtr_entries row as the conflict check sees it. Shared by the grid and the raw-entries export. */
+/**
+ * One dtr_entries row as the conflict check sees it. Shared by the grid and the raw-entries export. An unedited DAR cell is compared by its time
+ * on duty (hours_worked): hours_rendered is capped at the schedule. resolve_dtr_conflict snapshots the same figure.
+ */
 export function darCellFacts(e: DarCellRow): CellFacts {
+  const clock = e.source === 'dar' && !e.manually_edited_at
   return {
     source: e.source, edited: !!e.manually_edited_at, status: e.status,
-    timeIn: e.time_in, timeOut: e.time_out, hours: e.hours_rendered ?? e.hours_worked, updatedAt: e.updated_at,
+    timeIn: e.time_in, timeOut: e.time_out, hours: clock ? (e.hours_worked ?? e.hours_rendered) : (e.hours_rendered ?? e.hours_worked), updatedAt: e.updated_at,
   }
 }
 

@@ -304,3 +304,4 @@ full record.
 - 2026-12-29 · #557 · Beyond 12 report can be finished when no replacement guard was called (#524) · risk high · rounds 1 · arbiter 0 · blocked · Codex 7d: 575 runs (225 high)
 - 2026-12-29 · #523 · Roster import: hold back rows sharing a previous code anywhere in the sheet, and list them in the report · risk high · rounds 4 · arbiter 4 (fix-verify 2) · awaiting-owner-merge · Codex 7d: 577 runs (225 high)
 - 2026-12-29 · #547 · 201 import: upload HR's tracker sheet to mark received originals · risk high · rounds 4 · arbiter 4 (fix-verify 2, opus 3) · blocked · Codex 7d: 578 runs (225 high)
+- 2026-12-29 · #552 · CLAUDE.md: the docs allowlist sentence names docs/guides too (#549) · risk medium · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 578 runs (225 high)

@@ -218,6 +218,40 @@ describe('TrainingDashboardClient: nothing is lost or silently wrong', () => {
     expect(screen.queryByText('Guard 1')).toBeNull()
   })
 
+  // The failure caught (#520): sorting a lower section put a paged section above it back to page 1, which jumped the window up to that section.
+  it('sorting a lower section does not move the window to a paged section above it', { timeout: 30_000 }, () => {
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => ({ top: -300 }) as DOMRect)
+    try {
+      const rows = [
+        ...Array.from({ length: 30 }, (_, i) => row(`e${i}`, 'overdue', `Guard ${i + 1}`)),
+        row('d1', 'due_soon', 'Dora DueSoon'),
+        row('d2', 'due_soon', 'Dan DueSoon'),
+      ]
+      const { rerender } = mount({ rows })
+      // Shallow writes move window.location; the next/navigation mock has to be told.
+      const click = (el: HTMLElement) => {
+        fireEvent.click(el)
+        nav.search = window.location.search.slice(1)
+        rerender(view({ rows }))
+      }
+
+      click(screen.getByRole('button', { name: /next/i }))
+      expect(screen.queryByText('Guard 1')).toBeNull()
+      expect(scrollIntoView).toHaveBeenCalledTimes(1)
+
+      const dueSoon = tableRow('Dora DueSoon').closest('table') as HTMLElement
+      click(within(dueSoon).getByRole('button', { name: /^Guard$/ }))
+      expect(nav.search).toContain('sort=fullName')
+      expect(screen.getAllByText('Guard 1').length).toBeGreaterThan(0)
+      expect(scrollIntoView).toHaveBeenCalledTimes(1)
+    } finally {
+      rect.mockRestore()
+      delete (Element.prototype as Partial<Element>).scrollIntoView
+    }
+  })
+
   // The failure caught: a ticked guard filtered out of the list stayed ticked, and the next bulk nudge reached someone no longer on screen.
   it('a ticked row that a filter takes out of the list is un-ticked', { timeout: 30_000 }, () => {
     const { rerender } = mount()

@@ -6,6 +6,8 @@ type MountedDraft = {
   flush: () => void
   /** Drop the waiting write, if one is waiting, and put the box back to what was last committed. */
   cancel: () => void
+  /** Empty the box and drop the waiting write, if one is waiting. */
+  clear: () => void
   /** The pathname the waiting write was typed on. */
   typedOn: () => string
 }
@@ -25,6 +27,11 @@ export function flushPendingUrlDrafts(): void {
 /** Drop every waiting write, for a user who has moved on. */
 export function cancelPendingUrlDrafts(): void {
   for (const draft of drafts) draft.cancel()
+}
+
+/** For a Clear filters button about to remove the search from the URL. A search not landed yet leaves the URL value unchanged, so nothing else would empty its box. */
+export function clearUrlDrafts(): void {
+  for (const draft of drafts) draft.clear()
 }
 
 /** For the start of a push or replace to `url`. The same pathname is a filter, sort or page write, which the search belongs to. */

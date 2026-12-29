@@ -145,9 +145,24 @@ export default function RequestsFilterBar({
   // Reset clears only THIS table's own prefixed keys (q/type/status/
   // startDate/endDate/sort/page/pageSize) — the sibling mv_-prefixed table's
   // params on the same URL are left untouched.
-  const resetHref = hrefWith((sp) => {
+  function deleteOwnKeys(sp: URLSearchParams) {
     ;['q', 'type', 'status', 'startDate', 'endDate', 'sort', 'page', 'pageSize'].forEach((k) => sp.delete(p(k)))
-  })
+  }
+  const resetHref = hrefWith(deleteOwnKeys)
+
+  // On a plain click, write from the latest query and empty this bar's fields: a waiting search would bring the old filters back, and
+  // a search or pick whose page has not landed leaves the URL value unchanged, so nothing re-syncs. Only this bar's search box:
+  // one waiting in the sibling table on the same URL must survive.
+  function reset(e: { preventDefault: () => void }) {
+    e.preventDefault()
+    qField.markCommitted('')
+    qField.setDraft('')
+    setType('')
+    setStatus('')
+    setStartDate('')
+    setEndDate('')
+    startTransition(() => writeParams(deleteOwnKeys, { push: true }))
+  }
 
   return (
     <div className="bg-white border border-gray-200 rounded-xl p-4">
@@ -275,6 +290,7 @@ export default function RequestsFilterBar({
             <Link
               href={resetHref}
               scroll={false}
+              onNavigate={reset}
               className={cn('text-sm text-gray-600 hover:text-gray-900', TAP_MD, 'block')}
             >
               Reset filters

@@ -180,9 +180,26 @@ export default function RecordsFilterBar({
   // on the same URL are left untouched. Replaces the old `<Link href={pathname}>`
   // (which cleared the ENTIRE URL — fine for a single-table page, wrong once a
   // second prefixed table shares it).
-  const resetHref = hrefWith((sp) => {
+  function deleteOwnKeys(sp: URLSearchParams) {
     ;['q', 'det', 'type', 'status', 'startDate', 'endDate', 'trainingGap', 'sort', 'page', 'pageSize'].forEach((k) => sp.delete(p(k)))
-  })
+  }
+  const resetHref = hrefWith(deleteOwnKeys)
+
+  // On a plain click, write from the latest query and empty this bar's fields: a waiting search would bring the old filters back, and
+  // a search or pick whose page has not landed leaves the URL value unchanged, so nothing re-syncs. Only this bar's search box:
+  // one waiting in the sibling table on the same URL must survive.
+  function reset(e: { preventDefault: () => void }) {
+    e.preventDefault()
+    qField.markCommitted('')
+    qField.setDraft('')
+    setDet('')
+    setType('')
+    setStatus('')
+    setStartDate('')
+    setEndDate('')
+    setTrainingGap(false)
+    startTransition(() => writeParams(deleteOwnKeys, { push: true }))
+  }
 
   return (
     <div className="bg-white border border-gray-200 rounded-xl p-4">
@@ -347,7 +364,7 @@ export default function RecordsFilterBar({
       {(hasFilters || isPending) && (
         <div className="mt-3 flex items-center justify-between gap-3">
           {hasFilters ? (
-            <Link href={resetHref} scroll={false} className={`text-sm text-gray-600 hover:text-gray-900 ${TAP_MD} block`}>
+            <Link href={resetHref} scroll={false} onNavigate={reset} className={`text-sm text-gray-600 hover:text-gray-900 ${TAP_MD} block`}>
               Reset filters
             </Link>
           ) : (

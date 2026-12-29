@@ -164,9 +164,13 @@ export function useUrlDraft(
         // The write will never run, so its text must not stay in the box.
         setDraft(lastCommittedRef.current)
       },
+      clear: () => {
+        markCommitted('')
+        setDraft('')
+      },
       typedOn: () => typedOnRef.current,
     })
-  }, [debounceMs, commit, cancelPendingCommit])
+  }, [debounceMs, commit, markCommitted, cancelPendingCommit])
 
   return { draft, setDraft, commit, markCommitted, cancelPendingCommit }
 }

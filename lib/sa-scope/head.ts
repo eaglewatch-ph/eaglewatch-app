@@ -17,32 +17,41 @@ export type HeadStore = {
   detachmentId: string | null
 }
 
+// null = the lookup failed.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function loadHeadClientIds(supabase: any): Promise<string[]> {
+async function lookUpHeadClientIds(supabase: any): Promise<string[] | null> {
   try {
     const { data, error } = await supabase.rpc('sa_head_client_ids')
     if (error) {
       console.warn('[head-sa] sa_head_client_ids failed; using own scope only', { error })
-      return []
+      return null
     }
     return ((data ?? []) as string[]).filter(Boolean)
   } catch (e) {
     console.warn('[head-sa] sa_head_client_ids threw; using own scope only', { error: e })
-    return []
+    return null
   }
 }
 
-/** Zero-arg + request-cached: React cache() keys on argument identity, and createClient()
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function loadHeadClientIds(supabase: any): Promise<string[]> {
+  return (await lookUpHeadClientIds(supabase)) ?? []
+}
+
+/** null = the lookup FAILED: for a caller that must not take a failure for "not a head".
+ *  Zero-arg + request-cached: React cache() keys on argument identity, and createClient()
  *  returns a new object per call, so a (supabase) argument would never hit the cache. */
-export const getHeadClientIds = cache(async (): Promise<string[]> => {
+export const getHeadClientIdsOrNull = cache(async (): Promise<string[] | null> => {
   try {
-    return await loadHeadClientIds(await createClient())
+    return await lookUpHeadClientIds(await createClient())
   } catch (e) {
-    // createClient() sits outside loadHeadClientIds's own try/catch (no request scope, cookies() throwing).
+    // createClient() sits outside lookUpHeadClientIds's own try/catch (no request scope, cookies() throwing).
     console.warn('[head-sa] head client lookup failed; using own scope only', { error: e })
-    return []
+    return null
   }
 })
+
+export const getHeadClientIds = cache(async (): Promise<string[]> => (await getHeadClientIdsOrNull()) ?? [])
 
 // THROWS on a failed read. A head client can own well over PostgREST's 1,000-row response cap
 // (McDonald's alone is 223 detachments today), so the read is paged (fetchAllRows appends the

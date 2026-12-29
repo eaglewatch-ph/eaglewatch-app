@@ -10,7 +10,7 @@ import { canOpenSoundoffInspection } from '@/lib/soundoff/soundoff-inspection-ro
 import { canEditSection, canViewSection, getAdminAccess } from '@/lib/admin-rbac/access'
 import { requireSectionViewPage } from '@/lib/admin-rbac/require'
 import { isAdminRole } from '@/lib/roles'
-import { getHeadClientIds } from '@/lib/sa-scope/head'
+import { getHeadClientIdsOrNull } from '@/lib/sa-scope/head'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { fetchNonComplianceActions } from '@/lib/deviations/noncompliance-view'
 import { sevenDayRights } from '@/lib/seven-day/rights'
@@ -56,13 +56,13 @@ export async function SevenDayTab({ clientKind, searchParams }: { clientKind: Se
   const caseId = params.case ?? ''
 
   // Chained, so that the head lookup holds back only the read that needs it.
-  const head = ownSa ? getHeadClientIds() : Promise.resolve([])
+  const head = ownSa ? getHeadClientIdsOrNull() : Promise.resolve<string[] | null>([])
   const filters = { clientKind, detachmentId: params.detachment || undefined, saId: params.sa || undefined, search: params.q }
 
   const [nc, open, page, linked, payrollOptions, switchRead, ownSites, chosenSites, headClientIds] = await Promise.all([
     head.then((ids) => loadNonComplianceData({
       supabase, userId: user.id, isAdmin: isAdminRole(roles), isSA,
-      headClientIds: ids,
+      headClientIds: ids ?? [],
       clientName: clientKind === 'mcdonalds' ? 'McDonalds' : 'Planet Sports', clientKind,
       viewerCanOpenInspection: canOpenSoundoffInspection(roles),
       saFilter: params.sa, detachmentFilter: params.detachment, search: params.q,
@@ -117,7 +117,7 @@ export async function SevenDayTab({ clientKind, searchParams }: { clientKind: Se
           clientKind={clientKind} today={today} viewerId={user.id} rights={rights}
           open={openData} openError={'error' in open ? open.error : sitesError}
           page={pageData} loadError={'error' in page ? page.error : null}
-          fileSites={fileSites} ownList={ownSa && (headClientIds.length === 0 || !!params.sa)}
+          fileSites={fileSites} ownList={ownSa && headClientIds !== null && (headClientIds.length === 0 || !!params.sa)}
           linkedGroup={linkedGroup} caseRequested={!!caseId} linkedLoadFailed={'error' in linked} legacy={legacy} legacyLoadFailed={!!legacyRead?.error} saSites={saSites}
           dutyWarnings={nc.dutyWarnings} warningsLoadFailed={!!nc.loadError?.fatal}
           saOptions={nc.saOptions} canFilterBySa={nc.canFilterBySa}

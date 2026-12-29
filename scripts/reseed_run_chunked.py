@@ -54,9 +54,10 @@ as a WARNING line naming only the code). KEEP BOTH when editing this runner for 
 
 After the last chunk the rows the run held back are saved as JSON beside the round's report (`--report-dir`, default the sheet's folder;
 `<report>-held-back.json`, `-dryrun` for a dry run; it carries names), and gen_ship_report.py lists them from that file and refuses without
-it (#503). A save that does not work is printed and never stops the import. The list belongs to this run and this sheet: an --apply removes the earlier
-apply list before the run opens (and does not start when it cannot), and no list is saved when the file on disk is no longer the one the rows were read
-from (`digest`). KEEP the removal, both sheet_digest reads and the write_held_back call when editing this runner for a new round.
+it (#503). A save that does not work is printed and never stops the import. The list belongs to this run and this sheet: an --apply does not start
+when it could not remove the earlier apply list, and deletes that list once the run is open, before the first chunk (a run that does not open sent
+nothing, so the list stays). No list is saved when the file on disk is no longer the one the rows were read from (`digest`). KEEP the check, the
+deletion, both sheet_digest reads and the write_held_back call when editing this runner for a new round.
 
 Since 20270216100100 an --apply does not start while the previous import run is unfinished or not ok: the database refuses, and the runner
 stops before any chunk with a message naming that run. After checking it, `--accept-run N` (apply only) names that run and the apply goes on.
@@ -654,11 +655,14 @@ def main() -> int:
             print(f"REFUSED: {problem}", file=sys.stderr)
             return 2
 
-    # The earlier apply's list goes before anything is sent: one still there after this run would be read as this run's (#503).
+    # The earlier apply's list must be gone before anything is sent: one still there after this run would be read as this run's (#503). Until the run
+    # is open it is still the last apply's, so here it is only proved removable (renamed and straight back); it is deleted once the run is open.
+    earlier = held_back_path(report_file, True)
     if args.apply:
-        earlier = held_back_path(report_file, True)
         try:
-            earlier.unlink(missing_ok=True)
+            earlier.replace(earlier.with_name(f"{earlier.name}.check")).replace(earlier)
+        except FileNotFoundError:
+            pass  # no earlier list
         except OSError as e:
             print(f"REFUSED: cannot remove the earlier held-back list ({type(e).__name__}): {earlier} - nothing was imported; "
                   "make it removable, then run again", file=sys.stderr)
@@ -672,6 +676,11 @@ def main() -> int:
     lic_mismatch = False
     code_components = build_code_components(payload)  # #2956: one key per guard in the kept / licence lists below
     with import_run.tracked_import_run(url, key, args.apply, export_day=EXPORT_DAY, accept_run_id=args.accept_run) as run_id:
+        if args.apply:
+            try:
+                earlier.unlink(missing_ok=True)
+            except OSError as e:
+                print(f"  note: the earlier held-back list could not be deleted ({type(e).__name__}): {earlier} - this run's own list replaces it at the end")
         match = defaultdict(int)
         changes = defaultdict(int)
         code_supp = 0
@@ -777,7 +786,7 @@ def main() -> int:
         shared_prev = sum(d.get("matched_by") == "prev_code_shared" for d in name_code_conflicts)
         print(f"  name/code conflicts dropped (code belongs to a different person): "
               f"{len(name_code_conflicts) - shared_prev}")
-        chained = sum(bool(d.get("from_held_row")) for d in name_code_conflicts)
+        chained = sum(d.get("matched_by") == "prev_code_shared" and bool(d.get("from_held_row")) for d in name_code_conflicts)
         print(f"  rows held back (same previous code as another row of the sheet): {shared_prev - chained}")
         if chained:
             print(f"  rows held back (previous code given by a held-back row): {chained}")

@@ -54,6 +54,8 @@ const DRIVER = [
   '        calls["rpc"].append([b["guard_code"] for b in batch])',
   '        calls["prev"].append([b.get("prev_codes") for b in batch])',
   '        calls["det"].append([b.get("detachment_id") for b in batch])',
+  '    if apply and case.get("stop_at") == "send":',
+  '        raise RuntimeError("stubbed stop")',
   '    res = {"match": {"direct": len(batch)}}',
   '    if not case.get("old_rpc"):',
   '        res["app_status_kept"] = {"guards": 0}',
@@ -78,6 +80,8 @@ const DRIVER = [
   '@contextlib.contextmanager',
   'def tracked(url, key, apply, export_day=None, accept_run_id=None):',
   '    calls["run_days"].append(export_day)',
+  '    if case.get("stop_at") == "open":',
+  '        raise RuntimeError("stubbed stop")',
   '    print("<run opened>")',
   '    yield 7',
   'r = m.r',
@@ -142,7 +146,12 @@ const DRIVER = [
   'sys.argv = ["runner", "--sheet", case["sheet"], "--chunk", str(case["chunk"])] + (["--apply"] if case["apply"] else []) + (["--accept-run", str(case["accept_run"])] if case.get("accept_run") else [])',
   'buf, errbuf = io.StringIO(), io.StringIO()',
   'with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(errbuf):',
-  '    code = m.main()',
+  '    try:',
+  '        code = m.main()',
+  '    except RuntimeError as e:',
+  '        if str(e) != "stubbed stop":',
+  '            raise',
+  '        code = 1',
   'print(json.dumps({"code": code, "calls": calls, "out": buf.getvalue(), "err": errbuf.getvalue()}))',
 ].join('\n')
 
@@ -285,6 +294,15 @@ describe('the chunked runner re-checks each later chunk against a fresh DB read 
     expect(r.out).toContain('rows held back (same previous code as another row of the sheet): 2')
     expect(summaryCount(r.out)).toBe(0)
     expect(r.out).not.toContain('Tavolo')
+
+    // bug caught: another person's row naming a held-back code counted as a chained held-back row too, taking one off the shared count
+    const named = run(
+      [A(), row('80000', TAVOLO, ['90000'], 5), row('70000', 'Tavolo, Quenti', ['90000'], 6), row('20001', SHEET, ['80000'], 7)],
+      [[emp('90000', TAVOLO)]], true,
+    )
+    expect(named.out).toContain('rows held back (same previous code as another row of the sheet): 2')
+    expect(named.out).not.toContain('previous code given by a held-back row')
+    expect(summaryCount(named.out)).toBe(1)
   })
 })
 
@@ -795,6 +813,32 @@ describe('the rows the run held back reach the ship report (#503)', () => {
       expect(importRun(false).calls.rpc.length).toBeGreaterThan(0)
     } finally {
       chmodSync(dir, 0o700)
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  // bug caught: an apply the database refuses sends nothing, yet the last apply's list (the only record of what it held back) is gone;
+  // and the other way round, the old list coming back after a chunk was sent, so the report takes it for this run's
+  it('an apply whose run does not open keeps the earlier list; one that opened and stopped does not bring it back', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reseed-held-'))
+    try {
+      const sheet = join(dir, `${day}-guards.xlsx`)
+      const name = `${day}-guard-roster-reseed-deliverable-held-back.json`
+      const list = join(dir, name)
+      const lists = () => readdirSync(dir).filter((f) => f.includes('held-back'))
+      writeFileSync(sheet, 'synthetic sheet bytes')
+      const importRun = (stopAt?: 'open' | 'send') =>
+        run(held(), [[emp('90000', TAVOLO)]], true, 1, [], [], false, stopAt ? 1 : 0, [], [], false, day, { sheet, today: day, stop_at: stopAt })
+      importRun()
+      const earlier = readFileSync(list, 'utf8')
+
+      expect(importRun('open').calls.rpc).toEqual([])
+      expect(lists()).toEqual([name])
+      expect(readFileSync(list, 'utf8')).toBe(earlier)
+
+      expect(importRun('send').calls.rpc).toHaveLength(1)
+      expect(lists()).toEqual([])
+    } finally {
       rmSync(dir, { recursive: true, force: true })
     }
   })

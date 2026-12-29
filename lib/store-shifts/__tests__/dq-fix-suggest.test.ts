@@ -88,7 +88,9 @@ describe('suggestDqFix — real 2026-10-05 cases', () => {
       window: { day: { start: null, end: null }, night: { start: '18:00', end: '06:00' } },
       shifts: { day: { ...noEv }, night: { ...noEv, soundoffs45d: 29, modalStartHour: 18, modalEndHour: 6, lastSoundoffDate: '2026-09-29' } } })
     const fix = suggestDqFix(item({ detId: 'blas', shift: 'day', kind: 'idof_no_window', store: 'McDo Blas Oples' }), e, CTX)
-    expect(fix.primary).toMatchObject({ action: 'fill_window', window: { start: '06:00', end: '18:00' } })
+    // No sound-offs: nothing is guessed, so the dialog opens with blank times.
+    expect(fix.primary).toMatchObject({ action: 'fill_window', label: 'Add day shift times' })
+    expect(fix.primary.window).toBeUndefined()
     expect(fix.warnings[0]).toMatch(/No day sound-offs in the last 45 days/)
     expect(fix.saNote).toMatch(/McDo Blas Oples/)
     expect(fix.saNote).toMatch(/day shift/)
@@ -140,7 +142,7 @@ describe('suggestDqFix — idof_no_window with a half-filled window', () => {
       shifts: { day: { ...noEv, soundoffs45d: 3, modalStartHour: 6, modalEndHour: 18, lastSoundoffDate: '2026-09-29' }, night: { ...noEv } } })
     const fix = suggestDqFix(item({ detId: 'hf', shift: 'day', kind: 'idof_no_window' }), e, CTX)
     expect(fix.primary).toMatchObject({ action: 'open_link', section: 'clients', href: '/dashboard/admin/clients/detachments/hf' })
-    expect(fix.warnings).toContain('The day window is half-filled (start or end missing) — fix it on the store page.')
+    expect(fix.warnings).toContain('The day shift times are half-filled (start or end missing) — fix them on the store page.')
     expect(fix.alternatives.map((a) => a.action)).toEqual(['file_idof_decrease'])
   })
   it('a fully blank shift still suggests fill_window with no half-filled warning', () => {
@@ -235,7 +237,7 @@ describe('suggestDqFix — other kinds', () => {
     expect(suggestDqFix(i, ev({ detId: 'h' }), { ...CTX, hasDrift: true }).primary.action).toBe('resolve_drift')
     expect(suggestDqFix(i, ev({ detId: 'h' }), CTX).primary).toMatchObject({ action: 'open_link', href: '/dashboard/admin/clients/detachments/h' })
   })
-  it.each(['no_idof', 'night_idof_dayonly', 'nonstandard_hours'] as const)('%s → open_link to the detachment', (kind) => {
+  it.each(['no_idof', 'nonstandard_hours'] as const)('%s → open_link to the detachment', (kind) => {
     expect(suggestDqFix(item({ detId: 'p', shift: 'day', kind }), ev({ detId: 'p' }), CTX).primary)
       .toMatchObject({ action: 'open_link', section: 'clients', href: '/dashboard/admin/clients/detachments/p' })
   })
@@ -262,6 +264,12 @@ describe('suggestDqFix — night idof_no_window on a day-only client', () => {
     expect(fix.evidence).toContain('day-only client')
   })
 
+  it('the "night post on a day-only client" item offers the same reduction, not just the store page', () => {
+    const fix = suggestDqFix(item({ detId: 'ps', shift: 'night', kind: 'night_idof_dayonly', store: 'PS Store' }), e, { ...CTX, dayOnly: true })
+    expect(fix.primary).toMatchObject({ action: 'file_idof_decrease', label: 'This client has no night shift — file a reduction', shift: 'night' })
+    expect(fix.alternatives).toEqual([])
+  })
+
   it('a day shift on a day-only client still gets the normal fill', () => {
     const fix = suggestDqFix(item({ detId: 'ps', shift: 'day', kind: 'idof_no_window' }), e, { ...CTX, dayOnly: true })
     expect(fix.primary.action).toBe('fill_window')
@@ -270,5 +278,29 @@ describe('suggestDqFix — night idof_no_window on a day-only client', () => {
 
   it('a night shift on a client with nights keeps the normal fill', () => {
     expect(suggestDqFix(nightItem, e, CTX).primary.action).toBe('fill_window')
+  })
+
+  // A lone permanent decrease makes the store "IDOF covered", which drops the saved DAY guards too.
+  it.each(['idof_no_window', 'night_idof_dayonly'] as const)('a saved-count store is never offered the lone night reduction (%s)', (kind) => {
+    const fix = suggestDqFix(item({ detId: 'ps', shift: 'night', kind }), { ...e, savedCount: true, savedDs: 1, savedNs: 1 }, { ...CTX, dayOnly: true })
+    expect(fix.primary).toMatchObject({ action: 'open_link', label: 'Open the store page', href: '/dashboard/admin/clients/detachments/ps' })
+    expect(fix.alternatives).toEqual([])
+    expect(fix.warnings).toEqual(['This store runs on its saved guard count, not on a guard order, so a reduction should not be filed on its own. Sort out its guard orders on the store page.'])
+  })
+
+  // Same ledger rule on a client with both shifts: the "post was cut" alternative would drop the OTHER shift's saved guards.
+  it('a saved-count store is not offered a lone "post was cut" reduction while the other shift has saved guards', () => {
+    const both = { ...e, savedCount: true, savedDs: 1, savedNs: 1 }
+    for (const shift of ['day', 'night'] as const) {
+      const fix = suggestDqFix(item({ detId: 'mc', shift, kind: 'idof_no_window' }), both, CTX)
+      expect(fix.primary.action).toBe('fill_window')
+      expect(fix.alternatives.map((o) => o.action)).toEqual(['open_link'])
+    }
+    // half-typed times already lead with the store page: it is not listed twice
+    const half = suggestDqFix(item({ detId: 'mc', shift: 'day', kind: 'idof_no_window' }), { ...both, window: { ...both.window, day: { start: '06:00:00', end: null } } }, CTX)
+    expect([half.primary.action, half.alternatives]).toEqual(['open_link', []])
+    // nothing else to lose: the reduction stays
+    const nightOnly = suggestDqFix(item({ detId: 'mc', shift: 'night', kind: 'idof_no_window' }), { ...both, savedDs: 0 }, CTX)
+    expect(nightOnly.alternatives.map((o) => o.action)).toEqual(['file_idof_decrease'])
   })
 })

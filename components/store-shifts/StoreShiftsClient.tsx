@@ -6,7 +6,7 @@ import Link from 'next/link'
 import {
   AlertTriangle, ArrowUpRight, Building2, ChevronDown, ChevronRight, ChevronUp,
   Clock, Download, FileDown, Filter, GitCompareArrows, Layers, Moon, Printer, Search, Store, Sun,
-  TriangleAlert, Users,
+  Users,
 } from 'lucide-react'
 import type { StoreRollup, DqItem, ManpowerAgg, DqKind } from '@/lib/store-shifts/manpower-rollup'
 import type { SaRef } from '@/lib/mcdo-stores/sa-name'
@@ -23,7 +23,6 @@ import {
   type StoreListFilters,
   type SortKey,
 } from '@/lib/store-shifts/store-filters'
-import { Card } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -36,9 +35,8 @@ import { buildSaWorkload, buildSaDrillDown, type StoreShiftCounts } from '@/lib/
 import { MCDO_CONFIG } from '@/lib/store-shifts/clients'
 import { windowCoverage } from '@/lib/store-shifts/window-coverage'
 import { mergeManHourRows } from '@/lib/store-shifts/man-hour-rows'
-import BackfillWindowsDialog, { fillableSites } from '@/components/reports/BackfillWindowsDialog'
-import AskSasButton from '@/components/store-shifts/AskSasButton'
-import { distinctStores, partitionAskSaTargets } from '@/lib/store-shifts/backfill-dialog-model'
+import { missingTimeSites } from '@/lib/store-shifts/to-fix'
+import ToFixPanel from './ToFixPanel'
 import WindowCoverageNote from './WindowCoverageNote'
 import ColumnControls, { type ColumnPrefs } from '@/components/admin/queue-page/ColumnControls'
 import { applyColumnOrder } from '@/components/admin/queue-page/column-reorder'
@@ -64,12 +62,9 @@ import { DateRangeBar } from './DateRangeBar'
 import { AuthAsOfBar } from './AuthAsOfBar'
 import { ShiftTrendCard, type TrendViewDef } from './ShiftTrendCard'
 import { SaWorkloadTable } from './SaWorkloadTable'
-import type { DqFixContext, BackfillSuggestion } from '@/lib/store-shifts/load-dq-fix-context'
-import { dqFixKey } from '@/lib/store-shifts/dq-fix-suggest'
+import type { DqFixContext } from '@/lib/store-shifts/load-dq-fix-context'
 import { DATA_COMPLETENESS_HREF } from '@/lib/detachments/data-completeness-href'
 import { manhourDeviationLinker } from '@/lib/store-shifts/manhour-deviation-href'
-import DqFixButton from '@/components/reports/dq-fix/DqFixButton'
-import DqIssueRow from './DqIssueRow'
 import DqIdofSavedToast from '@/components/reports/dq-fix/DqIdofSavedToast'
 
 export interface SummaryCell { hours: number; day: number; night: number }
@@ -107,7 +102,7 @@ const REGION_STYLES: Record<string, string> = {
 const DQ_META: Record<DqKind, { label: string; color: string }> = {
   window_no_idof: { label: 'Scheduled but not authorized (IDOF)', color: 'border-amber-200 bg-amber-50 text-amber-700' },
   idof_no_window: { label: 'Authorized (IDOF) but not scheduled', color: 'border-red-200 bg-red-50 text-red-700' },
-  hours_drift: { label: 'Window hours ≠ IDOF hours', color: 'border-orange-200 bg-orange-50 text-orange-700' },
+  hours_drift: { label: 'Shift hours ≠ IDOF hours', color: 'border-orange-200 bg-orange-50 text-orange-700' },
   // night_idof_dayonly / nonstandard_hours are fallback-basis / day-only kinds — they never fire for McDonald's, but the
   // Record is exhaustive by type. no_idof DOES fire for McDonald's: a store running on its saved guard count has no IDOF entries (#2385).
   no_idof: { label: 'No IDOF entries', color: 'border-red-200 bg-red-50 text-red-700' },
@@ -234,7 +229,6 @@ export default function StoreShiftsClient({
   // the unassigned bucket) = open on that SA. Kept separate from `undefined`
   // so "closed" and "open on the unassigned bucket" are distinguishable.
   const [drillSa, setDrillSa] = useState<string | null | undefined>(undefined)
-  const [dqOpen, setDqOpen] = useState(true)
   const [region3Expanded, setRegion3Expanded] = useState(false)
   const [matrixBasis, setMatrixBasis] = useState<'windows' | 'idof'>('windows')
 
@@ -415,7 +409,8 @@ export default function StoreShiftsClient({
   // the name button used to provide. Otherwise (no id — e.g. resolved only
   // via the sa_name_raw fallback — or the viewer can't see employee
   // profiles) the name stays a plain filter button, unchanged from before.
-  function renderSaNames(refs: SaRef[], stopPropagation = false) {
+  // `onFilter`: the To fix panel passes its own SA filter; everywhere else the funnel filters the store list.
+  function renderSaNames(refs: SaRef[], stopPropagation = false, onFilter = (name: string) => updateFilters({ sa: name })) {
     return refs.map((ref, i) => {
       const stop = (e: ReactMouseEvent) => { if (stopPropagation) e.stopPropagation() }
       const canLink = canViewEmployees && ref.employeeId != null
@@ -436,7 +431,7 @@ export default function StoreShiftsClient({
               </Link>
               <button
                 type="button"
-                onClick={(e) => { stop(e); updateFilters({ sa: ref.name }) }}
+                onClick={(e) => { stop(e); onFilter(ref.name) }}
                 title={`Filter to ${ref.name}`}
                 aria-label={`Filter to ${ref.name}`}
                 // Reached by a thumb wherever this renders outside the
@@ -450,7 +445,7 @@ export default function StoreShiftsClient({
           ) : (
             <button
               type="button"
-              onClick={(e) => { stop(e); updateFilters({ sa: ref.name }) }}
+              onClick={(e) => { stop(e); onFilter(ref.name) }}
               title={`Filter to ${ref.name}`}
               aria-label={`Filter to ${ref.name}`}
               className={`inline-flex items-center text-gray-600 hover:text-blue-700 hover:underline ${TAP_MD}`}
@@ -592,31 +587,8 @@ export default function StoreShiftsClient({
     URL.revokeObjectURL(url)
   }
 
-  const dqByKind = useMemo(() => {
-    const m = new Map<DqKind, DqItem[]>()
-    for (const d of dq) { if (!m.has(d.kind)) m.set(d.kind, []); m.get(d.kind)!.push(d) }
-    return m
-  }, [dq])
-
-  // Missing-window backfill targets — 'idof_no_window' items, deduped by
-  // detId (a store with both a day AND night idof_no_window item must appear
-  // once in the dialog's site list).
-  const missingWindowSites = useMemo(() => {
-    const seen = new Set<string>()
-    const out: { detId: string; store: string; region: string; suggestion?: BackfillSuggestion }[] = []
-    for (const d of dq) {
-      if (d.kind !== 'idof_no_window' || seen.has(d.detId)) continue
-      seen.add(d.detId)
-      out.push({ detId: d.detId, store: d.store, region: d.region, suggestion: fixContext?.backfill[d.detId] })
-    }
-    return out
-  }, [dq, fixContext])
-  // "Ask SAs" targets for the idof_no_window group header: from the SAME enriched sites (and fillable filter) the
-  // Fill dialog builds, so the header and the dialog always offer the same stores.
-  const { targets: askTargets, alreadyAsked: askedPairs } = useMemo(
-    () => partitionAskSaTargets(fillableSites(missingWindowSites, MCDO_CONFIG.dayOnly), MCDO_CONFIG.dayOnly),
-    [missingWindowSites],
-  )
+  // Sites for the coverage note's fill dialog, with the server's sound-off suggestions. Memoized: the dialog keys on its content.
+  const missingSites = useMemo(() => missingTimeSites(dq, fixContext?.backfill), [dq, fixContext])
 
   // detId → store name for the "IDOF saved" toast. Built from `stores` first (the
   // store the admin just fixed has usually dropped OUT of the DQ list by the time
@@ -691,6 +663,14 @@ export default function StoreShiftsClient({
           </a>
         </Button>
       </div>
+
+      <ToFixPanel
+        dq={dq} fixContext={fixContext} dayOnly={MCDO_CONFIG.dayOnly} clientKey="mcdo"
+        scheduledHours={agg.manHoursTotal} authorizedHours={agg.authManHoursTotal}
+        canEditMasterLists={canEditMasterLists} canEditClients={canEditClients} canViewDetachments={canViewDetachments}
+        manpowerHref={`${BASE}/manpower`} manhourHref={(d) => mhd({ det: d.detId, shift: d.shift })}
+        renderSa={(refs, onFilter) => renderSaNames(refs, false, onFilter)}
+      />
 
       <DateRangeBar from={trend.range.from} to={trend.range.to} today={trend.today} earliest={trend.earliest} adjusted={trend.adjusted} clampedToEarliest={trend.clampedToEarliest} />
       <ShiftTrendCard trend={trend} views={MCDO_TREND_VIEWS} regionOrder={MCDO_CONFIG.regions} regionLabel={MCDO_CONFIG.regionLabel} />
@@ -944,7 +924,7 @@ export default function StoreShiftsClient({
           </p>
           <WindowCoverageNote
             coverage={coverage} isToday={auth.isToday} canEdit={canEditMasterLists} canFill={canEditMasterLists && !!fixContext}
-            sites={missingWindowSites} dayOnly={MCDO_CONFIG.dayOnly} onShowStores={showMissingWindowStores}
+            sites={missingSites} dayOnly={MCDO_CONFIG.dayOnly} onShowStores={showMissingWindowStores}
             clientKey="mcdo"
             className="px-4 pb-3"
           />
@@ -1019,70 +999,6 @@ export default function StoreShiftsClient({
           </table>
         </div>
       </SectionCard>
-
-      {/* Data-quality panel */}
-      {dq.length > 0 && (
-        <Card className="gap-0 overflow-hidden border-amber-200 bg-amber-50/30 py-0">
-          <button onClick={() => setDqOpen((v) => !v)} className="flex w-full items-center gap-2 px-4 py-3 text-left">
-            <span className="shrink-0 rounded-lg bg-amber-100 p-1.5 text-amber-700" aria-hidden="true">
-              <TriangleAlert className="size-4" />
-            </span>
-            <span className="font-semibold text-amber-900">Data quality — {dq.length} item{dq.length === 1 ? '' : 's'} to reconcile</span>
-            <span className="ml-auto inline-flex items-center gap-1 text-sm text-amber-700">
-              {dqOpen ? 'Hide' : 'Show'} {dqOpen ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
-            </span>
-          </button>
-          {dqOpen && (
-            <div className="space-y-4 px-4 pb-4">
-              {([...dqByKind.keys()]).map((kind) => (
-                <div key={kind}>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant="outline" className={`font-medium ${DQ_META[kind].color}`}>
-                      {DQ_META[kind].label} · {dqByKind.get(kind)!.length}
-                    </Badge>
-                    {kind === 'idof_no_window' && canEditMasterLists && missingWindowSites.length > 0 ? (
-                      <BackfillWindowsDialog
-                        sites={missingWindowSites}
-                        dayOnly={MCDO_CONFIG.dayOnly}
-                        clientKey="mcdo"
-                      />
-                    ) : null}
-                    {kind === 'idof_no_window' && canEditMasterLists ? <AskSasButton client="mcdo" targets={askTargets} alreadyAsked={distinctStores(askedPairs)} /> : null}
-                  </div>
-                  <ul className="mt-1.5 space-y-1">
-                    {dqByKind.get(kind)!.map((d, i) => (
-                      <DqIssueRow
-                        key={`${d.detId}-${d.shift}-${i}`}
-                        store={d.store}
-                        storeHref={canViewDetachments ? `/dashboard/admin/clients/detachments/${d.detId}` : `${BASE}/manpower`}
-                        region={d.region}
-                        detail={d.detail}
-                        manhourHref={d.kind === 'hours_drift' ? mhd({ det: d.detId, shift: d.shift }) : null}
-                        sa={d.saRefs.length > 0 ? renderSaNames(d.saRefs) : <span className="text-gray-400">no SA</span>}
-                        fix={
-                          <DqFixButton
-                            fix={fixContext?.fixes[dqFixKey(d)]}
-                            drift={fixContext?.driftingStores[`${d.detId}:${d.shift === 'day' ? 'ds' : 'ns'}`]}
-                            dayOnly={MCDO_CONFIG.dayOnly}
-                            today={fixContext?.today}
-                            alreadyAsked={fixContext?.backfill[d.detId]?.asked?.[d.shift]}
-                            canEditMasterLists={canEditMasterLists}
-                            canEditClients={canEditClients}
-                            canViewDetachments={canViewDetachments}
-                          />
-                        }
-                      />
-                    ))}
-                  </ul>
-                </div>
-              ))}
-              <p className="text-xs text-amber-700/80">
-                {fixContext ? 'Use Fix on a row, or fix' : 'Fix'} windows / IDOF on the <Link href={`${BASE}/manpower`} className="underline">Manpower</Link> tab; counts here update on reload.
-              </p>
-            </div>
-          )}
-        </Card>
-      )}
 
       {/* Store list */}
       <div ref={storeListRef} className="scroll-mt-4 space-y-6">

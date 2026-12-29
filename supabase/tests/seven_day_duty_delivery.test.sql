@@ -9,7 +9,10 @@
 --   GROUPED     each approver getting one notice per guard when one Security Assistant sends reasons for several guards; two submitters merged into one notice; a link filtered to an SA
 --               who does not hold every site in it; a day decided before delivery still counted.
 --   DISABLED    a disabled notice sending, or leaving the cursor behind so a backlog builds.
---   RETRY       a group that always errors blocking delivery forever instead of being given up after 5 attempts; two erroring groups resetting each other's count so neither is ever given up.
+--   RETRY       a group that always errors blocking delivery forever instead of being given up after 5 attempts; two erroring groups resetting each other's count so neither is ever given up;
+--               one erroring reason taking the same sender's other reasons down with it when the group is given up.
+--   REPLAY      a cursor put back by hand, with a newer reason of the same sender, having that newer guard's notice swallowed as a repeat of the older one.
+--   CASES       one guard with two waiting streaks counted as one case, so the notice opens only the first of them.
 --   SCOPE       a decision, a site correction or a void telling a login about days at a site it cannot read (names, dates, case link); a notice about a reason already decided, an overdue
 --               notice about an earlier waiting period, a voided notice describing days that were never decided, an advance application claiming a decision that does not exist.
 --   REPEAT      the discipline audience (admin or manager classification `discipline`) missing, or a non-discipline admin included.
@@ -24,7 +27,7 @@
 --        8 SA of B only (a former SA of A) · 7 discipline admin · 11 discipline manager · DAY 6: 2 SA of C · 9 supervisor of C
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(84);
+select plan(89);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -34,7 +37,7 @@ create function pg_temp.sub(n int) returns uuid language sql immutable as $$ sel
 create function pg_temp.dec(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-000000ff' || lpad(n::text, 4, '0'))::uuid $$;
 create table pg_temp.mark (k text primary key, v bigint);
 create function pg_temp.mk(p_k text) returns void language sql as $$ insert into pg_temp.mark values (p_k, (select coalesce(max(id), 0) from public.seven_day_events)) $$;
--- the first event id after a mark (= the group's event_id) and the recipients of a kind for that group
+-- the first event id after a mark (= the group's event_id; a `submitted` / `resubmitted` notice carries its group's LAST event id instead) and the recipients of a kind for that group
 create function pg_temp.first_after(p_k text) returns bigint language sql as $$ select min(id) from public.seven_day_events where id > (select v from pg_temp.mark where k = p_k) $$;
 create function pg_temp.rec(p_kind text, p_eid bigint) returns uuid[] language sql as $$
   select coalesce(array_agg(recipient_id order by recipient_id), '{}'::uuid[]) from public.notifications where kind = p_kind and payload ->> 'event_id' = p_eid::text $$;
@@ -346,7 +349,7 @@ select pg_temp.run();
 select is((select string_agg(concat_ws('|', payload ->> 'guard_count', payload ->> 'day_count', (select string_agg(g ->> 'name', '; ') from jsonb_array_elements(payload -> 'guards') g),
                                         payload ->> 'more', payload ->> 'sa_id', payload ->> 'submitted_by_name'), ' + ') from public.notifications where kind = 'seven_day.submitted' and recipient_id = pg_temp.u(4)),
           '2|3|Sample, Guard 31; Sample, Guard 32|0|' || pg_temp.e(1)::text || '|Sample, Admin 5', 'grouped: two submissions of one submitter are ONE notice naming both guards and the site SA');
-select is((select payload -> 'guards' -> 1 from public.notifications where kind = 'seven_day.submitted' and recipient_id = pg_temp.u(4) and payload ->> 'event_id' = pg_temp.first_after('grp')::text),
+select is((select payload -> 'guards' -> 1 from public.notifications where kind = 'seven_day.submitted' and recipient_id = pg_temp.u(4) and payload ->> 'event_id' = (select max(id)::text from public.seven_day_events)),
           jsonb_build_object('guard_id', pg_temp.e(32), 'name', 'Sample, Guard 32', 'first_work_date', '2027-05-10', 'last_work_date', '2027-05-11'), 'grouped: each guard carries their own first and last date');
 select is((select array_agg(recipient_id order by recipient_id) from public.notifications where kind = 'seven_day.submitted' and recipient_id in (pg_temp.u(4), pg_temp.u(5), pg_temp.u(10))),
           array[pg_temp.u(4)]::uuid[], 'grouped: the submitter and their second login still get nothing');
@@ -378,6 +381,54 @@ select pg_temp.ev('submitted', 20, 11, null, 5); select pg_temp.ev('submitted', 
 select pg_temp.run();
 select is((select string_agg(concat_ws('|', payload ->> 'guard_count', payload ->> 'day_count', payload -> 'guards' -> 0 ->> 'name', payload ->> 'sa_id'), ' + ') from public.notifications
             where kind = 'seven_day.submitted' and recipient_id = pg_temp.u(4)), '1|1|Sample, Guard 31|' || pg_temp.e(1)::text, 'grouped: a day decided before delivery is neither named nor counted');
+
+-- one sender (the admin 5): guard 33's reason always errors, guard 34's waits with it, guard 35's arrives while it is still erroring
+delete from public.notifications where kind like 'seven_day.%';
+set local session_replication_role = replica;
+insert into public.employees (id, employee_type, status, linked_user_ids, full_name) select pg_temp.e(n), 'guard', 'on_duty', '{}'::uuid[], 'Sample, Guard ' || n from generate_series(33, 36) n;
+set local session_replication_role = origin;
+insert into public.seven_day_submissions (id, reason_preset, reason_text, submitted_by_login, submitted_by_employee, submitted_by_employee_set)
+select pg_temp.sub(n), 'emergency', 'a valid justification', pg_temp.u(5), pg_temp.e(5), array[pg_temp.e(5)] from generate_series(14, 18) n;
+insert into public.seven_day_duties (id, guard_id, work_date, detachment_id, client_kind, shift, streak_start, streak_bounded, day_number, status, current_submission_id)
+select pg_temp.dut(9 + n), pg_temp.e(19 + n), '2027-06-07', pg_temp.d(1), 'mcdonalds', 'DS', '2027-06-01', true, 7, 'for_approval', pg_temp.sub(n) from generate_series(14, 16) n;
+create trigger pgtap_sdd_boom3 before insert on public.notifications for each row
+  when (new.kind = 'seven_day.submitted' and new.payload::text like '%Sample, Guard 33%') execute function public.pgtap_sdd_boom();
+select pg_temp.mk('own');
+select pg_temp.ev('submitted', 23, 14, null, 5);
+select pg_temp.ev('submitted', 24, 15, null, 5);
+select pg_temp.run();
+select pg_temp.run(); select pg_temp.run(); select pg_temp.run(); select pg_temp.run();
+select pg_temp.ev('submitted', 25, 16, null, 5);
+create temp table pg_temp.r6 as select pg_temp.run() as j;
+select is((select j -> 'gave_up_events' from pg_temp.r6), to_jsonb(array[pg_temp.first_after('own')]), 'retry (one sender): only the erroring reason is given up');
+select is((select string_agg(payload -> 'guards' -> 0 ->> 'name' || '/' || (payload ->> 'guard_count'), ' + ' order by payload -> 'guards' -> 0 ->> 'name') from public.notifications
+            where kind = 'seven_day.submitted' and recipient_id = pg_temp.u(4)), 'Sample, Guard 34/1 + Sample, Guard 35/1', 'retry (one sender): the second and the later reason are delivered');
+drop trigger pgtap_sdd_boom3 on public.notifications;
+
+-- the cursor put back by hand, and a newer reason of the same sender before the next run (that run completed, so the reasons group again)
+delete from public.notifications where kind like 'seven_day.%';
+select pg_temp.mk('replay');
+select pg_temp.ev('submitted', 24, 15, null, 5);
+select pg_temp.run();
+select pg_temp.cur((select v from pg_temp.mark where k = 'replay'));
+select pg_temp.ev('submitted', 25, 16, null, 5);
+select pg_temp.run();
+select is((select string_agg((select string_agg(g ->> 'name', '; ') from jsonb_array_elements(payload -> 'guards') g), ' + ' order by (payload ->> 'event_id')::bigint) from public.notifications
+            where kind = 'seven_day.submitted' and recipient_id = pg_temp.u(4)), 'Sample, Guard 34 + Sample, Guard 34; Sample, Guard 35', 'replay: the newer reason reaches the approver in a new notice');
+select pg_temp.cur((select v from pg_temp.mark where k = 'replay'));
+select pg_temp.run();
+select is((select count(*)::int from public.notifications where kind = 'seven_day.submitted' and recipient_id = pg_temp.u(4)), 2, 'replay: the same events again add nothing');
+
+-- one guard, two waiting streaks (two days of the first, one of the second), two submissions
+delete from public.notifications where kind like 'seven_day.%';
+insert into public.seven_day_duties (id, guard_id, work_date, detachment_id, client_kind, shift, streak_start, streak_bounded, day_number, status, current_submission_id) values
+  (pg_temp.dut(26), pg_temp.e(36), '2027-06-07', pg_temp.d(1), 'mcdonalds', 'DS', '2027-06-01', true, 7, 'for_approval', pg_temp.sub(17)),
+  (pg_temp.dut(27), pg_temp.e(36), '2027-06-08', pg_temp.d(1), 'mcdonalds', 'DS', '2027-06-01', true, 8, 'for_approval', pg_temp.sub(17)),
+  (pg_temp.dut(28), pg_temp.e(36), '2027-06-16', pg_temp.d(1), 'mcdonalds', 'DS', '2027-06-10', true, 7, 'for_approval', pg_temp.sub(18));
+select pg_temp.ev('submitted', 26, 17, null, 5); select pg_temp.ev('submitted', 27, 17, null, 5); select pg_temp.ev('submitted', 28, 18, null, 5);
+select pg_temp.run();
+select is((select string_agg(concat_ws('|', payload ->> 'guard_count', payload ->> 'case_count', payload ->> 'day_count'), ' + ') from public.notifications
+            where kind = 'seven_day.submitted' and recipient_id = pg_temp.u(4)), '1|2|3', 'cases: one guard with two waiting streaks is one notice about two cases');
 
 -- ===== DATED COVER ===========================================================================================================================
 -- user 8 is an SA of site B only: no permanent scope at A. Coverage rows are added here, after every delivery block above, so they cannot change an earlier result.

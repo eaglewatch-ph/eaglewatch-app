@@ -3,12 +3,17 @@
 -- WHY: seven_day_deliver grouped `submitted` / `resubmitted` events by submission, and a submission covers one guard. A Security Assistant who sends reasons for several guards therefore
 -- made one notice per guard for every approver.
 -- NOW: the group key of those two events is the submitter (login and employee identity set, the pair that decides which approvers are left out, so one group has one exclusion list), falling
--- back to the submission id. The notice payload also carries `guard_count`, `guards` and `more` (the shape of `created`), `submitted_by_name`, and `sa_id`: the Security Assistant of every
--- site among the waiting days, null when a site has none or they differ. One guard reads and links as before.
+-- back to the submission id. While seven_day_control.deliver_errors holds any attempt the key is the submission id again, so an erroring submission is retried and given up on its own and never
+-- takes the sender's other reasons with it; the first run that completes empties the memory and groups again. The `event_id` of their notice is the group's LAST event id (the other arms keep
+-- theirs), so a run over the same events plus a newer one (the cursor put back by hand) is not swallowed as a repeat of the older notice. The notice payload also carries `guard_count`,
+-- `case_count` (distinct guard, client and streak start among the waiting days), `guards` and `more` (the shape of `created`), `submitted_by_name`, and `sa_id`: the Security Assistant of
+-- every site among the waiting days, null when a site has none or they differ. One case reads and links as before.
 --
--- Unchanged: every other event and arm, the cursor, the limits, the attempt counts, the recipients, the existing payload keys, language, volatility, SECURITY DEFINER,
--- `set search_path = ''` and the grants. `submitted` and `resubmitted` stay separate notices. A group that keeps erroring is given up after 5 runs as a whole; a run cut at its event
--- limit can split one submitter into two notices.
+-- Unchanged: every other event and arm, the cursor, the limits, the attempt counts (still remembered by a group's first event id), the recipients, the existing payload keys, language,
+-- volatility, SECURITY DEFINER, `set search_path = ''` and the grants. `submitted` and `resubmitted` stay separate notices.
+--
+-- Known limits: after an error in any group, waiting notices are one per submission until a run completes; a run cut at its event limit can split one submitter into two notices; a replay
+-- that includes a newer event names the older guards again in the new notice.
 --
 -- ROLLBACK: re-run the function of 20270302100100_seven_day_deliver_where_id.sql (seven_day_deliver) and the "3b. one group -> its notices" block of
 -- 20270227100000_seven_day_duty_delivery.sql (seven_day_deliver_group), each with its revoke / grant lines.
@@ -70,8 +75,8 @@ begin
         select e.event,
                case e.event
                  when 'created' then coalesce(e.detachment_id::text, '') || '|' || e.at::text
-                 when 'submitted' then coalesce(s.submitted_by_login::text || '|' || s.submitted_by_employee_set::text, e.submission_id::text)
-                 when 'resubmitted' then coalesce(s.submitted_by_login::text || '|' || s.submitted_by_employee_set::text, e.submission_id::text)
+                 when 'submitted' then coalesce(case when v_ctl.deliver_errors = '{}'::jsonb then s.submitted_by_login::text || '|' || s.submitted_by_employee_set::text end, e.submission_id::text)
+                 when 'resubmitted' then coalesce(case when v_ctl.deliver_errors = '{}'::jsonb then s.submitted_by_login::text || '|' || s.submitted_by_employee_set::text end, e.submission_id::text)
                  when 'approved' then e.at::text || '|' || coalesce(e.actor_login::text, '')
                  when 'returned' then e.at::text || '|' || coalesce(e.actor_login::text, '')
                  when 'rejected' then e.at::text || '|' || coalesce(e.actor_login::text, '')
@@ -199,7 +204,7 @@ begin
         return 0;
       end if;
       v_payload := public.seven_day_notice_payload(v_duties, null);
-      -- the group is one submitter: the guards (the shape of `created`), who sent them, and the one SA of every site among these days (the approvals page's ?sa= id), else null
+      -- the group is one submitter: the guards (the shape of `created`), the cases (a guard's streak), who sent them, and the one SA of every site among these days (the approvals page's ?sa= id), else null
       with g as (
         select d.guard_id, e.full_name as name, min(d.work_date) as first_work_date, max(d.work_date) as last_work_date
           from public.seven_day_duties d join public.employees e on e.id = d.guard_id
@@ -216,7 +221,8 @@ begin
                                      from (select * from g order by g.name, g.guard_id limit 20) x), '[]'::jsonb),
                'more', greatest((select count(*) from g) - 20, 0),
                'guard_count', (select count(*) from g),
-               'submitted_by_name', (select e.full_name from public.seven_day_submissions s join public.employees e on e.id = s.submitted_by_employee where s.id = v_first.submission_id),
+               'case_count', (select count(*) from (select distinct d.guard_id, d.client_kind, d.streak_start from public.seven_day_duties d where d.id = any (v_duties)) c),
+               'submitted_by_name',(select e.full_name from public.seven_day_submissions s join public.employees e on e.id = s.submitted_by_employee where s.id = v_first.submission_id),
                'sa_id', (select case when count(*) = 1 then (array_agg(sa.employee_id))[1] end from sa))
         into v_guards;
       v_payload := v_payload || v_guards;
@@ -249,7 +255,8 @@ begin
                            where l is not null), '{}'::uuid[]);
     end if;
     v_rec := coalesce((select array_agg(a) from unnest(public.seven_day_approver_logins()) a where a <> all (v_excl)), '{}'::uuid[]);
-    v_payload := v_payload || jsonb_build_object('event_id', p_ids[1]);
+    -- a waiting-for-approval group is keyed by its LAST event id: a newer event makes it a new notice, the same events the same one
+    v_payload := v_payload || jsonb_build_object('event_id', case when p_event in ('submitted', 'resubmitted') then p_ids[cardinality(p_ids)] else p_ids[1] end);
     v_items := (select coalesce(jsonb_agg(jsonb_build_object('r', r, 'payload', v_payload)), '[]'::jsonb) from unnest(v_rec) r);
 
   elsif p_event in ('approved', 'returned', 'rejected', 'reopened') then

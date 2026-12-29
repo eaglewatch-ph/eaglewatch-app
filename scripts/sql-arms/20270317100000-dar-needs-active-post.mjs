@@ -157,8 +157,11 @@ ${darOn('FALSE', 'removal first: DAR must stay off')}`,
     { name: '3 CONTROL: without the site lock both removals go through (proves arm 3 bites)', ...lastTwo, payload: MIG_NO_LOCK,
       expectError: 'last two: exactly one of the two removals may succeed' },
     { name: '3b: two REPEATABLE READ sessions each remove one of the last two posts: both are refused', ...repeatableRead, expect: 'pass' },
-    { name: '3b CONTROL: without the isolation check both removals go through (proves arm 3b bites)', ...repeatableRead, payload: MIG_NO_ISOLATION,
-      expectError: 'repeatable read: the first removal must be refused' },
+    { name: '3b CONTROL: without the isolation check both removals commit and no post is left (the hole arm 3b closes)', ...repeatableRead, payload: MIG_NO_ISOLATION,
+      check: `${outcome('s1', 'ok', 'control: the first removal must go through')}
+${outcome('s2', 'ok', 'control: the second removal must go through on its old snapshot')}
+${active(0, 'control: no active post may be left')}`,
+      expect: 'pass' },
     { name: '4: the merge order (site row, then the post): the removal gives up with a plain sentence, the holder finishes, no deadlock',
       inject: site(true, P1, P2),
       race: {

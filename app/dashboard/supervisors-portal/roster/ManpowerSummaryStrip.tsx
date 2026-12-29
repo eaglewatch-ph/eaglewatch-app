@@ -45,7 +45,7 @@ export default function ManpowerSummaryStrip({
     <section className="space-y-2" aria-label="Manpower summary">
       {/* The open table shows the same banners itself. */}
       {!open && <PoolBanners matrix={matrix} />}
-      <div className="rounded-xl border bg-card px-4 py-2 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-x-8 rounded-xl border bg-card px-4 py-2 shadow-sm">
         <dl className="flex flex-wrap items-center gap-x-8 gap-y-2">
           <Figure label="Required">{matrix.requiredRegularManpower}</Figure>
           <Figure label="On duty">

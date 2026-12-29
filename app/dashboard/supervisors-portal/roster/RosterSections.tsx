@@ -38,13 +38,13 @@ export type RosterViewMode = 'table' | 'cards'
 // Frozen first two columns (md+ only — below md the card view is the default
 // and freezing 400px of a phone viewport would leave no room to scroll):
 // Status + Guard Name stay visible while the wide tables scroll horizontally.
-// left-40 must equal COL_STAT's w-40 — change them together. Solid backgrounds
+// left-48 must equal COL_STAT's w-48 — change them together. Solid backgrounds
 // are required (floating cells are otherwise transparent) and the z-order is
 // header (30) > body cells (20) > in-cell popovers (10).
 const STICKY_STAT_TH = 'md:sticky md:left-0 md:z-30 bg-gray-50'
-const STICKY_NAME_TH = 'md:sticky md:left-40 md:z-30 bg-gray-50 md:border-r border-gray-200'
+const STICKY_NAME_TH = 'md:sticky md:left-48 md:z-30 bg-gray-50 md:border-r border-gray-200'
 const STICKY_STAT_TD = 'md:sticky md:left-0 md:z-20 bg-white'
-const STICKY_NAME_TD = 'md:sticky md:left-40 md:z-20 bg-white md:border-r border-gray-200'
+const STICKY_NAME_TD = 'md:sticky md:left-48 md:z-20 bg-white md:border-r border-gray-200'
 
 // Status-column body cell shared by every section: the existing StatusBadge
 // (which carries the PR3 ⚑ flag) plus, beneath it:
@@ -123,7 +123,7 @@ function StatusExtras({ g, compact = false }: {
           Guarded rather than letting Doc201Chip self-null, so a clean guard
           doesn't leave an empty margin-top row under the pill. */}
       {hasDoc201Chip && (
-        <span className={`flex ${compact ? 'mt-0.5 leading-3' : 'mt-1'}`}>
+        <span className={`flex ${compact ? 'mt-px leading-3' : 'mt-1'}`}>
           <Doc201Chip g={g} />
         </span>
       )}

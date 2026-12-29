@@ -241,11 +241,12 @@ export const POSITION_OPTIONS = ['Guard', 'CCTV', 'Lobby']
 // `table-fixed` on each <table>, these are the actual rendered widths).
 export const COL_NUM       = 'w-10'
 export const COL_CODE      = 'w-28'
-export const COL_STAT      = 'w-40'
+// Holds "AWOL (Notice Sent)" on one line (48px rows).
+export const COL_STAT      = 'w-48'
 export const COL_NAME      = 'w-64'
 export const COL_POS       = 'w-32'
 export const COL_DETACH    = 'w-40'
-export const COL_CONTACT   = 'w-36'
+export const COL_CONTACT   = 'w-44'
 export const COL_CITY      = 'w-32'
 export const COL_HEIGHT    = 'w-20'
 export const COL_AGE       = 'w-16'

@@ -19,7 +19,7 @@ const IMPORT = '99999999-9999-4999-8999-999999999999'
 const GEN = '11111111-1111-4111-8111-111111111111'
 const emp = (n: number) => `aaaaaaaa-aaaa-4aaa-8aaa-${String(n).padStart(12, '0')}`
 const item = (n: number, over: Record<string, unknown> = {}) =>
-  ({ employeeId: emp(n), docKey: 'nbi_clearance' as const, generation: GEN, receivedOn: '2026-03-10', ...over })
+  ({ employeeId: emp(n), docKey: 'nbi_clearance' as const, generation: GEN, receivedOn: '2026-03-10', expiry: '2027-03-01', ...over })
 const row = {
   rowNo: 3, guardCode: 'G-1', name: 'Kilo, Alpha', active: true,
   docs: [
@@ -100,6 +100,13 @@ describe('recordOriginalsChunk', () => {
     })
     expect(h.audit).toHaveBeenCalledTimes(1)
     expect(h.audit.mock.calls[0][0].metadata).toEqual({ import_id: IMPORT, items: 6, marked: 2, already_or_changed: 1, refused: 1, failed: 2 })
+  })
+
+  it('a document that expired since the preview is refused without reaching the writer', async () => {
+    const f = fake()
+    const res = await recordOriginalsChunk({ importId: IMPORT, items: [item(1, { expiry: '2026-12-28' }), item(2, { expiry: '2026-12-29' })] })
+    expect(res).toEqual({ ok: true, data: { outcomes: ['refused', 'marked'] } })
+    expect(f.rpcCalls.map((c) => c.args.p_employee_id)).toEqual([emp(2)])
   })
 
   it.each([

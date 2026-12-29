@@ -15,7 +15,7 @@ vi.mock('@/lib/monitoring/sentry-lazy', () => ({ addBreadcrumbLazy: vi.fn() }))
 import OriginalsImportCard from '../OriginalsImportCard'
 
 const toMark = Array.from({ length: 250 }, (_, n) => ({
-  employeeId: `e${n}`, docKey: 'nbi_clearance' as const, generation: `g${n}`, receivedOn: '2026-03-10', guardCode: `G-${n}`, guardName: `Guard ${n}`,
+  employeeId: `e${n}`, docKey: 'nbi_clearance' as const, generation: `g${n}`, receivedOn: '2026-03-10', expiry: '2027-03-01', guardCode: `G-${n}`, guardName: `Guard ${n}`,
 }))
 
 beforeEach(() => {
@@ -31,22 +31,38 @@ const marked = async ({ items }: { items: unknown[] }) => ({ ok: true, data: { o
 const sent = (call: number) => h.record.mock.calls[call][0].items.map((i: { employeeId: string }) => i.employeeId)
 
 describe('OriginalsImportCard', () => {
-  it('a failed second chunk keeps the first one counted, and "Try the rest again" re-sends only the rest', async () => {
-    h.record.mockImplementationOnce(marked).mockRejectedValueOnce(new Error('boom: internal detail')).mockImplementation(marked)
+  async function saveAll() {
     render(<OriginalsImportCard />)
     const file = Object.assign(new File(['x'], 'tracker.xlsx'), { arrayBuffer: async () => new ArrayBuffer(1) })
     fireEvent.change(screen.getByLabelText('Tracker sheet (.xlsx)'), { target: { files: [file] } })
     fireEvent.click(await screen.findByRole('button', { name: 'Mark 250 originals received' }))
     fireEvent.click(await dialogBtn('Mark received'))
+    return screen.findByRole('button', { name: 'Try the rest again' })
+  }
 
-    const retry = await screen.findByRole('button', { name: 'Try the rest again' })
-    expect(screen.getByText('Saved 200 of 250')).toBeTruthy()
+  it('"Try the rest again" does not re-send an item undone or changed since the preview', async () => {
+    h.record.mockImplementationOnce(marked).mockRejectedValueOnce(new Error('lost')).mockImplementation(marked)
+    const retry = await saveAll()
+    // Meanwhile: e200 was undone (no longer offered), e201 has a new document version.
+    const fresh = toMark.filter((i) => i.employeeId !== 'e200').map((i) => (i.employeeId === 'e201' ? { ...i, generation: 'g-new' } : i))
+    h.preview.mockResolvedValue({ ok: true, data: { toMark: fresh, already: [], skipped: [] } })
+    fireEvent.click(retry)
+    await screen.findByText('Checked 250 of 250')
+    expect(sent(2)).toEqual(toMark.slice(202).map((i) => i.employeeId))
+    expect(screen.getByText('Already marked or changed since the preview: 2')).toBeTruthy()
+  })
+
+  it('a failed second chunk keeps the first one counted, and "Try the rest again" re-sends only the rest', async () => {
+    h.record.mockImplementationOnce(marked).mockRejectedValueOnce(new Error('boom: internal detail')).mockImplementation(marked)
+    const retry = await saveAll()
+
+    expect(screen.getByText('Checked 200 of 250')).toBeTruthy()
     expect(screen.queryByText(/boom/)).toBeNull()
     // The repaint also runs when the run stops early.
     await waitFor(() => expect(h.finish).toHaveBeenCalledTimes(1))
 
     fireEvent.click(retry)
-    await screen.findByText('Saved 250 of 250')
+    await screen.findByText('Checked 250 of 250')
     expect(h.record).toHaveBeenCalledTimes(3)
     expect(sent(2)).toEqual(toMark.slice(200).map((i) => i.employeeId))
     expect(screen.getByText('Marked received: 250')).toBeTruthy()

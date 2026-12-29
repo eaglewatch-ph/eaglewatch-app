@@ -44,6 +44,7 @@ const CASES: Case[] = [
   },
   { name: 'guard left in the app', employees: [employee({ status: 'resigned' })], expected: 'left_in_app' },
   { name: 'another surname under this code', row: { name: 'Lima, Bravo' }, expected: 'name_differs' },
+  { name: 'same surname, another given name', row: { name: 'Kilo, Bravo' }, expected: 'name_differs' },
   { name: 'unreadable date', doc: { passed: null, flags: ['unreadable_date'] }, expected: 'unreadable_date' },
   { name: 'passed tomorrow', doc: { passed: '2026-12-30', expiry: '2027-03-01' }, expected: 'passed_future' },
   { name: 'passed today', doc: { passed: TODAY }, expected: 'toMark' },
@@ -97,7 +98,7 @@ describe('planOriginals', () => {
       { reason: 'expiry_differs', docKey: 'nbi_clearance', guardCode: 'G-1', name: 'Kilo, Alpha', sheetExpiry: '2027-03-01', appExpiry: '2027-04-01', passed: '2026-03-10' },
     ])
     expect(planOriginals({ ...input, records: [record()], rows: [row()] }).toMark).toEqual([
-      { employeeId: 'e1', docKey: 'nbi_clearance', generation: GEN, receivedOn: '2026-03-10', guardCode: 'G-1', guardName: 'Kilo, Alpha' },
+      { employeeId: 'e1', docKey: 'nbi_clearance', generation: GEN, receivedOn: '2026-03-10', expiry: '2027-03-01', guardCode: 'G-1', guardName: 'Kilo, Alpha' },
     ])
   })
 

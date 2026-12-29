@@ -7,8 +7,8 @@
 import { useRef, useState } from 'react'
 import Link from 'next/link'
 import { finishOriginalsImport, previewOriginals, recordOriginalsChunk, type OriginalsOutcome } from '@/lib/doc201/originals-actions'
-import { ORIGINALS_DOC_KEYS, OriginalsSheetError, readOriginalsWorkbook, type OriginalsSheet } from '@/lib/doc201/originals-sheet'
-import { ORIGINALS_SKIP_LABELS, ORIGINALS_SKIP_REASONS, type OriginalsPlan, type OriginalsSkipped } from '@/lib/doc201/originals-plan'
+import { ORIGINALS_DOC_KEYS, OriginalsSheetError, readOriginalsWorkbook, type OriginalsRow, type OriginalsSheet } from '@/lib/doc201/originals-sheet'
+import { ORIGINALS_SKIP_LABELS, ORIGINALS_SKIP_REASONS, type OriginalsPlan, type OriginalsSkipped, type OriginalsToMark } from '@/lib/doc201/originals-plan'
 import { DOC201_DOC_SHORT_LABELS } from '@/lib/doc201/expiry'
 import { downloadCSV, type ColumnDef } from '@/lib/dashboard/csv-export'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -33,7 +33,7 @@ const PREVIEW_REJECTED = failedText('Preview')
 const SAVE_REJECTED = maybeDoneText('Saving', 'saved')
 const CHUNK_FAILED = 'Saving failed — check your connection and try again.'
 
-type Loaded = { importId: string; fileName: string; plan: OriginalsPlan; toCheckTabFound: boolean }
+type Loaded = { importId: string; fileName: string; rows: OriginalsRow[]; plan: OriginalsPlan; toCheckTabFound: boolean }
 type Phase = 'idle' | 'reading' | 'preview' | 'saving' | 'stopped' | 'done'
 
 /** An item the server has answered for good; 'failed' is sent again. */
@@ -49,6 +49,28 @@ const CSV_COLUMNS: ColumnDef<OriginalsSkipped>[] = [
   { label: 'App expiry', field: 'appExpiry' },
   { label: 'ORIGINAL passed', field: 'passed' },
 ]
+
+const OUTCOME_LABELS: Record<OriginalsOutcome, string> = {
+  marked: 'Marked received',
+  already_or_changed: 'Already marked or changed',
+  refused: 'Refused',
+  failed: 'Not saved yet',
+}
+
+/** One paper as the preview offered it: a retry sends it only while the app still offers exactly this. */
+const paperKey = (i: OriginalsToMark) => `${i.employeeId}|${i.docKey}|${i.generation}|${i.receivedOn}`
+
+function downloadToMark(items: OriginalsToMark[], outcomes: OriginalsOutcome[], unsent: string) {
+  const rows = items.map((item, i) => ({ ...item, result: outcomes[i] ? OUTCOME_LABELS[outcomes[i]] : unsent }))
+  downloadCSV('originals-to-mark.csv', rows, [
+    { label: 'Guard code', field: 'guardCode' },
+    { label: 'Name', field: 'guardName' },
+    { label: 'Document', field: (r) => DOC201_DOC_SHORT_LABELS[r.docKey] },
+    { label: 'Expiry', field: 'expiry' },
+    { label: 'Received date', field: 'receivedOn' },
+    { label: 'Result', field: 'result' },
+  ])
+}
 
 const Day = ({ ymd }: { ymd: string | null }) => (ymd ? <PhtDate ymd={ymd} /> : <>—</>)
 
@@ -89,7 +111,7 @@ export default function OriginalsImportCard() {
         setError(res.error)
         setPhase('idle')
       } else {
-        setLoaded({ importId: crypto.randomUUID(), fileName: file.name, plan: res.data, toCheckTabFound: sheet.toCheckTabFound })
+        setLoaded({ importId: crypto.randomUUID(), fileName: file.name, rows: sheet.rows, plan: res.data, toCheckTabFound: sheet.toCheckTabFound })
         setPhase('preview')
       }
       if (owed) await safeRefresh()
@@ -115,21 +137,53 @@ export default function OriginalsImportCard() {
     }
   }
 
+  /**
+   * Before a retry: what the app would offer NOW. A receipt that landed on a lost response, or that HR has since undone,
+   * is no longer offered and must not be sent again. Null = could not check, so nothing may be sent.
+   */
+  async function stillOffered(rows: OriginalsRow[]): Promise<Set<string> | null> {
+    try {
+      const res = await previewOriginals({ rows })
+      const owed = noteServerReached()
+      if (!('error' in res)) return new Set(res.data.toMark.map(paperKey))
+      setError(res.error)
+      if (owed) await safeRefresh()
+    } catch (err) {
+      if (isNextRedirect(err)) return null
+      addBreadcrumbLazy('action.rejected', 'doc201-originals:retry-preview')
+      setError(actionFailureText(err, PREVIEW_REJECTED))
+      if (!isSignedOutRejection(err)) await safeRefresh()
+    }
+    return null
+  }
+
   async function save() {
     if (!loaded || running.current) return
     running.current = true
-    const { importId, plan } = loaded
+    const { importId, plan, rows } = loaded
+    const retry = phase === 'stopped'
     const results = [...outcomes]
-    const remaining = plan.toMark.map((_, i) => i).filter((i) => !isFinal(results[i]))
+    let remaining = plan.toMark.map((_, i) => i).filter((i) => !isFinal(results[i]))
     let signedOut = false
     setError(null)
     setPhase('saving')
+    if (retry) {
+      const offered = await stillOffered(rows)
+      if (!offered) {
+        running.current = false
+        setPhase('stopped')
+        return
+      }
+      for (const i of remaining) if (!offered.has(paperKey(plan.toMark[i]))) results[i] = 'already_or_changed'
+      remaining = remaining.filter((i) => !isFinal(results[i]))
+      setOutcomes([...results])
+    }
     try {
       for (let at = 0; at < remaining.length; at += CHUNK) {
         const indexes = remaining.slice(at, at + CHUNK)
         const items = indexes.map((i) => {
-          const { employeeId, docKey, generation, receivedOn } = plan.toMark[i]
-          return { employeeId, docKey, generation, receivedOn }
+          const { employeeId, docKey, generation, receivedOn, expiry } = plan.toMark[i]
+          return { employeeId, docKey, generation, receivedOn, expiry }
         })
         const res = await recordOriginalsChunk({ importId, items })
         if ('error' in res) {
@@ -162,7 +216,7 @@ export default function OriginalsImportCard() {
   const total = plan?.toMark.length ?? 0
   const guards = new Set(plan?.toMark.map((i) => i.employeeId)).size
   const count = (o: OriginalsOutcome) => outcomes.filter((x) => x === o).length
-  const saved = outcomes.filter(isFinal).length
+  const checked = outcomes.filter(isFinal).length
 
   return (
     <Panel title="Originals received">
@@ -209,10 +263,15 @@ export default function OriginalsImportCard() {
               </p>
             )}
             <PlanTable plan={plan} />
+            {total > 0 && phase !== 'saving' && (
+              <Button type="button" variant="outline" className={TAP_MD} onClick={() => downloadToMark(plan.toMark, outcomes, phase === 'preview' ? 'To mark' : 'Not saved yet')}>
+                Download list
+              </Button>
+            )}
             <SkippedList skipped={plan.skipped} />
 
             <p role="status" aria-live="polite" className={cn(phase === 'preview' && 'sr-only')}>
-              {phase !== 'preview' && `Saved ${saved} of ${total}`}
+              {phase !== 'preview' && `Checked ${checked} of ${total}`}
             </p>
             {(phase === 'stopped' || phase === 'done') && (
               <div className="space-y-2">
@@ -220,7 +279,7 @@ export default function OriginalsImportCard() {
                   <li>Marked received: {count('marked')}</li>
                   <li>Already marked or changed since the preview: {count('already_or_changed')}</li>
                   <li>Refused: {count('refused')}</li>
-                  <li>Not saved: {total - saved}</li>
+                  <li>Not sent yet: {total - checked}</li>
                 </ul>
                 <Link href={AUDIT_PATH} className={cn(TAP_MD, 'inline-flex items-center text-link underline')}>
                   Open the 201 Files Audit

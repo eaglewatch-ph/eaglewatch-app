@@ -3,7 +3,7 @@
 // offered to it.
 
 import { EMPLOYEE_INACTIVE_STATUSES } from '@/lib/employee-statuses'
-import { isDifferentPerson } from './code-name-mismatch'
+import { hasGivenNameEvidence, isDifferentPerson } from './code-name-mismatch'
 import type { OriginalsDoc, OriginalsDocKey, OriginalsRow } from './originals-sheet'
 
 export interface OriginalsEmployee {
@@ -61,6 +61,8 @@ export interface OriginalsToMark {
   docKey: OriginalsDocKey
   generation: string
   receivedOn: string
+  /** The document's expiry at preview time: the save refuses it once that day has passed. */
+  expiry: string
   guardCode: string
   guardName: string
 }
@@ -149,7 +151,8 @@ export function planOriginals(input: {
     if (!row.active) return skip('left_in_sheet')
     if (!guard) return skip('not_found')
     if (guard.status && LEFT.has(guard.status)) return skip('left_in_app')
-    if (isDifferentPerson(row.name, guard.fullName)) return skip('name_differs')
+    // Surname alone is not enough: a reused code may belong to another guard of the same surname.
+    if (isDifferentPerson(row.name, guard.fullName) || !hasGivenNameEvidence(row.name, guard.fullName)) return skip('name_differs')
     const { passed, expiry } = doc
     if (!passed || doc.flags.includes('unreadable_date')) return skip('unreadable_date')
     if (passed > today) return skip('passed_future')
@@ -173,7 +176,7 @@ export function planOriginals(input: {
 
     // Two rows for one paper: the later passed date, once.
     const chosen = toMark.get(key)
-    if (!chosen || passed > chosen.receivedOn) toMark.set(key, { ...who, generation: record.generation, receivedOn: passed })
+    if (!chosen || passed > chosen.receivedOn) toMark.set(key, { ...who, generation: record.generation, receivedOn: passed, expiry })
   }
 
   for (const row of input.rows) for (const doc of row.docs) judge(row, doc)

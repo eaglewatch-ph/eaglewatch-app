@@ -116,6 +116,17 @@ describe('readOriginalsWorkbook', () => {
     expect(await flagged('VERIFY EXPIRY: NBI / Brgy. Police copy is fine')).toEqual(['nbi_clearance', 'barangay_clearance'])
     expect(await flagged('VERIFY EXPIRY Barangay Clearance and Drug Test')).toEqual(['drug_test', 'barangay_clearance'])
     expect(await flagged('NBI passed; verify expiry Police')).toEqual(['police_clearance'])
+    // A bare note names no document: every original on the row is held back.
+    expect(await flagged('NBI - VERIFY EXPIRY')).toEqual(['drug_test', 'nbi_clearance', 'barangay_clearance', 'police_clearance'])
+  })
+
+  it('doubts a paper whatever its date when the To Check details hold no readable one', async () => {
+    const toCheck = [
+      ['Category', 'Guard code', 'Document', 'Details'],
+      ['1. Original not found', 'G-1', 'NBI', 'Sheet says passed: Mar 05, 2026 but no paper'],
+    ]
+    const sheet = await readOriginalsWorkbook(workbook([{ nbi: pair('2027-03-01', '2026-03-05') }], { toCheck }))
+    expect(sheet.rows[0].docs[0].flags).toEqual(['doubted'])
   })
 
   it('doubts a paper from To Check only while its date is still the sheet date', async () => {

@@ -108,7 +108,12 @@ function docsInText(text: string): OriginalsDocKey[] {
   return out
 }
 
-const verifyExpiryDocs = (notes: string) => new Set([...notes.matchAll(VERIFY_RE)].flatMap((m) => docsInText(m[1])))
+/** The documents a note says to verify. The phrase with no readable document after it holds back all of them. */
+function verifyExpiryDocs(notes: string): Set<OriginalsDocKey> {
+  const named = [...notes.matchAll(VERIFY_RE)]
+  if (named.length === 0 && /verify\s+expiry/i.test(notes)) return new Set(ORIGINALS_DOC_KEYS)
+  return new Set(named.flatMap((m) => docsInText(m[1])))
+}
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
 
@@ -119,6 +124,9 @@ function passedDates(details: string): string[] {
     return month ? [`${m[3]}-${String(month).padStart(2, '0')}-${m[2].padStart(2, '0')}`] : []
   })
 }
+
+/** A To Check entry with no readable date: the paper is doubted whatever its date. */
+const ANY_DATE = '*'
 
 /** `code|docKey` → the passed dates the re-audit did not find an original for. Null when the header row is not there. */
 function readToCheck(cell: Cell, lastRow: number, lastCol: number): Map<string, Set<string>> | null {
@@ -134,7 +142,8 @@ function readToCheck(cell: Cell, lastRow: number, lastCol: number): Map<string, 
       for (const key of docsInText(String(cell(i, doc)))) {
         const id = `${guardCodeText(cell(i, code))}|${key}`
         const dates = doubted.get(id) ?? new Set<string>()
-        for (const d of passedDates(String(cell(i, details)))) dates.add(d)
+        const read = passedDates(String(cell(i, details)))
+        for (const d of read.length > 0 ? read : [ANY_DATE]) dates.add(d)
         doubted.set(id, dates)
       }
     }
@@ -207,7 +216,8 @@ export async function readOriginalsWorkbook(data: ArrayBuffer): Promise<Original
       const flags: OriginalsFlag[] = []
       if (!passed || (!isBlank(expiryCell) && !expiry)) flags.push('unreadable_date')
       if (verify.has(col.key)) flags.push('verify_expiry')
-      if (passed && doubted?.get(`${guardCode}|${col.key}`)?.has(passed)) flags.push('doubted')
+      const inDoubt = doubted?.get(`${guardCode}|${col.key}`)
+      if (inDoubt?.has(ANY_DATE) || (passed && inDoubt?.has(passed))) flags.push('doubted')
       docs.push({ key: col.key, expiry, passed, flags })
     }
     if (docs.length === 0) continue

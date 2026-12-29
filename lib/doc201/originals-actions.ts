@@ -34,7 +34,7 @@ const NOTE = "From HR's 201 tracker sheet"
 
 const PREVIEW_FAILED = 'Could not check the sheet against the app — try again. Nothing was saved.'
 
-export type OriginalsItem = Pick<OriginalsToMark, 'employeeId' | 'docKey' | 'generation' | 'receivedOn'>
+export type OriginalsItem = Pick<OriginalsToMark, 'employeeId' | 'docKey' | 'generation' | 'receivedOn' | 'expiry'>
 export type OriginalsOutcome = 'marked' | 'already_or_changed' | 'refused' | 'failed'
 
 /** Document edit rights (the gate of the one-by-one button) AND edit rights on the page's own section. */
@@ -118,6 +118,8 @@ export async function previewOriginals(input: { rows: OriginalsRow[] }): Promise
 }
 
 async function recordOne(admin: any, item: OriginalsItem, actor: string, today: string): Promise<OriginalsOutcome> {
+  // Expired since the preview (past midnight): the preview's own 'expired' rule; the writer does not check it.
+  if (item.expiry < today) return 'refused'
   try {
     const { data, error, status } = await admin.rpc('doc201_record_hard_copy', {
       p_employee_id: item.employeeId,
@@ -152,7 +154,7 @@ export async function recordOriginalsChunk(input: {
   const today = getRequestTodayPHT()
   const items = input?.items
   const valid = isUuid(input?.importId) && Array.isArray(items) && items.length > 0 && items.length <= MAX_CHUNK
-    && items.every((i) => !!i && isUuid(i.employeeId) && isDocKey(i.docKey) && isUuid(i.generation) && isIsoDate(i.receivedOn) && i.receivedOn <= today)
+    && items.every((i) => !!i && isUuid(i.employeeId) && isDocKey(i.docKey) && isUuid(i.generation) && isIsoDate(i.receivedOn) && i.receivedOn <= today && isIsoDate(i.expiry))
   if (!valid) return { error: 'The list to save is not valid — upload the sheet again.' }
 
   const admin = createAdminClient()

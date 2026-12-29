@@ -327,12 +327,12 @@ describe('loadManhourDeviationData — what is counted', () => {
     w.tables.idof_entries = [...IDOFS, idof('d-fox', 1, 0), idof('d-golf', 1, 0), idof('d-hotel', 1, 0)]
     w.tables.detachment_closures = [{ id: 'c1', detachment_id: 'd-fox', closed_from: '2026-09-15', closed_to: '2026-09-15' }]
     w.tables.dtr_entries = [...DUTY_ROWS, duty('d-golf', 'DS', 12)]
-    const { blocks, closedStoresWithOpenIdof } = await load(w)
+    const { blocks, closedStoresWithIdofHours } = await load(w)
     const byName = Object.fromEntries(blocks.map((b) => [b.name, b]))
     expect(byName.Foxtrot.dsAuthHrs).toBe(36)   // 14th, 16th, 17th
     const golf = byName.Golf
     expect([golf.dsAuthHrs, golf.dsActualHrs, golf.dsHeadcount, golf.dsHrsDaily]).toEqual([0, 12, 0, 0])
     expect(byName.Hotel).toBeUndefined()
-    expect(closedStoresWithOpenIdof.map((s) => s.name)).toEqual(['Foxtrot', 'Golf', 'Hotel'])
+    expect(closedStoresWithIdofHours.map((s) => s.name)).toEqual(['Foxtrot', 'Golf', 'Hotel'])
   })
 })

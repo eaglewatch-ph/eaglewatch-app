@@ -22,8 +22,8 @@ export type DeviationComputation = {
   periodEnd: string
   /** The last finished day the figures cover (periodEnd or yesterday, whichever is earlier); null = no day has finished. */
   countedThrough: string | null
-  /** Closed stores whose IDOF still authorizes hours on a counted day they were not served; those hours are left out. */
-  closedStoresWithOpenIdof: { id: string; name: string }[]
+  /** Closed stores whose IDOF authorizes hours on a counted day they were not served; those hours are left out. */
+  closedStoresWithIdofHours: { id: string; name: string }[]
   allDetachments: { id: string; name: string }[]
   /** Set when the canonical SA keys could not be loaded; every store then reads Unassigned. */
   saBucketsError: string | null
@@ -139,7 +139,7 @@ export async function computeDeviationBlocks(
   const allDetachments = (detRows ?? []).map((d) => ({ id: d.id, name: d.name }))
 
   const blocks: DetDevBlock[] = []
-  const closedStoresWithOpenIdof: { id: string; name: string }[] = []
+  const closedStoresWithIdofHours: { id: string; name: string }[] = []
   const datesWithDow = countedDates(periodStart, through)
   for (const tDetId of detIds) {
     const det = detMap.get(tDetId)
@@ -149,7 +149,7 @@ export async function computeDeviationBlocks(
       ofStore(idofRows), ofStore(tempIdofRows), datesWithDow, (date) => isServedOn(det, date, closures), ofStore(dtrRows),
     )
     if (det.status === 'terminated') {
-      if (hasUnservedAuth) closedStoresWithOpenIdof.push({ id: det.id, name: det.name })
+      if (hasUnservedAuth) closedStoresWithIdofHours.push({ id: det.id, name: det.name })
       // A closed store with nothing authorized and nothing worked in the counted days is not listed at all.
       if (!hasAuthorization(hours) && !hours.dsActualHrs && !hours.nsActualHrs) continue
     }
@@ -159,5 +159,5 @@ export async function computeDeviationBlocks(
     })
   }
 
-  return { blocks, periods, periodStart, periodEnd, countedThrough: through, closedStoresWithOpenIdof, allDetachments, saBucketsError }
+  return { blocks, periods, periodStart, periodEnd, countedThrough: through, closedStoresWithIdofHours, allDetachments, saBucketsError }
 }

@@ -59,8 +59,8 @@ export type ManhourDeviationLoadResult = {
   periodEnd: string
   /** The last finished day the figures cover (periodEnd or yesterday, whichever is earlier); null = no day has finished. */
   countedThrough: string | null
-  /** Closed stores whose IDOF still authorizes hours on a counted day they were not served; those hours are left out. */
-  closedStoresWithOpenIdof: { id: string; name: string }[]
+  /** Closed stores whose IDOF authorizes hours on a counted day they were not served; those hours are left out. */
+  closedStoresWithIdofHours: { id: string; name: string }[]
   allDetachments: { id: string; name: string }[]
   /** All drifting store-shifts for the period's detachments — precomputed in
    *  the loader (0 extra queries) so the UI bundle can render a Resolve button
@@ -113,7 +113,7 @@ export async function loadManhourDeviationData(p: ManhourDeviationLoadParams): P
         periodStart: getRequestTodayPHT(),
         periodEnd: getRequestTodayPHT(),
         countedThrough: null,
-        closedStoresWithOpenIdof: [],
+        closedStoresWithIdofHours: [],
         allDetachments: [],
         driftingStores: [],
         saBucketsError: null,
@@ -192,7 +192,7 @@ export async function loadManhourDeviationData(p: ManhourDeviationLoadParams): P
 
   // 5) Compute per-detachment authorized + actual hours
   const blocks: DetDevBlock[] = []
-  const closedStoresWithOpenIdof: { id: string; name: string }[] = []
+  const closedStoresWithIdofHours: { id: string; name: string }[] = []
   let driftingStores: DriftingStore[] = []
   let saBuckets = new Map<string, SaBucket>()
   let saBucketsError: string | null = null
@@ -344,7 +344,7 @@ export async function loadManhourDeviationData(p: ManhourDeviationLoadParams): P
       const nsActualHrs = p.lean ? dtrSum?.ns ?? 0 : hours.nsActualHrs
 
       if (det.status === 'terminated') {
-        if (hours.hasUnservedAuth) closedStoresWithOpenIdof.push({ id: det.id, name: det.name })
+        if (hours.hasUnservedAuth) closedStoresWithIdofHours.push({ id: det.id, name: det.name })
         // A closed store with nothing authorized and nothing worked in the counted days is not listed at all.
         if (!hasAuthorization({ dsAuthHrs, nsAuthHrs, dsTempHrs, nsTempHrs, dsActualHrs, nsActualHrs }) && !dsActualHrs && !nsActualHrs) continue
       }
@@ -466,7 +466,7 @@ export async function loadManhourDeviationData(p: ManhourDeviationLoadParams): P
     periodStart,
     periodEnd,
     countedThrough: through,
-    closedStoresWithOpenIdof,
+    closedStoresWithIdofHours,
     allDetachments: allDets.map((d) => ({ id: d.id, name: d.name })),
     driftingStores,
     saBucketsError,

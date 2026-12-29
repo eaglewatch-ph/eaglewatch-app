@@ -47,7 +47,7 @@ export type StoreShiftHours = {
   nsActualHrs: number
   dsGap: ShiftGap
   nsGap: ShiftGap
-  /** The IDOF still authorizes hours on a counted date the store was not served; they are left out. */
+  /** The IDOF authorizes hours on a counted date the store was not served; they are left out. */
   hasUnservedAuth: boolean
 }
 

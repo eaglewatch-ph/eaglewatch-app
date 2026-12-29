@@ -60,10 +60,29 @@ describe('<ManhoursDeviationView> breakdown', () => {
     const card = (label: string) => screen.getByText(label).parentElement!
     expect(card('No duty record')).toHaveTextContent('60.0')
     expect(card('Short hours')).toHaveTextContent('4.0')
-    expect(card('Short hours')).toHaveTextContent('incl. 4.0 hrs with no end report')
+    expect(card('Short hours')).toHaveTextContent('incl. 4.0 hrs on shifts missing an end report')
     expect(card('Extra hours')).toHaveTextContent('8.0')
     const total = screen.getByRole('rowheader', { name: /Grand Total/ }).closest('tr')!
     expect([...total.querySelectorAll('td')].slice(-3).map((c) => c.textContent)).toEqual(['60.0', '4.0', '8.0'])
+  })
+
+  it('tells only an admin viewer to open a closed store; everyone else is told to ask the office', () => {
+    const note = (viewerIsAdmin: boolean) => {
+      const r = render(
+        <ManhoursDeviationView
+          blocks={BLOCKS} periods={[]} periodStart="2026-10-01" periodEnd="2026-10-15" detFilter="" shiftFilter=""
+          allDetachments={[]} isAdmin viewerIsAdmin={viewerIsAdmin} userId="u1" today="2026-10-07" countedThrough="2026-10-06"
+          closedStoresWithIdofHours={[{ id: 'x', name: 'Xray' }]}
+        />,
+      )
+      const banner = screen.getByRole('status')
+      const out = { text: banner.textContent, links: banner.querySelectorAll('a').length }
+      r.unmount()
+      return out
+    }
+    const lead = '1 closed store has IDOF hours on days the store was closed, so those hours are left out: Xray. '
+    expect(note(true)).toEqual({ text: lead + 'Correct the IDOF dates, or reopen the store if it is running again.', links: 1 })
+    expect(note(false)).toEqual({ text: lead + 'Ask the office to correct the IDOF dates, or to reopen the store if it is running again.', links: 0 })
   })
 
   it('with no finished day yet shows the notice instead of the cards and tables', () => {

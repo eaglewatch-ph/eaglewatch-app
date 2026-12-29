@@ -74,8 +74,8 @@ type Props = {
   periodEnd: string
   /** The last finished day the figures cover; null = no day of the period has finished yet. */
   countedThrough: string | null
-  /** Closed stores whose open IDOF hours are left out; named in a note so someone end-dates the IDOF. */
-  closedStoresWithOpenIdof?: { id: string; name: string }[]
+  /** Closed stores with IDOF hours on days they were closed (left out); named in a note so someone corrects the IDOF. */
+  closedStoresWithIdofHours?: { id: string; name: string }[]
   detFilter: string
   shiftFilter: string
   allDetachments: { id: string; name: string }[]
@@ -162,7 +162,7 @@ export default function ManhoursDeviationView({
   periodStart,
   periodEnd,
   countedThrough,
-  closedStoresWithOpenIdof = [],
+  closedStoresWithIdofHours = [],
   detFilter,
   shiftFilter,
   allDetachments,
@@ -344,18 +344,25 @@ export default function ManhoursDeviationView({
         </div>
       ) : (
         <>
-        {closedStoresWithOpenIdof.length > 0 && (
+        {closedStoresWithIdofHours.length > 0 && (
           <div role="status" className="rounded-lg border border-warning-border bg-warning-bg px-4 py-2 text-sm text-warning-fg break-words">
-            {closedStoresWithOpenIdof.length} closed {closedStoresWithOpenIdof.length === 1 ? 'store still has' : 'stores still have'} an
-            open IDOF, so those hours are left out:{' '}
-            {closedStoresWithOpenIdof.map((s, i) => (
+            {closedStoresWithIdofHours.length} closed {closedStoresWithIdofHours.length === 1 ? 'store has' : 'stores have'} IDOF
+            hours on days the store was closed, so those hours are left out:{' '}
+            {closedStoresWithIdofHours.map((s, i) => (
               <Fragment key={s.id}>
                 {i > 0 && ', '}
-                {/* tap-ok: inline prose link mid-sentence */}
-                <Link href={`/dashboard/admin/clients/detachments/${s.id}?tab=manhours`} className="font-medium underline">{s.name}</Link>
+                {viewerIsAdmin ? (
+                  // tap-ok: inline prose link mid-sentence
+                  <Link href={`/dashboard/admin/clients/detachments/${s.id}?tab=manhours`} className="font-medium underline">{s.name}</Link>
+                ) : (
+                  <span className="font-medium">{s.name}</span>
+                )}
               </Fragment>
             ))}
-            . End-date the IDOF, or reopen the store if it is running again.
+            .{' '}
+            {viewerIsAdmin
+              ? 'Correct the IDOF dates, or reopen the store if it is running again.'
+              : 'Ask the office to correct the IDOF dates, or to reopen the store if it is running again.'}
           </div>
         )}
 

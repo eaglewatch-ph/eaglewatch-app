@@ -278,7 +278,7 @@ export default async function DutyExtensionsPage({
           periodStart={result.periodStart}
           periodEnd={result.periodEnd}
           countedThrough={result.countedThrough}
-          closedStoresWithOpenIdof={result.closedStoresWithOpenIdof}
+          closedStoresWithIdofHours={result.closedStoresWithIdofHours}
           detFilter={params.detachment ?? ''}
           shiftFilter={params.shift ?? ''}
           allDetachments={result.allDetachments}

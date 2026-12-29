@@ -525,6 +525,9 @@ export function ProposalEditor(props: ProposalEditorProps) {
   }
 
   const controlsLocked = busy !== null || cloneKind !== null || templateOpen
+  // An empty request cannot be sent (submitProposal refuses it too): say why beside the disabled button.
+  const nothingToSend = state.items.length === 0
+  const nothingToSendNote = nothingToSend && <span className="text-xs text-zinc-500">Add or change a post to submit.</span>
 
   function scrollToRow(clientKey: string) {
     for (const id of [`prow-${clientKey}`, `pcard-${clientKey}`]) {
@@ -543,11 +546,13 @@ export function ProposalEditor(props: ProposalEditorProps) {
       {proposalMeta.id === null && latestRejected && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
           <span>
-            Your last proposal for this site was rejected: &quot;{latestRejected.reject_reason ?? 'No reason given.'}&quot; Start from it?
+            Your last proposal for this site was rejected: &quot;{latestRejected.reject_reason ?? 'No reason given.'}&quot;{latestRejected.items.length > 0 && ' Start from it?'}
           </span>
-          <Button type="button" size="sm" variant="outline" className={TAP_MD} disabled={controlsLocked} onClick={handleReopenFromRejected}>
-            {busy === 'reopen' ? 'Loading…' : 'Start from rejected proposal'}
-          </Button>
+          {latestRejected.items.length > 0 && (
+            <Button type="button" size="sm" variant="outline" className={TAP_MD} disabled={controlsLocked} onClick={handleReopenFromRejected}>
+              {busy === 'reopen' ? 'Loading…' : 'Start from rejected proposal'}
+            </Button>
+          )}
         </div>
       )}
 
@@ -556,15 +561,16 @@ export function ProposalEditor(props: ProposalEditorProps) {
           <ProposalStatusPill status={status} />
           <span className="text-sm text-zinc-500">{detachmentName}</span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {!readOnly && (
             <>
               <Button type="button" variant="outline" size="sm" className={TAP_MD} disabled={controlsLocked} onClick={handleSaveDraft}>
                 {busy === 'save' ? 'Saving…' : 'Save draft'}
               </Button>
-              <Button type="button" size="sm" className={TAP_MD} disabled={controlsLocked || issues.length > 0} onClick={handleSubmit}>
+              <Button type="button" size="sm" className={TAP_MD} disabled={controlsLocked || issues.length > 0 || nothingToSend} onClick={handleSubmit}>
                 {busy === 'submit' ? 'Submitting…' : 'Submit for approval'}
               </Button>
+              {nothingToSendNote}
             </>
           )}
           {status === 'submitted' && (
@@ -680,9 +686,10 @@ export function ProposalEditor(props: ProposalEditorProps) {
           <Button type="button" variant="outline" size="sm" className={TAP_MD} disabled={controlsLocked} onClick={handleSaveDraft}>
             {busy === 'save' ? 'Saving…' : 'Save'}
           </Button>
-          <Button type="button" size="sm" className={TAP_MD} disabled={controlsLocked || issues.length > 0} onClick={handleSubmit}>
+          <Button type="button" size="sm" className={TAP_MD} disabled={controlsLocked || issues.length > 0 || nothingToSend} onClick={handleSubmit}>
             {busy === 'submit' ? 'Submitting…' : 'Submit'}
           </Button>
+          {nothingToSendNote}
         </div>
       )}
 

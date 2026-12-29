@@ -211,6 +211,7 @@ export async function submitProposal(proposalId: string): Promise<Result> {
     if (liveErr) return { ok: false, error: 'Could not validate this proposal against the live posts. Please try again.' }
 
     const items = mapProposalItemRows(proposal.items)
+    if (!items.length) return { ok: false, error: 'Nothing to send yet. Add or change at least one post first.' }
     const issues = validateProposal((liveRows ?? []) as LivePost[], items)
     if (issues.length) {
       const extra = issues.length > 1 ? ` (+${issues.length - 1} more issue${issues.length > 2 ? 's' : ''})` : ''
@@ -345,6 +346,9 @@ export async function reopenFromRejected(detachmentId: string): Promise<Result<{
 
     const rejected = await getLatestRejected(detachmentId)
     if (!rejected) return { ok: false, error: 'No rejected proposal found for this detachment.' }
+    if (!rejected.items.length) {
+      return { ok: false, error: 'The rejected request had no post changes, so there is nothing to start from. Build a new request instead.' }
+    }
 
     // Read the live posts BEFORE inserting the draft, so a failed read leaves no empty draft behind.
     let refreshed: ReturnType<typeof refreshReopenedItems>
@@ -486,12 +490,17 @@ export async function approveProposal(proposalId: string, opts: { enableDar: boo
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const admin = createAdminClient() as any
 
-    const { data: proposalRow } = await admin
+    const { data: proposalRow, error: rowErr } = await admin
       .from('detachment_post_proposals')
       .select('detachment_id, items:detachment_post_proposal_items(*)')
       .eq('id', proposalId)
       .maybeSingle()
-    const detachmentId = (proposalRow?.detachment_id as string | undefined) ?? undefined
+    if (rowErr || !proposalRow) return { ok: false, error: 'Could not read this proposal. Please try again.' }
+    const detachmentId = (proposalRow.detachment_id as string | undefined) ?? undefined
+    const items = mapProposalItemRows(proposalRow.items)
+    if (!items.length) {
+      return { ok: false, error: 'This request has no post changes, so there is nothing to approve. Reject it with a note instead.' }
+    }
 
     // Re-run the structural rules at the WRITE boundary, not only at submit:
     // a proposal submitted before a rule existed (e.g. "a temporary post must
@@ -505,7 +514,7 @@ export async function approveProposal(proposalId: string, opts: { enableDar: boo
         .select(LIVE_POST_COLUMNS)
         .eq('detachment_id', detachmentId)
       if (liveErr) return { ok: false, error: 'Could not validate this proposal against the live posts. Please try again.' }
-      const issues = validateProposal((liveRows ?? []) as LivePost[], mapProposalItemRows(proposalRow?.items))
+      const issues = validateProposal((liveRows ?? []) as LivePost[], items)
       if (issues.length) {
         const extra = issues.length > 1 ? ` (+${issues.length - 1} more issue${issues.length > 2 ? 's' : ''})` : ''
         return { ok: false, error: `Cannot approve: ${issues[0].message}${extra}` }
@@ -634,12 +643,17 @@ export async function bulkApproveProposals(ids: string[]): Promise<Result<{ resu
         continue
       }
 
+      const items = mapProposalItemRows(proposal.items)
+      if (!items.length) {
+        results.push({ id, ok: false, error: 'Skipped — this request has no post changes. Reject it with a note instead.' })
+        continue
+      }
+
       const [{ data: liveRows }, { data: idofRows }] = await Promise.all([
         admin.from('detachment_posts').select(LIVE_POST_COLUMNS).eq('detachment_id', proposal.detachment_id),
         admin.from('idof_entries').select('*').eq('detachment_id', proposal.detachment_id),
       ])
 
-      const items = mapProposalItemRows(proposal.items)
       const verdict = evaluateGate({
         live: (liveRows ?? []) as LivePost[],
         items,

@@ -67,6 +67,14 @@ describe('approveProposal — structural re-validation before the write', () => 
     expect(mocks.rpc).not.toHaveBeenCalled()
   })
 
+  // Catches: a request with no changes being "approved", which closes it and changes nothing.
+  it('REFUSES a request with no items, without calling the RPC', async () => {
+    mocks.items = []
+    const res = await approveProposal('p1', { enableDar: false })
+    expect(res).toEqual({ ok: false, error: expect.stringContaining('no post changes') })
+    expect(mocks.rpc).not.toHaveBeenCalled()
+  })
+
   it('approves a complete temporary post', async () => {
     mocks.items = [createItem({})]
     const res = await approveProposal('p1', { enableDar: false })

@@ -303,11 +303,19 @@ it('saveProposalDraft does not mark an error the database answered with a SQLSTA
 describe('submitProposal', () => {
   it('submits a draft that is still the one it validated', async () => {
     tables.detachment_post_proposals.push({ id: 'draft', detachment_id: 'source', status: 'draft', updated_at: 'v1', template_name: null })
+    tables.detachment_post_proposal_items.push(item())
     expect(await submitProposal('draft')).toEqual({ ok: true, data: undefined })
     expect(tables.detachment_post_proposals[0].status).toBe('submitted')
   })
+  // Catches: an empty request reaching the review queue.
+  it('refuses a draft with no items and leaves it a draft', async () => {
+    tables.detachment_post_proposals.push({ id: 'draft', detachment_id: 'source', status: 'draft', updated_at: 'v1', template_name: null })
+    expect(await submitProposal('draft')).toEqual({ ok: false, error: 'Nothing to send yet. Add or change at least one post first.' })
+    expect(writes).toEqual([])
+  })
   it('does not reopen a proposal the merge closed between its read and its update', async () => {
     tables.detachment_post_proposals.push({ id: 'draft', detachment_id: 'source', status: 'draft', updated_at: 'v1', template_name: null })
+    tables.detachment_post_proposal_items.push(item())
     // the merge commits after submitProposal's read of the draft: closed, and moved to the kept site
     mocks.coverage.mockImplementation(async () => { Object.assign(tables.detachment_post_proposals[0], { status: 'rejected', detachment_id: 'target' }); return true })
     const res = await submitProposal('draft')
@@ -318,6 +326,7 @@ describe('submitProposal', () => {
   // items as 'submitted' without ever validating them (same id, site and status, so only the version told them apart).
   it('does not file a draft that was saved again between its validation read and its update', async () => {
     tables.detachment_post_proposals.push({ id: 'draft', detachment_id: 'source', status: 'draft', updated_at: 'v1', template_name: null })
+    tables.detachment_post_proposal_items.push(item())
     mocks.coverage.mockImplementation(async () => { tables.detachment_post_proposals[0].updated_at = 'v2'; return true })
     const res = await submitProposal('draft')
     expect(res).toMatchObject({ ok: false, error: expect.stringContaining('changed') })
@@ -354,4 +363,11 @@ it('reopens a rejected proposal with items refreshed against the live posts and 
   expect(res).toEqual({ ok: true, data: { proposalId: 'created-1', changes: ['LIVE: post changed since the rejected proposal — check this change', 'NEW2: duplicate command role removed'] } })
   const copied = tables.detachment_post_proposal_items.filter(row => row.proposal_id === 'created-1')
   expect(copied.map(row => [row.post_code, row.expected_updated_at, row.command_role])).toEqual([['LIVE', 'now', 'dc'], ['NEW', null, 'adc'], ['NEW2', null, null]])
+})
+
+// Catches: "Start from it" on an empty rejected request leaving an empty draft behind.
+it('refuses to reopen a rejected proposal with no items, without inserting a draft', async () => {
+  tables.detachment_post_proposals.push({ id: 'old', detachment_id: 'target', status: 'rejected', template_name: null, reviewed_at: 'r' })
+  expect(await reopenFromRejected('target')).toMatchObject({ ok: false, error: expect.stringContaining('no post changes') })
+  expect(writes).toEqual([])
 })

@@ -544,7 +544,7 @@ export async function turnLoginBackOn(
     auth = await authorizeUserEdit(userId)
   } catch (e) {
     if (isNextRedirect(e)) throw e
-    return { error: e instanceof Error ? e.message : 'Forbidden' }
+    return { error: e instanceof Error ? e.message : 'Forbidden' } // raw-db-error-ok: authorizeUserEdit throws fixed sentences, never a database message
   }
   if (!canEditSection(await getAdminAccess(), 'human-resources')) return { error: TURN_ON_FORBIDDEN_TEXT }
   if (!auth.targetFound || !auth.targetRoles) return { error: 'Account no longer exists. Refresh the page.' }

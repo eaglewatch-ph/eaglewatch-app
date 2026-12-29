@@ -18,17 +18,17 @@ export default function ReturnedLoginsSection({ anchorId, rows, canOpenEmployees
   if (rows.length === 0) return null
   return (
     <section id={anchorId} className="scroll-mt-28 md:scroll-mt-20">
-      <h2 className="text-sm font-semibold text-gray-900">Back, but login still off ({rows.length})</h2>
-      <p className="text-xs text-gray-500 mb-2">These people are back and can&apos;t sign in yet. Turn the login on from the employee profile.</p>
-      <ul className="bg-white rounded-xl border border-gray-200 divide-y divide-gray-100">
+      <h2 className="text-sm font-semibold text-foreground">Back, but login still off ({rows.length})</h2>
+      <p className="text-xs text-muted-foreground mb-2">These people are back and can&apos;t sign in yet. Turn the login on from the employee profile.</p>
+      <ul className="bg-card rounded-xl border border-border divide-y divide-border">
         {rows.map((r) => (
           <li key={r.employeeId} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
             <div className="min-w-0">
-              <p className="text-sm font-medium text-gray-900">{r.name ?? '(no name)'}</p>
-              <p className="text-xs text-gray-500">
+              <p className="text-sm font-medium text-foreground">{r.name ?? '(no name)'}</p>
+              <p className="text-xs text-muted-foreground">
                 {r.guardCode ? `#${r.guardCode} · ` : ''}{employeeStatusText(r.status)} · {r.detachmentName ?? '—'}
               </p>
-              <p className="text-xs text-gray-500 break-all">{r.emails.join(', ')}</p>
+              <p className="text-xs text-muted-foreground break-all">{r.emails.join(', ')}</p>
             </div>
             {canOpenEmployees && (
               <Link href={`/dashboard/admin/human-resources/employees/${r.employeeId}`} className={cn(TAP_MD, 'inline-flex items-center shrink-0 text-xs text-link hover:underline')}>

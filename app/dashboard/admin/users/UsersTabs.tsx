@@ -15,8 +15,8 @@ type TabKey = 'pending' | 'active'
  *  - "Pending access" (default landing) — Unlinked + Pending profile. Accounts
  *    that signed up but aren't linked to an employee, so they have no working
  *    access. This is where the admin's triage work lives, hence it's first.
- *  - "Active accounts" — Admin + Linked + Multiple logins. People who can sign
- *    in and use Eaglewatch.
+ *  - "Active accounts" — Admin + Linked + Multiple logins (a login turned off
+ *    can't sign in; returned people in that state are listed first).
  *
  * Both panels stay mounted (the inactive one is `hidden`) so the global user
  * search can deep-link to a section in either tab: a hash change switches to

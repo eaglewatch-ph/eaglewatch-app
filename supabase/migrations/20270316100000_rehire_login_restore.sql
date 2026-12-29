@@ -19,7 +19,9 @@
 
 SET LOCAL lock_timeout = '5s';
 
--- active-gate-ok: _restore_rehired_logins takes no caller: run only by the employees trigger and this file (EXECUTE revoked from every API role)
+-- admin-tier-ok: turn_login_back_on — the 'admin' literal is the audit row's actor_role label; the tier check is has_admin_tier_role
+
+-- active-gate-ok: _restore_rehired_logins — it takes no caller: run only by the employees trigger and this file (EXECUTE revoked from every API role)
 CREATE OR REPLACE FUNCTION public._restore_rehired_logins(p_employee_id uuid, p_source text)
 RETURNS integer
 LANGUAGE plpgsql
@@ -105,7 +107,7 @@ CREATE OR REPLACE TRIGGER trg_restore_account_on_rehire
 
 -- The admin's button. Gates and lock order follow link_account_to_employee: K shared -> the actor's and the login's profiles (id order) -> the
 -- employee row. p_expect is what the admin's screen showed: {employee_status, employee_type, profile_roles}.
--- active-gate-ok: turn_login_back_on is an explicit-actor function reachable only by the service role; it requires the actor's profile to be active and admin tier under the profiles lock
+-- active-gate-ok: turn_login_back_on — an explicit-actor function reachable only by the service role; it requires the actor's profile to be active and admin tier under the profiles lock
 CREATE OR REPLACE FUNCTION public.turn_login_back_on(
   p_actor_id    uuid,
   p_account_id  uuid,

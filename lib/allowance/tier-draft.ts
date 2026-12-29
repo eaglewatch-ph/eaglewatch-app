@@ -107,3 +107,29 @@ export function tierVersionState(
   if (effective_to && effective_to <= today) return 'past'
   return 'in-use'
 }
+
+export interface TierVersionStart {
+  version: number
+  /** YYYY-MM-DD */
+  start: string
+}
+
+export interface TierTimeline {
+  /** The version in use today: a new version cannot start before it does. null = none has started. */
+  inForce: TierVersionStart | null
+  /** The versions set to start after today, earliest first. */
+  upcoming: TierVersionStart[]
+}
+
+/** Where the saved versions stand against `today`, from the tier rows (several per version). */
+export function tierTimeline(
+  rows: Array<Pick<TierRow, 'version' | 'effective_from' | 'effective_to'>>,
+  today: string,
+): TierTimeline {
+  const versions = [...new Map(rows.map((r) => [r.version, r])).values()]
+    .sort((a, b) => a.effective_from.localeCompare(b.effective_from))
+  const starts = (state: TierVersionState) => versions
+    .filter((v) => tierVersionState(v, today) === state)
+    .map((v) => ({ version: v.version, start: v.effective_from }))
+  return { inForce: starts('in-use').at(-1) ?? null, upcoming: starts('scheduled') }
+}

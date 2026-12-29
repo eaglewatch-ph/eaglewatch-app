@@ -2,6 +2,7 @@ import { describe, expect, it, vi, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import type { TierRow } from '@/lib/allowance/types'
 import TiersEditor from '../TiersEditor'
+import { tierTimeline } from '@/lib/allowance/tier-draft'
 import { dialog, dialogBtn, deferred } from '@/__tests__/helpers/confirm-dialog'
 
 const { save } = vi.hoisted(() => ({ save: vi.fn() }))
@@ -21,7 +22,7 @@ describe('TiersEditor', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2027-01-01T00:00:00Z'))
     const { container } = render(
-      <TiersEditor current={[]} currentVersion={null} today="2026-05-04" />,
+      <TiersEditor current={[]} currentVersion={null} today="2026-05-04" timeline={tierTimeline([], '2026-05-04')} />,
     )
     const input = container.querySelector('input[type="date"]') as HTMLInputElement
     expect(input.value).toBe('2026-05-04')
@@ -32,7 +33,7 @@ describe('TiersEditor', () => {
   describe('refuses bad input before calling the action', () => {
     const tier = (threshold: number, amount: number): TierRow => ({ version: 3, effective_from: '2027-01-01', effective_to: null, threshold, amount, per_guard_addl: 100 })
     const current = [tier(5, 1000), tier(10, 2000)]
-    const renderEditor = () => render(<TiersEditor current={current} currentVersion={3} today="2027-02-01" />)
+    const renderEditor = () => render(<TiersEditor current={current} currentVersion={3} today="2027-02-01" timeline={tierTimeline(current, '2027-02-01')} />)
     const save_ = () => fireEvent.click(screen.getByRole('button', { name: 'Save as new version' }))
 
     const box = (name: string) => screen.getByRole('textbox', { name })
@@ -83,6 +84,68 @@ describe('TiersEditor', () => {
     })
   })
 
+  // The failure caught: a replaced or never-used version was taken as the one in use, so the editor refused (or allowed) start dates
+  // the database answers differently.
+  it('takes the version covering today as in use, not a finished, never-used or later one', () => {
+    const row = (version: number, effective_from: string, effective_to: string | null) => ({ version, effective_from, effective_to })
+    expect(tierTimeline([
+      row(5, '2027-02-01', null), row(5, '2027-02-01', null),
+      row(4, '2027-01-20', '2027-01-20'),
+      row(3, '2027-03-01', '2027-03-01'),
+      row(2, '2027-01-10', '2027-02-01'),
+      row(1, '2026-01-01', '2027-01-10'),
+    ], '2027-01-25')).toEqual({ inForce: { version: 2, start: '2027-01-10' }, upcoming: [{ version: 5, start: '2027-02-01' }] })
+  })
+
+  // The failure caught: a version set to start later was given a too-late date, and the editor refused every earlier one, so the date
+  // could never be corrected.
+  describe('with a version set to start later', () => {
+    const current: TierRow[] = [{ version: 8, effective_from: '2027-03-01', effective_to: null, threshold: 5, amount: 1000, per_guard_addl: 100 }]
+    const renderEditor = () => render(
+      <TiersEditor current={current} currentVersion={8} today="2027-02-01"
+        timeline={{ inForce: { version: 7, start: '2027-01-01' }, upcoming: [{ version: 8, start: '2027-03-01' }] }} />,
+    )
+    const saveBtn = () => screen.getByRole('button', { name: /Save as new version|Saving/ })
+    const dateBox = () => document.querySelector('input[type="date"]') as HTMLInputElement
+    const startOn = (ymd: string) => fireEvent.change(dateBox(), { target: { value: ymd } })
+
+    it('accepts a date before it, names it as replaced, and after the save names the version just saved instead', async () => {
+      save.mockReset()
+      save.mockResolvedValue({ ok: true, data: { version: 9 } })
+      renderEditor()
+      startOn('2027-02-15')
+      fireEvent.click(saveBtn())
+      expect(await dialog()).toHaveTextContent('Version 8 was set to start on March 1, 2027, so it will no longer be used on any date.')
+      expect(await dialog()).not.toHaveTextContent('starts on the same day')
+      fireEvent.click(await dialogBtn('Save new version'))
+      await waitFor(() => expect(screen.getByText('Saved as version 9.')).toBeInTheDocument())
+      await waitFor(() => expect(saveBtn()).not.toHaveAttribute('aria-disabled'))
+      fireEvent.click(saveBtn())
+      expect(await dialog()).toHaveTextContent('Version 9 was set to start on February 15, 2027, so it will no longer be used on any date.')
+      expect(await dialog()).not.toHaveTextContent('Version 8 was set to start')
+    })
+
+    // The failure caught: the version in use is not the open one, and replacing it from its own first day was not said.
+    it('on the first day of the version in use, names both it and the later one, one sentence each', async () => {
+      renderEditor()
+      startOn('2027-01-01')
+      fireEvent.click(saveBtn())
+      expect(await dialog()).toHaveTextContent('Version 7 starts on the same day, so it will no longer be used on any date.')
+      expect(await dialog()).toHaveTextContent('Version 8 was set to start on March 1, 2027')
+      expect(await dialog()).not.toHaveTextContent('Version 8 starts on the same day')
+    })
+
+    it('refuses a date before the version in use starts', () => {
+      save.mockReset()
+      renderEditor()
+      startOn('2026-12-31')
+      fireEvent.click(saveBtn())
+      expect(screen.getByText(/before the date the current tiers start/)).toBeInTheDocument()
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+      expect(save).not.toHaveBeenCalled()
+    })
+  })
+
   // The failure caught: a saved version cannot be edited or removed, and one press saved it; a slip in an amount was then permanent.
   it('saves only from the dialog, which lists what changes; Cancel saves nothing and a second press while saving sends nothing', async () => {
     save.mockReset()
@@ -90,7 +153,7 @@ describe('TiersEditor', () => {
     const answer = deferred<{ ok: true; data: { version: number } }>()
     save.mockReturnValue(answer.promise)
     const row = { version: 3, effective_from: '2027-01-01', effective_to: null, threshold: 5, amount: 1000, per_guard_addl: 100 }
-    render(<TiersEditor current={[row]} currentVersion={3} today="2027-02-01" />)
+    render(<TiersEditor current={[row]} currentVersion={3} today="2027-02-01" timeline={tierTimeline([row], '2027-02-01')} />)
     const saveBtn = () => screen.getByRole('button', { name: /Save as new version|Saving/ })
     fireEvent.change(screen.getByRole('textbox', { name: 'Amount for tier 1' }), { target: { value: '1200.50' } })
 
@@ -128,13 +191,13 @@ describe('TiersEditor', () => {
     const tier = (version: number, threshold: number, amount: number): TierRow => ({ version, effective_from: '2027-01-01', effective_to: null, threshold, amount, per_guard_addl: 100 })
     save.mockReset()
     save.mockResolvedValue({ error: 'The tier schedule was changed since this page was opened. Reload the page and try again.' })
-    const { rerender } = render(<TiersEditor current={[tier(7, 5, 1000)]} currentVersion={7} today="2027-02-01" />)
+    const { rerender } = render(<TiersEditor current={[tier(7, 5, 1000)]} currentVersion={7} today="2027-02-01" timeline={tierTimeline([tier(7, 5, 1000)], '2027-02-01')} />)
     const saveBtn = () => screen.getByRole('button', { name: /Save as new version|Saving/ })
     fireEvent.click(saveBtn())
     fireEvent.click(await dialogBtn('Save new version'))
     await waitFor(() => expect(screen.getByText(/changed since this page was opened/)).toBeInTheDocument())
     await waitFor(() => expect(saveBtn()).not.toHaveAttribute('aria-disabled'))
-    rerender(<TiersEditor current={[tier(8, 5, 9999)]} currentVersion={8} today="2027-02-01" />)
+    rerender(<TiersEditor current={[tier(8, 5, 9999)]} currentVersion={8} today="2027-02-01" timeline={tierTimeline([tier(8, 5, 9999)], '2027-02-01')} />)
     fireEvent.click(saveBtn())
     fireEvent.click(await dialogBtn('Save new version'))
     await waitFor(() => expect(save).toHaveBeenCalledTimes(2))
@@ -146,12 +209,12 @@ describe('TiersEditor', () => {
     save.mockReset()
     save.mockResolvedValue({ ok: true, data: { version: 4 } })
     const row = { version: 3, effective_from: '2027-01-01', effective_to: null, threshold: 5, amount: 1000, per_guard_addl: 100 }
-    const { rerender } = render(<TiersEditor current={[row]} currentVersion={3} today="2027-02-01" />)
+    const { rerender } = render(<TiersEditor current={[row]} currentVersion={3} today="2027-02-01" timeline={tierTimeline([row], '2027-02-01')} />)
     fireEvent.click(screen.getByRole('button', { name: 'Save as new version' }))
     fireEvent.click(await dialogBtn('Save new version'))
     await waitFor(() => expect(screen.getByText('Saved as version 4.')).toBeInTheDocument())
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save as new version' })).not.toHaveAttribute('aria-disabled'))
-    rerender(<TiersEditor current={null} currentVersion={null} today="2027-02-01" />)
+    rerender(<TiersEditor current={null} currentVersion={null} today="2027-02-01" timeline={tierTimeline([], '2027-02-01')} />)
     expect(screen.getByRole('heading', { name: /Version 4/ })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: /Version 3/ })).not.toBeInTheDocument()
   })
@@ -161,13 +224,13 @@ describe('TiersEditor', () => {
     save.mockReset()
     save.mockResolvedValue({ error: 'Could not save the new tier version. Please try again.' })
     const row = { version: 3, effective_from: '2027-01-01', effective_to: null, threshold: 5, amount: 1000, per_guard_addl: 100 }
-    const { rerender } = render(<TiersEditor current={[row]} currentVersion={3} today="2027-02-01" />)
+    const { rerender } = render(<TiersEditor current={[row]} currentVersion={3} today="2027-02-01" timeline={tierTimeline([row], '2027-02-01')} />)
     const amount = () => screen.getByRole('textbox', { name: 'Amount for tier 1' })
     fireEvent.change(amount(), { target: { value: '1300' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save as new version' }))
     fireEvent.click(await dialogBtn('Save new version'))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save as new version' })).not.toHaveAttribute('aria-disabled'))
-    rerender(<TiersEditor current={null} currentVersion={null} today="2027-02-01" />)
+    rerender(<TiersEditor current={null} currentVersion={null} today="2027-02-01" timeline={tierTimeline([], '2027-02-01')} />)
     expect(amount()).toHaveValue('1300')
     expect(screen.getByText('Could not save the new tier version. Please try again.')).toBeInTheDocument()
     expect(screen.getByText(/load the allowance tiers/)).toBeInTheDocument()

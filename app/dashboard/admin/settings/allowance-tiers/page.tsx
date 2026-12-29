@@ -7,6 +7,7 @@ import TierVersionHistory from './TierVersionHistory'
 import SupportRatesEditor from './SupportRatesEditor'
 import { readSupportRates } from '@/lib/allowance/support-rates-server'
 import type { TierRow } from '@/lib/allowance/types'
+import { tierTimeline } from '@/lib/allowance/tier-draft'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { PageHeading } from '@/components/ui/page-heading'
 import { DOCUMENT_PAGE } from '@/lib/ui/page-width'
@@ -75,7 +76,7 @@ export default async function AllowanceTiersSettingsPage() {
       )}
 
       {/* Each editor takes null for a read that did not load and shows the alert itself: swapping it out here would drop the typed draft. */}
-      <TiersEditor current={tiersError ? null : current} currentVersion={currentVersion} canEdit={canEdit} today={today} />
+      <TiersEditor current={tiersError ? null : current} currentVersion={currentVersion} timeline={tierTimeline(allRows, today)} canEdit={canEdit} today={today} />
       <SupportRatesEditor rates={supportRates} canEdit={canEdit} />
       {!tiersError && <TierVersionHistory versions={pastVersions} today={today} />}
     </div>

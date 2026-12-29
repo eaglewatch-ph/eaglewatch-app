@@ -9,7 +9,7 @@ import TierRowsTable from './TierRowsTable'
 import type { TierRow } from '@/lib/allowance/types'
 import {
   TIER_FIELDS, checkTierDraft, tierChanges, tierVersionState,
-  type TierDraftRow, type TierValues,
+  type TierDraftRow, type TierTimeline, type TierValues,
 } from '@/lib/allowance/tier-draft'
 import ConfirmActionDialog from '@/components/ConfirmActionDialog'
 import { PhtDate } from '@/components/datetime/PhtDate'
@@ -33,6 +33,8 @@ interface Props {
   /** null = the tiers read did not come back. */
   current: TierRow[] | null
   currentVersion: number | null
+  /** The version in use and those set to start later: how far back a new start date may go, and what it replaces. */
+  timeline: TierTimeline
   canEdit?: boolean
   /** Server-computed PHT calendar date (todayPHT()) — seeds the new-version
    *  date input. Reading Date.now() here during render could disagree
@@ -67,12 +69,12 @@ export default function TiersEditor({ current, currentVersion, ...rest }: Props)
   )
 }
 
-function TiersForm({ current, currentVersion, canEdit = true, today }: FormProps) {
+function TiersForm({ current, currentVersion, timeline, canEdit = true, today }: FormProps) {
   const [rows, setRows] = useState<TierDraftRow[]>(current.length ? current.map(toEditable) : [NEW_ROW])
   // What the draft rows were based on, pinned with them: a refresh brings newer props but leaves the draft as it was, so the
   // save's version check, the date check and the list of changes must compare with where the draft started, not the live props.
-  const [base, setBase] = useState<{ version: number | null; start: string | null; rows: TierValues[] }>(
-    { version: currentVersion, start: current[0]?.effective_from ?? null, rows: current },
+  const [base, setBase] = useState<{ version: number | null; start: string | null; rows: TierValues[] } & TierTimeline>(
+    { version: currentVersion, start: current[0]?.effective_from ?? null, rows: current, ...timeline },
   )
   const [effectiveFrom, setEffectiveFrom] = useState<string>(today)
   const [showErrors, setShowErrors] = useState(false)
@@ -92,7 +94,7 @@ function TiersForm({ current, currentVersion, canEdit = true, today }: FormProps
   const addRow = () => setRows((rs) => [...rs, NEW_ROW])
   const removeRow = (i: number) => setRows((rs) => rs.filter((_, j) => j !== i))
 
-  const check = checkTierDraft({ rows, effectiveFrom, currentStart: base.start })
+  const check = checkTierDraft({ rows, effectiveFrom, currentStart: base.inForce?.start ?? null })
 
   const handleSave = () => {
     if (isPending) return
@@ -132,7 +134,14 @@ function TiersForm({ current, currentVersion, canEdit = true, today }: FormProps
         setSavedMsg(`Saved as version ${result.data.version}.`)
         // This editor's own save: the draft now IS that version, so the next save builds on it. The rows already hold
         // the saved values; they are not rewritten, so an edit typed while the save was in flight survives.
-        setBase({ version: result.data.version, start: sent.effectiveFrom, rows: sent.rows })
+        // Versions set to start on or after its date are replaced by it.
+        const mine = { version: result.data.version, start: sent.effectiveFrom }
+        setBase({
+          version: mine.version, start: mine.start, rows: sent.rows,
+          ...(mine.start > today
+            ? { inForce: base.inForce, upcoming: [...base.upcoming.filter((v) => v.start < mine.start), mine] }
+            : { inForce: mine, upcoming: [] }),
+        })
         await safeRefresh({ startTransition }) // awaited: the form stays locked until the refreshed page lands
       } catch (e) {
         if (isNextRedirect(e)) return
@@ -272,9 +281,14 @@ function TiersForm({ current, currentVersion, canEdit = true, today }: FormProps
             <span className="block">
               They start on <PhtDate ymd={plan.effectiveFrom} />. A saved version cannot be edited or deleted, only replaced by a newer one.
             </span>
-            {base.version !== null && plan.effectiveFrom === base.start && (
-              <span className="mt-2 block">Version {base.version} starts on the same day, so it will no longer be used on any date.</span>
+            {base.inForce && plan.effectiveFrom === base.inForce.start && (
+              <span className="mt-2 block">Version {base.inForce.version} starts on the same day, so it will no longer be used on any date.</span>
             )}
+            {base.upcoming.filter((v) => v.start >= plan.effectiveFrom).map((v) => (
+              <span key={v.version} className="mt-2 block">
+                Version {v.version} was set to start on <PhtDate ymd={v.start} />, so it will no longer be used on any date.
+              </span>
+            ))}
             {plan.effectiveFrom < today && (
               <span className="mt-2 block">This date has already passed, so allowances shown for dates since then will change.</span>
             )}

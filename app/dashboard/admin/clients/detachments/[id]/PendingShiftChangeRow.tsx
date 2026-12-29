@@ -109,7 +109,7 @@ export default function PendingShiftChangeRow({
             View proof
           </a>
         ) : (
-          <span className="text-xs text-gray-500">No photo</span>
+          <span className="text-xs text-muted-foreground">No photo</span>
         )}
         {canEdit && (
           <>

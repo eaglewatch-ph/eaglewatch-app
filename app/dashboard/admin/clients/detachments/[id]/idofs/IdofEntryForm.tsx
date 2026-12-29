@@ -931,7 +931,7 @@ export default function IdofEntryForm({ action, detachmentId, detachmentName, de
               return (
                 <div key={url} className="relative border border-gray-200 rounded-md overflow-hidden bg-gray-50">
                   {link === null ? (
-                    <div className="flex items-center justify-center h-24 text-xs text-gray-400">No photo</div>
+                    <div className="flex items-center justify-center h-24 text-xs text-muted-foreground">No photo</div>
                   ) : isImage ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <a href={link} target="_blank" rel="noopener noreferrer"

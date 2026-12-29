@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { deferred, dialog, dialogBtn } from '../../../__tests__/helpers/confirm-dialog'
 
-const m = vi.hoisted(() => ({ approve: vi.fn(), decide: vi.fn(), push: vi.fn(), replace: vi.fn() }))
+const m = vi.hoisted(() => ({ approve: vi.fn(), decide: vi.fn(), push: vi.fn(), replace: vi.fn(), refresh: vi.fn(), owed: vi.fn(() => false) }))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: m.push, replace: m.replace, refresh: vi.fn() }),
   usePathname: () => '/x',
@@ -13,7 +13,7 @@ vi.mock('@/lib/seven-day/actions', () => ({ approveSevenDayCases: m.approve, dec
 vi.mock('@/lib/seven-day/copy', () => ({ copySevenDay: vi.fn() }))
 vi.mock('@/lib/monitoring/sentry-lazy', () => ({ addBreadcrumbLazy: vi.fn() }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
-vi.mock('@/lib/ui/safe-refresh', () => ({ useSafeRefresh: () => vi.fn(), noteServerReached: () => false, UNSAVED_EDITS_TOAST_TEXT: 'unsaved' }))
+vi.mock('@/lib/ui/safe-refresh', () => ({ useSafeRefresh: () => m.refresh, noteServerReached: m.owed, UNSAVED_EDITS_TOAST_TEXT: 'unsaved' }))
 vi.mock('@/components/ui/dropdown-menu', async () => (await import('@/__tests__/helpers/inline-dropdown-menu')).inlineDropdownMenu)
 
 import SevenDayApprovals, { type SevenDayApprovalsProps } from '../SevenDayApprovals'
@@ -155,6 +155,33 @@ describe('a case shown under two SAs with "Choose days" open', () => {
     sa('')
     fireEvent.click(screen.getAllByRole('button', { name: 'Close day choice' })[0])
     expect(bar()).not.toBeInTheDocument()
+  })
+})
+
+describe('a bulk approve that does not come back clean', () => {
+  const approveAlpha = async () => {
+    render(view())
+    tick('Alpha')
+    openBulk()
+    await confirm()
+  }
+
+  // The refresh is deferred when the server cannot be reached: saying it ran makes the stale rows read as "it did not save".
+  it('does not claim the list was refreshed when the answer is lost', async () => {
+    m.approve.mockRejectedValue(new Error('network'))
+    await approveAlpha()
+    const notice = await screen.findByText(/could not confirm 1/)
+    expect(notice).toHaveTextContent('Reload the page and check the list before trying again.')
+    expect(notice).not.toHaveTextContent(/refreshed|Approved/)
+  })
+
+  // A returned error revalidates nothing: a refresh owed by an earlier lost run would be dropped and the stale list stay up.
+  it('runs the refresh an earlier lost run left owed when an error is returned', async () => {
+    m.owed.mockReturnValue(true)
+    m.approve.mockResolvedValue({ error: 'Nothing was approved.' })
+    await approveAlpha()
+    await screen.findByText('Nothing was approved.')
+    expect(m.refresh).toHaveBeenCalledTimes(1)
   })
 })
 

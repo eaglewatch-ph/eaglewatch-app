@@ -9,7 +9,7 @@ import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
-import { useSafeRefresh } from '@/lib/ui/safe-refresh'
+import { noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
 import type { WriteDone } from '../helpers'
 import { selectedCases, type BulkItem, type Ticks, type WaitingRow } from './model'
 
@@ -28,6 +28,8 @@ export type BulkOutcome = {
 const NOTHING: BulkOutcome = { approved: 0, refused: [], unknown: 0, notTried: 0, failure: null }
 
 export const unconfirmedText = (n: number): string => `We could not confirm ${n}. The list has been refreshed: check it before trying again.`
+/** The call itself rejected: whether the list could be re-read is not known here, so it must not say it was. */
+const lostAnswerText = (n: number): string => `We could not confirm ${n}. Reload the page and check the list before trying again.`
 
 /** The outcome to show, and the days to untick: everything sent except what was never tried. */
 function readResults(sent: readonly BulkItem[], results: readonly SevenDayApproveCaseResult[]): { outcome: BulkOutcome; approved: SevenDayWriteRow[]; untick: SevenDayDay[] } {
@@ -85,8 +87,12 @@ export function useBulkApprove({ rows, viewerId, excluded, onDone }: {
     setOutcome(null)
     try {
       const r = await approveSevenDayCases(sent.map((item) => ({ ids: item.days.map((d) => d.id), versions: item.days.map((d) => d.version) })))
-      if ('error' in r) setOutcome({ ...NOTHING, failure: r.error })
-      else {
+      // The server answered. A returned error revalidated nothing, so a refresh an earlier lost run left owed runs here.
+      const owed = noteServerReached()
+      if ('error' in r) {
+        setOutcome({ ...NOTHING, failure: r.error })
+        if (owed) void safeRefresh()
+      } else {
         const read = readResults(sent, r.data)
         if (read.approved.length) onDone({ kind: 'days', rows: read.approved })
         tick(read.untick, false)
@@ -97,7 +103,7 @@ export function useBulkApprove({ rows, viewerId, excluded, onDone }: {
       addBreadcrumbLazy('action.rejected', 'seven-day:approve-cases')
       // The answer was lost: any of the sent cases may have been saved, so none stays ticked and nothing retries by itself.
       setTicks(new Map())
-      setOutcome({ ...NOTHING, failure: actionFailureText(e, unconfirmedText(sent.length)) })
+      setOutcome({ ...NOTHING, failure: actionFailureText(e, lostAnswerText(sent.length)) })
       if (!isSignedOutRejection(e)) void safeRefresh()
     }
     setRunning(false)

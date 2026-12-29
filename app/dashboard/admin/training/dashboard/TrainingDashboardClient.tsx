@@ -350,6 +350,7 @@ export default function TrainingDashboardClient(props: Props) {
     const moduleTitle = moduleId ? (props.modules.find((m) => m.id === moduleId)?.title ?? null) : null
     return {
       guardCount: employeeIds.length,
+      scopeKey: `${moduleId ?? ''}|${trackId ?? ''}|${[...employeeIds].sort().join(',')}`,
       run: () => bulkNudgeTrainingSupervisors(employeeIds, { kind: 'onboarding' as const, moduleTitle }),
     }
   }, [canNudge, moduleId, trackId, filteredRows, props.modules])

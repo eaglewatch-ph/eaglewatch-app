@@ -523,6 +523,7 @@ export default function RefresherLensClient(props: Props) {
             {overdueNudge.employeeIds.length > 0 && (
               <BulkNudgeButton
                 guardCount={overdueNudge.employeeIds.length}
+                scopeKey={`${overdueNudge.moduleTitle ?? ''}|${[...overdueNudge.employeeIds].sort().join(',')}`}
                 label={`Nudge all overdue (${overdueNudge.employeeIds.length})`}
                 title="Send one notification per detachment covering every overdue guard currently matching these filters"
                 run={() => bulkNudgeTrainingSupervisors(overdueNudge.employeeIds, {

@@ -37,6 +37,13 @@ describe('exportSevenDayPayroll', () => {
     expect(m.audit).toHaveBeenCalledTimes(1)
     expect(JSON.stringify(m.audit.mock.calls[0][0])).not.toContain('a valid justification')
   })
+  // failure caught: a reason picked with nothing typed is stored as its label, and the payroll sheet would print the label twice
+  it('prints a picked reason with nothing typed once', async () => {
+    m.rpcRows = [{ ...row(0), reason_preset: 'client_request', reason_text: 'Client request' }]
+    const r = await exportSevenDayPayroll('mcdonalds', ID, ID)
+    if (!('ok' in r)) throw new Error('expected ok')
+    expect(r.data.rows[0][6]).toBe('Client request')
+  })
   // failure caught: a viewer without a role of the tab reaching the export (the denial must throw, not return)
   it('throws for a viewer who is not an admin, SA or supervisor', async () => {
     m.roles = ['guard']

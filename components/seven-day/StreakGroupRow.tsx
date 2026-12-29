@@ -11,6 +11,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { StatusChip } from '@/components/ui/status-chip'
 import { PhtDate } from '@/components/datetime/PhtDate'
 import { copySevenDay } from '@/lib/seven-day/copy'
+import { reasonWords } from '@/lib/seven-day/presets'
 import type { SevenDayRights } from '@/lib/seven-day/rights'
 import type { SevenDayDay, SevenDayGroup, SevenDayStatus } from '@/lib/seven-day/types'
 import { TAP_MD } from '@/lib/ui/tap-target'
@@ -67,7 +68,7 @@ export function StreakGroupRow({ group, status, rights, viewerId, highlighted, s
 
   // Each distinct justification (and return / rejection note) of the days here, labelled by its days: an extension day is justified on its own,
   // so one row can hold several reasons and an approver must see every one they decide on.
-  const reasons = distinctByDay(days, (d) => d.current_submission && { id: d.current_submission.id, text: d.current_submission.reason_text })
+  const reasons = distinctByDay(days, (d) => d.current_submission && { id: d.current_submission.id, text: reasonWords(d.current_submission.reason_preset, d.current_submission.reason_text) })
   const notes = status === 'returned' || status === 'rejected'
     ? distinctByDay(days, (d) => d.current_decision?.note ? { id: d.current_decision.id, text: d.current_decision.note } : null)
     : []

@@ -1,5 +1,6 @@
 // Small pure helpers shared by the 7th-Day Duty tab's components.
 import type { StatusTone } from '@/components/ui/status-chip'
+import { REASON_PRESET_LABELS } from '@/lib/seven-day/presets'
 import type { ReasonPreset, SevenDayAdvanceStatus, SevenDayClientKind, SevenDayDay, SevenDayGroup, SevenDayStatus, SevenDaySubmission } from '@/lib/seven-day/types'
 
 export const CLIENT_LABELS: Record<SevenDayClientKind, string> = { mcdonalds: "McDonald's", 'planet-sports': 'Planet Sports' }
@@ -64,7 +65,8 @@ export function prefillFor(group: SevenDayGroup, days: readonly SevenDayDay[]): 
     if (s && (!own || s.created_at > own.created_at)) own = s
   }
   const s = own ?? lastSubmissionOf(group)
-  return s ? { preset: s.reason_preset, text: s.reason_text } : { preset: '', text: '' }
+  // A picked reason with nothing typed is stored as its label: the form's text box starts empty then.
+  return s ? { preset: s.reason_preset, text: s.reason_text === REASON_PRESET_LABELS[s.reason_preset] ? '' : s.reason_text } : { preset: '', text: '' }
 }
 
 /** "Last, First" when both are known, else the full name, else a dash. */

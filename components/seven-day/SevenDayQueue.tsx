@@ -112,7 +112,7 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
   }
 
   async function bulkCopy() {
-    try { await copySevenDayBulk(groups, today); toast.success('Copied') } catch { toast.error("Couldn't copy. Try again.") }
+    try { await copySevenDayBulk(groups.map((g) => ({ group: g, dayIds: g.days.map((d) => d.id) })), today); toast.success('Copied') } catch { toast.error("Couldn't copy. Try again.") }
   }
   const advanceDecide = (a: SevenDayAdvance, outcome: Exclude<DecideOutcome, 'reopen'>) => setDecide({ target: { kind: 'advance', request: a }, outcome })
 

@@ -401,7 +401,8 @@ export async function approveBatch(
     if (error) console.error('[awol-batch] notice detach failed', { batchId, code: 'notice_detach_failed' })
   }
   const detachRiderRows = async (ids: string[]) => {
-    const detach = () => sbAdmin.from('awol_notice_remails').update({ batch_id: null }).in('id', ids).is('remailed_at', null)
+    // Still in THIS batch only, like detachNotices: Generate may have given an unmailed rider to another batch meanwhile.
+    const detach = () => sbAdmin.from('awol_notice_remails').update({ batch_id: null }).in('id', ids).eq('batch_id', batchId).is('remailed_at', null)
     let { error } = await detach()
     if (error) ({ error } = await detach())
     if (error) console.error('[awol-batch] rider detach failed', { batchId, code: 'rider_detach_failed' })

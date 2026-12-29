@@ -31,6 +31,8 @@ const m = vi.hoisted(() => ({
   cases: new Map<string, Row>(),
   employees: new Map<string, Row>(),
   movements: [] as Row[],
+  /** The re-mail riders as the database holds them now. */
+  riders: [] as Row[],
   /** The notice rows as the database holds them now (the batch load reads them through the filters it is given). */
   live: new Map<string, Row>(),
   rpcCalls: [] as Array<{ client: 'admin' | 'actor'; name: string; args: Row; result?: string; failed?: true }>,
@@ -123,7 +125,8 @@ vi.mock('@/lib/supabase/admin', () => {
           fail.left--
           if (patch) {
             // an attempt that errored is still an attempt
-            const hit = fail.commits && table === 'awol_cases' ? [...m.cases.values()].filter((r) => filters.every((f) => matchesFilter(r, f))) : []
+            const rows = table === 'awol_cases' ? [...m.cases.values()] : table === 'awol_notice_remails' ? m.riders : []
+            const hit = fail.commits ? rows.filter((r) => filters.every((f) => matchesFilter(r, f))) : []
             for (const r of hit) Object.assign(r, patch)
             m.updates.push({ table, patch, filters, matched: hit.length, failed: true })
           }
@@ -161,6 +164,15 @@ vi.mock('@/lib/supabase/admin', () => {
           for (const r of hit) Object.assign(r, patch)
           return selected ? { data: hit.map((r) => ({ id: r.id })), error: null } : { error: null }
         }
+        if (table === 'awol_notice_remails') {
+          const hit = m.riders.filter((r) => filters.every((f) => matchesFilter(r, f)))
+          if (patch) {
+            m.updates.push({ table, patch, filters, matched: hit.length })
+            for (const r of hit) Object.assign(r, patch)
+            return { error: null }
+          }
+          return { data: hit.map((r) => ({ ...r })), error: null }
+        }
         if (patch) { m.updates.push({ table, patch, filters }); return { error: null } }
         if (table === 'guard_movement_reports' || table === 'employees' || table === 'awol_cases') {
           const source = table === 'employees' ? [...m.employees.values()] : table === 'awol_cases' ? [...m.cases.values()] : m.movements
@@ -168,7 +180,7 @@ vi.mock('@/lib/supabase/admin', () => {
           for (const [col, asc] of [...orders].reverse()) rows.sort((a, b) => (a[col] < b[col] ? -1 : a[col] > b[col] ? 1 : 0) * (asc ? 1 : -1))
           return { data: project(rows.slice(0, limit)), error: null }
         }
-        return { data: [], error: null } // riders, remail sidecar: none
+        return { data: [], error: null }
       }
       q.maybeSingle = async () => { const r = run(); return { data: (r.data as unknown[] | null)?.[0] ?? null, error: r.error } }
       q.then = (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) => {
@@ -290,6 +302,7 @@ beforeEach(() => {
   m.cases.clear()
   m.employees.clear()
   m.movements = []
+  m.riders = []
   m.updates.length = 0
   m.live.clear()
   m.rpcCalls.length = 0
@@ -863,6 +876,17 @@ describe('(xiii) a notice is recorded by ONE idempotent call that is retried whe
     await failedDetachApprove(2)
     expect(console.error).toHaveBeenCalledWith('[awol-batch] notice detach failed', { batchId: 'batch-1', code: 'notice_detach_failed' })
     expectNoRawErrorText()
+  })
+
+  // The failure caught: a rider detach commits but its reply is lost, another batch takes the re-mail, and the retry pulls it out of that batch.
+  it('a retried rider detach leaves a rider another batch has taken meanwhile', async () => {
+    addNotice('n1', 2)
+    m.riders.push({ id: 'r1', batch_id: 'batch-1', remailed_at: null, pdf_path: null })
+    failOn('awol_notice_remails', 'update', 1, undefined, { commits: true, after: () => { m.riders[0].batch_id = 'batch-2' } })
+
+    await approveBatch('batch-1')
+    expect(m.updates.filter((u) => u.table === 'awol_notice_remails')).toHaveLength(2) // the retry ran
+    expect(m.riders[0].batch_id).toBe('batch-2')
   })
 })
 

@@ -22,7 +22,12 @@ function client(tables: Tables, reads: string[], rpcRows: unknown[] = [], rpcArg
       reads.push(table)
       const res = { data: tables[table] ?? [], error: null, status: 200 }
       const chain: Record<string, unknown> = {}
-      for (const m of ['select', 'eq', 'in', 'is', 'order']) chain[m] = () => chain
+      for (const m of ['eq', 'in', 'is', 'order']) chain[m] = () => chain
+      // The site embed comes back only when the read asks for it.
+      chain.select = (columns: string) => {
+        if (!columns.includes('dtr_filing_start_date')) res.data = res.data.map((r) => ({ ...(r as object), detachments: undefined }))
+        return chain
+      }
       // Date bounds are honoured (on rows that have the column), so a read clipped to the window really is clipped.
       const bound = (keep: (value: string, limit: string) => boolean) => (col: string, limit: string) => {
         res.data = (res.data as Array<Record<string, string>>).filter((r) => r[col] === undefined || keep(r[col]!, limit))
@@ -78,11 +83,14 @@ const sessionTables: Tables = {
   detachments: [{ id: A, name: 'Store A' }],
   guard_soundoffs: [],
 }
+// A duty day as the all-site read returns it, with the filing start date of that day's site.
+const dutyAt = (d: string, filingStart: string | null) => ({ work_date: d, status: 'present', detachments: { dtr_filing_start_date: filingStart } })
+const onDuty = (d: string) => dutyAt(d, '2026-01-01')
 // All-site view (admin client): the present days include the B day that closes the open-ended leave.
 const adminTables: Tables = {
   dtr_entries: [
-    { work_date: '2026-10-02', status: 'day_off' }, { work_date: '2026-10-05', status: 'present' },
-    { work_date: '2026-10-07', status: 'day_off' }, { work_date: '2026-10-10', status: 'present' },
+    { work_date: '2026-10-02', status: 'day_off' }, onDuty('2026-10-05'),
+    { work_date: '2026-10-07', status: 'day_off' }, onDuty('2026-10-10'),
     // rows filed at B: these days are not blank, so no unfiled day off is added in the shared fixture
     { work_date: '2026-10-06', status: 'absent' }, { work_date: '2026-10-08', status: 'absent' }, { work_date: '2026-10-09', status: 'absent' },
   ],
@@ -134,7 +142,6 @@ describe('DutyPatternPanel row scope', () => {
   })
 
   const ownDay = (d: string) => ({ ...(sessionTables.dtr_entries![0] as object), work_date: d })
-  const onDuty = (d: string) => ({ work_date: d, status: 'present' })
   const noDuty = (rows: DutyPatternRow[]) => rows.filter((r) => r.statusLabel.startsWith('No duty')).map((r) => [r.workDate, r.statusLabel])
 
   // Failure caught: a viewer below the admin tier telling a blank day from a day filed absent at a site they do not handle.
@@ -182,6 +189,22 @@ describe('DutyPatternPanel row scope', () => {
     const { rows } = await render()
     expect(rows.map((r) => r.workDate)).toEqual(['2026-10-21', '2026-10-20', '2026-09-24', '2026-09-23'])
     expect(noDuty(rows)).toEqual([['2026-10-21', 'No duty'], ['2026-09-23', 'No duty']])
+  })
+
+  // Failure caught: a guard moved to a site that was not filing yet shown days off, because the loader did not pass that
+  // site's filing start date through.
+  it('lists a blank day only once the site of the next duty is filing, for both tiers', async () => {
+    const duties = ['2026-10-07', '2026-10-05']
+    state.session = client({ ...sessionTables, guard_movement_reports: [], dtr_entries: duties.map(ownDay) }, state.sessionReads)
+    const listed = async (filingStart: string | null, isAdmin: boolean) => {
+      state.admin = client({ dtr_entries: [onDuty('2026-10-05'), dutyAt('2026-10-07', filingStart)] }, state.adminReads, streakRows, state.adminRpcArgs)
+      return noDuty((await render(isAdmin)).rows).map(([date]) => date)
+    }
+    for (const isAdmin of [true, false]) {
+      expect(await listed('2026-10-07', isAdmin)).toEqual([])
+      expect(await listed(null, isAdmin)).toEqual([])
+      expect(await listed('2026-10-06', isAdmin)).toEqual(['2026-10-06'])
+    }
   })
 
   it('only in-scope rendered rows are tinted by the streak output, and the streak numbers still count other sites', async () => {

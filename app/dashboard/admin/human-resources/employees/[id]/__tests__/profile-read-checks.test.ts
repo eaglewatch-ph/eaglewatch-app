@@ -11,8 +11,17 @@ vi.mock('@/lib/supabase/server', () => ({
   createClient: vi.fn(async () => ({
     from: (table: string) => {
       const chain: Record<string, unknown> = {}
-      for (const m of ['select', 'eq', 'neq', 'gte', 'lte', 'order', 'in', 'range']) chain[m] = () => chain
-      chain.then = (ok: (v: unknown) => unknown) => Promise.resolve(state.byTable[table]).then(ok)
+      for (const m of ['eq', 'neq', 'gte', 'lte', 'order', 'in', 'range']) chain[m] = () => chain
+      let columns = ''
+      chain.select = (asked: string) => { columns = asked; return chain }
+      chain.then = (ok: (v: unknown) => unknown) => {
+        const reply = state.byTable[table]
+        // The site embed comes back only when the read asks for it.
+        const data = Array.isArray(reply?.data) && !columns.includes('dtr_filing_start_date')
+          ? reply.data.map((r) => ({ ...(r as object), detachments: undefined }))
+          : reply?.data
+        return Promise.resolve(reply && { ...reply, data }).then(ok)
+      }
       return chain
     },
   })),
@@ -50,6 +59,18 @@ describe('duty history leave read', () => {
   it('no leave rows with status 200 loads normally', async () => {
     state.byTable = { dtr_entries: EMPTY_OK, guard_movement_reports: EMPTY_OK }
     await expect(loadDutyHistory('g1', 2026)).resolves.toMatchObject({ availableYears: [2026] })
+  })
+  // Failure caught: the loader not passing each duty site's filing start through, so the calendar shows a day off at a site
+  // that was not filing, or none anywhere.
+  it('shows an unfiled day off only where the site of the next duty was filing', async () => {
+    const duty = (work_date: string, start: string | null) =>
+      ({ work_date, status: 'present', is_undertime: false, detachments: { dtr_filing_start_date: start } })
+    state.byTable = {
+      dtr_entries: { data: [duty('2025-03-02', '2025-01-01'), duty('2025-03-04', '2025-01-01'), duty('2025-03-06', null)], error: null, status: 200 },
+      guard_movement_reports: EMPTY_OK,
+    }
+    const { perDay } = await loadDutyHistory('g1', 2025)
+    expect(perDay.filter((d) => d.status === 'unfiled_off').map((d) => d.date)).toEqual(['2025-03-03'])
   })
 })
 

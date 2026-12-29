@@ -8,7 +8,8 @@
 // come back the same way, not as a rejection.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createClient } from '@/lib/supabase/server'
-import { listProposals, loadSitePostsAndIdofs } from './read'
+import { listProposals, loadSitePostsAndIdofs, mapLivePostRow, mapProposalItemRows } from './read'
+import { editorActions, editorReducer } from '@/components/post-proposals/editor-state'
 
 vi.mock('server-only', () => ({}))
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn() }))
@@ -193,5 +194,22 @@ describe('listProposals — a failed read throws, never an empty queue', () => {
   it('throws when the proposer-name chunk read fails (names never silently dropped)', async () => {
     vi.mocked(createClient).mockResolvedValue({ from: fromWithFailure('employees') } as unknown as Awaited<ReturnType<typeof createClient>>)
     await expect(listProposals(['submitted'])).rejects.toBeDefined()
+  })
+})
+
+// A reopened draft: the grid keys an existing post's row by the POST id. An item keyed by its own row id is missed, so an edit
+// adds a second item for the same post (the save is then refused by the one-item-per-post rule) and Revert does nothing.
+describe('mapProposalItemRows — a saved change stays one row in the editor', () => {
+  it('editing, then reverting, a post the saved draft already changes works on that one item', () => {
+    const live = mapLivePostRow(post(1))
+    const loaded = mapProposalItemRows([{
+      ...post(1), id: 'item-1', op: 'update', post_id: live.id, expected_updated_at: 't0', sort_order: 1,
+      post_name: 'Saved name', note: null,
+    }])
+
+    const edited = editorReducer({ items: loaded, dirty: false }, editorActions.editRow(live.id, { post_code: 'DS-9' }), [live])
+    expect(edited.items).toEqual([expect.objectContaining({ post_id: live.id, post_name: 'Saved name', post_code: 'DS-9' })])
+
+    expect(editorReducer(edited, editorActions.removeRow(live.id), [live]).items).toEqual([])
   })
 })

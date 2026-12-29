@@ -112,13 +112,14 @@ export const loadSitePostsAndIdofs = cache(async (detachmentId: string): Promise
 
 /**
  * Maps a detachment_post_proposal_items row to the shared ProposalItem
- * shape. clientKey is the row's own id — these items are already persisted,
- * so the id doubles as a stable React key.
+ * shape. An item on an existing post takes the POST id as its clientKey: the
+ * editor grid keys that post's row by it, and a different key would add a
+ * second item for the same post. A new post's item has only its own id.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function mapProposalItemRow(row: any): ProposalItem {
   return {
-    id: row.id, clientKey: row.id, op: row.op, post_id: row.post_id,
+    id: row.id, clientKey: row.post_id ?? row.id, op: row.op, post_id: row.post_id,
     expected_updated_at: row.expected_updated_at, sort_order: row.sort_order,
     post_code: row.post_code, post_name: row.post_name, shift_filter: row.shift_filter,
     command_role: row.command_role, days_active: row.days_active, post_type: row.post_type,

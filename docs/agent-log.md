@@ -271,3 +271,4 @@ full record.
 - 2026-12-29 · #480 · 7th-Day Approvals: totals per Security Assistant, filters and approving several cases at once · risk high · rounds 2 · arbiter 2 (opus 1) · awaiting-owner-merge · Codex 7d: 378 runs (142 high)
 - 2026-12-29 · #483 · Allowance tabs: phone cards, plain words, search, and filters that keep every pick (EWDS H11) · risk high · rounds 3 · arbiter 3 (fix-verify 2, opus 2) · awaiting-owner-merge · Codex 7d: 379 runs (142 high)
 - 2026-12-29 · #488 · Incident counts: code notes name both reasons a listed day has no count (#476) · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 382 runs (144 high)
+- 2026-12-29 · #490 · AWOL letters: a letter the system refused is never mailed, and one database fault no longer costs a week (#475, #477) · risk medium · rounds 2 · arbiter 2 · awaiting-owner-merge · Codex 7d: 393 runs (147 high)

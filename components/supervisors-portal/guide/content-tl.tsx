@@ -545,7 +545,7 @@ export const TL_SECTIONS: GuideSection[] = [
         </p>
         <Fig src="dmc-pivot.png" narrow
           alt="Ang DMC pivot grid na may legend"
-          caption="Ang DMC pivot. Ang legend sa taas ng grid ang susi sa bawat kulay at marka." />
+          caption="Ang DMC pivot. Ang legend sa taas ng grid ang susi sa bawat kulay at marka. Lumang iisang listahan pa ang nasa picture na ito; sa page ngayon, magkahiwalay na ang Day shift at Night shift." />
         <p>Mga kulay at marka ng cell (mula sa legend mismo):</p>
         <ul className="list-inside list-disc space-y-1 pl-2">
           <li><strong>Amber</strong> — lampas sa authorized hours (duty extension).</li>

@@ -289,6 +289,16 @@ describe('supervisor DMC page — rostered guards and "Off"', () => {
     expect(blanks()['g-3']).toEqual({ '2026-12-04': 'off' })
   })
 
+  // The page has already read this guard's sound-offs (one is on screen), so the extra read skips them: its rows must count too.
+  it('never reads "Off" on the work date of a sound-off elsewhere for a guard who also has one at this site', async () => {
+    seed()
+    const here = { id: 's-1', guard_id: 'g-3', type: 'start', submitted_at: '2026-12-05T06:00:00+08:00' }
+    state.session.guard_soundoffs = [{ ...here, detachment_id: 'det-1' }]
+    state.anchorRows = [here, { id: 's-2', guard_id: 'g-3', type: 'start', submitted_at: '2026-12-03T06:00:00+08:00' }]
+    await render(current)
+    expect(blanks()['g-3']).toEqual({ '2026-12-04': 'off' })
+  })
+
   it.each(['session:dar_entries', 'admin:dtr_entries', 'session:employees', 'admin:guard_soundoffs', 'sound-offs'])(
     'shows no "Off" anywhere when the %s read fails, and still renders', async (read) => {
       seed()

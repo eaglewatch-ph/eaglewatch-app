@@ -378,7 +378,19 @@ select is(pg_temp.own(4) || ':' || pg_temp.approve(4), 'true:P0403', 'the page''
 select is(pg_temp.own(2) || ':' || pg_temp.approve(2), 'false:ok', 'the page''s flag and the decision agree on another person''s day');
 
 -- ===== SETS: one read builds every group, so each row must carry its OWN submission, decision and links ===============================
--- here because the McDonalds page now holds several groups with different submissions and decisions, and both advance requests
+-- here because the McDonalds page now holds several groups with different submissions and decisions, and four advance requests
+-- two returned advance requests, each with its own decision (added here: every earlier check counts the two awaiting approval)
+reset role;
+insert into public.seven_day_submissions (id, reason_preset, reason_text, submitted_by_login, submitted_by_employee, submitted_by_employee_set, on_behalf, advance_request_id) values
+  (pg_temp.sub(7), 'client_request', 'returned advance reason for site A', pg_temp.u(1), pg_temp.e(1), array[pg_temp.e(1)], false, pg_temp.adv(3)),
+  (pg_temp.sub(8), 'client_request', 'returned advance reason for site B', pg_temp.u(2), pg_temp.e(2), array[pg_temp.e(2)], false, pg_temp.adv(4));
+insert into public.seven_day_decisions (id, submission_id, outcome, note, decided_by_login, decided_by_employee, decided_by_employee_set) values
+  (pg_temp.dec(3), pg_temp.sub(7), 'returned', 'returned advance of site A', pg_temp.u(5), null, '{}'),
+  (pg_temp.dec(4), pg_temp.sub(8), 'returned', 'returned advance of site B', pg_temp.u(5), null, '{}');
+insert into public.seven_day_advance_requests (id, guard_id, expected_date, expected_streak_start, detachment_id, client_kind, status, current_submission_id, current_decision_id) values
+  (pg_temp.adv(3), pg_temp.e(21), '2027-01-19', '2027-01-13', pg_temp.d(1), 'mcdonalds', 'returned', pg_temp.sub(7), pg_temp.dec(3)),
+  (pg_temp.adv(4), pg_temp.e(22), '2027-01-19', '2027-01-13', pg_temp.d(2), 'mcdonalds', 'returned', pg_temp.sub(8), pg_temp.dec(4));
+set local role authenticated;
 select pg_temp.act(5);
 select is(
   (select jsonb_build_object(
@@ -386,16 +398,17 @@ select is(
                        (select coalesce(jsonb_agg(jsonb_build_array(lk -> 'id', lk -> 'submission' -> 'id', lk -> 'decision' -> 'id') order by lk ->> 'id'), '[]'::jsonb)
                           from jsonb_array_elements(dy -> 'links') lk)))
                        from jsonb_array_elements(p.j -> 'groups') g, jsonb_array_elements(g -> 'days') dy),
-            'advance', (select jsonb_object_agg(a ->> 'id', a -> 'current_submission' -> 'id') from jsonb_array_elements(p.j -> 'advance') a))
+            'advance', (select jsonb_object_agg(a ->> 'id', jsonb_build_array(a -> 'current_submission' -> 'id', a -> 'current_decision' -> 'id'))
+                          from jsonb_array_elements(p.j -> 'advance') a))
      from (select pg_temp.pg() as j) p),
   (select jsonb_build_object(
             'days', (select jsonb_object_agg(d.id, jsonb_build_array(d.current_submission_id, d.current_decision_id,
                        (select coalesce(jsonb_agg(jsonb_build_array(l.id, l.submission_id, l.decision_id) order by l.id::text), '[]'::jsonb)
                           from public.seven_day_duty_links l where l.duty_id = d.id)))
                        from public.seven_day_duties d where d.client_kind = 'mcdonalds' and d.status <> 'void'),
-            'advance', (select jsonb_object_agg(q.id, q.current_submission_id) from public.seven_day_advance_requests q
+            'advance', (select jsonb_object_agg(q.id, jsonb_build_array(q.current_submission_id, q.current_decision_id)) from public.seven_day_advance_requests q
                          where q.client_kind = 'mcdonalds' and q.status not in ('expired', 'used')))),
-  'every day of a several-group page carries its own current submission, decision and links, and every advance request its own submission');
+  'every day of a several-group page carries its own current submission, decision and links, and every advance request its own submission and decision');
 reset role;
 
 -- ===== ADVANCE LIST CAP: 201 open requests of one site, only the first 200 are listed =============================================

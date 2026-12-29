@@ -11,12 +11,13 @@ import { loadManhourDeviationData } from '@/app/dashboard/reports/securityassist
 import { ManhourDeviationPdf } from '@/lib/dashboard/export/pdf/ManhourDeviationPdf'
 import { pdfErrorResponse } from '@/lib/pdf/error-response'
 import { effectiveAuthHrs } from '@/lib/deviations/home-summary'
-import { todayPHT } from '@/lib/datetime/pht'
+import { formatDatePHT, todayPHT } from '@/lib/datetime/pht'
 
 export const runtime = 'nodejs'
 
+// Hours print to one decimal (half-hour duty is common). toFixed rounds both signs alike, so −0.5 h never prints as 0.
 function round(n: number): number {
-  return Math.round(n)
+  return Number(n.toFixed(1))
 }
 
 async function handleGET(req: Request) {
@@ -59,7 +60,7 @@ async function handleGET(req: Request) {
     const actual     = round(rawActual)
     const deviation  = round(rawActual - effective)
     // No percentage over a zero requirement — rendered as "—", never 0%.
-    const pct        = effective > 0 ? round(((rawActual - effective) / effective) * 100) : null
+    const pct        = effective > 0 ? Math.round(((rawActual - effective) / effective) * 100) : null
     return {
       detachment: b.name,
       authorized,
@@ -67,6 +68,9 @@ async function handleGET(req: Request) {
       actual,
       deviation,
       pct,
+      noRecord: round((b.dsGap?.noRecordHrs ?? 0) + (b.nsGap?.noRecordHrs ?? 0)),
+      short:    round((b.dsGap?.shortHrs ?? 0) + (b.nsGap?.shortHrs ?? 0)),
+      extra:    round((b.dsGap?.extraHrs ?? 0) + (b.nsGap?.extraHrs ?? 0)),
       drift: b.driftStatus === 'drift',
     }
   })
@@ -86,6 +90,8 @@ async function handleGET(req: Request) {
       rows={rows}
       generatedAt={generatedAt}
       periodNote={periodNote}
+      countedThroughNote={result.countedThrough && result.countedThrough !== result.periodEnd ? formatDatePHT(result.countedThrough) : undefined}
+      nothingCounted={result.countedThrough === null}
     />
   )
 

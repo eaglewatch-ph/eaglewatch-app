@@ -51,7 +51,7 @@ describe('computeDeviationBlocks — current period at 04:30 PHT', () => {
 
   it('picks the seeded period containing the PHT day, not the UTC day', async () => {
     const supabase = fakeSupabase({
-      detachments: [{ id: 'det-1', name: 'Det 1', batch_id: 'b1' }],
+      detachments: [{ id: 'det-1', name: 'Det 1', status: 'operational', batch_id: 'b1' }],
       payroll_periods: PERIODS,
     })
     const r = await computeDeviationBlocks(supabase, ['det-1'])
@@ -60,7 +60,7 @@ describe('computeDeviationBlocks — current period at 04:30 PHT', () => {
   })
 
   it('falls back to half-month periods anchored on the PHT day when none are seeded', async () => {
-    const supabase = fakeSupabase({ detachments: [{ id: 'det-1', name: 'Det 1', batch_id: null }] })
+    const supabase = fakeSupabase({ detachments: [{ id: 'det-1', name: 'Det 1', status: 'operational', batch_id: null }] })
     const r = await computeDeviationBlocks(supabase, ['det-1'])
     expect(r.periodStart).toBe('2026-10-01')
     expect(r.periodEnd).toBe('2026-10-15')

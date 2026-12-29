@@ -5,7 +5,7 @@ import ManhoursDeviationView from '@/components/reports/ManhoursDeviationView'
 import { Skeleton } from '@/components/ui/skeleton'
 import { computeDeviationBlocks } from '@/lib/deviations/compute-blocks'
 import EmptyState from '@/components/supervisors-portal/EmptyState'
-import { getAdminAccess, canEditSection } from '@/lib/admin-rbac/access'
+import { getAdminAccess, canEditSection, canViewSection } from '@/lib/admin-rbac/access'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 
 export const metadata = { title: 'Manhour Deviation' }
@@ -79,7 +79,7 @@ async function DeviationContent({
   isAdmin: boolean
 }) {
   const supabase = await createClient()
-  const { blocks, periods, periodStart, periodEnd, allDetachments, saBucketsError } =
+  const { blocks, periods, periodStart, periodEnd, countedThrough, closedStoresWithIdofHours, allDetachments, saBucketsError } =
     await computeDeviationBlocks(supabase, targetDetIds, {
       periodStart: params.periodStart,
       periodEnd: params.periodEnd,
@@ -99,11 +99,14 @@ async function DeviationContent({
       periods={periods}
       periodStart={periodStart}
       periodEnd={periodEnd}
+      countedThrough={countedThrough}
+      closedStoresWithIdofHours={closedStoresWithIdofHours}
       detFilter={params.det ?? ''}
       shiftFilter={params.shift ?? ''}
       allDetachments={allDetachments}
       saBucketsError={saBucketsError}
       isAdmin={isAdmin}
+      canOpenClients={isAdmin && canViewSection(sectionAccess, 'clients')}
       canEditTimes={canEditMasterLists}
       today={getRequestTodayPHT()}
     />

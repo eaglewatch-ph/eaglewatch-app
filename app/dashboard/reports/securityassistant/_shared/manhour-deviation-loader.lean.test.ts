@@ -10,7 +10,7 @@ vi.mock('@/lib/datetime/request-now', async (orig) => ({
 import { loadManhourDeviationData } from './manhour-deviation-loader'
 
 type Row = Record<string, unknown>
-type Result = { data: unknown; error: { message: string } | null }
+type Result = { data: unknown; error: { message: string } | null; status?: number }
 
 const calls: { table: string; select: string | null; ors: string[]; hasIn: boolean }[] = []
 let rpcCalls: string[] = []
@@ -35,6 +35,8 @@ function makeQuery(table: string, rows: Row[]) {
       out = out.filter((r) => r[col] == null || (op === 'lte' ? (r[col] as string) <= val : (r[col] as string) >= val))
       return q
     },
+    gte: (col: string, v: string) => { out = out.filter((r) => (r[col] as string) >= v); return q },
+    lte: (col: string, v: string) => { out = out.filter((r) => (r[col] as string) <= v); return q },
     range: (a: number, b: number) => { from = a; to = b; return q },
     single: async (): Promise<Result> => ({ data: out[0] ?? null, error: null }),
     then: (res: (r: Result) => unknown, rej?: (e: unknown) => unknown) =>
@@ -74,6 +76,11 @@ const DTR: Row[] = [
   { detachment_id: 'd1', ds_actual_hrs: 100, ns_actual_hrs: 40 },
   { detachment_id: 'd2', ds_actual_hrs: 150.5, ns_actual_hrs: 0 },
 ]
+// The same duty as raw rows, which the full load reads instead of the RPC.
+TABLES.dtr_entries = DTR.flatMap((r) => (['DS', 'NS'] as const).map((shift) => ({
+  id: `${r.detachment_id}-${shift}`, detachment_id: r.detachment_id, work_date: '2026-09-14', shift,
+  hours_rendered: shift === 'DS' ? r.ds_actual_hrs : r.ns_actual_hrs,
+})))
 
 function fakeSupabase() {
   return {
@@ -118,6 +125,16 @@ describe('loadManhourDeviationData lean', () => {
     expect(idofReads[0].ors).toHaveLength(2)
     expect(rpcCalls).toEqual(['compute_dtr_shift_sums'])
     expect(calls.some((c) => c.table === 'detachment_supervisors')).toBe(false)
+  })
+
+  it('throws on a failed duty-hours RPC instead of reading it as zero hours', async () => {
+    const supabase = { ...fakeSupabase(), rpc: async (): Promise<Result> => ({ data: null, error: { message: 'down' } }) }
+    await expect(loadManhourDeviationData({ ...base, supabase: supabase as never, lean: true })).rejects.toThrow('compute_dtr_shift_sums')
+  })
+
+  it('throws on a duty-hours RPC that never reached the server (status 0, no error)', async () => {
+    const supabase = { ...fakeSupabase(), rpc: async (): Promise<Result> => ({ data: null, error: null, status: 0 }) }
+    await expect(loadManhourDeviationData({ ...base, supabase: supabase as never, lean: true })).rejects.toThrow('compute_dtr_shift_sums')
   })
 
   it('chunks the idof read by detachment when only some detachments are visible', async () => {

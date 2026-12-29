@@ -94,8 +94,8 @@ export async function getHomeCards(scopeIds: string[], addressActor: AddressCard
 
     // 4. Manhour deviation flag for the current period.
     (async () => {
-      const { blocks } = await computeDeviationBlocks(supabase, scopeIds)
-      return deriveDeviationFlag(blocks)
+      const { blocks, countedThrough } = await computeDeviationBlocks(supabase, scopeIds)
+      return { ...deriveDeviationFlag(blocks), nothingCounted: countedThrough === null }
     })(),
 
     // 5. Addresses waiting for this supervisor: the list function's own count (its scope and eligibility rules, one definition). null = not live, not
@@ -155,8 +155,9 @@ export async function getHomeCards(scopeIds: string[], addressActor: AddressCard
   const deviationCard: HomeCard = {
     key: 'deviation',
     label: 'Manpower Deviation',
-    value: deviation.undermannedCount > 0 ? String(deviation.undermannedCount) : 'OK',
-    sub: deviation.undermannedCount > 0 ? 'under hours this period' : 'on target this period',
+    // The first day of a period has no finished shift yet: no verdict, not "OK".
+    value: deviation.nothingCounted ? '—' : deviation.undermannedCount > 0 ? String(deviation.undermannedCount) : 'OK',
+    sub: deviation.nothingCounted ? 'no finished shifts yet' : deviation.undermannedCount > 0 ? 'under hours this period' : 'on target this period',
     severity: deviation.hasDeviation ? 'warn' : 'ok',
     href: `${BASE}/manhour-deviation${detQs}`,
   }

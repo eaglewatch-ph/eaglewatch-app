@@ -25,7 +25,7 @@ function renderView() {
   render(
     <ManhoursDeviationView
       blocks={[BLOCK]} periods={[]} periodStart="2026-10-01" periodEnd="2026-10-15" detFilter="" shiftFilter="DS"
-      allDetachments={[{ id: 'det-1', name: 'Store A' }]} isAdmin viewerIsAdmin userId="u1" today="2026-10-07"
+      allDetachments={[{ id: 'det-1', name: 'Store A' }]} isAdmin viewerIsAdmin userId="u1" today="2026-10-07" countedThrough="2026-10-06"
     />,
   )
 }

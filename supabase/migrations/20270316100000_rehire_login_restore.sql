@@ -182,9 +182,6 @@ BEGIN
   IF NOT (v_a_roles @> ARRAY['super_admin']::text[]) AND COALESCE(public.has_admin_tier_role(v_c_roles), false) THEN
     RETURN jsonb_build_object('status', 'forbidden', 'detail', 'admin_account');
   END IF;
-  -- audit triggers record the admin, not NULL (transaction-local)
-  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', p_actor_id, 'role', 'service_role')::text, true);
-
   -- the employee and every holder of the login, by id (as link_account_to_employee locks them)
   PERFORM 1 FROM public.employees
    WHERE id = p_employee_id OR user_id = p_account_id OR linked_user_ids @> ARRAY[p_account_id]

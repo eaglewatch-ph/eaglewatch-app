@@ -324,6 +324,28 @@ EXCEPTION WHEN SQLSTATE 'EW410' THEN NULL; END $x$;
 ${asPostgres}
 `
 
+// ---- 10. the videos bucket has its own read-only pre-filter -----------------------------------------------------------------------------------
+const V = (n) => `incidents/video/u/${n}.mp4`
+const VIDEO_NAMED = [V('public-live'), V('bare-trashed'), V('app-live')]
+const videoSetup = `
+ALTER TABLE public.sa_critical_incidents ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
+${insObjs(...[...VIDEO_NAMED, V('unnamed')].map((n) => obj(n, AGED, 'videos')), obj(V('young'), 'now()', 'videos'), obj(V('photo-object')))}
+INSERT INTO public.sa_critical_incidents (video_urls) VALUES (${arr([`http://127.0.0.1:54321/storage/v1/object/public/videos/${V('public-live')}`])});
+INSERT INTO public.sa_critical_incidents (video_urls, deleted_at) VALUES (${arr([V('bare-trashed')])}, now());
+INSERT INTO public.sa_critical_incidents (video_urls) VALUES (${arr([app(V('app-live'), 'videos')])});
+`
+const videoChecks = `
+${asService}
+DO $x$ DECLARE r text[]; BEGIN r := (SELECT coalesce(array_agg(name), ARRAY[]::text[]) FROM public.get_orphan_video_paths()); IF NOT (${sameSet('r', [V('unnamed')])}) THEN RAISE EXCEPTION 'video pre-filter: only the old video no incident names may be listed: %', r; END IF; END $x$;
+${assert(`(SELECT bool_and(size_bytes = 1000 AND folder = 'incidents') FROM public.get_orphan_video_paths(1))`, 'video pre-filter: size and folder')}
+${asPostgres}
+${claims(VIDEO_NAMED, [], 'video claim: a video an incident names was claimed', 'videos')}
+${claims([V('unnamed')], [V('unnamed')], 'video claim: an old video no incident names must be claimable', 'videos')}
+`
+const videoDenied = (who, label) => `${who}
+${refused('PERFORM * FROM public.get_orphan_video_paths(5);', '42501', `${label} video pre-filter`)}
+${asPostgres}`
+
 // ---- 9. claims taken before the migration ----------------------------------------------------------------------------------------------------------
 // The migration as one transaction (as it is applied), inside a subtransaction, so that "nothing changed" can be read afterwards.
 const tryMig = `DO $wrap$ BEGIN
@@ -444,6 +466,8 @@ export default {
     { name: 'query or fragment: retention mark stamps the rows', setup: queryMarkSetup, check: queryMarkChecks, expect: 'pass' },
     { name: 'bare video path: the claim keeps the object in photos and in videos', setup: clipSetup, check: clipChecks, expect: 'pass' },
     { name: 'bare video path: saving one that names a claimed photos object is refused EW410', setup: clipLateSetup, check: clipLateChecks, expect: 'pass' },
+    { name: 'videos: the pre-filter lists only an old video no incident names, and only that one can be claimed', setup: videoSetup, check: videoChecks, expect: 'pass' },
+    { name: 'videos: anon and a signed-in role cannot run the video pre-filter', check: `${videoDenied(asAuth(1), 'authenticated')}\n${videoDenied(asAnon, 'anon')}`, expect: 'pass' },
     { name: 'held claims: a claimed object that is still named makes the migration refuse, nothing changed', payload: `${PRED}\n${heldNamed}\n${tryMig}`, check: refusedUnchanged, expect: 'pass' },
     { name: 'held claims: an unnamed or absent claimed object does not stop the migration', payload: `${PRED}\n${heldUnnamed}\n${tryMig}`, check: appliedOverClaims, expect: 'pass' },
     { name: 're-apply is a no-op: the guard accepts this file own bodies and a switch turned off stays off', payload: `${NEW}\n${switchOff}\n${MIG}`, check: `${staysOff}\n${parityChecks}`, expect: 'pass' },
@@ -469,6 +493,7 @@ export default {
     PREDARM('retention eligible ignores a query or fragment', { setup: queryEligibleSetup, check: queryEligibleChecks, expectError: 'query retention:' }),
     PREDARM('retention mark ignores a query or fragment', { setup: queryMarkSetup, check: queryMarkChecks, expectError: 'query retention mark:' }),
     PREDARM('the photos object of a bare video path is claimed', { setup: clipSetup, check: clipChecks, expectError: 'bare video:' }),
+    PREDARM('there is no video pre-filter', { setup: videoSetup, check: videoChecks, expectError: 'get_orphan_video_paths() does not exist' }),
     { name: 'CONTROL the reference scan without the ? and # condition never reads the row', payload: `${PRED}\n${narrowFmt('s.ref', '$3', 'among')}`, setup: querySetup, check: queryClaimChecks, expectError: 'query claim:' },
     { name: 'CONTROL the retention foreign scan without the ? and # condition', payload: `${PRED}\n${narrowFmt('s.ref', '$2', 'foreign')}`, setup: queryEligibleSetup, check: queryEligibleChecks, expectError: 'query retention:' },
     { name: 'CONTROL the retention age scan without the ? and # condition', payload: `${PRED}\n${narrowed(rowMarks('u.photo_url'), 1, 'ages')}`, setup: queryEligibleSetup, check: queryEligibleChecks, expectError: 'query retention:' },

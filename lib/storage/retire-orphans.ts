@@ -20,11 +20,12 @@
 //   - CLAIM TIME (#1856): the claim RPC is timed (maxClaimMs) and capped by the database at CLAIM_TIMEOUT_MS; above CLAIM_SLOW_MS the cron
 //     reports the run as degraded.
 //
-// TWO PASSES share one run (one run id, one time budget, one failure-rate abort): the public `photos` bucket (pre-filter
+// THREE PASSES share one run (one run id, one time budget, one failure-rate abort): the public `photos` bucket (pre-filter
 // get_orphan_storage_paths, a thumbnail travels with its original) and the private `movement-documents` bucket (part A; pre-filter
 // get_orphan_movement_document_paths, no thumbnails). The movement-documents pass ALWAYS runs its pre-filter before it claims: the claim sees
 // only private references, while the pre-filter also protects a copied-but-not-yet-rewritten destination whose row still holds the legacy
-// URL (migration 20261019122100, "Orphans"). Candidates for a claim come from that pre-filter and nowhere else.
+// URL (migration 20261019122100, "Orphans"). Candidates for a claim come from that pre-filter and nowhere else. The third pass is the public
+// `videos` bucket (pre-filter get_orphan_video_paths, migration 20270314100000, no thumbnails).
 //
 // SWITCH (notification_registry 'admin' / ORPHAN_CLEANUP_KIND, read with readStorageSwitch): anything but 'on' removes nothing. The cron then
 // does a dry run (dryRunOrphanRetirement); retireNow (the Trash purge's immediate clean-up, at the end of this file) defers everything.
@@ -38,6 +39,8 @@ import { readStorageSwitch } from '@/lib/storage/storage-switch'
 type AdminClient = any
 
 export const ORPHAN_BUCKET = 'photos'
+export const VIDEOS_BUCKET = 'videos'
+const VIDEO_PREFILTER = 'get_orphan_video_paths'
 export const ORPHAN_CLEANUP_KIND = 'storage.orphan_cleanup'
 /** Media access log rows older than this are pruned by the nightly run. */
 export const ACCESS_LOG_KEEP_DAYS = 180
@@ -76,10 +79,11 @@ export interface RetirePass {
   thumbs: boolean
 }
 
-/** Order matters: photos first (the big one), then the small private bucket. */
+/** Order matters: photos first (the big one), then the two small buckets. */
 export const RETIRE_PASSES: readonly RetirePass[] = [
   { bucket: ORPHAN_BUCKET, prefilterRpc: 'get_orphan_storage_paths', thumbs: true },
   { bucket: MOVEMENT_DOCUMENTS_BUCKET, prefilterRpc: 'get_orphan_movement_document_paths', thumbs: false },
+  { bucket: VIDEOS_BUCKET, prefilterRpc: VIDEO_PREFILTER, thumbs: false },
 ]
 
 export interface BucketResult {
@@ -373,6 +377,8 @@ export async function dryRunOrphanRetirement(sb: AdminClient, passes: readonly R
   }
   for (const pass of passes) {
     const { data, error } = await sb.rpc(pass.prefilterRpc, { limit_n: 5000 })
+    // PGRST202: the database does not have the video pre-filter yet (the switch row is then missing too, so the run reports degraded).
+    if (error?.code === 'PGRST202' && pass.prefilterRpc === VIDEO_PREFILTER) continue
     if (error) throw new Error(`${pass.bucket === ORPHAN_BUCKET ? '' : `${pass.bucket} `}rpc: ${error.message}`)
     for (const r of (data ?? []) as OrphanRow[]) {
       const folder = logFolder(pass.bucket, r.name)
@@ -406,7 +412,7 @@ export interface MediaValue {
   bucket: MediaBucket
 }
 
-/** Counts of the DISTINCT PHOTO OBJECTS asked for (thumbnails are not counted unless a value names one): the three add up to that number. */
+/** Counts of the DISTINCT PHOTO AND VIDEO OBJECTS asked for (thumbnails are not counted unless a value names one): the three add up to that number. */
 export interface RetireNowResult {
   removed: number
   failed: number
@@ -417,8 +423,8 @@ export interface RetireNowResult {
 const trashLogFolder = (bucket: string, name: string) => `trash/${logFolder(bucket, name)}`
 
 /**
- * Remove, right away, the photos that rows just deleted for good were naming: the same claim -> remove -> finish protocol as the nightly run,
- * so a photo any other row still names stays. Photos bucket only. Never throws: the caller's delete has already happened.
+ * Remove, right away, the photos and videos that rows just deleted for good were naming: the same claim -> remove -> finish protocol as the
+ * nightly run, so an object any other row still names stays. Photos and videos buckets only. Never throws: the caller's delete has already happened.
  */
 export async function retireNow(
   sb: AdminClient,
@@ -428,23 +434,29 @@ export async function retireNow(
   const budgetMs = opts.budgetMs ?? PURGE_BUDGET_MS
   const now = opts.now ?? Date.now
   const startedAt = now()
-  const asked = [...new Set(refs.flatMap(({ value, bucket }) => {
+  const keys: Record<MediaBucket, Set<string>> = { photos: new Set(), videos: new Set() }
+  for (const { value, bucket } of refs) {
     const ref = parseMediaRef(value, bucket)
-    return ref?.bucket === ORPHAN_BUCKET ? [ref.key] : []
-  }))]
+    if (ref) keys[ref.bucket].add(ref.key)
+  }
+  const total = keys.photos.size + keys.videos.size
   let removed = 0
   let failed = 0
-  if (asked.length === 0) return { removed, failed, deferred: 0 }
-  const wanted = new Set(asked)
+  if (total === 0) return { removed, failed, deferred: 0 }
   const progress: Progress = { attempted: 0, failed: 0, deleted: 0, bytes: 0, failures: [], perFolder: new Map() }
 
   try {
     if ((await readStorageSwitch(sb, ORPHAN_CLEANUP_KIND)) === 'on') {
       const runId = opts.runId ?? crypto.randomUUID()
-      for (const batch of batchGroups(pairWithThumbs(asked), PURGE_CLAIM_BATCH)) {
+      // only photos have thumbnails
+      const jobs = [
+        ...batchGroups(pairWithThumbs([...keys.photos]), PURGE_CLAIM_BATCH).map((batch) => ({ bucket: ORPHAN_BUCKET as MediaBucket, batch })),
+        ...batchGroups([...keys.videos].map((k) => [k]), PURGE_CLAIM_BATCH).map((batch) => ({ bucket: VIDEOS_BUCKET as MediaBucket, batch })),
+      ]
+      for (const { bucket, batch } of jobs) {
         if (now() - startedAt >= budgetMs) break
         const { data: claimed, error } = await sb.rpc('storage_retire_claim', {
-          p_bucket: ORPHAN_BUCKET, p_names: batch, p_purpose: 'orphan', p_run_id: runId,
+          p_bucket: bucket, p_names: batch, p_purpose: 'orphan', p_run_id: runId,
         })
         if (error) {
           console.error('[storage] immediate photo removal: claim failed', { error })
@@ -452,9 +464,9 @@ export async function retireNow(
         }
         const got = ((claimed ?? []) as string[]).filter((n) => batch.includes(n))   // never remove a name the call did not ask about
         if (got.length === 0) continue
-        const mine = got.filter((n) => wanted.has(n))
+        const mine = got.filter((n) => keys[bucket].has(n))
         try {
-          const gone = await removeAndFinish(sb, ORPHAN_BUCKET, got, 'purge', new Map(), progress, trashLogFolder)
+          const gone = await removeAndFinish(sb, bucket, got, 'purge', new Map(), progress, trashLogFolder)
           const done = mine.filter((n) => gone.has(n)).length
           removed += done
           failed += mine.length - done
@@ -472,5 +484,5 @@ export async function retireNow(
   } catch (e) {
     console.error('[storage] immediate photo removal stopped', { error: e })
   }
-  return { removed, failed, deferred: asked.length - removed - failed }
+  return { removed, failed, deferred: total - removed - failed }
 }

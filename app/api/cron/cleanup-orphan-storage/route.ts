@@ -2,8 +2,8 @@
 //
 // Storage objects whose path no longer matches any photo_url / photo_urls /
 // attachment column in the DB, older than 8 days, are removed via the Storage
-// API (bucket `photos`, then the private `movement-documents` bucket: a second
-// pass of the same protocol with its own pre-filter, get_orphan_movement_document_paths) — but only after a durable claim (storage retirement protocol, migration
+// API (bucket `photos`, then the private `movement-documents` bucket and the `videos` bucket: further
+// passes of the same protocol with their own pre-filters, get_orphan_movement_document_paths and get_orphan_video_paths) — but only after a durable claim (storage retirement protocol, migration
 // 20261019121900): recovery sweep → get_orphan_storage_paths pre-filter → claim
 // (≤100 names per call, a thumbnail with its original) → remove the claimed
 // names → finish → log. Results are appended to public.storage_cleanup_log.

@@ -26,6 +26,7 @@ let storageRemoved: string[][] = []
 // finishes (default: all), and the cleanup log rows written.
 let switchReply: { data: unknown; error: unknown } = { data: { enabled: true }, error: null }
 let claimCalls: string[][] = []
+let claimBuckets: string[] = []
 let claimReply: (names: string[]) => { data: string[] | null; error: unknown } = (names) => ({ data: names.filter((n) => !n.endsWith('.thumb.jpg')), error: null })
 let finishCount: ((names: string[]) => number) | null = null
 let cleanupLog: unknown[] = []
@@ -60,7 +61,7 @@ let eqWrites: string[] = []
 //   - select().in(col, ids) returns ownerStub-driven rows (empty when ownerStub={}).
 const adminStub = {
   rpc: (fn: string, args: { p_actor: string; p_table: string; p_ids: string[]; p_names?: string[] }) => {
-    if (fn === 'storage_retire_claim') { claimCalls.push(args.p_names!); return claimReply(args.p_names!) }
+    if (fn === 'storage_retire_claim') { claimCalls.push(args.p_names!); claimBuckets.push((args as { p_bucket?: string }).p_bucket!); return claimReply(args.p_names!) }
     if (fn === 'storage_retire_finish') return { data: finishCount ? finishCount(args.p_names!) : args.p_names!.length, error: null }
     rpcCalls.push({ fn, args })
     return rpcReply ?? { data: { status: 'trashed', count: args.p_ids.length, ids: args.p_ids }, error: null }
@@ -287,6 +288,7 @@ beforeEach(() => {
   storageMode = 'ok'
   switchReply = { data: { enabled: true }, error: null }
   claimCalls = []
+  claimBuckets = []
   claimReply = (names) => ({ data: names.filter((n) => !n.endsWith('.thumb.jpg')), error: null })
   finishCount = null
   cleanupLog = []
@@ -1124,8 +1126,8 @@ describe('purge: photos are removed only through the retirement claim', () => {
     audited({ media_removed: 10, media_failed: 0, media_deferred: 15 })
   })
 
-  // Failure caught: a video (its column's bare names mean the videos bucket) is claimed as a photo, or a photo stored as an app link is skipped.
-  it('an incident purge asks only for its photos: app link and CCTV form yes, videos no', async () => {
+  // Failure caught: a video of a purged incident is never cleaned up, is claimed as a photo (or with thumbnail names), or a photo stored as an app link is skipped.
+  it('an incident purge claims its photos and, in the videos bucket, its videos', async () => {
     purgeTable = {
       c0: trashedRow(['/media/photos/incidents/u/p.jpg'], {
         video_urls: ['incidents/video/u/v.mp4', 'https://x.supabase.co/storage/v1/object/public/videos/incidents/video/u/w.mp4'],
@@ -1133,7 +1135,20 @@ describe('purge: photos are removed only through the retirement claim', () => {
       }),
     }
     expect(await purgeIncidents(['c0'])).toEqual({ ok: true, count: 1 })
-    expect(storageRemoved.flat()).toEqual(['incidents/u/p.jpg', 'incidents/cctv/u/f.jpg'])
-    audited({ media_removed: 2, media_failed: 0, media_deferred: 0 })
+    expect(storageRemoved).toEqual([['incidents/u/p.jpg', 'incidents/cctv/u/f.jpg'], ['incidents/video/u/v.mp4', 'incidents/video/u/w.mp4']])
+    expect(claimBuckets).toEqual(['photos', 'videos'])
+    expect(claimCalls[1]).toEqual(['incidents/video/u/v.mp4', 'incidents/video/u/w.mp4'])
+    audited({ media_removed: 4, media_failed: 0, media_deferred: 0 })
+    expect(cleanupLog).toContainEqual({ folder: 'trash/videos/incidents', deleted_count: 2, deleted_bytes: null })
+  })
+
+  // Failure caught: a video another incident still names is removed because the purge removes what it asked for, not what the claim returned.
+  it('a video the claim did not return stays and is deferred', async () => {
+    purgeTable = { c0: trashedRow([], { video_urls: ['incidents/video/u/v.mp4'] }) }
+    claimReply = () => ({ data: [], error: null })
+    expect(await purgeIncidents(['c0'])).toEqual({ ok: true, count: 1 })
+    expect(claimBuckets).toEqual(['videos'])
+    expect(storageRemoved).toEqual([])
+    audited({ media_removed: 0, media_failed: 0, media_deferred: 1 })
   })
 })

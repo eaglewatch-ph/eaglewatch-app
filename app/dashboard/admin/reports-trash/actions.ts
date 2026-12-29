@@ -266,8 +266,8 @@ async function purge(kind: Kind, ids: string[]): Promise<Result> {
   // One tail for the success path AND a stop part-way: rows an earlier chunk already hard-deleted are gone for good, so their media, the audit
   // row and the Trash revalidate must still happen (#2892).
   const finish = async (partial: boolean) => {
-    // The photos go through the storage retirement claim, so one that another row (live or in Trash) still names stays; whatever is not removed
-    // here is left to the nightly run. Never fails the purge. video_urls is read with the videos bucket as its default: videos are never removed.
+    // Photos and videos go through the storage retirement claim, so one that another row (live or in Trash) still names stays; whatever is not
+    // removed here is left to the nightly run. Never fails the purge. video_urls is read with the videos bucket as its default.
     const media = await retireNow(admin, deleted.flatMap((r) => (cfg.mediaCols as readonly string[]).flatMap((col) => {
       const bucket = col === 'video_urls' ? 'videos' as const : 'photos' as const
       return [r[col] as string | string[] | null].flat().map((value) => ({ value, bucket }))

@@ -12,6 +12,7 @@
 --      /media/photos/ and the paths cut before ? or #, raw and decoded. The 46 arms are byte-identical. It can only return LESS than before.
 --   3. storage_refs_among, selfie_retention_eligible (20261215100000) and selfie_retention_mark (20270128100300): the scan pre-filter also passes a
 --      reference holding ? or #.
+--      New: get_orphan_video_paths, the read-only pre-filter of the videos bucket (service_role only), so the clean-up also covers videos.
 --   4. The migration refuses, changing nothing, while a claim is open on an object that is now seen as referenced.
 --   5. The switch row ('admin', 'storage.orphan_cleanup') of the nightly clean-up job: seeded ON; a re-run keeps a switch that was turned off.
 --
@@ -57,6 +58,10 @@ BEGIN
         f.fn, (SELECT md5(prosrc) FROM pg_proc WHERE proname = f.fn AND pronamespace = 'public'::regnamespace);
     END IF;
   END LOOP;
+  -- new in this file: absent, or this file's own body (a re-run)
+  IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'get_orphan_video_paths' AND pronamespace = 'public'::regnamespace AND md5(prosrc) <> '5c072266cbda3fd26079ea9f48f721a1') THEN
+    RAISE EXCEPTION 'guard_media_link_cleanup: get_orphan_video_paths already exists with another body, nothing was touched';
+  END IF;
 END
 $guard_media_link_cleanup$;
 
@@ -216,6 +221,31 @@ $function$;
 
 REVOKE EXECUTE ON FUNCTION public.get_orphan_storage_paths(integer) FROM PUBLIC, anon, authenticated;
 GRANT  EXECUTE ON FUNCTION public.get_orphan_storage_paths(integer) TO service_role;
+
+-- ---- 2b. the videos bucket's read-only pre-filter -------------------------------------------------------------------------------------
+-- Objects of the bucket, older than 8 days, that no registry column references. The claim re-decides each one under its locks.
+CREATE OR REPLACE FUNCTION public.get_orphan_video_paths(limit_n integer DEFAULT 5000)
+ RETURNS TABLE(name text, size_bytes bigint, created_at timestamp with time zone, folder text)
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+  WITH cand AS (
+    SELECT o.name, (o.metadata->>'size')::bigint AS size_bytes, o.created_at
+      FROM storage.objects o
+     WHERE o.bucket_id = 'videos' AND o.metadata->>'size' IS NOT NULL AND o.created_at < now() - interval '8 days'
+  ), refd AS (
+    SELECT x AS name FROM public.storage_refs_among('videos', (SELECT coalesce(array_agg(c.name), ARRAY[]::text[]) FROM cand c)) AS x
+  )
+  SELECT c.name, c.size_bytes, c.created_at, split_part(c.name, '/', 1)
+    FROM cand c
+   WHERE NOT EXISTS (SELECT 1 FROM refd r WHERE r.name = c.name)
+   ORDER BY c.size_bytes DESC, c.name
+   LIMIT GREATEST(1, COALESCE(limit_n, 5000));
+$function$;
+
+REVOKE ALL ON FUNCTION public.get_orphan_video_paths(integer) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.get_orphan_video_paths(integer) TO service_role;
 
 -- ---- 3. the three scans that pre-filter references (bodies of 20261215100000 and 20270128100300, the condition widened) ------------
 CREATE OR REPLACE FUNCTION public.storage_refs_among(p_bucket text, p_names text[])
@@ -452,8 +482,8 @@ INSERT INTO public.notification_registry
   (source, key, label, description, topic, severity, action_required, enabled,
    channels, mandatory, audience, route_via_registry, added_on)
 VALUES
-  ('admin', 'storage.orphan_cleanup', 'Remove stored photos that no report uses',
-   'Nightly job that removes stored photo files no report uses any more. When this is off it removes nothing and only reports what it would remove. Sends no notifications.',
+  ('admin', 'storage.orphan_cleanup', 'Remove stored photos and videos that no report uses',
+   'Nightly job that removes stored photo and video files no report uses any more. When this is off it removes nothing and only reports what it would remove. Sends no notifications.',
    'Data & Storage', 'low', false, true, ARRAY['in_app']::text[], false, '[{"t":"owner"}]'::jsonb, false, '2026-12-28')
 ON CONFLICT (source, key) DO NOTHING;
 
@@ -467,7 +497,8 @@ DECLARE
   problems text[] := ARRAY[]::text[];
 BEGIN
   IF (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname IN
-        ('storage_ref_candidates', 'get_orphan_storage_paths', 'storage_refs_among', 'selfie_retention_eligible', 'selfie_retention_mark')) <> 5 THEN
+        ('storage_ref_candidates', 'get_orphan_storage_paths', 'storage_refs_among', 'selfie_retention_eligible', 'selfie_retention_mark',
+         'get_orphan_video_paths')) <> 6 THEN
     problems := problems || 'a rewritten function has more than one overload'::text;
   END IF;
   IF (SELECT md5(prosrc) FROM pg_proc WHERE oid = v_cand) <> 'f16a15dd093e26f4ce2619f3b3c1188e' THEN
@@ -488,6 +519,7 @@ BEGIN
     ('public.storage_refs_among(text,text[])'::regprocedure, 's', 'a7003d149947bb8f8a8d8bb63956bb2c'),
     ('public.selfie_retention_eligible(text[],timestamptz)'::regprocedure, 's', '3686b7e5043a80818434431225400007'),
     ('public.selfie_retention_mark(uuid)'::regprocedure, 'v', 'a8d46fb9d32fbd72c6bbcdb7563acc71')
+  , ('public.get_orphan_video_paths(integer)'::regprocedure, 's', '5c072266cbda3fd26079ea9f48f721a1')
   ) AS t(o, vol, want_md5) LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = f.o AND p.prosecdef AND p.provolatile::text = f.vol AND p.proconfig = ARRAY['search_path=public, pg_temp']) THEN
       problems := problems || (f.o::text || ' does not have its volatility, SECURITY DEFINER and search_path=public, pg_temp')::text;
@@ -497,7 +529,8 @@ BEGIN
     END IF;
   END LOOP;
   FOREACH v_fn IN ARRAY ARRAY[v_cand, v_orphan, 'public.storage_refs_among(text,text[])'::regprocedure,
-      'public.selfie_retention_eligible(text[],timestamptz)'::regprocedure, 'public.selfie_retention_mark(uuid)'::regprocedure] LOOP
+      'public.selfie_retention_eligible(text[],timestamptz)'::regprocedure, 'public.selfie_retention_mark(uuid)'::regprocedure,
+      'public.get_orphan_video_paths(integer)'::regprocedure] LOOP
     IF NOT has_function_privilege('service_role', v_fn, 'EXECUTE') OR has_function_privilege('anon', v_fn, 'EXECUTE') OR has_function_privilege('authenticated', v_fn, 'EXECUTE')
        OR EXISTS (SELECT 1 FROM pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) x
                    WHERE p.oid = v_fn AND x.privilege_type = 'EXECUTE' AND x.grantee NOT IN (p.proowner, 'service_role'::regrole)) THEN

@@ -1,6 +1,7 @@
 // lib/critical-incidents/filing-role.ts
 // Who may FILE a Critical Incident. Client-safe (no server imports) so the list
 // page, the /new page and gateCiFiling share one rule.
+// The table's INSERT policy holds the same rule (migration 20270319100100): change both together.
 import { isAdminRole } from '@/lib/roles'
 
 export const CI_FILING_DENIED = 'Only Security Assistants and admins can file a Critical Incident.'

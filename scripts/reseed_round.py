@@ -517,6 +517,8 @@ def main() -> int:
             for step, suffix in (("apply", "apply"), ("confirm", "dryrun-post"),
                                  ("backfill", "backfill"))}
     runner_cmd = [sys.executable, "-u", str(SCRIPTS / rname), "--sheet", str(sheet)]
+    if args.report_dir:  # the runner saves the held-back rows where the round's report goes (#503)
+        runner_cmd += ["--report-dir", str(logs["apply"].parent)]
     code, lines = run_round(run_logged, runner_cmd, ["node", str(BACKFILL), "--confirm"], logs,
                             args.accept_run)
 

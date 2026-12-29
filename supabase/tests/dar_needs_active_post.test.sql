@@ -17,10 +17,19 @@ alter table public.profiles drop constraint if exists profiles_elevated_implies_
 update public.profiles set roles = array['admin'], status = 'active' where id = pg_temp.u(1);
 insert into public.clients (id, name) values (pg_temp.u(2), 'pgTAP DNP client');
 
--- sites 10-13 DAR off, 14-23 DAR on (an INSERT is not checked: a new site cannot have posts yet)
-insert into public.detachments (id, name, area, city, client_id, start_date, status, is_dar_enabled)
-select pg_temp.u(n), 'pgTAP DNP site ' || n, 'NCR', 'Pgtap City', pg_temp.u(2), '2025-01-01', 'operational', n >= 14
-  from generate_series(10, 23) n;
+create function pg_temp.site(n int, p_dar boolean) returns void language sql as $$
+  insert into public.detachments (id, name, area, city, client_id, start_date, status, is_dar_enabled)
+  values (pg_temp.u(n), 'pgTAP DNP site ' || n, 'NCR', 'Pgtap City', pg_temp.u(2), '2025-01-01', 'operational', p_dar) $$;
+
+-- site 14 is a site from before the rule (DAR on, no post): the insert check is off for that one row
+alter table public.detachments disable trigger zz_detachments_dar_needs_post_ins_trg;
+select pg_temp.site(14, true);
+set constraints all immediate; -- ALTER TABLE refuses while other deferred triggers are pending on the table
+set constraints all deferred;
+alter table public.detachments enable trigger zz_detachments_dar_needs_post_ins_trg;
+
+-- sites 10-13 DAR off, 15-23 DAR on with their posts added below, in the same transaction
+select pg_temp.site(n, n >= 14) from generate_series(10, 23) n where n <> 14;
 
 -- post id = site number * 10 + k (also its display_order, which is unique per site)
 create function pg_temp.post(p_site int, p_k int, p_active boolean default true) returns void language sql as $$
@@ -33,6 +42,17 @@ select pg_temp.post(n, 1) from generate_series(15, 17) n;
 select pg_temp.post(18, 1), pg_temp.post(18, 2);
 select pg_temp.post(n, 1) from generate_series(19, 23) n;
 
+set constraints all immediate;
+
+-- ===== a new site ===========================================================================================================
+set constraints all deferred;
+-- catches: a site created with DAR on and nobody able to file its hours
+select throws_ok($$ select pg_temp.site(24, true); set constraints all immediate $$, 'P0001', :'off_msg', 'insert with DAR on and no post is refused at commit');
+-- catches: a site and its first post no longer being creatable together
+select lives_ok($$ select pg_temp.site(25, true); select pg_temp.post(25, 1); set constraints all immediate $$, 'insert with DAR on plus its first post in one transaction');
+set constraints all deferred;
+-- catches: the insert check reaching sites that do not file DARs
+select lives_ok($$ select pg_temp.site(26, false); set constraints all immediate $$, 'insert with DAR off is not checked');
 set constraints all immediate;
 
 -- ===== switching DAR on / giving it a start date ==============================================================================

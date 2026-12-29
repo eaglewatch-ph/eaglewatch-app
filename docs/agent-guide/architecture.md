@@ -247,8 +247,10 @@ don't read raw. Status precedence lives in `deriveStatus`
 `detachments.is_dar_enabled`. → skill `eaglewatch-dar`.
 
 - A site with DAR on keeps at least one active post (20270317100000): `detachments_dar_needs_post_trg` refuses switching DAR
-  on, or a start date, with none; the deferred `zz_detachment_posts_keep_one_for_dar_trg` / `_del_trg` refuse removing the last
-  one. Fixtures and clean-ups: delete the site (posts cascade) or turn DAR off before deleting its posts.
+  on, or a start date, with none; the deferred `zz_detachments_dar_needs_post_ins_trg` refuses a new site with DAR on and no
+  post at commit; the deferred `zz_detachment_posts_keep_one_for_dar_trg` / `_del_trg` refuse removing the last one. Fixtures:
+  insert the site and its posts in one transaction, or insert with DAR off and switch it on after the posts. Clean-ups:
+  delete the site (posts cascade) or turn DAR off before deleting its posts.
 
 <a id="a14"></a>
 

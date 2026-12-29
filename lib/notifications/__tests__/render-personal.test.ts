@@ -328,11 +328,11 @@ describe('personalNotifHref / renderPersonalNotif — seven_day.* notices', () =
     const p = { client_kind: 'mcdonalds', duty_id: DUTY, guard_name: 'Sample, Guard A', day_count: 4, guard_count: 3, guards, submitted_by_name: 'Sample, SA', sa_id: SA }
     expect(renderPersonalNotif('seven_day.submitted', p, NO_JOINS)).toEqual({
       title: '3 guards waiting for 7th-day duty approval',
-      body: 'Sample, SA: Sample, Guard A, Sample, Guard B and 1 more. 4 days in all.',
+      body: 'Sent by Sample, SA. Guards: Sample, Guard A; Sample, Guard B; and 1 more. 4 days in all.',
     })
     expect(renderPersonalNotif('seven_day.resubmitted', { ...p, guard_count: 2, guards: guards.slice(0, 2), submitted_by_name: null, day_count: 2 }, NO_JOINS)).toEqual({
       title: '2 returned 7th-day duty reasons sent again',
-      body: 'Sample, Guard A and Sample, Guard B. 2 days in all.',
+      body: 'Guards: Sample, Guard A; Sample, Guard B. 2 days in all.',
     })
     const approvals = '/dashboard/reports/securityassistant/seven-day-approvals'
     expect(personalNotifHref('seven_day.submitted', p, null, null, true)).toBe(`${approvals}?sa=${SA}`)

@@ -48,14 +48,14 @@ function daysText(p: Payload): string {
 /** How many guards one waiting-for-approval notice is about (seven_day_deliver_group counts them); 0 for a payload written before it did. */
 const guardCount = (p: Payload): number => num(p.guard_count)
 
-/** "<submitter>: <name>, <name> and N more. D days in all." for one notice about several guards. */
+/** "Sent by <submitter>. Guards: <name>; <name>; and N more. D days in all." for one notice about several guards (names are stored "Last, First", so semicolons part them). */
 function severalGuardsBody(p: Payload): string {
   const guards = Array.isArray(p.guards) ? (p.guards as Payload[]) : []
   const names = guards.map((g) => str(g.name)).filter((n): n is string => !!n).slice(0, 2)
   const more = guardCount(p) - names.length
-  const list = !names.length ? '' : more > 0 ? `${names.join(', ')} and ${more} more. ` : `${names.join(' and ')}. `
+  const list = names.length ? `Guards: ${names.join('; ')}${more > 0 ? `; and ${more} more` : ''}. ` : ''
   const by = str(p.submitted_by_name)
-  return `${by ? `${by}: ` : ''}${list}${daysText(p)} in all.`
+  return `${by ? `Sent by ${by}. ` : ''}${list}${daysText(p)} in all.`
 }
 
 /** Short plain-English title and body for a 7th-day duty notice. An unknown event is a neutral card, never a throw. */

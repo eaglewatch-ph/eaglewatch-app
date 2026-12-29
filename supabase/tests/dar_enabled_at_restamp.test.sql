@@ -31,8 +31,10 @@ values
   ('d7d7d7d7-0000-4000-8000-000000000004', 'pgTAP RS 04 metrics', 'NCR', 'Pgtap City', 'c7c7c7c7-0000-4000-8000-000000000001', '2025-01-01', true,  'operational', '2026-03-01T23:30:00Z', null),
   ('d7d7d7d7-0000-4000-8000-000000000005', 'pgTAP RS 05 legacy',  'NCR', 'Pgtap City', 'c7c7c7c7-0000-4000-8000-000000000001', '2025-01-01', true,  'operational', null, null);
 
+-- site 01 needs a post: DAR cannot be switched on without one (20270317100000)
 insert into public.detachment_posts (id, detachment_id, post_code, post_name, is_active, created_at)
-values ('f7f7f7f7-0000-4000-8000-000000000004', 'd7d7d7d7-0000-4000-8000-000000000004', 'P1', 'Post 1', true, '2020-01-01T00:00:00Z');
+values ('f7f7f7f7-0000-4000-8000-000000000001', 'd7d7d7d7-0000-4000-8000-000000000001', 'P1', 'Post 1', true, '2020-01-01T00:00:00Z'),
+       ('f7f7f7f7-0000-4000-8000-000000000004', 'd7d7d7d7-0000-4000-8000-000000000004', 'P1', 'Post 1', true, '2020-01-01T00:00:00Z');
 
 -- empty proposals: no items, so the gates pass and only the status flip and the DAR branch run
 insert into public.detachment_post_proposals (id, detachment_id, status, proposed_by, submitted_at) values

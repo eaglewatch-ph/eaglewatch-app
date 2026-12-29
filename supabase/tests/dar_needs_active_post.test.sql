@@ -22,10 +22,10 @@ insert into public.detachments (id, name, area, city, client_id, start_date, sta
 select pg_temp.u(n), 'pgTAP DNP site ' || n, 'NCR', 'Pgtap City', pg_temp.u(2), '2025-01-01', 'operational', n >= 14
   from generate_series(10, 23) n;
 
--- post id = site number * 10 + k
+-- post id = site number * 10 + k (also its display_order, which is unique per site)
 create function pg_temp.post(p_site int, p_k int, p_active boolean default true) returns void language sql as $$
-  insert into public.detachment_posts (id, detachment_id, post_code, post_name, is_active)
-  values (pg_temp.u(p_site * 10 + p_k), pg_temp.u(p_site), 'P' || p_site || '-' || p_k, 'Post', p_active) $$;
+  insert into public.detachment_posts (id, detachment_id, post_code, post_name, display_order, is_active)
+  values (pg_temp.u(p_site * 10 + p_k), pg_temp.u(p_site), 'P' || p_site || '-' || p_k, 'Post', p_site * 10 + p_k, p_active) $$;
 select pg_temp.post(11, 1, false);
 select pg_temp.post(12, 1);
 select pg_temp.post(13, 1), pg_temp.post(13, 2);
@@ -65,7 +65,7 @@ select throws_ok(pg_temp.deactivate(182), 'P0001', :'on_msg', 'the remaining one
 set constraints all deferred;
 -- catches: replacing the only post being refused because the deactivate came first
 select lives_ok(format($$ update public.detachment_posts set is_active = false where id = %L;
-  insert into public.detachment_posts (detachment_id, post_code, post_name) values (%L, 'P19-2', 'New post');
+  insert into public.detachment_posts (detachment_id, post_code, post_name, display_order) values (%L, 'P19-2', 'New post', 999);
   set constraints all immediate $$, pg_temp.u(191), pg_temp.u(19)), 'deactivate the last post and add another in one transaction');
 set constraints all deferred;
 -- catches: a merge of a DAR site (every post moved off, then the site deleted) being refused

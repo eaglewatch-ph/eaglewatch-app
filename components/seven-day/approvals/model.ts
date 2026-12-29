@@ -6,7 +6,7 @@ import { APPROVAL_CLIENTS } from '@/lib/seven-day/approvals'
 import { reasonsOf, waitingSinceOf, type CaseStatus, type OverviewCase } from '@/lib/seven-day/overview'
 import { REASON_PRESET_LABELS } from '@/lib/seven-day/presets'
 import type { SummaryRef } from '@/lib/seven-day/summary'
-import type { SevenDayClientKind, SevenDayDay, SevenDayGroup } from '@/lib/seven-day/types'
+import { SEVEN_DAY_MAX_BULK_CASES, type SevenDayClientKind, type SevenDayDay, type SevenDayGroup } from '@/lib/seven-day/types'
 
 export type ApprovalView = CaseStatus
 
@@ -140,4 +140,43 @@ export function selectedCases(rows: readonly WaitingRow[], ticks: Ticks, viewerI
     if (days.length) items.set(row.caseKey, { caseKey: row.caseKey, guardName: guardLabel(row.group), client: row.group.client_kind, days })
   }
   return [...items.values()]
+}
+
+export type SaTick = {
+  state: boolean | 'indeterminate'
+  /** What a click ticks, in the order shown. Empty = the click unticks `days`. */
+  add: SevenDayDay[]
+  /** Every day of this SA that can be ticked. */
+  days: SevenDayDay[]
+  /** The bulk limit is reached and leaves cases of this SA unticked. */
+  limited: boolean
+}
+
+/**
+ * An SA heading's "Tick all". `rows` are that SA's rows on screen, `selection` everything ticked on screen (it counts
+ * against the limit). Null = fewer than two cases there can be ticked.
+ */
+export function saTick(rows: readonly WaitingRow[], selection: readonly BulkItem[], ticks: Ticks, viewerId: string, excluded: ReadonlySet<string>): SaTick | null {
+  const cases = rows.flatMap((row) => {
+    if (excluded.has(row.caseKey) || row.days.length > MAX_DAYS_PER_WRITE) return []
+    const days = decidableDays(row.days, viewerId)
+    return days.length ? [{ caseKey: row.caseKey, days }] : []
+  })
+  if (cases.length < 2) return null
+  const taken = new Set(selection.map((item) => item.caseKey))
+  const limited = taken.size >= SEVEN_DAY_MAX_BULK_CASES && cases.some((c) => !taken.has(c.caseKey))
+  const add: SevenDayDay[] = []
+  for (const c of cases) {
+    const missing = c.days.filter((d) => ticks.get(d.id) !== d.version)
+    if (!missing.length) continue
+    // A case already partly ticked is already in the count.
+    if (!taken.has(c.caseKey)) {
+      if (taken.size >= SEVEN_DAY_MAX_BULK_CASES) continue
+      taken.add(c.caseKey)
+    }
+    add.push(...missing)
+  }
+  const days = cases.flatMap((c) => c.days)
+  const ticked = tickedDays(days, ticks).length
+  return { state: ticked === 0 ? false : ticked === days.length ? true : 'indeterminate', add, days, limited }
 }

@@ -132,6 +132,43 @@ describe('what a bulk approve sends', () => {
   })
 })
 
+describe("an SA's \"Tick all\"", () => {
+  const tickAll = (sa: { name: string }) => screen.getByRole('checkbox', { name: `Tick all cases of ${sa.name}` })
+  const two = (first: string, second: string, over: Partial<SevenDayDay> = {}) => [day(first, over), day(second, { ...over, work_date: '2026-10-08', day_number: 8 })]
+
+  // It must not reach another SA's case, the viewer's own reason, or a case set aside under "Choose days".
+  it("sends exactly that SA's visible cases", async () => {
+    const own = { ...SUB, id: 's2', submitted_by_login: ME }
+    render(view({ list: listOf([
+      alpha(),
+      group('Bravo', two('b1', 'b2')),
+      group('Echo', [day('e', { current_submission: own })]),
+      group('Foxtrot', [day('f1'), day('f2', { work_date: '2026-10-08', day_number: 8, current_submission: own })]),
+      group('Golf', [day('g', { detachment_id: 'det2' })]),
+    ]) }))
+    fireEvent.click(within(rowOf('Bravo')).getByRole('button', { name: 'Choose days' }))
+    fireEvent.click(tickAll(ANA))
+    expect(tickAll(ANA)).toBeChecked()
+    openBulk()
+    await confirm()
+    await waitFor(() => expect(m.approve).toHaveBeenCalledWith([{ ids: ['a'], versions: [3] }, { ids: ['f1'], versions: [3] }]))
+  })
+
+  // Past the most one approval takes, the bulk button is off and the approver has to untick cases one by one.
+  it('stops at 50 cases across SAs, and unticks on the next click', () => {
+    const many = (prefix: string, n: number, over: Partial<SevenDayDay> = {}) =>
+      Array.from({ length: n }, (_, i) => group(`${prefix}${String(i).padStart(2, '0')}`, [day(`${prefix}${i}`, over)]))
+    render(view({ list: listOf([...many('Ana', 51), ...many('Ben', 2, { detachment_id: 'det2' })]) }))
+    fireEvent.click(tickAll(ANA))
+    expect(bar()).toHaveTextContent('50 cases, 50 days selected')
+    expect(tickAll(ANA)).toBePartiallyChecked()
+    expect(tickAll(BEN)).toBeDisabled()
+    expect(screen.getAllByText(/50 cases ticked, the most one approval takes/)).toHaveLength(2)
+    fireEvent.click(tickAll(ANA))
+    expect(bar()).not.toBeInTheDocument()
+  })
+})
+
 describe('a case shown under two SAs with "Choose days" open', () => {
   const choose = () => fireEvent.click(within(rows()[0]).getByRole('button', { name: 'Choose days' }))
   const sa = (id: string) => fireEvent.change(screen.getByLabelText('Security Assistant'), { target: { value: id } })

@@ -8,7 +8,8 @@ import { addDaysPHT, formatShortDatePHT } from '@/lib/datetime/pht'
  *
  *  - `rested`      a filed day_off / leave row, or an acknowledged leave movement.
  *  - `unknown`     the day predates the site's `dtr_filing_start_date`: no system was there to record anything.
- *  - `absent`      that day is filed absent. Never called a day off.
+ *  - `absent`      that day is filed absent. Never called a day off; the wording leaves the absence out, because it may be
+ *                  filed at a site the reader has no access to.
  *  - `after_break` no duty in the six days before it: a first duty, or a break of 7+ days.
  *  - `filing_gap`  a blank day within a week of the last duty, with no duty at any site: a day off that was not filed.
  *
@@ -39,7 +40,7 @@ export function streakStartCaveat(
   dayBefore: string,
 ): string | null {
   if (evidence === 'filing_gap') return `no duty ${formatShortDatePHT(dayBefore)} (day off, not filed)`
-  if (evidence === 'absent') return `absent ${formatShortDatePHT(dayBefore)}`
+  if (evidence === 'absent') return `no duty ${formatShortDatePHT(dayBefore)}`
   if (evidence === 'after_break') return 'first duty in over a week'
   if (evidence === 'unknown') return 'start unverified'
   return null

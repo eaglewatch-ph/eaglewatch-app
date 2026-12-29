@@ -228,8 +228,12 @@ export default async function DutyPatternPanel({
 
   // Days off nobody filed, inside the window. A failed leave read would turn leave days into them, so it adds none
   // (a failed duty-dates read leaves no dates, so none either).
+  // Below the admin tier, only breaks between two duties the viewer can read themselves: any other break would tell
+  // them when the guard was on duty (or filed something) at another site.
   if (!leaveRes.error) {
-    for (const date of unfiledDaysOff(dutyDates, new Set(allDays.map((d) => d.work_date)), isOnLeave)) {
+    const ownDates = new Set(rows.map((r) => r.work_date))
+    const mayUse = (date: string) => isAdmin || ownDates.has(date)
+    for (const date of unfiledDaysOff(dutyDates, new Set(allDays.map((d) => d.work_date)), isOnLeave, mayUse)) {
       if (date < startStr || date > endStr) continue
       view.push({
         workDate: date,

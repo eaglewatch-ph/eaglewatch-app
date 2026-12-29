@@ -56,6 +56,7 @@ function textOf(node: unknown): string {
   return textOf((node as ReactElement<{ children?: unknown }>).props?.children)
 }
 
+const UNFILED = 'No duty (day off, not filed)'
 const A = 'det-A'
 const B = 'det-B'
 // In-scope (site A) day rows the session client returns after RLS; the guard also worked at site B on 2026-10-05,
@@ -85,8 +86,8 @@ const streakRows = [
   { work_date: '2026-10-10', duty_streak_days: 6, off_streak_days: null },
 ]
 
-async function render() {
-  const tree = await DutyPatternPanel({ guardId: 'g1', focusDate: '2026-10-07' })
+async function render(isAdmin = false) {
+  const tree = await DutyPatternPanel({ guardId: 'g1', focusDate: '2026-10-07', isAdmin })
   const el = findElement(tree, DutyPatternClient)
   expect(el).not.toBeNull()
   return { tree, rows: (el!.props as { rows: DutyPatternRow[] }).rows }
@@ -118,9 +119,21 @@ describe('DutyPatternPanel row scope', () => {
   it('adds an unfiled day off only for dates with no row at any site', async () => {
     const blank = ['2026-10-06', '2026-10-08', '2026-10-09']
     state.admin = client({ dtr_entries: adminTables.dtr_entries!.filter((r) => !blank.includes((r as { work_date: string }).work_date)) }, state.adminReads, streakRows, state.adminRpcArgs)
-    const { rows } = await render()
-    expect(rows.filter((r) => r.statusLabel === 'No duty (day off, not filed)').map((r) => r.workDate)).toEqual(['2026-10-09', '2026-10-08', '2026-10-06'])
+    const { rows } = await render(true)
+    expect(rows.filter((r) => r.statusLabel === UNFILED).map((r) => r.workDate)).toEqual(['2026-10-09', '2026-10-08', '2026-10-06'])
     expect(rows.some((r) => r.workDate === '2026-10-05')).toBe(false)
+    // Below the admin tier the same break starts at a duty of site B, so describing it would give that duty away.
+    expect((await render()).rows.some((r) => r.statusLabel === UNFILED)).toBe(false)
+  })
+
+  // Failure caught: a viewer below the admin tier told about a break that holds another site's record, or not told about their own site's.
+  it('below the admin tier, lists a break only between two duties of the viewer own sites with nothing filed elsewhere in it', async () => {
+    const own = (d: string) => ({ ...(sessionTables.dtr_entries![0] as object), work_date: d })
+    state.session = client({ ...sessionTables, guard_movement_reports: [], dtr_entries: ['2026-10-10', '2026-10-07', '2026-10-05'].map(own) }, state.sessionReads)
+    const present = ['2026-10-05', '2026-10-07', '2026-10-10'].map((d) => ({ work_date: d, status: 'present' }))
+    state.admin = client({ dtr_entries: [...present, { work_date: '2026-10-08', status: 'absent' }] }, state.adminReads, streakRows, state.adminRpcArgs)
+    const { rows } = await render()
+    expect(rows.filter((r) => r.statusLabel === UNFILED).map((r) => r.workDate)).toEqual(['2026-10-06'])
   })
 
   it('only in-scope rendered rows are tinted by the streak output, and the streak numbers still count other sites', async () => {

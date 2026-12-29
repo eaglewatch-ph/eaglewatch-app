@@ -44,16 +44,22 @@ const MAX_UNFILED_GAP = 6
  *
  * @param dutyDates every `present` work_date of the guard at any site, ASCENDING.
  * @param rowDates every work_date that has a dtr row of any status at any site.
+ * @param mayUse row scope: whether the viewer may read the record on that date. A break that uses any other record is left out.
  */
 export function unfiledDaysOff(
   dutyDates: readonly string[],
   rowDates: ReadonlySet<string>,
   onLeave: (date: string) => boolean,
+  mayUse: (date: string) => boolean = () => true,
 ): string[] {
   const out: string[] = []
   for (let i = 1; i < dutyDates.length; i++) {
     const gap = diffDaysPHT(dutyDates[i - 1]!, dutyDates[i]!) - 1
     if (gap < 1 || gap > MAX_UNFILED_GAP) continue
+    // Row scope: a break is described only when the viewer may read every record it is worked out from.
+    const used = [dutyDates[i - 1]!, dutyDates[i]!]
+    for (let iso = addUtcDay(dutyDates[i - 1]!); iso < dutyDates[i]!; iso = addUtcDay(iso)) if (rowDates.has(iso)) used.push(iso)
+    if (!used.every(mayUse)) continue
     for (let iso = addUtcDay(dutyDates[i - 1]!); iso < dutyDates[i]!; iso = addUtcDay(iso)) {
       if (!rowDates.has(iso) && !onLeave(iso)) out.push(iso)
     }

@@ -25,7 +25,7 @@ describe('streakStartCaveat', () => {
   })
   // Owner decision: a day filed absent is never called a day off.
   it('calls a filed absence an absence', () => {
-    expect(streakStartCaveat('absent', '2026-12-09')).toBe('absent Dec 9')
+    expect(streakStartCaveat('absent', '2026-12-09')).toBe('no duty Dec 9')
   })
   it('does not call a long break one day off', () => {
     expect(streakStartCaveat('after_break', '2026-12-09')).toBe('first duty in over a week')

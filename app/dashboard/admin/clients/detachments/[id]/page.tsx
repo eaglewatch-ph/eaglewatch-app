@@ -420,13 +420,13 @@ export default async function EditDetachmentPage({
   // Drift status is computed for EVERY admin (independent of edit permission) so a
   // read-only admin never sees a false "in sync" on a drifting store. Only the
   // resolve banner (the interactive part) is gated on canResolveDrift.
-  const driftWin = expectedShiftWindows(det, detIdofs)
+  const driftWin = expectedShiftWindows(det, detIdofs, { date: todayISO })
   const comparable =
     (driftWin.ds.source === 'explicit' && driftWin.ds.idofHours != null) ||
     (driftWin.ns.source === 'explicit' && driftWin.ns.idofHours != null)
   const anyDrift = driftForShift(driftWin.ds) || driftForShift(driftWin.ns)
   const driftingStores = canResolveDrift && anyDrift
-    ? collectDriftingStores([det], new Map([[id, detIdofs]]))
+    ? collectDriftingStores([det], new Map([[id, detIdofs]]), { date: todayISO })
     : []
   const driftInSync = comparable && !anyDrift
   const reconciled = reconciledLabels(det.drift_reconciled_at, reconciledByName)

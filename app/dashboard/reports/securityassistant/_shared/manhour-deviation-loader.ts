@@ -352,8 +352,8 @@ export async function loadManhourDeviationData(p: ManhourDeviationLoadParams): P
       // Active-only gate: matches the masterlist column, anomaly, and digest scope —
       // terminated/inactive detachments always yield 'none' (stale window is unactionable).
       // Path 3a: idofByDet was built from .eq('post_type','permanent') but
-      // driftSummary → idofRowsForShift internally re-filters to increase+permanent
-      // + date-effective, converging to the same result as loadDetachmentDrift.
+      // driftSummary → idofRowsForShift re-filters to permanent + date-effective and
+      // nets the decreases, converging to the same result as loadDetachmentDrift.
       const detDriftInput = {
         duty_ds_start: det.duty_ds_start,
         duty_ds_end:   det.duty_ds_end,

@@ -83,6 +83,9 @@ type Props = {
   // viewerIsAdmin is the admin tier (isAdminRole), not supervisor — controls
   // whether EditShiftTimesModal short-circuits the proof-photo flow.
   viewerIsAdmin?: boolean
+  /** Admin tier with the Clients section. Only then does the closed-store note link to the client pages: their layout
+   *  sends everyone else to the dashboard. */
+  canOpenClients?: boolean
   userId?: string
   /** When true, render the opt-in "Drift" column in the deviation table
    *  (admin-only; must never be passed to the SA / supervisor callers). */
@@ -168,6 +171,7 @@ export default function ManhoursDeviationView({
   allDetachments,
   isAdmin,
   viewerIsAdmin = false,
+  canOpenClients = false,
   userId = '',
   showDrift = false,
   canResolveDrift = false,
@@ -351,7 +355,7 @@ export default function ManhoursDeviationView({
             {closedStoresWithIdofHours.map((s, i) => (
               <Fragment key={s.id}>
                 {i > 0 && ', '}
-                {viewerIsAdmin ? (
+                {canOpenClients ? (
                   // tap-ok: inline prose link mid-sentence
                   <Link href={`/dashboard/admin/clients/detachments/${s.id}?tab=manhours`} className="font-medium underline">{s.name}</Link>
                 ) : (
@@ -360,7 +364,7 @@ export default function ManhoursDeviationView({
               </Fragment>
             ))}
             .{' '}
-            {viewerIsAdmin
+            {canOpenClients
               ? 'Correct the IDOF dates, or reopen the store if it is running again.'
               : 'Ask the office to correct the IDOF dates, or to reopen the store if it is running again.'}
           </div>

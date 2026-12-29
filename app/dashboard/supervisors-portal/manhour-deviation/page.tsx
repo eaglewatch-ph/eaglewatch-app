@@ -5,7 +5,7 @@ import ManhoursDeviationView from '@/components/reports/ManhoursDeviationView'
 import { Skeleton } from '@/components/ui/skeleton'
 import { computeDeviationBlocks } from '@/lib/deviations/compute-blocks'
 import EmptyState from '@/components/supervisors-portal/EmptyState'
-import { getAdminAccess, canEditSection } from '@/lib/admin-rbac/access'
+import { getAdminAccess, canEditSection, canViewSection } from '@/lib/admin-rbac/access'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 
 export const metadata = { title: 'Manhour Deviation' }
@@ -106,7 +106,7 @@ async function DeviationContent({
       allDetachments={allDetachments}
       saBucketsError={saBucketsError}
       isAdmin={isAdmin}
-      viewerIsAdmin={isAdmin}
+      canOpenClients={isAdmin && canViewSection(sectionAccess, 'clients')}
       canEditTimes={canEditMasterLists}
       today={getRequestTodayPHT()}
     />

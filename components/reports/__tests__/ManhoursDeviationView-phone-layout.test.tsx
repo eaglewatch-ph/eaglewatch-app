@@ -66,12 +66,12 @@ describe('<ManhoursDeviationView> breakdown', () => {
     expect([...total.querySelectorAll('td')].slice(-3).map((c) => c.textContent)).toEqual(['60.0', '4.0', '8.0'])
   })
 
-  it('tells only an admin viewer to open a closed store; everyone else is told to ask the office', () => {
-    const note = (viewerIsAdmin: boolean) => {
+  it('links a closed store only for a viewer who can open Clients; anyone else, admins too, is told to ask the office', () => {
+    const note = (canOpenClients: boolean) => {
       const r = render(
         <ManhoursDeviationView
           blocks={BLOCKS} periods={[]} periodStart="2026-10-01" periodEnd="2026-10-15" detFilter="" shiftFilter=""
-          allDetachments={[]} isAdmin viewerIsAdmin={viewerIsAdmin} userId="u1" today="2026-10-07" countedThrough="2026-10-06"
+          allDetachments={[]} isAdmin viewerIsAdmin canOpenClients={canOpenClients} userId="u1" today="2026-10-07" countedThrough="2026-10-06"
           closedStoresWithIdofHours={[{ id: 'x', name: 'Xray' }]}
         />,
       )

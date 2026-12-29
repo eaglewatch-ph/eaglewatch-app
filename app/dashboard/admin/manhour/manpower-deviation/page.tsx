@@ -44,7 +44,7 @@ import { getHeadClientIds } from '@/lib/sa-scope/head'
 import { driftingIdsForRows, type DriftInput } from '@/lib/detachments/drift'
 import { loadDriftingStores } from '@/lib/dashboard/anomalies/rules/idof-hours-drift'
 import { addDaysPHT, validPeriodParams } from '@/lib/datetime/pht'
-import { getAdminAccess, canEditSection } from '@/lib/admin-rbac/access'
+import { getAdminAccess, canEditSection, canViewSection } from '@/lib/admin-rbac/access'
 import { selectInChunks } from '@/lib/supabase/chunked-in'
 import { getRequestNow, getRequestTodayPHT } from '@/lib/datetime/request-now'
 
@@ -284,6 +284,7 @@ export default async function DutyExtensionsPage({
           allDetachments={result.allDetachments}
           isAdmin={isAdmin}
           viewerIsAdmin={isAdminTier}
+          canOpenClients={isAdminTier && canViewSection(sectionAccess, 'clients')}
           userId={user.id}
           showDrift={isAdminTier}
           canResolveDrift={canResolveDrift}

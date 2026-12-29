@@ -5,7 +5,7 @@ import Link from 'next/link'
 import PlanetSportsTabBar from '@/components/nav/PlanetSportsTabBar'
 import ManhoursDeviationView from '@/components/reports/ManhoursDeviationView'
 import { loadManhourDeviationData } from '../../_shared/manhour-deviation-loader'
-import { getAdminAccess, canEditSection } from '@/lib/admin-rbac/access'
+import { getAdminAccess, canEditSection, canViewSection } from '@/lib/admin-rbac/access'
 import { addDaysPHT } from '@/lib/datetime/pht'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { requireSectionViewPage } from '@/lib/admin-rbac/require'
@@ -105,6 +105,7 @@ export default async function ManhoursDeviationPage({
             allDetachments={allDetachments}
             isAdmin={isAdmin}
             viewerIsAdmin={isAdminTier}
+            canOpenClients={isAdminTier && canViewSection(sectionAccess, 'clients')}
             userId={user.id}
             canEditTimes={canEditMasterLists}
             saBucketsError={saBucketsError}

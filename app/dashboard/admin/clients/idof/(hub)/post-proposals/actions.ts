@@ -31,6 +31,7 @@ export type ReviewContext = {
   idofOptions: { id: string; label: string }[]
   todayStr: string
   canEdit: boolean
+  darOn: boolean
 }
 
 type Result = { ok: true; data: ReviewContext } | { ok: false; error: string }
@@ -70,6 +71,7 @@ export async function getReviewContext(proposalId: string): Promise<Result> {
         idofOptions: ctx.idofs.map((e) => ({ id: e.id, label: idofOptionLabel(e) })),
         todayStr: todayPHT(),
         canEdit: canEditSection(access, 'clients'),
+        darOn: ctx.darOn,
       },
     }
   } catch (err) {

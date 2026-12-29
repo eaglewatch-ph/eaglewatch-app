@@ -11,7 +11,7 @@
 //
 // RSC boundary: everything handed to <ProposalQueueClient> is plain,
 // serializable data. In particular `gateKey` on each row is a plain string
-// ('ready' | 'blocked' | 'needs-idof' | 'empty' | null) computed HERE via
+// ('ready' | 'blocked' | 'needs-idof' | 'needs-posts' | 'empty' | null) computed HERE via
 // evaluateGate() — never a function shipped across the server→client
 // boundary (that crashes SSR render; see CLAUDE.md's RSC boundary rule).
 import Link from 'next/link'
@@ -21,6 +21,7 @@ import { createClient } from '@/lib/supabase/server'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 import { listProposals, mapProposalItemRows, mapLivePostRow, LIVE_POST_COLUMNS, type ProposalListRow } from '@/lib/post-proposals/read'
 import { evaluateGate } from '@/lib/post-proposals/gate'
+import { leavesDarWithoutPosts } from '@/lib/post-proposals/dar-posts'
 import { describeDiff, summarizeDiff } from '@/lib/post-proposals/diff'
 import type { LivePost, ProposalItem, ProposalStatus } from '@/lib/post-proposals/types'
 import type { IdofEntry } from '@/types/master-lists'
@@ -111,8 +112,15 @@ export default async function PostProposalsQueuePage({ searchParams }: { searchP
         (supabase as any).from('idof_entries').select('*').in('detachment_id', chunk),
       )
     : Promise.resolve([])
+  // Whether DAR is already on: such a site keeps at least one active post ('needs-posts' below).
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const siteRowsPromise = selectAllInChunks<any>(submittedDetIds, (chunk) =>
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (supabase as any).from('detachments').select('id, is_dar_enabled').in('id', chunk),
+  )
 
-  const [rawItemRows, rawLiveRows, rawIdofRows] = await Promise.all([rawItemRowsPromise, liveRowsPromise, idofRowsPromise])
+  const [rawItemRows, rawLiveRows, rawIdofRows, rawSiteRows] = await Promise.all([rawItemRowsPromise, liveRowsPromise, idofRowsPromise, siteRowsPromise])
+  const darOnSites = new Set((rawSiteRows as { id: string; is_dar_enabled: boolean | null }[]).filter((s) => s.is_dar_enabled === true).map((s) => s.id))
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const itemsByProposal = new Map<string, any[]>()
@@ -160,6 +168,8 @@ export default async function PostProposalsQueuePage({ searchParams }: { searchP
     // No item changes no headcount, so evaluateGate would call it approvable; approveProposal refuses it.
     if (items.length === 0) return 'empty'
     const live = liveByDet.get(row.detachmentId) ?? []
+    // Also refused by approveProposal and the database, whatever the IDOF reconciliation says.
+    if (leavesDarWithoutPosts({ live, items, darOn: darOnSites.has(row.detachmentId), enableDar: row.enableDar })) return 'needs-posts'
     const idofs = idofByDet.get(row.detachmentId) ?? []
     const verdict = evaluateGate({ live, items, idofs, todayStr, idofLinked: !!row.idofEntryId })
     if (verdict.canApprove) return 'ready'

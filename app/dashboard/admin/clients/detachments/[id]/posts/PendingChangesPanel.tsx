@@ -52,7 +52,7 @@ function idofOptionLabel(e: IdofEntry): string {
 }
 
 export async function PendingChangesPanel({
-  detachmentId, live, idofs, areas, todayStr, access,
+  detachmentId, live, idofs, areas, todayStr, access, darOn,
 }: {
   detachmentId: string
   live: LivePost[]
@@ -60,6 +60,7 @@ export async function PendingChangesPanel({
   areas: DetachmentArea[]
   todayStr: string
   access: AdminAccess | null
+  darOn: boolean
 }) {
   const proposal = await getOpenProposal(detachmentId)
   if (!proposal) return null
@@ -88,6 +89,7 @@ export async function PendingChangesPanel({
       idofOptions={idofOptions}
       detachmentId={detachmentId}
       canEdit={canEditSection(access, 'clients')}
+      darOn={darOn}
     />
   )
 }

@@ -16,11 +16,12 @@
 //   | D+1 | G1    | none                           | 08:00–20:00 (12 h)            | suggestion (≈12.0)      |
 //   | D+1 | G2    | draft                          | 08:00–20:00 (12 h)            | warning "draft not submitted" |
 //
-// The detachment is created by ONE service-role INSERT carrying both
-// is_dar_enabled: true and dar_owns_hours_from: D. Never insert enabled and move
-// the date afterwards: the guard refuses moving an in-effect date ("Stop it
-// first"). On a service-role INSERT the guard keeps a supplied date (it nulls it
-// only for session roles). Sound-offs go in through the service role so the real
+// The detachment is inserted with DAR off, gets its post, and is then switched on
+// by ONE service-role UPDATE carrying both is_dar_enabled: true and
+// dar_owns_hours_from: D (a site with DAR on needs an active post). Never switch
+// on first and move the date afterwards: the guard refuses moving an in-effect
+// date ("Stop it first"). On a service-role write the guard keeps a supplied date
+// (only session roles are refused). Sound-offs go in through the service role so the real
 // trigger runs; at an owned date it must write NO cell, which the seed asserts.
 
 import { createClient } from '@supabase/supabase-js'
@@ -244,7 +245,7 @@ export async function seedDarSourceFixture(): Promise<DarSrcDates> {
   // is a real assertion (without a client the button could never render, DAR or not).
   await ins('clients', { id: DAR_SRC_CLIENT_ID, name: 'E2E DAR Source Client' })
 
-  // ONE insert: enabled AND owning hours from D.
+  // DAR off until the post exists.
   await ins('detachments', {
     id: DAR_SRC_DETACHMENT_ID,
     name: DAR_SRC_DETACHMENT_NAME,
@@ -253,10 +254,22 @@ export async function seedDarSourceFixture(): Promise<DarSrcDates> {
     status: 'operational',
     allows_consecutive_do: false,
     client_id: DAR_SRC_CLIENT_ID,
-    is_dar_enabled: true,
-    dar_enabled_at: new Date().toISOString(),
-    dar_owns_hours_from: d,
   })
+  await ins('detachment_posts', {
+    id: DAR_SRC_POST_ID,
+    detachment_id: DAR_SRC_DETACHMENT_ID,
+    post_code: 'P1',
+    post_name: 'E2E DAR Post',
+    display_order: 1,
+    is_active: true,
+  })
+  // ONE update: enabled AND owning hours from D.
+  {
+    const { error } = await db.from('detachments')
+      .update({ is_dar_enabled: true, dar_enabled_at: new Date().toISOString(), dar_owns_hours_from: d })
+      .eq('id', DAR_SRC_DETACHMENT_ID)
+    if (error) throw new Error(`dar-source seed: switching DAR on failed: ${error.message}`)
+  }
   {
     const { data, error } = await db.from('detachments')
       .select('dar_owns_hours_from, is_dar_enabled').eq('id', DAR_SRC_DETACHMENT_ID).single()
@@ -271,15 +284,6 @@ export async function seedDarSourceFixture(): Promise<DarSrcDates> {
   await ins('detachment_supervisors', {
     detachment_id: DAR_SRC_DETACHMENT_ID,
     employee_id: await supervisorEmployeeId(),
-  })
-
-  await ins('detachment_posts', {
-    id: DAR_SRC_POST_ID,
-    detachment_id: DAR_SRC_DETACHMENT_ID,
-    post_code: 'P1',
-    post_name: 'E2E DAR Post',
-    display_order: 1,
-    is_active: true,
   })
 
   await ins('employees', {
@@ -395,7 +399,7 @@ export async function cleanupDarSourceFixture(): Promise<void> {
   // (dtr_source_conflicts: the service role may no longer DELETE decisions / holds (#2968 1b R2-B3); step 9 leaves this site's history rows behind with a NULL detachment_id (ON DELETE SET NULL).)
   await step('5 notifications', () => db.from('supervisor_notifications').delete().eq('detachment_id', det))
   await step('6 hours history', () => db.from('detachment_dar_hours_history').delete().eq('detachment_id', det))
-  await step('7 posts', () => db.from('detachment_posts').delete().eq('detachment_id', det))
+  // 7 posts: not deleted on their own (a site with DAR on keeps an active post); step 9 cascades them
   await step('8 detachment_supervisors', () => db.from('detachment_supervisors').delete().eq('detachment_id', det))
   await step('9 detachment', () => db.from('detachments').delete().eq('id', det))
   await step('10 G2 employee', () => db.from('employees').delete().eq('id', DAR_SRC_G2_ID))

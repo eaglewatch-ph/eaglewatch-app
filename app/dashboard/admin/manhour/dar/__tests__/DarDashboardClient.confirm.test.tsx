@@ -64,7 +64,7 @@ beforeEach(() => {
   ping = stubPing()
   sendDc.mockResolvedValue({ ok: true, count: 2 })
   requestIdof.mockResolvedValue({ ok: true, count: 2 })
-  toggleBulk.mockResolvedValue({ ok: true, count: 2, already: 0 })
+  toggleBulk.mockResolvedValue({ ok: true, count: 2, already: 0, noPosts: 0 })
   window.confirm = vi.fn(() => true)
 })
 afterEach(() => { cleanup(); resetSafeRefresh(); vi.unstubAllGlobals(); vi.clearAllMocks(); vi.useRealTimers() })
@@ -291,7 +291,7 @@ describe('DarDashboardClient enrol / un-enrol confirmation', () => {
   })
 
   it('a partial result shows the warning with both counts and KEEPS the selection', async () => {
-    toggleBulk.mockResolvedValueOnce({ ok: true, count: 1, already: 0 })
+    toggleBulk.mockResolvedValueOnce({ ok: true, count: 1, already: 0, noPosts: 0 })
     open()
     fireEvent.click(await dialogBtn('Enroll'))
     expect(await screen.findByText('⚠ Only 1 of 2 enrolled — some rows were skipped (RLS or stale state).')).toBeInTheDocument()
@@ -301,7 +301,7 @@ describe('DarDashboardClient enrol / un-enrol confirmation', () => {
   })
 
   it('already-enrolled rows are reported as such, not as skipped: success toast, selection cleared', async () => {
-    toggleBulk.mockResolvedValueOnce({ ok: true, count: 1, already: 1 })
+    toggleBulk.mockResolvedValueOnce({ ok: true, count: 1, already: 1, noPosts: 0 })
     open()
     fireEvent.click(await dialogBtn('Enroll'))
     expect(await screen.findByText('✓ Enrolled 1 detachment(s) (1 already enrolled)')).toBeInTheDocument()
@@ -310,15 +310,24 @@ describe('DarDashboardClient enrol / un-enrol confirmation', () => {
   })
 
   it('still warns when rows are missing even after counting the already-enrolled ones', async () => {
-    toggleBulk.mockResolvedValueOnce({ ok: true, count: 0, already: 1 })
+    toggleBulk.mockResolvedValueOnce({ ok: true, count: 0, already: 1, noPosts: 0 })
     open()
     fireEvent.click(await dialogBtn('Enroll'))
     expect(await screen.findByText('⚠ Only 0 of 2 enrolled (1 already enrolled) — some rows were skipped (RLS or stale state).')).toBeInTheDocument()
     expect(selectedBadge(2)).toBeInTheDocument()
   })
 
+  // Catches: sites skipped for having no posts read as a clean success, or blamed on RLS.
+  it('sites skipped for having no active posts are named as such, and the selection is kept', async () => {
+    toggleBulk.mockResolvedValueOnce({ ok: true, count: 1, already: 0, noPosts: 1 })
+    open()
+    fireEvent.click(await dialogBtn('Enroll'))
+    expect(await screen.findByText('⚠ Enrolled 1 detachment(s). 1 skipped: no active posts. Add their posts first, then turn DAR on.')).toBeInTheDocument()
+    expect(selectedBadge(2)).toBeInTheDocument()
+  })
+
   it('the partial warning for Un-enroll reads "un-enrolled"', async () => {
-    toggleBulk.mockResolvedValueOnce({ ok: true, count: 1, already: 0 })
+    toggleBulk.mockResolvedValueOnce({ ok: true, count: 1, already: 0, noPosts: 0 })
     open([row('a', true), row('b', true)], ['a', 'b'])
     fireEvent.click(await dialogBtn('Un-enroll'))
     expect(await screen.findByText('⚠ Only 1 of 2 un-enrolled — some rows were skipped (RLS or stale state).')).toBeInTheDocument()

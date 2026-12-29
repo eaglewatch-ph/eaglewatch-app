@@ -4,12 +4,11 @@ import { useState, useMemo, useRef, useEffect, useCallback, Fragment, Suspense, 
 import {
   Building2, Store, Clock, Users, AlertTriangle, Grid3x3, Filter,
   ChevronRight, ChevronDown, ChevronUp, ArrowUpDown, ArrowUp, ArrowDown,
-  GitCompareArrows, TriangleAlert, FileDown, Printer,
+  GitCompareArrows, FileDown, Printer,
   ArrowUpRight,
 } from 'lucide-react'
 import Link from 'next/link'
 import type { SaRef } from '@/lib/mcdo-stores/sa-name'
-import { Card } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -23,7 +22,6 @@ import { toCsv } from '@/lib/csv'
 import { PS_CONFIG } from '@/lib/store-shifts/clients'
 import { windowCoverage } from '@/lib/store-shifts/window-coverage'
 import { mergeManHourRows } from '@/lib/store-shifts/man-hour-rows'
-import { groupDqForClient } from '@/lib/store-shifts/dq-group'
 import type { StoreRollup, DqItem, DqKind, ManpowerAgg } from '@/lib/store-shifts/manpower-rollup'
 import type { BrandMatrix } from '@/lib/store-shifts/brand-matrix'
 import { describeAuthAsOf, authDateLabel, type AuthAsOfView } from '@/lib/store-shifts/auth-view'
@@ -39,9 +37,8 @@ import {
   type PsStoreListFilters,
 } from '@/lib/store-shifts/ps-store-filters'
 import { buildSaWorkload, buildSaDrillDown, type StoreShiftCounts } from '@/lib/store-shifts/sa-workload'
-import BackfillWindowsDialog, { fillableSites } from '@/components/reports/BackfillWindowsDialog'
-import AskSasButton from '@/components/store-shifts/AskSasButton'
-import { distinctStores, partitionAskSaTargets } from '@/lib/store-shifts/backfill-dialog-model'
+import { missingTimeSites } from '@/lib/store-shifts/to-fix'
+import ToFixPanel from './ToFixPanel'
 import WindowCoverageNote from './WindowCoverageNote'
 import MobileCard from '@/components/cards/MobileCard'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
@@ -63,12 +60,9 @@ import { DateRangeBar } from './DateRangeBar'
 import { AuthAsOfBar } from './AuthAsOfBar'
 import { ShiftTrendCard, type TrendViewDef } from './ShiftTrendCard'
 import { SaWorkloadTable } from './SaWorkloadTable'
-import type { DqFixContext, BackfillSuggestion } from '@/lib/store-shifts/load-dq-fix-context'
-import { dqFixKey } from '@/lib/store-shifts/dq-fix-suggest'
+import type { DqFixContext } from '@/lib/store-shifts/load-dq-fix-context'
 import { DATA_COMPLETENESS_HREF } from '@/lib/detachments/data-completeness-href'
 import { manhourDeviationLinker } from '@/lib/store-shifts/manhour-deviation-href'
-import DqFixButton from '@/components/reports/dq-fix/DqFixButton'
-import DqIssueRow from './DqIssueRow'
 import DqIdofSavedToast from '@/components/reports/dq-fix/DqIdofSavedToast'
 
 const BASE = '/dashboard/reports/securityassistant/planet-sports'
@@ -112,9 +106,9 @@ const BASIS_META: Record<StoreRollup['basis'], { label: string; tone: string }> 
 // nonstandard_hours never fire for McDo; no_idof fires there for a saved-count store (#2385). Colored to match the same
 // scheme (no_idof / night_idof_dayonly = red anomalies; nonstandard_hours = orange drift).
 const DQ_KIND_META: Record<DqKind, { label: string; color: string }> = {
-  window_no_idof: { label: 'Window but no IDOF post', color: 'border-amber-200 bg-amber-50 text-amber-700' },
-  idof_no_window: { label: 'Missing duty window', color: 'border-red-200 bg-red-50 text-red-700' },
-  hours_drift: { label: 'Window hours ≠ IDOF hours', color: 'border-orange-200 bg-orange-50 text-orange-700' },
+  window_no_idof: { label: 'Shift times but no IDOF post', color: 'border-amber-200 bg-amber-50 text-amber-700' },
+  idof_no_window: { label: 'No saved shift times', color: 'border-red-200 bg-red-50 text-red-700' },
+  hours_drift: { label: 'Shift hours ≠ IDOF hours', color: 'border-orange-200 bg-orange-50 text-orange-700' },
   no_idof: { label: 'No IDOF entries', color: 'border-red-200 bg-red-50 text-red-700' },
   night_idof_dayonly: { label: 'Night post on a day-only client', color: 'border-red-200 bg-red-50 text-red-700' },
   nonstandard_hours: { label: 'Non-standard hours', color: 'border-orange-200 bg-orange-50 text-orange-700' },
@@ -244,36 +238,8 @@ export default function PsStoreShiftsClient({
   const [drillSa, setDrillSa] = useState<string | null | undefined>(undefined)
   const storeListRef = useRef<HTMLDivElement>(null)
 
-  // data-quality panel state
-  const [dqOpen, setDqOpen] = useState(true)
-  const [groupOpen, setGroupOpen] = useState(false)
-  const grouped = useMemo(() => groupDqForClient(dq, PS_CONFIG), [dq])
-  const flatByKind = useMemo(() => {
-    const m = new Map<DqKind, DqItem[]>()
-    for (const it of grouped.flat) {
-      if (!m.has(it.kind)) m.set(it.kind, [])
-      m.get(it.kind)!.push(it)
-    }
-    return m
-  }, [grouped])
-  // Bulk-backfill sites per group, prefilled from the server's sound-off evidence.
-  // Memoized: BackfillWindowsDialog resets its edits whenever `sites` changes while
-  // open, so a parent re-render must not hand it a fresh array.
-  const backfillSitesByGroup = useMemo(() => {
-    const m = new Map<DqKind, { detId: string; store: string; region: string; suggestion?: BackfillSuggestion }[]>()
-    for (const g of grouped.groups) {
-      m.set(g.kind, g.items.map((it) => ({
-        detId: it.detId, store: it.store, region: it.region, suggestion: fixContext?.backfill[it.detId],
-      })))
-    }
-    return m
-  }, [grouped, fixContext])
-  // "Ask SAs" targets for the idof_no_window group: from the SAME enriched sites (and fillable filter) the Fill
-  // dialog builds, so the header and the dialog always offer the same stores.
-  const { targets: askTargets, alreadyAsked: askedPairs } = useMemo(
-    () => partitionAskSaTargets(fillableSites(backfillSitesByGroup.get('idof_no_window') ?? [], PS_CONFIG.dayOnly), PS_CONFIG.dayOnly),
-    [backfillSitesByGroup],
-  )
+  // Sites for the coverage note's fill dialog, with the server's sound-off suggestions. Memoized: the dialog keys on its content.
+  const missingSites = useMemo(() => missingTimeSites(dq, fixContext?.backfill), [dq, fixContext])
   // detId → store name for the "IDOF saved" toast. Built from `stores` first (the
   // store the admin just fixed has usually dropped OUT of the DQ list by the time
   // the redirect lands), with DQ items as a backstop.
@@ -699,6 +665,14 @@ export default function PsStoreShiftsClient({
           {...tile('vacancies')}
         />
       </div>
+
+      <ToFixPanel
+        dq={dq} fixContext={fixContext} dayOnly={PS_CONFIG.dayOnly} clientKey="ps"
+        scheduledHours={agg.manHoursTotal} authorizedHours={agg.authManHoursTotal}
+        canEditMasterLists={canEditMasterLists} canEditClients={canEditClients} canViewDetachments={canViewDetachments}
+        manpowerHref={`${BASE}/manpower`} manhourHref={(d) => mhd({ det: d.detId, shift: d.shift })}
+        renderSa={(refs) => renderSaNames(refs)}
+      />
 
       {/* Reliever-shortfall headline — the "N guards short" insight (spec §2) */}
       <div className={`flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border p-3 text-sm ${staffingGap > 0 ? 'border-red-200 bg-red-50/60' : 'border-emerald-200 bg-emerald-50/60'}`}>
@@ -1147,7 +1121,7 @@ export default function PsStoreShiftsClient({
           </table>
           <WindowCoverageNote
             coverage={coverage} isToday={auth.isToday} canEdit={canEditMasterLists} canFill={canEditMasterLists && !!fixContext}
-            sites={backfillSitesByGroup.get('idof_no_window') ?? []} dayOnly={PS_CONFIG.dayOnly} onShowStores={showMissingWindowStores}
+            sites={missingSites} dayOnly={PS_CONFIG.dayOnly} onShowStores={showMissingWindowStores}
             clientKey="ps"
           />
           {tempNote && <p className="mt-2 text-xs text-gray-500">{tempNote}</p>}
@@ -1221,115 +1195,6 @@ export default function PsStoreShiftsClient({
         </SectionCard>
       ) : null}
 
-      {dq.length > 0 ? (
-        <Card className="overflow-hidden border-amber-200">
-          <button
-            onClick={() => setDqOpen((o) => !o)}
-            className="flex w-full items-center justify-between gap-2 bg-amber-50/70 px-4 py-3 text-left"
-          >
-            <span className="flex items-center gap-2 text-sm font-semibold text-amber-900">
-              <TriangleAlert className="h-4 w-4" />
-              Data quality — {dq.length} item{dq.length === 1 ? '' : 's'} to reconcile
-            </span>
-            {dqOpen ? <ChevronDown className="h-4 w-4 text-amber-700" /> : <ChevronRight className="h-4 w-4 text-amber-700" />}
-          </button>
-          {dqOpen ? (
-            <div className="space-y-3 p-4">
-              {/* grouped missing-windows callout (fallback-basis); admin-only bulk backfill dialog */}
-              {grouped.groups.map((g) => (
-                <div key={g.kind} className="rounded border border-amber-200 bg-amber-50/40 p-3">
-                  <div className="flex w-full items-center justify-between gap-2">
-                    <button
-                      onClick={() => setGroupOpen((o) => !o)}
-                      className="flex flex-1 items-center justify-between text-left text-sm font-medium text-amber-900"
-                    >
-                      <span>{g.label}</span>
-                      {groupOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-                    </button>
-                    {canEditMasterLists && g.items.length > 0 ? (
-                      <BackfillWindowsDialog
-                        sites={backfillSitesByGroup.get(g.kind) ?? []}
-                        dayOnly={PS_CONFIG.dayOnly}
-                        clientKey="ps"
-                      />
-                    ) : null}
-                  </div>
-                  {g.kind === 'idof_no_window' && canEditMasterLists && g.items.length > 0 ? (
-                    <div className="mt-2"><AskSasButton client="ps" targets={askTargets} alreadyAsked={distinctStores(askedPairs)} /></div>
-                  ) : null}
-                  {groupOpen ? (
-                    <ul className="mt-1.5 space-y-1">
-                      {g.items.map((it, i) => (
-                        <DqIssueRow
-                          key={`${it.detId}-${it.shift}-${i}`}
-                          store={it.store}
-                          storeHref={canViewDetachments ? `/dashboard/admin/clients/detachments/${it.detId}` : `${BASE}/manpower`}
-                          region={it.region}
-                          detail={it.detail}
-                          manhourHref={null}
-                          sa={it.saRefs.length > 0 ? renderSaNames(it.saRefs) : <span className="text-gray-400">no SA</span>}
-                          fix={
-                            <DqFixButton
-                              fix={fixContext?.fixes[dqFixKey(it)]}
-                              drift={fixContext?.driftingStores[`${it.detId}:${it.shift === 'day' ? 'ds' : 'ns'}`]}
-                              dayOnly={PS_CONFIG.dayOnly}
-                              today={fixContext?.today}
-                              alreadyAsked={fixContext?.backfill[it.detId]?.asked?.[it.shift]}
-                              canEditMasterLists={canEditMasterLists}
-                              canEditClients={canEditClients}
-                              canViewDetachments={canViewDetachments}
-                            />
-                          }
-                        />
-                      ))}
-                    </ul>
-                  ) : null}
-                </div>
-              ))}
-
-              {/* per-site anomalies (flat) */}
-              {[...flatByKind.entries()].map(([kind, items]) => (
-                <div key={kind}>
-                  <div className="mb-1 flex items-center gap-2">
-                    <Badge variant="outline" className={`text-xs font-medium ${DQ_KIND_META[kind].color}`}>{DQ_KIND_META[kind].label}</Badge>
-                    <span className="text-xs text-gray-400">{items.length}</span>
-                  </div>
-                  <ul className="mt-1.5 space-y-1">
-                    {items.map((it, i) => (
-                      <DqIssueRow
-                        key={`${it.detId}-${it.shift}-${i}`}
-                        store={it.store}
-                        storeHref={canViewDetachments ? `/dashboard/admin/clients/detachments/${it.detId}` : `${BASE}/manpower`}
-                        region={it.region}
-                        detail={it.detail}
-                        manhourHref={it.kind === 'hours_drift' ? mhd({ det: it.detId, shift: it.shift }) : null}
-                        sa={it.saRefs.length > 0 ? renderSaNames(it.saRefs) : <span className="text-gray-400">no SA</span>}
-                        fix={
-                          <DqFixButton
-                            fix={fixContext?.fixes[dqFixKey(it)]}
-                            drift={fixContext?.driftingStores[`${it.detId}:${it.shift === 'day' ? 'ds' : 'ns'}`]}
-                            dayOnly={PS_CONFIG.dayOnly}
-                            today={fixContext?.today}
-                            alreadyAsked={fixContext?.backfill[it.detId]?.asked?.[it.shift]}
-                            canEditMasterLists={canEditMasterLists}
-                            canEditClients={canEditClients}
-                            canViewDetachments={canViewDetachments}
-                          />
-                        }
-                      />
-                    ))}
-                  </ul>
-                </div>
-              ))}
-
-              <p className="text-xs text-amber-700/80">
-                {fixContext ? 'Use Fix on a row, or fix' : 'Fix'} windows / IDOF on the <Link href={`${BASE}/manpower`} className="underline">Manpower</Link> tab, or use
-                {' '}<strong>Backfill windows</strong> above for a quick bulk fill; counts here update on reload.
-              </p>
-            </div>
-          ) : null}
-        </Card>
-      ) : null}
     </div>
   )
 }

@@ -605,7 +605,7 @@
         "region": "Region 3",
         "shift": "night",
         "kind": "hours_drift",
-        "detail": "Night window 10h ≠ authorized IDOF 12h",
+        "detail": "Night shift times 10h ≠ authorized IDOF 12h",
         "saRefs": []
       },
       {
@@ -614,7 +614,7 @@
         "region": "NCR",
         "shift": "day",
         "kind": "window_no_idof",
-        "detail": "Day window 12h scheduled but no authorized IDOF day post",
+        "detail": "Day shift times of 12h saved but no authorized IDOF day post",
         "saRefs": []
       },
       {
@@ -623,7 +623,7 @@
         "region": "Region 3",
         "shift": "night",
         "kind": "idof_no_window",
-        "detail": "Authorized IDOF night post but no scheduled night window",
+        "detail": "Authorized IDOF night post but no night shift times saved",
         "saRefs": []
       },
       {
@@ -632,7 +632,7 @@
         "region": "Region 3",
         "shift": "day",
         "kind": "hours_drift",
-        "detail": "Day window 12h ≠ authorized IDOF 10h, 12h",
+        "detail": "Day shift times 12h ≠ authorized IDOF 10h, 12h",
         "saRefs": []
       }
     ],

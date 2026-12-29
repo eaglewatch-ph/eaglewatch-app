@@ -265,10 +265,10 @@ describe('buildStoresPdfData', () => {
       const roll = { ...base, perStore: base.perStore.map((s) => ({ ...s, basis: 'window' })), dq: [] } as unknown as ShiftRollup
       expect(buildStoresPdfData(roll, MCDO_CONFIG).coverageNote).toBeNull()
     })
-    it('starts "Duty windows today:" on an off-today roll', () => {
+    it('starts "Shift times today:" on an off-today roll', () => {
       const roll = withProblem()
       const past = { ...roll, auth: { ...roll.auth, asOf: '2026-06-01', isToday: false } } as ShiftRollup
-      expect(buildStoresPdfData(past, MCDO_CONFIG).coverageNote).toBe('Duty windows today: Scheduled fully covers 1 of 2 stores. 1 can be filled in bulk')
+      expect(buildStoresPdfData(past, MCDO_CONFIG).coverageNote).toBe('Shift times today: Scheduled fully covers 1 of 2 stores. 1 can be filled in bulk')
     })
   })
 

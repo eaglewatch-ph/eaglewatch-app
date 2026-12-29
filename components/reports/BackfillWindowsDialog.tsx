@@ -56,6 +56,8 @@ import {
 
 export type Site = { detId: string; store: string; region: string; suggestion?: BackfillSuggestion }
 export type BackfillUndo = { token: string; label: string | null }
+/** How a caller wants the dialog to open: the chip showing and exactly these stores ticked. */
+export type BackfillPreset = { chip: Chip; ticked: string[] }
 
 /** Lifted dialog state (spec §3): the coverage note owns it at a stable position, so the persistent Undo
  *  survives the note vanishing when a full fill empties the DQ list. */
@@ -78,12 +80,14 @@ export function useBackfillController(): BackfillController {
 type Props = {
   sites: Site[]
   dayOnly: boolean
-  /** Set by the data-quality note: it names the trigger and switches the title to "from sound-offs". */
+  /** Names the trigger and switches the title to "from sound-offs". */
   triggerLabel?: string
   /** With a controller the dialog renders NO trigger and NO Undo button of its own (the owner renders both). */
   controller?: BackfillController
   /** Which client the dialog sits on; set, it shows the "Ask SAs" button for stores with no sound-offs. */
   clientKey?: 'ps' | 'mcdo'
+  /** Applied each time the dialog opens. Absent: the "All" chip with the evidence pre-ticks. Keep its identity stable while open. */
+  preset?: BackfillPreset
 }
 
 const TIER_BADGE: Record<Tier, { label: string; className: string }> = {
@@ -267,19 +271,19 @@ function useRunUndo(ctl: BackfillController) {
   return { runUndo, undoPending: pending }
 }
 
-/** The persistent "Undo last backfill" button, for an owner that holds the controller (the coverage note). */
+/** The persistent "Undo last fill" button, for an owner that holds the controller (the coverage note, the To fix panel). */
 export function BackfillUndoButton({ controller, buttonRef }: { controller: BackfillController; buttonRef?: React.Ref<HTMLButtonElement> }) {
   const { runUndo, undoPending } = useRunUndo(controller)
   if (!controller.undo) return null
   const { token, label } = controller.undo
   return (
     <Button ref={buttonRef} type="button" variant="ghost" size="sm" onClick={() => runUndo(token)} disabled={undoPending} className={TAP_MD}>
-      {label ?? 'Undo last backfill'}
+      {label ?? 'Undo last fill'}
     </Button>
   )
 }
 
-export default function BackfillWindowsDialog({ sites: allSites, dayOnly, triggerLabel, controller, clientKey }: Props) {
+export default function BackfillWindowsDialog({ sites: allSites, dayOnly, triggerLabel, controller, clientKey, preset }: Props) {
   const safeRefresh = useSafeRefresh()
   const fillable = useMemo(() => fillableSites(allSites, dayOnly), [allSites, dayOnly])
   // The form resets when the CONTENT of the list changes, never when the array is merely a new object:
@@ -300,10 +304,11 @@ export default function BackfillWindowsDialog({ sites: allSites, dayOnly, trigge
   const [chip, setChip] = useState<Chip>('all')
   const [selected, setSelected] = useState<Set<string>>(() => initialSelection(sites))
   const [windows, setWindows] = useState<Record<string, SiteWindow>>(initialWindows)
-  const [bulkDsStart, setBulkDsStart] = useState(DEFAULT_WINDOW.dsStart)
-  const [bulkDsEnd, setBulkDsEnd] = useState(DEFAULT_WINDOW.dsEnd)
-  const [bulkNsStart, setBulkNsStart] = useState(DEFAULT_WINDOW.nsStart)
-  const [bulkNsEnd, setBulkNsEnd] = useState(DEFAULT_WINDOW.nsEnd)
+  // "Set all selected to" starts empty: a prefilled pair would overwrite every store's suggestion in one click.
+  const [bulkDsStart, setBulkDsStart] = useState('')
+  const [bulkDsEnd, setBulkDsEnd] = useState('')
+  const [bulkNsStart, setBulkNsStart] = useState('')
+  const [bulkNsEnd, setBulkNsEnd] = useState('')
   const [pending, startTransition] = useTransition()
   const { runUndo, undoPending } = useRunUndo(ctl)
   const busy = pending || undoPending
@@ -329,14 +334,15 @@ export default function BackfillWindowsDialog({ sites: allSites, dayOnly, trigge
   useEffect(() => {
     if (!open) return
     setStep('form')
-    setChip('all')
-    setSelected(initialSelection(sites))
+    setChip(preset?.chip ?? 'all')
+    // Only ids still listed: the selected count must never include a store the dialog does not show.
+    setSelected(preset ? new Set(preset.ticked.filter((id) => sites.some((s) => s.detId === id))) : initialSelection(sites))
     setWindows(initialWindows)
-    setBulkDsStart(DEFAULT_WINDOW.dsStart)
-    setBulkDsEnd(DEFAULT_WINDOW.dsEnd)
-    setBulkNsStart(DEFAULT_WINDOW.nsStart)
-    setBulkNsEnd(DEFAULT_WINDOW.nsEnd)
-  }, [open, sites, initialWindows])
+    setBulkDsStart('')
+    setBulkDsEnd('')
+    setBulkNsStart('')
+    setBulkNsEnd('')
+  }, [open, sites, initialWindows, preset])
 
   const selectedCount = selected.size
   const selectedSites = sites.filter((s) => selected.has(s.detId))
@@ -413,7 +419,7 @@ export default function BackfillWindowsDialog({ sites: allSites, dayOnly, trigge
         addBreadcrumbLazy('action.rejected', 'backfill-windows:apply')
         // Never the raw message: the action throws on every failure and production redacts it. The write may have committed (response lost), and
         // the dialog stays open, so the recovery refresh is owed to the close (never under the form being edited).
-        toast.error(actionFailureText(e, 'Backfill failed — check your connection and try again.'))
+        toast.error(actionFailureText(e, 'Filling shift times failed — check your connection and try again.'))
         if (!isSignedOutRejection(e)) refreshOnClose.current = true
         return
       }
@@ -424,7 +430,7 @@ export default function BackfillWindowsDialog({ sites: allSites, dayOnly, trigge
           // R12: nothing written is never a success — no Undo of its own, but the list still refreshes.
           // The stored token from an EARLIER apply is left alone: this one wrote nothing to undo.
           toast.error(
-            `Nothing filled — ${res.skipped} site(s) already had a window or changed since${failedCount ? `, ${failedCount} failed` : ''}. Reload to see the current list.`,
+            `Nothing filled — ${res.skipped} site(s) already had shift times or changed since${failedCount ? `, ${failedCount} failed` : ''}. Reload to see the current list.`,
           )
         } else {
           const msg = `Filled ${res.applied}, skipped ${res.skipped}${failedCount ? `, ${failedCount} failed` : ''}`
@@ -435,7 +441,8 @@ export default function BackfillWindowsDialog({ sites: allSites, dayOnly, trigge
           if (res.skipped > 0 || failedCount > 0) toast.warning(msg, opts)
           else toast.success(msg, opts)
           // Only a result that carries its own undo replaces the stored one.
-          if (token) ctl.setUndo({ token, label: res.undo?.label ?? null })
+          // Worded here, not from the action's label: on screen it is always "fill" / "shift times".
+          if (token) ctl.setUndo({ token, label: `Undo fill of ${res.applied} store${res.applied === 1 ? '' : 's'}` })
         }
         ctl.setOpen(false)
         setStep('form')
@@ -443,7 +450,7 @@ export default function BackfillWindowsDialog({ sites: allSites, dayOnly, trigge
         // Awaited inside the transition: `pending` (`busy`, Apply included) holds until the refreshed sites land, so a reopened dialog cannot apply the old list.
         await safeRefresh({ startTransition })
       } else {
-        toast.error(errorMessage(res, 'Backfill failed'))
+        toast.error(errorMessage(res, 'Filling shift times failed'))
         // A returned error revalidated nothing, so the owed recovery refresh still runs, but on close: fresh props would wipe the open form.
         if (owed) refreshOnClose.current = true
       }
@@ -469,7 +476,7 @@ export default function BackfillWindowsDialog({ sites: allSites, dayOnly, trigge
       <Dialog open={open} onOpenChange={(next) => { if (!busy) ctl.setOpen(next) }}>
         {controller ? null : (
           <DialogTrigger asChild>
-            <Button type="button" variant="outline" size="sm" className={TAP_MD}>{triggerLabel ?? 'Backfill windows'}</Button>
+            <Button type="button" variant="outline" size="sm" className={TAP_MD}>{triggerLabel ?? 'Fill shift times'}</Button>
           </DialogTrigger>
         )}
         <DialogContent
@@ -482,10 +489,10 @@ export default function BackfillWindowsDialog({ sites: allSites, dayOnly, trigge
           {step === 'form' ? (
             <>
               <DialogHeader>
-                <DialogTitle>{triggerLabel ? 'Fill duty windows from sound-offs' : 'Backfill duty windows'}</DialogTitle>
+                <DialogTitle>{triggerLabel ? 'Fill shift times from sound-offs' : 'Fill shift times'}</DialogTitle>
                 <DialogDescription>
-                  Fills each checked site&apos;s blank window(s), prefilled from recent sound-off times and
-                  authorized hours. Existing windows are never overwritten.
+                  Saves each ticked store&apos;s blank shift times, prefilled from recent sound-off times and
+                  authorized hours. Saved shift times are never overwritten.
                 </DialogDescription>
               </DialogHeader>
 
@@ -548,6 +555,9 @@ export default function BackfillWindowsDialog({ sites: allSites, dayOnly, trigge
                   >
                     Apply to all selected
                   </Button>
+                  <p className="text-xs text-muted-foreground">
+                    {`Replaces the suggested times of the ${selectedCount} ticked store${selectedCount === 1 ? '' : 's'}.`}
+                  </p>
                 </div>
 
                 <div className="space-y-1.5">
@@ -633,7 +643,7 @@ export default function BackfillWindowsDialog({ sites: allSites, dayOnly, trigge
           ) : (
             <>
               <DialogHeader>
-                <DialogTitle>Confirm backfill</DialogTitle>
+                <DialogTitle>Confirm shift times</DialogTitle>
                 <DialogDescription>One more look before this writes to the database.</DialogDescription>
               </DialogHeader>
 
@@ -648,21 +658,21 @@ export default function BackfillWindowsDialog({ sites: allSites, dayOnly, trigge
                   <p>
                     Apply
                     {uniformWindow.dsStart && uniformWindow.dsEnd ? (
-                      <> day window <strong>{uniformWindow.dsStart}–{uniformWindow.dsEnd}</strong></>
+                      <> day shift times <strong>{uniformWindow.dsStart}–{uniformWindow.dsEnd}</strong></>
                     ) : null}
                     {!dayOnly && uniformWindow.nsStart && uniformWindow.nsEnd ? (
-                      <>{uniformWindow.dsStart && uniformWindow.dsEnd ? ' and' : ''} night <strong>{uniformWindow.nsStart}–{uniformWindow.nsEnd}</strong></>
+                      <>{uniformWindow.dsStart && uniformWindow.dsEnd ? ' and' : ''} night shift times <strong>{uniformWindow.nsStart}–{uniformWindow.nsEnd}</strong></>
                     ) : null}
                     {' '}to <strong>{selectedCount}</strong> site{selectedCount === 1 ? '' : 's'}.
                   </p>
                 ) : null}
                 {summary.dayOnlyFills > 0 ? (
-                  <p>{`${summary.dayOnlyFills} store${summary.dayOnlyFills === 1 ? ' gets' : 's get'} the day window only — night stays blank`}</p>
+                  <p>{`${summary.dayOnlyFills} store${summary.dayOnlyFills === 1 ? ' gets' : 's get'} the day times only — night stays blank`}</p>
                 ) : null}
                 {summary.nightOnlyFills > 0 ? (
-                  <p>{`${summary.nightOnlyFills} store${summary.nightOnlyFills === 1 ? ' gets' : 's get'} the night window only — day stays blank`}</p>
+                  <p>{`${summary.nightOnlyFills} store${summary.nightOnlyFills === 1 ? ' gets' : 's get'} the night times only — day stays blank`}</p>
                 ) : null}
-                <p className="text-xs text-gray-500">Existing windows are never overwritten.</p>
+                <p className="text-xs text-muted-foreground">Saved shift times are never overwritten.</p>
               </div>
 
               <DialogFooter>

@@ -70,14 +70,14 @@ const isLink = (o: FixOption) => o.action === 'file_idof_increase' || o.action =
 // The heading under the title follows what Confirm will send: the option's own label embeds the
 // SUGGESTED window / end date, which the admin may have edited since.
 function describe(o: FixOption, start: string, end: string, endDate: string): string {
-  if (o.action === 'fill_window') return `Add ${o.shift} window ${start || '–'}–${end || '–'}`
+  if (o.action === 'fill_window') return `Add ${o.shift} shift times ${start || '–'}–${end || '–'}`
   if (o.action === 'terminate') return `Terminate store (termination date ${endDate || '–'})`
   return o.label
 }
 
 const optionKey = (o: FixOption) => `${o.action}|${o.label}`
 
-const NOTHING_FILLED = 'Nothing was filled — that window was set or changed since. Reload to see it.'
+const NOTHING_FILLED = 'Nothing was filled — those shift times were set or changed since. Reload to see them.'
 
 export default function FixDqDialog({ fix, options, dayOnly, today, open, onOpenChange, canNotifySa = false, alreadyAsked = false }: Props) {
   const safeRefresh = useSafeRefresh()
@@ -132,12 +132,12 @@ export default function FixDqDialog({ fix, options, dayOnly, today, open, onOpen
         : await undoTerminateDetachmentFromDq({ token })
       if (!isOk(res)) { toast.error(errorOf(res, 'Undo failed')); return }
       if (kind === 'fill_window') {
-        if ((res.skipped ?? 0) > 0) toast.warning('Undo skipped — the window was changed since.')
+        if ((res.skipped ?? 0) > 0) toast.warning('Undo skipped — the shift times were changed since.')
         else toast.success('Undone')
       } else {
         // clear/terminate undo messages report anything they skipped; `partial` marks those.
         if (res.partial) toast.warning(res.message || 'Undone, but part of it was skipped.')
-        else toast.success(res.message || 'Undone')
+        else toast.success(kind === 'clear_window' ? 'Shift times restored' : res.message || 'Undone')
       }
       void safeRefresh() // no lock on the Undo toast action: a plain repaint
     } catch (e) {
@@ -167,7 +167,8 @@ export default function FixDqDialog({ fix, options, dayOnly, today, open, onOpen
       }
       if (!isOk(res)) { setError(errorOf(res, 'Could not apply the fix.')); return }
 
-      let message = res.message ?? `${fix.store}: window added`
+      // Clearing is worded here, not from the action's message: on screen it is always "shift times".
+      let message = selected.action === 'clear_window' ? `${fix.store}: ${selected.shift} shift times removed` : res.message ?? `${fix.store}: shift times added`
       let warn = res.partial === true
       if (selected.action === 'fill_window') {
         const failed = res.failed ?? []
@@ -178,7 +179,7 @@ export default function FixDqDialog({ fix, options, dayOnly, today, open, onOpen
         const skipped = res.skipped ?? 0
         if (skipped > 0 || failed.length > 0) {
           warn = true
-          message = `${fix.store}: window added, but ${skipped} skipped and ${failed.length} failed.`
+          message = `${fix.store}: shift times added, but ${skipped} skipped and ${failed.length} failed.`
         }
       }
       const token = res.undo?.token
@@ -234,10 +235,10 @@ export default function FixDqDialog({ fix, options, dayOnly, today, open, onOpen
         {selected.action === 'fill_window' && (
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <label className="flex items-center gap-1">Start
-              <input type="time" aria-label="Window start" value={start} onChange={(e) => setStart(e.target.value)} className={input} />
+              <input type="time" aria-label="Shift start" value={start} onChange={(e) => setStart(e.target.value)} className={input} />
             </label>
             <label className="flex items-center gap-1">End
-              <input type="time" aria-label="Window end" value={end} onChange={(e) => setEnd(e.target.value)} className={input} />
+              <input type="time" aria-label="Shift end" value={end} onChange={(e) => setEnd(e.target.value)} className={input} />
             </label>
           </div>
         )}

@@ -41,14 +41,19 @@ export default function TurnLoginOnButton({
         const res = await turnLoginBackOn(profileId, employeeId, seen)
         noteServerReached() // the repaint below covers an owed refresh
         setOpen(false)
-        if ('error' in res) setError(res.error)
-        else toast.success('Login turned back on.')
+        // The refresh below can remove this button and its inline line, so a refusal is a toast too.
+        if ('error' in res) {
+          setError(res.error)
+          toast.error(res.error)
+        } else toast.success('Login turned back on.')
         await safeRefresh({ startTransition }) // on a refusal too: the page was stale
       } catch (e) {
         if (isNextRedirect(e)) return
         addBreadcrumbLazy('action.rejected', 'employee-profile:turn-login-on')
         setOpen(false)
-        setError(actionFailureText(e, maybeDoneText('Turning the login on', 'on')))
+        const failed = actionFailureText(e, maybeDoneText('Turning the login on', 'on'))
+        setError(failed)
+        toast.error(failed)
         if (!isSignedOutRejection(e)) await safeRefresh()
       }
     })

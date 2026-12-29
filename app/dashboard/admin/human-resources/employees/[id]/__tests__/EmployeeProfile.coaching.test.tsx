@@ -1,6 +1,6 @@
 import React from 'react'
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
-import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
 
 vi.mock('next/navigation', () => ({
   usePathname: () => '/dashboard/admin/human-resources/employees/e1',
@@ -15,9 +15,12 @@ vi.mock('@/components/admin/profile/ProfileHeaderCard', () => ({
   default: (p: { coachingHref?: string | null; ciCoachingHref?: string | null }) => <div data-testid="header" data-coaching={p.coachingHref === undefined ? 'undefined' : String(p.coachingHref)} data-ci={p.ciCoachingHref === undefined ? 'undefined' : String(p.ciCoachingHref)} />,
 }))
 vi.mock('../EmployeeSearchBar', () => ({ default: () => null }))
+const turnOn = vi.hoisted(() => vi.fn())
+vi.mock('@/app/dashboard/admin/users/actions', () => ({ turnLoginBackOn: turnOn }))
 
 import EmployeeProfile from '../EmployeeProfile'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { toast } from '@/__tests__/helpers/sonner-mock'
 
 beforeEach(() => {
   window.matchMedia = ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false, onchange: null })) as never
@@ -115,6 +118,15 @@ describe('EmployeeProfile Login Account(s): a login left off', () => {
     const dialog = await screen.findByRole('alertdialog', { name: 'Turn this login back on?' })
     await screen.findByRole('button', { name: 'Turn login on' })
     expect(dialog.ownerDocument.body.textContent).toContain('Roles: Guard.')
+  })
+
+  // Catches: a refusal shown only inside the button, which the refresh removes, so the admin's confirmed click ends with no explanation.
+  it('a refusal is also a toast, which stays when the refresh removes the button', async () => {
+    turnOn.mockResolvedValue({ error: 'This login is no longer linked to this employee. Refresh the page.' })
+    renderCard('on_duty', { canEditHr: true })
+    fireEvent.click(button()!)
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn login on' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('This login is no longer linked to this employee. Refresh the page.'))
   })
 
   it.each([

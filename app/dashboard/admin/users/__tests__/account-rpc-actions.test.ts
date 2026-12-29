@@ -607,4 +607,12 @@ describe('turnLoginBackOn', () => {
     mocks.rpc.mockResolvedValue({ data: null, error: { code: 'PGRST202', message: 'Could not find the function' } })
     expect(await turnLoginBackOn(ACCT, 'emp-1', seen)).toEqual({ error: 'Turning a login back on is not available yet. Try again later.' })
   })
+
+  // Catches: the departed-holder refusal shown as "could not be verified, try again", which no retry ever gets past.
+  it('a login also on a departed record tells the admin to unlink it there first', async () => {
+    mocks.rpc.mockResolvedValue({ data: { status: 'refused', detail: 'departed_holder' }, error: null })
+    expect(await turnLoginBackOn(ACCT, 'emp-1', seen)).toEqual({
+      error: 'This login is also on the record of someone who has left, so it stays off. Unlink it from that record first, then try again.',
+    })
+  })
 })

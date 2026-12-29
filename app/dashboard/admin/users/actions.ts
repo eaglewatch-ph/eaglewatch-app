@@ -527,6 +527,8 @@ async function selfSignupText(userId: string): Promise<string> {
 const TURN_ON_UNAVAILABLE_TEXT = 'Turning a login back on is not available yet. Try again later.'
 const TURN_ON_FAILED_TEXT = "Couldn't turn the login on. Refresh the page and try again."
 const TURN_ON_FORBIDDEN_TEXT = 'You do not have permission to turn this login on.'
+const TURN_ON_DEPARTED_HOLDER_TEXT =
+  'This login is also on the record of someone who has left, so it stays off. Unlink it from that record first, then try again.'
 
 /** What the admin's screen showed; the database step refuses when any of it has changed. */
 export type TurnLoginOnSeen = { employeeStatus: string; employeeType: string; roles: UserRole[] }
@@ -583,6 +585,7 @@ export async function turnLoginBackOn(
     case 'changed':
       return { error: 'This account or employee changed since you opened the page. Refresh and try again.' }
     case 'refused':
+      if (result.detail === 'departed_holder') return { error: TURN_ON_DEPARTED_HOLDER_TEXT }
       return { error: result.detail === 'self_signup' ? await selfSignupText(userId) : 'This login could not be verified, so it stays off. Try again.' }
     default:
       return { error: TURN_ON_FAILED_TEXT }

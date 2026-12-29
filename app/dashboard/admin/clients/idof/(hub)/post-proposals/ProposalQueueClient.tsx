@@ -110,7 +110,9 @@ export default function ProposalQueueClient(props: Props) {
               id,
               reason: rowsById.get(id)?.gateKey === 'empty'
                 ? 'Not ready — no post changes. Reject it with a note instead.'
-                : 'Not ready — blocked or needs an IDOF link before approval.',
+                : rowsById.get(id)?.gateKey === 'needs-posts'
+                  ? 'Not ready — the site would have no active post while DAR is on. Open the request to see what to change.'
+                  : 'Not ready — blocked or needs an IDOF link before approval.',
               label: rowsById.get(id)?.detachmentName ?? undefined,
             }))
 

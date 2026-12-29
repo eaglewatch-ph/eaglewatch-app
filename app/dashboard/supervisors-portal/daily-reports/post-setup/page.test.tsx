@@ -29,7 +29,7 @@ beforeEach(() => {
   setAccess()
   vi.mocked(requireSupervisorCoverageOrAdmin).mockResolvedValue({ userId: 'user', employeeId: 'employee', role: 'supervisor' })
   vi.mocked(loadEditorContext).mockResolvedValue({
-    live: [], idofs: [], areas: [], detachmentName: 'Site A',
+    live: [], idofs: [], areas: [], detachmentName: 'Site A', darOn: false,
     dutyWindows: { duty_ds_start: null, duty_ds_end: null, duty_ns_start: null, duty_ns_end: null },
   })
   vi.mocked(readOpenProposal).mockResolvedValue({ proposal: null, failed: false })

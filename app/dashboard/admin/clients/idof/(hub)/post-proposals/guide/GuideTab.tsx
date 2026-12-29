@@ -149,6 +149,7 @@ export default function GuideTab() {
           <li><strong>✓ ready</strong> (green) — reconciles; approve it.</li>
           <li><strong>IDOF needed</strong> (red) — at least one cell is over the authorised figure. It cannot be approved as written.</li>
           <li><strong>hours — link IDOF</strong> (amber) — the arithmetic is fine, but a duty-hour change needs an IDOF attached before you approve.</li>
+          <li><strong>Post needed</strong> (red) — approving would leave the site with no active post while DAR is on, or being switched on. It cannot be approved as written.</li>
         </ul>
         <p>
           Filter with the <strong>Ready</strong> / <strong>Blocked</strong> pills

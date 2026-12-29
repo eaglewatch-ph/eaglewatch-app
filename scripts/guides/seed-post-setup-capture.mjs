@@ -48,7 +48,7 @@ if (revert) {
     (await sb.from('detachment_post_proposals').select('id').eq('detachment_id', DETACHMENT_ID)).data?.map(r => r.id) ?? ['00000000-0000-0000-0000-000000000000'],
   ))
   await run('delete proposals', sb.from('detachment_post_proposals').delete().eq('detachment_id', DETACHMENT_ID))
-  await run('delete posts', sb.from('detachment_posts').delete().eq('detachment_id', DETACHMENT_ID))
+  // posts go with the detachment delete below (cascade): a capture run can leave DAR on, and such a site keeps an active post
   await run('delete idof', sb.from('idof_entries').delete().eq('detachment_id', DETACHMENT_ID))
   await run('delete supervisor link', sb.from('detachment_supervisors').delete().eq('detachment_id', DETACHMENT_ID))
   await run('delete detachment', sb.from('detachments').delete().eq('id', DETACHMENT_ID))

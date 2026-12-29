@@ -90,6 +90,7 @@ export default async function DetachmentPostsPage({
         areas={areas}
         todayStr={getRequestTodayPHT()}
         access={access}
+        darOn={editorContext.darOn}
       />
 
       <section id="site-shift-hours" className="scroll-mt-20">

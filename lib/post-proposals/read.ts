@@ -372,6 +372,7 @@ export type EditorContext = {
   areas: DetachmentArea[]
   dutyWindows: DetachmentDutyWindows
   detachmentName: string
+  darOn: boolean
 }
 
 /**
@@ -396,7 +397,7 @@ export async function loadEditorContext(detachmentId: string): Promise<EditorCon
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (supabase as any)
       .from('detachments')
-      .select('name, duty_ds_start, duty_ds_end, duty_ns_start, duty_ns_end')
+      .select('name, duty_ds_start, duty_ds_end, duty_ns_start, duty_ns_end, is_dar_enabled')
       .eq('id', detachmentId)
       .maybeSingle(),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -434,6 +435,7 @@ export async function loadEditorContext(detachmentId: string): Promise<EditorCon
       duty_ns_end: detachment.duty_ns_end,
     },
     detachmentName: detachment.name,
+    darOn: detachment.is_dar_enabled === true,
   }
 }
 

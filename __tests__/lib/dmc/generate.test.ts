@@ -96,4 +96,18 @@ describe('dmcShiftSections — Day and Night on the printed chart (#508)', () =>
       shift: 'NS', shiftByDate: { '2026-01-01': 'NS', '2026-01-02': null, '2026-01-03': null },
     })
   })
+
+  it.each([
+    ['unrecorded row first', [null, 'NS']],
+    ['NS row first', ['NS', null]],
+  ])('labels a guard by the recorded shift when that date also has an unrecorded row (%s)', (_order, shifts) => {
+    const employees = { guard_code: 'G2', first_name: 'Pedro', middle_name: null, last_name: 'Reyes', shift: null }
+    const a = aggregateDmc(shifts.map((shift) =>
+      entry({ guard_id: 'g', work_date: '2026-01-01', shift, hours_rendered: shift === 'NS' ? 2 : 8, is_extension: shift === 'NS', employees }),
+    ), dates)
+
+    const sections = dmcShiftSections(a.guards, dates)
+    expect(sections.map((x) => x.shift)).toEqual([null])
+    expect(sections[0].rows[0]).toMatchObject({ shift: 'NS', total: 10 })
+  })
 })

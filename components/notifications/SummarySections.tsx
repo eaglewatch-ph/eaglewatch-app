@@ -2,7 +2,7 @@
 // The daily summary's sections, one link each. Render it as a SIBLING of the row's own link (an <a> in an <a> is invalid).
 import Link from 'next/link'
 import type { SummarySection } from '@/lib/supervisor-summary/sections'
-import { TAP_ALWAYS } from '@/lib/ui/tap-target'
+import { TAP_MD } from '@/lib/ui/tap-target'
 import { isNewTabClick } from '@/lib/ui/is-new-tab-click'
 
 export function SummarySections({ sections, onFollow }: { sections: SummarySection[]; onFollow: (navigating: boolean) => void }) {
@@ -13,7 +13,7 @@ export function SummarySections({ sections, onFollow }: { sections: SummarySecti
           <Link
             href={s.href}
             onClick={(e) => onFollow(!isNewTabClick(e))}
-            className={`inline-flex items-center text-xs font-medium text-link hover:underline ${TAP_ALWAYS}`}
+            className={`inline-flex items-center text-xs font-medium text-link hover:underline ${TAP_MD}`}
           >
             {s.label}
           </Link>

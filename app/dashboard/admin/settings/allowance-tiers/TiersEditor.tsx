@@ -147,12 +147,16 @@ function TiersForm({ current, currentVersion, canEdit = true, today }: FormProps
     })
   }
 
-  const start = current[0]?.effective_from
-  const scheduled = currentVersion !== null && start !== undefined
-    && tierVersionState({ effective_from: start, effective_to: null }, today) === 'scheduled'
-  const title = currentVersion === null ? 'No tiers yet' : (
+  // The heading names the newer of the version read and the version this form saved: a save whose re-read did not load must not
+  // leave the old version "In use".
+  const saved = base.version !== null && (currentVersion === null || base.version > currentVersion)
+  const version = saved ? base.version : currentVersion
+  const start = saved ? base.start : current[0]?.effective_from
+  const scheduled = version !== null && Boolean(start)
+    && tierVersionState({ effective_from: start as string, effective_to: null }, today) === 'scheduled'
+  const title = version === null ? 'No tiers yet' : (
     <span className="flex flex-wrap items-center gap-2">
-      Version {currentVersion}
+      Version {version}
       <StatusChip tone={scheduled ? 'info' : 'success'}>{scheduled ? 'Starts later' : 'In use'}</StatusChip>
       {start && (
         <span className="text-sm font-normal text-muted-foreground">

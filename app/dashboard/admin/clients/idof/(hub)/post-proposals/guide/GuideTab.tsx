@@ -152,6 +152,7 @@ export default function GuideTab() {
           <li><strong>Duplicate</strong> — adds a new row with the same details and the next free code. The command role and any note are not copied.</li>
           <li><strong>Bulk actions</strong> — tick rows (or <strong>Select all</strong>) and use the bar at the bottom: <strong>Deactivate</strong> (one reason for all; ticked new rows are simply removed), <strong>Duplicate</strong>, <strong>Set days</strong>, <strong>Set area</strong>, <strong>Use site hours</strong> (temporary posts keep their own) and <strong>Clear</strong>.</li>
           <li><strong>Move up / Move down</strong> — reorders existing posts in the main table. A move takes effect at once, so it is available only when the site has no open request and you have no unsaved changes.</li>
+          <li><strong>Posts on each day</strong> — a small table above the grid counts the DS and NS posts for every day of the week, as they will be once your changes so far take effect.</li>
         </ul>
         <p>
           <strong>Apply changes</strong> opens a confirmation that says what

@@ -8,6 +8,7 @@
 
 import type { GateResult } from '@/lib/post-proposals/gate'
 import { describeCell } from '@/lib/post-proposals/gate'
+import { WEEKDAYS } from '@/lib/post-proposals/types'
 
 const SHIFT_LABEL = { DS: 'day-shift', NS: 'night-shift' } as const
 
@@ -38,6 +39,25 @@ export function ReconciliationCounter({ gate }: { gate: GateResult }) {
           {allMatch ? 'match' : 'review needed'}
         </span>
       </div>
+
+      {/* Seven day columns, not seven rows, so it stays short and fits a phone without scrolling sideways. */}
+      <table className="mt-2 w-full max-w-md table-fixed text-center text-xs text-foreground">
+        <caption className="text-left text-muted-foreground">Posts on each day after these changes</caption>
+        <thead>
+          <tr>
+            <th scope="col"><span className="sr-only">Shift</span></th>
+            {WEEKDAYS.map(dow => <th key={dow} scope="col" className="py-1 font-medium capitalize">{dow.slice(0, 3)}</th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {(['DS', 'NS'] as const).map(shift => (
+            <tr key={shift} className="border-t">
+              <th scope="row" className="py-1 text-left font-medium">{shift}</th>
+              {gate.cells.filter(c => c.shift === shift).map(c => <td key={c.dow} className="py-1 tabular-nums">{c.after + c.temporaryAfter}</td>)}
+            </tr>
+          ))}
+        </tbody>
+      </table>
 
       {gate.blocking.length > 0 && (
         <ul className="mt-2 space-y-0.5">

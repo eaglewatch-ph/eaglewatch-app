@@ -13,7 +13,7 @@
 -- deployment class), INADM (inactive admin), TMP (supervisor whose coverage is removed mid-test).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(179);
+select plan(180);
 
 -- ---- fixtures (privileged connection) --------------------------------------------------------------------------------------
 insert into auth.users (id, email, aud, role)
@@ -250,6 +250,10 @@ select is((select r->>'status' || '/' || (r->>'stage') from (select public.beyon
 select is((select (r->'missing')::text from (select public.beyond12_file('d1210000-0000-4000-8000-000000000001',
              current_setting('b12.norecall')::jsonb || '{"incident_date":"2026-11-21","regular_end_at":"2026-11-21T23:00:00Z","time_out_at":"2026-11-21T23:34:00Z","reason":"  "}', 'final', 'c1210000-0000-4000-8000-000000000041') r) x),
           '["recalled_at", "recalled_duty_end_at", "recalled_guard_id", "recalled_time_in_at"]', 'no recall and a blank reason: the four recalled fields are missing');
+-- FAILS IF a reason of only a newline (btrim leaves it) waives the four recalled fields
+select is((select (r->'missing')::text from (select public.beyond12_file('d1210000-0000-4000-8000-000000000001',
+             current_setting('b12.norecall')::jsonb || '{"incident_date":"2026-11-21","regular_end_at":"2026-11-21T23:00:00Z","time_out_at":"2026-11-21T23:34:00Z","reason":"\n"}', 'final', 'c1210000-0000-4000-8000-000000000044') r) x),
+          '["recalled_at", "recalled_duty_end_at", "recalled_guard_id", "recalled_time_in_at"]', 'no recall and a newline-only reason: Final refused');
 -- FAILS IF a half-filled recall is accepted because a reason is there
 select is((select (r->'missing')::text from (select public.beyond12_file('d1210000-0000-4000-8000-000000000001',
              current_setting('b12.norecall')::jsonb || '{"incident_date":"2026-11-21","regular_end_at":"2026-11-21T23:00:00Z","time_out_at":"2026-11-21T23:34:00Z","recalled_at":"2026-11-21T22:50:00Z"}', 'final', 'c1210000-0000-4000-8000-000000000042') r) x),

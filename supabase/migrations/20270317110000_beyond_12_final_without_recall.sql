@@ -22,7 +22,7 @@ BEGIN
   IF coalesce(btrim(r.post_assigned), '') = '' THEN v := array_append(v, 'post_assigned'); END IF;
   IF r.report_type = 'beyond_12_hours' THEN
     IF NOT (r.recalled_guard_id IS NULL AND r.recalled_at IS NULL AND r.recalled_time_in_at IS NULL AND r.recalled_duty_end_at IS NULL
-            AND coalesce(btrim(r.reason), '') <> '') THEN
+            AND coalesce(r.reason ~ '\S', false)) THEN
       IF r.recalled_guard_id IS NULL THEN v := array_append(v, 'recalled_guard_id'); END IF;
       IF r.recalled_at IS NULL THEN v := array_append(v, 'recalled_at'); END IF;
       IF r.recalled_time_in_at IS NULL THEN v := array_append(v, 'recalled_time_in_at'); END IF;
@@ -33,7 +33,7 @@ BEGIN
     IF r.shift IS NULL THEN v := array_append(v, 'shift'); END IF;
     IF r.hazard_pay IS NULL THEN v := array_append(v, 'hazard_pay'); END IF;
   ELSE
-    IF coalesce(btrim(r.reason), '') = '' THEN v := array_append(v, 'reason'); END IF;
+    IF NOT coalesce(r.reason ~ '\S', false) THEN v := array_append(v, 'reason'); END IF;
     IF r.unmanned_from_at IS NULL THEN v := array_append(v, 'unmanned_from_at'); END IF;
     IF r.recalled_guard_id IS NOT NULL AND r.recalled_time_in_at IS NULL THEN v := array_append(v, 'recalled_time_in_at'); END IF;
     IF r.recalled_time_in_at IS NOT NULL AND r.recalled_guard_id IS NULL THEN v := array_append(v, 'recalled_guard_id'); END IF;

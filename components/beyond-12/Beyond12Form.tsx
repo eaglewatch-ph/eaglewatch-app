@@ -32,7 +32,7 @@ import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { submitWithOfflineFallback } from '@/lib/offline/submit-with-offline-fallback'
 import { useSubmitTelemetry } from '@/lib/monitoring/use-submit-telemetry'
 import type { QueueItem } from '@/lib/offline/queue'
-import { TAP_SELECT_ALWAYS } from '@/lib/ui/tap-target'
+import { TAP_ALWAYS, TAP_SELECT_ALWAYS } from '@/lib/ui/tap-target'
 
 const FORM_ID = 'beyond-12-supervisor'
 const inputCls =
@@ -140,7 +140,7 @@ function initialState(args: { initial?: Beyond12EditValues; todayPht: string; de
     const noRecall = initial.stage === 'final' && noGuardRecalled(initial)
     return {
       reportType: initial.report_type, incidentDate: initial.incident_date, guardId: initial.guard_id ?? '', shift: initial.shift ?? '',
-      post: initial.post_assigned ?? '', reason: initial.reason ?? '', noRecall, stayReason: noRecall ? (initial.reason ?? '') : '', hazard: initial.hazard_pay === null ? '' : initial.hazard_pay ? 'yes' : 'no',
+      post: initial.post_assigned ?? '', reason: noRecall ? '' : (initial.reason ?? ''), noRecall,stayReason: noRecall ? (initial.reason ?? '') : '', hazard: initial.hazard_pay === null ? '' : initial.hazard_pay ? 'yes' : 'no',
       reportedBy: initial.reported_by_name ?? '',
       recalled: initial.recalled_guard_id ? { id: initial.recalled_guard_id, label: initial.recalled_guard_name ?? 'Selected guard' } : null,
       times,
@@ -481,7 +481,7 @@ function Beyond12FormInner({
             <legend className="block text-sm font-medium text-foreground mb-2">Was a replacement guard called?</legend>
             <div className="flex flex-wrap gap-6">
               {([['yes', 'Yes, a guard was recalled'], ['no', 'No guard was recalled']] as const).map(([value, label]) => (
-                <label key={value} className="flex items-center gap-2 text-sm text-foreground">
+                <label key={value} className={`flex items-center gap-2 text-sm text-foreground ${TAP_ALWAYS}`}>
                   <input type="radio" name="guard_recalled" value={value} checked={s.noRecall === (value === 'no')}
                     onChange={() => { setMissing([]); setCheckOnly([]); update(value === 'no' ? { noRecall: true, stayReason: s.stayReason || s.reason } : { noRecall: false }) }} />
                   {label}

@@ -164,7 +164,8 @@ export function DmcPageBody(p: DmcPdfProps) {
         )}
       </View>
 
-      <View style={s.sigFooter}>
+      {/* The signature block moves to the next page whole, never split (old saved charts keep their pagination). */}
+      <View style={s.sigFooter} wrap={!grandSums}>
         <View style={s.sigCell}>
           <Text style={s.sigRole}>Prepared by:</Text>
           <View style={s.sigLine}><Text>{p.preparedBy}</Text></View>

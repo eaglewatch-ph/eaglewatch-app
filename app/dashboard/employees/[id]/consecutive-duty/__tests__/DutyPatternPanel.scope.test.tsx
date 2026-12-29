@@ -166,10 +166,10 @@ describe('DutyPatternPanel row scope', () => {
     state.admin = client({ dtr_entries: duties.map(onDuty) }, state.adminReads, streakRows, state.adminRpcArgs)
     expect(noDuty((await render()).rows)).toEqual([])
 
-    const failed: Record<string, unknown> = {}
-    for (const m of ['select', 'eq', 'in']) failed[m] = () => failed
-    failed.then = (ok: (v: unknown) => unknown) => Promise.resolve({ data: null, error: { message: 'boom' }, status: 500 }).then(ok)
-    state.session = { ...session, from: (table: string) => (table === 'guard_movement_reports' ? failed : session.from(table)) }
+    const broken: Record<string, unknown> = {}
+    for (const m of ['select', 'eq', 'in']) broken[m] = () => broken
+    broken.then = (ok: (v: unknown) => unknown) => Promise.resolve({ data: null, error: { message: 'boom' }, status: 500 }).then(ok)
+    state.session = { ...session, from: (table: string) => (table === 'guard_movement_reports' ? broken : session.from(table)) }
     expect(noDuty((await render()).rows)).toEqual([])
   })
 

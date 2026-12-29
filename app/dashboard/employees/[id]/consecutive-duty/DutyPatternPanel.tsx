@@ -234,8 +234,8 @@ export default async function DutyPatternPanel({
     }
   })
 
-  // Days without duty, inside the window. A failed leave read would turn leave days into them, so it adds none (a failed
-  // duty-dates read leaves no dates, so none either). The admin tier's own session reads every row and every leave.
+  // Days without duty, inside the window. A leave read with an error would turn leave days into them, so it adds none
+  // (nor does a duty-dates read with one: it leaves no dates). The admin tier's own session reads every row and leave.
   // Below it, only breaks between two duties the viewer can read themselves (any other break would tell them when the
   // guard was on duty at another site), and only the viewer's own rows take a date out of one.
   const noDutyLabel = isAdmin ? 'No duty (day off, not filed)' : 'No duty'

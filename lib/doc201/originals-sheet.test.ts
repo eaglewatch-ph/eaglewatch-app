@@ -1,6 +1,7 @@
 // readOriginalsWorkbook: the browser-side reader of HR's 201 tracker sheet. Synthetic workbooks only, built here.
 import { describe, expect, it } from 'vitest'
 import * as XLSX from 'xlsx'
+import { planOriginals } from './originals-plan'
 import { OriginalsSheetError, readOriginalsWorkbook } from './originals-sheet'
 
 /** Excel serial (1900 system) of a calendar day. */
@@ -74,11 +75,12 @@ describe('readOriginalsWorkbook', () => {
         { key: 'nbi_clearance', expiry: '2027-03-01', passed: '2026-03-01', flags: [] },
         { key: 'police_clearance', expiry: '2027-04-01', passed: '2026-04-01', flags: [] },
       ],
+      verify: [],
     },
-    { rowNo: 5, guardCode: 'G-3', name: 'Mike, Charlie', active: true, docs: [{ key: 'drug_test', expiry: null, passed: null, flags: ['unreadable_date'] }] },
+    { rowNo: 5, guardCode: 'G-3', name: 'Mike, Charlie', active: true, docs: [{ key: 'drug_test', expiry: null, passed: null, flags: ['unreadable_date'] }], verify: [] },
   ]
 
-  it('reads only rows holding an original, and never takes the COPY ON FILE group for NBI', async () => {
+  it('reads only rows holding an original or a verify note, and never takes the COPY ON FILE group for NBI', async () => {
     expect(await readOriginalsWorkbook(workbook(guards))).toEqual({ rows: expected, toCheckTabFound: false, guardRows: 3 })
   })
 
@@ -111,7 +113,7 @@ describe('readOriginalsWorkbook', () => {
       brgy: pair('2027-03-01', '2026-03-01'), police: pair('2027-03-01', '2026-03-01'),
     }
     const flagged = async (notes: string) =>
-      (await readOriginalsWorkbook(workbook([{ ...all, notes }]))).rows[0].docs.filter((d) => d.flags.includes('verify_expiry')).map((d) => d.key)
+      (await readOriginalsWorkbook(workbook([{ ...all, notes }]))).rows[0].verify
     expect(await flagged('verify expiry NBI, Police')).toEqual(['nbi_clearance', 'police_clearance'])
     expect(await flagged('VERIFY EXPIRY: NBI / Brgy. Police copy is fine')).toEqual(['nbi_clearance', 'barangay_clearance'])
     expect(await flagged('VERIFY EXPIRY Barangay Clearance and Drug Test')).toEqual(['drug_test', 'barangay_clearance'])
@@ -120,6 +122,22 @@ describe('readOriginalsWorkbook', () => {
     expect(await flagged('NBI - VERIFY EXPIRY')).toEqual(['drug_test', 'nbi_clearance', 'barangay_clearance', 'police_clearance'])
     // One phrase names a document, the other does not: the unnamed one still holds everything back.
     expect(await flagged('VERIFY EXPIRY: NBI; Police - VERIFY EXPIRY')).toEqual(['drug_test', 'nbi_clearance', 'barangay_clearance', 'police_clearance'])
+  })
+
+  it('a verify note on a row with no passed date still holds the same paper on another row', async () => {
+    const { rows } = await readOriginalsWorkbook(workbook([
+      { notes: 'VERIFY EXPIRY: NBI', nbi: [serial('2027-03-01'), ''] },
+      { nbi: pair('2027-03-01', '2026-03-10') },
+    ]))
+    const plan = planOriginals({
+      rows,
+      employees: [{ id: 'e1', guardCode: 'G-1', previousGuardCodes: null, fullName: 'Kilo, Alpha', status: 'deployed' }],
+      records: [{ employeeId: 'e1', docKey: 'nbi_clearance', expiryDate: '2027-03-01', issueDate: null, generation: 'gen-current' }],
+      receipts: [],
+      today: '2026-12-29',
+    })
+    expect(plan.toMark).toEqual([])
+    expect(plan.skipped.map((i) => [i.docKey, i.reason])).toEqual([['nbi_clearance', 'verify_expiry']])
   })
 
   it('doubts a paper whatever its date when the To Check details hold no readable one', async () => {

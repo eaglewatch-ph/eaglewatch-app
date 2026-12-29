@@ -11,7 +11,7 @@ const employee = (over: Partial<OriginalsEmployee> = {}): OriginalsEmployee =>
 const doc = (over: Partial<OriginalsDoc> = {}): OriginalsDoc =>
   ({ key: 'nbi_clearance', passed: '2026-03-10', expiry: '2027-03-01', flags: [], ...over })
 const row = (over: Partial<OriginalsRow> = {}, d: Partial<OriginalsDoc> = {}): OriginalsRow =>
-  ({ rowNo: 3, guardCode: 'G-1', name: 'Kilo, Alpha', active: true, docs: [doc(d)], ...over })
+  ({ rowNo: 3, guardCode: 'G-1', name: 'Kilo, Alpha', active: true, docs: [doc(d)], verify: [], ...over })
 const record = (over: Partial<OriginalsRecord> = {}): OriginalsRecord =>
   ({ employeeId: 'e1', docKey: 'nbi_clearance', expiryDate: '2027-03-01', issueDate: null, generation: GEN, ...over })
 const receipt = (id: number, over: Partial<OriginalsReceipt> = {}): OriginalsReceipt =>
@@ -53,6 +53,8 @@ const CASES: Case[] = [
   { name: 'a sheet name without a comma', row: { name: 'Bravo Delta Kilo' }, employees: [employee({ fullName: 'Kilo, Alpha Delta' })], expected: 'name_differs' },
   { name: 'no surname in the sheet', row: { name: ', Alpha' }, expected: 'name_differs' },
   { name: 'another surname sharing a particle', row: { name: 'Dela Kilo, Alpha' }, employees: [employee({ fullName: 'Dela Lima, Alpha' })], expected: 'name_differs' },
+  { name: 'sheet surname is only the app middle name', row: { name: 'Delta, Alpha' }, employees: [employee({ fullName: 'Kilo, Alpha Delta' })], expected: 'name_differs' },
+  { name: 'an app name without a comma', employees: [employee({ fullName: 'Alpha Kilo' })], expected: 'name_differs' },
   { name: 'unreadable date', doc: { passed: null, flags: ['unreadable_date'] }, expected: 'unreadable_date' },
   { name: 'passed tomorrow', doc: { passed: '2026-12-30', expiry: '2027-03-01' }, expected: 'passed_future' },
   { name: 'passed today', doc: { passed: TODAY }, expected: 'toMark' },
@@ -61,7 +63,7 @@ const CASES: Case[] = [
   { name: 'expiry 12 months after passed', doc: { passed: '2026-03-10', expiry: '2027-03-10' }, record: { expiryDate: '2027-03-10' }, expected: 'toMark' },
   { name: 'expiry 12 months and a day after passed', doc: { passed: '2026-03-10', expiry: '2027-03-11' }, expected: 'expiry_misfit' },
   { name: '12 months from a leap day ends on 28 Feb', doc: { passed: '2024-02-29', expiry: '2025-03-01' }, expected: 'expiry_misfit' },
-  { name: 'note says verify the expiry', doc: { flags: ['verify_expiry'] }, expected: 'verify_expiry' },
+  { name: 'note says verify the expiry', row: { verify: ['nbi_clearance'] }, expected: 'verify_expiry' },
   { name: 'doubted by the re-audit', doc: { flags: ['doubted'] }, expected: 'doubted' },
   { name: 'already received for this version', receipts: [receipt(1)], expected: 'already' },
   { name: 'a receipt of an OLD version does not count', receipts: [receipt(1, { forGeneration: 'gen-old' })], expected: 'toMark' },
@@ -112,7 +114,7 @@ describe('planOriginals', () => {
 
   it('a verify-expiry note on one of two rows holds the paper back', () => {
     const plan = planOriginals({
-      rows: [row({}, { flags: ['verify_expiry'] }), row({ rowNo: 4 })],
+      rows: [row({ verify: ['nbi_clearance'] }), row({ rowNo: 4 })],
       employees: [employee()], records: [record()], receipts: [], today: TODAY,
     })
     expect(plan.toMark).toEqual([])

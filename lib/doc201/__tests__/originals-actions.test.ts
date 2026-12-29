@@ -26,6 +26,7 @@ const row = {
     { key: 'nbi_clearance' as const, expiry: '2027-03-01', passed: '2026-03-10', flags: [] },
     { key: 'police_clearance' as const, expiry: '2027-03-01', passed: '2026-03-10', flags: [] },
   ],
+  verify: [],
 }
 
 function fake(handler: Handler = () => ({ data: [] }), rpc: RpcHandler = () => ({ data: { status: 'ok' } })) {
@@ -71,6 +72,9 @@ describe('previewOriginals', () => {
     expect(res.data.toMark.map((i) => [i.docKey, i.generation])).toEqual([['nbi_clearance', GEN]])
     expect(res.data.already.map((i) => i.docKey)).toEqual(['police_clearance'])
     expect(res.data.skipped).toEqual([])
+    // The row's verify list survives the server's field-by-field rebuild.
+    const held = await previewOriginals({ rows: [{ ...row, verify: ['nbi_clearance'] }] })
+    expect(held).toMatchObject({ data: { toMark: [], skipped: [{ docKey: 'nbi_clearance', reason: 'verify_expiry' }] } })
   })
 
   it('a failed read is an error, never a partial plan', async () => {

@@ -1,7 +1,7 @@
 'use server'
 
 // Server actions of the "Originals received" upload (the second card of the 201 import page). The sheet is read in the
-// browser; only guard code, name, dates and flags arrive here. No database function of its own: every receipt goes through
+// browser; only guard code, name, dates, flags and the documents to verify arrive here. No database function of its own: every receipt goes through
 // doc201_record_hard_copy, the writer behind the one-by-one "hard copy received" button, so its lock, generation
 // compare-and-swap and date checks all apply.
 
@@ -70,7 +70,8 @@ function readRows(input: unknown): OriginalsRow[] | null {
     if (!Array.isArray(r.docs) || r.docs.length > ORIGINALS_DOC_KEYS.length) return null
     const docs = (r.docs as any[]).map(readDoc)
     if (docs.some((d) => d === null)) return null
-    rows.push({ rowNo: r.rowNo, guardCode: r.guardCode, name: r.name, active: r.active, docs: docs as OriginalsDoc[] })
+    if (!Array.isArray(r.verify) || r.verify.length > ORIGINALS_DOC_KEYS.length || !r.verify.every(isDocKey)) return null
+    rows.push({ rowNo: r.rowNo, guardCode: r.guardCode, name: r.name, active: r.active, docs: docs as OriginalsDoc[], verify: r.verify })
   }
   return rows
 }
@@ -79,7 +80,7 @@ export async function previewOriginals(input: { rows: OriginalsRow[] }): Promise
   const gateRes = await gateOriginals()
   if (!gateRes.ok) return { error: gateRes.error }
   const rows = readRows(input?.rows)
-  if (!rows) return { error: `The sheet could not be checked: it must hold at most ${MAX_ROWS} guard rows with originals, in the expected layout.` }
+  if (!rows) return { error: `The sheet could not be checked: it must hold at most ${MAX_ROWS} guard rows with originals or expiry notes, in the expected layout.` }
 
   try {
     const admin = createAdminClient() as any

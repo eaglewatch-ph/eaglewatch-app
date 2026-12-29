@@ -96,20 +96,22 @@ function twelveMonthsAfter(date: string): string {
 }
 
 /**
- * Stricter than the shared name checks, which forgive what they cannot judge: a receipt is only offered when the sheet name
- * is "Surname, Given", every full surname word is in the app name, the first given name (or initial) is one of the app's and
- * so is every other full given word. Anything inconclusive is left to a person.
+ * Stricter than the shared name checks, which forgive what they cannot judge: a receipt is only offered when both names are
+ * "Surname, Given" (split at the first comma), every full sheet surname word is in the app's surname part, the first given
+ * name (or initial) is one of the app's given part and so is every other full given word. Anything inconclusive is left to a
+ * person.
  */
 function sameName(sheetName: string, appName: string | null): boolean {
   const comma = sheetName.indexOf(',')
-  if (comma < 0) return false
+  const appComma = appName?.indexOf(',') ?? -1
+  if (comma < 0 || appComma < 0) return false
   const surnames = nameTokens(sheetName.slice(0, comma))
   const given = nameTokens(sheetName.slice(comma + 1))
-  const app = nameTokens(appName ?? '')
-  const appGiven = app.filter((t) => !surnames.includes(t))
+  const appSurnames = nameTokens(appName!.slice(0, appComma))
+  const appGiven = nameTokens(appName!.slice(appComma + 1))
   const isGiven = (word: string) => appGiven.some((a) => (word.length === 1 ? a.startsWith(word) : sameWord(word, a)))
   const full = surnames.filter((t) => t.length >= 2)
-  if (full.length === 0 || !full.every((t) => app.includes(t))) return false
+  if (full.length === 0 || !full.every((t) => appSurnames.includes(t))) return false
   return given.length > 0 && isGiven(given[0]) && given.every((w) => w.length === 1 || isGiven(w))
 }
 
@@ -156,7 +158,7 @@ export function planOriginals(input: {
   // A verify-expiry note on any row of a paper holds it, however many other rows list it without one.
   const verifyHeld = new Set(input.rows.flatMap((row) => {
     const guard = row.active ? findGuard(row.guardCode) : null
-    return guard ? row.docs.filter((d) => d.flags.includes('verify_expiry')).map((d) => `${guard.id}|${d.key}`) : []
+    return guard ? row.verify.map((key) => `${guard.id}|${key}`) : []
   }))
 
   const toMark = new Map<string, OriginalsToMark>()

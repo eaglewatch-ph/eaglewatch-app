@@ -11,7 +11,7 @@ import { isIsoDate } from '@/lib/store-shifts/date-range'
 export const ORIGINALS_DOC_KEYS = ['drug_test', 'nbi_clearance', 'barangay_clearance', 'police_clearance'] as const
 export type OriginalsDocKey = (typeof ORIGINALS_DOC_KEYS)[number]
 
-export const ORIGINALS_FLAGS = ['unreadable_date', 'verify_expiry', 'doubted'] as const
+export const ORIGINALS_FLAGS = ['unreadable_date', 'doubted'] as const
 export type OriginalsFlag = (typeof ORIGINALS_FLAGS)[number]
 
 export interface OriginalsDoc {
@@ -30,14 +30,16 @@ export interface OriginalsRow {
   name: string
   /** The sheet's "active" column says still employed. */
   active: boolean
-  /** Only the documents whose ORIGINAL cell is filled. */
+  /** Only the documents whose ORIGINAL cell is filled; none when the row is kept only for `verify`. */
   docs: OriginalsDoc[]
+  /** The documents the row's note says to verify the expiry of, in ORIGINALS_DOC_KEYS order, passed date or not. */
+  verify: OriginalsDocKey[]
 }
 
 export interface OriginalsSheet {
   rows: OriginalsRow[]
   toCheckTabFound: boolean
-  /** Guard rows read, with or without an original. */
+  /** Guard rows read, kept or not. */
   guardRows: number
 }
 
@@ -208,7 +210,8 @@ export async function readOriginalsWorkbook(data: ArrayBuffer): Promise<Original
     const name = String(sheet.cell(r, nameCol)).trim().slice(0, ORIGINALS_NAME_MAX)
     if (!guardCode && !name) continue
     guardRows++
-    const verify = verifyExpiryDocs(String(sheet.cell(r, notesCol)))
+    const noted = verifyExpiryDocs(String(sheet.cell(r, notesCol)))
+    const verify = ORIGINALS_DOC_KEYS.filter((key) => noted.has(key))
     const docs: OriginalsDoc[] = []
     for (const col of docCols) {
       const passedCell = sheet.cell(r, col.passed)
@@ -218,13 +221,12 @@ export async function readOriginalsWorkbook(data: ArrayBuffer): Promise<Original
       const expiry = serialToIso(expiryCell)
       const flags: OriginalsFlag[] = []
       if (!passed || (!isBlank(expiryCell) && !expiry)) flags.push('unreadable_date')
-      if (verify.has(col.key)) flags.push('verify_expiry')
       const inDoubt = doubted?.get(`${guardCode}|${col.key}`)
       if (inDoubt?.has(ANY_DATE) || (passed && inDoubt?.has(passed))) flags.push('doubted')
       docs.push({ key: col.key, expiry, passed, flags })
     }
-    if (docs.length === 0) continue
-    rows.push({ rowNo: r + 1, guardCode, name, active: guardCodeText(sheet.cell(r, activeCol)) === '1', docs })
+    if (docs.length === 0 && verify.length === 0) continue
+    rows.push({ rowNo: r + 1, guardCode, name, active: guardCodeText(sheet.cell(r, activeCol)) === '1', docs, verify })
   }
 
   return { rows, toCheckTabFound: doubted !== null, guardRows }

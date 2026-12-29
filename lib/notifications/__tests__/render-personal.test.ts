@@ -331,7 +331,7 @@ describe('personalNotifHref / renderPersonalNotif — seven_day.* notices', () =
       body: 'Sent by Sample, SA. Guards: Sample, Guard A; Sample, Guard B; and 1 more. 4 days in all.',
     })
     expect(renderPersonalNotif('seven_day.resubmitted', { ...p, guard_count: 2, guards: guards.slice(0, 2), submitted_by_name: null, day_count: 2 }, NO_JOINS)).toEqual({
-      title: '2 returned 7th-day duty reasons sent again',
+      title: 'Returned 7th-day duty reasons sent again for 2 guards',
       body: 'Guards: Sample, Guard A; Sample, Guard B. 2 days in all.',
     })
     const approvals = '/dashboard/reports/securityassistant/seven-day-approvals'
@@ -339,10 +339,18 @@ describe('personalNotifHref / renderPersonalNotif — seven_day.* notices', () =
     expect(personalNotifHref('seven_day.resubmitted', { ...p, sa_id: null }, null, null, true)).toBe(approvals)
     expect(personalNotifHref('seven_day.submitted', { ...p, sa_id: '../x' }, null, null, true)).toBe(approvals)
   })
-  // failure caught: a one-guard notice, or one stored before the payload counted guards, losing its own words and case link
-  it('a waiting notice about one guard, or without a guard count, still reads and opens as its case', () => {
+  // failure caught: one guard with two waiting streaks opening only the first case, or the title counting that guard as several reasons or "1 guards"
+  it('one guard with two waiting cases reads as one guard and opens the approvals page', () => {
+    const p = { client_kind: 'mcdonalds', duty_id: DUTY, guard_name: 'Sample, Guard', day_count: 3, guard_count: 1, case_count: 2, guards: [{ name: 'Sample, Guard' }], sa_id: null }
+    const body = 'Guard: Sample, Guard. 3 days in all.'
+    expect(renderPersonalNotif('seven_day.submitted', p, NO_JOINS)).toEqual({ title: '1 guard waiting for 7th-day duty approval', body })
+    expect(renderPersonalNotif('seven_day.resubmitted', p, NO_JOINS)).toEqual({ title: 'Returned 7th-day duty reasons sent again for 1 guard', body })
+    expect(personalNotifHref('seven_day.submitted', p, null, null, true)).toBe('/dashboard/reports/securityassistant/seven-day-approvals')
+  })
+  // failure caught: a one-case notice, or one stored before the payload counted guards, losing its own words and case link
+  it('a waiting notice about one case, or without a guard count, still reads and opens as its case', () => {
     const p = { client_kind: 'mcdonalds', duty_id: DUTY, guard_name: 'Sample, Guard', day_count: 1 }
-    for (const payload of [p, { ...p, guard_count: 1, sa_id: '99999999-9999-4999-8999-999999999999' }]) {
+    for (const payload of [p, { ...p, guard_count: 1, case_count: 1, sa_id: '99999999-9999-4999-8999-999999999999' }, { ...p, guard_count: 1 }]) {
       expect(renderPersonalNotif('seven_day.submitted', payload, NO_JOINS)).toEqual({ title: '7th-day duty reason waiting for approval', body: 'Sample, Guard: 1 day waiting for an approver.' })
       expect(personalNotifHref('seven_day.submitted', payload, null, null, true)).toBe(`/dashboard/reports/securityassistant/mcdonalds/seven-day-duty?case=${DUTY}`)
     }

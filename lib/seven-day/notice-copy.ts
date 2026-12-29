@@ -47,13 +47,16 @@ function daysText(p: Payload): string {
 
 /** How many guards one waiting-for-approval notice is about (seven_day_deliver_group counts them); 0 for a payload written before it did. */
 const guardCount = (p: Payload): number => num(p.guard_count)
+const guardsText = (n: number): string => (n === 1 ? '1 guard' : `${n} guards`)
+/** More than one case (a guard's streak) waits behind the notice, so no single case link covers it; a payload without `case_count` is judged by its guards. */
+const severalCases = (p: Payload): boolean => (num(p.case_count) || guardCount(p)) > 1
 
-/** "Sent by <submitter>. Guards: <name>; <name>; and N more. D days in all." for one notice about several guards (names are stored "Last, First", so semicolons part them). */
-function severalGuardsBody(p: Payload): string {
+/** "Sent by <submitter>. Guards: <name>; <name>; and N more. D days in all." for one notice about several cases (names are stored "Last, First", so semicolons part them). */
+function severalCasesBody(p: Payload): string {
   const guards = Array.isArray(p.guards) ? (p.guards as Payload[]) : []
   const names = guards.map((g) => str(g.name)).filter((n): n is string => !!n).slice(0, 2)
   const more = guardCount(p) - names.length
-  const list = names.length ? `Guards: ${names.join('; ')}${more > 0 ? `; and ${more} more` : ''}. ` : ''
+  const list = names.length ? `${guardCount(p) === 1 ? 'Guard' : 'Guards'}: ${names.join('; ')}${more > 0 ? `; and ${more} more` : ''}. ` : ''
   const by = str(p.submitted_by_name)
   return `${by ? `Sent by ${by}. ` : ''}${list}${daysText(p)} in all.`
 }
@@ -86,10 +89,10 @@ export function sevenDayNoticeCopy(kind: string, payload: Payload | null): { tit
     case 'voided':
       return { title: 'A decided 7th-day duty day no longer counts', body: `${guard}${at}${whenText(p)} was ${STATUS_WORDS[str(p.was) ?? ''] ?? 'decided'}, but a record correction means it is no longer a 7th-day duty.` }
     case 'submitted':
-      if (guardCount(p) > 1) return { title: `${guardCount(p)} guards waiting for 7th-day duty approval`, body: severalGuardsBody(p) }
+      if (severalCases(p)) return { title: `${guardsText(guardCount(p))} waiting for 7th-day duty approval`, body: severalCasesBody(p) }
       return { title: '7th-day duty reason waiting for approval', body: `${guard}${at}: ${daysText(p)}${whenText(p)} waiting for an approver.` }
     case 'resubmitted':
-      if (guardCount(p) > 1) return { title: `${guardCount(p)} returned 7th-day duty reasons sent again`, body: severalGuardsBody(p) }
+      if (severalCases(p)) return { title: `Returned 7th-day duty reasons sent again for ${guardsText(guardCount(p))}`, body: severalCasesBody(p) }
       return { title: 'Returned 7th-day duty reason resubmitted', body: `${guard}${at}: ${daysText(p)}${whenText(p)} waiting for an approver again.` }
     case 'advance_submitted':
       return { title: 'Advance 7th-day duty request waiting', body: `${guard}${at}: a request for the coming 7th duty day${whenText(p)} is waiting for an approver.` }
@@ -128,7 +131,7 @@ export function sevenDayNoticeCopy(kind: string, payload: Payload | null): { tit
 
 const CLIENT_SEGMENT: Record<string, string> = { mcdonalds: 'mcdonalds', 'planet-sports': 'planet-sports' }
 
-/** Where the notice opens: the repeat flag → the guard's history; the batch notice → the tab filtered to that site; the day-6 notice → that tab at its "Coming up" list; a waiting notice about several guards → the approvals page, filtered to their SA; everything else → the tab with the case open. */
+/** Where the notice opens: the repeat flag → the guard's history; the batch notice → the tab filtered to that site; the day-6 notice → that tab at its "Coming up" list; a waiting notice about several cases → the approvals page, filtered to their SA; everything else → the tab with the case open. */
 export function sevenDayNoticeHref(kind: string, payload: Payload | null): string | null {
   const p = payload ?? {}
   const event = kind.startsWith(KIND_PREFIX) ? kind.slice(KIND_PREFIX.length) : kind
@@ -136,7 +139,7 @@ export function sevenDayNoticeHref(kind: string, payload: Payload | null): strin
     const g = uuid(p.guard_id)
     return g ? `/dashboard/employees/${g}/deviations` : null
   }
-  if ((event === 'submitted' || event === 'resubmitted') && guardCount(p) > 1) {
+  if ((event === 'submitted' || event === 'resubmitted') && severalCases(p)) {
     const sa = uuid(p.sa_id)
     const approvals = '/dashboard/reports/securityassistant/seven-day-approvals'
     return sa ? `${approvals}?sa=${sa}` : approvals

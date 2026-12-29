@@ -4,16 +4,20 @@
 -- made one notice per guard for every approver.
 -- NOW: the group key of those two events is the submitter (login and employee identity set, the pair that decides which approvers are left out, so one group has one exclusion list), falling
 -- back to the submission id. While seven_day_control.deliver_errors holds any attempt the key is the submission id again, so an erroring submission is retried and given up on its own and never
--- takes the sender's other reasons with it; the first run that completes empties the memory and groups again. The `event_id` of their notice is the group's LAST event id (the other arms keep
--- theirs), so a run over the same events plus a newer one (the cursor put back by hand) is not swallowed as a repeat of the older notice. The notice payload also carries `guard_count`,
--- `case_count` (distinct guard, client and streak start among the waiting days), `guards` and `more` (the shape of `created`), `submitted_by_name`, and `sa_id`: the Security Assistant of
--- every site among the waiting days, null when a site has none or they differ. One case reads and links as before.
+-- takes the sender's other reasons with it; the first run that completes empties the memory and groups again. The notice payload also carries `guard_count`, `case_count` (distinct guard,
+-- client and streak start among the waiting days), `guards` and `more` (the shape of `created`), `submitted_by_name`, and `sa_id`: the Security Assistant of every site among the waiting
+-- days, null when a site has none or they differ. One case reads and links as before.
+--
+-- NO REPEATS: the grouping differs from run to run (an error, the cursor put back by hand, a notice kind switched off), so no single event id can say what a notice already held. These two
+-- notices are built PER APPROVER from the events whose day still waits and that no earlier notice of the same kind to that approver covers. A notice covers the ids in its payload `event_ids`;
+-- one written before this migration has none and covers the submission whose first event id is its `event_id`. The `event_id` of a new notice is the first id it covers (still the unique
+-- key, and no earlier notice can hold it). So a replay tells each approver only the reasons they were never told about, which for an approver added since is every reason still waiting.
 --
 -- Unchanged: every other event and arm, the cursor, the limits, the attempt counts (still remembered by a group's first event id), the recipients, the existing payload keys, language,
 -- volatility, SECURITY DEFINER, `set search_path = ''` and the grants. `submitted` and `resubmitted` stay separate notices.
 --
--- Known limits: after an error in any group, waiting notices are one per submission until a run completes; a run cut at its event limit can split one submitter into two notices; a replay
--- that includes a newer event names the older guards again in the new notice.
+-- Known limits: after an error in any group, waiting notices are one per submission until a run completes; a run cut at its event limit can split one submitter into two notices; an
+-- approver whose earlier notice row was deleted is told again on a replay.
 --
 -- ROLLBACK: re-run the function of 20270302100100_seven_day_deliver_where_id.sql (seven_day_deliver) and the "3b. one group -> its notices" block of
 -- 20270227100000_seven_day_duty_delivery.sql (seven_day_deliver_group), each with its revoke / grant lines.
@@ -151,6 +155,7 @@ declare
   v_s        record;
   v_sub      record;
   v_duties   uuid[];
+  v_eids     bigint[];
   v_rec      uuid[];
   v_excl     uuid[] := '{}'::uuid[];
   v_payload  jsonb;
@@ -194,14 +199,28 @@ begin
       v_items := v_items || (select jsonb_agg(jsonb_build_object('r', r, 'payload', v_payload)) from unnest(v_rec) r);
     end loop;
 
-  elsif p_event in ('submitted', 'resubmitted', 'advance_submitted', 'advance_resubmitted', 'advance_applied') then
-    if p_event in ('submitted', 'resubmitted') then
-      -- only the days still waiting on THIS submission; a reason decided or superseded before delivery makes no notice
-      select coalesce(array_agg(d.id order by d.work_date, d.id), '{}'::uuid[]) into v_duties
+  elsif p_event in ('submitted', 'resubmitted') then
+    -- the approvers, minus the logins of the submitter (the group is one submitter, or one submission while attempts are remembered)
+    select s.submitted_by_login, s.submitted_by_employee_set into v_sub from public.seven_day_submissions s where s.id = v_first.submission_id;
+    if found then
+      v_excl := array[v_sub.submitted_by_login]
+             || coalesce((select array_agg(l) from (select e.user_id as l from public.employees e where e.id = any (v_sub.submitted_by_employee_set)
+                                                     union select unnest(e.linked_user_ids) from public.employees e where e.id = any (v_sub.submitted_by_employee_set)) q
+                           where l is not null), '{}'::uuid[]);
+    end if;
+    for v_s in select a as login from unnest(public.seven_day_approver_logins()) a where a <> all (v_excl)
+    loop
+      -- only the days still waiting on THIS submission (a reason decided or superseded before delivery makes no notice) that this approver has not been told about: an earlier notice of the
+      -- same kind lists its events in `event_ids`; one without that key holds the submission whose first event is its `event_id`
+      select coalesce(array_agg(d.id order by d.work_date, d.id), '{}'::uuid[]), coalesce(array_agg(e.id order by e.id), '{}'::bigint[]) into v_duties, v_eids
         from public.seven_day_events e join public.seven_day_duties d on d.id = e.duty_id
-       where e.id = any (p_ids) and d.status = 'for_approval' and d.current_submission_id = e.submission_id;
+        cross join lateral (select min(f.id) as first_id from public.seven_day_events f where f.submission_id = e.submission_id and f.event = e.event) o
+       where e.id = any (p_ids) and d.status = 'for_approval' and d.current_submission_id = e.submission_id
+         and not exists (select 1 from public.notifications n
+                          where n.recipient_id = v_s.login and n.kind = 'seven_day.' || p_event and n.kind like 'seven_day.%'
+                            and case when n.payload ? 'event_ids' then n.payload -> 'event_ids' @> to_jsonb(e.id) else n.payload ->> 'event_id' = o.first_id::text end);
       if cardinality(v_duties) = 0 then
-        return 0;
+        continue;
       end if;
       v_payload := public.seven_day_notice_payload(v_duties, null);
       -- the group is one submitter: the guards (the shape of `created`), the cases (a guard's streak), who sent them, and the one SA of every site among these days (the approvals page's ?sa= id), else null
@@ -225,8 +244,13 @@ begin
                'submitted_by_name',(select e.full_name from public.seven_day_submissions s join public.employees e on e.id = s.submitted_by_employee where s.id = v_first.submission_id),
                'sa_id', (select case when count(*) = 1 then (array_agg(sa.employee_id))[1] end from sa))
         into v_guards;
-      v_payload := v_payload || v_guards;
-    elsif p_event in ('advance_submitted', 'advance_resubmitted') then
+      -- keyed by the FIRST event it covers: no earlier notice can hold that id, and the unique index still guards a race
+      v_payload := v_payload || v_guards || jsonb_build_object('event_ids', to_jsonb(v_eids), 'event_id', v_eids[1]);
+      v_items := v_items || jsonb_build_object('r', v_s.login, 'payload', v_payload);
+    end loop;
+
+  elsif p_event in ('advance_submitted', 'advance_resubmitted', 'advance_applied') then
+    if p_event in ('advance_submitted', 'advance_resubmitted') then
       -- the group is every event of the request: the one that matters is the event of the submission now waiting (a request returned and sent again twice has an older one too)
       select a.id, e.submission_id into v_req, v_subid
         from public.seven_day_events e join public.seven_day_advance_requests a on a.id = e.advance_request_id
@@ -255,8 +279,7 @@ begin
                            where l is not null), '{}'::uuid[]);
     end if;
     v_rec := coalesce((select array_agg(a) from unnest(public.seven_day_approver_logins()) a where a <> all (v_excl)), '{}'::uuid[]);
-    -- a waiting-for-approval group is keyed by its LAST event id: a newer event makes it a new notice, the same events the same one
-    v_payload := v_payload || jsonb_build_object('event_id', case when p_event in ('submitted', 'resubmitted') then p_ids[cardinality(p_ids)] else p_ids[1] end);
+    v_payload := v_payload || jsonb_build_object('event_id', p_ids[1]);
     v_items := (select coalesce(jsonb_agg(jsonb_build_object('r', r, 'payload', v_payload)), '[]'::jsonb) from unnest(v_rec) r);
 
   elsif p_event in ('approved', 'returned', 'rejected', 'reopened') then

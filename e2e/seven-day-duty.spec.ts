@@ -118,8 +118,8 @@ test('the SA gives one reason for two guards at once', async ({ browser }) => {
   await expect(page.getByText('Sent for approval: 2 guards.')).toBeVisible()
   await page.getByRole('button', { name: /^Filed/ }).click()
   for (const g of BULK_GUARDS) {
-    // the database keeps earlier runs' rows under the same name: only the one with this run's seeded day
-    const row = page.getByRole('listitem').filter({ hasText: g.name }).filter({ has: page.locator(`time[datetime="${seed.workDate}"]`) })
+    // the database keeps earlier runs' rows under the same name, and their dates can overlap: only this run's streak
+    const row = page.locator(`li[id^="seven-day-${g.id}-${seed.streakStart}-"]`)
     await expect(row.getByText('Reason: Client request')).toBeVisible()
     await expect(row.getByText('For approval', { exact: true })).toBeVisible()
   }

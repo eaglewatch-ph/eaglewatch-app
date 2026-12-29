@@ -1,3 +1,4 @@
+import { exportMediaLink } from '@/lib/storage/media-href'
 import { NextRequest } from 'next/server'
 import ExcelJS from 'exceljs'
 import { createClient } from '@/lib/supabase/server'
@@ -199,7 +200,7 @@ export async function GET(request: NextRequest) {
       why_text:        u.why_text ?? '',
       actions_taken:   u.actions_taken ?? '',
       agency_notified: u.agency_notified == null ? '' : u.agency_notified ? 'Yes' : 'No',
-      photo_urls:      (u.photo_urls ?? []).join(', '),
+      photo_urls:      (u.photo_urls ?? []).map((p: string) => exportMediaLink(p, new URL(request.url).origin)).join(', '),
       reviewer_notes:  u.reviewer_notes ?? '',
     })
   }

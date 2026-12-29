@@ -49,7 +49,7 @@ async function handleGET(
   const { data: extra } = await (supabase as any)
     .from('augmentation_reports')
     .select(
-      'shift, hours, reason, review_status, photo_urls, ' +
+      'shift, hours, reason, review_status, photo_urls, submitted_by, ' +
       'covered_guard:employees!covered_guard_id(full_name)',
     )
     .eq('id', id)
@@ -63,7 +63,7 @@ async function handleGET(
   // to a white-backgrounded JPEG data URL via the DDO helper (memoized, alpha-
   // safe). Any photo that fails to resolve is silently dropped.
   const photoUrls: string[] = Array.isArray(extra.photo_urls) ? extra.photo_urls : []
-  const resolvedPhotos = await Promise.all(photoUrls.map((url) => ddoImageDataUrl(url)))
+  const resolvedPhotos = await Promise.all(photoUrls.map((url) => ddoImageDataUrl(url, extra.submitted_by ?? null)))
   const photos = resolvedPhotos.filter((url): url is string => !!url)
 
   const facts: AugmentationEvidencePdfFacts = {

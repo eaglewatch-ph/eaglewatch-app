@@ -30,6 +30,11 @@ database guard refuses direct session writes of hours there. Sound-offs are
 evidence, the DMC suggestion and the conflict check (`lib/dmc/dar-source.ts`).
 Fix a wrong cell there by amending the DAR (or the DMC conflict panel's "Use
 sound-off"). → skills `eaglewatch-dtr-dmc`, `eaglewatch-dar`.
+- **Clock vs counted (DAR cells).** `hours_worked` = time on duty, `hours_rendered` = counted: where the DAR owns the hours (`dar_owns_hours`), capped at
+  the IDOF scheduled hours plus the extra of a FINAL, fully acknowledged Beyond 12 report for that guard, site, date and shift (`dar__credited_hours`); no
+  IDOF, or a date the DAR does not own = the clock. An acknowledgement or reopen (the cell's own site and shift) and the admin Recalculate re-count the cell,
+  never in a closed pay period (an unchanged DAR re-save keeps its hours there) and never a hand-edited one. `is_extension` is judged from the clock. The DMC
+  conflict check and its resolution snapshot compare the time on duty (`darCellFacts`, `resolve_dtr_conflict`).
 
 <a id="a3"></a>
 

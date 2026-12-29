@@ -4,6 +4,7 @@ vi.mock('server-only', () => ({}))
 vi.mock('@/lib/auth', () => ({ requireSupervisorOrAdmin: vi.fn() }))
 vi.mock('@/lib/admin-rbac/access', async (orig) => ({ ...(await orig<typeof import('@/lib/admin-rbac/access')>()), getAdminAccess: vi.fn() }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn() }))
+vi.mock('@/lib/dtr-scope', () => ({ periodLockState: vi.fn(async () => 'open') }))
 
 import { beyond12Caps } from '../read'
 import type { AdminAccess } from '@/lib/admin-rbac/access'
@@ -170,5 +171,51 @@ describe('getBeyond12ForView and the embed hints', () => {
     })
     const view = await run()
     expect(view).toMatchObject({ guardName: 'Synthetic Cruz', recalledGuardName: null, detachmentName: 'Synthetic Site', updatedAt: '2026-11-15T01:00:00.123456+00:00', canEdit: true, canAck: [], canReopen: false })
+  })
+})
+
+// The report page says "counted" only when the stored hours really hold the approved extra: an acknowledgement in a then-closed period,
+// or a reopen in one, leaves the record as it was until a Recalculate.
+describe('getBeyond12ForView counted hours', () => {
+  const ID = '22222222-2222-4222-8222-222222222222'
+  const hourExtra = { shift: 'day', regular_end_at: '2026-10-03T17:00:00+08:00', time_out_at: '2026-10-03T18:00:00+08:00' }
+  type Opts = { stored: number; status?: string; acked?: unknown[]; owned?: boolean; scheduled?: number | null; failing?: string }
+
+  async function hoursOf({ stored, status = 'acknowledged', acked = [], owned = true, scheduled = 12, failing }: Opts) {
+    const report = { id: ID, guard_id: 'g1', detachment_id: DET, incident_date: '2026-10-03', report_type: 'beyond_12_hours', filed_via: 'supervisor', stage: 'final', shift: 'day', review_status: status }
+    const cell = { source: 'dar', status: 'present', shift: 'DS', hours_worked: 16.6, hours_rendered: stored, manually_edited_at: null }
+    const answer = (name: string, data: unknown) => (failing === name ? { data: null, error: { message: 'x' } } : { data, error: null })
+    const from = (table: string) => {
+      const chain: Record<string, unknown> = {}
+      for (const m of ['select', 'eq', 'in']) chain[m] = () => chain
+      chain.maybeSingle = async () => answer(table, table === 'dtr_entries' ? cell : report)
+      chain.then = (res: (v: unknown) => unknown) => res(answer('acked', acked))
+      return chain
+    }
+    const rpc = async (name: string) => answer(name, name === 'dar_owns_hours' ? owned : scheduled)
+    const { createClient } = await import('@/lib/supabase/server')
+    ;(createClient as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ from, rpc })
+    const { getBeyond12ForView } = await import('../read')
+    return (await getBeyond12ForView(ID))!.darHours
+  }
+
+  it.each<[string, Opts, string]>([
+    ['the approved hour is stored', { stored: 13, acked: [hourExtra] }, 'counted'],
+    ['acknowledged, never re-counted', { stored: 12, acked: [hourExtra] }, 'not_updated'],
+    ['reopened, still paid', { stored: 13, status: 'pending' }, 'not_updated'],
+    ['not acknowledged yet', { stored: 12, status: 'pending' }, 'waiting'],
+    ['a longer acknowledged report of the same shift is stored', { stored: 14, acked: [hourExtra, { ...hourExtra, time_out_at: '2026-10-03T19:00:00+08:00' }] }, 'counted'],
+  ])('%s', async (_name, opts, note) => {
+    expect(await hoursOf(opts)).toEqual({ counted: opts.stored, onDuty: 16.6, note })
+  })
+
+  it.each<[string, Partial<Opts>]>([
+    ['no schedule on file', { scheduled: null }],
+    ['a date the DAR does not own', { owned: false }],
+    ['the ownership read fails', { failing: 'dar_owns_hours' }],
+    ['the schedule read fails', { failing: 'prescribed_hours_for_shift' }],
+    ['the approvals read fails', { failing: 'acked' }],
+  ])('claims nothing: %s', async (_name, opts) => {
+    expect(await hoursOf({ stored: 12, acked: [hourExtra], ...opts })).toEqual({ counted: 12, onDuty: 16.6, note: null })
   })
 })

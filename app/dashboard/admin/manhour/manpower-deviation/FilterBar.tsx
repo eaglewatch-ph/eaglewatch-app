@@ -361,7 +361,8 @@ export default function FilterBar({
                 between <span className="font-medium">{currentFrom}</span> and{' '}
                 <span className="font-medium">{currentTo}</span> against the current IDOF.
                 Useful after correcting an IDOF entry whose original sound-offs already created
-                deviation rows.
+                deviation rows. It also re-counts DAR hours after an IDOF change, except in closed
+                pay periods and on hand-edited records.
                 <br />
                 <br />
                 <span className="text-xs">

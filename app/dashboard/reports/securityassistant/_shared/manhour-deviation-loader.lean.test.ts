@@ -10,7 +10,7 @@ vi.mock('@/lib/datetime/request-now', async (orig) => ({
 import { loadManhourDeviationData } from './manhour-deviation-loader'
 
 type Row = Record<string, unknown>
-type Result = { data: unknown; error: { message: string } | null }
+type Result = { data: unknown; error: { message: string } | null; status?: number }
 
 const calls: { table: string; select: string | null; ors: string[]; hasIn: boolean }[] = []
 let rpcCalls: string[] = []
@@ -129,6 +129,11 @@ describe('loadManhourDeviationData lean', () => {
 
   it('throws on a failed duty-hours RPC instead of reading it as zero hours', async () => {
     const supabase = { ...fakeSupabase(), rpc: async (): Promise<Result> => ({ data: null, error: { message: 'down' } }) }
+    await expect(loadManhourDeviationData({ ...base, supabase: supabase as never, lean: true })).rejects.toThrow('compute_dtr_shift_sums')
+  })
+
+  it('throws on a duty-hours RPC that never reached the server (status 0, no error)', async () => {
+    const supabase = { ...fakeSupabase(), rpc: async (): Promise<Result> => ({ data: null, error: null, status: 0 }) }
     await expect(loadManhourDeviationData({ ...base, supabase: supabase as never, lean: true })).rejects.toThrow('compute_dtr_shift_sums')
   })
 

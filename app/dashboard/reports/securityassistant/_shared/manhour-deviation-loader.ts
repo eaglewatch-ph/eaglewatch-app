@@ -244,13 +244,15 @@ export async function loadManhourDeviationData(p: ManhourDeviationLoadParams): P
     // issue with the detachment array. A failed call is thrown, not read as zero hours.
     const sumRead = async (): Promise<DtrSumRow[]> => {
       if (!p.lean || !through) return []
-      const { data, error } = await supabase.rpc('compute_dtr_shift_sums', {
+      const { data, error, status } = await supabase.rpc('compute_dtr_shift_sums', {
         p_detachment_ids: visibleIds,
         p_period_start:   periodStart,
         p_period_end:     through,
       })
       if (error) throw new Error(`compute_dtr_shift_sums failed: ${error.message}`)
-      return (data ?? []) as DtrSumRow[]
+      // A network failure can resolve as { data: null, error: null, status: 0 } (same contract as fetchAllRows).
+      if (status === 0 || data == null) throw new Error('compute_dtr_shift_sums failed: no reply from the server')
+      return data as DtrSumRow[]
     }
     const [idofRows, tempIdofRows, dutyRows, dtrSums, closures, saLoad] = await Promise.all([
       p.lean

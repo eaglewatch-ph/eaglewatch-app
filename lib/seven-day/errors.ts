@@ -16,3 +16,19 @@ const ERROR_TEXT: Readonly<Record<string, string>> = {
 export function sevenDayErrorText(code: unknown): string {
   return typeof code === 'string' && Object.hasOwn(ERROR_TEXT, code) ? ERROR_TEXT[code] : SEVEN_DAY_GENERIC_ERROR
 }
+
+export const SEVEN_DAY_NOTHING_APPROVED = 'Nothing was approved.'
+export const SEVEN_DAY_TICK_CHANGED = 'Changed since you ticked it. Check it and tick it again.'
+
+const APPROVE_REFUSALS: Readonly<Record<string, string>> = {
+  '42501': ERROR_TEXT['42501'],
+  P0403: ERROR_TEXT.P0403,
+  P0002: ERROR_TEXT.P0002,
+  P0409: SEVEN_DAY_TICK_CHANGED,
+  '22023': SEVEN_DAY_TICK_CHANGED,
+}
+
+/** The words for a case of a bulk approve the database refused (nothing of it was saved). Null = not a code it raises on purpose: the case may have been saved. */
+export function sevenDayApproveRefusal(code: unknown): string | null {
+  return typeof code === 'string' && Object.hasOwn(APPROVE_REFUSALS, code) ? APPROVE_REFUSALS[code] : null
+}

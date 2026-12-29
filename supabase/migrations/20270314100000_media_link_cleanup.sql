@@ -7,7 +7,9 @@
 --   1. storage_ref_candidates (20261019121900, md5 77a06ad4f08bcb045e64285401a56540): a branch before the bare-key fallback,
 --      ^(?:https?://[^/]+)?/media/(photos|videos)/(.+)$ -> that bucket, the raw path, plus the percent-decoded path when it differs. In every branch
 --      but movement-documents, a path holding ? or # also yields the path cut before the first of them (raw and decoded). A bare key of a videos
---      column also yields every name under photos. A spelling that is not plain is also read as each way of opening it: as the address itself, tidied
+--      column also yields every name under photos. A plain spelling holds no character a browser tidies and no dot segment, and is an absolute storage
+--      address, an absolute app link, or a bare key that starts with neither a slash, http:, https: nor movement-documents/. Every other spelling, a
+--      relative app link and a movement-documents/ value among them, is also read as each way of opening it: as the address itself, tidied
 --      once, as a browser does; and, for a value not starting with http:// or https://, behind the photos (videos column: and videos) prefix a viewer
 --      puts in front of it, tidied the same way (trimmed at both ends, or at the end only, also after dropping its leading slashes, as the storage
 --      library does for a signed address) and as the library builds a public address (leading slashes dropped, cut before ? or #, only literal "."
@@ -40,7 +42,7 @@
 --     slash of a /photos/ or /videos/ segment of that path, so it ends the same way. Two exceptions name no object: a dot segment at the very end
 --     leaves a path, and so a name, that ends in a slash; and a reference of slashes only leaves the bare prefix, with nothing after it to name.
 -- So a name = a looked-up name implies last segment of the reference = last segment of that name.
--- THE PROOF HOLDS FOR THIS BODY OF public.storage_ref_candidates(text, text) (md5 b9f95bc2e6d75ebf6008049a686024d9). Whoever changes it again must
+-- THE PROOF HOLDS FOR THIS BODY OF public.storage_ref_candidates(text, text) (md5 4e193cb5dd1ecddefa85d1a9f64429c6). Whoever changes it again must
 -- re-prove the pre-filter first. The older files that pin md5 77a06ad4... run before this one in a replay; a later hand re-run of one of them refuses.
 --
 -- ONE transaction (SET LOCAL lock_timeout = '2s'). Section 0 is a predecessor guard: it raises, changing nothing, unless each rewritten function is the
@@ -55,7 +57,7 @@ DECLARE
   f record;
 BEGIN
   FOR f IN SELECT * FROM (VALUES
-    ('storage_ref_candidates', '77a06ad4f08bcb045e64285401a56540', 'b9f95bc2e6d75ebf6008049a686024d9'),
+    ('storage_ref_candidates', '77a06ad4f08bcb045e64285401a56540', '4e193cb5dd1ecddefa85d1a9f64429c6'),
     ('get_orphan_storage_paths', 'a8adee8b5d9c563b6ee4a137ad9e2bed', '4ee75506fb1ff635357588546da18fb3'),
     ('storage_refs_among', 'f42ef9cc49ae6b42336d7867d17e25db', 'e5a1c57784a6ad2b6b496f267c0fae55'),
     ('selfie_retention_eligible', '4f816b4c1a649690dcf460c8b5905502', '73ed7418b1937e6f633666dc0432b1e0'),
@@ -96,12 +98,13 @@ BEGIN
   -- start with http, so the names read from that address count too. A value is read as each way of opening it: as the address itself; pasted behind
   -- the public prefix; by the storage library for a signed address, which first drops its leading slashes; and by the library for a public address,
   -- which also encodes it, so only literal "." and ".." segments resolve and nothing is trimmed, turned or decoded. A value already in its plain
-  -- form is answered in full by the branches below.
+  -- form is answered in full by the branches below: with none of those characters and no dot segment, an absolute storage address or app link, or a
+  -- bare key that starts with neither a slash, http:, https: nor movement-documents/.
   -- One pass over the text and no second call: the work does not grow with the square of the length.
   IF p_ref ~ '[\x01-\x20%?#\\]' OR p_ref ~ '(^|/)\.{1,2}(/|$)'
      OR NOT (p_ref ~ '^https?://[^/]+/storage/v1/object/(public/)?(photos|videos)/'
-             OR p_ref ~ '^(https?://[^/]+)?/media/(photos|videos)/'
-             OR (p_ref !~ '^/' AND p_ref !~* '^https?:')) THEN
+             OR p_ref ~ '^https?://[^/]+/media/(photos|videos)/'
+             OR (p_ref !~ '^/' AND p_ref !~* '^https?:' AND p_ref !~ '^movement-documents/')) THEN
     DECLARE
       -- the characters a browser drops from the edges of an address
       c_edges constant text := E'\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x20';
@@ -615,7 +618,7 @@ BEGIN
          'get_orphan_video_paths')) <> 6 THEN
     problems := problems || 'a rewritten function has more than one overload'::text;
   END IF;
-  IF (SELECT md5(prosrc) FROM pg_proc WHERE oid = v_cand) <> 'b9f95bc2e6d75ebf6008049a686024d9' THEN
+  IF (SELECT md5(prosrc) FROM pg_proc WHERE oid = v_cand) <> '4e193cb5dd1ecddefa85d1a9f64429c6' THEN
     problems := problems || 'storage_ref_candidates prosrc md5 is not the one this file writes'::text;
   END IF;
   IF (SELECT md5(prosrc) FROM pg_proc WHERE oid = v_orphan) <> '4ee75506fb1ff635357588546da18fb3' THEN

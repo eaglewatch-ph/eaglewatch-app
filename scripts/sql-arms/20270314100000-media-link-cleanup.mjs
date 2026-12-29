@@ -7,6 +7,7 @@
 //   1. PARITY: storage_ref_candidates returns exactly the `sql` set of every row of lib/storage/media-ref.fixture.json (shared with the TypeScript reader).
 //   2. CLAIM: aged objects named only by an app link (scalar, array, absolute, percent-encoded, two rows, a trashed row, the thumbnail only) cannot be
 //      claimed, an aged true orphan can, the same key in photos and videos stays two objects, and the read-only pre-filter never lists a named object.
+//      The photos objects a viewer opens behind the public prefix for a plain app link or a movement-documents/ value cannot be claimed either.
 //   3. SHARED PHOTO: one public link and one app link; deleting either one of the two rows still refuses the claim, deleting both allows it.
 //   4. BARRIER, two real sessions, both orders: writer first -> the claim skips the pair; claim first -> EW410, a sound-off keeps its time.
 //   5. RETENTION: selfie_retention_eligible at a fixed cutoff and selfie_retention_mark read app links.
@@ -92,17 +93,26 @@ const CASES = [
   ['trashed row', [A('trashed')], `INSERT INTO public.guard_soundoffs (photo_url, deleted_at) VALUES (${q(app(A('trashed')))}, now());`],
   ['thumbnail only', [A('thumbonly'), tn(A('thumbonly'))], `INSERT INTO public.guard_uirs (photo_url) VALUES (${q(app(tn(A('thumbonly'))))});`],
 ]
+// names a viewer also opens for a plain stored value, behind the public prefix: here the value is the only reference to each photos object
+const PASTED = A('pasted')
+const DOC = `movement-documents/${A('paper')}`
+const OPENED = [
+  // [label, photos object names that exist, the statement that stores the value]
+  ['plain app link', [app(PASTED), `media/photos/${PASTED}`], `INSERT INTO public.guard_uirs (photo_url) VALUES (${q(app(PASTED))});`],
+  ['movement-documents value', [DOC], `INSERT INTO public.guard_uirs (photo_url) VALUES (${q(DOC)});`],
+]
 const ORPHAN = [A('orphan'), tn(A('orphan'))]
 const BOTH_V = 'mlink/b/named-in-videos.jpg'    // a videos link stored in a photos column
 const BOTH_P = 'mlink/b/named-in-photos.jpg'    // a photos link stored in the videos column
 const claimSetup = `
-${insObjs(...[...CASES.flatMap(([, names]) => names), ...ORPHAN].map((n) => obj(n)), ...[BOTH_V, BOTH_P].flatMap((n) => [obj(n), obj(n, AGED, 'videos')]))}
-${CASES.map(([, , sql]) => sql).join('\n')}
+${insObjs(...[...[...CASES, ...OPENED].flatMap(([, names]) => names), ...ORPHAN].map((n) => obj(n)), ...[BOTH_V, BOTH_P].flatMap((n) => [obj(n), obj(n, AGED, 'videos')]))}
+${[...CASES, ...OPENED].map(([, , sql]) => sql).join('\n')}
 INSERT INTO public.guard_uirs (photo_url) VALUES (${q(app(BOTH_V, 'videos'))});
 INSERT INTO public.sa_critical_incidents (video_urls) VALUES (${arr([app(BOTH_P, 'photos')])});
 `
 const claimChecks = `
 ${CASES.map(([label, names]) => claims(names, [], `claim: an object named only by an app link (${label}) was claimed`)).join('\n')}
+${OPENED.flatMap(([label, names]) => names.map((n) => claims([n], [], `claim: a photos object a viewer opens for a ${label} was claimed`))).join('\n')}
 ${claims(ORPHAN, ORPHAN, 'claim: an aged true orphan and its thumbnail must still be claimed')}
 ${claims([BOTH_V], [], 'buckets: the videos object the link names was claimed', 'videos')}
 ${claims([BOTH_V], [BOTH_V], 'buckets: the photos object of the same key is not named and must be claimed')}

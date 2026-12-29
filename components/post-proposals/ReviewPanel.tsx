@@ -37,7 +37,6 @@ import { PhtDate } from '@/components/datetime/PhtDate'
 import { evaluateGate } from '@/lib/post-proposals/gate'
 import { validateProposal } from '@/lib/post-proposals/validate'
 import { summarizeDiff, describeDiff } from '@/lib/post-proposals/diff'
-import { applyItemsToPosts } from '@/lib/post-proposals/apply-preview'
 import { approveProposal, rejectProposal, linkProposalIdof } from '@/lib/post-proposals/actions'
 import { ReconciliationCounter } from './ReconciliationCounter'
 import { KindChip } from './ProposalRow'
@@ -220,9 +219,7 @@ export function ReviewPanel(props: ReviewPanelProps) {
   const headline = describeDiff(diffSummary)
 
   const noChanges = proposal.items.length === 0
-  // Same rule as approveProposal: DAR is not switched on at a site this request would leave with no active post.
-  const noPostsForDar = enableDar && !applyItemsToPosts(live, proposal.items).some(p => p.is_active)
-  const canApprove = canEdit && !noChanges && !noPostsForDar && gate.canApprove && issues.length === 0
+  const canApprove = canEdit && !noChanges && gate.canApprove && issues.length === 0
 
   async function handleLinkIdof(value: string) {
     setActionError(null)
@@ -329,9 +326,6 @@ export function ReviewPanel(props: ReviewPanelProps) {
         />
         Enable DAR on approval
       </label>
-      {noPostsForDar && (
-        <p className="text-xs text-rose-700">After this request the site would have no active posts, so DAR cannot be turned on. Untick &apos;Enable DAR&apos; first.</p>
-      )}
 
       {actionError && (
         <p className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">{actionError}</p>

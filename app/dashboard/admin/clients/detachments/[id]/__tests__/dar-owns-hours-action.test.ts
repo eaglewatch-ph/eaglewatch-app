@@ -33,7 +33,6 @@ let readError: DbError
 let writeError: DbError
 let ownedRows: { detachment_id: string; work_date: string }[]
 let ownedError: DbError
-let activePosts: number
 let updates: { patch: Record<string, unknown>; eq: [string, unknown][] }[]
 let rpcCalls: { name: string; args: Record<string, unknown> }[]
 
@@ -54,13 +53,6 @@ function fakeSession() {
 function fakeAdmin() {
   return {
     from: (table: string) => {
-      if (table === 'detachment_posts') {
-        const posts: Record<string, unknown> = {}
-        posts.select = () => posts
-        posts.eq = () => posts
-        posts.then = (resolve: (v: unknown) => void) => resolve({ count: activePosts, error: null })
-        return posts
-      }
       expect(table).toBe('detachments')
       let mode: 'select' | 'update' = 'select'
       let patch: Record<string, unknown> = {}
@@ -101,22 +93,12 @@ beforeEach(() => {
   writeError = null
   ownedRows = []
   ownedError = null
-  activePosts = 1
   updates = []
   rpcCalls = []
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
 describe('setDarOwnsHoursFrom', () => {
-  // Catches: the DAR made the only writer of hours at a site with nothing to file it against; Stop must still work there.
-  it('refuses a start date at a site with no active post, but still stops', async () => {
-    activePosts = 0
-    expect(await setDarOwnsHoursFrom(ID, '2026-10-09')).toEqual({ error: 'This site has no active posts yet. Add its posts first, then turn DAR on.' })
-    expect(updates).toHaveLength(0)
-    row = { is_dar_enabled: true, dar_owns_hours_from: '2026-10-01' }
-    expect(await setDarOwnsHoursFrom(ID, null)).toEqual({ ok: true })
-  })
-
   it('1. a denied gate returns its error and touches nothing', async () => {
     requireSectionEdit.mockResolvedValue({ ok: false, error: 'You do not have edit access to Clients.' })
     expect(await setDarOwnsHoursFrom(ID, '2026-10-09')).toEqual({ error: 'You do not have edit access to Clients.' })

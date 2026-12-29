@@ -18,7 +18,7 @@ vi.mock('@/lib/supabase/server', () => ({ createClient }))
 vi.mock('@/lib/audit-log', () => ({ logAuditEvent, AUDIT_ACTIONS: { dar: { enrollment_changed: 'dar.enrollment_changed' } } }))
 vi.mock('next/cache', () => ({ revalidatePath }))
 
-import { toggleDarEnrollment, toggleDarEnrollmentBulk } from '../dar-enrollment-action'
+import { toggleDarEnrollmentBulk } from '../dar-enrollment-action'
 
 type Row = { id: string; is_dar_enabled: boolean; dar_enabled_at: string | null; dar_enabled_by_user_id: string | null }
 const OLD = '2026-08-01T04:00:00.000Z'
@@ -26,8 +26,6 @@ const OLD = '2026-08-01T04:00:00.000Z'
 let rows: Row[]
 let readError: { message: string } | null
 let writeError: { message: string } | null
-let posts: { id: string; detachment_id: string; is_active: boolean }[]
-let postsError: { message: string } | null
 let updates: { ids: string[]; patch: Record<string, unknown>; eq: [string, unknown][] }[]
 
 // Chainable fake of the two query shapes the action uses:
@@ -36,7 +34,6 @@ let updates: { ids: string[]; patch: Record<string, unknown>; eq: [string, unkno
 function fakeSupabase() {
   return {
     from: (table: string) => {
-      if (table === 'detachment_posts') return fakePosts()
       expect(table).toBe('detachments')
       let mode: 'select' | 'update' = 'select'
       let patch: Record<string, unknown> = {}
@@ -64,26 +61,6 @@ function fakeSupabase() {
   }
 }
 
-// detachment_posts: the per-site head count and the chunked, paged read. Answers at most 1,000 rows, like PostgREST.
-function fakePosts() {
-  const filters: ((p: Record<string, unknown>) => boolean)[] = []
-  let head = false
-  let from = 0
-  let to = 999
-  const q: Record<string, unknown> = {}
-  q.select = (_c: string, opts?: { head?: boolean }) => { head = !!opts?.head; return q }
-  q.eq = (c: string, v: unknown) => { filters.push(p => p[c] === v); return q }
-  q.in = (c: string, v: unknown[]) => { filters.push(p => v.includes(p[c])); return q }
-  q.order = () => q
-  q.range = (a: number, b: number) => { from = a; to = b; return q }
-  q.then = (resolve: (v: unknown) => void) => {
-    if (postsError) { resolve({ data: null, count: null, error: postsError }); return }
-    const hit = posts.filter(p => filters.every(f => f(p)))
-    resolve(head ? { data: null, count: hit.length, error: null } : { data: hit.slice(from, Math.min(to + 1, from + 1000)), error: null })
-  }
-  return q
-}
-
 beforeEach(() => {
   vi.clearAllMocks()
   rows = [
@@ -93,8 +70,6 @@ beforeEach(() => {
   ]
   readError = null
   writeError = null
-  posts = rows.map(r => ({ id: `post-${r.id}`, detachment_id: r.id, is_active: true }))
-  postsError = null
   updates = []
   getAdminContext.mockResolvedValue({ userId: 'admin-1' })
   requireSectionEdit.mockResolvedValue({ ok: true })
@@ -114,7 +89,7 @@ describe('toggleDarEnrollmentBulk — enrolling', () => {
       expect(byId[id].dar_enabled_by_user_id).toBe('admin-1')
     }
     // honest counts: 2 newly enrolled, 1 already enrolled
-    expect(res).toEqual({ ok: true, count: 2, already: 1, noPosts: 0 })
+    expect(res).toEqual({ ok: true, count: 2, already: 1 })
   })
 
   it('writes only the not-yet-enrolled ids, guarded by is_dar_enabled=false (race-safe)', async () => {
@@ -145,7 +120,7 @@ describe('toggleDarEnrollmentBulk — enrolling', () => {
       },
     })
     const res = await toggleDarEnrollmentBulk(['new-1', 'new-2'], true)
-    expect(res).toEqual({ ok: true, count: 1, already: 0, noPosts: 0 })
+    expect(res).toEqual({ ok: true, count: 1, already: 0 })
     expect(logAuditEvent.mock.calls.map(c => c[0].resourceId)).toEqual(['new-1'])
   })
 
@@ -154,40 +129,12 @@ describe('toggleDarEnrollmentBulk — enrolling', () => {
     expect(updates).toHaveLength(0)
     expect(logAuditEvent).not.toHaveBeenCalled()
     expect(rows.find(r => r.id === 'old-1')?.dar_enabled_at).toBe(OLD)
-    expect(res).toEqual({ ok: true, count: 0, already: 1, noPosts: 0 })
+    expect(res).toEqual({ ok: true, count: 0, already: 1 })
   })
 
   it('an id the caller cannot see (RLS) is neither enrolled nor counted as already enrolled', async () => {
-    posts.push({ id: 'post-ghost', detachment_id: 'ghost', is_active: true })
     const res = await toggleDarEnrollmentBulk(['new-1', 'ghost'], true)
-    expect(res).toEqual({ ok: true, count: 1, already: 0, noPosts: 0 })
-  })
-
-  // Catches: DAR switched on where nobody can file it, and a single capped read reporting a site with posts as having none.
-  it('skips and reports sites with no active post, reading past the 1,000-row cap', async () => {
-    posts = [
-      ...Array.from({ length: 1200 }, (_, i) => ({ id: `a-${i}`, detachment_id: 'new-1', is_active: true })),
-      { id: 'b', detachment_id: 'new-2', is_active: true },
-      { id: 'c', detachment_id: 'new-3', is_active: false },
-    ]
-    rows.push({ id: 'new-3', is_dar_enabled: false, dar_enabled_at: null, dar_enabled_by_user_id: null })
-    const res = await toggleDarEnrollmentBulk(['new-1', 'new-2', 'new-3'], true)
-    expect(res).toEqual({ ok: true, count: 2, already: 0, noPosts: 1 })
-    expect(rows.find(r => r.id === 'new-3')?.is_dar_enabled).toBe(false)
-  })
-
-  it('all selected have no posts: ok with count 0 and no write', async () => {
-    posts = []
-    expect(await toggleDarEnrollmentBulk(['new-1', 'new-2'], true)).toEqual({ ok: true, count: 0, already: 0, noPosts: 2 })
-    expect(updates).toHaveLength(0)
-  })
-
-  it('a failing post lookup refuses and writes nothing', async () => {
-    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
-    postsError = { message: 'database unavailable' }
-    expect(await toggleDarEnrollmentBulk(['new-1'], true)).toEqual({ error: "Could not check this site's posts. Try again." })
-    expect(updates).toHaveLength(0)
-    spy.mockRestore()
+    expect(res).toEqual({ ok: true, count: 1, already: 0 })
   })
 
   it('a failing enrolled-lookup returns a neutral error and writes nothing', async () => {
@@ -216,13 +163,13 @@ describe('toggleDarEnrollmentBulk — enrolling', () => {
 describe('toggleDarEnrollmentBulk — un-enrolling', () => {
   it('audits and counts only the rows the UPDATE returned (an RLS-hidden id is neither)', async () => {
     const res = await toggleDarEnrollmentBulk(['old-1', 'ghost'], false)
-    expect(res).toEqual({ ok: true, count: 1, already: 0, noPosts: 0 })
+    expect(res).toEqual({ ok: true, count: 1, already: 0 })
     expect(logAuditEvent.mock.calls.map(c => c[0].resourceId)).toEqual(['old-1'])
   })
 
   it('flips is_dar_enabled off for enrolled ids only, keeps dar_enabled_at; an already un-enrolled id is "already", not changed or audited', async () => {
     const res = await toggleDarEnrollmentBulk(['old-1', 'new-1'], false)
-    expect(res).toEqual({ ok: true, count: 1, already: 1, noPosts: 0 })
+    expect(res).toEqual({ ok: true, count: 1, already: 1 })
     expect(rows.find(r => r.id === 'old-1')).toMatchObject({ is_dar_enabled: false, dar_enabled_at: OLD })
     expect(updates[0].patch).toEqual({ is_dar_enabled: false })
     expect(logAuditEvent.mock.calls.map(c => c[0].resourceId)).toEqual(['old-1'])
@@ -230,48 +177,8 @@ describe('toggleDarEnrollmentBulk — un-enrolling', () => {
 
   it('all already un-enrolled: no write at all, count 0, already = all', async () => {
     const res = await toggleDarEnrollmentBulk(['new-1'], false)
-    expect(res).toEqual({ ok: true, count: 0, already: 1, noPosts: 0 })
+    expect(res).toEqual({ ok: true, count: 0, already: 1 })
     expect(updates).toHaveLength(0)
     expect(logAuditEvent).not.toHaveBeenCalled()
-  })
-})
-
-// Catches: DAR switched on at a site with no active post, so nobody can file its hours.
-describe('toggleDarEnrollment — a site needs an active post', () => {
-  const REFUSAL = 'This site has no active posts yet. Add its posts first, then turn DAR on.'
-
-  it('refuses to turn DAR on with only inactive posts, and writes nothing', async () => {
-    posts = [{ id: 'p', detachment_id: 'new-1', is_active: false }]
-    expect(await toggleDarEnrollment('new-1', true)).toEqual({ error: REFUSAL })
-    expect(updates).toHaveLength(0)
-  })
-
-  it('turns DAR on with one active post', async () => {
-    createClient.mockResolvedValue({ from: (t: string) => {
-      const q = fakeSupabase().from(t) as Record<string, unknown>
-      // the single toggle filters by id only
-      if (t === 'detachments') q.eq = () => q
-      return q
-    } })
-    expect(await toggleDarEnrollment('new-1', true)).toEqual({ ok: true })
-    expect(updates).toHaveLength(1)
-  })
-
-  it('refuses when the posts cannot be read', async () => {
-    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
-    postsError = { message: 'database unavailable' }
-    expect(await toggleDarEnrollment('new-1', true)).toEqual({ error: "Could not check this site's posts. Try again." })
-    expect(updates).toHaveLength(0)
-    spy.mockRestore()
-  })
-
-  it('never blocks turning DAR off', async () => {
-    posts = []
-    createClient.mockResolvedValue({ from: (t: string) => {
-      const q = fakeSupabase().from(t) as Record<string, unknown>
-      q.eq = () => q
-      return q
-    } })
-    expect(await toggleDarEnrollment('old-1', false)).toEqual({ ok: true })
   })
 })

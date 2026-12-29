@@ -104,7 +104,7 @@ const row = (over: Partial<DarDashboardRow>): DarDashboardRow => ({
 const counted = (id: string, n: number | null, over: Partial<DarDashboardRow> = {}) =>
   row({ detachment_id: id, detachment_name: `Det ${id}`, days_without: n, days_without_state: 'counted', ...over })
 
-beforeEach(() => { search.current = ''; grantIds.current = []; sendDc.mockResolvedValue({ ok: true, count: 2 }); requestIdof.mockResolvedValue({ ok: true, count: 2 }); toggleBulk.mockResolvedValue({ ok: true, count: 1, already: 0, noPosts: 0 }) })
+beforeEach(() => { search.current = ''; grantIds.current = []; sendDc.mockResolvedValue({ ok: true, count: 2 }); requestIdof.mockResolvedValue({ ok: true, count: 2 }); toggleBulk.mockResolvedValue({ ok: true, count: 1, already: 0 }) })
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 
 const tileValue = (label: string) =>

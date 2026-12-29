@@ -1,5 +1,11 @@
-import { describe, it, expect } from 'vitest'
-import { slotsFor } from './Doc201SlotsPopover'
+// @vitest-environment jsdom
+import { createElement } from 'react'
+import { describe, it, expect, afterEach } from 'vitest'
+import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+import Doc201SlotsPopover, { slotsFor } from './Doc201SlotsPopover'
+import type { GuardRow } from './types'
+
+afterEach(cleanup)
 
 describe('slotsFor', () => {
   it('merges a mixed guard (one of each state) in canonical doc order', () => {
@@ -122,3 +128,22 @@ describe('slotsFor', () => {
     ])
   })
 })
+
+// Failure caught: a guard with expired AND expiring docs has no route left from the roster to the expiring ones.
+describe('Doc201SlotsPopover links', () => {
+  it('each expired or expiring row opens the matching 201 Files view; other rows are not links', () => {
+    const g = {
+      id: 'g1', detachmentId: 'd1', fullName: 'Test Guard',
+      doc201Expired: [{ key: 'nbi_clearance', expiryLabel: 'Mar 6, 2026', daysOverdue: 142, overdueLabel: '142d overdue' }],
+      doc201Expiring: [{ key: 'drug_test', expiryLabel: 'Aug 7, 2026', daysLeft: 12, dueLabel: 'in 12d' }],
+      doc201Ok: [{ key: 'neuro_psych', expiry: '2027-01-01' }],
+      doc201Missing: ['police_clearance'],
+      doc201Pending: [],
+    } as unknown as GuardRow
+    render(createElement(Doc201SlotsPopover, { g }))
+    fireEvent.click(screen.getByRole('button'))
+    const base = '/dashboard/supervisors-portal/expiring-files?det=d1&guard=g1&tab='
+    expect(screen.getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual([`${base}expiring`, `${base}expired`])
+  })
+})
+

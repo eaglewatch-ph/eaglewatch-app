@@ -7,9 +7,12 @@
 // The latter matters: ~304 of 2,002 active guards have a gap, and a clean "—"
 // in this column is today indistinguishable from "nothing on file".
 
+import Link from 'next/link'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { fileDateLabel } from '@/lib/doc201/pdf/format'
 import { DOC201_DOC_KEYS, DOC201_GRID_SHORT_LABELS, type Doc201DocKey } from '@/lib/doc201/expiry'
+import { TAP_MD } from '@/lib/ui/tap-target'
+import { doc201TabHref } from './TableCells'
 import type { GuardRow } from './types'
 
 type Slot =
@@ -119,8 +122,19 @@ export default function Doc201SlotsPopover({ g, triggerLabel }: {
             <div key={s.key} className="flex items-baseline justify-between gap-2 py-1 px-1">
               <dt className="text-[11px] text-gray-500">{s.label}</dt>
               <dd className={`text-[11px] text-right ${SLOT_TONE[s.state]}`}>
-                {s.state === 'missing' ? 'no record on file' : s.expiryLabel}
-                {s.detail && <span className="block text-[10px]">{s.detail}</span>}
+                {s.state === 'expired' || s.state === 'expiring' ? (
+                  <Link
+                    href={doc201TabHref(g, s.state)}
+                    onClick={(e) => e.stopPropagation()}
+                    title={`${s.label} — open the 201 Files tab`}
+                    className={`inline-flex flex-col items-end justify-center underline underline-offset-2 ${TAP_MD}`}
+                  >
+                    {s.expiryLabel}
+                    <span className="block text-[10px]">{s.detail}</span>
+                  </Link>
+                ) : (
+                  s.state === 'missing' ? 'no record on file' : s.expiryLabel
+                )}
               </dd>
             </div>
           ))}

@@ -26,7 +26,8 @@ import { loadSentry, onSentryReady } from '@/lib/monitoring/sentry-lazy'
 import { installPreInitCapture } from '@/lib/monitoring/pre-init-capture'
 import { installHydrationTap, type HydrationLocator } from '@/lib/monitoring/hydration-signal'
 import { installRedrawRecorder } from '@/lib/monitoring/hydration-redraw'
-import { cancelUrlDraftsOnNavigation } from '@/lib/url-draft-registry'
+import { cancelPendingUrlDrafts, cancelUrlDraftsOnNavigation } from '@/lib/url-draft-registry'
+import type { RouterTransitionType } from 'next'
 
 if (typeof window !== 'undefined') {
   // loadSentry() de-dupes in-flight loads itself; the local flag only avoids
@@ -93,7 +94,9 @@ if (typeof window !== 'undefined') {
 // Next calls this synchronously at the start of every App Router navigation. The
 // page being left stays mounted until the next one loads, so a search still
 // waiting there is dropped now, or its late write would pull the user back.
+// Back and Forward (`traverse`) drop it even on the same pathname: that is another view.
 // (No Sentry navigation trace: we dropped client tracing.)
-export function onRouterTransitionStart(url: string) {
-  cancelUrlDraftsOnNavigation(url)
+export function onRouterTransitionStart(url: string, navigationType: RouterTransitionType) {
+  if (navigationType === 'traverse') cancelPendingUrlDrafts()
+  else cancelUrlDraftsOnNavigation(url)
 }

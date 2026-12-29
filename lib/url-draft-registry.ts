@@ -27,11 +27,11 @@ export function cancelPendingUrlDrafts(): void {
   for (const draft of drafts) draft.cancel()
 }
 
-/** For the start of a navigation to `url`. The same pathname is a filter, sort or page write, which the search belongs to. */
+/** For the start of a push or replace to `url`. The same pathname is a filter, sort or page write, which the search belongs to. */
 export function cancelUrlDraftsOnNavigation(url: string): void {
   const { pathname } = new URL(url, window.location.href)
   for (const draft of drafts) {
-    // Not `window.location`: on Back it has already moved when the navigation starts.
+    // Against where it was typed, not against `window.location`.
     if (draft.typedOn() !== pathname) draft.cancel()
   }
 }

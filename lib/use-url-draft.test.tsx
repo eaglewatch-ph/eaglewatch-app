@@ -159,22 +159,23 @@ describe('useUrlDraft', () => {
     const { result } = renderHook(() => useUrlDraft('', onCommit, { debounceMs: 300 }))
 
     await act(async () => { result.current.setDraft('ana') })
-    await act(async () => { onRouterTransitionStart(to) })
+    await act(async () => { onRouterTransitionStart(to, 'push') })
     await act(async () => { vi.advanceTimersByTime(1000) })
 
     expect(onCommit).toHaveBeenCalledTimes(writes)
     window.history.replaceState(null, '', '/')
   })
 
-  // On Back the address has already moved when the navigation starts, so the late write pulled the user forward again.
-  it('Back to another page drops a waiting search', async () => {
+  // On Back the address has already moved when the navigation starts, so the late write pulled the user forward again,
+  // or put the search on the view gone back to when both share the pathname.
+  it.each(['/dashboard/home', '/dashboard/list?view=promotions'])('Back to %s drops a waiting search', async (back) => {
     window.history.replaceState(null, '', '/dashboard/list')
     const onCommit = vi.fn()
     const { result } = renderHook(() => useUrlDraft('', onCommit, { debounceMs: 300 }))
 
     await act(async () => { result.current.setDraft('ana') })
-    window.history.replaceState(null, '', '/dashboard/home')
-    await act(async () => { onRouterTransitionStart(window.location.href) })
+    window.history.replaceState(null, '', back)
+    await act(async () => { onRouterTransitionStart(window.location.href, 'traverse') })
     await act(async () => { vi.advanceTimersByTime(1000) })
 
     expect(onCommit).not.toHaveBeenCalled()

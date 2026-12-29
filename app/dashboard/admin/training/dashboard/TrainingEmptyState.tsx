@@ -43,7 +43,7 @@ export default function TrainingEmptyState({
             completion. Until then, completion figures aren&apos;t meaningful.
           </p>
           <Button asChild className={cn(TAP_MD, 'mt-5')}>
-            <Link href="/dashboard/admin/training">
+            <Link href="/dashboard/admin/training" className={TAP_MD}>
               Open Training editor
               <ArrowRight aria-hidden="true" />
             </Link>

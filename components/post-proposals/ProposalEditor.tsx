@@ -677,8 +677,7 @@ export function ProposalEditor(props: ProposalEditorProps) {
               <th className="px-2 py-2">Days</th>
               <th className="px-2 py-2">Cmd role</th>
               <th className="px-2 py-2">Area</th>
-              <th className="px-2 py-2">DS in/out</th>
-              <th className="px-2 py-2">NS in/out</th>
+              <th className="px-2 py-2">Hours</th>
               <th className="px-2 py-2 text-right">Actions</th>
             </tr>
           </thead>

@@ -149,6 +149,13 @@ function handleAddRow(state: EditorState): EditorState {
   return addItem(state, item)
 }
 
+/** A post holds hours only for the shift it works, so setting the shift drops the other shift's pair. */
+function clearOtherShiftHours<T extends Partial<EditableProposalFields>>(patch: T): T {
+  if (patch.shift_filter === 'DS') return { ...patch, ns_start: null, ns_end: null }
+  if (patch.shift_filter === 'NS') return { ...patch, ds_start: null, ds_end: null }
+  return patch
+}
+
 /**
  * A live row keys its `clientKey` on the live post's `id` (a create row has
  * no post_id, so its clientKey is whatever it was minted with). editRow /
@@ -168,8 +175,9 @@ function handleAddRow(state: EditorState): EditorState {
  *   never auto-reverts this way — only removeRow cancels a deactivation.
  */
 function handleEditRow(
-  state: EditorState, live: LivePost[], clientKey: string, patch: Partial<EditableProposalFields>,
+  state: EditorState, live: LivePost[], clientKey: string, rawPatch: Partial<EditableProposalFields>,
 ): EditorState {
+  const patch = clearOtherShiftHours(rawPatch)
   const existing = state.items.find(i => i.clientKey === clientKey)
   const liveP = live.find(p => p.id === clientKey)
 

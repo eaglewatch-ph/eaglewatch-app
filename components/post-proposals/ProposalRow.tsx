@@ -21,6 +21,7 @@ import type { EditableProposalFields } from '@/lib/post-proposals/fields'
 import type { EditorAction } from './editor-state'
 import { editorActions } from './editor-state'
 import type { EditorRow } from './ProposalEditor'
+import { PostHoursField } from './PostHoursField'
 
 // ---------------------------------------------------------------------
 // Shared bits — reused by ProposalCard.tsx
@@ -101,47 +102,6 @@ export function AreaField({
           className={cn(TAP_MD, 'w-full rounded border border-zinc-300 px-1.5 py-1 text-xs md:text-sm')}
         />
       )}
-    </div>
-  )
-}
-
-function toInputTime(v: string | null): string { return v ? v.slice(0, 5) : '' }
-function fromInputTime(v: string): string | null { return v ? `${v}:00` : null }
-
-/** One shift's in/out pair (e.g. DS start + DS end). Native `<input
- *  type="time">` values are "HH:MM"; the stored column is "HH:MM:SS". */
-export function TimeRangeField({
-  label, start, end, onCommit, disabled, placeholderStart, placeholderEnd,
-}: {
-  label: string; start: string | null; end: string | null
-  onCommit: (start: string | null, end: string | null) => void
-  disabled?: boolean; placeholderStart?: string; placeholderEnd?: string
-}) {
-  const [localStart, setLocalStart] = useState(toInputTime(start))
-  const [localEnd, setLocalEnd] = useState(toInputTime(end))
-  useEffect(() => { setLocalStart(toInputTime(start)); setLocalEnd(toInputTime(end)) }, [start, end])
-
-  const commit = (s: string, e: string) => {
-    if (s === toInputTime(start) && e === toInputTime(end)) return
-    onCommit(fromInputTime(s), fromInputTime(e))
-  }
-
-  return (
-    <div className="flex items-center gap-1">
-      <span className="sr-only">{label}</span>
-      <input
-        type="time" value={localStart} disabled={disabled} placeholder={placeholderStart}
-        onChange={e => setLocalStart(e.target.value)}
-        onBlur={() => commit(localStart, localEnd)}
-        className={cn(TAP_MD, 'w-[6.5rem] rounded border border-zinc-300 px-1 text-xs md:text-sm')}
-      />
-      <span aria-hidden className="text-zinc-400">–</span>
-      <input
-        type="time" value={localEnd} disabled={disabled} placeholder={placeholderEnd}
-        onChange={e => setLocalEnd(e.target.value)}
-        onBlur={() => commit(localStart, localEnd)}
-        className={cn(TAP_MD, 'w-[6.5rem] rounded border border-zinc-300 px-1 text-xs md:text-sm')}
-      />
     </div>
   )
 }
@@ -274,18 +234,7 @@ function ProposalRowImpl({ row, areas, dutyWindows, readOnly, dispatch }: Propos
         <AreaField areaId={f.area_id} areaName={f.area_name} areas={areas} disabled={locked} onCommit={commitArea} />
       </td>
       <td className="px-2 py-2">
-        <TimeRangeField
-          label="Day-shift in/out" start={f.ds_start} end={f.ds_end} disabled={locked}
-          placeholderStart={dutyWindows.duty_ds_start?.slice(0, 5)} placeholderEnd={dutyWindows.duty_ds_end?.slice(0, 5)}
-          onCommit={(s, e) => commit({ ds_start: s, ds_end: e })}
-        />
-      </td>
-      <td className="px-2 py-2">
-        <TimeRangeField
-          label="Night-shift in/out" start={f.ns_start} end={f.ns_end} disabled={locked}
-          placeholderStart={dutyWindows.duty_ns_start?.slice(0, 5)} placeholderEnd={dutyWindows.duty_ns_end?.slice(0, 5)}
-          onCommit={(s, e) => commit({ ns_start: s, ns_end: e })}
-        />
+        <PostHoursField fields={f} dutyWindows={dutyWindows} disabled={locked} onCommit={commit} />
       </td>
       <td className="px-2 py-2 text-right whitespace-nowrap">
         {!readOnly && row.kind !== 'deactivate' && (

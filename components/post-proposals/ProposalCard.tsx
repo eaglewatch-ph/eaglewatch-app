@@ -14,7 +14,8 @@ import type { EditableProposalFields } from '@/lib/post-proposals/fields'
 import type { EditorAction } from './editor-state'
 import { editorActions } from './editor-state'
 import type { EditorRow } from './ProposalEditor'
-import { AreaField, CommittedTextField, DeactivateAction, KindChip, TimeRangeField } from './ProposalRow'
+import { AreaField, CommittedTextField, DeactivateAction, KindChip } from './ProposalRow'
+import { PostHoursField } from './PostHoursField'
 
 export type ProposalCardProps = {
   row: EditorRow
@@ -142,26 +143,10 @@ function ProposalCardImpl({ row, areas, dutyWindows, readOnly, dispatch }: Propo
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-2">
-            <div className="text-xs text-zinc-500">
-              Day-shift in/out
-              <div className="mt-1">
-                <TimeRangeField
-                  label="Day-shift in/out" start={f.ds_start} end={f.ds_end} disabled={locked}
-                  placeholderStart={dutyWindows.duty_ds_start?.slice(0, 5)} placeholderEnd={dutyWindows.duty_ds_end?.slice(0, 5)}
-                  onCommit={(s, e) => commit({ ds_start: s, ds_end: e })}
-                />
-              </div>
-            </div>
-            <div className="text-xs text-zinc-500">
-              Night-shift in/out
-              <div className="mt-1">
-                <TimeRangeField
-                  label="Night-shift in/out" start={f.ns_start} end={f.ns_end} disabled={locked}
-                  placeholderStart={dutyWindows.duty_ns_start?.slice(0, 5)} placeholderEnd={dutyWindows.duty_ns_end?.slice(0, 5)}
-                  onCommit={(s, e) => commit({ ns_start: s, ns_end: e })}
-                />
-              </div>
+          <div className="text-xs text-zinc-500">
+            Hours
+            <div className="mt-1">
+              <PostHoursField fields={f} dutyWindows={dutyWindows} disabled={locked} onCommit={commit} />
             </div>
           </div>
 

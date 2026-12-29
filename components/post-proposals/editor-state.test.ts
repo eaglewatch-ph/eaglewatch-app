@@ -23,6 +23,15 @@ function dispatch(state: EditorState, live: LivePost[], action: EditorAction): E
 }
 
 describe('editorReducer', () => {
+  // The hidden pair would still be saved and applied to the post.
+  it('a shift change clears the other shift hours', () => {
+    const p1 = live({ id: 'p1', shift_filter: 'BOTH', ds_start: '07:00', ds_end: '19:00', ns_start: '19:00', ns_end: '07:00' })
+    const toNs = dispatch(initialEditorState, [p1], editorActions.editRow('p1', { shift_filter: 'NS' }))
+    expect(toNs.items[0]).toMatchObject({ ds_start: null, ds_end: null, ns_start: '19:00', ns_end: '07:00' })
+    const toDs = dispatch(initialEditorState, [p1], editorActions.editRow('p1', { shift_filter: 'DS' }))
+    expect(toDs.items[0]).toMatchObject({ ds_start: '07:00', ds_end: '19:00', ns_start: null, ns_end: null })
+  })
+
   // -------------------------------------------------------------------
   // THE CRITICAL RULE
   // -------------------------------------------------------------------

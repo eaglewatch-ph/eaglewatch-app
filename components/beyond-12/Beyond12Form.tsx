@@ -140,7 +140,7 @@ function initialState(args: { initial?: Beyond12EditValues; todayPht: string; de
     const noRecall = initial.stage === 'final' && noGuardRecalled(initial)
     return {
       reportType: initial.report_type, incidentDate: initial.incident_date, guardId: initial.guard_id ?? '', shift: initial.shift ?? '',
-      post: initial.post_assigned ?? '', reason: noRecall ? '' : (initial.reason ?? ''), noRecall,stayReason: noRecall ? (initial.reason ?? '') : '', hazard: initial.hazard_pay === null ? '' : initial.hazard_pay ? 'yes' : 'no',
+      post: initial.post_assigned ?? '', reason: noRecall ? '' : (initial.reason ?? ''), noRecall, stayReason: noRecall ? (initial.reason ?? '') : '', hazard: initial.hazard_pay === null ? '' : initial.hazard_pay ? 'yes' : 'no',
       reportedBy: initial.reported_by_name ?? '',
       recalled: initial.recalled_guard_id ? { id: initial.recalled_guard_id, label: initial.recalled_guard_name ?? 'Selected guard' } : null,
       times,

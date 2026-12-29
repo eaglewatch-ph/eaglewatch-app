@@ -99,7 +99,7 @@ describe('parity with beyond12__missing_final in the migration', () => {
   it('the SQL exemption tests exactly RECALL_FIELDS and the reason, and waives only those fields', () => {
     const [, condition, waived] = b12.match(/IF NOT \(([\s\S]*?)\) THEN\n([\s\S]*?)\n    END IF;/)!
     expect([...condition.matchAll(/r\.([a-z_]+) IS NULL/g)].map((m) => m[1])).toEqual([...RECALL_FIELDS])
-    expect(condition).toContain("AND coalesce(r.reason ~ '\\S', false)")
+    expect(condition).toContain(String.raw`AND coalesce(r.reason ~ '[^ \t\n\r\f\v\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]', false)`)
     expect(appended(waived)).toEqual([...RECALL_FIELDS])
   })
 

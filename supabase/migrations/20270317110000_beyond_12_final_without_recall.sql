@@ -20,9 +20,10 @@ BEGIN
   IF r.guard_id IS NULL THEN v := array_append(v, 'guard_id'); END IF;
   IF r.incident_date IS NULL THEN v := array_append(v, 'incident_date'); END IF;
   IF coalesce(btrim(r.post_assigned), '') = '' THEN v := array_append(v, 'post_assigned'); END IF;
+  -- A reason counts only if it holds a character JavaScript's trim() would keep (\s does not cover U+00A0 and others).
   IF r.report_type = 'beyond_12_hours' THEN
     IF NOT (r.recalled_guard_id IS NULL AND r.recalled_at IS NULL AND r.recalled_time_in_at IS NULL AND r.recalled_duty_end_at IS NULL
-            AND coalesce(r.reason ~ '\S', false)) THEN
+            AND coalesce(r.reason ~ '[^ \t\n\r\f\v\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]', false)) THEN
       IF r.recalled_guard_id IS NULL THEN v := array_append(v, 'recalled_guard_id'); END IF;
       IF r.recalled_at IS NULL THEN v := array_append(v, 'recalled_at'); END IF;
       IF r.recalled_time_in_at IS NULL THEN v := array_append(v, 'recalled_time_in_at'); END IF;
@@ -33,7 +34,7 @@ BEGIN
     IF r.shift IS NULL THEN v := array_append(v, 'shift'); END IF;
     IF r.hazard_pay IS NULL THEN v := array_append(v, 'hazard_pay'); END IF;
   ELSE
-    IF NOT coalesce(r.reason ~ '\S', false) THEN v := array_append(v, 'reason'); END IF;
+    IF NOT coalesce(r.reason ~ '[^ \t\n\r\f\v\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]', false) THEN v := array_append(v, 'reason'); END IF;
     IF r.unmanned_from_at IS NULL THEN v := array_append(v, 'unmanned_from_at'); END IF;
     IF r.recalled_guard_id IS NOT NULL AND r.recalled_time_in_at IS NULL THEN v := array_append(v, 'recalled_time_in_at'); END IF;
     IF r.recalled_time_in_at IS NOT NULL AND r.recalled_guard_id IS NULL THEN v := array_append(v, 'recalled_guard_id'); END IF;

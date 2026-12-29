@@ -13,7 +13,7 @@
 -- deployment class), INADM (inactive admin), TMP (supervisor whose coverage is removed mid-test).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(180);
+select plan(181);
 
 -- ---- fixtures (privileged connection) --------------------------------------------------------------------------------------
 insert into auth.users (id, email, aud, role)
@@ -254,6 +254,10 @@ select is((select (r->'missing')::text from (select public.beyond12_file('d12100
 select is((select (r->'missing')::text from (select public.beyond12_file('d1210000-0000-4000-8000-000000000001',
              current_setting('b12.norecall')::jsonb || '{"incident_date":"2026-11-21","regular_end_at":"2026-11-21T23:00:00Z","time_out_at":"2026-11-21T23:34:00Z","reason":"\n"}', 'final', 'c1210000-0000-4000-8000-000000000044') r) x),
           '["recalled_at", "recalled_duty_end_at", "recalled_guard_id", "recalled_time_in_at"]', 'no recall and a newline-only reason: Final refused');
+-- FAILS IF a reason of only Unicode spaces that JavaScript trim() strips and Postgres \s does not waives the recalled fields
+select is((select (r->'missing')::text from (select public.beyond12_file('d1210000-0000-4000-8000-000000000001',
+             current_setting('b12.norecall')::jsonb || '{"incident_date":"2026-11-21","regular_end_at":"2026-11-21T23:00:00Z","time_out_at":"2026-11-21T23:34:00Z","reason":" \t\n\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"}', 'final', 'c1210000-0000-4000-8000-000000000045') r) x),
+          '["recalled_at", "recalled_duty_end_at", "recalled_guard_id", "recalled_time_in_at"]', 'no recall and a reason of Unicode spaces only: Final refused');
 -- FAILS IF a half-filled recall is accepted because a reason is there
 select is((select (r->'missing')::text from (select public.beyond12_file('d1210000-0000-4000-8000-000000000001',
              current_setting('b12.norecall')::jsonb || '{"incident_date":"2026-11-21","regular_end_at":"2026-11-21T23:00:00Z","time_out_at":"2026-11-21T23:34:00Z","recalled_at":"2026-11-21T22:50:00Z"}', 'final', 'c1210000-0000-4000-8000-000000000042') r) x),

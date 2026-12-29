@@ -721,8 +721,8 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
   // gesture with the photo still attached) is refused. Runs after the replay check at the top,
   // so a retried identical submission is still a success no-op.
   if ((type === 'start' || type === 'end') && photoUrl) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const since = new Date(Date.now() - PHOTO_REUSE_WINDOW_DAYS * 86_400_000).toISOString()
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const reused = await photoAlreadyUsed(photoUrl, (pattern, from, to) => (supabase as any)
       .from('guard_soundoffs')
       .select('id, photo_url')

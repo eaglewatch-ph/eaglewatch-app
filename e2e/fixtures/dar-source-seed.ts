@@ -395,7 +395,7 @@ export async function cleanupDarSourceFixture(): Promise<void> {
   // (dtr_source_conflicts: the service role may no longer DELETE decisions / holds (#2968 1b R2-B3); step 9 leaves this site's history rows behind with a NULL detachment_id (ON DELETE SET NULL).)
   await step('5 notifications', () => db.from('supervisor_notifications').delete().eq('detachment_id', det))
   await step('6 hours history', () => db.from('detachment_dar_hours_history').delete().eq('detachment_id', det))
-  await step('7 posts', () => db.from('detachment_posts').delete().eq('detachment_id', det))
+  // 7 posts: not deleted on their own (a site with DAR on keeps an active post); step 9 cascades them
   await step('8 detachment_supervisors', () => db.from('detachment_supervisors').delete().eq('detachment_id', det))
   await step('9 detachment', () => db.from('detachments').delete().eq('id', det))
   await step('10 G2 employee', () => db.from('employees').delete().eq('id', DAR_SRC_G2_ID))

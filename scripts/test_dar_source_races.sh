@@ -60,7 +60,7 @@ CLEANUP_SQL=(
   "delete from public.dtr_entries where guard_id = '$G'"
   "delete from public.dtr_source_conflicts where guard_id = '$G'"
   "delete from public.dtr_conflict_resolutions where guard_id = '$G'"
-  "delete from public.detachment_posts where detachment_id in ('$O','$P')"
+  # no separate posts delete: a site with DAR on keeps an active post, so they go with the site (cascade)
   "delete from public.detachment_dar_hours_history where detachment_id in ('$O','$P')"
   "delete from public.detachments where id in ('$O','$P')"
   "delete from public.employees where id = '$G'"

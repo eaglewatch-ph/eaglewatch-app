@@ -151,7 +151,7 @@ export async function cleanupPostSetupFixture(): Promise<void> {
     await db.from('detachment_post_proposals').delete().in('id', proposalIds)
   }
 
-  await db.from('detachment_posts').delete().eq('detachment_id', POST_SETUP_DETACHMENT_ID)
+  // posts go with the detachment delete below (cascade): an approval can leave DAR on, and such a site keeps an active post
   await db.from('supervisor_notifications').delete().eq('detachment_id', POST_SETUP_DETACHMENT_ID)
   await db.from('admin_notifications').delete().eq('detachment_id', POST_SETUP_DETACHMENT_ID)
   await db.from('idof_entries').delete().eq('detachment_id', POST_SETUP_DETACHMENT_ID)

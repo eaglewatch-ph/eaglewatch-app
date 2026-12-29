@@ -100,7 +100,7 @@ async function cleanup() {
   warn('delete inspection store', (await sb.from('detachments').delete().eq('id', INSP_STORE_ID)).error)   // after the inspection that points at it
   warn('delete handover notes', (await sb.from('dar_handover_notes').delete().eq('detachment_id', DAR_DET_ID)).error)
   warn('delete dar entries', (await sb.from('dar_entries').delete().eq('detachment_id', DAR_DET_ID)).error)
-  warn('delete posts', (await sb.from('detachment_posts').delete().eq('detachment_id', DAR_DET_ID)).error)
+  // posts go with the detachment delete below (cascade): a site with DAR on keeps an active post
   warn('delete idof', (await sb.from('idof_entries').delete().eq('detachment_id', DAR_DET_ID)).error)
   warn('delete detachment', (await sb.from('detachments').delete().eq('id', DAR_DET_ID)).error)
 }

@@ -181,7 +181,7 @@ export async function seed({ sb, run, password }) {
 export async function revert({ sb, run }) {
   const detIds = Object.values(DETACHMENTS).map((d) => d.id)
   await run('idof_entries', sb.from('idof_entries').delete().in('detachment_id', detIds))
-  await run('detachment_posts', sb.from('detachment_posts').delete().in('detachment_id', detIds))
+  // posts go with the detachments below (cascade): a site with DAR on keeps an active post
   await run('detachment_supervisors', sb.from('detachment_supervisors').delete().in('detachment_id', detIds))
   await run('employees', sb.from('employees').delete().in('id', [
     GUIDE_SUPERVISOR.employeeId, ...SUPERVISORS.map((p) => p.employeeId), ...GUARDS.map((p) => p.employeeId),

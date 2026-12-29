@@ -2,7 +2,8 @@
 //   - dtr_entries for the year → per-day status (work_date / guard_id /
 //     status + is_undertime). Status is mapped to the helper's union.
 //   - every dtr_entries work_date + status for this guard → the year strip,
-//     and the `present` dates the leave-window rule needs (see below)
+//     and the `present` dates the leave-window rule needs (see below), each with
+//     its site's filing start date (no unfiled day off before it)
 //   - acknowledged leave movements → the leave overlay
 //
 // Schema notes for the next reader:
@@ -25,7 +26,7 @@
 import { createClient } from '@/lib/supabase/server'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { REST_CREDITING_LEAVE_TYPES, type LeaveMovement } from '@/lib/movements/leave-window'
-import { buildPerDay, type DtrDayRow } from '@/lib/duty-history/per-day'
+import { buildPerDay, filingStartsByDutyDate, type DtrDayRow, type DutyDateRow } from '@/lib/duty-history/per-day'
 import type { DtrPerDay, DetMeta } from '@/lib/duty-history/period-summary'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { readFailed } from '../read-status'
@@ -47,14 +48,14 @@ export async function loadDutyHistory(guardId: string, year: number): Promise<Du
     // long-tenured guard's history; with the work_date-desc sort that dropped
     // their EARLIEST years from the year strip. We read work_date + status (to
     // derive distinct years, and the `present` dates that close a leave
-    // window), so the payload stays two narrow columns.
+    // window) plus the site's filing start date, so the payload stays narrow.
     // (.order('id') gives offset paging a stable total order alongside the
     // work_date sort.)
-    fetchAllRows<{ work_date: string; status: string | null }>(() =>
+    fetchAllRows<DutyDateRow>(() =>
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (supabase as any)
         .from('dtr_entries')
-        .select('work_date, status')
+        .select('work_date, status, detachments!detachment_id(dtr_filing_start_date)')
         .eq('guard_id', guardId)
         .order('work_date', { ascending: false })
         .order('id', { ascending: true })),
@@ -112,6 +113,7 @@ export async function loadDutyHistory(guardId: string, year: number): Promise<Du
     dtrRows,
     leaveMovements: (leaveRes.data ?? []) as LeaveMovement[],
     dutyDates,
+    filingStarts: filingStartsByDutyDate(yearDateRows),
     firstIso: first,
     throughIso: todayPht < last ? todayPht : last,
   })

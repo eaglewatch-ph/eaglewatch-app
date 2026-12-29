@@ -11,10 +11,14 @@ import type { LeaveMovement } from '@/lib/movements/leave-window'
 const YEAR_START = '2026-01-01'
 const YEAR_END = '2026-12-31'
 
+/** Every duty date at a site that has been filing all along. */
+const filing = (...dates: string[]) => new Map<string, string | null>(dates.map((d) => [d, '2025-01-01']))
+
 function build(over: {
   dtrRows?: DtrDayRow[]
   leaveMovements?: LeaveMovement[]
   dutyDates?: string[]
+  filingStarts?: Map<string, string | null>
   firstIso?: string
   throughIso?: string
 }) {
@@ -22,6 +26,7 @@ function build(over: {
     dtrRows: over.dtrRows ?? [],
     leaveMovements: over.leaveMovements ?? [],
     dutyDates: over.dutyDates ?? [],
+    filingStarts: over.filingStarts ?? filing(...(over.dutyDates ?? [])),
     firstIso: over.firstIso ?? YEAR_START,
     throughIso: over.throughIso ?? YEAR_END,
   })
@@ -170,6 +175,17 @@ describe('buildPerDay — the leave overlay', () => {
   it('produces no leave days when the guard has no acknowledged leave', () => {
     expect(build({ dtrRows: [present('2026-03-11')] }).every((d) => d.status !== 'leave')).toBe(true)
   })
+
+  // Failure caught: the blank day of a transfer to a site that was not filing yet painted as a day off.
+  it('makes an unfiled day off only once the site of the next duty is filing', () => {
+    const dutyDates = ['2026-12-08', '2026-12-10']
+    const unfiled = (start: string) =>
+      build({ dtrRows: dutyDates.map(present), dutyDates, filingStarts: new Map([['2026-12-10', start]]) })
+        .filter((d) => d.status === 'unfiled_off')
+        .map((d) => d.date)
+    expect(unfiled('2026-12-10')).toEqual([])
+    expect(unfiled('2026-01-01')).toEqual(['2026-12-09'])
+  })
 })
 
 describe('unfiledDaysOff', () => {
@@ -177,20 +193,37 @@ describe('unfiledDaysOff', () => {
 
   // Failure caught: a long break painted as a string of days off, or a 6-day gap dropped.
   it('names the blank days of a 6-day gap and nothing in a 7-day one', () => {
-    expect(unfiledDaysOff(['2026-03-01', '2026-03-08'], new Set(['2026-03-01', '2026-03-08']), none))
+    expect(unfiledDaysOff(['2026-03-01', '2026-03-08'], new Set(['2026-03-01', '2026-03-08']), none, filing('2026-03-08')))
       .toEqual(['2026-03-02', '2026-03-03', '2026-03-04', '2026-03-05', '2026-03-06', '2026-03-07'])
-    expect(unfiledDaysOff(['2026-03-01', '2026-03-09'], new Set(['2026-03-01', '2026-03-09']), none)).toEqual([])
+    expect(unfiledDaysOff(['2026-03-01', '2026-03-09'], new Set(['2026-03-01', '2026-03-09']), none, filing('2026-03-09'))).toEqual([])
   })
 
   // Failure caught: a day with a row the viewer cannot see (another site, any status), or a leave day, called an unfiled day off.
   it('leaves out any date that has a dtr row or is on leave', () => {
     const rows = new Set(['2026-03-01', '2026-03-02', '2026-03-05'])
-    expect(unfiledDaysOff(['2026-03-01', '2026-03-05'], rows, (d) => d === '2026-03-03')).toEqual(['2026-03-04'])
+    expect(unfiledDaysOff(['2026-03-01', '2026-03-05'], rows, (d) => d === '2026-03-03', filing('2026-03-05'))).toEqual(['2026-03-04'])
   })
 
   // Failure caught: the days since the last duty (or before the first) shown as days off.
   it('never reaches before the first duty or past the last one', () => {
-    expect(unfiledDaysOff(['2026-03-10'], new Set(['2026-03-10']), none)).toEqual([])
-    expect(unfiledDaysOff([], new Set(), none)).toEqual([])
+    expect(unfiledDaysOff(['2026-03-10'], new Set(['2026-03-10']), none, filing('2026-03-10'))).toEqual([])
+    expect(unfiledDaysOff([], new Set(), none, filing())).toEqual([])
+  })
+
+  // Failure caught: a guard moved to a site that was not filing yet given a day off (the SQL answers `unknown` there).
+  it('leaves out a blank day before the filing start of the next duty site, or when it has none', () => {
+    const duties = ['2026-12-08', '2026-12-10']
+    const listed = (start: string | null) =>
+      unfiledDaysOff(duties, new Set(duties), none, new Map([['2026-12-08', null], ['2026-12-10', start]]))
+    expect(listed('2026-12-10')).toEqual([])
+    expect(listed(null)).toEqual([])
+    expect(listed('2026-12-09')).toEqual(['2026-12-09'])
+  })
+
+  // Failure caught: the whole gap kept or dropped as one when the site started filing part-way through it.
+  it('keeps only the days of a gap on or after the filing start', () => {
+    const duties = ['2026-12-01', '2026-12-06']
+    expect(unfiledDaysOff(duties, new Set(duties), none, new Map([['2026-12-06', '2026-12-04']])))
+      .toEqual(['2026-12-04', '2026-12-05'])
   })
 })

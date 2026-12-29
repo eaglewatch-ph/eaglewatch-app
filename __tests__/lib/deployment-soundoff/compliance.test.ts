@@ -48,6 +48,13 @@ describe('aggregateArrivalCompliance', () => {
     expect(agg.lastMissedDate).toBe('2026-06-03')
   })
 
+  // Failure caught: a site that started its DAR weeks later scoring every guard "on time" for an arrival nobody recorded.
+  it('leaves an unrecorded arrival out of the totals', () => {
+    const seen = row({ movementId: 'm1', guardId: 'g1', detachmentId: 'd1', state: 'confirmed', effectiveDate: '2026-06-01' })
+    seen.status.arrivalUnrecorded = true
+    expect(aggregateArrivalCompliance([seen])).toEqual([])
+  })
+
   it('separates by detachment', () => {
     const rows = [
       row({ movementId: 'm1', guardId: 'g1', detachmentId: 'd1', state: 'overdue', effectiveDate: '2026-06-01' }),

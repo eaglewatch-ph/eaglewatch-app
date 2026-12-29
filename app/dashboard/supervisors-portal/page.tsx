@@ -26,9 +26,10 @@ function Panel({ title, body }: { title: string; body: string }) {
 export default async function SupervisorsPortalHome({
   searchParams,
 }: {
-  searchParams: Promise<{ det?: string; sup?: string; view?: string }>
+  searchParams: Promise<{ det?: string; dets?: string; sup?: string; view?: string; client?: string }>
 }) {
-  const { det, sup, view } = await searchParams
+  const params = await searchParams
+  const { det, sup, view } = params
   const access = await requireSupervisorOrAdminPage()
   const { scopeIds, mustPick } = resolvePortalScopeIds({ det, sup, view }, access)
 
@@ -85,7 +86,7 @@ export default async function SupervisorsPortalHome({
   // The Addresses card counts for the signed-in supervisor, or for the supervisor an admin is previewing (an admin with nobody picked gets no card)
   const asked = sup || view
   const previewId = access.isAdmin && asked && access.supervisors.some((s) => s.id === asked) ? asked : null
-  const homeCards = await getHomeCards(scopeIds, access.isAdmin && !previewId ? null : { userId: access.userId, previewEmployeeId: previewId, selectedDetId: det || null })
+  const homeCards = await getHomeCards(scopeIds, access.isAdmin && !previewId ? null : { userId: access.userId, previewEmployeeId: previewId, selectedDetId: det || null }, params)
 
   return (
     <div className="mx-auto w-full max-w-2xl p-4 sm:p-6 space-y-4">

@@ -26,6 +26,8 @@ const state = vi.hoisted(() => ({
   anchorRows: [] as Json[],
   /** The props the page handed the grid. */
   pivot: null as Json | null,
+  /** Runs before a paged read answers. */
+  onRead: null as ((db: string, table: string) => Promise<void> | void) | null,
 }))
 
 vi.mock('@/lib/auth', () => ({ requireSupervisorOrAdminPage: async () => state.access }))
@@ -82,7 +84,7 @@ function chain(db: 'session' | 'admin', table: string) {
   const result = () => state.errors.includes(`${db}:${table}`)
     ? { data: null as Json[] | null, error: { message: 'boom' }, status: 500 }
     : { data: (state[db][table] ?? []).filter((r) => filters.every((f) => f(r))), error: null, status: 200 }
-  b.range = async (from: number, to: number) => { const r = result(); return { ...r, data: r.data?.slice(from, to + 1) ?? null } }
+  b.range = async (from: number, to: number) => { await state.onRead?.(db, table); const r = result(); return { ...r, data: r.data?.slice(from, to + 1) ?? null } }
   b.maybeSingle = async () => { const r = result(); return { ...r, data: r.data?.[0] ?? null } }
   b.then = (resolve: (v: unknown) => void) => resolve(result())
   return b
@@ -125,6 +127,7 @@ beforeEach(() => {
   state.suggestions = {}
   state.anchorRows = []
   state.pivot = null
+  state.onRead = null
 })
 
 describe('supervisor DMC page — signed badge', () => {
@@ -266,6 +269,25 @@ describe('supervisor DMC page — a DAR-owned date is judged only once its DAR i
     await render(current)
     expect(held()).toEqual(Object.fromEntries(['01', '02', '03', '04', '05'].map((d) => [`2026-12-${d}`, 'unchecked'])))
     vi.restoreAllMocks()
+  })
+
+  // Failure: a submitted DAR with a draft line left over (a post that left the roster) read "not submitted yet".
+  it('judges a date whose submitted DAR still has a draft line', async () => {
+    state.session.dar_entries = [line('2026-12-04'), { ...line('2026-12-04'), draft_or_submitted: 'draft' }, line('2026-12-05')]
+    await render(current)
+    expect(held()).toEqual({})
+  })
+
+  // Failure: a DAR submitted while the page loads giving no cells but "submitted", a false red short.
+  it('holds a date whose DAR is submitted after the duty cells are read', async () => {
+    state.onRead = async (db, table) => {
+      if (db !== 'session') return
+      // A slow DAR read: the cells must wait for it, not merely start after it.
+      if (table === 'dar_entries') await new Promise((resolve) => setTimeout(resolve))
+      if (table === 'dtr_entries') state.session.dar_entries = [line('2026-12-04')]
+    }
+    await render(current)
+    expect(held()).toEqual({ '2026-12-04': 'unsubmitted', '2026-12-05': 'unsubmitted' })
   })
 
   // Failure: a site with no rostered guard skipping the DAR read, so every owned date reads "not submitted".

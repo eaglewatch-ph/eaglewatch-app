@@ -27,7 +27,7 @@ import { getAdminAccess } from '@/lib/admin-rbac/access'
 import { canResolveDmcConflicts } from '@/lib/dmc/can-resolve-conflicts'
 import { eachDayPHT, validPeriodParams } from '@/lib/datetime/pht'
 import { buildSoundoffSlots, slotSoundoffIds } from '@/lib/dmc/soundoff-slots'
-import { loadBlankDayFacts, loadRosteredGuards, loadSiteDmcStatuses } from '@/lib/dmc/load-supervisor-view'
+import { loadBlankDayFacts, loadDarLines, loadRosteredGuards, loadSiteDmcStatuses } from '@/lib/dmc/load-supervisor-view'
 import { blankDays, darHolds } from '@/lib/dmc/supervisor-view'
 
 export const metadata = { title: 'DMC' }
@@ -189,6 +189,10 @@ async function DmcContent({
   // precede the first (lib/dmc/soundoffs-by-guard-date.ts). Cells outside the period are never looked up.
   const soundoffWindow = soundoffFetchWindow(periodStart, periodEnd)
 
+  // Read before the duty cells below: a DAR submitted mid-load then leaves its date grey until the next load, never
+  // "submitted" with no cells (a false red short). Never throws.
+  const darLinesPromise = loadDarLines(supabase, { detachmentIds: targetDetIds, periodStart, periodEnd, today })
+
   const [
     idofRows,
     entriesData,
@@ -212,7 +216,7 @@ async function DmcContent({
     // supervisor's payroll period and dropped rows from the DMC grid.
     // (.order('id') gives offset paging a stable total order alongside the
     // work_date sort.)
-    fetchAllRows<DtrRow>(() =>
+    darLinesPromise.then(() => fetchAllRows<DtrRow>(() =>
       (supabase as any)
         .from('dtr_entries')
         .select(`
@@ -228,7 +232,7 @@ async function DmcContent({
         .gte('work_date', periodStart)
         .lte('work_date', periodEnd)
         .order('work_date')
-        .order('id', { ascending: true })),
+        .order('id', { ascending: true }))),
     (supabase as any)
       .from('dmc_added_guards')
       .select('id, detachment_id, guard_id, employees:employees!inner(id, full_name)')
@@ -433,9 +437,9 @@ async function DmcContent({
   const [amendable, blankDayFacts] = await Promise.all([
     darAmendableDates(supabase, { detachmentIds: [...darCtx.ownedByDet.keys()], dates }),
     loadBlankDayFacts(supabase, {
-      detachmentIds: targetDetIds,
+      lines: await darLinesPromise,
       guardIds: [...new Set([...rosteredByDet.values()].flatMap((rows) => rows.map((r) => r.id)))],
-      periodStart, periodEnd, today, anchorRows,
+      periodStart, periodEnd, anchorRows,
     }),
   ])
   const { darConflictCount } = decorateDarBlocks({

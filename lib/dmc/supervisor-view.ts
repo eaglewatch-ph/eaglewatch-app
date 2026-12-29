@@ -34,8 +34,10 @@ export type DarLine = { detachment_id: string; work_date: string; guard_id: stri
 export type DutyRecord = { guard_id: string; work_date: string; detachment_id: string | null }
 
 export type BlankDayFacts = {
-  /** `detachment|date` whose DAR is submitted: at least one submitted / amended line and no line still draft. */
+  /** `detachment|date` whose DAR is fully submitted: at least one submitted / amended line and no line still draft ("Off"). */
   submitted: Set<string>
+  /** `detachment|date` with at least one submitted / amended line, even beside a draft one: its duty cells exist (darHolds). */
+  filed: Set<string>
   /** `detachment|guard|date` named on a submitted or amended DAR line. */
   listed: Set<string>
   /** `guard|date` -> the site of the guard's duty record (null: a record with no post). dtr_entries is unique per guard and day. */
@@ -62,9 +64,11 @@ export function buildBlankDayFacts(
     submitted.add(day)
     if (l.guard_id) listed.add(`${l.detachment_id}|${l.guard_id}|${l.work_date}`)
   }
+  const filed = new Set(submitted)
   for (const day of drafts) submitted.delete(day)
   return {
     submitted,
+    filed,
     listed,
     records: new Map(records.map((r) => [`${r.guard_id}|${r.work_date}`, r.detachment_id])),
     startDates: new Map(starts.map((s) => [s.id, s.start_date])),
@@ -89,7 +93,7 @@ export function darHolds(input: {
     if (ownershipUnknown) out[date] = 'unchecked'
     else if (!ownedDates?.has(date)) continue
     else if (!facts) out[date] = 'unchecked'
-    else if (!facts.submitted.has(`${detachmentId}|${date}`)) out[date] = 'unsubmitted'
+    else if (!facts.filed.has(`${detachmentId}|${date}`)) out[date] = 'unsubmitted'
   }
   return out
 }

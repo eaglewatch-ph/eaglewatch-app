@@ -92,7 +92,7 @@ describe('training office cohort boundaries', () => {
     seedCoverage()
     const coverage = await loadTrainingCoverage()
     expect(coverage.overall).toEqual({ targeted: 1, reachable: 1, noAccount: 0, fullyEnrolled: 1,
-      partiallyEnrolled: 0, notEnrolled: 0, started: 1, allComplete: 1 })
+      partiallyEnrolled: 0, notEnrolled: 0, reachableNotEnrolled: 0, started: 1, allComplete: 1 })
     expect(coverage.tracks).toEqual([{ curriculumId: 'c1', curriculumName: 'Default', isDefault: true,
       targeted: 1, reachable: 1, noAccount: 0, enrolled: 1, started: 1, complete: 1 }])
   })

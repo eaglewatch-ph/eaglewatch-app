@@ -4,15 +4,19 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, cleanup, screen } from '@testing-library/react'
 import type { TrainingDashboardRow } from '@/lib/training/dashboard-loader'
 
-const { loadList, loadCoverage, requireViewer } = vi.hoisted(() => ({ loadList: vi.fn(), loadCoverage: vi.fn(), requireViewer: vi.fn() }))
+const { loadList, loadCoverage, requireViewer, canEdit } = vi.hoisted(() => ({ loadList: vi.fn(), loadCoverage: vi.fn(), requireViewer: vi.fn(), canEdit: vi.fn() }))
 vi.mock('@/lib/auth', () => ({ requireSupervisorOrAdminPage: requireViewer }))
 vi.mock('@/lib/training/dashboard-loader', () => ({ loadTrainingDashboard: loadList }))
 vi.mock('@/lib/training/coverage-queries', () => ({ loadTrainingCoverage: loadCoverage }))
 vi.mock('@/lib/training/bulk-invite-candidates', () => ({ getBulkInviteCandidates: async () => ({}) }))
-vi.mock('@/lib/admin-rbac/access', () => ({ getAdminAccess: async () => ({}), canEditSection: () => true, canViewSection: () => true }))
+vi.mock('@/lib/admin-rbac/access', () => ({ getAdminAccess: async () => ({}), canEditSection: canEdit, canViewSection: () => true }))
 vi.mock('@/lib/datetime/request-now', () => ({ getRequestNow: () => Date.parse('2026-10-07T00:00:00Z') }))
 vi.mock('../BulkInviteDialog', () => ({ default: () => null }))
-vi.mock('../TrainingCoveragePanel', () => ({ default: () => <p>coverage figures</p> }))
+// The real panel once the read carries figures; the read tests below give it none.
+vi.mock('../TrainingCoveragePanel', async (importOriginal) => {
+  const Real = (await importOriginal<typeof import('../TrainingCoveragePanel')>()).default
+  return { default: (p: Parameters<typeof Real>[0]) => (p.data.overall ? <Real {...p} /> : <p>coverage figures</p>) }
+})
 vi.mock('../InviteFunnelStat', () => ({ default: () => null }))
 vi.mock('../nudge-actions', () => ({ nudgeTrainingSupervisor: vi.fn(), bulkNudgeTrainingSupervisors: vi.fn() }))
 vi.mock('../export-actions', () => ({ exportTrainingDashboardRows: vi.fn() }))
@@ -39,6 +43,7 @@ async function open() {
 beforeEach(() => {
   loadList.mockResolvedValue({ rows: [ROW], noRequiredCurriculum: false, modules: [] })
   loadCoverage.mockResolvedValue({})
+  canEdit.mockReturnValue(true)
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
@@ -60,6 +65,24 @@ describe('HR training page: a read that does not load', () => {
     await open()
     expect(screen.getByRole('alert').textContent).toContain('load the training coverage')
     expect(screen.getAllByText('Olivia Overdue').length).toBeGreaterThan(0)
+  })
+})
+
+describe('HR training page: the invite shortcut', () => {
+  const figures = {
+    overall: { targeted: 4, reachable: 1, noAccount: 3, fullyEnrolled: 1, partiallyEnrolled: 0, notEnrolled: 3, reachableNotEnrolled: 0, started: 1, allComplete: 0 },
+    verdict: { kind: 'provisioning_bottleneck', reachRate: 0.25, noAccount: 3, targeted: 4 },
+    tracks: [],
+    computedAt: '2026-10-07T00:00:00Z',
+  }
+
+  // The failure caught: a view-only admin gets an invite button that does nothing (they have no Bulk invite box).
+  it.each([[true, 1], [false, 0]])('with edit access %s shows %i invite shortcut', async (edit, shortcuts) => {
+    canEdit.mockReturnValue(edit)
+    loadCoverage.mockResolvedValue(figures)
+    await open()
+    expect(screen.getByRole('heading', { name: 'Training coverage' })).toBeTruthy()
+    expect(screen.queryAllByRole('button', { name: /with no account/ })).toHaveLength(shortcuts)
   })
 })
 

@@ -54,6 +54,7 @@ const CASES: Case[] = [
   { name: 'no surname in the sheet', row: { name: ', Alpha' }, expected: 'name_differs' },
   { name: 'another surname sharing a particle', row: { name: 'Dela Kilo, Alpha' }, employees: [employee({ fullName: 'Dela Lima, Alpha' })], expected: 'name_differs' },
   { name: 'sheet surname is only the app middle name', row: { name: 'Delta, Alpha' }, employees: [employee({ fullName: 'Kilo, Alpha Delta' })], expected: 'name_differs' },
+  { name: 'the repeated surname is the only given-name match', row: { name: 'Kilo, K.' }, employees: [employee({ fullName: 'Kilo, Alpha Kilo' })], expected: 'name_differs' },
   { name: 'an app name without a comma', employees: [employee({ fullName: 'Alpha Kilo' })], expected: 'name_differs' },
   { name: 'unreadable date', doc: { passed: null, flags: ['unreadable_date'] }, expected: 'unreadable_date' },
   { name: 'passed tomorrow', doc: { passed: '2026-12-30', expiry: '2027-03-01' }, expected: 'passed_future' },

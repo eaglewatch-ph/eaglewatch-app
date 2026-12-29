@@ -98,8 +98,8 @@ function twelveMonthsAfter(date: string): string {
 /**
  * Stricter than the shared name checks, which forgive what they cannot judge: a receipt is only offered when both names are
  * "Surname, Given" (split at the first comma), every full sheet surname word is in the app's surname part, the first given
- * name (or initial) is one of the app's given part and so is every other full given word. Anything inconclusive is left to a
- * person.
+ * name (or initial) is one of the app's given part and so is every other full given word; a sheet surname word repeated
+ * there counts for nothing. Anything inconclusive is left to a person.
  */
 function sameName(sheetName: string, appName: string | null): boolean {
   const comma = sheetName.indexOf(',')
@@ -108,7 +108,7 @@ function sameName(sheetName: string, appName: string | null): boolean {
   const surnames = nameTokens(sheetName.slice(0, comma))
   const given = nameTokens(sheetName.slice(comma + 1))
   const appSurnames = nameTokens(appName!.slice(0, appComma))
-  const appGiven = nameTokens(appName!.slice(appComma + 1))
+  const appGiven = nameTokens(appName!.slice(appComma + 1)).filter((t) => !surnames.includes(t))
   const isGiven = (word: string) => appGiven.some((a) => (word.length === 1 ? a.startsWith(word) : sameWord(word, a)))
   const full = surnames.filter((t) => t.length >= 2)
   if (full.length === 0 || !full.every((t) => appSurnames.includes(t))) return false

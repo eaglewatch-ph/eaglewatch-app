@@ -41,6 +41,7 @@ const listOf = (groups: SevenDayGroup[], truncated = false) => ({
   totalGroups: groups.length, truncated, advance: [], advanceForApproval: 0,
 })
 const alpha = () => group('Alpha', [day('a')])
+const noReason: OverviewDuty = { id: 'p1', client: 'mcdonalds', guardId: 'Delta', guardName: 'Delta, Test', guardFullName: 'Test Delta', guardCode: 'G-Delta', workDate: '2026-10-07', streakStart: '2026-10-01', status: 'pending_sa', submissionId: null, reason: null, siteId: 'det1', siteName: 'Store One' }
 const bravo = () => group('Bravo', [day('b', { client_kind: 'planet-sports' })], { client_kind: 'planet-sports' })
 /** One streak over two stores: det1 is Ana's, det2 is Ben's. */
 const twoSites = () => group('Charlie', [day('c1'), day('c2', { work_date: '2026-10-08', day_number: 8, detachment_id: 'det2', detachment_name: 'Store Two' })])
@@ -181,8 +182,6 @@ describe('the row buttons', () => {
 })
 
 describe('the numbers', () => {
-  const noReason: OverviewDuty = { id: 'p1', client: 'mcdonalds', guardId: 'Delta', guardName: 'Delta, Test', guardCode: 'G-Delta', workDate: '2026-10-07', streakStart: '2026-10-01', status: 'pending_sa', submissionId: null, reason: null, siteId: 'det1', siteName: 'Store One' }
-
   // A count that opens a list of another size sends the approver looking for cases that are not there.
   it('open exactly the cases a table count names', () => {
     render(view({ list: listOf([alpha(), bravo(), group('Echo', [day('e', { detachment_id: 'det2' })])]), overview: [noReason] }))
@@ -191,6 +190,13 @@ describe('the numbers', () => {
     expect(rows()).toHaveLength(2)
     fireEvent.click(within(table).getByRole('button', { name: `No reason, ${ANA.name}: 1` }))
     expect(screen.getByRole('region', { name: 'No reason yet cases' }).querySelectorAll('tr[data-case]')).toHaveLength(1)
+  })
+
+  // A full-name search that finds only the waiting case shows 0 elsewhere, which reads as "nothing there".
+  it('find a guard by full name in every status, not only in Waiting', () => {
+    render(view({ overview: [noReason] }))
+    fireEvent.change(screen.getByLabelText('Search guard'), { target: { value: 'test delta' } })
+    expect(screen.getByRole('button', { name: /^No reason\s*1$/ })).toBeInTheDocument()
   })
 
   // A cut list must not claim a minimum: days may also have been decided since it was read.

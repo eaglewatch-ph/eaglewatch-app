@@ -69,7 +69,7 @@ export default function SevenDayApprovals({ viewerId, rights, list, loadError, l
   const allOverview = useMemo(() => buildOverview(overview ?? [], sasMap), [overview, sasMap])
 
   // Client and guard apply to everything; the SA filter to the totals and the list, so the table keeps every SA.
-  const matchesCase = (c: OverviewCase) => matchesGuard(filters, c.client, [c.guardName, c.guardCode, groups.get(c.key)?.guard_full_name ?? null])
+  const matchesCase = (c: OverviewCase) => matchesGuard(filters, c.client, [c.guardName, c.guardCode, c.guardFullName])
   const baseWaiting = allWaiting.filter(matchesCase)
   const baseOverview = allOverview.filter(matchesCase)
   const baseAdvance = waitingAdvance.filter((a) => matchesGuard(filters, a.client_kind, [a.guard_full_name, a.guard_code]))

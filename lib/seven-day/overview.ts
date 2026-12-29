@@ -11,7 +11,7 @@ import { NO_SA, type SummaryDuty, type SummaryRef } from './summary'
 import type { SevenDayAdvance, SevenDayClientKind, SevenDayStatus } from './types'
 
 /** One duty day as the overview read gives it. */
-export type OverviewDuty = SummaryDuty & { client: SevenDayClientKind }
+export type OverviewDuty = SummaryDuty & { client: SevenDayClientKind; guardFullName: string | null }
 
 export type OverviewStatus = Extract<SevenDayStatus, 'pending_sa' | 'returned' | 'approved' | 'rejected'>
 export type CaseStatus = OverviewStatus | 'for_approval'
@@ -34,6 +34,8 @@ export type OverviewCase = {
   status: CaseStatus
   guardId: string
   guardName: string
+  /** The stored full name, for the guard search only: `guardName` is "Last, First". */
+  guardFullName: string | null
   guardCode: string | null
   streakStart: string
   /** In date order. */
@@ -111,6 +113,7 @@ function toCases(inputs: readonly CaseInput[], sasBySite: ReadonlyMap<string, re
       status: first.status,
       guardId: first.guardId,
       guardName: first.guardName,
+      guardFullName: first.guardFullName,
       guardCode: first.guardCode,
       streakStart: first.streakStart,
       days,
@@ -143,6 +146,7 @@ export function waitingCases(rows: readonly ApprovalRow[], sasBySite: ReadonlyMa
         status: 'for_approval',
         guardId: group.guard_id,
         guardName: guardLabel(group),
+        guardFullName: group.guard_full_name,
         guardCode: group.guard_code,
         streakStart: group.streak_start,
         workDate: d.work_date,

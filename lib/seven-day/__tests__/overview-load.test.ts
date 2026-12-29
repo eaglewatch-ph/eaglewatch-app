@@ -69,7 +69,7 @@ describe('loadSevenDayOverview', () => {
     const r = await loadSevenDayOverview('2026-12')
     const data = 'ok' in r ? r.data : []
     expect(data.map((d) => d.id).sort()).toEqual(['first', 'last', 'old-pending', 'old-returned'])
-    expect(data[0]).toMatchObject({ client: 'planet-sports', siteName: 'Store One', guardName: 'Sample, Guard' })
+    expect(data[0]).toMatchObject({ client: 'planet-sports', siteName: 'Store One', guardName: 'Sample, Guard', guardFullName: 'Guard Sample' })
     expect(m.admin).not.toHaveBeenCalled()
   })
 

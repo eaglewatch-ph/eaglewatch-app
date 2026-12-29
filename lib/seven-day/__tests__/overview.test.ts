@@ -12,7 +12,7 @@ const SA_TWO = { id: 'sa-2', name: 'Sample SA Two' }
 const SAS = new Map([['site-a', [SA_ONE]], ['site-b', [SA_TWO]], ['site-both', [SA_ONE, SA_TWO]]])
 
 const duty = (id: string, status: SevenDayStatus, over: Partial<OverviewDuty> = {}): OverviewDuty => ({
-  id, client: 'mcdonalds', guardId: 'g1', guardName: 'Sample, Guard', guardCode: 'G-0001', workDate: '2027-01-10', streakStart: '2027-01-04',
+  id, client: 'mcdonalds', guardId: 'g1', guardName: 'Sample, Guard', guardFullName: 'Guard Sample', guardCode: 'G-0001', workDate: '2027-01-10', streakStart: '2027-01-04',
   status, submissionId: null, reason: null, siteId: 'site-a', siteName: 'Site', ...over,
 })
 

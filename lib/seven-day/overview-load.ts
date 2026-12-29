@@ -28,8 +28,9 @@ export async function loadSevenDayOverview(month: string): Promise<SevenDayLoadR
     ])
     const rows = [...open, ...decided]
     const siteName = await readSiteNames(supabase, [...new Set(rows.map((r) => r.detachment_id))])
-    const client = new Map(rows.map((r) => [r.id, r.client_kind]))
-    return { ok: true, data: toSummaryDuties(rows, siteName).map((d) => ({ ...d, client: client.get(d.id)! })) }
+    const byId = new Map(rows.map((r) => [r.id, r]))
+    const data = toSummaryDuties(rows, siteName).map((d) => ({ ...d, client: byId.get(d.id)!.client_kind, guardFullName: byId.get(d.id)!.employees?.full_name ?? null }))
+    return { ok: true, data }
   } catch (e) {
     if (isNextControlFlowError(e)) throw e
     return { error: loadFailedText('the 7th-day duty totals') }

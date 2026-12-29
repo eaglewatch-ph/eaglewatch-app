@@ -1,14 +1,17 @@
 // e2e/post-proposals/seed-submit-approve.spec.ts
 //
-// Post Proposals happy path, end to end across both PRs and both audiences:
+// Post Proposals happy paths, both audiences:
 //
 //   supervisor  Post setup → Seed from IDOF → Save draft → Submit for approval
 //   admin       review queue (row deep-link) → Approve
 //   result      5 real detachment_posts rows, both notifications fanned out,
 //               and the portal's Post setup card off "No posts yet"
 //
+//   then admin  detachment Posts page → rename a post → Apply changes → confirm
+//   result      the live post is renamed with no request left waiting
+//
 // Two sessions: the seeded supervisor drives the portal in its own context,
-// the default admin `page` reviews (the queue is admin-gated).
+// the default admin `page` reviews and applies (both are admin-gated).
 //
 // The spec owns a DEDICATED detachment (see ./fixtures) because approving
 // writes live posts and flips DAR readiness — side effects that would leak
@@ -24,7 +27,8 @@ import {
   POST_SETUP_DETACHMENT_ID, EXPECTED_DS_POSTS, EXPECTED_NS_POSTS, EXPECTED_TOTAL_POSTS,
 } from './fixtures'
 
-test.describe('Post proposals — seed, submit, approve', () => {
+// Serial: the admin test edits the posts the supervisor's request created, and both share the one fixture site.
+test.describe.serial('Post proposals — seed, submit, approve, then apply', () => {
   test.beforeAll(async () => { await seedPostSetupFixture() })
   test.afterAll(async () => { await cleanupPostSetupFixture() })
 
@@ -130,5 +134,35 @@ test.describe('Post proposals — seed, submit, approve', () => {
     await expect(cardAfter).not.toContainText('Awaiting admin approval')
 
     await supCtx.close()
+  })
+
+  test('admin renames a live post and applies it in one step', async ({ page }) => {
+    test.setTimeout(180_000)
+    const newName = 'E2E Main Gate'
+
+    await gotoResilient(page, `/dashboard/admin/clients/detachments/${POST_SETUP_DETACHMENT_ID}/posts`)
+    const nameField = page.locator('tr[id^="prow-"]').first().getByPlaceholder('Post name')
+    await expect(nameField).toBeVisible({ timeout: 45_000 })
+    await nameField.fill(newName)
+    await nameField.blur()
+
+    await page.getByRole('button', { name: 'Apply changes' }).click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toContainText('1 changed', { timeout: 15_000 })
+    // Turning DAR on changes payroll hours, so it must never be pre-ticked.
+    await expect(dialog.getByRole('checkbox', { name: /turn DAR on/i })).not.toBeChecked()
+    await dialog.getByRole('button', { name: 'Apply changes' }).click()
+
+    // Fold the editor's inline error into the polled value, so a refusal fails with its reason.
+    const inlineError = page.locator('p.text-rose-800')
+    await expect.poll(async () => {
+      const inline = await inlineError.first().textContent({ timeout: 1_000 }).catch(() => null)
+      if (inline?.trim()) return `apply refused: ${inline.trim()}`
+      return (await activePosts()).some(p => p.post_name === newName) ? 'applied' : 'not yet'
+    }, { timeout: 60_000 }).toBe('applied')
+
+    // Applied, not filed: nothing is left waiting for a second approval.
+    expect(await openProposal()).toBeNull()
+    expect(await activePosts()).toHaveLength(EXPECTED_TOTAL_POSTS)
   })
 })

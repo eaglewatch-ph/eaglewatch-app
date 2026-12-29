@@ -74,6 +74,8 @@ type Props = {
   periodEnd: string
   /** The last finished day the figures cover; null = no day of the period has finished yet. */
   countedThrough: string | null
+  /** Listed stores with a shift not counted yet (it has not finished). */
+  shiftsStillOpen: number
   /** Closed stores with IDOF hours on days they were closed (left out); named in a note so someone corrects the IDOF. */
   closedStoresWithIdofHours?: { id: string; name: string }[]
   detFilter: string
@@ -165,6 +167,7 @@ export default function ManhoursDeviationView({
   periodStart,
   periodEnd,
   countedThrough,
+  shiftsStillOpen,
   closedStoresWithIdofHours = [],
   detFilter,
   shiftFilter,
@@ -247,6 +250,8 @@ export default function ManhoursDeviationView({
     s + (showDS ? (b.dsTempHrs ?? 0) : 0) + (showNS ? (b.nsTempHrs ?? 0) : 0), 0)
   const totalDev    = totalActual - (totalAuth + totalTemp)
   const totalGap    = shownGap(withAuth, showDS, showNS)
+  // With a shift still left out, a store listed as without authorization may only be waiting for it.
+  const noAuthReason = shiftsStillOpen > 0 ? 'no authorized hours counted yet' : 'no IDOF authorization for this period'
 
   function applyFilters(overrides: Record<string, string>) {
     startTransition(() => {
@@ -269,6 +274,12 @@ export default function ManhoursDeviationView({
         {countedThrough && countedThrough < periodEnd && (
           <p className="text-sm text-muted-foreground">
             Counted through <PhtDate ymd={countedThrough} />: later shifts are not finished yet.
+          </p>
+        )}
+        {shiftsStillOpen > 0 && (
+          <p className="text-sm text-muted-foreground">
+            Last night&apos;s shift at {shiftsStillOpen} {shiftsStillOpen === 1 ? 'store' : 'stores'} is not counted yet: it is
+            added 2 hours after the shift ends.
           </p>
         )}
       </div>
@@ -444,7 +455,7 @@ export default function ManhoursDeviationView({
                       </span>
                     </h2>
                     <p className="text-xs text-gray-500 mt-0.5 ml-5">
-                      {noAuth.length} detachment{noAuth.length === 1 ? '' : 's'} with no IDOF authorization for this period.
+                      {noAuth.length} detachment{noAuth.length === 1 ? '' : 's'} with {noAuthReason}.
                     </p>
                   </div>
                   <span className="shrink-0 text-xs font-medium text-amber-700">
@@ -455,7 +466,7 @@ export default function ManhoursDeviationView({
                   <DeviationTable
                     embedded
                     title="Detachments without authorized manhours"
-                    subtitle={`${noAuth.length} detachment${noAuth.length === 1 ? '' : 's'} with no IDOF authorization for this period — actual hours shown for reference.`}
+                    subtitle={`${noAuth.length} detachment${noAuth.length === 1 ? '' : 's'} with ${noAuthReason} — actual hours shown for reference.`}
                     blocks={noAuth}
                     showDS={showDS}
                     showNS={showNS}

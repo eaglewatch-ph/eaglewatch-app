@@ -58,6 +58,8 @@ export default async function ManhourDeviationCard({ ctx }: { ctx: RoleHomeConte
         headClientIds: ctx.sa?.headClientIds ?? [],
         clientName,
         defaultPeriodMode: 'last30',
+        // Only the hours are read below (isDeviating).
+        lean: true,
       }),
     ),
   )

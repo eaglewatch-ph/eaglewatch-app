@@ -924,7 +924,8 @@ export default function DtrPivotTable({
                 {key === 'none' ? 'No shift total' : `${key} total`}
               </td>
               {dates.map((d) => (
-                <td key={d} className="text-center py-1.5 font-mono font-semibold tabular-nums text-foreground">
+                // Not font-mono like the cells above: a big site's total ("240.18") would run into the next day's column.
+                <td key={d} className="text-center py-1.5 font-semibold tabular-nums tracking-tight text-foreground">
                   {section.dailyHours[d]}
                 </td>
               ))}

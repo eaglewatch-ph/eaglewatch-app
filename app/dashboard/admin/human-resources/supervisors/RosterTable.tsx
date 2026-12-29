@@ -12,6 +12,7 @@ import { ListCard } from '@/components/ui/list-card'
 import { ScrollHintRow } from '@/components/ui/ScrollHintRow'
 import { StatusChip } from '@/components/ui/status-chip'
 import type { DemandSection } from '@/lib/demand/city-rules'
+import { clearUrlDrafts } from '@/lib/url-draft-registry'
 import { useUrlParams } from '@/lib/use-url-params'
 import { cn } from '@/lib/utils'
 import type { EmployeeStatus } from '@/types/master-lists'
@@ -274,9 +275,13 @@ export default function RosterTable({ rows, hasFilters }: { rows: RosterRow[]; h
           <EmptyState
             kind="no-match"
             message="No supervisors match the current filters."
-            onClearFilters={() => writeParams((sp) => {
-              for (const key of ['det', 'code', 'status', 'q', 'city', 'kind', 'page']) sp.delete(key)
-            })}
+            onClearFilters={() => {
+              // The filter bar's boxes first: a search still waiting would be written back after this.
+              clearUrlDrafts()
+              writeParams((sp) => {
+                for (const key of ['det', 'code', 'status', 'q', 'city', 'kind', 'page']) sp.delete(key)
+              })
+            }}
           />
         ) : (
           <EmptyState kind="nothing-yet" message="No supervisors are assigned to a detachment yet." />

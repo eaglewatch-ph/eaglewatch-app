@@ -7,8 +7,9 @@ import Link from 'next/link'
 import { usePathname, useSearchParams } from 'next/navigation'
 import { ListFilter, Search, X } from 'lucide-react'
 import { STATUS_LABELS } from '@/lib/employees'
+import { clearUrlDrafts } from '@/lib/url-draft-registry'
 import { useUrlDraft } from '@/lib/use-url-draft'
-import { useUrlParams } from '@/lib/use-url-params'
+import { subscribeUrlWrites, useUrlParams } from '@/lib/use-url-params'
 import type { EmployeeStatus } from '@/types/master-lists'
 import SearchableSelect from '@/components/SearchableSelect'
 import { Button } from '@/components/ui/button'
@@ -72,6 +73,23 @@ export default function RosterFilterBar({ detachments, initial, excludeStatuses 
     setDet(sp.get('det') ?? '')
     setStatus(sp.get('status') ?? '')
   }, [query])
+
+  // The selects also follow every write as it is made: clearing a pick whose page has not landed leaves the query as it was, so the
+  // effect above stays silent. The text fields must not follow: a search may still be waiting to be written.
+  useEffect(() => subscribeUrlWrites((sp) => {
+    setDet(sp.get('det') ?? '')
+    setStatus(sp.get('status') ?? '')
+  }), [])
+
+  // A bare <Link> left a waiting search to be written after it, which brought the old filters back. The href stays for
+  // open-in-new-tab: modifier clicks never reach `onNavigate`.
+  function reset(e: { preventDefault: () => void }) {
+    e.preventDefault()
+    clearUrlDrafts()
+    writeParams((sp) => {
+      for (const key of [...sp.keys()]) sp.delete(key)
+    }, { push: true, scroll: true })
+  }
 
   function pickDet(id: string) {
     setDet(id)
@@ -171,7 +189,7 @@ export default function RosterFilterBar({ detachments, initial, excludeStatuses 
           <div className="mt-2 flex justify-end">
             <Button asChild variant="ghost" size="sm" className={TAP_MD}>
               {/* tap-ok: the Button around it is the 44 px tap target and the link fills it */}
-              <Link href={pathname}>Reset filters</Link>
+              <Link href={pathname} onNavigate={reset}>Reset filters</Link>
             </Button>
           </div>
         )}
@@ -200,7 +218,7 @@ export default function RosterFilterBar({ detachments, initial, excludeStatuses 
               {hasFilters && (
                 <Button asChild variant="outline" className={cn(TAP_MD, 'flex-1')}>
                   {/* tap-ok: the Button around it is the 44 px tap target and the link fills it */}
-                  <Link href={pathname}>Reset all</Link>
+                  <Link href={pathname} onNavigate={reset}>Reset all</Link>
                 </Button>
               )}
               <SheetClose asChild>

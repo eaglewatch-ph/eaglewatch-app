@@ -318,3 +318,4 @@ full record.
 - 2026-12-29 · #545 · Supervisors roster: shorter rows and one summary line; four wrong-information fixes in the portal · risk high · rounds 3 · arbiter 3 (fix-verify 2, opus 1) · merged · Codex 7d: 594 runs (229 high)
 - 2026-12-29 · #575 · Guard Experience: a filter change no longer jumps the screen up to the Gained table (#562) · risk low · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 599 runs (232 high)
 - 2026-12-29 · #554 · 7th-Day Duty pages load the whole list in one read, and the reason form names the site of each day (#517, #541) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · merged — prod smoke pending · Codex 7d: 599 runs (232 high)
+- 2026-12-29 · #578 · Four misleading messages fixed: false red short on the supervisors DMC, sign-in evidence, DAR post, nudge result (#565, #566, #560, #573) · risk high · rounds 2 · arbiter 2 (fix-verify 1) · awaiting-owner-merge · Codex 7d: 603 runs (235 high)

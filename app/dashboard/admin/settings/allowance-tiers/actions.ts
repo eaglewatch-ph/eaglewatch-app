@@ -6,7 +6,7 @@
 import { createClient } from '@/lib/supabase/server'
 import { requireAdmin } from '@/lib/auth'
 import { requireSettingsEdit } from '@/lib/admin-rbac/require'
-import { SUPPORT_RATE_KEYS } from '@/lib/allowance/support-rates'
+import { SUPPORT_RATE_KEYS, parseSupportRate } from '@/lib/allowance/support-rates'
 import { userFacingDbError } from '@/lib/supabase/user-facing-error'
 import { failureMessage } from '@/lib/option-lists/failure'
 
@@ -73,11 +73,10 @@ export async function saveSupportRates(
     const upserts: { key: string; value: string }[] = []
     const clears: string[] = []
     for (const [position, key] of Object.entries(SUPPORT_RATE_KEYS)) {
-      const raw = (input[position] ?? '').trim()
-      if (raw === '') { clears.push(key); continue }
-      const n = Number(raw.replace(/[^\d.-]/g, ''))
-      if (!Number.isFinite(n) || n < 0) return { error: `${position}: enter a valid amount, or leave blank to clear.` }
-      upserts.push({ key, value: String(n) })
+      const rate = parseSupportRate(input[position] ?? '')
+      if (!rate.ok) return { error: `${position}: enter a valid amount, or leave blank to clear.` }
+      if (rate.value === null) { clears.push(key); continue }
+      upserts.push({ key, value: rate.value })
     }
 
     if (upserts.length) {

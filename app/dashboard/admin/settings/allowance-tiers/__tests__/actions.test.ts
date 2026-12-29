@@ -50,6 +50,20 @@ describe('allowance-tiers actions: a thrown error', () => {
   })
 })
 
+// The failure caught: everything but digits was stripped before Number(), so "abc" or a lone "₱" became 0 and saved a ₱0 rate.
+describe('saveSupportRates: an amount that is not a number', () => {
+  it.each(['abc', 'TBD', '₱', '-5'])('refuses %j and writes nothing', async (raw) => {
+    expect(await saveSupportRates({ 'Safety Marshal': raw, CCTV: '' })).toEqual({ error: 'Safety Marshal: enter a valid amount, or leave blank to clear.' })
+    expect(h.upsert).not.toHaveBeenCalled()
+    expect(h.del).not.toHaveBeenCalled()
+  })
+
+  it('stores "₱1,500" as 1500', async () => {
+    expect(await saveSupportRates({ 'Safety Marshal': '₱1,500', CCTV: '' })).toEqual({ ok: true })
+    expect(h.upsert).toHaveBeenCalledWith([{ key: 'allowance.support_rate.safety_marshal', value: '1500' }], { onConflict: 'key' })
+  })
+})
+
 // The failure caught: the two writes are separate requests, so a failed clear after a good save told the admin only
 // "Failed to clear: <raw>", reading as if nothing was saved, and the raw text reached the screen.
 describe('saveSupportRates: a database error', () => {

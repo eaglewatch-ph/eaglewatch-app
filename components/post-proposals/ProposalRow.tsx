@@ -22,6 +22,7 @@ import type { EditorAction } from './editor-state'
 import { editorActions } from './editor-state'
 import type { EditorRow } from './ProposalEditor'
 import { PostHoursField } from './PostHoursField'
+import { SelectBox } from './PostSelectBox'
 
 // ---------------------------------------------------------------------
 // Shared bits — reused by ProposalCard.tsx
@@ -153,9 +154,12 @@ export type ProposalRowProps = {
   dispatch: Dispatch<EditorAction>
   /** Stable, so the row memo holds. */
   onDuplicate: (clientKey: string) => void
+  /** Undefined = this view has no bulk selection. */
+  selected?: boolean
+  onToggle: (clientKey: string) => void
 }
 
-function ProposalRowImpl({ row, areas, dutyWindows, readOnly, dispatch, onDuplicate }: ProposalRowProps) {
+function ProposalRowImpl({ row, areas, dutyWindows, readOnly, dispatch, onDuplicate, selected, onToggle }: ProposalRowProps) {
   const f = row.fields
   const locked = readOnly || row.kind === 'deactivate'
   const cmdRoleLocked = f.command_role !== null
@@ -174,6 +178,11 @@ function ProposalRowImpl({ row, areas, dutyWindows, readOnly, dispatch, onDuplic
         row.kind === 'deactivate' ? 'bg-rose-50/40' : 'hover:bg-zinc-50',
       )}
     >
+      {selected !== undefined && (
+        <td className="px-1 py-2">
+          <SelectBox label={`Select ${f.post_code || 'new row'}`} checked={selected} disabled={readOnly} onChange={() => onToggle(row.clientKey)} />
+        </td>
+      )}
       <td className="px-2 py-2">
         <div className="flex items-center gap-1.5">
           <CommittedTextField
@@ -241,7 +250,7 @@ function ProposalRowImpl({ row, areas, dutyWindows, readOnly, dispatch, onDuplic
       <td className="px-2 py-2 text-right whitespace-nowrap">
         {!readOnly && row.kind !== 'deactivate' && (
           <div className="flex items-center justify-end gap-1">
-            <button type="button" onClick={() => onDuplicate(row.clientKey)} className={cn(TAP_MD, 'rounded px-2 py-1 text-xs font-medium text-zinc-600 hover:bg-zinc-100')}>
+            <button type="button" onClick={() => onDuplicate(row.clientKey)} className={cn(TAP_MD, 'rounded px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted')}>
               Duplicate
             </button>
             {row.kind === 'update' && (

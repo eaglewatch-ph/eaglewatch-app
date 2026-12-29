@@ -29,6 +29,8 @@ export type EditorAction =
   | { type: 'editRow'; clientKey: string; patch: Partial<EditableProposalFields> }
   | { type: 'removeRow'; clientKey: string }
   | { type: 'duplicate'; keys: string[]; newKeys: string[] }
+  | { type: 'bulkEdit'; keys: string[]; patch: Partial<EditableProposalFields> }
+  | { type: 'bulkDeactivate'; keys: string[]; note: string }
   | { type: 'markDeactivate'; clientKey: string; note: string }
   | { type: 'seed'; items: ProposalItem[] }
   | { type: 'pasteAccept'; items: ProposalItem[] }
@@ -41,6 +43,8 @@ export const editorActions = {
   addRow: (): EditorAction => ({ type: 'addRow' }),
   editRow: (clientKey: string, patch: Partial<EditableProposalFields>): EditorAction => ({ type: 'editRow', clientKey, patch }),
   removeRow: (clientKey: string): EditorAction => ({ type: 'removeRow', clientKey }),
+  bulkEdit: (keys: string[], patch: Partial<EditableProposalFields>): EditorAction => ({ type: 'bulkEdit', keys, patch }),
+  bulkDeactivate: (keys: string[], note: string): EditorAction => ({ type: 'bulkDeactivate', keys, note }),
   /** The new rows' keys are minted here, so the caller can find the rows afterwards and the reducer stays pure. */
   duplicate: (keys: string[]): Extract<EditorAction, { type: 'duplicate' }> => ({ type: 'duplicate', keys, newKeys: keys.map(() => `new:${genClientKey()}`) }),
   markDeactivate: (clientKey: string, note: string): EditorAction => ({ type: 'markDeactivate', clientKey, note }),
@@ -244,6 +248,21 @@ function handleDuplicate(state: EditorState, live: LivePost[], keys: string[], n
   }, state)
 }
 
+/** The same change on every ticked row; a post being deactivated is left alone. */
+function handleBulkEdit(state: EditorState, live: LivePost[], keys: string[], patch: Partial<EditableProposalFields>): EditorState {
+  return keys.reduce((next, key) => (next.items.find(i => i.clientKey === key)?.op === 'deactivate' ? next : handleEditRow(next, live, key, patch)), state)
+}
+
+/** New rows are removed; existing posts are marked for deactivation with the one reason. */
+function handleBulkDeactivate(state: EditorState, live: LivePost[], keys: string[], note: string): EditorState {
+  return keys.reduce((next, key) => {
+    const item = next.items.find(i => i.clientKey === key)
+    if (item?.op === 'create') return removeItemByKey(next, key)
+    if (item?.op === 'deactivate' || !live.some(p => p.id === key)) return next
+    return handleMarkDeactivate(next, live, key, note)
+  }, state)
+}
+
 /** A `create` row disappears entirely; an `update` or `deactivate` row
  *  reverts to its live values by simply dropping its item — with no item for
  *  that post_id, the post is unchanged on the live table again. */
@@ -363,6 +382,10 @@ export function editorReducer(state: EditorState, action: EditorAction, live: Li
       return { ...handleRemoveRow(state, action.clientKey), dirty: true }
     case 'duplicate':
       return { ...handleDuplicate(state, live, action.keys, action.newKeys), dirty: true }
+    case 'bulkEdit':
+      return { ...handleBulkEdit(state, live, action.keys, action.patch), dirty: true }
+    case 'bulkDeactivate':
+      return { ...handleBulkDeactivate(state, live, action.keys, action.note), dirty: true }
     case 'markDeactivate':
       return { ...handleMarkDeactivate(state, live, action.clientKey, action.note), dirty: true }
     case 'seed':

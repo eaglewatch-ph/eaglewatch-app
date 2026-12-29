@@ -42,6 +42,8 @@ import {
 import { ProposalStatusPill } from './ProposalStatusPill'
 import { ReconciliationCounter } from './ReconciliationCounter'
 import { ProposalRow } from './ProposalRow'
+import { SelectBox } from './PostSelectBox'
+import { PostBulkBar } from './PostBulkBar'
 import { ProposalCard } from './ProposalCard'
 import { SeedFromIdofDialog } from './SeedFromIdofDialog'
 import { PasteDialog } from './PasteDialog'
@@ -359,6 +361,19 @@ export function ProposalEditor(props: ProposalEditorProps) {
   }, [])
   const duplicateRow = useCallback((key: string) => duplicateRows([key]), [duplicateRows])
 
+  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set())
+  const toggleRow = useCallback((key: string) => setSelected(prev => {
+    const next = new Set(prev)
+    if (!next.delete(key)) next.add(key)
+    return next
+  }), [])
+  // Read through the rows on screen, so a key whose row is gone drops out of the selection.
+  const selectedRows = useMemo(() => rows.filter(r => selected.has(r.clientKey)), [rows, selected])
+  const selectedKeys = selectedRows.map(r => r.clientKey)
+  const allSelected = rows.length > 0 && selectedRows.length === rows.length
+  const toggleAll = () => setSelected(new Set(allSelected ? [] : rows.map(r => r.clientKey)))
+  const clearSelection = () => setSelected(new Set())
+
   function handlePasteAccept(items: ProposalItem[]) {
     dispatch(editorActions.pasteAccept(items))
   }
@@ -662,6 +677,9 @@ export function ProposalEditor(props: ProposalEditorProps) {
         <table className="w-full min-w-[1100px] text-sm">
           <thead className="bg-zinc-50 text-left text-xs font-medium text-zinc-500">
             <tr>
+              {!readOnly && (
+                <th className="px-1 py-2"><SelectBox label="Select all posts" checked={allSelected} disabled={controlsLocked} onChange={toggleAll} /></th>
+              )}
               <th className="px-2 py-2">Code</th>
               <th className="px-2 py-2">Name</th>
               <th className="px-2 py-2">Shift</th>
@@ -675,20 +693,42 @@ export function ProposalEditor(props: ProposalEditorProps) {
           </thead>
           <tbody>
             {rows.map(row => (
-              <ProposalRow key={row.clientKey} row={row} areas={areas} dutyWindows={dutyWindows} readOnly={readOnly || controlsLocked} dispatch={dispatch} onDuplicate={duplicateRow} />
+              <ProposalRow key={row.clientKey} row={row} areas={areas} dutyWindows={dutyWindows} readOnly={readOnly || controlsLocked} dispatch={dispatch} onDuplicate={duplicateRow} selected={readOnly ? undefined : selected.has(row.clientKey)} onToggle={toggleRow} />
             ))}
           </tbody>
         </table>
       </div>
 
+      {!readOnly && rows.length > 0 && (
+        <div className="flex items-center gap-1 text-xs text-muted-foreground md:hidden">
+          <SelectBox label="Select all posts" checked={allSelected} disabled={controlsLocked} onChange={toggleAll} />
+          <span aria-hidden>Select all</span>
+        </div>
+      )}
+
       <ul className="space-y-2 pb-16 md:hidden">
         {rows.map(row => (
-          <ProposalCard key={row.clientKey} row={row} areas={areas} dutyWindows={dutyWindows} readOnly={readOnly || controlsLocked} dispatch={dispatch} onDuplicate={duplicateRow} />
+          <ProposalCard key={row.clientKey} row={row} areas={areas} dutyWindows={dutyWindows} readOnly={readOnly || controlsLocked} dispatch={dispatch} onDuplicate={duplicateRow} selected={readOnly ? undefined : selected.has(row.clientKey)} onToggle={toggleRow} />
         ))}
       </ul>
 
       {!readOnly && (
-        <div className={cn('sticky bottom-0 flex items-center justify-end gap-2 border-t border-zinc-200 bg-white/95 px-3 py-2 backdrop-blur md:hidden', mode === 'supervisor' && 'bottom-[calc(4rem+env(safe-area-inset-bottom))]')}>
+        <div className={cn('sticky bottom-0 border-t border-zinc-200 bg-white/95 backdrop-blur', selectedRows.length === 0 && 'md:hidden', mode === 'supervisor' && 'bottom-[calc(4rem+env(safe-area-inset-bottom))] md:bottom-0')}>
+          {selectedRows.length > 0 && (
+            <PostBulkBar
+              count={selectedRows.length} areas={areas} disabled={controlsLocked}
+              newCount={selectedRows.filter(r => r.kind === 'create').length}
+              liveCount={selectedRows.filter(r => r.kind === 'live' || r.kind === 'update').length}
+              onDeactivate={note => { dispatch(editorActions.bulkDeactivate(selectedKeys, note)); clearSelection() }}
+              onDuplicate={() => { duplicateRows(selectedKeys); clearSelection() }}
+              onSetDays={days => dispatch(editorActions.bulkEdit(selectedKeys, { days_active: days }))}
+              onSetArea={(area_id, area_name) => dispatch(editorActions.bulkEdit(selectedKeys, { area_id, area_name }))}
+              // A temporary post must keep its own hours.
+              onUseSiteHours={() => dispatch(editorActions.bulkEdit(selectedRows.filter(r => r.fields.post_type !== 'temporary').map(r => r.clientKey), { ds_start: null, ds_end: null, ns_start: null, ns_end: null }))}
+              onClear={clearSelection}
+            />
+          )}
+          <div className="flex items-center justify-end gap-2 px-3 py-2 md:hidden">
           <Button type="button" variant="outline" size="sm" className={TAP_MD} disabled={controlsLocked} onClick={handleSaveDraft}>
             {busy === 'save' ? 'Saving…' : 'Save'}
           </Button>
@@ -696,6 +736,7 @@ export function ProposalEditor(props: ProposalEditorProps) {
             {busy === 'submit' ? 'Submitting…' : 'Submit'}
           </Button>
           {nothingToSendNote}
+          </div>
         </div>
       )}
 

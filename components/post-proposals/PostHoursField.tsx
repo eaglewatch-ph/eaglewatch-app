@@ -11,7 +11,7 @@ import type { EditableProposalFields } from '@/lib/post-proposals/fields'
 
 const toInputTime = (v: string | null): string => (v ? v.slice(0, 5) : '')
 const fromInputTime = (v: string): string | null => (v ? `${v}:00` : null)
-const LINK = 'rounded px-1 text-xs font-medium text-zinc-600 underline hover:text-zinc-900'
+const LINK = 'rounded px-1 text-xs font-medium text-muted-foreground underline hover:text-foreground'
 
 type PairProps = {
   /** "DS" / "NS" beside the pair, only when the post works both. */
@@ -47,19 +47,19 @@ function HoursPair({ tag, label, start, end, siteStart, siteEnd, required, disab
 
   return (
     <div className="flex flex-wrap items-center gap-1">
-      {tag && <span className="text-xs font-medium text-zinc-500">{tag}</span>}
+      {tag && <span className="text-xs font-medium text-muted-foreground">{tag}</span>}
       {showInputs ? (
         <>
           <input
             type="time" value={localStart} aria-label={`${label} start`}
             onChange={e => setLocalStart(e.target.value)} onBlur={commit}
-            className={cn(TAP_MD, 'w-[6.5rem] rounded border border-zinc-300 px-1 text-xs md:text-sm')}
+            className={cn(TAP_MD, 'w-[6.5rem] rounded border border-input px-1 text-xs md:text-sm')}
           />
-          <span aria-hidden className="text-zinc-400">–</span>
+          <span aria-hidden className="text-muted-foreground">–</span>
           <input
             type="time" value={localEnd} aria-label={`${label} end`}
             onChange={e => setLocalEnd(e.target.value)} onBlur={commit}
-            className={cn(TAP_MD, 'w-[6.5rem] rounded border border-zinc-300 px-1 text-xs md:text-sm')}
+            className={cn(TAP_MD, 'w-[6.5rem] rounded border border-input px-1 text-xs md:text-sm')}
           />
           {!required && (
             <button type="button" onClick={() => { setOpen(false); if (own) onCommit(null, null) }} className={cn(TAP_MD, LINK)}>
@@ -68,11 +68,11 @@ function HoursPair({ tag, label, start, end, siteStart, siteEnd, required, disab
           )}
         </>
       ) : own ? (
-        <span className="text-xs text-zinc-700">{toInputTime(start) || '?'}–{toInputTime(end) || '?'}</span>
+        <span className="text-xs text-foreground">{toInputTime(start) || '?'}–{toInputTime(end) || '?'}</span>
       ) : (
         <>
           {required ? <span className="text-xs text-amber-700">No hours set</span>
-            : site ? <span className="text-xs text-zinc-500">Site hours {site}</span>
+            : site ? <span className="text-xs text-muted-foreground">Site hours {site}</span>
               : <span className="text-xs text-amber-700">No site hours set</span>}
           {!disabled && (
             <button type="button" onClick={() => setOpen(true)} className={cn(TAP_MD, LINK)}>Set own hours</button>

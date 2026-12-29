@@ -15,6 +15,7 @@ import type { EditorAction } from './editor-state'
 import { editorActions } from './editor-state'
 import type { EditorRow } from './ProposalEditor'
 import { AreaField, CommittedTextField, DeactivateAction, KindChip } from './ProposalRow'
+import { SelectBox } from './PostSelectBox'
 import { PostHoursField } from './PostHoursField'
 
 export type ProposalCardProps = {
@@ -24,9 +25,11 @@ export type ProposalCardProps = {
   readOnly: boolean
   dispatch: Dispatch<EditorAction>
   onDuplicate: (clientKey: string) => void
+  selected?: boolean
+  onToggle: (clientKey: string) => void
 }
 
-function ProposalCardImpl({ row, areas, dutyWindows, readOnly, dispatch, onDuplicate }: ProposalCardProps) {
+function ProposalCardImpl({ row, areas, dutyWindows, readOnly, dispatch, onDuplicate, selected, onToggle }: ProposalCardProps) {
   const [expanded, setExpanded] = useState(false)
   const f = row.fields
   const locked = readOnly || row.kind === 'deactivate'
@@ -46,10 +49,14 @@ function ProposalCardImpl({ row, areas, dutyWindows, readOnly, dispatch, onDupli
         row.kind === 'deactivate' && 'bg-rose-50/40',
       )}
     >
+      <div className="flex items-center">
+      {selected !== undefined && (
+        <SelectBox label={`Select ${f.post_code || 'new row'}`} checked={selected} disabled={readOnly} onChange={() => onToggle(row.clientKey)} />
+      )}
       <button
         type="button"
         onClick={() => setExpanded(v => !v)}
-        className={cn(TAP_MD, 'flex w-full items-center justify-between gap-2 px-3 py-3 text-left')}
+        className={cn(TAP_MD, 'flex min-w-0 flex-1 items-center justify-between gap-2 px-3 py-3 text-left')}
         aria-expanded={expanded}
       >
         <div className="min-w-0">
@@ -68,6 +75,7 @@ function ProposalCardImpl({ row, areas, dutyWindows, readOnly, dispatch, onDupli
         </div>
         <span aria-hidden className="shrink-0 text-zinc-400">{expanded ? '▾' : '▸'}</span>
       </button>
+      </div>
 
       {expanded && (
         <div className="space-y-3 border-t border-zinc-100 px-3 py-3">
@@ -154,7 +162,7 @@ function ProposalCardImpl({ row, areas, dutyWindows, readOnly, dispatch, onDupli
           {!readOnly && (
             <div className="flex flex-wrap items-center justify-end gap-2 border-t border-zinc-100 pt-2">
               {row.kind !== 'deactivate' && (
-                <button type="button" onClick={() => onDuplicate(row.clientKey)} className={cn(TAP_MD, 'rounded px-2 py-1 text-xs font-medium text-zinc-600 hover:bg-zinc-100')}>
+                <button type="button" onClick={() => onDuplicate(row.clientKey)} className={cn(TAP_MD, 'rounded px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted')}>
                   Duplicate
                 </button>
               )}

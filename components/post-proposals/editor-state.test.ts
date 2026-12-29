@@ -31,6 +31,14 @@ describe('editorReducer', () => {
     expect(twice.items.map(i => [i.op, i.post_code, i.command_role])).toEqual([['create', 'DS-8', null], ['create', 'DS-9', null]])
   })
 
+  // A new row cannot be deactivated (there is no post yet): the bulk action must remove it, not throw or file it.
+  it('bulk deactivate removes new rows and deactivates existing posts with the one reason', () => {
+    const posts = [live({ id: 'p1' }), live({ id: 'p2', post_code: 'P2' })]
+    const added = dispatch(initialEditorState, posts, editorActions.addRow())
+    const state = dispatch(added, posts, editorActions.bulkDeactivate(['p1', 'p2', added.items[0].clientKey], 'Closed'))
+    expect(state.items.map(i => [i.post_id, i.op, i.note])).toEqual([['p1', 'deactivate', 'Closed'], ['p2', 'deactivate', 'Closed']])
+  })
+
   // The hidden pair would still be saved and applied to the post.
   it('a shift change clears the other shift hours', () => {
     const p1 = live({ id: 'p1', shift_filter: 'BOTH', ds_start: '07:00', ds_end: '19:00', ns_start: '19:00', ns_end: '07:00' })

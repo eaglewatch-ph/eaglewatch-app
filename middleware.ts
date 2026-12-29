@@ -27,12 +27,15 @@ import {
 } from '@/lib/auth/profile-cookie'
 
 /**
- * What the matcher's first entry leaves out (static assets, PWA files, /offline, images outside /guides). Keep in step with it:
+ * What the matcher's first entry leaves out (static assets, PWA files, /offline, images outside /guides and /media). Keep in step with it:
  * next-action requests and form POSTs are matched by the later entries on any path, and off staging these must not start running middleware.
  */
-const MATCHER_EXCLUDED_PATH = /^\/(?:_next\/static|_next\/image|favicon\.ico|sw\.js|swe-worker-|manifest\.webmanifest|offline|(?!guides\/).*\.(?:svg|png|jpg|jpeg|gif|webp)$)/
+const MATCHER_EXCLUDED_PATH = /^\/(?:_next\/static|_next\/image|favicon\.ico|sw\.js|swe-worker-|manifest\.webmanifest|offline|(?!guides\/|media\/).*\.(?:svg|png|jpg|jpeg|gif|webp)$)/
 
 const FIFTEEN_DAYS_MS = 15 * 24 * 60 * 60 * 1000
+
+/** The app's own links to stored photos and videos (app/media). */
+const MEDIA_PREFIX = '/media/'
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl
@@ -135,6 +138,7 @@ export async function middleware(request: NextRequest) {
 
   // Not signed in → send to login
   if (!user) {
+    if (pathname.startsWith(MEDIA_PREFIX)) return mediaSignedOutResponse(request, supabaseResponse)
     if (pathname === '/login' || pathname === '/pending') {
       return supabaseResponse
     }
@@ -204,8 +208,9 @@ export async function middleware(request: NextRequest) {
   }
 
   // The offline guide route is a read-only API with its own authorization: skip the page-only profile read below (a signed-in
-  // request must not cost a profiles query, and its answer never depends on the profile cookie).
-  if (pathname === GUIDE_OFFLINE_ROUTE) return supabaseResponse
+  // request must not cost a profiles query, and its answer never depends on the profile cookie). /media/ is the same: its route
+  // reads the account itself, and a page of thumbnails must not pay for a second read each.
+  if (pathname === GUIDE_OFFLINE_ROUTE || pathname.startsWith(MEDIA_PREFIX)) return supabaseResponse
 
   const now = Date.now()
 
@@ -502,6 +507,7 @@ async function stagingGate(request: NextRequest): Promise<{ response: NextRespon
   }
   // anonymous. The offline guide route keeps its own 401/503 denial contract below.
   if (pathname === GUIDE_OFFLINE_ROUTE) return { response: null, session }
+  if (pathname.startsWith(MEDIA_PREFIX)) return { response: mediaSignedOutResponse(request, session.supabaseResponse), session: null }
   if (isTerminalStagingRequest(request)) return { response: signedOutActionResponse(session.supabaseResponse), session: null }
   const target = new URL('/login', request.url)
   const next = sanitizeNextPath(pathname + request.nextUrl.search)
@@ -600,6 +606,25 @@ function signedOutActionResponse(from: NextResponse): NextResponse {
   return res
 }
 
+/**
+ * A signed-out request under /media/. A browser opening the link goes to sign-in and comes back through /dashboard/photo. Anything
+ * else (an <img>, a <video>, a fetch, any other method) gets a 401 built fresh, with NO Set-Cookie: a page of thumbnails makes many
+ * background requests, and a late one must not expire the cookie of whoever has signed in since on a shared phone.
+ */
+function mediaSignedOutResponse(request: NextRequest, from: NextResponse): NextResponse {
+  const readOnly = request.method === 'GET' || request.method === 'HEAD'
+  const navigation = request.headers.get('sec-fetch-dest') === 'document' || request.headers.get('sec-fetch-mode') === 'navigate'
+  if (readOnly && navigation) {
+    const target = new URL('/login', request.url)
+    target.searchParams.set('next', `/dashboard/photo?src=${encodeURIComponent(request.nextUrl.pathname)}`)
+    return authRedirect(request, target, from)
+  }
+  return new NextResponse('Please sign in', {
+    status: 401,
+    headers: { 'content-type': 'text/plain', 'Cache-Control': 'private, no-store', Vary: 'Cookie' },
+  })
+}
+
 /** The 503 for the offline guide route: per-user route, so never cacheable by a shared cache. */
 function guideUnavailable(request: NextRequest): NextResponse {
   const res = authUnavailable(request)
@@ -693,8 +718,9 @@ export const config = {
     // /guides/* is carved OUT of the image exemption: in-app guide assets
     // (admin-UI screenshots with real employee names) must require a session
     // like the sibling guide PDFs already do — in-app <img> requests carry
-    // cookies, so nothing changes for logged-in users.
-    '/((?!_next/static|_next/image|favicon.ico|sw\\.js|swe-worker-|manifest\\.webmanifest|offline|(?!guides/).*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
+    // cookies, so nothing changes for logged-in users. /media/* (stored photos
+    // and videos, app/media) is carved out the same way.
+    '/((?!_next/static|_next/image|favicon.ico|sw\\.js|swe-worker-|manifest\\.webmanifest|offline|(?!guides/|media/).*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
     // Server actions run on the URL of the page that invoked them, so a dynamic page whose last segment ends in an image
     // suffix (/client-portal/dmc/x.png) would otherwise take action POSTs with no staging gate. Off staging the middleware
     // returns at once for the paths the entry above excludes (MATCHER_EXCLUDED_PATH).

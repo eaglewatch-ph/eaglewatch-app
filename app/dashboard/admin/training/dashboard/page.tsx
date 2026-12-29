@@ -55,6 +55,7 @@ export default async function TrainingHrDashboardPage({
     getAdminAccess(),
   ])
   const canEdit = canEditSection(access, 'training')
+  const canInvite = canEdit && !!candidates
   return (
     <div className={cn(WIDE_PAGE, 'py-6 space-y-6')}>
       <TrainingDashboardClient
@@ -73,8 +74,8 @@ export default async function TrainingHrDashboardPage({
             {canEdit && !candidates && <LoadFailedAlert what="the people to invite" />}
           </>
         }
-        bulkInviteSlot={canEdit && candidates ? <BulkInviteDialog initial={candidates} /> : undefined}
-        coverageSlot={coverage ? <TrainingCoveragePanel data={coverage} /> : <LoadFailedAlert what="the training coverage" />}
+        bulkInviteSlot={canInvite ? <BulkInviteDialog initial={candidates} /> : undefined}
+        coverageSlot={coverage ? <TrainingCoveragePanel data={coverage} canInvite={canInvite} /> : <LoadFailedAlert what="the training coverage" />}
         exportParams={{ scope: null, detachmentId }}
       />
     </div>

@@ -23,6 +23,8 @@ export interface SoundoffEvidenceRow {
 export interface ShiftEvidence {
   /** count of `start` sound-offs in the lookback window */
   soundoffs45d: number
+  /** how many of them carry a sign-in time (not an SA-entered noon placeholder) */
+  timedStarts: number
   /** The suggested whole start hour (suggestStart): not always the usual clock-in, since guards sign in early.
    *  null when no start carries a clock-in time (none, or only SA-entered noon placeholders). */
   modalStartHour: number | null
@@ -32,9 +34,11 @@ export interface ShiftEvidence {
   lateShare: number | null
   /** true when the hour is one later than the rounded usual clock-in, to keep late marks down */
   startMoved: boolean
+  /** true when the hour was moved although most of the timed starts it was picked from were on time for the earlier one */
+  mostOnTimeEarlier: boolean
   /** set when weekends fit a different hour (the weekday one is then suggested) */
   weekendStartHour: number | null
-  /** count of `end` sound-offs in the lookback window */
+  /** count of `end` sound-offs in the lookback window, noon placeholders left out */
   ends: number
   /** how many of those end sound-offs fall on modalEndHour */
   modalEndCount: number
@@ -44,7 +48,7 @@ export interface ShiftEvidence {
 }
 
 export const EMPTY_SHIFT_EVIDENCE: ShiftEvidence = {
-  soundoffs45d: 0, modalStartHour: null, modalStartCount: 0, lateShare: null, startMoved: false, weekendStartHour: null, ends: 0, modalEndCount: 0, modalEndHour: null, lastSoundoffDate: null,
+  soundoffs45d: 0, timedStarts: 0, modalStartHour: null, modalStartCount: 0, lateShare: null, startMoved: false, mostOnTimeEarlier: false, weekendStartHour: null, ends: 0, modalEndCount: 0, modalEndHour: null, lastSoundoffDate: null,
 }
 
 /** How many PHT calendar days of sound-offs feed the evidence, counting today
@@ -103,20 +107,21 @@ const fitting = (starts: Start[], hour: number): number =>
   }).length
 
 /** The rounded usual clock-in, or one hour later when that would mark too many late and the later hour would not. */
-function pickStart(starts: Start[]): { hour: number; moved: boolean } {
+function pickStart(starts: Start[]): { hour: number; moved: boolean; mostOnTimeEarlier: boolean } {
   const usual = modal(starts.map((s) => roundedHour(s.minute))).hour as number
   const next = (usual + 1) % 24
-  return lateShareAt(starts, usual) > MAX_LATE_SHARE && lateShareAt(starts, next) <= MAX_LATE_SHARE
-    ? { hour: next, moved: true }
-    : { hour: usual, moved: false }
+  const lateAtUsual = lateShareAt(starts, usual)
+  return lateAtUsual > MAX_LATE_SHARE && lateShareAt(starts, next) <= MAX_LATE_SHARE
+    ? { hour: next, moved: true, mostOnTimeEarlier: lateAtUsual < 0.5 }
+    : { hour: usual, moved: false, mostOnTimeEarlier: false }
 }
 
-type StartSuggestion = Pick<ShiftEvidence, 'modalStartHour' | 'modalStartCount' | 'lateShare' | 'startMoved' | 'weekendStartHour'>
+type StartSuggestion = Pick<ShiftEvidence, 'timedStarts' | 'modalStartHour' | 'modalStartCount' | 'lateShare' | 'startMoved' | 'mostOnTimeEarlier' | 'weekendStartHour'>
 
 /** One hour for the shift. When weekdays and weekends each clearly have their own, the weekday one (owner
  *  decision 2026-12-29) with the weekend one recorded; otherwise the pick over every sign-in. */
 function suggestStart(starts: Start[]): StartSuggestion {
-  if (starts.length === 0) return { modalStartHour: null, modalStartCount: 0, lateShare: null, startMoved: false, weekendStartHour: null }
+  if (starts.length === 0) return { timedStarts: 0, modalStartHour: null, modalStartCount: 0, lateShare: null, startMoved: false, mostOnTimeEarlier: false, weekendStartHour: null }
   const weekdays = starts.filter((s) => !s.weekend)
   const weekends = starts.filter((s) => s.weekend)
   let split: { pick: ReturnType<typeof pickStart>; weekendHour: number } | null = null
@@ -127,12 +132,14 @@ function suggestStart(starts: Start[]): StartSuggestion {
       && fitting(weekdays, week.hour) / weekdays.length >= MIN_SHARE
       && fitting(weekends, end.hour) / weekends.length >= MIN_SHARE) split = { pick: week, weekendHour: end.hour }
   }
-  const { hour, moved } = split?.pick ?? pickStart(starts)
+  const { hour, moved, mostOnTimeEarlier } = split?.pick ?? pickStart(starts)
   return {
+    timedStarts: starts.length,
     modalStartHour: hour,
     modalStartCount: fitting(starts, hour),
     lateShare: lateShareAt(starts, hour),
     startMoved: moved,
+    mostOnTimeEarlier,
     weekendStartHour: split?.weekendHour ?? null,
   }
 }
@@ -159,7 +166,7 @@ export function aggregateSoundoffEvidence(rows: SoundoffEvidenceRow[]): Map<stri
     if (r.type === 'start') {
       const dow = dayOfWeekPHT(d)
       a.starts.push({ minute: phtMinute(r.submitted_at), weekend: dow === 0 || dow === 6, anchor: isNoonPhtAnchor(r.submitted_at) })
-    } else if (r.type === 'end') a.ends.push(phtRoundedHour(r.submitted_at))
+    } else if (r.type === 'end' && !isNoonPhtAnchor(r.submitted_at)) a.ends.push(phtRoundedHour(r.submitted_at))
     if (!a.last || d > a.last) a.last = d
   }
   const out = new Map<string, Record<EvShift, ShiftEvidence>>()
@@ -169,6 +176,7 @@ export function aggregateSoundoffEvidence(rows: SoundoffEvidenceRow[]): Map<stri
       return {
         soundoffs45d: a.starts.length,
         // A placeholder proves the shift was worked, not when: only timed starts suggest an hour.
+        // (The same for ends, above.)
         ...suggestStart(a.starts.filter((s) => !s.anchor)),
         ends: a.ends.length,
         modalEndCount: end.count,

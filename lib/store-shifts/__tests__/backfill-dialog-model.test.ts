@@ -80,6 +80,12 @@ describe('evidenceText', () => {
     expect(evidenceText(conf({ starts: 1, startShare: 0, lateShare: null, tier: 'few' }), 'day', null))
       .toBe('1 sound-off without a sign-in time — enter hours')
   })
+  // The % is of timed sign-ins only: beside the full sound-off count it would claim more than was measured.
+  it('says how many sign-in times the fit % covers when some sound-offs carry none', () => {
+    expect(evidenceText(conf({ timedStarts: 40 }), 'day', win))
+      .toBe('48 sound-offs · 81% of 40 sign-in times fit a 09:00 start · ends start + 12 h (authorized)')
+    expect(evidenceText(conf({ starts: 7, timedStarts: 3, startShare: 1, tier: 'few' }), 'day', win)).toBe('7 sound-offs · start 09:00')
+  })
   it('none', () => {
     expect(evidenceText(conf({ starts: 0, startShare: null, tier: 'none' }), 'night', null)).toBe('No sound-offs in 45 days — enter hours')
   })

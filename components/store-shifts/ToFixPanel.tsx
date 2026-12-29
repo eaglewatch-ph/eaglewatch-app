@@ -153,7 +153,10 @@ export default function ToFixPanel({
     const times = sg[item.shift]
     const noSoundoffs = evidence?.starts === 0
     const pct = evidence?.startShare == null ? null : Math.round(evidence.startShare * 100)
-    const count = evidence && evidence.starts < SOME_MIN_STARTS ? ` (${evidence.starts} sound-off${evidence.starts === 1 ? '' : 's'})` : ''
+    // The match % is of the sound-offs that carry a sign-in time, so a thin count is of those.
+    const timed = evidence?.timedStarts ?? evidence?.starts ?? 0
+    const noun = evidence?.timedStarts == null ? 'sound-off' : 'sign-in time'
+    const count = evidence && timed < SOME_MIN_STARTS ? ` (${timed} ${noun}${timed === 1 ? '' : 's'})` : ''
     const notes = evidence && !noSoundoffs ? startNotes(evidence).join(' · ') : ''
     return (
       <div key={item.shift} className="flex flex-wrap items-center gap-2 text-sm">

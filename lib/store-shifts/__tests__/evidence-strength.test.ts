@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { shiftConfidence, weakestTier, isPreticked } from '../evidence-strength'
 import { EMPTY_SHIFT_EVIDENCE, type ShiftEvidence } from '../dq-evidence'
 
-const ev = (o: Partial<ShiftEvidence>): ShiftEvidence => ({ ...EMPTY_SHIFT_EVIDENCE, ...o })
+// Every start carries a sign-in time unless a case says otherwise.
+const ev = (o: Partial<ShiftEvidence>): ShiftEvidence => ({ ...EMPTY_SHIFT_EVIDENCE, timedStarts: o.soundoffs45d ?? 0, ...o })
 const rate = { start: '09:00', end: '21:00', endBasis: 'rate' as const }
 
 describe('shiftConfidence tiers (start)', () => {

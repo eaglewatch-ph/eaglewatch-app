@@ -1,6 +1,7 @@
 // lib/store-shifts/__tests__/dq-evidence.test.ts
 import { describe, expect, it } from 'vitest'
 import { aggregateSoundoffEvidence, phtRoundedHour, hhmm, EMPTY_SHIFT_EVIDENCE } from '../dq-evidence'
+import { shiftConfidence } from '../evidence-strength'
 
 // PHT = UTC+8. 2026-09-28T09:54:28Z is 17:54 PHT.
 const row = (shift: string | null, type: string | null, submitted_at: string, detachment_id = 'd1') =>
@@ -43,7 +44,7 @@ describe('aggregateSoundoffEvidence', () => {
       row(null, 'day_off', '2026-09-24T02:00:00Z'),
     ])
     const ev = m.get('d1')!
-    expect(ev.night).toEqual({ soundoffs45d: 3, modalStartHour: 18, modalStartCount: 3, lateShare: 0, startMoved: false, weekendStartHour: null, ends: 2, modalEndCount: 2, modalEndHour: 6, lastSoundoffDate: '2026-09-29' })
+    expect(ev.night).toEqual({ soundoffs45d: 3, timedStarts: 3, modalStartHour: 18, modalStartCount: 3, lateShare: 0, startMoved: false, mostOnTimeEarlier: false, weekendStartHour: null, ends: 2, modalEndCount: 2, modalEndHour: 6, lastSoundoffDate: '2026-09-29' })
     expect(ev.day.soundoffs45d).toBe(1)
     expect(ev.day.modalStartHour).toBe(6)
     expect(ev.day.modalEndHour).toBeNull()
@@ -67,6 +68,15 @@ describe('aggregateSoundoffEvidence', () => {
     expect(ev).toMatchObject({ soundoffs45d: 15, modalStartHour: null, modalStartCount: 0, lateShare: null })
   })
 
+  // An SA backfill stamps an End at noon too: a date, not a 12:00 clock-out.
+  it('leaves SA-entered noon placeholders out of the clock-out evidence, but keeps their date', () => {
+    const ev = aggregateSoundoffEvidence([
+      row('DS', 'start', '2026-09-24T01:00:00Z'), // 09:00
+      row('DS', 'end', '2026-09-26T04:00:00Z'), // 12:00:00 placeholder
+    ]).get('d1')!.day
+    expect(ev).toMatchObject({ ends: 0, modalEndCount: 0, modalEndHour: null, lastSoundoffDate: '2026-09-26' })
+  })
+
   it('breaks modal ties by the smaller hour and ignores unknown shifts', () => {
     const m = aggregateSoundoffEvidence([
       row('DS', 'start', '2026-09-25T01:00:00Z'), // 09
@@ -88,7 +98,7 @@ describe('aggregateSoundoffEvidence', () => {
       row('DS', 'end', ''),
       row('DS', 'start', '2026-09-23T22:00:00Z'), // 06:00
     ])
-    expect(m.get('d1')!.day).toEqual({ soundoffs45d: 1, modalStartHour: 6, modalStartCount: 1, lateShare: 0, startMoved: false, weekendStartHour: null, ends: 0, modalEndCount: 0, modalEndHour: null, lastSoundoffDate: '2026-09-24' })
+    expect(m.get('d1')!.day).toEqual({ soundoffs45d: 1, timedStarts: 1, modalStartHour: 6, modalStartCount: 1, lateShare: 0, startMoved: false, mostOnTimeEarlier: false, weekendStartHour: null, ends: 0, modalEndCount: 0, modalEndHour: null, lastSoundoffDate: '2026-09-24' })
   })
 
   it('keeps two detachments in one batch separate', () => {
@@ -106,7 +116,7 @@ describe('aggregateSoundoffEvidence', () => {
 
   it('a day_off row with a real shift moves only lastSoundoffDate (no hour, no count)', () => {
     const ev = aggregateSoundoffEvidence([row('DS', 'day_off', '2026-09-24T02:00:00Z')]).get('d1')!
-    expect(ev.day).toEqual({ soundoffs45d: 0, modalStartHour: null, modalStartCount: 0, lateShare: null, startMoved: false, weekendStartHour: null, ends: 0, modalEndCount: 0, modalEndHour: null, lastSoundoffDate: '2026-09-24' })
+    expect(ev.day).toEqual({ soundoffs45d: 0, timedStarts: 0, modalStartHour: null, modalStartCount: 0, lateShare: null, startMoved: false, mostOnTimeEarlier: false, weekendStartHour: null, ends: 0, modalEndCount: 0, modalEndHour: null, lastSoundoffDate: '2026-09-24' })
     expect(ev.night).toEqual(EMPTY_SHIFT_EVIDENCE)
   })
 
@@ -119,12 +129,12 @@ describe('aggregateSoundoffEvidence', () => {
       row('NS', 'end', '2026-09-27T22:07:39Z'), // 06:07
       row('NS', 'end', '2026-09-28T22:16:10Z'), // 06:16
     ]).get('d1')!
-    expect(ev.night).toEqual({ soundoffs45d: 0, modalStartHour: null, modalStartCount: 0, lateShare: null, startMoved: false, weekendStartHour: null, ends: 2, modalEndCount: 2, modalEndHour: 6, lastSoundoffDate: '2026-09-29' })
+    expect(ev.night).toEqual({ soundoffs45d: 0, timedStarts: 0, modalStartHour: null, modalStartCount: 0, lateShare: null, startMoved: false, mostOnTimeEarlier: false, weekendStartHour: null, ends: 2, modalEndCount: 2, modalEndHour: 6, lastSoundoffDate: '2026-09-29' })
   })
 
   it('returns nothing for a store with no rows (callers use EMPTY_SHIFT_EVIDENCE)', () => {
     expect(aggregateSoundoffEvidence([]).size).toBe(0)
-    expect(EMPTY_SHIFT_EVIDENCE).toEqual({ soundoffs45d: 0, modalStartHour: null, modalStartCount: 0, lateShare: null, startMoved: false, weekendStartHour: null, ends: 0, modalEndCount: 0, modalEndHour: null, lastSoundoffDate: null })
+    expect(EMPTY_SHIFT_EVIDENCE).toEqual({ soundoffs45d: 0, timedStarts: 0, modalStartHour: null, modalStartCount: 0, lateShare: null, startMoved: false, mostOnTimeEarlier: false, weekendStartHour: null, ends: 0, modalEndCount: 0, modalEndHour: null, lastSoundoffDate: null })
   })
 })
 
@@ -161,5 +171,30 @@ describe('suggested start hour', () => {
   it('suggests 00:00 for night sign-ins just before midnight (the hour and the lateness must wrap the day)', () => {
     expect(onDays(['23:20', '23:22', '23:25', '23:28', '00:05']))
       .toMatchObject({ modalStartHour: 0, modalStartCount: 5, lateShare: 0, startMoved: true })
+  })
+
+  const tenHours = { start: '10:00', end: '20:00', endBasis: 'rate' as const }
+  // Twenty weekdays, 2026-09-07 (a Monday) to 10-02.
+  const WEEKS = [7, 8, 9, 10, 11, 14, 15, 16, 17, 18, 21, 22, 23, 24, 25]
+    .map((d) => `2026-09-${String(d).padStart(2, '0')}`).concat(WEEK)
+
+  // #543's Ready case. LATE_GRACE_MINUTES (15) makes 09:15 on time for 09:00, but it is one of five, not most.
+  it('keeps a start moved for sign-ins at 09:15-09:29 Ready to fill', () => {
+    const ev = onDays(['09:15', '09:18', '09:22', '09:25', '09:29'])
+    expect(shiftConfidence(ev, tenHours).tier).toBe('some')
+  })
+
+  // Moving to 10:00 would stop flagging the 09:40 arrivals, so a person has to look before it is filled.
+  it('does not pre-tick a moved start when most sign-ins were on time for the earlier hour', () => {
+    const ev = day(WEEKS.map((d, i) => at(d, i < 15 ? '09:05' : '09:40')))
+    expect(ev).toMatchObject({ modalStartHour: 10, startMoved: true })
+    expect(shiftConfidence(ev, tenHours).tier).toBe('mixed')
+  })
+
+  // A placeholder has no time, so it cannot make up the five sign-ins a suggestion needs.
+  it('does not count noon placeholders toward the five starts that make a suggestion Ready', () => {
+    const ev = day([at(WEEK[0], '09:20'), at(WEEK[1], '09:20'), at(WEEK[2], '09:40'), at(WEEK[3], '12:00'), at(WEEK[4], '12:00')])
+    expect(ev).toMatchObject({ soundoffs45d: 5, modalStartHour: 10, modalStartCount: 3 })
+    expect(shiftConfidence(ev, tenHours).tier).toBe('few')
   })
 })

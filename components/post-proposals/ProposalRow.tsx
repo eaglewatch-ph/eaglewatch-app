@@ -157,13 +157,14 @@ export type MoveProps = {
 export function MoveButtons({ row, onMove, moveDisabled, isFirst, isLast }: MoveProps & { row: EditorRow }) {
   const post = row.livePost
   if (!onMove || !post) return null
-  const className = cn(TAP_ICON_MD, ROW_ACTION, 'inline-flex items-center justify-center text-muted-foreground hover:bg-muted')
+  // Not named `className`: the tap-target check would read every `className=` in this file as this constant.
+  const moveClass = cn(TAP_ICON_MD, ROW_ACTION, 'inline-flex items-center justify-center text-muted-foreground hover:bg-muted')
   return (
     <>
-      <button type="button" aria-label={`Move ${post.post_code} up`} disabled={moveDisabled || isFirst} onClick={() => onMove(post.id, 'up')} className={className}>
+      <button type="button" aria-label={`Move ${post.post_code} up`} disabled={moveDisabled || isFirst} onClick={() => onMove(post.id, 'up')} className={moveClass}>
         <ArrowUp aria-hidden className="size-4" />
       </button>
-      <button type="button" aria-label={`Move ${post.post_code} down`} disabled={moveDisabled || isLast} onClick={() => onMove(post.id, 'down')} className={className}>
+      <button type="button" aria-label={`Move ${post.post_code} down`} disabled={moveDisabled || isLast} onClick={() => onMove(post.id, 'down')} className={moveClass}>
         <ArrowDown aria-hidden className="size-4" />
       </button>
     </>

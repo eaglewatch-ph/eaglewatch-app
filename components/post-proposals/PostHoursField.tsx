@@ -36,7 +36,9 @@ function HoursPair({ tag, label, start, end, siteStart, siteEnd, required, readO
   const [open, setOpen] = useState(false)
   const [localStart, setLocalStart] = useState(baseStart)
   const [localEnd, setLocalEnd] = useState(baseEnd)
-  useEffect(() => { setLocalStart(baseStart); setLocalEnd(baseEnd) }, [baseStart, baseEnd])
+  // One effect per box: taking over a new start must not reset an end time being typed.
+  useEffect(() => { setLocalStart(baseStart) }, [baseStart])
+  useEffect(() => { setLocalEnd(baseEnd) }, [baseEnd])
   useEffect(() => { setOpen(false) }, [start, end])
 
   const commit = () => {

@@ -1,6 +1,6 @@
 // components/post-proposals/ProposalEditor.rows.test.tsx — editor behaviour that
 // lives in the rows themselves (the other editor tests mock the rows away).
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProposalEditor } from './ProposalEditor'
 import { idofLine, livePost } from '@/lib/post-proposals/test-fixtures'
@@ -162,6 +162,22 @@ describe('ProposalEditor — Apply changes', () => {
     expect(await screen.findByText('Refused: example reason.')).toBeInTheDocument()
     fireEvent.click(button('Save draft'))
     await waitFor(() => expect(actions.saveProposalDraft).toHaveBeenCalledWith(expect.objectContaining({ proposalId: 'draft', expectedUpdatedAt: 'v9' })))
+  })
+})
+
+describe('ProposalEditor — duty hours', () => {
+  // Catches: saving the new start put the old end back over the one just typed (06:00 to 18:00 became 06:00 to 19:00, which payroll would use).
+  it('keeps a new end time typed while the new start is being taken over', () => {
+    renderEditor({ proposal: hoursDraft })
+    const start = screen.getAllByLabelText('Day-shift start')[0], end = screen.getAllByLabelText('Day-shift end')[0]
+    fireEvent.change(start, { target: { value: '06:00' } })
+    act(() => {
+      fireEvent.blur(start)
+      fireEvent.change(end, { target: { value: '18:00' } })
+    })
+    fireEvent.blur(end)
+    expect(start).toHaveValue('06:00')
+    expect(end).toHaveValue('18:00')
   })
 })
 

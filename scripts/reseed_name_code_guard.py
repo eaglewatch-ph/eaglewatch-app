@@ -263,7 +263,7 @@ def drop_chunked_name_code_conflicts(rows: list[dict], name_by_code: dict[str, s
     keep: list[dict] = []
     pos = 0
     while pos < len(rows):
-        chunk: list[tuple[dict, dict | None]] = []      # (kept row, employee it matched in the pre-chunk index)
+        chunk: list[tuple[dict, dict | None, bool]] = []  # (kept row, employee matched in the pre-chunk index, by prev code)
         while pos < len(rows) and len(chunk) < size:
             row = rows[pos]
             pos += 1
@@ -274,14 +274,16 @@ def drop_chunked_name_code_conflicts(rows: list[dict], name_by_code: dict[str, s
                 dropped.append(rec)
                 continue
             code = str(row.get("guard_code") or "").strip()
-            chunk.append((row, match_employee(row, index, {}) if code else None))
+            emp = match_employee(row, index, {}) if code else None
+            # Decided before the chunk's effects: an earlier row of this chunk may re-code `emp` (#478).
+            chunk.append((row, emp, emp is not None and emp["guard_code"] != code))
         # Effects, applied together: the whole chunk was judged against the pre-chunk state.
         inserted_names: set[str] = set()
-        for row, emp in chunk:
+        for row, emp, by_prev in chunk:
             keep.append(row)
             code = str(row.get("guard_code") or "").strip()
             if emp is not None:
-                if emp["guard_code"] != code and index.get(emp["guard_code"]) is emp:
+                if by_prev and index.get(emp["guard_code"]) is emp:
                     del index[emp["guard_code"]]         # prev_code match: re-coded to the row's code
                     emp["guard_code"] = code
                     index[code] = emp

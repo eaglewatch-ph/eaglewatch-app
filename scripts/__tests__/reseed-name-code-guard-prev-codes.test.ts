@@ -256,6 +256,16 @@ describe('drop_chunked_name_code_conflicts simulates the chunked run (#1828)', (
     expect(r.dropped[0]).toMatchObject({ matched_code: '14600', matched_by: 'prev_code_sheet', db_name: TAVOLO })
   })
 
+  it('a direct row later in the SAME chunk does not undo a previous-code re-code (#478)', () => {
+    // 80000 (prev 90000) and 90000 (direct) both match the DB employee; only the prev-code match writes guard_code.
+    const bump = P({ guard_code: '80000', prev_codes: ['90000'] })
+    const direct = P({ guard_code: '90000' })
+    const r = runChunks([bump, direct, Q({ prev_codes: ['80000'] })], { '90000': TAVOLO }, 2)
+    expect(r.kept).toEqual(['80000', '90000'])
+    expect(r.dropped).toHaveLength(1)
+    expect(r.dropped[0]).toMatchObject({ matched_code: '80000', matched_by: 'prev_code_sheet', db_name: TAVOLO })
+  })
+
   it('a sheet holder re-coded in the simulation keeps its DB name (the RPC writes no full_name)', () => {
     const r = runChunks([P({ prev_codes: ['14000'], name: 'Zzzzzzzzz, Yyyyyyyy' }), Q()], { '14000': TAVOLO }, 1)
     expect(r.dropped[0]).toMatchObject({ db_name: TAVOLO })

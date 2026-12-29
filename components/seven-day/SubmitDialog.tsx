@@ -66,7 +66,8 @@ export function SubmitDialog({ target, sending, onFile, onClose, onDone }: {
   const badText = len > 0 && (len < 10 || len > REASON_TEXT_MAX)
   const noDay = !!only && only.days.every((d) => dropped.has(d.id))
   const valid = !!preset && reasonTextToStore(preset, text) !== null && !noDay
-  const off = busy || sending
+  // A send of reasons under way locks this form's Send only when it sends reasons too.
+  const off = busy || (target.kind === 'cases' && sending)
 
   const title = target.kind === 'cases'
     ? only ? guardLabel(only.group) : `Reason for ${countWords(target.items)}`
@@ -186,7 +187,7 @@ export function SubmitDialog({ target, sending, onFile, onClose, onDone }: {
         <DialogFooter>
           <Button type="button" variant="outline" className={TAP_MD} onClick={onClose} disabled={busy}>Cancel</Button>
           <Button type="button" className={TAP_MD} onClick={submit} disabled={off || !valid}>
-            {off ? 'Sending…' : target.kind === 'cases' ? 'Send' : target.kind === 'resubmit' ? 'Resubmit' : 'Submit'}
+            {busy ? 'Sending…' : target.kind === 'cases' ? 'Send' : target.kind === 'resubmit' ? 'Resubmit' : 'Submit'}
           </Button>
         </DialogFooter>
       </DialogContent>

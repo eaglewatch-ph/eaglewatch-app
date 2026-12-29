@@ -379,7 +379,9 @@ describe('what is sent is what the person saw', () => {
     fireEvent.click(tickOf('Bravo, Test'))
     view.again({ open: openOf([guard(1, 'Alpha', [open7('a', { version: 5 })]), guard(2, 'Bravo', [open7('b')])]) })
     expect(tickOf('Alpha, Test')).not.toBeChecked()
-    expect(button('Give a reason for 1 guard')).toBeEnabled()
+    click('Give a reason for 1 guard')
+    expect(screen.getByRole('dialog')).toHaveTextContent('Bravo, Test')
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('Alpha, Test')
   })
 
   // The list unmounts on the Filed tab: ticks and the notice held there would come back as if nothing had happened.
@@ -627,6 +629,17 @@ describe('what an approver sees before deciding, and paging and search after a w
     expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).toBeChecked()
     expect(screen.getByRole('checkbox', { name: 'Select 2026-10-08' })).not.toBeChecked()
     view.again({ saSites: [] })
+    expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Select 2026-10-08' })).not.toBeChecked()
+  })
+
+  it('switching from no SA filter to an SA whose sites could not be read clears the old ticks on the same mounted row', () => {
+    const g = group([day('a', 'for_approval', { current_submission: SUB }), day('b', 'for_approval', { work_date: '2026-10-08', day_number: 8, detachment_id: 'det2', detachment_name: 'Store Two', current_submission: sub2 })])
+    const view = renderQueue({ rights: ADMIN, page: pageOf([g]) })
+    toFiled()
+    expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Select 2026-10-08' })).toBeChecked()
+    view.again({ saSites: [], filters: { ...FILTERS, sa: 'sa1' } })
     expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).not.toBeChecked()
     expect(screen.getByRole('checkbox', { name: 'Select 2026-10-08' })).not.toBeChecked()
   })

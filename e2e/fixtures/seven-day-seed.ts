@@ -9,6 +9,7 @@ import { isLocalSupabaseUrl } from './local-url.mjs'
 //   ADMIN 1  a throwaway admin (classification `operations`) who returns the justification
 //   ADMIN 2  a DIFFERENT throwaway admin who approves it
 //   guard    a throwaway guard with ONE pending 7th-day duty yesterday (a day-7 row, as reconcile would create it)
+//   bulk     two more such guards, whose reasons the SA files in one send
 // The 7th-day tables are append-only (their guard triggers refuse deletes), so nothing is purged: every run re-uses the same fixed ids and
 // RESETS the duty row to "pending SA" (the earlier submissions and decisions stay as history, which the tab handles). The write functions refuse
 // unless the feature is activated, and the activation migration is a no-op off Production, so the seed switches the feature on itself once
@@ -33,6 +34,10 @@ const SA_ID = 'e2c30000-0000-4000-8000-000000000004'
 const GUARD_ID = 'e2c30000-0000-4000-8000-000000000005'
 const DETACHMENT_ID = 'e2c30000-0000-4000-8000-000000000006'
 const DETACHMENT_NAME = 'E2E Seven Day Site'
+export const BULK_GUARDS = [
+  { id: 'e2c30000-0000-4000-8000-000000000007', name: 'E2E Seven Bulk Guard One', code: 'E2E-7TH-B1' },
+  { id: 'e2c30000-0000-4000-8000-000000000008', name: 'E2E Seven Bulk Guard Two', code: 'E2E-7TH-B2' },
+] as const
 
 export async function seedSevenDay() {
   const s = db()
@@ -78,6 +83,15 @@ export async function seedSevenDay() {
     day_number: 7, status: 'pending_sa', pending_since: new Date().toISOString(), current_submission_id: null, current_decision_id: null, version: 1, missing_since: null,
   }, { onConflict: 'guard_id,work_date' }).select('id').single()
   if (duty.error) throw new Error(`duty: ${duty.error.message}`)
+  for (const g of BULK_GUARDS) {
+    const e = await s.from('employees').upsert({ id: g.id, full_name: g.name, employee_type: 'guard', status: 'on_duty', guard_code: g.code, detachment_id: detachmentId }, { onConflict: 'id' })
+    if (e.error) throw new Error(`bulk guard: ${e.error.message}`)
+    const d = await s.from('seven_day_duties').upsert({
+      guard_id: g.id, work_date: workDate, detachment_id: detachmentId, client_kind: 'mcdonalds', shift: 'DS', streak_start: streakStart, streak_bounded: true,
+      day_number: 7, status: 'pending_sa', pending_since: new Date().toISOString(), current_submission_id: null, current_decision_id: null, version: 1, missing_since: null,
+    }, { onConflict: 'guard_id,work_date' })
+    if (d.error) throw new Error(`bulk duty: ${d.error.message}`)
+  }
   const det = await s.from('detachments').select('name').eq('id', detachmentId).single()
   if (det.error) throw new Error(`detachment: ${det.error.message}`)
   return { dutyId: (duty.data as { id: string }).id, workDate, streakStart, detachmentName: (det.data as { name: string }).name }

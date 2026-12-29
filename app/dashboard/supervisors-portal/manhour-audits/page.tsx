@@ -101,8 +101,9 @@ export default async function ManhourAuditsPage({
   searchParams: Promise<RosterScopeParams>
 }) {
   const params = await searchParams
-  const picked = PORTAL_SCOPE_KEYS.some((k) => params[k])
   const access = await requireSupervisorOrAdminPage()
+  // An admin's client-only or legacy ?view=supervisor pick names no sites, so it counts as nothing picked.
+  const picked = PORTAL_SCOPE_KEYS.some((k) => params[k] && !(access.isAdmin && (k === 'client' || (k === 'view' && params[k] === 'supervisor'))))
   const supabase = await createClient()
 
   // Read the SLA via the admin client (service-role) because app_settings has

@@ -33,7 +33,8 @@ async function coveredDetachmentIds(mustRead: boolean): Promise<string[]> {
 /** The covered sites, narrowed by the portal header pick. Nothing picked = all of them. */
 export async function resolveTrendScope(params: RosterScopeParams) {
   const access = await requireSupervisorOrAdmin()
-  const picked = PORTAL_SCOPE_KEYS.some((k) => params[k])
+  // An admin's client-only or legacy ?view=supervisor pick names no sites, so it counts as nothing picked.
+  const picked = PORTAL_SCOPE_KEYS.some((k) => params[k] && !(access.isAdmin && (k === 'client' || (k === 'view' && params[k] === 'supervisor'))))
   const covered = await coveredDetachmentIds(picked)
   if (!picked) return { ok: true as const, scopeIds: covered }
   return resolveRosterScope(params, { ...access, detachmentIds: covered })

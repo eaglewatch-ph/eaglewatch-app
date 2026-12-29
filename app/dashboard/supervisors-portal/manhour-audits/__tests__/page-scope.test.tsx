@@ -40,7 +40,7 @@ import Page from '../page'
 import EmptyState from '@/components/supervisors-portal/EmptyState'
 import { fetchSupervisorCrosscheckTrend } from '../trends/actions'
 
-beforeEach(() => { violationReads.length = 0; trendQuery.mockClear() })
+beforeEach(() => { violationReads.length = 0; trendQuery.mockClear(); access.isAdmin = false })
 const open = (params: Record<string, string>) => Page({ searchParams: Promise.resolve(params) })
 
 describe('Manhour Audits follows the header pick', () => {
@@ -62,4 +62,16 @@ describe('Manhour Audits follows the header pick', () => {
     const ids = trendQuery.mock.calls.map((c) => (c[1] as { detachmentIds: string[] }).detachmentIds)
     expect(ids).toEqual([['dB'], ['00000000-0000-0000-0000-000000000000']])
   })
+  // Failure caught: an admin who picks only a client in the header losing every audit behind a "pick a detachment" card.
+  it.each([[{ client: 'c1' }], [{ view: 'supervisor' }]] as Record<string, string>[][])(
+    'an admin whose pick names no site (%o) sees what an unpicked admin sees, on both tabs',
+    async (params) => {
+      access.isAdmin = true
+      const el = await open(params)
+      expect((el as { type: unknown }).type).not.toBe(EmptyState)
+      expect(violationReads).toEqual([['dA', 'dB']])
+      await fetchSupervisorCrosscheckTrend(params, { from: '2026-01-01', to: '2026-01-31', violationTypes: null, groupBy: 'detachment', windowSize: 12 })
+      expect((trendQuery.mock.calls[0][1] as { detachmentIds: string[] }).detachmentIds).toEqual(['dA', 'dB'])
+    },
+  )
 })

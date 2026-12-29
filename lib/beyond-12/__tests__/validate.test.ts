@@ -7,6 +7,7 @@ import {
   FINAL_REQUIRED_UNMANNED,
   MAX_BEYOND_12_SPAN_HOURS,
   MAX_UNMANNED_SPAN_DAYS,
+  RECALL_FIELDS,
   inconsistentFields,
   missingAtAnyStage,
   missingFinal,
@@ -14,7 +15,10 @@ import {
 } from '../validate'
 import type { Beyond12Report } from '../types'
 
-const MIGRATION = join(__dirname, '..', '..', '..', 'supabase', 'migrations', '20261205100100_beyond_12_supervisor_rpcs.sql')
+const migration = (file: string) => join(__dirname, '..', '..', '..', 'supabase', 'migrations', file)
+const MIGRATION = migration('20261205100100_beyond_12_supervisor_rpcs.sql')
+/** The newest definition of beyond12__missing_final: point this at any later migration that restates it. */
+const MISSING_FINAL_MIGRATION = migration('20270317110000_beyond_12_final_without_recall.sql')
 
 /** The text of one `CREATE OR REPLACE FUNCTION public.<name>` ... `$fn$;` body. */
 function functionBody(sql: string, name: string): string {
@@ -76,7 +80,7 @@ const FULL_UNMANNED: Beyond12Report = {
 
 describe('parity with beyond12__missing_final in the migration', () => {
   const sql = readFileSync(MIGRATION, 'utf8')
-  const body = functionBody(sql, 'beyond12__missing_final')
+  const body = functionBody(readFileSync(MISSING_FINAL_MIGRATION, 'utf8'), 'beyond12__missing_final')
   const [common, rest] = body.split("IF r.report_type = 'beyond_12_hours' THEN")
   const [b12, unmanned] = rest.split(/\n  ELSE\n/)
 
@@ -90,6 +94,13 @@ describe('parity with beyond12__missing_final in the migration', () => {
     expect([...FINAL_REQUIRED_COMMON].sort()).toEqual(appended(common).sort())
     expect([...FINAL_REQUIRED_BEYOND_12].sort()).toEqual(appended(b12).sort())
     expect([...FINAL_REQUIRED_UNMANNED].sort()).toEqual(appended(unmanned).sort())
+  })
+
+  it('the SQL exemption tests exactly RECALL_FIELDS and the reason, and waives only those fields', () => {
+    const [, condition, waived] = b12.match(/IF NOT \(([\s\S]*?)\) THEN\n([\s\S]*?)\n    END IF;/)!
+    expect([...condition.matchAll(/r\.([a-z_]+) IS NULL/g)].map((m) => m[1])).toEqual([...RECALL_FIELDS])
+    expect(condition).toContain("AND coalesce(btrim(r.reason), '') <> ''")
+    expect(appended(waived)).toEqual([...RECALL_FIELDS])
   })
 
   it('the span caps equal the SQL caps', () => {
@@ -135,6 +146,29 @@ describe('missingFinal', () => {
   it('also names inconsistent fields, once, in the same sorted order', () => {
     const r = { ...FULL_B12, post_assigned: null, time_out_at: '2026-11-14T22:00:00Z' }
     expect(missingFinal(r)).toEqual(['post_assigned', 'time_out_at'])
+  })
+})
+
+describe('missingFinal with no replacement guard called (#524)', () => {
+  const NO_RECALL: Beyond12Report = {
+    ...FULL_B12, recalled_guard_id: null, recalled_at: null, recalled_time_in_at: null, recalled_duty_end_at: null,
+    reason: 'Client asked the guard to stay',
+  }
+
+  it('nothing recalled and a reason: can be Final', () => {
+    expect(missingFinal(NO_RECALL)).toEqual([])
+  })
+
+  it('nothing recalled and a blank reason: the four recalled fields are missing, as in the database', () => {
+    expect(missingFinal({ ...NO_RECALL, reason: '  ' })).toEqual([...RECALL_FIELDS].sort())
+  })
+
+  it('one recalled field filled: the other three are required even with a reason', () => {
+    expect(missingFinal({ ...NO_RECALL, recalled_at: FULL_B12.recalled_at })).toEqual(['recalled_duty_end_at', 'recalled_guard_id', 'recalled_time_in_at'])
+  })
+
+  it('waives nothing else', () => {
+    expect(missingFinal({ ...NO_RECALL, hazard_pay: null, time_out_at: null })).toEqual(['hazard_pay', 'time_out_at'])
   })
 })
 

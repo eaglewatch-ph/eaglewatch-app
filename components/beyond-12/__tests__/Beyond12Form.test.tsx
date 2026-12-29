@@ -258,6 +258,69 @@ describe('Beyond12Form', () => {
   })
 })
 
+describe('Beyond12Form — no replacement guard called (#524)', () => {
+  const NONE = 'No guard was recalled'
+  const WHY = 'Why did the guard stay longer?'
+  const sent = () => mocks.fileBeyond12.mock.calls[0][1] as FormData
+
+  it('"No" hides the recalled fields, asks for the reason by name, then sends the reason and no recalled values', async () => {
+    renderForm()
+    fillNightExample()
+    fireEvent.click(screen.getByLabelText(NONE))
+    expect(document.getElementById('recalled_at_time')).toBeNull()
+    click('Save as Final')
+    expect(mocks.fileBeyond12).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert').textContent).toBe('Some details needed for Final are missing: Reason.')
+    fireEvent.change(screen.getByLabelText(WHY), { target: { value: 'Client asked the guard to stay' } })
+    click('Save as Final')
+    await waitFor(() => expect(mocks.fileBeyond12).toHaveBeenCalledTimes(1))
+    expect(sent().get('reason')).toBe('Client asked the guard to stay')
+    expect(sent().get('guard_recalled')).toBe('no')
+    for (const k of ['recalled_guard_id', 'recalled_at_time', 'recalled_time_in_time', 'recalled_duty_end_time']) expect(sent().get(k), k).toBeNull()
+  })
+
+  it('switching back to Yes does not send the "why" answer, and a reason does not waive the recalled fields under Yes', async () => {
+    renderForm()
+    fillNightExample()
+    fireEvent.click(screen.getByLabelText(NONE))
+    fireEvent.change(screen.getByLabelText(WHY), { target: { value: 'Client asked the guard to stay' } })
+    fireEvent.click(screen.getByLabelText('Yes, a guard was recalled'))
+    expect((screen.getByLabelText('Reason') as HTMLTextAreaElement).value).toBe('')
+    set('reason', 'Relief did not arrive')
+    set('recalled_at_time', '')
+    set('recalled_time_in_time', '')
+    set('recalled_duty_end_time', '')
+    click('Save as Final')
+    expect(mocks.fileBeyond12).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert').textContent).toMatch(/Recalled guard/)
+  })
+
+  it('a saved report with no recall and a reason reopens as "No"; an empty Initial opens as "Yes"', () => {
+    const saved: Beyond12EditValues = {
+      id: 'x', updated_at: 'v', stage: 'final', report_type: 'beyond_12_hours', guard_id: GUARD, guard_name: 'Synthetic Mendoza', incident_date: '2026-11-14',
+      shift: 'night', post_assigned: 'Gate 1', reason: 'Client asked the guard to stay', regular_end_at: null, time_out_at: null, recalled_guard_id: null,
+      recalled_guard_name: null, recalled_at: null, recalled_time_in_at: null, recalled_duty_end_at: null, unmanned_from_at: null, hazard_pay: false, reported_by_name: null,
+    }
+    renderForm({ mode: 'edit', initial: saved })
+    expect((screen.getByLabelText(NONE) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByLabelText(WHY) as HTMLTextAreaElement).value).toBe('Client asked the guard to stay')
+    cleanup()
+    renderForm({ mode: 'edit', initial: { ...saved, stage: 'initial', reason: null } })
+    expect((screen.getByLabelText(NONE) as HTMLInputElement).checked).toBe(false)
+  })
+
+  it('a saved draft keeps the choice and the answer', async () => {
+    const first = renderForm()
+    fireEvent.click(screen.getByLabelText(NONE))
+    fireEvent.change(screen.getByLabelText(WHY), { target: { value: 'Late handover' } })
+    await waitFor(() => expect(localStorage.getItem(`ew:draft:v1:beyond-12-supervisor:u1:det:${DET}`)).toContain('Late handover'))
+    first.unmount()
+    renderForm()
+    await waitFor(() => expect((screen.getByLabelText(NONE) as HTMLInputElement).checked).toBe(true))
+    expect((screen.getByLabelText(WHY) as HTMLTextAreaElement).value).toBe('Late handover')
+  })
+})
+
 describe('Beyond12Form — edit mode', () => {
   const FINAL: Beyond12EditValues = {
     id: '44444444-4444-4444-8444-444444444444', updated_at: '2026-11-15T01:02:03.123456+00:00', stage: 'final', report_type: 'beyond_12_hours',

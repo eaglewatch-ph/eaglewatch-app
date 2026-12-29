@@ -29,6 +29,9 @@ import {
 import { todayPHT } from '@/lib/datetime/pht'
 import { whenStreamSettled } from '@/lib/ui/stream-settled'
 import { useSafeRefresh } from '@/lib/ui/safe-refresh'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
+import { isNextRedirect } from '@/lib/offline/queue-handlers'
 
 const PAGE_SIZE = 50
 // Batch size per server-action call: 25 × ~1s (insert + paced Resend send)
@@ -65,6 +68,10 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
   // whose generation is no longer current is stale and neither dispatches nor
   // applies (a deep-link request must not overwrite a cohort picked later).
   const cohortGenRef = useRef(0)
+  // Set while the list on screen is not current, holding the group that was
+  // asked for: its load did not come back. Nothing is sent from such a list,
+  // and closing the dialog keeps it.
+  const [staleCohort, setStaleCohort] = useState<BulkInviteCohort | null>(null)
   const cancelRef = useRef(false)
   const searchId = useId()
   const searchParams = useSearchParams()
@@ -123,24 +130,36 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
     setIncludeDiscipline(false); setMissingEmailOnly(false); setPage(0)
   }, [])
 
+  /** Load a group's candidates, unless a later request has superseded `gen`. */
+  const loadCohort = useCallback((cohort: BulkInviteCohort, gen: number, onLoaded?: () => void) => {
+    startCohort(async () => {
+      if (cohortGenRef.current !== gen) return
+      let r: Awaited<ReturnType<typeof fetchBulkInviteCandidates>>
+      try {
+        r = await fetchBulkInviteCandidates(cohort)
+      } catch (e) {
+        if (isNextRedirect(e)) return
+        addBreadcrumbLazy('action.rejected', 'training:bulk-invite-candidates')
+        if (cohortGenRef.current === gen) setStaleCohort(cohort)
+        return
+      }
+      if (cohortGenRef.current !== gen) return
+      if (!r.ok) { setStaleCohort(cohort); return }
+      setData(r.data)
+      setStaleCohort(null)
+      onLoaded?.()
+    })
+  }, [])
+
   const switchCohort = useCallback((cohort: BulkInviteCohort, opts?: { fromPageLoad?: boolean }) => {
     // Any call supersedes a still-deferred page-load request, even one that
     // turns out to be a no-op below (re-picking the cohort already shown).
     const gen = ++cohortGenRef.current
     setWaitingCohort(false)
-    if (cohort === data.cohort || phase === 'sending') return
-    const load = () => {
-      startCohort(async () => {
-        if (cohortGenRef.current !== gen) return
-        const r = await fetchBulkInviteCandidates(cohort)
-        if (cohortGenRef.current !== gen) return
-        if (r.ok) {
-          setData(r.data)
-          // ids differ between cohorts; a carried-over selection is a mis-send
-          resetFilters()
-        }
-      })
-    }
+    // The cohort shown is loaded again when its list is not current.
+    if ((cohort === data.cohort && staleCohort === null) || phase === 'sending') return
+    // ids differ between cohorts; a carried-over selection is a mis-send
+    const load = () => loadCohort(cohort, gen, resetFilters)
     if (!opts?.fromPageLoad) { load(); return }
     // The ?invite= deep link lands here on page load: not before the page has
     // finished streaming in (lib/ui/stream-settled.ts). The wait is OUTSIDE
@@ -152,7 +171,7 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
       setWaitingCohort(false)
       load()
     })
-  }, [data.cohort, phase, resetFilters])
+  }, [data.cohort, staleCohort, phase, loadCohort, resetFilters])
 
   /** Drop ?invite= once it has been honoured, so a refresh or a back-nav does
    *  not silently re-open the dialog on a cohort the admin already dealt with. */
@@ -318,11 +337,12 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
     // The refresh alone would not do it — `data` is client state seeded
     // once from `initial`, so it does not re-adopt a new server prop.
     const cohort = data.cohort
-    startCohort(async () => {
-      const r = await fetchBulkInviteCandidates(cohort)
-      if (r.ok) setData(r.data)
-    })
     handleOpenChange(false)
+    // Not current from here until the reload lands, so an answer dropped by
+    // another close cannot bring the old list back. The generation is taken
+    // after the close above, which moves it on.
+    setStaleCohort(cohort)
+    loadCohort(cohort, ++cohortGenRef.current)
     void safeRefresh()
   }
 
@@ -379,7 +399,7 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
                 )}
                 <div className="ml-auto flex gap-2">
                   {failCount > 0 && (
-                    <Button size="sm" variant="outline" className={cn(TAP_MD)} onClick={retryFailed}>Retry {failCount} failed</Button>
+                    <Button size="sm" variant="outline" className={cn(TAP_MD)} disabled={staleCohort !== null} onClick={retryFailed}>Retry {failCount} failed</Button>
                   )}
                   {results.length > 0 && (
                     <Button size="sm" variant="outline" className={cn(TAP_MD)} onClick={downloadCsv}>Download CSV</Button>
@@ -482,6 +502,8 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
               <div className="min-h-0 flex-1 overflow-y-auto p-4">
                 {loadingCohort || waitingCohort ? (
                   <p className="text-sm text-slate-500">Loading…</p>
+                ) : staleCohort !== null ? (
+                  <LoadFailedAlert what="the people to invite" onRetry={() => switchCohort(staleCohort)} />
                 ) : candidates.length === 0 ? (
                   <p className="text-sm text-slate-500">
                     Nobody in this cohort is without an account and without a live invite.
@@ -599,7 +621,7 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
                 <Button variant="outline" className={cn(TAP_MD)} onClick={() => handleOpenChange(false)}>
                   Cancel
                 </Button>
-                <Button className={cn(TAP_MD)} disabled={plan.valid.length === 0} onClick={send}>
+                <Button className={cn(TAP_MD)} disabled={plan.valid.length === 0 || staleCohort !== null} onClick={send}>
                   {`Send ${plan.valid.length} invite${plan.valid.length === 1 ? '' : 's'}`}
                 </Button>
               </>

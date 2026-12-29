@@ -1,5 +1,5 @@
 // lib/awol/print-pack.test.ts
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { PDFDocument } from 'pdf-lib'
 import {
   buildPackManifest,
@@ -9,6 +9,41 @@ import {
   type PackEmployee,
 } from '@/lib/awol/print-pack'
 import { buildAddress } from '@/lib/awol/address-complete'
+import { loadPackInputs } from '@/lib/awol/pack-queries'
+
+// For loadPackInputs only: the fake applies the filters it is given to the rows.
+type Row = Record<string, unknown>
+
+const tables = vi.hoisted(() => ({
+  awol_notices: [
+    { id: 'recorded', sequence: 1, awol_batch_id: 'b1', approved_at: '2026-10-05T01:00:00.000Z' },
+    { id: 'refused', sequence: 2, awol_batch_id: 'b1', approved_at: null },
+  ],
+  awol_notice_remails: [
+    { id: 'mailed', notice_id: 'x', batch_id: 'b1', remailed_at: '2026-10-05' },
+    { id: 'not-mailed', notice_id: 'y', batch_id: 'b1', remailed_at: null },
+  ],
+}))
+
+vi.mock('server-only', () => ({}))
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => ({
+    from: (table: keyof typeof tables) => {
+      let rows: Row[] = tables[table]
+      const q = {
+        select: () => q,
+        eq: (col: string, v: unknown) => { rows = rows.filter((r) => r[col] === v); return q },
+        not: (col: string, op: string, v: unknown) => {
+          if (op !== 'is' || v !== null) throw new Error('fake database: unsupported filter')
+          rows = rows.filter((r) => r[col] != null)
+          return q
+        },
+        then: (ok: (v: unknown) => unknown, bad?: (e: unknown) => unknown) => Promise.resolve({ data: rows, error: null }).then(ok, bad),
+      }
+      return q
+    },
+  }),
+}))
 
 const emp = (name: string, over: Partial<PackEmployee> = {}): PackEmployee => ({
   full_name: name,
@@ -112,5 +147,15 @@ describe('mergePdfBuffers', () => {
     expect(doc.getPage(1).getWidth()).toBe(200)
     expect(doc.getPage(2).getWidth()).toBe(200)
     expect(doc.getPage(3).getWidth()).toBe(300)
+  })
+})
+
+// Public issue #475: a letter the system refused (never recorded) can stay attached to its batch when the detach fails. It must not reach
+// the transmittal, the envelope sheet or the print pack.
+describe('loadPackInputs', () => {
+  it('lists only recorded notices and re-mailed riders', async () => {
+    const { notices, riders } = await loadPackInputs('b1')
+    expect(notices.map((n) => n.id)).toEqual(['recorded'])
+    expect(riders.map((r) => r.id)).toEqual(['mailed'])
   })
 })

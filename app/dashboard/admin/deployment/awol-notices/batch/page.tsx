@@ -132,6 +132,7 @@ export default async function AwolBatchPage() {
     guardCode: (r.awol_notices?.awol_cases?.employees?.guard_code ?? '') as string,
     pdfPath: (r.pdf_path ?? null) as string | null,
     registryReceiptNo: (r.registry_receipt_no ?? null) as string | null,
+    remailedAt: (r.remailed_at ?? null) as string | null,
   }))
   const pastStrip = await pastStripPromise
 
@@ -207,7 +208,7 @@ async function loadPastBatchesStrip(
   const batchIds = pastBatches.map((b: any) => b.id)
   const [outcomeNotices, outcomeRiders] = batchIds.length
     ? await Promise.all([
-        readRows(sb.from('awol_notices').select('awol_batch_id, delivery_status').in('awol_batch_id', batchIds)),
+        readRows(sb.from('awol_notices').select('awol_batch_id, delivery_status').in('awol_batch_id', batchIds).not('approved_at', 'is', null)),
         readRows(sb.from('awol_notice_remails').select('batch_id, awol_notices(delivery_status)').in('batch_id', batchIds).not('remailed_at', 'is', null)),
       ])
     : [[], []]

@@ -3,6 +3,7 @@
 // CSV export of a specific AWOL batch's notices.
 // Based on the active/export/route.ts template, but batch-scoped: it also
 // includes re-mail rider rows and a leading Kind column (original / re-mail).
+// A draft batch lists everything attached; otherwise the file is the mailing list: only recorded letters and mailed re-mails.
 // ?batchId=<uuid> required.
 
 import { NextRequest } from 'next/server'
@@ -65,9 +66,12 @@ export async function GET(req: NextRequest) {
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     type Any = Record<string, any>
+    const { data: batch, error: batchError } = await supabase.from('awol_batches').select('status').eq('id', batchId).maybeSingle()
+    if (batchError) throw new Error('could not read the batch')
+    const recordedOnly = batch?.status !== 'draft'
     noticeRead = await fetchKeysetRows<Any>(
-      () =>
-        supabase
+      () => {
+        const q = supabase
           .from('awol_notices')
           .select(
             // contact_number is closed to every signed-in user by the employees
@@ -75,7 +79,9 @@ export async function GET(req: NextRequest) {
             // employee id is selected in its place — it is what keys that lookup.
             'id, sequence, date_sent, registry_receipt_no, delivery_status, address_snapshot, awol_cases!inner(employees(id, full_name, guard_code), detachments!detachment_id(name))',
           )
-          .eq('awol_batch_id', batchId),
+          .eq('awol_batch_id', batchId)
+        return recordedOnly ? q.not('approved_at', 'is', null) : q
+      },
       { sort: { column: 'sequence', ascending: true }, maxRows: MAX_ROWS },
     )
     // Riders (PR8 re-mail sidecar rows) attached to this batch — same embed
@@ -83,13 +89,15 @@ export async function GET(req: NextRequest) {
     // remailed_at (the rider's live address at generation time, not the
     // notice's original snapshot).
     riderRead = await fetchKeysetRows<Any>(
-      () =>
-        supabase
+      () => {
+        const q = supabase
           .from('awol_notice_remails')
           .select(
             'id, address_snapshot, registry_receipt_no, remailed_at, awol_notices!inner(sequence, awol_cases!inner(employees(id, full_name, guard_code), detachments!detachment_id(name)))',
           )
-          .eq('batch_id', batchId),
+          .eq('batch_id', batchId)
+        return recordedOnly ? q.not('remailed_at', 'is', null) : q
+      },
       { sort: null, maxRows: MAX_ROWS },
     )
   } catch (e) {

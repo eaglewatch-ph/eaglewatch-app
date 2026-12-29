@@ -247,3 +247,13 @@ describe('BatchClient follows the authoritative props', () => {
     expect(screen.getByRole('button', { name: 'Approve Batch' })).toBeDisabled()
   })
 })
+
+// Public issue #475: a re-mail that was never mailed must not get a receipt box.
+describe('BatchClient receipt rows', () => {
+  it('lists a re-mail rider only once it was mailed', () => {
+    const rider = { remailId: 'r-1', noticeId: 'n-9', sequence: 1, caseId: 'case-9', guardName: 'Guard Mailed', guardCode: 'G-2', pdfPath: null, registryReceiptNo: null, remailedAt: '2026-09-29' }
+    render(<BatchClient {...approvedProps({ riders: [rider, { ...rider, remailId: 'r-2', guardName: 'Guard Unmailed', remailedAt: null }] })} />)
+    expect(screen.queryAllByRole('textbox', { name: /Registry receipt number for Guard Mailed/ }).length).toBeGreaterThan(0)
+    expect(screen.queryAllByRole('textbox', { name: /Registry receipt number for Guard Unmailed/ })).toEqual([])
+  })
+})

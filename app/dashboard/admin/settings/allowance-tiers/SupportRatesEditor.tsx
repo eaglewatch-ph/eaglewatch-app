@@ -58,6 +58,17 @@ function RatesForm({ rates, canEdit = true, readDown }: { rates: SupportRates; c
   const [draft, setDraft] = useState<Record<string, string>>(
     Object.fromEntries(positions.map((p) => [p, rates[p] ?? ''])),
   )
+  // Save clears every blank box, so newly loaded rates must reach the boxes: one still holding the old amount takes the new
+  // one, one the person changed keeps their text. Amounts are compared parsed, so "1,500" matches a stored "1500".
+  const [seen, setSeen] = useState(rates)
+  if (rates !== seen) {
+    const amount = (raw = '') => {
+      const rate = parseSupportRate(raw)
+      return rate.ok ? rate.value : raw
+    }
+    setSeen(rates)
+    setDraft(Object.fromEntries(positions.map((p) => [p, amount(draft[p]) === amount(seen[p]) ? rates[p] ?? '' : draft[p]])))
+  }
   const [showErrors, setShowErrors] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [savedMsg, setSavedMsg] = useState<string | null>(null)

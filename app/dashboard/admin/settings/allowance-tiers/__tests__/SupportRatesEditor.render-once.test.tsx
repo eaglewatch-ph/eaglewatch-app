@@ -74,6 +74,22 @@ describe('SupportRatesEditor — one render per click', () => {
     expect(saveBtn()).toBeDisabled()
   })
 
+  // The failure caught: the untouched box stayed blank after a later read brought a stored rate, and Save then deleted it.
+  it('a later read fills an untouched box and keeps the edited one', async () => {
+    save.mockResolvedValue({ ok: true })
+    const { rerender } = render(<SupportRatesEditor rates={{ 'Safety Marshal': '500' }} />)
+    const box = (name: RegExp) => screen.getByRole('textbox', { name })
+    fireEvent.change(box(/Safety Marshal/), { target: { value: '750' } })
+    rerender(<SupportRatesEditor rates={null} />)
+    rerender(<SupportRatesEditor rates={{ 'Safety Marshal': '500', CCTV: '1500' }} />)
+    expect(box(/Safety Marshal/)).toHaveValue('750')
+    expect(box(/CCTV/)).toHaveValue('1500')
+    fireEvent.click(saveBtn())
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+    expect(save.mock.calls[0][0]).toEqual({ 'Safety Marshal': '750', CCTV: '1500' })
+    await settled()
+  })
+
   it('rejects: PR B message (no raw text), breadcrumb, refresh x1, control re-enabled', async () => {
     save.mockRejectedValue(new Error('socket hang up'))
     renderEditor()

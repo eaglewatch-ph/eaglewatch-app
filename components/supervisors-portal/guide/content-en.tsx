@@ -261,13 +261,13 @@ export const EN_SECTIONS: GuideSection[] = [
 
         <h3 className="mt-4 font-medium text-gray-900">Filling in a row</h3>
         <ul className="list-inside list-disc space-y-1 pl-2">
-          <li><strong>Code</strong> and <strong>Name</strong> — the short label and what the post is called on site. Both are required, and codes must be unique.</li>
+          <li><strong>Code</strong> and <strong>Name</strong> — the short label and what the post is called on site. Both are required, and codes must be unique. The code of a post that was deactivated at this site is still taken, so use another one.</li>
           <li><strong>Shift</strong> — <strong>DS</strong> (day), <strong>NS</strong> (night), or <strong>BOTH</strong> if the post is manned around the clock. A BOTH post counts once on each shift.</li>
           <li><strong>Type</strong> — <strong>Permanent</strong> for the standing post; <strong>Temporary</strong> for a short-term one. Only permanent posts are checked against the authorised numbers.</li>
           <li><strong>Days</strong> — which days of the week the post exists. <strong>Daily</strong>, <strong>Weekdays</strong> and <strong>Weekends</strong> are one tap; otherwise tick the days. A post with no days is hidden from the DAR entirely, so at least one is required.</li>
           <li><strong>Cmd role</strong> — mark the <strong>DC</strong> (Detachment Commander) and <strong>ADC</strong> posts. There can be only one of each; DC is always permanent day shift and ADC always permanent night shift, and choosing one sets those for you.</li>
           <li><strong>Area</strong> — optional grouping, used by inspection rounds. Pick an existing area or <strong>+ New area…</strong> and type a name.</li>
-          <li><strong>DS in/out</strong> and <strong>NS in/out</strong> — leave blank to use the site&rsquo;s normal duty hours (shown greyed as a hint). Only fill these in when this post genuinely differs.</li>
+          <li><strong>Hours</strong> — one column for the post&rsquo;s duty hours, showing only the shift or shifts it works. <strong>Site hours</strong> means the post follows the site&rsquo;s normal duty hours. Only when this post genuinely differs, tap <strong>Set own hours</strong> and enter the start and end; <strong>Use site hours</strong> goes back. A temporary post must have its own hours. Changing the shift clears the hours of the shift it no longer works.</li>
         </ul>
         <p>
           Rows carry a chip so you can see what you have touched:{' '}
@@ -280,9 +280,24 @@ export const EN_SECTIONS: GuideSection[] = [
           drafting.
         </p>
 
+        <h3 className="mt-4 font-medium text-foreground">Duplicate, and changing several posts at once</h3>
+        <p>
+          <strong>Duplicate</strong> on a row adds a new row with the same
+          details and the next free code. The command role and any note are not
+          copied.
+        </p>
+        <p>
+          To change several posts together, tick their boxes (or{' '}
+          <strong>Select all</strong>). A bar appears at the bottom with{' '}
+          <strong>Deactivate</strong> (one reason for all; ticked new rows are
+          simply removed), <strong>Duplicate</strong>, <strong>Set days</strong>,{' '}
+          <strong>Set area</strong> and <strong>Use site hours</strong>{' '}
+          (temporary posts keep their own).
+        </p>
+
         <Fig src="post-setup-rows.png" narrow
           alt="One post row expanded, showing every field"
-          caption="A row opened up. Leave DS/NS in-out blank unless this post's hours really differ from the site's." />
+          caption="A row opened up. Keep the post on site hours unless its hours really differ." />
         <h3 className="mt-4 font-medium text-gray-900">The counter at the top — read it before you submit</h3>
         <p>
           The grey bar reads something like{' '}
@@ -323,7 +338,8 @@ export const EN_SECTIONS: GuideSection[] = [
           The admins responsible for deployment are notified the moment you
           submit. When they decide, <strong>you</strong> are notified —
           personally, not the whole site — with the outcome and, if it was
-          turned down, the reason. Approval is the moment it becomes the live
+          turned down, the reason. One admin <strong>Approve</strong> applies the
+          whole request; there is no second step. Approval is the moment it becomes the live
           DAR roster; the admin can switch the DAR on for the site at the same
           time.
         </p>

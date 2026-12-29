@@ -1,4 +1,7 @@
+'use client'
+
 import Link from 'next/link'
+import { cancelPendingUrlDrafts } from '@/lib/url-draft-registry'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
 
@@ -18,6 +21,8 @@ export function LinkTabs({ items, current, label, className }: { items: readonly
             key={t.id}
             href={t.href}
             scroll={false}
+            // A tab keeps the pathname, so the navigation itself cannot tell it from a filter write.
+            onNavigate={cancelPendingUrlDrafts}
             aria-current={t.id === current ? 'page' : undefined}
             className={cn(
               TAP_MD,

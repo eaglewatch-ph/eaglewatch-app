@@ -1,6 +1,20 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { renderHook, act, cleanup } from '@testing-library/react'
+import { renderHook, act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { LinkTabs } from '@/components/ui/link-tabs'
+import { onRouterTransitionStart } from '@/instrumentation-client'
 import { useUrlDraft, flushPendingUrlDrafts } from './use-url-draft'
+
+// instrumentation-client starts error monitoring when imported; only its navigation hook is under test.
+vi.mock('@/lib/monitoring/sentry-lazy', () => ({ loadSentry: async () => {}, onSentryReady: () => {} }))
+vi.mock('@/lib/monitoring/pre-init-capture', () => ({ installPreInitCapture: () => {} }))
+vi.mock('@/lib/monitoring/hydration-signal', () => ({ installHydrationTap: () => {} }))
+vi.mock('@/lib/monitoring/hydration-redraw', () => ({ installRedrawRecorder: () => ({ take: () => null, stop: () => {} }) }))
+// Stands in for the real Link: onNavigate runs on a plain click.
+vi.mock('next/link', () => ({
+  default: ({ href, onNavigate, scroll: _scroll, children, ...rest }: React.ComponentProps<'a'> & { href: string; scroll?: boolean; onNavigate?: () => void }) => (
+    <a {...rest} href={href} onClick={(e) => { e.preventDefault(); onNavigate?.() }}>{children}</a>
+  ),
+}))
 
 // The shared FilterBar's own suite (components/admin/queue-page/__tests__/
 // FilterBar.search.test.tsx) already covers the debounced path end-to-end.
@@ -130,5 +144,38 @@ describe('useUrlDraft', () => {
     await act(async () => { flushPendingUrlDrafts() })
     await act(async () => { vi.advanceTimersByTime(1000) })
     expect(onCommit).toHaveBeenCalledExactlyOnceWith('ana')
+  })
+
+  // The box stays mounted while the next page loads: its late write pushed the old page over the one just chosen.
+  // A filter, sort or page write is a navigation too, and dropping the search then would lose what was typed.
+  it.each([
+    { to: '/dashboard/other', writes: 0 },
+    { to: 'http://localhost:3000/dashboard/other?q=x', writes: 0 },
+    { to: '/dashboard/list?page=2', writes: 1 },
+    { to: '?sort=name', writes: 1 },
+  ])('a navigation to $to leaves $writes waiting write(s)', async ({ to, writes }) => {
+    window.history.replaceState(null, '', '/dashboard/list')
+    const onCommit = vi.fn()
+    const { result } = renderHook(() => useUrlDraft('', onCommit, { debounceMs: 300 }))
+
+    await act(async () => { result.current.setDraft('ana') })
+    await act(async () => { onRouterTransitionStart(to) })
+    await act(async () => { vi.advanceTimersByTime(1000) })
+
+    expect(onCommit).toHaveBeenCalledTimes(writes)
+    window.history.replaceState(null, '', '/')
+  })
+
+  // The tabs keep the pathname, so the navigation itself cannot tell them from a filter write.
+  it('a tab link click drops a waiting search', async () => {
+    const onCommit = vi.fn()
+    const { result } = renderHook(() => useUrlDraft('', onCommit, { debounceMs: 300 }))
+    render(<LinkTabs label="Views" current="a" items={[{ id: 'b', label: 'Other tab', href: '/list?view=b' }]} />)
+
+    await act(async () => { result.current.setDraft('ana') })
+    await act(async () => { fireEvent.click(screen.getByRole('link', { name: 'Other tab' })) })
+    await act(async () => { vi.advanceTimersByTime(1000) })
+
+    expect(onCommit).not.toHaveBeenCalled()
   })
 })

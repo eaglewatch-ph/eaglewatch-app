@@ -26,6 +26,7 @@ import { loadSentry, onSentryReady } from '@/lib/monitoring/sentry-lazy'
 import { installPreInitCapture } from '@/lib/monitoring/pre-init-capture'
 import { installHydrationTap, type HydrationLocator } from '@/lib/monitoring/hydration-signal'
 import { installRedrawRecorder } from '@/lib/monitoring/hydration-redraw'
+import { cancelUrlDraftsOnNavigation } from '@/lib/url-draft-registry'
 
 if (typeof window !== 'undefined') {
   // loadSentry() de-dupes in-flight loads itself; the local flag only avoids
@@ -89,8 +90,10 @@ if (typeof window !== 'undefined') {
   }
 }
 
-// Next's Sentry SDK auto-instrumentation calls this on every App Router
-// transition to open a navigation trace. We dropped Sentry client tracing
-// (Web Vitals now come from @vercel/speed-insights), so this is a no-op kept
-// only to satisfy the framework's expected export shape.
-export function onRouterTransitionStart() {}
+// Next calls this synchronously at the start of every App Router navigation. The
+// page being left stays mounted until the next one loads, so a search still
+// waiting there is dropped now, or its late write would pull the user back.
+// (No Sentry navigation trace: we dropped client tracing.)
+export function onRouterTransitionStart(url: string) {
+  cancelUrlDraftsOnNavigation(url)
+}

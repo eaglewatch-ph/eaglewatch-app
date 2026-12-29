@@ -39,13 +39,9 @@
 'use client'
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { registerUrlDraft } from '@/lib/url-draft-registry'
 
-const pendingFlushes = new Set<() => void>()
-
-/** Commit every debounced draft that has not been written yet, for an action that reads the URL right now. */
-export function flushPendingUrlDrafts(): void {
-  for (const flush of pendingFlushes) flush()
-}
+export { cancelPendingUrlDrafts, cancelUrlDraftsOnNavigation, flushPendingUrlDrafts } from '@/lib/url-draft-registry'
 
 export interface UseUrlDraftOptions {
   /** Auto-commit `debounceMs` after the last keystroke. 0 (default) disables
@@ -158,10 +154,11 @@ export function useUrlDraft(
 
   useEffect(() => {
     if (!debounceMs) return
-    const flush = () => { if (debounceRef.current) commit(draftRef.current) }
-    pendingFlushes.add(flush)
-    return () => { pendingFlushes.delete(flush) }
-  }, [debounceMs, commit])
+    return registerUrlDraft({
+      flush: () => { if (debounceRef.current) commit(draftRef.current) },
+      cancel: cancelPendingCommit,
+    })
+  }, [debounceMs, commit, cancelPendingCommit])
 
   return { draft, setDraft, commit, markCommitted, cancelPendingCommit }
 }

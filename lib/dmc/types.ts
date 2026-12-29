@@ -28,7 +28,7 @@ export type DmcGuardRow = {
   mi: string
   shift: DmcShift | 'DS/NS'    // DS/NS = worked both in the period
   byDate: Record<string, number | null>  // null = scheduled day-off
-  shiftByDate?: Record<string, DmcShift>  // dates with hours; absent on charts saved before the Day/Night sections
+  shiftByDate?: Record<string, DmcShift | null>  // dates with hours, null = shift not recorded; absent on charts saved before the Day/Night sections
   reg: number
   ot: number
   total: number

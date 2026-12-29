@@ -5,8 +5,11 @@ function mi(m: string | null): string {
   return m ? m.trim().charAt(0).toUpperCase() : ''
 }
 
-function rowShift(e: DmcEntry): DmcShift {
-  return (e.shift ?? e.employees.shift) === 'NS' ? 'NS' : 'DS'
+/** The duty record's shift, else the guard's; null when neither is recorded. */
+function rowShift(e: DmcEntry): DmcShift | null {
+  const shift = e.shift ?? e.employees.shift
+  if (shift == null) return null
+  return shift === 'NS' ? 'NS' : 'DS'
 }
 
 const round2 = (n: number): number => Math.round(n * 100) / 100
@@ -38,7 +41,7 @@ export function aggregateDmc(entries: DmcEntry[], dates: string[]): DmcAggregate
         last: e.employees.last_name ?? '',
         first: e.employees.first_name ?? '',
         mi: mi(e.employees.middle_name),
-        shift: rowShift(e),
+        shift: rowShift(e) ?? 'DS',
         byDate: {},
         shiftByDate: {},
         reg: 0, ot: 0, total: 0,
@@ -54,13 +57,14 @@ export function aggregateDmc(entries: DmcEntry[], dates: string[]): DmcAggregate
     const hrs = dtrEntryHours(e)
     if (hrs === 0) continue
     g.byDate[e.work_date] = (g.byDate[e.work_date] ?? 0) + hrs
-    g.shiftByDate![e.work_date] = rowShift(e)
+    // One unrecorded row makes the whole date unknown, so its hours are never counted under Day or Night.
+    g.shiftByDate![e.work_date] = g.shiftByDate![e.work_date] === null ? null : rowShift(e)
     if (e.work_date in dailyTotals) dailyTotals[e.work_date] += hrs
   }
 
   for (const g of byGuard.values()) {
-    // The shift(s) actually worked; a guard with no hours keeps the first row's.
-    const worked = new Set(Object.values(g.shiftByDate!))
+    // The known shift(s) worked; a guard with none keeps the first row's.
+    const worked = new Set(Object.values(g.shiftByDate!).filter((s) => s !== null))
     if (worked.size > 0) g.shift = worked.size > 1 ? 'DS/NS' : [...worked][0]
     for (const [date, v] of Object.entries(g.byDate)) {
       if (v == null) continue
@@ -103,11 +107,11 @@ const SHIFTS: readonly DmcShift[] = ['DS', 'NS']
 
 /**
  * The printed sections: Day then Night when hours were worked on both shifts, else one section holding every guard. A chart saved
- * without `shiftByDate` is always one section, so it prints as it was saved. A guard who worked both gets a row in each, with that
+ * without `shiftByDate` is always one section, so it prints as it was saved; so is one with hours whose shift is not recorded. A guard who worked both gets a row in each, with that
  * shift's hours only; day-offs print in every row.
  */
 export function dmcShiftSections(guards: DmcGuardRow[], dates: string[]): DmcSection[] {
-  const split = guards.every((g) => g.shiftByDate)
+  const split = guards.every((g) => g.shiftByDate && !Object.values(g.shiftByDate).includes(null))
     && SHIFTS.every((shift) => guards.some((g) => Object.values(g.shiftByDate!).includes(shift)))
 
   return (split ? SHIFTS : [null]).map((shift) => {

@@ -77,4 +77,23 @@ describe('dmcShiftSections — Day and Night on the printed chart (#508)', () =>
     expect(sections[0].shift).toBeNull()
     expect(sections[0].rows.map((r) => r.shift)).toEqual(['NS', 'DS'])
   })
+
+  it('worked hours with no shift on the duty record or the guard keep the chart one list, never counted as Day', () => {
+    const employees = { guard_code: 'G2', first_name: 'Pedro', middle_name: null, last_name: 'Reyes', shift: null }
+    const a = aggregateDmc([
+      entry({ guard_id: 'g1', work_date: '2026-01-01', shift: 'DS', hours_rendered: 12 }),
+      entry({ guard_id: 'g2', work_date: '2026-01-01', shift: 'NS', hours_rendered: 12, employees }),
+      entry({ guard_id: 'g2', work_date: '2026-01-02', shift: null, hours_rendered: 8, employees }),
+      // A marked row later on the same date must not absorb the unmarked hours into its shift.
+      entry({ guard_id: 'g2', work_date: '2026-01-03', shift: null, hours_rendered: 8, employees }),
+      entry({ guard_id: 'g2', work_date: '2026-01-03', shift: 'NS', hours_rendered: 2, is_extension: true, employees }),
+    ], dates)
+
+    const sections = dmcShiftSections(a.guards, dates)
+    expect(sections.map((x) => x.shift)).toEqual([null])
+    expect(sections[0]).toMatchObject({ reg: 32, ot: 10, total: 42 })
+    expect(a.guards.find((g) => g.guardId === 'g2')).toMatchObject({
+      shift: 'NS', shiftByDate: { '2026-01-01': 'NS', '2026-01-02': null, '2026-01-03': null },
+    })
+  })
 })

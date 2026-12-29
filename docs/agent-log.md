@@ -270,3 +270,4 @@ full record.
 - 2026-12-29 · #484 · Roster import check: keep following a guard's new code within one part of the sheet (#478) · risk high · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 372 runs (141 high)
 - 2026-12-29 · #480 · 7th-Day Approvals: totals per Security Assistant, filters and approving several cases at once · risk high · rounds 2 · arbiter 2 (opus 1) · awaiting-owner-merge · Codex 7d: 378 runs (142 high)
 - 2026-12-29 · #483 · Allowance tabs: phone cards, plain words, search, and filters that keep every pick (EWDS H11) · risk high · rounds 3 · arbiter 3 (fix-verify 2, opus 2) · awaiting-owner-merge · Codex 7d: 379 runs (142 high)
+- 2026-12-29 · #488 · Incident counts: code notes name both reasons a listed day has no count (#476) · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 382 runs (144 high)

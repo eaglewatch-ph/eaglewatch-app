@@ -32,6 +32,7 @@ describe('fatigueLine', () => {
     const line = fatigueLine(row({ streak: 18, evidence: 'filing_gap' }))
     // 18 days ending Aug 18 began Aug 1: the day off that was not filed is Jul 31, and the count is exact.
     expect(line).toContain('18 consecutive days · no duty Jul 31 (day off, not filed)')
+    expect(line).not.toContain('18+')
   })
 
   it('omits the caveat when the start is proven', () => {

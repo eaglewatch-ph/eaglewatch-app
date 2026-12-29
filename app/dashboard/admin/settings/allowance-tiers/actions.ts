@@ -73,7 +73,9 @@ export async function saveSupportRates(
     const upserts: { key: string; value: string }[] = []
     const clears: string[] = []
     for (const [position, key] of Object.entries(SUPPORT_RATE_KEYS)) {
-      const rate = parseSupportRate(input[position] ?? '')
+      // Only a blank box clears: a missing field must not read as one and delete the stored rate.
+      const raw: unknown = input[position]
+      const rate = typeof raw === 'string' ? parseSupportRate(raw) : { ok: false as const }
       if (!rate.ok) return { error: `${position}: enter a valid amount, or leave blank to clear.` }
       if (rate.value === null) { clears.push(key); continue }
       upserts.push({ key, value: rate.value })

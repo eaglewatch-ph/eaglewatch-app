@@ -17,6 +17,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { Panel } from '@/components/ui/panel'
 import { StatusChip } from '@/components/ui/status-chip'
 import { TAP_MD, TAP_ICON_MD } from '@/lib/ui/tap-target'
@@ -29,7 +30,8 @@ import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 
 interface Props {
-  current: TierRow[]
+  /** null = the tiers read did not come back. */
+  current: TierRow[] | null
   currentVersion: number | null
   canEdit?: boolean
   /** Server-computed PHT calendar date (todayPHT()) — seeds the new-version
@@ -47,7 +49,25 @@ function toEditable(r: TierRow): TierDraftRow {
   return { threshold: String(r.threshold), amount: String(r.amount), per_guard_addl: String(r.per_guard_addl) }
 }
 
-export default function TiersEditor({ current, currentVersion, canEdit = true, today }: Props) {
+type FormProps = Omit<Props, 'current'> & { current: TierRow[] }
+
+// The form stays mounted over a later read that does not come back, so the typed draft and the save's message survive; it
+// never mounts before a first good read, where an empty form would offer v1 over the live schedule.
+export default function TiersEditor({ current, currentVersion, ...rest }: Props) {
+  const [last, setLast] = useState(current && { current, currentVersion })
+  if (current && current !== last?.current) setLast({ current, currentVersion })
+  const read = current ? { current, currentVersion } : last
+  const alert = <LoadFailedAlert what="the allowance tiers" />
+  if (!read) return alert
+  return (
+    <div className="space-y-3">
+      {!current && alert}
+      <TiersForm {...rest} {...read} />
+    </div>
+  )
+}
+
+function TiersForm({ current, currentVersion, canEdit = true, today }: FormProps) {
   const [rows, setRows] = useState<TierDraftRow[]>(current.length ? current.map(toEditable) : [NEW_ROW])
   // What the draft rows were based on, pinned with them: a refresh brings newer props but leaves the draft as it was, so the
   // save's version check, the date check and the list of changes must compare with where the draft started, not the live props.

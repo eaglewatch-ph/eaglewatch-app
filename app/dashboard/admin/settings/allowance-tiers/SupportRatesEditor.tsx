@@ -12,6 +12,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { Panel } from '@/components/ui/panel'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
@@ -23,7 +24,8 @@ import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 
 interface Props {
-  rates: SupportRates
+  /** null = the rates read did not come back. */
+  rates: SupportRates | null
   canEdit?: boolean
 }
 
@@ -35,7 +37,23 @@ function shownRate(raw: string | undefined): string {
   return rate.value === null ? 'Not set' : tierPeso(rate.value)
 }
 
-export default function SupportRatesEditor({ rates, canEdit = true }: Props) {
+// The form stays mounted over a later read that does not come back, so the typed draft and the save's message survive; it
+// never mounts before a first good read, where empty boxes would delete the rates on save.
+export default function SupportRatesEditor({ rates, canEdit }: Props) {
+  const [last, setLast] = useState(rates)
+  if (rates && rates !== last) setLast(rates)
+  const read = rates ?? last
+  const alert = <LoadFailedAlert what="the support role rates" />
+  if (!read) return alert
+  return (
+    <div className="space-y-3">
+      {!rates && alert}
+      <RatesForm rates={read} canEdit={canEdit} readDown={!rates} />
+    </div>
+  )
+}
+
+function RatesForm({ rates, canEdit = true, readDown }: { rates: SupportRates; canEdit?: boolean; readDown: boolean }) {
   const positions = [...SUPPORT_POSITIONS]
   const [draft, setDraft] = useState<Record<string, string>>(
     Object.fromEntries(positions.map((p) => [p, rates[p] ?? ''])),
@@ -135,7 +153,7 @@ export default function SupportRatesEditor({ rates, canEdit = true }: Props) {
             </Alert>
           )}
           <div className="mt-3 flex flex-wrap items-center gap-3">
-            <Button type="button" onClick={handleSave} disabled={isPending} className={TAP_MD}>
+            <Button type="button" onClick={handleSave} disabled={isPending || readDown} className={TAP_MD}>
               {isPending ? 'Saving…' : 'Save rates'}
             </Button>
             {savedMsg && <span role="status" aria-live="polite" className="text-sm text-success-fg">{savedMsg}</span>}

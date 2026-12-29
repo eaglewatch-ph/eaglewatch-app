@@ -8,7 +8,6 @@ import SupportRatesEditor from './SupportRatesEditor'
 import { readSupportRates } from '@/lib/allowance/support-rates-server'
 import type { TierRow } from '@/lib/allowance/types'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
-import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { PageHeading } from '@/components/ui/page-heading'
 import { DOCUMENT_PAGE } from '@/lib/ui/page-width'
 import { cn } from '@/lib/utils'
@@ -75,13 +74,9 @@ export default async function AllowanceTiersSettingsPage() {
         </p>
       )}
 
-      {tiersError
-        ? <LoadFailedAlert what="the allowance tiers" />
-        : <TiersEditor current={current} currentVersion={currentVersion} canEdit={canEdit} today={today} />}
-      {/* No editor over a read that did not load: its empty boxes would delete the rates on save. */}
-      {supportRates === null
-        ? <LoadFailedAlert what="the support role rates" />
-        : <SupportRatesEditor rates={supportRates} canEdit={canEdit} />}
+      {/* Each editor takes null for a read that did not load and shows the alert itself: swapping it out here would drop the typed draft. */}
+      <TiersEditor current={tiersError ? null : current} currentVersion={currentVersion} canEdit={canEdit} today={today} />
+      <SupportRatesEditor rates={supportRates} canEdit={canEdit} />
       {!tiersError && <TierVersionHistory versions={pastVersions} today={today} />}
     </div>
   )

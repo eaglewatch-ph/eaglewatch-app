@@ -52,6 +52,15 @@ describe('TiersEditor', () => {
       nothingSent()
     })
 
+    // The failure caught: the confirm list showed ₱1,200.00 while 1200.004 was saved into a version that cannot be edited.
+    it('an amount with more than two decimal places is refused', () => {
+      renderEditor()
+      fireEvent.change(box('Amount for tier 1'), { target: { value: '1200.004' } })
+      save_()
+      expect(box('Amount for tier 1')).toHaveAccessibleDescription('Amount: use at most two decimal places.')
+      nothingSent()
+    })
+
     it('a negative amount, a repeated guard count and a date before the current start are refused', () => {
       renderEditor()
       fireEvent.change(box('Amount for tier 1'), { target: { value: '-5' } })
@@ -85,8 +94,15 @@ describe('TiersEditor', () => {
     const saveBtn = () => screen.getByRole('button', { name: /Save as new version|Saving/ })
     fireEvent.change(screen.getByRole('textbox', { name: 'Amount for tier 1' }), { target: { value: '1200.50' } })
 
+    // An added tier is listed with everything it will hold.
+    fireEvent.click(screen.getByRole('button', { name: 'Add tier' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Guards for tier 2' }), { target: { value: '20' } })
+    fireEvent.change(screen.getByRole('textbox', { name: 'Amount for tier 2' }), { target: { value: '2000' } })
+    fireEvent.change(screen.getByRole('textbox', { name: 'Extra per guard for tier 2' }), { target: { value: '150' } })
+
     fireEvent.click(saveBtn())
     expect(await dialog()).toHaveTextContent('5 guards: ₱1,000 → ₱1,200.50')
+    expect(await dialog()).toHaveTextContent('New: 20 guards, ₱2,000, extra per guard ₱150')
     expect(save).not.toHaveBeenCalled()
     fireEvent.click(await dialogBtn('Cancel'))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
@@ -99,7 +115,7 @@ describe('TiersEditor', () => {
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     expect(save).toHaveBeenCalledTimes(1)
     expect(save).toHaveBeenCalledWith({
-      effectiveFrom: '2027-02-01', expectedVersion: 3, rows: [{ threshold: 5, amount: 1200.5, per_guard_addl: 100 }],
+      effectiveFrom: '2027-02-01', expectedVersion: 3, rows: [{ threshold: 5, amount: 1200.5, per_guard_addl: 100 }, { threshold: 20, amount: 2000, per_guard_addl: 150 }],
     })
     answer.resolve({ ok: true, data: { version: 4 } })
     await waitFor(() => expect(saveBtn()).not.toHaveAttribute('aria-disabled'))
@@ -123,5 +139,22 @@ describe('TiersEditor', () => {
     fireEvent.click(await dialogBtn('Save new version'))
     await waitFor(() => expect(save).toHaveBeenCalledTimes(2))
     expect(save.mock.calls[1][0].expectedVersion).toBe(7)
+  })
+
+  // The failure caught: a re-read that did not come back after a refused save took the editor away, with the typed tiers and the message.
+  it('a tiers read that does not come back keeps the typed draft and the message of the refused save', async () => {
+    save.mockReset()
+    save.mockResolvedValue({ error: 'Could not save the new tier version. Please try again.' })
+    const row = { version: 3, effective_from: '2027-01-01', effective_to: null, threshold: 5, amount: 1000, per_guard_addl: 100 }
+    const { rerender } = render(<TiersEditor current={[row]} currentVersion={3} today="2027-02-01" />)
+    const amount = () => screen.getByRole('textbox', { name: 'Amount for tier 1' })
+    fireEvent.change(amount(), { target: { value: '1300' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save as new version' }))
+    fireEvent.click(await dialogBtn('Save new version'))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save as new version' })).not.toHaveAttribute('aria-disabled'))
+    rerender(<TiersEditor current={null} currentVersion={null} today="2027-02-01" />)
+    expect(amount()).toHaveValue('1300')
+    expect(screen.getByText('Could not save the new tier version. Please try again.')).toBeInTheDocument()
+    expect(screen.getByText(/load the allowance tiers/)).toBeInTheDocument()
   })
 })

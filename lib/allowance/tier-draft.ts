@@ -33,10 +33,17 @@ export function checkTierDraft({ rows, effectiveFrom, currentStart }: {
     const value: TierValues = { threshold: NaN, amount: NaN, per_guard_addl: NaN }
     for (const { key, label } of TIER_FIELDS) {
       // A blank box must not become 0 (Number('') === 0).
-      const n = row[key].trim() === '' ? NaN : Number(row[key])
+      const text = row[key].trim()
+      const n = text === '' ? NaN : Number(text)
+      // Number() also reads "1e3" and "0x10"; only digits with an optional point are accepted.
+      const plain = /^(\d+(\.\d*)?|\.\d+)$/.test(text)
       if (!Number.isFinite(n)) errors[key] = `${label}: enter a number.`
       else if (n < 0) errors[key] = `${label}: cannot be negative.`
-      else if (key === 'threshold' && !Number.isInteger(n)) errors[key] = `${label}: use a whole number.`
+      else if (key === 'threshold' && !/^\d+$/.test(text)) {
+        errors[key] = plain || !Number.isInteger(n) ? `${label}: use a whole number.` : `${label}: enter a number.`
+      } else if (!plain) errors[key] = `${label}: enter a number.`
+      // The column keeps every decimal while the screen shows two, and a saved version cannot be edited.
+      else if (key !== 'threshold' && !/^\d*(\.\d{0,2}0*)?$/.test(text)) errors[key] = `${label}: use at most two decimal places.`
       else value[key] = n
     }
     values.push(value)
@@ -77,8 +84,8 @@ export function tierChanges(base: Comparable[], next: Comparable[]): string[] {
     const guards = `${threshold} ${threshold === 1 ? 'guard' : 'guards'}`
     const was = before.get(threshold)
     const now = after.get(threshold)
-    if (!was) return [`New: ${guards}, ${tierPeso(now!.amount)}`]
-    if (!now) return [`Removed: ${guards} (${tierPeso(was.amount)})`]
+    if (!was) return [`New: ${guards}, ${tierPeso(now!.amount)}, extra per guard ${tierPeso(now!.per_guard_addl)}`]
+    if (!now) return [`Removed: ${guards} (${tierPeso(was.amount)}, extra per guard ${tierPeso(was.per_guard_addl)})`]
     const lines: string[] = []
     if (Number(was.amount) !== Number(now.amount)) lines.push(`${guards}: ${tierPeso(was.amount)} → ${tierPeso(now.amount)}`)
     if (Number(was.per_guard_addl) !== Number(now.per_guard_addl)) {

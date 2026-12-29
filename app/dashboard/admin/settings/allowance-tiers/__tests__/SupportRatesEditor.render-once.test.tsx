@@ -58,6 +58,22 @@ describe('SupportRatesEditor — one render per click', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 
+  // The failure caught: a re-read that did not come back took the editor away, with the typed amount and the message of the refused save.
+  it('a rates read that does not come back keeps the typed amount and the message, with Save held', async () => {
+    save.mockResolvedValue({ error: 'Could not save the support rates. Please try again.' })
+    const { rerender } = render(<SupportRatesEditor rates={{ 'Safety Marshal': '500' }} />)
+    const box = () => screen.getByRole('textbox', { name: /Safety Marshal/ })
+    fireEvent.change(box(), { target: { value: '750' } })
+    fireEvent.click(saveBtn())
+    await waitFor(() => expect(screen.getByText('Could not save the support rates. Please try again.')).toBeInTheDocument())
+    await settled()
+    rerender(<SupportRatesEditor rates={null} />)
+    expect(box()).toHaveValue('750')
+    expect(screen.getByText('Could not save the support rates. Please try again.')).toBeInTheDocument()
+    expect(screen.getByText(/load the support role rates/)).toBeInTheDocument()
+    expect(saveBtn()).toBeDisabled()
+  })
+
   it('rejects: PR B message (no raw text), breadcrumb, refresh x1, control re-enabled', async () => {
     save.mockRejectedValue(new Error('socket hang up'))
     renderEditor()

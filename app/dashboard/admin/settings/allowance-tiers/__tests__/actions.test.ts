@@ -52,8 +52,15 @@ describe('allowance-tiers actions: a thrown error', () => {
 
 // The failure caught: everything but digits was stripped before Number(), so "abc" or a lone "₱" became 0 and saved a ₱0 rate.
 describe('saveSupportRates: an amount that is not a number', () => {
-  it.each(['abc', 'TBD', '₱', '-5'])('refuses %j and writes nothing', async (raw) => {
+  it.each(['abc', 'TBD', '₱', '-5', '0.0000001', '1500.999', '1000000000000000000000'])('refuses %j and writes nothing', async (raw) => {
     expect(await saveSupportRates({ 'Safety Marshal': raw, CCTV: '' })).toEqual({ error: 'Safety Marshal: enter a valid amount, or leave blank to clear.' })
+    expect(h.upsert).not.toHaveBeenCalled()
+    expect(h.del).not.toHaveBeenCalled()
+  })
+
+  // The failure caught: a request without a role's field was read as a blank box and deleted that role's stored rate.
+  it('refuses a request without a role\'s field and writes nothing', async () => {
+    expect(await saveSupportRates({ CCTV: '1500' })).toEqual({ error: 'Safety Marshal: enter a valid amount, or leave blank to clear.' })
     expect(h.upsert).not.toHaveBeenCalled()
     expect(h.del).not.toHaveBeenCalled()
   })

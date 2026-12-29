@@ -1,8 +1,8 @@
 'use client'
 // app/dashboard/admin/training/dashboard/TrainingDashboardClient.tsx
 //
-// The Training dashboard (HR Onboarding, Office staff, the supervisors' portal): the page heading, the metric tiles, the filters, the module /
-// track chips, then one section per state, each a ResponsiveTable with its pager.
+// The Training dashboard (HR Onboarding, Office staff, the supervisors' portal): the page heading, the result line and filters, the metric tiles,
+// the module / track chips, then one section per state, each a ResponsiveTable with its pager.
 //
 // The server page ships the FULL det-scoped row set, so search / module / track / sort / section pages are applied here in memory and written to
 // the URL shallow (no server round trip). The detachment picker alone narrows the server query, so it navigates. Every write goes through
@@ -423,7 +423,14 @@ export default function TrainingDashboardClient(props: Props) {
                 </span>
               </div>
             )}
-            <SLAMetricStrip metrics={metrics} />
+            <ResultSummary
+              sectionTotals={[sortedRows.length]}
+              activeFilters={activeFilters}
+              clearAllHref={hrefWithout('q', 'det', 'module', 'track')}
+              onClearAll={clearAllFilters}
+              onBeforeClear={(key) => { if (key === 'q' || key === 'all') searchReset.current?.() }}
+              noun="enrollment"
+            />
             <FilterRow
               searchValue={q}
               searchPlaceholder={office ? 'Search name…' : 'Search guard or code…'}
@@ -440,14 +447,8 @@ export default function TrainingDashboardClient(props: Props) {
                 </select>
               )}
             </FilterRow>
-            <ResultSummary
-              sectionTotals={[sortedRows.length]}
-              activeFilters={activeFilters}
-              clearAllHref={hrefWithout('q', 'det', 'module', 'track')}
-              onClearAll={clearAllFilters}
-              onBeforeClear={(key) => { if (key === 'q' || key === 'all') searchReset.current?.() }}
-              noun="enrollment"
-            />
+            {/* Five tiles: one row from `lg`, set from here so the shared strip stays as other pages have it. */}
+            <div className="lg:[&>div]:grid-cols-5"><SLAMetricStrip metrics={metrics} /></div>
             <TrainingModuleChips
               modules={visibleModules}
               pendingCounts={modulePendingCounts}

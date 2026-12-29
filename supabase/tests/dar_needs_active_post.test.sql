@@ -90,10 +90,11 @@ insert into public.detachment_post_proposals (id, detachment_id, status, propose
   (pg_temp.u(901), pg_temp.u(22), 'submitted', pg_temp.u(1), now()),
   (pg_temp.u(902), pg_temp.u(23), 'submitted', pg_temp.u(1), now());
 -- the deactivate is applied BEFORE the create
-insert into public.detachment_post_proposal_items (proposal_id, op, post_id, sort_order, post_code, post_name, shift_filter, days_active, post_type, note) values
-  (pg_temp.u(901), 'deactivate', pg_temp.u(221), 0, 'P22-1', 'Post', null, null, null, 'replaced'),
-  (pg_temp.u(901), 'create', null, 1, 'P22-2', 'New post', 'BOTH', array['monday','tuesday','wednesday','thursday','friday','saturday','sunday'], 'temporary', null),
-  (pg_temp.u(902), 'deactivate', pg_temp.u(231), 0, 'P23-1', 'Post', null, null, null, 'closing');
+insert into public.detachment_post_proposal_items (proposal_id, op, post_id, expected_updated_at, sort_order, post_code, post_name, note)
+select pg_temp.u(v.proposal), 'deactivate', p.id, p.updated_at, 0, p.post_code, p.post_name, 'closing'
+  from (values (901, 221), (902, 231)) v(proposal, post) join public.detachment_posts p on p.id = pg_temp.u(v.post);
+insert into public.detachment_post_proposal_items (proposal_id, op, sort_order, post_code, post_name, shift_filter, days_active, post_type) values
+  (pg_temp.u(901), 'create', 1, 'P22-2', 'New post', 'BOTH', array['monday','tuesday','wednesday','thursday','friday','saturday','sunday'], 'temporary');
 -- catches: an approval that replaces the only post being refused halfway through
 select lives_ok(format('select public.apply_post_proposal(%L, %L, false); set constraints all immediate', pg_temp.u(901), pg_temp.u(1)), 'apply: replacing the only post is allowed');
 select is((select string_agg(post_code, ',') from public.detachment_posts where detachment_id = pg_temp.u(22) and is_active), 'P22-2', 'apply: the new post is the active one');

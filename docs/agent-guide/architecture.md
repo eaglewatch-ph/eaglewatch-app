@@ -246,6 +246,10 @@ don't read raw. Status precedence lives in `deriveStatus`
 (`lib/dar/list-dar-rows.ts`) — don't reorder it. Gated per detachment by
 `detachments.is_dar_enabled`. → skill `eaglewatch-dar`.
 
+- A site with DAR on keeps at least one active post (20270317100000): `detachments_dar_needs_post_trg` refuses switching DAR
+  on, or a start date, with none; the deferred `zz_detachment_posts_keep_one_for_dar_trg` / `_del_trg` refuse removing the last
+  one. Fixtures and clean-ups: delete the site (posts cascade) or turn DAR off before deleting its posts.
+
 <a id="a14"></a>
 
 ### 14. Payroll periods — `start_date`/`end_date` + 2027 B2 SA exception

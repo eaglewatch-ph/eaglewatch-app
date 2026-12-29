@@ -92,8 +92,9 @@ export function buildTrainingDashboardMetrics(
   audience: TrainingAudience = 'guards',
 ): MetricCardSpec[] {
   const total = rows.length
-  // One row per enrollment: the cohort tile counts people.
+  // One row per enrollment: the cohort tile counts people. When the two differ, the tiles that count enrollments say so.
   const people = new Set(rows.map((r) => r.employeeId)).size
+  const unit = total > people ? { hint: 'enrollments' } : {}
   const inProgress = rows.filter((r) => r.enrollmentStatus !== 'complete').length
   const completed30d = rows.filter(
     (r) => r.completedAt && (now.getTime() - new Date(r.completedAt).getTime()) / 86400_000 <= 30,
@@ -106,9 +107,9 @@ export function buildTrainingDashboardMetrics(
   // are attached client-side (this helper stays pure / JSX-free).
   return [
     { label: cohortLabel(audience), value: people, tone: 'indigo', ...(total > people ? { hint: `${total} enrollments` } : {}) },
-    { label: 'In progress', value: inProgress, tone: 'neutral' },
-    { label: 'Completed (30d)', value: completed30d, tone: 'emerald' },
+    { label: 'In progress', value: inProgress, tone: 'neutral', ...unit },
+    { label: 'Completed (30d)', value: completed30d, tone: 'emerald', ...unit },
     { label: 'Completion rate', value: `${passRate}%`, tone: 'indigo', hint: `${completedAll}/${total} complete` },
-    { label: 'Stuck / overdue', value: overdue, tone: overdue > 0 ? 'red' : 'neutral' },
+    { label: 'Stuck / overdue', value: overdue, tone: overdue > 0 ? 'red' : 'neutral', ...unit },
   ]
 }

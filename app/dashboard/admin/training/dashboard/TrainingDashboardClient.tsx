@@ -319,7 +319,7 @@ export default function TrainingDashboardClient(props: Props) {
 
   const bulkActions = canNudge ? [{
     label: 'Nudge supervisors',
-    tone: 'warning' as const,
+    tone: 'primary' as const,
     onBulk: async (selection: BulkSelection) => {
       // Row ids are `${employeeId}:${curriculumId}`: a guard picked via several rows gets one nudge.
       const ids = [...new Set((bulkSelectionIds(selection) ?? []).map((id) => id.split(':')[0]))]
@@ -393,7 +393,7 @@ export default function TrainingDashboardClient(props: Props) {
           action={props.noRequiredCurriculum ? undefined : props.bulkInviteSlot}
           secondary={listShown && props.isAdminSurface ? (
             <>
-              {canNudge && <BulkSelectToggle bulkMode={bulkMode} onBulkModeChange={setBulkMode} variant="outline" />}
+              {canNudge && <BulkSelectToggle bulkMode={bulkMode} onBulkModeChange={setBulkMode} variant="outline" className="md:h-9" />}
               <ListExportMenu<TrainingCsvRow>
                 label={title}
                 triggerLabel="Export"

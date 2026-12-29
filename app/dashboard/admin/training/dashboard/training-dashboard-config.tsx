@@ -154,25 +154,25 @@ export function trainingColumnsFor(o: TrainingColumnOpts): RTColumn<TrainingDash
     // Card-only: the table's Guard cell already shows the code. An office record has none.
     ...(office ? [] : [{ id: 'guard_code', label: 'Guard code', card: 'code' as const, tableHidden: true, render: (r: TrainingDashboardRow) => r.guardCode }]),
     {
-      id: 'curriculum', card: 'fact', ...sortHead('Curriculum', 'curriculumName', o),
+      id: 'curriculum', card: 'fact', tdClassName: 'min-w-[9rem]', ...sortHead('Curriculum', 'curriculumName', o),
       render: (r) => <span className="break-words">{r.curriculumName}</span>,
       cardRender: (r) => `${r.curriculumName} · ${progressText(r)}`,
     },
     ...(office ? [] : [{
-      id: 'detachment', ...sortHead('Detachment', 'detachmentName', o),
+      id: 'detachment', tdClassName: 'min-w-[14rem]', ...sortHead('Detachment', 'detachmentName', o),
       render: (r: TrainingDashboardRow) => (r.detachmentName == null
         ? <span className="text-muted-foreground">—</span>
         : o.links.detachments && r.detachmentId
           ? <Link href={`/dashboard/admin/clients/detachments/${r.detachmentId}`} className={cn(TAP_MD, 'inline-flex items-center break-words text-link hover:underline md:inline')}>{r.detachmentName}</Link>
           : <span className="break-words">{r.detachmentName}</span>),
     }]),
-    { id: 'hired', ...sortHead('Hired', 'dateHired', o), render: (r) => (r.dateHired ? <PhtDate ymd={r.dateHired} className="tabular-nums" /> : '—') },
+    { id: 'hired', ...sortHead('Hired', 'dateHired', o), render: (r) => (r.dateHired ? <PhtDate ymd={r.dateHired} className="whitespace-nowrap tabular-nums" /> : '—') },
     { id: 'tenure', label: 'Tenure', render: (r) => <span className="tabular-nums">{tenure(r.dateHired, o.nowMs)}</span> },
     // Card-only: on the table the state chip sits in the pinned last cell.
     { id: 'state_chip', label: 'State', card: 'chip', tableHidden: true, render: (r) => <StateChip state={r.state} /> },
     { id: 'onboarding', label: 'Onboarding', card: 'chip', render: (r) => <EmployeeStatusPill status={r.status} /> },
     { id: 'progress', ...sortHead('Progress', 'overallPct', o), cardLabel: '', render: (r) => <ProgressBar row={r} /> }, // on the phone it sits in the fact line
-    { id: 'last_activity', ...sortHead('Last activity', 'lastActivityAt', o), render: (r) => (r.lastActivityAt ? <PhtDate instant={r.lastActivityAt} className="tabular-nums" /> : '—') },
+    { id: 'last_activity', ...sortHead('Last activity', 'lastActivityAt', o), render: (r) => (r.lastActivityAt ? <PhtDate instant={r.lastActivityAt} className="whitespace-nowrap tabular-nums" /> : '—') },
     {
       id: 'days_stuck', ...sortHead('Days stuck', 'daysStuck', o),
       // Server-derived; blank for a finished enrollment (a completed guard is not stuck).

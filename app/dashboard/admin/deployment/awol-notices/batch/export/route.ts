@@ -75,7 +75,8 @@ export async function GET(req: NextRequest) {
             // employee id is selected in its place — it is what keys that lookup.
             'id, sequence, date_sent, registry_receipt_no, delivery_status, address_snapshot, awol_cases!inner(employees(id, full_name, guard_code), detachments!detachment_id(name))',
           )
-          .eq('awol_batch_id', batchId),
+          .eq('awol_batch_id', batchId)
+          .not('approved_at', 'is', null),
       { sort: { column: 'sequence', ascending: true }, maxRows: MAX_ROWS },
     )
     // Riders (PR8 re-mail sidecar rows) attached to this batch — same embed
@@ -89,7 +90,8 @@ export async function GET(req: NextRequest) {
           .select(
             'id, address_snapshot, registry_receipt_no, remailed_at, awol_notices!inner(sequence, awol_cases!inner(employees(id, full_name, guard_code), detachments!detachment_id(name)))',
           )
-          .eq('batch_id', batchId),
+          .eq('batch_id', batchId)
+          .not('remailed_at', 'is', null),
       { sort: null, maxRows: MAX_ROWS },
     )
   } catch (e) {

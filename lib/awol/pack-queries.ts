@@ -2,9 +2,9 @@
 // Loads the batch's attached notices + re-mail riders in the normalized shape
 // buildPackManifest consumes. Shared by the transmittal generator, the
 // envelope-sheet route, and the print-pack assembler so all three list the
-// same rows. Includes ALL attached rows (no remailed_at filter) — matches the
-// pre-PR10 transmittal behavior: an approved batch's rows are exactly the
-// approved letters (approveBatch detaches everything else).
+// same rows. Only recorded letters: notices with approved_at, riders with
+// remailed_at. A letter the system refused can stay attached to an approved
+// batch (its detach failed) and must never be mailed.
 import 'server-only'
 import { createAdminClient } from '@/lib/supabase/admin'
 import type { PackNoticeInput, PackRiderInput } from '@/lib/awol/print-pack'
@@ -19,11 +19,13 @@ export async function loadPackInputs(
     sb.from('awol_notices')
       // pii-read: service-role — admin client; every caller sits behind the deployment section (canViewSection / requireAdminSectionEdit)
       .select(`id, sequence, registry_receipt_no, pdf_path, address_snapshot, awol_cases(employees(${EMPLOYEE_COLS}))`)
-      .eq('awol_batch_id', batchId),
+      .eq('awol_batch_id', batchId)
+      .not('approved_at', 'is', null),
     sb.from('awol_notice_remails')
       // pii-read: service-role — admin client; every caller sits behind the deployment section (canViewSection / requireAdminSectionEdit)
       .select(`id, notice_id, registry_receipt_no, pdf_path, address_snapshot, awol_notices(sequence, awol_cases(employees(${EMPLOYEE_COLS})))`)
-      .eq('batch_id', batchId),
+      .eq('batch_id', batchId)
+      .not('remailed_at', 'is', null),
   ])
   if (nRes.error) console.error('[awol] pack notice query failed', { error: nRes.error })
   if (rRes.error) console.error('[awol] pack rider query failed', { error: rRes.error })

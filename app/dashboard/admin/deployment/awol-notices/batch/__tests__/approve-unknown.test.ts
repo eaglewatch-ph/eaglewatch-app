@@ -16,6 +16,8 @@ type Filter = [op: string, col: string, a?: unknown, b?: unknown]
 type Failure = {
   table: string; kind: 'read' | 'update' | 'rpc'; when?: (c: { patch: Row | null; filters: Filter[]; args?: Row }) => boolean; left: number
   commits?: boolean; after?: (patch: Row | null) => void
+  /** rpc only: a definite database refusal. Without them an injected rpc failure looks like a lost reply. */
+  code?: string; status?: number
 }
 type RpcCall = { client: 'admin' | 'actor'; name: string; args: Row; result?: string; failed?: true }
 
@@ -89,7 +91,7 @@ vi.mock('@/lib/supabase/admin', () => {
         if (fail.commits) applyNotice(args) // the call applied its writes, the reply was lost
         call.failed = true
         fail.after?.(null)
-        return { data: null, error: { message: 'injected failure', code: 'XX000' } }
+        return { data: null, error: { message: 'injected failure', code: fail.code ?? '' }, status: fail.status ?? 0 }
       }
       call.result = applyNotice(args)
       return { data: call.result, error: null }
@@ -267,7 +269,7 @@ const movementErrorEvents = () =>
   m.logAuditEvent.mock.calls.map(([a]) => a as { action: string; resourceId: string; metadata: Record<string, unknown> })
     .filter((a) => a.action === AUDIT_ACTIONS.awol.notice_movement_error)
 const eventFor = (noticeId: string) => movementErrorEvents().filter((e) => e.resourceId === noticeId)
-const failOn = (table: string, kind: 'read' | 'update' | 'rpc', left: number, when?: Failure['when'], extra?: Pick<Failure, 'commits' | 'after'>) =>
+const failOn = (table: string, kind: 'read' | 'update' | 'rpc', left: number, when?: Failure['when'], extra?: Pick<Failure, 'commits' | 'after' | 'code' | 'status'>) =>
   m.failures.push({ table, kind, left, when, ...extra })
 const onCase = (noticeId: string): Failure['when'] => ({ filters }) => filters.some(([op, col, a]) => op === 'eq' && col === 'id' && a === `case-${noticeId}`)
 const preCheckOf = (seq: 1 | 4): Failure['when'] => ({ filters }) => filters.some(([op, col, a]) => op === 'eq' && col === 'movement_type' && a === TYPE[seq])
@@ -841,14 +843,24 @@ describe('(xiii) a notice is recorded by ONE idempotent call that is retried whe
     expect(detached()).toEqual(['nd'])
   })
 
-  it('a detach that errors is logged with a constant message and the batch id, and approve carries on', async () => {
+  const failedDetachApprove = async (errors: number) => {
     addNotice('n1', 1)
     addNotice('nd', 1)
     m.notices.find((n) => n.id === 'nd')!.pdf_path = null
-    failOn('awol_notices', 'update', 1, ({ patch }) => patch?.awol_batch_id === null)
+    failOn('awol_notices', 'update', errors, ({ patch }) => patch?.awol_batch_id === null)
 
     const res = await approveBatch('batch-1')
     expect(res).toMatchObject({ ok: true, data: { approved: 1, deferred: 1 } })
+  }
+
+  it('a detach that errors once is retried: the notice ends detached and nothing is logged', async () => {
+    await failedDetachApprove(1)
+    expect(detached()).toEqual(['nd'])
+    expect(console.error).not.toHaveBeenCalled()
+  })
+
+  it('a detach that errors twice is logged with a constant message and the batch id, and approve carries on', async () => {
+    await failedDetachApprove(2)
     expect(console.error).toHaveBeenCalledWith('[awol-batch] notice detach failed', { batchId: 'batch-1', code: 'notice_detach_failed' })
     expectNoRawErrorText()
   })
@@ -1062,5 +1074,83 @@ describe('(xiv) #345: each notice is recorded all-or-nothing', () => {
     expect(m.logAuditEvent.mock.calls.map(([a]) => a as { action: string; resourceId: string }).filter((a) => a.action === AUDIT_ACTIONS.awol.permanent).map((a) => a.resourceId)).toEqual(['case-n4'])
     expect(m.createIasFromAwolCase).toHaveBeenCalledWith('case-n4', 'user-1', { auto: true })
     expect(m.notifyAdmins.mock.calls.map(([a]) => (a as { type: string }).type)).toContain('awol.guard_permanent')
+  })
+})
+
+// Public issue #477: a database that clearly refuses a letter wrote nothing, so the letter must not count as "may be recorded".
+describe('(xv) #477: a definite database refusal is a plain failure, not an unconfirmed record', () => {
+  const REFUSED = 'The database refused to record this letter, so nothing was sent for it. Try approving again.'
+  const refuse = (times: number, noticeId?: string) =>
+    failOn('awol_apply_notice', 'rpc', times, noticeId ? ({ args }) => args?.p_notice_id === noticeId : undefined, { code: 'PGRST202', status: 404 })
+
+  it('every letter refused on every asking: the batch goes back to draft with its notices, and the next approve records them without filing a second movement', async () => {
+    addNotice('n1', 1)
+    addNotice('n2', 2)
+    refuse(100)
+
+    const first = await approveBatch('batch-1')
+    expect(first).toEqual({ ok: false, error: ALL_FAILED(2, REFUSED) })
+    expect(released()).toBe(true)
+    expect(stamped()).toEqual([])
+    expect(detached()).toEqual([])
+    expect(rpcFor('n1')).toHaveLength(6) // asked again after the loop: a timeout may be over by then
+    expect(movementErrorEvents().map((e) => [e.resourceId, e.metadata])).toEqual([
+      ['n1', { sequence: 1, error: REFUSED }],
+      ['n2', { sequence: 2, error: REFUSED }],
+    ])
+    expect(console.error).toHaveBeenCalledWith('[awol-batch] notice record refused', { noticeId: 'n1', caseId: 'case-n1', code: 'notice_apply_refused' })
+
+    m.failures.length = 0
+    const second = await approveBatch('batch-1')
+    expect(second).toMatchObject({ ok: true, data: { approved: 2, failed: 0, unknownOutcome: 0 } })
+    expect(stamped().sort()).toEqual(['n1', 'n2'])
+    expect(callsFor('guard-n1')).toHaveLength(1)
+    expect(m.movements).toHaveLength(1)
+  })
+
+  it('one lost reply, then only refusals: still unconfirmed, the batch is not released', async () => {
+    addNotice('n1', 2)
+    failOn('awol_apply_notice', 'rpc', 1)
+    refuse(5)
+
+    const res = await approveBatch('batch-1')
+    expect(res).toMatchObject({ ok: true, data: { approved: 0, failed: 0, unknownOutcome: 1 } })
+    expect(released()).toBe(false)
+    expect(eventFor('n1')[0].metadata).toMatchObject({ outcome: 'unknown', code: 'notice_apply_unverified' })
+  })
+
+  it('refused in the first asking, applied in the second: counted as approved', async () => {
+    addNotice('n1', 2)
+    refuse(3)
+
+    const res = await approveBatch('batch-1')
+    expect(res).toMatchObject({ ok: true, data: { approved: 1, failed: 0, unknownOutcome: 0 } })
+    expect(stamped()).toEqual(['n1'])
+    expect(movementErrorEvents()).toEqual([])
+  })
+
+  it('one approved and one refused: the refused one is detached and counted as failed, and no alert calls it unconfirmed', async () => {
+    addNotice('n1', 2)
+    addNotice('nx', 2)
+    refuse(6, 'n1')
+
+    const res = await approveBatch('batch-1')
+    expect(res).toMatchObject({ ok: true, data: { approved: 1, failed: 1, unknownOutcome: 0 } })
+    expect(stamped()).toEqual(['nx'])
+    expect(detached()).toEqual(['n1'])
+    expect(m.notifyAdmins.mock.calls[0][0]).toMatchObject({ title: 'Weekly AWOL batch approved — 1 for mailing' })
+  })
+
+  it('an interruption while a refused letter is held and nothing was sent: released, and the letter keeps its audit event', async () => {
+    addNotice('n1', 2)
+    addNotice('n2', 2)
+    refuse(3, 'n1')
+    m.throwOnStampOf = 'n2'
+
+    const res = await approveBatch('batch-1')
+    expect((res as { error: string }).error).toContain('Approve failed before any letter was sent')
+    expect(released()).toBe(true)
+    expect(detached()).toEqual([])
+    expect(eventFor('n1').map((e) => e.metadata)).toEqual([{ sequence: 2, error: REFUSED }])
   })
 })

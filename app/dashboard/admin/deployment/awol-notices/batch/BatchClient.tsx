@@ -59,6 +59,7 @@ type RiderRow = {
   guardCode: string
   pdfPath: string | null
   registryReceiptNo: string | null
+  remailedAt: string | null
 }
 
 type Props = {
@@ -470,7 +471,7 @@ export function BatchClient({
       .filter((n) => n.dateSent)
       .sort((a, b) => a.sequence - b.sequence)
       .map((n) => ({ key: n.noticeId, sequence: n.sequence as number | null, isRider: false, name: n.employeeName, code: n.guardCode })),
-    ...riders.map((r) => ({ key: `${REMAIL_KEY_PREFIX}${r.remailId}`, sequence: r.sequence, isRider: true, name: r.guardName, code: r.guardCode })),
+    ...riders.filter((r) => r.remailedAt).map((r) => ({ key: `${REMAIL_KEY_PREFIX}${r.remailId}`, sequence: r.sequence, isRider: true, name: r.guardName, code: r.guardCode })),
   ]
   const receiptColumns: RTColumn<ReceiptRow>[] = [
     {

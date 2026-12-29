@@ -14,6 +14,8 @@ const h = vi.hoisted(() => ({
   // the search-before-limit tests below get past the gate: a session client that does not throw, and the open cases the read returns
   pastGate: false,
   rows: [] as Record<string, unknown>[],
+  // the batch export test's own session client
+  session: null as unknown,
 }))
 
 vi.mock('@/lib/admin-rbac/access', () => ({ getAdminAccess: h.getAdminAccess, canViewSection: h.canViewSection }))
@@ -27,6 +29,7 @@ vi.mock('@/lib/supabase/admin', () => ({
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => {
     h.createSession()
+    if (h.session) return h.session
     if (h.pastGate) return {}
     if (resolvedFilters.pastGate) return resolvedFilters.client()
     throw new Error('stop: past the gate')
@@ -51,6 +54,7 @@ beforeEach(() => {
   h.getAdminAccess.mockResolvedValue({ isAdmin: true })
   h.view = true
   h.pastGate = false
+  h.session = null
   h.rows = []
   h.canViewSection.mockImplementation((a: unknown) => a !== null && h.view)
 })
@@ -189,7 +193,7 @@ vi.mock('@/lib/employees/pii-lookup', async (importActual) => {
     ...actual,
     loadEmployeePii: (...a: unknown[]) => {
       // The active-export search tests (h.pastGate) need no contact details.
-      if (h.pastGate) return new Map()
+      if (h.pastGate || h.session) return new Map()
       if (!resolvedFilters.pastGate) return (actual.loadEmployeePii as (...x: unknown[]) => unknown)(...a)
       const ids = a[0] as (string | null)[]
       resolvedFilters.piiAsks.push(ids.filter((id): id is string => !!id))
@@ -469,5 +473,40 @@ describe('addresses export: the address read stops at the cap', () => {
     expect(asked).toEqual(bounced.slice(0, 5000).map((i) => `emp-${i}`))
     expect(csv).toContain('# Export limited to first 5000 rows')
     expect(dataLines(csv)).toHaveLength(5000)
+  })
+})
+
+describe('batch export — the mailing list of an approved batch', () => {
+  // A session client over the letters and re-mails of one batch, one of each never recorded; only the `not … is null` filter is honoured.
+  const tables: Record<string, Record<string, unknown>[]> = {
+    awol_notices: [
+      { id: 'n1', sequence: 1, approved_at: '2026-11-02', address_snapshot: 'Recorded Street' },
+      { id: 'n2', sequence: 1, approved_at: null, address_snapshot: 'Unrecorded Street' },
+    ],
+    awol_notice_remails: [
+      { id: 'r1', remailed_at: '2026-11-02', address_snapshot: 'Mailed Avenue' },
+      { id: 'r2', remailed_at: null, address_snapshot: 'Waiting Avenue' },
+    ],
+  }
+
+  // The failure caught: a letter whose detach failed is on the approved batch's mailing list and is mailed with no record of it.
+  it('lists only recorded letters and mailed re-mails', async () => {
+    h.session = {
+      from: (table: string) => {
+        let rows = tables[table] ?? []
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const q: any = {
+          select: () => q, eq: () => q, order: () => q, limit: () => q,
+          not: (col: string) => ((rows = rows.filter((r) => r[col] != null)), q),
+          then: (ok: (v: unknown) => unknown) => Promise.resolve({ data: rows, error: null }).then(ok),
+        }
+        return q
+      },
+    }
+    const file = await (await call(batch)).text()
+    expect(file).toContain('Recorded Street')
+    expect(file).toContain('Mailed Avenue')
+    expect(file).not.toContain('Unrecorded Street')
+    expect(file).not.toContain('Waiting Avenue')
   })
 })

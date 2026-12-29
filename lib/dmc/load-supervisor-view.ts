@@ -4,7 +4,6 @@ import 'server-only'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
-import { addDaysPHT } from '@/lib/datetime/pht'
 import { loadDmcGuardPool, type DmcPoolGuard } from '@/lib/dmc/guard-pool'
 import { loadSoundoffAnchorRows } from '@/lib/dmc/load-soundoff-anchor-rows'
 import { soundoffFetchWindow, soundoffWorkDates, type DmcAnchorRow } from '@/lib/dmc/soundoffs-by-guard-date'
@@ -33,8 +32,8 @@ export async function loadRosteredGuards(
 }
 
 /**
- * What tells "Off" from "not recorded" on a rostered guard's empty date. null when ANY of the reads failed (logged): the grid
- * then keeps its "x" everywhere.
+ * What tells "Off" from "not recorded" on a rostered guard's empty date, and which dates have a submitted DAR. null when ANY of
+ * the reads failed (logged): the grid then keeps its "x" everywhere and judges no DAR-owned date short.
  */
 export async function loadBlankDayFacts(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -46,10 +45,9 @@ export async function loadBlankDayFacts(
   },
 ): Promise<BlankDayFacts | null> {
   const { detachmentIds, guardIds, periodStart, periodEnd, today, anchorRows } = input
-  if (guardIds.length === 0) return buildBlankDayFacts([], [], [], [])
-  // Only a day before today can read "Off".
-  const yesterday = addDaysPHT(today, -1)
-  const linesTo = periodEnd < yesterday ? periodEnd : yesterday
+  // Through today: a day shift is judged the same evening (blankDays itself refuses "Off" from today on). The DAR lines are
+  // read even with no rostered guard: they also decide whether a DAR-owned date is judged short.
+  const linesTo = periodEnd < today ? periodEnd : today
   try {
     // Service role on purpose: row security hides a guard's record at a site outside the viewer's scope, and a hidden record
     // would read as "Off". The guard ids are rostered guards of the admitted sites; only the record's date and site are read.

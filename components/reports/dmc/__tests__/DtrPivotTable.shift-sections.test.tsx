@@ -199,6 +199,36 @@ describe('DtrPivotTable supervisors view: filled rows', () => {
     renderIt(viewProps({ authByDate: {}, filled: { hasAuthorization: false, finished: {} } }))
     expect(fills('Filled DS')).toEqual([['neutral', '2'], ['neutral', '1']])
   })
+
+  /** A guard present on D1 with no shift chosen. */
+  const noShift = (guardId: string, guardName: string) =>
+    ({ guardId, guardName, totalHours: 12, days: { [D1]: { ...cell(`${guardId}-1`, 'DS'), shift: null } } })
+
+  // Failure: a red "short" for a gap a present guard with no shift chosen fills, with nothing saying who.
+  it('stays grey and names the guard when present guards with no shift chosen could fill the gap', () => {
+    renderIt(viewProps({ guards: [...props.detachmentBlocks[0].guards, noShift('x', 'Sample, Guard X')] }))
+    expect(fills('Filled DS')[0]).toEqual(['neutral', '2/3'])
+    expect(screen.getByText('2 present of 3 authorized on DS, 1 present with no shift chosen: Sample, Guard X')).toBeTruthy()
+  })
+
+  // Failure: guards with no shift chosen hiding a shortage they cannot fill.
+  it('is still short when the gap is bigger than the guards with no shift chosen', () => {
+    renderIt(viewProps({
+      guards: [...props.detachmentBlocks[0].guards, noShift('x', 'Sample, Guard X'), noShift('y', 'Sample, Guard Y')],
+      authByDate: { [D1]: { ds: 5, ns: 0 }, [D2]: { ds: 3, ns: 1 } },
+    }))
+    expect(fills('Filled DS')[0]).toEqual(['short', '2/5'])
+    expect(screen.getByText('2 present of 5 authorized on DS, short 3, 2 present with no shift chosen: Sample, Guard X; Sample, Guard Y')).toBeTruthy()
+  })
+
+  // Failure: a red "short" on a DAR-owned date whose duty cells do not exist yet because its DAR is not submitted.
+  it('stays grey on an owned date whose DAR is not submitted, and says so', () => {
+    renderIt(viewProps({
+      filled: { hasAuthorization: true, finished: { [D1]: { ds: true, ns: true } }, darHold: { [D1]: 'unsubmitted' } },
+    }))
+    expect(fills('Filled DS')[0]).toEqual(['neutral', '2/3'])
+    expect(screen.getByText('2 present of 3 authorized on DS, DAR not submitted yet')).toBeTruthy()
+  })
 })
 
 describe('DtrPivotTable supervisors view: empty days and rostered guards', () => {

@@ -529,7 +529,10 @@ export const EN_SECTIONS: GuideSection[] = [
           <strong>Filled NS</strong> row at the top of each section shows
           present out of authorized per day, such as <strong>1/2</strong>:{' '}
           <strong>red</strong> when a finished shift is short,{' '}
-          <strong>amber</strong> when over. The count covers every guard of the
+          <strong>amber</strong> when over. A short shift stays grey while the
+          day&rsquo;s DAR is not submitted yet, or when present guards with no
+          shift chosen could fill the gap (hover the figure to see their names).
+          The count covers every guard of the
           site, whatever you searched or filtered. The <strong>Total</strong>{' '}
           column sums each row, and the Grand Total row sums each day.
         </p>

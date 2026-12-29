@@ -11,7 +11,7 @@ const mark = (text: string, className = '') => <span className={`font-semibold $
 
 export default function SupervisorDmcLegend({ hasDar }: { hasDar: boolean }) {
   const items: [ReactNode, string][] = [
-    [mark('1/2'), 'Filled: present out of authorized. Red when a finished shift is short, amber when over'],
+    [mark('1/2'), 'Filled: present out of authorized. Red when a finished shift is short, amber when over. Grey while the DAR is not submitted yet, or when present guards with no shift chosen could fill the gap'],
     [swatch('bg-amber-50 border-amber-200'), 'Over authorized hours'],
     [swatch('bg-sky-50 border-sky-200'), 'Under authorized hours'],
     [swatch('bg-red-50 border-red-200'), 'Needs attention'],

@@ -1,7 +1,7 @@
 // lib/dmc/supervisor-view.ts
 //
 // Pure, client-safe rules of the supervisors' portal DMC (DtrPivotTable's `supervisorView`).
-import type { DmcBlankDay, DmcGuardRow } from '@/lib/dmc/cell-types'
+import type { DmcBlankDay, DmcDarHold, DmcGuardRow } from '@/lib/dmc/cell-types'
 
 /** Guards present on one shift of a date. Pass ALL the site's guards, never the ones a search or filter kept. */
 export function presentOnShift(guards: readonly DmcGuardRow[], date: string, shift: 'DS' | 'NS'): number {
@@ -11,12 +11,23 @@ export function presentOnShift(guards: readonly DmcGuardRow[], date: string, shi
   }).length
 }
 
+/** Names of the guards present on a date with neither DS nor NS chosen: they count in neither shift's row. */
+export function presentWithNoShift(guards: readonly DmcGuardRow[], date: string): string[] {
+  return guards.filter((g) => {
+    const c = g.days[date]
+    return !!c && c.status === 'present' && c.shift !== 'DS' && c.shift !== 'NS'
+  }).map((g) => g.guardName)
+}
+
 export type ShiftFill = 'short' | 'over' | 'neutral'
 
-/** `short` is judged only for a shift that has finished: an unfinished or future shift may still fill. */
-export function shiftFill(present: number, authorized: number, finished: boolean): ShiftFill {
+/**
+ * `short` is judged only for a shift that has finished: an unfinished or future shift may still fill. Nor is it short while the
+ * guards present with no shift chosen (`noShift`) could fill the gap.
+ */
+export function shiftFill(present: number, authorized: number, finished: boolean, noShift = 0): ShiftFill {
   if (present > authorized) return 'over'
-  return finished && present < authorized ? 'short' : 'neutral'
+  return finished && authorized - present > noShift ? 'short' : 'neutral'
 }
 
 export type DarLine = { detachment_id: string; work_date: string; guard_id: string | null; draft_or_submitted: string }
@@ -59,6 +70,28 @@ export function buildBlankDayFacts(
     startDates: new Map(starts.map((s) => [s.id, s.start_date])),
     soundedOff: new Set(soundoffs.map((s) => `${s.guard_id}|${s.work_date}`)),
   }
+}
+
+/**
+ * The dates of one site whose shortage cannot be judged. A DAR-owned date has duty cells only once its DAR is submitted:
+ * "unsubmitted" until then, "unchecked" when the DAR could not be read (`facts` null) or ownership itself is unknown.
+ */
+export function darHolds(input: {
+  facts: BlankDayFacts | null
+  detachmentId: string
+  ownedDates: ReadonlySet<string> | undefined
+  ownershipUnknown: boolean
+  dates: readonly string[]
+}): Record<string, DmcDarHold> {
+  const { facts, detachmentId, ownedDates, ownershipUnknown, dates } = input
+  const out: Record<string, DmcDarHold> = {}
+  for (const date of dates) {
+    if (ownershipUnknown) out[date] = 'unchecked'
+    else if (!ownedDates?.has(date)) continue
+    else if (!facts) out[date] = 'unchecked'
+    else if (!facts.submitted.has(`${detachmentId}|${date}`)) out[date] = 'unsubmitted'
+  }
+  return out
 }
 
 /**

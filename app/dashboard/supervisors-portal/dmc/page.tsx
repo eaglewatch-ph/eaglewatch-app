@@ -28,7 +28,7 @@ import { canResolveDmcConflicts } from '@/lib/dmc/can-resolve-conflicts'
 import { eachDayPHT, validPeriodParams } from '@/lib/datetime/pht'
 import { buildSoundoffSlots, slotSoundoffIds } from '@/lib/dmc/soundoff-slots'
 import { loadBlankDayFacts, loadRosteredGuards, loadSiteDmcStatuses } from '@/lib/dmc/load-supervisor-view'
-import { blankDays } from '@/lib/dmc/supervisor-view'
+import { blankDays, darHolds } from '@/lib/dmc/supervisor-view'
 
 export const metadata = { title: 'DMC' }
 
@@ -442,9 +442,17 @@ async function DmcContent({
     blocks: detachmentBlocks, darCtx, amendable: amendable.byDetachment, entriesByDet: guardsByDet, dates, today,
   })
   const darNotice = joinDarNotices(darCtx.error, amendable.error)
-  // "Off" or not recorded, for rostered guards' empty dates. After the DAR decoration: a date with a sound-off (a suggestion
-  // here, or one at any site) is never "Off".
+  // Per site: the DAR-owned dates not judged short (not submitted, or could not be checked), then "Off" or not recorded for
+  // rostered guards' empty dates. After the DAR decoration: a date with a sound-off (a suggestion here, or one at any site) is
+  // never "Off".
   for (const block of detachmentBlocks) {
+    const filled = block.filled
+    if (filled) {
+      filled.darHold = darHolds({
+        facts: blankDayFacts, detachmentId: block.detachmentId, ownedDates: darCtx.ownedByDet.get(block.detachmentId),
+        ownershipUnknown: !!darCtx.error, dates: dates.filter((d) => filled.finished[d]?.ds || filled.finished[d]?.ns),
+      })
+    }
     const rosteredIds = new Set((rosteredByDet.get(block.detachmentId) ?? []).map((r) => r.id))
     for (const guard of block.guards) {
       if (!rosteredIds.has(guard.guardId)) continue

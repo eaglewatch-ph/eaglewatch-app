@@ -114,6 +114,9 @@ export type DmcGuardRow = {
   blankDays?: Record<string, DmcBlankDay>
 }
 
+/** Why a DAR-owned date is not judged short: its DAR is not submitted, or it could not be checked. */
+export type DmcDarHold = 'unsubmitted' | 'unchecked'
+
 export type DmcDetachmentBlock = {
   detachmentId: string
   detachmentName: string
@@ -133,9 +136,10 @@ export type DmcDetachmentBlock = {
   closedAfter?: string | null
   /**
    * Supervisors portal only: what the "Filled DS / NS" rows need beside `authByDate`. `finished` says per date whether that shift has ended
-   * (decided on the server); a site with no authorization on record at all shows the present count only.
+   * (decided on the server); a site with no authorization on record at all shows the present count only. `darHold` lists the finished
+   * dates whose shortage cannot be judged yet (decided on the server).
    */
-  filled?: { hasAuthorization: boolean; finished: Record<string, { ds: boolean; ns: boolean }> }
+  filled?: { hasAuthorization: boolean; finished: Record<string, { ds: boolean; ns: boolean }>; darHold?: Record<string, DmcDarHold> }
   /** Supervisors portal only: the signed chip in the site's header row. */
   dmcStatus?: DmcSiteStatus
   /**

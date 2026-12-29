@@ -3,7 +3,7 @@
 -- Acknowledge and reopen go through the real RPCs as signed-in admins. Synthetic data only; all rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(38);
+select plan(40);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('b5c40000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
 create function pg_temp.d(n int) returns uuid language sql immutable as $$ select ('d5c40000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -152,6 +152,31 @@ update public.dtr_entries set confirmed_by = pg_temp.u(1), confirmed_at = now() 
 select pg_temp.day_line(8, 1, '2026-09-07');
 -- FAILS IF re-saving the DAR drops the approved extra or the confirmation
 select is((select (c.hours_rendered, c.confirmed_at is null)::text from pg_temp.cell(8, '2026-09-07') c), '(12.50,f)', 're-saving the same times keeps the extra and the tick');
+
+-- 8b. a report with no recalled guard (#524), filed as Final through the real RPC
+create function pg_temp.file_no_recall(n int, p_guard int, p_site int, p_date date) returns text language plpgsql as $$
+declare
+  v_site uuid := pg_temp.d(p_site);
+  v_sub uuid := pg_temp.r(n);
+  v_report jsonb := jsonb_build_object('report_type', 'beyond_12_hours', 'guard_id', pg_temp.g(p_guard), 'incident_date', p_date, 'shift', 'day',
+    'post_assigned', 'ZZ SH post', 'reason', 'Client asked the guard to stay', 'hazard_pay', false,
+    'regular_end_at', (p_date + time '17:00') at time zone 'Asia/Manila', 'time_out_at', (p_date + time '17:30') at time zone 'Asia/Manila');
+  v jsonb;
+begin
+  perform set_config('request.jwt.claims', json_build_object('sub', pg_temp.u(1), 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  v := public.beyond12_file(v_site, v_report, 'final', v_sub);
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  -- give it the id pg_temp.ack reads
+  update public.beyond_12_hours set id = v_sub where client_submission_id = v_sub;
+  return v ->> 'status';
+end $$;
+select pg_temp.day_line(19, 1, '2026-09-15');
+select is(pg_temp.file_no_recall(120, 19, 1, '2026-09-15'), 'created', 'a Final with no recalled guard is filed');
+select pg_temp.ack_both(120);
+-- FAILS IF approved extra time is only counted when a replacement guard is on the report
+select is(pg_temp.counted(19, '2026-09-15'), 12.50::numeric, 'both acknowledgements count the extra time of a report with no recalled guard');
 
 -- 9. recalculate after an IDOF correction (12 h -> 8 h); 2026-08-11 is closed
 select pg_temp.day_line(9, 4, '2026-09-08');

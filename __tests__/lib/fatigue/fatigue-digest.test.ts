@@ -119,6 +119,15 @@ describe('buildSupervisorFatigueDigests', () => {
     expect([...out.keys()].sort()).toEqual(['d1', 'd2'])
   })
 
+  // Failure caught: a supervisor's digest wording a filed absence differently from a blank day, which gives the absence away.
+  it('words a filed absence, a blank day and a long break identically; the admin alert keeps the difference', () => {
+    const body = (evidence: FatigueRow['evidence']) => buildSupervisorFatigueDigests([row({ evidence })]).get('d1')!.body
+    expect(body('filing_gap')).toBe(body('absent'))
+    expect(body('after_break')).toBe(body('absent'))
+    expect(body('absent')).toContain('14 consecutive days · no duty Aug 4 — since')
+    expect(buildAdminFatigueAlert([fired({ evidence: 'filing_gap' })])!.body).toContain('no duty Aug 4 (day off, not filed)')
+  })
+
   it('splits urgent from watch, urgent first', () => {
     const out = buildSupervisorFatigueDigests([
       row({ guardId: 'a', streak: 18 }),

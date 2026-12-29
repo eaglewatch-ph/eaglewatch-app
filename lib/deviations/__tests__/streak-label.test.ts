@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { dayBeforeRun, sevenDayDetail, streakDaysLabel, streakStartCaveat } from '../streak-label'
+import { dayBeforeRun, evidenceBelowAdmin, sevenDayDetail, streakDaysLabel, streakStartCaveat } from '../streak-label'
 
 describe('streakDaysLabel', () => {
   // Owner decision 2026-12-29: a blank day with no duty anywhere is a day off, so the count is exact ("+" is gone).
@@ -27,6 +27,10 @@ describe('streakStartCaveat', () => {
   it('calls a filed absence an absence', () => {
     expect(streakStartCaveat('absent', '2026-12-09')).toBe('no duty Dec 9')
   })
+  // Failure caught: the one value a reader below the admin tier gets falling through to no wording at all.
+  it('says only that there was no duty for the value a reader below the admin tier gets', () => {
+    expect(streakStartCaveat('no_duty', '2026-12-09')).toBe('no duty Dec 9')
+  })
   it('does not call a long break one day off', () => {
     expect(streakStartCaveat('after_break', '2026-12-09')).toBe('first duty in over a week')
   })
@@ -36,6 +40,14 @@ describe('streakStartCaveat', () => {
   it('says nothing when the verdict is absent', () => {
     expect(streakStartCaveat(undefined, '2026-12-09')).toBeNull()
     expect(streakStartCaveat(null, '2026-12-09')).toBeNull()
+  })
+})
+
+describe('evidenceBelowAdmin', () => {
+  // Failure caught: text built from a service-key read telling a supervisor a blank day from a filed absence.
+  it('gives a blank day, a long break and a filed absence one value and leaves the others', () => {
+    expect((['absent', 'after_break', 'filing_gap'] as const).map(evidenceBelowAdmin)).toEqual(['no_duty', 'no_duty', 'no_duty'])
+    expect((['rested', 'unknown', null] as const).map(evidenceBelowAdmin)).toEqual(['rested', 'unknown', null])
   })
 })
 

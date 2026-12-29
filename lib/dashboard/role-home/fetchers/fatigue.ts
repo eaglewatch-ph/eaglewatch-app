@@ -2,18 +2,17 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { addDaysPHT } from '@/lib/datetime/pht'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import type { StreakStartEvidence } from '@/lib/deviations/streak-label'
+import { ACTIONABLE_EVIDENCE } from '@/lib/fatigue/fatigue-rules'
 
 export type FatigueSummary = {
   count: number
-  /** Subset of `count` with a break before the streak: a filed rest day, an
-   *  unfiled day off, or a week or more without duty (`streak_start_evidence`
-   *  rested / filing_gap / after_break). The others were filed absent the day
-   *  before, or predate that site's attendance filing. */
+  /** Subset of `count` with a day without duty before the streak: every start
+   *  in ACTIONABLE_EVIDENCE. The others predate that site's attendance filing.
+   *  A filed absence is counted like a blank day, so the two numbers cannot
+   *  give one away (the reader is below the admin tier). */
   afterBreakCount: number
   minStreak: number
 }
-
-const BREAK_BEFORE_STREAK: ReadonlySet<string> = new Set<StreakStartEvidence>(['rested', 'filing_gap', 'after_break'])
 
 /** Guards currently on a fatiguing streak (≥ minStreak consecutive days, worked
  *  within the last day) whose detachment is in scope. The definer RPC takes
@@ -24,7 +23,7 @@ const BREAK_BEFORE_STREAK: ReadonlySet<string> = new Set<StreakStartEvidence>(['
  *  lib/dashboard/anomalies/rules/fatigue.ts (which drops `unknown`). This card
  *  is a preventive nudge — "these guards need a rest day" — and that call holds
  *  whether or not day 0 is observable, so hiding those would hide guards who
- *  need rest. It reports the subset with a break before the streak alongside. */
+ *  need rest. It reports the subset with a day without duty before the streak alongside. */
 export async function getFatigueForDetachments(detIds: string[], minStreak = 7): Promise<FatigueSummary> {
   const empty = { count: 0, afterBreakCount: 0, minStreak }
   if (detIds.length === 0) return empty
@@ -41,10 +40,10 @@ export async function getFatigueForDetachments(detIds: string[], minStreak = 7):
     p_since: recentCutoff,
   })
   if (error || !Array.isArray(data)) return empty
-  const rows = data as Array<{ streak_start_evidence: string | null }>
+  const rows = data as Array<{ streak_start_evidence: StreakStartEvidence | null }>
   return {
     count: rows.length,
-    afterBreakCount: rows.filter((r) => BREAK_BEFORE_STREAK.has(r.streak_start_evidence ?? '')).length,
+    afterBreakCount: rows.filter((r) => r.streak_start_evidence != null && ACTIONABLE_EVIDENCE.includes(r.streak_start_evidence)).length,
     minStreak,
   }
 }

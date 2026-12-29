@@ -16,7 +16,7 @@ export default async function FatigueCard({ ctx }: { ctx: RoleHomeContext }) {
       <p className="text-sm text-slate-600">guards on {minStreak}+ day streaks</p>
       {count > afterBreakCount && (
         <p className="text-xs text-slate-500 mt-0.5">
-          {afterBreakCount} with a break before the streak
+          {afterBreakCount} with a day without duty before the streak
         </p>
       )}
     </CardShell>

@@ -7,7 +7,7 @@
 // turn it into line-by-line HTML, and DigestBody parses it into the structured
 // in-app card. Emitting anything else would render as a run-on paragraph.
 
-import { dayBeforeRun, streakDaysLabel, streakStartCaveat } from '@/lib/deviations/streak-label'
+import { dayBeforeRun, evidenceBelowAdmin, streakDaysLabel, streakStartCaveat } from '@/lib/deviations/streak-label'
 import {
   FATIGUE_ALERT_DAYS,
   FATIGUE_WATCH_DAYS,
@@ -116,6 +116,9 @@ export function buildAdminFatigueAlert(fired: FiredAlert[]): { title: string; bo
  *
  * Rows with no detachment are covered by the admin alert only — there is no
  * supervisor to route them to.
+ *
+ * Supervisors are below the admin tier and the rows come from a service-key read, so the start evidence is reduced to what
+ * they may be told (`evidenceBelowAdmin`).
  */
 export function buildSupervisorFatigueDigests(
   rows: FatigueRow[],
@@ -123,9 +126,10 @@ export function buildSupervisorFatigueDigests(
   const byDet = new Map<string, FatigueRow[]>()
   for (const r of rows) {
     if (!r.detachmentId) continue
+    const told = { ...r, evidence: evidenceBelowAdmin(r.evidence) }
     const list = byDet.get(r.detachmentId)
-    if (list) list.push(r)
-    else byDet.set(r.detachmentId, [r])
+    if (list) list.push(told)
+    else byDet.set(r.detachmentId, [told])
   }
 
   const out = new Map<string, { title: string; body: string }>()

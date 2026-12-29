@@ -20,7 +20,7 @@ import type { StreakStartEvidence } from '@/lib/deviations/streak-label'
  * data cannot support (on 2026-08-17 it produced 14 phantom guards from one
  * detachment's DTR start date alone).
  */
-export const ACTIONABLE_EVIDENCE: StreakStartEvidence[] = ['rested', 'filing_gap', 'absent', 'after_break']
+export const ACTIONABLE_EVIDENCE: StreakStartEvidence[] = ['rested', 'filing_gap', 'absent', 'after_break', 'no_duty']
 
 /** 14 — the admin alarm threshold, shared with the anomaly card. */
 export const FATIGUE_ALERT_DAYS = THRESHOLDS.fatigueDays

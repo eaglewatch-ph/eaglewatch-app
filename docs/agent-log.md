@@ -306,3 +306,4 @@ full record.
 - 2026-12-29 · #547 · 201 import: upload HR's tracker sheet to mark received originals · risk high · rounds 4 · arbiter 4 (fix-verify 2, opus 3) · blocked · Codex 7d: 578 runs (225 high)
 - 2026-12-29 · #552 · CLAUDE.md: the docs allowlist sentence names docs/guides too (#549) · risk medium · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 578 runs (225 high)
 - 2026-12-29 · #561 · Cron Health: remind daily while a job stays broken; monthly jobs no longer look overdue (#558) · risk medium · rounds 1 · arbiter 0 · blocked · Codex 7d: 578 runs (225 high)
+- 2026-12-29 · #550 · Not-counted-yet notice follows the filters; the DMC check notices a day moved to night (#529, #546) · risk high · rounds 2 · arbiter 2 (fix-verify 1) · awaiting-owner-merge · Codex 7d: 583 runs (227 high)

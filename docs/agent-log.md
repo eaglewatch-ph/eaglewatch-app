@@ -291,3 +291,4 @@ full record.
 - 2026-12-29 · #526 · Printed DMC lists day and night shifts in their own sections (#508) · risk high · rounds 3 · arbiter 3 (fix-verify 2) · awaiting-owner-merge · Codex 7d: 531 runs (210 high)
 - 2026-12-29 · #514 · 7th-Day Duty pages: one to-do list, several guards at a time · risk high · rounds 4 · arbiter 4 (fix-verify 2, opus 3) · awaiting-owner-merge · Codex 7d: 547 runs (215 high)
 - 2026-12-29 · #522 · A DAR shift counts its scheduled hours; extra time counts only when approved · risk high · rounds 3 · arbiter 3 · awaiting-owner-merge · Codex 7d: 551 runs (217 high)
+- 2026-12-29 · #515 · Rehired guards get their login back · risk high · rounds 3 · arbiter 3 (fix-verify 1) · merged · Codex 7d: 562 runs (220 high)

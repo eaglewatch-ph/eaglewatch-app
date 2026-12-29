@@ -19,7 +19,7 @@ export default function ReturnedLoginsSection({ anchorId, rows, canOpenEmployees
   return (
     <section id={anchorId} className="scroll-mt-28 md:scroll-mt-20">
       <h2 className="text-sm font-semibold text-foreground">Back, but login still off ({rows.length})</h2>
-      <p className="text-xs text-muted-foreground mb-2">These people are back and can&apos;t sign in yet. Turn the login on from the employee profile.</p>
+      <p className="text-xs text-muted-foreground mb-2">These people are back, but the logins listed here are still off. Turn a login on from the employee profile.</p>
       <ul className="bg-card rounded-xl border border-border divide-y divide-border">
         {rows.map((r) => (
           <li key={r.employeeId} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">

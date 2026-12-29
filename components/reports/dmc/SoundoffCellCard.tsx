@@ -506,7 +506,7 @@ export default function SoundoffCellCard({
             </div>
           )}
           {detailsLoaded && darCapped(resolved) && (
-            <p className="mt-1.5 text-xs text-gray-500">
+            <p className="mt-1.5 text-xs text-muted-foreground">
               Extra time counts once a Beyond 12 report for this shift is acknowledged by Post Deployment and Manhour.
             </p>
           )}

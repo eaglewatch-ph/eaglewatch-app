@@ -132,9 +132,9 @@ export default async function Beyond12HoursDetailPage({
           {unmanned && <Field label="Hours Unmanned">{durationLabel(row.unmanned_from_at, row.recalled_time_in_at) ?? 'To follow'}</Field>}
           {hours && (
             <div className="col-span-2" data-testid="counted-hours">
-              <dt className="text-xs text-gray-500">Hours counted</dt>
-              <dd className="text-sm text-gray-900">{oneDecimal(hours.counted)} h of {oneDecimal(hours.onDuty)} h on duty</dd>
-              <dd className="text-xs text-gray-600 mt-0.5">
+              <dt className="text-xs text-muted-foreground">Hours counted</dt>
+              <dd className="text-sm text-foreground">{oneDecimal(hours.counted)} h of {oneDecimal(hours.onDuty)} h on duty</dd>
+              <dd className="text-xs text-muted-foreground mt-0.5">
                 {hours.periodClosed
                   ? 'The pay period for this day is closed. Acknowledging or reopening this report no longer changes the counted hours.'
                   : acknowledged

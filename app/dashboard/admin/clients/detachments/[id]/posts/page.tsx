@@ -1,5 +1,6 @@
 import { requireAdmin } from '@/lib/auth';
-import { getAdminAccess } from '@/lib/admin-rbac/access';
+import { getAdminAccess, canEditSection } from '@/lib/admin-rbac/access';
+import ShiftTimesEditor from '../ShiftTimesEditor'
 import { redirect } from 'next/navigation';
 import { IdofMismatchWidget } from '@/components/admin/IdofMismatchWidget';
 import { PoolEditor } from './PoolEditor';
@@ -91,6 +92,20 @@ export default async function DetachmentPostsPage({
         todayStr={getRequestTodayPHT()}
         access={access}
       />
+
+      <section id="site-shift-hours" className="scroll-mt-20">
+        <ShiftTimesEditor
+          detachmentId={id}
+          detachmentName={detachmentName}
+          dsStart={dutyWindows.duty_ds_start}
+          dsEnd={dutyWindows.duty_ds_end}
+          nsStart={dutyWindows.duty_ns_start}
+          nsEnd={dutyWindows.duty_ns_end}
+          canEdit={canEditSection(access, 'master-lists')}
+          title="Site shift hours"
+          description="Posts with no hours of their own use these. They also set when the DAR is late, the times filled in on the DAR, and the manhour calculations."
+        />
+      </section>
 
       <ProposalEditor
         live={live}

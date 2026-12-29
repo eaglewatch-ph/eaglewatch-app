@@ -3,7 +3,7 @@ import { suggestDqFix, suggestWindow, suggestWindowDetailed, idofNewHref, dqFixK
 import type { DqItem } from '../manpower-rollup'
 
 const CTX = { today: '2026-10-05', dashboardPath: '/dashboard/reports/securityassistant/mcdonalds/dashboard', hasDrift: false, dayOnly: false }
-const noEv = { soundoffs45d: 0, modalStartHour: null, modalStartCount: 0, lateShare: null, startMoved: false, weekendStartHour: null, ends: 0, modalEndCount: 0, modalEndHour: null, lastSoundoffDate: null }
+const noEv = { soundoffs45d: 0, timedStarts: 0, modalStartHour: null, modalStartCount: 0, lateShare: null, startMoved: false, mostOnTimeEarlier: false, weekendStartHour: null, ends: 0, modalEndCount: 0, modalEndHour: null, lastSoundoffDate: null }
 
 function ev(p: Partial<StoreEvidence> & { detId: string }): StoreEvidence {
   return {

@@ -80,6 +80,8 @@ export interface OverallCoverage {
   partiallyEnrolled: number
   /** enrolled in none of them */
   notEnrolled: number
+  /** the part of `notEnrolled` with an account: an enrollment could reach them today */
+  reachableNotEnrolled: number
   /** any activity on any targeted track */
   started: number
   /** required work done on every targeted track */
@@ -93,7 +95,7 @@ export interface OverallCoverage {
 export function summarizeOverallCoverage(members: OverallMember[]): OverallCoverage {
   const c: OverallCoverage = {
     targeted: 0, reachable: 0, noAccount: 0,
-    fullyEnrolled: 0, partiallyEnrolled: 0, notEnrolled: 0,
+    fullyEnrolled: 0, partiallyEnrolled: 0, notEnrolled: 0, reachableNotEnrolled: 0,
     started: 0, allComplete: 0,
   }
   for (const m of members) {
@@ -101,8 +103,10 @@ export function summarizeOverallCoverage(members: OverallMember[]): OverallCover
     c.targeted += 1
     if (m.hasAccount) c.reachable += 1
     else c.noAccount += 1
-    if (m.enrolledCount === 0) c.notEnrolled += 1
-    else if (m.enrolledCount >= m.targetedCount) c.fullyEnrolled += 1
+    if (m.enrolledCount === 0) {
+      c.notEnrolled += 1
+      if (m.hasAccount) c.reachableNotEnrolled += 1
+    } else if (m.enrolledCount >= m.targetedCount) c.fullyEnrolled += 1
     else c.partiallyEnrolled += 1
     if (m.startedCount > 0) c.started += 1
     if (m.completeCount >= m.targetedCount) c.allComplete += 1

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import TrainingModuleChips from '../TrainingModuleChips'
 import type { TrainingDashboardModule } from '@/lib/training/dashboard-loader'
@@ -76,6 +76,41 @@ describe('TrainingModuleChips', () => {
   })
 
   describe('Nudge all', () => {
+    const picked = (moduleId: string, run: () => Promise<{ ok: true; data: { guards: number; detachments: number; skipped: number } }>) => (
+      <TrainingModuleChips modules={MODULES} pendingCounts={COUNTS} activeModuleId={moduleId} onToggle={vi.fn()}
+        bulkNudge={{ guardCount: 7, run, scopeKey: moduleId }} />
+    )
+    const nudged = { ok: true as const, data: { guards: 7, detachments: 2, skipped: 0 } }
+
+    // The failure caught: after one nudge, another module keeps the old "Nudged …" line and offers no button.
+    it('offers Nudge all again when another module is picked', async () => {
+      const user = userEvent.setup()
+      const run = vi.fn().mockResolvedValue(nudged)
+      const view = render(picked('m1', run))
+      await user.click(screen.getByRole('button', { name: /Nudge all 7/ }))
+      await user.click(screen.getByRole('button', { name: 'Confirm' }))
+      expect(await screen.findByText('Nudged 2 detachments for 7 guards')).toBeInTheDocument()
+
+      view.rerender(picked('m2', run))
+      expect(screen.getByRole('button', { name: /Nudge all 7/ })).toBeInTheDocument()
+      expect(screen.queryByText(/Nudged 2/)).not.toBeInTheDocument()
+    })
+
+    // The failure caught: changing the module while a nudge is being sent throws its result away.
+    it('still reports a nudge that was being sent when another module was picked', async () => {
+      const user = userEvent.setup()
+      let land!: (r: typeof nudged) => void
+      const run = vi.fn(() => new Promise<typeof nudged>((r) => { land = r }))
+      const view = render(picked('m1', run))
+      await user.click(screen.getByRole('button', { name: /Nudge all 7/ }))
+      await user.click(screen.getByRole('button', { name: 'Confirm' }))
+      view.rerender(picked('m2', run))
+      await act(async () => { land(nudged) })
+
+      expect(screen.getByText('Nudged 2 detachments for 7 guards')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /Nudge all 7/ })).toBeEnabled()
+    })
+
     const nudgeProps = (run: () => Promise<any>) => ({
       modules: MODULES, pendingCounts: COUNTS, activeModuleId: 'm1', onToggle: vi.fn(),
       bulkNudge: { guardCount: 153, run },

@@ -292,7 +292,7 @@ export async function loadDeviationsForGuard(p: {
         date: r.work_date,
         time: null,
         shift: r.shift,
-        detail: sevenDayDetail(r.duty_streak_days, r.streak_start_evidence),
+        detail: sevenDayDetail(r.duty_streak_days, r.streak_start_evidence, r.work_date),
         href: `/dashboard/employees/${r.guard_id}/consecutive-duty?around=${r.work_date}`,
       })
     }

@@ -244,7 +244,7 @@ describe('mapNcRow — reproduces the legacy loader rows', () => {
       kind: 'seven_day', row_key: 'seven_day:g1:2026-03-02', row_at: null, duty_streak_days: 9, streak_start_evidence: 'filing_gap',
     }), CTX)
     expect(seven).toMatchObject({
-      kind: 'seven_day', detail: '9+ consecutive days · prior day unfiled', time: null,
+      kind: 'seven_day', detail: '9 consecutive days · no duty Feb 21 (day off, not filed)', time: null,
       href: '/dashboard/employees/g1/consecutive-duty?around=2026-03-02',
     })
     const plain = mapNcRow(raw({ kind: 'seven_day', duty_streak_days: 7, streak_start_evidence: 'rested', row_at: null }), CTX)

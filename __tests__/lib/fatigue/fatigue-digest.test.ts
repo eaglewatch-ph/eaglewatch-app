@@ -28,18 +28,17 @@ describe('shortDatePHT', () => {
 })
 
 describe('fatigueLine', () => {
-  it('uses the shared streak wording and carries the caveat for an unfiled prior day', () => {
+  it('uses the shared streak wording and dates the unfiled day off', () => {
     const line = fatigueLine(row({ streak: 18, evidence: 'filing_gap' }))
-    // "+" is the honest claim when the day before the run was never filed.
-    expect(line).toContain('18+ consecutive days')
-    expect(line).toContain('prior day unfiled')
+    // 18 days ending Aug 18 began Aug 1: the day off that was not filed is Jul 31, and the count is exact.
+    expect(line).toContain('18 consecutive days · no duty Jul 31 (day off, not filed)')
   })
 
   it('omits the caveat when the start is proven', () => {
     const line = fatigueLine(row({ streak: 18, evidence: 'rested' }))
     expect(line).toContain('18 consecutive days')
     expect(line).not.toContain('+ consecutive')
-    expect(line).not.toContain('prior day unfiled')
+    expect(line).not.toContain('not filed')
   })
 
   it('parses back into a structured digest row', () => {

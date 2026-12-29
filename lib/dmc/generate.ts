@@ -1,9 +1,15 @@
-import type { DmcEntry, DmcGuardRow, BeyondTwelveCase, DmcAggregate } from './types'
+import type { DmcEntry, DmcGuardRow, DmcShift, BeyondTwelveCase, DmcAggregate } from './types'
 import { dtrEntryHours, isNonWorkingStatus } from '../dtr/hours'
 
 function mi(m: string | null): string {
   return m ? m.trim().charAt(0).toUpperCase() : ''
 }
+
+function rowShift(e: DmcEntry): DmcShift {
+  return (e.shift ?? e.employees.shift) === 'NS' ? 'NS' : 'DS'
+}
+
+const round2 = (n: number): number => Math.round(n * 100) / 100
 
 /** Apply the PH 8/12 rule to ONE day's rendered hours. */
 export function dailySplit(r: number): { reg: number; ot: number; beyond: number } {
@@ -32,8 +38,9 @@ export function aggregateDmc(entries: DmcEntry[], dates: string[]): DmcAggregate
         last: e.employees.last_name ?? '',
         first: e.employees.first_name ?? '',
         mi: mi(e.employees.middle_name),
-        shift: ((e.shift ?? e.employees.shift ?? 'DS') as 'DS' | 'NS'),
+        shift: rowShift(e),
         byDate: {},
+        shiftByDate: {},
         reg: 0, ot: 0, total: 0,
       }
       byGuard.set(e.guard_id, g)
@@ -47,10 +54,14 @@ export function aggregateDmc(entries: DmcEntry[], dates: string[]): DmcAggregate
     const hrs = dtrEntryHours(e)
     if (hrs === 0) continue
     g.byDate[e.work_date] = (g.byDate[e.work_date] ?? 0) + hrs
+    g.shiftByDate![e.work_date] = rowShift(e)
     if (e.work_date in dailyTotals) dailyTotals[e.work_date] += hrs
   }
 
   for (const g of byGuard.values()) {
+    // The shift(s) actually worked; a guard with no hours keeps the first row's.
+    const worked = new Set(Object.values(g.shiftByDate!))
+    if (worked.size > 0) g.shift = worked.size > 1 ? 'DS/NS' : [...worked][0]
     for (const [date, v] of Object.entries(g.byDate)) {
       if (v == null) continue
       const { reg, ot, beyond: b } = dailySplit(v)
@@ -68,4 +79,63 @@ export function aggregateDmc(entries: DmcEntry[], dates: string[]): DmcAggregate
 
   const guards = [...byGuard.values()].sort((a, b) => a.last.localeCompare(b.last))
   return { guards, beyond, dailyTotals }
+}
+
+export type DmcSectionRow = {
+  guard: DmcGuardRow
+  shift: DmcGuardRow['shift']
+  byDate: Record<string, number | null>
+  reg: number
+  ot: number
+  total: number
+}
+
+export type DmcSection = {
+  shift: DmcShift | null       // null = the chart prints as one list
+  rows: DmcSectionRow[]
+  dailyTotals: Record<string, number>
+  reg: number
+  ot: number
+  total: number
+}
+
+const SHIFTS: readonly DmcShift[] = ['DS', 'NS']
+
+/**
+ * The printed sections: Day then Night when hours were worked on both shifts, else one section holding every guard. A chart saved
+ * without `shiftByDate` is always one section, so it prints as it was saved. A guard who worked both gets a row in each, with that
+ * shift's hours only; day-offs print in every row.
+ */
+export function dmcShiftSections(guards: DmcGuardRow[], dates: string[]): DmcSection[] {
+  const split = guards.every((g) => g.shiftByDate)
+    && SHIFTS.every((shift) => guards.some((g) => Object.values(g.shiftByDate!).includes(shift)))
+
+  return (split ? SHIFTS : [null]).map((shift) => {
+    const rows = guards.flatMap((g): DmcSectionRow[] => {
+      if (shift === null) return [{ guard: g, shift: g.shift, byDate: g.byDate, reg: g.reg, ot: g.ot, total: g.total }]
+      const worked = Object.values(g.shiftByDate!)
+      if (worked.length > 0 ? !worked.includes(shift) : g.shift !== shift) return []
+      const byDate = Object.fromEntries(
+        Object.entries(g.byDate).filter(([date, v]) => v == null || g.shiftByDate![date] === shift),
+      )
+      let reg = 0, ot = 0, total = 0
+      for (const v of Object.values(byDate)) {
+        if (v == null) continue
+        const day = dailySplit(v)
+        reg += day.reg
+        ot += day.ot
+        total += v
+      }
+      return [{ guard: g, shift, byDate, reg: round2(reg), ot: round2(ot), total: round2(total) }]
+    })
+    const sum = (pick: (r: DmcSectionRow) => number) => round2(rows.reduce((acc, r) => acc + pick(r), 0))
+    return {
+      shift,
+      rows,
+      dailyTotals: Object.fromEntries(dates.map((d) => [d, sum((r) => r.byDate[d] ?? 0)])),
+      reg: sum((r) => r.reg),
+      ot: sum((r) => r.ot),
+      total: sum((r) => r.total),
+    }
+  })
 }

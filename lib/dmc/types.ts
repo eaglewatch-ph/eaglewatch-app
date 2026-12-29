@@ -18,14 +18,17 @@ export type DmcEntry = {
   }
 }
 
+export type DmcShift = 'DS' | 'NS'
+
 export type DmcGuardRow = {
   guardId: string
   guardCode: string
   last: string
   first: string
   mi: string
-  shift: 'DS' | 'NS'
+  shift: DmcShift | 'DS/NS'    // DS/NS = worked both in the period
   byDate: Record<string, number | null>  // null = scheduled day-off
+  shiftByDate?: Record<string, DmcShift>  // dates with hours; absent on charts saved before the Day/Night sections
   reg: number
   ot: number
   total: number

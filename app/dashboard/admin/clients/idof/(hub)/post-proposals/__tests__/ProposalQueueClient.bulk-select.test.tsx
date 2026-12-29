@@ -41,7 +41,7 @@ function row(id: string, status: ProposalQueueRow['status'], site: string): Prop
   return {
     id, status, detachmentId: `det-${id}`, detachmentName: site, clientName: 'Client Co',
     filerName: 'Sam Supervisor', submittedAt: '2026-10-01T00:00:00Z', createdAt: '2026-10-01T00:00:00Z',
-    summary: '1 change', gateKey: status === 'submitted' ? 'ready' : null, enableDar: false, itemCount: 1,
+    summary: '1 change', gateKey: status === 'submitted' ? 'ready' : null, darOn: false, itemCount: 1,
   }
 }
 

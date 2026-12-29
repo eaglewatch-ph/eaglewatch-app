@@ -1,9 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-// Bulk approval has no SQL of its own: it calls approveProposal per proposal, which calls apply_post_proposal. The OFF -> ON
-// "Active since" re-stamp lives in that RPC (20261020100100), so what this pins is that each proposal's STORED enable_dar
-// (the checkbox persisted at review time) is what reaches p_enable_dar — not a bulk-wide default. The admin-client mock records
-// every table/select/eq it is asked for and answers by filter, so a renamed column or a wrong filter fails the test.
+// Bulk approval has no SQL of its own: it calls approveProposal per proposal, which calls apply_post_proposal. The stored enable_dar
+// is a column default (true) that nobody chose, so what this pins is that bulk approval never turns DAR on. The admin-client mock
+// records every table/select/eq it is asked for and answers by filter, so a renamed column or a wrong filter fails the test.
 
 const mocks = vi.hoisted(() => ({
   rpc: vi.fn(),
@@ -89,19 +88,20 @@ beforeEach(() => {
   }
 })
 
-describe('bulkApproveProposals — enable_dar reaches apply_post_proposal', () => {
-  it('passes each proposal its own stored enable_dar as p_enable_dar', async () => {
+describe('bulkApproveProposals', () => {
+  // Catches: bulk approval switching DAR on (payroll hours change) because the stored flag defaults to true.
+  it('sends p_enable_dar false whatever the request stores', async () => {
     const res = await bulkApproveProposals(['p-on', 'p-off'])
     expect(res).toEqual({ ok: true, data: { results: [{ id: 'p-on', ok: true }, { id: 'p-off', ok: true }] } })
     expect(mocks.rpc).toHaveBeenCalledTimes(2)
-    expect(mocks.rpc).toHaveBeenNthCalledWith(1, 'apply_post_proposal', { p_proposal_id: 'p-on', p_reviewer: 'reviewer-1', p_enable_dar: true })
+    expect(mocks.rpc).toHaveBeenNthCalledWith(1, 'apply_post_proposal', { p_proposal_id: 'p-on', p_reviewer: 'reviewer-1', p_enable_dar: false })
     expect(mocks.rpc).toHaveBeenNthCalledWith(2, 'apply_post_proposal', { p_proposal_id: 'p-off', p_reviewer: 'reviewer-1', p_enable_dar: false })
   })
 
-  it('reads the stored flag (and the items) by proposal id, and the live posts and IDOF by detachment', async () => {
+  it('reads the request (and its items) by proposal id, and the live posts and IDOF by detachment', async () => {
     await bulkApproveProposals(['p-on'])
     const proposalRead = mocks.calls.find(c => c.table === 'detachment_post_proposals')
-    expect(proposalRead?.select).toBe('id, detachment_id, status, enable_dar, idof_entry_id, items:detachment_post_proposal_items(*)')
+    expect(proposalRead?.select).toBe('id, detachment_id, status, idof_entry_id, items:detachment_post_proposal_items(*)')
     expect(proposalRead?.eq).toEqual([['id', 'p-on']])
     const live = mocks.calls.filter(c => c.table === 'detachment_posts')
     expect(live.length).toBeGreaterThan(0)

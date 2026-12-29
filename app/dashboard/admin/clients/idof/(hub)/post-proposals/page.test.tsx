@@ -54,7 +54,8 @@ describe('Post proposals queue page', () => {
 
   // Catches: a request that leaves a DAR site with no active post showing "ready", so it is ticked for bulk approval and refused.
   it.each([
-    { name: 'DAR ticked on approval', darOn: false, enableDar: true, gate: 'needs-posts' },
+    // a queue approval never turns DAR on, so the stored flag blocks nothing
+    { name: 'DAR off, stored flag set', darOn: false, enableDar: true, gate: 'ready' },
     { name: 'DAR already on, tick off', darOn: true, enableDar: false, gate: 'needs-posts' },
     { name: 'DAR off, tick off', darOn: false, enableDar: false, gate: 'ready' },
   ])('a request that deactivates every post, $name, is "$gate"', async ({ darOn, enableDar, gate }) => {

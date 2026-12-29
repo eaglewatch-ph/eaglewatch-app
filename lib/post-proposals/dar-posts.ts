@@ -9,6 +9,9 @@ export const ENABLE_DAR_NO_POSTS_TEXT = "After this request the site would have 
 /** The DAR tick box, on the review panel and the admin's Apply dialog. Off unless the admin ticks it. */
 export const DAR_TICK_TEXT = "Also turn DAR on for this site. From today, payroll hours here come only from the DAR, and guards' sound-offs stop filling them."
 
+/** Said after an approval from the queue, which never turns DAR on, when the site's DAR is off. */
+export const DAR_NOT_TURNED_ON_TEXT = "DAR was not turned on. Do that on the site's DAR tab."
+
 /** True when approving would be refused: no active post is left, and either DAR is on and this request removes the last one, or it is being switched on. */
 export function leavesDarWithoutPosts({ live, items, darOn, enableDar }: { live: LivePost[]; items: ProposalItem[]; darOn: boolean; enableDar: boolean }): boolean {
   if (applyItemsToPosts(live, items).some(p => p.is_active)) return false

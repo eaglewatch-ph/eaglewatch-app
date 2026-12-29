@@ -13,6 +13,7 @@
 // entirely inside this 'use client' module, never passed in from the server.
 
 import { useCallback, useMemo, useState } from 'react'
+import { toast } from 'sonner'
 import { noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
 import { useUrlParams } from '@/lib/use-url-params'
 import BulkSelectToggle from '@/components/admin/queue-page/BulkSelectToggle'
@@ -31,6 +32,7 @@ import {
   type ProposalQueueRow,
 } from './proposal-queue-config'
 import { approveProposal, rejectProposal, bulkApproveProposals } from '@/lib/post-proposals/actions'
+import { DAR_NOT_TURNED_ON_TEXT } from '@/lib/post-proposals/dar-posts'
 import { BackToTop } from '@/components/ui/BackToTop'
 
 type SectionPayload = {
@@ -78,8 +80,11 @@ export default function ProposalQueueClient(props: Props) {
     async (rowId: string, from: string, to: string, reason?: string): Promise<TransitionResult> => {
       const row = rowsById.get(rowId)
       if (to === 'approved') {
-        const res = await approveProposal(rowId, { enableDar: row?.enableDar ?? false })
-        return res.ok ? { ok: true } : { ok: false, error: res.error }
+        // Never turns DAR on: the queue cannot show what that does to payroll hours.
+        const res = await approveProposal(rowId, { enableDar: false })
+        if (!res.ok) return { ok: false, error: res.error }
+        if (row && !row.darOn) toast.success(`Proposal approved. ${DAR_NOT_TURNED_ON_TEXT}`, { duration: 10_000 })
+        return { ok: true }
       }
       if (to === 'rejected') {
         const res = await rejectProposal(rowId, reason ?? '')
@@ -130,6 +135,11 @@ export default function ProposalQueueClient(props: Props) {
           }
 
           const applied = res.data.results.filter((r) => r.ok).length
+          const darStillOff = res.data.results
+            .filter((r) => r.ok && rowsById.get(r.id)?.darOn === false)
+            .map((r) => rowsById.get(r.id)?.detachmentName)
+            .filter(Boolean)
+          if (darStillOff.length) toast.success(DAR_NOT_TURNED_ON_TEXT, { description: darStillOff.join(', '), duration: 10_000 })
           const serverSkipped = res.data.results
             .filter((r) => !r.ok)
             .map((r) => ({ id: r.id, reason: r.error ?? 'Could not approve.', label: rowsById.get(r.id)?.detachmentName ?? undefined }))

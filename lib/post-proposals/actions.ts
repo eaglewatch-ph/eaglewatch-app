@@ -813,6 +813,8 @@ export async function rejectProposal(proposalId: string, reason: string): Promis
  * would refuse it anyway; skipping avoids burning an audit row (and, for a
  * blocking cell, a misleading "failed" row) on a proposal that was never
  * approvable in the first place.
+ *
+ * It never turns DAR on: the queue cannot show what that does to payroll hours.
  */
 export async function bulkApproveProposals(ids: string[]): Promise<Result<{ results: { id: string; ok: boolean; error?: string }[] }>> {
   try {
@@ -827,7 +829,7 @@ export async function bulkApproveProposals(ids: string[]): Promise<Result<{ resu
     for (const id of ids) {
       const { data: proposal, error } = await admin
         .from('detachment_post_proposals')
-        .select('id, detachment_id, status, enable_dar, idof_entry_id, items:detachment_post_proposal_items(*)')
+        .select('id, detachment_id, status, idof_entry_id, items:detachment_post_proposal_items(*)')
         .eq('id', id)
         .maybeSingle()
       if (error || !proposal) {
@@ -859,8 +861,8 @@ export async function bulkApproveProposals(ids: string[]): Promise<Result<{ resu
         continue
       }
       const darOn = site?.is_dar_enabled === true
-      if (leavesDarWithoutPosts({ live: (liveRows ?? []) as LivePost[], items, darOn, enableDar: proposal.enable_dar === true })) {
-        results.push({ id, ok: false, error: `Skipped — ${darOn ? DAR_ON_NO_POSTS_TEXT : ENABLE_DAR_NO_POSTS_TEXT}` })
+      if (leavesDarWithoutPosts({ live: (liveRows ?? []) as LivePost[], items, darOn, enableDar: false })) {
+        results.push({ id, ok: false, error: `Skipped — ${DAR_ON_NO_POSTS_TEXT}` })
         continue
       }
 
@@ -879,7 +881,7 @@ export async function bulkApproveProposals(ids: string[]): Promise<Result<{ resu
         continue
       }
 
-      const res = await approveProposal(id, { enableDar: proposal.enable_dar })
+      const res = await approveProposal(id, { enableDar: false })
       results.push(res.ok ? { id, ok: true } : { id, ok: false, error: res.error })
     }
 

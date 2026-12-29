@@ -145,6 +145,9 @@ export function DarEnrollmentSection({
     runOwnsChange(ownsValue)
   }
 
+  // A DAR with no post has nothing to encode. Only turning it ON is blocked; turning it off always works.
+  const needsPost = !enabled && readiness?.activePosts === 0;
+
   const onToggle = (next: boolean) => {
     setToggleNext(next);
     setConfirmOpen(true);
@@ -209,7 +212,7 @@ export function DarEnrollmentSection({
   }
 
   return (
-    <section className="rounded-xl border border-gray-200 bg-white p-4">
+    <section id="dar-enrollment" className="scroll-mt-20 rounded-xl border border-gray-200 bg-white p-4">
       <header className="flex items-start justify-between gap-3">
         <div className="flex-1 min-w-0">
           <h3 className="font-semibold">DAR Enrollment</h3>
@@ -369,6 +372,11 @@ export function DarEnrollmentSection({
               Not enrolled — excluded from DAR compliance metrics.
             </p>
           )}
+          {needsPost && (
+            <p id="dar-enrollment-needs-post" className="mt-1 text-sm font-medium text-warning-fg">
+              Add at least one active post before you turn DAR on.
+            </p>
+          )}
           {!enabled && ownedToday && (
             <p className="mt-1 text-sm text-zinc-600">Today's hours still come from the DAR.</p>
           )}
@@ -391,7 +399,8 @@ export function DarEnrollmentSection({
           className={TAP_SLOP_FIXED_MD}
           checked={enabled}
           onCheckedChange={onToggle}
-          disabled={pending}
+          disabled={pending || needsPost}
+          aria-describedby={needsPost ? 'dar-enrollment-needs-post' : undefined}
         />
       </header>
       {err && <p className="text-sm text-rose-700 mt-2">{err}</p>}

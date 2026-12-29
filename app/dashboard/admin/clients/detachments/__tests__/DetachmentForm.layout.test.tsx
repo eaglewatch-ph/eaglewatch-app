@@ -3,8 +3,9 @@ import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 import { MISSING_RECIPIENTS_NUDGE } from '@/lib/detachments/remediation'
 import { REMEDIATION_FIELD_TAB } from '@/lib/detachments/remediation-targets'
 
+const nav = vi.hoisted(() => ({ query: '' }))
 vi.mock('next/navigation', () => ({
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(nav.query),
   usePathname: () => '/dashboard/admin/clients/detachments/det-1',
   useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }),
 }))
@@ -43,9 +44,24 @@ function renderForm(over: Partial<React.ComponentProps<typeof DetachmentForm>> =
 const panelOf = (container: HTMLElement, name: string) =>
   container.querySelector(`[name="${name}"]`)?.closest('[data-tab-panel]')?.getAttribute('data-tab-panel')
 
-afterEach(cleanup)
+afterEach(() => { cleanup(); nav.query = '' })
 
 describe('DetachmentForm — layout', () => {
+  it('follows a same-page link that names another tab, and stays put when the URL drops it', () => {
+    nav.query = 'tab=dar'
+    const props = { action: vi.fn(async () => ({})), clients: [], batches: [], cityOptions: [], cityPerms: NO_PERMS,
+      cityDegraded: false, uniformTypeOptions: [], uniformTypePerms: NO_PERMS, uniformTypeDegraded: false, userId: 'user-1' }
+    const { rerender } = render(<DetachmentForm {...props} />)
+    const selected = () => screen.getByRole('tab', { selected: true }).id
+    expect(selected()).toBe('tab-dar')
+    nav.query = 'tab=supervisors'
+    rerender(<DetachmentForm {...props} />)
+    expect(selected()).toBe('tab-supervisors')
+    nav.query = ''
+    rerender(<DetachmentForm {...props} />)
+    expect(selected()).toBe('tab-supervisors')
+  })
+
   it('keeps every deep-linked tab id; renamed labels', () => {
     renderForm()
     const ids = screen.getAllByRole('tab').map((t) => t.id)

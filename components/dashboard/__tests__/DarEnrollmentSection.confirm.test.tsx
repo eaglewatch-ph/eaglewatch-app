@@ -211,6 +211,30 @@ describe('DarEnrollmentSection toggle confirmation', () => {
   })
 })
 
+describe('DarEnrollmentSection with no active post', () => {
+  const noPosts = {
+    activePosts: 0, assigned: 1, canOpen: 1, coverageCanOpen: 0,
+    state: 'no_posts' as const, missingDutyWindows: false, hasSubmittedProposal: false,
+  }
+  const REASON = 'Add at least one active post before you turn DAR on.'
+
+  it('cannot be switched on, and says why', () => {
+    render(<DarEnrollmentSection detachmentId="det-1" initial={false} enabledAt={null} ownsHoursFrom={null}
+      ownedToday={false} ownsHistory={[]} today="2026-10-08" readiness={noPosts} />)
+    expect(sw()).toBeDisabled()
+    expect(sw()).toHaveAccessibleDescription(REASON)
+  })
+
+  it('a site already on can still be switched off', async () => {
+    render(<DarEnrollmentSection detachmentId="det-1" initial enabledAt="2026-09-01T00:00:00Z" ownsHoursFrom="2026-09-01"
+      ownedToday ownsHistory={[]} today="2026-10-08" readiness={noPosts} />)
+    expect(screen.queryByText(REASON)).toBeNull()
+    fireEvent.click(sw())
+    fireEvent.click(await dialogBtn('Un-enroll'))
+    await waitFor(() => expect(toggle).toHaveBeenCalledWith('det-1', false))
+  })
+})
+
 // Displayed-state recovery after a REJECTED toggle. The switch is local state seeded from `initial`; the rejection
 // reverts it to the last confirmed value and refreshes once, and a committed write arrives as a new `initial`.
 describe('DarEnrollmentSection rejected toggle — displayed state', () => {

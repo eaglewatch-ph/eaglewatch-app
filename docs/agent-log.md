@@ -285,3 +285,4 @@ full record.
 - 2026-12-29 · #513 · A blank day before a site started filing is no longer called a day off · risk medium · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 480 runs (189 high)
 - 2026-12-29 · #516 · Consecutive Duty: the plain No duty row is grey, not day-off blue · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 484 runs (191 high)
 - 2026-12-29 · #512 · Supervisors DMC: each site split into Day shift and Night shift · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 497 runs (200 high)
+- 2026-12-29 · #525 · McDonald's and Planet Sports dashboards open with a "To fix" list, sorted by what to do next · risk high · rounds 3 · arbiter 3 (fix-verify 2, opus 2) · awaiting-owner-merge · Codex 7d: 518 runs (205 high)

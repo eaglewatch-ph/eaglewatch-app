@@ -11,7 +11,10 @@
 //   4. BARRIER, two real sessions, both orders: writer first -> the claim skips the pair; claim first -> EW410, a sound-off keeps its time.
 //   5. RETENTION: selfie_retention_eligible at a fixed cutoff and selfie_retention_mark read app links.
 //   6. the predecessor guard, a re-apply (a switch turned off stays off), and media_access_log's grants and uniqueness.
-// PREDECESSOR RED: the same rows on the old bodies (the chain without the migration) must fail each of 1 to 5.
+//   7. QUERY / FRAGMENT: a link followed by ?... or #... keeps its photo (claim, pre-filter, retention eligible and mark).
+//   8. A bare videos path also keeps the photos object of the same key.
+//   9. A claim already open on an object that is now seen as referenced makes the migration refuse, changing nothing.
+// PREDECESSOR RED: the same rows on the old bodies (the chain without the migration) must fail each of 1 to 5, 7 and 8.
 import fs from 'node:fs'
 import chain from './20270128100300-selfie-retention-mark-prefilter.mjs'
 import { asService, asAuth, asPostgres, assert } from './lib/kit.mjs'
@@ -242,6 +245,119 @@ ${asPostgres}
 DO $x$ DECLARE r text[]; BEGIN r := ${stampedRows}; IF NOT (${sameSet('r', STAMPED)}) THEN RAISE EXCEPTION 'retention mark: exactly the rows naming a removed photo with an app link must be stamped: %', r; END IF; END $x$;
 `
 
+// ---- 7. a query or fragment is not part of the object the browser asks for ------------------------------------------------------------------------
+const Q = (n) => `mlink/q/${n}.jpg`
+const Q_SPACED = 'mlink/q/my photo.jpg'
+const QCASES = [
+  // [label, object names that exist, the statement that names one of them with a query or fragment]
+  ['public link with a query', [Q('public-query'), tn(Q('public-query'))], `INSERT INTO public.guard_uirs (photo_url) VALUES (${q(`${pub(Q('public-query'))}?v=1`)});`],
+  ['public link with a fragment', [Q('public-frag'), tn(Q('public-frag'))], `INSERT INTO public.employees (photo_url) VALUES (${q(`${pub(Q('public-frag'))}#x`)});`],
+  ['app link with a query', [Q('app-query'), tn(Q('app-query'))], `INSERT INTO public.guard_uirs (photo_urls) VALUES (${arr([`${app(Q('app-query'))}?v=1`])});`],
+  ['bare key with a fragment', [Q('bare-frag'), tn(Q('bare-frag'))], `INSERT INTO public.ias_records (guard_explanation_url) VALUES (${q(`${Q('bare-frag')}#x`)});`],
+  ['encoded app link with a query', [Q_SPACED], `INSERT INTO public.dar_entries (photo_urls) VALUES (${arr([`${app(encodeURI(Q_SPACED))}?v=1`])});`],
+]
+const querySetup = `
+${insObjs(...QCASES.flatMap(([, names]) => names).map((n) => obj(n)))}
+${QCASES.map(([, , sql]) => sql).join('\n')}
+`
+const queryClaimChecks = QCASES.map(([label, names]) => claims(names, [], `query claim: a photo still named (${label}) was claimed`)).join('\n')
+const queryListChecks = `
+${asService}
+DO $x$ DECLARE r text[]; BEGIN r := ${listed}; IF cardinality(r) <> 0 THEN RAISE EXCEPTION 'query pre-filter: it listed an object a query or fragment link names: %', r; END IF; END $x$;
+${asPostgres}
+`
+const QG = (n) => [G(`q-${n}`), tn(G(`q-${n}`))]
+const Q_OLD = QG('old')           // named only with a query, long ago: the pair stays eligible and its age comes from that row
+const Q_RECENT = QG('recent')     // a recent sound-off names it with a query
+const Q_FOREIGN = QG('foreign')   // a report names it with a fragment
+const queryEligibleSetup = `
+${insObjs(...[...Q_OLD, ...Q_RECENT, ...Q_FOREIGN].map((n) => obj(n, "'2021-01-01T00:00:00Z'")))}
+INSERT INTO public.guard_soundoffs (photo_url, submitted_at) VALUES (${q(`${app(Q_OLD[0])}?v=1`)}, '2022-03-04T05:06:07Z');
+INSERT INTO public.guard_soundoffs (photo_url, submitted_at) VALUES (${q(pub(Q_RECENT[0]))}, '2021-01-01T00:00:00Z'), (${q(pub(Q_FOREIGN[0]))}, '2021-01-01T00:00:00Z');
+INSERT INTO public.sa_soundoffs (photo_url, submitted_at) VALUES (${q(`${app(Q_RECENT[0])}?v=1`)}, '2026-06-01T00:00:00Z');
+INSERT INTO public.guard_uirs (photo_url) VALUES (${q(`${pub(Q_FOREIGN[0])}#x`)});
+`
+const queryEligibleChecks = `
+${asService}
+DO $x$ DECLARE r text[]; BEGIN
+  r := (SELECT coalesce(array_agg(name), ARRAY[]::text[]) FROM public.selfie_retention_eligible(${arr([...Q_OLD, ...Q_RECENT, ...Q_FOREIGN])}, ${CUTOFF}));
+  IF NOT (${sameSet('r', Q_OLD)}) THEN RAISE EXCEPTION 'query retention: a recent or a foreign link with a query or fragment must protect the pair: %', r; END IF;
+END $x$;
+${assert(`(SELECT bool_and(newest_age = '2022-03-04T05:06:07Z'::timestamptz) FROM public.selfie_retention_eligible(${arr(Q_OLD)}, ${CUTOFF}))`, 'query retention: the age must come from the row that names the photo with a query')}
+${asPostgres}
+`
+const QGONE = G('q-gone')
+const Q_STAMPED = [`${app(QGONE)}?v=1`, `${pub(tn(QGONE))}#x`, `${QGONE}?v=2`]
+const Q_NOT_STAMPED = `${app(G('q-other'))}?v=1`
+const queryMarkSetup = `
+INSERT INTO public.guard_soundoffs (photo_url) VALUES (${q(Q_STAMPED[0])}), (${q(Q_NOT_STAMPED)});
+INSERT INTO public.sa_soundoffs (photo_url) VALUES (${q(Q_STAMPED[1])});
+INSERT INTO public.deployment_soundoffs (photo_url) VALUES (${q(Q_STAMPED[2])});
+INSERT INTO public.storage_retirements (bucket_id, name, purpose, state, run_id, removed_at) VALUES
+  ${[QGONE, tn(QGONE)].map((n) => `('photos', ${q(n)}, 'retention', 'removed', '${RUN}', now())`).join(', ')};
+`
+const queryMarkChecks = `
+${asService}
+SELECT public.selfie_retention_mark('${RUN}'::uuid);
+${asPostgres}
+DO $x$ DECLARE r text[]; BEGIN r := ${stampedRows}; IF NOT (${sameSet('r', Q_STAMPED)}) THEN RAISE EXCEPTION 'query retention mark: exactly the rows naming a removed photo with a query or fragment must be stamped: %', r; END IF; END $x$;
+`
+
+// ---- 8. a bare video path is shown from the photos bucket too -----------------------------------------------------------------------------------
+const CLIP = 'mlink/v/clip.mp4'
+const clipSetup = `
+${insObjs(obj(CLIP), obj(CLIP, AGED, 'videos'))}
+INSERT INTO public.sa_critical_incidents (video_urls) VALUES (${arr([CLIP])});
+`
+const clipChecks = `
+${claims([CLIP], [], 'bare video: the photos object a surviving video path names was claimed')}
+${claims([CLIP], [], 'bare video: the videos object a surviving video path names was claimed', 'videos')}
+`
+const clipLateSetup = insObjs(obj(CLIP))
+const clipLateChecks = `
+${claims([CLIP], [CLIP], 'bare video: an unnamed photos object must be claimed')}
+${asAuth(1)}
+DO $x$ BEGIN
+  INSERT INTO public.sa_critical_incidents (video_urls) VALUES (${arr([CLIP])});
+  RAISE EXCEPTION 'bare video barrier: a video path naming a claimed photos object was saved';
+EXCEPTION WHEN SQLSTATE 'EW410' THEN NULL; END $x$;
+${asPostgres}
+`
+
+// ---- 9. claims taken before the migration ----------------------------------------------------------------------------------------------------------
+// The migration as one transaction (as it is applied), inside a subtransaction, so that "nothing changed" can be read afterwards.
+const tryMig = `DO $wrap$ BEGIN
+  EXECUTE $migtext$${MIG}$migtext$;
+  PERFORM set_config('arm.err', 'NO ERROR', false);
+EXCEPTION WHEN raise_exception THEN PERFORM set_config('arm.err', SQLERRM, false);
+END $wrap$;`
+const heldClaim = (name) => `INSERT INTO public.storage_retirements (bucket_id, name, purpose, state, run_id, claimed_at) VALUES ('photos', ${q(name)}, 'orphan', 'claimed', '${RUN}', now() - interval '1 day');`
+const HELD = 'mlink/h/still-named.jpg'
+const HELD_Q = 'mlink/h/named-with-query.jpg'
+const FREE = 'mlink/h/unnamed.jpg'
+const GONE_HELD = 'mlink/h/named-but-gone.jpg'
+const heldNamed = `
+${insObjs(obj(HELD), obj(HELD_Q), obj(FREE))}
+INSERT INTO public.guard_uirs (photo_url) VALUES (${q(app(HELD))});
+INSERT INTO public.employees (photo_url) VALUES (${q(`${pub(HELD_Q)}?v=1`)});
+${[HELD, HELD_Q, FREE].map(heldClaim).join('\n')}
+`
+const heldUnnamed = `
+${insObjs(obj(FREE))}
+INSERT INTO public.guard_uirs (photo_url) VALUES (${q(app(GONE_HELD))});
+${[FREE, GONE_HELD].map(heldClaim).join('\n')}
+`
+const srcMd5 = (fn) => `(SELECT md5(prosrc) FROM pg_proc WHERE proname = '${fn}' AND pronamespace = 'public'::regnamespace)`
+const refusedUnchanged = `
+${assert(`current_setting('arm.err') = '2 media_link_cleanup problem(s): claimed objects are still referenced'`, 'held claims: the migration must refuse, counting the two claimed objects that are still named')}
+${assert(`${srcMd5('storage_ref_candidates')} = '77a06ad4f08bcb045e64285401a56540' AND ${srcMd5('get_orphan_storage_paths')} = 'a8adee8b5d9c563b6ee4a137ad9e2bed' AND ${srcMd5('storage_refs_among')} = 'f42ef9cc49ae6b42336d7867d17e25db' AND ${srcMd5('selfie_retention_eligible')} = '4f816b4c1a649690dcf460c8b5905502' AND ${srcMd5('selfie_retention_mark')} = 'f1905f4a17dfc5413a4c73987d936077'`, 'held claims: a refused migration must leave every function as it was')}
+${assert(`NOT EXISTS (SELECT 1 FROM public.notification_registry WHERE key = 'storage.orphan_cleanup')`, 'held claims: a refused migration must not add the switch row')}
+`
+const appliedOverClaims = `
+${assert(`current_setting('arm.err') = 'NO ERROR'`, 'held claims: a claim on an unnamed or absent object must not stop the migration')}
+${assert(`EXISTS (SELECT 1 FROM public.notification_registry WHERE key = 'storage.orphan_cleanup')`, 'held claims: the migration must have been applied')}
+`
+
 // ---- 6. switch, guard, access log ----------------------------------------------------------------------------------------------------------------
 const SWITCH = `(SELECT enabled FROM public.notification_registry WHERE source = 'admin' AND key = 'storage.orphan_cleanup')`
 const seededOn = `
@@ -292,6 +408,20 @@ ${asPostgres}
 `
 const logOpen = mutate(LOG_MIG, 'REVOKE ALL ON public.media_access_log FROM PUBLIC, anon, authenticated, service_role;', '', 'log-revoke')
 
+// each widened pre-filter narrowed back to the percent sign alone (without the postcondition, which would refuse the changed body first)
+const noPost = MIG.slice(0, MIG.indexOf('-- ---- 6. postcondition'))
+const narrowed = (marks, times, label) => {
+  const parts = noPost.split(marks)
+  if (parts.length !== times + 1) throw new Error(`control ${label}: expected ${times} occurrences, found ${parts.length - 1}`)
+  return parts.join('')
+}
+const fmtMarks = (ref, arg) => `OR position(''?'' IN ${ref}) > 0 OR position(''#'' IN ${ref}) > 0 OR split_part(${ref}, ''/'', -1) IN (SELECT unnest(${arg}))`
+const rowMarks = (ref) => ` OR position('?' IN ${ref}) > 0 OR position('#' IN ${ref}) > 0`
+const narrowFmt = (ref, arg, label) => {
+  const from = fmtMarks(ref, arg)
+  return mutate(noPost, from, `OR split_part(${ref}, ''/'', -1) IN (SELECT unnest(${arg}))`, label)
+}
+
 const PREDARM = (name, rest) => ({ name: `PREDECESSOR red: ${name}`, payload: PRED, ...rest })
 
 export default {
@@ -308,6 +438,14 @@ export default {
     { name: 'retention eligible at a fixed cutoff: a recent or a foreign app link protects the pair', setup: eligibleSetup, check: eligibleChecks, expect: 'pass' },
     { name: 'retention mark: the rows naming a removed photo with an app link are stamped, no other', setup: markSetup, check: markChecks, expect: 'pass' },
     { name: 'the clean-up switch is seeded ON', check: seededOn, expect: 'pass' },
+    { name: 'query or fragment: the claim keeps the photo and its thumbnail', setup: querySetup, check: queryClaimChecks, expect: 'pass' },
+    { name: 'query or fragment: the pre-filter does not list the photo', setup: querySetup, check: queryListChecks, expect: 'pass' },
+    { name: 'query or fragment: retention eligible keeps a recently or otherwise named pair', setup: queryEligibleSetup, check: queryEligibleChecks, expect: 'pass' },
+    { name: 'query or fragment: retention mark stamps the rows', setup: queryMarkSetup, check: queryMarkChecks, expect: 'pass' },
+    { name: 'bare video path: the claim keeps the object in photos and in videos', setup: clipSetup, check: clipChecks, expect: 'pass' },
+    { name: 'bare video path: saving one that names a claimed photos object is refused EW410', setup: clipLateSetup, check: clipLateChecks, expect: 'pass' },
+    { name: 'held claims: a claimed object that is still named makes the migration refuse, nothing changed', payload: `${PRED}\n${heldNamed}\n${tryMig}`, check: refusedUnchanged, expect: 'pass' },
+    { name: 'held claims: an unnamed or absent claimed object does not stop the migration', payload: `${PRED}\n${heldUnnamed}\n${tryMig}`, check: appliedOverClaims, expect: 'pass' },
     { name: 're-apply is a no-op: the guard accepts this file own bodies and a switch turned off stays off', payload: `${NEW}\n${switchOff}\n${MIG}`, check: `${staysOff}\n${parityChecks}`, expect: 'pass' },
     { name: 'predecessor guard: a foreign storage_ref_candidates makes the migration raise and change nothing', payload: `${PRED}\n${foreignCandidates}\n${MIG}`, check: '', expectError: 'guard_media_link_cleanup: storage_ref_candidates is not the body' },
     { name: 'predecessor guard: a foreign get_orphan_storage_paths is refused', payload: `${PRED}\n${foreignOrphan}\n${MIG}`, check: '', expectError: 'guard_media_link_cleanup: get_orphan_storage_paths is not the body' },
@@ -326,6 +464,15 @@ export default {
     PREDARM('claim first: the writer is not stopped', { ...claimFirstDoc, expectError: 'race did not happen', alsoExpect: ['claim first:'] }),
     PREDARM('retention eligible ignores app links', { setup: eligibleSetup, check: eligibleChecks, expectError: 'retention eligible:' }),
     PREDARM('retention mark stamps nothing behind an app link', { setup: markSetup, check: markChecks, expectError: 'retention mark:' }),
+    PREDARM('a photo named with a query or fragment is claimed', { setup: querySetup, check: queryClaimChecks, expectError: 'query claim:' }),
+    PREDARM('the pre-filter lists a photo named with a query or fragment', { setup: querySetup, check: queryListChecks, expectError: 'query pre-filter:' }),
+    PREDARM('retention eligible ignores a query or fragment', { setup: queryEligibleSetup, check: queryEligibleChecks, expectError: 'query retention:' }),
+    PREDARM('retention mark ignores a query or fragment', { setup: queryMarkSetup, check: queryMarkChecks, expectError: 'query retention mark:' }),
+    PREDARM('the photos object of a bare video path is claimed', { setup: clipSetup, check: clipChecks, expectError: 'bare video:' }),
+    { name: 'CONTROL the reference scan without the ? and # condition never reads the row', payload: `${PRED}\n${narrowFmt('s.ref', '$3', 'among')}`, setup: querySetup, check: queryClaimChecks, expectError: 'query claim:' },
+    { name: 'CONTROL the retention foreign scan without the ? and # condition', payload: `${PRED}\n${narrowFmt('s.ref', '$2', 'foreign')}`, setup: queryEligibleSetup, check: queryEligibleChecks, expectError: 'query retention:' },
+    { name: 'CONTROL the retention age scan without the ? and # condition', payload: `${PRED}\n${narrowed(rowMarks('u.photo_url'), 1, 'ages')}`, setup: queryEligibleSetup, check: queryEligibleChecks, expectError: 'query retention:' },
+    { name: 'CONTROL the retention mark without the ? and # condition', payload: `${PRED}\n${narrowed(rowMarks('t.photo_url'), 3, 'mark')}`, setup: queryMarkSetup, check: queryMarkChecks, expectError: 'query retention mark:' },
     { name: 'CONTROL a switch row that is overwritten on re-apply turns a switched-off job back on', payload: `${NEW}\n${switchOff}\n${switchOverwritten}`, check: staysOff, expectError: 're-apply: a switch the owner turned off must stay off' },
     { name: 'CONTROL the log migration without its REVOKE is refused by its own postcondition under the default privileges', payload: `${NEW}\n${openDefaults}\n${logOpen}`, check: '', expectError: 'holds a privilege on media_access_log' },
   ],

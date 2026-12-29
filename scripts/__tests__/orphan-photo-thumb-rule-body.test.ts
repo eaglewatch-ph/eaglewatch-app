@@ -61,14 +61,16 @@ describe('get_orphan_storage_paths restated in 20261019122000', () => {
   })
 })
 
-// 20270314100000 restates it once more, adding the app link form to the `referenced` CTE only. Same proof: an arm altered on the way through
+// 20270314100000 restates it once more, adding the app link form and the query / fragment cut to the referenced paths only. Same proof: an arm altered on the way through
 // would make the clean-up delete photos in use.
 const LINK_NEXT_FN = fnOf(readFileSync(p('../../supabase/migrations/20270314100000_media_link_cleanup.sql'), 'utf8'))
-const LINK_EDIT = /    -- 20270314100000: [^\n]*\n    UNION SELECT regexp_replace\(path, [\s\S]*?AND position\('%' IN path\) > 0\n/
+const LINK_EDIT = /    -- 20270314100000: [^\n]*\n    UNION SELECT regexp_replace\(path, [\s\S]*?FROM referenced_cut WHERE position\('%' IN cut\) > 0\n/
+const CUT_CTE = /  -- 20270314100000: [^\n]*\n  referenced_cut AS \(\n[\s\S]*?\n  \),\n/
 
 describe('get_orphan_storage_paths restated in 20270314100000', () => {
-  it('is byte-identical to 20261019122000 once the app link union is undone', () => {
+  it('is byte-identical to 20261019122000 once the added link paths are undone', () => {
     expect(LINK_NEXT_FN).toMatch(LINK_EDIT)
-    expect(LINK_NEXT_FN.replace(LINK_EDIT, '')).toBe(NEXT_FN)
+    expect(LINK_NEXT_FN).toMatch(CUT_CTE)
+    expect(LINK_NEXT_FN.replace(LINK_EDIT, '').replace(CUT_CTE, '')).toBe(NEXT_FN)
   })
 })

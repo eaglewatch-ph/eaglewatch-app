@@ -10,7 +10,7 @@
 --
 -- NO REPEATS: the grouping differs from run to run (an error, the cursor put back by hand, a notice kind switched off), so no single event id can say what a notice already held. These two
 -- notices are built PER APPROVER from the events whose day still waits and that no earlier notice of the same kind to that approver covers. A notice covers the ids in its payload `event_ids`;
--- one written before this migration has none and covers its one guard's days from its first to its last work date, sent before the notice was written. The `event_id` of a new notice is the first id it covers (still the unique
+-- one written before this migration has none and covers the events of one submission, the one of the event its `event_id` names, sent before the notice was written. The `event_id` of a new notice is the first id it covers (still the unique
 -- key, and no earlier notice can hold it). So a replay tells each approver only the reasons they were never told about, which for an approver added since is every reason still waiting.
 --
 -- Unchanged: every other event and arm, the cursor, the limits, the attempt counts (still remembered by a group's first event id), the recipients, the existing payload keys, language,
@@ -211,7 +211,7 @@ begin
     for v_s in select a as login from unnest(public.seven_day_approver_logins()) a where a <> all (v_excl)
     loop
       -- only the days still waiting on THIS submission (a reason decided or superseded before delivery makes no notice) that this approver has not been told about: an earlier notice of the
-      -- same kind lists its events in `event_ids`; one without that key is about one guard, from its first to its last work date, and only what was sent before it
+      -- same kind lists its events in `event_ids`; one without that key is about one submission (that of its `event_id` event, read by primary key), and only what was sent before it
       select coalesce(array_agg(d.id order by d.work_date, d.id), '{}'::uuid[]), coalesce(array_agg(e.id order by e.id), '{}'::bigint[]) into v_duties, v_eids
         from public.seven_day_events e join public.seven_day_duties d on d.id = e.duty_id
        where e.id = any (p_ids) and d.status = 'for_approval' and d.current_submission_id = e.submission_id
@@ -219,7 +219,7 @@ begin
                           where n.recipient_id = v_s.login and n.kind = 'seven_day.' || p_event and n.kind like 'seven_day.%'
                             and case when n.payload ? 'event_ids' then n.payload -> 'event_ids' @> to_jsonb(e.id)
                                      else n.created_at >= e.at and n.payload ->> 'guard_id' = d.guard_id::text
-                                          and d.work_date::text between n.payload ->> 'first_work_date' and n.payload ->> 'last_work_date' end);
+                                          and e.submission_id = (select f.submission_id from public.seven_day_events f where f.id = (n.payload ->> 'event_id')::bigint) end);
       if cardinality(v_duties) = 0 then
         continue;
       end if;

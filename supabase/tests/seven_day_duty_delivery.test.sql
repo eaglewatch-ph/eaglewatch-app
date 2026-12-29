@@ -28,7 +28,7 @@
 --        8 SA of B only (a former SA of A) · 7 discipline admin · 11 discipline manager · DAY 6: 2 SA of C · 9 supervisor of C
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(95);
+select plan(96);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -488,6 +488,27 @@ select pg_temp.ev('submitted', 37, 26, null, 5);
 select pg_temp.run();
 select is((select string_agg(coalesce((select string_agg(g ->> 'name', '; ') from jsonb_array_elements(payload -> 'guards') g), payload ->> 'guard_name'), ' + ' order by (payload ->> 'event_id')::bigint) from public.notifications
             where kind = 'seven_day.submitted' and recipient_id = pg_temp.u(4)), 'Sample, Guard 65 + Sample, Guard 66', 'replay: a newer reason beside an old-format notice is told on its own');
+
+-- days 7 and 9 of guard 67 in submission 27, told in an old-format notice; day 8 is submission 28, sent before that notice and never told
+delete from public.notifications where kind like 'seven_day.%';
+set local session_replication_role = replica;
+insert into public.employees (id, employee_type, status, linked_user_ids, full_name) values (pg_temp.e(67), 'guard', 'on_duty', '{}'::uuid[], 'Sample, Guard 67');
+set local session_replication_role = origin;
+insert into public.seven_day_submissions (id, reason_preset, reason_text, submitted_by_login, submitted_by_employee, submitted_by_employee_set)
+select pg_temp.sub(n), 'emergency', 'a valid justification', pg_temp.u(5), pg_temp.e(5), array[pg_temp.e(5)] from generate_series(27, 28) n;
+insert into public.seven_day_duties (id, guard_id, work_date, detachment_id, client_kind, shift, streak_start, streak_bounded, day_number, status, current_submission_id)
+select pg_temp.dut(v.d), pg_temp.e(67), v.w, pg_temp.d(1), 'mcdonalds', 'DS', '2027-07-01', true, v.n, 'for_approval', pg_temp.sub(v.s)
+  from (values (38, '2027-07-07'::date, 7, 27), (39, '2027-07-09', 9, 27), (40, '2027-07-08', 8, 28)) v(d, w, n, s);
+select pg_temp.mk('cov4');
+select pg_temp.ev('submitted', 38, 27, null, 5); select pg_temp.ev('submitted', 39, 27, null, 5);
+select pg_temp.run();
+update public.notifications set payload = (payload - array['event_ids', 'work_dates', 'guards', 'guard_count', 'case_count', 'more', 'submitted_by_name', 'sa_id']) || jsonb_build_object('event_id', pg_temp.first_after('cov4')) where kind = 'seven_day.submitted';
+select pg_temp.ev('submitted', 40, 28, null, 5, p_at => now() - interval '1 minute');
+select pg_temp.cur((select v from pg_temp.mark where k = 'cov4'));
+select pg_temp.run();
+select is((select string_agg(concat_ws('|', payload ->> 'day_count', payload ->> 'first_work_date', payload ->> 'last_work_date'), ' + ' order by (payload ->> 'event_id')::bigint) from public.notifications
+            where kind = 'seven_day.submitted' and recipient_id = pg_temp.u(4)), '2|2027-07-07|2027-07-09 + 1|2027-07-08|2027-07-08',
+          'replay: a separate reason for a day between the two dates of an old-format notice is told, and those two days are not told again');
 
 -- ===== DATED COVER ===========================================================================================================================
 -- user 8 is an SA of site B only: no permanent scope at A. Coverage rows are added here, after every delivery block above, so they cannot change an earlier result.

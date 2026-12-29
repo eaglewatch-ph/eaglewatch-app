@@ -20,6 +20,8 @@
 // DAYS WITHOUT DUTY: the admin tier sees "No duty (day off, not filed)" for blank days. Below it a blank day and a day
 // filed absent (or anything else the viewer cannot read) must look the same (owner 2026-12-29), so those rows read
 // "No duty" and are worked out from the viewer's own rows and leave.
+// Owner decision 2026-12-29, over showing no row at all: these rows stay, accepting that they do not appear when the guard
+// was on duty at another site during the gap (so a reader can tell that something was worked elsewhere, not where or when).
 
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'

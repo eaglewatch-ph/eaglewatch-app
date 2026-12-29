@@ -11,6 +11,9 @@ export type DeviationBlockLike = {
   nsTempHrs?: number
 }
 
+/** A block's shifts that are not counted yet (they have not finished). */
+type PendingShifts = { dsPending?: boolean; nsPending?: boolean }
+
 /**
  * Effective authorization per shift = permanent (billed) + signed temporary
  * (augmentation +, temporary reduction −). The temp figure is already the
@@ -35,6 +38,20 @@ export function hasAuthorization(b: DeviationBlockLike, showDS = true, showNS = 
   const perm = (showDS ? b.dsAuthHrs : 0) + (showNS ? b.nsAuthHrs : 0)
   const effective = (showDS ? eff.ds : 0) + (showNS ? eff.ns : 0)
   return perm > 0.0001 || effective > 0.0001
+}
+
+/** The "not counted yet" sentence for the given blocks and shown shifts; null when none of them is waiting. */
+export function pendingShiftNotice(blocks: readonly PendingShifts[], showDS = true, showNS = true): string | null {
+  const day = showDS ? blocks.filter((b) => b.dsPending).length : 0
+  const night = showNS ? blocks.filter((b) => b.nsPending).length : 0
+  const stores = (n: number) => `${n} ${n === 1 ? 'store' : 'stores'}`
+  const later = 'is added 2 hours after'
+  if (day && night) {
+    return `Yesterday's day shift at ${stores(day)} and last night's shift at ${stores(night)} are not counted yet: each ${later} it ends.`
+  }
+  if (day) return `Yesterday's day shift at ${stores(day)} is not counted yet: it ${later} the shift ends.`
+  if (night) return `Last night's shift at ${stores(night)} is not counted yet: it ${later} the shift ends.`
+  return null
 }
 
 export type DeviationFlag = {

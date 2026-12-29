@@ -207,13 +207,13 @@ describe('computeDeviationBlocks — only finished days', () => {
       clock.now = Date.parse(`2026-09-21T${time}:00+08:00`)
       const r = await compute(w)
       const alpha = r.blocks.find((b) => b.name === 'Alpha')!
-      return { auth: alpha.nsAuthHrs, actual: alpha.nsActualHrs, open: r.shiftsStillOpen }
+      return { auth: alpha.nsAuthHrs, actual: alpha.nsActualHrs, open: [r.blocks.filter((b) => b.dsPending).length, r.blocks.filter((b) => b.nsPending).length] }
     }
     const before = await at('07:59')
     const after = await at('08:00')
     clock.now = Date.parse('2026-09-21T12:00:00+08:00')
-    expect(before).toEqual({ auth: 72, actual: 0, open: 1 })
-    expect(after).toEqual({ auth: 84, actual: 12, open: 0 })
+    expect(before).toEqual({ auth: 72, actual: 0, open: [0, 1] })
+    expect(after).toEqual({ auth: 84, actual: 12, open: [0, 0] })
   })
 
   it('a just-closed store whose only shift is still running is counted as waiting', async () => {
@@ -226,7 +226,7 @@ describe('computeDeviationBlocks — only finished days', () => {
       fakeSupabase(w) as any, ['d-fox'], { periodStart: '2026-09-20', periodEnd: '2026-09-20' },
     )
     clock.now = Date.parse('2026-09-21T12:00:00+08:00')
-    expect({ listed: r.blocks.map((b) => b.name), open: r.shiftsStillOpen }).toEqual({ listed: ['Foxtrot'], open: 1 })
+    expect({ listed: r.blocks.map((b) => b.name), open: [r.blocks.filter((b) => b.dsPending).length, r.blocks.filter((b) => b.nsPending).length] }).toEqual({ listed: ['Foxtrot'], open: [0, 1] })
   })
 
   it('a period with future days counts authorization through yesterday only', async () => {

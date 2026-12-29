@@ -30,6 +30,7 @@ export function aggregateDmc(entries: DmcEntry[], dates: string[]): DmcAggregate
   const byGuard = new Map<string, DmcGuardRow>()
   const beyond: BeyondTwelveCase[] = []
   const knownShifts = new Map<string, Set<DmcShift>>() // per guard, every recorded shift of a worked row
+  const recordedShifts: DmcAggregate['recordedShifts'] = {}
   const dailyTotals: Record<string, number> = {}
   for (const d of dates) dailyTotals[d] = 0
 
@@ -62,6 +63,8 @@ export function aggregateDmc(entries: DmcEntry[], dates: string[]): DmcAggregate
     if (shift) knownShifts.set(e.guard_id, (knownShifts.get(e.guard_id) ?? new Set()).add(shift))
     // One unrecorded row makes the whole date unknown, so its hours are never counted under Day or Night.
     g.shiftByDate![e.work_date] = g.shiftByDate![e.work_date] === null ? null : shift
+    const recorded = (recordedShifts[e.guard_id] ??= {})
+    recorded[e.work_date] = e.shift == null || recorded[e.work_date] === null ? null : shift
     if (e.work_date in dailyTotals) dailyTotals[e.work_date] += hrs
   }
 
@@ -85,7 +88,7 @@ export function aggregateDmc(entries: DmcEntry[], dates: string[]): DmcAggregate
   }
 
   const guards = [...byGuard.values()].sort((a, b) => a.last.localeCompare(b.last))
-  return { guards, beyond, dailyTotals }
+  return { guards, beyond, dailyTotals, recordedShifts }
 }
 
 export type DmcSectionRow = {

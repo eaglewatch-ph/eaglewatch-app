@@ -10,7 +10,7 @@ import { createClient } from '@/lib/supabase/server'
 import { loadManhourDeviationData } from '@/app/dashboard/reports/securityassistant/_shared/manhour-deviation-loader'
 import { ManhourDeviationPdf } from '@/lib/dashboard/export/pdf/ManhourDeviationPdf'
 import { pdfErrorResponse } from '@/lib/pdf/error-response'
-import { effectiveAuthHrs } from '@/lib/deviations/home-summary'
+import { effectiveAuthHrs, pendingShiftNotice } from '@/lib/deviations/home-summary'
 import { formatDatePHT, todayPHT } from '@/lib/datetime/pht'
 
 export const runtime = 'nodejs'
@@ -85,13 +85,10 @@ async function handleGET(req: Request) {
       ? `${result.periodStart} – ${result.periodEnd}`
       : undefined
 
-  const stillOpen = result.shiftsStillOpen
+  const pendingNotice = pendingShiftNotice(result.blocks)
   const countedThroughNote =
-    result.countedThrough && (result.countedThrough !== result.periodEnd || stillOpen > 0)
-      ? formatDatePHT(result.countedThrough) +
-        (stillOpen > 0
-          ? `. Last night's shift at ${stillOpen} ${stillOpen === 1 ? 'store' : 'stores'} is not counted yet: it is added 2 hours after the shift ends.`
-          : '')
+    result.countedThrough && (result.countedThrough !== result.periodEnd || pendingNotice)
+      ? formatDatePHT(result.countedThrough) + (pendingNotice ? `. ${pendingNotice}` : '')
       : undefined
 
   const buffer = await renderToBuffer(

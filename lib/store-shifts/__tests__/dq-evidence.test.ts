@@ -49,6 +49,16 @@ describe('aggregateSoundoffEvidence', () => {
     expect(ev.day.modalEndHour).toBeNull()
   })
 
+  // An SA-entered start is stamped 12:00:00 as a date only: counted as a shift, never as a late sign-in.
+  it('leaves SA-entered noon placeholders out of the late share', () => {
+    const ev = aggregateSoundoffEvidence([
+      row('DS', 'start', '2026-09-24T01:00:00Z'), // 09:00
+      row('DS', 'start', '2026-09-25T01:05:00Z'), // 09:05
+      row('DS', 'start', '2026-09-26T04:00:00Z'), // 12:00:00 placeholder
+    ]).get('d1')!.day
+    expect(ev).toMatchObject({ soundoffs45d: 3, modalStartHour: 9, lateShare: 0 })
+  })
+
   it('breaks modal ties by the smaller hour and ignores unknown shifts', () => {
     const m = aggregateSoundoffEvidence([
       row('DS', 'start', '2026-09-25T01:00:00Z'), // 09

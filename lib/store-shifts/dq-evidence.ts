@@ -7,7 +7,7 @@
 // nearest hour, modal), and the last day anyone sounded off.
 // guard_soundoffs.shift is 'DS' | 'NS'; type is 'start' | 'end' | 'day_off'.
 
-import { dayOfWeekPHT, phtDateOf } from '@/lib/datetime/pht'
+import { dayOfWeekPHT, isNoonPhtAnchor, phtDateOf } from '@/lib/datetime/pht'
 import { LATE_GRACE_MINUTES } from '@/lib/dmc/cell-compliance'
 import { MAX_LATE_SHARE, MIN_SHARE, SOME_MIN_STARTS } from './evidence-strength'
 
@@ -83,7 +83,8 @@ function modal(hours: number[]): { hour: number | null; count: number } {
   return { hour: best, count: Math.max(bestN, 0) }
 }
 
-type Start = { minute: number; weekend: boolean }
+/** `anchor`: entered later by an SA, stamped 12:00:00 as a date only (the late-start rule skips it too). */
+type Start = { minute: number; weekend: boolean; anchor: boolean }
 
 /** A sign-in this many minutes (or more) before an hour does not fit it. */
 const EARLY_MINUTES = 60
@@ -156,7 +157,7 @@ export function aggregateSoundoffEvidence(rows: SoundoffEvidenceRow[]): Map<stri
     const d = phtDateOf(r.submitted_at)
     if (r.type === 'start') {
       const dow = dayOfWeekPHT(d)
-      a.starts.push({ minute: phtMinute(r.submitted_at), weekend: dow === 0 || dow === 6 })
+      a.starts.push({ minute: phtMinute(r.submitted_at), weekend: dow === 0 || dow === 6, anchor: isNoonPhtAnchor(r.submitted_at) })
     } else if (r.type === 'end') a.ends.push(phtRoundedHour(r.submitted_at))
     if (!a.last || d > a.last) a.last = d
   }
@@ -164,9 +165,10 @@ export function aggregateSoundoffEvidence(rows: SoundoffEvidenceRow[]): Map<stri
   for (const [detId, byShift] of acc) {
     const toEv = (a: Acc): ShiftEvidence => {
       const end = modal(a.ends)
+      const timed = a.starts.filter((s) => !s.anchor)
       return {
         soundoffs45d: a.starts.length,
-        ...suggestStart(a.starts),
+        ...suggestStart(timed.length > 0 ? timed : a.starts),
         ends: a.ends.length,
         modalEndCount: end.count,
         modalEndHour: end.hour,

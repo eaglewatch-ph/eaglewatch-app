@@ -39,7 +39,7 @@ const LOW_MATCH_PCT = 75
 
 const STEP_TEXT: Record<ToFixStep, { title: string; hint: string }> = {
   ready: { title: 'Ready to fill', hint: 'The sound-offs agree on these times. Look them over, then fill them together.' },
-  check: { title: 'Check the times', hint: 'There are few sound-offs, or their times vary. Check each store before saving.' },
+  check: { title: 'Check the times', hint: 'The sound-offs are few or do not settle the times. Check each store before saving.' },
   ask: { title: 'Ask the SA', hint: 'At least one shift has no sound-offs to go on. Ask the SA for its hours.' },
   missing: { title: 'No saved shift times', hint: 'An authorized post has no saved shift times.' },
   other: { title: 'Other problems', hint: 'Fix these one store at a time.' },

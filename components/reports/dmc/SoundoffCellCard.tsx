@@ -1002,7 +1002,7 @@ function DarDayBlock({ target, surface }: { target: TargetBase; surface: DtrSoun
       } catch (e) {
         if (cancelled || isNextRedirect(e)) return
         addBreadcrumbLazy('action.rejected', 'dmc:load-cell-dar-post')
-        setPost('Not loaded — close and reopen to try again')
+        setPost(actionFailureText(e, 'Not loaded — close and reopen to try again'))
       }
     })()
     return () => { cancelled = true }

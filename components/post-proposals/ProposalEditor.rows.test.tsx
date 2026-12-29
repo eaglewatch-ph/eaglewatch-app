@@ -167,11 +167,11 @@ describe('ProposalEditor — Apply changes', () => {
 
 describe('ProposalEditor — duty hours', () => {
   // Catches: saving the new start put the old end back over the one just typed (06:00 to 18:00 became 06:00 to 19:00, which payroll would use).
-  it('keeps a new end time typed while the new start is being taken over', () => {
+  it('keeps a new end time typed while the new start is being taken over', async () => {
     renderEditor({ proposal: hoursDraft })
     const start = screen.getAllByLabelText('Day-shift start')[0], end = screen.getAllByLabelText('Day-shift end')[0]
     fireEvent.change(start, { target: { value: '06:00' } })
-    act(() => {
+    await act(async () => {
       fireEvent.blur(start)
       fireEvent.change(end, { target: { value: '18:00' } })
     })

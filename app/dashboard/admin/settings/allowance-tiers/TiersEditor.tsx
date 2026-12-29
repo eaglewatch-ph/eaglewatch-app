@@ -1,10 +1,26 @@
 // app/dashboard/admin/settings/allowance-tiers/TiersEditor.tsx
 'use client'
 
-import { useState, useTransition } from 'react'
-import { saveTierVersion } from './actions'
+import { Fragment, useRef, useState, useTransition } from 'react'
+import { flushSync } from 'react-dom'
+import { OctagonAlert, X } from 'lucide-react'
+import { saveTierVersion, type SaveTierVersionInput } from './actions'
+import TierRowsTable from './TierRowsTable'
 import type { TierRow } from '@/lib/allowance/types'
+import {
+  TIER_FIELDS, checkTierDraft, tierChanges, tierVersionState,
+  type TierDraftRow, type TierValues,
+} from '@/lib/allowance/tier-draft'
+import ConfirmActionDialog from '@/components/ConfirmActionDialog'
+import { PhtDate } from '@/components/datetime/PhtDate'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Panel } from '@/components/ui/panel'
+import { StatusChip } from '@/components/ui/status-chip'
 import { TAP_MD, TAP_ICON_MD } from '@/lib/ui/tap-target'
+import { SOFT_DISABLED } from '@/lib/ui/soft-disabled'
 import { cn } from '@/lib/utils'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
@@ -22,55 +38,67 @@ interface Props {
   today: string
 }
 
-interface EditableRow { threshold: string; amount: string; per_guard_addl: string }
+const NEW_ROW: TierDraftRow = { threshold: '', amount: '', per_guard_addl: '100' }
+const HEADINGS = ['Guards (at least)', 'Amount (₱)', 'Extra per guard (₱)']
+const DATE_ID = 'tiers-start'
+const boxId = (i: number, key: string) => `tier-${i}-${key}`
 
-function toEditable(r: TierRow): EditableRow {
+function toEditable(r: TierRow): TierDraftRow {
   return { threshold: String(r.threshold), amount: String(r.amount), per_guard_addl: String(r.per_guard_addl) }
 }
 
 export default function TiersEditor({ current, currentVersion, canEdit = true, today }: Props) {
-  const [rows, setRows] = useState<EditableRow[]>(current.length ? current.map(toEditable) : [{ threshold: '', amount: '', per_guard_addl: '100' }])
-  // The version the draft rows were based on, pinned with them: a refresh brings a newer `currentVersion` prop but leaves the draft
-  // as it was, and the save's version check must compare against the version the draft started from, not the live prop.
-  const [draftVersion, setDraftVersion] = useState<number | null>(currentVersion)
+  const [rows, setRows] = useState<TierDraftRow[]>(current.length ? current.map(toEditable) : [NEW_ROW])
+  // What the draft rows were based on, pinned with them: a refresh brings newer props but leaves the draft as it was, so the
+  // save's version check, the date check and the list of changes must compare with where the draft started, not the live props.
+  const [base, setBase] = useState<{ version: number | null; start: string | null; rows: TierValues[] }>(
+    { version: currentVersion, start: current[0]?.effective_from ?? null, rows: current },
+  )
   const [effectiveFrom, setEffectiveFrom] = useState<string>(today)
+  const [showErrors, setShowErrors] = useState(false)
+  // The confirm dialog's content; kept after it closes so it does not empty while animating out.
+  const [plan, setPlan] = useState<SaveTierVersionInput | null>(null)
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  // Taken by the first confirm press, so a second one (a button still on screen while the dialog closes) sends nothing.
+  const unsent = useRef<SaveTierVersionInput | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [savedMsg, setSavedMsg] = useState<string | null>(null)
   const [isPending, startTransition] = useTransition()
   const safeRefresh = useSafeRefresh()
 
-  const updateRow = (i: number, k: keyof EditableRow, v: string) => {
+  const updateRow = (i: number, k: keyof TierDraftRow, v: string) => {
     setRows((rs) => rs.map((r, j) => (j === i ? { ...r, [k]: v } : r)))
   }
-  const addRow = () => setRows((rs) => [...rs, { threshold: '', amount: '', per_guard_addl: '100' }])
+  const addRow = () => setRows((rs) => [...rs, NEW_ROW])
   const removeRow = (i: number) => setRows((rs) => rs.filter((_, j) => j !== i))
 
+  const check = checkTierDraft({ rows, effectiveFrom, currentStart: base.start })
+
   const handleSave = () => {
+    if (isPending) return
     setError(null); setSavedMsg(null)
-    // A blank box must not become 0 (Number('') === 0): refuse it, and negative, repeated or backdated values, before calling the action.
-    const fields = rows.flatMap((r) => [r.threshold, r.amount, r.per_guard_addl])
-    if (fields.some((v) => v.trim() === '' || !Number.isFinite(Number(v)))) {
-      setError('Fill in every guard count, amount and per-guard amount with a number.'); return
+    if (!check.parsed) {
+      flushSync(() => setShowErrors(true)) // the message is under the box before focus reaches it
+      const badRow = check.rowErrors.findIndex((e) => Object.keys(e).length > 0)
+      const badField = TIER_FIELDS.find(({ key }) => check.rowErrors[badRow]?.[key])
+      const id = badField ? boxId(badRow, badField.key) : check.dateError ? DATE_ID : null
+      if (id) document.getElementById(id)?.focus()
+      return
     }
-    const parsed = rows.map((r) => ({
-      threshold: Number(r.threshold),
-      amount: Number(r.amount),
-      per_guard_addl: Number(r.per_guard_addl),
-    }))
-    if (parsed.some((p) => p.threshold < 0 || p.amount < 0 || p.per_guard_addl < 0)) {
-      setError('Guard counts and amounts cannot be negative.'); return
-    }
-    if (parsed.some((p) => !Number.isInteger(p.threshold))) {
-      setError('Guard counts must be whole numbers.'); return
-    }
-    if (new Set(parsed.map((p) => p.threshold)).size !== parsed.length) {
-      setError('Two tiers have the same guard count.'); return
-    }
-    if (!effectiveFrom) { setError('Choose the date the new tiers start.'); return }
-    const currentStart = current[0]?.effective_from
-    if (currentStart && effectiveFrom < currentStart) {
-      setError('The start date cannot be before the date the current tiers start.'); return
-    }
+    setShowErrors(false)
+    const next = { effectiveFrom, expectedVersion: base.version, rows: check.parsed }
+    unsent.current = next
+    setPlan(next)
+    setConfirmOpen(true)
+  }
+
+  const handleConfirm = () => {
+    const sent = unsent.current
+    if (!sent) return
+    unsent.current = null
+    // Closed at once, so the answer (refused, did not arrive, saved) shows on the page; focus returns to the Save button,
+    // which stays focusable (aria-disabled) while the save runs.
+    setConfirmOpen(false)
     // saveTierVersion no longer revalidatePath: this handler is the one repaint. The save is one database
     // transaction, but a rejection (the answer lost on the way back) can follow a
     // committed write: repaint on those paths too, or the page shows a stale current version (a returned error repaints probed, in the finally; a
@@ -78,13 +106,13 @@ export default function TiersEditor({ current, currentVersion, canEdit = true, t
     startTransition(async () => {
       let repaint = false
       try {
-        const result = await saveTierVersion({ effectiveFrom, expectedVersion: draftVersion, rows: parsed })
+        const result = await saveTierVersion(sent)
         noteServerReached() // the server answered: drop a stale connection toast; every path below repaints (an owed refresh included)
         if ('error' in result) { setError(result.error); repaint = true; return }
         setSavedMsg(`Saved as version ${result.data.version}.`)
         // This editor's own save: the draft now IS that version, so the next save builds on it. The rows already hold
         // the saved values; they are not rewritten, so an edit typed while the save was in flight survives.
-        setDraftVersion(result.data.version)
+        setBase({ version: result.data.version, start: sent.effectiveFrom, rows: sent.rows })
         await safeRefresh({ startTransition }) // awaited: the form stays locked until the refreshed page lands
       } catch (e) {
         if (isNextRedirect(e)) return
@@ -99,56 +127,148 @@ export default function TiersEditor({ current, currentVersion, canEdit = true, t
     })
   }
 
+  const start = current[0]?.effective_from
+  const scheduled = currentVersion !== null && start !== undefined
+    && tierVersionState({ effective_from: start, effective_to: null }, today) === 'scheduled'
+  const title = currentVersion === null ? 'No tiers yet' : (
+    <span className="flex flex-wrap items-center gap-2">
+      Version {currentVersion}
+      <StatusChip tone={scheduled ? 'info' : 'success'}>{scheduled ? 'Starts later' : 'In use'}</StatusChip>
+      {start && (
+        <span className="text-sm font-normal text-muted-foreground">
+          {scheduled ? 'from' : 'since'} <PhtDate ymd={start} />
+        </span>
+      )}
+    </span>
+  )
+  const extraNote = <p className="mt-2 text-xs text-muted-foreground">Extra per guard is kept for reference. No allowance adds it today.</p>
+
+  if (!canEdit) {
+    return (
+      <Panel title={title}>
+        {current.length > 0 && <><TierRowsTable rows={current} />{extraNote}</>}
+      </Panel>
+    )
+  }
+
+  const dateError = showErrors ? check.dateError : undefined
+  const changes = plan ? tierChanges(base.rows, plan.rows) : []
+
   return (
-    <section className="bg-white border border-gray-200 rounded-xl overflow-hidden mb-6">
-      <header className="px-4 py-3 bg-gray-50 border-b border-gray-200 flex items-center justify-between">
-        <div>
-          <h2 className="text-sm font-semibold text-gray-800">
-            {currentVersion === null ? 'No active tier version yet — create v1' : `Current version: v${currentVersion}`}
-          </h2>
-          <p className="text-xs text-gray-500 mt-0.5">Edit thresholds and amounts. Saving creates a new version with the chosen effective-from date.</p>
-        </div>
-      </header>
-
-      <div className="p-4">
-        {!canEdit && (
-          <div className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-            Read-only — only the SuperAdmin can edit the tier schedule.
-          </div>
-        )}
-        <fieldset disabled={!canEdit} className="contents">
-        <label className="text-xs font-semibold text-gray-700 block mb-1">Effective from</label>
-        <input type="date" value={effectiveFrom} onChange={(e) => setEffectiveFrom(e.target.value)}
-          className={cn(TAP_MD, 'text-base md:text-sm border border-gray-300 rounded px-2 py-1 mb-4')} />
-
-        <table className="w-full text-sm">
-          <thead className="bg-gray-50 text-xs uppercase text-gray-500">
-            <tr><th className="text-left px-3 py-2">Guards ≥</th><th className="text-right px-3 py-2">Amount</th><th className="text-right px-3 py-2">Per-guard add&apos;l</th><th className="w-10"></th></tr>
-          </thead>
-          <tbody className="divide-y divide-gray-100">
-            {rows.map((r, i) => (
-              <tr key={i}>
-                <td className="px-3 py-2"><input value={r.threshold} onChange={(e) => updateRow(i, 'threshold', e.target.value)} className={cn(TAP_MD, 'w-24 border rounded px-2 py-1 text-right')} /></td>
-                <td className="px-3 py-2"><input value={r.amount} onChange={(e) => updateRow(i, 'amount', e.target.value)} className={cn(TAP_MD, 'w-32 border rounded px-2 py-1 text-right')} /></td>
-                <td className="px-3 py-2"><input value={r.per_guard_addl} onChange={(e) => updateRow(i, 'per_guard_addl', e.target.value)} className={cn(TAP_MD, 'w-24 border rounded px-2 py-1 text-right')} /></td>
-                <td className="px-3 py-2"><button onClick={() => removeRow(i)} className={cn(TAP_ICON_MD, 'text-gray-400 hover:text-red-600')}>×</button></td>
-              </tr>
+    <Panel title={title}>
+      <table className="w-full max-w-2xl table-fixed text-sm">
+        <thead className="text-xs text-muted-foreground">
+          <tr>
+            {HEADINGS.map((h) => (
+              // Right padding = the box's own (border + px-2) plus the cell's, so the heading ends where the number does.
+              <th key={h} scope="col" className="pb-1 pl-1 pr-[13px] text-right align-bottom font-medium">{h}</th>
             ))}
-          </tbody>
-        </table>
+            <th className="w-11"><span className="sr-only">Remove</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r, i) => {
+            const errors = showErrors ? check.rowErrors[i] : {}
+            const messages = TIER_FIELDS.filter(({ key }) => errors[key])
+            return (
+              <Fragment key={i}>
+                <tr>
+                  {TIER_FIELDS.map(({ key, label }) => (
+                    <td key={key} className="px-1 py-1">
+                      <Input
+                        id={boxId(i, key)}
+                        aria-label={`${label} for tier ${i + 1}`}
+                        aria-invalid={errors[key] ? true : undefined}
+                        aria-describedby={errors[key] ? `${boxId(i, key)}-error` : undefined}
+                        inputMode={key === 'threshold' ? 'numeric' : 'decimal'}
+                        autoComplete="off"
+                        value={r[key]}
+                        onChange={(e) => updateRow(i, key, e.target.value)}
+                        className={cn(TAP_MD, 'px-2 text-right tabular-nums')}
+                      />
+                    </td>
+                  ))}
+                  <td className="py-1 text-right">
+                    <Button type="button" variant="ghost" size="icon" aria-label={`Remove tier ${i + 1}`} onClick={() => removeRow(i)} className={TAP_ICON_MD}>
+                      <X aria-hidden="true" />
+                    </Button>
+                  </td>
+                </tr>
+                {messages.length > 0 && (
+                  <tr>
+                    <td colSpan={4} className="px-1 pb-2 text-sm text-danger-fg">
+                      {messages.map(({ key }) => <p key={key} id={`${boxId(i, key)}-error`}>{errors[key]}</p>)}
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            )
+          })}
+        </tbody>
+      </table>
+      {extraNote}
+      {showErrors && check.formError && <p role="alert" className="mt-2 text-sm text-danger-fg">{check.formError}</p>}
 
-        <button onClick={addRow} className={cn(TAP_MD, 'text-sm text-blue-600 hover:text-blue-700 mt-2')}>+ Add tier</button>
+      <Button type="button" variant="outline" onClick={addRow} className={cn(TAP_MD, 'mt-3')}>Add tier</Button>
 
-        {error && <div className="mt-3 text-sm text-red-700 bg-red-50 border border-red-200 rounded px-3 py-2">{error}</div>}
-        {savedMsg && <div className="mt-3 text-sm text-green-700 bg-green-50 border border-green-200 rounded px-3 py-2">{savedMsg}</div>}
-
-        <div className="mt-4 flex justify-end gap-2">
-          <button onClick={handleSave} disabled={isPending} className={cn(TAP_MD, 'px-3 py-1.5 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:opacity-50')}>
-            {isPending ? 'Saving…' : 'Save as new version'}
-          </button>
-        </div>
-        </fieldset>
+      <div className="mt-4 space-y-1">
+        <Label htmlFor={DATE_ID}>Start date</Label>
+        <Input
+          id={DATE_ID}
+          type="date"
+          aria-invalid={dateError ? true : undefined}
+          aria-describedby={dateError ? `${DATE_ID}-error` : undefined}
+          value={effectiveFrom}
+          onChange={(e) => setEffectiveFrom(e.target.value)}
+          className={cn(TAP_MD, 'w-48')}
+        />
+        {dateError && <p id={`${DATE_ID}-error`} className="text-sm text-danger-fg">{dateError}</p>}
       </div>
-    </section>
+
+      {error && (
+        <Alert variant="destructive" className="mt-4">
+          <OctagonAlert aria-hidden="true" />
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
+      {savedMsg && <p role="status" className="mt-4 text-sm text-success-fg">{savedMsg}</p>}
+
+      <div className="mt-4 flex justify-end">
+        <Button type="button" onClick={handleSave} aria-disabled={isPending || undefined} className={cn(TAP_MD, isPending && SOFT_DISABLED)}>
+          {isPending ? 'Saving…' : 'Save as new version'}
+        </Button>
+      </div>
+
+      <ConfirmActionDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        title="Save these tiers as a new version?"
+        description={plan && (
+          <>
+            <span className="block">
+              They start on <PhtDate ymd={plan.effectiveFrom} />. A saved version cannot be edited or deleted, only replaced by a newer one.
+            </span>
+            {base.version !== null && plan.effectiveFrom === base.start && (
+              <span className="mt-2 block">Version {base.version} starts on the same day, so it will no longer be used on any date.</span>
+            )}
+            {plan.effectiveFrom < today && (
+              <span className="mt-2 block">This date has already passed, so allowances shown for dates since then will change.</span>
+            )}
+          </>
+        )}
+        confirmLabel="Save new version"
+        onConfirm={handleConfirm}
+      >
+        {changes.length > 0 ? (
+          <ul tabIndex={0} aria-label="Changes" className="max-h-[35vh] space-y-1 overflow-y-auto text-sm">
+            {changes.map((line) => <li key={line}>{line}</li>)}
+          </ul>
+        ) : (
+          <p className="text-sm">
+            The tiers are the same as version {base.version}.{plan?.effectiveFrom !== base.start && ' Only the start date changes.'}
+          </p>
+        )}
+      </ConfirmActionDialog>
+    </Panel>
   )
 }

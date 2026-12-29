@@ -2,9 +2,17 @@
 'use client'
 
 import { useState, useTransition } from 'react'
+import { flushSync } from 'react-dom'
+import { OctagonAlert } from 'lucide-react'
 import { saveSupportRates } from './actions'
 import { SUPPORT_POSITIONS } from '@/lib/allowance/types'
-import type { SupportRates } from '@/lib/allowance/support-rates'
+import { parseSupportRate, type SupportRates } from '@/lib/allowance/support-rates'
+import { tierPeso } from '@/lib/allowance/tier-draft'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Panel } from '@/components/ui/panel'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 import { useResetTimer } from '@/lib/hooks/use-reset-timer'
@@ -19,20 +27,38 @@ interface Props {
   canEdit?: boolean
 }
 
+const inputId = (position: string) => `support-rate-${position.replace(/\s+/g, '-')}`
+
+function shownRate(raw: string | undefined): string {
+  const rate = parseSupportRate(raw ?? '')
+  if (!rate.ok) return raw ?? ''
+  return rate.value === null ? 'Not set' : tierPeso(rate.value)
+}
+
 export default function SupportRatesEditor({ rates, canEdit = true }: Props) {
   const positions = [...SUPPORT_POSITIONS]
   const [draft, setDraft] = useState<Record<string, string>>(
     Object.fromEntries(positions.map((p) => [p, rates[p] ?? ''])),
   )
+  const [showErrors, setShowErrors] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [savedMsg, setSavedMsg] = useState<string | null>(null)
   const savedMsgTimer = useResetTimer()
   const [isPending, startTransition] = useTransition()
   const safeRefresh = useSafeRefresh()
 
+  const isBad = (p: string) => !parseSupportRate(draft[p] ?? '').ok
+
   const handleSave = () => {
     savedMsgTimer.cancel()
     setError(null); setSavedMsg(null)
+    const bad = positions.find(isBad)
+    if (bad) {
+      flushSync(() => setShowErrors(true))
+      document.getElementById(inputId(bad))?.focus()
+      return
+    }
+    setShowErrors(false)
     // saveSupportRates no longer revalidatePath: this handler is the one repaint. The action upserts
     // before it deletes cleared keys, so a returned error (or a rejection) can follow a committed
     // write: repaint on those paths too (a returned error repaints probed, in the finally; a REJECTION repaints probed, h34, with the unsaved-edits wording).
@@ -59,63 +85,63 @@ export default function SupportRatesEditor({ rates, canEdit = true }: Props) {
   }
 
   return (
-    <section className="mt-10">
-      <h2 className="text-base font-semibold text-gray-900 mb-1">Support role rates</h2>
-      <p className="text-sm text-gray-500 mb-4">
-        Support roles (Safety Marshal, CCTV) are <span className="font-medium">not tier-paid</span> — they
-        hold a fixed post, so there is no headcount to look up. Set the house rate here so the office
-        isn&apos;t retyping it at every detachment. A site that pays something different still overrides
-        it on that detachment&apos;s Allowance table, and the override always wins.
-        Leave a field blank to clear the default.
+    <Panel title="Support role rates">
+      <p className="mb-3 text-sm text-muted-foreground">
+        Safety Marshal and CCTV hold a fixed post, so they are not paid by tier. These are the usual amounts; a site&apos;s
+        own amount wins.{canEdit && ' Leave a box blank to clear it.'}
       </p>
 
-      <div className="border border-gray-200 rounded-lg overflow-hidden">
-        <table className="w-full text-sm">
-          <thead className="bg-gray-50">
-            <tr>
-              <th scope="col" className="text-left font-medium text-gray-600 px-4 py-2">Role</th>
-              <th scope="col" className="text-right font-medium text-gray-600 px-4 py-2 w-56">Default standard (₱)</th>
-            </tr>
-          </thead>
-          <tbody>
-            {positions.map((p) => (
-              <tr key={p} className="border-t border-gray-100">
-                <td className="px-4 py-2 text-gray-800">{p}</td>
-                <td className="px-4 py-2">
-                  <label htmlFor={`support-rate-${p}`} className="sr-only">Default standard allowance for {p}</label>
-                  <input
-                    id={`support-rate-${p}`}
+      {!canEdit ? (
+        <dl className="space-y-1 text-sm">
+          {positions.map((p) => (
+            <div key={p} className="flex flex-wrap gap-x-2">
+              <dt className="text-muted-foreground">{p}:</dt>
+              <dd className="min-w-0 break-words font-medium">{shownRate(rates[p])}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+            {positions.map((p) => {
+              const bad = showErrors && isBad(p)
+              return (
+                <div key={p} className="space-y-1 sm:w-56">
+                  <Label htmlFor={inputId(p)}>{p} (₱)</Label>
+                  <Input
+                    id={inputId(p)}
                     type="text"
                     inputMode="decimal"
                     autoComplete="off"
                     spellCheck={false}
-                    disabled={!canEdit || isPending}
+                    disabled={isPending}
+                    aria-invalid={bad || undefined}
+                    aria-describedby={bad ? `${inputId(p)}-error` : undefined}
                     value={draft[p] ?? ''}
                     onChange={(e) => setDraft((d) => ({ ...d, [p]: e.target.value }))}
                     placeholder="Not set"
-                    className={cn(TAP_MD, 'w-full text-right border border-gray-300 rounded px-2 py-1 text-base md:text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:bg-gray-50 disabled:text-gray-400')}
+                    className={cn(TAP_MD, 'text-right tabular-nums')}
                   />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+                  {bad && <p id={`${inputId(p)}-error`} className="text-sm text-danger-fg">Enter an amount, or leave blank to clear.</p>}
+                </div>
+              )
+            })}
+          </div>
 
-      {canEdit && (
-        <div className="mt-3 flex items-center gap-3">
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={isPending}
-            className={cn(TAP_MD, 'bg-blue-600 text-white text-sm font-medium px-4 py-2 rounded-md hover:bg-blue-700 disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500')}
-          >
-            {isPending ? 'Saving…' : 'Save rates'}
-          </button>
-          {savedMsg && <span role="status" aria-live="polite" className="text-sm text-green-600">{savedMsg}</span>}
-          {error && <span role="alert" className="text-sm text-red-600">{error}</span>}
-        </div>
+          {error && (
+            <Alert variant="destructive" className="mt-3">
+              <OctagonAlert aria-hidden="true" />
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <Button type="button" onClick={handleSave} disabled={isPending} className={TAP_MD}>
+              {isPending ? 'Saving…' : 'Save rates'}
+            </Button>
+            {savedMsg && <span role="status" aria-live="polite" className="text-sm text-success-fg">{savedMsg}</span>}
+          </div>
+        </>
       )}
-    </section>
+    </Panel>
   )
 }

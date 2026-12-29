@@ -2,6 +2,7 @@ import { describe, expect, it, vi, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import type { TierRow } from '@/lib/allowance/types'
 import TiersEditor from '../TiersEditor'
+import { dialog, dialogBtn, deferred } from '@/__tests__/helpers/confirm-dialog'
 
 const { save } = vi.hoisted(() => ({ save: vi.fn() }))
 vi.mock('../actions', () => ({ saveTierVersion: save }))
@@ -34,30 +35,74 @@ describe('TiersEditor', () => {
     const renderEditor = () => render(<TiersEditor current={current} currentVersion={3} today="2027-02-01" />)
     const save_ = () => fireEvent.click(screen.getByRole('button', { name: 'Save as new version' }))
 
+    const box = (name: string) => screen.getByRole('textbox', { name })
+    const nothingSent = () => {
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+      expect(save).not.toHaveBeenCalled()
+    }
+
     it('a blank amount is refused, not saved as 0', () => {
       renderEditor()
-      fireEvent.change(screen.getAllByRole('textbox')[1], { target: { value: '' } })
+      fireEvent.change(box('Amount for tier 1'), { target: { value: '' } })
       save_()
-      expect(screen.getByText(/Fill in every guard count/)).toBeInTheDocument()
-      expect(save).not.toHaveBeenCalled()
+      expect(box('Amount for tier 1')).toHaveAttribute('aria-invalid', 'true')
+      expect(box('Amount for tier 1')).toHaveAccessibleDescription('Amount: enter a number.')
+      expect(box('Amount for tier 1')).toHaveFocus()
+      expect(box('Amount for tier 2')).not.toHaveAttribute('aria-invalid')
+      nothingSent()
     })
 
     it('a negative amount, a repeated guard count and a date before the current start are refused', () => {
       renderEditor()
-      const boxes = screen.getAllByRole('textbox')
-      fireEvent.change(boxes[1], { target: { value: '-5' } })
+      fireEvent.change(box('Amount for tier 1'), { target: { value: '-5' } })
       save_()
       expect(screen.getByText(/cannot be negative/)).toBeInTheDocument()
-      fireEvent.change(boxes[1], { target: { value: '1000' } })
-      fireEvent.change(boxes[3], { target: { value: '5' } })
+      expect(box('Amount for tier 1')).toHaveAttribute('aria-invalid', 'true')
+      fireEvent.change(box('Amount for tier 1'), { target: { value: '1000' } })
+      fireEvent.change(box('Guards for tier 2'), { target: { value: '5' } })
       save_()
-      expect(screen.getByText(/same guard count/)).toBeInTheDocument()
-      fireEvent.change(boxes[3], { target: { value: '10' } })
-      fireEvent.change(document.querySelector('input[type="date"]') as HTMLInputElement, { target: { value: '2026-12-31' } })
+      expect(screen.getAllByText(/same guard count/)).toHaveLength(2)
+      expect(box('Guards for tier 1')).toHaveAttribute('aria-invalid', 'true')
+      expect(box('Guards for tier 2')).toHaveAttribute('aria-invalid', 'true')
+      fireEvent.change(box('Guards for tier 2'), { target: { value: '10' } })
+      const date = document.querySelector('input[type="date"]') as HTMLInputElement
+      fireEvent.change(date, { target: { value: '2026-12-31' } })
       save_()
       expect(screen.getByText(/before the date the current tiers start/)).toBeInTheDocument()
-      expect(save).not.toHaveBeenCalled()
+      expect(date).toHaveAttribute('aria-invalid', 'true')
+      nothingSent()
     })
+  })
+
+  // The failure caught: a saved version cannot be edited or removed, and one press saved it; a slip in an amount was then permanent.
+  it('saves only from the dialog, which lists what changes; Cancel saves nothing and a second press while saving sends nothing', async () => {
+    save.mockReset()
+    // Settled at the end: React entangles async transitions, so one left open holds every later save pending.
+    const answer = deferred<{ ok: true; data: { version: number } }>()
+    save.mockReturnValue(answer.promise)
+    const row = { version: 3, effective_from: '2027-01-01', effective_to: null, threshold: 5, amount: 1000, per_guard_addl: 100 }
+    render(<TiersEditor current={[row]} currentVersion={3} today="2027-02-01" />)
+    const saveBtn = () => screen.getByRole('button', { name: /Save as new version|Saving/ })
+    fireEvent.change(screen.getByRole('textbox', { name: 'Amount for tier 1' }), { target: { value: '1200.50' } })
+
+    fireEvent.click(saveBtn())
+    expect(await dialog()).toHaveTextContent('5 guards: ₱1,000 → ₱1,200.50')
+    expect(save).not.toHaveBeenCalled()
+    fireEvent.click(await dialogBtn('Cancel'))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(save).not.toHaveBeenCalled()
+
+    fireEvent.click(saveBtn())
+    fireEvent.click(await dialogBtn('Save new version'))
+    await waitFor(() => expect(saveBtn()).toHaveAttribute('aria-disabled', 'true'))
+    fireEvent.click(saveBtn())
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(save).toHaveBeenCalledWith({
+      effectiveFrom: '2027-02-01', expectedVersion: 3, rows: [{ threshold: 5, amount: 1200.5, per_guard_addl: 100 }],
+    })
+    answer.resolve({ ok: true, data: { version: 4 } })
+    await waitFor(() => expect(saveBtn()).not.toHaveAttribute('aria-disabled'))
   })
 
   // The failure caught: after a refused save the page refreshes and brings the newer version as a prop, while the editor keeps the old
@@ -70,10 +115,12 @@ describe('TiersEditor', () => {
     const { rerender } = render(<TiersEditor current={[tier(7, 5, 1000)]} currentVersion={7} today="2027-02-01" />)
     const saveBtn = () => screen.getByRole('button', { name: /Save as new version|Saving/ })
     fireEvent.click(saveBtn())
+    fireEvent.click(await dialogBtn('Save new version'))
     await waitFor(() => expect(screen.getByText(/changed since this page was opened/)).toBeInTheDocument())
-    await waitFor(() => expect(saveBtn()).toBeEnabled())
+    await waitFor(() => expect(saveBtn()).not.toHaveAttribute('aria-disabled'))
     rerender(<TiersEditor current={[tier(8, 5, 9999)]} currentVersion={8} today="2027-02-01" />)
     fireEvent.click(saveBtn())
+    fireEvent.click(await dialogBtn('Save new version'))
     await waitFor(() => expect(save).toHaveBeenCalledTimes(2))
     expect(save.mock.calls[1][0].expectedVersion).toBe(7)
   })

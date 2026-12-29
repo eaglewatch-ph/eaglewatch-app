@@ -5,10 +5,13 @@ import { getAdminAccess, canEditSettings } from '@/lib/admin-rbac/access'
 import TiersEditor from './TiersEditor'
 import TierVersionHistory from './TierVersionHistory'
 import SupportRatesEditor from './SupportRatesEditor'
-import { loadSupportRates } from '@/lib/allowance/support-rates-server'
+import { readSupportRates } from '@/lib/allowance/support-rates-server'
 import type { TierRow } from '@/lib/allowance/types'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
-import { loadFailedText } from '@/lib/ui/failure-text'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { PageHeading } from '@/components/ui/page-heading'
+import { DOCUMENT_PAGE } from '@/lib/ui/page-width'
+import { cn } from '@/lib/utils'
 import { fetchKeysetRows } from '@/lib/dashboard/fetch-keyset-rows'
 
 export const metadata = { title: 'Allowance Tiers' }
@@ -33,22 +36,13 @@ export default async function AllowanceTiersSettingsPage() {
       .from('allowance_tiers')
       .select('*'), { sort: { column: 'version', ascending: false }, tiebreak: 'threshold', tiebreakAscending: true, maxRows: MAX_TIER_ROWS })
       .then(({ rows }) => ({ data: rows, error: null }), (error: unknown) => ({ data: null, error })),
-    loadSupportRates(),
+    readSupportRates(),
   ])
 
-  // A failed read must not look like "No active tier version yet": the editor would offer v1 over the live schedule.
-  if (tiersError) {
-    console.error('[allowance-tiers] could not read the tiers', { error: tiersError })
-    return (
-      <div className="p-6 max-w-4xl">
-        <h1 className="text-xl font-bold text-foreground mb-1">Allowance Tiers</h1>
-        <div role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
-          {loadFailedText('the allowance tiers')}
-        </div>
-      </div>
-    )
-  }
+  // A read that did not load must not look like "No tiers yet": the editor would offer v1 over the live schedule.
+  if (tiersError) console.error('[allowance-tiers] could not read the tiers', { error: tiersError })
 
+  const today = getRequestTodayPHT()
   const allRows = (rows ?? []) as TierRow[]
   const currentVersion = allRows.find((r) => r.effective_to === null)?.version ?? null
   const current = currentVersion === null ? [] : allRows.filter((r) => r.version === currentVersion)
@@ -70,17 +64,25 @@ export default async function AllowanceTiersSettingsPage() {
     .sort((a, b) => b.version - a.version)
 
   return (
-    <div className="p-6 max-w-4xl">
-      <h1 className="text-xl font-bold text-gray-900 mb-1">Allowance Tiers</h1>
-      <p className="text-sm text-gray-500 mb-6">
-        Global tier schedule for Standard allowance. Promotion Orders and the
-        Allowance Review report read against the version active on their
-        as-of date.
-      </p>
+    <div className={cn(DOCUMENT_PAGE, 'py-6 space-y-6')}>
+      <PageHeading
+        title="Allowance tiers"
+        caption="The standard monthly allowance for each number of guards handled. Promotion Orders and the Supervisors allowance tab use the version in use on their date."
+      />
+      {!canEdit && (
+        <p className="text-sm text-muted-foreground">
+          You can view these settings. Only Super Admins and Department Managers can change them.
+        </p>
+      )}
 
-      <TiersEditor current={current} currentVersion={currentVersion} canEdit={canEdit} today={getRequestTodayPHT()} />
-      <SupportRatesEditor rates={supportRates} canEdit={canEdit} />
-      <TierVersionHistory versions={pastVersions} />
+      {tiersError
+        ? <LoadFailedAlert what="the allowance tiers" />
+        : <TiersEditor current={current} currentVersion={currentVersion} canEdit={canEdit} today={today} />}
+      {/* No editor over a read that did not load: its empty boxes would delete the rates on save. */}
+      {supportRates === null
+        ? <LoadFailedAlert what="the support role rates" />
+        : <SupportRatesEditor rates={supportRates} canEdit={canEdit} />}
+      {!tiersError && <TierVersionHistory versions={pastVersions} today={today} />}
     </div>
   )
 }

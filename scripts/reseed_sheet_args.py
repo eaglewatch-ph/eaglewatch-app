@@ -139,13 +139,28 @@ def held_back_path(report: Path, applied: bool) -> Path:
     return report.with_name(f"{report.stem}-held-back{'' if applied else '-dryrun'}.json")
 
 
-def write_held_back(report: Path, sheet: Path, applied: bool, rows: list) -> Path:
-    """Save the rows the import held back (#503), for the ship report. It carries names, so it lives beside the report."""
+class SheetChanged(Exception):
+    """The sheet on disk is no longer the file the rows were read from."""
+
+
+def sheet_digest(sheet: Path) -> str | None:
+    """sha256 of the sheet as it is on disk now; None when it cannot be read."""
+    try:
+        return hashlib.sha256(sheet.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def write_held_back(report: Path, sheet: Path, digest: str | None, applied: bool, rows: list) -> Path:
+    """Save the rows the import held back (#503), for the ship report. It carries names, so it lives beside the report.
+    `digest` is the sheet's sha256 from before its rows were read: SheetChanged, and no list, when the file is no longer that one."""
     out = held_back_path(report, applied)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.unlink(missing_ok=True)  # an older run's list must not outlive a write error; a planted link goes, not its target
-    out.write_text(json.dumps({"sheet": sheet.name, "sha256": hashlib.sha256(sheet.read_bytes()).hexdigest(),
-                               "applied": applied, "rows": rows}, ensure_ascii=False, indent=1), encoding="utf-8")
+    if sheet_digest(sheet) != digest:
+        raise SheetChanged("the sheet was replaced or removed during the run")
+    out.write_text(json.dumps({"sheet": sheet.name, "sha256": digest, "applied": applied, "rows": rows},
+                              ensure_ascii=False, indent=1), encoding="utf-8")
     return out
 
 

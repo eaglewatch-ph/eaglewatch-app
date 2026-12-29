@@ -54,7 +54,9 @@ as a WARNING line naming only the code). KEEP BOTH when editing this runner for 
 
 After the last chunk the rows the run held back are saved as JSON beside the round's report (`--report-dir`, default the sheet's folder;
 `<report>-held-back.json`, `-dryrun` for a dry run; it carries names), and gen_ship_report.py lists them from that file and refuses without
-it (#503). A save that does not work is printed and never stops the import. KEEP the write_held_back call when editing this runner for a new round.
+it (#503). A save that does not work is printed and never stops the import. The list belongs to this run and this sheet: an --apply removes the earlier
+apply list before the run opens (and does not start when it cannot), and no list is saved when the file on disk is no longer the one the rows were read
+from (`digest`). KEEP the removal, both sheet_digest reads and the write_held_back call when editing this runner for a new round.
 
 Since 20270216100100 an --apply does not start while the previous import run is unfinished or not ok: the database refuses, and the runner
 stops before any chunk with a message naming that run. After checking it, `--accept-run N` (apply only) names that run and the apply goes on.
@@ -85,7 +87,8 @@ from pathlib import Path
 _HERE_DIR = str(Path(__file__).resolve().parent)
 if _HERE_DIR not in sys.path:
     sys.path.insert(0, _HERE_DIR)
-from reseed_sheet_args import add_sheet_args, report_path, require_sheet, write_held_back  # noqa: E402  (--sheet / --report-dir; never in the repo)
+from reseed_sheet_args import (SheetChanged, add_sheet_args, held_back_path, report_path, require_sheet,  # noqa: E402
+                               sheet_digest, write_held_back)  # --sheet / --report-dir; never in the repo
 import reseed_import_run as import_run  # noqa: E402  (records the import run for the statistics)
 from reseed_round import live_import_day_problem, sheet_date  # noqa: E402  (the date a sheet's file name starts with; the live-import window check)
 
@@ -488,7 +491,12 @@ def main() -> int:
 
     dets = r.http_get_all(url, key, "detachments?select=id,name,status&order=id")
     resolver = r.DetachmentResolver(dets)
+    # Taken before the rows are parsed: the held-back list is saved only while the file on disk is still the one they came from (#503).
+    digest = sheet_digest(r.XLSX_PATH)
     raw_rows = r.load_rows(resolver)
+    if sheet_digest(r.XLSX_PATH) != digest:
+        print("REFUSED: the sheet was replaced or removed while it was being read; nothing was sent, run again", file=sys.stderr)
+        return 2
     # One employees read, taken BEFORE dedupe: the codes each employee holds (current or previous) decide whether a same-name group is
     # a reapplicant (merge) or namesakes (kept apart), and the same read feeds the codeless name preflight below. Paged through
     # http_get_all with a unique order: a short or reordered read would miss a holder and merge two employees' codes.
@@ -646,6 +654,16 @@ def main() -> int:
             print(f"REFUSED: {problem}", file=sys.stderr)
             return 2
 
+    # The earlier apply's list goes before anything is sent: one still there after this run would be read as this run's (#503).
+    if args.apply:
+        earlier = held_back_path(report_file, True)
+        try:
+            earlier.unlink(missing_ok=True)
+        except OSError as e:
+            print(f"REFUSED: cannot remove the earlier held-back list ({type(e).__name__}): {earlier} - nothing was imported; "
+                  "make it removable, then run again", file=sys.stderr)
+            return 2
+
     # Record the import run around the writes (Deployment Statistics, Rev 3 F2): opened before the
     # first chunk, closed after the stale-leave sweep (so its writes sit inside the run) even when a
     # chunk raises. A dry run never opens one. KEEP THIS WITH-BLOCK when editing this runner for a new round:
@@ -744,10 +762,11 @@ def main() -> int:
 
         # The ship report is written later, by gen_ship_report.py, and only this run knows what it held back (#503): names in the file, never here.
         try:
-            saved = write_held_back(report_file, r.XLSX_PATH, args.apply, name_code_conflicts)
+            saved = write_held_back(report_file, r.XLSX_PATH, digest, args.apply, name_code_conflicts)
             print(f"\nheld-back rows saved ({len(name_code_conflicts)}): {saved}")
-        except Exception as e:  # noqa: BLE001 - the chunks are already sent: report it, never fail the import; only the type is printed
-            print(f"\n⚠ HELD-BACK LIST NOT SAVED ({type(e).__name__}): gen_ship_report.py will refuse until an --apply of this sheet saves it")
+        except Exception as e:  # noqa: BLE001 - the chunks are already sent: report it, never stop the import; only our own words or the type are printed
+            why = str(e) if isinstance(e, SheetChanged) else type(e).__name__
+            print(f"\n⚠ HELD-BACK LIST NOT SAVED ({why}): gen_ship_report.py will refuse until an --apply of this sheet saves it")
 
         print("\n=== MATCH CASCADE ===")
         for k in ("direct", "prev_code", "name", "inserted"):

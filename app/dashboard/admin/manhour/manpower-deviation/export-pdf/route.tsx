@@ -11,7 +11,7 @@ import { loadManhourDeviationData } from '@/app/dashboard/reports/securityassist
 import { ManhourDeviationPdf } from '@/lib/dashboard/export/pdf/ManhourDeviationPdf'
 import { pdfErrorResponse } from '@/lib/pdf/error-response'
 import { effectiveAuthHrs } from '@/lib/deviations/home-summary'
-import { todayPHT } from '@/lib/datetime/pht'
+import { formatDatePHT, todayPHT } from '@/lib/datetime/pht'
 
 export const runtime = 'nodejs'
 
@@ -67,6 +67,9 @@ async function handleGET(req: Request) {
       actual,
       deviation,
       pct,
+      noRecord: round((b.dsGap?.noRecordHrs ?? 0) + (b.nsGap?.noRecordHrs ?? 0)),
+      short:    round((b.dsGap?.shortHrs ?? 0) + (b.nsGap?.shortHrs ?? 0)),
+      extra:    round((b.dsGap?.extraHrs ?? 0) + (b.nsGap?.extraHrs ?? 0)),
       drift: b.driftStatus === 'drift',
     }
   })
@@ -86,6 +89,8 @@ async function handleGET(req: Request) {
       rows={rows}
       generatedAt={generatedAt}
       periodNote={periodNote}
+      countedThroughNote={result.countedThrough && result.countedThrough !== result.periodEnd ? formatDatePHT(result.countedThrough) : undefined}
+      nothingCounted={result.countedThrough === null}
     />
   )
 

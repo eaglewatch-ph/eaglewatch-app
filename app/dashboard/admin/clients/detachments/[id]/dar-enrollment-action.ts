@@ -7,6 +7,26 @@ import { getAdminContext } from '@/lib/auth';
 import { requireSectionEdit } from '@/lib/admin-rbac/require';
 import { logAuditEvent, AUDIT_ACTIONS } from '@/lib/audit-log';
 import { revalidatePath } from 'next/cache';
+import { selectAllInChunks } from '@/lib/supabase/chunked-in';
+
+// DAR on makes the DAR the only writer of payroll hours from that day: with no active post, nobody can file it.
+const NO_ACTIVE_POSTS_TEXT = 'This site has no active posts yet. Add its posts first, then turn DAR on.';
+const POSTS_UNREADABLE_TEXT = "Could not check this site's posts. Try again.";
+
+/** The sentence to refuse with, or null when the site has an active post. A failed count refuses. */
+async function activePostsRefusal(client: unknown, detachmentId: string): Promise<string | null> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { count, error } = await (client as any)
+    .from('detachment_posts')
+    .select('id', { count: 'exact', head: true })
+    .eq('detachment_id', detachmentId)
+    .eq('is_active', true);
+  if (error || typeof count !== 'number') {
+    console.error('activePostsRefusal: post count failed', error);
+    return POSTS_UNREADABLE_TEXT;
+  }
+  return count === 0 ? NO_ACTIVE_POSTS_TEXT : null;
+}
 
 export async function toggleDarEnrollment(
   detachmentId: string,
@@ -20,6 +40,11 @@ export async function toggleDarEnrollment(
     const gate = await requireSectionEdit('clients');
     if (!gate.ok) return { error: gate.error };
     const supabase = await createClient();
+
+    if (nextValue) {
+      const refusal = await activePostsRefusal(supabase, detachmentId);
+      if (refusal) return { error: refusal };
+    }
 
     const patch = nextValue
       ? { is_dar_enabled: true,  dar_enabled_at: new Date().toISOString(), dar_enabled_by_user_id: userId }
@@ -159,6 +184,10 @@ export async function setDarOwnsHoursFrom(
     if (date !== null && previous !== null && previous <= today) {
       return { error: 'Stop the current DAR hours period first.' };
     }
+    if (date !== null) {
+      const refusal = await activePostsRefusal(admin, detachmentId);
+      if (refusal) return { error: refusal };
+    }
 
     // A new start of today collides with a history row that already covers today (stopped
     // earlier today). Whether today is still owned is decided in SQL, never from the column.
@@ -233,11 +262,11 @@ function isRealIsoDate(s: string): boolean {
 // restamping an enrolled row with "now" would silently erase its history. `count` is the number
 // of rows this call actually changed; `already` the number that were already in the target state
 // (enrolled when enrolling, not enrolled when un-enrolling) — the caller can tell "already" apart
-// from "skipped by RLS".
+// from "skipped by RLS". `noPosts` is the number left un-enrolled because they have no active post.
 export async function toggleDarEnrollmentBulk(
   detachmentIds: string[],
   nextValue: boolean,
-): Promise<{ ok: true; count: number; already: number } | { error: string }> {
+): Promise<{ ok: true; count: number; already: number; noPosts: number } | { error: string }> {
   try {
     const { userId } = await getAdminContext();
     const gate = await requireSectionEdit('clients');
@@ -271,7 +300,30 @@ export async function toggleDarEnrollmentBulk(
       toChange = detachmentIds.filter(id => !enrolledIds.has(id));
       if (toChange.length === 0) {
         revalidatePath('/dashboard/admin/manhour/dar');
-        return { ok: true, count: 0, already };
+        return { ok: true, count: 0, already, noPosts: 0 };
+      }
+    }
+
+    let noPosts = 0;
+    if (nextValue) {
+      // Paged: 100 sites can hold far more than 1,000 posts, and a capped read would skip sites that have them.
+      let withPosts: Set<string>;
+      try {
+        const posts = await selectAllInChunks<{ detachment_id: string }>(toChange, (chunk) =>
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          (supabase as any).from('detachment_posts').select('id, detachment_id').in('detachment_id', chunk).eq('is_active', true),
+        );
+        withPosts = new Set(posts.map(p => p.detachment_id));
+      } catch (e) {
+        console.error('toggleDarEnrollmentBulk: post lookup failed', e);
+        return { error: POSTS_UNREADABLE_TEXT };
+      }
+      const eligible = toChange.filter(id => withPosts.has(id));
+      noPosts = toChange.length - eligible.length;
+      toChange = eligible;
+      if (toChange.length === 0) {
+        revalidatePath('/dashboard/admin/manhour/dar');
+        return { ok: true, count: 0, already, noPosts };
       }
     }
 
@@ -298,7 +350,7 @@ export async function toggleDarEnrollmentBulk(
     }
 
     revalidatePath('/dashboard/admin/manhour/dar');
-    return { ok: true, count: changedIds.length, already };
+    return { ok: true, count: changedIds.length, already, noPosts };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   } catch (e: any) {
     if (e?.digest?.startsWith('NEXT_REDIRECT')) throw e;

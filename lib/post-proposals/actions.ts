@@ -519,6 +519,10 @@ export async function approveProposal(proposalId: string, opts: { enableDar: boo
         const extra = issues.length > 1 ? ` (+${issues.length - 1} more issue${issues.length > 2 ? 's' : ''})` : ''
         return { ok: false, error: `Cannot approve: ${issues[0].message}${extra}` }
       }
+      // DAR on with no post to file it against leaves nobody able to enter the site's hours.
+      if (opts.enableDar && !applyItemsToPosts((liveRows ?? []) as LivePost[], items).some(p => p.is_active)) {
+        return { ok: false, error: "After this request the site would have no active posts, so DAR cannot be turned on. Untick 'Enable DAR' first." }
+      }
     }
 
     const { data: postIds, error } = await admin.rpc('apply_post_proposal', {

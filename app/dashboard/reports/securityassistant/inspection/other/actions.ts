@@ -1,5 +1,6 @@
 'use server'
 
+import { photoAlreadyUsed } from '@/lib/storage/media-duplicates'
 import { retiredRefMessage } from '@/lib/storage/retired-ref-error'
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
@@ -101,9 +102,10 @@ export async function submitSAOtherActivity(
   // A failed probe is not a refusal: this is a backstop, so it fails open.
   const photoUrl: string | null = (fd.get('photo_url') as string)?.trim() || null
   if (photoUrl) {
-    const { data: usedPhoto } = await (supabase as any)
-      .from('sa_other_activities').select('id').eq('sa_id', saId).eq('photo_url', photoUrl).limit(1)
-    if (usedPhoto?.length) return { error: PHOTO_REUSED_ERROR }
+    const usedPhoto = await photoAlreadyUsed(photoUrl, (pattern, from, to) => (supabase as any)
+      .from('sa_other_activities').select('id, photo_url').eq('sa_id', saId).like('photo_url', pattern)
+      .order('id', { ascending: true }).range(from, to))
+    if (usedPhoto) return { error: PHOTO_REUSED_ERROR }
   }
 
   // Rate limit: 75/hr per SA, sharing the inspection bucket — this is the same

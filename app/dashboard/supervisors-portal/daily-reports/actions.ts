@@ -1,5 +1,6 @@
 'use server'
 
+import { isCanonicalMediaLink, parseMediaRef } from '@/lib/storage/media-ref'
 import { retiredRefMessage } from '@/lib/storage/retired-ref-error'
 import { safeExtension } from '@/lib/storage/safe-extension'
 import { createClient } from '@/lib/supabase/server'
@@ -190,7 +191,7 @@ export async function submitAugmentationReport(formData: FormData) {
     // Browser-direct uploads hand us the url, so it is client input: keep only
     // objects on our own Storage. An admin's evidence-PDF export later fetches
     // these server-side (lib/ddo/pdf/images.ts) — anything else would be SSRF.
-    try { const arr = JSON.parse(photoUrlsJson); if (Array.isArray(arr)) photoUrls = arr.filter((s: unknown): s is string => typeof s === 'string' && isOwnStorageUrl(s)) } catch { /* fall through */ }
+    try { const arr = JSON.parse(photoUrlsJson); if (Array.isArray(arr)) photoUrls = arr.filter((s: unknown): s is string => typeof s === 'string' && ((isOwnStorageUrl(s) && s.includes('/object/public/') && parseMediaRef(s) !== null) || isCanonicalMediaLink(s))) } catch { /* fall through */ }
   }
   if (photoUrls.length === 0) photoUrls = await uploadPhotos(supabase, user.id, photos)
 

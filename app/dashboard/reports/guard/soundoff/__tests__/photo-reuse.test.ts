@@ -46,7 +46,7 @@ const PHOTO = 'https://x.supabase.co/storage/v1/object/public/photos/guard-sound
 function setup(photoReuseRow: unknown, withSubmissionId = false, replay: unknown = null) {
   const selects: unknown[] = []
   if (withSubmissionId) selects.push({ data: replay })
-  selects.push({ data: null }, ...NO_OTHER_STORE_READS, { data: photoReuseRow })
+  selects.push({ data: null }, ...NO_OTHER_STORE_READS, { data: photoReuseRow ? [{ ...(photoReuseRow as object), photo_url: PHOTO }] : [] })
   const tables: Record<string, TableScript> = {
     employees: { select: { data: [{ id: 'g1', store_id: 's1', detachment_id: 'd1' }] } },
     detachments: { select: { data: { status: 'active' } } },
@@ -81,7 +81,7 @@ describe('submitGuardSoundoff — reused photo', () => {
     expect(await submitGuardSoundoff({}, form('start'))).toEqual({ ok: true })
     const f = lastSelect().filters
     expect(f).toContainEqual(['eq', 'guard_id', 'g1'])
-    expect(f).toContainEqual(['eq', 'photo_url', PHOTO])
+    expect(f).toContainEqual(['like', 'photo_url', '%a.jpg'])
     expect(f).toContainEqual(['is', 'deleted_at', null])
     const gt = f.find((x) => x[0] === 'gt' && x[1] === 'submitted_at')!
     const cutoff = Date.parse(gt[2] as string)
@@ -97,7 +97,7 @@ describe('submitGuardSoundoff — reused photo', () => {
         employees: { select: { data: [{ id: 'g1', store_id: 's1', detachment_id: 'd1' }] } },
         detachments: { select: { data: { status: 'active' } } },
         // duplicate check, one-store reads, photo-reuse lookup (the open Start is the my_open_start rpc)
-        guard_soundoffs: { select: [{ data: null }, ...NO_OTHER_STORE_READS, { data: { id: 'old-1' } }], insert: { data: { id: 'n' }, error: null } },
+        guard_soundoffs: { select: [{ data: null }, ...NO_OTHER_STORE_READS, { data: [{ id: 'old-1', photo_url: PHOTO }] }], insert: { data: { id: 'n' }, error: null } },
       },
       rpc: { my_open_start: { data: [start] } },
     })
@@ -124,7 +124,7 @@ describe('submitGuardSoundoff — reused photo', () => {
       tables: {
         employees: { select: { data: [{ id: 'g1', store_id: 's1', detachment_id: 'd1' }] } },
         detachments: { select: { data: { status: 'active' } } },
-        guard_soundoffs: { select: [{ data: [] }, { data: null }, ...NO_OTHER_STORE_READS, { data: { id: 'old-1' } }], insert: { data: { id: 'n' }, error: null } },
+        guard_soundoffs: { select: [{ data: [] }, { data: null }, ...NO_OTHER_STORE_READS, { data: [{ id: 'old-1', photo_url: PHOTO }] }], insert: { data: { id: 'n' }, error: null } },
       },
     })
     expect(await submitGuardSoundoff({}, form('day_off'))).toEqual({ ok: true })

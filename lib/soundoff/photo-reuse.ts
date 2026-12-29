@@ -6,6 +6,7 @@
 // Start's. Both rows of the pair are flagged: the card can't tell which was
 // the original, only that the photo appears on more than one sound-off.
 
+import { sameMediaKey } from '@/lib/storage/media-ref'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 
 export type PhotoRow = { id: string; guard_id: string; photo_url: string | null }
@@ -27,7 +28,7 @@ export function findReusedPhotoSoundoffIds(
   const idsByGuardPhoto = new Map<string, Set<string>>()
   for (const r of liveRows) {
     if (!r.photo_url) continue
-    const key = `${r.guard_id}\u0000${r.photo_url}`
+    const key = `${r.guard_id}\u0000${sameMediaKey(r.photo_url)}`
     let ids = idsByGuardPhoto.get(key)
     if (!ids) idsByGuardPhoto.set(key, (ids = new Set()))
     ids.add(r.id)
@@ -35,7 +36,7 @@ export function findReusedPhotoSoundoffIds(
   const out = new Set<string>()
   for (const d of displayed) {
     if (!d.photo_url) continue
-    const ids = idsByGuardPhoto.get(`${d.guard_id}\u0000${d.photo_url}`)
+    const ids = idsByGuardPhoto.get(`${d.guard_id}\u0000${sameMediaKey(d.photo_url)}`)
     if (!ids) continue
     for (const id of ids) {
       if (id !== d.id) { out.add(d.id); break }

@@ -25,8 +25,9 @@ const stream = vi.hoisted(() => ({ wait: null as Promise<void> | null }))
 vi.mock('@/lib/ui/stream-settled', () => ({ whenStreamSettled: () => stream.wait ?? Promise.resolve() }))
 
 const fetchCandidates = vi.hoisted(() => vi.fn())
+const sendInvites = vi.hoisted(() => vi.fn())
 vi.mock('../bulk-invite-actions', () => ({
-  sendBulkTrainingInvites: vi.fn(),
+  sendBulkTrainingInvites: sendInvites,
   fetchBulkInviteCandidates: fetchCandidates,
 }))
 
@@ -112,5 +113,103 @@ describe('<BulkInviteDialog> ?invite= deferral', () => {
     await act(async () => { release() })
     expect(fetchCandidates).not.toHaveBeenCalled()
     expect(pressed('assigned_track')).toBe(true)
+  })
+})
+
+const guard = (employeeId: string, fullName: string) => ({
+  employeeId, fullName, guardCode: null, status: 'on_duty', email: `${employeeId}@example.test`,
+  detachmentName: null, clientName: null, positions: [], trackNames: [],
+})
+const oldList = { ...initial, candidates: [guard('g1', 'Sample Guard One')] }
+const click = async (name: RegExp | string) => {
+  fireEvent.click(screen.getByRole('button', { name }))
+  await tick()
+}
+const tickGuard = (name: string) => fireEvent.click(screen.getByRole('checkbox', { name: `Select ${name}` }))
+
+describe('<BulkInviteDialog> a list that did not load', () => {
+  beforeEach(() => { nav.search = '' })
+
+  it('after a send whose reload does not load, the old list is not offered again until Retry loads', async () => {
+    sendInvites.mockResolvedValue({ ok: true, results: [{ employeeId: 'g1', email: 'g1@example.test', ok: true }] })
+    fetchCandidates.mockResolvedValueOnce({ ok: false, error: 'nope' })
+    render(<BulkInviteDialog initial={oldList} />)
+    await click(/bulk invite/i)
+    tickGuard('Sample Guard One')
+    await click('Send 1 invite')
+    await click('Done')
+    await click(/bulk invite/i)
+
+    expect(screen.getByRole('alert')).toHaveTextContent("Couldn't load the people to invite.")
+    expect(screen.queryByRole('checkbox', { name: 'Select Sample Guard One' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Send \d/ })).toBeDisabled()
+
+    fetchCandidates.mockResolvedValueOnce({
+      ok: true, data: { ...initial, candidates: [guard('g2', 'Sample Guard Two')] },
+    })
+    await click('Retry')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Select Sample Guard Two' })).toBeInTheDocument()
+  })
+
+  it('a cohort switch that rejects says so and cannot send from the group left on screen', async () => {
+    fetchCandidates.mockRejectedValueOnce(new Error('network down'))
+    render(<BulkInviteDialog initial={oldList} />)
+    await click(/bulk invite/i)
+    tickGuard('Sample Guard One')
+    await click(new RegExp(BULK_INVITE_COHORT_LABELS.in_process))
+
+    expect(screen.getByRole('alert')).toHaveTextContent("Couldn't load the people to invite.")
+    expect(screen.getByRole('button', { name: /^Send \d/ })).toBeDisabled()
+    expect(screen.queryByText(/network down/)).not.toBeInTheDocument()
+  })
+})
+
+describe('<BulkInviteDialog> a list that is not current', () => {
+  beforeEach(() => {
+    nav.search = ''
+    sendInvites.mockReset()
+    sendInvites.mockResolvedValue({ ok: true, results: [{ employeeId: 'g1', email: 'g1@example.test', ok: true }] })
+  })
+  const send = () => screen.getByRole('button', { name: /^Send \d/ })
+
+  it('cannot send the old selection while a picked group is still loading', async () => {
+    let land!: (r: unknown) => void
+    fetchCandidates.mockReturnValueOnce(new Promise((r) => { land = r }))
+    render(<BulkInviteDialog initial={oldList} />)
+    await click(/bulk invite/i)
+    tickGuard('Sample Guard One')
+    expect(send()).toBeEnabled()
+    await click(new RegExp(BULK_INVITE_COHORT_LABELS.in_process))
+
+    expect(screen.getByText('Loading…')).toBeInTheDocument()
+    expect(send()).toBeDisabled()
+    // A transition left open would hold back every later test's updates.
+    await act(async () => { land({ ok: false, error: 'nope' }) })
+  })
+
+  it('cannot send the old selection while a deep-linked group waits for the page', async () => {
+    const view = render(<BulkInviteDialog initial={oldList} />)
+    await click(/bulk invite/i)
+    tickGuard('Sample Guard One')
+    nav.search = 'invite=in_process'
+    view.rerender(<BulkInviteDialog initial={oldList} />)
+    await tick()
+
+    expect(screen.getByText('Loading…')).toBeInTheDocument()
+    expect(send()).toBeDisabled()
+  })
+
+  it('closing the results with the X reloads the list, so the invited guard is not offered again', async () => {
+    render(<BulkInviteDialog initial={oldList} />)
+    await click(/bulk invite/i)
+    tickGuard('Sample Guard One')
+    await click('Send 1 invite')
+    await click(/close/i)
+    await click(/bulk invite/i)
+
+    expect(fetchCandidates.mock.calls).toEqual([['assigned_track']])
+    expect(screen.queryByRole('checkbox', { name: 'Select Sample Guard One' })).not.toBeInTheDocument()
+    expect(screen.getByText(/Nobody in this cohort/)).toBeInTheDocument()
   })
 })

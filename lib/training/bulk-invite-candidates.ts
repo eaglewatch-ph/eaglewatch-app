@@ -1,6 +1,6 @@
 import 'server-only'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { selectInChunks } from '@/lib/supabase/chunked-in'
+import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 import { EMPLOYEE_IN_PROCESS_STATUSES } from '@/lib/employee-statuses'
 import { loadTargetingUniverse, type TargetingEmployee } from '@/lib/training/targeting-bulk'
 import {
@@ -71,14 +71,15 @@ export async function getBulkInviteCandidates(
   if (ids.length === 0) return { cohort, candidates: [], counts }
 
   const nowIso = new Date().toISOString()
-  const inv = await selectInChunks<any>(ids, (chunk) =>
+  // A lost read throws: read as "no live invites" it would list already-invited people again.
+  const inv = await selectAllInChunks<any>(ids, (chunk) =>
     (admin as any)
       .from('training_invites')
       .select('employee_id, consumed_at, expires_at')
       .in('employee_id', chunk),
   )
   const liveInvited = new Set<string>(
-    (inv ?? [])
+    inv
       .filter((r: any) => !r.consumed_at && r.expires_at > nowIso)
       .map((r: any) => r.employee_id as string),
   )

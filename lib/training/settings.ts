@@ -70,11 +70,22 @@ export function parseTrainingSettings(rows: { key: string; value: string }[]): T
   }
 }
 
+const readSettingRows = (sb: any) => sb
+  .from('app_settings')
+  .select('key,value')
+  .in('key', ['training.stuck_threshold_days', 'training.soft_deadline_days', 'training.gate_mode', 'training.refresher_sweep_max_per_run', 'training.stuck_sweep_max_per_run', 'training.refresher_due_soon_days', 'training.retro_enforcement_mode', 'training.retro_grace_days', 'training.retro_enforcement_scheduled_hard_at'])
+
+/** A read that does not load falls back to the defaults: right for the gate and the sweeps. */
 export async function getTrainingDashboardSettings(sb: any): Promise<TrainingDashboardSettings> {
-  const { data } = await sb
-    .from('app_settings')
-    .select('key,value')
-    .in('key', ['training.stuck_threshold_days', 'training.soft_deadline_days', 'training.gate_mode', 'training.refresher_sweep_max_per_run', 'training.stuck_sweep_max_per_run', 'training.refresher_due_soon_days', 'training.retro_enforcement_mode', 'training.retro_grace_days', 'training.retro_enforcement_scheduled_hard_at'])
+  const { data } = await readSettingRows(sb)
+  return parseTrainingSettings((data ?? []) as { key: string; value: string }[])
+}
+
+/** For a screen that reports states: a read that does not load THROWS, because the default 7 / 14 days would show wrong Overdue rows. */
+export async function getTrainingDashboardSettingsStrict(sb: any): Promise<TrainingDashboardSettings> {
+  const { data, error, status } = await readSettingRows(sb)
+  // An error-less status 0 reply is a network failure, not an empty table.
+  if (error || status === 0) throw new Error('The training settings did not load', { cause: error })
   return parseTrainingSettings((data ?? []) as { key: string; value: string }[])
 }
 

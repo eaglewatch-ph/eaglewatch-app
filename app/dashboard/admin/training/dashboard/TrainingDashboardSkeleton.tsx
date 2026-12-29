@@ -11,27 +11,37 @@
 //
 // Presentational only — no hooks, no client boundary needed.
 
-export default function TrainingDashboardSkeleton({ showChips = true }: { showChips?: boolean }) {
+export default function TrainingDashboardSkeleton({ showChips = true, showHeading = false }: {
+  showChips?: boolean
+  /** The pages that have a page heading. */
+  showHeading?: boolean
+}) {
   return (
     <div role="status" aria-label="Loading training dashboard" className="animate-pulse">
       <div aria-hidden="true" className="space-y-4">
+        {showHeading && (
+          <div className="space-y-2">
+            <div className="h-7 w-64 max-w-full rounded bg-muted" />
+            <div className="h-4 w-40 rounded bg-muted" />
+          </div>
+        )}
         {/* KPI metric strip */}
         <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
           {Array.from({ length: 5 }).map((_, i) => (
-            <div key={i} className="rounded-lg border border-slate-200 bg-white p-3 space-y-2">
-              <div className="h-3 w-16 rounded bg-slate-100" />
-              <div className="h-6 w-12 rounded bg-slate-200" />
+            <div key={i} className="rounded-lg border bg-card p-3 space-y-2">
+              <div className="h-3 w-16 rounded bg-muted" />
+              <div className="h-6 w-12 rounded bg-muted" />
             </div>
           ))}
         </div>
 
         {/* "Pending by module" chip card */}
         {showChips && (
-          <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-3">
-            <div className="h-3 w-32 rounded bg-slate-100" />
+          <div className="rounded-lg border bg-card p-3 space-y-3">
+            <div className="h-3 w-32 rounded bg-muted" />
             <div className="flex flex-wrap gap-2">
               {Array.from({ length: 8 }).map((_, i) => (
-                <div key={i} className="h-8 w-24 rounded-full bg-slate-100" />
+                <div key={i} className="h-8 w-24 rounded-full bg-muted" />
               ))}
             </div>
           </div>
@@ -39,16 +49,16 @@ export default function TrainingDashboardSkeleton({ showChips = true }: { showCh
 
         {/* Filter bar */}
         <div className="flex items-center justify-end gap-2">
-          <div className="h-8 w-24 rounded bg-slate-100" />
-          <div className="h-8 w-20 rounded bg-slate-100" />
+          <div className="h-8 w-24 rounded bg-muted" />
+          <div className="h-8 w-20 rounded bg-muted" />
         </div>
 
         {/* Per-status sections */}
         {Array.from({ length: 2 }).map((_, s) => (
-          <div key={s} className="rounded-lg border border-slate-200 bg-white p-3 space-y-2">
-            <div className="h-4 w-40 rounded bg-slate-200" />
+          <div key={s} className="rounded-lg border bg-card p-3 space-y-2">
+            <div className="h-4 w-40 rounded bg-muted" />
             {Array.from({ length: 5 }).map((_, r) => (
-              <div key={r} className="h-10 w-full rounded bg-slate-100" />
+              <div key={r} className="h-10 w-full rounded bg-muted" />
             ))}
           </div>
         ))}

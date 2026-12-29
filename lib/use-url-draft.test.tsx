@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { renderHook, act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { LinkTabs } from '@/components/ui/link-tabs'
+import PermanentOutBookmarkNotice from '@/app/dashboard/admin/human-resources/PermanentOutBookmarkNotice'
 import { onRouterTransitionStart } from '@/instrumentation-client'
 import { useUrlDraft, flushPendingUrlDrafts } from './use-url-draft'
 
@@ -201,6 +202,22 @@ describe('useUrlDraft', () => {
 
     expect(onCommit).toHaveBeenCalledTimes(writes)
     expect(result.current.draft).toBe(box)
+    window.history.replaceState(null, '', '/')
+  })
+
+  // The roster's notice opens a tab without LinkTabs: the late search wrote the roster view back over it.
+  it('the Permanent Out notice link drops a waiting search', async () => {
+    window.history.replaceState(null, '', '/list?status=resigned')
+    const onCommit = vi.fn()
+    const { result } = renderHook(() => useUrlDraft('', onCommit, { debounceMs: 300 }))
+    render(<PermanentOutBookmarkNotice status="resigned" permanentOutHref="/list?view=permanent_out" />)
+
+    await act(async () => { result.current.setDraft('ana') })
+    await act(async () => { fireEvent.click(screen.getByRole('link', { name: /Permanent Out tab/ })) })
+    await act(async () => { vi.advanceTimersByTime(1000) })
+
+    expect(onCommit).not.toHaveBeenCalled()
+    expect(result.current.draft).toBe('')
     window.history.replaceState(null, '', '/')
   })
 })

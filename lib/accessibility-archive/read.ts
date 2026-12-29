@@ -8,6 +8,7 @@
 // and the pages render "—" for a missing one. A failed read is UNKNOWN, never "no reports": the list returns
 // { rows: [], error: true } and the detail throws, so the page can show the fixed retry sentence instead of an empty
 // table or a 404.
+import { isAppMediaRef, photoHref } from '@/lib/storage/media-href'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { readFailed } from '@/lib/sa-payroll/read-failed'
 import { isUuid } from '@/lib/uuid'
@@ -31,7 +32,7 @@ export type AccessibilityDetail = AccessibilityRow & {
   observations: string | null
   recommendations: string | null
   reviewerNotes: string | null
-  /** Only an http(s) URL; anything else is dropped. */
+  /** An http(s) link or the app's own photo link; anything else is dropped. */
   photoUrl: string | null
 }
 
@@ -79,7 +80,7 @@ export function toAccessibilityDetail(raw: Raw): AccessibilityDetail {
     observations: text(raw.observations),
     recommendations: text(raw.recommendations),
     reviewerNotes: text(raw.reviewer_notes),
-    photoUrl: photo && /^https?:\/\//i.test(photo) ? photo : null,
+    photoUrl: photo && (/^https?:\/\//i.test(photo) || isAppMediaRef(photo)) ? photoHref(photo) : null,
   }
 }
 

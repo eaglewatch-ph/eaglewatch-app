@@ -1,3 +1,4 @@
+import { photoHref } from '@/lib/storage/media-href'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
@@ -151,14 +152,7 @@ export default async function SASoundoffDetailPage({
   const historyClient = adminAccess.isAdmin && canViewSection(adminAccess, 'reports-admin') && hasAdminClient() ? createAdminClient() : supabase
   const history = await loadCorrectionHistoryFor(historyClient, id)
 
-  // Resolve submitted photo — new rows store a public URL; legacy rows store
-  // a bare storage path that must be signed.
-  let submittedPhotoUrl: string | null = null
-  if (record.photo_url) {
-    submittedPhotoUrl = record.photo_url.startsWith('http')
-      ? record.photo_url
-      : (await supabase.storage.from('photos').createSignedUrl(record.photo_url, 60 * 60 * 24 * 365)).data?.signedUrl ?? null
-  }
+  const submittedPhotoUrl = photoHref(record.photo_url)
 
   const typeLabel =
     record.status === 'day_off' ? 'Day-off'

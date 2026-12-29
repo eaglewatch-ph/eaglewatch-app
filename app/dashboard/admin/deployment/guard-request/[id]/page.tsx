@@ -11,6 +11,7 @@
 // standalone "Supervisor recommendation" section into this one panel).
 // Request fetch + audit fetch run in Promise.all (independent).
 
+import { photoHref } from '@/lib/storage/media-href'
 import { headers } from 'next/headers'
 import { requireAdmin, getAuthUser } from '@/lib/auth'
 import { getAdminAccess, canEditSection } from '@/lib/admin-rbac/access'
@@ -328,7 +329,7 @@ export default async function RequestDetailPage({
               {req.request_letter_url ? (
                 <li>
                   <a
-                    href={req.request_letter_url}
+                    href={photoHref(req.request_letter_url) ?? undefined}
                     target="_blank"
                     rel="noopener noreferrer"
                     className={cn(TAP_MD, 'inline-flex items-center md:inline text-link hover:underline')}
@@ -342,7 +343,7 @@ export default async function RequestDetailPage({
               {req.proof_ticket_url ? (
                 <li>
                   <a
-                    href={req.proof_ticket_url}
+                    href={photoHref(req.proof_ticket_url) ?? undefined}
                     target="_blank"
                     rel="noopener noreferrer"
                     className={cn(TAP_MD, 'inline-flex items-center md:inline text-link hover:underline')}

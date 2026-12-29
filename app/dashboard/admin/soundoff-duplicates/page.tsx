@@ -1,3 +1,4 @@
+import { photoHref } from '@/lib/storage/media-href'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { WIDE_PAGE } from '@/lib/ui/page-width'
@@ -56,8 +57,7 @@ export default async function SoundoffDuplicatesPage({ searchParams }: { searchP
   // Resolve here once so downstream is uniform.
   function resolvePhoto(p: string | null): string | null {
     if (!p) return null
-    if (p.startsWith('http')) return p
-    return admin.storage.from('photos').getPublicUrl(p).data.publicUrl
+    return photoHref(p)
   }
 
   // Already ordered by gap (shortest first) by the function.

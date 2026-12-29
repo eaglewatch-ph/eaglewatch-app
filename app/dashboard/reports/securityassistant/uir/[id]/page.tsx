@@ -1,4 +1,5 @@
-import Image from 'next/image'
+import PhotoImage from '@/components/PhotoImage'
+import { photoHref } from '@/lib/storage/media-href'
 import { notFound, redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
@@ -103,13 +104,11 @@ export default async function UirDetailPage({
   const aiReviewHint = canEdit && hint
 
   // photo_urls may store either a storage path ("uir/{userId}/...jpg") or a
-  // full public URL — the new browser-direct uploader saves URLs, the
-  // legacy server-action path saved bare paths. Pass through full URLs;
-  // resolve paths via getPublicUrl. Without this guard, full URLs got
-  // double-prefixed (".../photos/https://.../photos/uir/...") and 404'd.
-  const photoPublicUrls: string[] = (row.photo_urls ?? []).map((p: string) =>
-    p.startsWith('http') ? p : supabase.storage.from('photos').getPublicUrl(p).data.publicUrl,
-  )
+  // full link — the browser-direct uploader saves links, the legacy
+  // server-action path saved bare paths. photoHref reads every form.
+  const photoPublicUrls: string[] = (row.photo_urls ?? [])
+    .map((p: string) => photoHref(p))
+    .filter((url: string | null): url is string => url !== null)
 
   // Find the guard's duty window for this UIR's date
   const manilaDate = new Date(row.incident_date)
@@ -310,7 +309,7 @@ export default async function UirDetailPage({
               {photoPublicUrls.map((url, i) => (
                 // tap-ok: wraps a 112×112 (w-28 h-28) photo thumbnail — already well over 44px, not a bare text link
                 <a key={i} href={url} target="_blank" rel="noopener noreferrer">
-                  <Image src={url} alt={`Photo ${i + 1}`} width={112} height={112} className="w-28 h-28 object-cover rounded-lg border border-gray-200" loading="lazy" />
+                  <PhotoImage src={url} alt={`Photo ${i + 1}`} width={112} height={112} className="w-28 h-28 object-cover rounded-lg border border-gray-200" loading="lazy" />
                 </a>
               ))}
             </div>

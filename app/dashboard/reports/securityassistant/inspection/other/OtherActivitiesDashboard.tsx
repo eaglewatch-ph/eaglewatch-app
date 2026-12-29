@@ -1,3 +1,4 @@
+import { photoHref } from '@/lib/storage/media-href'
 import Link from 'next/link'
 import PageSizeSelect from '@/components/PageSizeSelect'
 import { CATEGORY_LABEL, CATEGORY_COLOR, fmtDateTimeParts, fmtDate } from '@/lib/sa-other/format'
@@ -220,7 +221,7 @@ export default function OtherActivitiesDashboard({
                           // middle. Measured: label top 0.93 → 14.93px at 390, and the
                           // anchor is 33.14x15.98 at 1024 either way.
                           <a
-                            href={r.photo_url}
+                            href={photoHref(r.photo_url) ?? undefined}
                             target="_blank"
                             rel="noreferrer"
                             className={`flex items-center justify-center text-xs text-blue-700 hover:underline focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 rounded ${TAP_MD}`}

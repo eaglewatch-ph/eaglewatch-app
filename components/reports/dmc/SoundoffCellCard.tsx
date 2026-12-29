@@ -1,5 +1,6 @@
 'use client'
 
+import { photoHref } from '@/lib/storage/media-href'
 import Link from 'next/link'
 import { useEffect, useId, useRef, useState, useTransition } from 'react'
 import { toast } from 'sonner'
@@ -759,7 +760,7 @@ function SoundoffPanel({
           </div>
         ) : s.photoUrl ? (
           <div className="shrink-0 space-y-1">
-            <a href={s.photoUrl} target="_blank" rel="noreferrer" className={`${TAP_MD} block`}>
+            <a href={photoHref(s.photoUrl) ?? undefined} target="_blank" rel="noreferrer" className={`${TAP_MD} block`}>
               <PhotoThumb
                 src={s.photoUrl}
                 alt="Sound-off photo"

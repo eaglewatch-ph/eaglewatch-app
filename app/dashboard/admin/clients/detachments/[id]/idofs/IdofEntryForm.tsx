@@ -1,5 +1,6 @@
 'use client'
 
+import { photoHref } from '@/lib/storage/media-href'
 import { useActionState, useTransition, useState, useRef, useEffect, useDeferredValue, useId, useMemo, useCallback, Fragment } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -929,12 +930,12 @@ export default function IdofEntryForm({ action, detachmentId, detachmentName, de
                 <div key={url} className="relative border border-gray-200 rounded-md overflow-hidden bg-gray-50">
                   {isImage ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <a href={url} target="_blank" rel="noopener noreferrer"
+                    <a href={photoHref(url) ?? undefined} target="_blank" rel="noopener noreferrer"
                       className={cn(TAP_MD, 'inline-flex items-center')}>
-                      <img src={url} alt="IDOF photo" className="w-full h-24 object-cover" />
+                      <img src={photoHref(url) ?? undefined} alt="IDOF photo" className="w-full h-24 object-cover" />
                     </a>
                   ) : (
-                    <a href={url} target="_blank" rel="noopener noreferrer"
+                    <a href={photoHref(url) ?? undefined} target="_blank" rel="noopener noreferrer"
                       className={cn(TAP_MD, 'flex items-center justify-center h-24 text-xs text-blue-700 hover:underline')}>
                       View file
                     </a>
@@ -976,7 +977,7 @@ export default function IdofEntryForm({ action, detachmentId, detachmentName, de
             IDOF rows. New uploads should go through Photos above. */}
         {dv.attachment_url && (
           <p className="text-xs text-gray-500 mt-2">
-            Legacy attachment: <a href={dv.attachment_url} target="_blank" rel="noreferrer" className={cn(TAP_MD, 'inline-flex items-center md:inline text-blue-600 hover:underline')}>View</a>
+            Legacy attachment: <a href={photoHref(dv.attachment_url) ?? undefined} target="_blank" rel="noreferrer" className={cn(TAP_MD, 'inline-flex items-center md:inline text-blue-600 hover:underline')}>View</a>
           </p>
         )}
       </div>

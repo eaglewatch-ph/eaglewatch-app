@@ -1,10 +1,11 @@
 'use client'
 
+import { photoHref } from '@/lib/storage/media-href'
+import PhotoImage from '@/components/PhotoImage'
 import { useState, useTransition, useActionState, useRef, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import Link from 'next/link'
-import Image from 'next/image'
 import ReportStatusBadge from '@/components/reports/ReportStatusBadge'
 import PhotoInput from '@/components/reports/PhotoInput'
 import PhotoLightbox from '@/components/PhotoLightbox'
@@ -274,7 +275,7 @@ export default function InspectionDetDetail({ record: r, canReview, canEdit, det
 
           <div className="bg-white rounded-xl border border-blue-200 p-5">
             <h3 className="text-sm font-semibold text-gray-700 border-l-4 border-blue-500 pl-3 mb-4">Photo</h3>
-            <EditPhotoInput currentPhotoUrl={r.photo_url} />
+            <EditPhotoInput currentPhotoUrl={photoHref(r.photo_url)} />
           </div>
 
           {updateState.error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-4 py-2">{updateState.error}</p>}
@@ -407,12 +408,12 @@ export default function InspectionDetDetail({ record: r, canReview, canEdit, det
         </div>
       </div>
 
-      {r.photo_url && (
+      {photoHref(r.photo_url) && (
         <div>
           <p className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-2">Photo</p>
-          <PhotoLightbox src={r.photo_url} alt="Inspection photo">
+          <PhotoLightbox src={photoHref(r.photo_url) ?? ''} alt="Inspection photo">
             <div className="relative w-full h-80 rounded-2xl overflow-hidden border border-gray-200 shadow-sm">
-              <Image src={r.photo_url} alt="Inspection photo" fill className="object-cover" sizes="(max-width: 640px) 100vw, 672px" loading="lazy" />
+              <PhotoImage src={photoHref(r.photo_url) ?? ''} alt="Inspection photo" fill className="object-cover" sizes="(max-width: 640px) 100vw, 672px" loading="lazy" />
             </div>
           </PhotoLightbox>
         </div>

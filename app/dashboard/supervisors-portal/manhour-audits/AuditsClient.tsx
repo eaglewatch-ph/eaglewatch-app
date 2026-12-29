@@ -1,5 +1,6 @@
 'use client'
 
+import { photoHref } from '@/lib/storage/media-href'
 import { useState, useMemo, useTransition, useEffect, type ReactNode } from 'react'
 import { justifyViolation, bulkJustifyAudit } from './actions'
 import { cn } from '@/lib/utils'
@@ -56,7 +57,7 @@ function DarSidePanel({ dar }: { dar: DarRow | null }) {
           )}
           {dar.photo_urls.length > 0 && (
             <div className="flex gap-2 flex-wrap pt-2">
-              {dar.photo_urls.map((u) => (
+              {dar.photo_urls.map((p) => photoHref(p)).filter((u): u is string => u !== null).map((u) => (
                 <a key={u} href={u} target="_blank" rel="noreferrer" className={`block rounded overflow-hidden border border-stone-200 hover:opacity-80 ${TAP_ALWAYS}`}>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={u} alt="DAR photo" className="object-cover w-[72px] h-[72px]" />

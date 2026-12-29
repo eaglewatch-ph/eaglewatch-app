@@ -11,6 +11,7 @@
 // attached the handler (server-rendered <img>) -> the mount effect sees complete && naturalWidth === 0 and swaps. One swap only: if the
 // original fails too, the browser's own broken-image behaviour applies, exactly as an <img src={original}> did before.
 
+import { photoHref } from '@/lib/storage/media-href'
 import { useEffect, useRef, useState, type ImgHTMLAttributes } from 'react'
 import { thumbUrlFor } from '@/lib/storage/photo-thumb'
 
@@ -20,17 +21,20 @@ type Props = Omit<ImgHTMLAttributes<HTMLImageElement>, 'src'> & {
   alt: string
 }
 
-export default function PhotoThumb({ src, alt, onError, ...rest }: Props) {
-  const thumb = thumbUrlFor(src)
+export default function PhotoThumb({ src: stored, alt, onError, ...rest }: Props) {
+  const src = photoHref(stored)
+  const thumb = src === null ? null : thumbUrlFor(src)
   // Remember WHICH src failed, so a new src starts over with its own thumbnail without an effect to reset state.
   const [failedFor, setFailedFor] = useState<string | null>(null)
-  const useOriginal = thumb === null || failedFor === src
+  const useOriginal = thumb === null || (src !== null && failedFor === src)
   const ref = useRef<HTMLImageElement>(null)
 
   useEffect(() => {
     const el = ref.current
     if (thumb !== null && failedFor !== src && el && el.complete && el.naturalWidth === 0) setFailedFor(src)
   }, [thumb, src, failedFor])
+
+  if (src === null) return <span className={rest.className}>No photo</span>
 
   return (
     // eslint-disable-next-line @next/next/no-img-element

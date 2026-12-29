@@ -1,5 +1,6 @@
 'use client'
 
+import { photoHref } from '@/lib/storage/media-href'
 import Link from 'next/link'
 import TamperRiskBadge from '@/components/TamperRiskBadge'
 import LostPhotoNote, { type PhotoLostReason } from '@/components/reports/LostPhotoNote'
@@ -111,7 +112,7 @@ export default function SessionRow({
             {start.photo_url && start.photo_lost_at ? (
               <LostPhotoNote className="py-2 px-3" reason={start.photo_lost_reason as PhotoLostReason} />
             ) : start.photo_url ? (
-              <a href={start.photo_url} target="_blank" rel="noreferrer"
+              <a href={photoHref(start.photo_url) ?? undefined} target="_blank" rel="noreferrer"
                 className="py-2 px-3 inline-block min-h-11 text-sm text-blue-600 hover:underline">View</a>
             ) : '—'}
           </td>
@@ -156,7 +157,7 @@ export default function SessionRow({
             {end.photo_url && end.photo_lost_at ? (
               <LostPhotoNote className="py-2 px-3" reason={end.photo_lost_reason as PhotoLostReason} />
             ) : end.photo_url ? (
-              <a href={end.photo_url} target="_blank" rel="noreferrer"
+              <a href={photoHref(end.photo_url) ?? undefined} target="_blank" rel="noreferrer"
                 className="py-2 px-3 inline-block min-h-11 text-sm text-blue-600 hover:underline">View</a>
             ) : '—'}
           </td>
@@ -257,7 +258,7 @@ function SessionLeg({
         {leg.photo_url && leg.photo_lost_at ? (
           <LostPhotoNote reason={leg.photo_lost_reason as PhotoLostReason} />
         ) : leg.photo_url ? (
-          <a href={leg.photo_url} target="_blank" rel="noreferrer" className={`inline-flex items-center text-blue-600 hover:underline ${TAP_MD}`}>Photo</a>
+          <a href={photoHref(leg.photo_url) ?? undefined} target="_blank" rel="noreferrer" className={`inline-flex items-center text-blue-600 hover:underline ${TAP_MD}`}>Photo</a>
         ) : (
           <span className="text-gray-300">No photo</span>
         )}

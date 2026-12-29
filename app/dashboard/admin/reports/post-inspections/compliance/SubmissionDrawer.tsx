@@ -6,6 +6,7 @@
 // Deep-link support: opening with {kind:'submission'} skips straight to the
 // detail view and never shows the Back button (no cell context).
 
+import { photoHref } from '@/lib/storage/media-href'
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import {
@@ -313,9 +314,9 @@ export default function SubmissionDrawer({ target, canEdit, onClose, onOpenSubmi
                         <span className="text-right font-medium">
                           {!a ? <span className="text-gray-300">—</span>
                             : q.type === 'photo' && a.photo_url ? (
-                              <PhotoLightbox src={a.photo_url} alt={q.label}>
+                              <PhotoLightbox src={photoHref(a.photo_url) ?? ''} alt={q.label}>
                                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                                <img src={a.photo_url} alt={q.label}
+                                <img src={photoHref(a.photo_url) ?? undefined} alt={q.label}
                                   className="h-16 w-16 rounded object-cover" />
                               </PhotoLightbox>
                             ) : displayValue(q, a)}

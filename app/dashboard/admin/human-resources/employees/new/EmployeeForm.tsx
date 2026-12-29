@@ -1,5 +1,6 @@
 'use client'
 
+import { photoHref } from '@/lib/storage/media-href'
 import { LICENCE_REASON_MAX, type LicenceBlocked } from '@/lib/movements/licence-gate'
 import Link from 'next/link'
 import { startTransition, useActionState, useEffect, useRef, useState } from 'react'
@@ -650,7 +651,7 @@ function EmployeeFormBody({
                 {dv.photo_url && (
                   <p className="text-xs text-muted-foreground mt-1">
                     {/* tap-ok: inline prose link mid-sentence — 44px would break this line */}
-                    Current: <a href={dv.photo_url} target="_blank" rel="noreferrer" className="text-link hover:underline">View</a>
+                    Current: <a href={photoHref(dv.photo_url) ?? undefined} target="_blank" rel="noreferrer" className="text-link hover:underline">View</a>
                   </p>
                 )}
               </div>

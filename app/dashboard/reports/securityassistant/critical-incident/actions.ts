@@ -1,5 +1,7 @@
 'use server'
 
+import { parseMediaRef, type MediaBucket } from '@/lib/storage/media-ref'
+import { isAppMediaRef, photoHref } from '@/lib/storage/media-href'
 import { retiredRefMessage } from '@/lib/storage/retired-ref-error'
 import { safeExtension } from '@/lib/storage/safe-extension'
 import { revalidatePath } from 'next/cache'
@@ -166,15 +168,15 @@ function incidentEmailBodyFields(inc: IncidentEmailFields) {
   }
 }
 
-/** Mirror of IncidentViewSheet's resolveUrl — `photo_urls` / `video_urls` /
- *  `cctv_form_url` all hold either full URLs (browser-direct eager upload) or
- *  storage paths in the public `photos` bucket. */
-function resolveIncidentFileUrl(supabase: Supa, path: string): string {
-  return path.startsWith('http') ? path : supabase.storage.from('photos').getPublicUrl(path).data.publicUrl
+/** The link an email carries: it is read outside the app, so the app's own link becomes this project's public one.
+ *  Every other value is what photoHref shows; an unreadable stored file is left out. */
+function resolveIncidentFileUrl(path: string, bucket: MediaBucket = 'photos'): string | null {
+  const ref = isAppMediaRef(path) ? parseMediaRef(path) : null
+  return photoHref(ref ? ref.key : path, ref?.bucket ?? bucket)
 }
 
-function resolveIncidentPhotoUrls(supabase: Supa, paths: string[] | null | undefined): string[] {
-  return (paths ?? []).map((p) => resolveIncidentFileUrl(supabase, p))
+function resolveIncidentPhotoUrls(paths: string[] | null | undefined, bucket: MediaBucket = 'photos'): string[] {
+  return (paths ?? []).map((p) => resolveIncidentFileUrl(p, bucket)).filter((url): url is string => url !== null)
 }
 
 /**
@@ -287,9 +289,9 @@ async function dispatchIncidentEmail(params: RecipientInput & {
     incidentDate: inc.incident_date,
     reportedAt: inc.created_at,
     resolvedAt: inc.resolved_at,
-    photoUrls: resolveIncidentPhotoUrls(supabase, inc.photo_urls),
-    videoUrls: resolveIncidentPhotoUrls(supabase, inc.video_urls),
-    cctvFormUrl: inc.cctv_form_url ? resolveIncidentFileUrl(supabase, inc.cctv_form_url) : null,
+    photoUrls: resolveIncidentPhotoUrls(inc.photo_urls),
+    videoUrls: resolveIncidentPhotoUrls(inc.video_urls, 'videos'),
+    cctvFormUrl: inc.cctv_form_url ? resolveIncidentFileUrl(inc.cctv_form_url) : null,
     shareUrl: shareLink?.url ?? null,
     shareExpiresAt: shareLink?.expiresAt ?? null,
     locationName: inc.detachments?.name ?? null,
@@ -573,9 +575,9 @@ export async function getIncidentEmailPreview(
         saName: inc.security_assistants?.full_name ?? null,
         ...incidentEmailBodyFields(inc),
         reportUrl,
-        photoUrls: resolveIncidentPhotoUrls(supabase, inc.photo_urls),
-        videoUrls: resolveIncidentPhotoUrls(supabase, inc.video_urls),
-        cctvFormUrl: inc.cctv_form_url ? resolveIncidentFileUrl(supabase, inc.cctv_form_url) : null,
+        photoUrls: resolveIncidentPhotoUrls(inc.photo_urls),
+        videoUrls: resolveIncidentPhotoUrls(inc.video_urls, 'videos'),
+        cctvFormUrl: inc.cctv_form_url ? resolveIncidentFileUrl(inc.cctv_form_url) : null,
         shareUrl: shareLink?.url ?? null,
         shareExpiresAt: shareLink?.expiresAt ?? null,
       }),
@@ -945,9 +947,9 @@ export async function sendCiSettingsTestEmail(): Promise<{
       incidentDate: inc.incident_date,
       reportedAt: inc.created_at,
       resolvedAt: inc.resolved_at,
-      photoUrls: resolveIncidentPhotoUrls(supabase, inc.photo_urls),
-      videoUrls: resolveIncidentPhotoUrls(supabase, inc.video_urls),
-      cctvFormUrl: inc.cctv_form_url ? resolveIncidentFileUrl(supabase, inc.cctv_form_url) : null,
+      photoUrls: resolveIncidentPhotoUrls(inc.photo_urls),
+      videoUrls: resolveIncidentPhotoUrls(inc.video_urls, 'videos'),
+      cctvFormUrl: inc.cctv_form_url ? resolveIncidentFileUrl(inc.cctv_form_url) : null,
       // Reuse-only: a diagnostic send shows the share button if this incident
       // already has a live link, but never mints a real public token.
       shareUrl: testShareLink?.url ?? null,

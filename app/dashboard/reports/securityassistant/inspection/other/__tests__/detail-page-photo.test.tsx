@@ -60,11 +60,13 @@ describe('SA other-activity detail page — photo link', () => {
     expect(ACTIVITY.createSignedUrl).not.toHaveBeenCalled()
   })
 
-  it('signs a bare storage path for the link', async () => {
+  it('links a bare storage path to its public address, without signing', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://project.supabase.co')
     ACTIVITY.row = baseRow('sa-other-activities/u1/1.jpg')
     render(await Page({ params }))
-    expect(ACTIVITY.createSignedUrl).toHaveBeenCalledWith('sa-other-activities/u1/1.jpg', 60 * 60 * 24)
-    expect(screen.getByRole('link', { name: /View photo/ }).getAttribute('href')).toBe('https://signed.example/photo?token=t')
+    expect(screen.getByRole('link', { name: /View photo/ }).getAttribute('href')).toBe('https://project.supabase.co/storage/v1/object/public/photos/sa-other-activities/u1/1.jpg')
+    expect(ACTIVITY.createSignedUrl).not.toHaveBeenCalled()
+    vi.unstubAllEnvs()
   })
 
   it('renders no Photo section when there is no photo', async () => {

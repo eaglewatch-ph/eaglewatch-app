@@ -10,7 +10,7 @@ const raw = (over: Record<string, unknown> = {}) => ({
   ramp_present: true, ramp_compliant: false, parking_present: true, parking_compliant: true,
   restroom_present: false, restroom_compliant: false, signage_present: false, signage_compliant: false,
   elevator_present: true, elevator_compliant: true,
-  observations: 'Ramp is steep', recommendations: null, reviewer_notes: 'ok', photo_url: 'https://x.supabase.co/storage/v1/object/public/p.jpg',
+  observations: 'Ramp is steep', recommendations: null, reviewer_notes: 'ok', photo_url: 'https://x.supabase.co/storage/v1/object/public/photos/x/p.jpg',
   ...over,
 })
 

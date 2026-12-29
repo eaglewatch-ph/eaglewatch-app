@@ -39,6 +39,9 @@ export default function PhotoLightbox({
     }
   }, [open, focus])
 
+  // No readable photo: the child is shown as it is, with nothing to open.
+  if (!src) return <>{children}</>
+
   return (
     <>
       {/* Not a <button>, and the dialog is portalled: viewing a photo is a

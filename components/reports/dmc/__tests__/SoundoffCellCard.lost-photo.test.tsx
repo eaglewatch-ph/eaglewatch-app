@@ -10,7 +10,7 @@ vi.mock('@/app/dashboard/reports/guard/soundoff/actions', () => ({
 import SoundoffCellCard, { type SoundoffSummary } from '../SoundoffCellCard'
 
 const so = (o: Partial<SoundoffSummary>): SoundoffSummary => ({
-  id: 's-start', type: 'start', shift: 'DS', hoursRendered: null, photoUrl: 'https://x.supabase.co/storage/v1/object/public/photos/a.jpg',
+  id: 's-start', type: 'start', shift: 'DS', hoursRendered: null, photoUrl: 'https://x.supabase.co/storage/v1/object/public/photos/x/a.jpg',
   photoSource: 'camera', latitude: 14.5, longitude: 121, submittedAt: '2026-10-03T04:00:00Z', updatedAt: null,
   submittedById: 'u1', submittedByName: 'Guard One', lastEditedById: null, lastEditedByName: null,
   editReasonCode: null, editReasonDetail: null, prior: null, extensionDetail: null, undertimeDetail: null, ...o,

@@ -1,5 +1,6 @@
+import { photoHref } from '@/lib/storage/media-href'
+import PhotoImage from '@/components/PhotoImage'
 import Link from 'next/link'
-import Image from 'next/image'
 import { notFound, redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { getAuthUser, getMyActiveRoles } from '@/lib/auth'
@@ -159,9 +160,9 @@ export default async function GuardSoundoffDetailPage({
               <LostPhotoNote reason={record.photo_lost_reason} />
             ) : (
               // tap-ok: wraps a 480px photo thumbnail — already far larger than 44px in both axes
-              <a href={record.photo_url} target="_blank" rel="noreferrer" className="inline-block">
-                <Image
-                  src={record.photo_url}
+              <a href={photoHref(record.photo_url) ?? undefined} target="_blank" rel="noreferrer" className="inline-block">
+                <PhotoImage
+                  src={photoHref(record.photo_url) ?? ''}
                   alt={`${guardName} sound-off photo`}
                   width={480}
                   height={480}

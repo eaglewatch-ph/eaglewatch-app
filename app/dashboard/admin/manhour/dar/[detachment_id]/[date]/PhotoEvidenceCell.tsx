@@ -1,6 +1,7 @@
 // app/dashboard/admin/manhour/dar/[detachment_id]/[date]/PhotoEvidenceCell.tsx
 'use client';
 
+import { photoHref } from '@/lib/storage/media-href'
 import { useState, useTransition } from 'react';
 import PhotoInput from '@/components/reports/PhotoInput';
 import PhotoLightbox from '@/components/PhotoLightbox';
@@ -61,7 +62,7 @@ export function PhotoEvidenceCell(props: {
   return (
     <div className="flex items-center gap-1 flex-wrap">
       {props.photoUrls.map((u, i) => (
-        <PhotoLightbox key={u} src={u} alt={`evidence ${i+1}`}>
+        <PhotoLightbox key={u} src={photoHref(u) ?? ''} alt={`evidence ${i+1}`}>
           <PhotoThumb src={u} alt="" className="w-8 h-8 rounded border object-cover" />
         </PhotoLightbox>
       ))}

@@ -1,3 +1,4 @@
+import { photoHref } from '@/lib/storage/media-href'
 import { Suspense } from 'react'
 import { createClient } from '@/lib/supabase/server'
 import PendingShiftChangeRow from './PendingShiftChangeRow'
@@ -66,9 +67,6 @@ async function PendingShiftChangesBody({ detachmentId, canEdit = true }: Props) 
     ((profs ?? []) as { id: string; full_name: string | null }[])
       .map((p) => [p.id, p.full_name ?? 'Unknown user']),
   )
-  const resolveProof = (path: string) =>
-    path.startsWith('http') ? path : supabase.storage.from('photos').getPublicUrl(path).data.publicUrl
-
   return (
     <div className="bg-amber-50 border border-amber-300 rounded-xl overflow-hidden">
       <div className="px-4 py-2.5 bg-amber-100 border-b border-amber-200">
@@ -89,7 +87,7 @@ async function PendingShiftChangesBody({ detachmentId, canEdit = true }: Props) 
             requestedAt={row.requested_at}
             oldRange={`${trim(row.old_start)} – ${trim(row.old_end)}`}
             newRange={`${trim(row.requested_start)} – ${trim(row.requested_end)}`}
-            proofUrl={resolveProof(row.proof_url)}
+            proofUrl={photoHref(row.proof_url) ?? ''}
             windowError={dutyWindowError(row.requested_start, row.requested_end)}
             canEdit={canEdit}
           />

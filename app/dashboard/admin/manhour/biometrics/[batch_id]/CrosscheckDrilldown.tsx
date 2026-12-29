@@ -1,5 +1,6 @@
 'use client'
 
+import { photoHref } from '@/lib/storage/media-href'
 import { useEffect, useRef } from 'react'
 import { TYPE_LABELS, describeViolation } from '@/lib/manhour/violation-labels'
 import { useFocusTrap } from '@/lib/use-focus-trap'
@@ -117,7 +118,7 @@ export function CrosscheckDrilldown({
                 )}
                 {dar.photo_urls.length > 0 && (
                   <div className="flex gap-2 flex-wrap pt-2">
-                    {dar.photo_urls.map((u) => (
+                    {dar.photo_urls.map((p) => photoHref(p)).filter((u): u is string => u !== null).map((u) => (
                       <a key={u} href={u} target="_blank" rel="noreferrer" className={cn('block rounded overflow-hidden border border-stone-200 hover:opacity-80', TAP_MD)}>
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img

@@ -136,9 +136,11 @@ function initialState(args: { initial?: Beyond12EditValues; todayPht: string; de
       // A saved report keeps exactly the dates it was saved with.
       if (local) times[k] = { date: local.slice(0, 10), time: local.slice(11, 16), dateEdited: true, timeEdited: true }
     }
+    // Only a Final says nobody was recalled: an Initial with a reason may simply have its recall details still to follow.
+    const noRecall = initial.stage === 'final' && noGuardRecalled(initial)
     return {
       reportType: initial.report_type, incidentDate: initial.incident_date, guardId: initial.guard_id ?? '', shift: initial.shift ?? '',
-      post: initial.post_assigned ?? '', reason: initial.reason ?? '', noRecall: noGuardRecalled(initial), stayReason: noGuardRecalled(initial) ? (initial.reason ?? '') : '', hazard: initial.hazard_pay === null ? '' : initial.hazard_pay ? 'yes' : 'no',
+      post: initial.post_assigned ?? '', reason: initial.reason ?? '', noRecall, stayReason: noRecall ? (initial.reason ?? '') : '', hazard: initial.hazard_pay === null ? '' : initial.hazard_pay ? 'yes' : 'no',
       reportedBy: initial.reported_by_name ?? '',
       recalled: initial.recalled_guard_id ? { id: initial.recalled_guard_id, label: initial.recalled_guard_name ?? 'Selected guard' } : null,
       times,

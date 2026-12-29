@@ -295,7 +295,7 @@ describe('Beyond12Form — no replacement guard called (#524)', () => {
     expect(screen.getByRole('alert').textContent).toMatch(/Recalled guard/)
   })
 
-  it('a saved report with no recall and a reason reopens as "No"; an empty Initial opens as "Yes"', () => {
+  it('a Final with no recall and a reason reopens as "No"; an Initial with a reason opens as "Yes" (its recall may still be to follow)', () => {
     const saved: Beyond12EditValues = {
       id: 'x', updated_at: 'v', stage: 'final', report_type: 'beyond_12_hours', guard_id: GUARD, guard_name: 'Synthetic Mendoza', incident_date: '2026-11-14',
       shift: 'night', post_assigned: 'Gate 1', reason: 'Client asked the guard to stay', regular_end_at: null, time_out_at: null, recalled_guard_id: null,
@@ -305,8 +305,9 @@ describe('Beyond12Form — no replacement guard called (#524)', () => {
     expect((screen.getByLabelText(NONE) as HTMLInputElement).checked).toBe(true)
     expect((screen.getByLabelText(WHY) as HTMLTextAreaElement).value).toBe('Client asked the guard to stay')
     cleanup()
-    renderForm({ mode: 'edit', initial: { ...saved, stage: 'initial', reason: null } })
+    renderForm({ mode: 'edit', initial: { ...saved, stage: 'initial' } })
     expect((screen.getByLabelText(NONE) as HTMLInputElement).checked).toBe(false)
+    expect((screen.getByLabelText('Reason') as HTMLTextAreaElement).value).toBe('Client asked the guard to stay')
   })
 
   it('a saved draft keeps the choice and the answer', async () => {

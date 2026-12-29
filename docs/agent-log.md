@@ -299,3 +299,4 @@ full record.
 - 2026-12-29 · #550 · Not-counted-yet notice follows the filters; the DMC check notices a day moved to night (#529, #546) · risk high · rounds 2 · arbiter 1 · blocked · Codex 7d: 572 runs (223 high)
 - 2026-12-29 · #551 · Store Shifts: suggested start times fit early sign-ins, cancelled guard orders stop counting (#528, #543, #544) · risk high · rounds 2 · arbiter 0 · blocked · Codex 7d: 573 runs (223 high)
 - 2026-12-29 · #545 · Supervisors roster: shorter rows and one summary line; four wrong-information fixes in the portal · risk high · rounds 1 · arbiter 0 · blocked · Codex 7d: 573 runs (223 high)
+- 2026-12-29 · #552 · CLAUDE.md: the docs allowlist sentence names docs/guides too (#549) · risk medium · rounds 1 · arbiter 0 · blocked · Codex 7d: 573 runs (223 high)

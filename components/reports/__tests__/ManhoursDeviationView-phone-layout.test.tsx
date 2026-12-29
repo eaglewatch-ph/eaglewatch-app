@@ -25,7 +25,7 @@ describe('<ManhoursDeviationView> phone layout', () => {
     const { container } = render(
       <ManhoursDeviationView
         blocks={[BLOCK]} periods={[]} periodStart="2026-10-01" periodEnd="2026-10-15" detFilter="" shiftFilter="DS"
-        allDetachments={[{ id: 'det-1', name: NAME }]} isAdmin viewerIsAdmin userId="u1" today="2026-10-07" countedThrough="2026-10-06"
+        allDetachments={[{ id: 'det-1', name: NAME }]} isAdmin viewerIsAdmin userId="u1" today="2026-10-07" countedThrough="2026-10-06" shiftsStillOpen={0}
       />,
     )
     const sticky = container.querySelectorAll('th.sticky, td.sticky')
@@ -51,7 +51,7 @@ describe('<ManhoursDeviationView> breakdown', () => {
   const view = (countedThrough: string | null) => render(
     <ManhoursDeviationView
       blocks={BLOCKS} periods={[]} periodStart="2026-10-01" periodEnd="2026-10-15" detFilter="" shiftFilter=""
-      allDetachments={[]} isAdmin userId="u1" today="2026-10-07" countedThrough={countedThrough}
+      allDetachments={[]} isAdmin userId="u1" today="2026-10-07" countedThrough={countedThrough} shiftsStillOpen={0}
     />,
   )
 
@@ -71,7 +71,7 @@ describe('<ManhoursDeviationView> breakdown', () => {
       const r = render(
         <ManhoursDeviationView
           blocks={BLOCKS} periods={[]} periodStart="2026-10-01" periodEnd="2026-10-15" detFilter="" shiftFilter=""
-          allDetachments={[]} isAdmin viewerIsAdmin canOpenClients={canOpenClients} userId="u1" today="2026-10-07" countedThrough="2026-10-06"
+          allDetachments={[]} isAdmin viewerIsAdmin canOpenClients={canOpenClients} userId="u1" today="2026-10-07" countedThrough="2026-10-06" shiftsStillOpen={0}
           closedStoresWithIdofHours={[{ id: 'x', name: 'Xray' }]}
         />,
       )

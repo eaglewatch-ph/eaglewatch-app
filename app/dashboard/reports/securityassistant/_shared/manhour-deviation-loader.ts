@@ -9,7 +9,8 @@ import {
 } from '@/app/dashboard/admin/master-lists/stores/duty-utils'
 import { isDriftEligible } from '@/lib/detachments/drift'
 import { addDaysPHT, validPeriodParams } from '@/lib/datetime/pht'
-import { DS_DOW_KEYS, NS_DOW_KEYS, countedDates, countedThrough, storeShiftHours, type DutyRow } from '@/lib/deviations/shift-hours'
+import { DS_DOW_KEYS, NS_DOW_KEYS, countedDates, countedThrough, shiftFinished, storeShiftHours, type ShiftCell } from '@/lib/deviations/shift-hours'
+import { loadShiftCells } from '@/lib/deviations/shift-cells'
 import { hasAuthorization } from '@/lib/deviations/home-summary'
 import { isServedOn, loadClosedPeriods } from '@/lib/detachments/served-on'
 import { halfMonthPeriodsThrough } from '@/lib/payroll/periods'
@@ -18,7 +19,7 @@ import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { UNASSIGNED_SA_KEY, dcHeadingFor } from '@/lib/deviations/sa-label'
 import { loadDcHeadings, loadSaBuckets, type SaBucket } from '@/lib/store-groups/sa-buckets'
-import { getRequestTodayPHT } from '@/lib/datetime/request-now'
+import { getRequestNow, getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { employeeForUser } from '@/lib/employees/employee-for-user'
 import { ScopeReadError } from '@/lib/export/scope-read'
 
@@ -44,11 +45,11 @@ export type ManhourDeviationLoadParams = {
   /** The viewer's head client ids (getHeadClientIds()). When the resolved client is among them, an SA
    *  viewer's own-assignment filter is skipped (the load is already client-scoped). Omitted / [] = unchanged. */
   headClientIds?: string[]
-  /** Hours-only load for the dashboard anomaly rule: the authorized / temporary / actual hours of each block are
-   *  identical to the full load, but the SA buckets, DC headings, duty-window drift, headcounts, daily hours and the
-   *  per-shift breakdown (dsGap / nsGap) are NOT computed (blocks carry neutral values for them, driftingStores is empty),
-   *  actual hours come from compute_dtr_shift_sums instead of the raw duty rows, and idof_entries is read once with
-   *  only the columns the hours math uses, restricted to rows overlapping the period. Never set by a page. */
+  /** Hours-only load for the dashboard anomaly rule and the SA Home card: the authorized / temporary / actual hours of
+   *  each block are identical to the full load, but the SA buckets, DC headings, duty-window drift, headcounts, daily
+   *  hours and the per-shift breakdown (dsGap / nsGap) are not returned (blocks carry neutral values for them,
+   *  driftingStores is empty), and idof_entries is read once with only the columns the hours math uses, restricted to
+   *  rows overlapping the period. Never set by a page. */
   lean?: boolean
 }
 
@@ -59,6 +60,8 @@ export type ManhourDeviationLoadResult = {
   periodEnd: string
   /** The last finished day the figures cover (periodEnd or yesterday, whichever is earlier); null = no day has finished. */
   countedThrough: string | null
+  /** Listed stores with a shift of a counted day that has not finished yet, so it is not counted. */
+  shiftsStillOpen: number
   /** Closed stores whose IDOF authorizes hours on a counted day they were not served; those hours are left out. */
   closedStoresWithIdofHours: { id: string; name: string }[]
   allDetachments: { id: string; name: string }[]
@@ -113,6 +116,7 @@ export async function loadManhourDeviationData(p: ManhourDeviationLoadParams): P
         periodStart: getRequestTodayPHT(),
         periodEnd: getRequestTodayPHT(),
         countedThrough: null,
+        shiftsStillOpen: 0,
         closedStoresWithIdofHours: [],
         allDetachments: [],
         driftingStores: [],
@@ -127,7 +131,7 @@ export async function loadManhourDeviationData(p: ManhourDeviationLoadParams): P
   const allDets: DetRow[] = (detachmentsData ?? []) as DetRow[]
 
   // 2) Own-stores scoping for everyone who is not in the admin tier (`isAdmin` is the ADMIN TIER only) and not a head SA of
-  // this client. Row-scoped RLS (dtr_entries, read by compute_dtr_shift_sums as the viewer) returns such a viewer only the
+  // this client. Row-scoped RLS (dtr_entries, read by manhour_shift_cells as the viewer) returns such a viewer only the
   // rows of their own sites, so listing the whole client would show other stores with false zero hours. An SA: their own
   // assignments; a supervisor with no SA role: their own detachment_supervisors stores (every position).
   let visibleDets = allDets
@@ -184,7 +188,7 @@ export async function loadManhourDeviationData(p: ManhourDeviationLoadParams): P
   const validPeriod = validPeriodParams(p.periodStart ?? defaultStart, p.periodEnd ?? defaultEnd)
   const periodStart = validPeriod?.start ?? defaultStart
   const periodEnd   = validPeriod?.end   ?? defaultEnd
-  // Only finished days are counted: today's shifts are still running and later ones have not started.
+  // Only finished shifts are counted: never today's or a later day's, and yesterday's only once it has ended (shiftFinished).
   const through     = countedThrough(periodStart, periodEnd, today)
   const visibleIds  = visibleDets.map((d) => d.id)
 
@@ -193,6 +197,7 @@ export async function loadManhourDeviationData(p: ManhourDeviationLoadParams): P
   // 5) Compute per-detachment authorized + actual hours
   const blocks: DetDevBlock[] = []
   const closedStoresWithIdofHours: { id: string; name: string }[] = []
+  let shiftsStillOpen = 0
   let driftingStores: DriftingStore[] = []
   let saBuckets = new Map<string, SaBucket>()
   let saBucketsError: string | null = null
@@ -229,32 +234,11 @@ export async function loadManhourDeviationData(p: ManhourDeviationLoadParams): P
         ? fetchAllRows<{ detachment_id: string; post_type: string }>(() => build())
         : selectAllInChunks<{ detachment_id: string; post_type: string }>(visibleIds, (chunk) => build().in('detachment_id', chunk))
     }
+    // Taken before the duty is read: outside a page render the clock moves on, and a shift must not be judged
+    // finished against duty read before its cut.
+    const now = getRequestNow()
     const leanRows = leanIdof()
-    // Actual hours. Full load: the raw duty rows of the counted days, one source for both the actuals and the per-shift
-    // breakdown (chunked and paged). Lean: the server-side sums only, since it computes no breakdown.
-    type DtrSumRow = { detachment_id: string; ds_actual_hrs: number; ns_actual_hrs: number }
-    const dutyRead = async (): Promise<(DutyRow & { detachment_id: string })[]> => {
-      if (p.lean || !through) return []
-      return selectAllInChunks<DutyRow & { detachment_id: string }>(visibleIds, (chunk) =>
-        supabase.from('dtr_entries').select('id, detachment_id, work_date, shift, status, time_in, time_out, hours_rendered')
-          .in('detachment_id', chunk)
-          .gte('work_date', periodStart).lte('work_date', through))
-    }
-    // compute_dtr_shift_sums aggregates server-side into one row per detachment; its body is POSTed, so no URL-length
-    // issue with the detachment array. A failed call is thrown, not read as zero hours.
-    const sumRead = async (): Promise<DtrSumRow[]> => {
-      if (!p.lean || !through) return []
-      const { data, error, status } = await supabase.rpc('compute_dtr_shift_sums', {
-        p_detachment_ids: visibleIds,
-        p_period_start:   periodStart,
-        p_period_end:     through,
-      })
-      if (error) throw new Error(`compute_dtr_shift_sums failed: ${error.message}`)
-      // A network failure can resolve as { data: null, error: null, status: 0 } (same contract as fetchAllRows).
-      if (status === 0 || data == null) throw new Error('compute_dtr_shift_sums failed: no reply from the server')
-      return data as DtrSumRow[]
-    }
-    const [idofRows, tempIdofRows, dutyRows, dtrSums, closures, saLoad] = await Promise.all([
+    const [idofRows, tempIdofRows, shiftCells, closures, saLoad] = await Promise.all([
       p.lean
         ? leanRows.then((rows) => rows.filter((r) => r.post_type === 'permanent'))
         : selectAllInChunks<{ detachment_id: string }>(visibleIds, (chunk) =>
@@ -270,8 +254,8 @@ export async function loadManhourDeviationData(p: ManhourDeviationLoadParams): P
           supabase.from('idof_entries').select('*')
             .eq('post_type', 'temporary')
             .in('detachment_id', chunk)),
-      dutyRead(),
-      sumRead(),
+      // Actual hours of the counted days, one row of work per store, date and shift.
+      through ? loadShiftCells(supabase, visibleIds, periodStart, through) : Promise.resolve(new Map<string, ShiftCell[]>()),
       // Closed periods of reopened stores, for the "was it served on this day" rule; no read without a candidate.
       loadClosedPeriods(supabase, visibleDets.filter((d) => d.status === 'terminated' && d.end_date).map((d) => d.id)),
       // The canonical SA per detachment for the group rows (store-group extra E6,
@@ -281,18 +265,6 @@ export async function loadManhourDeviationData(p: ManhourDeviationLoadParams): P
     ])
     saBuckets = saLoad.buckets
     saBucketsError = saLoad.error
-
-    // Lean: per-detachment sum lookup from the RPC result.
-    const dtrSumByDet = new Map<string, { ds: number; ns: number }>()
-    for (const r of dtrSums) {
-      dtrSumByDet.set(r.detachment_id, { ds: Number(r.ds_actual_hrs) || 0, ns: Number(r.ns_actual_hrs) || 0 })
-    }
-    const dutyByDet = new Map<string, DutyRow[]>()
-    for (const r of dutyRows) {
-      const arr = dutyByDet.get(r.detachment_id)
-      if (arr) arr.push(r)
-      else dutyByDet.set(r.detachment_id, [r])
-    }
 
     // A store the SQL key leaves unassigned (no SA, no raw name) still reads as its
     // Detachment Commander's site (owner decision 2026-10-06: Inoza Tower has only a
@@ -337,17 +309,19 @@ export async function loadManhourDeviationData(p: ManhourDeviationLoadParams): P
       const detIdofRows = idofByDet.get(det.id) ?? []
       const detTempIdofRows = tempIdofByDet.get(det.id) ?? []
       const isServed = (date: string) => isServedOn(det, date, closures)
-      const hours = storeShiftHours(detIdofRows, detTempIdofRows, datesWithDow, isServed, p.lean ? undefined : dutyByDet.get(det.id) ?? [])
-      const { dsAuthHrs, nsAuthHrs, dsTempHrs, nsTempHrs } = hours
-      const dtrSum = dtrSumByDet.get(det.id)
-      const dsActualHrs = p.lean ? dtrSum?.ds ?? 0 : hours.dsActualHrs
-      const nsActualHrs = p.lean ? dtrSum?.ns ?? 0 : hours.nsActualHrs
+      const hours = storeShiftHours(
+        detIdofRows, detTempIdofRows, datesWithDow, isServed,
+        (date, shift) => shiftFinished(det, date, shift, now), shiftCells.get(det.id) ?? [],
+      )
+      const { dsAuthHrs, nsAuthHrs, dsTempHrs, nsTempHrs, dsActualHrs, nsActualHrs } = hours
 
       if (det.status === 'terminated') {
         if (hours.hasUnservedAuth) closedStoresWithIdofHours.push({ id: det.id, name: det.name })
-        // A closed store with nothing authorized and nothing worked in the counted days is not listed at all.
-        if (!hasAuthorization({ dsAuthHrs, nsAuthHrs, dsTempHrs, nsTempHrs, dsActualHrs, nsActualHrs }) && !dsActualHrs && !nsActualHrs) continue
+        // A closed store with nothing authorized and nothing worked in the counted days, and no shift still to count,
+        // is not listed at all.
+        if (!hasAuthorization(hours) && !dsActualHrs && !nsActualHrs && !hours.hasOpenShift) continue
       }
+      if (hours.hasOpenShift) shiftsStillOpen++
 
       // Daily headcount + daily authorized hours, evaluated at the period start
       // for the at-a-glance "DAY SHIFT / NIGHT SHIFT" columns; 0 for a store not served that day.
@@ -466,6 +440,7 @@ export async function loadManhourDeviationData(p: ManhourDeviationLoadParams): P
     periodStart,
     periodEnd,
     countedThrough: through,
+    shiftsStillOpen,
     closedStoresWithIdofHours,
     allDetachments: allDets.map((d) => ({ id: d.id, name: d.name })),
     driftingStores,

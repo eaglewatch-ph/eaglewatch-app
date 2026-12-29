@@ -85,12 +85,21 @@ async function handleGET(req: Request) {
       ? `${result.periodStart} – ${result.periodEnd}`
       : undefined
 
+  const stillOpen = result.shiftsStillOpen
+  const countedThroughNote =
+    result.countedThrough && (result.countedThrough !== result.periodEnd || stillOpen > 0)
+      ? formatDatePHT(result.countedThrough) +
+        (stillOpen > 0
+          ? `. Last night's shift at ${stillOpen} ${stillOpen === 1 ? 'store' : 'stores'} is not counted yet: it is added 2 hours after the shift ends.`
+          : '')
+      : undefined
+
   const buffer = await renderToBuffer(
     <ManhourDeviationPdf
       rows={rows}
       generatedAt={generatedAt}
       periodNote={periodNote}
-      countedThroughNote={result.countedThrough && result.countedThrough !== result.periodEnd ? formatDatePHT(result.countedThrough) : undefined}
+      countedThroughNote={countedThroughNote}
       nothingCounted={result.countedThrough === null}
     />
   )

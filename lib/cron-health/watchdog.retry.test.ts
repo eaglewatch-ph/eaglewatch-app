@@ -21,7 +21,7 @@ import { runCronHealthWatchdog } from './watchdog'
 
 const MARKER = 'cron.health.alert_retry.c1'
 let settings = fakeAppSettings()
-const listQ = () => { const q: Record<string, unknown> = { then: (res: (v: unknown) => unknown) => res({ data: [], error: null }) }; for (const m of ['select', 'eq', 'lt', 'order', 'limit']) q[m] = () => q; return q }
+const listQ = () => { const q: Record<string, unknown> = { then: (res: (v: unknown) => unknown) => res({ data: [], error: null }) }; for (const m of ['select', 'eq', 'is', 'lt', 'order', 'limit']) q[m] = () => q; return q }
 const sb = { from: (t: string) => (t === 'app_settings' ? settings.table : listQ()) } as never
 const pass = () => runCronHealthWatchdog(sb)
 const marker = () => { const v = settings.get(MARKER); return v ? JSON.parse(v) : null }

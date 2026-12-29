@@ -1,8 +1,8 @@
 import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { readCronHealth } from './read'
-import { decideAlertAction } from './dedup'
-import type { AlertState } from './types'
+import { decideAlertAction, isReminderDue } from './dedup'
+import type { AlertState, CronHealthReport } from './types'
 import { notifyAdmins } from '@/lib/notifications/admin-notify'
 import { parseChannels, audienceTargetsForPreset } from './audiences'
 import { getNotificationMeta } from '@/lib/notifications/registry'
@@ -41,15 +41,41 @@ function parseAlertRetry(raw: string | undefined): AlertRetry | null {
   } catch { return null }
 }
 
-/** Check every monitored cron and fire/clear `cron.health_alert` with per-episode
- *  dedup, then run an escalation pass: unread `cron.health_alert` rows older than
+/** The words and payload of a fire alert; the daily reminder of the same episode reuses them. */
+function fireNotice(r: CronHealthReport): { title: string; body: string; payload: Record<string, unknown> } {
+  // A run pg_cron recorded as succeeded that left guards unprocessed (#1998): consecutiveFailures is 0, so it gets its own words.
+  const partial = r.verdict === 'failing' && r.consecutiveFailures < r.failStreak ? (r.partialFailure ?? null) : null
+  const title =
+    partial
+      ? `${r.cron.label}: ${partialFailureTextFor(r.cron, partial)}`
+      : r.verdict === 'failing'
+      ? `${r.cron.label} runs keep failing (${r.consecutiveFailures}×)`
+      : r.verdict === 'missing'
+        ? `${r.cron.label} is not running`
+        : `${r.cron.label} has stalled`
+  const body =
+    partial
+      ? `The ${r.cron.label} job finished but ${partialFailureTextFor(r.cron, partial)}. Open Cron Health to investigate.`
+      : r.verdict === 'failing'
+      ? `The ${r.cron.label} job has failed ${r.consecutiveFailures} times in a row.${r.lastError ? ` Last error: ${r.lastError}.` : ''} Open Cron Health to investigate.`
+      : r.verdict === 'missing'
+        ? (r.scheduled === false
+            ? `${r.cron.label} is disabled or unscheduled in pg_cron — it will not run. Open Cron Health to investigate.`
+            : `${r.cron.label} has never run / has no recorded runs since it was added — check its schedule and route/job. Open Cron Health to investigate.`)
+        : `The ${r.cron.label} job has stalled — ${r.detail}. Automation may be stopped. Open Cron Health to investigate.`
+  const payload = { job: r.cron.key, verdict: r.verdict, consecutiveFailures: r.consecutiveFailures, lastError: r.lastError }
+  return { title, body, payload }
+}
+
+/** Check every monitored cron and fire/clear `cron.health_alert`: one alert when an
+ *  episode starts, then a daily reminder while it stays open (not muted or snoozed), and run an escalation pass: unread `cron.health_alert` rows older than
  *  the global escalation window get ONE louder `cron.health_escalation` per job,
  *  and the original rows are stamped `escalated_at` so they never re-escalate.
  *  notifyAdmins self-gates on the registry `enabled` flag (master off ⇒ no-op)
- *  and emails the resolved audience service-role (works headless). */
+ *  and emails the resolved audience service-role (works headless). Reminder rows never escalate. */
 export async function runCronHealthWatchdog(
   supabase: SupabaseClient,
-): Promise<{ checked: number; fired: number; cleared: number; escalated: number; errors: string[] }> {
+): Promise<{ checked: number; fired: number; cleared: number; reminded: number; escalated: number; errors: string[] }> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const sb = supabase as any
   const reports = await readCronHealth(supabase)
@@ -69,6 +95,7 @@ export async function runCronHealthWatchdog(
 
   let fired = 0
   let cleared = 0
+  let reminded = 0
   const errors: string[] = []
 
   for (const r of reports) {
@@ -105,7 +132,41 @@ export async function runCronHealthWatchdog(
       const retry = parseAlertRetry(kv.get(retryKey))
       const retryMarkerPresent = (kv.get(retryKey) ?? '') !== ''
       if (action === 'none') {
-        if (!retryMarkerPresent) continue
+        if (!retryMarkerPresent) {
+          // Same episode, still unhealthy: a daily reminder until the job recovers, or is snoozed or muted.
+          const nowMs = Date.now()
+          if (muted || isSnoozedUntil(kv.get(r.cron.snoozeUntilKey), nowMs)) continue
+          if (!isReminderDue({ verdict: alertVerdict, nowMs, lastAlertAt: kv.get(r.cron.lastAlertAtKey), lastRunAt: r.lastCronAt })) continue
+          const nowIso = new Date(nowMs).toISOString()
+          // Stamp first, send only if it landed: a persistent write problem can never turn this into an hourly resend.
+          const { error: stampErr } = await sb.from('app_settings').upsert([
+            { key: r.cron.lastAlertAtKey, value: nowIso, updated_at: nowIso },
+            { key: r.cron.lastFiredAtKey, value: nowIso, updated_at: nowIso },
+          ], { onConflict: 'key' })
+          if (stampErr) {
+            console.error('[cron-health/watchdog] reminder stamp write failed', { cronKey: r.cron.key, code: stampErr.code ?? 'unknown' })
+            errors.push(r.cron.key)
+            continue
+          }
+          const notice = fireNotice(r)
+          try {
+            // No in-app retry for a lost reminder: the next day's covers it.
+            await notifyAdmins({
+              allFailed: 'queue',
+              type: KIND, priority: 'high', resourceType: 'cron',
+              title: `Still not fixed: ${notice.title}`,
+              body: `${notice.body} This is a daily reminder that repeats until the job recovers, or is snoozed or muted in Cron Health.`,
+              payload: { ...notice.payload, reminder: true },
+              restrictChannels,
+              audienceOverride, audienceKey: r.cron.audienceKey,
+              episode: { state: newState, lastAlertAt: nowIso },
+            })
+            reminded++
+          } catch (e) {
+            console.error('[cron-health/watchdog] reminder failed', { cronKey: r.cron.key, error: e })
+          }
+          continue
+        }
         // Same episode, no transition: retry ONCE, in-app only. The marker is deleted first (and the retry skipped if that fails), so a
         // persistent write problem can never turn this into an hourly resend. A marker from another alert write, a muted job or a snoozed
         // fire episode is simply dropped.
@@ -144,8 +205,9 @@ export async function runCronHealthWatchdog(
 
       // Notify is wrapped so a transient notify failure can NEVER skip the
       // state-persist below. Otherwise the same episode would re-fire every hour
-      // (alert spam) — the dedup guarantee is "fire once per episode", so the
-      // episode must be recorded as consumed even if the notify attempt failed.
+      // (alert spam) — the dedup guarantee is "one fire per episode" (only the daily
+      // reminder above repeats it), so the episode must be recorded as consumed even
+      // if the notify attempt failed.
       // The one thing a lost in-app copy buys is a SINGLE in-app-only retry next pass (the retry marker below), never a re-fire.
       // Set when the alert's in-app copy was lost; the marker stays '' (atomic reset) otherwise.
       let retryMarker = ''
@@ -160,27 +222,7 @@ export async function runCronHealthWatchdog(
       let alertText: { priority: 'high' | 'medium'; title: string; body: string; payload: Record<string, unknown> } | null = null
       try {
         if (!muted && action === 'fire') {
-          // A run pg_cron recorded as succeeded that left guards unprocessed (#1998): consecutiveFailures is 0, so it gets its own words.
-          const partial = r.verdict === 'failing' && r.consecutiveFailures < r.failStreak ? (r.partialFailure ?? null) : null
-          const title =
-            partial
-              ? `${r.cron.label}: ${partialFailureTextFor(r.cron, partial)}`
-              : r.verdict === 'failing'
-              ? `${r.cron.label} runs keep failing (${r.consecutiveFailures}×)`
-              : r.verdict === 'missing'
-                ? `${r.cron.label} is not running`
-                : `${r.cron.label} has stalled`
-          const body =
-            partial
-              ? `The ${r.cron.label} job finished but ${partialFailureTextFor(r.cron, partial)}. Open Cron Health to investigate.`
-              : r.verdict === 'failing'
-              ? `The ${r.cron.label} job has failed ${r.consecutiveFailures} times in a row.${r.lastError ? ` Last error: ${r.lastError}.` : ''} Open Cron Health to investigate.`
-              : r.verdict === 'missing'
-                ? (r.scheduled === false
-                    ? `${r.cron.label} is disabled or unscheduled in pg_cron — it will not run. Open Cron Health to investigate.`
-                    : `${r.cron.label} has never run / has no recorded runs since it was added — check its schedule and route/job. Open Cron Health to investigate.`)
-                : `The ${r.cron.label} job has stalled — ${r.detail}. Automation may be stopped. Open Cron Health to investigate.`
-          const payload = { job: r.cron.key, verdict: r.verdict, consecutiveFailures: r.consecutiveFailures, lastError: r.lastError }
+          const { title, body, payload } = fireNotice(r)
           alertText = { priority: 'high', title, body, payload }
           const res = await notifyAdmins({
             allFailed: 'queue',
@@ -219,7 +261,7 @@ export async function runCronHealthWatchdog(
         // Atomic with the transition: a marker never outlives its episode (it is '' unless THIS pass's alert lost its in-app copy).
         { key: retryKey, value: retryMarker, updated_at: nowIso },
       ]
-      // Fire-only stamp for the page's "Last alert" column. Muted fires consume
+      // Fire stamp for the page's "Last alert" column (reminders stamp it above). Muted fires consume
       // the episode but never notified — don't stamp those.
       if (action === 'fire' && !muted) {
         stateUpserts.push({ key: r.cron.lastFiredAtKey, value: nowIso, updated_at: nowIso })
@@ -253,6 +295,8 @@ export async function runCronHealthWatchdog(
         .select('id, created_at, payload')
         .eq('type', KIND)
         .eq('status', 'unread')
+        // Daily reminders never escalate and are never stamped: left in, they would fill the row limit and hide newer alerts.
+        .is('payload->>reminder', null)
         .lt('created_at', cutoffIso)
         .order('created_at', { ascending: true })
         .limit(100)
@@ -346,5 +390,5 @@ export async function runCronHealthWatchdog(
     errors.push('escalation:pass')
   }
 
-  return { checked: reports.length, fired, cleared, escalated, errors }
+  return { checked: reports.length, fired, cleared, reminded, escalated, errors }
 }

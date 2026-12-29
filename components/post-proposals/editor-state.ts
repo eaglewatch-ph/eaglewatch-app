@@ -293,11 +293,18 @@ function handleMarkDeactivate(state: EditorState, live: LivePost[], clientKey: s
 /** Shared by `seed` and `pasteAccept`: both append at the end of the current
  *  items list — which, since existing `create` items are already in that
  *  list, always lands the new rows after them — renumbering `sort_order` to
- *  continue the existing sequence so the grid orders deterministically. */
+ *  continue the existing sequence so the grid orders deterministically.
+ *  Seed and paste key a row by its code, so a key already in the list gets a suffix: two rows sharing one are edited as one. */
 function appendItems(state: EditorState, incoming: ProposalItem[]): EditorState {
   let next = nextSortOrder(state.items)
-  const withOrder = incoming.map(i => ({ ...i, sort_order: next++ }))
-  return { ...state, items: [...state.items, ...withOrder] }
+  const used = new Set(state.items.map(i => i.clientKey))
+  const added = incoming.map(i => {
+    let clientKey = i.clientKey
+    for (let n = 2; used.has(clientKey); n++) clientKey = `${i.clientKey}#${n}`
+    used.add(clientKey)
+    return { ...i, clientKey, sort_order: next++ }
+  })
+  return { ...state, items: [...state.items, ...added] }
 }
 
 function handleLoadProposal(proposal: Proposal): EditorState {

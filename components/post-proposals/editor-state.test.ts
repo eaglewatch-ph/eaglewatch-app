@@ -185,6 +185,15 @@ describe('editorReducer', () => {
     expect(state.items.slice(1).map(i => i.clientKey)).toEqual(['seed:DS-01', 'seed:DS-02'])
   })
 
+  // Seed keys rows by code, so appending a second time gave two rows one key: editing or ticking one acted on both.
+  it('appending the same seed twice keeps every row key unique', () => {
+    const seeded = [item({ clientKey: 'seed:DS-01', post_code: 'DS-01' })]
+    const once = dispatch(initialEditorState, [], editorActions.seed(seeded))
+    const twice = dispatch(once, [], editorActions.seed(seeded))
+    const edited = dispatch(twice, [], editorActions.editRow(twice.items[1].clientKey, { post_name: 'Second' }))
+    expect(edited.items.map(i => i.post_name)).toEqual(['X', 'Second'])
+  })
+
   it('pasteAccept appends parsed paste rows', () => {
     const pasted = [item({ clientKey: 'paste:1:P9', post_code: 'P9' })]
     const state = dispatch(initialEditorState, [], editorActions.pasteAccept(pasted))

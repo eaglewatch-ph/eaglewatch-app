@@ -164,3 +164,52 @@ describe('<BulkInviteDialog> a list that did not load', () => {
     expect(screen.queryByText(/network down/)).not.toBeInTheDocument()
   })
 })
+
+describe('<BulkInviteDialog> a list that is not current', () => {
+  beforeEach(() => {
+    nav.search = ''
+    sendInvites.mockReset()
+    sendInvites.mockResolvedValue({ ok: true, results: [{ employeeId: 'g1', email: 'g1@example.test', ok: true }] })
+  })
+  const send = () => screen.getByRole('button', { name: /^Send \d/ })
+
+  it('cannot send the old selection while a picked group is still loading', async () => {
+    let land!: (r: unknown) => void
+    fetchCandidates.mockReturnValueOnce(new Promise((r) => { land = r }))
+    render(<BulkInviteDialog initial={oldList} />)
+    await click(/bulk invite/i)
+    tickGuard('Sample Guard One')
+    expect(send()).toBeEnabled()
+    await click(new RegExp(BULK_INVITE_COHORT_LABELS.in_process))
+
+    expect(screen.getByText('Loading…')).toBeInTheDocument()
+    expect(send()).toBeDisabled()
+    // A transition left open would hold back every later test's updates.
+    await act(async () => { land({ ok: false, error: 'nope' }) })
+  })
+
+  it('cannot send the old selection while a deep-linked group waits for the page', async () => {
+    const view = render(<BulkInviteDialog initial={oldList} />)
+    await click(/bulk invite/i)
+    tickGuard('Sample Guard One')
+    nav.search = 'invite=in_process'
+    view.rerender(<BulkInviteDialog initial={oldList} />)
+    await tick()
+
+    expect(screen.getByText('Loading…')).toBeInTheDocument()
+    expect(send()).toBeDisabled()
+  })
+
+  it('closing the results with the X reloads the list, so the invited guard is not offered again', async () => {
+    render(<BulkInviteDialog initial={oldList} />)
+    await click(/bulk invite/i)
+    tickGuard('Sample Guard One')
+    await click('Send 1 invite')
+    await click(/close/i)
+    await click(/bulk invite/i)
+
+    expect(fetchCandidates.mock.calls).toEqual([['assigned_track']])
+    expect(screen.queryByRole('checkbox', { name: 'Select Sample Guard One' })).not.toBeInTheDocument()
+    expect(screen.getByText(/Nobody in this cohort/)).toBeInTheDocument()
+  })
+})

@@ -239,11 +239,23 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
     if (!v) {
       // Closing abandons a still-deferred deep-link request, so it cannot
       // land later over a cohort picked after reopening the dialog.
-      cohortGenRef.current++
+      const gen = ++cohortGenRef.current
       setWaitingCohort(false)
       setResults([]); resetFilters(); setPhase('pick')
       setFatal(null); setFailedOnly(false)
       clearInviteParam()
+      // However the results are closed (Done, X, Escape, outside click), the
+      // CURRENT cohort is fetched again: freshly-invited guards now have a
+      // live invite (so they drop off) and persisted email overrides show up.
+      // The refresh alone would not do it — `data` is client state seeded
+      // once from `initial`, so it does not re-adopt a new server prop. Not
+      // current from here until the reload lands, so an answer dropped by
+      // another close cannot bring the old list back.
+      if (phase === 'done') {
+        setStaleCohort(data.cohort)
+        loadCohort(data.cohort, gen)
+        void safeRefresh()
+      }
     }
     setOpen(v)
   }
@@ -329,21 +341,6 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
     a.download = `bulk-invite-results-${todayPHT()}.csv`
     a.click()
     URL.revokeObjectURL(url)
-  }
-
-  function done() {
-    // Re-fetch the CURRENT cohort explicitly: freshly-invited guards now have a
-    // live invite (so they drop off) and persisted email overrides show up.
-    // The refresh alone would not do it — `data` is client state seeded
-    // once from `initial`, so it does not re-adopt a new server prop.
-    const cohort = data.cohort
-    handleOpenChange(false)
-    // Not current from here until the reload lands, so an answer dropped by
-    // another close cannot bring the old list back. The generation is taken
-    // after the close above, which moves it on.
-    setStaleCohort(cohort)
-    loadCohort(cohort, ++cohortGenRef.current)
-    void safeRefresh()
   }
 
   const sentCount = results.filter((r) => r.ok).length
@@ -615,13 +612,13 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
                 : ''}
             </span>
             {phase === 'done' ? (
-              <Button className={cn(TAP_MD)} onClick={done}>Done</Button>
+              <Button className={cn(TAP_MD)} onClick={() => handleOpenChange(false)}>Done</Button>
             ) : phase === 'pick' ? (
               <>
                 <Button variant="outline" className={cn(TAP_MD)} onClick={() => handleOpenChange(false)}>
                   Cancel
                 </Button>
-                <Button className={cn(TAP_MD)} disabled={plan.valid.length === 0 || staleCohort !== null} onClick={send}>
+                <Button className={cn(TAP_MD)} disabled={plan.valid.length === 0 || staleCohort !== null || loadingCohort || waitingCohort} onClick={send}>
                   {`Send ${plan.valid.length} invite${plan.valid.length === 1 ? '' : 's'}`}
                 </Button>
               </>

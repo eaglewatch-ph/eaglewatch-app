@@ -18,7 +18,7 @@ export type ToDoLists = { confirm: ToDoCase[]; fresh: ToDoCase[]; older: ToDoCas
 const isOpen = (d: SevenDayDay) => d.status === 'pending_sa' || d.status === 'returned'
 const isFiled = (d: SevenDayDay) => d.status === 'for_approval' || d.status === 'approved'
 
-function newestReason(days: readonly SevenDayDay[]): SevenDaySubmission | null {
+export function newestReason(days: readonly SevenDayDay[]): SevenDaySubmission | null {
   let best: SevenDaySubmission | null = null
   for (const d of days) {
     const s = d.current_submission
@@ -90,4 +90,23 @@ export function toDoTotals(l: ToDoLists): { cases: number; days: number } {
 /** The exact days and versions a tick stands for. */
 export function caseSignature(c: ToDoCase): string {
   return c.days.map((d) => `${d.id}.${d.version}`).join(',')
+}
+
+/** "1 guard" / "3 guards"; "cases" when one guard has two streaks among them, so the number never reads as people. */
+export function countWords(cases: readonly { group: SevenDayGroup }[]): string {
+  const noun = new Set(cases.map((c) => c.group.guard_id)).size < cases.length ? 'case' : 'guard'
+  return `${cases.length} ${noun}${cases.length === 1 ? '' : 's'}`
+}
+
+/** Each distinct note a manager returned these days with, and the day numbers it stands on. */
+export function returnNotes(days: readonly SevenDayDay[]): { id: string; note: string; numbers: number[] }[] {
+  const out = new Map<string, { id: string; note: string; numbers: number[] }>()
+  for (const d of days) {
+    const dec = d.status === 'returned' ? d.current_decision : null
+    if (!dec?.note) continue
+    const hit = out.get(dec.id)
+    if (hit) hit.numbers.push(d.day_number)
+    else out.set(dec.id, { id: dec.id, note: dec.note, numbers: [d.day_number] })
+  }
+  return [...out.values()]
 }

@@ -1,8 +1,9 @@
 'use client'
 
-// One streak (a guard + streak start) inside ONE section: its days of that status as chips with a checkbox, and the buttons the matrix allows.
-// An SA selects their own pending / returned days and justifies; an approver selects the for-approval days and decides, or reopens approved /
-// rejected ones. Days the viewer justified themselves cannot be selected for a decision (the database refuses with P0403 anyway).
+// One streak (a guard + streak start) in ONE status: its days of that status, and the buttons the matrix allows. An approver selects the
+// for-approval days and decides, or reopens approved / rejected ones; days the viewer justified themselves cannot be selected for a decision (the
+// database refuses with P0403 anyway). Open days (shown from a link) offer the reason form, only at sites the viewer may file for. Used by the
+// Filed tab and the linked case.
 import { useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
@@ -16,7 +17,7 @@ import type { SevenDayRights } from '@/lib/seven-day/rights'
 import type { SevenDayDay, SevenDayGroup, SevenDayStatus } from '@/lib/seven-day/types'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
-import { MAX_DAYS_PER_WRITE, guardLabel, isOwnDecision, isOwnSubmission } from './helpers'
+import { MAX_DAYS_PER_WRITE, SECTION_TITLES, STATUS_TONE, guardLabel, isOwnDecision, isOwnSubmission } from './helpers'
 import type { DecideOutcome } from './DecideDialog'
 
 export type RowActions = {
@@ -37,12 +38,16 @@ function distinctByDay(days: SevenDayDay[], pick: (d: SevenDayDay) => { id: stri
   return [...out.values()].map((o) => ({ id: o.id, text: o.text, dayLabel: `${o.numbers.length === 1 ? 'day' : 'days'} ${o.numbers.join(', ')}` }))
 }
 
-export function StreakGroupRow({ group, status, rights, viewerId, highlighted, siteFilter, saSites, actions, clientLabel, waitingSince }: {
+export function StreakGroupRow({ group, status, rights, viewerId, highlighted, siteFilter, saSites, fileSites, busy, actions, clientLabel, waitingSince }: {
   group: SevenDayGroup; status: SevenDayStatus; rights: SevenDayRights; viewerId: string; highlighted: boolean
   /** The detachment filter in force ('' = none): the filter picks streaks, but a streak can span sites, so only days at that site are pre-ticked. */
   siteFilter: string
   /** The sites of the SA filter in force (null = no SA filter; empty = they could not be read): the SA filter also picks whole streaks, so only days at these sites are pre-ticked. */
   saSites: string[] | null
+  /** Where the viewer may file (null = no limit). */
+  fileSites: string[] | null
+  /** A send of reasons is under way. */
+  busy: boolean
   actions: RowActions
   /** The approvals list mixes both clients: each row names its own. */
   clientLabel?: string
@@ -54,13 +59,16 @@ export function StreakGroupRow({ group, status, rights, viewerId, highlighted, s
   // A day the viewer cannot decide (their own justification, or for a reopen their own decision) is shown but not selectable.
   const blocked = (d: SevenDayDay) => decisionSection && rights.canDecide && (isOwnSubmission(d, viewerId) || (status !== 'for_approval' && isOwnDecision(d, viewerId)))
   const [selected, setSelected] = useState<Set<string>>(() => new Set(days.filter((d) => !blocked(d) && (!siteFilter || d.detachment_id === siteFilter) && (!saSites || saSites.includes(d.detachment_id))).map((d) => d.id)))
-  const picked = days.filter((d) => selected.has(d.id) && !blocked(d))
+  // Day ticks are for deciding, so they show only to someone who can decide.
+  const ticks = decisionSection && rights.canDecide
+  const picked = ticks ? days.filter((d) => selected.has(d.id) && !blocked(d)) : []
   const toggle = (id: string) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
   const tooMany = days.length > MAX_DAYS_PER_WRITE
   const siteNames = [...new Set(days.map((d) => d.detachment_name ?? '—'))]
   const sites = siteNames.join(', ')
   const multiSite = new Set(group.days.map((d) => d.detachment_id)).size > 1 || siteNames.length > 1
-  const canJustify = rights.canSubmit && (status === 'pending_sa' || status === 'returned')
+  const fileable = days.filter((d) => !fileSites || fileSites.includes(d.detachment_id))
+  const canJustify = rights.canSubmit && (status === 'pending_sa' || status === 'returned') && fileable.length > 0
   // Decide / reopen buttons are hidden when every day here is the viewer's own justification (or, for a reopen, their own decision).
   const anyDecidable = days.some((d) => !blocked(d))
   const canDecideNow = rights.canDecide && status === 'for_approval' && anyDecidable
@@ -88,6 +96,7 @@ export function StreakGroupRow({ group, status, rights, viewerId, highlighted, s
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <Link href={`/dashboard/employees/${group.guard_id}/deviations`} className={cn(TAP_MD, 'font-medium break-words hover:underline')}>{guardLabel(group)}</Link>
         {group.guard_code && <span className="text-xs text-muted-foreground">{group.guard_code}</span>}
+        <StatusChip tone={STATUS_TONE[status]}>{SECTION_TITLES[status]}</StatusChip>
         {clientLabel && <StatusChip tone="neutral">{clientLabel}</StatusChip>}
         <span className="text-sm text-muted-foreground break-words">{sites}</span>
         <span className="text-sm text-muted-foreground">Straight duty from <PhtDate ymd={group.streak_start} /></span>
@@ -98,7 +107,7 @@ export function StreakGroupRow({ group, status, rights, viewerId, highlighted, s
       <ul className="flex flex-wrap gap-2" aria-label="Days">
         {days.map((d) => (
           <li key={d.id} className="flex items-center gap-2 rounded-md border px-2 py-1 text-sm">
-            <Checkbox checked={selected.has(d.id) && !blocked(d)} disabled={blocked(d)} onCheckedChange={() => toggle(d.id)} aria-label={`Select ${d.work_date}`} />
+            {ticks && <Checkbox checked={selected.has(d.id) && !blocked(d)} disabled={blocked(d)} onCheckedChange={() => toggle(d.id)} aria-label={`Select ${d.work_date}`} />}
             <PhtDate ymd={d.work_date} /> <span className="text-xs text-muted-foreground">day {d.day_number}</span>
             {multiSite && <span className="text-xs text-muted-foreground">{d.detachment_name ?? '—'}</span>}
             {d.overdue && <StatusChip tone="danger">Overdue</StatusChip>}
@@ -114,10 +123,10 @@ export function StreakGroupRow({ group, status, rights, viewerId, highlighted, s
       ))}
       <div className="flex flex-wrap items-center gap-2">
         {tooMany && (canJustify || canDecideNow || canReopen) ? (
-          <p className="text-sm text-muted-foreground">Too many days — contact an admin</p>
+          <p className="text-sm text-muted-foreground">Too many days. Contact an admin.</p>
         ) : (
           <>
-            {canJustify && <Button type="button" className={TAP_MD} disabled={picked.length === 0} onClick={() => actions.onJustify(group, picked)}>Justify</Button>}
+            {canJustify && <Button type="button" className={TAP_MD} disabled={busy} onClick={() => actions.onJustify(group, fileable)}>{status === 'returned' ? 'Fix the reason' : 'Give a reason'}</Button>}
             {canDecideNow && (
               <>
                 <Button type="button" variant="success" className={TAP_MD} disabled={picked.length === 0} onClick={() => actions.onDecide(group, picked, 'approved')}>Approve</Button>

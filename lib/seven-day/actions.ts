@@ -163,42 +163,6 @@ async function callRpc(db: SevenDayDb, fn: string, args: Record<string, unknown>
 // days
 // ---------------------------------------------------------------------------------------------------------------------------------
 
-/** An SA (or an admin on behalf) justifies days of ONE guard and streak: preset + reason (10..1000 characters). */
-export async function submitSevenDay(
-  dutyIds: string[],
-  versions: number[],
-  preset: string,
-  text: string,
-): Promise<SevenDayWriteResult<SevenDayDayWriteRow[]>> {
-  const user = await authorize()
-  const days = parseDays(dutyIds, versions)
-  if (!days || !isReasonPreset(preset)) return failed('seven-day:submit:input')
-  if (!isValidReasonText(text)) return failed('seven-day:submit:text', SEVEN_DAY_REASON_ERROR)
-  const blocked = await limited(user.id)
-  if (blocked) return blocked
-  try {
-    const db = sevenDayDb(await createClient())
-    const r = await callRpc(db, 'seven_day_submit', {
-      p_duty_ids: days.ids,
-      p_expected_versions: days.versions,
-      p_reason_preset: preset,
-      p_reason_text: text.trim(),
-    })
-    if ('code' in r) return failed('seven-day:submit', sevenDayErrorText(r.code))
-    await logAuditEvent({
-      action: AUDIT_ACTIONS.seven_day.submit,
-      resourceType: 'seven_day_duty',
-      resourceId: days.ids[0],
-      metadata: { dutyIds: days.ids, count: days.ids.length, preset },
-    })
-    revalidateSevenDay(await guardOf(db, 'seven_day_duties', days.ids[0]))
-    return { ok: true, data: await withFreshDays(days.ids[0], r.rows as SevenDayWriteRow[]) }
-  } catch (e) {
-    if (isNextControlFlowError(e)) throw e
-    return failed('seven-day:submit')
-  }
-}
-
 /** An approver approves / returns / rejects days that are for approval, or reopens approved / rejected ones (a note of 10..1000 characters is required for everything but approve). */
 export async function decideSevenDay(
   dutyIds: string[],

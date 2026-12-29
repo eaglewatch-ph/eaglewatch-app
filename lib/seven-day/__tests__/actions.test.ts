@@ -27,11 +27,14 @@ vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }))
 vi.mock('../load', () => ({ loadSevenDayById: mocks.loadById }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: mocks.createClient }))
 
-import { approveSevenDayCases, decideAdvance, decideSevenDay, submitAdvance, submitSevenDay, submitSevenDayCases } from '../actions'
+import { approveSevenDayCases, decideAdvance, decideSevenDay, submitAdvance, submitSevenDayCases } from '../actions'
 
 const DAY = '11111111-1111-4111-8111-111111111111'
 const GUARD = '22222222-2222-4222-8222-222222222222'
 const REASON = 'Reliever did not report, no other guard was free.'
+
+/** One case of one day, for the tests that are about something else. */
+const fileOne = (preset: string, text: string, version = 1) => submitSevenDayCases([{ ids: [DAY], versions: [version], preset, text }])
 
 function client(answer: { data?: unknown; error?: { code: string } | null }) {
   mocks.rpc.mockResolvedValue({ data: answer.data ?? null, error: answer.error ?? null })
@@ -77,8 +80,8 @@ describe('write error words', () => {
 describe('input checks before the database', () => {
   // A short or blank reason must be refused here, not cost a round trip (and never be saved by a database that is later loosened).
   it.each(['', '         ', 'too short'])('blocks the reason %j before the RPC', async (text) => {
-    const r = await submitSevenDay([DAY], [1], 'other', text)
-    expect(r).toEqual({ error: 'Reason must be 10–1000 characters.' })
+    const r = await fileOne('other', text)
+    expect(r).toEqual({ error: 'Nothing was sent. Reason must be 10–1000 characters.' })
     expect(mocks.rpc).not.toHaveBeenCalled()
   })
 
@@ -100,15 +103,15 @@ describe('NEXT_REDIRECT', () => {
   it('passes through instead of becoming an error result', async () => {
     const redirect = Object.assign(new Error('NEXT_REDIRECT'), { digest: 'NEXT_REDIRECT;replace;/login;307;' })
     mocks.createClient.mockRejectedValue(redirect)
-    await expect(submitSevenDay([DAY], [1], 'other', REASON)).rejects.toBe(redirect)
+    await expect(fileOne('other', REASON)).rejects.toBe(redirect)
   })
 })
 
 describe('audit', () => {
   // The audit table is read by many people: a reason or a return note typed by an SA must never be copied into it.
   it('carries ids and enums only, never the reason text', async () => {
-    const r = await submitSevenDay([DAY], [1], 'no_reliever', REASON)
-    expect(r).toEqual({ ok: true, data: [{ id: DAY, status: 'for_approval', version: 2, day: null }] })
+    const r = await fileOne('no_reliever', REASON)
+    expect(r).toEqual({ ok: true, data: [{ outcome: 'filed', rows: [{ id: DAY, status: 'for_approval', version: 2 }] }] })
     expect(mocks.audit).toHaveBeenCalledTimes(1)
     const payload = JSON.stringify(mocks.audit.mock.calls[0][0])
     expect(payload).not.toContain(REASON)
@@ -163,10 +166,10 @@ describe('the day re-read after a write', () => {
     expect(mocks.audit).toHaveBeenCalledTimes(1)
   })
 
-  it('does the same for a submit', async () => {
-    mocks.loadById.mockResolvedValue({ ok: true, data: { days: [approved] } })
-    const r = await submitSevenDay([DAY], [2], 'no_reliever', REASON)
-    expect(r).toEqual({ ok: true, data: [{ id: DAY, status: 'approved', version: 3, day: approved }] })
+  // A filing answered with another status is not a filing: the SA must check the list.
+  it('cannot confirm a filing answered as approved', async () => {
+    const r = await fileOne('no_reliever', REASON, 2)
+    expect(r).toEqual({ ok: true, data: [{ outcome: 'unknown' }] })
   })
 
   it('rethrows a redirect from the reload', async () => {

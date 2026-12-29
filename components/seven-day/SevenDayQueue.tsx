@@ -1,41 +1,69 @@
 'use client'
 
-// The 7th-Day Duty tab: sections by status, filters (all in the URL, read by the server), the deep-link banner, bulk copy, the dialogs and
-// the history drawer. Everything it receives is plain data. A finished write is painted here first (use-painted-writes.ts); no refresh runs on success.
+// The 7th-Day Duty tab: "To do" (every open case, in blocks) and "Filed" (the paged list of cases with a reason), the filters (all in the URL,
+// read by the server), the deep-link banner, the forms and the history drawer. Everything it receives is plain data. All the page's state lives
+// here, so ticks and the words about the last send survive a look at the other tab. A finished write is painted here first
+// (use-painted-writes.ts); no refresh runs on success.
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react'
+import { useSearchParams } from 'next/navigation'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
-import { StatusChip } from '@/components/ui/status-chip'
 import { EmptyState } from '@/components/ui/empty-state'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import DetachmentPicker from '@/components/pickers/DetachmentPicker'
-import { emptyTextFor } from '@/lib/deviations/load-error'
 import type { DeviationActionRecord, DutyStreakWarning } from '@/components/reports/NonComplianceDashboard'
 import { useUrlParams } from '@/lib/use-url-params'
-import { copySevenDayBulk } from '@/lib/seven-day/copy'
+import { approvalKey } from '@/lib/seven-day/approvals'
+import { copySevenDay, copySevenDayBulk } from '@/lib/seven-day/copy'
 import type { SevenDayRights } from '@/lib/seven-day/rights'
-import type { SevenDayAdvance, SevenDayClientKind, SevenDayDay, SevenDayGroup, SevenDayPage, SevenDayStatus } from '@/lib/seven-day/types'
+import {
+  SEVEN_DAY_MAX_BULK_CASES, type SevenDayAdvance, type SevenDayClientKind, type SevenDayDay, type SevenDayGroup, type SevenDayOpenList,
+  type SevenDayPage, type SevenDayStatus,
+} from '@/lib/seven-day/types'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
+import { plural } from './approvals/model'
 import { DecideDialog, type DecideOutcome, type DecideTarget } from './DecideDialog'
 import { DutyStreakWarningPanel } from './DutyStreakWarningPanel'
+import { FileOutcomeNotice } from './duty/FileOutcomeNotice'
+import { buildToDo, caseSignature, newestReason, toDoTotals, type ToDoCase, type ToDoLists } from './duty/model'
+import { ToDoList } from './duty/ToDoList'
+import type { ToDoRowActions } from './duty/ToDoRow'
+import { useFileReasons, type FileItem, type FileVia } from './duty/use-file-reasons'
 import { HistoryDrawer } from './HistoryDrawer'
 import { StreakGroupRow, type RowActions } from './StreakGroupRow'
 import { SubmitDialog, type SubmitTarget } from './SubmitDialog'
-import { SECTION_ORDER, SECTION_TITLES, guardLabel } from './helpers'
+import { FILED_STATUSES, MAX_DAYS_PER_WRITE, SECTION_ORDER, SECTION_TITLES, guardLabel } from './helpers'
 import { usePaintedWrites } from './use-painted-writes'
 
-const FATAL = { sources: [] as string[], fatal: true, timedOut: false, detail: null }
 const SEARCH_DEBOUNCE_MS = 400
+const NO_CASES: ToDoLists = { confirm: [], fresh: [], older: [], returned: [] }
+
+type Tab = 'todo' | 'filed'
+
+/** `tab` is this page's own; without it, an address that asks for something only the Filed tab has starts there. */
+function readTab(p: { get: (key: string) => string | null }): Tab {
+  const tab = p.get('tab')
+  if (tab === 'todo' || tab === 'filed') return tab
+  return FILED_STATUSES.includes(p.get('status') as SevenDayStatus) || p.get('void') === '1' || p.get('offset') !== null ? 'filed' : 'todo'
+}
 
 export type SevenDayQueueProps = {
   clientKind: SevenDayClientKind
-  /** Server-computed PHT today (the bulk copy header); never the device clock. */
+  /** Server-computed PHT today (the bulk copy header, and "yesterday" for the to-do list); never the device clock. */
   today: string
   viewerId: string
   rights: SevenDayRights
-  /** Null with `loadError`: a failed read is never an empty queue. */
+  /** Every open case; null = that read failed. */
+  open: SevenDayOpenList | null
+  /** The To do tab's reads (the open list, or the sites it is narrowed by) failed: never an empty list. */
+  openError: string | null
+  /** The filed list. Null with `loadError`: a failed read is never an empty list. */
   page: SevenDayPage | null
   loadError: string | null
+  /** The sites whose days this viewer may file for (null = no limit; empty when they could not be read). */
+  fileSites: string[] | null
+  /** The list is this person's own (an SA, or a head SA who picked an SA): "Confirm today" starts ticked. */
+  ownList: boolean
   /** The group a `?case=` link points at, even outside the filter; `caseRequested` without it = not readable. */
   linkedGroup: SevenDayGroup | null
   caseRequested: boolean
@@ -44,7 +72,7 @@ export type SevenDayQueueProps = {
   /** The old Non-Compliance reasons could not be read: the history drawer says so instead of 'Nothing recorded yet'. */
   legacyLoadFailed: boolean
   legacy: Record<string, DeviationActionRecord[]>
-  /** The chosen SA's sites (`?sa=`), read on the server; null = no SA filter, empty = the read failed. Only days at these sites are pre-ticked. */
+  /** The chosen SA's sites (`?sa=`), read on the server; null = no SA filter, empty = the read failed. */
   saSites: string[] | null
   dutyWarnings: DutyStreakWarning[]
   warningsLoadFailed: boolean
@@ -54,26 +82,77 @@ export type SevenDayQueueProps = {
 }
 
 export default function SevenDayQueue(props: SevenDayQueueProps) {
-  const { clientKind, today, viewerId, rights, page, loadError, linkedGroup, caseRequested, legacy, filters } = props
+  const { clientKind, today, viewerId, rights, open, openError, page, loadError, fileSites, saSites, linkedGroup, caseRequested, legacy, filters } = props
   const { writeParams } = useUrlParams()
   const [pending, startTransition] = useTransition()
   const navigate = useCallback((u: Record<string, string | null>, opts: { push: boolean } = { push: true }) => {
     startTransition(() => writeParams((p) => { for (const [k, v] of Object.entries(u)) { if (v === null || v === '') p.delete(k); else p.set(k, v) } }, opts))
   }, [writeParams])
 
-  const { paint, paintAdvance, onDone, requestedGuards } = usePaintedWrites(page, linkedGroup)
-  const groups = useMemo(() => (page?.groups ?? []).map(paint), [page, paint])
+  const { paint, paintDecisions, paintAdvance, onDone, requestedGuards } = usePaintedWrites(open, page, linkedGroup)
   const linked = useMemo(() => (linkedGroup ? paint(linkedGroup) : null), [linkedGroup, paint])
-  const advance = useMemo(() => (page?.advance ?? []).map(paintAdvance), [page, paintAdvance])
+  const filed = useMemo(() => (page?.groups ?? []).map(paintDecisions), [page, paintDecisions])
+  const advance = useMemo(() => (open ? open.advance.map(paintAdvance) : null), [open, paintAdvance])
+  const lists = useMemo(
+    () => (open && !openError
+      ? buildToDo(open.groups.map(paint), { today, fileSites, saSites, detachmentId: filters.detachment, overdueOnly: filters.overdueOnly })
+      : NO_CASES),
+    [open, openError, paint, today, fileSites, saSites, filters.detachment, filters.overdueOnly],
+  )
+  const cases = [...lists.confirm, ...lists.fresh, ...lists.older, ...lists.returned]
+  const totals = toDoTotals(lists)
+  /** The To do list is all there: only then may it be counted, or called done. */
+  const complete = !!open && !openError && !open.truncated
 
   const [submit, setSubmit] = useState<SubmitTarget | null>(null)
   const [decide, setDecide] = useState<{ target: DecideTarget; outcome: DecideOutcome } | null>(null)
   const [history, setHistory] = useState<SevenDayGroup | null>(null)
 
+  // Ticks. A case nobody touched has the default; one ticked by hand, or sent, is on only while the days and versions are the ones ticked or
+  // sent ('' = off for good).
+  const [picks, setPicks] = useState<ReadonlyMap<string, string>>(new Map())
+  const defaultOn = new Set(props.ownList && rights.canSubmit ? lists.confirm.filter((c) => !c.tooMany).slice(0, SEVEN_DAY_MAX_BULK_CASES).map((c) => c.key) : [])
+  const isOn = (c: ToDoCase) => !c.tooMany && (picks.has(c.key) ? picks.get(c.key) === caseSignature(c) : defaultOn.has(c.key))
+  const onTick = (ticked: readonly ToDoCase[], on: boolean) => setPicks((p) => new Map([...p, ...ticked.map((c) => [c.key, on ? caseSignature(c) : ''] as const)]))
+
+  const { running, outcome, dismiss, file } = useFileReasons({ onDone })
+  const send = (items: FileItem[], via: FileVia) => {
+    setPicks(new Map([...picks, ...items.map((item) => {
+      const row = cases.find((c) => c.key === item.case.key)
+      return [item.case.key, row && isOn(row) ? caseSignature(item.case) : ''] as const
+    })]))
+    return file(items, via)
+  }
+  const confirmSame = (chosen: ToDoCase[]) => {
+    void send(chosen.flatMap((c) => (c.last ? [{ case: c, days: c.days, preset: c.last.reason_preset, text: c.last.reason_text }] : [])), 'confirm')
+  }
+
+  const giveReason = (items: ToDoCase[]) => setSubmit({ kind: 'cases', items })
   const actions: RowActions = {
-    onJustify: (group, days) => setSubmit({ kind: 'days', group, days }),
-    onDecide: (group, days, outcome) => setDecide({ target: { kind: 'days', days, guardName: guardLabel(group) }, outcome }),
+    onJustify: (group, days: SevenDayDay[]) => giveReason([{
+      key: approvalKey(group), group, days, tooMany: days.length > MAX_DAYS_PER_WRITE,
+      last: newestReason(group.days.filter((d) => !fileSites || fileSites.includes(d.detachment_id))),
+    }]),
+    onDecide: (group, days, result) => setDecide({ target: { kind: 'days', days, guardName: guardLabel(group) }, outcome: result }),
     onHistory: setHistory,
+  }
+  const rowActions: ToDoRowActions = {
+    onCopy: async (c) => {
+      try { await copySevenDay(c.group, c.days.map((d) => d.id)); toast.success('Copied') } catch { toast.error("Couldn't copy. Try again.") }
+    },
+    onHistory: (c) => setHistory(c.group),
+    onGive: (c) => giveReason([c]),
+  }
+
+  // The tab, and the block a `#coming-up` link points at. Both are this page's own: the server never reads them.
+  const params = useSearchParams()
+  const [tab, setTab] = useState<Tab>(() => readTab(params))
+  const [comingOpen, setComingOpen] = useState<boolean | null>(null)
+  const [jump, setJump] = useState(false)
+  const jumped = useCallback(() => setJump(false), [])
+  const chooseTab = (next: Tab) => {
+    setTab(next)
+    writeParams((p) => p.set('tab', next), { shallow: true })
   }
 
   // Search: typed text is a draft; the debounce writes it to the URL (the server reads it), only when it differs from the last value written.
@@ -87,45 +166,71 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
     return () => clearTimeout(t)
   }, [draft, navigate])
 
-  // Back / Forward changes the URL (and the results) without typing: show that entry's q. Setting lastQ first keeps the debounce from navigating away.
   useEffect(() => {
+    function toComingUp() {
+      if (window.location.hash !== '#coming-up') return
+      setTab('todo')
+      setComingOpen(true)
+      setJump(true)
+    }
+    // Back / Forward changes the URL (and the results) without typing: show that entry's q and tab. Setting lastQ first keeps the debounce from
+    // navigating away.
     function onPopState() {
-      const q = new URLSearchParams(window.location.search).get('q') ?? ''
+      const now = new URLSearchParams(window.location.search)
+      const q = now.get('q') ?? ''
       lastQ.current = q.trim()
       setDraft(q)
+      setTab(readTab(now))
+      toComingUp()
     }
+    toComingUp()
     window.addEventListener('popstate', onPopState)
-    return () => window.removeEventListener('popstate', onPopState)
+    window.addEventListener('hashchange', toComingUp)
+    return () => {
+      window.removeEventListener('popstate', onPopState)
+      window.removeEventListener('hashchange', toComingUp)
+    }
   }, [])
 
   const showVoid = filters.showVoid || filters.status === 'void'
-  const sections = SECTION_ORDER.filter((s) => (s !== 'void' || showVoid) && (!filters.status || filters.status === s))
-  const counts = page?.counts
-  // A decision can shrink a filtered list while the URL keeps its offset: Previous then steps back to the last page that still has rows.
-  const lastPageOffset = page ? Math.max(0, Math.floor((page.total_groups - 1) / filters.limit) * filters.limit) : 0
-  const failedEmpty = emptyTextFor(loadError ? FATAL : null, 'Nothing here.')
-  const filtered = !!(filters.status || filters.sa || filters.detachment || filters.q || filters.overdueOnly)
+  const shownStatuses: readonly SevenDayStatus[] = filters.status ? [filters.status as SevenDayStatus] : showVoid ? [...FILED_STATUSES, 'void'] : FILED_STATUSES
+  const filtered = !!(filters.sa || filters.detachment || filters.q || (tab === 'todo' ? filters.overdueOnly : filters.status))
   const clearFilters = () => {
     setDraft('')
     lastQ.current = ''
     navigate({ status: null, sa: null, detachment: null, q: null, overdue: null, offset: null })
   }
 
+  // A returned advance request at one of the viewer's sites is work still to do, and a cut list of requests may hide one.
+  const requestWaiting = !!advance?.some((a) => a.status === 'returned' && (!fileSites || fileSites.includes(a.detachment_id)))
+  const requestsCut = !!open && open.advanceTotal > open.advance.length
+  const nothingLeft = complete && totals.cases === 0 && !filtered
+
+  // A decision can shrink a filtered list while the URL keeps its offset: Previous then steps back to the last page that still has rows.
+  const lastPageOffset = page ? Math.max(0, Math.floor((page.total_groups - 1) / filters.limit) * filters.limit) : 0
+
+  // Each tab copies the days it shows; void days never.
+  const copyItems = tab === 'todo'
+    ? cases.map((c) => ({ group: c.group, dayIds: c.days.map((d) => d.id) }))
+    : filed.map((g) => ({ group: g, dayIds: g.days.filter((d) => d.status !== 'void' && shownStatuses.includes(d.status)).map((d) => d.id) })).filter((i) => i.dayIds.length > 0)
   async function bulkCopy() {
-    try { await copySevenDayBulk(groups.map((g) => ({ group: g, dayIds: g.days.map((d) => d.id) })), today); toast.success('Copied') } catch { toast.error("Couldn't copy. Try again.") }
+    try { await copySevenDayBulk(copyItems, today); toast.success('Copied') } catch { toast.error("Couldn't copy. Try again.") }
   }
-  const advanceDecide = (a: SevenDayAdvance, outcome: Exclude<DecideOutcome, 'reopen'>) => setDecide({ target: { kind: 'advance', request: a }, outcome })
+  const advanceDecide = (a: SevenDayAdvance, result: Exclude<DecideOutcome, 'reopen'>) => setDecide({ target: { kind: 'advance', request: a }, outcome: result })
 
   const rowFor = (g: SevenDayGroup, s: SevenDayStatus, highlighted: boolean) => (
-    <StreakGroupRow key={`${g.guard_id}:${g.streak_start}:${s}:${filters.detachment}:${props.saSites ? `[${props.saSites.join('+')}]` : '-'}:${g.days.map((d) => `${d.id}.${d.version}.${d.status}`).join(',')}`}
-      group={g} status={s} rights={rights} viewerId={viewerId} highlighted={highlighted} siteFilter={filters.detachment} saSites={props.saSites} actions={actions} />
+    <StreakGroupRow key={`${g.guard_id}:${g.streak_start}:${s}:${filters.detachment}:${saSites ? `[${saSites.join('+')}]` : '-'}:${g.days.map((d) => `${d.id}.${d.version}.${d.status}`).join(',')}`}
+      group={g} status={s} rights={rights} viewerId={viewerId} highlighted={highlighted} siteFilter={filters.detachment} saSites={saSites}
+      fileSites={fileSites} busy={running !== null} actions={actions} />
+  )
+  const tabButton = (value: Tab, label: string, count: number | null) => (
+    <Button type="button" className={TAP_MD} variant={tab === value ? 'default' : 'outline'} aria-pressed={tab === value} onClick={() => chooseTab(value)}>
+      {count === null ? label : `${label} ${count}`}
+    </Button>
   )
 
   return (
     <div className="space-y-4">
-      {loadError && <LoadFailedAlert what="the 7th-day duty list" />}
-      {loadError && <p role="status" className="text-sm text-muted-foreground">{loadError}</p>}
-
       {caseRequested && linked && (
         <div role="status" className="rounded-lg border bg-info-bg p-3 text-sm text-info-fg">
           <p className="mb-2 font-medium">Shown from a link</p>
@@ -136,11 +241,20 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
         ? <p role="status" className="rounded-lg border p-3 text-sm">Couldn't load this case — reload and try again.</p>
         : <p role="status" className="rounded-lg border p-3 text-sm">This case is not available to you, or it no longer exists.</p>)}
 
+      <div className="flex gap-2" role="group" aria-label="Which list">
+        {tabButton('todo', 'To do', complete ? totals.cases : null)}
+        {tabButton('filed', 'Filed', page ? page.total_groups : null)}
+      </div>
+
+      {outcome && <FileOutcomeNotice outcome={outcome} onDismiss={dismiss} />}
+
       <div className={`grid gap-3 sm:grid-cols-2 lg:grid-cols-4 ${pending ? 'opacity-60' : ''}`}>
-        <select aria-label="Status" value={filters.status} onChange={(e) => navigate({ status: e.target.value || null, offset: null })} className={`${TAP_SELECT_MD} rounded-lg border px-3 py-2 text-base md:text-sm`}>
-          <option value="">All statuses</option>
-          {SECTION_ORDER.filter((s) => s !== 'void').map((s) => <option key={s} value={s}>{SECTION_TITLES[s]}</option>)}
-        </select>
+        {tab === 'filed' && (
+          <select aria-label="Status" value={filters.status} onChange={(e) => navigate({ status: e.target.value || null, offset: null })} className={`${TAP_SELECT_MD} rounded-lg border px-3 py-2 text-base md:text-sm`}>
+            <option value="">All statuses</option>
+            {FILED_STATUSES.map((s) => <option key={s} value={s}>{SECTION_TITLES[s]}</option>)}
+          </select>
+        )}
         {props.canFilterBySa && (
           <select aria-label="Security Assistant" value={filters.sa} onChange={(e) => navigate({ sa: e.target.value || null, offset: null })} className={`${TAP_SELECT_MD} rounded-lg border px-3 py-2 text-base md:text-sm`}>
             <option value="">All Security Assistants</option>
@@ -151,51 +265,63 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
         <input type="search" aria-label="Search guard" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Search guard name or code…" className={`${TAP_MD} rounded-lg border px-3 py-2 text-base md:text-sm`} />
       </div>
       <div className="flex flex-wrap items-center gap-3 text-sm">
-        <label className={`${TAP_MD} inline-flex items-center gap-2`}><input type="checkbox" checked={filters.overdueOnly} onChange={(e) => navigate({ overdue: e.target.checked ? '1' : null, offset: null })} /> Overdue only</label>
-        <label className={`${TAP_MD} inline-flex items-center gap-2`}><input type="checkbox" checked={showVoid} onChange={(e) => navigate({ void: e.target.checked ? '1' : null, offset: null })} /> Show void</label>
-        {counts && counts.overdue > 0 && <StatusChip tone="danger">Overdue {counts.overdue}</StatusChip>}
-        {counts && counts.advance_for_approval > 0 && <StatusChip tone="info">Advance requests for approval {counts.advance_for_approval}</StatusChip>}
+        {tab === 'todo'
+          ? <label className={`${TAP_MD} inline-flex items-center gap-2`}><input type="checkbox" checked={filters.overdueOnly} onChange={(e) => navigate({ overdue: e.target.checked ? '1' : null, offset: null })} /> Overdue only</label>
+          : <label className={`${TAP_MD} inline-flex items-center gap-2`}><input type="checkbox" checked={showVoid} onChange={(e) => navigate({ void: e.target.checked ? '1' : null, offset: null })} /> Show void</label>}
         {filtered && <Button type="button" variant="ghost" className={TAP_MD} onClick={clearFilters}>Clear filters</Button>}
-        <Button type="button" variant="outline" className={`${TAP_MD} ml-auto`} disabled={groups.length === 0} onClick={bulkCopy}>Copy all on this page</Button>
+        <Button type="button" variant="outline" className={`${TAP_MD} ml-auto`} disabled={copyItems.length === 0} onClick={bulkCopy}>Copy all on this page</Button>
       </div>
 
-      {sections.map((s) => {
-        const rows = groups.filter((g) => g.days.some((d) => d.status === s))
-        return (
-          <section key={s} aria-label={SECTION_TITLES[s]} className="space-y-2">
-            <h2 className="text-base font-semibold">{SECTION_TITLES[s]}{counts ? <span className="ml-2 text-sm font-normal text-muted-foreground">{counts.by_status[s]}</span> : null}</h2>
-            {rows.length === 0
-              ? (filtered && !loadError ? <EmptyState kind="no-match" message="Nothing matches these filters." onClearFilters={clearFilters} /> : <p className="text-sm text-muted-foreground">{failedEmpty}</p>)
-              : <ul className="space-y-2">{rows.map((g) => rowFor(g, s, linked?.days.some((d) => g.days.some((x) => x.id === d.id)) ?? false))}</ul>}
-          </section>
-        )
-      })}
-
-      {page && (page.total_groups > filters.limit || filters.offset > 0) && (
-        <div className="flex items-center gap-2">
-          <Button type="button" variant="outline" className={TAP_MD} disabled={filters.offset <= 0} onClick={() => navigate({ offset: String(Math.max(0, Math.min(filters.offset - filters.limit, lastPageOffset))) })}>Previous</Button>
-          <span className="text-sm text-muted-foreground">{filters.offset >= page.total_groups ? '0' : `${filters.offset + 1}–${Math.min(filters.offset + filters.limit, page.total_groups)}`} of {page.total_groups}</span>
-          <Button type="button" variant="outline" className={TAP_MD} disabled={filters.offset + filters.limit >= page.total_groups} onClick={() => navigate({ offset: String(filters.offset + filters.limit) })}>Next</Button>
+      {tab === 'todo' ? (
+        <div className="space-y-4">
+          {(openError || !open) && (
+            <>
+              <LoadFailedAlert what="the to-do list" />
+              {openError && <p role="status" className="text-sm text-muted-foreground">{openError}</p>}
+            </>
+          )}
+          {!openError && open?.truncated && <p role="status" className="rounded-lg border p-3 text-sm">Not all cases could be loaded. Pick a store or an SA to see the rest.</p>}
+          {complete && totals.cases > 0 && <p className="text-sm text-muted-foreground">{plural(totals.cases, 'case')}, {plural(totals.days, 'day')}</p>}
+          {complete && totals.cases === 0 && filtered && <EmptyState kind="no-match" message="Nothing matches these filters." onClearFilters={clearFilters} />}
+          {nothingLeft && !requestWaiting && !requestsCut && <p className="text-sm">All done for today.</p>}
+          <ToDoList lists={lists} canFile={rights.canSubmit} running={running} isOn={isOn} onTick={onTick} onConfirm={confirmSame} onGiveMany={giveReason} actions={rowActions} />
+          <DutyStreakWarningPanel
+            rows={props.dutyWarnings} rowsFailed={props.warningsLoadFailed} advance={advance} advanceTotal={open?.advanceTotal ?? 0} fileSites={fileSites}
+            requestedGuards={requestedGuards} rights={rights} viewerId={viewerId}
+            emptyText={props.warningsLoadFailed ? "Couldn't load — this is not a zero." : 'No guards approaching the 7th-day threshold.'}
+            open={comingOpen ?? (nothingLeft && requestWaiting)} onToggle={() => setComingOpen(!(comingOpen ?? (nothingLeft && requestWaiting)))}
+            jump={jump} onJumped={jumped}
+            onRequest={(r) => setSubmit({ kind: 'advance', guardId: r.guardId, guardName: r.guardName, latestWorkDate: r.latestWorkDate, detachmentName: r.detachmentName })}
+            onResubmit={(request) => setSubmit({ kind: 'resubmit', request })}
+            onDecide={advanceDecide}
+          />
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {loadError && (
+            <>
+              <LoadFailedAlert what="the filed 7th-day cases" />
+              <p role="status" className="text-sm text-muted-foreground">{loadError}</p>
+            </>
+          )}
+          {page && (() => {
+            const rows = filed.flatMap((g) => shownStatuses.filter((s) => g.days.some((d) => d.status === s)).map((s) => rowFor(g, s, linked?.days.some((d) => g.days.some((x) => x.id === d.id)) ?? false)))
+            if (rows.length > 0) return <ul className="space-y-2">{rows}</ul>
+            return filtered ? <EmptyState kind="no-match" message="Nothing matches these filters." onClearFilters={clearFilters} /> : <p className="text-sm text-muted-foreground">Nothing here.</p>
+          })()}
+          {page && (page.total_groups > filters.limit || filters.offset > 0) && (
+            <div className="flex items-center gap-2">
+              <Button type="button" variant="outline" className={TAP_MD} disabled={filters.offset <= 0} onClick={() => navigate({ offset: String(Math.max(0, Math.min(filters.offset - filters.limit, lastPageOffset))) })}>Previous</Button>
+              <span className="text-sm text-muted-foreground">{filters.offset >= page.total_groups ? '0' : `${filters.offset + 1}–${Math.min(filters.offset + filters.limit, page.total_groups)}`} of {page.total_groups}</span>
+              <Button type="button" variant="outline" className={TAP_MD} disabled={filters.offset + filters.limit >= page.total_groups} onClick={() => navigate({ offset: String(filters.offset + filters.limit) })}>Next</Button>
+            </div>
+          )}
         </div>
       )}
 
-      {page && page.advance_total > advance.length && (
-        <p role="status" className="text-sm text-muted-foreground">Showing {advance.length} of {page.advance_total} advance requests. Use the filters above to reach the rest; a guard listed under Request ahead may already have one that is not shown.</p>
-      )}
-
-      <DutyStreakWarningPanel
-        rows={props.dutyWarnings} advance={advance} requestedGuards={requestedGuards} rights={rights} viewerId={viewerId}
-        emptyText={props.warningsLoadFailed ? "Couldn't load — this is not a zero." : 'No guards approaching the 7th-day threshold.'}
-        onRequest={(r) => setSubmit({ kind: 'advance', guardId: r.guardId, guardName: r.guardName, latestWorkDate: r.latestWorkDate, detachmentName: r.detachmentName })}
-        onResubmit={(request) => setSubmit({ kind: 'resubmit', request })}
-        onDecide={advanceDecide}
-      />
-
-      {submit && <SubmitDialog target={submit} onClose={() => setSubmit(null)} onDone={onDone} />}
+      {submit && <SubmitDialog target={submit} sending={running !== null} onFile={(items) => send(items, 'form')} onClose={() => setSubmit(null)} onDone={onDone} />}
       {decide && <DecideDialog target={decide.target} outcome={decide.outcome} onClose={() => setDecide(null)} onDone={onDone} />}
       {history && <HistoryDrawer group={history} legacy={legacy} legacyLoadFailed={props.legacyLoadFailed} onClose={() => setHistory(null)} />}
     </div>
   )
 }
-
-export type { SevenDayDay }

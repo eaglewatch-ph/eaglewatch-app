@@ -1,67 +1,90 @@
 'use client'
 
-// The justification form: preset + reason (10–1000 characters). It serves three writes, told apart by `target`:
-//   days     – justify (or re-justify, when returned) the selected days of ONE streak          -> submitSevenDay
-//   advance  – "Request ahead": file the guard's expected day 7 on day 5 or 6                   -> submitAdvance
-//   resubmit – send a returned advance request back for approval                                -> resubmitAdvance
-// Days that come after an earlier justification (an extension day) start with that reason filled in; the person still confirms it.
+// The reason form: six reasons, plus words where the reason needs them. It serves three writes, told apart by `target`:
+//   cases    – give or fix the reason of one or several cases (frozen when the form opened)   -> submitSevenDayCases, through `onFile`
+//   advance  – "Request ahead": file the guard's expected day 7 on day 5 or 6                -> submitAdvance
+//   resubmit – send a returned advance request back for approval                             -> resubmitAdvance
+// One case starts with its last reason filled in; the person still confirms it.
 import { useState } from 'react'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { PhtDate } from '@/components/datetime/PhtDate'
-import { resubmitAdvance, submitAdvance, submitSevenDay } from '@/lib/seven-day/actions'
-import { REASON_PRESETS, REASON_PRESET_LABELS, REASON_TEXT_MAX, REASON_TEXT_MIN, isValidReasonText } from '@/lib/seven-day/presets'
-import type { SevenDayAdvance, SevenDayDay, SevenDayGroup } from '@/lib/seven-day/types'
+import { resubmitAdvance, submitAdvance } from '@/lib/seven-day/actions'
+import { REASON_PRESETS, REASON_PRESET_LABELS, REASON_TEXT_MAX, needsTypedReason, reasonTextToStore } from '@/lib/seven-day/presets'
+import type { SevenDayAdvance } from '@/lib/seven-day/types'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { actionFailureText, maybeDoneText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { UNSAVED_EDITS_TOAST_TEXT } from '@/lib/ui/safe-refresh'
 import { TAP_MD } from '@/lib/ui/tap-target'
-import { guardLabel, prefillFor, type ReasonDraft, type WriteDone } from './helpers'
+import { draftFrom, guardLabel, type ReasonDraft, type WriteDone } from './helpers'
 import { useWriteOutcome } from './use-write-outcome'
+import { CaseDays } from './duty/CaseDays'
+import { countWords, newestReason, returnNotes, type ToDoCase } from './duty/model'
+import type { FileItem, FileResult } from './duty/use-file-reasons'
 
 export type SubmitTarget =
-  | { kind: 'days'; group: SevenDayGroup; days: SevenDayDay[] }
+  | { kind: 'cases'; items: ToDoCase[] }
   /** `latestWorkDate` = the guard's latest duty date as the SA saw it (a stale date answers "changed since you opened it"). */
   | { kind: 'advance'; guardId: string; guardName: string; latestWorkDate: string; detachmentName: string }
   | { kind: 'resubmit'; request: SevenDayAdvance }
 
-export function SubmitDialog({ target, onClose, onDone }: { target: SubmitTarget; onClose: () => void; onDone: (done: WriteDone) => void }) {
+const sitesOf = (c: ToDoCase) => [...new Set(c.days.map((d) => d.detachment_name ?? '—'))].join(', ')
+
+function initialDraft(target: SubmitTarget): ReasonDraft {
+  if (target.kind === 'resubmit') return draftFrom(target.request.current_submission)
+  if (target.kind !== 'cases' || target.items.length !== 1) return draftFrom(null)
+  const [item] = target.items
+  return draftFrom(newestReason(item.days.filter((d) => d.status === 'returned')) ?? item.last)
+}
+
+export function SubmitDialog({ target, sending, onFile, onClose, onDone }: {
+  target: SubmitTarget
+  /** Another send of reasons is under way. */
+  sending: boolean
+  onFile: (items: FileItem[]) => Promise<FileResult>
+  onClose: () => void
+  onDone: (done: WriteDone) => void
+}) {
   const { onReturnedError, safeRefresh } = useWriteOutcome()
-  const initial: ReasonDraft = target.kind === 'days'
-    ? prefillFor(target.group, target.days)
-    : target.kind === 'resubmit' && target.request.current_submission
-      ? { preset: target.request.current_submission.reason_preset, text: target.request.current_submission.reason_text }
-      : { preset: '', text: '' }
+  const [initial] = useState(() => initialDraft(target))
   const [preset, setPreset] = useState<ReasonDraft['preset']>(initial.preset)
   const [text, setText] = useState(initial.text)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const only = target.kind === 'cases' && target.items.length === 1 ? target.items[0] : null
+  const [dropped, setDropped] = useState<ReadonlySet<string>>(new Set())
 
-  const returnNote = target.kind === 'days'
-    ? target.days.find((d) => d.status === 'returned')?.current_decision?.note ?? null
-    : target.kind === 'resubmit' ? target.request.current_decision?.note ?? null : null
+  const notes = only ? returnNotes(only.days).map((n) => n.note) : target.kind === 'resubmit' && target.request.current_decision?.note ? [target.request.current_decision.note] : []
   const len = text.trim().length
-  const valid = !!preset && isValidReasonText(text)
+  const required = !!preset && needsTypedReason(preset)
+  const badText = len > 0 && (len < 10 || len > REASON_TEXT_MAX)
+  const noDay = !!only && only.days.every((d) => dropped.has(d.id))
+  const valid = !!preset && reasonTextToStore(preset, text) !== null && !noDay
+  const off = busy || sending
 
-  const guard = target.kind === 'days' ? guardLabel(target.group) : target.kind === 'advance' ? target.guardName : target.request.guard_full_name ?? '—'
-  const title = target.kind === 'days'
-    ? `Justify ${target.days.length} ${target.days.length === 1 ? 'day' : 'days'}`
+  const title = target.kind === 'cases'
+    ? only ? guardLabel(only.group) : `Reason for ${countWords(target.items)}`
     : target.kind === 'advance' ? 'Request approval ahead' : 'Resubmit the request'
 
   async function submit() {
-    if (!valid || busy) return
+    if (!valid || off || !preset) return
     setBusy(true); setError(null)
+    if (target.kind === 'cases') {
+      // The hook reads the answer and handles a failed call; the form only stays open or closes.
+      const r = await onFile(target.items.map((c) => ({ case: c, days: c.days.filter((d) => !dropped.has(d.id)), preset, text })))
+      if (r && 'ok' in r) return onClose()
+      setBusy(false)
+      if (r) setError(r.error)
+      return
+    }
     try {
-      if (target.kind === 'days') {
-        const r = await submitSevenDay(target.days.map((d) => d.id), target.days.map((d) => d.version), preset, text)
-        if ('error' in r) return fail(r.error)
-        onDone({ kind: 'days', rows: r.data })
-      } else if (target.kind === 'advance') {
+      if (target.kind === 'advance') {
         const r = await submitAdvance(target.guardId, target.latestWorkDate, preset, text)
         if ('error' in r) return fail(r.error)
         onDone({ kind: 'advance', row: r.data, guardId: target.guardId })
@@ -90,33 +113,45 @@ export function SubmitDialog({ target, onClose, onDone }: { target: SubmitTarget
   return (
     <Dialog open onOpenChange={(o) => { if (!o && !busy) onClose() }}>
       <DialogContent
-        className="sm:max-w-lg"
+        className="max-h-[90dvh] overflow-y-auto sm:max-w-lg"
         onInteractOutside={(e) => { if (busy) e.preventDefault() }}
         onEscapeKeyDown={(e) => { if (busy) e.preventDefault() }}
       >
         <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription className="break-words">
-            {guard}
-            {target.kind === 'days' && (
-              <>
-                {' · '}
-                <PhtDate ymd={target.days[0].work_date} />
-                {target.days.length > 1 && <> to <PhtDate ymd={target.days[target.days.length - 1].work_date} /></>}
-              </>
-            )}
-            {target.kind === 'advance' && <> · day 7 is expected after <PhtDate ymd={target.latestWorkDate} /> · {target.detachmentName}</>}
-            {target.kind === 'resubmit' && <> · day 7 expected <PhtDate ymd={target.request.expected_date} /></>}
+          <DialogTitle className="break-words">{title}</DialogTitle>
+          <DialogDescription asChild>
+            <div className="break-words">
+              {target.kind === 'cases' && (only
+                ? <p>{sitesOf(only)} · <CaseDays days={only.days} /></p>
+                : <ul className="space-y-1">{target.items.map((c) => <li key={c.key}>{guardLabel(c.group)}, {sitesOf(c)} · <CaseDays days={c.days} /></li>)}</ul>)}
+              {target.kind === 'advance' && <p>{target.guardName} · day 7 is expected after <PhtDate ymd={target.latestWorkDate} /> · {target.detachmentName}</p>}
+              {target.kind === 'resubmit' && <p>{target.request.guard_full_name ?? '—'} · day 7 expected <PhtDate ymd={target.request.expected_date} /></p>}
+            </div>
           </DialogDescription>
         </DialogHeader>
 
-        {returnNote && (
-          <p data-testid="return-note" className="rounded-md bg-warning-bg px-3 py-2 text-sm text-warning-fg break-words">
-            Returned: {returnNote}
+        {notes.map((n) => (
+          <p key={n} data-testid="return-note" className="rounded-md bg-warning-bg px-3 py-2 text-sm text-warning-fg break-words">
+            Returned: {n}
           </p>
+        ))}
+
+        {only && only.days.length > 1 && (
+          <fieldset className="grid gap-1" disabled={off}>
+            <legend className="mb-1 text-sm font-medium">Which days?</legend>
+            {only.days.map((d) => (
+              <Label key={d.id} htmlFor={`seven-day-day-${d.id}`} className={`${TAP_MD} cursor-pointer gap-3 font-normal`}>
+                <Checkbox
+                  id={`seven-day-day-${d.id}`} checked={!dropped.has(d.id)}
+                  onCheckedChange={() => setDropped((s) => { const n = new Set(s); if (n.has(d.id)) n.delete(d.id); else n.add(d.id); return n })}
+                />
+                <span><CaseDays days={[d]} /></span>
+              </Label>
+            ))}
+          </fieldset>
         )}
 
-        <fieldset className="grid gap-2" disabled={busy}>
+        <fieldset className="grid gap-2" disabled={off}>
           <legend className="mb-1 text-sm font-medium">Why was this duty needed?</legend>
           <RadioGroup value={preset} onValueChange={(v) => setPreset(v as ReasonDraft['preset'])} aria-label="Reason preset">
             {REASON_PRESETS.map((p) => (
@@ -129,28 +164,29 @@ export function SubmitDialog({ target, onClose, onDone }: { target: SubmitTarget
         </fieldset>
 
         <div className="grid gap-1.5">
-          <Label htmlFor="seven-day-reason" className="text-sm">Reason</Label>
+          <Label htmlFor="seven-day-reason" className="text-sm">{required ? 'What happened? (required, at least 10 letters)' : 'Details (optional)'}</Label>
           <Textarea
             id="seven-day-reason"
             value={text}
             onChange={(e) => setText(e.target.value)}
-            rows={4}
-            maxLength={REASON_TEXT_MAX + 200}
-            disabled={busy}
-            aria-invalid={len > 0 && !isValidReasonText(text)}
-            aria-describedby="seven-day-reason-count"
+            rows={3}
+            disabled={off}
+            aria-invalid={badText}
+            aria-describedby={badText ? 'seven-day-reason-error' : undefined}
           />
-          <p id="seven-day-reason-count" className={`text-xs ${len > 0 && !isValidReasonText(text) ? 'text-danger-fg' : 'text-muted-foreground'}`}>
-            {len}/{REASON_TEXT_MAX} characters (at least {REASON_TEXT_MIN})
-          </p>
+          {badText && (
+            <p id="seven-day-reason-error" className="text-xs text-danger-fg">
+              {len > REASON_TEXT_MAX ? `At most ${REASON_TEXT_MAX} letters.` : required ? 'Write at least 10 letters.' : 'Write at least 10 letters, or leave it empty.'}
+            </p>
+          )}
         </div>
 
         {error && <p role="alert" className="text-sm text-danger-fg break-words">{error}</p>}
 
         <DialogFooter>
           <Button type="button" variant="outline" className={TAP_MD} onClick={onClose} disabled={busy}>Cancel</Button>
-          <Button type="button" className={TAP_MD} onClick={submit} disabled={busy || !valid}>
-            {busy ? 'Saving…' : target.kind === 'resubmit' ? 'Resubmit' : 'Submit'}
+          <Button type="button" className={TAP_MD} onClick={submit} disabled={off || !valid}>
+            {off ? 'Sending…' : target.kind === 'cases' ? 'Send' : target.kind === 'resubmit' ? 'Resubmit' : 'Submit'}
           </Button>
         </DialogFooter>
       </DialogContent>

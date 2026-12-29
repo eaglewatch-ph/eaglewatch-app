@@ -13,7 +13,7 @@ import * as Sentry from '@sentry/nextjs'
 import { revalidatePath } from 'next/cache'
 import { getAdminAccess } from '@/lib/admin-rbac/access'
 import { assertSectionView, requireSectionEdit } from '@/lib/admin-rbac/require'
-import { AUDIT_ACTIONS, logAuditEvent } from '@/lib/audit-log'
+import { AUDIT_ACTIONS, logAuditEvent, resolveAuditContext } from '@/lib/audit-log'
 import { getAuthUser } from '@/lib/auth'
 import { isNextControlFlowError } from '@/lib/pdf/error-response'
 import { gate, rateLimitError } from '@/lib/rate-limit/wrap'
@@ -294,6 +294,8 @@ export async function approveSevenDayCases(cases: SevenDayApproveCase[]): Promis
   }
 
   const results: SevenDayApproveCaseResult[] = parsed.map(() => ({ outcome: 'not_tried' }))
+  // One session read for the whole run, not one per audit row. An unresolved actor is not reused: each row then looks it up itself.
+  const { actor } = await resolveAuditContext()
   for (const [i, c] of parsed.entries()) {
     let r: RpcOutcome
     try {
@@ -317,6 +319,7 @@ export async function approveSevenDayCases(cases: SevenDayApproveCase[]): Promis
     }
     results[i] = { outcome: 'approved', rows }
     await logAuditEvent({
+      actor: actor.id ? actor : undefined,
       action: AUDIT_ACTIONS.seven_day.decide,
       resourceType: 'seven_day_duty',
       resourceId: c.ids[0],

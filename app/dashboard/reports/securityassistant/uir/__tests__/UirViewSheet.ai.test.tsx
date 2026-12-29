@@ -23,7 +23,9 @@ vi.mock('@/lib/uir/use-uir-copy', () => ({
 }))
 vi.mock('../UirShareLinkDialog', () => ({ UirShareLinkDialog: () => null }))
 vi.mock('../UirLiveLinkChip', () => ({ UirLiveLinkChip: () => null }))
-vi.mock('@/components/PhotoLightbox', () => ({ default: () => null }))
+vi.mock('@/components/PhotoLightbox', () => ({
+  default: ({ src, children }: { src: string; children: React.ReactNode }) => <a data-testid="lightbox" href={src}>{children}</a>,
+}))
 
 import UirViewSheet, { NARRATIVE } from '../UirViewSheet'
 import { UIR_NARRATIVE_FIELDS } from '@/lib/reports/narrative-fields'
@@ -242,5 +244,15 @@ describe('UirViewSheet — the visible narrative follows the provider (recompute
     await waitFor(() => expect(screen.queryByText('Called the supervisor.')).toBeNull())
     expect(screen.getAllByText('The supervisor was called.').length).toBeGreaterThan(0)
     expect((await copy.getUir!()).actions_taken).toBe('The supervisor was called.')
+  })
+})
+
+describe('UirViewSheet — a stored app link that names another host', () => {
+  // Catches: the thumbnail or the full view loading whatever host is stored in the row instead of this app's own route.
+  it('shows the relative local route in both the thumbnail and the full view', async () => {
+    rowResult = { data: { ...ROW, photo_urls: ['https://other.example.test/media/photos/uir/x/a.jpg'] }, error: null }
+    render(<Host />)
+    expect(await screen.findByRole('img', { name: 'Photo 1' })).toHaveAttribute('src', '/media/photos/uir/x/a.jpg')
+    expect(screen.getByTestId('lightbox')).toHaveAttribute('href', '/media/photos/uir/x/a.jpg')
   })
 })

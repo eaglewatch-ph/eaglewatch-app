@@ -240,7 +240,7 @@ export default function SevenDayApprovals({ viewerId, rights, list, loadError, l
       />
       <p className="text-xs text-muted-foreground">A case is one guard&apos;s straight duty, counted once at each stage its days are in.</p>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {sasOk && (
           <select aria-label="Security Assistant" value={sa} onChange={(e) => setFilter({ sa: e.target.value })} className={`${TAP_SELECT_MD} rounded-lg border px-3 py-2 text-base md:text-sm`}>
             <option value="">All SAs</option>

@@ -10,7 +10,7 @@ import TrainingDashboardSkeleton from '@/app/dashboard/admin/training/dashboard/
 export default function Loading() {
   return (
     <div className="p-4 md:p-6">
-      <TrainingDashboardSkeleton />
+      <TrainingDashboardSkeleton showHeading />
     </div>
   )
 }

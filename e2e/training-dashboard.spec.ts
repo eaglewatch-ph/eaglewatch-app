@@ -75,15 +75,14 @@ test.describe('Training HR dashboard (Plan 5)', () => {
     await expect(page.getByText('Stuck / overdue')).toBeVisible()
 
     // TRAINING_STATE_TAXONOMY section headers. Targeted by role: each state name
-    // ALSO renders as a per-row status pill, so a bare getByText matches the
-    // header plus one span per row once the roster is populated (strict-mode
-    // violation). The collapsible section header is the button.
-    await expect(page.getByRole('button', { name: /Overdue \/ stuck/ })).toBeVisible()
-    await expect(page.getByRole('button', { name: /Due soon/ })).toBeVisible()
-    await expect(page.getByRole('button', { name: /On track/ })).toBeVisible()
-    // "Complete" section may be collapsed by default (defaultCollapsed: true)
-    // — the header button is still rendered.
-    await expect(page.getByRole('button', { name: /Complete/ }).first()).toBeVisible()
+    // ALSO renders as a per-row status chip, so a bare getByText matches the
+    // header plus one chip per row once the roster is populated (strict-mode
+    // violation).
+    await expect(page.getByRole('heading', { name: /Overdue \/ stuck/ })).toBeVisible()
+    await expect(page.getByRole('heading', { name: /Due soon/ })).toBeVisible()
+    await expect(page.getByRole('heading', { name: /On track/ })).toBeVisible()
+    // "Complete" is folded at first; its heading still shows.
+    await expect(page.getByRole('heading', { name: /Complete/ })).toBeVisible()
 
     await page.screenshot(SHOT('1-kpi-and-sections'))
   })

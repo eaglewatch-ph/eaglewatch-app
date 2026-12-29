@@ -332,16 +332,9 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
 
   return (
     <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className={cn(
-          'inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700',
-          TAP_MD,
-        )}
-      >
-        <UserPlus className="h-4 w-4" /> Bulk invite
-      </button>
+      <Button type="button" className={cn(TAP_MD)} onClick={() => setOpen(true)}>
+        <UserPlus aria-hidden="true" /> Bulk invite
+      </Button>
 
       <Dialog open={open} onOpenChange={handleOpenChange}>
         <DialogContent className="flex max-h-[85dvh] w-full max-w-3xl flex-col overflow-hidden p-0">

@@ -2,6 +2,8 @@ import { requireSupervisorOrAdminPage } from '@/lib/auth'
 import { loadTrainingDashboard } from '@/lib/training/dashboard-loader'
 import TrainingDashboardClient from '@/app/dashboard/admin/training/dashboard/TrainingDashboardClient'
 import { getRequestNow } from '@/lib/datetime/request-now'
+import { getAdminAccess, canViewSection } from '@/lib/admin-rbac/access'
+import { isNextRedirect } from '@/lib/offline/queue-handlers'
 
 export const metadata = { title: 'Training' }
 
@@ -27,22 +29,24 @@ export default async function SupervisorTrainingPage({
   // One `now` for the loader AND the client's metric recomputation, so the
   // server-derived row states and the client-derived KPI cards can't disagree.
   const now = new Date(getRequestNow())
-  const { rows, noRequiredCurriculum, modules } =
-    await loadTrainingDashboard({ scopeDetachmentIds: scope, detachmentId, now })
+  const list = await loadTrainingDashboard({ scopeDetachmentIds: scope, detachmentId, now }).catch((error: unknown) => {
+    if (isNextRedirect(error)) throw error
+    console.error('[supervisor-training] the training list did not load', { error })
+    return null
+  })
+  // An admin browsing the portal can open the records behind the names; real supervisors get plain text.
+  const adminAccess = access.isAdmin ? await getAdminAccess() : null
   return (
     <div className="p-4 md:p-6">
-      {/* Title + "Your guards" subtitle are rendered by the shell (config.title /
-          subtitle) — no duplicate <h1> here. */}
       <TrainingDashboardClient
-        rows={rows}
+        rows={list?.rows ?? []}
+        loadFailed={!list}
         nowIso={now.toISOString()}
-        noRequiredCurriculum={noRequiredCurriculum}
-        modules={modules}
+        noRequiredCurriculum={list?.noRequiredCurriculum}
+        modules={list?.modules ?? []}
         initialDetachment={detachmentId}
         isAdminSurface={false}
-        // An admin browsing the portal can still open admin pages → keep the
-        // card links live for them; real supervisors get plain text.
-        canLinkAdmin={access.isAdmin}
+        links={{ employees: canViewSection(adminAccess, 'human-resources'), detachments: canViewSection(adminAccess, 'clients') }}
         exportParams={{ scope, detachmentId }}
       />
     </div>

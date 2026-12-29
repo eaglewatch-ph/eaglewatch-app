@@ -4,10 +4,11 @@
 // published yet. Without it, the underlying view marks every enrolled guard
 // "vacuously complete" (required.every() over [] === true) — so the roster
 // would otherwise read as "everyone 100% complete", which is misleading.
-// Presentational only (no hooks) — safe to render from the client shell wrapper.
+// Presentational only (no hooks) — safe to render from the client list.
 
 import Link from 'next/link'
 import { GraduationCap, ArrowRight } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 
 export default function TrainingEmptyState({
   isAdminSurface,
@@ -24,31 +25,30 @@ export default function TrainingEmptyState({
       : 'Once a curriculum is published, enrolled guards and their progress will appear here.'
 
   return (
-    <div className="mx-auto max-w-xl rounded-2xl border border-slate-200 bg-white p-8 text-center">
-      <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-indigo-50">
-        <GraduationCap className="h-6 w-6 text-indigo-600" aria-hidden="true" />
+    <div className="mx-auto max-w-xl rounded-lg border bg-card p-8 text-center">
+      <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-info-bg">
+        <GraduationCap className="h-6 w-6 text-info-fg" aria-hidden="true" />
       </div>
-      <h2 className="text-lg font-semibold text-slate-900">
+      <h2 className="text-lg font-semibold">
         No required curriculum published yet
       </h2>
-      <p className="mt-2 text-sm leading-relaxed text-slate-600">{enrolledLine}</p>
+      <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{enrolledLine}</p>
       {isAdminSurface ? (
         <>
-          <p className="mt-3 text-sm leading-relaxed text-slate-600">
+          <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
             Build the onboarding modules, lessons and exams, then publish at least
             one <span className="font-medium">required</span> module to start tracking
             completion. Until then, completion figures aren&apos;t meaningful.
           </p>
-          <Link
-            href="/dashboard/admin/training"
-            className="mt-5 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-5 py-3 text-sm font-semibold text-white hover:bg-indigo-700"
-          >
-            Open Training editor
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
-          </Link>
+          <Button asChild className="mt-5 min-h-[44px]">
+            <Link href="/dashboard/admin/training">
+              Open Training editor
+              <ArrowRight aria-hidden="true" />
+            </Link>
+          </Button>
         </>
       ) : (
-        <p className="mt-3 text-sm leading-relaxed text-slate-600">
+        <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
           HR hasn&apos;t published the onboarding curriculum yet. You&apos;ll be able to
           track your guards&apos; progress here once it goes live.
         </p>

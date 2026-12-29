@@ -308,15 +308,16 @@ export default function SubmissionDrawer({ target, canEdit, onClose, onOpenSubmi
                 <div className="divide-y rounded-lg border">
                   {section.items.map(({ q }) => {
                     const a = detail.answers.find((x) => x.question_key === q.question_key)
+                    const photoLink = photoHref(a?.photo_url)
                     return (
                       <div key={q.question_key} className="flex items-start justify-between gap-3 p-2.5 text-sm">
                         <span className="text-gray-600">{q.label}</span>
                         <span className="text-right font-medium">
                           {!a ? <span className="text-gray-300">—</span>
-                            : q.type === 'photo' && a.photo_url ? (
-                              <PhotoLightbox src={photoHref(a.photo_url) ?? ''} alt={q.label}>
+                            : q.type === 'photo' && photoLink ? (
+                              <PhotoLightbox src={photoLink} alt={q.label}>
                                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                                <img src={photoHref(a.photo_url) ?? undefined} alt={q.label}
+                                <img src={photoLink} alt={q.label}
                                   className="h-16 w-16 rounded object-cover" />
                               </PhotoLightbox>
                             ) : displayValue(q, a)}

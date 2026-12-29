@@ -87,7 +87,7 @@ async function PendingShiftChangesBody({ detachmentId, canEdit = true }: Props) 
             requestedAt={row.requested_at}
             oldRange={`${trim(row.old_start)} – ${trim(row.old_end)}`}
             newRange={`${trim(row.requested_start)} – ${trim(row.requested_end)}`}
-            proofUrl={photoHref(row.proof_url) ?? ''}
+            proofUrl={photoHref(row.proof_url)}
             windowError={dutyWindowError(row.requested_start, row.requested_end)}
             canEdit={canEdit}
           />

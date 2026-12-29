@@ -18,7 +18,7 @@ interface Props {
   requestedAt: string
   oldRange: string
   newRange: string
-  proofUrl: string
+  proofUrl: string | null
   /** Set when the requested window breaks the 12 h cap (a request filed before the cap): shown instead of letting Approve fail with a connection message. Reject stays available. */
   windowError?: string | null
   /** Affordance only — approveShiftChange/rejectShiftChange carry the real
@@ -96,17 +96,21 @@ export default function PendingShiftChangeRow({
       </div>
 
       <div className="flex items-center gap-3 flex-wrap">
-        <a
-          href={proofUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className={cn(TAP_MD, 'inline-flex items-center gap-1 text-xs text-blue-700 hover:text-blue-900 hover:underline')}
-        >
-          <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-          </svg>
-          View proof
-        </a>
+        {proofUrl ? (
+          <a
+            href={proofUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={cn(TAP_MD, 'inline-flex items-center gap-1 text-xs text-blue-700 hover:text-blue-900 hover:underline')}
+          >
+            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+            </svg>
+            View proof
+          </a>
+        ) : (
+          <span className="text-xs text-gray-500">No photo</span>
+        )}
         {canEdit && (
           <>
             <button

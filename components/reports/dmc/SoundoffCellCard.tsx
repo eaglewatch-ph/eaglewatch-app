@@ -750,6 +750,12 @@ function SoundoffPanel({
   // who self-edit. ID comparison (not name) so two people with the same name
   // don't collide.
   const showEditedLine = !!s.lastEditedById && !!s.updatedAt && s.lastEditedById !== s.submittedById
+  const photoLink = photoHref(s.photoUrl)
+  const noPhoto = (
+    <div className="w-32 h-32 rounded-lg bg-gray-100 border border-gray-200 flex items-center justify-center text-xs text-gray-400">
+      No photo
+    </div>
+  )
 
   return (
     <div className="space-y-3">
@@ -760,13 +766,15 @@ function SoundoffPanel({
           </div>
         ) : s.photoUrl ? (
           <div className="shrink-0 space-y-1">
-            <a href={photoHref(s.photoUrl) ?? undefined} target="_blank" rel="noreferrer" className={`${TAP_MD} block`}>
-              <PhotoThumb
-                src={s.photoUrl}
-                alt="Sound-off photo"
-                className="w-32 h-32 object-cover rounded-lg border border-gray-200"
-              />
-            </a>
+            {photoLink ? (
+              <a href={photoLink} target="_blank" rel="noreferrer" className={`${TAP_MD} block`}>
+                <PhotoThumb
+                  src={s.photoUrl}
+                  alt="Sound-off photo"
+                  className="w-32 h-32 object-cover rounded-lg border border-gray-200"
+                />
+              </a>
+            ) : noPhoto}
             <ReusedPhotoBadge soundoffId={s.id} photoReused={s.photoReused} />
             {s.photoSource === 'picker' && (
               <span
@@ -777,11 +785,7 @@ function SoundoffPanel({
               </span>
             )}
           </div>
-        ) : (
-          <div className="w-32 h-32 rounded-lg bg-gray-100 border border-gray-200 flex items-center justify-center text-xs text-gray-400">
-            No photo
-          </div>
-        )}
+        ) : noPhoto}
         <div className="flex-1 text-sm space-y-1">
           <div className="text-gray-500">
             Submitted by{' '}

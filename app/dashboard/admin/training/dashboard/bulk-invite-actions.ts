@@ -19,6 +19,8 @@ export interface BulkInviteResultRow {
   email: string
   ok: boolean
   error?: string
+  /** The invite went out, but something beside it did not happen. */
+  note?: string
 }
 
 export async function sendBulkTrainingInvites(
@@ -51,17 +53,22 @@ export async function sendBulkTrainingInvites(
   // profile after a successful send — same behavior as the single-invite
   // action (invite-actions.ts). Targets are capped at 50, so one .in() is fine.
   const admin = createAdminClient()
-  const { data: currentRows } = await (admin as any)
+  const { data: currentRows, error: currentError } = await (admin as any)
     // pii-read: service-role — requireSectionEdit('training') + an explicit isAdmin check at the top of this action
     .from('employees')
     .select('id, email')
     .in('id', targets.map((t) => t.employeeId))
-  const currentEmail = new Map<string, string>(
+  // Without the on-file addresses every one would look changed, so this batch writes to no profile.
+  if (currentError) {
+    console.error('[training] bulk invite: the on-file addresses did not load', { employeeIds: targets.map((t) => logId(t.employeeId)) })
+  }
+  const currentEmail = currentError ? null : new Map<string, string>(
     (currentRows ?? []).map((r: any) => [r.id as string, ((r.email as string | null) ?? '').trim().toLowerCase()]),
   )
 
   const results: BulkInviteResultRow[] = []
   for (const t of targets) {
+    let row: BulkInviteResultRow
     try {
       const res = await sendTrainingInviteEmail({
         employeeId: t.employeeId,
@@ -69,26 +76,26 @@ export async function sendBulkTrainingInvites(
         guardName: t.guardName,
         invitedBy: user.id,
       })
-      results.push({
-        employeeId: t.employeeId,
-        email: t.email,
-        ok: res.ok,
-        error: res.ok ? undefined : res.error,
-      })
-      const sentTo = t.email.trim().toLowerCase()
-      if (res.ok && sentTo !== currentEmail.get(t.employeeId)) {
-        // As the operator (x-ew-actor): the employee edit history names them (#2746).
-        await (createAdminClientAs(user.id) as any).from('employees').update({ email: sentTo }).eq('id', t.employeeId)
-      }
+      row = { employeeId: t.employeeId, email: t.email, ok: res.ok, error: res.ok ? undefined : res.error }
     } catch (e) {
       console.error('[training] bulk invite send failed', { employeeId: logId(t.employeeId), name: e instanceof Error ? e.name : typeof e })
-      results.push({
-        employeeId: t.employeeId,
-        email: t.email,
-        ok: false,
-        error: 'Could not send this invite. Please try again.',
-      })
+      row = { employeeId: t.employeeId, email: t.email, ok: false, error: 'Could not send this invite. Please try again.' }
     }
+
+    const sentTo = t.email.trim().toLowerCase()
+    if (row.ok && currentEmail && sentTo !== currentEmail.get(t.employeeId)) {
+      // Apart from the send: a lost profile write must not turn a sent invite into a failed one.
+      try {
+        // As the operator (x-ew-actor): the employee edit history names them (#2746).
+        const { error } = await (createAdminClientAs(user.id) as any).from('employees').update({ email: sentTo }).eq('id', t.employeeId)
+        if (error) throw error
+      } catch {
+        // Ids only: a database error here can quote the address.
+        console.error('[training] bulk invite: the new address was not saved on the profile', { employeeId: logId(t.employeeId) })
+        row.note = 'The new address was not saved on the profile.'
+      }
+    }
+    results.push(row)
   }
   return { ok: true, results }
 }

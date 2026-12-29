@@ -256,7 +256,7 @@ export default function ManhoursDeviationView({
   const waiting = noAuth.filter((b) => (showDS && b.dsPending) || (showNS && b.nsPending)).length
   const noAuthReason = waiting === 0 ? 'no IDOF authorization for this period'
     : waiting === noAuth.length ? 'no authorized hours counted yet'
-    : `no authorized hours in this period; ${waiting} of them still ${waiting === 1 ? 'has' : 'have'} a shift not counted yet`
+    : `no authorized hours counted yet; ${waiting} of them still ${waiting === 1 ? 'has' : 'have'} a shift not counted yet`
 
   function applyFilters(overrides: Record<string, string>) {
     startTransition(() => {

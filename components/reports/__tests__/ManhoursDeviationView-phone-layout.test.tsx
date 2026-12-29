@@ -123,7 +123,7 @@ describe('<ManhoursDeviationView> not-counted-yet notice', () => {
     ]
     view('', blocks)
     const label = () => screen.getByRole('button', { name: /without authorized manhours/ }).querySelector('p')!.textContent
-    expect(label()).toBe('2 detachments with no authorized hours in this period; 1 of them still has a shift not counted yet.')
+    expect(label()).toBe('2 detachments with no authorized hours counted yet; 1 of them still has a shift not counted yet.')
     search('Charlie')
     expect(label()).toBe('1 detachment with no authorized hours counted yet.')
     search('Delta')

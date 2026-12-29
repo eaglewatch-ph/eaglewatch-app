@@ -22,7 +22,15 @@ vi.mock('../actions', () => ({ exportBySupervisorCsv: h.bySupervisor, exportByCl
 vi.mock('@/lib/share-or-download', () => ({ download: h.download }))
 vi.mock('sonner', () => ({ toast: { error: h.toastError } }))
 vi.mock('@/lib/monitoring/sentry-lazy', () => ({ addBreadcrumbLazy: () => {} }))
+// Stands in for the real Link: onNavigate runs on click.
+vi.mock('next/link', () => ({
+  default: ({ href, onNavigate, scroll: _scroll, children, ...rest }: React.ComponentProps<'a'> & { href: string; scroll?: boolean; onNavigate?: (e: { preventDefault: () => void }) => void }) => (
+    <a {...rest} href={href} onClick={(e) => { e.preventDefault(); onNavigate?.({ preventDefault: () => {} }) }}>{children}</a>
+  ),
+}))
+import BySupervisorTable from '../BySupervisorTable'
 import FiltersBar from '../FiltersBar'
+import AllowanceViewLinks from '../ViewLinks'
 
 const clients = [{ id: 'c1', name: 'Omega Corp' }]
 const cities = ['Makati', 'Pasig']
@@ -134,5 +142,27 @@ describe('Allowance FiltersBar', () => {
     expect(control('Search').value).toBe('ana')
     await act(async () => { vi.advanceTimersByTime(1000) })
     expect(lastPushed()).toEqual({ view: 'allowance', city: 'Pasig', q: 'ana' })
+  })
+
+  // The bar followed the clear only once the URL landed: a pick made before that wrote the discarded filters back.
+  it('a pick right after Clear filters keeps none of the old filters', () => {
+    h.query = 'view=allowance&city=Pasig'
+    render(<>{bar()}<BySupervisorTable rows={[]} headcountByDet={{}} tiers={[]} page={1} hasRows headcountDate="2026-10-14" /></>)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Clear filters' })[0])
+    expect(control('City').value).toBe('')
+    pick('Client', 'c1')
+    expect(lastPushed()).toEqual({ view: 'allowance', client: 'c1', nonzero: '0' })
+  })
+
+  // By client keeps this bar on screen: a search still waiting was written back over the view just chosen.
+  it('the By client link drops a search still waiting', async () => {
+    vi.useFakeTimers()
+    h.query = 'view=allowance'
+    render(<><AllowanceViewLinks tab="by-supervisor" />{bar()}</>)
+    pick('Search', 'ana')
+    fireEvent.click(screen.getByRole('link', { name: 'By client' }))
+    await act(async () => { vi.advanceTimersByTime(1000) })
+    expect(h.push).toHaveBeenCalledTimes(1)
+    expect(lastPushed()).toEqual({ view: 'allowance', tab: 'by-client' })
   })
 })

@@ -10,7 +10,7 @@ import PromotionsTable from '../PromotionsTable'
 
 // Like the real writer: each write builds on the latest one still in flight, else on the URL.
 const nav = vi.hoisted(() => {
-  const state = { query: '', latest: '', pushed: new Set<string>(), writes: [] as string[], writeParams: vi.fn(), readParams: () => new URLSearchParams() }
+  const state = { query: '', latest: '', pushed: new Set<string>(), writes: [] as string[], writeParams: vi.fn(), readParams: () => new URLSearchParams(), listeners: new Set<(next: URLSearchParams) => void>() }
   state.readParams = () => new URLSearchParams(state.latest)
   state.writeParams.mockImplementation((mutate: (sp: URLSearchParams) => void) => {
     const sp = new URLSearchParams(state.latest)
@@ -18,11 +18,18 @@ const nav = vi.hoisted(() => {
     state.latest = sp.toString()
     state.writes.push(state.latest)
     state.pushed.add(state.latest)
+    for (const listener of state.listeners) listener(new URLSearchParams(state.latest))
   })
   return state
 })
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(nav.query) }))
-vi.mock('@/lib/use-url-params', () => ({ useUrlParams: () => ({ writeParams: nav.writeParams, readParams: nav.readParams }) }))
+vi.mock('@/lib/use-url-params', () => ({
+  useUrlParams: () => ({ writeParams: nav.writeParams, readParams: nav.readParams }),
+  subscribeUrlWrites: (listener: (next: URLSearchParams) => void) => {
+    nav.listeners.add(listener)
+    return () => { nav.listeners.delete(listener) }
+  },
+}))
 
 const [STATUS, OTHER] = EMPLOYEE_INACTIVE_STATUSES
 const BASE = 'view=permanent_out'
@@ -286,5 +293,19 @@ describe('Clear filters with two writes waiting', () => {
     expect(nav.writes.at(-1)).toBe(view)
     go(view)
     expect(control(label).value).toBe('')
+  })
+})
+
+describe('A pick right after Clear filters', () => {
+  // The bar followed the clear only once the URL landed: a pick made before that wrote the discarded filters back.
+  it.each([
+    { tab: 'Promotions', view: 'view=promotions', filter: 'dir=demote&from=2026-01-05&q=old', emptied: ['From', 'Search'], label: 'To', key: 'to', next: '2026-01-09', Bar: PromotionsFilterBar, Table: PromotionsTable },
+    { tab: 'Permanent Out', view: BASE, filter: `status=${STATUS}&q=old`, emptied: ['Status', 'Search'], label: 'Sort', key: 'sort', next: 'name', Bar: PermanentOutFilterBar, Table: PermanentOutTable },
+  ])('$tab: writes only the new pick, before the cleared URL lands', ({ view, filter, emptied, label, key, next, Bar, Table }) => {
+    mount(`${view}&${filter}`, () => <><Bar /><Table rows={[]} hasFilters page={1} /></>)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Clear filters' })[0])
+    for (const name of emptied) expect(control(name).value).toBe('')
+    fireEvent.change(control(label), { target: { value: next } })
+    expect(nav.writes.at(-1)).toBe(`${view}&${key}=${next}`)
   })
 })

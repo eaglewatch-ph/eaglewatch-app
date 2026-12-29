@@ -15,6 +15,7 @@ import { useDisplayPrefs } from '@/components/settings/DisplayPrefsProvider'
 import { densityPadY } from '@/lib/ui/density'
 import { TAP_MD, TAP_SELECT_MD, TAP_ROW_MD } from '@/lib/ui/tap-target'
 import { hasAuthorization } from '@/lib/deviations/home-summary'
+import type { ShiftGap } from '@/lib/deviations/shift-hours'
 
 
 export type DetDevBlock = {
@@ -33,6 +34,9 @@ export type DetDevBlock = {
   // that haven't been upgraded — falls back to 0 (no temp adjustment).
   dsTempHrs?: number
   nsTempHrs?: number
+  /** Per-shift breakdown of the deviation (missing / short / extra hours); missing = zeros. */
+  dsGap?: ShiftGap
+  nsGap?: ShiftGap
   // SA grouping + shift-time reference are optional so pages that haven't
   // been upgraded keep type-checking. The view falls back to "Unassigned"
   // and "—" when missing.

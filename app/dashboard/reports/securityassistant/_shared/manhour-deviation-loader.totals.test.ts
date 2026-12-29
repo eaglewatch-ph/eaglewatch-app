@@ -6,6 +6,13 @@
 // The fake answers exactly the reads the loader makes and applies .eq/.in filters
 // for real, so a dropped filter or a lost store changes the totals and goes red.
 import { describe, it, expect, vi } from 'vitest'
+
+const TODAY = '2026-09-21'
+vi.mock('@/lib/datetime/request-now', async (orig) => ({
+  ...(await orig<typeof import('@/lib/datetime/request-now')>()),
+  getRequestTodayPHT: () => TODAY,
+}))
+
 import { loadManhourDeviationData } from './manhour-deviation-loader'
 
 type Row = Record<string, unknown>
@@ -26,6 +33,8 @@ function makeQuery(rows: Row[]) {
     order: () => q,
     eq: (col: string, v: unknown) => { out = out.filter((r) => r[col] === v); return q },
     in: (col: string, vs: unknown[]) => { out = out.filter((r) => vs.includes(r[col])); return q },
+    gte: (col: string, v: string) => { out = out.filter((r) => (r[col] as string) >= v); return q },
+    lte: (col: string, v: string) => { out = out.filter((r) => (r[col] as string) <= v); return q },
     range: (a: number, b: number) => { from = a; to = b; return q },
     single: async (): Promise<Result> => ({ data: out[0] ?? null, error: null }),
     then: (res: (r: Result) => unknown, rej?: (e: unknown) => unknown) =>
@@ -108,6 +117,14 @@ const DTR: Row[] = [
   // d-echo has no DTR rows at all
 ]
 
+// The same duty as raw dtr_entries rows (what the full load reads): one DS and one NS row per store on the first day.
+const duty = (det: string, shift: 'DS' | 'NS', hours: number, date = PERIOD.periodStart): Row =>
+  ({ id: `${det}-${shift}-${date}`, detachment_id: det, work_date: date, shift, hours_rendered: hours })
+const DUTY_ROWS: Row[] = DTR.flatMap((r) => [
+  duty(r.detachment_id as string, 'DS', r.ds_actual_hrs as number),
+  duty(r.detachment_id as string, 'NS', r.ns_actual_hrs as number),
+])
+
 // What store_group_sa_keys would answer for every visible store (Migration C).
 const SA_KEY_ROWS: Row[] = [
   { detachment_id: 'd-alpha', sa_key: 'e2', sa_name_raw: null },               // 'sa'-type beats the supervisor (D6)
@@ -125,6 +142,7 @@ function world(over: Partial<World> = {}): World {
       detachment_supervisors: JUNCTION,
       employees: EMPLOYEES,
       idof_entries: IDOFS,
+      dtr_entries: DUTY_ROWS,
       payroll_periods: [],
     },
     rpc: {
@@ -138,11 +156,11 @@ function world(over: Partial<World> = {}): World {
   }
 }
 
-async function load(w: World, clientName: string | null = null) {
+async function load(w: World, clientName: string | null = null, over: { periodEnd?: string } = {}) {
   return loadManhourDeviationData({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     supabase: fakeSupabase(w) as any,
-    userId: 'u1', isAdmin: true, isSA: false, clientName, ...PERIOD,
+    userId: 'u1', isAdmin: true, isSA: false, clientName, ...PERIOD, ...over,
   })
 }
 
@@ -281,5 +299,40 @@ describe('loadManhourDeviationData — SA headings (one canonical rule, D6)', ()
     expect(sum(blocks.map((b) => b.nsAuthHrs))).toBe(336)
     expect(sum(blocks.map((b) => b.dsActualHrs))).toBe(550.5)
     expect(sum(blocks.map((b) => b.nsActualHrs))).toBe(340)
+  })
+})
+
+// ── Only finished days, only served days ────────────────────────────────
+describe('loadManhourDeviationData — what is counted', () => {
+  it('a window ending today counts neither today\'s authorization nor today\'s duty', async () => {
+    const w = world()
+    w.tables.dtr_entries = [...DUTY_ROWS, duty('d-alpha', 'DS', 12, TODAY)]
+    const { blocks, periodEnd, countedThrough } = await load(w, null, { periodEnd: TODAY })
+    const alpha = blocks.find((b) => b.name === 'Alpha')!
+    expect([alpha.dsAuthHrs, alpha.dsActualHrs]).toEqual([168, 160])
+    expect([periodEnd, countedThrough]).toEqual([TODAY, '2026-09-20'])
+    // 160 h filed on one 24 h day, nothing on the other six
+    expect(alpha.dsGap).toEqual({ noRecordHrs: 144, shortHrs: 0, noEndReportHrs: 0, extraHrs: 136 })
+  })
+
+  it('a closed store with an open IDOF adds nothing after its last served day, is dropped when idle, and is named', async () => {
+    const closed = (id: string, name: string, end_date: string | null) => det(id, name, { status: 'terminated', end_date })
+    const w = world()
+    w.tables.detachments = [
+      ...DETACHMENTS,
+      closed('d-fox', 'Foxtrot', '2026-09-17'),   // last served Thursday of the window
+      closed('d-golf', 'Golf', '2026-09-01'),     // closed before the window, duty still filed there
+      closed('d-hotel', 'Hotel', null),           // legacy close with no date, idle
+    ]
+    w.tables.idof_entries = [...IDOFS, idof('d-fox', 1, 0), idof('d-golf', 1, 0), idof('d-hotel', 1, 0)]
+    w.tables.detachment_closures = [{ id: 'c1', detachment_id: 'd-fox', closed_from: '2026-09-15', closed_to: '2026-09-15' }]
+    w.tables.dtr_entries = [...DUTY_ROWS, duty('d-golf', 'DS', 12)]
+    const { blocks, closedStoresWithOpenIdof } = await load(w)
+    const byName = Object.fromEntries(blocks.map((b) => [b.name, b]))
+    expect(byName.Foxtrot.dsAuthHrs).toBe(36)   // 14th, 16th, 17th
+    const golf = byName.Golf
+    expect([golf.dsAuthHrs, golf.dsActualHrs, golf.dsHeadcount, golf.dsHrsDaily]).toEqual([0, 12, 0, 0])
+    expect(byName.Hotel).toBeUndefined()
+    expect(closedStoresWithOpenIdof.map((s) => s.name)).toEqual(['Foxtrot', 'Golf', 'Hotel'])
   })
 })

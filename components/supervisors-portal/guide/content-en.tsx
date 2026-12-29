@@ -389,17 +389,21 @@ export const EN_SECTIONS: GuideSection[] = [
           alt="The manpower computation table"
           caption="The Manpower Roster Computation Table: required vs on-duty, reliever math, and the day-off health check (MDDBDO)." />
         <p>
-          The computation table at the top does the math for you: required
+          The summary strip at the top does the math for you: required
           headcount (from the site&rsquo;s authorization) vs on-duty, with a{' '}
           <strong>LACKING / COMPLETE / WITH DAY-OFF</strong> verdict, the
-          reliever requirement, and <strong>MDDBDO</strong> (how many days
-          between day-offs your guards are actually getting — a fatigue check).
+          reliever requirement, and <strong>days between day-offs</strong>{' '}
+          (MDDBDO, how often your guards are actually getting a day off — a
+          fatigue check). Tap <strong>How this is computed</strong> to open the
+          full computation table.
         </p>
         <p>
           On the <strong>On Duty</strong> section header, an amber{' '}
           <strong>⚠ Arrivals due</strong> pill counts guards who haven&rsquo;t
           confirmed arrival at post; tap it to filter down to them, and use{' '}
           <strong>Record Arrival</strong> when a guard reports in by call/text.
+          The table&rsquo;s <strong>Sound-off</strong> column shows only when a
+          guard there has an arrival to show.
         </p>
         <Fig src="roster-onduty.png" narrow
           alt="The On Duty section with the arrivals-due pill"

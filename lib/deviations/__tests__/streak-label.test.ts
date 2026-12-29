@@ -21,7 +21,11 @@ describe('streakStartCaveat', () => {
     expect(streakStartCaveat('rested', '2026-12-09')).toBeNull()
   })
   it('names the unfiled day off', () => {
-    expect(streakStartCaveat('filing_gap', '2026-12-09')).toBe('no duty Dec 9 (day off, not filed)')
+    expect(streakStartCaveat('unfiled_off', '2026-12-09')).toBe('no duty Dec 9 (day off, not filed)')
+  })
+  // The app goes live before the migration, and the old database answers `filing_gap` for filed absences and long breaks too.
+  it('never calls the value from before the migration a day off', () => {
+    expect(streakStartCaveat('filing_gap', '2026-12-09')).toBe('no duty Dec 9')
   })
   // Owner decision: a day filed absent is never called a day off.
   it('calls a filed absence an absence', () => {

@@ -317,7 +317,9 @@ function DmcDriftDrawer({
 
           {report && !report.hasDrift && (
             <div className="rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
-              ✓ Still matches. The duty behind this chart is unchanged since it was generated.
+              {report.shiftsCompared
+                ? '✓ Still matches. The duty behind this chart is unchanged since it was generated.'
+                : '✓ Still matches. The hours behind this chart are unchanged since it was generated. Day and night shifts could not all be checked.'}
             </div>
           )}
 

@@ -77,6 +77,8 @@ export type DriftReport = DriftResult & {
   snapshotTotal: number
   currentTotal: number
   totalDelta: number
+  /** False when a date with hours on both sides lacks a shift on either, so day/night was not checked there. */
+  shiftsCompared: boolean
   /** Snapshot order first (which is the order the printed chart lists guards,
    *  so you can read down a signed copy alongside), added guards appended. */
   rows: DriftGuardRow[]
@@ -125,6 +127,7 @@ export function buildDriftReport(snapshot: DriftSnapshotRow[], current: DmcAggre
   const removedGuards = [...snapById.keys()].filter((id) => !curById.has(id))
 
   let changedGuardDays = 0
+  let shiftsCompared = true
   const rows: DriftGuardRow[] = []
 
   // Changed + removed, walked in snapshot order.
@@ -137,6 +140,7 @@ export function buildDriftReport(snapshot: DriftSnapshotRow[], current: DmcAggre
       const beforeShift = snap.shift_by_date?.[d]
       const afterShift = current.recordedShifts[id]?.[d]
       // A shift not recorded on either side is never a difference.
+      if (before !== null && after !== null && !(beforeShift && afterShift)) shiftsCompared = false
       const moved = beforeShift && afterShift && beforeShift !== afterShift ? { beforeShift, afterShift } : null
       if (sameHours(before, after) && !moved) continue
       changes.push({ date: d, before, after, ...moved })
@@ -209,6 +213,7 @@ export function buildDriftReport(snapshot: DriftSnapshotRow[], current: DmcAggre
     snapshotTotal,
     currentTotal,
     totalDelta: round2(currentTotal - snapshotTotal),
+    shiftsCompared,
     rows,
   }
 }

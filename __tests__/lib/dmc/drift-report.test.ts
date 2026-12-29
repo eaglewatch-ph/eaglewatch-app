@@ -230,7 +230,10 @@ describe('buildDriftReport — a date moved between day and night with the same 
   // Each of these would mark an already-signed chart as drifted when nothing is known to have moved.
   it('is silent for a chart saved without per-date shifts', () => {
     const lineItemOnly = frozen('DS').map(({ shift_by_date: _omit, ...row }) => row)
-    expect(buildDriftReport(lineItemOnly, agg('NS')).hasDrift).toBe(false)
+    const report = buildDriftReport(lineItemOnly, agg('NS'))
+    // shiftsCompared false keeps the drawer from saying the whole duty is unchanged.
+    expect([report.hasDrift, report.shiftsCompared]).toEqual([false, false])
+    expect(buildDriftReport(frozen('DS'), agg('DS')).shiftsCompared).toBe(true)
   })
 
   it.each([[null, 'NS'], ['DS', null]] as const)('is silent when a shift is not recorded (%s -> %s)', (before, after) => {

@@ -58,16 +58,19 @@ function RatesForm({ rates, canEdit = true, readDown }: { rates: SupportRates; c
   const [draft, setDraft] = useState<Record<string, string>>(
     Object.fromEntries(positions.map((p) => [p, rates[p] ?? ''])),
   )
-  // Save clears every blank box, so newly loaded rates must reach the boxes: one still holding the old amount takes the new
-  // one, one the person changed keeps their text. Amounts are compared parsed, so "1,500" matches a stored "1500".
+  // Save clears every blank box, so newly loaded rates must reach the boxes: one still holding the `base` amount (last
+  // loaded, or last saved) takes the new one, one the person changed keeps their text. Amounts are compared parsed, so
+  // "1,500" matches a stored "1500". `seen` only notices a new read.
   const [seen, setSeen] = useState(rates)
+  const [base, setBase] = useState<Partial<Record<string, string>>>(rates)
   if (rates !== seen) {
     const amount = (raw = '') => {
       const rate = parseSupportRate(raw)
       return rate.ok ? rate.value : raw
     }
     setSeen(rates)
-    setDraft(Object.fromEntries(positions.map((p) => [p, amount(draft[p]) === amount(seen[p]) ? rates[p] ?? '' : draft[p]])))
+    setBase(rates)
+    setDraft(Object.fromEntries(positions.map((p) => [p, amount(draft[p]) === amount(base[p]) ? rates[p] ?? '' : draft[p]])))
   }
   const [showErrors, setShowErrors] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -97,6 +100,7 @@ function RatesForm({ rates, canEdit = true, readDown }: { rates: SupportRates; c
         const result = await saveSupportRates(draft)
         noteServerReached() // the server answered: drop a stale connection toast; every path below repaints (an owed refresh included)
         if ('error' in result) { setError(result.error); repaint = true; return }
+        setBase(draft) // stored now: no longer an unsaved edit
         setSavedMsg('Saved.')
         await safeRefresh({ startTransition }) // awaited: the form stays locked until the refreshed page lands
         savedMsgTimer.after(() => setSavedMsg(null), 2500)

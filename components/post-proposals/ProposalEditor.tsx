@@ -272,7 +272,8 @@ export function ProposalEditor(props: ProposalEditorProps) {
       setActionError(keptRows ? DECIDED_WHILE_EDITING_TEXT : null)
       return
     }
-    if (props.proposal && incomingId === lastProposalId.current) requestItemsRef.current = props.proposal.items
+    // Not under unsaved rows: they were made on the older revision, and must not pass for edits of this one once it is approved.
+    if (props.proposal && incomingId === lastProposalId.current && !state.dirty) requestItemsRef.current = props.proposal.items
     // An empty attempt proves nothing (any empty draft equals it), so it never reconciles. A FIRST save's draft is adopted only when this user proposed it:
     // two admins can draft identical rows, and adopting the other's draft would let the next save overwrite it.
     const attempt = props.proposal && props.proposal.status === 'draft' ? attemptsRef.current.find(a => !a.ruledOut && a.items.length > 0
@@ -561,9 +562,12 @@ export function ProposalEditor(props: ProposalEditorProps) {
       )}
 
       {props.requestReadFailed && !props.proposal && (
-        <p className="rounded-md border bg-muted px-3 py-2 text-sm text-muted-foreground">
-          This site&apos;s post request could not be re-read. Reload the page before saving.
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted px-3 py-2 text-sm text-muted-foreground">
+          <span>This site&apos;s post request could not be re-read. Your changes are still on this page.</span>
+          <Button type="button" size="sm" variant="outline" className={TAP_MD} disabled={controlsLocked} onClick={() => void safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })}>
+            Try again
+          </Button>
+        </div>
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-3">

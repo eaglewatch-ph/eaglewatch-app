@@ -5,6 +5,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProposalEditor } from './ProposalEditor'
+import { editorActions, type EditorAction } from './editor-state'
 import { __resetUrlParamsOptimistic } from '@/lib/use-url-params'
 import { resetSafeRefresh, settleProbes, stubPing } from '@/__tests__/helpers/safe-refresh'
 import { PING_URL } from '@/lib/ui/safe-refresh'
@@ -27,7 +28,9 @@ vi.mock('next/navigation', () => ({
 }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }))
 vi.mock('./ReconciliationCounter', () => ({ ReconciliationCounter: () => null }))
-vi.mock('./ProposalRow', () => ({ ProposalRow: () => null }))
+// The rows render nothing; their dispatch is kept so a test can edit a cell.
+const grid = vi.hoisted(() => ({ dispatch: null as unknown }))
+vi.mock('./ProposalRow', () => ({ ProposalRow: (p: { dispatch: unknown }) => { grid.dispatch = p.dispatch; return null } }))
 vi.mock('./ProposalCard', () => ({ ProposalCard: () => null }))
 vi.mock('./SeedFromIdofDialog', () => ({ SeedFromIdofDialog: () => null }))
 vi.mock('./PasteDialog', () => ({ PasteDialog: () => null }))
@@ -919,6 +922,7 @@ describe('ProposalEditor — the request is decided while the editor is open', (
 
     rerender(<ProposalEditor {...props} proposal={null} requestReadFailed />)
     expect(screen.getByText(/could not be re-read/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled()
     expect(screen.getByText('Awaiting approval')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
     await screen.findByText('Not saved.')
@@ -930,6 +934,20 @@ describe('ProposalEditor — the request is decided while the editor is open', (
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
     await waitFor(() => expect(actions.saveProposalDraft).toHaveBeenCalledTimes(2))
     expect(actions.saveProposalDraft.mock.calls[1][0]).toMatchObject({ proposalId: null, items: [] })
+  })
+
+  // Catches: a row edited on top of an older revision taking the approved post's new version, so approving it undoes another tab's change.
+  it('a kept edit made before a newer revision of the request arrived keeps its old version', async () => {
+    const { rerender } = render(<ProposalEditor {...props} proposal={submitted} />)
+    act(() => (grid.dispatch as (a: EditorAction) => void)(editorActions.editRow(live[1].id, { post_name: 'My name' })))
+
+    const otherTab = { ...renamed, clientKey: 'row-2', id: 'row-2', post_id: live[1].id, post_code: live[1].post_code, post_name: live[1].post_name, shift_filter: 'NS' as const, sort_order: 2 }
+    rerender(<ProposalEditor {...props} proposal={{ ...submitted, updated_at: 'v2', items: [renamed, otherTab] }} />)
+    const written = { command_role: null, ds_start: null, ds_end: null, ns_start: null, ns_end: null, updated_at: 't1' }
+    const approved = [{ ...live[0], ...written, post_name: 'Renamed Post' }, { ...live[1], ...written, shift_filter: 'NS' as const }, ...live.slice(2)]
+    rerender(<ProposalEditor {...props} live={approved} proposal={null} />)
+
+    expect(await saveAndReadItems()).toEqual([expect.objectContaining({ post_name: 'My name', expected_updated_at: 't0' })])
   })
 
   // Catches: a save answering after the request was closed putting the dead id back, so the next Save fails again.

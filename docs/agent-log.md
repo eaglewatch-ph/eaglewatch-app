@@ -296,3 +296,4 @@ full record.
 - 2026-12-29 · #518 · Training dashboard: standard list look, honest messages when data can't load, and people counted once (EWDS H13) · risk high · rounds 4 · arbiter 4 (fix-verify 2, opus 3) · awaiting-owner-merge · Codex 7d: 567 runs (222 high)
 - 2026-12-29 · #509 · 7th-Day Duty: one approval notice per Security Assistant, not one per guard (#501) · risk high · rounds 5 · arbiter 4 · blocked · Codex 7d: 566 runs (221 high)
 - 2026-12-29 · #547 · 201 import: upload HR's tracker sheet to mark received originals · risk high · rounds 4 · arbiter 3 (fix-verify 1, opus 2) · blocked · Codex 7d: 572 runs (223 high)
+- 2026-12-29 · #550 · Not-counted-yet notice follows the filters; the DMC check notices a day moved to night (#529, #546) · risk high · rounds 2 · arbiter 1 · blocked · Codex 7d: 572 runs (223 high)

@@ -1,4 +1,4 @@
--- manhour_shift_cells (migration 20270316100000): the duty hours Manhour Deviation compares, one entry per store, date and
+-- manhour_shift_cells (migration 20270316100100): the duty hours Manhour Deviation compares, one entry per store, date and
 -- shift. SECURITY INVOKER, so row-level security of dtr_entries decides what each caller gets. Run as the REAL session roles
 -- by `supabase test db`. Everything rolls back; synthetic fixtures only (.invalid addresses, fixed UUIDs).
 begin;

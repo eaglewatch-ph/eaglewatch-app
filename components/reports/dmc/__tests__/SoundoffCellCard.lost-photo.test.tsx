@@ -70,9 +70,9 @@ describe('SoundoffCellCard — a DAR day capped at its scheduled hours', () => {
 
   it('says neither when the whole time on duty counts, or the day is not DAR-owned', () => {
     darCard({ hours: 12.77 })
-    expect(screen.queryByText(/h counted|Extra time counts/)).toBeNull()
+    expect(screen.queryByText(/h counted|Time over the schedule counts only/)).toBeNull()
     cleanup()
     darCard({ hours: 12, darOwned: false })
-    expect(screen.queryByText(/h counted|Extra time counts/)).toBeNull()
+    expect(screen.queryByText(/h counted|Time over the schedule counts only/)).toBeNull()
   })
 })

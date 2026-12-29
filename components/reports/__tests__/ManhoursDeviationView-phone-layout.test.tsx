@@ -25,7 +25,7 @@ describe('<ManhoursDeviationView> phone layout', () => {
     const { container } = render(
       <ManhoursDeviationView
         blocks={[BLOCK]} periods={[]} periodStart="2026-10-01" periodEnd="2026-10-15" detFilter="" shiftFilter="DS"
-        allDetachments={[{ id: 'det-1', name: NAME }]} isAdmin viewerIsAdmin userId="u1" today="2026-10-07"
+        allDetachments={[{ id: 'det-1', name: NAME }]} isAdmin viewerIsAdmin userId="u1" today="2026-10-07" countedThrough="2026-10-06"
       />,
     )
     const sticky = container.querySelectorAll('th.sticky, td.sticky')
@@ -38,5 +38,38 @@ describe('<ManhoursDeviationView> phone layout', () => {
     const link = screen.getByRole('link', { name: NAME })
     expect(link.className).toContain('break-words')
     expect(link.className.split(/\s+/)).not.toContain('truncate')   // only `sm:truncate`
+  })
+})
+
+describe('<ManhoursDeviationView> breakdown', () => {
+  const gap = (noRecordHrs: number, shortHrs: number, noEndReportHrs: number, extraHrs: number) =>
+    ({ noRecordHrs, shortHrs, noEndReportHrs, extraHrs })
+  const BLOCKS: DetDevBlock[] = [
+    { ...BLOCK, id: 'a', name: 'Alpha', dsAuthHrs: 48, dsActualHrs: 8, nsAuthHrs: 24, nsActualHrs: 0, dsGap: gap(36, 4, 4, 0), nsGap: gap(24, 0, 0, 0) },
+    { ...BLOCK, id: 'b', name: 'Bravo', dsAuthHrs: 24, dsActualHrs: 32, dsGap: gap(0, 0, 0, 8) },
+  ]
+  const view = (countedThrough: string | null) => render(
+    <ManhoursDeviationView
+      blocks={BLOCKS} periods={[]} periodStart="2026-10-01" periodEnd="2026-10-15" detFilter="" shiftFilter=""
+      allDetachments={[]} isAdmin userId="u1" today="2026-10-07" countedThrough={countedThrough}
+    />,
+  )
+
+  it('sums no record / short / extra over stores and shifts into the cards and the grand total', () => {
+    view('2026-10-06')
+    const card = (label: string) => screen.getByText(label).parentElement!
+    expect(card('No duty record')).toHaveTextContent('60.0')
+    expect(card('Short hours')).toHaveTextContent('4.0')
+    expect(card('Short hours')).toHaveTextContent('incl. 4.0 hrs with no end report')
+    expect(card('Extra hours')).toHaveTextContent('8.0')
+    const total = screen.getByRole('rowheader', { name: /Grand Total/ }).closest('tr')!
+    expect([...total.querySelectorAll('td')].slice(-3).map((c) => c.textContent)).toEqual(['60.0', '4.0', '8.0'])
+  })
+
+  it('with no finished day yet shows the notice instead of the cards and tables', () => {
+    view(null)
+    expect(screen.getByText(/No finished shifts in this period yet/)).toBeInTheDocument()
+    expect(screen.queryByText('Authorized Hours')).toBeNull()
+    expect(screen.queryByRole('table')).toBeNull()
   })
 })

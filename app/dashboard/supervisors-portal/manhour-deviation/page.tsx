@@ -79,7 +79,7 @@ async function DeviationContent({
   isAdmin: boolean
 }) {
   const supabase = await createClient()
-  const { blocks, periods, periodStart, periodEnd, allDetachments, saBucketsError } =
+  const { blocks, periods, periodStart, periodEnd, countedThrough, closedStoresWithOpenIdof, allDetachments, saBucketsError } =
     await computeDeviationBlocks(supabase, targetDetIds, {
       periodStart: params.periodStart,
       periodEnd: params.periodEnd,
@@ -99,6 +99,8 @@ async function DeviationContent({
       periods={periods}
       periodStart={periodStart}
       periodEnd={periodEnd}
+      countedThrough={countedThrough}
+      closedStoresWithOpenIdof={closedStoresWithOpenIdof}
       detFilter={params.det ?? ''}
       shiftFilter={params.shift ?? ''}
       allDetachments={allDetachments}

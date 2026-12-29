@@ -78,7 +78,7 @@ export default async function ManhoursDeviationPage({
       : Promise.resolve({ data: null }),
   ])
 
-  const { blocks, periods, periodStart, periodEnd, allDetachments, saBucketsError } = manhourData
+  const { blocks, periods, periodStart, periodEnd, countedThrough, closedStoresWithOpenIdof, allDetachments, saBucketsError } = manhourData
   const recentDisciplineCases = (disciplineSidebarRes.data ?? []) as Array<{
     id: string
     effective_date: string
@@ -98,6 +98,8 @@ export default async function ManhoursDeviationPage({
             periods={periods}
             periodStart={periodStart}
             periodEnd={periodEnd}
+            countedThrough={countedThrough}
+            closedStoresWithOpenIdof={closedStoresWithOpenIdof}
             detFilter={params.det ?? ''}
             shiftFilter={params.shift ?? ''}
             allDetachments={allDetachments}

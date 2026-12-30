@@ -7,7 +7,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 describe('ScrollHintRow', () => {
   // A tab badge that loads late widens the content while the scroller keeps its size: unless the children are observed
   // too, the "there is more to scroll" fade never appears.
-  it('shows the fade when a child widens after mount', () => {
+  it('shows the fade when a child widens after mount', async () => {
     const observed: Element[] = []
     let resized = () => {}
     vi.stubGlobal('ResizeObserver', class {
@@ -22,7 +22,7 @@ describe('ScrollHintRow', () => {
     expect(observed).toContain(getByTestId('tabs'))
     Object.defineProperty(scroller, 'scrollWidth', { value: 500 })
     Object.defineProperty(scroller, 'clientWidth', { value: 300 })
-    act(() => resized())
+    await act(async () => resized())
 
     expect(queryByText('Scroll →')).not.toBeNull()
   })

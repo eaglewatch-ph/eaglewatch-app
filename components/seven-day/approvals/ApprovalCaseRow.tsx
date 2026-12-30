@@ -34,7 +34,7 @@ export type ApprovalCaseRowProps = {
   /** Null = "Choose days" is closed. */
   chosen: Ticks | null
   onChoose: (next: Ticks | null) => void
-  /** Why the last bulk approve did not approve this case. */
+  /** Why the last bulk approve or return left this case as it was. */
   refusal: string | undefined
   onDecide: (days: SevenDayDay[], outcome: Exclude<DecideOutcome, 'reopen'>) => void
   onHistory: () => void

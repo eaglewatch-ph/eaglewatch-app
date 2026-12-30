@@ -18,6 +18,13 @@ describe('reasonTextToStore', () => {
   })
 })
 
+describe('isValidReasonText', () => {
+  // 11 UTF-16 units but 9 code points: the database's char_length refuses it on every ticked case.
+  it('counts characters as the database does, not UTF-16 units', () => {
+    expect(isValidReasonText('Please 😀😀')).toBe(false)
+  })
+})
+
 describe('reasonWords', () => {
   // "Client request — Client request" on the row, the report and the sheet.
   it('says the label once when the stored text is the label', () => {

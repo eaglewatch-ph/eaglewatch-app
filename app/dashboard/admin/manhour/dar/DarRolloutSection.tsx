@@ -4,7 +4,7 @@ import { canViewSection, getAdminAccess } from '@/lib/admin-rbac/access'
 import { PhtDate } from '@/components/datetime/PhtDate'
 import { isPermanentOutStatus } from '@/lib/employee-statuses'
 import { selectInChunksStrict } from '@/lib/supabase/chunked-in'
-import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
+import { loadDarSites } from '@/lib/supervisor-summary/load'
 import { phtDateOf } from '@/lib/datetime/pht'
 import { getRequestNow } from '@/lib/datetime/request-now'
 
@@ -14,15 +14,15 @@ const SIGNED_IN_DAYS = 30
 const CONCURRENCY = 5
 
 type SignIn = 'yes' | 'no' | 'no login' | 'unknown'
-type Site = { id: string; name: string; since: string | null; lastFiled: string | null; supervisors: { id: string; name: string; signedIn: SignIn }[] }
+type Site = { id: string; name: string; since: string | null; started: boolean; lastFiled: string | null; supervisors: { id: string; name: string; signedIn: SignIn }[] }
 
 async function loadRollout(today: string, nowMs: number): Promise<Site[]> {
   const admin = createAdminClient() as any
-  const sites = await fetchAllRows<any>(() => admin.from('detachments').select('id, name, dar_enabled_at')
-    .eq('is_dar_enabled', true).in('status', ['operational', 'single_post']))
+  // The sites and their "started" rule are the morning summary's; the RPC only dates the last filing (it leaves some sites out).
+  const sites = await loadDarSites(admin)
   const [filed, sups] = await Promise.all([
     admin.rpc('dar_not_filed_digest_v2', { p_work_date: today }),
-    selectInChunksStrict<any>(sites.map((s: any) => s.id), (chunk) => admin.from('detachment_supervisors')
+    selectInChunksStrict<any>(sites.map((s) => s.id), (chunk) => admin.from('detachment_supervisors')
       // pii-read: service-role — names and logins for the admin-only rollout table
       .select('detachment_id, employees!employee_id(id, full_name, user_id, linked_user_ids, status)').in('detachment_id', chunk)),
   ])
@@ -55,16 +55,17 @@ async function loadRollout(today: string, nowMs: number): Promise<Site[]> {
     return seen.includes('failed') ? 'unknown' : 'no'
   }
   return sites
-    .map((s: any): Site => ({
+    .map((s): Site => ({
       id: s.id,
       name: s.name,
-      since: s.dar_enabled_at ? phtDateOf(s.dar_enabled_at) : null,
+      since: s.enabledAt ? phtDateOf(s.enabledAt) : null,
+      started: s.started,
       lastFiled: lastFiled.get(s.id) ?? null,
       supervisors: people.filter((r: any) => r.detachment_id === s.id)
         .map((r: any) => ({ id: r.employees.id, name: r.employees.full_name ?? '(unnamed)', signedIn: signedIn(r.employees) })),
     }))
     // Not started first, then by name.
-    .sort((a: Site, b: Site) => Number(!!a.lastFiled) - Number(!!b.lastFiled) || a.name.localeCompare(b.name))
+    .sort((a: Site, b: Site) => Number(a.started) - Number(b.started) || a.name.localeCompare(b.name))
 }
 
 export async function DarRolloutSection({ today }: { today: string }) {
@@ -89,8 +90,8 @@ export async function DarRolloutSection({ today }: { today: string }) {
           <li key={s.id} className="grid gap-1 p-3 md:grid-cols-[2fr_1fr_1fr_3fr] md:gap-3">
             <span className="font-medium break-words">{s.name}</span>
             <span className="text-muted-foreground">On since {s.since ? <PhtDate ymd={s.since} /> : 'not recorded'}</span>
-            <span className={s.lastFiled ? 'text-muted-foreground' : 'font-medium text-warning-fg'}>
-              {s.lastFiled ? <>Last filed <PhtDate ymd={s.lastFiled} /></> : 'Not started'}
+            <span className={s.started ? 'text-muted-foreground' : 'font-medium text-warning-fg'}>
+              {!s.started ? 'Not started' : s.lastFiled ? <>Last filed <PhtDate ymd={s.lastFiled} /></> : 'Has filed reports'}
             </span>
             <span className="text-muted-foreground">
               {s.supervisors.length === 0

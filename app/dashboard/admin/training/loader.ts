@@ -1,6 +1,7 @@
 import 'server-only'
 import { createClient } from '@/lib/supabase/server'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
+import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 import { TrainingReadError, assertRead } from '@/lib/training/read-error'
 import type { ModuleWithDetail, TrainingCurriculum } from '@/types/training'
 
@@ -19,21 +20,17 @@ export async function getModulesWithDetail(curriculumId: string): Promise<Module
   const list = (modules.data ?? []) as ModuleWithDetail[]
   if (list.length === 0) return []
 
+  // Chunked and paged: the ids travel in the URL, and a response holds at most 1,000 rows.
   const ids = list.map((m) => m.id)
-  const lessonRes = await (supabase as any)
-    .from('training_lessons').select('*').in('module_id', ids).order('position', { ascending: true })
-  assertArrived(lessonRes, 'training_lessons')
-  const examRes = await (supabase as any)
-    .from('training_exams').select('*').in('module_id', ids)
-  assertArrived(examRes, 'training_exams')
-  const lessons: any[] = lessonRes.data ?? []
-  const exams: any[] = examRes.data ?? []
-  const examIds = exams.map((e) => e.id)
-  // count only active questions, to match the publish gate in setModuleStatus. Paged: a curriculum can hold more than 1,000.
-  const questions = examIds.length
-    ? await fetchAllRows<{ id: string; exam_id: string }>(() => (supabase as any)
-        .from('training_exam_questions').select('id, exam_id').in('exam_id', examIds).eq('active', true))
-    : []
+  const [lessons, exams] = await Promise.all([
+    selectAllInChunks<any>(ids, (chunk) => (supabase as any)
+      .from('training_lessons').select('*').in('module_id', chunk).order('position', { ascending: true })),
+    selectAllInChunks<any>(ids, (chunk) => (supabase as any)
+      .from('training_exams').select('*').in('module_id', chunk)),
+  ])
+  // count only active questions, to match the publish gate in setModuleStatus
+  const questions = await selectAllInChunks<{ id: string; exam_id: string }>(exams.map((e) => e.id), (chunk) => (supabase as any)
+    .from('training_exam_questions').select('id, exam_id').in('exam_id', chunk).eq('active', true))
 
   return list.map((m) => {
     const exam = exams.find((e) => e.module_id === m.id) ?? null
@@ -146,7 +143,6 @@ export async function getCurriculumAssignments(curriculumId: string): Promise<Cu
   let positions: PositionTargetView[] = []
   if (positionKeys.length) {
     const { positionRank } = await import('@/lib/allowance/types')
-    const { selectAllInChunks } = await import('@/lib/supabase/chunked-in')
     const { EMPLOYEE_INACTIVE_STATUSES } = await import('@/lib/employee-statuses')
     const ds = await fetchAllRows<{ employee_id: string; position: string }>(() => admin.from('detachment_supervisors')
       .select('employee_id, position').in('position', positionKeys))

@@ -277,9 +277,8 @@ export async function countGuardsReached(
 
   const detSet = new Set<string>(target.detachmentIds)
   if (target.clientIds.length) {
-    const dets = await fetchAllRows<{ id: string }>(() => admin.from('detachments')
-      // wide-scope-ok: the clients explicitly chosen for this assignment target
-      .select('id').in('client_id', target.clientIds))
+    const dets = await selectAllInChunks<{ id: string }>(target.clientIds, (chunk) => admin
+      .from('detachments').select('id').in('client_id', chunk))
     for (const d of dets) detSet.add(d.id)
   }
   if (detSet.size > 0) {

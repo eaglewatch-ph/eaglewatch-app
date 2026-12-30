@@ -1,4 +1,4 @@
--- Proof for 20270328100000_reopen_training_module_group.sql, run by `supabase test db`.
+-- Proof for 20270329100000_reopen_training_module_group.sql, run by `supabase test db`.
 --
 -- Under test: reopening a module for a group or one guard is one transaction that retires each completed cycle, opens the
 -- next one, resets the scoped lesson progress and re-opens the enrollment.

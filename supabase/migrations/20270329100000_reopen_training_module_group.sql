@@ -1,4 +1,4 @@
--- supabase/migrations/20270328100000_reopen_training_module_group.sql
+-- supabase/migrations/20270329100000_reopen_training_module_group.sql
 --
 -- reopen_training_module: reopen a published module for one guard or a group, as ONE transaction.
 --   * The app did this one guard at a time, several calls each: a large group outran the page's time limit, and a cut

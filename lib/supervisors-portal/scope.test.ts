@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { resolveRosterScope, singleDetachmentDefault } from './scope'
+import { resolveRosterScope, scopeNamesSites, singleDetachmentDefault } from './scope'
 
 const baseAccess = {
   isAdmin: false,
@@ -31,6 +31,19 @@ describe('resolveRosterScope', () => {
     }
     const r = resolveRosterScope({ sup: 's1' }, access)
     expect(r).toMatchObject({ ok: true, scopeIds: ['d1', 'd3'], combinedMode: true, supervisorName: 'Sup One' })
+  })
+
+  // Failure caught: a supervisor opening an office link that carries ?sup= gets "Supervisor not found" on every tab.
+  it('ignores ?sup= for a non-admin: their own sites, never the named supervisor’s', () => {
+    expect(resolveRosterScope({ sup: 's9' }, baseAccess)).toEqual(resolveRosterScope({}, baseAccess))
+  })
+
+  // Failure caught: an admin's client-only pick emptying Training and Audits, which list the whole company.
+  it('scopeNamesSites: a client alone names no site for an admin, and does narrow a supervisor', () => {
+    expect(scopeNamesSites({ client: 'c1' }, true)).toBe(false)
+    expect(scopeNamesSites({ view: 'supervisor' }, true)).toBe(false)
+    expect(scopeNamesSites({ client: 'c1', sup: 's1' }, true)).toBe(true)
+    expect(scopeNamesSites({ client: 'c1' }, false)).toBe(true)
   })
 
   it('unknown sup → not found', () => {

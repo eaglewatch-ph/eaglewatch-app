@@ -72,11 +72,11 @@ export default function SupervisorsPortalHeader({
   const visibleClients = chosen ? clients.filter((c) => clientIds.has(c.id)) : clients
 
   // The Roster's several-sites selection applies on every tab, so the picker says so instead of looking empty.
+  const dets = current.get('dets') ?? ''
   const selectedCount = useMemo(() => {
-    const ids = new Set((current.get('dets') ?? '').split(','))
+    const ids = new Set(dets.split(','))
     return detachments.filter((d) => ids.has(d.id)).length
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current.get('dets'), detachments])
+  }, [dets, detachments])
 
   function pick(change: Record<string, string | null>) {
     const next = new URLSearchParams(current.toString())

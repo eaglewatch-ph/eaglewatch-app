@@ -51,6 +51,16 @@ export type RosterScope =
   | { ok: false; title: string; body: string }
 
 /**
+ * Does the URL name any site? An admin's client-only or legacy ?view=supervisor pick does not, so a page that shows an
+ * admin the whole company keeps doing so (Manhour Audits, Training).
+ */
+export function scopeNamesSites(params: RosterScopeParams, isAdmin: boolean): boolean {
+  const { det, dets, sup, view, client } = params
+  if (isAdmin) return !!(det || dets || sup || (view && view !== 'supervisor'))
+  return !!(det || dets || sup || view || client)
+}
+
+/**
  * Resolve the effective detachment scope for supervisor-portal pages.
  * Governs det > sup > view-as-officer > non-admin auto-combined >
  * admin-with-dets > pick-prompt precedence, intersected with the caller's
@@ -61,7 +71,9 @@ export function resolveRosterScope(
   params: RosterScopeParams,
   access: RosterScopeAccess,
 ): RosterScope {
-  const { det, dets, sup, view, client } = params
+  const { det, dets, view, client } = params
+  // Only an admin picks a supervisor: a stale or shared ?sup= must not block a supervisor's own pages.
+  const sup = access.isAdmin ? params.sup : undefined
 
   // view can be an officer UUID (new) or legacy 'supervisor' string
   const viewingAsOfficerId = access.isAdmin && view && view !== 'supervisor' ? view : null

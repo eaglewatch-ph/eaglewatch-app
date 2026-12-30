@@ -14,8 +14,8 @@ import { AuditsClient } from './AuditsClient'
 import { TAP_ALWAYS } from '@/lib/ui/tap-target'
 import { getRequestNow } from '@/lib/datetime/request-now'
 import EmptyState from '@/components/supervisors-portal/EmptyState'
-import { PORTAL_BASE, PORTAL_SCOPE_KEYS, portalScopeHref } from '@/components/nav/portal-nav-config'
-import { resolveRosterScope, type RosterScopeParams } from '@/lib/supervisors-portal/scope'
+import { PORTAL_BASE, portalScopeHref } from '@/components/nav/portal-nav-config'
+import { resolveRosterScope, scopeNamesSites, type RosterScopeParams } from '@/lib/supervisors-portal/scope'
 
 export const metadata = { title: 'Manhour Audits' }
 
@@ -103,7 +103,7 @@ export default async function ManhourAuditsPage({
   const params = await searchParams
   const access = await requireSupervisorOrAdminPage()
   // An admin's client-only or legacy ?view=supervisor pick names no sites, so it counts as nothing picked.
-  const picked = PORTAL_SCOPE_KEYS.some((k) => params[k] && !(access.isAdmin && (k === 'client' || (k === 'view' && params[k] === 'supervisor'))))
+  const picked = scopeNamesSites(params, access.isAdmin)
   const supabase = await createClient()
 
   // Read the SLA via the admin client (service-role) because app_settings has

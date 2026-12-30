@@ -85,7 +85,7 @@ export default function SupervisorsPortalTabBar({ hiddenTabPaths = [] }: { hidde
                 className={`${itemClass(current === key)} ${expanded ? 'bg-muted' : ''}`}
               >
                 {label}
-                {!expanded && <TabBadge count={sum} label="pending requests and expired 201 documents" />}
+                {!expanded && <TabBadge count={sum} label="pending requests and guards with an expired 201 document" />}
               </button>
             )
           })}

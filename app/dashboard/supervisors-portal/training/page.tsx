@@ -5,8 +5,7 @@ import { getRequestNow } from '@/lib/datetime/request-now'
 import { getAdminAccess, canViewSection } from '@/lib/admin-rbac/access'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import EmptyState from '@/components/supervisors-portal/EmptyState'
-import { PORTAL_SCOPE_KEYS } from '@/components/nav/portal-nav-config'
-import { resolveRosterScope, type RosterScopeParams } from '@/lib/supervisors-portal/scope'
+import { resolveRosterScope, scopeNamesSites, type RosterScopeParams } from '@/lib/supervisors-portal/scope'
 
 export const metadata = { title: 'Training' }
 
@@ -27,7 +26,7 @@ export default async function SupervisorTrainingPage({
   const sp = await searchParams
   let scope: string[] | null = access.isAdmin ? null : access.detachmentIds
   // An admin with nothing picked sees the whole company; a supervisor with no site keeps the empty list.
-  if (access.isAdmin ? PORTAL_SCOPE_KEYS.some((k) => sp[k]) : access.detachmentIds.length > 0) {
+  if (access.isAdmin ? scopeNamesSites(sp, true) : access.detachmentIds.length > 0) {
     const picked = resolveRosterScope(sp, access)
     if (!picked.ok) return <EmptyState title={picked.title} body={picked.body} />
     scope = picked.scopeIds

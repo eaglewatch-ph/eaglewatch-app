@@ -33,9 +33,12 @@ export type SummaryDuty = {
   reason: ReasonPreset | null
   siteId: string
   siteName: string
+  /** False when the site is closed or has no row. */
+  siteOpen: boolean
 }
 
 export type SummaryRef = { id: string; name: string }
+export type SummarySite = SummaryRef & { open: boolean }
 
 export type SummaryCase = {
   key: string
@@ -46,7 +49,7 @@ export type SummaryCase = {
   guardName: string
   guardCode: string | null
   dates: string[]
-  sites: SummaryRef[]
+  sites: SummarySite[]
   /** The current SAs of the case's sites; holds NO_SA when one of the sites has none. */
   sas: SummaryRef[]
   reason: ReasonPreset | null
@@ -71,7 +74,7 @@ export function buildSummaryCases(duties: readonly SummaryDuty[], sasBySite: Rea
   const cases = [...groups].map(([key, list]): SummaryCase => {
     const days = [...list].sort((a, b) => a.workDate.localeCompare(b.workDate))
     const first = days[0]
-    const sites = new Map(days.map((d) => [d.siteId, { id: d.siteId, name: d.siteName }]))
+    const sites = new Map(days.map((d) => [d.siteId, { id: d.siteId, name: d.siteName, open: d.siteOpen }]))
     const sas = new Map<string, SummaryRef>()
     for (const siteId of sites.keys()) {
       const assigned = sasBySite.get(siteId)
@@ -105,7 +108,7 @@ export type SevenDaySummaryCounts = {
   site: SummaryBucket[]
   sa: SummaryBucket[]
   /** Sites with repeated "no reliever available" cases, most first; `guards` = distinct guards in them. */
-  relievers: (SummaryBucket & { guards: number })[]
+  relievers: (SummaryBucket & { guards: number; open: boolean })[]
 }
 
 function byRef(cases: readonly SummaryCase[], refs: (c: SummaryCase) => SummaryRef[]): SummaryBucket[] {
@@ -121,6 +124,7 @@ function byRef(cases: readonly SummaryCase[], refs: (c: SummaryCase) => SummaryR
 }
 
 export function summarizeSevenDay(cases: readonly SummaryCase[]): SevenDaySummaryCounts {
+  const openSites = new Set(cases.flatMap((c) => c.sites.filter((s) => s.open).map((s) => s.id)))
   return {
     total: cases.length,
     decision: OUTCOME_ORDER.map((o) => ({ key: o, label: SUMMARY_OUTCOME_LABELS[o], cases: cases.filter((c) => c.outcome === o) })),
@@ -132,7 +136,7 @@ export function summarizeSevenDay(cases: readonly SummaryCase[]): SevenDaySummar
     sa: byRef(cases, (c) => c.sas),
     relievers: byRef(cases.filter((c) => c.reason === 'no_reliever'), (c) => c.sites)
       .filter((b) => b.cases.length >= SHORT_SITE_CASES)
-      .map((b) => ({ ...b, guards: new Set(b.cases.map((c) => c.guardId)).size })),
+      .map((b) => ({ ...b, guards: new Set(b.cases.map((c) => c.guardId)).size, open: openSites.has(b.key) })),
   }
 }
 

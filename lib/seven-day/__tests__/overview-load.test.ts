@@ -59,7 +59,7 @@ beforeEach(() => {
       dutyRow('waiting', 'for_approval', '2026-12-10'),
       dutyRow('void', 'void', '2026-12-10'),
     ],
-    detachments: [{ id: 's1', name: 'Store One' }],
+    detachments: [{ id: 's1', name: 'Store One', status: 'operational' }],
     detachment_supervisors: [saRow('1', 's1'), saRow('2', 's-advance'), { ...saRow('3', 's-none'), position: 'Detachment Commander' }],
   }
 })

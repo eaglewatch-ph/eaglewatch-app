@@ -14,7 +14,7 @@ import { PhtDate } from '@/components/datetime/PhtDate'
 import { useQuickFile } from '@/components/quick-file/use-quick-file'
 import { monthLabel } from '@/lib/ai-grammar/coaching-view'
 import { REASON_PRESET_LABELS } from '@/lib/seven-day/presets'
-import { REMOVED_SITE, shareText, summarizeSevenDay, type SevenDaySummaryCounts, type SummaryBucket, type SummaryCase, type SummaryOutcome } from '@/lib/seven-day/summary'
+import { shareText, summarizeSevenDay, type SevenDaySummaryCounts, type SummaryBucket, type SummaryCase, type SummaryOutcome } from '@/lib/seven-day/summary'
 import { SEVEN_DAY_STATUS_LABELS, type SevenDayClientKind } from '@/lib/seven-day/types'
 import { TAP_ICON_MD, TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { STATUS_TONE } from './helpers'
@@ -149,7 +149,7 @@ function ShortSites({ sites, canBorrow, onOpen }: { sites: SevenDaySummaryCounts
               {s.cases.length} cases
             </Button>
             <span className="tabular-nums text-muted-foreground">{s.guards === 1 ? '1 guard' : `${s.guards} guards`}</span>
-            {canBorrow && s.label !== REMOVED_SITE && <BorrowButton siteId={s.key} siteName={s.label} />}
+            {canBorrow && s.open && <BorrowButton siteId={s.key} siteName={s.label} />}
           </li>
         ))}
       </ul>

@@ -1,9 +1,10 @@
-// The duty-day read shared by the monthly summary and the approvals overview: the columns, the row, the names and each site's current SAs.
+// The duty-day read shared by the monthly summary and the approvals overview: the columns, the row, the sites and each site's current SAs.
 // Server-only. Every read THROWS when it fails, so a caller answers `{ error }`, never a smaller count.
 import 'server-only'
 import type { createClient } from '@/lib/supabase/server'
 import { selectAllInChunks, selectInChunksStrict } from '@/lib/supabase/chunked-in'
 import { SA_POSITION } from '@/lib/deviations/sa-label'
+import { DETACHMENT_ACTIVE_STATUSES } from '@/lib/detachment-statuses'
 import { guardLabel } from '@/components/seven-day/helpers'
 import { REMOVED_SITE, type SummaryDuty, type SummaryRef } from './summary'
 import type { ReasonPreset } from './presets'
@@ -42,12 +43,15 @@ export async function readSasBySite(supabase: Supa, siteIds: string[]): Promise<
   return sasBySite
 }
 
-export async function readSiteNames(supabase: Supa, siteIds: string[]): Promise<Map<string, string>> {
-  const sites = await selectInChunksStrict<{ id: string; name: string }>(siteIds, (c) => supabase.from('detachments').select('id, name').in('id', c))
-  return new Map(sites.map((s) => [s.id, s.name]))
+/** `open` = the site can still be deployed to (not terminated). */
+export type DutySite = { name: string; open: boolean }
+
+export async function readSites(supabase: Supa, siteIds: string[]): Promise<Map<string, DutySite>> {
+  const sites = await selectInChunksStrict<{ id: string; name: string; status: string }>(siteIds, (c) => supabase.from('detachments').select('id, name, status').in('id', c))
+  return new Map(sites.map((s) => [s.id, { name: s.name, open: (DETACHMENT_ACTIVE_STATUSES as readonly string[]).includes(s.status) }]))
 }
 
-export function toSummaryDuties(rows: readonly DutyRow[], siteName: ReadonlyMap<string, string>): SummaryDuty[] {
+export function toSummaryDuties(rows: readonly DutyRow[], sites: ReadonlyMap<string, DutySite>): SummaryDuty[] {
   // A day that has a justification but no readable reason would be counted as "No reason yet": refuse the whole read instead.
   if (rows.some((r) => r.current_submission_id && !r.seven_day_submissions)) throw new Error('A 7th-day justification could not be read')
   return rows.map((r) => ({
@@ -62,6 +66,7 @@ export function toSummaryDuties(rows: readonly DutyRow[], siteName: ReadonlyMap<
     reason: r.seven_day_submissions?.reason_preset ?? null,
     siteId: r.detachment_id,
     // No FK on the day's site: a merged-away site can leave no row.
-    siteName: siteName.get(r.detachment_id) ?? REMOVED_SITE,
+    siteName: sites.get(r.detachment_id)?.name ?? REMOVED_SITE,
+    siteOpen: sites.get(r.detachment_id)?.open ?? false,
   }))
 }

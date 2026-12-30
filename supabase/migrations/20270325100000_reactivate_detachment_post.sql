@@ -155,10 +155,6 @@ BEGIN
       RAISE EXCEPTION 'Post % is already active. Remove it from this request and send it again.', v_live.post_code
         USING ERRCODE = 'P0001';
     END IF;
-    IF it.op = 'update' AND NOT v_live.is_active THEN
-      RAISE EXCEPTION 'Post % is deactivated. Use Reactivate to bring it back, then send the request again.', v_live.post_code
-        USING ERRCODE = 'P0001';
-    END IF;
     IF it.op = 'deactivate' AND COALESCE(btrim(it.note), '') = '' THEN
       -- v_live is populated above for every non-create op, so name the post the way the next
       -- line does rather than showing an admin a raw uuid they cannot act on.
@@ -172,6 +168,10 @@ BEGIN
          SELECT 1 FROM public.inspection_quadrants q WHERE q.id = it.area_id AND q.detachment_id = p.detachment_id) THEN
       RAISE EXCEPTION 'The area chosen for post % is not at this site. Choose another area and send the request again.',
         CASE WHEN it.op = 'create' THEN it.post_code ELSE v_live.post_code END
+        USING ERRCODE = 'P0001';
+    END IF;
+    IF it.op = 'update' AND NOT v_live.is_active THEN
+      RAISE EXCEPTION 'Post % is deactivated. Use Reactivate to bring it back, then send the request again.', v_live.post_code
         USING ERRCODE = 'P0001';
     END IF;
   END LOOP;

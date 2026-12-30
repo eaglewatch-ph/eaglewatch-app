@@ -235,6 +235,12 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
           the expiry date, so it is not always the exact day the paper arrived.
         </p>
         <LastUpload lastUpload={lastUpload} />
+        {/* Gone once a sheet is picked: leaving the page would lose the preview. */}
+        {phase === 'idle' && !loaded && (
+          <Link href="/dashboard/admin/deployment/expiring-files?tab=receive" className={cn(TAP_MD, 'inline-flex items-center text-link underline')}>
+            Receive one guard&apos;s originals instead
+          </Link>
+        )}
         <label className="block font-medium">
           Tracker sheet (.xlsx)
           <input

@@ -52,7 +52,7 @@ const openOf = (groups: SevenDayGroup[], advance: SevenDayAdvance[] = [], trunca
 const propsOf = (over: Partial<SevenDayQueueProps> = {}): SevenDayQueueProps => ({
   clientKind: 'mcdonalds', today: '2026-10-09', viewerId: ME, rights: SA, open: openOf([]), openError: null, page: pageOf([]), loadError: null,
   fileSites: null, ownList: true, linkedGroup: null, caseRequested: false, legacy: {}, linkedLoadFailed: false, legacyLoadFailed: false, saSites: null,
-  dutyWarnings: [], warningsLoadFailed: false, saOptions: [], canFilterBySa: false, filters: FILTERS, ...over,
+  dutyWarnings: [], warningsLoadFailed: false, saOptions: [], canFilterBySa: false, filters: FILTERS, initialLayout: 'phone', payroll: { batches: [], loadError: null }, ...over,
 })
 function renderQueue(over: Partial<SevenDayQueueProps> = {}) {
   const view = render(<SevenDayQueue {...propsOf(over)} />)
@@ -84,7 +84,7 @@ const stillOn = (n: number, last: string, sub: Partial<typeof SUB> = {}) => guar
   open7(`o${n}`, { day_number: 8 }),
 ])
 
-beforeEach(() => { vi.clearAllMocks(); m.search = ''; window.history.replaceState(null, '', '/x'); answer(filedRow('a')) })
+beforeEach(() => { vi.clearAllMocks(); document.cookie = 'ew_layout=; Path=/; Max-Age=0'; m.search = ''; window.history.replaceState(null, '', '/x'); answer(filedRow('a')) })
 afterEach(cleanup)
 
 describe('buttons follow the matrix', () => {
@@ -566,6 +566,8 @@ describe('what is sent is what the person saw', () => {
     expect(tickOf('Alpha, Test')).toBeDisabled()
     expect(tickOf('Bravo, Test')).toBeDisabled()
     for (const name of ['Change', 'Give a reason', 'Tick all', 'Tick a guard first']) expect(button(name)).toBeDisabled()
+    fireEvent.click(screen.getByText('Bravo, Test'))
+    expect(tickOf('Bravo, Test')).not.toBeChecked()
     finish({ ok: true, data: [filedRow('o1')] })
     await waitFor(() => expect(button('Tick all')).toBeEnabled())
   })
@@ -584,6 +586,63 @@ describe('what is sent is what the person saw', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(screen.getByText('Returned to you', { exact: false })).toBeInTheDocument()
     expect(button('Fix the reason')).toBeEnabled()
+  })
+})
+
+describe.each(['phone', 'laptop'] as const)('tapping a to-do row (%s layout)', (initialLayout) => {
+  // A thumb on the menu, or on a link, must not add or drop a guard from the send.
+  it('ticks a "Needs a reason" row from its words, not from its menu or link', () => {
+    renderQueue({ initialLayout, rights: ADMIN, ownList: false, open: openOf([group([open7('a')])]) })
+    const words = screen.getByText('Dela Cruz, Juan')
+    fireEvent.click(words)
+    expect(tickOf('Dela Cruz, Juan')).toBeChecked()
+    fireEvent.click(words)
+    expect(tickOf('Dela Cruz, Juan')).not.toBeChecked()
+    for (const control of [button(/^Action ··· for Dela/), button('Copy'), screen.getByRole('link', { name: "Guard's record" })]) fireEvent.click(control)
+    expect(tickOf('Dela Cruz, Juan')).not.toBeChecked()
+    fireEvent.click(tickOf('Dela Cruz, Juan'))
+    expect(tickOf('Dela Cruz, Juan')).toBeChecked()
+  })
+
+  // "Confirm today" sends with one button and no form: a stray tap there would add or drop a guard unseen.
+  it('leaves a "Confirm today" row\'s tick to its box', () => {
+    renderQueue({ initialLayout, open: openOf([stillOn(1, 'Alpha')]) })
+    fireEvent.click(screen.getByText('Alpha, Test'))
+    expect(tickOf('Alpha, Test')).toBeChecked()
+    expect(button('Same reason for 1 guard')).toBeEnabled()
+  })
+})
+
+describe('more cases than one send takes', () => {
+  const many = (make: (n: number, last: string) => SevenDayGroup) => Array.from({ length: 51 }, (_, i) => make(100 + i, `N${String(i).padStart(2, '0')}`))
+
+  // "Tick all" that silently stops at 50 reads as everything ticked.
+  it('says the tick button takes the first 50, and what to do with the rest', () => {
+    renderQueue({ rights: ADMIN, ownList: false, open: openOf(many((n, last) => guard(n, last, [open7(`d${n}`)]))) })
+    expect(screen.queryByText(/One send takes up to 50 cases/)).toBeNull()
+    click('Tick the first 50')
+    expect(button('Give a reason for 50 guards')).toBeEnabled()
+    expect(screen.getByText('One send takes up to 50 cases. Send the ticked ones, then tick the rest.')).toBeInTheDocument()
+  })
+
+  it('says only the first 50 of "Confirm today" start ticked, while that is so', () => {
+    renderQueue({ open: openOf(many(stillOn)) })
+    const note = () => screen.queryByText('Up to 50 at a time: the first 50 are ticked.')
+    expect(note()).toBeInTheDocument()
+    fireEvent.click(tickOf('N00, Test'))
+    expect(note()).toBeNull()
+  })
+})
+
+describe('the page menu below md', () => {
+  // The menu must not offer a page the matrix refuses.
+  it('offers "All waiting for approval" to approvers only', () => {
+    renderQueue({ rights: ADMIN })
+    expect(screen.getByRole('link', { name: 'All waiting for approval' })).toBeInTheDocument()
+    cleanup()
+    renderQueue()
+    expect(screen.queryByRole('link', { name: 'All waiting for approval' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Monthly summary' })).toBeInTheDocument()
   })
 })
 
@@ -763,7 +822,8 @@ describe('what an approver sees before deciding, and paging and search after a w
     view.again({ filters: { ...FILTERS, status: 'approved' } })
     expect(names()).not.toContain('Approve')
     expect(names()).toContain('Reopen')
-    click('Copy all on this page')
+    // The button shown from md; the page menu below md holds the same action.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Copy all on this page' }).at(-1)!)
     expect(m.copyBulk).toHaveBeenCalledWith([{ group: g, dayIds: ['b'] }], '2026-10-09')
   })
 

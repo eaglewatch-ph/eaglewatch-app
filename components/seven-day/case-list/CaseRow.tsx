@@ -30,12 +30,12 @@ export type CaseRowProps = {
   menu?: ReactNode
   /** Under the card; in a table, a row as wide as the box. */
   notes?: ReactNode[]
-  /** Table: the row's background, which the pinned cells take. */
-  tone?: string
+  /** Table: the row's classes, in place of the plain background; they must give an opaque one, which the pinned cells take. */
+  rowClassName?: string
   onClick?: (e: MouseEvent<HTMLElement>) => void
 }
 
-export function CaseRow({ layout, id, caseKey, highlighted, tick, name, code, chips, fact, details, nameCell, cells = [], main, extra, menu, notes = [], tone, onClick }: CaseRowProps) {
+export function CaseRow({ layout, id, caseKey, highlighted, tick, name, code, chips, fact, details, nameCell, cells = [], main, extra, menu, notes = [], rowClassName, onClick }: CaseRowProps) {
   const marks = { id, 'data-case': caseKey, 'data-highlighted': highlighted || undefined, onClick }
 
   if (layout === 'phone') {
@@ -56,7 +56,7 @@ export function CaseRow({ layout, id, caseKey, highlighted, tick, name, code, ch
     )
   }
 
-  const background = tone ?? (highlighted ? 'bg-info-bg' : 'bg-card')
+  const background = rowClassName ?? (highlighted ? 'bg-info-bg' : 'bg-card')
   return (
     <tbody {...marks} className="border-b last:border-0">
       <tr className={cn('align-top', background)}>

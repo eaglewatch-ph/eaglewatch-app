@@ -8,9 +8,11 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, useTransition
 import { useSearchParams } from 'next/navigation'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { toast } from 'sonner'
+import RowMenu, { type RowMenuItem } from '@/components/admin/list/RowMenu'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { LayoutSwitch } from '@/components/ui/layout-switch'
 import DetachmentPicker from '@/components/pickers/DetachmentPicker'
 import type { DeviationActionRecord, DutyStreakWarning } from '@/components/reports/NonComplianceDashboard'
 import { useUrlParams } from '@/lib/use-url-params'
@@ -21,7 +23,9 @@ import {
   SEVEN_DAY_MAX_BULK_CASES, type SevenDayAdvance, type SevenDayClientKind, type SevenDayDay, type SevenDayGroup, type SevenDayOpenList,
   type SevenDayPage, type SevenDayStatus,
 } from '@/lib/seven-day/types'
+import type { PageLayout } from '@/lib/ui/page-layout'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
+import { usePageLayout } from '@/lib/ui/use-page-layout'
 import { plural } from './approvals/model'
 import { DecideDialog, type DecideOutcome, type DecideTarget } from './DecideDialog'
 import { DutyStreakWarningPanel } from './DutyStreakWarningPanel'
@@ -31,6 +35,7 @@ import { ToDoList } from './duty/ToDoList'
 import type { ToDoRowActions } from './duty/ToDoRow'
 import { useFileReasons, type FileItem, type FileVia } from './duty/use-file-reasons'
 import { HistoryDrawer } from './HistoryDrawer'
+import { PayrollListDialog, type PayrollOptions } from './PayrollListButton'
 import { StreakGroupRow, type RowActions } from './StreakGroupRow'
 import { SubmitDialog, type SubmitTarget } from './SubmitDialog'
 import { FILED_STATUSES, MAX_DAYS_PER_WRITE, SECTION_ORDER, SECTION_TITLES, guardLabel } from './helpers'
@@ -54,6 +59,10 @@ export type SevenDayQueueProps = {
   today: string
   viewerId: string
   rights: SevenDayRights
+  /** The layout the server drew (the person's saved choice, else the device's). */
+  initialLayout: PageLayout
+  /** For "Payroll list" in the page menu below md. */
+  payroll: PayrollOptions
   /** Every open case; null = that read failed. */
   open: SevenDayOpenList | null
   /** The To do tab's reads (the open list, or the sites it is narrowed by) failed: never an empty list. */
@@ -85,6 +94,9 @@ export type SevenDayQueueProps = {
 export default function SevenDayQueue(props: SevenDayQueueProps) {
   const { clientKind, today, viewerId, rights, open, openError, page, loadError, fileSites, saSites, linkedGroup, caseRequested, legacy, filters } = props
   const { writeParams } = useUrlParams()
+  const [layout, setLayout] = usePageLayout(props.initialLayout)
+  const [payrollOpen, setPayrollOpen] = useState(false)
+  const pageMenu = useRef<HTMLDivElement>(null)
   const [pending, startTransition] = useTransition()
   const navigate = useCallback((u: Record<string, string | null>, opts: { push: boolean } = { push: true }) => {
     startTransition(() => writeParams((p) => { for (const [k, v] of Object.entries(u)) { if (v === null || v === '') p.delete(k); else p.set(k, v) } }, opts))
@@ -230,6 +242,17 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
   async function bulkCopy() {
     try { await copySevenDayBulk(copyItems, today); toast.success('Copied') } catch { toast.error("Couldn't copy. Try again.") }
   }
+  // "Confirm today" holds more than one send takes, and its ticks are still the ones it started with.
+  const confirmable = lists.confirm.filter((c) => !c.tooMany)
+  const confirmCapped = defaultOn.size > 0 && confirmable.length > defaultOn.size && confirmable.every((c) => isOn(c) === defaultOn.has(c.key))
+
+  // Below md the header's controls and "Copy all" are one menu.
+  const pageItems: RowMenuItem[] = [
+    { key: 'summary', label: 'Monthly summary', href: `/dashboard/reports/securityassistant/${clientKind}/seven-day-duty/summary` },
+    { key: 'payroll', label: 'Payroll list', onSelect: () => setPayrollOpen(true) },
+    ...(rights.canDecide ? [{ key: 'approvals', label: 'All waiting for approval', href: '/dashboard/reports/securityassistant/seven-day-approvals' }] : []),
+    { key: 'copy', label: 'Copy all on this page', disabled: copyItems.length === 0, onSelect: () => void bulkCopy() },
+  ]
   const advanceDecide = (a: SevenDayAdvance, result: Exclude<DecideOutcome, 'reopen'>) => setDecide({ target: { kind: 'advance', request: a }, outcome: result })
 
   const rowFor = (g: SevenDayGroup, s: SevenDayStatus, highlighted: boolean) => (
@@ -255,18 +278,22 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
         ? <p role="status" className="rounded-lg border p-3 text-sm">Couldn't load this case — reload and try again.</p>
         : <p role="status" className="rounded-lg border p-3 text-sm">This case is not available to you, or it no longer exists.</p>)}
 
-      <div className="flex gap-2" role="group" aria-label="Which list">
-        {tabButton('todo', 'To do', complete ? totals.cases : null)}
-        {tabButton('filed', 'Filed', page ? page.total_groups : null)}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex gap-2" role="group" aria-label="Which list">
+          {tabButton('todo', 'To do', complete ? totals.cases : null)}
+          {tabButton('filed', 'Filed', page ? page.total_groups : null)}
+        </div>
+        <div ref={pageMenu} className="ml-auto md:hidden"><RowMenu who="this page" items={pageItems} /></div>
       </div>
 
       {outcome && <FileOutcomeNotice outcome={outcome} onDismiss={dismiss} />}
 
-      {/* Below md the button, Clear and Copy share the first row and the unfolded filters follow (`order-last`); from md the fields are a row of their own. */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-4 text-sm">
-        <Button type="button" variant="outline" className={`${TAP_MD} md:hidden`} aria-expanded={filtersOpen} aria-controls={`${fieldsId} ${toggleId}`} onClick={() => setFiltersOpen((v) => !v)}>
+      {/* Below md the button, the layout switch and Clear come first and the unfolded filters follow (`order-last`); from md the fields are a row of their own. */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-4 text-sm md:gap-x-3">
+        <Button type="button" variant="outline" className={`${TAP_MD} gap-1 px-2.5 has-[>svg]:px-2.5 md:hidden`} aria-expanded={filtersOpen} aria-controls={`${fieldsId} ${toggleId}`} onClick={() => setFiltersOpen((v) => !v)}>
           Filters ({filterCount}) {filtersOpen ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
         </Button>
+        <div className="md:order-last"><LayoutSwitch value={layout} onChange={setLayout} /></div>
         <div id={fieldsId} className={`${filtersOpen ? 'grid' : 'hidden md:grid'} order-last w-full gap-3 sm:grid-cols-2 md:order-none lg:grid-cols-4 ${pending ? 'opacity-60' : ''}`}>
           {tab === 'filed' && (
             <select aria-label="Status" value={filters.status} onChange={(e) => navigate({ status: e.target.value || null, offset: null })} className={`${TAP_SELECT_MD} rounded-lg border px-3 py-2 text-base md:text-sm`}>
@@ -289,7 +316,7 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
             : <><input type="checkbox" checked={showVoid} onChange={(e) => navigate({ void: e.target.checked ? '1' : null, offset: null })} /> Show void</>}
         </label>
         {(filtered || (tab === 'filed' && filters.showVoid)) && <Button type="button" variant="ghost" className={TAP_MD} onClick={clearFilters}>Clear filters</Button>}
-        <Button type="button" variant="outline" className={`${TAP_MD} ml-auto`} disabled={copyItems.length === 0} onClick={bulkCopy}>Copy all on this page</Button>
+        <Button type="button" variant="outline" className={`${TAP_MD} ml-auto hidden md:inline-flex`} disabled={copyItems.length === 0} onClick={bulkCopy}>Copy all on this page</Button>
       </div>
 
       {tab === 'todo' ? (
@@ -304,7 +331,7 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
           {complete && totals.cases > 0 && <p className="text-sm text-muted-foreground">{plural(totals.cases, 'case')}, {plural(totals.days, 'day')}</p>}
           {complete && totals.cases === 0 && filtered && <EmptyState kind="no-match" message="Nothing matches these filters." onClearFilters={clearFilters} />}
           {nothingLeft && !requestWaiting && !requestsCut && <p className="text-sm">All done for today.</p>}
-          <ToDoList lists={lists} canFile={rights.canSubmit} running={running} isOn={isOn} onTick={onTick} onConfirm={confirmSame} onGiveMany={giveReason} actions={rowActions} />
+          <ToDoList layout={layout} lists={lists} canFile={rights.canSubmit} running={running} isOn={isOn} confirmCapped={confirmCapped} onTick={onTick} onConfirm={confirmSame} onGiveMany={giveReason} actions={rowActions} />
           <DutyStreakWarningPanel
             rows={props.dutyWarnings} rowsFailed={props.warningsLoadFailed} advance={advance} advanceTotal={open?.advanceTotal ?? 0} fileSites={fileSites}
             requestedGuards={requestedGuards} rights={rights} viewerId={viewerId}
@@ -339,6 +366,8 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
         </div>
       )}
 
+      <PayrollListDialog clientKind={clientKind} {...props.payroll} open={payrollOpen} onOpenChange={setPayrollOpen}
+        returnFocus={() => pageMenu.current?.querySelector('button')?.focus()} />
       {submit && <SubmitDialog target={submit} sending={running !== null} onFile={(items) => send(items, 'form')} onClose={() => setSubmit(null)} onDone={onDone} />}
       {decide && <DecideDialog target={decide.target} outcome={decide.outcome} onClose={() => setDecide(null)} onDone={onDone} />}
       {history && <HistoryDrawer group={history} legacy={legacy} legacyLoadFailed={props.legacyLoadFailed} onClose={() => setHistory(null)} />}

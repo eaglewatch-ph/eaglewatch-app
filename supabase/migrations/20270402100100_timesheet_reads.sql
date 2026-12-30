@@ -425,13 +425,16 @@ begin
     from public.timesheet_periods p where p.detachment_id = p_detachment and p.half_start = p_half_start;
 
   -- before[i]: that earlier half month has a worked day entered by hand that counts, and no sound-off of the guard's own. By hand = filled, or resting on no
-  -- record and no other store: a fill saved again with other hours is still one.
+  -- record and no other store: a fill saved again with other hours is still one. Hours an answer moved here from another store rest on that store's claim.
   select coalesce(jsonb_agg(jsonb_build_object('guard_id', g.id,
                    'before', (select jsonb_agg(case when exists (select 1 from public.timesheet_days t
                                                                   where t.guard_id = g.id and t.work_date between h.s and public.timesheet_half_end(h.s)
                                                                     and t.kind = 'worked' and t.needs = '{}'
                                                                     and (t.how = 'filled' or (t.seen ->> 'record' is null
-                                                                         and coalesce(jsonb_array_length(t.seen -> 'elsewhere'), 0) = 0)))
+                                                                         and coalesce(jsonb_array_length(t.seen -> 'elsewhere'), 0) = 0
+                                                                         and not exists (select 1 from public.timesheet_log l
+                                                                                          where l.batch_id = t.batch_id and l.guard_id = t.guard_id
+                                                                                            and l.work_date = t.work_date and l.action = 'answer:here'))))
                                                     then not public.timesheet__sounded(g.id, h.s) else false end order by h.i)
                                 from (values (1, v_prev), (2, v_prev2)) h(i, s)),
                    'sounded_now', public.timesheet__sounded(g.id, p_half_start)) order by g.id), '[]')

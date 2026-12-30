@@ -983,6 +983,8 @@ declare
   v_date      date;
   v_day       jsonb;
   v_elsewhere jsonb;
+  v_seen      jsonb;
+  v_their_seen jsonb;
   v_total     jsonb;
   v_why       text;
   v_batch     uuid := gen_random_uuid();
@@ -1102,15 +1104,33 @@ begin
           return jsonb_build_object('status', v_why);
         end if;
 
+        v_seen := public.timesheet__seen(v_facts, v_guard, v_date);
+        if p_answer = 'here' and v_on_page then
+          -- What each of the two days saw is kept as it is AFTER the transfer, or both would read as moved at once. It is worked out from what is written
+          -- here, never read again: a change that lands now must still show. The day there gives no row; the day here is a saved worked row for it.
+          v_seen := jsonb_set(v_seen, '{elsewhere}', (
+            select coalesce(jsonb_agg(u.e order by u.i), '[]') from jsonb_array_elements(v_seen -> 'elsewhere') with ordinality u(e, i)
+             where u.e ->> 'detachment_id' is distinct from v_now.other_detachment_id::text));
+          v_their_seen := public.timesheet__seen(v_other, v_guard, v_date);
+          v_their_seen := jsonb_set(v_their_seen, '{elsewhere}', (
+            select jsonb_agg(x.e order by (x.e ->> 'detachment_id')::uuid, x.e ->> 'from')
+              from (select u.e from jsonb_array_elements(v_their_seen -> 'elsewhere') u(e) where u.e ->> 'detachment_id' is distinct from v_now.detachment_id::text
+                    union all
+                    select jsonb_build_object('guard_id', v_guard, 'work_date', v_date, 'kind', 'worked', 'from', 'saved',
+                             'hours', (v_day ->> 'hours')::numeric(4,2), 'detachment_id', v_now.detachment_id,
+                             'client_has_page', exists (select 1 from public.detachments d join public.timesheet_clients c on c.client_id = d.client_id
+                                                         where d.id = v_now.detachment_id))) x(e)));
+        end if;
+
         begin
           -- "here": the other store's day turns into "worked elsewhere" FIRST, so one guard is never worked at two stores.
           if p_answer = 'here' and v_on_page then
             perform public.timesheet__write_day(p_actor, v_now.other_detachment_id, v_other,
               jsonb_build_object('guard_id', v_guard, 'work_date', v_date, 'kind', 'other_store', 'how', 'changed', 'reason', 'two_stores', 'note', v_day ->> 'note'),
-              public.timesheet__seen(v_other, v_guard, v_date), null, v_batch, 'answer:here', null);
+              v_their_seen, null, v_batch, 'answer:here', null);
             v_saved := v_saved + 1;
           end if;
-          if public.timesheet__write_day(p_actor, v_now.detachment_id, v_facts, v_day, public.timesheet__seen(v_facts, v_guard, v_date), p_over, v_batch,
+          if public.timesheet__write_day(p_actor, v_now.detachment_id, v_facts, v_day, v_seen, p_over, v_batch,
                                          'answer:' || p_answer, null) then
             v_waiting := 1;
           end if;

@@ -336,10 +336,28 @@ select is(pg_temp.ans(905, pg_temp.rid('two_stores', '2026-11-20', 50), 'here', 
 select is(concat_ws(' | ', pg_temp.row(50, '2026-11-20'), pg_temp.row(50, '2026-11-20', 2), pg_temp.req(pg_temp.rid('two_stores', '2026-11-20', 50))),
           'worked/10.00/changed/two_stores | other_store/changed/two_stores | answered/here/by01', 'worked here, "worked elsewhere" there');
 
+-- catches: a settled transfer reads as "moved" at both stores on a day nobody touched, and neither store can be checked
+create function pg_temp.moved(g int, d date, store int default 1) returns text language sql as $$
+  select concat_ws('/', e ->> 'moved', e ->> 'elsewhere_changed')
+    from jsonb_array_elements(public.timesheet__facts(pg_temp.u(store), public.timesheet__half_start(d)) -> 'days') e
+   where e ->> 'guard_id' = pg_temp.u(100 + g)::text and e ->> 'work_date' = d::text
+$$;
+select is(concat_ws(' | ', pg_temp.moved(50, '2026-11-20'), pg_temp.moved(50, '2026-11-20', 2)), 'false/false | false/false', 'neither day of the answer reads as moved');
+-- catches: a guard whose hours were moved here from another store is counted as filled by hand, and a later fill goes to head office
+select is((select e -> 'before' ->> 0 from jsonb_array_elements(public.timesheet__facts(pg_temp.u(1), '2026-12-01') -> 'silent') e where e ->> 'guard_id' = pg_temp.u(150)::text),
+          'false', 'the hours rest on the other store''s claim');
+-- the same with a third store that says "day off": its row stays where it was among the rows seen
+select pg_temp.rec(65, 2, '2026-11-20', 9);
+insert into public.timesheet_days (detachment_id, guard_id, work_date, kind, how, seen, batch_id, saved_by)
+values (pg_temp.u(3), pg_temp.u(165), '2026-11-20', 'day_off', 'changed', '{"record": null, "elsewhere": []}', gen_random_uuid(), pg_temp.u(902));
+select is(pg_temp.ask(901, 'two_stores', 65, '2026-11-20') || pg_temp.ans(905, pg_temp.rid('two_stores', '2026-11-20', 65), 'here', pg_temp.d(65, '2026-11-20', h => 10)), 'ok +ok +', 'here');
+select is(concat_ws(' | ', pg_temp.moved(65, '2026-11-20'), pg_temp.moved(65, '2026-11-20', 2)), 'false/false | false/false', 'neither has moved');
+
 -- here with hours above the order: it still waits for head office
 select is(pg_temp.ask(901, 'two_stores', 51, '2026-11-20'), 'ok +', 'asked');
 select is(pg_temp.ans(905, pg_temp.rid('two_stores', '2026-11-20', 51), 'here', pg_temp.hi(51, '2026-11-20'), pg_temp.over('2026-11-20')), 'ok +', 'here, 12.5');
 select is(pg_temp.row(51, '2026-11-20'), 'worked/12.50/changed/two_stores/over_order', 'waits');
+select is(concat_ws(' | ', pg_temp.moved(51, '2026-11-20'), pg_temp.moved(51, '2026-11-20', 2)), 'false/false | false/false', 'a day that waits has not moved either');
 
 -- there
 select is(pg_temp.ask(901, 'two_stores', 52, '2026-11-20'), 'ok +', 'asked');

@@ -2,7 +2,7 @@
 // streaks folded into one, a two-site case missing from one site, decision shares that do not add up, void days counted, and a month-end streak
 // counted with the other month's days.
 import { describe, expect, it } from 'vitest'
-import { buildSummaryCases, shareText, summarizeSevenDay, summaryMonths, type SummaryDuty, type SummaryRef } from '../summary'
+import { buildSummaryCases, compareSevenDay, shareText, summarizeSevenDay, summaryMonths, type SummaryDuty, type SummaryRef } from '../summary'
 
 let n = 0
 const duty = (over: Partial<SummaryDuty> = {}): SummaryDuty => ({
@@ -63,6 +63,21 @@ describe('7th-day monthly summary counting', () => {
   it('offers the months from the floor to the current one across a year end, and only the current one without a floor', () => {
     expect(summaryMonths('2026-12-03', '2027-02-15')).toEqual(['2027-02', '2027-01', '2026-12'])
     expect(summaryMonths(null, '2027-02-15')).toEqual(['2027-02'])
+  })
+
+  // Failures caught: a site that went quiet drops off the list; rows matched on the name, so a renamed site reads as one gone and one new;
+  // a site with one "no reliever" case the month before shown as 0 because the list itself starts at two.
+  it('compares by key with the month before, keeping a site with none now and counting one earlier "no reliever" case', () => {
+    const month = (duties: SummaryDuty[]) => summarizeSevenDay(buildSummaryCases(duties, sas))
+    const short = (guardId: string, over: Partial<SummaryDuty> = {}) => duty({ guardId, reason: 'no_reliever', ...over })
+    const now = month([short('g1'), short('g2')])
+    const before = month([
+      short('g1', { siteName: 'Store One (old name)' }), duty({ guardId: 'g2', reason: 'emergency' }),
+      duty({ guardId: 'g3', siteId: 's2', siteName: 'Store Two' }),
+    ])
+    const c = compareSevenDay(now, before)
+    expect(c.site.map((b) => [b.label, b.cases.length, b.previous])).toEqual([['Store One', 2, 2], ['Store Two', 0, 1]])
+    expect(c.relievers.map((b) => [b.key, b.previous])).toEqual([['s1', 1]])
   })
 
   it('never shows a real share as 0%', () => {

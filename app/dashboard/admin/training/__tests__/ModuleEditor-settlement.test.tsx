@@ -4,7 +4,7 @@ import { stubPing, resetSafeRefresh, settleProbes } from '@/__tests__/helpers/sa
 import { SAFE_REFRESH_TOAST_ID, UNSAVED_EDITS_TOAST_TEXT, OFFLINE_TOAST_TEXT } from '@/lib/ui/safe-refresh'
 import { toast } from '@/__tests__/helpers/sonner-mock'
 import { RefreshGate, holdNextRefresh } from '@/__tests__/helpers/refresh-gate'
-import { deferred } from '@/__tests__/helpers/confirm-dialog'
+import { deferred, dialog, dialogBtn } from '@/__tests__/helpers/confirm-dialog'
 import userEvent from '@testing-library/user-event'
 import type { ModuleWithDetail } from '@/types/training'
 
@@ -77,6 +77,17 @@ const changeTitle = () => fireEvent.change(screen.getByLabelText('Title'), { tar
 const clickSave = () => fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[0])
 const typeRaw = () => fireEvent.change(document.querySelector('textarea')!, { target: { value: 'Q: x\nA) a\n*B) b' } })
 const clickImport = () => fireEvent.click(screen.getByRole('button', { name: 'Import exam' }))
+/** Import over a module that already has questions: the click opens the box, its button runs the write. */
+const confirmImport = async () => { clickImport(); fireEvent.click(await dialogBtn('Replace questions')) }
+const rowRemove = () => screen.getByRole('button', { name: 'Remove' })
+const confirmRemove = async () => { fireEvent.click(rowRemove()); fireEvent.click(await dialogBtn('Remove lesson')) }
+const confirmUnpublish = async () => {
+  fireEvent.click(screen.getByRole('button', { name: 'Unpublish' })); fireEvent.click(await dialogBtn('Unpublish'))
+}
+const REOPEN = 'Reopen for all certified guards'
+const reopenTrigger = () => screen.getByRole('button', { name: REOPEN })
+const openReopen = () => fireEvent.click(reopenTrigger())
+const runReopen = async () => fireEvent.click(await dialogBtn('Reopen module'))
 const fillLesson = (file = audio()) => {
   fireEvent.change(screen.getByPlaceholderText('Lesson title'), { target: { value: 'New lesson' } })
   fireEvent.change(screen.getByLabelText('Audio file'), { target: { files: [file] } })
@@ -123,11 +134,12 @@ describe('ModuleCard keeps its controls locked until the refreshed rows land', (
     if (kind === 'ok') h.deleteLesson.mockResolvedValue({ ok: true })
     else h.deleteLesson.mockRejectedValue(new Error(RAW))
     const gate = holdNextRefresh(h.refresh)
-    renderCard(); fireEvent.click(screen.getByRole('button', { name: 'remove' }))
+    renderCard(); await confirmRemove()
     await gate.started()
-    expect(screen.getByRole('button', { name: 'remove' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Remove', hidden: true })).toBeDisabled()
+    expect(await dialogBtn('Removing…')).toBeDisabled()
     await gate.release()
-    await waitFor(() => expect(screen.getByRole('button', { name: 'remove' })).toBeEnabled())
+    await waitFor(() => expect(rowRemove()).toBeEnabled())
   })
 
   it('NewModuleButton create: a rejected call keeps Create locked', async () => {
@@ -170,13 +182,11 @@ describe('ModuleCard keeps Replace and Force retake locked until the refreshed r
   it('force retake: a rejected call keeps the panel locked', async () => {
     h.forceRetakeModule.mockRejectedValue(new Error(RAW))
     const gate = holdNextRefresh(h.refresh)
-    renderCard(published())
-    fireEvent.click(screen.getByRole('button', { name: /Force retake \(re-certify/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Force retake' }))
+    renderCard(published()); openReopen(); await runReopen()
     await gate.started()
-    expect(screen.getByRole('button', { name: 'Reopening…' })).toBeDisabled()
+    expect(await dialogBtn('Reopening…')).toBeDisabled()
     await gate.release()
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Force retake' })).toBeEnabled())
+    await waitFor(() => expect(reopenTrigger()).toBeEnabled())
   })
 })
 
@@ -335,8 +345,7 @@ describe('act() — Publish / Unpublish', () => {
 
   it('Unpublish rejects → message, breadcrumb, refresh ×1', async () => {
     h.setModuleStatus.mockRejectedValue(new Error(RAW))
-    renderCard(published())
-    fireEvent.click(screen.getByRole('button', { name: 'Unpublish' }))
+    renderCard(published()); await confirmUnpublish()
     await waitFor(() => expect(h.setModuleStatus).toHaveBeenCalledWith('m1', 'draft'))
     await msg('Unpublish failed — check your connection and try again. The status may already be changed.')
     await settled()
@@ -350,7 +359,7 @@ describe('act() — Import exam', () => {
 
   it('ok → textarea cleared + refresh ×1', async () => {
     h.importExam.mockResolvedValue({ ok: true })
-    renderCard(); typeRaw(); clickImport()
+    renderCard(); typeRaw(); await confirmImport()
     await waitFor(() => expect(h.importExam).toHaveBeenCalledWith(importArgs))
     await waitFor(() => expect((document.querySelector('textarea') as HTMLTextAreaElement).value).toBe(''))
     await settled()
@@ -359,7 +368,7 @@ describe('act() — Import exam', () => {
 
   it('returned failure → server error shown + refresh ×1 (the bank may be half-replaced)', async () => {
     h.importExam.mockResolvedValue({ ok: false, error: 'Row 3 is bad' })
-    renderCard(); typeRaw(); clickImport()
+    renderCard(); typeRaw(); await confirmImport()
     await waitFor(() => expect(h.importExam).toHaveBeenCalledWith(importArgs))
     await msg('Row 3 is bad'); await settled()
     expect((document.querySelector('textarea') as HTMLTextAreaElement).value).not.toBe('')
@@ -368,7 +377,7 @@ describe('act() — Import exam', () => {
 
   it('rejects → message, breadcrumb, refresh ×1', async () => {
     h.importExam.mockRejectedValue(new Error(RAW))
-    renderCard(); typeRaw(); clickImport()
+    renderCard(); typeRaw(); await confirmImport()
     await waitFor(() => expect(h.importExam).toHaveBeenCalledWith(importArgs))
     await msg('Import failed — check your connection and try again. The question bank may already be replaced.')
     await settled()
@@ -390,7 +399,7 @@ describe('Import exam keeps the saved exam settings', () => {
   it('sends the saved settings, not the defaults, and says which ones are kept', async () => {
     h.importExam.mockResolvedValue({ ok: true })
     render(card(saved()))
-    typeRaw(); clickImport()
+    typeRaw(); await confirmImport()
     await waitFor(() => expect(h.importExam).toHaveBeenCalledWith(expect.objectContaining({
       passPct: 70, drawCount: 5, attemptsBeforeAlert: 2, timeLimitSeconds: 1800, showAnswersPolicy: 'never',
     })))
@@ -418,10 +427,10 @@ describe('Import exam keeps the saved exam settings', () => {
     fireEvent.change(box(), { target: { value: '8' } })
     view.rerender(card(saved(4)))
     expect(box().value).toBe('8')
-    typeRaw(); clickImport()
+    typeRaw(); await confirmImport()
     await msg('Row 3 is bad'); await settled()
     expect(box().value).toBe('8')
-    clickImport()
+    await confirmImport()
     await waitFor(() => expect((document.querySelector('textarea') as HTMLTextAreaElement).value).toBe(''))
     await settled()
     expect(box().value).toBe('8') // the module props still carry the old exam
@@ -434,7 +443,7 @@ describe('Review questions after an import', () => {
   const bank = (stem: string) => ({ ok: true, data: [{
     id: stem, exam_id: 'e1', stem, options: [{ key: 'A', text: 'a' }, { key: 'B', text: 'b' }], correct_key: 'A', explanation: null, hint: null,
   }] })
-  const toggleBank = () => fireEvent.click(screen.getByRole('button', { name: /^(Review|Hide) questions/ }))
+  const toggleBank = (opts?: { hidden: boolean }) => fireEvent.click(screen.getByRole('button', { name: /^(Review|Hide) questions/, ...opts }))
 
   // Catches the admin checking the answer key of questions that were just retired, as if they were the current ones.
   it.each(['succeeds', 'rejects'])('an import that %s drops the old bank: the review reads the bank again', async (kind) => {
@@ -442,7 +451,7 @@ describe('Review questions after an import', () => {
     if (kind === 'succeeds') h.importExam.mockResolvedValue({ ok: true })
     else h.importExam.mockRejectedValue(new Error(RAW)) // the bank may already be replaced
     renderCard(); toggleBank(); await screen.findByText(/Old question\?/); await settled()
-    typeRaw(); clickImport()
+    typeRaw(); await confirmImport()
     await waitFor(() => expect(screen.queryByText(/Old question\?/)).toBeNull())
     await settled()
     toggleBank()
@@ -456,13 +465,50 @@ describe('Review questions after an import', () => {
     const loaded = deferred<ReturnType<typeof bank>>()
     h.importExam.mockReturnValue(imported.promise)
     h.getExamQuestions.mockReturnValueOnce(loaded.promise).mockResolvedValue(bank('New question?'))
-    renderCard(); typeRaw(); clickImport(); toggleBank()
+    renderCard(); typeRaw(); await confirmImport()
+    toggleBank({ hidden: true }) // the open box covers the card; the component still must not depend on that
     await act(async () => { imported.resolve({ ok: true }) })
     await act(async () => { loaded.resolve(bank('Old question?')) })
     await settled()
     expect(screen.queryByText(/Old question\?/)).toBeNull()
     toggleBank()
     await screen.findByText(/New question\?/)
+  })
+})
+
+// These four writes delete, retire or hide something: one stray click must not run them.
+describe('confirm boxes', () => {
+  it.each([
+    ['Remove lesson', draft, () => fireEvent.click(screen.getByRole('button', { name: 'Remove' })), h.deleteLesson],
+    ['Import exam over a bank', draft, () => { typeRaw(); clickImport() }, h.importExam],
+    ['Unpublish', published, () => fireEvent.click(screen.getByRole('button', { name: 'Unpublish' })), h.setModuleStatus],
+    ['Reopen for certified guards', published, () => openReopen(), h.forceRetakeModule],
+  ])('%s: the click only opens the box, and Cancel writes nothing', async (_name, module, click, action) => {
+    renderCard(module()); click()
+    fireEvent.click(await dialogBtn('Cancel'))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(action).not.toHaveBeenCalled()
+  })
+
+  // Catches an admin removing a lesson without being told that guards' records go with it.
+  it('Remove lesson says which lesson, and that progress and signatures are lost for good', async () => {
+    renderCard(); fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    expect(await dialog()).toHaveTextContent('Lesson One')
+    expect(await dialog()).toHaveTextContent('progress and signatures for it are deleted with it and cannot be restored')
+  })
+
+  // Catches a tick left over from a cancelled box voiding every guard's signature on the next reopen.
+  it('Cancel unticks "Content changed"; a ticked box is sent as a content update', async () => {
+    h.forceRetakeModule.mockResolvedValue({ ok: true, data: { count: 1, failures: 0 } })
+    renderCard(published()); openReopen()
+    fireEvent.click(within(await dialog()).getByRole('checkbox'))
+    fireEvent.click(await dialogBtn('Cancel'))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    openReopen()
+    expect(within(await dialog()).getByRole('checkbox')).not.toBeChecked()
+    fireEvent.click(within(await dialog()).getByRole('checkbox'))
+    await runReopen()
+    await waitFor(() => expect(h.forceRetakeModule).toHaveBeenCalledWith('m1', { contentUpdate: true }))
   })
 })
 
@@ -520,31 +566,29 @@ describe('addLessonHandler', () => {
 })
 
 describe('LessonRow.remove', () => {
-  const clickRemove = () => fireEvent.click(screen.getByRole('button', { name: 'remove' }))
-
   it('ok → refresh ×1', async () => {
     h.deleteLesson.mockResolvedValue({ ok: true })
-    renderCard(); clickRemove()
+    renderCard(); await confirmRemove()
     await waitFor(() => expect(h.deleteLesson).toHaveBeenCalledWith('l1'))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'remove' })).toBeEnabled())
+    await waitFor(() => expect(rowRemove()).toBeEnabled())
     expect(h.refresh).toHaveBeenCalledTimes(1)
   })
 
   it('returned failure → error shown, refresh ×0', async () => {
     h.deleteLesson.mockResolvedValue({ ok: false, error: 'In use' })
-    renderCard(); clickRemove()
+    renderCard(); await confirmRemove()
     await waitFor(() => expect(h.deleteLesson).toHaveBeenCalledWith('l1'))
     await msg('In use')
-    await waitFor(() => expect(screen.getByRole('button', { name: 'remove' })).toBeEnabled())
+    await waitFor(() => expect(rowRemove()).toBeEnabled())
     expect(h.refresh).not.toHaveBeenCalled()
   })
 
   it('rejects → message, breadcrumb, refresh ×1', async () => {
     h.deleteLesson.mockRejectedValue(new Error(RAW))
-    renderCard(); clickRemove()
+    renderCard(); await confirmRemove()
     await waitFor(() => expect(h.deleteLesson).toHaveBeenCalledWith('l1'))
     await msg('Delete failed — check your connection and try again. The lesson may already be deleted.')
-    await waitFor(() => expect(screen.getByRole('button', { name: 'remove' })).toBeEnabled())
+    await waitFor(() => expect(rowRemove()).toBeEnabled())
     rawAbsent(); crumb('delete-lesson')
     expect(h.refresh).toHaveBeenCalledTimes(1)
   })
@@ -583,33 +627,31 @@ describe('LessonRow.onPickReplace', () => {
 })
 
 describe('ForceRetakeControl.run (action keeps its revalidate)', () => {
-  const openPanel = () => fireEvent.click(screen.getByRole('button', { name: /Force retake \(re-certify/ }))
-  const run = () => fireEvent.click(screen.getByRole('button', { name: 'Force retake' }))
-  const panelSettled = () => waitFor(() => expect(screen.getByRole('button', { name: 'Force retake' })).toBeEnabled())
+  const boxClosed = () => waitFor(() => expect(reopenTrigger()).toBeEnabled())
 
   it('ok → summary shown, refresh ×0', async () => {
     h.forceRetakeModule.mockResolvedValue({ ok: true, data: { count: 2, failures: 0 } })
-    renderCard(published()); openPanel(); run()
+    renderCard(published()); openReopen(); await runReopen()
     await waitFor(() => expect(h.forceRetakeModule).toHaveBeenCalledWith('m1', { contentUpdate: false }))
     await msg('Reopened for 2 guards.')
-    await waitFor(() => expect(screen.getByRole('button', { name: /Force retake \(re-certify/ })).toBeTruthy())
+    await boxClosed()
     expect(h.refresh).not.toHaveBeenCalled()
   })
 
   it('returned failure → error shown, refresh ×0', async () => {
     h.forceRetakeModule.mockResolvedValue({ ok: false, error: 'No rights' })
-    renderCard(published()); openPanel(); run()
+    renderCard(published()); openReopen(); await runReopen()
     await waitFor(() => expect(h.forceRetakeModule).toHaveBeenCalledWith('m1', { contentUpdate: false }))
-    await msg('No rights'); await panelSettled()
+    await msg('No rights'); await boxClosed()
     expect(h.refresh).not.toHaveBeenCalled()
   })
 
   it('rejects → message, breadcrumb, refresh ×1', async () => {
     h.forceRetakeModule.mockRejectedValue(new Error(RAW))
-    renderCard(published()); openPanel(); run()
+    renderCard(published()); openReopen(); await runReopen()
     await waitFor(() => expect(h.forceRetakeModule).toHaveBeenCalledWith('m1', { contentUpdate: false }))
     await msg('Reopen failed — check your connection and try again. Some guards may already be reopened.')
-    await panelSettled()
+    await boxClosed()
     rawAbsent(); crumb('force-retake')
     expect(h.refresh).toHaveBeenCalledTimes(1)
   })
@@ -618,14 +660,12 @@ describe('ForceRetakeControl.run (action keeps its revalidate)', () => {
 describe('ForceRetakeControl.run — total failure (count 0, failures > 0)', () => {
   it('shows the red summary, keeps the panel open, refresh ×0', async () => {
     h.forceRetakeModule.mockResolvedValue({ ok: true, data: { count: 0, failures: 3 } })
-    renderCard(published())
-    fireEvent.click(screen.getByRole('button', { name: /Force retake \(re-certify/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Force retake' }))
+    renderCard(published()); openReopen(); await runReopen()
     await waitFor(() => expect(h.forceRetakeModule).toHaveBeenCalledWith('m1', { contentUpdate: false }))
     const summary = await screen.findByText('Reopened for 0 guards · 3 failed.')
-    expect(summary.className).toContain('text-red-600')            // red (error), not the green/amber summary
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Force retake' })).toBeEnabled())
-    expect(screen.queryByRole('button', { name: /Force retake \(re-certify/ })).toBeNull() // panel still open
+    expect(summary.className).toContain('text-danger-fg')          // red (error), not the green/amber summary
+    expect(await dialogBtn('Reopen module')).toBeEnabled()
+    expect(await dialog()).toContainElement(summary)               // box still open
     expect(h.refresh).not.toHaveBeenCalled()
   })
 })
@@ -884,10 +924,10 @@ describe('recovery refresh with the server unreachable', () => {
   it('LessonRow.remove rejects: no refresh, the connection toast, the failure text stays', async () => {
     ping.setReachable(false)
     h.deleteLesson.mockRejectedValue(new Error(RAW))
-    renderCard(); fireEvent.click(screen.getByRole('button', { name: 'remove' }))
+    renderCard(); await confirmRemove()
     const text = 'Delete failed — check your connection and try again. The lesson may already be deleted.'
     await msg(text)
-    await waitFor(() => expect(screen.getByRole('button', { name: 'remove' })).toBeEnabled())
+    await waitFor(() => expect(rowRemove()).toBeEnabled())
     await connectionToast(OFFLINE_TOAST_TEXT)
     await settleProbes()
     expect(h.refresh).not.toHaveBeenCalled()
@@ -901,7 +941,7 @@ describe('recovery refresh with the server unreachable', () => {
     const pick = () => fireEvent.change(screen.getByLabelText('Replace audio for Lesson One'), { target: { files: [audio()] } })
     pick()
     await msg('Upload failed — check your connection and try again. The audio may already be replaced.')
-    await waitFor(() => expect(screen.getByRole('button', { name: 'remove' })).toBeEnabled())
+    await waitFor(() => expect(rowRemove()).toBeEnabled())
     await settleProbes()
     expect(h.refresh).not.toHaveBeenCalled()
     ping.setReachable(true)
@@ -914,19 +954,17 @@ describe('recovery refresh with the server unreachable', () => {
   it('ForceRetakeControl rejects: no refresh, the connection toast, the failure text stays; a returned error afterwards still re-reads', async () => {
     ping.setReachable(false)
     h.forceRetakeModule.mockRejectedValueOnce(new Error(RAW))
-    renderCard(published())
-    fireEvent.click(screen.getByRole('button', { name: /Force retake \(re-certify/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Force retake' }))
+    renderCard(published()); openReopen(); await runReopen()
     const text = 'Reopen failed — check your connection and try again. Some guards may already be reopened.'
     await msg(text)
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Force retake' })).toBeEnabled())
+    await waitFor(() => expect(reopenTrigger()).toBeEnabled())
     await connectionToast(OFFLINE_TOAST_TEXT)
     await settleProbes()
     expect(h.refresh).not.toHaveBeenCalled()
     expect(screen.getByText(text)).toBeTruthy()
     ping.setReachable(true)
     h.forceRetakeModule.mockResolvedValueOnce({ ok: false, error: 'No rights' })
-    fireEvent.click(screen.getByRole('button', { name: 'Force retake' }))
+    openReopen(); await runReopen()
     await msg('No rights')
     await waitFor(() => expect(h.refresh).toHaveBeenCalledTimes(1))
   })

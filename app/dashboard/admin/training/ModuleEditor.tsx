@@ -6,6 +6,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
+import ConfirmActionDialog from '@/components/ConfirmActionDialog'
 import { createClient } from '@/lib/supabase/client'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import {
@@ -251,6 +252,7 @@ function LessonRow({ lesson, moduleId, canEdit }: { lesson: TrainingLesson; modu
   const isVideo = lesson.type === 'video'
   const [editingLink, setEditingLink] = useState(false)
   const [linkDraft, setLinkDraft] = useState('')
+  const [confirmingRemove, setConfirmingRemove] = useState(false)
 
   function saveLink() {
     if (!linkDraft.trim()) { setErr('Paste the video link first.'); return }
@@ -289,6 +291,8 @@ function LessonRow({ lesson, moduleId, canEdit }: { lesson: TrainingLesson; modu
       } finally {
         // Awaited inside the transition: `pending` disables the row's buttons until the probe is decided.
         if (repaint) await safeRefresh({ startTransition: start })
+        // The box stays up, locked, until here: closed inside the transition, it goes when the new rows land.
+        start(() => setConfirmingRemove(false))
       }
     })
   }
@@ -359,9 +363,18 @@ function LessonRow({ lesson, moduleId, canEdit }: { lesson: TrainingLesson; modu
               {lesson.video_url ? 'Edit link' : 'Add link'}
             </button>
           )}
-          {canEdit && <button disabled={pending} className={cn(TAP_MD, 'inline-flex items-center md:inline-block text-red-600 text-xs disabled:opacity-40')} onClick={remove}>remove</button>}
+          {canEdit && <button disabled={pending} className={cn(TAP_MD, 'inline-flex items-center md:inline-block text-red-600 text-xs disabled:opacity-40')} onClick={() => setConfirmingRemove(true)}>Remove</button>}
         </div>
       </div>
+      {canEdit && (
+        <ConfirmActionDialog
+          open={confirmingRemove} onOpenChange={setConfirmingRemove}
+          title="Remove this lesson?"
+          description={<><span className="break-words font-medium">&quot;{lesson.title}&quot;</span> is removed from the module. Guards&apos; progress and signatures for it are deleted with it and cannot be restored.</>}
+          confirmLabel="Remove lesson" confirmVariant="destructive" pending={pending} pendingLabel="Removing…"
+          onConfirm={remove}
+        />
+      )}
       {isAudio && (
         // tap-ok: visually hidden (className="hidden") — triggered by the sibling
         // Replace/Upload button above, which carries the real 44px target. A hidden
@@ -384,7 +397,7 @@ function LessonRow({ lesson, moduleId, canEdit }: { lesson: TrainingLesson; modu
 }
 
 /** Admin force-retake: reopens the module for every currently-certified guard. A confirm
- *  step prevents an accidental cohort-wide reset; the content-update toggle additionally
+ *  box prevents an accidental cohort-wide reset; the content-update toggle additionally
  *  bumps the module version so prior signatures are invalidated. Only shown for published
  *  modules that have a refresher interval set (recurring) — a one-shot module isn't
  *  meaningfully "re-certified". */
@@ -405,6 +418,7 @@ function ForceRetakeControl({ module }: { module: ModuleWithDetail }) {
     // so only the rejection repaints.
     start(async () => {
       let repaint = false
+      let keepOpen = false // nobody was reopened and some errored: the box stays, with the summary, to try again
       try {
         const res = await forceRetakeModule(module.id, { contentUpdate })
         // The server answered. Every ok revalidates (the action keeps its revalidatePath), so only a returned error can owe
@@ -414,53 +428,47 @@ function ForceRetakeControl({ module }: { module: ModuleWithDetail }) {
         const count = res.data?.count ?? 0
         const failures = res.data?.failures ?? 0
         const summary = `Reopened for ${count} guard${count === 1 ? '' : 's'}${failures ? ` · ${failures} failed` : ''}.`
-        // Total failure (nobody reopened, some errored) → red, keep the panel open to retry.
-        if (count === 0 && failures > 0) { setErr(summary); return }
+        // Total failure (nobody reopened, some errored) → red, keep the box open to retry.
+        if (count === 0 && failures > 0) { setErr(summary); keepOpen = true; return }
         setMsgTone(failures > 0 ? 'warn' : 'ok')   // partial failure → amber; clean → green
         setMsg(summary)
-        setOpen(false); setContentUpdate(false)
+        setContentUpdate(false)
       } catch (e) {
         addBreadcrumbLazy('action.rejected', 'training:force-retake')
         setErr(actionFailureText(e, 'Reopen failed — check your connection and try again. Some guards may already be reopened.'))
         if (!isSignedOutRejection(e)) repaint = true
       } finally {
-        // Awaited inside the transition (`pending` locks the confirm panel until the probe is decided).
+        // Awaited inside the transition (`pending` locks the confirm box until the probe is decided).
         if (repaint) await safeRefresh({ startTransition: start })
+        if (!keepOpen) start(() => setOpen(false))
       }
     })
   }
 
   return (
     <div className="border-t pt-3">
-      {!open ? (
-        <button type="button" aria-expanded={open} onClick={() => { setOpen(true); setErr(null); setMsg(null) }}
-          className={cn(TAP_MD, 'inline-flex items-center gap-1.5 text-xs font-medium text-orange-700 hover:text-orange-900')}>
-          <RotateCcw className="size-3.5" aria-hidden="true" /> Force retake (re-certify all certified guards)
-        </button>
-      ) : (
-        <div className="space-y-2 rounded-lg border border-orange-200 bg-orange-50 p-3 text-sm">
-          <p className="text-orange-900">
-            Reopen <span className="font-semibold">{module.title}</span> for every guard currently
-            certified on it. They&apos;ll need to re-accomplish it (per the module&apos;s retake scope).
-          </p>
-          <label className={cn(TAP_MD, 'flex items-start gap-2 text-xs text-orange-900')}>
-            {/* tap-ok: the 44px box is the wrapping <label> (its text already wraps
-                past 44px). No slop here — `items-start`/`mt-0.5` puts the glyph at
-                the TOP, so a square centred on it would poke above the panel. */}
-            <Checkbox checked={contentUpdate} onCheckedChange={(c) => setContentUpdate(c === true)} className="mt-0.5" />
-            <span><span className="font-medium">Content changed</span> — also bump the version so prior signatures are invalidated and guards must re-sign acknowledgements.</span>
-          </label>
-          <div className="flex items-center gap-2">
-            <Button size="sm" className={cn('bg-orange-600 hover:bg-orange-700', TAP_MD)} disabled={pending} onClick={run}>
-              {pending ? 'Reopening…' : 'Force retake'}
-            </Button>
-            <button type="button" disabled={pending} onClick={() => { setOpen(false); setContentUpdate(false) }}
-              className={cn(TAP_MD, 'inline-flex items-center md:inline-block text-xs font-medium text-slate-500 hover:text-slate-700')}>Cancel</button>
-          </div>
-        </div>
-      )}
+      <button type="button" aria-haspopup="dialog" disabled={pending} onClick={() => { setOpen(true); setErr(null); setMsg(null) }}
+        className={cn(TAP_MD, 'inline-flex items-center gap-1.5 text-xs font-medium text-orange-700 hover:text-orange-900 disabled:opacity-40')}>
+        <RotateCcw className="size-3.5 shrink-0" aria-hidden="true" /> Reopen for all certified guards
+      </button>
+      <ConfirmActionDialog
+        open={open} onOpenChange={(o) => { setOpen(o); if (!o) setContentUpdate(false) }}
+        title="Reopen for all certified guards?"
+        description={<>Every guard now certified on <span className="break-words font-medium">&quot;{module.title}&quot;</span> has to complete it again ({module.refresher_scope === 'exam_only' && module.exam ? 'the exam only' : 'the whole module'}).</>}
+        confirmLabel="Reopen module" confirmVariant="destructive" pending={pending} pendingLabel="Reopening…"
+        onConfirm={run}
+      >
+        <label className={cn(TAP_MD, 'flex items-start gap-2 text-sm')}>
+          {/* tap-ok: the 44px box is the wrapping <label> (its text already wraps
+              past 44px). No slop here — `items-start`/`mt-0.5` puts the glyph at
+              the TOP, so a square centred on it would poke above the dialog. */}
+          <Checkbox checked={contentUpdate} disabled={pending} onCheckedChange={(c) => setContentUpdate(c === true)} className="mt-0.5" />
+          <span><span className="font-medium">Content changed</span> — also bump the version so prior signatures are invalidated and guards must re-sign acknowledgements.</span>
+        </label>
+        {err && <p className="text-sm text-danger-fg">{err}</p>}
+      </ConfirmActionDialog>
       {msg && <p className={`pt-1 text-xs font-medium ${msgTone === 'warn' ? 'text-amber-700' : 'text-emerald-700'}`}>{msg}</p>}
-      {err && <p className="pt-1 text-xs text-red-600">{err}</p>}
+      {err && !open && <p className="pt-1 text-xs text-red-600">{err}</p>}
     </div>
   )
 }
@@ -473,6 +481,8 @@ export function ModuleCard({ module, open, onToggle, cadenceNotes = [], canEdit 
   const safeRefresh = useSafeRefresh()
   const [pending, start] = useTransition()
   const [err, setErr] = useState<string | null>(null)
+  // The two card writes that ask first. act() closes the box when the write settles.
+  const [confirming, setConfirming] = useState<'import' | 'unpublish' | null>(null)
 
   const [lType, setLType] = useState<LessonType>('audio')
   const [lTitle, setLTitle] = useState('')
@@ -583,12 +593,32 @@ export function ModuleCard({ module, open, onToggle, cadenceNotes = [], canEdit 
       } finally {
         // Awaited inside the transition: `pending` disables every control until the probe is decided.
         if (repaint) await safeRefresh({ ...refreshOpts(), startTransition: start })
+        // An open confirm box stays up, locked, until here: closed inside the transition, it goes when the new rows land.
+        start(() => setConfirming(null))
       }
     })
   }
 
   const SAVE = { verb: 'Save', label: 'update-module', partial: 'The change may already be saved.' }
   const STATUS_PARTIAL = 'The status may already be changed.'
+
+  function runImport() {
+    act(async () => {
+      let refused = false
+      try {
+        const res = await importExam({
+          moduleId: module.id, passPct: examSettings.pass_pct, drawCount, attemptsBeforeAlert: examSettings.attempts_before_alert,
+          timeLimitSeconds: examSettings.time_limit_seconds, showAnswersPolicy: examSettings.show_answers_policy, rawQuestions: raw,
+        })
+        refused = !res.ok
+        if (res.ok) { setRaw(''); setDrawImported({ value: drawCount, over: module.exam }); setDrawTyped(null) }
+        return res
+      } finally {
+        // Imported, or the answer was lost: the bank may be replaced, so the one on screen is no longer current.
+        if (!refused) dropBank()
+      }
+    }, { verb: 'Import', label: 'import-exam', partial: 'The question bank may already be replaced.', mayHaveWritten: true })
+  }
 
   /** Clear the add-lesson fields, including the native file input (setLFile alone leaves the
    *  chosen file showing in it). */
@@ -688,7 +718,7 @@ export function ModuleCard({ module, open, onToggle, cadenceNotes = [], canEdit 
         </button>
         {canEdit && (module.status === 'draft'
           ? <Button size="sm" className={cn('shrink-0', TAP_MD)} onClick={() => act(() => setModuleStatus(module.id, 'published'), { verb: 'Publish', label: 'set-module-status', partial: STATUS_PARTIAL })} disabled={pending}>Publish</Button>
-          : <Button size="sm" variant="outline" className={cn('shrink-0', TAP_MD)} onClick={() => act(() => setModuleStatus(module.id, 'draft'), { verb: 'Unpublish', label: 'set-module-status', partial: STATUS_PARTIAL })} disabled={pending}>Unpublish</Button>)}
+          : <Button size="sm" variant="outline" className={cn('shrink-0', TAP_MD)} onClick={() => setConfirming('unpublish')} disabled={pending}>Unpublish</Button>)}
       </div>
       {open && (
       <div className="space-y-3 border-t px-4 pb-4 pt-3">
@@ -812,12 +842,8 @@ export function ModuleCard({ module, open, onToggle, cadenceNotes = [], canEdit 
               the stem, the options and the correct answer stays exactly the same. The full rules and the
               pre-edit checklist are in <code>docs/training/gadc-mcdonalds-taglish-register.md</code>.
             </p>
-            <p className="mt-1 text-amber-700">
-              Importing <span className="font-medium">replaces the whole question bank</span> — the existing
-              questions are retired (kept, not deleted) in one transaction, so past attempts still grade and
-              show answer review. The pasted questions get new IDs, positions restart at 0, and any{' '}
-              <code>Hint:</code> / <code>Explanation:</code> you don&apos;t re-paste is dropped. To reword a
-              bank without changing its question IDs, use the targeted in-place update described in the
+            <p className="mt-1">
+              To reword a bank without changing its question IDs, use the targeted in-place update described in the
               register instead of re-importing.
             </p>
           </div>
@@ -834,21 +860,7 @@ export function ModuleCard({ module, open, onToggle, cadenceNotes = [], canEdit 
           <Label htmlFor={`draw-count-${module.id}`} className="text-sm">Draw</Label>
           <Input id={`draw-count-${module.id}`} type="number" min={1} className={cn('w-20', TAP_MD)} value={drawCount}
                  onChange={(e) => setDrawTyped(Math.max(1, Number(e.target.value) || 1))} />
-          <Button size="sm" variant="outline" className={TAP_MD} disabled={pending || !raw.trim()} onClick={() => act(async () => {
-            let refused = false
-            try {
-              const res = await importExam({
-                moduleId: module.id, passPct: examSettings.pass_pct, drawCount, attemptsBeforeAlert: examSettings.attempts_before_alert,
-                timeLimitSeconds: examSettings.time_limit_seconds, showAnswersPolicy: examSettings.show_answers_policy, rawQuestions: raw,
-              })
-              refused = !res.ok
-              if (res.ok) { setRaw(''); setDrawImported({ value: drawCount, over: module.exam }); setDrawTyped(null) }
-              return res
-            } finally {
-              // Imported, or the answer was lost: the bank may be replaced, so the one on screen is no longer current.
-              if (!refused) dropBank()
-            }
-          }, { verb: 'Import', label: 'import-exam', partial: 'The question bank may already be replaced.', mayHaveWritten: true })}>Import exam</Button>
+          <Button size="sm" variant="outline" className={TAP_MD} disabled={pending || !raw.trim()} onClick={() => (module.questionCount > 0 ? setConfirming('import') : runImport())}>Import exam</Button>
         </div>
 
         {module.exam && module.questionCount > 0 && (
@@ -913,6 +925,22 @@ export function ModuleCard({ module, open, onToggle, cadenceNotes = [], canEdit 
       </div>
       )}
       {err && <p className="px-4 pb-3 text-sm text-red-600">{err}</p>}
+      {canEdit && (<>
+        <ConfirmActionDialog
+          open={confirming === 'import'} onOpenChange={(o) => { if (!o) setConfirming(null) }}
+          title={`Replace ${module.questionCount} question${module.questionCount === 1 ? '' : 's'}?`}
+          description="The pasted questions take the place of the ones in this module. The old ones are retired, not deleted: past attempts still show their answers. Hints and explanations you did not paste again are dropped."
+          confirmLabel="Replace questions" confirmVariant="destructive" pending={pending} pendingLabel="Importing…"
+          onConfirm={runImport}
+        />
+        <ConfirmActionDialog
+          open={confirming === 'unpublish'} onOpenChange={(o) => { if (!o) setConfirming(null) }}
+          title="Unpublish this module?"
+          description={<>Guards stop seeing <span className="break-words font-medium">&quot;{module.title}&quot;</span> in their training until you publish it again, and it does not count towards finishing their training meanwhile. Nothing they have done is deleted.</>}
+          confirmLabel="Unpublish" pending={pending} pendingLabel="Unpublishing…"
+          onConfirm={() => act(() => setModuleStatus(module.id, 'draft'), { verb: 'Unpublish', label: 'set-module-status', partial: STATUS_PARTIAL })}
+        />
+      </>)}
     </div>
   )
 }

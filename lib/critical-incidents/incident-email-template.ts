@@ -78,6 +78,19 @@ function fmtPHTDate(ts: string): string {
   return new Date(ts).toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium' })
 }
 
+/** What the body shows of the incident's own files (incident-email-media.ts). */
+export interface IncidentEmailMedia {
+  /** Image sources of the photos shown: `cid:` references of the attached copies in a sent email, short-lived links in a preview. */
+  photoUrls: string[]
+  /** Photos beyond the inline limit. */
+  photosMore: number
+  /** Photos on file that could not be put in the email. */
+  photosMissing: number
+  videoCount: number
+  /** The CCTV request form: `src` is its image when one is shown inline; 'missing' when it could not be attached. */
+  cctvForm: { src: string | null } | 'missing' | null
+}
+
 export interface IncidentEmailTemplateArgs {
   riskCategory: string
   incidentDate: string

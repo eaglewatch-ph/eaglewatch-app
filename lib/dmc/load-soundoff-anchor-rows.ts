@@ -8,7 +8,8 @@
 // (a viewer below the admin tier reads only the rows filed at their own sites), so the viewer's own client can no longer
 // see a Start filed at another site and a night End would be dated to its own day instead of the shift's day. This read
 // therefore uses the service-role client (createAdminClient; server-only, never imported from a client component).
-// The guard ids come from the page's already RLS-scoped displayed sound-offs, so the read widens SITES, never guards.
+// The guard ids come from what the page itself read through the viewer's row-secured client for the sites on screen: its
+// displayed sound-offs and, on the DTR grids, its DTR entries too (anchorGuardIds), so the read widens SITES, never guards.
 // The supervisors' DMC also reads its admitted sites' rostered guards, to keep a date with a sound-off from reading "Off".
 // The rows come back to the calling server page ONLY to be fed to groupSoundoffsByGuardDate, which resolves work dates
 // and places the DISPLAYED rows alone in cells: no out-of-scope row is rendered, placed in a cell, or sent to the
@@ -26,6 +27,17 @@ import { LOOKBACK_DAYS, parseMicros } from '@/lib/soundoff/edit-lock'
 import { soundoffFetchWindow, type DmcAnchorRow, type DmcSoundoffLike } from './soundoffs-by-guard-date'
 
 export const ANCHOR_COLUMNS = 'id, guard_id, type, submitted_at'
+
+/** The guards a DTR grid looks up: those of its displayed sound-offs, plus those of its DTR entries that hold a time. A duty
+ *  closed days late (#682) may leave only the DTR entry on screen (the Start was filed at another site, the End after the
+ *  window). An entry with neither time (day-off, absence) holds no End and is left out. Both lists MUST be what the page read
+ *  through the viewer's own row-secured client for the sites on screen: the lookup below is a service-role read. */
+export function anchorGuardIds(
+  soundoffs: readonly { guard_id: string }[],
+  entries: readonly { guard_id: string; time_in: string | null; time_out: string | null }[],
+): string[] {
+  return [...new Set([...soundoffs, ...entries.filter((e) => e.time_in || e.time_out)].map((r) => r.guard_id))]
+}
 
 /** Live sound-offs of `guardIds` at every detachment with submitted_at inside `window`
  *  (use `soundoffFetchWindow`), plus their live start / end rows from LOOKBACK_DAYS before the window. SQL

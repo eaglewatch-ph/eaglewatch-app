@@ -105,7 +105,7 @@ describe('submitProfileSetup — link outcomes', () => {
     expect(m.notifyAdmins).toHaveBeenCalledTimes(1)
     const arg = m.notifyAdmins.mock.calls[0][0] as { body: string; payload: { reason: string } }
     expect(arg.body).toContain('already linked to another employee')
-    expect(arg.body).not.toContain("didn't auto-confirm")
+    expect(arg.body).not.toContain('could not be linked automatically (the employee already has a login, or the name differs)')
     expect(arg.body).not.toContain('not found')
     expect(arg.payload.reason).toBe('already_linked_elsewhere')
   })
@@ -136,7 +136,7 @@ describe('submitProfileSetup — link outcomes', () => {
     const arg = m.notifyAdmins.mock.calls[0][0] as { type: string; priority: string; title: string; body: string; payload: { reason: string } }
     expect(arg.type).toBe('account_link_pending')
     expect(arg.body).toContain('this login was not created for that employee by the app')
-    expect(arg.body).not.toContain("didn't auto-confirm")
+    expect(arg.body).not.toContain('could not be linked automatically (the employee already has a login, or the name differs)')
     expect(arg.payload.reason).toBe('self_signup')
     // Catches (R7-F1): the possible-takeover notice went out at medium priority under the generic "Account link pending" title, ranked below an
     // ordinary name mismatch and not saying which guard code it concerns (the database answers employee_id null for self_signup).
@@ -153,7 +153,7 @@ describe('submitProfileSetup — link outcomes', () => {
   it('a name mismatch keeps its own text (the new branch does not swallow it)', async () => {
     m.linkResult = { data: { outcome: 'name_mismatch', employee_id: 'emp-1' }, error: null }
     await expect(submitProfileSetup({}, form())).rejects.toThrow('REDIRECT:/pending')
-    expect((m.notifyAdmins.mock.calls[0][0] as { body: string }).body).toContain("didn't auto-confirm")
+    expect((m.notifyAdmins.mock.calls[0][0] as { body: string }).body).toContain('could not be linked automatically (the employee already has a login, or the name differs)')
   })
 
   // Catches (R3-B1 / R3-B2): the save committed and the link step then failed; the form stayed on screen with its old rendered stamp and values,

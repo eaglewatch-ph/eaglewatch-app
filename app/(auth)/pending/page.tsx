@@ -3,6 +3,7 @@ import { getAuthUser } from '@/lib/auth'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import SignOutButton from './SignOutButton'
+import CheckAgain from './CheckAgain'
 import GuideOfflineSeeder from '@/components/offline/GuideOfflineSeeder'
 import type { Profile } from '@/types/auth'
 import { TAP_MD } from '@/lib/ui/tap-target'
@@ -108,6 +109,7 @@ export default async function PendingPage() {
             </Link>
           </div>
         )}
+        <CheckAgain />
         <SignOutButton label="Sign out and use a different account" />
       </div>
     </div>

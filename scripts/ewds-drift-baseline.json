@@ -486,7 +486,7 @@
   "app/dashboard/admin/users/CopyButton.tsx": 3,
   "app/dashboard/admin/users/GlobalUserSearch.tsx": 14,
   "app/dashboard/admin/users/InlineLinkMatch.tsx": 11,
-  "app/dashboard/admin/users/LinkAccountConfirmDialog.tsx": 23,
+  "app/dashboard/admin/users/LinkAccountConfirmDialog.tsx": 4,
   "app/dashboard/admin/users/MultipleLoginsSection.tsx": 28,
   "app/dashboard/admin/users/SectionJumpBar.tsx": 8,
   "app/dashboard/admin/users/TablePager.tsx": 6,

@@ -1,8 +1,9 @@
 // app/dashboard/admin/users/UsersTabs.tsx
 'use client'
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import SectionJumpBar, { type JumpSection } from './SectionJumpBar'
+import { useLinkedRows } from './LinkedRows'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 
@@ -39,7 +40,8 @@ export default function UsersTabs({
   pendingLabel: string
   pendingCount: number
   pendingCaption: string
-  pendingSections: JumpSection[]
+  /** `rowIds`: the section's accounts, so a just-linked one leaves its counts too. */
+  pendingSections: Array<JumpSection & { rowIds?: string[] }>
   pendingPanel: ReactNode
   activeLabel: string
   activeCount: number
@@ -92,18 +94,25 @@ export default function UsersTabs({
     setScrollTarget(null)
   }, [tab, scrollTarget, focusRowId])
 
+  const hidden = useLinkedRows()?.hidden
+  const gone = (ids: string[] | undefined) => ids?.filter((id) => hidden?.has(id)).length ?? 0
+  const livePending = useMemo(
+    () => pendingSections.map((s) => ({ ...s, count: s.count - (s.rowIds?.filter((id) => hidden?.has(id)).length ?? 0) })),
+    [pendingSections, hidden],
+  )
+
   const tabs: { key: TabKey; label: string; count: number }[] = [
-    { key: 'pending', label: pendingLabel, count: pendingCount },
+    { key: 'pending', label: pendingLabel, count: pendingCount - pendingSections.reduce((n, s) => n + gone(s.rowIds), 0) },
     { key: 'active', label: activeLabel, count: activeCount },
   ]
-  const sections = tab === 'pending' ? pendingSections : activeSections
+  const sections = tab === 'pending' ? livePending : activeSections
   const caption = tab === 'pending' ? pendingCaption : activeCaption
 
   return (
     <>
       {/* Sticky tab toolbar (replaces the old standalone jump bar's sticky
           slot): tab buttons on top, the active tab's section chips below. */}
-      <div className="sticky top-12 z-30 -mx-4 mb-4 border-y border-gray-200 bg-white/95 px-4 py-2.5 backdrop-blur supports-[backdrop-filter]:bg-white/80 md:top-0 md:-mx-6 md:mb-6 md:px-6">
+      <div className="sticky top-12 z-30 -mx-4 mb-3 border-y border-gray-200 bg-white/95 px-4 py-2 backdrop-blur supports-[backdrop-filter]:bg-white/80 md:top-0 md:-mx-6 md:mb-6 md:px-6 md:py-2.5">
         <div role="tablist" aria-label="User account groups" className="flex flex-wrap items-center gap-2">
           {tabs.map((t) => {
             const isActive = tab === t.key
@@ -132,7 +141,7 @@ export default function UsersTabs({
             )
           })}
         </div>
-        <p className="mt-2 text-xs text-gray-500">{caption}</p>
+        <p className="mt-2 hidden text-xs text-gray-500 md:block">{caption}</p>
         <div className="mt-2">
           <SectionJumpBar sections={sections} embedded />
         </div>
@@ -141,9 +150,9 @@ export default function UsersTabs({
       {/* Both panels stay mounted; the inactive one is hidden so cross-tab
           search deep-links still resolve their target element. The scroll margin
           belongs to the sticky toolbar above, so it is set here for every section:
-          phone = shell bar (48px) + toolbar with a wrapped caption (~160px),
+          phone = shell bar (48px) + toolbar, caption hidden (~114px),
           desktop = the toolbar alone (~114px). */}
-      <div className="[&_section[id]]:scroll-mt-56 md:[&_section[id]]:scroll-mt-32">
+      <div className="[&_section[id]]:scroll-mt-44 md:[&_section[id]]:scroll-mt-32">
         <div hidden={tab !== 'pending'}>{pendingPanel}</div>
         <div hidden={tab !== 'active'}>{activePanel}</div>
       </div>

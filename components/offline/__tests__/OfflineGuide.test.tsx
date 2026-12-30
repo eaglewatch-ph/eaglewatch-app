@@ -30,7 +30,7 @@ vi.mock('@/lib/supabase/server', () => ({
   }),
 }))
 vi.mock('@/lib/auth', () => ({ getAuthUser: async () => ({ id: 'S', email: 'synthetic@example.test' }) }))
-vi.mock('next/navigation', () => ({ redirect: () => undefined }))
+vi.mock('next/navigation', () => ({ redirect: () => undefined, useRouter: () => ({ refresh: () => undefined }) }))
 // The App Router's Link takes over the click (preventDefault, then pushState): that fires neither hashchange nor popstate.
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (

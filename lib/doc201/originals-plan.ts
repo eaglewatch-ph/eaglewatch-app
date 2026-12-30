@@ -34,7 +34,7 @@ export interface OriginalsReceipt {
 
 /** In the order they are tested: the first that matches is the one reported. */
 export const ORIGINALS_SKIP_REASONS = [
-  'left_in_sheet', 'not_found', 'left_in_app', 'name_differs', 'unreadable_date', 'passed_future', 'expiry_misfit',
+  'left_in_sheet', 'not_found', 'left_in_app', 'name_differs', 'unreadable_date', 'original_in_future', 'expiry_misfit',
   'verify_expiry', 'doubted', 'no_document', 'expiry_differs', 'expired', 'before_issue', 'undone',
 ] as const
 export type OriginalsSkipReason = (typeof ORIGINALS_SKIP_REASONS)[number]
@@ -45,7 +45,7 @@ export const ORIGINALS_SKIP_LABELS: Record<OriginalsSkipReason, string> = {
   left_in_app: 'The guard has left, according to the app',
   name_differs: 'The code belongs to a different name in the app',
   unreadable_date: 'A date in the sheet could not be read',
-  passed_future: 'The ORIGINAL Passed date is in the future',
+  original_in_future: 'The ORIGINAL Passed date is in the future',
   expiry_misfit: 'The sheet expiry is blank, or does not fit the ORIGINAL Passed date',
   verify_expiry: 'The sheet note says to verify the expiry',
   doubted: 'The re-audit did not find the original',
@@ -188,7 +188,7 @@ export function planOriginals(input: {
     if (!sameName(row.name, guard.fullName)) return skip('name_differs')
     const { passed, expiry } = doc
     if (!passed || doc.flags.includes('unreadable_date')) return skip('unreadable_date')
-    if (passed > today) return skip('passed_future')
+    if (passed > today) return skip('original_in_future')
     if (!expiry || expiry <= passed || expiry > twelveMonthsAfter(passed)) return skip('expiry_misfit')
     const key = `${guard.id}|${doc.key}`
     if (verifyHeld.has(key)) return skip('verify_expiry')

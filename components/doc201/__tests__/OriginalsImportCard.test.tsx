@@ -23,7 +23,7 @@ beforeEach(() => {
   stubPing()
   h.read.mockResolvedValue({ rows: [], toCheckTabFound: true, guardRows: 0 })
   h.preview.mockResolvedValue({ ok: true, data: { toMark, already: [], skipped: [] } })
-  h.finish.mockResolvedValue({ ok: true, data: null })
+  h.finish.mockResolvedValue({ ok: true, data: { listed: 0, opened: 0, closed: 0 } })
 })
 afterEach(() => { cleanup(); resetSafeRefresh(); vi.unstubAllGlobals() })
 
@@ -31,10 +31,14 @@ const marked = async ({ items }: { items: unknown[] }) => ({ ok: true, data: { o
 const sent = (call: number) => h.record.mock.calls[call][0].items.map((i: { employeeId: string }) => i.employeeId)
 
 describe('OriginalsImportCard', () => {
-  async function saveAll() {
+  function pickFile() {
     render(<OriginalsImportCard />)
     const file = Object.assign(new File(['x'], 'tracker.xlsx'), { arrayBuffer: async () => new ArrayBuffer(1) })
     fireEvent.change(screen.getByLabelText('Tracker sheet (.xlsx)'), { target: { files: [file] } })
+  }
+
+  async function saveAll() {
+    pickFile()
     fireEvent.click(await screen.findByRole('button', { name: 'Mark 250 originals received' }))
     fireEvent.click(await dialogBtn('Mark received'))
     return screen.findByRole('button', { name: 'Try the rest again' })
@@ -66,6 +70,34 @@ describe('OriginalsImportCard', () => {
     expect(h.record).toHaveBeenCalledTimes(3)
     expect(sent(2)).toEqual(toMark.slice(200).map((i) => i.employeeId))
     expect(screen.getByText('Marked received: 250')).toBeTruthy()
+  })
+
+  it('a failed To check update keeps the saved result, and retrying updates the list without saving again', async () => {
+    h.record.mockImplementation(marked)
+    h.finish.mockRejectedValueOnce(new Error('lost'))
+    pickFile()
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark 250 originals received' }))
+    fireEvent.click(await dialogBtn('Mark received'))
+    const update = await screen.findByRole('button', { name: 'Update the To check list' })
+    expect(screen.getByText('Marked received: 250')).toBeTruthy()
+    h.finish.mockResolvedValue({ ok: true, data: { listed: 12, opened: 3, closed: 5 } })
+    fireEvent.click(update)
+    await screen.findByText('To check: 12 papers (3 new, 5 settled)')
+    expect(h.finish).toHaveBeenCalledTimes(2)
+    expect(h.record).toHaveBeenCalledTimes(2)
+  })
+
+  it('a sheet with nothing to mark can still update the To check list', async () => {
+    const differs = {
+      reason: 'expiry_differs', docKey: 'nbi_clearance', guardCode: 'G-7', name: 'Bravo, Current', employeeId: 'e7', appName: 'Bravo, Current', rowNo: 12,
+      sheetExpiry: '2027-03-01', appExpiry: '2027-02-01', passed: '2026-03-10',
+    }
+    h.preview.mockResolvedValue({ ok: true, data: { toMark: [], already: [], skipped: [differs] } })
+    h.finish.mockResolvedValue({ ok: true, data: { listed: 1, opened: 1, closed: 0 } })
+    pickFile()
+    fireEvent.click(await screen.findByRole('button', { name: 'Update the To check list' }))
+    await screen.findByText('To check: 1 paper (1 new, 0 settled)')
+    expect(h.record).not.toHaveBeenCalled()
   })
 
   it('a departed guard\'s row whose code now belongs to another person links that person\'s name, not the sheet\'s', async () => {

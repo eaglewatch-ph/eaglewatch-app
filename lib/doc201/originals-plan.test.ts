@@ -57,7 +57,7 @@ const CASES: Case[] = [
   { name: 'the repeated surname is the only given-name match', row: { name: 'Kilo, K.' }, employees: [employee({ fullName: 'Kilo, Alpha Kilo' })], expected: 'name_differs' },
   { name: 'an app name without a comma', employees: [employee({ fullName: 'Alpha Kilo' })], expected: 'name_differs' },
   { name: 'unreadable date', doc: { passed: null, flags: ['unreadable_date'] }, expected: 'unreadable_date' },
-  { name: 'passed tomorrow', doc: { passed: '2026-12-30', expiry: '2027-03-01' }, expected: 'passed_future' },
+  { name: 'passed tomorrow', doc: { passed: '2026-12-30', expiry: '2027-03-01' }, expected: 'original_in_future' },
   { name: 'passed today', doc: { passed: TODAY }, expected: 'toMark' },
   { name: 'no expiry in the sheet', doc: { expiry: null }, expected: 'expiry_misfit' },
   { name: 'expiry on the passed day', doc: { passed: '2026-03-10', expiry: '2026-03-10' }, record: { expiryDate: '2026-03-10' }, expected: 'expiry_misfit' },

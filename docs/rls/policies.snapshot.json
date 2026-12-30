@@ -5722,8 +5722,8 @@
       "roles": [
         "authenticated"
       ],
-      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier))",
-      "check": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier))"
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier) AND (( SELECT can_edit_admin_section('clients'::text) AS can_edit_admin_section) OR ( SELECT can_edit_admin_section('human-resources'::text) AS can_edit_admin_section)))",
+      "check": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier) AND (( SELECT can_edit_admin_section('clients'::text) AS can_edit_admin_section) OR ( SELECT can_edit_admin_section('human-resources'::text) AS can_edit_admin_section)))"
     },
     {
       "schema": "public",

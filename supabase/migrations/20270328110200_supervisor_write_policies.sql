@@ -6,7 +6,7 @@
 -- service_role and the SECURITY DEFINER writers are not affected.
 --
 -- BACKOUT: ALTER POLICY back to "(SELECT public.is_active_user()) AND (SELECT public.is_admin_tier())" for the six write policies, in the same USING / WITH CHECK
--- clauses as below, and ALTER POLICY ecc_read ON public.employee_classification_changes USING ((SELECT public.is_active_user()) AND true).
+-- clauses as below, and ALTER POLICY ecc_read ON public.employee_classification_changes USING ((SELECT public.is_active_user()) AND (SELECT public.is_admin_tier())).
 DO $policies$
 BEGIN
   PERFORM set_config('lock_timeout', '5s', true);

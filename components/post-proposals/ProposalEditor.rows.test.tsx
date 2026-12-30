@@ -234,6 +234,14 @@ describe('ProposalEditor — a submitted request', () => {
     expect(screen.queryByRole('button', { name: 'Apply changes' })).not.toBeInTheDocument()
     expect(button('Withdraw')).toBeEnabled()
   })
+
+  // Catches: an admin who can only view Clients being told to use Approve and Reject buttons that are off for them.
+  it('tells a view-only admin who can decide', () => {
+    renderEditor({ canApply: false, proposal: { ...hoursDraft, status: 'submitted' } })
+    expect(screen.getByText('Waiting for approval by an admin who can edit Clients. Withdraw it to make changes.')).toBeInTheDocument()
+    expect(screen.queryByText(/Approve or reject it above/)).not.toBeInTheDocument()
+    expect(button('Withdraw')).toBeEnabled()
+  })
 })
 
 describe('ProposalEditor — posts on each day', () => {

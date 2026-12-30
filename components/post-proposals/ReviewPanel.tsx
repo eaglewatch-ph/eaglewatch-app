@@ -215,6 +215,11 @@ export function ReviewPanel(props: ReviewPanelProps) {
   // What the request has linked, and what the select shows: they differ only while a pre-selection waits for the approval.
   // Undefined: a link call's answer was lost, so what is linked is unknown and the approval sends what the select shows.
   const [linkedIdofId, setLinkedIdofId] = useState<string | null | undefined>(proposal.idof_entry_id)
+  // The revision on screen, which approval is held to. Our own IDOF link moves it without changing what is shown, so remember where it
+  // went until the props catch up (the queue's expanded panel never re-reads them).
+  const [moved, setMoved] = useState<{ from: string; to: string } | null>(null)
+  const version = moved?.from === proposal.updated_at ? moved.to : proposal.updated_at
+  const noteVersion = (to: string) => setMoved({ from: proposal.updated_at, to })
   const [idofEntryId, setIdofEntryId] = useState<string | null>(() =>
     proposal.idof_entry_id
     ?? (evaluateGate({ live, items: proposal.items, idofs, todayStr, idofLinked: false }).hoursChanged ? suggestIdofEntryId(idofs, todayStr) : null),
@@ -248,13 +253,14 @@ export function ReviewPanel(props: ReviewPanelProps) {
     setBusy('link')
     const nextId = value === '' ? null : value
     try {
-      const res = await linkProposalIdof(proposal.id, nextId)
+      const res = await linkProposalIdof(proposal.id, nextId, version)
       const refreshOwed = noteServerReached() // as in handleApprove
       if (!res.ok && refreshOwed) await safeRefresh()
       setBusy(null)
       if (!res.ok) { setActionError(res.error); return }
       setIdofEntryId(nextId)
       setLinkedIdofId(nextId)
+      if (res.data.updatedAt) noteVersion(res.data.updatedAt)
       toast.success(nextId ? 'IDOF linked.' : 'IDOF unlinked.')
     } catch (e) {
       setLinkedIdofId(undefined)
@@ -269,7 +275,9 @@ export function ReviewPanel(props: ReviewPanelProps) {
     setActionError(null)
     setBusy('approve')
     try {
-      const res = await approveProposal(proposal.id, { enableDar, idofEntryId: idofEntryId === linkedIdofId ? null : idofEntryId })
+      const res = await approveProposal(proposal.id, { enableDar, idofEntryId: idofEntryId === linkedIdofId ? null : idofEntryId, expectedUpdatedAt: version })
+      // Refused after the link was written: go on from the version it left, or the next try reads as "changed".
+      if (!res.ok && res.updatedAt) { noteVersion(res.updatedAt); setLinkedIdofId(idofEntryId) }
       // The server answered. An ok approve already revalidated this page (queue, posts page), so no second refresh; after a returned
       // error it runs the recovery refresh an earlier rejected call may owe.
       const refreshOwed = noteServerReached()

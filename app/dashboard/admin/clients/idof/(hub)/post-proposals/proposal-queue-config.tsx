@@ -34,6 +34,8 @@ export type ProposalQueueRow = {
   filerName: string
   submittedAt: string | null
   createdAt: string
+  /** The request's version as listed: an approval from this row or the bulk bar is held to it. */
+  updatedAt: string
   /** describeDiff(summarizeDiff(...)) for 'submitted' rows (the live posts
    *  are already loaded to compute the gate); a cheaper item-op-count summary
    *  for draft/approved/rejected rows, where loading every detachment's live

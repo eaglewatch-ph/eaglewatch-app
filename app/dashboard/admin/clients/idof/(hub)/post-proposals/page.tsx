@@ -198,6 +198,7 @@ export default async function PostProposalsQueuePage({ searchParams }: { searchP
       filerName: r.proposerName,
       submittedAt: r.submittedAt,
       createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
       summary: summaryFor(r, items),
       gateKey: gateKeyFor(r, items),
       darOn: !!r.detachmentId && darOnSites.has(r.detachmentId),

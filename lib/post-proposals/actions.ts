@@ -206,7 +206,7 @@ async function submitDraft(
   supabase: Awaited<ReturnType<typeof createClient>>,
   proposal: SubmittableProposal,
   { notify }: { notify: boolean },
-): Promise<Result> {
+): Promise<Result<{ updatedAt: string }>> {
   if (proposal.status !== 'draft') {
     return { ok: false, error: `This proposal is already ${proposal.status}.` }
   }
@@ -236,7 +236,7 @@ async function submitDraft(
     .eq('status', 'draft')
     .eq('detachment_id', proposal.detachment_id)
     .eq('updated_at', proposal.updated_at)
-    .select('id')
+    .select('id, updated_at')
   if (updErr) return { ok: false, error: 'Could not submit this proposal. Please try again.' }
   if (!submitted?.length) return { ok: false, error: 'This proposal changed while you were submitting it. Reload and try again.' }
 
@@ -249,7 +249,7 @@ async function submitDraft(
 
   if (notify) await emitProposalFiled(proposal.id)
 
-  return { ok: true, data: undefined }
+  return { ok: true, data: { updatedAt: submitted[0].updated_at as string } }
 }
 
 /** Moves a draft to submitted after re-running validateProposal against
@@ -447,7 +447,11 @@ export async function reopenFromRejected(detachmentId: string): Promise<Result<{
 // Admin-only four
 // =======================================================================
 
-async function linkIdof(proposalId: string, idofEntryId: string | null): Promise<Result<{ detachmentId: string | null }>> {
+/** Said when the request is no longer the revision the admin was shown; apply_post_proposal_checked says the same under its lock. */
+const REQUEST_CHANGED_TEXT = 'This request was changed after you opened it, so nothing was approved. Reload the page to see the changes, then approve it again.'
+
+/** `expectedUpdatedAt`: link only that revision. The link moves the version, so the new one comes back. */
+async function linkIdof(proposalId: string, idofEntryId: string | null, expectedUpdatedAt?: string): Promise<Result<{ detachmentId: string | null; updatedAt: string | null }>> {
   const supabase = await createClient()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data: proposal, error } = await (supabase as any)
@@ -474,11 +478,14 @@ async function linkIdof(proposalId: string, idofEntryId: string | null): Promise
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { error: updErr } = await (supabase as any)
+  let update = (supabase as any)
     .from('detachment_post_proposals')
     .update({ idof_entry_id: idofEntryId })
     .eq('id', proposalId)
+  if (expectedUpdatedAt !== undefined) update = update.eq('updated_at', expectedUpdatedAt)
+  const { data: linked, error: updErr } = await update.select('updated_at')
   if (updErr) return { ok: false, error: 'Could not link this IDOF. Please try again.' }
+  if (expectedUpdatedAt !== undefined && !linked?.length) return { ok: false, error: REQUEST_CHANGED_TEXT }
 
   void logAuditEvent({
     action: AUDIT_ACTIONS.post_proposal.idof_linked,
@@ -487,24 +494,25 @@ async function linkIdof(proposalId: string, idofEntryId: string | null): Promise
     metadata: { idof_entry_id: idofEntryId },
   }).catch(() => {})
 
-  return { ok: true, data: { detachmentId: (proposal.detachment_id as string | null) ?? null } }
+  return { ok: true, data: { detachmentId: (proposal.detachment_id as string | null) ?? null, updatedAt: (linked?.[0]?.updated_at as string | undefined) ?? null } }
 }
 
 /** Admin only. Verifies the IDOF belongs to the same detachment before
  *  linking it — this is provenance for the duty-hour-change gate, not a
- *  headcount edit. Pass null to unlink. */
-export async function linkProposalIdof(proposalId: string, idofEntryId: string | null): Promise<Result> {
+ *  headcount edit. Pass null to unlink. With `expectedUpdatedAt` (the revision
+ *  on screen) a request changed since then is left alone. */
+export async function linkProposalIdof(proposalId: string, idofEntryId: string | null, expectedUpdatedAt?: string): Promise<Result<{ updatedAt: string | null }>> {
   try {
     const gateRes = await requireAdminSectionEdit('clients', 'link an IDOF to a post proposal')
     if (!gateRes.ok) return { ok: false, error: gateRes.error }
 
-    const res = await linkIdof(proposalId, idofEntryId)
+    const res = await linkIdof(proposalId, idofEntryId, expectedUpdatedAt)
     if (!res.ok) return res
 
     if (res.data.detachmentId) revalidatePath(POSTS_PATH(res.data.detachmentId))
     revalidatePath(QUEUE_PATH)
 
-    return { ok: true, data: undefined }
+    return { ok: true, data: { updatedAt: res.data.updatedAt } }
   } catch (err) {
     if (isNextRedirect(err)) throw err
     console.error('[linkProposalIdof] unexpected error', err)
@@ -515,12 +523,15 @@ export async function linkProposalIdof(proposalId: string, idofEntryId: string |
 /** Apply's own wording: there is no filer to ask. The saved change keeps the old post version, so reloading alone would be refused again. */
 const APPLY_STALE_POST_TEXT = 'A post was changed by someone else since you started, so nothing was applied. Reload the page, then use Revert or Undo on the posts you changed, make those changes again and apply.'
 
-/** `linkedSite`: the approval was refused after the IDOF link had been written, so that site's pages still owe a revalidation. */
+/** `linkedSite` / `linkedVersion`: the approval was refused after the IDOF link had been written, so that site's pages still owe a
+ *  revalidation and the request is now at this version. */
 type ApproveOutcome =
   | { ok: true; data: { postIds: string[]; detachmentId: string | undefined } }
-  | { ok: false; error: string; linkedSite?: string }
+  | { ok: false; error: string; linkedSite?: string; linkedVersion?: string }
 
-async function approveSubmitted(proposalId: string, { reviewerId, enableDar, idofEntryId, notify, staleText }: {
+async function approveSubmitted(proposalId: string, { expectedUpdatedAt, reviewerId, enableDar, idofEntryId, notify, staleText }: {
+  /** The revision the admin confirmed; nothing else is published. */
+  expectedUpdatedAt: string
   reviewerId: string
   enableDar: boolean
   idofEntryId: string | null
@@ -534,10 +545,11 @@ async function approveSubmitted(proposalId: string, { reviewerId, enableDar, ido
 
   const { data: proposalRow, error: rowErr } = await admin
     .from('detachment_post_proposals')
-    .select('detachment_id, proposed_by, items:detachment_post_proposal_items(*)')
+    .select('detachment_id, proposed_by, updated_at, items:detachment_post_proposal_items(*)')
     .eq('id', proposalId)
     .maybeSingle()
   if (rowErr || !proposalRow) return { ok: false, error: 'Could not read this proposal. Please try again.' }
+  if (proposalRow.updated_at !== expectedUpdatedAt) return { ok: false, error: REQUEST_CHANGED_TEXT }
   const detachmentId = (proposalRow.detachment_id as string | undefined) ?? undefined
   const items = mapProposalItemRows(proposalRow.items)
   if (!items.length) {
@@ -572,18 +584,22 @@ async function approveSubmitted(proposalId: string, { reviewerId, enableDar, ido
 
   // Written after the checks above, so a request refused by them keeps the link it had.
   let linkedSite: string | undefined
+  let linkedVersion: string | undefined
   if (idofEntryId) {
-    const linked = await linkIdof(proposalId, idofEntryId)
+    const linked = await linkIdof(proposalId, idofEntryId, expectedUpdatedAt)
     if (!linked.ok) return linked
     linkedSite = linked.data.detachmentId ?? undefined
+    linkedVersion = linked.data.updatedAt ?? undefined
   }
 
-  const { data: postIds, error } = await admin.rpc('apply_post_proposal', {
+  // The database checks the version again under its row lock, so a withdraw and resend landing after the read above is refused too.
+  const { data: postIds, error } = await admin.rpc('apply_post_proposal_checked', {
     p_proposal_id: proposalId,
     p_reviewer: reviewerId,
     p_enable_dar: enableDar,
+    p_expected_updated_at: linkedVersion ?? expectedUpdatedAt,
   })
-  if (error) return { ok: false, error: friendlyRpcError(error, staleText), linkedSite }
+  if (error) return { ok: false, error: friendlyRpcError(error, staleText), linkedSite, linkedVersion }
 
   const ids = (postIds ?? []) as string[]
   for (const id of ids) {
@@ -618,14 +634,22 @@ function revalidateAppliedPages(detachmentId: string | undefined): void {
  * see apply_post_proposal's own header comment), audits both the per-post
  * pool change and the workflow event, and revalidates every page that shows
  * this detachment's posts or the queue. `idofEntryId` links that IDOF as part
- * of the approval, with linkProposalIdof's checks.
+ * of the approval, with linkProposalIdof's checks. `expectedUpdatedAt` is the
+ * revision on screen; a refusal after the IDOF link reports the version it left.
  */
-export async function approveProposal(proposalId: string, opts: { enableDar: boolean; idofEntryId?: string | null }): Promise<Result<{ postIds: string[] }>> {
+export async function approveProposal(
+  proposalId: string,
+  opts: { enableDar: boolean; idofEntryId?: string | null; expectedUpdatedAt: string },
+): Promise<{ ok: true; data: { postIds: string[] } } | { ok: false; error: string; updatedAt?: string }> {
   try {
     const gateRes = await requireAdminSectionEdit('clients', 'approve post proposals')
     if (!gateRes.ok) return { ok: false, error: gateRes.error }
 
+    // A posted call may leave it out: without it there is nothing to hold the approval to.
+    if (typeof opts?.expectedUpdatedAt !== 'string' || !opts.expectedUpdatedAt) return { ok: false, error: REQUEST_CHANGED_TEXT }
+
     const res = await approveSubmitted(proposalId, {
+      expectedUpdatedAt: opts.expectedUpdatedAt,
       reviewerId: gateRes.access.userId,
       // A server action takes whatever is posted, and a dropped p_enable_dar falls back to the RPC's default of TRUE.
       enableDar: opts?.enableDar === true,
@@ -637,7 +661,7 @@ export async function approveProposal(proposalId: string, opts: { enableDar: boo
         revalidatePath(POSTS_PATH(res.linkedSite))
         revalidatePath(QUEUE_PATH)
       }
-      return { ok: false, error: res.error }
+      return { ok: false, error: res.error, ...(res.linkedVersion ? { updatedAt: res.linkedVersion } : {}) }
     }
 
     revalidateAppliedPages(res.data.detachmentId)
@@ -669,8 +693,9 @@ export type ApplyProposalChangesResult =
   | { ok: false; error: string; unconfirmed?: boolean }   // not allowed, or the save failed: saveProposalDraft's own answer
   | ApplyRefusal
 
-/** Puts a draft whose approval was refused back the way the editor can go on with it. */
-async function returnToDraft(detachmentId: string, saved: { proposalId: string; updatedAt: string }, refusal: string): Promise<ApplyRefusal> {
+/** Puts a draft whose approval was refused back the way the editor can go on with it. `sent`: the version of the submission this
+ *  call made (null: it sent nothing). Only that one is withdrawn; a submission at any other version is somebody else's. */
+async function returnToDraft(detachmentId: string, saved: { proposalId: string; updatedAt: string }, sent: string | null, refusal: string): Promise<ApplyRefusal> {
   const { proposalId } = saved
   const at = (updatedAt: string) => ({ proposalId, updatedAt })
   const refused = (current: ApplyRefusal['current'], error = refusal): ApplyRefusal => ({ ok: false, error, current, pending: false })
@@ -682,33 +707,41 @@ async function returnToDraft(detachmentId: string, saved: { proposalId: string; 
   })
   try {
     const supabase = await createClient()
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { data: reverted, error: revertErr } = await (supabase as any)
-      .from('detachment_post_proposals')
-      .update({ status: 'draft' })
-      .eq('id', proposalId)
-      .eq('status', 'submitted')
-      .eq('detachment_id', detachmentId)
-      .select('id, updated_at')
-    if (reverted?.length) {
-      void logAuditEvent({
-        action: AUDIT_ACTIONS.post_proposal.withdrawn,
-        resourceType: 'detachment_post_proposals',
-        resourceId: proposalId,
-        metadata: { detachment_id: detachmentId },
-      }).catch(() => {})
-      return refused(at(reverted[0].updated_at as string))
+    let revertFailed = false
+    if (sent) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data: reverted, error: revertErr } = await (supabase as any)
+        .from('detachment_post_proposals')
+        .update({ status: 'draft' })
+        .eq('id', proposalId)
+        .eq('status', 'submitted')
+        .eq('detachment_id', detachmentId)
+        .eq('updated_at', sent)
+        .select('id, updated_at')
+      if (reverted?.length) {
+        void logAuditEvent({
+          action: AUDIT_ACTIONS.post_proposal.withdrawn,
+          resourceType: 'detachment_post_proposals',
+          resourceId: proposalId,
+          metadata: { detachment_id: detachmentId },
+        }).catch(() => {})
+        return refused(at(reverted[0].updated_at as string))
+      }
+      revertFailed = !!revertErr
     }
 
-    // Nothing to put back (the send never happened), or the put-back failed: see what is there.
+    // Nothing to put back (the send never happened), or the put-back did not: see what is there.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { data: row, error: rowErr } = await (supabase as any)
       .from('detachment_post_proposals')
       .select('status, updated_at')
       .eq('id', proposalId)
       .maybeSingle()
-    if (rowErr || !row) return revertErr ? waiting(null) : refused(null)
-    if (row.status === 'submitted') return waiting(at(row.updated_at as string))
+    if (rowErr || !row) return revertFailed ? waiting(null) : refused(null)
+    if (row.status === 'submitted') {
+      return row.updated_at === sent ? waiting(at(sent!))
+        : refused(null, 'Someone else changed this request and sent it for approval while you were applying it, so nothing was applied. Reload the page to see it.')
+    }
     if (row.status === 'approved') return refused(null, 'This request has already been approved, so the posts are live. Reload to see them.')
     if (row.status === 'rejected') return refused(null, 'This request was rejected while it was being applied. Reload to see it.')
     // A draft at another version was written by somebody else: hand back nothing, so the editor reloads instead of saving over it.
@@ -716,7 +749,7 @@ async function returnToDraft(detachmentId: string, saved: { proposalId: string; 
   } catch (err) {
     if (isNextRedirect(err)) throw err
     console.error('[applyProposalChanges] could not return the draft', { proposalId, error: err })
-    return waiting(null)
+    return sent ? waiting(null) : refused(null)
   }
 }
 
@@ -735,6 +768,8 @@ export async function applyProposalChanges(input: ApplyProposalChangesInput): Pr
   const { proposalId } = saved.data
 
   let refusal: string
+  // The version of our own submission, followed through the IDOF link; null while we have sent nothing.
+  let ours: string | null = null
   try {
     const supabase = await createClient()
     const read = await readForSubmit(supabase, proposalId)
@@ -742,8 +777,10 @@ export async function applyProposalChanges(input: ApplyProposalChangesInput): Pr
     const sent = !read.ok ? read
       : read.data.updated_at !== saved.data.updatedAt ? { ok: false as const, error: 'Someone else changed this draft while you were applying it. Reload the page to see their changes, then apply again.' }
         : await submitDraft(supabase, read.data, { notify: false })
+    if (sent.ok) ours = sent.data.updatedAt
     const res = sent.ok
       ? await approveSubmitted(proposalId, {
+          expectedUpdatedAt: sent.data.updatedAt,
           reviewerId: gateRes.access.userId,
           enableDar: input.enableDar === true,
           idofEntryId: input.idofEntryId || null,
@@ -756,13 +793,14 @@ export async function applyProposalChanges(input: ApplyProposalChangesInput): Pr
       return { ok: true, data: { postIds: res.data.postIds } }
     }
     refusal = res.error
+    if ('linkedVersion' in res && res.linkedVersion) ours = res.linkedVersion
   } catch (err) {
     if (isNextRedirect(err)) throw err
     console.error('[applyProposalChanges] unexpected error', { proposalId, error: err })
     refusal = 'Could not apply these changes. Please try again.'
   }
 
-  const left = await returnToDraft(detachmentId, saved.data, refusal)
+  const left = await returnToDraft(detachmentId, saved.data, ours, refusal)
   revalidatePath(POSTS_PATH(detachmentId))
   revalidatePath(QUEUE_PATH)
   return left
@@ -824,8 +862,11 @@ export async function rejectProposal(proposalId: string, reason: string): Promis
  * approvable in the first place.
  *
  * It never turns DAR on: the queue cannot show what that does to payroll hours.
+ * Each request carries the version the queue showed, and only that one is approved.
  */
-export async function bulkApproveProposals(ids: string[]): Promise<Result<{ results: { id: string; ok: boolean; error?: string }[] }>> {
+export async function bulkApproveProposals(
+  requests: { id: string; expectedUpdatedAt: string }[],
+): Promise<Result<{ results: { id: string; ok: boolean; error?: string }[] }>> {
   try {
     const gateRes = await requireAdminSectionEdit('clients', 'bulk approve post proposals')
     if (!gateRes.ok) return { ok: false, error: gateRes.error }
@@ -835,7 +876,7 @@ export async function bulkApproveProposals(ids: string[]): Promise<Result<{ resu
     const results: { id: string; ok: boolean; error?: string }[] = []
     const todayStr = todayPHT()
 
-    for (const id of ids) {
+    for (const { id, expectedUpdatedAt } of requests) {
       const { data: proposal, error } = await admin
         .from('detachment_post_proposals')
         .select('id, detachment_id, status, idof_entry_id, items:detachment_post_proposal_items(*)')
@@ -890,7 +931,7 @@ export async function bulkApproveProposals(ids: string[]): Promise<Result<{ resu
         continue
       }
 
-      const res = await approveProposal(id, { enableDar: false })
+      const res = await approveProposal(id, { enableDar: false, expectedUpdatedAt })
       results.push(res.ok ? { id, ok: true } : { id, ok: false, error: res.error })
     }
 

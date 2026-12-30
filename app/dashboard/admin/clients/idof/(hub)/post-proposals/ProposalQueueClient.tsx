@@ -81,7 +81,7 @@ export default function ProposalQueueClient(props: Props) {
       const row = rowsById.get(rowId)
       if (to === 'approved') {
         // Never turns DAR on: the queue cannot show what that does to payroll hours.
-        const res = await approveProposal(rowId, { enableDar: false })
+        const res = await approveProposal(rowId, { enableDar: false, expectedUpdatedAt: row?.updatedAt ?? '' })
         if (!res.ok) return { ok: false, error: res.error }
         if (row && !row.darOn) toast.success(`Proposal approved. ${DAR_NOT_TURNED_ON_TEXT}`, { duration: 10_000 })
         return { ok: true }
@@ -125,7 +125,7 @@ export default function ProposalQueueClient(props: Props) {
             return { ok: true, applied: 0, skipped: notReady }
           }
 
-          const res = await bulkApproveProposals(readyIds)
+          const res = await bulkApproveProposals(readyIds.map((id) => ({ id, expectedUpdatedAt: rowsById.get(id)?.updatedAt ?? '' })))
           // The server answered. Every approved proposal revalidated this page (approveProposal), so no second refresh after an approval;
           // a batch that approved nothing (every row skipped) revalidated nothing, so it always refreshes; a returned error refreshes only when an earlier rejected call left the recovery refresh owed.
           const refreshOwed = noteServerReached()

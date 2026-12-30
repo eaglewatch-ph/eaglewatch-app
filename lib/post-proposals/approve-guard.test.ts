@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   // The one request the session client holds, for applyProposalChanges and the IDOF link.
   request: { status: 'draft', updated_at: 'v0' },
   savedOver: false, // someone else saves the draft right after ours
+  sentOver: false, // ... and sends it for approval before we do
+  resentAfterSend: false, // someone withdraws, changes and sends it again after our send
   filedBy: 'admin',
   idofSite: 'site',
   writes: [] as string[],
@@ -25,6 +27,7 @@ vi.mock('@/lib/supabase/server', () => ({
       single: async () => {
         mocks.writes.push(name)
         mocks.request = { status: 'draft', updated_at: mocks.savedOver ? 'v2' : 'v1' }
+        if (mocks.sentOver) mocks.request = { status: 'submitted', updated_at: 'v2+' }
         return { data: { proposal_id: 'p1', updated_at: 'v1' }, error: null }
       },
     }),
@@ -39,9 +42,9 @@ vi.mock('@/lib/supabase/server', () => ({
         maybeSingle: async () => ({ data: table === 'idof_entries' ? { id: eq.id, detachment_id: mocks.idofSite } : row(), error: null }),
         then: (resolve: (v: unknown) => unknown) => {
           if (!patch) return Promise.resolve(resolve({ data: mocks.live, error: null }))
-          const hit = !eq.status || eq.status === mocks.request.status
+          const hit = (!eq.status || eq.status === mocks.request.status) && (!eq.updated_at || eq.updated_at === mocks.request.updated_at)
           // the touch trigger moves updated_at on every write
-          if (hit && patch.status) mocks.request = { status: patch.status, updated_at: `${mocks.request.updated_at}+` }
+          if (hit) mocks.request = { status: patch.status ?? mocks.request.status, updated_at: `${mocks.request.updated_at}+` }
           return Promise.resolve(resolve({ data: hit ? [row()] : [], error: null }))
         },
       }
@@ -71,7 +74,11 @@ vi.mock('@/lib/supabase/admin', () => ({
       const q = {
         select: () => q,
         eq: () => q,
-        maybeSingle: async () => ({ data: table === 'detachments' ? { is_dar_enabled: mocks.darOn } : { detachment_id: 'site', proposed_by: mocks.filedBy, items: mocks.items }, error: null }),
+        maybeSingle: async () => {
+          if (table === 'detachments') return { data: { is_dar_enabled: mocks.darOn }, error: null }
+          if (mocks.resentAfterSend) mocks.request = { status: 'submitted', updated_at: 'v9' }
+          return { data: { detachment_id: 'site', proposed_by: mocks.filedBy, items: mocks.items, updated_at: mocks.request.updated_at }, error: null }
+        },
         then: (resolve: (v: unknown) => unknown) =>
           Promise.resolve(resolve({ data: table === 'detachment_posts' ? mocks.live : null, error: null })),
       }
@@ -81,6 +88,7 @@ vi.mock('@/lib/supabase/admin', () => ({
 }))
 
 import { applyProposalChanges, approveProposal } from './actions'
+import { logAuditEvent } from '@/lib/audit-log'
 import { emitProposalFiled, emitProposalReviewed } from './read'
 import { requireAdminSectionEdit } from '@/lib/admin-rbac/require'
 
@@ -100,16 +108,21 @@ beforeEach(() => {
   mocks.darOn = false
   mocks.request = { status: 'draft', updated_at: 'v0' }
   mocks.savedOver = false
+  mocks.sentOver = false
+  mocks.resentAfterSend = false
   mocks.filedBy = 'admin'
   mocks.idofSite = 'site'
   mocks.writes = []
   mocks.rpc.mockResolvedValue({ data: ['post-1'], error: null })
 })
 
+// The revision on the admin's screen.
+const SEEN = { expectedUpdatedAt: 'v0' }
+
 describe('approveProposal — structural re-validation before the write', () => {
   it('REFUSES an already-submitted temporary post with no hours, without calling the RPC', async () => {
     mocks.items = [createItem({ ds_start: null, ds_end: null })]
-    const res = await approveProposal('p1', { enableDar: false })
+    const res = await approveProposal('p1', { enableDar: false, ...SEEN })
     expect(res).toEqual({ ok: false, error: expect.stringContaining('day-shift start and end time') })
     expect(mocks.rpc).not.toHaveBeenCalled()
   })
@@ -117,7 +130,7 @@ describe('approveProposal — structural re-validation before the write', () => 
   // Catches: a request with no changes being "approved", which closes it and changes nothing.
   it('REFUSES a request with no items, without calling the RPC', async () => {
     mocks.items = []
-    const res = await approveProposal('p1', { enableDar: false })
+    const res = await approveProposal('p1', { enableDar: false, ...SEEN })
     expect(res).toEqual({ ok: false, error: expect.stringContaining('no post changes') })
     expect(mocks.rpc).not.toHaveBeenCalled()
   })
@@ -126,9 +139,9 @@ describe('approveProposal — structural re-validation before the write', () => 
   it('REFUSES "Enable DAR" when every post is deactivated, and allows the same request without it', async () => {
     mocks.live = [{ id: 'old-post', is_active: true, post_type: 'permanent', shift_filter: 'DS', days_active: ['monday'], updated_at: 't0', post_code: 'P1', post_name: 'Gate', command_role: null }]
     mocks.items = [createItem({ op: 'deactivate', post_id: 'old-post', expected_updated_at: 't0', post_code: 'P1', post_name: 'Gate', post_type: 'permanent', note: 'site closed' })]
-    expect(await approveProposal('p1', { enableDar: true })).toEqual({ ok: false, error: expect.stringContaining('no active posts') })
+    expect(await approveProposal('p1', { enableDar: true, ...SEEN })).toEqual({ ok: false, error: expect.stringContaining('no active posts') })
     expect(mocks.rpc).not.toHaveBeenCalled()
-    expect((await approveProposal('p1', { enableDar: false })).ok).toBe(true)
+    expect((await approveProposal('p1', { enableDar: false, ...SEEN })).ok).toBe(true)
     expect(mocks.rpc).toHaveBeenCalledOnce()
   })
 
@@ -137,13 +150,13 @@ describe('approveProposal — structural re-validation before the write', () => 
     mocks.darOn = true
     mocks.live = [{ id: 'old-post', is_active: true, post_type: 'permanent', shift_filter: 'DS', days_active: ['monday'], updated_at: 't0', post_code: 'P1', post_name: 'Gate', command_role: null }]
     mocks.items = [createItem({ op: 'deactivate', post_id: 'old-post', expected_updated_at: 't0', post_code: 'P1', post_name: 'Gate', post_type: 'permanent', note: 'site closed' })]
-    expect(await approveProposal('p1', { enableDar: false })).toEqual({ ok: false, error: expect.stringContaining('turn DAR off at the site first') })
+    expect(await approveProposal('p1', { enableDar: false, ...SEEN })).toEqual({ ok: false, error: expect.stringContaining('turn DAR off at the site first') })
     expect(mocks.rpc).not.toHaveBeenCalled()
   })
 
   it('approves a complete temporary post', async () => {
     mocks.items = [createItem({})]
-    const res = await approveProposal('p1', { enableDar: false })
+    const res = await approveProposal('p1', { enableDar: false, ...SEEN })
     expect(res).toEqual({ ok: true, data: { postIds: ['post-1'] } })
     expect(mocks.rpc).toHaveBeenCalledOnce()
   })
@@ -151,8 +164,8 @@ describe('approveProposal — structural re-validation before the write', () => 
   // Catches: a posted call without enableDar dropping p_enable_dar, so the RPC's default of TRUE switches DAR on.
   it('sends enableDar as false to the RPC when the caller leaves it out', async () => {
     mocks.items = [createItem({})]
-    await approveProposal('p1', {} as { enableDar: boolean })
-    expect(mocks.rpc).toHaveBeenCalledWith('apply_post_proposal', expect.objectContaining({ p_enable_dar: false }))
+    await approveProposal('p1', { ...SEEN } as { enableDar: boolean; expectedUpdatedAt: string })
+    expect(mocks.rpc).toHaveBeenCalledWith('apply_post_proposal_checked', expect.objectContaining({ p_enable_dar: false }))
   })
 
   // Catches: an IDOF of another site accepted through the approval, which skips the check the separate link step makes.
@@ -160,10 +173,44 @@ describe('approveProposal — structural re-validation before the write', () => 
     mocks.items = [createItem({})]
     mocks.request = { status: 'submitted', updated_at: 'v0' }
     mocks.idofSite = 'other-site'
-    const res = await approveProposal('p1', { enableDar: false, idofEntryId: 'idof-9' })
+    const res = await approveProposal('p1', { enableDar: false, idofEntryId: 'idof-9', ...SEEN })
     expect(res).toEqual({ ok: false, error: 'This IDOF belongs to a different detachment.' })
     expect(mocks.writes).toEqual([])
     expect(mocks.rpc).not.toHaveBeenCalled()
+  })
+})
+
+describe('approveProposal — only the revision on screen', () => {
+  const changed = { ok: false, error: expect.stringContaining('changed after you opened it') }
+  beforeEach(() => {
+    mocks.items = [createItem({})]
+    mocks.request = { status: 'submitted', updated_at: 'v0' }
+  })
+
+  // Catches: a request withdrawn, changed and sent again while the admin reads it being published unseen.
+  it('REFUSES a request changed since it was shown, without linking an IDOF or calling the RPC', async () => {
+    mocks.request.updated_at = 'v5'
+    expect(await approveProposal('p1', { enableDar: false, idofEntryId: 'idof-1', ...SEEN })).toEqual(changed)
+    expect(mocks.writes).toEqual([])
+    expect(mocks.rpc).not.toHaveBeenCalled()
+  })
+
+  // Catches: a posted call that leaves the version out approving whatever is there.
+  it.each([undefined, ''])('REFUSES a call without the version (%j)', async (expectedUpdatedAt) => {
+    expect(await approveProposal('p1', { enableDar: false, expectedUpdatedAt: expectedUpdatedAt as string })).toEqual(changed)
+    expect(mocks.rpc).not.toHaveBeenCalled()
+  })
+
+  // Catches: the database never being told which revision was checked, or being told the one from before our own IDOF link (every such approval refused).
+  it('has the database check the version, as it is after the IDOF link', async () => {
+    expect((await approveProposal('p1', { enableDar: false, idofEntryId: 'idof-1', ...SEEN })).ok).toBe(true)
+    expect(mocks.rpc).toHaveBeenCalledWith('apply_post_proposal_checked', expect.objectContaining({ p_expected_updated_at: 'v0+' }))
+  })
+
+  // Catches: a retry after a refused approval being turned away as "changed" because of the IDOF link this admin's first try wrote.
+  it('reports the version after the IDOF link when the approval is then refused', async () => {
+    mocks.rpc.mockResolvedValue({ data: null, error: { code: 'P0001', message: 'Refused: example reason.' } })
+    expect(await approveProposal('p1', { enableDar: false, idofEntryId: 'idof-1', ...SEEN })).toEqual({ ok: false, error: 'Refused: example reason.', updatedAt: 'v0+' })
   })
 })
 
@@ -199,6 +246,24 @@ describe('applyProposalChanges', () => {
     expect(mocks.request).toEqual({ status: 'draft', updated_at: 'v2' })
   })
 
+  // Catches: the IDOF link moving the version, so the put-back no longer recognises our own submission and leaves it waiting.
+  it('puts back a request refused after its IDOF was linked', async () => {
+    mocks.rpc.mockResolvedValue({ data: null, error: { code: 'P0001', message: 'Refused: example reason.' } })
+    const res = await applyProposalChanges({ detachmentId: 'site', proposalId: null, expectedUpdatedAt: null, items: [], idofEntryId: 'idof-1', enableDar: false })
+    expect(mocks.rpc).toHaveBeenCalledWith('apply_post_proposal_checked', expect.objectContaining({ p_expected_updated_at: 'v1++' }))
+    expect(res).toEqual({ ok: false, error: 'Refused: example reason.', current: { proposalId: 'p1', updatedAt: 'v1+++' }, pending: false })
+    expect(mocks.request.status).toBe('draft')
+  })
+
+  // Catches: a failed Apply withdrawing somebody else's submission and handing its version to the admin's older rows, which the next save then overwrites.
+  it.each(['sentOver', 'resentAfterSend'] as const)("leaves somebody else's submission alone (%s)", async (when) => {
+    mocks[when] = true
+    expect(await apply()).toEqual({ ok: false, error: expect.stringContaining('Someone else changed this request'), current: null, pending: false })
+    expect(mocks.request.status).toBe('submitted')
+    expect(mocks.rpc).not.toHaveBeenCalled()
+    expect(logAuditEvent).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'w' }))
+  })
+
   // Catches: an admin's own Apply notifying everybody, or a supervisor never hearing that their draft went live.
   it.each([
     { filedBy: 'admin', reviewed: 0 },
@@ -213,6 +278,6 @@ describe('applyProposalChanges', () => {
   // Catches: DAR switched on by an Apply where the box was left unticked (the RPC's own default is TRUE).
   it.each([true, false, undefined])('sends p_enable_dar as given (%s), false unless ticked', async (ticked) => {
     await apply({ enableDar: ticked })
-    expect(mocks.rpc).toHaveBeenCalledWith('apply_post_proposal', expect.objectContaining({ p_enable_dar: ticked === true }))
+    expect(mocks.rpc).toHaveBeenCalledWith('apply_post_proposal_checked', expect.objectContaining({ p_enable_dar: ticked === true }))
   })
 })

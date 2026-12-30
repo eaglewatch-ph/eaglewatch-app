@@ -10,7 +10,7 @@ import { render, cleanup, fireEvent, screen, within, waitFor } from '@testing-li
 const { safeRefresh, noteReached, bulkApprove } = vi.hoisted(() => ({
   safeRefresh: vi.fn(),
   noteReached: vi.fn(() => false),
-  bulkApprove: vi.fn(async (_ids: string[]) => ({ ok: true, data: { results: [] as Array<{ id: string; ok: boolean; error?: string }> } })),
+  bulkApprove: vi.fn(async (_requests: { id: string; expectedUpdatedAt: string }[]) => ({ ok: true, data: { results: [] as Array<{ id: string; ok: boolean; error?: string }> } })),
 }))
 
 vi.mock('next/navigation', () => ({
@@ -40,7 +40,7 @@ import { PROPOSAL_STATUS_TAXONOMY, type ProposalQueueRow } from '../proposal-que
 function row(id: string, status: ProposalQueueRow['status'], site: string): ProposalQueueRow {
   return {
     id, status, detachmentId: `det-${id}`, detachmentName: site, clientName: 'Client Co',
-    filerName: 'Sam Supervisor', submittedAt: '2026-10-01T00:00:00Z', createdAt: '2026-10-01T00:00:00Z',
+    filerName: 'Sam Supervisor', submittedAt: '2026-10-01T00:00:00Z', createdAt: '2026-10-01T00:00:00Z', updatedAt: `v-${id}`,
     summary: '1 change', gateKey: status === 'submitted' ? 'ready' : null, darOn: false, itemCount: 1,
   }
 }
@@ -159,6 +159,8 @@ describe('ProposalQueueClient: bulk Approve refresh', () => {
     const bar = screen.getByText('1 selected').closest('div') as HTMLElement
     fireEvent.click(within(bar).getByRole('button', { name: 'Approve' }))
     await waitFor(() => expect(bulkApprove).toHaveBeenCalledTimes(1))
+    // Catches: the bulk bar approving whatever revision is stored by now instead of the one the row showed.
+    expect(bulkApprove).toHaveBeenCalledWith([{ id: 'sub-1', expectedUpdatedAt: 'v-sub-1' }])
   }
   it('applied 0 (every row skipped) refreshes once even when no earlier call owes a refresh', { timeout: 30_000 }, async () => {
     bulkApprove.mockResolvedValueOnce({ ok: true, data: { results: [{ id: 'sub-1', ok: false, error: 'Already approved.' }] } })

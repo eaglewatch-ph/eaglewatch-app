@@ -66,7 +66,7 @@ import { LIVE_POST_COLUMNS } from './read'
 // A realistic submitted proposal: one new temporary post with explicit hours, IDOF linked (so the gate lets it through).
 function proposal(id: string, detachmentId: string, enableDar: boolean) {
   return {
-    id, detachment_id: detachmentId, status: 'submitted', enable_dar: enableDar, idof_entry_id: 'idof-1',
+    id, detachment_id: detachmentId, status: 'submitted', enable_dar: enableDar, idof_entry_id: 'idof-1', updated_at: 'v1',
     items: [{
       id: `item-${id}`, proposal_id: id, op: 'create', post_id: null, expected_updated_at: null, sort_order: 0,
       post_code: 'T-01', post_name: 'Tenant extra', shift_filter: 'DS', command_role: null,
@@ -88,18 +88,32 @@ beforeEach(() => {
   }
 })
 
+// What the queue sends: each request at the version it showed.
+const shown = (...ids: string[]) => ids.map(id => ({ id, expectedUpdatedAt: 'v1' }))
+
 describe('bulkApproveProposals', () => {
   // Catches: bulk approval switching DAR on (payroll hours change) because the stored flag defaults to true.
   it('sends p_enable_dar false whatever the request stores', async () => {
-    const res = await bulkApproveProposals(['p-on', 'p-off'])
+    const res = await bulkApproveProposals(shown('p-on', 'p-off'))
     expect(res).toEqual({ ok: true, data: { results: [{ id: 'p-on', ok: true }, { id: 'p-off', ok: true }] } })
     expect(mocks.rpc).toHaveBeenCalledTimes(2)
-    expect(mocks.rpc).toHaveBeenNthCalledWith(1, 'apply_post_proposal', { p_proposal_id: 'p-on', p_reviewer: 'reviewer-1', p_enable_dar: false })
-    expect(mocks.rpc).toHaveBeenNthCalledWith(2, 'apply_post_proposal', { p_proposal_id: 'p-off', p_reviewer: 'reviewer-1', p_enable_dar: false })
+    expect(mocks.rpc).toHaveBeenNthCalledWith(1, 'apply_post_proposal_checked', { p_proposal_id: 'p-on', p_reviewer: 'reviewer-1', p_enable_dar: false, p_expected_updated_at: 'v1' })
+    expect(mocks.rpc).toHaveBeenNthCalledWith(2, 'apply_post_proposal_checked', { p_proposal_id: 'p-off', p_reviewer: 'reviewer-1', p_enable_dar: false, p_expected_updated_at: 'v1' })
+  })
+
+  // Catches: bulk approval publishing a revision the queue never showed (withdrawn, changed and sent again since the page loaded).
+  it('refuses a request changed since the queue showed it, and approves the rest', async () => {
+    mocks.proposals['p-on'] = { ...mocks.proposals['p-on'], updated_at: 'v2' }
+    const res = await bulkApproveProposals(shown('p-on', 'p-off'))
+    expect(res).toEqual({ ok: true, data: { results: [
+      { id: 'p-on', ok: false, error: expect.stringContaining('changed after you opened it') },
+      { id: 'p-off', ok: true },
+    ] } })
+    expect(mocks.rpc).toHaveBeenCalledTimes(1)
   })
 
   it('reads the request (and its items) by proposal id, and the live posts and IDOF by detachment', async () => {
-    await bulkApproveProposals(['p-on'])
+    await bulkApproveProposals(shown('p-on'))
     const proposalRead = mocks.calls.find(c => c.table === 'detachment_post_proposals')
     expect(proposalRead?.select).toBe('id, detachment_id, status, idof_entry_id, items:detachment_post_proposal_items(*)')
     expect(proposalRead?.eq).toEqual([['id', 'p-on']])
@@ -117,7 +131,7 @@ describe('bulkApproveProposals', () => {
   // Catches: bulk approval closing an empty request (the gate calls "no change" approvable).
   it('skips a request with no items, saying why, and approves the rest', async () => {
     mocks.proposals['p-empty'] = { ...proposal('p-empty', 'site-on', false), items: [] }
-    const res = await bulkApproveProposals(['p-empty', 'p-on'])
+    const res = await bulkApproveProposals(shown('p-empty', 'p-on'))
     expect(res).toEqual({ ok: true, data: { results: [
       { id: 'p-empty', ok: false, error: expect.stringContaining('no post changes') },
       { id: 'p-on', ok: true },
@@ -131,7 +145,7 @@ describe('bulkApproveProposals', () => {
     mocks.live = { 'site-dar': [{ id: 'old-post', is_active: true, post_type: 'permanent', shift_filter: 'DS', days_active: ['monday'], updated_at: 't0', post_code: 'P1', post_name: 'Gate', command_role: null }] }
     const base = proposal('p-empties', 'site-dar', false)
     mocks.proposals['p-empties'] = { ...base, items: [{ ...base.items[0], op: 'deactivate', post_id: 'old-post', expected_updated_at: 't0', note: 'closing' }] }
-    const res = await bulkApproveProposals(['p-empties', 'p-on'])
+    const res = await bulkApproveProposals(shown('p-empties', 'p-on'))
     expect(res).toEqual({ ok: true, data: { results: [
       { id: 'p-empties', ok: false, error: expect.stringMatching(/^Skipped — DAR is on at this site/) },
       { id: 'p-on', ok: true },
@@ -140,7 +154,7 @@ describe('bulkApproveProposals', () => {
   })
 
   it('an unknown proposal id never reaches the RPC', async () => {
-    const res = await bulkApproveProposals(['p-missing'])
+    const res = await bulkApproveProposals(shown('p-missing'))
     expect(res).toEqual({ ok: true, data: { results: [{ id: 'p-missing', ok: false, error: 'Proposal not found.' }] } })
     expect(mocks.rpc).not.toHaveBeenCalled()
   })

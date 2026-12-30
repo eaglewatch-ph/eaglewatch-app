@@ -3,7 +3,7 @@
 -- Each assertion names the production failure it catches. Synthetic data only (.invalid addresses, fixed UUIDs); everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(9);
+select plan(11);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('70300000-0000-4000-8000-0000000000' || lpad(n::text, 2, '0'))::uuid $$;
 create function pg_temp.so(n int) returns uuid language sql immutable as $$ select ('70300000-0000-4000-8000-00000050' || lpad(n::text, 4, '0'))::uuid $$;
@@ -34,22 +34,25 @@ update public.profiles set roles = array['admin'], status = 'active' where id = 
 update public.profiles set roles = array['sa'], status = 'active' where id = pg_temp.u(2);
 update public.profiles set roles = array['guard'], status = 'active' where id = pg_temp.u(3);
 insert into public.employees (id, employee_type, full_name, guard_code, user_id) values (pg_temp.g(10), 'guard', 'TH Staff 2', 'TH-10', pg_temp.u(2));
-insert into public.employees (id, employee_type, full_name, guard_code) select pg_temp.g(n), 'guard', 'TH Guard ' || n, 'TH-' || n from generate_series(1, 5) n;
+insert into public.employees (id, employee_type, full_name, guard_code) select pg_temp.g(n), 'guard', 'TH Guard ' || n, 'TH-' || n from generate_series(1, 6) n;
 insert into public.detachments (id, name, area, city, start_date, batch_id) values (pg_temp.d(1), 'pgTAP TH (no batch: open)', 'NCR', 'Pgtap City', '2025-01-01', null);
 insert into public.detachment_supervisors (detachment_id, employee_id) values (pg_temp.d(1), pg_temp.g(10));
 
--- one End per guard on 2026-06-10 (guard 3: a Day-Off), each deriving its DTR cell
+-- one End per guard on 2026-06-10 (guard 3: a Day-Off; guard 6: a Start alone, so no hours_worked), each deriving its DTR cell
 insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at, hours_rendered) values
   (pg_temp.so(1), pg_temp.g(1), pg_temp.u(3), pg_temp.d(1), 'DS', 'end', '2026-06-10 17:00+08', 8),
   (pg_temp.so(2), pg_temp.g(2), pg_temp.u(3), pg_temp.d(1), 'DS', 'end', '2026-06-10 17:00+08', 8),
   (pg_temp.so(3), pg_temp.g(3), pg_temp.u(3), pg_temp.d(1), null, 'day_off', '2026-06-10 08:00+08', null),
   (pg_temp.so(4), pg_temp.g(4), pg_temp.u(3), pg_temp.d(1), 'DS', 'end', '2026-06-10 17:00+08', 8),
-  (pg_temp.so(5), pg_temp.g(5), pg_temp.u(3), pg_temp.d(1), 'DS', 'end', '2026-06-10 17:00+08', 8);
--- what staff did by hand: guards 1 and 2 typed hours; guard 3 a hand-set day off (0 worked, nothing counted); guard 4 a hand edit without hours; guard 5 nothing
+  (pg_temp.so(5), pg_temp.g(5), pg_temp.u(3), pg_temp.d(1), 'DS', 'end', '2026-06-10 17:00+08', 8),
+  (pg_temp.so(6), pg_temp.g(6), pg_temp.u(3), pg_temp.d(1), 'DS', 'start', '2026-06-10 07:00+08', null);
+-- what staff did by hand: guards 1 and 2 typed hours; guard 3 a hand-set day off (0 worked, nothing counted); guard 4 a hand edit without hours; guard 5 nothing;
+-- guard 6 typed hours into hours_rendered only (what editDtrEntry leaves on a record made from a Start alone)
 update public.dtr_entries set hours_worked = 10, hours_rendered = 9.5, manually_edited_at = '2026-06-11 08:00+08' where guard_id in (pg_temp.g(1), pg_temp.g(2)) and work_date = '2026-06-10';
 update public.dtr_entries set hours_worked = 0, hours_rendered = null, manually_edited_at = '2026-06-11 08:00+08' where guard_id = pg_temp.g(3) and work_date = '2026-06-10';
 update public.dtr_entries set hours_worked = null, hours_rendered = null, manually_edited_at = '2026-06-11 08:00+08' where guard_id = pg_temp.g(4) and work_date = '2026-06-10';
-update public.dtr_entries set confirmed_by = pg_temp.u(1), confirmed_at = '2026-06-11 09:00+08' where guard_id in (select pg_temp.g(n) from generate_series(1, 5) n) and work_date = '2026-06-10';
+update public.dtr_entries set hours_rendered = 9.5, manually_edited_at = '2026-06-11 08:00+08' where guard_id = pg_temp.g(6) and work_date = '2026-06-10';
+update public.dtr_entries set confirmed_by = pg_temp.u(1), confirmed_at = '2026-06-11 09:00+08' where guard_id in (select pg_temp.g(n) from generate_series(1, 6) n) and work_date = '2026-06-10';
 
 -- deny: reason-only edit, own-site right, the cell judged
 select is(pg_temp.edit(pg_temp.u(2), pg_temp.so(1), 'own-site', '{"edit_reason_code":"forgot"}', pg_temp.cells(pg_temp.d(1), '2026-06-10'), '2026-06-10'), 'ok', 'typed hours, reason-only edit: the edit itself is applied');
@@ -66,6 +69,11 @@ select ok((select hours_rendered = 6 from public.guard_soundoffs where id = pg_t
 select is(pg_temp.edit(pg_temp.u(2), pg_temp.so(3), 'own-site', '{"edit_reason_code":"forgot"}', pg_temp.cells(pg_temp.d(1), '2026-06-10'), '2026-06-10'), 'ok', 'hand-set day off: the edit itself is applied');
 select ok((select hours_worked = 0 and hours_rendered is null and confirmed_by = pg_temp.u(1) and confirmed_at = '2026-06-11 09:00+08' from public.dtr_entries where guard_id = pg_temp.g(3) and work_date = '2026-06-10'),
   'deny: a hand-set day off with 0 worked hours and nothing counted keeps its confirmation (0 is a typed figure; testing hours_rendered alone would drop it)');
+
+-- deny: the other side of the coalesce (hours_rendered typed, hours_worked null)
+select is(pg_temp.edit(pg_temp.u(2), pg_temp.so(6), 'own-site', '{"edit_reason_code":"forgot"}', pg_temp.cells(pg_temp.d(1), '2026-06-10'), '2026-06-10'), 'ok', 'typed hours over a Start alone: the edit itself is applied');
+select ok((select hours_rendered = 9.5 and hours_worked is null and confirmed_by = pg_temp.u(1) and confirmed_at = '2026-06-11 09:00+08' from public.dtr_entries where guard_id = pg_temp.g(6) and work_date = '2026-06-10'),
+  'deny: typed hours kept only in hours_rendered keep their confirmation (testing hours_worked alone would drop it)');
 
 -- allow: still un-confirmed as before
 select is(array[pg_temp.edit(pg_temp.u(2), pg_temp.so(4), 'own-site', '{"edit_reason_code":"forgot"}', pg_temp.cells(pg_temp.d(1), '2026-06-10'), '2026-06-10'),

@@ -503,6 +503,15 @@ async function DmcContent({
   })
   for (const block of detachmentBlocks) block.dmcStatus = dmcStatuses.get(block.detachmentId)
 
+  // "Print draft DMC" only when the dates shown are exactly one payroll period of the site's own batch (the action re-checks).
+  // A failed read offers no button.
+  const { data: exactPeriods } = batchIds.length
+    ? await (supabase as any).from('payroll_periods').select('batch_id')
+        .in('batch_id', batchIds).eq('start_date', periodStart).eq('end_date', periodEnd) as { data: { batch_id: string }[] | null }
+    : { data: null }
+  const exactBatches = new Set((exactPeriods ?? []).map((p) => p.batch_id))
+  for (const block of detachmentBlocks) block.draftPrintable = exactBatches.has(detMap.get(block.detachmentId)?.batch_id ?? '')
+
   return (
     <DtrPivotTable
       detachmentBlocks={detachmentBlocks}

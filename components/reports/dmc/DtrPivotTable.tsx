@@ -42,6 +42,7 @@ import FilledShiftRow from './FilledShiftRow'
 import DmcSiteChip from './DmcSiteChip'
 import { ConfirmCleanDayButton, ConfirmCleanDialog, ConfirmCleanSiteButton, type CleanRequest } from './ConfirmClean'
 import { siteCleanEntries } from '@/lib/dmc/clean-cell'
+import DraftDmcButton from './DraftDmcButton'
 
 type PayrollPeriod = { id: string; start: string; end: string }
 
@@ -1520,6 +1521,9 @@ export default function DtrPivotTable({
                                     count={siteClean.clean.length}
                                     onClick={() => setCleanRequest({ open: true, site: block.detachmentName, when: fmtPeriod(periodStart, periodEnd), entries: siteClean.clean, others: siteClean.otherDates.length })}
                                   />
+                                )}
+                                {block.draftPrintable && (
+                                  <DraftDmcButton key={`${periodStart}|${periodEnd}`} detachmentId={block.detachmentId} periodStart={periodStart} periodEnd={periodEnd} />
                                 )}
                               </span>
                             )}

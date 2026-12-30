@@ -10,6 +10,7 @@ vi.mock('next/navigation', () => ({
 }))
 vi.mock('@/lib/dmc-add-guard', () => ({ removeAddedGuard: vi.fn() }))
 vi.mock('@/lib/dtr-actions', () => ({ confirmCleanDtrEntries: vi.fn() }))
+vi.mock('@/app/dashboard/supervisors-portal/dmc/actions', () => ({ previewSupervisorDmc: vi.fn() }))
 vi.mock('@/components/reports/AddGuardToDmcModal', () => ({
   default: ({ existingGuardIds }: { existingGuardIds: string[] }) => <div data-testid="add-guard" data-existing={existingGuardIds.join(',')} />,
 }))

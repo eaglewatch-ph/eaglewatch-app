@@ -413,6 +413,13 @@ export default function NewGuardSoundoffForm({
   const offeredClosedStore = type === 'end' ? closedOpenStore : null
   const offeredStores = offeredClosedStore ? [offeredClosedStore, ...detachments] : detachments
 
+  // A store changed by hand (picker or "Switch to") drops a default shift the same way.
+  function pickStore(id: string) {
+    if (id === detachmentId) return
+    setDetachmentId(id)
+    if (!shiftPicked) setShift('')
+  }
+
   const isOnDuty = type === 'start' || type === 'end'
   const isSuperAdmin = useIsSuperAdmin()
   const guardLang = useGuardLang()
@@ -742,7 +749,7 @@ export default function NewGuardSoundoffForm({
             defaultId={defaultDetachmentId}
             required={isOnDuty}
             selectedId={detachmentId}
-            onChange={setDetachmentId}
+            onChange={pickStore}
             onSelectedChange={setSelectedOption}
           />
           {offeredClosedStore && liveRender && (
@@ -806,7 +813,7 @@ export default function NewGuardSoundoffForm({
                   </span>
                   <button
                     type="button"
-                    onClick={() => setDetachmentId(nearest.store.id)}
+                    onClick={() => pickStore(nearest.store.id)}
                     className={`inline-flex items-center rounded-md bg-red-700 px-2.5 py-1 font-medium text-white hover:bg-red-800 ${TAP_ALWAYS}`}
                   >
                     Switch to {nearest.store.name}

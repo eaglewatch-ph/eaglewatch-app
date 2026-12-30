@@ -166,6 +166,23 @@ describe('NewGuardSoundoffForm: ending a duty at a store that has since closed',
     await waitFor(() => expect(picked(container)).toBe('B'))
   })
 
+  // Picking the store by hand is the way to it on a cold-opened shell: the previous store's default shift must not be filed there.
+  it('moves a default shift with a store picked by hand, and keeps a shift the guard picked', async () => {
+    online = false
+    const { container } = render(ui({ detachments: [dayOnlyB], closedOpenStore: nightOnlyA }))
+    fireEvent.click(screen.getByLabelText('End of Duty'))
+    await waitFor(() => expect(shiftRadio('Day')).toBeChecked())
+    fireEvent.click(storeARadio()!)
+    expect(picked(container)).toBe('A')
+    await waitFor(() => expect(shiftRadio('Night')).toBeChecked())
+
+    fireEvent.click(shiftRadio('Day'))
+    fireEvent.click(screen.getByRole('radio', { name: /Store B/ }))
+    fireEvent.click(storeARadio()!)
+    expect(picked(container)).toBe('A')
+    expect(shiftRadio('Day')).toBeChecked()
+  })
+
   it('asks for a reload on End of Duty when the store of the open Start could not be loaded', () => {
     render(ui({ closedOpenStore: null, openStoreUnreadable: true }))
     const retry = () => screen.queryByText(/could not load the store you started at/i)

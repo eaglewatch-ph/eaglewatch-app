@@ -221,7 +221,7 @@ function DeviationBody({ row, today, onClose, onPickFiler, onPickDetachment, use
 
         <section className="flex flex-col gap-1.5 pt-2 border-t">
           {row.guardId && <LinkBtn href={`/dashboard/admin/human-resources/employees/${row.guardId}?tab=discipline-information`}>Guard discipline tab →</LinkBtn>}
-          {row.detachmentId && <LinkBtn href={`/dashboard/admin/master-lists/stores/${row.detachmentId}`}>Detachment profile →</LinkBtn>}
+          {row.detachmentId && <LinkBtn href={`/dashboard/admin/clients/detachments/${row.detachmentId}`}>Detachment profile →</LinkBtn>}
           {row.kind === 'flagged' && <LinkBtn href="/dashboard/admin/manhour/manpower-deviation">Open Manpower Deviation →</LinkBtn>}
           {row.kind === 'ias' && row.sourceType === 'biometric_violation' && <LinkBtn href="/dashboard/admin/manhour/biometrics">Source: Biometrics Audit →</LinkBtn>}
           {row.kind === 'ias' && row.sourceType === 'awol_case' && row.sourceId && <LinkBtn href={`/dashboard/admin/deployment/awol-notices/case/${row.sourceId}`}>Source: AWOL case →</LinkBtn>}
@@ -273,7 +273,7 @@ function RbtdBody({ row, today, onClose, onPickFiler, onPickDetachment }: {
         <section className="flex flex-col gap-1.5 pt-2 border-t">
           <LinkBtn href={`/dashboard/admin/deployment/guard-movement/${row.id}`}>Open movement detail →</LinkBtn>
           {row.guardId && <LinkBtn href={`/dashboard/admin/human-resources/employees/${row.guardId}?tab=discipline-information`}>Guard discipline tab →</LinkBtn>}
-          {row.detachmentId && <LinkBtn href={`/dashboard/admin/master-lists/stores/${row.detachmentId}`}>Detachment profile →</LinkBtn>}
+          {row.detachmentId && <LinkBtn href={`/dashboard/admin/clients/detachments/${row.detachmentId}`}>Detachment profile →</LinkBtn>}
         </section>
       </div>
     </>

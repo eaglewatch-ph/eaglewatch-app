@@ -33,3 +33,15 @@ describe('CaseDrawer guard explanation link', () => {
     expect(screen.getByText('View ↗').getAttribute('href')).toBe(`/api/movements/attachment?m=${MOV}&col=rbtd_guard_explanation_url`)
   })
 })
+
+// The link put a DETACHMENT id into the store edit page (/master-lists/stores/<store id>), so it always ended on "not found".
+describe('CaseDrawer detachment profile link', () => {
+  const DET = '3c2b1a00-0000-4000-8000-0000000000d1'
+  it.each([
+    ['IAS', { tab: 'deviation', row: { ...ias, detachmentId: DET } }],
+    ['RBTD', { tab: 'rbtd', row: { ...rb, detachmentId: DET } }],
+  ] as const)('%s case: goes to the detachment page', (_kind, active) => {
+    drawer(active, false)
+    expect(screen.getByRole('link', { name: 'Detachment profile →' }).getAttribute('href')).toBe(`/dashboard/admin/clients/detachments/${DET}`)
+  })
+})

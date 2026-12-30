@@ -71,8 +71,10 @@ export async function updateStoreType(id: string, formData: FormData): Result {
   const client_id = (formData.get('client_id') as string) || null
   const supabase = await createClient()
   const from = await readName(supabase, id)
-  const { error } = await supabase.from('store_types').update({ name, client_id }).eq('id', id)
+  // .select('id'): an update that matched no row (removed in between) is not a success.
+  const { data: updated, error } = await supabase.from('store_types').update({ name, client_id }).eq('id', id).select('id')
   if (error) return { error: storeTypeWriteError(error, 'update') }
+  if (!updated?.length) return { error: TYPE_GONE }
   if (from.status === 'found' && from.name !== name) {
     await logAuditEvent({ action: AUDIT_ACTIONS.store_type.rename, resourceType: 'store_type', resourceId: id, metadata: { from: from.name, to: name } })
   }

@@ -277,6 +277,27 @@ describe('<BulkInviteDialog> a run that loses a call', () => {
     expect(screen.queryByText(/Not confirmed means/)).not.toBeInTheDocument()
   })
 
+  // The failure caught: a send the provider never answered reads "Failed", is offered for a retry and is then refused.
+  it('shows an unknown outcome as not confirmed and a definite failure as failed', async () => {
+    sendInvites.mockResolvedValueOnce({
+      ok: true,
+      results: [
+        { employeeId: 'g1', email: 'g1@example.test', ok: false, error: 'This operation was aborted', indeterminate: true },
+        { employeeId: 'g2', email: 'g2@example.test', ok: false, error: 'Refused' },
+      ],
+    })
+    render(<BulkInviteDialog initial={{ ...initial, candidates: [guard('g1', 'Sample Guard One'), guard('g2', 'Sample Guard Two')] }} />)
+    await click(/bulk invite/i)
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Select all/ }))
+    await click('Send 2 invites')
+
+    expect(screen.getByText('0 sent · 1 failed · 1 not confirmed')).toBeInTheDocument()
+    expect(screen.getByText('Not confirmed')).toBeInTheDocument()
+    expect(screen.getByText('Failed')).toBeInTheDocument()
+    expect(screen.getByText(/the invite may have gone out/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry 1 failed' })).toBeInTheDocument()
+  })
+
   // The failure caught: retrying the failed ones of a complete run drops the sent rows and their notes from the result and CSV.
   it('keeps the sent rows and their notes when a retry after a complete run loses its call', async () => {
     sendInvites

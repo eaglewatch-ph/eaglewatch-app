@@ -7,6 +7,7 @@ import { isAdminRole } from '@/lib/roles'
 import { computeCurriculumProgress, type PortalModuleInput } from '@/lib/training/portal-progress'
 import { resolveVisibleCurriculumIds, resolveAdminCurriculumIds } from '@/lib/training/assignment'
 import { isUuid } from '@/lib/uuid'
+import { chunkIds } from '@/lib/supabase/chunked-in'
 import { assertRead, TrainingReadError } from '@/lib/training/read-error'
 import { buildModuleToc } from '@/lib/training/toc'
 import { examPassedInCurrentCycle, effectiveDueAt, recertState, currentVersionAckLessonIds } from '@/lib/training/recert'
@@ -454,56 +455,60 @@ export async function getGuardRecords(previewEmployeeId?: string): Promise<Guard
   const { employeeId } = resolveTarget(viewer, previewEmployeeId)
   if (!employeeId) return []
   const { supabase } = viewer
-  const [progRes, acksRes] = await Promise.all([
+  const [progRes, acksRes, attemptsRes] = await Promise.all([
     supabase.from('training_lesson_progress')
-      .select('lesson_id, completed_at, status, training_lessons(title, module_id, type)')
+      .select('lesson_id, completed_at, status')
       .eq('employee_id', employeeId).eq('status', 'completed'),
     supabase.from('training_acknowledgements')
-      .select('lesson_id, ack_at, signature_text, training_lessons(title, module_id)')
+      .select('lesson_id, ack_at, signature_text')
       .eq('employee_id', employeeId),
+    supabase.from('training_exam_attempts')
+      .select('exam_id, score_pct, passed, submitted_at')
+      .eq('employee_id', employeeId).not('submitted_at', 'is', null),
   ])
   assertRead(progRes, 'training_lesson_progress')
   assertRead(acksRes, 'training_acknowledgements')
-  const { data: prog } = progRes
-  const { data: acks } = acksRes
-  const moduleIds = new Set<string>()
-  ;[...(prog ?? []), ...(acks ?? [])].forEach((r: any) => { if (r.training_lessons?.module_id) moduleIds.add(r.training_lessons.module_id) })
-  const titleByModule = new Map<string, string>()
-  if (moduleIds.size) {
-    const modsRes = await supabase.from('training_modules').select('id, title').in('id', [...moduleIds])
-    assertRead(modsRes, 'training_modules')
-    ;(modsRes.data ?? []).forEach((m: any) => titleByModule.set(m.id, m.title))
+  assertRead(attemptsRes, 'training_exam_attempts')
+  const prog: any[] = progRes.data ?? []
+  const acks: any[] = acksRes.data ?? []
+  const examAttempts: any[] = attemptsRes.data ?? []
+
+  // Service-role, for names and types only, by the ids on the guard's own rows above: the guard's read policies show
+  // published modules only, so finished work in an unpublished one would lose its names (#652). Never lesson content
+  // and never an id from the browser; the module itself stays closed to the guard.
+  const admin: any = createAdminClient()
+  const byId = async (table: string, columns: string, ids: string[]) => {
+    const results = await Promise.all(chunkIds([...new Set(ids)]).map((chunk) => admin.from(table).select(columns).in('id', chunk)))
+    return new Map<string, any>(results.flatMap((res: any) => { assertRead(res, table); return res.data ?? [] }).map((r: any) => [r.id, r]))
   }
+  const [lessons, exams] = await Promise.all([
+    byId('training_lessons', 'id, title, type, module_id', [...prog, ...acks].map((r) => r.lesson_id)),
+    byId('training_exams', 'id, module_id', examAttempts.map((a) => a.exam_id)),
+  ])
+  const modules = await byId('training_modules', 'id, title', [...lessons.values(), ...exams.values()].map((r) => r.module_id))
+  const moduleTitleOf = (row: any): string => modules.get(row?.module_id)?.title ?? ''
+
   const rows: GuardRecordRow[] = []
-  for (const r of (prog ?? [])) {
+  for (const r of prog) {
+    const lesson = lessons.get(r.lesson_id)
     // acknowledgement lessons also carry a progress row (so Home shows them done),
     // but in My Records they're represented by the dedicated acknowledgement entry
     // below — skip the redundant "completed" line so each ack appears once.
-    if (r.training_lessons?.type === 'acknowledgement') continue
+    if (lesson?.type === 'acknowledgement') continue
     rows.push({
-      kind: 'lesson', lessonId: r.lesson_id, lessonTitle: r.training_lessons?.title ?? '',
-      moduleTitle: titleByModule.get(r.training_lessons?.module_id) ?? '', at: r.completed_at ?? '',
+      kind: 'lesson', lessonId: r.lesson_id, lessonTitle: lesson?.title ?? '',
+      moduleTitle: moduleTitleOf(lesson), at: r.completed_at ?? '',
     })
   }
-  for (const r of (acks ?? [])) rows.push({
-    kind: 'acknowledgement', lessonId: r.lesson_id, lessonTitle: r.training_lessons?.title ?? '',
-    moduleTitle: titleByModule.get(r.training_lessons?.module_id) ?? '', at: r.ack_at, signatureText: r.signature_text,
-  })
-
-  const attemptsRes = await supabase
-    .from('training_exam_attempts')
-    .select('exam_id, score_pct, passed, submitted_at, training_exams(module_id)')
-    .eq('employee_id', employeeId).not('submitted_at', 'is', null)
-  assertRead(attemptsRes, 'training_exam_attempts')
-  const examAttempts = attemptsRes.data
-  const examModuleIds2 = new Set<string>((examAttempts ?? []).map((a: any) => a.training_exams?.module_id).filter(Boolean))
-  if (examModuleIds2.size) {
-    const mods2Res = await supabase.from('training_modules').select('id, title').in('id', [...examModuleIds2])
-    assertRead(mods2Res, 'training_modules')
-    ;(mods2Res.data ?? []).forEach((m: any) => titleByModule.set(m.id, m.title))
+  for (const r of acks) {
+    const lesson = lessons.get(r.lesson_id)
+    rows.push({
+      kind: 'acknowledgement', lessonId: r.lesson_id, lessonTitle: lesson?.title ?? '',
+      moduleTitle: moduleTitleOf(lesson), at: r.ack_at, signatureText: r.signature_text,
+    })
   }
-  for (const a of (examAttempts ?? [])) {
-    const moduleTitle = titleByModule.get(a.training_exams?.module_id) ?? ''
+  for (const a of examAttempts) {
+    const moduleTitle = moduleTitleOf(exams.get(a.exam_id))
     rows.push({
       kind: 'exam', lessonId: '', lessonTitle: moduleTitle, moduleTitle,
       at: a.submitted_at, scorePct: a.score_pct, passed: a.passed,

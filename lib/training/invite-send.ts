@@ -16,6 +16,8 @@ const INVITE_TTL_MS = INVITE_TTL_DAYS * 24 * 60 * 60 * 1000
 export interface SendInviteResult {
   ok: boolean
   error?: string
+  /** The provider gave no definite answer: the e-mail may have gone out, and its link is left working. */
+  indeterminate?: boolean
   debug?: { rawToken: string; inviteUrl: string }
 }
 
@@ -74,12 +76,13 @@ export async function sendTrainingInviteEmail(opts: {
     // A link nobody received must not read as a live invite for a week. Only this call's row, and only when the e-mail
     // surely did not go (held, or the provider said no): after a lost reply or a gateway's 502/503/504 it may have, and
     // its link must keep working.
-    if (send.suppressed || /^(Resend (?!50[234])\d{3}:|Email provider not configured)/.test(send.error)) {
+    const didNotGo = send.suppressed || /^(Resend (?!50[234])\d{3}:|Email provider not configured)/.test(send.error)
+    if (didNotGo) {
       const { error: expErr } = await (admin as any).from('training_invites')
         .update({ expires_at: new Date().toISOString() }).eq('token_hash', tokenHash)
       if (expErr) console.error('[training-invite] the unsent invite was not expired', { employeeId: opts.employeeId, error: expErr })
     }
-    return { ok: false, error: send.error, debug }
+    return { ok: false, error: send.error, ...(!didNotGo && { indeterminate: true }), debug }
   }
   return { ok: true, debug }
 }

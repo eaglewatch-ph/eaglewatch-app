@@ -48,7 +48,7 @@ const BATCH_SIZE = Math.min(25, BULK_INVITE_MAX_PER_CALL)
 
 type Phase = 'pick' | 'sending' | 'done'
 type Target = { employeeId: string; email: string; guardName: string }
-/** 'not confirmed': its call was lost, the invite may have gone out. 'not sent': never tried, or refused with its whole batch. */
+/** 'not confirmed': its call or the e-mail provider's answer was lost, the invite may have gone out. 'not sent': never tried, or refused with its whole batch. */
 type Outcome = 'sent' | 'failed' | 'not confirmed' | 'not sent'
 type ResultRow = BulkInviteResultRow & { outcome: Outcome }
 
@@ -321,7 +321,7 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
         break
       }
       if (!r.ok) { setFatal(r.error); break } // rate limit / auth — stop the drive, keep partials
-      acc.push(...r.results.map((x): ResultRow => ({ ...x, outcome: x.ok ? 'sent' : 'failed' })))
+      acc.push(...r.results.map((x): ResultRow => ({ ...x, outcome: x.ok ? 'sent' : x.indeterminate ? 'not confirmed' : 'failed' })))
       setProgress({ done: acc.length, total: targets.length })
     }
     // Everyone never tried (stopped by hand, by the limit or by a lost call) is listed too, so the counts add up to the people chosen.
@@ -486,7 +486,7 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
                       </span>
                       <StatusChip tone={chip.tone} icon={chip.icon}>{chip.word}</StatusChip>
                       {detail && (
-                        <span className={cn('w-full break-words text-xs', r.error ? 'text-danger-fg' : 'text-warning-fg')}>{detail}</span>
+                        <span className={cn('w-full break-words text-xs', r.outcome === 'failed' ? 'text-danger-fg' : 'text-warning-fg')}>{detail}</span>
                       )}
                     </li>
                   )

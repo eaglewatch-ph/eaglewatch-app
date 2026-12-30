@@ -196,7 +196,7 @@ describe('createAudioUploadUrl ids', () => {
   })
 })
 
-type Read = { data?: unknown; count?: number | null; error: { code: string; message: string } | null }
+type Read = { data?: unknown; count?: number | null; status?: number; error: { code: string; message: string } | null }
 
 /** A PostgREST-like query: every filter returns itself; awaiting it (or single / maybeSingle) gives `res`. A response holds at most
  *  1,000 rows, so only `range` reaches the rows past them. `updates` records what was written. */
@@ -244,6 +244,26 @@ describe('setModuleStatus publish check', () => {
     expect(res).toEqual({ ok: false, error: 'Could not check the module before publishing. Please try again.' })
     expect(updates).toEqual([])
     spy.mockRestore()
+  })
+
+  // Catches a reply with no error and no answer (status 0, or a 404 with an empty body, which postgrest-js gives as 204) read as
+  // zero lessons or questions, or as no exam, which publishes past the exam checks.
+  const NO_ANSWER = [0, 204].flatMap((status) => ['lesson count', 'acknowledgement count', 'exam', 'question count'].map((read) => [read, status] as const))
+  it.each(NO_ANSWER)('an empty %s reply without an error (status %i) says it could not check, and does not publish', async (read, status) => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const { res, updates } = await publish({ ...reads(), [read]: { data: null, count: null, error: null, status } })
+    expect(res).toEqual({ ok: false, error: 'Could not check the module before publishing. Please try again.' })
+    expect(updates).toEqual([])
+    spy.mockRestore()
+  })
+
+  // Catches the empty-reply guard refusing every module that simply has no exam.
+  it('publishes an optional module that has no exam', async () => {
+    const all: Record<string, Read> = { ...reads(), exam: { data: null, error: null, status: 200 } }
+    delete all['question count']
+    const { res, updates } = await publish(all)
+    expect(res).toEqual({ ok: true })
+    expect(updates).toEqual([{ status: 'published' }])
   })
 })
 

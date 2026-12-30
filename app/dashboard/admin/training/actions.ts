@@ -363,33 +363,36 @@ export async function setModuleStatus(id: string, status: ModuleStatus): Promise
       return { ok: false, error: userFacingDbError(mErr, 'Could not check the module before publishing. Please try again.') }
     }
     if (!m) return { ok: false, error: 'Module not found.' }
-    // A read that failed is not "none": it would refuse a good module, or publish one past the exam checks.
+    // A read that failed is not "none": it would refuse a good module, or publish one past the exam checks. A reply can
+    // also fail with no error: status 0 (dropped request), or an empty 404, which arrives as 204 with no data and no count.
     const notChecked = (error: { code?: string; message?: string } | null) => {
       console.error('[training] check module for publish failed', { moduleId: logId(id), code: error?.code })
       return { ok: false as const, error: userFacingDbError(error, 'Could not check the module before publishing. Please try again.') }
     }
     const lessons = await admin.from('training_lessons')
       .select('id', { count: 'exact', head: true }).eq('module_id', id)
-    if (lessons.error) return notChecked(lessons.error)
+    if (lessons.error || lessons.status === 0 || lessons.count == null) return notChecked(lessons.error)
     // "required acknowledgement" means a lesson that actually requires a signature
     const acks = await admin.from('training_lessons')
       .select('id', { count: 'exact', head: true })
       .eq('module_id', id).eq('type', 'acknowledgement').eq('ack_requires_signature', true)
-    if (acks.error) return notChecked(acks.error)
-    const { data: exam, error: examErr } = await admin.from('training_exams')
+    if (acks.error || acks.status === 0 || acks.count == null) return notChecked(acks.error)
+    const examRead = await admin.from('training_exams')
       .select('id, draw_count, pass_pct').eq('module_id', id).maybeSingle()
-    if (examErr) return notChecked(examErr)
+    // "No exam" is a 200 with no row; any other reply without a row did not read it.
+    if (examRead.error || (!examRead.data && examRead.status !== 200)) return notChecked(examRead.error)
+    const exam = examRead.data
     let questionCount = 0
     if (exam) {
       const questions = await admin.from('training_exam_questions')
         .select('id', { count: 'exact', head: true }).eq('exam_id', exam.id).eq('active', true)
-      if (questions.error) return notChecked(questions.error)
-      questionCount = questions.count ?? 0
+      if (questions.error || questions.status === 0 || questions.count == null) return notChecked(questions.error)
+      questionCount = questions.count
     }
     const v = validateModuleForPublish({
-      lessonCount: lessons.count ?? 0, hasExam: Boolean(exam), questionCount,
+      lessonCount: lessons.count, hasExam: Boolean(exam), questionCount,
       drawCount: exam?.draw_count ?? 10, passPct: exam?.pass_pct ?? 80,
-      isRequired: Boolean(m?.is_required), hasRequiredAck: (acks.count ?? 0) > 0,
+      isRequired: Boolean(m?.is_required), hasRequiredAck: acks.count > 0,
     })
     if (!v.ok) return { ok: false, error: v.reasons.join(' ') }
   }

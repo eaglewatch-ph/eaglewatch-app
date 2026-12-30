@@ -281,7 +281,7 @@ describe('confirmCleanDtrEntries', () => {
   const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
   const candidate = (n: number, over: object = {}) => ({
     id: uid(n), guard_id: uid(100 + n), detachment_id: 'd1', store_id: 's1', work_date: '2026-09-22', status: 'present',
-    time_in: '2026-09-22T00:00:00+00:00', time_out: null, hours_rendered: 8, hours_worked: 8, is_extension: false, flag_type: null,
+    time_in: '2026-09-22T00:00:00+00:00', time_out: null, hours_rendered: 8, hours_worked: 8, is_extension: false, flag_type: null as string | null,
     source: 'soundoff', manually_edited_at: null, confirmed_at: null, updated_at: UPDATED, ...over,
   })
   type Row = ReturnType<typeof candidate>

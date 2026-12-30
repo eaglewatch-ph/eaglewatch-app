@@ -288,7 +288,7 @@ export default function GuardSlotCell({
 
   // The sheet and the popover share the scrolling fields and the Save / Clear footer, which stays in view.
   const fields = (
-    <div className="min-h-24 flex-1 overflow-y-auto overscroll-contain">
+    <div className="min-h-24 overflow-y-auto overscroll-contain">
       {!manualMode ? (
         <div className="p-2">
           {/* Search */}

@@ -198,8 +198,8 @@ export function RetroEnforcementSettingsCard({
         open={pendingHard} onOpenChange={setPendingHard}
         title="Turn on hard enforcement?"
         description={<>
-          Turning on hard enforcement will, after the {graceDays}-day grace period, restrict {impact.locked} guard{impact.locked === 1 ? '' : 's'} out
-          of everything except sound-off, DTR, settings, and notifications until they comply.
+          {impact.locked} guard{impact.locked === 1 ? ' is' : 's are'} already past the {graceDays}-day grace period and will be
+          restricted at once: everything except sound-off, DTR, settings, notifications, and training is blocked until they comply.
         </>}
         confirmLabel="Turn on hard enforcement" confirmVariant="destructive" pending={isSaving} pendingLabel="Applying…"
         onConfirm={() => applyMode('hard')}

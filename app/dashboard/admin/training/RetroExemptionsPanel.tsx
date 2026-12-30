@@ -74,6 +74,9 @@ export function RetroExemptionsPanel({ exemptions, enforcedCurricula, mode }: {
     })
   }
 
+  // Turning enforcement off for a curriculum keeps its exemptions listed; removing one of those changes nothing now.
+  const removingEnforced = enforcedCurricula.some((c) => c.id === removing?.curriculumId)
+
   if (enforcedCurricula.length === 0) return null
   return (
     <div className="space-y-2 rounded-lg border p-3">
@@ -113,11 +116,15 @@ export function RetroExemptionsPanel({ exemptions, enforcedCurricula, mode }: {
         <ConfirmActionDialog
           open onOpenChange={(o) => { if (!o) setRemoving(null) }}
           title="Remove this exemption?"
-          description={<>
+          description={removingEnforced ? <>
             <span className="break-words font-medium">{removing.curriculumName}</span> is enforced at{' '}
             <span className="break-words font-medium">{removing.detachmentName ?? 'this site'}</span> again. {AFTER_REMOVAL[mode]}
+          </> : <>
+            <span className="break-words font-medium">{removing.curriculumName}</span> is not enforced now, so nothing
+            changes for guards. If it is enforced again, it will apply at{' '}
+            <span className="break-words font-medium">{removing.detachmentName ?? 'this site'}</span> too.
           </>}
-          confirmLabel="Remove exemption" confirmVariant={mode === 'hard' ? 'destructive' : 'default'}
+          confirmLabel="Remove exemption" confirmVariant={removingEnforced && mode === 'hard' ? 'destructive' : 'default'}
           pending={isSaving} pendingLabel="Removing…"
           onConfirm={() => remove(removing.id)}
         />

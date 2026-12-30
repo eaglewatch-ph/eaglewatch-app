@@ -30,6 +30,7 @@ const ROWS: Record<string, unknown[]> = {
 
 function fakeClient() {
   return {
+    auth: { getUser: async () => ({ data: { user: { id: 'u-1' } } }) },
     from: (table: string) => {
       const q: Query = { table, select: '', head: false, in: null }
       let from = 0 // like PostgREST: at most 1,000 rows a response, .range() picks which
@@ -57,7 +58,10 @@ function fakeClient() {
 vi.mock('server-only', () => ({}))
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => fakeClient() }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => fakeClient() }))
+vi.mock('@/lib/admin-rbac/require', () => ({ requireSectionEdit: async () => ({ ok: true, access: { isAdmin: true } }) }))
+vi.mock('@/lib/rate-limit/wrap', () => ({ gate: async () => ({ allowed: true }), rateLimitError: () => ({ message: 'rate limited' }) }))
 
+import { previewCadenceImpact } from '../actions'
 import { getAllClients, getAllCurricula, getCurriculumAssignments, getModulesWithDetail } from '../loader'
 
 const curricula = () => getAllCurricula()
@@ -118,5 +122,28 @@ describe('curricula page loaders reject on a lost read', () => {
     await expect(modules()).resolves.toMatchObject([{ id: 'm-1', exam: { id: 'x-1' }, questionCount: 1 }])
     await expect(assignments()).resolves.toMatchObject({ reachCount: 1, hasPublishedRequiredModule: true })
     await expect(clients()).resolves.toHaveLength(1)
+  })
+})
+
+// The preview's counts are printed beside Apply as facts: a lost read must not answer ok with 0 (or too few) guards.
+describe('refresher change preview', () => {
+  const preview = () => previewCadenceImpact({ curriculumId: 'c-1', clientId: 'cl-1', mode: 'never' })
+  const previewReads = ['detachments', 'training_module_completions', 'app_settings']
+
+  it.each(previewReads.flatMap((name) => replies.map(([kind, reply]) => [name, kind, reply] as const)))(
+    '%s: %s returns a retry message, not counts', async (name, _kind, reply) => {
+      h.fail = { when: table(name), reply }
+      await expect(preview()).resolves.toEqual(
+        { ok: false, error: 'The preview could not be loaded. Nothing was changed. Try again.' })
+    })
+
+  it('counts every guard when there are more than 1,000 completions', async () => {
+    ROWS.training_module_completions = Array.from({ length: 1001 }, (_, i) => (
+      { employee_id: `e-${i}`, completed_at: '2026-01-01T00:00:00Z' }))
+    try {
+      await expect(preview()).resolves.toMatchObject({ ok: true, data: { affectedGuards: 1001 } })
+    } finally {
+      delete ROWS.training_module_completions
+    }
   })
 })

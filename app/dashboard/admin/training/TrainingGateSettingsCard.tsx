@@ -121,10 +121,13 @@ export function TrainingGateSettingsCard({
       <ConfirmActionDialog
         open={pendingHard} onOpenChange={setPendingHard}
         title="Turn on the hard completion gate?"
-        description={<>
+        description={hasPublishedRequired ? <>
           This will lock {inProcessIncomplete} in-process guard{inProcessIncomplete === 1 ? '' : 's'}{' '}
           out of everything except sound-off, DTR, settings, and notifications until they finish.
           Deployed guards are not locked.
+        </> : <>
+          Nobody will be locked until a required module is published. The hard setting is saved now and takes
+          effect then.
         </>}
         confirmLabel="Turn on hard gate" confirmVariant="destructive" pending={isSaving} pendingLabel="Applying…"
         onConfirm={() => apply('hard')}

@@ -30,8 +30,6 @@ const PENDING_PROFILE_NEXT_STEP = 'Awaiting profile setup: ask them to finish th
 const UNLINKED_OFFICE_NEXT_STEP = 'Accounts marked Office staff have no guard code: nothing links them, and nothing is granted automatically.'
 const PENDING_PROFILE_NEXT_STEP_SUPER = ' Head-office staff with no guard code: grant admin access in Manage.'
 
-// Only what the page and its client components read: every account is serialised to the browser.
-const PROFILE_COLUMNS = 'id, email, full_name, roles, status, created_at, guard_code_input, first_name, middle_name, last_name, suffix, contact_number, profile_form_submitted_at, office_staff_claim, admin_classifications, last_seen_at'
 type PageProfile = UserRowProfile & { last_seen_at: string | null }
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>
@@ -76,7 +74,8 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
   // admin client, skip the read instead of throwing.
   const [allProfiles, activityData, empData] = await Promise.all([
     fetchAllRows<PageProfile>(
-      () => supabase.from('profiles').select(PROFILE_COLUMNS).order('created_at', { ascending: false }),
+      // Only what the page and its client components read: every account is serialised to the browser.
+      () => supabase.from('profiles').select('id, email, full_name, roles, status, created_at, guard_code_input, first_name, middle_name, last_name, suffix, contact_number, profile_form_submitted_at, office_staff_claim, admin_classifications, last_seen_at').order('created_at', { ascending: false }),
       1000,
     ),
     hasAdminClient()

@@ -16,11 +16,16 @@ export default function CheckAgain() {
   // Silent: there is no Toaster outside /dashboard, so an unreachable server is said here instead.
   const safeRefresh = useSafeRefresh()
   const [isPending, startTransition] = useTransition()
+  // The transition starts only once the server probe answers (up to 4s): the probe is part of "checking" too.
+  const [probing, setProbing] = useState(false)
+  const busy = probing || isPending
   const [result, setResult] = useState<'waiting' | 'failed' | null>(null)
 
   const check = useCallback(async () => {
     setResult(null)
+    setProbing(true)
     const outcome = await safeRefresh({ silent: true, startTransition })
+    setProbing(false)
     if (outcome === 'refreshed') setResult('waiting')
     else if (outcome === 'unreachable') setResult('failed')
   }, [safeRefresh])
@@ -33,11 +38,11 @@ export default function CheckAgain() {
 
   return (
     <div className="mb-4">
-      <Button type="button" variant="outline" className={cn(TAP_MD, 'w-full')} disabled={isPending} onClick={() => { void check() }}>
-        {isPending ? 'Checking…' : 'Check again'}
+      <Button type="button" variant="outline" className={cn(TAP_MD, 'w-full')} disabled={busy} onClick={() => { void check() }}>
+        {busy ? 'Checking…' : 'Check again'}
       </Button>
       <p role="status" className="mt-2 text-xs text-muted-foreground">
-        {isPending ? '' : result === 'waiting' ? 'Still waiting for an admin.' : result === 'failed' ? failedText('Check') : ''}
+        {busy ? '' : result === 'waiting' ? 'Still waiting for an admin.' : result === 'failed' ? failedText('Check') : ''}
       </p>
     </div>
   )

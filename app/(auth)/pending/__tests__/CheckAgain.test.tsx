@@ -26,6 +26,18 @@ describe('Account Pending "Check again"', () => {
     expect(screen.getByRole('status').textContent).toBe('Still waiting for an admin.')
   })
 
+  // Failure caught: on a slow connection the tap looks ignored (an enabled "Check again", no feedback) until the server probe answers.
+  it('says Checking from the tap, before the server has answered', async () => {
+    let answer = () => {}
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => { answer = () => resolve({ ok: true, status: 204 }) })))
+    render(<CheckAgain />)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Check again' })) })
+    expect((screen.getByRole('button', { name: 'Checking…' }) as HTMLButtonElement).disabled).toBe(true)
+    await act(async () => { answer() })
+    expect((screen.getByRole('button', { name: 'Check again' }) as HTMLButtonElement).disabled).toBe(false)
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
   // Failure caught: coming back to the tab does nothing, or keeps re-reading in a loop.
   it('checks once per return to the tab, never while hidden', async () => {
     render(<CheckAgain />)

@@ -342,4 +342,26 @@ describe('editorReducer: a post brought back', () => {
     expect(dispatch(back, posts, closed).items).toHaveLength(1)
     expect(dispatch(back, posts.map(p => ({ ...p, is_active: true })), closed)).toEqual(initialEditorState)
   })
+
+  // Catches: a change saved before the post was deactivated blocking Reactivate, so the draft cannot be fixed.
+  it('replaces a stale change to a deactivated post with a reactivation at its current version', () => {
+    for (const op of ['update', 'deactivate'] as const) {
+      const stale = item({ clientKey: 'old', op, post_id: 'old', expected_updated_at: 'v0', post_name: 'Stale', command_role: 'dc', note: 'closed', sort_order: 7 })
+      const state = dispatch({ items: [stale], dirty: false }, posts, editorActions.reactivate('old'))
+      expect(state.items).toMatchObject([{ clientKey: 'old', op: 'reactivate', expected_updated_at: 'v1', post_name: 'Lobby', command_role: null, note: null, sort_order: 7 }])
+    }
+  })
+
+  // Catches: unsaved work on a returning post thrown away when the saved request is approved elsewhere, a role cleared by
+  // the change that carries it over, or a later edit by someone else overwritten.
+  it('keeps unsaved edits as a change to the approved post, and drops an unedited row', () => {
+    const edited = dispatch(back, posts, editorActions.editRow('old', { post_name: 'Gate' }))
+    const closed = editorActions.requestClosed(back.items, false)
+    const approved = posts.map(p => (p.id === 'old' ? { ...p, is_active: true, command_role: null, updated_at: 'v2' } : p))
+    expect(dispatch(edited, approved, closed).items).toMatchObject([{ op: 'update', post_id: 'old', expected_updated_at: 'v2', post_name: 'Gate', command_role: null }])
+    expect(dispatch({ ...back, dirty: true }, approved, closed)).toEqual(initialEditorState)
+
+    const changedSince = approved.map(p => (p.id === 'old' ? { ...p, command_role: 'dc' as const, updated_at: 'v3' } : p))
+    expect(dispatch(edited, changedSince, closed).items).toMatchObject([{ op: 'update', expected_updated_at: 'v1', post_name: 'Gate', command_role: 'dc' }])
+  })
 })

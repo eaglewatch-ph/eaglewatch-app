@@ -337,10 +337,10 @@ function contentKey(item: ProposalItem): string {
   return JSON.stringify([op, postId, ...fields])
 }
 
-/** True while the live post still shows what the approved update wrote (mirrors apply_post_proposal's trims, "null = unchanged" and area rules).
+/** True while the live post still shows what the approved update or reactivation wrote (mirrors apply_post_proposal's trims, "null = unchanged" and area rules).
  *  Anything else means the post was changed after the approval. */
 function stillAsWritten(written: ProposalItem, post: LivePost): boolean {
-  if (written.op !== 'update') return false // an approved deactivation leaves no active post
+  if (written.op === 'deactivate') return false // an approved deactivation leaves no active post
   const wrote = itemFieldSnapshot(written)
   const now = liveFieldSnapshot(post)
   // An area typed by name got its id from the approval, so only the name can be compared.
@@ -358,11 +358,26 @@ function stillAsWritten(written: ProposalItem, post: LivePost): boolean {
   }), tidy(now))
 }
 
+/** Edits made to a returning post after the approved version of its row, as a change to the post now that it is back: only the
+ *  edited fields, over the post's current ones (a reactivation carries no command role, so the post keeps its own). Nothing to
+ *  change means no row. */
+function editsAsUpdate(item: ProposalItem, written: ProposalItem, post: LivePost): ProposalItem[] {
+  const mine = itemFieldSnapshot(item), wrote = itemFieldSnapshot(written), now = liveFieldSnapshot(post)
+  const edited = new Set(EDITABLE_KEYS.filter(k => (k === 'days_active'
+    ? !arraysEqual(mine.days_active, wrote.days_active)
+    : normTime(mine[k]) !== normTime(wrote[k]))))
+  // An area is its id and its name together.
+  if (edited.has('area_id') || edited.has('area_name')) edited.add('area_id').add('area_name')
+  const fields: EditableProposalFields = { ...now, ...Object.fromEntries([...edited].map(k => [k, mine[k]])) }
+  if (fieldsEqual(fields, now)) return []
+  return [{ ...item, ...fields, op: 'update', expected_updated_at: stillAsWritten(written, post) ? post.updated_at : item.expected_updated_at }]
+}
+
 /**
  * The open request was approved or rejected while the editor held it. Nothing unsaved: start clean. Unsaved rows are
  * kept as the start of a new request. After a rejection the live posts did not move, so every row stands. After an
  * approval, a row still equal to what the request held is live now and goes; a change to a post that is no longer
- * active goes, as does a reactivation of a post that is active now; and a row on a post the approval itself wrote takes that post's new version, unless the post has been
+ * active goes; a reactivation of a post that is active now keeps only what was edited since, as a change to that post; and a row on a post the approval itself wrote takes that post's new version, unless the post has been
  * changed since (then it keeps the old one, so a later approval is refused instead of overwriting that change).
  * `closedItems` = the request's rows as last saved or loaded.
  */
@@ -379,9 +394,10 @@ function handleRequestClosed(
       if (applied.has(contentKey(item))) return []
       if (!item.post_id) return [item]
       const post = liveById.get(item.post_id)
+      const written = writtenByPost.get(item.post_id)
+      if (item.op === 'reactivate' && post?.is_active) return written?.op === 'reactivate' ? editsAsUpdate(item, written, post) : []
       // A reactivation needs its post still inactive; every other change needs it active.
       if (!post || post.is_active === (item.op === 'reactivate')) return []
-      const written = writtenByPost.get(item.post_id)
       return [written && stillAsWritten(written, post) ? { ...item, expected_updated_at: post.updated_at } : item]
     })
   }

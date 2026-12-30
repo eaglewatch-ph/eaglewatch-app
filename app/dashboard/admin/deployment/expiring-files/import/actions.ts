@@ -834,7 +834,8 @@ async function commitClaimedBatch(
       if (!marks) return { error: 'Could not check the dates from HR\u2019s tracker sheet. Nothing more has been saved \u2014 please try again.' }
       const undoes = plan.recordWrites.some((w) => {
         const mark = marks.get(`${w.employeeId}:${w.documentTypeId}`)
-        return mark !== undefined && w.prevExpiry === mark.expiry && w.expiry !== mark.expiry
+        // An update staged without prevExpiry is applied unconditionally by the database; an insert never overwrites.
+        return mark !== undefined && w.expiry !== mark.expiry && (w.prevExpiry === mark.expiry || (w.op === 'update' && w.prevExpiry === undefined))
       })
       if (undoes) {
         return { error: 'This import was started before the dates from HR\u2019s tracker sheet were protected, and finishing it would put old dates back. Nothing more has been saved. Ask the app administrator to clear this stopped import, then upload the file again.' }

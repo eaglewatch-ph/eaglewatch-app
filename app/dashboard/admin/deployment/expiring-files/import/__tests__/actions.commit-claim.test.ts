@@ -1191,6 +1191,11 @@ describe('an old-system import keeps the tracker sheet dates', () => {
     expect(await commitDoc201Import({ importId: 'b1' })).toEqual({ error: expect.stringContaining('put old dates back') })
     expect(rpcCalls).toEqual([])
     expect(chains.some((c) => isRelease(c.table, c.calls))).toBe(true)
+    // The oldest plans carry no prevExpiry, and the database applies those updates unconditionally.
+    const { prevExpiry: _, ...legacy } = write
+    const old = world(held({ batch: { ...stuckBatch(basePlan({ recordWrites: [legacy] })), source: 'old_system' } }))
+    expect(await commitDoc201Import({ importId: 'b1' })).toEqual({ error: expect.stringContaining('put old dates back') })
+    expect(old.rpcCalls).toEqual([])
   })
 
   // Failure caught: the person unticks after a failed save, confirms again, and the first ticks are saved silently.

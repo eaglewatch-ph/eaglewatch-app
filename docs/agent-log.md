@@ -394,3 +394,4 @@ full record.
 - 2026-12-30 · #709 · Manage Users hears a late link answer; Geocoding Scope box fits a phone · risk medium · rounds 2 · arbiter 2 (fix-verify 1) · merged · Codex 7d: 652 runs (255 high)
 - 2026-12-30 · #712 · 7th-Day Duty: the form asks "Did you ask for a reliever?" (#638) · risk high · rounds 3 · arbiter 3 (fix-verify 2, opus 2) · awaiting-owner-merge · Codex 7d: 654 runs (257 high)
 - 2026-12-30 · #713 · Master lists, Store types and the store form: standard look, two dead links and the IDOF note repaired (EWDS H19) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · merged · Codex 7d: 654 runs (257 high)
+- 2026-12-30 · #672 · SA Sound-off shows true shift statuses; the guard box works on a phone · risk high · rounds 6 · arbiter 6 (fix-verify 1, opus 2) · substitute 2 · merged — prod smoke pending · Codex 7d: 655 runs (258 high)

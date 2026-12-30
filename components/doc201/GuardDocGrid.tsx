@@ -6,7 +6,7 @@
 // (no functions) so it can sit under a Server Component parent.
 
 import Link from 'next/link'
-import { useEffect, useMemo } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import GuardThumbnail from '@/components/admin/queue-page/GuardThumbnail'
 import { SortLabelButton } from '@/components/tables/SortLabelButton'
 import type { SortState } from '@/components/tables/table-sort'
@@ -15,7 +15,7 @@ import {
 } from '@/lib/doc201/expiry'
 import type { GuardDocRow, DocCell } from '@/lib/doc201/portal-rows'
 import { fileDateLabel } from '@/lib/doc201/pdf/format'
-import CopyCellExtras, { type GridCopyProps } from '@/components/doc201/CopyCellExtras'
+import { CopiesPanel, CopiesToggle, type GridCopyProps } from '@/components/doc201/CopyCellExtras'
 import StaffTag from '@/components/doc201/StaffTag'
 
 /** Which state a view features — drives cell colouring and the count chip.
@@ -47,10 +47,9 @@ function cellSubtext(cell: DocCell): string {
   return 'ok'
 }
 
-function DocCellView({ cell, emphasis, pending, missing, onSubmit, extras, wrap = false }: {
+function DocCellView({ cell, emphasis, pending, missing, onSubmit, wrap = false }: {
   /** Cell text may wrap (the status line), but the date itself never breaks. Opt-in; see GuardDocGrid `wrapCells`. */
   wrap?: boolean
-  extras?: React.ReactNode
   cell: DocCell | undefined
   emphasis: GuardDocGridEmphasis
   pending?: boolean
@@ -92,7 +91,6 @@ function DocCellView({ cell, emphasis, pending, missing, onSubmit, extras, wrap 
         <span className={`inline-flex items-center rounded-full bg-blue-50 text-blue-700 text-[10px] font-semibold px-1.5 py-0.5 mt-0.5 w-fit${wrap ? ' text-center' : ' whitespace-nowrap'}`}>
           Renewal pending
         </span>
-        {extras}
       </span>
     )
   }
@@ -100,7 +98,6 @@ function DocCellView({ cell, emphasis, pending, missing, onSubmit, extras, wrap 
     <span className={`flex flex-col leading-tight ${cellClasses(cell, emphasis)}`}>
       <span className={`tabular-nums font-medium${wrap ? ' whitespace-nowrap text-[13px]' : ''}`}>{fileDateLabel(cell.expiry)}</span>
       <span className="text-[11px]">{cellSubtext(cell)}</span>
-      {extras}
       {onSubmit && cell.state !== 'ok' && (
         // 44px touch target via negative-margin hitSlop (min-h + equal-and-
         // opposite -mt/-mb pulls the box back so it doesn't cost the full
@@ -139,8 +136,7 @@ function DocCellView({ cell, emphasis, pending, missing, onSubmit, extras, wrap 
  * dates in one scannable right-hand column, and gives the action a real 44px
  * target instead of a text link squeezed into half the viewport.
  */
-function DocRowMobile({ label, cell, emphasis, pending, missing, onSubmit, extras }: {
-  extras?: React.ReactNode
+function DocRowMobile({ label, cell, emphasis, pending, missing, onSubmit }: {
   label: string
   cell: DocCell | undefined
   emphasis: GuardDocGridEmphasis
@@ -180,14 +176,12 @@ function DocRowMobile({ label, cell, emphasis, pending, missing, onSubmit, extra
           <span className="mt-0.5 inline-flex items-center rounded-full bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700">
             Renewal pending
           </span>
-          {extras}
         </span>
       ) : (
         <span className="flex items-center gap-1.5">
           <span className={`flex flex-col items-end leading-tight ${cellClasses(cell, emphasis)}`}>
             <span className="tabular-nums text-sm font-medium">{fileDateLabel(cell.expiry)}</span>
             <span className="text-[11px]">{cellSubtext(cell)}</span>
-            {extras}
           </span>
           {onSubmit && cell.state !== 'ok' && (
             <button
@@ -205,7 +199,7 @@ function DocRowMobile({ label, cell, emphasis, pending, missing, onSubmit, extra
   )
 }
 
-function GuardIdentity({ row, isAdmin, showDetachment }: { row: GuardDocRow; isAdmin: boolean; showDetachment: boolean }) {
+function GuardIdentity({ row, isAdmin, showDetachment, children }: { row: GuardDocRow; isAdmin: boolean; showDetachment: boolean; children?: React.ReactNode }) {
   const g = row.guard
   return (
     <span className="flex items-start gap-2 min-w-0">
@@ -233,6 +227,7 @@ function GuardIdentity({ row, isAdmin, showDetachment }: { row: GuardDocRow; isA
         {showDetachment && g.detachmentName && (
           <span className="text-[11px] text-gray-500">{g.detachmentName}</span>
         )}
+        {children}
       </span>
     </span>
   )
@@ -260,7 +255,8 @@ export default function GuardDocGrid({
   /** Tighter horizontal padding on the document columns, for a grid that sits inside a padded card (the HR profile's 201 Files panel:
    *  eight document columns plus the guard overflow its ~920px body at 1280 otherwise). Desktop table only. */
   compact?: boolean
-  /** Hard / soft copy badges (and, for supervisors, "Mark original collected") per cell. Absent = the grid is unchanged. */
+  /** Hard / soft copies per guard: a "Copies" toggle under the name opens the badges (and, for supervisors, "Mark original collected")
+   *  of every document. Absent = the grid is unchanged. */
   copy?: GridCopyProps
   rows: GuardDocRow[]
   /** Which state this view features — drives cell coloring + the count chip. */
@@ -295,6 +291,17 @@ export default function GuardDocGrid({
     : (_key: string, label: string) => label
   const docPx = compact ? 'px-2' : 'px-3'
   const pendingSet = useMemo(() => new Set(pendingKeys ?? []), [pendingKeys])
+  // Guards whose copies panel is open. Kept by id, so a refresh after "Mark original collected" leaves the panel open.
+  const [openCopies, setOpenCopies] = useState<ReadonlySet<string>>(() => new Set())
+  const toggleCopies = (id: string) => setOpenCopies((prev) => {
+    const next = new Set(prev)
+    if (!next.delete(id)) next.add(id)
+    return next
+  })
+  /** The toggle of one guard; `panelId` differs per layout because both are in the DOM. */
+  const copiesToggle = (guardId: string, panelId: string) => copy && (
+    <CopiesToggle guardId={guardId} copy={copy} panelId={panelId} open={openCopies.has(guardId)} onToggle={() => toggleCopies(guardId)} />
+  )
   // Both layouts are ALWAYS in the DOM (desktop table + md:hidden mobile
   // cards), so a ref would land on whichever rendered last — the hidden one
   // on desktop, where scrollIntoView no-ops. Resolve by id and scroll the
@@ -364,32 +371,42 @@ export default function GuardDocGrid({
           <tbody className="divide-y divide-gray-100">
             {rows.map((row) => {
               const missingSet = new Set(row.missingKeys)
+              const panelId = `doc201-copies-${row.guard.id}`
               return (
-                <tr
-                  key={row.guard.id}
-                  id={`doc201-g-${row.guard.id}`}
-                  className={row.guard.id === highlightGuardId ? 'bg-blue-50' : undefined}
-                >
-                  <td className="px-3 py-2.5 align-top">
-                    <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <GuardIdentity row={row} isAdmin={isAdmin} showDetachment={showDetachment} />
-                      {countChip(row)}
-                    </span>
-                  </td>
-                  {docKeys.map((k: Doc201GridKey) => (
-                    <td key={k} className={`${docPx} py-2.5 align-top${wrapCells ? '' : ' whitespace-nowrap'}`}>
-                      <DocCellView
-                        wrap={wrapCells}
-                        cell={row.cells[k]}
-                        emphasis={emphasis}
-                        pending={pendingSet.has(`${row.guard.id}:${k}`)}
-                        missing={missingSet.has(k)}
-                        onSubmit={onSubmitRenewal ? () => onSubmitRenewal(row.guard.id, k) : undefined}
-                        extras={copy ? <CopyCellExtras guardId={row.guard.id} docKey={k} copy={copy} /> : undefined}
-                      />
+                <Fragment key={row.guard.id}>
+                  <tr
+                    id={`doc201-g-${row.guard.id}`}
+                    className={row.guard.id === highlightGuardId ? 'bg-blue-50' : undefined}
+                  >
+                    <td className="px-3 py-2.5 align-top">
+                      <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <GuardIdentity row={row} isAdmin={isAdmin} showDetachment={showDetachment}>
+                          {copiesToggle(row.guard.id, panelId)}
+                        </GuardIdentity>
+                        {countChip(row)}
+                      </span>
                     </td>
-                  ))}
-                </tr>
+                    {docKeys.map((k: Doc201GridKey) => (
+                      <td key={k} className={`${docPx} py-2.5 align-top${wrapCells ? '' : ' whitespace-nowrap'}`}>
+                        <DocCellView
+                          wrap={wrapCells}
+                          cell={row.cells[k]}
+                          emphasis={emphasis}
+                          pending={pendingSet.has(`${row.guard.id}:${k}`)}
+                          missing={missingSet.has(k)}
+                          onSubmit={onSubmitRenewal ? () => onSubmitRenewal(row.guard.id, k) : undefined}
+                        />
+                      </td>
+                    ))}
+                  </tr>
+                  {copy && openCopies.has(row.guard.id) && (
+                    <tr>
+                      <td colSpan={docKeys.length + 1} className="px-3 pb-2.5">
+                        <CopiesPanel guardId={row.guard.id} copy={copy} id={panelId} />
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
               )
             })}
           </tbody>
@@ -400,6 +417,7 @@ export default function GuardDocGrid({
       <div className="md:hidden space-y-2">
         {rows.map((row) => {
           const missingSet = new Set(row.missingKeys)
+          const panelId = `doc201-copies-m-${row.guard.id}`
           return (
             <div
               key={row.guard.id}
@@ -407,9 +425,16 @@ export default function GuardDocGrid({
               className={`bg-white border border-gray-200 rounded-lg p-3 ${ring(row.guard.id)}`}
             >
               <div className="flex items-start justify-between gap-2">
-                <GuardIdentity row={row} isAdmin={isAdmin} showDetachment={showDetachment} />
+                <GuardIdentity row={row} isAdmin={isAdmin} showDetachment={showDetachment}>
+                  {copiesToggle(row.guard.id, panelId)}
+                </GuardIdentity>
                 {countChip(row)}
               </div>
+              {copy && openCopies.has(row.guard.id) && (
+                <div className="mt-1.5">
+                  <CopiesPanel guardId={row.guard.id} copy={copy} id={panelId} />
+                </div>
+              )}
               <div className="mt-1.5 divide-y divide-gray-100 border-t border-gray-100">
                 {docKeys.map((k: Doc201GridKey) => (
                   <DocRowMobile
@@ -420,7 +445,6 @@ export default function GuardDocGrid({
                     pending={pendingSet.has(`${row.guard.id}:${k}`)}
                     missing={missingSet.has(k)}
                     onSubmit={onSubmitRenewal ? () => onSubmitRenewal(row.guard.id, k) : undefined}
-                    extras={copy ? <CopyCellExtras guardId={row.guard.id} docKey={k} copy={copy} /> : undefined}
                   />
                 ))}
               </div>

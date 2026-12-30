@@ -27,7 +27,7 @@ const AREAS = [area('a1', 'Lobby', 1), area('a2', 'Parking', 2)]
 const POSTS = [post('p1', 'P1', 'Main Gate', 1), post('p2', 'P2', 'Back Gate', 2)]
 
 const onClose = vi.fn()
-const drawer = () => (
+const drawer = (access: { canEditClients?: boolean; canViewClients?: boolean } = {}) => (
   <ManageAreasDrawer
     open
     onClose={onClose}
@@ -39,7 +39,9 @@ const drawer = () => (
     assignments={[]}
     canEdit
     canEditClients
+    canViewClients
     canEditMasterLists
+    {...access}
   />
 )
 const addAreaInput = () => screen.getByPlaceholderText('+ Add area (e.g. Tower 1)', { exact: false }) as HTMLInputElement
@@ -281,6 +283,19 @@ describe('ManageAreasDrawer posts list', () => {
     // A new tab: the DAR form has no autosave, so a same-tab link would drop unsaved entries.
     expect(link).toHaveAttribute('target', '_blank')
     expect(screen.queryByRole('button', { name: /add post|deactivate/i })).toBeNull()
+  })
+
+  it('an admin who can only view Clients gets the same link, worded as a request', () => {
+    render(drawer({ canEditClients: false, canViewClients: true }))
+    const link = screen.getByRole('link', { name: /Request a post change on the posts page.*opens in a new tab/ })
+    expect(link).toHaveAttribute('href', '/dashboard/admin/clients/detachments/det-1/posts')
+    expect(link).toHaveAttribute('target', '_blank')
+  })
+
+  it('an admin with no Clients access gets a note and no link', () => {
+    render(drawer({ canEditClients: false, canViewClients: false }))
+    expect(screen.getByText('An admin with access to Clients changes posts.')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /posts page/ })).toBeNull()
   })
 })
 

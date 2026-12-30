@@ -40,10 +40,12 @@ export function ManageAreasDrawer(props: {
   areas: AreaRow[];
   posts: ManagePost[];
   assignments: AreaAssignment[];
-  /** Clients-section edit right (classification axis), computed server-side in
-   *  page.tsx. Posts are read-only here; this only decides whether the link to
-   *  the posts page is offered. Defaults to false so a missing prop fails closed. */
+  /** Clients-section edit and view rights (classification axis), computed
+   *  server-side in page.tsx. Posts are read-only here; these only decide the
+   *  link to the posts page: edit changes posts there, view-only files a request
+   *  there. Both default to false so a missing prop fails closed. */
   canEditClients?: boolean;
+  canViewClients?: boolean;
   /** Manhour-section edit right (classification axis), computed server-side in
    *  page.tsx. Gates ONLY the Areas block — its six actions
    *  (lib/detachment-areas/actions.ts) now pair requireSectionEdit('manhour'),
@@ -58,6 +60,7 @@ export function ManageAreasDrawer(props: {
   canEditMasterLists?: boolean;
 }) {
   const canEditClients = props.canEditClients ?? false;
+  const canViewClients = props.canViewClients ?? false;
   const canEdit = props.canEdit ?? false;
   const canEditMasterLists = props.canEditMasterLists ?? false;
   const safeRefresh = useSafeRefresh();
@@ -388,16 +391,17 @@ export function ManageAreasDrawer(props: {
               posts page, where the approval / IDOF check runs. */}
           <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
             <span className="text-sm font-semibold">Posts ({sortedPosts.length} active)</span>
-            {canEditClients ? (
+            {canEditClients || canViewClients ? (
               // New tab: the DAR form behind this drawer has no autosave, so leaving it would drop unsaved entries.
               <a href={`/dashboard/admin/clients/detachments/${props.detachmentId}/posts`}
                 target="_blank" rel="noopener noreferrer"
                 className={cn('text-sm font-medium text-link hover:underline inline-flex items-center', TAP_MD)}>
-                Change posts on the posts page ↗<span className="sr-only"> (opens in a new tab)</span>
+                {canEditClients ? 'Change posts on the posts page ↗' : 'Request a post change on the posts page ↗'}
+                <span className="sr-only"> (opens in a new tab)</span>
               </a>
             ) : (
               <span className="text-xs text-muted-foreground">
-                An admin with Clients edit access changes posts.
+                An admin with access to Clients changes posts.
               </span>
             )}
           </div>

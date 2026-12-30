@@ -72,9 +72,10 @@ export function DARForm(props: {
    *  read-only, and Save draft / Submit / Save as default template / Request
    *  IDOF review / Record relief / photo upload all drop out. */
   canEdit?: boolean;
-  /** Clients-section edit right. ManageAreasDrawer lists posts read-only and
-   *  uses this only to decide whether to link to the posts page. */
+  /** Clients-section edit and view rights. ManageAreasDrawer lists posts
+   *  read-only and uses these only for its link to the posts page. */
   canEditClients?: boolean;
+  canViewClients?: boolean;
   /** Master-lists-section edit right, computed once in page.tsx. Threaded
    *  straight through to ManageAreasDrawer's shift-hours block — nothing in
    *  DARForm itself reads it. */
@@ -404,8 +405,9 @@ export function DARForm(props: {
         <div className="flex items-center gap-2">
           {/* Deliberately NOT gated. The drawer gates each block INSIDE by its
               own key: shift hours via canEditMasterLists, Areas via canEdit
-              ('manhour'); the posts link via canEditClients. It is also a read
-              view of the pool, so the trigger itself must stay reachable. */}
+              ('manhour'); the posts link via canEditClients / canViewClients.
+              It is also a read view of the pool, so the trigger itself must
+              stay reachable. */}
           <button type="button"
             onClick={() => setManageOpen(true)}
             className={cn('px-3 py-1 rounded-md border border-zinc-200 hover:bg-zinc-50 text-zinc-700', TAP_MD)}>
@@ -562,6 +564,7 @@ export function DARForm(props: {
         posts={props.posts}
         assignments={props.assignments}
         canEditClients={canEditClients}
+        canViewClients={props.canViewClients ?? false}
         canEdit={canEdit}
         canEditMasterLists={props.canEditMasterLists ?? false}
       />

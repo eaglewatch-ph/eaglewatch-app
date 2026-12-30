@@ -47,8 +47,10 @@ export default async function DARPage(
   //   'manhour'      — saveDARDraft / submitDAR / amendDAR / recordReliefCoverage /
   //                    requestIdofReview / carryOverFromYesterday / uploadDARPhoto /
   //                    snapshotRosterAsTemplate, all requireSectionEdit('manhour').
-  //   'clients'      — no write here: the drawer lists posts read-only, and this
-  //                    only decides whether it links to the posts page.
+  //   'clients'      — no write here: the drawer lists posts read-only. View and
+  //                    edit together decide its posts-page link: edit gets
+  //                    "Change posts", view-only "Request a post change", neither
+  //                    a note.
   //   'master-lists' — the shift-hours Save buttons inside ManageAreasDrawer
   //                    (saveDutyShift), requireSectionEdit('master-lists').
   // requireAdmin() above means every viewer is an admin, so bare canEditSection
@@ -58,6 +60,7 @@ export default async function DARPage(
   const access = await getAdminAccess();
   const canEdit = canEditSection(access, 'manhour');
   const canEditClients = canEditSection(access, 'clients');
+  const canViewClients = canViewSection(access, 'clients');
   // Bare form (same reasoning as above) — gates ONLY the shift-hours block
   // inside ManageAreasDrawer; saveDutyShift carries requireSectionEdit('master-lists').
   const canEditMasterLists = canEditSection(access, 'master-lists');
@@ -394,6 +397,7 @@ export default async function DARPage(
             poolUpdatedAtAtLoad={poolUpdatedAtAtLoad}
             canEdit={canEdit}
             canEditClients={canEditClients}
+            canViewClients={canViewClients}
             canEditMasterLists={canEditMasterLists}
             areas={(areas ?? []) as any}
             posts={managePosts}

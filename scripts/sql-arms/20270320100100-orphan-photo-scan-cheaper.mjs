@@ -119,8 +119,9 @@ const AFTER_NULL = K('after-null')
 KEPT.push(AFTER_NULL)
 const YOUNG = K('young')
 const NO_SIZE = K('no-size')
-// distinct sizes, above every other object of the fixture: a small limit then has one right answer
-const sized = [...KEPT, ...LISTED].map((n, i) => obj(n, { size: 1000000 + i }))
+// distinct sizes, above every other object of the fixture: a small limit then has one right answer. The kept objects are the largest, so a body that
+// applies its limit before leaving them out comes back short.
+const sized = [...LISTED, ...KEPT].map((n, i) => obj(n, { size: 1000000 + i }))
 const formsCheck = `
 ${OLD_COPY}
 ${insObjs([...sized, obj(YOUNG, { created: "now() - interval '7 days'" }), obj(NO_SIZE, { metadata: `'{}'::jsonb` })])}

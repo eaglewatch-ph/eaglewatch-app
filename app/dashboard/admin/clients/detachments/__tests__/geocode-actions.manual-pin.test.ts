@@ -29,6 +29,8 @@ vi.mock('@/lib/supabase/admin', () => ({
         const result = h.results.shift() ?? { data: [{ id: 'written' }], error: null }
         const chain = {
           eq: (column: string, value: unknown) => { where.push(['eq', column, value]); return chain },
+          gte: (column: string, value: unknown) => { where.push(['gte', column, value]); return chain },
+          lte: (column: string, value: unknown) => { where.push(['lte', column, value]); return chain },
           is: (column: string, value: unknown) => { where.push(['is', column, value]); return chain },
           select: async () => result,
         }
@@ -45,8 +47,9 @@ const OLD = {
   latitude: 14.5, longitude: 121, geocode_source: 'places', geocode_precision: 'rooftop',
   geocoded_at: '2026-01-02T00:00:00+00:00', geocode_stale: true, geocode_query: 'Alpha Mall',
 }
+const near = (column: string, value: number) => [['gte', column, value - 1e-9], ['lte', column, value + 1e-9]]
 const NEW_PIN_HELD = [
-  ['eq', 'id', ID], ['eq', 'latitude', 14.6], ['eq', 'longitude', 121.1],
+  ['eq', 'id', ID], ...near('latitude', 14.6), ...near('longitude', 121.1),
   ['eq', 'geocode_source', 'manual'], ['eq', 'geocode_precision', 'manual'],
 ]
 const NO_ROW = { data: [], error: null }
@@ -85,10 +88,21 @@ describe('manual pin write', () => {
       error: "This site's pin was just changed by someone else. Reload the page and check it before saving.",
     })
     expect(h.updates[0].where).toEqual([
-      ['eq', 'id', ID], ['eq', 'latitude', 14.5], ['eq', 'longitude', 121],
+      ['eq', 'id', ID], ...near('latitude', 14.5), ...near('longitude', 121),
       ['eq', 'geocode_source', 'places'], ['eq', 'geocode_precision', 'rooftop'],
     ])
     expect(h.audit).not.toHaveBeenCalled()
+  })
+
+  it('still matches a stored pin that has more digits than the read returns', async () => {
+    const stored = 14.123456789012345
+    h.before = { ...OLD, latitude: Number(stored.toPrecision(15)) }
+    expect(h.before.latitude).not.toBe(stored)
+    await setDetachmentLocationFromMapsLink(ID, '14.6, 121.1')
+    const [, low, high] = h.updates[0].where
+    expect([low[0], high[0]]).toEqual(['gte', 'lte'])
+    expect(stored).toBeGreaterThanOrEqual(low[2] as number)
+    expect(stored).toBeLessThanOrEqual(high[2] as number)
   })
 
   it('puts the old pin back when its history cannot be written', async () => {

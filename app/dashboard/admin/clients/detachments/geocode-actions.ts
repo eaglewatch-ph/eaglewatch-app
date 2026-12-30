@@ -135,6 +135,9 @@ export type SetLocationResult = { ok: true; precision: 'manual' } | { error: str
 const PIN_FIELDS = ['latitude', 'longitude', 'geocode_source', 'geocode_precision'] as const
 // Everything a pin write sets, so it can be undone.
 const PIN_COLUMNS = [...PIN_FIELDS, 'geocoded_at', 'geocode_stale', 'geocode_query'] as const
+// The API returns a stored coordinate rounded to 15 digits, so `=` on the value it returned can miss the very row it
+// came from. About 0.1 mm on the ground.
+const SAME_COORDINATE = 1e-9
 const PIN_SAVE_FAILED = "Couldn't save the pin — try again."
 const PIN_CHANGED = "This site's pin was just changed by someone else. Reload the page and check it before saving."
 
@@ -158,7 +161,10 @@ async function writeManualPin(
   const updateWhilePinIs = (held: Record<string, unknown>, values: Record<string, unknown>) => {
     let query = admin.from('detachments').update(values as never).eq('id', id)
     for (const field of PIN_FIELDS) {
-      query = held[field] == null ? query.is(field, null) : query.eq(field, held[field] as never)
+      const value = held[field]
+      if (value == null) query = query.is(field, null)
+      else if (typeof value === 'number') query = query.gte(field, value - SAME_COORDINATE).lte(field, value + SAME_COORDINATE)
+      else query = query.eq(field, value as never)
     }
     return query.select('id')
   }

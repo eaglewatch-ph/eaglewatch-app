@@ -1,5 +1,6 @@
 'use server'
 
+import { mediaFolder, mediaOwnerId, parseMediaRef, sameMediaKey, type MediaBucket } from '@/lib/storage/media-ref'
 import { retiredRefMessage } from '@/lib/storage/retired-ref-error'
 import { safeExtension } from '@/lib/storage/safe-extension'
 import { revalidatePath } from 'next/cache'
@@ -166,6 +167,23 @@ function incidentEmailBodyFields(inc: IncidentEmailFields) {
     latitude: inc.latitude,
     longitude: inc.longitude,
   }
+}
+
+const CI_FILE_REFUSED = 'One of the attached files could not be accepted. Remove it, add the photo or video again, then save.'
+
+/** True when a save would add a file reference it may not: a NEW one has to be a stored file of ours, in the column's bucket and
+ *  folder, uploaded by the person saving. A reference to a file already on the row stays, whoever uploaded it. */
+function addsForeignFile(
+  values: readonly (string | null)[], bucket: MediaBucket, folder: string, userId: string, onRow: readonly (string | null)[] = [],
+): boolean {
+  const kept = new Set(onRow.filter((v): v is string => !!v).map((v) => sameMediaKey(v, bucket)))
+  return values.some((value) => {
+    if (!value) return false
+    const ref = parseMediaRef(value, bucket)
+    if (ref && kept.has(`${ref.bucket}/${ref.key}`)) return false
+    if (!ref) return !kept.has(value)
+    return ref.bucket !== bucket || mediaFolder(ref.bucket, ref.key) !== folder || mediaOwnerId(ref.bucket, ref.key) !== userId
+  })
 }
 
 /**
@@ -1076,6 +1094,10 @@ export async function submitSACriticalIncident(
     try { const arr = JSON.parse(videoUrlsJson); if (Array.isArray(arr)) videoUrls = arr.filter((s) => typeof s === 'string') } catch { /* fall through */ }
   }
 
+  if (addsForeignFile(photoUrls, 'photos', 'incidents', user.id)
+    || addsForeignFile([cctvFormUrl], 'photos', 'incidents/cctv', user.id)
+    || addsForeignFile(videoUrls, 'videos', 'incidents/video', user.id)) return { error: CI_FILE_REFUSED }
+
   // Required at filing (spec §8): whole minutes, at least 1. Payroll reads this.
   const timeSpentRaw = ((formData.get('time_spent_mins') as string) ?? '').trim()
   const timeSpentMins =
@@ -1216,6 +1238,10 @@ export async function updateSACriticalIncident(
   if (videoUrlsJson) {
     try { const arr = JSON.parse(videoUrlsJson); if (Array.isArray(arr)) newVideoUrls = arr.filter((s) => typeof s === 'string') } catch { /* fall through */ }
   }
+
+  if (addsForeignFile(newPhotoUrls, 'photos', 'incidents', user.id, ex.photo_urls)
+    || addsForeignFile([cctvFormUrl], 'photos', 'incidents/cctv', user.id, [ex.cctv_form_url])
+    || addsForeignFile(newVideoUrls, 'videos', 'incidents/video', user.id, ex.video_urls ?? [])) return { error: CI_FILE_REFUSED }
 
   const photoUrls = [...ex.photo_urls, ...newPhotoUrls]
   const videoUrls = [...(ex.video_urls ?? []), ...newVideoUrls]

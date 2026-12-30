@@ -178,3 +178,19 @@ describe('submitSACriticalIncident — gate + recorder wiring', () => {
     }
   })
 })
+
+describe('submitSACriticalIncident: the files a filing may name', () => {
+  const SA = '11111111-1111-4111-8111-111111111111'
+  const OTHER = '33333333-3333-4333-8333-333333333333'
+
+  // Failure caught: another person's stored file is named on a new incident and goes out with its email.
+  it('refuses a file uploaded by someone else and inserts nothing; the filer\'s own is inserted', async () => {
+    const { requireUser } = await import('@/lib/auth')
+    vi.mocked(requireUser).mockResolvedValue({ id: SA } as never)
+    const named = (owner: string) => fd({ ...minimalFields, photo_urls: JSON.stringify([`incidents/${owner}/a.jpg`]) })
+    expect(await submitSACriticalIncident({}, named(OTHER))).toEqual({ error: expect.stringContaining('could not be accepted') })
+    expect(insertedPayloads).toEqual([])
+    await expect(submitSACriticalIncident({}, named(SA))).rejects.toMatchObject(REDIRECT)
+    expect(insertedPayloads).toHaveLength(1)
+  })
+})

@@ -75,3 +75,35 @@ describe('updateSACriticalIncident', () => {
     expect(await updateSACriticalIncident('c1', {}, fd(BASE_FORM))).toEqual({ error: 'You do not have permission to edit this incident.' })
   })
 })
+
+const ADMIN = '33333333-3333-4333-8333-333333333333'
+const SA = '11111111-1111-4111-8111-111111111111'
+const PUBLIC = 'https://demo.supabase.co/storage/v1/object/public'
+const onIncident = (photo_urls: string[]) => assertCanEditCi.mockResolvedValue({
+  ok: true, userId: SA, isAdmin: false,
+  row: { submitted_by: SA, assigned_to: null, photo_urls, video_urls: null, cctv_form_url: null, status: 'resolved', narrative_rev: 5 },
+})
+
+describe('updateSACriticalIncident: the files a save may add', () => {
+  // Failure caught: a staff-uploaded file of one client's incident is named on another client's incident and goes out with its email.
+  it.each([
+    ['photo_urls', JSON.stringify([`${PUBLIC}/photos/incidents/${ADMIN}/first-incident.jpg`])],
+    ['cctv_form_url', `incidents/cctv/${ADMIN}/first-incident.pdf`],
+    ['video_urls', JSON.stringify([`/media/videos/incidents/video/${ADMIN}/first-incident.mp4`])],
+    ['photo_urls', JSON.stringify([`incidents/cctv/${SA}/wrong-folder.jpg`])],
+  ])('refuses a new %s reference that is not the saver\'s own upload for that column', async (field, value) => {
+    onIncident([])
+    const r = await updateSACriticalIncident('c2', {}, fd({ ...BASE_FORM, [field]: value }))
+    expect(r.error).toBe('One of the attached files could not be accepted. Remove it, add the photo or video again, then save.')
+    expect(calls).toEqual([])
+  })
+
+  // Failure caught: an edit of a report holding a colleague's photo can no longer be saved.
+  it('keeps a reference already on the row, in any stored form, and takes the saver\'s own new upload', async () => {
+    onIncident([`${PUBLIC}/photos/incidents/${ADMIN}/already-there.jpg`])
+    const added = `${PUBLIC}/photos/incidents/${SA}/new.jpg`
+    const r = await updateSACriticalIncident('c1', {}, fd({ ...BASE_FORM, photo_urls: JSON.stringify([`/media/photos/incidents/${ADMIN}/already-there.jpg`, added]) }))
+    expect(r).toMatchObject({ success: true })
+    expect(calls[0].patch.photo_urls).toContain(added)
+  })
+})

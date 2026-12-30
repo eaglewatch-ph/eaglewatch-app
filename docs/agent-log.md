@@ -337,3 +337,4 @@ full record.
 - 2026-12-30 · #615 · Movement form fits a phone; a reduced night post leaves To fix at once (#606, #604) · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 643 runs (255 high)
 - 2026-12-30 · #571 · DAR posts page: setup checklist, one Hours column, bulk actions and one-click Apply for admins · risk high · rounds 4 · arbiter 3 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 647 runs (258 high)
 - 2026-12-30 · #587 · Nudges that sent nothing now say so; one guard with no shift no longer hides a gap on both DMC shifts · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 647 runs (258 high)
+- 2026-12-30 · #605 · 7th-day duty: dashboard warning, phone layout, sites without relievers (#590, #591, #592) · risk high · rounds 3 · arbiter 3 (fix-verify 2, opus 2) · awaiting-owner-merge · Codex 7d: 650 runs (260 high)

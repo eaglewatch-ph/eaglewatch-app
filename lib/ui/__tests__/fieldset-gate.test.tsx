@@ -133,7 +133,7 @@ describe('UnlinkedSlotsSection (Master Lists > Stores)', () => {
 describe('write popovers opened by a clickable cell', () => {
   const slot = (
     <GuardSlotCell detachmentId="d1" slotNumber={1} guardName="Juan" guardPhone={null}
-      employeeId={null} isReliever={false} guardOptions={[]} mode="tile" />
+      employeeId={null} isReliever={false} guardOptions={[]} mode="tile" canEdit canMoveToReliever />
   )
 
   it('GuardSlotCell: does not open its editor inside a disabled fieldset', () => {

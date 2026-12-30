@@ -55,6 +55,7 @@ export default function ChasePackButton({
   disabled = false,
   className,
   busyHint,
+  noun = 'pack',
   onBusyChange,
 }: {
   href: string
@@ -73,8 +74,10 @@ export default function ChasePackButton({
   disabled?: boolean
   /** Replaces the default outlined look (the selection bar styles it for its own background). */
   className?: string
-  /** Replaces the "about a minute" wait note, for a smaller pack. */
+  /** Replaces the "about a minute" wait note (and the tooltip while busy), for a smaller pack. */
   busyHint?: string
+  /** What the messages call the file: "The pack could not be generated". */
+  noun?: string
   /** Called with true while a render is in flight and false when it ends or this button unmounts - a host that can close (a menu) uses it to
    *  keep a stray click from dropping a minute-long render. */
   onBusyChange?: (busy: boolean) => void
@@ -119,7 +122,7 @@ export default function ChasePackButton({
         setError(
           res.ok
             ? 'Your session expired. Reload the page, sign in again, then retry.'
-            : 'The pack could not be generated. Try again — if it keeps failing, contact the administrator.',
+            : `The ${noun} could not be generated. Try again — if it keeps failing, contact the administrator.`,
         )
         return
       }
@@ -136,12 +139,12 @@ export default function ChasePackButton({
     } catch (err) {
       if ((err as Error | undefined)?.name === 'AbortError') return
       // signed-out-ok: a plain fetch of a route, no server action: an expired session is the redirect-to-login branch above, a throw here is a network drop
-      setError('The pack could not be downloaded. Check your connection and try again.')
+      setError(`The ${noun} could not be downloaded. Check your connection and try again.`)
     } finally {
       abortRef.current = null
       setBusy(false)
     }
-  }, [busy, href, fallbackFilename, kind])
+  }, [busy, href, fallbackFilename, kind, noun])
 
   return (
     <>
@@ -151,7 +154,7 @@ export default function ChasePackButton({
         disabled={busy || disabled}
         aria-busy={busy}
         aria-describedby={describedBy}
-        title={busy ? 'Generating the pack — this takes about a minute' : title}
+        title={busy ? busyHint ?? `Generating the ${noun} — this takes about a minute` : title}
         className={cn(
           TAP_MD,
           className ?? 'inline-flex items-center gap-1.5 rounded-md border border-gray-300 px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50',

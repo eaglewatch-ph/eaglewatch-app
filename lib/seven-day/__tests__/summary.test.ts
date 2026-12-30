@@ -2,7 +2,8 @@
 // streaks folded into one, a two-site case missing from one site, decision shares that do not add up, void days counted, and a month-end streak
 // counted with the other month's days.
 import { describe, expect, it } from 'vitest'
-import { buildSummaryCases, shareText, summarizeSevenDay, summaryMonths, type SummaryDuty, type SummaryRef } from '../summary'
+import { buildSummaryCases, compareSevenDay, comparisonNotes, shareText, summarizeSevenDay, summaryMonths, type SummaryDuty, type SummaryRef } from '../summary'
+import { buildSevenDaySummaryWorkbook } from '../summary-xlsx'
 
 let n = 0
 const duty = (over: Partial<SummaryDuty> = {}): SummaryDuty => ({
@@ -63,6 +64,44 @@ describe('7th-day monthly summary counting', () => {
   it('offers the months from the floor to the current one across a year end, and only the current one without a floor', () => {
     expect(summaryMonths('2026-12-03', '2027-02-15')).toEqual(['2027-02', '2027-01', '2026-12'])
     expect(summaryMonths(null, '2027-02-15')).toEqual(['2027-02'])
+  })
+
+  // Failures caught: a site that went quiet drops off the list; rows matched on the name, so a renamed site reads as one gone and one new;
+  // a site with one "no reliever" case the month before shown as 0 because the list itself starts at two.
+  it('compares by key with the month before, keeping a site with none now and counting one earlier "no reliever" case', () => {
+    const month = (duties: SummaryDuty[]) => summarizeSevenDay(buildSummaryCases(duties, sas))
+    const short = (guardId: string, over: Partial<SummaryDuty> = {}) => duty({ guardId, reason: 'no_reliever', ...over })
+    const now = month([short('g1'), short('g2')])
+    const before = month([
+      short('g1', { siteName: 'Store One (old name)' }), duty({ guardId: 'g2', reason: 'emergency' }),
+      duty({ guardId: 'g3', siteId: 's2', siteName: 'Store Two' }),
+    ])
+    const c = compareSevenDay(now, before)
+    expect(c.site.map((b) => [b.label, b.cases.length, b.previous])).toEqual([['Store One', 2, 2], ['Store Two', 0, 1]])
+    expect(c.relievers.map((b) => [b.key, b.previous])).toEqual([['s1', 1]])
+  })
+
+  // Failure caught: in the first month after counting started, the month before is called whole and then called incomplete.
+  it('says neither month is complete when the current month is compared with the part-month counting started in', () => {
+    expect(comparisonNotes({
+      month: '2027-01', currentMonth: '2027-01', floor: '2026-12-03', previous: { state: 'loaded', month: '2026-12', cases: [] },
+    })).toEqual(['January 2027 is not over yet, and counting started on December 3, 2026, so neither month is complete.'])
+  })
+
+  // Failure caught: a site name that Excel runs as a formula when the download is opened.
+  it('writes a site name starting with "=" into the Excel file as text, on both sheets', () => {
+    const name = '=HYPERLINK("http://example.invalid","Store")'
+    const book = buildSevenDaySummaryWorkbook({
+      clientKind: 'mcdonalds', month: '2027-01', currentMonth: '2027-02', floor: null, previous: { state: 'none' },
+      cases: buildSummaryCases([duty({ siteName: name })], sas),
+    })
+    const texts = (sheet: string) => {
+      const out: string[] = []
+      book.getWorksheet(sheet)!.eachRow((row) => row.eachCell((cell) => { if (String(cell.value).includes('HYPERLINK')) out.push(String(cell.value)) }))
+      return out
+    }
+    expect(texts('Summary')).toEqual([`'${name}`])
+    expect(texts('Cases')).toEqual([`'${name}`])
   })
 
   it('never shows a real share as 0%', () => {

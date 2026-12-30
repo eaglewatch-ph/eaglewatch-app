@@ -133,6 +133,23 @@ export function refresherColumnsFor(o: RefresherColumnOpts): RTColumn<RefresherD
       render: (r) => <span className="break-words">{r.moduleTitle}</span>,
       cardRender: (r) => `${r.moduleTitle} · next due ${formatTimestampDatePHT(r.dueAt)}${cadenceNote(r) ? ` (${cadenceNote(r)})` : ''}`,
     },
+    // What is due and by how much comes before the site details: it must show on a laptop without scrolling sideways.
+    {
+      id: 'due', ...sortHead('Next due', 'dueAt', o), cardLabel: '', // on the phone it sits in the fact line
+      render: (r) => (
+        <div>
+          {date(r.dueAt)}
+          {cadenceNote(r) && <div className="text-xs text-muted-foreground">{cadenceNote(r)}</div>}
+        </div>
+      ),
+    },
+    {
+      id: 'overdue_by', label: 'Overdue by',
+      render: (r) => {
+        const days = daysOverdue(r.dueAt, o.today)
+        return days === null ? <span className="text-muted-foreground">—</span> : <span className="whitespace-nowrap tabular-nums">{days} {days === 1 ? 'day' : 'days'}</span>
+      },
+    },
     ...(office
       ? [{ id: 'position', label: 'Position', render: (r: RefresherDueRow) => text(r.position) }]
       : [
@@ -149,22 +166,6 @@ export function refresherColumnsFor(o: RefresherColumnOpts): RTColumn<RefresherD
       id: 'completed', ...sortHead('Last certified', 'completedAt', o),
       render: (r) => date(r.completedAt),
       cardRender: (r) => (canNudgeRow(r, o) ? <span className="inline-flex flex-wrap items-center gap-2">{date(r.completedAt)}{certificate(r)}</span> : date(r.completedAt)),
-    },
-    {
-      id: 'due', ...sortHead('Next due', 'dueAt', o), cardLabel: '', // on the phone it sits in the fact line
-      render: (r) => (
-        <div>
-          {date(r.dueAt)}
-          {cadenceNote(r) && <div className="text-xs text-muted-foreground">{cadenceNote(r)}</div>}
-        </div>
-      ),
-    },
-    {
-      id: 'overdue_by', label: 'Overdue by',
-      render: (r) => {
-        const days = daysOverdue(r.dueAt, o.today)
-        return days === null ? <span className="text-muted-foreground">—</span> : <span className="whitespace-nowrap tabular-nums">{days} {days === 1 ? 'day' : 'days'}</span>
-      },
     },
     // Card-only: on the table the state chip sits in the pinned last cell.
     { id: 'state_chip', label: 'State', card: 'chip', tableHidden: true, render: (r) => <StatePill state={r.recertState} /> },

@@ -82,7 +82,7 @@ export function OverdueAgingBar({ aging, overdue, audience = 'guards', filters }
           <div className="mt-2 flex h-6 overflow-hidden rounded-lg bg-muted" role="img" aria-label={bands.map((b) => `${b.n} at ${b.label}`).join(', ')}>
             {bands.map((b) => (b.n === 0 ? null : <div key={b.age} className={b.fill} style={{ width: `${pct1(b.n, overdue)}%` }} />))}
           </div>
-          <div className="mt-3 flex flex-wrap gap-2">
+          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2">
             {bands.map((b) => (
               <Link key={b.age} href={refreshersHref({ age: b.age }, audience, filters)} className={cn(TAP_MD, 'inline-flex items-center gap-2 text-sm text-link hover:underline')}>
                 {swatch(b.fill)}

@@ -247,13 +247,16 @@ export default function RefresherLensClient(props: Props) {
         title="Training refreshers"
         caption={office ? 'Admins and managers' : 'Modules that must be passed again on a schedule'}
         action={listShown && canNudge && overdueIds.length > 0 ? (
-          <BulkNudgeButton
-            guardCount={overdueIds.length}
-            scopeKey={`${overdueModule ?? ''}|${[...overdueIds].sort().join(',')}`}
-            label={`Nudge all overdue (${overdueIds.length})`}
-            title="Send one notification per detachment covering every overdue guard currently matching these filters"
-            run={() => bulkNudgeTrainingSupervisors(overdueIds, { kind: 'refresher' as const, moduleTitle: overdueModule })}
-          />
+          // The heading resets its actions' height, so the button's own is set here.
+          <div className="[&>button]:w-full md:[&>button]:min-h-9 md:[&>button]:w-auto">
+            <BulkNudgeButton
+              guardCount={overdueIds.length}
+              scopeKey={`${overdueModule ?? ''}|${[...overdueIds].sort().join(',')}`}
+              label={`Nudge all overdue (${overdueIds.length})`}
+              title="Send one notification per detachment covering every overdue guard currently matching these filters"
+              run={() => bulkNudgeTrainingSupervisors(overdueIds, { kind: 'refresher' as const, moduleTitle: overdueModule })}
+            />
+          </div>
         ) : undefined}
         secondary={listShown ? (
           <>
@@ -297,11 +300,11 @@ export default function RefresherLensClient(props: Props) {
           />
           <FilterRow
             searchValue={q}
-            searchPlaceholder="Search guard or code…"
+            searchPlaceholder={office ? 'Search name…' : 'Search guard or code…'}
             onSearchCommit={(v) => setQ(v.trim())}
             searchResetRef={searchReset}
-            detachmentId={props.initialDetachment}
-            onDetachmentCommit={pushDetachment}
+            detachmentId={office ? undefined : props.initialDetachment}
+            onDetachmentCommit={office ? undefined : pushDetachment}
           >
             {/* With one track there is no choice and no control. */}
             {tracks.length > 1 && (
@@ -316,10 +319,13 @@ export default function RefresherLensClient(props: Props) {
                 {modules.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
               </select>
             )}
-            <select value={clientId ?? ''} onChange={(e) => setParam('client', e.currentTarget.value || null)} aria-label="Filter by client" className={selectClass}>
-              <option value="">All clients</option>
-              {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
+            {/* An office record has no site, so no client either. */}
+            {!office && (
+              <select value={clientId ?? ''} onChange={(e) => setParam('client', e.currentTarget.value || null)} aria-label="Filter by client" className={selectClass}>
+                <option value="">All clients</option>
+                {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            )}
             <select value={age?.id ?? ''} onChange={(e) => setParam('age', e.currentTarget.value || null)} aria-label="Filter by overdue age" className={selectClass}>
               <option value="">All overdue ages</option>
               {AGE_BUCKETS.map((b) => <option key={b.id} value={b.id}>Overdue {b.label}</option>)}

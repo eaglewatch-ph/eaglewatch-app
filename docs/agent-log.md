@@ -386,3 +386,4 @@ full record.
 - 2026-12-30 · #692 · Client requirements, part 1: one set of requirements per client that detachments can follow · risk high · rounds 3 · arbiter 3 · blocked · Codex 7d: 621 runs (244 high)
 - 2026-12-30 · #695 · Photos and videos: one stored form for their links · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · blocked · Codex 7d: 621 runs (244 high)
 - 2026-12-30 · #707 · Database checks no longer go red on the last day of a month (#701) · risk low · rounds 1 · arbiter 0 · merged · Codex 7d: 637 runs (251 high)
+- 2026-12-30 · #697 · Geocoding: find any active site and move its map pin · risk medium · rounds 3 · arbiter 1 · merged · Codex 7d: 637 runs (251 high)

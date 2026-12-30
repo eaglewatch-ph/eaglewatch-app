@@ -276,8 +276,10 @@ describe('ManageAreasDrawer posts list', () => {
   it('shows the post and the link to the posts page, and offers no Add or Deactivate control', () => {
     render(drawer())
     expect(screen.getByText('Back Gate')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Change posts on the posts page' }))
-      .toHaveAttribute('href', '/dashboard/admin/clients/detachments/det-1/posts')
+    const link = screen.getByRole('link', { name: /Change posts on the posts page/ })
+    expect(link).toHaveAttribute('href', '/dashboard/admin/clients/detachments/det-1/posts')
+    // A new tab: the DAR form has no autosave, so a same-tab link would drop unsaved entries.
+    expect(link).toHaveAttribute('target', '_blank')
     expect(screen.queryByRole('button', { name: /add post|deactivate/i })).toBeNull()
   })
 })

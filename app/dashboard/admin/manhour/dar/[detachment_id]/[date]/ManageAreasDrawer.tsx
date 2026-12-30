@@ -389,9 +389,11 @@ export function ManageAreasDrawer(props: {
           <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
             <span className="text-sm font-semibold">Posts ({sortedPosts.length} active)</span>
             {canEditClients ? (
+              // New tab: the DAR form behind this drawer has no autosave, so leaving it would drop unsaved entries.
               <a href={`/dashboard/admin/clients/detachments/${props.detachmentId}/posts`}
+                target="_blank" rel="noopener noreferrer"
                 className={cn('text-sm font-medium text-link hover:underline inline-flex items-center', TAP_MD)}>
-                Change posts on the posts page
+                Change posts on the posts page ↗<span className="sr-only"> (opens in a new tab)</span>
               </a>
             ) : (
               <span className="text-xs text-muted-foreground">

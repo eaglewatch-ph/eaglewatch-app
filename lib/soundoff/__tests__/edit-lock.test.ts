@@ -637,7 +637,8 @@ describe('backfillEndStamp', () => {
     expect(stamp([NIGHT], 0)).toBe('2026-09-10T11:01:00.000000Z')
   })
 
-  it('closes a Start stamped at exactly noon instead of tying with it', () => {
-    expect(stamp([row('s1', 'start', NOON)], 8)).toBe('2026-09-10T12:00:00.000000Z') // 20:00 PHT
+  // Noon + hours would be a believable clock time and could mark an ordinary staff-filed day shift as an extension.
+  it('closes a Start stamped at exactly noon (no recorded time) a minute later, never at noon + hours', () => {
+    expect(stamp([row('s1', 'start', NOON)], 8)).toBe('2026-09-10T04:01:00.000000Z') // 12:01 PHT
   })
 })

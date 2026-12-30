@@ -52,6 +52,8 @@ const NEW_PIN_HELD = [
   ['eq', 'id', ID], ...near('latitude', 14.6), ...near('longitude', 121.1),
   ['eq', 'geocode_source', 'manual'], ['eq', 'geocode_precision', 'manual'],
 ]
+// The put-back also names this save's own write time, so a later save of the same pin is left alone.
+const newPinStillHeld = () => [...NEW_PIN_HELD, ['eq', 'geocoded_at', (h.updates[0].values as { geocoded_at: string }).geocoded_at]]
 const NO_ROW = { data: [], error: null }
 
 beforeEach(() => {
@@ -117,7 +119,7 @@ describe('manual pin write', () => {
       ['eq', 'id', ID], ['is', 'latitude', null], ['is', 'longitude', null],
       ['is', 'geocode_source', null], ['is', 'geocode_precision', null],
     ])
-    expect(h.updates[1]).toEqual({ values: h.before, where: NEW_PIN_HELD })
+    expect(h.updates[1]).toEqual({ values: h.before, where: newPinStillHeld() })
   })
 
   it('gives the previous coordinates when the history and the restore both fail', async () => {
@@ -127,7 +129,7 @@ describe('manual pin write', () => {
     expect(await setDetachmentLocationFromMapsLink(ID, '14.6, 121.1')).toEqual({
       error: 'The new pin was saved but its history was not. The previous pin was 14.5, 121 — note it down.',
     })
-    expect(h.updates[1]).toEqual({ values: OLD, where: NEW_PIN_HELD })
+    expect(h.updates[1]).toEqual({ values: OLD, where: newPinStillHeld() })
     expect(log).toHaveBeenCalledWith('[geocode] pin saved without history, old pin not restored', { id: ID })
     log.mockRestore()
   })

@@ -166,15 +166,16 @@ async function writeManualPin(
       else if (typeof value === 'number') query = query.gte(field, value - SAME_COORDINATE).lte(field, value + SAME_COORDINATE)
       else query = query.eq(field, value as never)
     }
-    return query.select('id')
+    return query
   }
 
   const pin = { latitude: lat, longitude: lng, geocode_source: 'manual', geocode_precision: 'manual' }
+  const savedAt = new Date().toISOString()
   const { data: written, error } = await updateWhilePinIs(before, {
     ...pin,
-    geocoded_at: new Date().toISOString(), geocode_stale: false,
+    geocoded_at: savedAt, geocode_stale: false,
     geocode_query: null,
-  })
+  }).select('id')
   if (error) {
     console.error('[geocode] pin write failed', { id, error })
     return { error: PIN_SAVE_FAILED }
@@ -192,7 +193,8 @@ async function writeManualPin(
   if (logged) return {}
 
   // The history entry is the only record of the old pin: without it, put the pin back.
-  const { data: restored, error: restoreError } = await updateWhilePinIs(pin, before)
+  // `geocoded_at` keeps this from undoing someone else's later save of the same pin.
+  const { data: restored, error: restoreError } = await updateWhilePinIs(pin, before).eq('geocoded_at', savedAt).select('id')
   if (restoreError || !restored?.length) {
     console.error('[geocode] pin saved without history, old pin not restored', { id })
     const previous = before.latitude == null || before.longitude == null

@@ -25,7 +25,7 @@ import {
   planBulkInvite, filterBulkCandidates, chunkTargets,
   BULK_INVITE_MAX_PER_CALL, INVITE_DISCIPLINE_STATUSES, NO_CLIENT,
   BULK_INVITE_COHORTS, BULK_INVITE_COHORT_LABELS, BULK_INVITE_COHORT_DEFAULT,
-  isBulkInviteCohort, OPEN_BULK_INVITE_EVENT,
+  isBulkInviteCohort, OPEN_BULK_INVITE_EVENT, ADMIN_LINK_NOTE,
   type BulkCandidate, type BulkSelection, type BulkInviteCohort,
 } from '@/lib/training/bulk-invite'
 import type { BulkInviteCandidateResult } from '@/lib/training/bulk-invite-candidates'
@@ -58,6 +58,9 @@ const OUTCOME_CHIPS: Record<Outcome, { word: string } & Pick<StatusChipProps, 't
   'not confirmed': { word: 'Not confirmed', tone: 'warning', icon: 'attention' },
   'not sent': { word: 'Not sent', tone: 'warning', icon: 'waiting' },
 }
+
+const adminLinkText = (n: number) =>
+  `${n} of these ${n === 1 ? 'is a supervisor or SA' : 'are supervisors or SAs'}: an admin still has to link ${n === 1 ? 'that login' : 'those logins'} in Manage Users after they sign up.`
 
 const unanswered = (targets: Target[], outcome: 'not confirmed' | 'not sent'): ResultRow[] =>
   targets.map((t) => ({ employeeId: t.employeeId, email: t.email, ok: false, outcome }))
@@ -129,6 +132,10 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
   // Selection spans ALL candidates (it survives filter changes); the plan is
   // computed over the full set so "Send N" always means every ticked guard.
   const plan = useMemo(() => planBulkInvite(candidates, sel), [candidates, sel])
+  const adminLinkIds = useMemo(
+    () => new Set(candidates.filter((c) => c.adminLink).map((c) => c.employeeId)),
+    [candidates],
+  )
   const selectedCount = useMemo(
     () => Object.values(sel).filter((s) => s.selected).length,
     [sel],
@@ -400,6 +407,9 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
     notConfirmedCount > 0 ? `${notConfirmedCount} not confirmed` : '',
     notSentCount > 0 ? `${notSentCount} not sent` : '',
   ].filter(Boolean).join(' · ')
+  // Guards are linked when they open the invite; a supervisor or SA waits for an admin, so the sender is told.
+  const plannedAdminLinks = plan.valid.filter((v) => adminLinkIds.has(v.employeeId)).length
+  const sentAdminLinks = results.filter((r) => r.outcome === 'sent' && adminLinkIds.has(r.employeeId)).length
   const shownResults = failedOnly ? results.filter((r) => r.outcome === 'failed') : results
   const checkLabel = cn('flex items-center gap-2 text-xs text-muted-foreground', TAP_MD)
   const checkCell = cn(TAP_ICON_MD, 'inline-flex items-center justify-center gap-2')
@@ -456,6 +466,9 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
                     <Button type="button" size="sm" variant="outline" className={cn(TAP_MD)} onClick={downloadCsv}>Download CSV</Button>
                   )}
                 </div>
+                {sentAdminLinks > 0 && (
+                  <p className="w-full text-xs text-warning-fg">{adminLinkText(sentAdminLinks)}</p>
+                )}
                 {notConfirmedCount > 0 && (
                   <p className="w-full text-xs text-muted-foreground">
                     Not confirmed means the invite may have gone out. Close this box to reload the list.
@@ -620,6 +633,7 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
                                   </StatusChip>
                                 )}
                               </div>
+                              {c.adminLink && <div className="text-xs text-warning-fg">{ADMIN_LINK_NOTE}</div>}
                             </td>
                             <td className="min-w-0 break-words text-xs text-muted-foreground md:py-1.5 md:pr-3 md:align-top">
                               <span className="md:hidden">Client: </span>{c.clientName ?? '—'}
@@ -670,6 +684,9 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
           )}
 
           <DialogFooter className="flex-row flex-wrap items-center justify-end border-t px-4 py-3">
+            {phase === 'pick' && plannedAdminLinks > 0 && (
+              <p className="w-full text-xs text-warning-fg">{adminLinkText(plannedAdminLinks)}</p>
+            )}
             <span className="mr-auto text-xs text-muted-foreground">
               {phase === 'pick'
                 ? `${plan.valid.length} ready${plan.invalid.length ? ` · ${plan.invalid.length} need a valid email` : ''}`

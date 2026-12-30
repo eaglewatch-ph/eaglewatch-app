@@ -13,6 +13,7 @@ const cand = (over: Partial<BulkCandidate> & { employeeId: string }): BulkCandid
   clientName: null,
   positions: [],
   trackNames: [],
+  adminLink: false,
   ...over,
 })
 

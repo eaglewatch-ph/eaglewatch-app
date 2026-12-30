@@ -55,6 +55,15 @@ export type BulkInviteCounts = Record<BulkInviteCohort, number>
  *  The event skips straight to that one fetch. */
 export const OPEN_BULK_INVITE_EVENT = 'training:open-bulk-invite'
 
+/** The invite's database function (link_profile_via_training_invite) links a guard at once, and leaves a
+ *  supervisor or SA record for an admin: the login exists, but it waits in Manage Users. */
+export function needsAdminLink(employeeType: string | null | undefined): boolean {
+  return employeeType === 'sa' || employeeType === 'supervisor'
+}
+
+/** Said next to such a person before anything is sent. */
+export const ADMIN_LINK_NOTE = 'Link in Manage Users after they sign up'
+
 export interface BulkCandidate {
   employeeId: string
   fullName: string
@@ -68,6 +77,8 @@ export interface BulkCandidate {
   positions: string[]
   /** names of the non-default curricula targeting them; empty for default-only */
   trackNames: string[]
+  /** supervisor / SA: an admin still has to link the login after sign-up */
+  adminLink: boolean
 }
 
 export interface BulkSelection {

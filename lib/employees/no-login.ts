@@ -1,6 +1,6 @@
 // Pure, client-safe rules of the "Employees with no login" list: who is on it, what is said about each
 // person, the URL filters, and who a "Send invites" click really e-mails. The reads are in the page's data.ts.
-import { INVITE_DISCIPLINE_STATUSES, inviteEmailProblem } from '@/lib/training/bulk-invite'
+import { ADMIN_LINK_NOTE, INVITE_DISCIPLINE_STATUSES, inviteEmailProblem, needsAdminLink } from '@/lib/training/bulk-invite'
 import type { EmployeeType } from '@/types/master-lists'
 
 /** No primary login and no additional one. `linked_user_ids` can be NULL, `{}` or hold NULL elements. */
@@ -56,7 +56,7 @@ export function emailText(email: string | null): string {
  *  (link_profile_via_training_invite) leaves SA and supervisor records for an admin and refuses placeholder rows. */
 export function inviteBlock(row: Pick<NoLoginRow, 'type' | 'isPlaceholder'>): string | null {
   if (row.isPlaceholder) return 'Placeholder record, cannot be invited'
-  if (row.type === 'sa' || row.type === 'supervisor') return 'Link in Manage Users after they sign up'
+  if (needsAdminLink(row.type)) return ADMIN_LINK_NOTE
   return null
 }
 

@@ -221,6 +221,28 @@ describe('DtrPivotTable supervisors view: filled rows', () => {
     expect(screen.getByText('2 present of 5 authorized on DS, short 3, 2 present with no shift chosen: Sample, Guard X; Sample, Guard Y')).toBeTruthy()
   })
 
+  /** D1: DS 2 of 3 and NS 1 of 2, plus one present guard with no shift chosen. */
+  const shortOnBoth = (nsFinished: boolean) => viewProps({
+    guards: [...props.detachmentBlocks[0].guards, noShift('x', 'Sample, Guard X')],
+    authByDate: { [D1]: { ds: 3, ns: 2 } },
+    filled: { hasAuthorization: true, finished: { [D1]: { ds: true, ns: nsFinished } } },
+  })
+
+  // Failure: one guard with no shift chosen excusing the gap on BOTH shifts, so a site one guard short reads grey twice.
+  it('is short on both shifts when the two gaps together are bigger than the guards with no shift chosen', () => {
+    renderIt(shortOnBoth(true))
+    expect(fills('Filled DS')[0]).toEqual(['short', '2/3'])
+    expect(fills('Filled NS')[0]).toEqual(['short', '1/2'])
+    expect(screen.getByText('2 present of 3 authorized on DS, at least 1 short across day and night, 1 present with no shift chosen: Sample, Guard X')).toBeTruthy()
+    expect(screen.getByText('1 present of 2 authorized on NS, at least 1 short across day and night, 1 present with no shift chosen: Sample, Guard X')).toBeTruthy()
+  })
+
+  // Failure: a red day shift for a night gap that may still fill, because the night shift has not finished.
+  it('does not add the gap of a shift that has not finished', () => {
+    renderIt(shortOnBoth(false))
+    expect(fills('Filled DS')[0]).toEqual(['neutral', '2/3'])
+  })
+
   // Failure: a red "short" on a DAR-owned date whose duty cells do not exist yet because its DAR is not submitted.
   it('stays grey on an owned date whose DAR is not submitted, and says so', () => {
     renderIt(viewProps({

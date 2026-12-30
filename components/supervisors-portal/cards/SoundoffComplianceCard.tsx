@@ -1,5 +1,6 @@
 import { CardShell } from '@/components/dashboard/CardShell'
 import { getSoundoffComplianceForDetachments } from '@/lib/dashboard/role-home/fetchers/soundoff-compliance'
+import { portalScopeHref } from '@/components/nav/portal-nav-config'
 import type { RoleHomeContext } from '@/lib/dashboard/role-home/types'
 
 export default async function SoundoffComplianceCard({ ctx }: { ctx: RoleHomeContext }) {
@@ -12,7 +13,7 @@ export default async function SoundoffComplianceCard({ ctx }: { ctx: RoleHomeCon
       subtitle="avg compliance"
       heroNum={avgPct === null ? '—' : `${avgPct}%`}
       severity={avgPct !== null && avgPct < 70 ? 'warn' : 'ok'}
-      viewAllHref="/dashboard/supervisors-portal/daily-reports"
+      viewAllHref={portalScopeHref('/dashboard/supervisors-portal/daily-reports', ctx.portalScope ?? {})}
     >
       <p className="text-sm text-slate-600">{participating} site{participating === 1 ? '' : 's'} · {sitesBelowBar} below 70%</p>
     </CardShell>

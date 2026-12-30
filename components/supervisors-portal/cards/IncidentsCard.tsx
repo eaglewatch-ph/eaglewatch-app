@@ -1,6 +1,7 @@
 import { CardShell } from '@/components/dashboard/CardShell'
 import { CardItemList } from '@/components/dashboard/CardItemList'
 import { getRecentIncidentsForDetachments } from '@/lib/dashboard/role-home/fetchers/incidents'
+import { portalScopeHref } from '@/components/nav/portal-nav-config'
 import type { RoleHomeContext } from '@/lib/dashboard/role-home/types'
 
 const fmt = (d: string): string =>
@@ -15,7 +16,7 @@ export default async function IncidentsCard({ ctx }: { ctx: RoleHomeContext }) {
   return (
     <CardShell cardKey="sup-incidents" title="Recent Incidents" subtitle="last 7 days"
       heroNum={incidents.length} severity="warn"
-      viewAllHref="/dashboard/supervisors-portal/daily-reports">
+      viewAllHref={portalScopeHref('/dashboard/supervisors-portal/daily-reports', ctx.portalScope ?? {})}>
       <CardItemList items={items} maxVisible={5} />
     </CardShell>
   )

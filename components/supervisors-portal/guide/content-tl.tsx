@@ -771,7 +771,7 @@ export const TL_SECTIONS: GuideSection[] = [
           dapat off duty.
         </p>
         <p>
-          Nasa <strong>Expiring Docs</strong> ang listahan, sa 201 Files page:
+          Nasa <strong>201 Files</strong> page ang listahan:
           i-tap ang <strong>Licences</strong> pill (ang iba pang pill ay
           Expiring (30 days), Expired, Newly Renewed at Pending verification).
           Mga guard mo lang ang makikita. May <strong>Last notice</strong> na
@@ -785,7 +785,7 @@ export const TL_SECTIONS: GuideSection[] = [
         </p>
         <Fig src="licences.png"
           alt="Ang Licences list na may expired na guard, renewal in review at mga licence na malapit nang mag-expire"
-          caption="Expiring Docs → Licences: ang pulang Expired tag, ang Renewal in review tag at ang petsa ng licence ng bawat guard." />
+          caption="201 Files → Licences: ang pulang Expired tag, ang Renewal in review tag at ang petsa ng licence ng bawat guard." />
         <Fig src="licences-detail.png"
           alt="Malapitang tingin sa mga column ng licence expiry, renewal, last notice at flags ng Licences list"
           caption="Malapitang tingin sa parehong listahan, para sa maliit na screen: ang petsa ng licence, Renewal in review, Last notice at ang pulang Expired tag, bawat hilera." />

@@ -742,8 +742,7 @@ export const EN_SECTIONS: GuideSection[] = [
           same reminder. A guard with an expired licence should be off duty.
         </p>
         <p>
-          The list lives under <strong>Expiring Docs</strong> in the 201 Files
-          page: tap the <strong>Licences</strong> pill (the other pills are
+          The list is on the <strong>201 Files</strong> page: tap the <strong>Licences</strong> pill (the other pills are
           Expiring (30 days), Expired, Newly Renewed and Pending verification).
           It shows your guards only. Each row has a{' '}
           <strong>Last notice</strong> column — the date the guard was last told,
@@ -755,7 +754,7 @@ export const EN_SECTIONS: GuideSection[] = [
         </p>
         <Fig src="licences.png"
           alt="The Licences list with an expired guard, a renewal in review and licences expiring soon"
-          caption="Expiring Docs → Licences: the red Expired tag, the Renewal in review tag and each guard's licence date." />
+          caption="201 Files → Licences: the red Expired tag, the Renewal in review tag and each guard's licence date." />
         <Fig src="licences-detail.png"
           alt="Close-up of the licence expiry, renewal, last notice and flags columns of the Licences list"
           caption="Close-up of the same list, for a small screen: licence date, Renewal in review, Last notice and the red Expired tag, row by row." />

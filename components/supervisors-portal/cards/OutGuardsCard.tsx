@@ -1,5 +1,6 @@
 import { CardShell } from '@/components/dashboard/CardShell'
 import { getOutGuardsForDetachments } from '@/lib/dashboard/role-home/fetchers/out-guards'
+import { portalScopeHref } from '@/components/nav/portal-nav-config'
 import type { RoleHomeContext } from '@/lib/dashboard/role-home/types'
 
 export default async function OutGuardsCard({ ctx }: { ctx: RoleHomeContext }) {
@@ -12,7 +13,7 @@ export default async function OutGuardsCard({ ctx }: { ctx: RoleHomeContext }) {
       subtitle="currently out"
       heroNum={outCount}
       severity={overdueCount > 0 ? 'danger' : 'ok'}
-      viewAllHref="/dashboard/supervisors-portal/roster"
+      viewAllHref={portalScopeHref('/dashboard/supervisors-portal/roster', ctx.portalScope ?? {})}
     >
       <p className="text-sm text-slate-600">{overdueCount} overdue return{overdueCount === 1 ? '' : 's'}</p>
     </CardShell>

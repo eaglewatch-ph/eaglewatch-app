@@ -113,6 +113,8 @@ export type RoleHomeContext = {
   employeeId: string | null
   /** Set when a super-admin previews another subject ('view-as'). */
   previewEmployeeId?: string | null
+  /** Supervisors portal only: the page's search params, so a card's link keeps the header's pick. */
+  portalScope?: Record<string, string | undefined>
   /** Populated only on the SA home. */
   sa?: SaHomeScope
   /** Populated only on the DO home. */

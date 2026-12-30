@@ -48,10 +48,10 @@ export default async function SupervisorsPortalHome({
   if (mustPick) {
     return (
       <div className="mx-auto w-full max-w-2xl p-4 sm:p-6 space-y-4">
-        <h1 className="text-lg font-bold text-gray-900">At a glance</h1>
+        <h1 className="text-lg font-bold text-gray-900">Dashboard</h1>
         <Panel
           title="Pick a detachment or supervisor"
-          body="Use the filters above to see a supervisor's pending requests, DAR coverage, AWOL cases, and manpower deviation at a glance."
+          body="Use the filters above to see what a supervisor has to do and what is good to know."
         />
       </div>
     )
@@ -67,7 +67,7 @@ export default async function SupervisorsPortalHome({
   if (scopeIds.length === 0) {
     return (
       <div className="mx-auto w-full max-w-2xl p-4 sm:p-6 space-y-4">
-        <h1 className="text-lg font-bold text-gray-900">At a glance</h1>
+        <h1 className="text-lg font-bold text-gray-900">Dashboard</h1>
         {reasonsToFile}
         {/* A pick that matches nothing says why; a viewer with no site at all keeps the plain message. */}
         <Panel
@@ -102,6 +102,7 @@ export default async function SupervisorsPortalHome({
     viewerUserId: access.userId,
     detachmentIds: scopeIds,
     employeeId: access.employeeId,
+    portalScope: params,
   }
 
   // The Addresses row counts for the signed-in supervisor, or for the supervisor an admin is previewing (an admin with nobody picked gets no row)

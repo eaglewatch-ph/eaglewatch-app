@@ -89,14 +89,27 @@ export async function getTrainingDashboardSettingsStrict(sb: any): Promise<Train
   return parseTrainingSettings((data ?? []) as { key: string; value: string }[])
 }
 
+const readDueSoonRow = (sb: any) => sb.from('app_settings').select('value').eq('key', 'training.refresher_due_soon_days').maybeSingle()
+
+function parseDueSoonDays(value: unknown): number {
+  const v = Number.parseInt((value ?? '') as string, 10)
+  return Number.isFinite(v)
+    ? clamp(v, REFRESHER_DUE_SOON_DAYS_MIN, REFRESHER_DUE_SOON_DAYS_MAX)
+    : REFRESHER_DUE_SOON_DAYS_DEFAULT
+}
+
 /** Focused reader for the tunable "due soon" window — reads just the one key so hot paths
  *  (per-employee profile chip, expiring-files badges) don't over-fetch the whole settings
  *  bundle. Falls back to the default (clamped) when unset/invalid. */
 export async function getRefresherDueSoonDays(sb: any): Promise<number> {
-  const { data } = await sb
-    .from('app_settings').select('value').eq('key', 'training.refresher_due_soon_days').maybeSingle()
-  const v = Number.parseInt((data?.value ?? '') as string, 10)
-  return Number.isFinite(v)
-    ? clamp(v, REFRESHER_DUE_SOON_DAYS_MIN, REFRESHER_DUE_SOON_DAYS_MAX)
-    : REFRESHER_DUE_SOON_DAYS_DEFAULT
+  const { data } = await readDueSoonRow(sb)
+  return parseDueSoonDays(data?.value)
+}
+
+/** For a screen that lists states: a read that does not load THROWS, because the default window would show wrong Due soon rows. */
+export async function getRefresherDueSoonDaysStrict(sb: any): Promise<number> {
+  const { data, error, status } = await readDueSoonRow(sb)
+  // An error-less status 0 reply is a network failure, not an unset value.
+  if (error || status === 0) throw new Error('The due-soon window did not load', { cause: error })
+  return parseDueSoonDays(data?.value)
 }

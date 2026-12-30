@@ -1,7 +1,15 @@
 // app/dashboard/admin/training/analytics/page.tsx
 // The recert-compliance Analytics tab. View gate (requireAdminSection('training'))
 // is applied by the parent training layout — same as the other lens tabs.
+import Link from 'next/link'
 import { loadRecertAnalytics } from '@/lib/training/recert-admin'
+import { getRefresherDueSoonDaysStrict } from '@/lib/training/settings'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { isNextRedirect } from '@/lib/offline/queue-handlers'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { PageHeading } from '@/components/ui/page-heading'
+import { WIDE_PAGE } from '@/lib/ui/page-width'
+import { cn } from '@/lib/utils'
 import { loadComplianceTrend, loadRecertThroughput } from '@/lib/training/recert-snapshot'
 import { computeKpiDeltas, type SnapshotScope } from '@/lib/training/recert-trend'
 import { getAllClients, getAllCurricula } from '../loader'
@@ -29,15 +37,13 @@ function firstOfMonthBefore(day: string, n: number): string {
 export default async function TrainingAnalyticsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ audience?: string; cohort?: string; client?: string; curriculum?: string; page?: string; scope?: string; scopeId?: string }>
+  // `cohort` and `page` are the client's alone (written shallow), so the server does not read them.
+  searchParams: Promise<{ audience?: string; client?: string; curriculum?: string; scope?: string; scopeId?: string }>
 }) {
   const sp = await searchParams
   const audience = sp.audience === 'office' ? 'office' as const : 'guards' as const
   const clientId = audience === 'office' ? null : sp.client ?? null
   const curriculumId = sp.curriculum ?? null
-  const dimensions = cohortDimensionsFor(audience)
-  const cohort = dimensions.find((d) => d.id === sp.cohort)?.id ?? dimensions[0].id
-  const page = Math.max(1, Number(sp.page) || 1)
 
   // KPI/deltas scope follows the PAGE filter; the trend line has its own scope.
   const pageScope: { scope: SnapshotScope; scopeId: string | null } = curriculumId
@@ -56,8 +62,14 @@ export default async function TrainingAnalyticsPage({
   const trendFrom = daysBefore(today, 120)
   const throughputFrom = firstOfMonthBefore(today, 11) // last 12 months inclusive
 
-  const [analytics, clientOptions, curriculaRows, pageTrend, lineTrendMaybe, throughputRows] = await Promise.all([
-    loadRecertAnalytics({ clientId, curriculumId, audience }),
+  const [main, clientOptions, curriculaRows, pageTrend, lineTrendRead, throughputRows] = await Promise.all([
+    Promise.all([loadRecertAnalytics({ clientId, curriculumId, audience }), getRefresherDueSoonDaysStrict(createAdminClient())])
+      .then(([analytics, dueSoonDays]) => ({ analytics, dueSoonDays }))
+      .catch((error: unknown) => {
+        if (isNextRedirect(error)) throw error
+        console.error('[training-analytics] the analytics did not load', { error })
+        return null
+      }),
     audience === 'office' ? Promise.resolve([]) : getAllClients(),
     getAllCurricula(),
     loadComplianceTrend({ audience, scope: pageScope.scope, scopeId: pageScope.scopeId, fromDay: trendFrom, toDay: today }),
@@ -66,10 +78,33 @@ export default async function TrainingAnalyticsPage({
       : loadComplianceTrend({ audience, scope: lineScope.scope, scopeId: lineScope.scopeId, fromDay: trendFrom, toDay: today }),
     loadRecertThroughput({ fromDay: throughputFrom, toDay: today }),
   ])
-  const lineTrend = lineTrendMaybe ?? pageTrend
-  const kpiDeltas = computeKpiDeltas(pageTrend, 28)
+  // Not `??`: a line read that does not load must not fall back to another scope's history.
+  const lineTrend = sameScope ? pageTrend : lineTrendRead
+  // With both a client and a curriculum picked, the snapshots hold the curriculum across every client: nothing to compare with.
+  const kpiDeltas = pageTrend && !(clientId && curriculumId) ? computeKpiDeltas(pageTrend, 28) : null
   // Trend scope selector options (plain {id,name}; getAllCurricula returns full rows).
   const curriculaOptions = curriculaRows.map((c) => ({ id: c.id, name: c.name }))
+
+  const intro = audience === 'office' ? (
+    <p className="text-sm text-muted-foreground">
+      Showing <span className="font-medium">head-office</span> analytics (admins and
+      managers).{' '}
+      {/* tap-ok: inline prose link mid-sentence — 44px would break the paragraph */}
+      <Link href="/dashboard/admin/training/analytics" className="font-medium text-link hover:underline">
+        Back to guard analytics
+      </Link>
+    </p>
+  ) : undefined
+  if (!main) {
+    return (
+      <div className={cn(WIDE_PAGE, 'py-6 space-y-6')}>
+        <PageHeading title="Training analytics" caption="Who is up to date on repeating training, as of now" />
+        {intro}
+        <LoadFailedAlert what="the training analytics" />
+      </div>
+    )
+  }
+  const { analytics, dueSoonDays } = main
 
   const curriculumLabel = curriculumId
     ? analytics.byCurriculum.find((c) => c.key === curriculumId)?.label ?? 'Curriculum'
@@ -78,7 +113,7 @@ export default async function TrainingAnalyticsPage({
   // Human label for the line scope selector's current value.
   const lineScopeLabel =
     lineScope.scope === 'global'
-      ? 'All clients & curricula (global)'
+      ? 'Everyone'
       : lineScope.scope === 'client'
         ? clientOptions.find((c) => c.id === lineScope.scopeId)?.name ?? 'Client'
         : lineScope.scope === 'position'
@@ -86,33 +121,24 @@ export default async function TrainingAnalyticsPage({
           : curriculaOptions.find((c) => c.id === lineScope.scopeId)?.name ?? 'Curriculum'
 
   return (
-    <div className="p-4 md:p-6">
-      {audience === 'office' && (
-        <p className="mb-4 text-sm text-slate-600">
-          Showing <span className="font-medium">head-office</span> analytics (admins and
-          managers).{' '}
-          {/* tap-ok: inline prose link mid-sentence — 44px would break the paragraph */}
-          <a href="/dashboard/admin/training/analytics" className="font-medium text-indigo-600 hover:underline">
-            Back to guard analytics
-          </a>
-        </p>
-      )}
+    <div className={cn(WIDE_PAGE, 'py-6 space-y-6')}>
       <RecertAnalyticsClient
         audience={audience}
+        introSlot={intro}
         analytics={analytics}
+        dueSoonDays={dueSoonDays}
         clientOptions={clientOptions}
         curriculaOptions={curriculaOptions}
         clientId={clientId}
         curriculumId={curriculumId}
         curriculumLabel={curriculumLabel}
-        initialCohort={cohort}
-        initialPage={page}
+        initialCohort={cohortDimensionsFor(audience)[0].id}
         kpiDeltas={kpiDeltas}
         trendPoints={lineTrend}
         throughputRows={throughputRows}
         lineScope={lineScope}
         lineScopeLabel={lineScopeLabel}
-        launchNote={audience === 'office' ? 'office history begins with the first office snapshot' : 'history begins at launch'}
+        launchNote={audience === 'office' ? 'office history begins with the first daily record' : 'history begins at launch'}
       />
     </div>
   )

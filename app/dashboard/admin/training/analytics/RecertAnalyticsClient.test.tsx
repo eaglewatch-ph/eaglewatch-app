@@ -5,10 +5,11 @@ import { buildRecertAnalytics } from '@/lib/training/recert-analytics'
 import { exportRecertAnalyticsRows } from './recert-analytics-export-actions'
 import { TodayProvider } from '@/lib/datetime/today-context'
 
+const nav = vi.hoisted(() => ({ search: '' }))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn() }),
   usePathname: () => '/dashboard/admin/training/analytics',
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(nav.search),
 }))
 vi.mock('./recert-analytics-export-actions', () => ({ exportRecertAnalyticsRows: vi.fn() }))
 vi.mock('@/components/dashboard/ListExportMenu', () => ({
@@ -30,7 +31,7 @@ const props = {
   clientId: null, curriculumId: null, curriculumLabel: null,
   initialCohort: 'client' as const, initialPage: 1, kpiDeltas: null,
   trendPoints: [], throughputRows: [], lineScope: { scope: 'global' as const, scopeId: null },
-  lineScopeLabel: 'Global', launchNote: 'history begins at launch',
+  lineScopeLabel: 'Global', launchNote: 'history begins at launch', dueSoonDays: 14,
 }
 
 // Every /dashboard route mounts <TodayProvider> (app/dashboard/layout.tsx).
@@ -64,5 +65,35 @@ describe('Analytics historical chart visibility', () => {
     expect(screen.getByRole('button', { name: 'Export CSV' })).toHaveAttribute(
       'data-filename', 'recert-analytics-client-2026-10-01.csv',
     )
+  })
+})
+
+describe('Analytics cohort table', () => {
+  // Catches Next (or another cohort tab) opening part-way down the table's own scroller, with the first rows out of view.
+  it('a new page and a new cohort start at the top of the table', () => {
+    const rows = Array.from({ length: 30 }, (_, i) => ({
+      employeeId: `e${i}`, recertState: 'up_to_date' as const, cadenceSource: 'module' as const, dueAt: '2027-01-01T00:00:00Z',
+      clientId: `cl-${i}`, clientName: `Client ${i}`, detachmentId: `d-${i}`, detachmentName: `Det ${i}`,
+    })) as unknown as Parameters<typeof buildRecertAnalytics>[0]
+    const view = () => <RecertAnalyticsClient {...props} analytics={buildRecertAnalytics(rows, 0)} audience="guards" />
+    nav.search = ''
+    const { container, rerender } = render(view(), withToday)
+    const scrolledScroller = () => {
+      const el = container.querySelector('.overflow-x-auto') as HTMLElement
+      Object.defineProperty(el, 'scrollTop', { value: 200, writable: true, configurable: true })
+    }
+    const scrollTop = () => (container.querySelector('.overflow-x-auto') as HTMLElement).scrollTop
+
+    scrolledScroller()
+    nav.search = 'page=2'
+    rerender(view())
+    expect(scrollTop()).toBe(0)
+
+    nav.search = ''
+    rerender(view())
+    scrolledScroller()
+    nav.search = 'cohort=detachment'
+    rerender(view())
+    expect(scrollTop()).toBe(0)
   })
 })

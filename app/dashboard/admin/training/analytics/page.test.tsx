@@ -5,14 +5,39 @@ import { buildRecertAnalytics } from '@/lib/training/recert-analytics'
 import { loadRecertAnalytics } from '@/lib/training/recert-admin'
 import { loadComplianceTrend, loadRecertThroughput } from '@/lib/training/recert-snapshot'
 import RecertAnalyticsClient from './RecertAnalyticsClient'
+import { TodayProvider } from '@/lib/datetime/today-context'
 
 vi.mock('@/lib/training/recert-admin', () => ({ loadRecertAnalytics: vi.fn() }))
 vi.mock('@/lib/training/recert-snapshot', () => ({ loadComplianceTrend: vi.fn(), loadRecertThroughput: vi.fn() }))
 vi.mock('../loader', () => ({ getAllClients: async () => [], getAllCurricula: async () => [] }))
 vi.mock('./RecertAnalyticsClient', () => ({ default: vi.fn(() => null) }))
+vi.mock('@/lib/training/settings', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/training/settings')>()),
+  getRefresherDueSoonDaysStrict: async () => 14,
+}))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({}) }))
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+  usePathname: () => '/dashboard/admin/training/analytics',
+  useSearchParams: () => new URLSearchParams(),
+}))
+vi.mock('./recert-analytics-export-actions', () => ({ exportRecertAnalyticsRows: vi.fn() }))
+
+/** The page with the real view under it, not the stub. */
+async function renderWithView(searchParams: Record<string, string>) {
+  const { default: Real } = await vi.importActual<typeof import('./RecertAnalyticsClient')>('./RecertAnalyticsClient')
+  vi.mocked(RecertAnalyticsClient).mockImplementation(Real)
+  return render(
+    <TodayProvider today="2026-10-01" nowMs={Date.parse('2026-10-01T00:00:00Z')}>
+      {await TrainingAnalyticsPage({ searchParams: Promise.resolve(searchParams) })}
+    </TodayProvider>,
+  )
+}
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // The stub shows only what the page hands it to put under the heading.
+  vi.mocked(RecertAnalyticsClient).mockImplementation((p) => <>{p.introSlot}</>)
   vi.mocked(loadRecertAnalytics).mockResolvedValue(buildRecertAnalytics([], 0))
   vi.mocked(loadComplianceTrend).mockResolvedValue([])
   vi.mocked(loadRecertThroughput).mockResolvedValue([])
@@ -48,4 +73,33 @@ it('opens office by position and discards stale guard-only scopes', async () => 
   expect(loadComplianceTrend).toHaveBeenCalledTimes(1)
   expect(loadComplianceTrend).toHaveBeenCalledWith(expect.objectContaining({ audience: 'office', scope: 'global', scopeId: null }))
   expect(vi.mocked(RecertAnalyticsClient).mock.calls[0][0]).toMatchObject({ initialCohort: 'position', clientOptions: [] })
+})
+
+describe('Analytics reads that do not load', () => {
+  // Catches a failed main read taking the whole page down.
+  it('says so under the heading and shows no figures', async () => {
+    vi.mocked(loadRecertAnalytics).mockRejectedValue(new Error('down'))
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { getByRole } = render(await TrainingAnalyticsPage({ searchParams: Promise.resolve({}) }))
+    expect(getByRole('heading', { level: 1, name: 'Training analytics' })).toBeInTheDocument()
+    expect(getByRole('alert')).toHaveTextContent('Couldn\'t load the training analytics')
+    expect(RecertAnalyticsClient).not.toHaveBeenCalled()
+    log.mockRestore()
+  })
+
+  // Catches a failed history read being drawn as "no history yet".
+  it('a failed trend read is said in its panel, not drawn as an empty history', async () => {
+    vi.mocked(loadComplianceTrend).mockResolvedValue(null as never)
+    const { getByRole, queryByText } = await renderWithView({})
+    expect(getByRole('alert')).toHaveTextContent('Couldn\'t load the compliance history')
+    expect(queryByText(/No snapshots yet/)).toBeNull()
+  })
+})
+
+// Catches "vs 4 wks ago" comparing one client's figures with the curriculum across every client.
+it('shows no comparison when both a client and a curriculum are picked', async () => {
+  const point = (day: string, compliant: number) => ({ day, rate: compliant * 10, compliant, dueSoon: 0, overdue: 10 - compliant, total: 10 })
+  vi.mocked(loadComplianceTrend).mockResolvedValue([point('2026-08-01', 4), point('2026-10-01', 9)])
+  const { queryByText } = await renderWithView({ client: 'cl1', curriculum: 'cur1' })
+  expect(queryByText('vs 4 wks ago')).toBeNull()
 })

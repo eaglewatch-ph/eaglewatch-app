@@ -24,8 +24,15 @@ describe('cohortHref', () => {
   it('curriculum → analytics re-scoped by ?curriculum=', () => {
     expect(cohortHref('curriculum', 'cur1')).toBe('/dashboard/admin/training/analytics?curriculum=cur1')
   })
-  it('module → refreshers lens (module-level lens filter is the 7c follow-up)', () => {
-    expect(cohortHref('module', 'm1')).toBe('/dashboard/admin/training/refreshers')
+  it('module → refreshers lens filtered by ?module=', () => {
+    expect(cohortHref('module', 'm1')).toBe('/dashboard/admin/training/refreshers?module=m1')
+  })
+  // Catches the opened list being wider than the view it was opened from.
+  it.each([['module', 'module'], ['detachment', 'det']] as const)('a %s row carries the picked client, curriculum and audience', (dim, param) => {
+    const url = new URL(cohortHref(dim, 'k1', 'guards', { clientId: 'cl1', curriculumId: 'cur1' }), 'https://example.test')
+    expect(Object.fromEntries(url.searchParams)).toEqual({ [param]: 'k1', client: 'cl1', track: 'cur1' })
+    const office = new URL(cohortHref(dim, 'k1', 'office', { curriculumId: 'cur1' }), 'https://example.test')
+    expect(Object.fromEntries(office.searchParams)).toEqual({ [param]: 'k1', track: 'cur1', audience: 'office' })
   })
 })
 
@@ -80,7 +87,7 @@ describe('buildAnalyticsMetrics deltas', () => {
     expect(overdue.delta).toMatchObject({ dir: 'up', invert: true })
     const dueSoon = m.find((x) => x.label === 'Due soon')!
     expect(dueSoon.delta).toMatchObject({ dir: 'down', invert: true })
-    const modules = m.find((x) => x.label === 'Modules tracked')!
+    const modules = m.find((x) => x.label === 'Certifications tracked')!
     expect(modules.delta).toBeUndefined()
   })
 

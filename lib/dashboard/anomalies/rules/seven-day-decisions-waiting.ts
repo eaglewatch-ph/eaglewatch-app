@@ -7,7 +7,8 @@ import { countCasesWaitingTooLong } from '@/lib/seven-day/waiting-count'
 import { THRESHOLDS } from '../thresholds'
 
 const KEY = 'seven-day-decisions-waiting'
-const LABEL = '7th-day cases waiting for a decision'
+// The dashboard row shows the label, subtitle and count only, and cuts a long label: name the threshold, briefly.
+const LABEL = `7th-day cases waiting over ${THRESHOLDS.sevenDayDecisionWaitDays} days`
 const CLASSIFICATION = 'operations' as const
 const DRILL = '/dashboard/reports/securityassistant/seven-day-approvals'
 
@@ -35,6 +36,7 @@ export const sevenDayDecisionsWaitingRule: AnomalyRule = {
       ...EMPTY_OK,
       count,
       severity: 'warn',
+      subtitle: `Oldest: ${oldestDays} days`,
       items: [{
         id: KEY,
         name: `${count} 7th-day case${count === 1 ? '' : 's'} waiting more than ${THRESHOLDS.sevenDayDecisionWaitDays} days for a decision`,

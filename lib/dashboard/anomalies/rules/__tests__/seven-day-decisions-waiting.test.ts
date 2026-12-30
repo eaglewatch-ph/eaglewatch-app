@@ -14,17 +14,30 @@ const day = (id: string, at: string | null, over: Partial<Day> = {}): Day => ({
   seven_day_submissions: at === null ? null : { created_at: at }, ...over,
 })
 
-function ctxOf(rows: Day[], error: { message: string } | null = null) {
-  let status = ''
-  const q = {
-    select: () => q,
-    eq: (_column: string, value: string) => { status = value; return q },
-    order: () => q,
-    range: (from: number, to: number) => Promise.resolve({
-      data: error ? null : rows.filter((r) => !status || r.status === status).slice(from, to + 1), error, status: error ? 500 : 200,
-    }),
+/** Serves the rows in id order, by offset (`range`) or after an id cursor (`or` + `limit`). `afterFirstPage` changes them between two requests. */
+function ctxOf(rows: Day[], error: { message: string } | null = null, afterFirstPage?: () => void) {
+  let requests = 0
+  const from = () => {
+    let status = ''
+    let cursor = ''
+    const serve = (start: number, size: number) => {
+      const found = rows.filter((r) => (!status || r.status === status) && r.id > cursor).sort((a, b) => a.id.localeCompare(b.id)).slice(start, start + size)
+      // Copies: a later change must not rewrite what was already sent.
+      const data = error ? null : found.map((r) => ({ ...r }))
+      if (++requests === 1) afterFirstPage?.()
+      return Promise.resolve({ data, error, status: error ? 500 : 200 })
+    }
+    const q = {
+      select: () => q,
+      eq: (_column: string, value: string) => { status = value; return q },
+      or: (expr: string) => { cursor = /^id\.gt\."(.+)"$/.exec(expr)![1]; return q },
+      order: () => q,
+      limit: (n: number) => serve(0, n),
+      range: (start: number, end: number) => serve(start, end - start + 1),
+    }
+    return q
   }
-  return { supabase: { from: () => q } as never, today: '2026-10-14' }
+  return { supabase: { from } as never, today: '2026-10-14' }
 }
 
 const access = (classifications: AdminAccess['classifications'] = ['operations'], restrictions: string[] = []): AdminAccess => ({
@@ -48,6 +61,22 @@ describe('sevenDayDecisionsWaitingRule', () => {
       name: '1 7th-day case waiting more than 2 days for a decision',
       subText: 'Oldest: 3 days. Open 7th-Day Approvals and approve, return or reject.',
     }])
+  })
+
+  // The dashboard row renders only the label, the subtitle and the count: a tick or a number with no threshold misleads.
+  it('names the threshold in the label, and the oldest wait under it only when a case is late', async () => {
+    const label = '7th-day cases waiting over 2 days'
+    expect(rule.label).toBe(label)
+    const clear = await rule.compute(ctxOf([day('a', '2026-10-13T01:00:00Z')]))
+    expect(clear).toMatchObject({ label, count: 0 })
+    expect(clear.subtitle).toBeUndefined()
+    expect(await rule.compute(ctxOf([day('a', '2026-10-11T01:00:00Z')]))).toMatchObject({ label, count: 1, subtitle: 'Oldest: 3 days' })
+  })
+
+  it('still counts an overdue case on the second page when a first-page day is decided between the two requests', async () => {
+    const rows = Array.from({ length: 1000 }, (_, i) => day(`d${String(i).padStart(4, '0')}`, '2026-10-13T01:00:00Z', { guard_id: `g${i}` }))
+    rows.push(day('d1000', '2026-10-09T01:00:00Z', { guard_id: 'late' }))
+    expect(await rule.compute(ctxOf(rows, null, () => { rows[0].status = 'approved' }))).toMatchObject({ count: 1, severity: 'warn' })
   })
 
   it('counts one streak once, dated by its earliest filing', async () => {

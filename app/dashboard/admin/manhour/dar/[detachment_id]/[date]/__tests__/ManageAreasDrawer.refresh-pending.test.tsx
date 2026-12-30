@@ -18,9 +18,6 @@ vi.mock('@/lib/monitoring/sentry-lazy', () => ({ addBreadcrumbLazy: vi.fn() }))
 vi.mock('@/lib/detachment-areas/actions', () => ({
   createArea: vi.fn(), renameArea, recolorArea: vi.fn(), moveArea: vi.fn(), deleteArea: vi.fn(), setAreaLead: vi.fn(),
 }))
-vi.mock('@/app/dashboard/admin/clients/detachments/[id]/posts/actions', () => ({
-  createDetachmentPost: vi.fn(), updateDetachmentPost: vi.fn(), deactivateDetachmentPost: vi.fn(), moveDetachmentPost: vi.fn(),
-}))
 
 import { ManageAreasDrawer } from '../ManageAreasDrawer'
 

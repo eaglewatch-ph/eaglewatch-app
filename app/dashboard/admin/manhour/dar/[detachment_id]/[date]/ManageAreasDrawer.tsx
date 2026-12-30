@@ -1,20 +1,13 @@
 // app/dashboard/admin/manhour/dar/[detachment_id]/[date]/ManageAreasDrawer.tsx
 'use client';
 
-import { Fragment, useState, useTransition, useEffect } from 'react';
+import { useState, useTransition, useEffect } from 'react';
 import { cn } from '@/lib/utils';
 import { TAP_MD, TAP_ICON_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target';
 import { postMatchesShift } from '@/lib/post-inspections/settings';
 import {
   createArea, renameArea, recolorArea, moveArea, deleteArea, setAreaLead,
 } from '@/lib/detachment-areas/actions';
-import {
-  createDetachmentPost, updateDetachmentPost, deactivateDetachmentPost, moveDetachmentPost,
-} from '@/app/dashboard/admin/clients/detachments/[id]/posts/actions';
-import {
-  validateTemporaryPostFields, type ShiftFilterOrUnset,
-} from '@/lib/detachment-posts/validate-fields';
-import { DaysActivePopover } from '@/components/ui/DaysActivePopover';
 import { saveDutyShift } from '@/app/dashboard/admin/master-lists/stores/duty-actions';
 import { dutyWindowError } from '@/app/dashboard/admin/master-lists/stores/duty-utils';
 import { resolveAreaLeads } from '@/lib/detachment-areas/area-leads';
@@ -32,17 +25,9 @@ export type AreaRow = { id: string; name: string; sort_order: number; color: str
 export type ManagePost = {
   id: string; post_code: string; post_name: string; display_order: number;
   shift_filter: 'DS' | 'NS' | 'BOTH'; command_role: 'dc' | 'adc' | null;
-  post_type: 'permanent' | 'temporary';
   area_id: string | null;
   ds_start: string | null; ds_end: string | null; ns_start: string | null; ns_end: string | null;
-  updated_at: string;
 };
-
-// Full lowercase weekday names — MUST match phtDow()'s output and the existing
-// pool convention (PoolEditor's DAYS), because buildRoster filters posts by
-// `days_active.includes(phtDow(date))`. Abbreviated names would make a
-// drawer-created post never appear on the DAR.
-const ALL_DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
 
 type Result = { ok?: true; error?: string };
 
@@ -56,21 +41,19 @@ export function ManageAreasDrawer(props: {
   posts: ManagePost[];
   assignments: AreaAssignment[];
   /** Clients-section edit right (classification axis), computed server-side in
-   *  page.tsx. Gates ONLY the Posts block — its four actions live under
-   *  clients/detachments and carry requireSectionEdit('clients'). Defaults to
-   *  false so a missing prop fails closed. */
+   *  page.tsx. Posts are read-only here; this only decides whether the link to
+   *  the posts page is offered. Defaults to false so a missing prop fails closed. */
   canEditClients?: boolean;
   /** Manhour-section edit right (classification axis), computed server-side in
    *  page.tsx. Gates ONLY the Areas block — its six actions
    *  (lib/detachment-areas/actions.ts) now pair requireSectionEdit('manhour'),
-   *  keyed on this calling page. TWO keys on one drawer is correct: the key
-   *  follows each action's own gate, not the page (the #890 ruling). Defaults
-   *  to false so a missing prop fails closed. */
+   *  keyed on this calling page (the #890 ruling: the key follows each action's
+   *  own gate). Defaults to false so a missing prop fails closed. */
   canEdit?: boolean;
   /** Master-lists-section edit right (classification axis), computed
    *  server-side in page.tsx. Gates ONLY the shift-hours block — saveDutyShift
    *  now carries requireSectionEdit('master-lists'). A separate flag from
-   *  canEdit/canEditClients because it tracks a third, independent section.
+   *  canEdit because it tracks an independent section.
    *  Defaults to false so a missing prop fails closed. */
   canEditMasterLists?: boolean;
 }) {
@@ -81,16 +64,12 @@ export function ManageAreasDrawer(props: {
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
-  // Delete-area / deactivate-post confirms. Each dialog has its OWN transition (the drawer-wide
-  // `pending` above is shared by every drawer action) and its target in its OWN state with a
-  // separate `open` boolean, so the title does not blank during Radix's close animation.
-  // The post target carries `updatedAt` as it was when the button was clicked (the optimistic lock).
+  // Delete-area confirm. The dialog has its OWN transition (the drawer-wide `pending` above is shared by
+  // every drawer action) and its target in its OWN state with a separate `open` boolean, so the title does
+  // not blank during Radix's close animation.
   const [areaTarget, setAreaTarget] = useState<{ id: string; name: string } | null>(null);
   const [areaConfirmOpen, setAreaConfirmOpen] = useState(false);
   const [deletingArea, startDeleteArea] = useTransition();
-  const [postTarget, setPostTarget] = useState<{ id: string; label: string; updatedAt: string } | null>(null);
-  const [postConfirmOpen, setPostConfirmOpen] = useState(false);
-  const [deactivatingPost, startDeactivatePost] = useTransition();
 
   // Detachment hours local state
   const [dsStart, setDsStart] = useState(props.detachmentWindows.duty_ds_start ?? '');
@@ -103,24 +82,6 @@ export function ManageAreasDrawer(props: {
   const [renameDraft, setRenameDraft] = useState('');
   const [newAreaName, setNewAreaName] = useState('');
   const [newAreaColor, setNewAreaColor] = useState<string | null>(null);
-
-  // Posts UI state
-  const [showAddPost, setShowAddPost] = useState(false);
-  const [hoursEditPostId, setHoursEditPostId] = useState<string | null>(null);
-  // Fresh Add-post state for the given post_type. TEMPORARY starts with
-  // shift/days UNSET so the admin must choose them explicitly — mirrors
-  // PoolEditor's freshNewPost (same rule, same reason: a silently-defaulted
-  // temporary post overshoots the posts-vs-IDOF gate and blocks DAR). ALL_DAYS
-  // is a real default only for PERMANENT.
-  const freshAddPost = (postType: 'permanent' | 'temporary') => ({
-    post_code: '', post_name: '', area_id: '',
-    shift_filter: (postType === 'temporary' ? '' : 'BOTH') as ShiftFilterOrUnset,
-    post_type: postType,
-    days_active: postType === 'temporary' ? [] as string[] : [...ALL_DAYS],
-    ds_start: '', ds_end: '', ns_start: '', ns_end: '',
-  });
-  const [addPost, setAddPost] = useState(freshAddPost('permanent'));
-  const [hoursDraft, setHoursDraft] = useState({ ds_start: '', ds_end: '', ns_start: '', ns_end: '' });
 
   // Escape-to-close, matching the sibling DAR dialogs (UnmannedReasonDialog /
   // ReliefCoverageDialog).
@@ -162,10 +123,10 @@ export function ManageAreasDrawer(props: {
       } else { setError(null); await safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT, startTransition }); }
     });
 
-  // Success = no `error`. deleteArea / deactivateDetachmentPost revalidatePath, and revalidatePath on ANY path makes
-  // the action response carry a render of THIS route, so success does not refresh (a second full render);
-  // the AST pins in ManageAreasDrawer.confirm.test.tsx fail if an action stops revalidating. A rejection or an
-  // `uncertain` result means the action may have written WITHOUT reaching its revalidate, so those refresh once.
+  // Success = no `error`. deleteArea revalidatePaths, and revalidatePath on ANY path makes the action response
+  // carry a render of THIS route, so success does not refresh (a second full render); the AST pin in
+  // ManageAreasDrawer.confirm.test.tsx fails if the action stops revalidating. A rejection or an `uncertain`
+  // result means the action may have written WITHOUT reaching its revalidate, so those refresh once.
   const runDeleteArea = () => {
     const target = areaTarget;
     if (!target) return;
@@ -199,41 +160,6 @@ export function ManageAreasDrawer(props: {
         }
       } finally {
         setAreaConfirmOpen(false);
-      }
-    });
-  };
-
-  const runDeactivatePost = () => {
-    const target = postTarget;
-    if (!target) return;
-    startDeactivatePost(async () => {
-      try {
-        let res: Awaited<ReturnType<typeof deactivateDetachmentPost>>;
-        try {
-          res = await deactivateDetachmentPost(target.id, target.updatedAt);
-        } catch (e) {
-          if (isNextRedirect(e)) return;
-          addBreadcrumbLazy('action.rejected', 'dar-areas:deactivate-post');
-          // The call itself rejected (network drop, deploy). The write may have landed with only the response lost,
-          // so repaint once so the list shows the truth — never the raw message.
-          const msg = actionFailureText(e, 'Deactivate failed — check your connection and try again. It may already be deactivated.');
-          setError(msg);
-          toast.error(msg);
-          if (!isSignedOutRejection(e)) await safeRefresh();
-          return;
-        }
-        const refreshOwed = noteServerReached();
-        if (res?.error) {
-          setError(res.error);
-          toast.error(res.error);
-          if (res.uncertain) await safeRefresh({ startTransition: startDeactivatePost });
-          else if (refreshOwed) await safeRefresh();
-        } else {
-          setError(null);
-          toast.success('Post deactivated');
-        }
-      } finally {
-        setPostConfirmOpen(false);
       }
     });
   };
@@ -272,7 +198,7 @@ export function ManageAreasDrawer(props: {
         {/* Header */}
         <div className="flex items-center gap-3 px-4 py-3 border-b border-zinc-200">
           <div>
-            <h2 className="text-base font-semibold">Manage posts, areas &amp; hours</h2>
+            <h2 className="text-base font-semibold">Areas, hours &amp; posts</h2>
             <p className="text-xs text-zinc-500">{props.detachmentName} · changes regroup &amp; re-time the DAR instantly</p>
           </div>
           <button type="button" onClick={props.onClose} aria-label="Close"
@@ -326,7 +252,7 @@ export function ManageAreasDrawer(props: {
                 Save
               </button>
             </span>
-            <span className="text-[11px] text-slate-400">Posts inherit these unless overridden below.</span>
+            <span className="text-[11px] text-slate-400">Posts use these unless they have their own hours.</span>
           </div>
           </fieldset>
 
@@ -458,328 +384,62 @@ export function ManageAreasDrawer(props: {
           </form>
           </fieldset>
 
-          {/* Posts. Everything below is gated on the CLIENTS section, not
-              manhour or master-lists: create/update/deactivate/moveDetachmentPost
-              live under clients/detachments and carry
-              requireSectionEdit('clients'). The disabled fieldset leaves the
-              posts table readable while killing every control inside it;
-              `contents` keeps the layout untouched. The Areas and shift-hours
-              blocks above have their own, separate gates (manhour /
-              master-lists respectively) — not this one. */}
-          <fieldset disabled={!canEditClients} className="contents">
-          <div className="flex items-center justify-between mb-2">
+          {/* Posts: read-only. Adding, editing and deactivating happen on the
+              posts page, where the approval / IDOF check runs. */}
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
             <span className="text-sm font-semibold">Posts ({sortedPosts.length} active)</span>
             {canEditClients ? (
-              <button type="button" onClick={() => setShowAddPost(s => !s)}
-                className={cn('text-xs font-semibold bg-zinc-900 text-white rounded-md px-3 py-1.5 hover:bg-zinc-800', TAP_MD)}>
-                + Add post
-              </button>
+              <a href={`/dashboard/admin/clients/detachments/${props.detachmentId}/posts`}
+                className={cn('text-sm font-medium text-link hover:underline inline-flex items-center', TAP_MD)}>
+                Change posts on the posts page
+              </a>
             ) : (
-              <span className="text-[11px] text-zinc-500 italic">
-                Read-only — your classification can&rsquo;t edit Clients
+              <span className="text-xs text-muted-foreground">
+                An admin with Clients edit access changes posts.
               </span>
             )}
           </div>
 
-          {showAddPost && (() => {
-            const addFieldsCheck = validateTemporaryPostFields(addPost);
-            const canCreatePost = !!addPost.post_code.trim() && !!addPost.post_name.trim() && addFieldsCheck.ok && !pending;
-            return (
-            <form
-              className="bg-sky-50 border border-sky-200 rounded-lg p-3 mb-3.5 space-y-2.5"
-              onSubmit={e => {
-                e.preventDefault();
-                if (!canCreatePost) return;
-                run(async () => {
-                  const res = await createDetachmentPost({
-                    detachmentId: props.detachmentId,
-                    post_code: addPost.post_code.trim(),
-                    post_name: addPost.post_name.trim(),
-                    shift_filter: (addPost.shift_filter || 'BOTH') as 'DS' | 'NS' | 'BOTH',
-                    command_role: null,
-                    days_active: addPost.days_active,
-                    post_type: addPost.post_type,
-                    area_id: addPost.area_id || null,
-                    ds_start: addPost.ds_start || null,
-                    ds_end: addPost.ds_end || null,
-                    ns_start: addPost.ns_start || null,
-                    ns_end: addPost.ns_end || null,
-                  });
-                  if (!res?.error) {
-                    setAddPost(freshAddPost('permanent'));
-                    setShowAddPost(false);
-                  }
-                  return res;
-                });
-              }}
-            >
-              <div className="grid grid-cols-[90px_1fr] gap-2">
-                <div className="min-w-0">
-                  <label className="block text-[11px] font-semibold text-sky-700 mb-0.5">Code</label>
-                  <input value={addPost.post_code} onChange={e => setAddPost(p => ({ ...p, post_code: e.target.value }))}
-                    className={cn('w-full border border-sky-200 rounded px-1.5 py-1 text-base md:text-xs bg-white', TAP_MD)} />
-                </div>
-                <div className="min-w-0">
-                  <label className="block text-[11px] font-semibold text-sky-700 mb-0.5">Name</label>
-                  <input value={addPost.post_name} onChange={e => setAddPost(p => ({ ...p, post_name: e.target.value }))}
-                    className={cn('w-full border border-sky-200 rounded px-1.5 py-1 text-base md:text-xs bg-white', TAP_MD)} />
-                </div>
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                <div className="min-w-0">
-                  <label className="block text-[11px] font-semibold text-sky-700 mb-0.5">Area</label>
-                  <select value={addPost.area_id} onChange={e => setAddPost(p => ({ ...p, area_id: e.target.value }))}
-                    className={cn('w-full border border-sky-200 rounded px-1.5 py-1 text-base md:text-xs bg-white', TAP_SELECT_MD)}>
-                    <option value="">— none —</option>
-                    {sortedAreas.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-                  </select>
-                </div>
-                <div className="min-w-0">
-                  <label className="block text-[11px] font-semibold text-sky-700 mb-0.5">Shift</label>
-                  <select value={addPost.shift_filter}
-                    onChange={e => setAddPost(p => ({ ...p, shift_filter: e.target.value as ShiftFilterOrUnset }))}
-                    className={cn('w-full border border-sky-200 rounded px-1.5 py-1 text-base md:text-xs bg-white', TAP_SELECT_MD)}>
-                    {addPost.shift_filter === '' && <option value="" disabled>— select —</option>}
-                    <option value="BOTH">BOTH</option>
-                    <option value="DS">DS</option>
-                    <option value="NS">NS</option>
-                  </select>
-                </div>
-                <div className="min-w-0">
-                  <label className="block text-[11px] font-semibold text-sky-700 mb-0.5">Type</label>
-                  <select value={addPost.post_type}
-                    onChange={e => {
-                      // Reset shift/days/hours to the new type's fresh state
-                      // (see freshAddPost) — never carry a permanent post's
-                      // BOTH/all-7-days defaults into a temporary post.
-                      const postType = e.target.value as 'permanent' | 'temporary';
-                      setAddPost(p => ({ ...freshAddPost(postType), post_code: p.post_code, post_name: p.post_name, area_id: p.area_id }));
-                    }}
-                    className={cn('w-full border border-sky-200 rounded px-1.5 py-1 text-base md:text-xs bg-white', TAP_SELECT_MD)}>
-                    <option value="permanent">Permanent</option>
-                    <option value="temporary">Temporary</option>
-                  </select>
-                </div>
-              </div>
-              {/* min-w-0: see the comment on PoolEditor's Days field — same
-                  overflow-at-390px fix. */}
-              <div className="min-w-0">
-                <label className="block text-[11px] font-semibold text-sky-700 mb-0.5">Days active</label>
-                <DaysActivePopover className="w-full justify-between" value={addPost.days_active}
-                  onChange={next => setAddPost(p => ({ ...p, days_active: next }))} />
-              </div>
-              <div className="bg-white border border-dashed border-sky-200 rounded-md p-2.5">
-                <div className="text-[11px] font-semibold text-sky-700 mb-1.5">
-                  Shift hours{' '}
-                  <span className="font-normal text-zinc-400">
-                    {addPost.post_type === 'permanent'
-                      ? '— leave blank to inherit the detachment defaults above'
-                      : '— required for a temporary post'}
-                  </span>
-                </div>
-                {addPost.shift_filter === '' && (
-                  <p className="text-[11px] text-amber-700 mb-1.5">Pick a shift above to enter hours.</p>
-                )}
-                {(addPost.shift_filter === 'DS' || addPost.shift_filter === 'BOTH') && (
-                  <div className="min-w-0 flex flex-wrap items-center gap-2 text-xs mb-1.5">
-                    <span className="shrink-0 text-[10px] font-bold rounded px-1.5 py-0.5 bg-sky-100 text-sky-700">DS</span>
-                    <input type="time" value={addPost.ds_start} onChange={e => setAddPost(p => ({ ...p, ds_start: e.target.value }))}
-                      className={cn('border border-slate-300 rounded px-1.5 py-0.5 text-base md:text-xs w-[100px]', TAP_MD)} />
-                    <span className="text-slate-400">→</span>
-                    <input type="time" value={addPost.ds_end} onChange={e => setAddPost(p => ({ ...p, ds_end: e.target.value }))}
-                      className={cn('border border-slate-300 rounded px-1.5 py-0.5 text-base md:text-xs w-[100px]', TAP_MD)} />
-                  </div>
-                )}
-                {(addPost.shift_filter === 'NS' || addPost.shift_filter === 'BOTH') && (
-                  <div className="min-w-0 flex flex-wrap items-center gap-2 text-xs">
-                    <span className="shrink-0 text-[10px] font-bold rounded px-1.5 py-0.5 bg-violet-100 text-violet-700">NS</span>
-                    <input type="time" value={addPost.ns_start} onChange={e => setAddPost(p => ({ ...p, ns_start: e.target.value }))}
-                      className={cn('border border-slate-300 rounded px-1.5 py-0.5 text-base md:text-xs w-[100px]', TAP_MD)} />
-                    <span className="text-slate-400">→</span>
-                    <input type="time" value={addPost.ns_end} onChange={e => setAddPost(p => ({ ...p, ns_end: e.target.value }))}
-                      className={cn('border border-slate-300 rounded px-1.5 py-0.5 text-base md:text-xs w-[100px]', TAP_MD)} />
-                  </div>
-                )}
-                {addPost.post_type === 'temporary' && !addFieldsCheck.ok && (
-                  <p className="text-[11px] text-amber-700 mt-1.5">{addFieldsCheck.error}</p>
-                )}
-              </div>
-              <div className="flex justify-end gap-2">
-                <button type="button" onClick={() => { setShowAddPost(false); setAddPost(freshAddPost('permanent')); }}
-                  className={cn('text-xs bg-slate-200 rounded px-3 py-1.5', TAP_MD)}>Cancel</button>
-                <button type="submit" disabled={!canCreatePost}
-                  className={cn('text-xs font-semibold bg-emerald-600 text-white rounded px-3.5 py-1.5 hover:bg-emerald-700 disabled:opacity-50', TAP_MD)}>
-                  Create post
-                </button>
-              </div>
-            </form>
-            );
-          })()}
-
-          <table className="w-full text-xs border-collapse">
-            <thead>
-              <tr className="text-[10px] uppercase tracking-wide text-zinc-400">
-                <th className="text-left py-1.5 px-1"></th>
-                <th className="text-left py-1.5 px-1">Code</th>
-                <th className="text-left py-1.5 px-1">Post</th>
-                <th className="text-left py-1.5 px-1">Area</th>
-                <th className="text-left py-1.5 px-1">Shift / hours</th>
-                <th className="text-left py-1.5 px-1"></th>
-              </tr>
-            </thead>
-            <tbody>
-              {sortedPosts.map((post, idx) => {
-                const hasCustomHours = post.ds_start != null || post.ds_end != null || post.ns_start != null || post.ns_end != null;
-                const isEditingHours = hoursEditPostId === post.id;
+          {sortedPosts.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No active posts yet.</p>
+          ) : (
+            <ul className="border border-border rounded-lg divide-y divide-border">
+              {sortedPosts.map(post => {
+                const areaName = sortedAreas.find(a => a.id === post.area_id)?.name;
+                const ownHours = [
+                  post.ds_start && post.ds_end ? `DS ${post.ds_start}–${post.ds_end}` : null,
+                  post.ns_start && post.ns_end ? `NS ${post.ns_start}–${post.ns_end}` : null,
+                ].filter(Boolean).join(' / ');
                 return (
-                  <Fragment key={post.id}>
-                    <tr className="border-b border-zinc-100 align-middle">
-                      <td className="py-2 px-1">
-                        <div className="flex flex-col leading-none text-zinc-400">
-                          <button type="button" disabled={pending || idx === 0}
-                            aria-label={`Move ${post.post_code} up`}
-                            onClick={() => run(() => moveDetachmentPost(post.id, 'up'))}
-                            className={cn('text-[9px] disabled:opacity-30', TAP_ICON_MD)}>▲</button>
-                          <button type="button" disabled={pending || idx === sortedPosts.length - 1}
-                            aria-label={`Move ${post.post_code} down`}
-                            onClick={() => run(() => moveDetachmentPost(post.id, 'down'))}
-                            className={cn('text-[9px] disabled:opacity-30', TAP_ICON_MD)}>▼</button>
-                        </div>
-                      </td>
-                      <td className="py-2 px-1 font-mono text-zinc-500">{post.post_code}</td>
-                      <td className="py-2 px-1 font-medium">
-                        {post.post_name}
-                        {post.command_role && (
-                          <span className="ml-1.5 text-[9px] font-bold bg-zinc-200 text-zinc-600 rounded px-1 py-0.5">
-                            {post.command_role.toUpperCase()}
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-2 px-1">
-                        <select
-                          value={post.area_id ?? ''}
-                          disabled={pending}
-                          onChange={e => run(() => updateDetachmentPost(post.id, { area_id: e.target.value || null }, post.updated_at))}
-                          className={cn('border border-zinc-300 rounded px-1.5 py-1 text-base md:text-[11px] bg-white w-full', TAP_SELECT_MD)}
-                        >
-                          <option value="">— none —</option>
-                          {sortedAreas.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-                        </select>
-                      </td>
-                      <td className="py-2 px-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className={`text-[9.5px] font-bold rounded px-1.5 py-0.5 ${
-                            post.shift_filter === 'DS' ? 'bg-sky-100 text-sky-700'
-                            : post.shift_filter === 'NS' ? 'bg-violet-100 text-violet-700'
-                            : 'bg-slate-100 text-slate-600'
-                          }`}>
-                            {post.shift_filter}
-                          </span>
-                        </div>
-                        <div className="text-[11px] mt-0.5 flex items-center gap-1">
-                          {hasCustomHours ? (
-                            <span className="text-amber-700 font-semibold">
-                              {post.ds_start && post.ds_end ? `DS ${post.ds_start}–${post.ds_end}` : ''}
-                              {post.ds_start && post.ds_end && post.ns_start && post.ns_end ? ' / ' : ''}
-                              {post.ns_start && post.ns_end ? `NS ${post.ns_start}–${post.ns_end}` : ''}
-                              {' '}✦ custom
-                            </span>
-                          ) : (
-                            <span className="text-zinc-400 italic">inherits detachment default</span>
-                          )}
-                          <button type="button"
-                            aria-label={`Edit hours for ${post.post_code}`}
-                            onClick={() => {
-                              if (isEditingHours) { setHoursEditPostId(null); return; }
-                              setHoursEditPostId(post.id);
-                              setHoursDraft({
-                                ds_start: post.ds_start ?? '', ds_end: post.ds_end ?? '',
-                                ns_start: post.ns_start ?? '', ns_end: post.ns_end ?? '',
-                              });
-                            }}
-                            className={cn('text-zinc-300 hover:text-zinc-600', TAP_ICON_MD)}>✎</button>
-                        </div>
-                      </td>
-                      <td className="py-2 px-1">
-                        <button type="button" disabled={pending || deactivatingPost}
-                          onClick={() => {
-                            setPostTarget({ id: post.id, label: `${post.post_code} — ${post.post_name}`, updatedAt: post.updated_at });
-                            setPostConfirmOpen(true);
-                          }}
-                          className={cn('text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded px-2 py-1 hover:bg-rose-100 disabled:opacity-50', TAP_MD)}>
-                          Deactivate
-                        </button>
-                      </td>
-                    </tr>
-                    {isEditingHours && (
-                      <tr className="border-b border-zinc-100">
-                        <td colSpan={6} className="py-2 px-1">
-                          <div className="bg-zinc-50 border border-zinc-200 rounded-md p-2.5 space-y-2 max-w-md">
-                            <div className="flex items-center gap-2 text-xs">
-                              <span className="w-7 text-[10px] font-bold rounded px-1.5 py-0.5 bg-sky-100 text-sky-700 text-center">DS</span>
-                              <input type="time" value={hoursDraft.ds_start}
-                                onChange={e => setHoursDraft(h => ({ ...h, ds_start: e.target.value }))}
-                                className={cn('border border-slate-300 rounded px-1.5 py-0.5 text-base md:text-xs w-[100px]', TAP_MD)} />
-                              <span className="text-slate-400">→</span>
-                              <input type="time" value={hoursDraft.ds_end}
-                                onChange={e => setHoursDraft(h => ({ ...h, ds_end: e.target.value }))}
-                                className={cn('border border-slate-300 rounded px-1.5 py-0.5 text-base md:text-xs w-[100px]', TAP_MD)} />
-                            </div>
-                            <div className="flex items-center gap-2 text-xs">
-                              <span className="w-7 text-[10px] font-bold rounded px-1.5 py-0.5 bg-violet-100 text-violet-700 text-center">NS</span>
-                              <input type="time" value={hoursDraft.ns_start}
-                                onChange={e => setHoursDraft(h => ({ ...h, ns_start: e.target.value }))}
-                                className={cn('border border-slate-300 rounded px-1.5 py-0.5 text-base md:text-xs w-[100px]', TAP_MD)} />
-                              <span className="text-slate-400">→</span>
-                              <input type="time" value={hoursDraft.ns_end}
-                                onChange={e => setHoursDraft(h => ({ ...h, ns_end: e.target.value }))}
-                                className={cn('border border-slate-300 rounded px-1.5 py-0.5 text-base md:text-xs w-[100px]', TAP_MD)} />
-                            </div>
-                            <div className="flex justify-end gap-2">
-                              <button type="button" disabled={pending}
-                                onClick={() => run(async () => {
-                                  const res = await updateDetachmentPost(post.id, {
-                                    ds_start: null, ds_end: null, ns_start: null, ns_end: null,
-                                  }, post.updated_at);
-                                  if (!res?.error) setHoursEditPostId(null);
-                                  return res;
-                                })}
-                                className={cn('text-[11px] bg-white border border-zinc-300 rounded px-2 py-1 text-zinc-600 disabled:opacity-50', TAP_MD)}>
-                                Clear override
-                              </button>
-                              <button type="button" disabled={pending}
-                                onClick={() => run(async () => {
-                                  const res = await updateDetachmentPost(post.id, {
-                                    ds_start: hoursDraft.ds_start || null,
-                                    ds_end: hoursDraft.ds_end || null,
-                                    ns_start: hoursDraft.ns_start || null,
-                                    ns_end: hoursDraft.ns_end || null,
-                                  }, post.updated_at);
-                                  if (!res?.error) setHoursEditPostId(null);
-                                  return res;
-                                })}
-                                className={cn('text-[11px] font-semibold bg-zinc-800 text-white rounded px-3 py-1 hover:bg-zinc-700 disabled:opacity-50', TAP_MD)}>
-                                Save
-                              </button>
-                            </div>
-                          </div>
-                        </td>
-                      </tr>
-                    )}
-                  </Fragment>
+                  <li key={post.id} className="px-3 py-2 text-xs">
+                    <div className="flex flex-wrap items-baseline gap-2">
+                      <span className="font-mono text-muted-foreground">{post.post_code}</span>
+                      <span className="font-medium min-w-0 break-words">{post.post_name}</span>
+                      {post.command_role && (
+                        <span className="font-semibold bg-muted text-muted-foreground rounded px-1">
+                          {post.command_role.toUpperCase()}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-muted-foreground">
+                      <span className={cn('font-semibold rounded px-1.5',
+                        post.shift_filter === 'DS' ? 'bg-sky-100 text-sky-700'
+                        : post.shift_filter === 'NS' ? 'bg-violet-100 text-violet-700'
+                        : 'bg-muted')}>
+                        {post.shift_filter}
+                      </span>
+                      <span className="min-w-0 break-words">{areaName ?? 'No area'}</span>
+                      {ownHours && <span>Own hours: {ownHours}</span>}
+                    </div>
+                  </li>
                 );
               })}
-            </tbody>
-          </table>
-          </fieldset>
+            </ul>
+          )}
         </div>
 
         {/* Footer */}
-        <div className="border-t border-zinc-200 px-4 py-3 flex justify-between items-center">
-          <a href={`/dashboard/admin/clients/detachments/${props.detachmentId}/posts`}
-            className={cn('text-xs text-blue-600 hover:underline inline-flex items-center', TAP_MD)}>
-            Open full editor ↗
-          </a>
+        <div className="border-t border-zinc-200 px-4 py-3 flex justify-end items-center">
           <button type="button" onClick={props.onClose}
             className={cn('text-sm font-semibold bg-zinc-900 text-white rounded-lg px-4 py-2 hover:bg-zinc-800', TAP_MD)}>
             Done
@@ -798,16 +458,6 @@ export function ManageAreasDrawer(props: {
           pendingLabel="Deleting…"
           pending={deletingArea}
           onConfirm={runDeleteArea}
-        />
-        <ConfirmActionDialog
-          open={postConfirmOpen}
-          onOpenChange={setPostConfirmOpen}
-          title={`Deactivate post "${postTarget?.label ?? ''}"?`}
-          description="It is removed from the DAR roster; DARs already filed keep it."
-          confirmLabel="Deactivate"
-          pendingLabel="Deactivating…"
-          pending={deactivatingPost}
-          onConfirm={runDeactivatePost}
         />
       </div>
     </>

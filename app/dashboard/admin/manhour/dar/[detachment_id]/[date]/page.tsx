@@ -42,15 +42,13 @@ export default async function DARPage(
 ) {
   await requireAdmin();
   // Classification axis, computed ONCE here and threaded down (never re-derived
-  // in a child). THREE keys, because this page hosts writes from three sections
-  // and the key follows each action's own gate (the #890 ruling):
+  // in a child). THREE keys, because this page touches three sections and the
+  // key follows each action's own gate (the #890 ruling):
   //   'manhour'      — saveDARDraft / submitDAR / amendDAR / recordReliefCoverage /
   //                    requestIdofReview / carryOverFromYesterday / uploadDARPhoto /
   //                    snapshotRosterAsTemplate, all requireSectionEdit('manhour').
-  //   'clients'      — the post CRUD inside ManageAreasDrawer
-  //                    (create/update/deactivate/moveDetachmentPost), which lives
-  //                    under clients/detachments and carries
-  //                    requireSectionEdit('clients').
+  //   'clients'      — no write here: the drawer lists posts read-only, and this
+  //                    only decides whether it links to the posts page.
   //   'master-lists' — the shift-hours Save buttons inside ManageAreasDrawer
   //                    (saveDutyShift), requireSectionEdit('master-lists').
   // requireAdmin() above means every viewer is an admin, so bare canEditSection
@@ -168,8 +166,7 @@ export default async function DARPage(
   // a future nullable migration would let JS sort coerce nulls to 'null' string
   // (sorts after digits), and downstream `updated_at > 'null'` is always false.
   // Active pool only — a deactivated post's updated_at (e.g. the
-  // deactivation itself) must not trip the Manage-drawer's staleness check
-  // for a pool it no longer edits.
+  // deactivation itself) must not trip DARForm's stale-data check.
   const poolUpdatedAtAtLoad = (() => {
     const a = (posts ?? []).filter((p: any) => p.is_active).map((p: any) => p.updated_at as string | null).filter(Boolean).sort().pop() ?? null;
     const b = (idofs ?? []).map((i: any) => i.updated_at as string | null).filter(Boolean).sort().pop() ?? null;
@@ -199,21 +196,20 @@ export default async function DARPage(
   const hhmm = (t: string | null | undefined): string | null => (t ? t.slice(0, 5) : null);
 
   // `posts` now carries active AND inactive rows (see the query comment
-  // above). The Manage-drawer only ever edits the active pool, so it keeps
+  // above). The Manage-drawer only ever shows the active pool, so it keeps
   // the pre-existing active-only slice; the roster additionally gets any
   // inactive post with an entry on `date` (historical row).
   const activePosts = (posts ?? []).filter((p: any) => p.is_active);
 
   // Plain-data projection of `posts` for the Manage-drawer (Task 3.4) — same
   // rows as `rosterPosts` below but keeping the raw per-post fields the
-  // drawer edits directly (area_id / hours overrides / updated_at) rather
-  // than the roster's per-shift derived view.
+  // drawer shows (area_id / hours overrides) rather than the roster's
+  // per-shift derived view.
   const managePosts = activePosts.map((p: any) => ({
     id: p.id, post_code: p.post_code, post_name: p.post_name, display_order: p.display_order,
-    shift_filter: p.shift_filter, command_role: p.command_role, post_type: p.post_type,
+    shift_filter: p.shift_filter, command_role: p.command_role,
     area_id: p.area_id ?? null,
     ds_start: hhmm(p.ds_start), ds_end: hhmm(p.ds_end), ns_start: hhmm(p.ns_start), ns_end: hhmm(p.ns_end),
-    updated_at: p.updated_at,
   }));
 
   const rosterPosts = effectivePostsForDate((posts ?? []) as any[], (existing ?? []) as any[]).map((p: any) => ({

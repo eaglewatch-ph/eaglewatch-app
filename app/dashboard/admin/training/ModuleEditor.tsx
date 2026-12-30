@@ -500,6 +500,12 @@ export function ModuleCard({ module, open, onToggle, cadenceNotes = [], canEdit 
   const [reviewOpen, setReviewOpen] = useState(false)
   const [questions, setQuestions] = useState<TrainingExamQuestion[] | null>(null)
   const [reviewLoading, setReviewLoading] = useState(false)
+  // Bumped when an import may have replaced the bank: a load started before that no longer answers for it.
+  const bankRef = useRef(0)
+  function dropBank() {
+    bankRef.current += 1
+    setQuestions(null); setReviewOpen(false); setReviewLoading(false)
+  }
 
   const [nbUrl, setNbUrl] = useState(module.notebooklm_url ?? '')
   const [title, setTitle] = useState(module.title)
@@ -529,6 +535,7 @@ export function ModuleCard({ module, open, onToggle, cadenceNotes = [], canEdit 
     setReviewOpen(next)
     if (next && questions === null && module.exam) {
       setReviewLoading(true)
+      const bank = bankRef.current
       start(async () => {
         // Read-only: a rejection closes the panel (like a returned failure, so a retry
         // re-fetches), shows the neutral message and never refreshes (nothing written).
@@ -536,14 +543,16 @@ export function ModuleCard({ module, open, onToggle, cadenceNotes = [], canEdit 
           const res = await getExamQuestions(module.exam!.id)
           // A read revalidates nothing: a refresh owed by an earlier rejected write on this page runs now.
           if (noteServerReached()) await safeRefresh(refreshOpts())
+          if (bank !== bankRef.current) return
           if (!res.ok) { setErr(res.error); setReviewOpen(false); return }
           setQuestions(res.data ?? [])
         } catch (e) {
           addBreadcrumbLazy('action.rejected', 'training:exam-questions')
+          if (bank !== bankRef.current) return
           setErr(actionFailureText(e, LOAD_FAILED))
           setReviewOpen(false)
         } finally {
-          setReviewLoading(false)
+          if (bank === bankRef.current) setReviewLoading(false)
         }
       })
     }
@@ -826,12 +835,19 @@ export function ModuleCard({ module, open, onToggle, cadenceNotes = [], canEdit 
           <Input id={`draw-count-${module.id}`} type="number" min={1} className={cn('w-20', TAP_MD)} value={drawCount}
                  onChange={(e) => setDrawTyped(Math.max(1, Number(e.target.value) || 1))} />
           <Button size="sm" variant="outline" className={TAP_MD} disabled={pending || !raw.trim()} onClick={() => act(async () => {
-            const res = await importExam({
-              moduleId: module.id, passPct: examSettings.pass_pct, drawCount, attemptsBeforeAlert: examSettings.attempts_before_alert,
-              timeLimitSeconds: examSettings.time_limit_seconds, showAnswersPolicy: examSettings.show_answers_policy, rawQuestions: raw,
-            })
-            if (res.ok) { setRaw(''); setDrawImported({ value: drawCount, over: module.exam }); setDrawTyped(null) }
-            return res
+            let refused = false
+            try {
+              const res = await importExam({
+                moduleId: module.id, passPct: examSettings.pass_pct, drawCount, attemptsBeforeAlert: examSettings.attempts_before_alert,
+                timeLimitSeconds: examSettings.time_limit_seconds, showAnswersPolicy: examSettings.show_answers_policy, rawQuestions: raw,
+              })
+              refused = !res.ok
+              if (res.ok) { setRaw(''); setDrawImported({ value: drawCount, over: module.exam }); setDrawTyped(null) }
+              return res
+            } finally {
+              // Imported, or the answer was lost: the bank may be replaced, so the one on screen is no longer current.
+              if (!refused) dropBank()
+            }
           }, { verb: 'Import', label: 'import-exam', partial: 'The question bank may already be replaced.', mayHaveWritten: true })}>Import exam</Button>
         </div>
 

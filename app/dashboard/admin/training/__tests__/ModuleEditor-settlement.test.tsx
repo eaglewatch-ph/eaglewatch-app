@@ -1,9 +1,10 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, within, cleanup } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within, cleanup, act } from '@testing-library/react'
 import { stubPing, resetSafeRefresh, settleProbes } from '@/__tests__/helpers/safe-refresh'
 import { SAFE_REFRESH_TOAST_ID, UNSAVED_EDITS_TOAST_TEXT, OFFLINE_TOAST_TEXT } from '@/lib/ui/safe-refresh'
 import { toast } from '@/__tests__/helpers/sonner-mock'
 import { RefreshGate, holdNextRefresh } from '@/__tests__/helpers/refresh-gate'
+import { deferred } from '@/__tests__/helpers/confirm-dialog'
 import userEvent from '@testing-library/user-event'
 import type { ModuleWithDetail } from '@/types/training'
 
@@ -426,6 +427,42 @@ describe('Import exam keeps the saved exam settings', () => {
     expect(box().value).toBe('8') // the module props still carry the old exam
     view.rerender(card(saved(9)))
     expect(box().value).toBe('9')
+  })
+})
+
+describe('Review questions after an import', () => {
+  const bank = (stem: string) => ({ ok: true, data: [{
+    id: stem, exam_id: 'e1', stem, options: [{ key: 'A', text: 'a' }, { key: 'B', text: 'b' }], correct_key: 'A', explanation: null, hint: null,
+  }] })
+  const toggleBank = () => fireEvent.click(screen.getByRole('button', { name: /^(Review|Hide) questions/ }))
+
+  // Catches the admin checking the answer key of questions that were just retired, as if they were the current ones.
+  it.each(['succeeds', 'rejects'])('an import that %s drops the old bank: the review reads the bank again', async (kind) => {
+    h.getExamQuestions.mockResolvedValueOnce(bank('Old question?')).mockResolvedValue(bank('New question?'))
+    if (kind === 'succeeds') h.importExam.mockResolvedValue({ ok: true })
+    else h.importExam.mockRejectedValue(new Error(RAW)) // the bank may already be replaced
+    renderCard(); toggleBank(); await screen.findByText(/Old question\?/); await settled()
+    typeRaw(); clickImport()
+    await waitFor(() => expect(screen.queryByText(/Old question\?/)).toBeNull())
+    await settled()
+    toggleBank()
+    await screen.findByText(/New question\?/)
+    expect(screen.queryByText(/Old question\?/)).toBeNull()
+  })
+
+  // Catches a load that overlaps an import answering last and putting the retired bank back on screen.
+  it('a load that answers after the import does not put the old bank back', async () => {
+    const imported = deferred<{ ok: boolean }>()
+    const loaded = deferred<ReturnType<typeof bank>>()
+    h.importExam.mockReturnValue(imported.promise)
+    h.getExamQuestions.mockReturnValueOnce(loaded.promise).mockResolvedValue(bank('New question?'))
+    renderCard(); typeRaw(); clickImport(); toggleBank()
+    await act(async () => { imported.resolve({ ok: true }) })
+    await act(async () => { loaded.resolve(bank('Old question?')) })
+    await settled()
+    expect(screen.queryByText(/Old question\?/)).toBeNull()
+    toggleBank()
+    await screen.findByText(/New question\?/)
   })
 })
 

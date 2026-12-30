@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { usePathname, useSearchParams } from 'next/navigation'
 import {
   TOP_STRIP_TABS, GUIDE_TAB, isTabActive, TabBadge, portalTabHref,
-  DOC201_EXPIRED_BADGE_LABEL, DOC201_EXPIRING_BADGE_LABEL, type PortalTab,
+  DOC201_EXPIRED_BADGE_LABEL, DOC201_EXPIRING_BADGE_LABEL, attentionCount, ATTENTION_BADGE_LABEL, type PortalTab,
 } from './portal-nav-config'
 import { usePortalBadges } from './PortalBadgeProvider'
 import TabPendingIndicator from './TabPendingIndicator'
@@ -73,7 +73,7 @@ export default function SupervisorsPortalTabBar({ hiddenTabPaths = [] }: { hidde
             const members = tabs.filter((t) => t.nav === key)
             if (members.length === 0) return null
             const expanded = open === key
-            const sum = (members.some((t) => t.isRequests) ? pendingRequests : 0) + (members.some((t) => t.isDoc201) ? expiredDocs : 0)
+            const sum = attentionCount(members, { pendingRequests, expiredDocs })
             return (
               <button
                 key={key}
@@ -85,7 +85,7 @@ export default function SupervisorsPortalTabBar({ hiddenTabPaths = [] }: { hidde
                 className={`${itemClass(current === key)} ${expanded ? 'bg-muted' : ''}`}
               >
                 {label}
-                {!expanded && <TabBadge count={sum} label="pending requests and guards with an expired 201 document" />}
+                {!expanded && <TabBadge count={sum} label={ATTENTION_BADGE_LABEL} />}
               </button>
             )
           })}

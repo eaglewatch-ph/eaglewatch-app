@@ -264,6 +264,21 @@ export function readPortalScope(formData: FormData): Record<string, string | und
 export const DOC201_EXPIRED_BADGE_LABEL = 'guards with an expired 201 document'
 export const DOC201_EXPIRING_BADGE_LABEL = 'guards with a 201 document expiring soon'
 
+/** Screen-reader wording for the total below, the same on both bars. */
+export const ATTENTION_BADGE_LABEL = 'pending requests and guards with an expired 201 document'
+
+/**
+ * The one total behind the closed Guards group (desktop) and the More button (phone): pending requests plus guards with
+ * an EXPIRED 201 document, counted only for the tabs passed in. "Expiring soon" is left out of the sum (a guard with one
+ * expired and one expiring paper would count twice); its amber badge stays on the 201 Files row itself.
+ */
+export function attentionCount(
+  tabs: Pick<PortalTab, 'isRequests' | 'isDoc201'>[],
+  counts: { pendingRequests: number; expiredDocs: number },
+): number {
+  return (tabs.some((t) => t.isRequests) ? counts.pendingRequests : 0) + (tabs.some((t) => t.isDoc201) ? counts.expiredDocs : 0)
+}
+
 /**
  * Small count pill used on both bars. Returns null when count is 0.
  *

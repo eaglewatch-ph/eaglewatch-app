@@ -113,6 +113,8 @@ describe('blocks', () => {
     }
     expect(where(build([changed, later('The reliever called in sick.'), day(9)]))).toBe('fresh:9')
     expect(where(build([changed, later('No reliever available'), day(9)]))).toBe('confirm:9')
+    // The later day stands at another SA's site: not listed, but its reason is still the case's latest.
+    expect(where(build([changed, { ...later('The reliever called in sick.'), detachment_id: 'other' }, day(9)]))).toBe('fresh:9')
   })
 
   it('puts a case with an overdue day under Older', () => {

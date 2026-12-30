@@ -51,7 +51,7 @@ function sameReasonStands(
     // A day just filed and not re-read yet: the newest reason is not known.
     && !listed.some((d) => isFiled(d) && !d.current_submission)
     // An older day's waiting reason was changed, so the newest filing is not the latest day's: its words must not pass over a later day's.
-    && !listed.some((d) => isFiled(d) && d.work_date > carrying[carrying.length - 1].work_date && !sameReason(d.current_submission, last))
+    && ![...listed, ...offSite].some((d) => isFiled(d) && d.current_submission && d.work_date > carrying[carrying.length - 1].work_date && !sameReason(d.current_submission, last))
     // Someone gave a newer reason at a site that is not on this list.
     && !offSite.some((d) => d.current_submission && d.current_submission.created_at > last.created_at)
 }

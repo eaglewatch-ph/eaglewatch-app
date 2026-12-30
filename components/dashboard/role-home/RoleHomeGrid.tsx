@@ -11,7 +11,8 @@ export function RoleHomeGrid({ ctx }: { ctx: RoleHomeContext }) {
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
       {cards.map(({ key, title, span, Component }) => (
-        <div key={key} className={span === 2 ? 'sm:col-span-2' : undefined}>
+        // A card with nothing to say returns null and leaves no gap.
+        <div key={key} className={span === 2 ? 'empty:hidden sm:col-span-2' : 'empty:hidden'}>
           <CardErrorBoundary cardKey={key} title={title}>
             <Suspense fallback={<CardSkeleton />}>
               <Component ctx={ctx} />

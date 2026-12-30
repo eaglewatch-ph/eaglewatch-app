@@ -5,13 +5,7 @@ import type { RoleHomeContext } from '@/lib/dashboard/role-home/types'
 const php = (n: number): string => n.toLocaleString('en-PH', { style: 'currency', currency: 'PHP' })
 
 export default async function AllowanceCard({ ctx }: { ctx: RoleHomeContext }) {
-  if (!ctx.employeeId || ctx.detachmentIds.length === 0) {
-    return (
-      <CardShell cardKey="sup-allowance" title="My Allowance" subtitle="this period" heroNum="—">
-        <p className="text-sm text-slate-500">Not available.</p>
-      </CardShell>
-    )
-  }
+  if (!ctx.employeeId || ctx.detachmentIds.length === 0) return null
   // One batched read for this supervisor across all their detachments (matches the
   // Supervisor Profile allowance number); sum the rows within the current scope.
   const { rows } = await getCrossDetachmentAllowance(ctx.employeeId)

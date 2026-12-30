@@ -412,6 +412,16 @@ describe('the Active tab is read on demand', () => {
     expect(screen.getByRole('status').textContent).toBe('Loading active accounts…')
   })
 
+  // Failure caught: a shallow URL write on a tab switch. Next drops a repaint still on its way, so someone just linked stays missing.
+  it('leaving the Active tab navigates and drops that tab\'s hash', () => {
+    window.history.replaceState(null, '', '/?tab=active#linked-accounts/u1')
+    render(tabs(true))
+    expect(router.replace).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('tab', { name: /Pending access/ }))
+    expect(router.replace).toHaveBeenCalledTimes(1)
+    expect(router.replace).toHaveBeenCalledWith('/', { scroll: false })
+  })
+
   // Failure caught: a search result for a linked account leading to the tab that does not hold it.
   it('a search result on the Active tab carries tab=active, a waiting one does not', () => {
     window.location.hash = ''

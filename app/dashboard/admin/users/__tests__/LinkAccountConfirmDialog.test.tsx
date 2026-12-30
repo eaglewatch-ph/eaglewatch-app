@@ -344,15 +344,18 @@ describe('Link one by one', () => {
     actions.linkEmployeeByGuardCode.mockResolvedValue(linked)
   })
 
-  // Failure caught: person 1's late preview landing on person 2's screen, or a tap confirming person 2 with person 1's employee.
-  it('keeps Confirm off until THIS person\'s preview answers, and ignores a late one for the person before', async () => {
+  // Failure caught: a tap confirming person 2 with person 1's employee, or the second tap of a double tap skipping someone nobody saw.
+  it('keeps Confirm and Skip off until THIS person\'s preview answers', async () => {
     const answers: Array<(v: unknown) => void> = []
     actions.previewLinkByGuardCode.mockImplementation(() => new Promise((resolve) => { answers.push(resolve) }))
     start([person(1), person(2)])
     expect(screen.getByText('1 of 2')).toBeTruthy()
-    fireEvent.click(button('Skip')) // person 1's preview is still out
-    expect(screen.getByText('2 of 2')).toBeTruthy()
+    expect(button('Skip').disabled).toBe(true)
+    expect(button('Stop').disabled).toBe(false)
     await act(async () => { answers[0](personPreview('e1')) })
+    fireEvent.click(button('Skip'))
+    fireEvent.click(button('Skip'))
+    expect(screen.getByText('2 of 2')).toBeTruthy()
     expect(button('Link and finish').disabled).toBe(true)
     expect(screen.queryByText('Guard e1')).toBeNull()
     await act(async () => { answers[1](personPreview('e2')) })

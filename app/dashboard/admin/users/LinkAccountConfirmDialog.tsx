@@ -279,7 +279,8 @@ function DialogBody({
           {queue ? 'Stop' : canLink ? 'Cancel' : 'Close'}
         </AlertDialogCancel>
         {queue && !alreadyLinked ? (
-          <Button type="button" variant="outline" className={TAP_MD} disabled={isPending || busy} onClick={queue.onSkip}>Skip</Button>
+          // Off until this person is on screen: the second tap of a double tap must not skip someone nobody saw.
+          <Button type="button" variant="outline" className={TAP_MD} disabled={preview.status === 'loading' || isPending || busy} onClick={queue.onSkip}>Skip</Button>
         ) : null}
         {queue && alreadyLinked ? (
           <Button type="button" className={TAP_MD} onClick={queue.onNext}>{queue.position === queue.total ? 'Finish' : 'Next'}</Button>

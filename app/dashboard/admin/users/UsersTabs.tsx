@@ -11,12 +11,13 @@ import { cn } from '@/lib/utils'
 
 type TabKey = 'pending' | 'active'
 
-/** This page's address with the tab set, hash kept. */
-function urlForTab(tab: TabKey): string {
+/** This page's address with the tab set. A hash of the other tab is dropped: it would bring that tab back at the next repaint. */
+function urlForTab(tab: TabKey, anchorTab: Record<string, TabKey>): string {
   const url = new URL(window.location.href)
   if (tab === 'active') url.searchParams.set('tab', 'active')
   else url.searchParams.delete('tab')
-  return `${url.pathname}${url.search}${url.hash}`
+  const owner = anchorTab[url.hash.slice(1).split('/')[0]]
+  return `${url.pathname}${url.search}${owner && owner !== tab ? '' : url.hash}`
 }
 
 /**
@@ -30,12 +31,11 @@ function urlForTab(tab: TabKey): string {
  *    can't sign in; returned people in that state are listed first).
  *
  * A hash change (the global user search, a shared link) switches to the owning
- * tab, then scrolls the now-visible section into view. Once read, both panels
- * stay mounted (the inactive one is `hidden`).
+ * tab, then scrolls the now-visible section into view.
  *
- * The Active panel is large, so the page reads it only for `?tab=active`. Shown
- * without it, this component navigates there (keeping the hash, which the server
- * never sees). The URL follows the tab afterwards without another read.
+ * The Active panel is large, so the page reads it only for `?tab=active`. The tab
+ * shows at once and the page then navigates to its address (keeping the hash,
+ * which the server never sees).
  */
 export default function UsersTabs({
   pendingLabel,
@@ -106,25 +106,14 @@ export default function UsersTabs({
     awaiting.current = null
   }, [activeLoaded])
 
-  // Shown but not read (a tap on the tab, an old '#multiple-logins' link, a repaint after the URL had left it): read it now.
+  // The tab shown is not the one the server read (a tap on a tab, an old '#multiple-logins' link): go to its address. A real navigation,
+  // both ways: a shallow URL write drops a repaint still on its way (Next), so someone just linked would be missing from the other tab.
   useEffect(() => {
-    if (tab === 'active' && !activeLoaded) router.replace(urlForTab('active'), { scroll: false })
-  }, [tab, activeLoaded, router])
-
-  // Once it is here the URL follows the tab, written shallow (h22): switching is instant, a reload on "Pending access" leaves the
-  // Active accounts unread, and the repaint after an action on an Active row keeps them.
-  useEffect(() => {
-    if (!activeLoaded) return
-    const next = urlForTab(tab)
-    const { pathname, search, hash } = window.location
-    if (next !== `${pathname}${search}${hash}`) window.history.replaceState(null, '', next)
-  }, [tab, activeLoaded])
+    if ((tab === 'active') !== activeLoaded) router.replace(urlForTab(tab, anchorTab), { scroll: false })
+  }, [tab, activeLoaded, anchorTab, router])
 
   function chooseTab(key: TabKey) {
     awaiting.current = null
-    // A hash left over from the other tab would bring that tab back at the next repaint, and on a reload.
-    const owner = anchorTab[decodeURIComponent(window.location.hash.slice(1)).split('/')[0]]
-    if (owner && owner !== key) window.history.replaceState(null, '', window.location.pathname + window.location.search)
     setTab(key)
   }
 

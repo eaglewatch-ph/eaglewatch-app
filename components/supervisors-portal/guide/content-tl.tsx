@@ -23,9 +23,10 @@ export const TL_SECTIONS: GuideSection[] = [
           <strong>SUPERVISORS PORTAL</strong> header. Sa phone, nasa{' '}
           <strong>bottom bar</strong> ang limang pinakagamit — Dashboard,
           Roster, Daily Reports, Notifications — at ang iba pa ay isang tap
-          lang sa loob ng <strong>More</strong>: Movements, Inspections, DMC,
-          Manhour Deviation, Manhour Audits, Training, DDO, at itong Guide. Sa
-          desktop, lahat ng tabs ay nasa isang strip sa taas. Ang mga pulang
+          lang sa loob ng <strong>More</strong>, nakalista sa ilalim ng Guards,
+          Time, Site at Help. Sa desktop, naka-grupo ang tabs sa taas: pindutin
+          ang <strong>Guards</strong>, <strong>Time</strong> o{' '}
+          <strong>Site</strong> para makita ang tabs ng grupo. Ang mga pulang
           bilog na may numero = may naghihintay sa&rsquo;yo (unread
           notifications, pending requests).
         </p>
@@ -37,12 +38,10 @@ export const TL_SECTIONS: GuideSection[] = [
           caption="Ang More sheet — dito nakatago ang ibang sections, isang tap lang." />
         <p>
           Ang <strong>bell</strong> sa kanang itaas ang bilang ng unread mo —
-          i-tap para pumunta sa Notifications. Sa ilalim ng header ang filter
-          row: pumili ng <strong>Detachment</strong> at diretso nang lilipat ang
-          portal — hindi na kailangang i-tap ang Apply. Isang paalala: kapag
-          pumili ka ng filter, babalik ka sa Dashboard ng bagong site na
-          &rsquo;yon. Kung nasa ibang tab ka, i-tap mo lang ulit — dala-dala na
-          ang napili mong site.
+          i-tap para pumunta sa Notifications. Kapag higit sa isa ang site mo,
+          nasa ilalim ng header ang filters: pumili ng <strong>Detachment</strong>{' '}
+          at magbabago agad ang page, sa tab kung nasaan ka. Dala-dala ang napili
+          mo sa ibang tabs.
         </p>
         <Fig src="nav-header.png" narrow
           alt="Ang header filter row na bukas ang detachment picker"
@@ -50,7 +49,7 @@ export const TL_SECTIONS: GuideSection[] = [
         <ul className="list-inside list-disc space-y-1 pl-2">
           <li><strong>Isa lang ang site mo?</strong> Automatic nang naka-set lahat doon — pati ang Home cards, bukas agad sa site mo, at solo agad bubukas ang DAR.</li>
           <li><strong>Maraming sites?</strong> Sa Roster at Movements may <strong>Filter by detachment</strong> na bubbles — i-tap on/off ang mga site, tapos <strong>Confirm</strong>. May <strong>Select all</strong> / <strong>Clear all</strong> din.</li>
-          <li><strong>Mga admin:</strong> pwedeng makita ang eksaktong view ng isang officer gamit ang <strong>VIEW AS OFFICER</strong> dropdown — ang maliit na &ldquo;(preview) view&rdquo; sa ilalim ng title ang tanging palatandaan na naka-preview ka.</li>
+          <li><strong>Mga admin:</strong> pwedeng makita ang eksaktong view ng isang supervisor: piliin siya sa <strong>Supervisor</strong>, tapos i-on ang <strong>See it as they do</strong> — ang maliit na &ldquo;(preview) view&rdquo; sa ilalim ng title ang tanging palatandaan na naka-preview ka.</li>
         </ul>
       </>
     ),

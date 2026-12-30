@@ -160,6 +160,12 @@ describe('refresher clear preview', () => {
         { ok: false, error: 'The preview could not be loaded. Nothing was changed. Try again.' })
     })
 
+  // Catches the box opening for a setting somebody else already removed.
+  it('says so when the setting is already gone', async () => {
+    await expect(preview()).resolves.toEqual(
+      { ok: false, error: 'That refresher setting was already removed. Nothing was changed. Reload the page to see the current settings.' })
+  })
+
   // Catches the reads dropping the module or detachment of a completion, which answers "no guard's due date changes" for a clear
   // that makes guards overdue.
   it('counts from the stored rows', async () => {
@@ -175,6 +181,7 @@ describe('refresher clear preview', () => {
     try {
       await expect(preview()).resolves.toEqual({ ok: true, data: {
         affectedGuards: 1, dueNow: 0, overdueNow: 1, resumes: [{ value: 6, unit: 'months', source: 'module', modules: 1 }],
+        expected: { mode: 'never', value: null, unit: null },
       } })
     } finally {
       ROWS.training_modules = before.modules

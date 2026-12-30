@@ -14,6 +14,7 @@ import {
   bulkSetCadence, previewCadenceImpact, previewCadenceClear,
 } from './actions'
 import type { CadenceClearImpact, ResumedRule } from '@/lib/training/cadence-preview'
+import type { CadenceExpected } from '@/lib/training/cadence-write'
 import type { CurriculumAssignmentsView, AssignmentTargetView, CurriculumModuleLite } from './loader'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
@@ -32,6 +33,10 @@ type SetPreviewArgs = ClearPreviewArgs & { mode: 'interval' | 'never'; value?: n
 /** A change to check before it is written: setting a refresher (it has a `mode`), or clearing one. */
 type PreviewArgs = SetPreviewArgs | ClearPreviewArgs
 type RunOpts = { label?: string; mayHaveWritten?: boolean; onSettled?: () => void }
+/** `expected` is passed to a clear only: the setting its preview judged. */
+type Commit = (action: (expected?: CadenceExpected) => Promise<Result>, preview?: PreviewArgs, opts?: RunOpts, checkedOn?: string) => void
+/** A refused clear means the shown setting is out of date, so a returned failure re-reads. */
+const CLEAR_OPTS: RunOpts = { mayHaveWritten: true }
 /** `checkedOn`: a bulk change is counted on its first target only, and the box says which. */
 type Box = { label: string } & (
   | { clear?: undefined; impact: { affectedGuards: number; dueNow: number; overdueNow: number }; checkedOn?: string }
@@ -54,7 +59,8 @@ export function CurriculumAssignmentPanel({ curriculumId, view, clients, shownTo
 
   /** Every assignment / cadence write goes through here. The actions no longer revalidatePath(),
    *  so the refresh is the ONLY repaint: once on success; on a returned failure only when the
-   *  action may have written before failing (`mayHaveWritten` — the bulk cadence write); and once
+   *  shown rows may be out of date (`mayHaveWritten` — the bulk cadence write, which can fail part
+   *  way, and a clear, which is refused when the setting changed); and once
    *  when the call REJECTS (network drop, deploy), where the write may have landed with only the
    *  response lost. The recovery refreshes (a rejection, a returned failure that may have written, or
    *  a refresh owed by an earlier rejected call) go through useSafeRefresh, awaited inside the locking
@@ -83,7 +89,7 @@ export function CurriculumAssignmentPanel({ curriculumId, view, clients, shownTo
     })
   }
 
-  async function readPreview(preview: PreviewArgs, checkedOn?: string): Promise<{ ok: false; error?: string } | { ok: true; box: Box }> {
+  async function readPreview(preview: PreviewArgs, checkedOn?: string): Promise<{ ok: false; error?: string } | { ok: true; box: Box; expected?: CadenceExpected }> {
     if ('mode' in preview) {
       const p = await previewCadenceImpact({ curriculumId, ...preview })
       if (!p.ok) return p
@@ -92,12 +98,12 @@ export function CurriculumAssignmentPanel({ curriculumId, view, clients, shownTo
     }
     const p = await previewCadenceClear({ curriculumId, ...preview })
     if (!p.ok) return p
-    return { ok: true, box: preview.moduleId
+    return { ok: true, expected: p.data!.expected, box: preview.moduleId
       ? { clear: 'module', impact: p.data!, label: 'Remove setting' }
       : { clear: 'track', impact: p.data!, label: 'Clear setting' } }
   }
 
-  function commit(action: () => Promise<Result>, preview?: PreviewArgs, opts?: RunOpts, checkedOn?: string) {
+  const commit: Commit = (action, preview, opts, checkedOn) => {
     if (!preview) { doRun(action, opts); return }
     setErr(null)
     // The preview is a read: a returned failure or a rejection writes nothing, so neither
@@ -108,7 +114,7 @@ export function CurriculumAssignmentPanel({ curriculumId, view, clients, shownTo
         // The preview revalidates nothing: a refresh owed by an earlier rejected write (it may have landed) runs now.
         if (noteServerReached()) await safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
         if (!p.ok) { setErr(p.error ?? 'Preview failed'); return }
-        setConfirmState({ ...p.box, run: () => doRun(action, { ...opts, onSettled: () => setConfirmState(null) }) })
+        setConfirmState({ ...p.box, run: () => doRun(() => action(p.expected), { ...opts, onSettled: () => setConfirmState(null) }) })
       } catch (e) {
         addBreadcrumbLazy('action.rejected', 'training:preview-cadence')
         setErr(actionFailureText(e, 'Preview failed — check your connection and try again.'))
@@ -301,7 +307,7 @@ function targetIds(kind: 'client' | 'detachment', id: string): { detachmentId?: 
 function TargetRow({ curriculumId, target, kind, modules, pending, commit, onRemove }: {
   curriculumId: string; target: AssignmentTargetView; kind: 'client' | 'detachment'
   modules: CurriculumModuleLite[]; pending: boolean
-  commit: (action: () => Promise<Result>, preview?: PreviewArgs, opts?: RunOpts) => void
+  commit: Commit
   onRemove: () => void
 }) {
   const ids = targetIds(kind, target.id)
@@ -320,7 +326,7 @@ function TargetRow({ curriculumId, target, kind, modules, pending, commit, onRem
           () => setAssignmentCadence({ curriculumId, ...ids, mode, value, unit }),
           { ...ids, mode, value, unit, moduleId: null },
         )}
-        onClear={() => commit(() => clearAssignmentCadence({ curriculumId, ...ids }), ids)}
+        onClear={() => commit((expected) => clearAssignmentCadence({ curriculumId, ...ids, expected: expected! }), ids, CLEAR_OPTS)}
       />
 
       <ModuleCadenceList
@@ -430,7 +436,7 @@ function ModuleCadenceList({ curriculumId, ids, modules, overrides, pending, com
   curriculumId: string; ids: { detachmentId?: string; clientId?: string }
   modules: CurriculumModuleLite[]; overrides: { moduleId: string; moduleTitle: string; mode: 'interval' | 'never'; value: number | null; unit: 'months' | 'days' | null }[]
   pending: boolean
-  commit: (action: () => Promise<Result>, preview?: PreviewArgs, opts?: RunOpts) => void
+  commit: Commit
 }) {
   const [adding, setAdding] = useState(false)
   const [moduleId, setModuleId] = useState('')
@@ -465,7 +471,7 @@ function ModuleCadenceList({ curriculumId, ids, modules, overrides, pending, com
               <span className="min-w-0 break-words font-medium text-foreground">{o.moduleTitle}:</span>
               <span>{o.mode === 'never' ? 'Never re-certify' : `every ${o.value} ${o.unit}`}</span>
               <Button type="button" variant="ghost" size="sm" disabled={pending} className={TAP_MD}
-                onClick={() => commit(() => clearModuleCadence({ curriculumId, moduleId: o.moduleId, ...ids }), { moduleId: o.moduleId, ...ids })}>Remove</Button>
+                onClick={() => commit((expected) => clearModuleCadence({ curriculumId, moduleId: o.moduleId, ...ids, expected: expected! }), { moduleId: o.moduleId, ...ids }, CLEAR_OPTS)}>Remove</Button>
             </li>
           ))}
         </ul>

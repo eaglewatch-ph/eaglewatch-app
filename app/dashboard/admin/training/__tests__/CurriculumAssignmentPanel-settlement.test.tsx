@@ -83,6 +83,8 @@ type Case = {
 }
 
 const previewImpact = { ok: true, data: { affectedGuards: 2, dueNow: 1, overdueNow: 0 } }
+// The setting the clear preview judged: the clear must be sent with it, so one saved since is not deleted.
+const previewed = { mode: 'never', value: null, unit: null }
 
 const cases: Case[] = [
   {
@@ -124,7 +126,7 @@ const cases: Case[] = [
   },
   {
     name: 'clear assignment cadence', fn: h.clearAssignmentCadence, label: 'assignment',
-    args: { curriculumId: 'c1', clientId: 'cl1' },
+    args: { curriculumId: 'c1', clientId: 'cl1', expected: previewed }, mayHaveWritten: true,
     preview: { args: { curriculumId: 'c1', clientId: 'cl1' }, confirm: 'Clear setting', fn: h.previewCadenceClear },
     drive: () => click('Clear'),
   },
@@ -141,7 +143,7 @@ const cases: Case[] = [
   },
   {
     name: 'clear module cadence', fn: h.clearModuleCadence, label: 'assignment',
-    args: { curriculumId: 'c1', moduleId: 'm1', clientId: 'cl1' },
+    args: { curriculumId: 'c1', moduleId: 'm1', clientId: 'cl1', expected: previewed }, mayHaveWritten: true,
     preview: { args: { curriculumId: 'c1', moduleId: 'm1', clientId: 'cl1' }, confirm: 'Remove setting', fn: h.previewCadenceClear },
     drive: () => click('Remove'),
   },
@@ -165,7 +167,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   ping = stubPing() // the recovery refresh probes /api/public/ping first: the server answers unless a test flips it
   h.previewCadenceImpact.mockResolvedValue(previewImpact)
-  h.previewCadenceClear.mockResolvedValue({ ok: true, data: { ...previewImpact.data, resumes: [] } })
+  h.previewCadenceClear.mockResolvedValue({ ok: true, data: { ...previewImpact.data, resumes: [], expected: previewed } })
 })
 afterEach(() => { cleanup(); resetSafeRefresh(); vi.unstubAllGlobals() })
 

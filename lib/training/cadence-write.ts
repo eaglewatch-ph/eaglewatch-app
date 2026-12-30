@@ -24,6 +24,13 @@ export interface CadenceRow {
   refresher_interval_unit: CadenceUnit | null
 }
 
+/** The override row a clear was previewed on. The delete matches it too, so a setting saved since is left alone. */
+export interface CadenceExpected {
+  mode: 'interval' | 'never'
+  value: number | null
+  unit: CadenceUnit | null
+}
+
 export type CadenceWriteResult = { ok: true; row: CadenceRow } | { ok: false; error: string }
 
 export function buildCadenceRowPayload(input: CadenceWriteInput): CadenceWriteResult {

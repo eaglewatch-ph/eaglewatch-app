@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { requireAdminSectionEdit, requireSectionEdit } from '@/lib/admin-rbac/require'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { logAuditEvent } from '@/lib/audit-log'
 import { reopenModule } from '@/lib/training/reopen'
 import { analyzeFile } from '@/__tests__/helpers/action-calls'
 
@@ -40,6 +41,7 @@ const h = vi.hoisted(() => ({
   lessonUpdates: [] as unknown[],
   lessonFilters: [] as unknown[][],
   inserts: [] as Record<string, unknown>[],
+  cadenceRows: [] as Record<string, unknown>[],
   lessonUpdateResult: { data: { id: 'l-1' }, error: null } as { data: { id: string } | null; error: { message: string; code?: string } | null },
 }))
 vi.mock('next/cache', () => ({ revalidatePath: h.revalidatePath }))
@@ -69,6 +71,22 @@ vi.mock('@/lib/supabase/admin', () => ({
         }
       },
       insert: (row: Record<string, unknown>) => { h.inserts.push(row); return { select: () => ({ single: async () => ({ data: { id: 'c-1' }, error: null }) }) } },
+      // training_cadence_overrides: a delete removes the rows every filter matches, and `select` answers with them.
+      delete: () => {
+        const filters: [string, unknown][] = []
+        let asked = false
+        const d: any = {
+          eq: (col: string, v: unknown) => { filters.push([col, v]); return d },
+          is: (col: string, v: unknown) => { filters.push([col, v]); return d },
+          select: () => { asked = true; return d },
+          then: (ok: (v: unknown) => unknown) => {
+            const gone = h.cadenceRows.filter((r) => filters.every(([col, v]) => r[col] === v))
+            h.cadenceRows = h.cadenceRows.filter((r) => !gone.includes(r))
+            return Promise.resolve({ data: asked ? gone.map((r) => ({ id: r.id })) : null, error: null }).then(ok)
+          },
+        }
+        return d
+      },
     }),
   })),
 }))
@@ -193,6 +211,45 @@ describe('createAudioUploadUrl ids', () => {
     expect(res).toEqual({ ok: false, error: 'Could not start the upload. Refresh the page and try again.' })
     expect(JSON.stringify(spy.mock.calls)).not.toContain('secret')
     spy.mockRestore()
+  })
+})
+
+// A confirm box opened on one setting must not delete one saved since: finished modules could turn overdue with no warning.
+describe('clearing a refresher setting that may have changed since its preview', () => {
+  const stored = {
+    id: 'o-1', curriculum_id: 'c-1', detachment_id: null, client_id: 'cl-1',
+    mode: 'interval', refresher_interval_value: 6, refresher_interval_unit: 'months',
+  }
+  const previewed = { mode: 'interval' as const, value: 6, unit: 'months' as const }
+  const clears = [
+    ['the track setting', null, async (expected: typeof previewed) =>
+      (await import('../actions')).clearAssignmentCadence({ curriculumId: 'c-1', clientId: 'cl-1', expected })],
+    ['a module setting', 'm-1', async (expected: typeof previewed) =>
+      (await import('../actions')).clearModuleCadence({ curriculumId: 'c-1', moduleId: 'm-1', clientId: 'cl-1', expected })],
+  ] as const
+  beforeEach(() => { vi.mocked(logAuditEvent).mockClear() })
+
+  describe.each(clears)('%s', (_name, moduleId, clear) => {
+    it.each([
+      ['mode', { mode: 'never', refresher_interval_value: null, refresher_interval_unit: null }],
+      ['number', { refresher_interval_value: 12 }],
+      ['unit', { refresher_interval_unit: 'days' }],
+    ])('a changed %s: not deleted, no audit event', async (_what, change) => {
+      const row = { ...stored, module_id: moduleId, ...change }
+      h.cadenceRows = [row]
+      await expect(clear(previewed)).resolves.toEqual({
+        ok: false, error: 'This refresher setting changed after you opened the box. Nothing was cleared. Check it and try again.',
+      })
+      expect(h.cadenceRows).toEqual([row])
+      expect(logAuditEvent).not.toHaveBeenCalled()
+    })
+
+    it('unchanged: deleted and audited', async () => {
+      h.cadenceRows = [{ ...stored, module_id: moduleId }]
+      await expect(clear(previewed)).resolves.toEqual({ ok: true })
+      expect(h.cadenceRows).toEqual([])
+      expect(logAuditEvent).toHaveBeenCalledTimes(1)
+    })
   })
 })
 

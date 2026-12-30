@@ -11,7 +11,7 @@ import { validateModuleForPublish } from '@/lib/training/module-validation'
 import { audioExt, buildAudioPath, ALLOWED_AUDIO_EXTS } from '@/lib/training/audio-upload'
 import { reopenModule } from '@/lib/training/reopen'
 import { userFacingDbError } from '@/lib/supabase/user-facing-error'
-import { buildCadenceRowPayload, type CadenceRow } from '@/lib/training/cadence-write'
+import { buildCadenceRowPayload, type CadenceExpected, type CadenceRow } from '@/lib/training/cadence-write'
 import type { CadenceClearImpact } from '@/lib/training/cadence-preview'
 import { fetchAllRows, type FetchAllRowsError } from '@/lib/dashboard/fetch-all-rows'
 import { POSITION_ORDER, type Position } from '@/lib/allowance/types'
@@ -760,18 +760,32 @@ async function writeCadenceRow(admin: any, row: CadenceRow): Promise<{ ok: true 
 async function deleteCadenceRow(
   admin: any,
   key: { curriculumId: string; moduleId: string | null; detachmentId?: string | null; clientId?: string | null },
+  expected: CadenceExpected,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   // Guard against a silent no-op: a `.eq('client_id', null)` becomes `client_id = NULL` (never true).
   if (!key.detachmentId && !key.clientId) return { ok: false, error: 'Pick exactly one target — a detachment or a client.' }
+  if (!(expected?.mode === 'interval' || expected?.mode === 'never')
+    || !(expected.value === null || Number.isInteger(expected.value))
+    || !(expected.unit === null || expected.unit === 'months' || expected.unit === 'days')) {
+    return { ok: false, error: 'The setting to clear was not sent. Reload the page and try again.' }
+  }
   let q = admin.from('training_cadence_overrides').delete().eq('curriculum_id', key.curriculumId)
   q = key.moduleId ? q.eq('module_id', key.moduleId) : q.is('module_id', null)
   q = key.detachmentId
     ? q.eq('detachment_id', key.detachmentId).is('client_id', null)
     : q.eq('client_id', key.clientId).is('detachment_id', null)
-  const { error } = await q
-  if (error) {
-    console.error('[training] clear cadence override failed', { curriculumId: logId(key.curriculumId), code: error.code })
+  // The previewed values are filters of the DELETE itself: the check and the delete are one statement.
+  q = q.eq('mode', expected.mode)
+  q = expected.value === null ? q.is('refresher_interval_value', null) : q.eq('refresher_interval_value', expected.value)
+  q = expected.unit === null ? q.is('refresher_interval_unit', null) : q.eq('refresher_interval_unit', expected.unit)
+  const { data, error } = await q.select('id')
+  // No row list and no error is a lost reply: it cannot say whether the row went.
+  if (error || !Array.isArray(data)) {
+    console.error('[training] clear cadence override failed', { curriculumId: logId(key.curriculumId), code: error?.code })
     return { ok: false, error: userFacingDbError(error, 'Could not clear the cadence override. Please try again.') }
+  }
+  if (data.length === 0) {
+    return { ok: false, error: 'This refresher setting changed after you opened the box. Nothing was cleared. Check it and try again.' }
   }
   return { ok: true }
 }
@@ -816,11 +830,12 @@ export async function clearAssignmentCadence(input: {
   curriculumId: string
   detachmentId?: string | null
   clientId?: string | null
+  expected: CadenceExpected
 }): Promise<Result> {
   const g = await guardCadenceWrite(); if (!g.ok) return g
   const hasDet = !!input.detachmentId, hasClient = !!input.clientId
   if (hasDet === hasClient) return { ok: false, error: 'Pick exactly one target — a detachment or a client.' }
-  const d = await deleteCadenceRow(g.admin, { curriculumId: input.curriculumId, moduleId: null, detachmentId: input.detachmentId ?? null, clientId: input.clientId ?? null })
+  const d = await deleteCadenceRow(g.admin, { curriculumId: input.curriculumId, moduleId: null, detachmentId: input.detachmentId ?? null, clientId: input.clientId ?? null }, input.expected)
   if (!d.ok) return d
   const { logAuditEvent } = await import('@/lib/audit-log')
   await logAuditEvent({
@@ -861,12 +876,13 @@ export async function clearModuleCadence(input: {
   moduleId: string
   detachmentId?: string | null
   clientId?: string | null
+  expected: CadenceExpected
 }): Promise<Result> {
   const g = await guardCadenceWrite(); if (!g.ok) return g
   if (!input.moduleId) return { ok: false, error: 'Pick a module.' }
   const hasDet = !!input.detachmentId, hasClient = !!input.clientId
   if (hasDet === hasClient) return { ok: false, error: 'Pick exactly one target — a detachment or a client.' }
-  const d = await deleteCadenceRow(g.admin, { curriculumId: input.curriculumId, moduleId: input.moduleId, detachmentId: input.detachmentId ?? null, clientId: input.clientId ?? null })
+  const d = await deleteCadenceRow(g.admin, { curriculumId: input.curriculumId, moduleId: input.moduleId, detachmentId: input.detachmentId ?? null, clientId: input.clientId ?? null }, input.expected)
   if (!d.ok) return d
   const { logAuditEvent } = await import('@/lib/audit-log')
   await logAuditEvent({
@@ -919,13 +935,13 @@ export async function previewCadenceImpact(input: {
 }
 
 /** Dry-run: what removing one cadence override (track-level when moduleId is null) would change for its target.
- *  No writes. Backs the confirm box before a clear. */
+ *  No writes. Backs the confirm box before a clear; `expected` is the row it judged, for the clear to match. */
 export async function previewCadenceClear(input: {
   curriculumId: string
   moduleId?: string | null
   detachmentId?: string | null
   clientId?: string | null
-}): Promise<Result<CadenceClearImpact>> {
+}): Promise<Result<CadenceClearImpact & { expected: CadenceExpected }>> {
   const g = await guardCadenceWrite(); if (!g.ok) return g
   const hasDet = !!input.detachmentId, hasClient = !!input.clientId
   if (hasDet === hasClient) return { ok: false, error: 'Pick exactly one target — a detachment or a client.' }
@@ -941,10 +957,19 @@ export async function previewCadenceClear(input: {
       }),
       getRefresherDueSoonDaysStrict(g.admin),
     ])
-    return { ok: true, data: summarizeCadenceClear({
-      ...cohort, curriculumId: input.curriculumId, moduleId: input.moduleId ?? null, detachmentId: input.detachmentId ?? null,
+    const moduleId = input.moduleId ?? null
+    const row = cohort.overrides.find((o) => o.module_id === moduleId
+      && (input.detachmentId ? o.detachment_id === input.detachmentId : o.client_id === input.clientId))
+    if (!row) {
+      return { ok: false, error: 'That refresher setting was already removed. Nothing was changed. Reload the page to see the current settings.' }
+    }
+    const impact = summarizeCadenceClear({
+      ...cohort, curriculumId: input.curriculumId, moduleId, detachmentId: input.detachmentId ?? null,
       buildContext: buildCadenceContext, now: Date.now(), dueSoonDays,
-    }) }
+    })
+    return { ok: true, data: {
+      ...impact, expected: { mode: row.mode, value: row.refresher_interval_value, unit: row.refresher_interval_unit },
+    } }
   } catch (e) {
     unstable_rethrow(e)
     console.error('[training] cadence clear preview read failed', { curriculumId: logId(input.curriculumId) }, e)

@@ -90,9 +90,10 @@ export default async function TrainingAdminPage({ searchParams }: { searchParams
     <div className={FRAME}>
       <PageHeading
         {...HEADING}
-        // Not offered without the module list: the duplicate check reads it. Keyed: a half-typed module belongs to one curriculum.
-        action={canEdit && modules
-          ? <NewModuleButton key={selected.id} curriculumId={selected.id} existingTitles={modules.map((m) => m.title)} />
+        // Stays mounted when the module list is lost (off until it loads): its draft and duplicate check must survive. Keyed: a
+        // half-typed module belongs to one curriculum.
+        action={canEdit
+          ? <NewModuleButton key={selected.id} curriculumId={selected.id} existingTitles={modules ? modules.map((m) => m.title) : null} />
           : undefined}
         secondary={dashboardLink}
       />

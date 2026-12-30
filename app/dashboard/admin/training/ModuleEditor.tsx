@@ -93,6 +93,7 @@ const LOAD_FAILED = 'Load failed — check your connection and try again.'
 const RECHECK_DONE = 'Check the list: the earlier save may have gone through. Click again to add it.'
 const RECHECK_LESSONS_DONE = 'Check the lessons: the earlier save may have gone through. Click again to add it.'
 const RECHECK_FAILED = "Couldn't check whether the earlier save went through. Check your connection, then click again."
+const MODULE_LIST_MISSING = 'The module list had not loaded, so this click did not add anything. Check the list once it shows, then click again.'
 /** Stable default: an inline `[]` default would change identity every render and look like refreshed props. */
 const NO_TITLES: readonly string[] = []
 const AUDIO_ACCEPT = ALLOWED_AUDIO_EXTS.map((e) => `.${e}`).join(',') + ',audio/*'
@@ -119,7 +120,11 @@ async function uploadAudioToLesson(
   return await setLessonAudio({ lessonId, audioPath: path })
 }
 
-export function NewModuleButton({ curriculumId, existingTitles = NO_TITLES }: { curriculumId: string; existingTitles?: readonly string[] }) {
+export function NewModuleButton({ curriculumId, existingTitles = NO_TITLES }: {
+  curriculumId: string
+  /** null = the module list did not load: nothing is added until it does. The component stays mounted, keeping the draft and the duplicate check. */
+  existingTitles?: readonly string[] | null
+}) {
   const [open, setOpen] = useState(false)
   const [title, setTitle] = useState('')
   const [isRequired, setIsRequired] = useState(true)
@@ -139,20 +144,21 @@ export function NewModuleButton({ curriculumId, existingTitles = NO_TITLES }: { 
 
   const markRefreshed = () => { refreshedRef.current = true }
   useEffect(() => {
-    if (refreshedRef.current) { refreshedRef.current = false; unreadRef.current = false }
+    // A lost list (null) is not a re-read: the guard stays set until titles arrive.
+    if (existingTitles && refreshedRef.current) { refreshedRef.current = false; unreadRef.current = false }
   }, [existingTitles])
 
   function submit() {
     setErr(null)
-    if (lastRejected && existingTitles.some((t) => normalizeTitle(t) === normalizeTitle(title))) {
+    if (lastRejected && existingTitles?.some((t) => normalizeTitle(t) === normalizeTitle(title))) {
       setErr(`A module named "${title.trim()}" already exists — open it instead.`)
       return
     }
-    if (unreadRef.current) {
+    if (!existingTitles || unreadRef.current) {
       // Locked by the transition until the re-read is decided; never inserts on this click.
       start(async () => {
         const r = await safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT, onRefreshed: markRefreshed })
-        setErr(r === 'refreshed' ? RECHECK_DONE : RECHECK_FAILED)
+        setErr(!existingTitles ? MODULE_LIST_MISSING : r === 'refreshed' ? RECHECK_DONE : RECHECK_FAILED)
       })
       return
     }
@@ -190,7 +196,7 @@ export function NewModuleButton({ curriculumId, existingTitles = NO_TITLES }: { 
 
   return (
     <>
-      <Button onClick={() => setOpen(true)} className={TAP_MD}>Add module</Button>
+      <Button onClick={() => setOpen(true)} disabled={!existingTitles} className={TAP_MD}>Add module</Button>
       <Dialog open={open} onOpenChange={(o) => { if (!o) { setOpen(false); setErr(null) } }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader><DialogTitle>New module</DialogTitle></DialogHeader>
@@ -209,7 +215,8 @@ export function NewModuleButton({ curriculumId, existingTitles = NO_TITLES }: { 
                 onCheckedChange={(c) => setIsRequired(c === true)} />
               <Label htmlFor="m-required" className={TAP_MD}>Required module</Label>
             </div>
-            {err && <p className="text-sm text-red-600">{err}</p>}
+            {/* The re-read asked for above can itself lose the list: then there is no list to check. */}
+            {err && <p className="text-sm text-red-600">{err === RECHECK_DONE && !existingTitles ? MODULE_LIST_MISSING : err}</p>}
             <Button onClick={submit} disabled={pending || !title.trim()} className={TAP_MD}>
               {pending ? 'Creating…' : 'Create'}
             </Button>

@@ -229,6 +229,24 @@ describe('NewModuleButton.submit', () => {
     expect(h.refresh).toHaveBeenCalledTimes(1)
   })
 
+  // Catches a lost module read throwing away the draft and the duplicate check, so the same module is made twice.
+  it('rejected create, then the list is lost → the draft stays and nothing is created; list back with the title → blocked', async () => {
+    h.createModule.mockRejectedValue(new Error(RAW))
+    const { rerender } = await openWith([])
+    create(); await createSettled()
+    rerender(<NewModuleButton curriculumId="c1" existingTitles={null} />)
+    expect(screen.getByRole('button', { name: 'Add module', hidden: true })).toBeDisabled()
+    expect(screen.getByLabelText('Title')).toHaveValue('Brand new')
+    create()
+    await msg('The module list had not loaded, so this click did not add anything. Check the list once it shows, then click again.')
+    await createSettled()
+    expect(h.createModule).toHaveBeenCalledTimes(1)
+    rerender(<NewModuleButton curriculumId="c1" existingTitles={['Brand new']} />)
+    create()
+    await msg('A module named "Brand new" already exists — open it instead.')
+    expect(h.createModule).toHaveBeenCalledTimes(1)
+  })
+
   it('rejected create, list does NOT have it → the retry creates', async () => {
     h.createModule.mockRejectedValueOnce(new Error(RAW)).mockResolvedValueOnce({ ok: true })
     const { rerender } = await openWith([]); create(); await createSettled()

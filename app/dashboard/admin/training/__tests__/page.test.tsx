@@ -54,12 +54,12 @@ describe('Curricula page reads that do not load', () => {
     expect(screen.queryByText(/No curriculum/)).toBeNull()
   })
 
-  it('modules lost → says so, no "No modules yet", no Add module', async () => {
+  it('modules lost → says so, no "No modules yet", Add module is there but off', async () => {
     h.getModulesWithDetail.mockImplementation(lost)
     render(await page())
     expect(screen.getByRole('alert')).toHaveTextContent('Couldn\'t load the modules')
     expect(screen.queryByText(/No modules yet/)).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Add module' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Add module' })).toBeDisabled()
   })
 
   it('assignments lost → says so, no "No targets yet"', async () => {

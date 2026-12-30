@@ -348,3 +348,4 @@ full record.
 - 2026-12-30 · #599 · Non-Compliance pages: changing pages is about twice as fast for someone who sees every store · risk high · rounds 2 · arbiter 2 · awaiting-owner-merge · Codex 7d: 663 runs (261 high)
 - 2026-12-30 · #610 · Supervisors portal: tabs in five groups, a shorter header, and a pick that keeps your tab (#536, 1 of 2) · risk high · rounds 4 · arbiter 4 (fix-verify 1, opus 3) · awaiting-owner-merge · Codex 7d: 652 runs (258 high)
 - 2026-12-30 · #641 · DAR posts: two messages now give advice the reader can follow · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 651 runs (257 high)
+- 2026-12-30 · #607 · Supervisors DMC: confirm the clean entries of a day or site in one step, and print a draft (#535, 2 of 2) · risk high · rounds 3 · arbiter 3 · merged · Codex 7d: 651 runs (257 high)

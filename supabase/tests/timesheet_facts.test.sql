@@ -132,6 +132,11 @@ select is(pg_temp.sil('2027-01-01', 6), '[true, false] false', 'two half months 
 update public.timesheet_days set how = 'changed', reason = 'other', note = 'test', hours = 11 where guard_id = pg_temp.u(106) and work_date = '2026-12-18';
 select is((select (e -> 'before')::text from jsonb_array_elements(public.timesheet__facts(pg_temp.u(1), '2027-01-01') -> 'silent') e where e ->> 'guard_id' = pg_temp.g(6)),
           '[true, false]', 'a fill changed afterwards still rests on no record');
+-- catches: a day off saved at another store hides hand-typed hours from the count, and the guard is filled for months without head office
+select pg_temp.save(2, 1, d, 'day_off', null, 'filled') from unnest(array['2026-12-08', '2026-12-20']::date[]) d;
+select pg_temp.save(1, 1, d, 'worked', 12, 'changed') from unnest(array['2026-12-08', '2026-12-20']::date[]) d;
+select is((select (e -> 'before')::text from jsonb_array_elements(public.timesheet__facts(pg_temp.u(1), '2027-01-01') -> 'silent') e where e ->> 'guard_id' = pg_temp.g(1)),
+          '[true, true]', 'typed by hand where the other store only says "day off"');
 
 -- ===== 4. a covered store, the list, the history ==================================================================================================================
 create temp table cv as select pg_temp.rd(914, 1) as r;

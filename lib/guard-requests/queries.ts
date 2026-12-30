@@ -2,7 +2,7 @@
 //
 // Server-side reads for the Guard Requests feature. These are NOT server
 // actions (no `'use server'`) — they're plain async functions called from
-// async server components (e.g. the supervisors-portal PendingRequestsCard,
+// async server components (e.g. the supervisors-portal Dashboard's to-do list,
 // the Movements & Requests tab's records reader).
 //
 // Notes on deviations from the plan code (lines 2013-2076):
@@ -60,7 +60,7 @@ export async function getRequestsForSupervisor(
   const piiByGuard = await loadEmployeePii(
     guardIds,
     ['contact_number'],
-    'requireSupervisorOrAdminPage() in supervisors-portal/layout.tsx (PendingRequestsCard)',
+    'requireSupervisorOrAdminPage() in supervisors-portal/layout.tsx (Dashboard to-do list)',
   )
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   for (const r of rows as any[]) {

@@ -11,10 +11,10 @@ describe('cardsForRole', () => {
     const cards: RoleHomeCardDef[] = [
       stub('sup-sites-board', ['supervisor']),
       stub('sup-inbox', ['supervisor', 'sa']),
-      stub('sup-fatigue', ['supervisor']),
+      stub('sup-day-offs', ['supervisor']),
     ]
     const pick = (role: any) => cards.filter((c) => c.roles.includes(role)).map((c) => c.key)
-    expect(pick('supervisor')).toEqual(['sup-sites-board', 'sup-inbox', 'sup-fatigue'])
+    expect(pick('supervisor')).toEqual(['sup-sites-board', 'sup-inbox', 'sup-day-offs'])
     expect(pick('guard')).toEqual([])
   })
 

@@ -1,7 +1,5 @@
-import { createClient } from '@/lib/supabase/server'
 import { CardShell } from '@/components/dashboard/CardShell'
-import { requireSupervisorOrAdmin } from '@/lib/auth'
-import { getSitesBoard } from '@/lib/dashboard/role-home/fetchers/sites-board'
+import { getSupervisorSitesBoard } from '@/lib/supervisors-portal/sites-board'
 import type { RoleHomeContext } from '@/lib/dashboard/role-home/types'
 
 const DOT: Record<string, string> = {
@@ -9,10 +7,7 @@ const DOT: Record<string, string> = {
 }
 
 export default async function SitesBoardCard({ ctx }: { ctx: RoleHomeContext }) {
-  const supabase = await createClient()
-  const access = await requireSupervisorOrAdmin()
-  const dets = access.detachments.filter((d) => ctx.detachmentIds.includes(d.id))
-  const board = await getSitesBoard(supabase, dets.map((d) => ({ id: d.id, name: d.name })))
+  const board = await getSupervisorSitesBoard(ctx.detachmentIds)
 
   return (
     <CardShell

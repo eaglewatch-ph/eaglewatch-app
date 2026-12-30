@@ -1,10 +1,73 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+// Edges only: the sweeps' own rules are theirs to test; here each contributes whatever the case needs.
+const h = vi.hoisted(() => ({
+  meta: {} as Record<string, object>, audience: [] as string[], refreshers: [] as object[], notify: vi.fn(), release: vi.fn(),
+}))
 vi.mock('server-only', () => ({}))
+vi.mock('@/lib/doc201/read', () => ({ getDoc201Records: async () => [], getDoc201TypeMap: async () => new Map() }))
+vi.mock('@/lib/training/stuck-sweep', () => ({ loadStuckRows: async () => [], classifyStuckEnrollments: () => [] }))
+vi.mock('@/lib/training/recert-sweep', () => ({ loadRecertRows: async () => [], classifyDueRefreshers: () => h.refreshers }))
+vi.mock('@/lib/fatigue/fatigue-sweep', () => ({ loadFatiguePopulation: async () => [] }))
+vi.mock('@/lib/post-inspections/automation', () => ({ loadEnabledInspectionDetachments: async () => [] }))
+vi.mock('@/lib/accessibility/nudge', () => ({ selectNudgeTargets: () => [] }))
+vi.mock('@/lib/accessibility/resolve', () => ({ fetchEmployeesByUserIds: async () => new Map() }))
+vi.mock('@/lib/notifications/resolve-audience', () => ({ resolveAudience: async () => h.audience }))
+vi.mock('@/lib/notifications/registry', () => {
+  const meta = async (_source: string, kind: string) =>
+    ({ enabled: true, mandatory: false, route_via_registry: false, audience: [{ t: 'detachment_supervisor' }], ...h.meta[kind] })
+  return { getNotificationMeta: meta, getNotificationMetaStrict: meta }
+})
+vi.mock('@/lib/notifications/supervisor-notify', () => ({ notifySupervisors: h.notify }))
+vi.mock('@/lib/notifications/email-throttle', () => ({ releaseEmailThrottle: h.release }))
 
 import { buildSummaries, type Recipient, type SiteCounts } from './build'
 import { runSupervisorSummaryWithDeps } from './run'
-import { loadDar } from './load'
+import { loadDar, loadSummaryState } from './load'
+import { runGettingStarted } from './getting-started'
+
+type Row = Record<string, any>
+/** Filters apply to the columns a row carries; an unmodelled (joined or JSON) column passes. */
+function fakeAdmin(tables: Record<string, Row[]>, failing: string[] = [], rpc?: (name: string, args: Row) => unknown) {
+  return {
+    rpc: async (name: string, args: Row) => rpc!(name, args),
+    from(table: string) {
+      let rows = tables[table] ?? []
+      let from = 0, size = 1000
+      const keep = (col: string, test: (v: any) => boolean) => { rows = rows.filter((r) => !(col in r) || test(r[col])); return query }
+      const query: any = {
+        select: () => query, not: () => query,
+        order: (c: string) => { rows = [...rows].sort((a, b) => String(a[c] ?? '').localeCompare(String(b[c] ?? ''))); return query },
+        eq: (c: string, v: unknown) => keep(c, (x) => x === v), is: (c: string, v: unknown) => keep(c, (x) => x === v),
+        in: (c: string, v: unknown[]) => keep(c, (x) => v.includes(x)),
+        gte: (c: string, v: string) => keep(c, (x) => x >= v), lte: (c: string, v: string) => keep(c, (x) => x <= v),
+        limit: (n: number) => { size = n; return query },
+        range: (a: number, b: number) => { from = a; size = Math.min(b - a + 1, 1000); return query },
+        then: (done: (reply: object) => unknown) => Promise.resolve(failing.includes(table)
+          ? { data: null, error: { message: 'boom' }, status: 400 }
+          : { data: rows.slice(from, from + size), error: null }).then(done),
+      }
+      return query
+    },
+  }
+}
+
+const TODAY = '2027-03-08'
+const NOW = new Date('2027-03-07T22:30:00Z') // 06:30 PHT on TODAY
+const person = (user: string, extra: string[] = []) => ({ user_id: user, linked_user_ids: extra, status: 'active' })
+const cover = (user: string, from: string, until: string) =>
+  ({ id: user, detachment_id: 's1', revoked_at: null, covering_from: from, covering_until: until, employees: person(user) })
+const entry = (site: string, work_date: string) => ({ detachment_id: site, work_date, draft_or_submitted: 'submitted', escalation_fired_at: null })
+const site = (id: string) => ({ id, name: id, dar_enabled_at: null, is_dar_enabled: true, status: 'operational' })
+const world = (): Record<string, Row[]> => ({
+  detachments: [site('s1')],
+  detachment_supervisors: [{ detachment_id: 's1', employee_id: 'e1', employees: person('own', ['deleted-login']) }],
+  dar_supervisor_coverage: [cover('past', '2027-02-27', '2027-03-06'), cover('now', '2027-03-07', '2027-03-20')],
+  profiles: ['own', 'past', 'now'].map((id) => ({ id, status: 'active' })),
+  dar_entries: [entry('s1', '2027-02-26')],
+  dar_escalations: [{ detachment_id: 's1', work_date: '2027-03-06' }],
+})
+const state = (tables = world(), failing: string[] = []) => loadSummaryState(fakeAdmin(tables, failing), TODAY, NOW)
 
 const names = new Map([['s1', 'Site A'], ['s2', 'Site B'], ['s3', 'Site C'], ['s4', 'Site D']])
 const who = (over: Partial<Recipient> = {}): Recipient => ({ userId: 'u1', sites: ['s1'], ownSites: ['s1'], muted: new Set(), ...over })
@@ -13,14 +76,14 @@ const at = (sites: string[], count = 1) => new Map(sites.map((s) => [s, { count 
 describe('buildSummaries', () => {
   // Catches: an empty "0 things to check" notice every morning.
   it('nothing to say gives no row, and the DAR reminder alone is not something to say', () => {
-    expect(buildSummaries([who()], {}, names)).toEqual([])
-    expect(buildSummaries([who()], { dar_today: at(['s1']) }, names)).toEqual([])
+    expect(buildSummaries([who()], {}, names, TODAY)).toEqual([])
+    expect(buildSummaries([who()], { dar_today: at(['s1']) }, names, TODAY)).toEqual([])
   })
   // Catches: one row per site, lost site names, or the reminder counted as a thing to check.
   it('one row across several sites: counts summed, three sites named, expired first, reminder last, no single site id', () => {
     const counts: SiteCounts = { fatigue: at(['s1']), files_expired: at(['s1', 's2', 's3', 's4'], 2), dar_today: at(['s1']) }
     const sites = ['s1', 's2', 's3', 's4']
-    const [row] = buildSummaries([who({ sites, ownSites: sites })], counts, names)
+    const [row] = buildSummaries([who({ sites, ownSites: sites })], counts, names, TODAY)
     expect(row.title).toBe('Today at your sites: 2 things to check')
     expect(row.detachment_id).toBeNull()
     expect(row.payload.sections.map((s) => s.key)).toEqual(['files_expired', 'fatigue', 'dar_today'])
@@ -29,11 +92,86 @@ describe('buildSummaries', () => {
   })
   // Catches: a switched-off or disabled notice coming back through the summary.
   it('leaves a muted section out', () => {
-    expect(buildSummaries([who({ muted: new Set(['fatigue']) })], { fatigue: at(['s1']) }, names)).toEqual([])
+    expect(buildSummaries([who({ muted: new Set(['fatigue']) })], { fatigue: at(['s1']) }, names, TODAY)).toEqual([])
   })
-  // Catches: a 201 number the linked tab does not show (a covered site is not on that page).
-  it('counts 201 files over own sites only', () => {
-    expect(buildSummaries([who({ sites: ['s1', 's2'] })], { files_expired: at(['s2']) }, names)).toEqual([])
+  // Catches: a number the linked page does not show, or a link it refuses (the files, roster and training pages open own sites only).
+  it.each(['files_expired', 'files_expiring', 'accessibility', 'refreshers', 'training_stuck', 'fatigue'] as const)(
+    'counts %s over own sites only', (key) => {
+      expect(buildSummaries([who({ sites: ['s1', 's2'] })], { [key]: at(['s2']) }, names, TODAY)).toEqual([])
+    })
+  // Catches: "File today's daily report" landing a covering supervisor on "Access denied" (only the dated page honours coverage).
+  it('links the reminder to today\u2019s dated report page', () => {
+    const [row] = buildSummaries([who()], { missed_rounds: at(['s1']), dar_today: at(['s1']) }, names, TODAY)
+    expect(row.payload.sections[1].href).toBe('/dashboard/supervisors-portal/daily-reports/2027-03-08/dar?det=s1')
+  })
+})
+
+describe('loadSummaryState', () => {
+  // Catches: one deleted login's foreign key rolling back every supervisor's summary.
+  it('drops a linked login that is no longer an active profile', async () => {
+    expect((await state()).recipients.map((r) => r.userId).sort()).toEqual(['now', 'own', 'past'])
+  })
+  // Catches: today's coverer being told of a date someone else owed, and the one who owed it being told nothing.
+  it('gives a missed date to own supervisors and to whoever covered that date', async () => {
+    const s = await state()
+    const rows = buildSummaries(s.recipients, s.counts, s.siteNames, TODAY)
+    const missed = rows.filter((r) => r.payload.sections.some((x) => x.key === 'missed_dar')).map((r) => r.recipient_user_id)
+    expect(missed.sort()).toEqual(['own', 'past'])
+    expect(rows.find((r) => r.recipient_user_id === 'past')!.payload.sections.map((x) => x.key)).toEqual(['missed_dar'])
+  })
+  // Catches: a training count reaching a supervisor the notice's custom audience leaves out, and the floor or the default muting everyone.
+  it.each([
+    ['custom audience without supervisors', true, [{ t: 'class_admin', c: 'deployment' }], ['past'], ['now', 'own']],
+    ['audience that resolves to nobody (floor)', true, [{ t: 'class_admin', c: 'deployment' }], [], []],
+    ['audience that includes the site supervisors', true, [{ t: 'detachment_supervisor' }], ['past'], []],
+    ['legacy routing', false, [{ t: 'class_admin', c: 'deployment' }], ['past'], []],
+  ])('%s', async (_name, routed, audience, resolved, muted) => {
+    h.meta = { 'training.refresher_due': { route_via_registry: routed, audience } }
+    h.audience = resolved
+    const s = await state()
+    h.meta = {}
+    expect(s.recipients.filter((r) => r.muted.has('refreshers')).map((r) => r.userId).sort()).toEqual(muted)
+  })
+  // Catches: missed rounds following the nudge's switch while the notice actually held back is the shift digest.
+  it('mutes missed rounds with the shift digest, whose row it replaces', async () => {
+    h.meta = { 'post_inspections.shift_digest': { enabled: false } }
+    const s = await state()
+    h.meta = {}
+    expect(s.recipients.every((r) => r.muted.has('missed_rounds'))).toBe(true)
+  })
+  // Catches: a failed settings read silently using the 7-day default and replacing good summaries with wrong counts.
+  it('throws when the training settings do not load', async () => {
+    await expect(state(world(), ['app_settings'])).rejects.toThrow('training settings')
+  })
+})
+
+describe('runGettingStarted', () => {
+  const claims = new Set<string>()
+  const asked: number[] = []
+  const admin = () => fakeAdmin({ detachments: [site('s1')] }, [], (_name, args) => {
+    asked.push(args.p_min_interval_seconds)
+    const won = !claims.has(args.p_key)
+    claims.add(args.p_key)
+    return { data: won, error: null }
+  })
+  beforeEach(() => {
+    claims.clear(); asked.length = 0; vi.clearAllMocks()
+    h.release.mockImplementation(async (key: string) => { claims.delete(key) })
+    h.notify.mockResolvedValue({ inAppExpected: true, inAppWritten: true })
+  })
+  // Catches: two overlapping runs both passing the history read and sending the same site's notice twice.
+  it('sends once when two runs overlap, and the loser reports no failure', async () => {
+    const results = await Promise.all([runGettingStarted(admin(), NOW), runGettingStarted(admin(), NOW)])
+    expect(h.notify).toHaveBeenCalledTimes(1)
+    expect(results.map((r) => r.failed)).toEqual([0, 0])
+    // PHT calendar days: a claim made any time on D-7 or earlier is older than this, one from D-6 is not.
+    expect(asked[0]).toBe(6 * 86_400 + 6.5 * 3_600)
+  })
+  // Catches: a failed send using up the week.
+  it('gives the claim back when nothing was written', async () => {
+    h.notify.mockResolvedValueOnce({ inAppExpected: true, inAppWritten: false })
+    expect(await runGettingStarted(admin(), NOW)).toEqual({ sent: 0, failed: 1 })
+    expect(await runGettingStarted(admin(), NOW)).toEqual({ sent: 1, failed: 0 })
   })
 })
 
@@ -72,5 +210,16 @@ describe('loadDar', () => {
       },
     }
     expect((await loadDar(admin, '2027-03-08')).missed_dar).toEqual(new Map())
+  })
+  // Catches: dates from before the site's first filing listed as missed, and "file today's report" after it was filed.
+  it('starts at the first filed date and leaves a site filed today out of the reminder', async () => {
+    const admin = fakeAdmin({
+      detachments: [site('s1'), site('s2')],
+      dar_entries: [entry('s1', TODAY), entry('s2', '2027-03-05')],
+      dar_escalations: [{ detachment_id: 's1', work_date: '2027-03-07' }, { detachment_id: 's2', work_date: '2027-03-04' }, { detachment_id: 's2', work_date: '2027-03-06' }],
+    })
+    const dar = await loadDar(admin, TODAY)
+    expect(dar.missed_dar).toEqual(new Map([['s2', { count: 1, dates: ['2027-03-06'] }]]))
+    expect([...dar.dar_today!.keys()]).toEqual(['s2'])
   })
 })

@@ -11,7 +11,7 @@ import { pendingKey } from '@/lib/doc201/renewal'
 import { DOC201_LESC_KEY, type Doc201GridKey } from '@/lib/doc201/expiry'
 import { classifyStuckEnrollments, loadStuckRows } from '@/lib/training/stuck-sweep'
 import { classifyDueRefreshers, loadRecertRows } from '@/lib/training/recert-sweep'
-import { getTrainingDashboardSettings } from '@/lib/training/settings'
+import { getTrainingDashboardSettingsStrict } from '@/lib/training/settings'
 import { loadFatiguePopulation } from '@/lib/fatigue/fatigue-sweep'
 import { FATIGUE_WATCH_DAYS } from '@/lib/fatigue/fatigue-rules'
 import { selectNudgeTargets, type NudgeCandidateProfile } from '@/lib/accessibility/nudge'
@@ -19,6 +19,10 @@ import { fetchEmployeesByUserIds } from '@/lib/accessibility/resolve'
 import { loadEnabledInspectionDetachments } from '@/lib/post-inspections/automation'
 import { collectSupervisorUserIds } from '@/lib/notifications/collect-supervisor-ids'
 import { getNotificationMetaStrict } from '@/lib/notifications/registry'
+import { planAudience } from '@/lib/notifications/audience'
+import { dispatchGate, killSwitchActive } from '@/lib/notifications/dispatch'
+import { resolveAudience } from '@/lib/notifications/resolve-audience'
+import type { NotificationMetaRow } from '@/lib/notifications/registry-types'
 import { readOptedOutUserIds } from '@/lib/notifications/kind-opt-out'
 import type { Recipient, SectionKey, SiteCounts } from './build'
 
@@ -27,7 +31,8 @@ import type { Recipient, SectionKey, SiteCounts } from './build'
 export const SECTION_KINDS: Record<SectionKey, string> = {
   missed_dar: 'dar.deadline_missed',
   files_expired: 'doc201.expired_backlog_digest',
-  missed_rounds: 'post_inspections.missed_round',
+  // The digest is the row the fold holds back; the missed-round nudge itself keeps going out.
+  missed_rounds: 'post_inspections.shift_digest',
   accessibility: 'accessibility.overdue_digest',
   refreshers: 'training.refresher_due',
   training_stuck: 'training.guard_stuck',
@@ -36,39 +41,43 @@ export const SECTION_KINDS: Record<SectionKey, string> = {
   dar_today: 'dar.deadline_missed',
 }
 
-export type DarSite = { id: string; name: string; started: boolean }
+export type DarSite = { id: string; name: string; enabledAt: string | null; started: boolean; firstFiled: string | null }
 
-/** DAR-enabled operating sites. `started` = a submitted/amended DAR since it was switched on (dar_not_filed_digest_v2's never_filed rule). */
+/** DAR-enabled operating sites. `started` = a submitted/amended DAR since it was switched on (dar_not_filed_digest_v2's never_filed rule);
+ *  `firstFiled` = the earliest such work date, before which the site owed nothing. */
 export async function loadDarSites(admin: any): Promise<DarSite[]> {
   const sites = await fetchAllRows<any>(() => admin.from('detachments').select('id, name, dar_enabled_at')
     .eq('is_dar_enabled', true).in('status', ['operational', 'single_post']))
   return Promise.all(sites.map(async (d: any) => {
     let q = admin.from('dar_entries').select('work_date').eq('detachment_id', d.id).in('draft_or_submitted', ['submitted', 'amended'])
     if (d.dar_enabled_at) q = q.gte('work_date', new Date(d.dar_enabled_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' }))
-    const { data, error } = await q.limit(1)
+    const { data, error } = await q.order('work_date').limit(1)
     if (error) throw new Error('daily report read failed')
-    return { id: d.id as string, name: d.name as string, started: (data ?? []).length > 0 }
+    const firstFiled = (data?.[0]?.work_date as string | undefined) ?? null
+    return { id: d.id as string, name: d.name as string, enabledAt: d.dar_enabled_at ?? null, started: firstFiled !== null, firstFiled }
   }))
 }
 
-type SupervisorSites = { sites: Set<string>; own: Set<string> }
+type SupervisorSites = { sites: Set<string>; own: Set<string>; covered: NonNullable<Recipient['covered']> }
 
-/** detachmentSupervisorUserIds' rule (own + covering today, linked logins, permanent-out skipped), for every site in two reads. */
+/** detachmentSupervisorUserIds' rule (own + covering today, linked logins, permanent-out skipped), for every site in two reads.
+ *  Coverage is read over the missed-DAR window: an ended window adds no site, only the dates it answers for. */
 async function loadSupervisorSites(admin: any, today: string): Promise<Map<string, SupervisorSites>> {
   const [sups, covs] = await Promise.all([
     fetchAllRows<any>(() => admin.from('detachment_supervisors')
       .select('detachment_id, employee_id, employees!employee_id(user_id, linked_user_ids, status)'), 1000, { tiebreak: ['detachment_id', 'employee_id'] }),
     fetchAllRows<any>(() => admin.from('dar_supervisor_coverage')
-      .select('id, detachment_id, employees!covering_employee_id(user_id, linked_user_ids, status)')
-      .is('revoked_at', null).lte('covering_from', today).gte('covering_until', today)),
+      .select('id, detachment_id, covering_from, covering_until, employees!covering_employee_id(user_id, linked_user_ids, status)')
+      .is('revoked_at', null).lte('covering_from', today).gte('covering_until', addDaysPHT(today, -7))),
   ])
   const out = new Map<string, SupervisorSites>()
   const add = (rows: any[], own: boolean) => {
     for (const r of rows) {
       for (const userId of collectSupervisorUserIds([r], [])) {
         let entry = out.get(userId)
-        if (!entry) out.set(userId, (entry = { sites: new Set(), own: new Set() }))
-        entry.sites.add(r.detachment_id)
+        if (!entry) out.set(userId, (entry = { sites: new Set(), own: new Set(), covered: [] }))
+        if (!own) entry.covered.push({ site: r.detachment_id, from: r.covering_from, until: r.covering_until })
+        if (own || r.covering_until >= today) entry.sites.add(r.detachment_id)
         if (own) entry.own.add(r.detachment_id)
       }
     }
@@ -117,7 +126,7 @@ async function loadFiles(admin: any, siteIds: string[], today: string): Promise<
 }
 
 async function loadTraining(admin: any, now: Date): Promise<Pick<SiteCounts, 'training_stuck' | 'refreshers'>> {
-  const settings = await getTrainingDashboardSettings(admin)
+  const settings = await getTrainingDashboardSettingsStrict(admin)
   const stuck: Bag = new Map()
   // Already-notified markers are ignored: this is the state today, not what is new.
   const stuckRows = (await loadStuckRows(admin)).map((r) => ({ ...r, stuck_notified_days: [] }))
@@ -154,7 +163,9 @@ async function loadMissedRounds(admin: any, today: string): Promise<SiteCounts['
 
 /** Escalated dates of the last 7 PHT days that still have no submitted/amended DAR, at sites that have started filing. */
 export async function loadDar(admin: any, today: string): Promise<Pick<SiteCounts, 'missed_dar' | 'dar_today'>> {
-  const started = (await loadDarSites(admin)).filter((s) => s.started).map((s) => s.id)
+  const sites = (await loadDarSites(admin)).filter((s) => s.started)
+  const started = sites.map((s) => s.id)
+  const since = new Map(sites.map((s) => [s.id, s.firstFiled!]))
   const from = addDaysPHT(today, -7)
   const read = (table: string, columns: string, tiebreak: string[]) => selectAllInChunks<any>(started, (chunk) =>
     admin.from(table).select(columns).in('detachment_id', chunk).gte('work_date', from).lte('work_date', today), { tiebreak })
@@ -165,19 +176,36 @@ export async function loadDar(admin: any, today: string): Promise<Pick<SiteCount
   const filed = new Set(entries.filter((e: any) => e.draft_or_submitted !== 'draft').map((e: any) => `${e.detachment_id}|${e.work_date}`))
   const bag: Bag = new Map()
   for (const r of [...escalations, ...entries.filter((e: any) => e.escalation_fired_at)]) {
-    if (!filed.has(`${r.detachment_id}|${r.work_date}`)) put(bag, r.detachment_id, r.work_date)
+    // Nothing before the first filing is missed (the sweeper's own bound).
+    if (r.work_date >= since.get(r.detachment_id)! && !filed.has(`${r.detachment_id}|${r.work_date}`)) put(bag, r.detachment_id, r.work_date)
   }
   return {
     missed_dar: new Map([...bag].map(([site, dates]) => [site, { count: dates.size, dates: [...dates].sort() }])),
-    dar_today: new Map(started.map((s) => [s, { count: 1 }])),
+    dar_today: new Map(started.filter((s) => !filed.has(`${s}|${today}`)).map((s) => [s, { count: 1 }])),
   }
 }
 
 export type SummaryState = { recipients: Recipient[]; counts: SiteCounts; siteNames: Map<string, string> }
 
+/** Whom a replaced kind reaches, read as resolveDispatch reads it: 'nobody' = the kind is off; null = no restriction (legacy
+ *  routing, supervisors in the audience, or nobody resolved: the empty-audience floor); else its configured audience. Throws
+ *  when the lookup fails. */
+async function configuredAudience(meta: NotificationMetaRow): Promise<'nobody' | Set<string> | null> {
+  const plan = planAudience(meta.audience)
+  const gate = dispatchGate({ killSwitchActive: killSwitchActive('supervisor'), enabled: meta.enabled, retain: plan.retain, routeViaRegistry: meta.route_via_registry })
+  if (gate === 'skip') return 'nobody'
+  if (gate === 'legacy' || plan.contextual.includes('detachment_supervisor')) return null
+  const ids = await resolveAudience(plan, {}, true)
+  return ids.length > 0 ? new Set(ids) : null
+}
+
 export async function loadSummaryState(admin: any, today: string, now: Date): Promise<SummaryState> {
   const bySupervisor = await loadSupervisorSites(admin, today)
-  const siteIds = [...new Set([...bySupervisor.values()].flatMap((s) => [...s.sites]))]
+  // linked_user_ids has no foreign key: one deleted login would fail the whole insert (resolveAudience's own active-profile check).
+  const profiles = await selectInChunksStrict<any>([...bySupervisor.keys()], (chunk) => admin.from('profiles').select('id').eq('status', 'active').in('id', chunk))
+  const active = new Set(profiles.map((p: any) => p.id as string))
+  for (const userId of [...bySupervisor.keys()]) if (!active.has(userId)) bySupervisor.delete(userId)
+  const siteIds = [...new Set([...bySupervisor.values()].flatMap((s) => [...s.sites, ...s.covered.map((c) => c.site)]))]
   const names = await selectInChunksStrict<any>(siteIds, (chunk) => admin.from('detachments').select('id, name').in('id', chunk))
   const [files, training, fatigueRows, accessibility, missedRounds, dar] = await Promise.all([
     loadFiles(admin, siteIds, today),
@@ -194,14 +222,17 @@ export async function loadSummaryState(admin: any, today: string, now: Date): Pr
   const muted = new Map<string, Set<SectionKey>>(userIds.map((id) => [id, new Set()]))
   for (const [key, kind] of Object.entries(SECTION_KINDS) as [SectionKey, string][]) {
     const meta = await getNotificationMetaStrict('supervisor', kind)
-    if (!meta.enabled) { for (const set of muted.values()) set.add(key); continue }
+    // The two DAR sections replace the SQL sweeper's notice, which never used the configured routing.
+    const allowed = kind === SECTION_KINDS.missed_dar ? (meta.enabled ? null : 'nobody') : await configuredAudience(meta)
+    if (allowed === 'nobody') { for (const set of muted.values()) set.add(key); continue }
+    if (allowed) for (const [id, set] of muted) if (!allowed.has(id)) set.add(key)
     if (meta.mandatory) continue
     const off = await readOptedOutUserIds(admin, userIds, kind)
     // Unknown read = include it (an extra line is harmless).
     if (off.known) for (const id of off.ids) muted.get(id)?.add(key)
   }
   return {
-    recipients: [...bySupervisor].map(([userId, s]) => ({ userId, sites: [...s.sites], ownSites: [...s.own], muted: muted.get(userId)! })),
+    recipients: [...bySupervisor].map(([userId, s]) => ({ userId, sites: [...s.sites], ownSites: [...s.own], covered: s.covered, muted: muted.get(userId)! })),
     counts: { ...files, ...training, ...dar, fatigue: tally(fatigue), accessibility, missed_rounds: missedRounds },
     siteNames: new Map(names.map((d: any) => [d.id as string, d.name as string])),
   }

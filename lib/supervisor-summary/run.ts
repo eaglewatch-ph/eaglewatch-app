@@ -5,7 +5,7 @@ import { getNotificationMetaStrict } from '@/lib/notifications/registry'
 import { buildSummaries, type SummaryRow } from './build'
 import { loadSummaryState, type SummaryState } from './load'
 import { runGettingStarted } from './getting-started'
-import { DAILY_SUMMARY_KIND } from './sections'
+import { DAILY_SUMMARY_KIND, summaryIsOn } from './sections'
 
 export type SummaryDeps = {
   today: string
@@ -26,7 +26,7 @@ export async function runSupervisorSummaryWithDeps(deps: SummaryDeps) {
   let recipients = 0
   if (await deps.summaryEnabled()) {
     const state = await deps.load()
-    const rows = buildSummaries(state.recipients, state.counts, state.siteNames)
+    const rows = buildSummaries(state.recipients, state.counts, state.siteNames, deps.today)
     await deps.replace(deps.today, rows)
     recipients = rows.length
   }
@@ -43,10 +43,7 @@ export function runSupervisorSummary(admin: any, now = new Date()) {
   return runSupervisorSummaryWithDeps({
     today,
     // Strict: an unreadable registry fails the run. Unseeded (migration not applied) = no summary, the old notices still go out.
-    summaryEnabled: async () => {
-      const meta = await getNotificationMetaStrict('supervisor', DAILY_SUMMARY_KIND)
-      return meta.enabled && meta.route_via_registry
-    },
+    summaryEnabled: async () => summaryIsOn(await getNotificationMetaStrict('supervisor', DAILY_SUMMARY_KIND)),
     load: () => loadSummaryState(admin, today, now),
     replace: async (date, rows) => {
       const { error } = await admin.rpc('replace_supervisor_daily_summary', { p_date: date, p_rows: rows })

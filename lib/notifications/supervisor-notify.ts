@@ -25,6 +25,7 @@ import { collectSupervisorUserIds } from './collect-supervisor-ids'
 import { readOptedOutUserIds } from './kind-opt-out'
 import { fanoutCapExceeded, logCappedBlast } from './fanout-cap'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
+import { summaryIsOn } from '@/lib/supervisor-summary/sections'
 import { notificationIdempotencyKey } from './idempotency'
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL ?? 'https://ewiapp.eaglewatch.ph'
@@ -73,7 +74,7 @@ export type SupervisorNotifyInput = {
    *  every other caller keeps today's fail-open behavior. */
   strictLookup?: boolean
   /** Set ONLY by the cron senders whose subject the morning summary (`portal.daily_summary`, lib/supervisor-summary) already lists: the
-   *  in-app rows of the site's supervisors are not written while that kind has a real, enabled registry row. Everyone else in the audience,
+   *  in-app rows of the site's supervisors are not written while that kind has a real, enabled and routed registry row. Everyone else in the audience,
    *  the email leg and the "[no supervisors]" stand-in are unchanged, and a folded row reads as delivered. */
   inboxVia?: 'daily-summary'
 }
@@ -233,17 +234,21 @@ async function insertSupervisorRows(admin: any, rows: unknown[]): Promise<boolea
   return !error
 }
 
-/** Kinds whose summary section follows the expiring-files page, which lists only a supervisor's OWN sites: a coverer keeps the row. */
-const OWN_SITES_ONLY = new Set(['document.expiry_digest', 'doc201.expired_backlog_digest'])
+/** Kinds whose summary section follows a page that lists only a supervisor's OWN sites (expiring files, roster, training):
+ *  the summary counts them over own sites only, so a coverer keeps the row. */
+const OWN_SITES_ONLY = new Set([
+  'document.expiry_digest', 'doc201.expired_backlog_digest', 'accessibility.overdue_digest', 'training.refresher_due',
+  'training.guard_stuck', 'guard.fatigue_digest',
+])
 
 /** The recipients who still get their own inbox row. Any doubt (no registry row, a failed read) keeps every row. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function inboxRecipients(admin: any, input: SupervisorNotifyInput, ids: string[]): Promise<string[]> {
   if (input.inboxVia !== 'daily-summary' || ids.length === 0) return ids
   try {
-    const { data, error } = await admin.from('notification_registry').select('enabled')
+    const { data, error } = await admin.from('notification_registry').select('enabled, route_via_registry')
       .eq('source', 'supervisor').eq('key', 'portal.daily_summary').maybeSingle()
-    if (error || data?.enabled !== true) return ids
+    if (error || !summaryIsOn(data)) return ids
     let covered: string[]
     if (OWN_SITES_ONLY.has(input.type)) {
       const sups = await admin.from('detachment_supervisors').select('employees!employee_id(user_id, linked_user_ids, status)')

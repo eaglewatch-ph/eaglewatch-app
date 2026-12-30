@@ -4,11 +4,12 @@ const h = vi.hoisted(() => ({
   dispatch: vi.fn(),
   insertError: null as null | { code: string; message: string },
   legacyUsers: [] as string[],
+  coverUsers: [] as string[],
   // supervisor reads served by the (service-role) admin client, and the table whose read should resolve with { error }
   adminReads: [] as string[],
   readErrorTable: null as null | string,
   inserts: [] as { table: string; rows: unknown }[],
-  summaryRow: null as null | { enabled: boolean },
+  summaryRow: null as null | { enabled: boolean; route_via_registry: boolean },
   channels: ['in_app'] as string[],
   sendEmail: vi.fn(),
 }))
@@ -18,7 +19,7 @@ vi.mock('../registry', () => ({ getNotificationMeta: async () => ({ mandatory: t
 vi.mock('../email', () => ({ sendEmail: h.sendEmail }))
 vi.mock('../email-retry', () => ({ enqueueEmailRetryOutcome: vi.fn(), recipientsAlreadyQueued: vi.fn() }))
 vi.mock('../supervisor-email-body', () => ({ renderSupervisorEmailBody: () => '<p/>' }))
-vi.mock('../collect-supervisor-ids', () => ({ collectSupervisorUserIds: () => h.legacyUsers }))
+vi.mock('../collect-supervisor-ids', () => ({ collectSupervisorUserIds: (_own: unknown, cover: string[] = []) => [...h.legacyUsers, ...cover] }))
 vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-10-29' }))
 vi.mock('@/lib/audit-log', () => ({
   logAuditEvent: vi.fn(async () => {}),
@@ -34,7 +35,7 @@ vi.mock('@/lib/supabase/admin', () => ({
       if (table === 'detachment_supervisors' || table === 'dar_supervisor_coverage') {
         h.adminReads.push(table)
         const q: any = { select: () => q, eq: () => q, is: () => q, lte: () => q, gte: () => q }
-        q.then = (res: any) => res({ data: [], error: h.readErrorTable === table ? { code: '42501' } : null })
+        q.then = (res: any) => res({ data: table === 'dar_supervisor_coverage' ? h.coverUsers : [], error: h.readErrorTable === table ? { code: '42501' } : null })
         return q
       }
       if (table === 'notification_registry') {
@@ -59,6 +60,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   h.insertError = null
   h.legacyUsers = []
+  h.coverUsers = []
   h.adminReads = []
   h.readErrorTable = null
   h.inserts = []
@@ -118,7 +120,7 @@ describe('notifySupervisors inboxVia daily-summary (the morning summary carries 
   beforeEach(() => {
     h.dispatch.mockResolvedValue({ mode: 'registry', recipientIds: ['sup1', 'office1'] })
     h.legacyUsers = ['sup1']
-    h.summaryRow = { enabled: true }
+    h.summaryRow = { enabled: true, route_via_registry: true }
   })
 
   // Catches: supervisors still getting both notices, Deployment staff losing theirs, or the email leg silenced.
@@ -136,10 +138,26 @@ describe('notifySupervisors inboxVia daily-summary (the morning summary carries 
     expect(written()).toEqual([])
   })
   // Catches: the notice vanishing before the migration is applied, with the summary off, or on a manual nudge.
-  it.each([['unseeded', null, 'daily-summary'], ['switched off', { enabled: false }, 'daily-summary'], ['a manual nudge', { enabled: true }, undefined]] as const)(
+  it.each([
+    ['unseeded', null, 'daily-summary'], ['switched off', { enabled: false, route_via_registry: true }, 'daily-summary'],
+    // The morning run sends no summary for a row left on default recipients, so nothing may be held back for it.
+    ['on default recipients', { enabled: true, route_via_registry: false }, 'daily-summary'],
+    ['a manual nudge', { enabled: true, route_via_registry: true }, undefined],
+  ] as const)(
     'writes every row: %s', async (_n, row, inboxVia) => {
       h.summaryRow = row
       await notifySupervisors({ ...input, ...(inboxVia ? { inboxVia } : {}) })
       expect(written()).toEqual(['sup1', 'office1'])
     })
+  // Catches: a covering supervisor losing the only notice about a covered site: the summary counts these over own sites only.
+  it.each([
+    ['accessibility.overdue_digest', ['cover1', 'office1']], ['training.refresher_due', ['cover1', 'office1']],
+    ['training.guard_stuck', ['cover1', 'office1']], ['guard.fatigue_digest', ['cover1', 'office1']],
+    ['post_inspections.shift_digest', ['office1']],
+  ])('%s with a covering supervisor writes %j', async (type, expected) => {
+    h.coverUsers = ['cover1']
+    h.dispatch.mockResolvedValue({ mode: 'registry', recipientIds: ['sup1', 'cover1', 'office1'] })
+    await notifySupervisors({ ...input, type, inboxVia: 'daily-summary' })
+    expect(written()).toEqual(expected)
+  })
 })

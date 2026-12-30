@@ -771,6 +771,18 @@
     },
     {
       "schema": "public",
+      "table": "client_requirements",
+      "name": "client_requirements_select_admin",
+      "cmd": "SELECT",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "authenticated"
+      ],
+      "using": "( SELECT is_admin_tier() AS is_admin_tier)",
+      "check": null
+    },
+    {
+      "schema": "public",
       "table": "clients",
       "name": "clients: admin_delete",
       "cmd": "DELETE",

@@ -47,6 +47,10 @@ interface Props {
    *  searching (the result set is no longer in that order). Omit for the
    *  plain alphabetical behaviour every other caller has. */
   recentIds?: string[]
+  /** One option listed first whatever the pool is (server prop or offline
+   *  cache), for a store neither carries: a closed store the guard may still
+   *  end a duty at. */
+  pinned?: DetachmentOption | null
   /** Optional controlled selection. When provided, the parent may steer the
    *  choice — the guard sound-off form's "switch to the nearest store" action
    *  uses it to correct a wrong pick in one tap. Pair with `onChange` so the
@@ -66,6 +70,7 @@ export default function DetachmentPicker({
   onSelectedChange,
   clientScoped,
   recentIds,
+  pinned,
   selectedId,
 }: Props) {
   const [value, setValue] = useState<string>(defaultId ?? '')
@@ -125,7 +130,11 @@ export default function DetachmentPicker({
       alive = false
     }
   }, [detachments.length, online, clientScoped])
-  const pool = choosePickerPool(detachments, cached, online || !!clientScoped)
+  const base = choosePickerPool(detachments, cached, online || !!clientScoped)
+  const pool = useMemo(
+    () => (pinned ? [pinned, ...base.filter((d) => d.id !== pinned.id)] : base),
+    [pinned, base],
+  )
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()

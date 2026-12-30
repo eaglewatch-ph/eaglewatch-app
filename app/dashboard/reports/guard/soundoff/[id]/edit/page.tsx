@@ -14,7 +14,7 @@ import { actionWriteDeps, directWriteRight, isStaffRoles, soundoffWriteRight } f
 import { UUID_RE } from '@/lib/uuid'
 import { loadOwnEmployeeIds } from '@/lib/sa-payroll/own-employees'
 import { endEditAccess, endEditWindowEnd, type EndEditStatus } from '@/lib/soundoff/end-edit-window'
-import { getPrescribedHoursMatrix } from '@/lib/soundoff/prescribed-matrix-cache'
+import { getPrescribedHoursMatrix, getStorePrescribedHours } from '@/lib/soundoff/prescribed-matrix-cache'
 import { getRequestNow } from '@/lib/datetime/request-now'
 import { anchorFromSnapshot, loadGuardStartEndRows } from '@/lib/soundoff/edit-lock'
 
@@ -107,7 +107,7 @@ export default async function EditGuardSoundoffPage({
   // sound-off can see that e.g. a 2PM–12AM post is the NIGHT shift.
   let detQuery = supabase
     .from('detachments')
-    .select('id, name, duty_ds_start, duty_ds_end, duty_ns_start, duty_ns_end')
+    .select('id, name, status, duty_ds_start, duty_ds_end, duty_ns_start, duty_ns_end')
   detQuery = record.detachment_id && UUID_RE.test(record.detachment_id)
     ? detQuery.or(`status.neq.terminated,id.eq.${record.detachment_id}`)
     : detQuery.neq('status', 'terminated' as never)
@@ -115,6 +115,7 @@ export default async function EditGuardSoundoffPage({
   const detachments = (detRows ?? []) as {
     id: string
     name: string
+    status?: string
     duty_ds_start: string | null
     duty_ds_end: string | null
     duty_ns_start: string | null
@@ -200,7 +201,15 @@ export default async function EditGuardSoundoffPage({
             else if (r.shift === 'NS') cur.NS = Number(r.hours)
             byDet.set(r.detachment_id, cur)
           }
-          if (anchor) formDetachments = detachments.map((d) => ({ ...d, prescribed_ds: byDet.get(d.id)?.DS ?? null, prescribed_ns: byDet.get(d.id)?.NS ?? null }))
+          if (anchor) {
+            formDetachments = detachments.map((d) => ({ ...d, prescribed_ds: byDet.get(d.id)?.DS ?? null, prescribed_ns: byDet.get(d.id)?.NS ?? null }))
+            // The matrix leaves closed stores out, but the save judges this End on its closed store's hours all the same.
+            const closedId = detachments.find((d) => d.id === record.detachment_id && d.status === 'terminated')?.id
+            if (closedId) {
+              const hours = await getStorePrescribedHours(adminAny, closedId, anchor.workDate)
+              formDetachments = formDetachments.map((d) => (d.id === closedId ? { ...d, ...hours } : d))
+            }
+          }
         }
       }
     }

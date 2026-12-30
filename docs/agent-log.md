@@ -361,3 +361,4 @@ full record.
 - 2026-12-30 · #664 · 7th-Day Duty and Approvals: phone or laptop layout, and quicker lists (#636) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 657 runs (262 high)
 - 2026-12-30 · #657 · Incident emails carry their photos and CCTV form; long bulk sends say what was not started · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 661 runs (261 high)
 - 2026-12-30 · #671 · Group invites check each person again before sending; three small fixes · risk medium · rounds 2 · arbiter 2 · awaiting-owner-merge · Codex 7d: 662 runs (261 high)
+- 2026-12-30 · #663 · Add Detachment: Authorized Manhours and Supervisors must be filled in before saving · risk high · rounds 4 · arbiter 4 (fix-verify 2, opus 3) · awaiting-owner-merge · Codex 7d: 662 runs (261 high)

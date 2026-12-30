@@ -5,7 +5,7 @@
 --   * the uniform default follows a rename / undo of the uniform list; a client whose requirements are inherited cannot be deleted
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(23);
+select plan(24);
 
 insert into auth.users (id, email, aud, role) values
   ('f7000000-0000-4000-8000-000000000001', 'pgtap-cr-edit@pgtap.invalid', 'authenticated', 'authenticated'),
@@ -75,6 +75,7 @@ select set_config('request.jwt.claims', '{"sub":"f7000000-0000-4000-8000-0000000
 select throws_ok($$ select public.save_client_requirements('c7000000-0000-4000-8000-000000000002', 0, pg_temp.vals(), false) $$, '42501', null, 'an admin who can edit Clients but not view them cannot save');
 select set_config('request.jwt.claims', '{"sub":"f7000000-0000-4000-8000-000000000004","role":"authenticated"}', true);
 select throws_ok($$ select public.save_client_requirements('c7000000-0000-4000-8000-000000000002', 0, pg_temp.vals(), false) $$, '42501', null, 'a supervisor cannot save');
+select is((select count(*)::int from public.client_requirements), 0, 'a supervisor sees no client requirements');
 select set_config('request.jwt.claims', '{"sub":"f7000000-0000-4000-8000-000000000005","role":"authenticated"}', true);
 select throws_ok($$ select public.save_client_requirements('c7000000-0000-4000-8000-000000000002', 0, pg_temp.vals(), false) $$, '42501', null, 'an inactive admin cannot save');
 

@@ -207,9 +207,11 @@ BEGIN
 
     -- writes. The history moves BEFORE the roster row, so the roster trigger finds nothing left to do whenever it runs.
     v_gapless := EXISTS (SELECT 1 FROM public.clients WHERE gapless_store_groups);
-    -- an emptied "in this position since" while the edited site keeps its position. With a position change, no date means today.
+    -- a known "in this position since" that was emptied while the edited site keeps its position. With a position change, no date means today.
     v_clear := p_new ? 'position_since' AND v_possince IS NULL AND EXISTS (
-      SELECT 1 FROM public.detachment_supervisors ds WHERE ds.detachment_id = p_detachment_id AND ds.employee_id = p_employee_id
+      SELECT 1 FROM public.detachment_supervisors ds
+        JOIN public.supervisor_position_history h ON h.detachment_id = ds.detachment_id AND h.employee_id = ds.employee_id AND h.ended_on IS NULL
+       WHERE ds.detachment_id = p_detachment_id AND ds.employee_id = p_employee_id AND h.started_on IS NOT NULL
          AND (NOT p_new ? 'position' OR nullif(ds.position, '') IS NOT DISTINCT FROM nullif(p_new ->> 'position', '')));
     FOREACH v_site IN ARRAY v_sites LOOP
       SELECT * INTO v_cur FROM public.detachment_supervisors ds WHERE ds.detachment_id = v_site AND ds.employee_id = p_employee_id;
@@ -286,8 +288,9 @@ REVOKE ALL ON FUNCTION public.save_supervisor_assignment(uuid, uuid, jsonb, json
 GRANT EXECUTE ON FUNCTION public.save_supervisor_assignment(uuid, uuid, jsonb, jsonb, jsonb) TO authenticated;
 
 -- ---- 2. one person: remove -----------------------------------------------------------------------------------------------------------------------------------
--- p_expected: what the user saw, "position" at least; every key sent is compared. Allowance rows stay, as before. For someone who left permanently and has no
--- saved last post, every assignment is saved first. result: saved | stale | reason_needed | busy
+-- p_expected: what the user saw. "position", "shift", "promotion_order_label" and "position_since" must be there (a null value is fine): the removal takes them
+-- away. Every key sent is compared. Allowance rows stay, as before. For someone who left permanently and has no saved last post, every assignment is saved first.
+-- result: saved | stale | reason_needed | busy
 CREATE OR REPLACE FUNCTION public.remove_supervisor_assignment(p_detachment_id uuid, p_employee_id uuid, p_expected jsonb, p_reason text)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -308,7 +311,8 @@ BEGIN
   IF NOT coalesce(public.can_edit_admin_section('clients'), false) THEN
     RAISE EXCEPTION 'Not authorized to change supervisor assignments' USING ERRCODE = '42501';
   END IF;
-  IF p_detachment_id IS NULL OR p_employee_id IS NULL OR jsonb_typeof(p_expected) IS DISTINCT FROM 'object' OR NOT (p_expected ? 'position') THEN
+  IF p_detachment_id IS NULL OR p_employee_id IS NULL OR jsonb_typeof(p_expected) IS DISTINCT FROM 'object'
+     OR NOT (p_expected ?& ARRAY['position', 'shift', 'promotion_order_label', 'position_since']) THEN
     RAISE EXCEPTION 'remove_supervisor_assignment: invalid input' USING ERRCODE = '22023';
   END IF;
   IF nullif(btrim(p_reason), '') IS NULL THEN RETURN jsonb_build_object('result', 'reason_needed'); END IF;

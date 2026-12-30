@@ -42,7 +42,10 @@ create function pg_temp.pos(p_site int, p_emp int, p_from text, p_to text) retur
   select pg_temp.save(1, p_site, p_emp, jsonb_build_object('position', p_from), jsonb_build_object('position', p_to, 'reason', 'pgTAP change')) $$;
 create function pg_temp.remove(p_site int, p_emp int) returns text language sql as $$
   select pg_temp.run(1, format('select public.remove_supervisor_assignment(%L, %L, %L, %L) ->> ''result''', pg_temp.u(p_site), pg_temp.u(p_emp),
-    (select jsonb_build_object('position', ds.position) from public.detachment_supervisors ds where ds.detachment_id = pg_temp.u(p_site) and ds.employee_id = pg_temp.u(p_emp)), 'pgTAP removal')) $$;
+    (select jsonb_build_object('position', ds.position, 'shift', ds.shift, 'promotion_order_label', ds.promotion_order_label, 'position_since', h.started_on)
+       from public.detachment_supervisors ds
+       left join public.supervisor_position_history h on h.detachment_id = ds.detachment_id and h.employee_id = ds.employee_id and h.ended_on is null
+      where ds.detachment_id = pg_temp.u(p_site) and ds.employee_id = pg_temp.u(p_emp)), 'pgTAP removal')) $$;
 create function pg_temp.has_sa_lock() returns boolean language sql as $$
   select exists (select 1 from pg_locks where locktype = 'advisory' and pid = pg_backend_pid()
                   and ((classid::bigint << 32) | objid::bigint) = hashtext('sa_territory_write')::bigint) $$;
@@ -124,6 +127,7 @@ insert into public.employees_status_audit (employee_id, old_status, new_status, 
 select pg_temp.assign(165, 219, 'Supervisor', 50);              -- amounts, a second person on the site
 select pg_temp.assign(130, 230, 'Supervisor', 50);              -- start date cleared
 select pg_temp.assign(134, 235, 'Assistant Detachment Commander', 50), pg_temp.assign(134, 236, 'Detachment Commander', 50);   -- promotion without a date
+select pg_temp.assign(135, 237, 'Supervisor', null), pg_temp.assign(135, 238, 'Supervisor', 50);   -- start date left empty
 -- periods of deleted sites (no id left, told apart by name)
 insert into public.supervisor_position_history (employee_id, detachment_name, position, started_on, ended_on, source) values
   (pg_temp.u(126), 'pgTAP gone A', 'Supervisor', pg_temp.d(100), pg_temp.d(50), 'manual'),
@@ -222,6 +226,10 @@ select is(pg_temp.save(1, 230, 130, jsonb_build_object('position_since', pg_temp
 select is(pg_temp.save(1, 235, 134, jsonb_build_object('position', 'Assistant Detachment Commander', 'position_since', pg_temp.d(50)), '{"position":"Detachment Commander","position_since":null,"reason":"x"}',
             jsonb_build_array(jsonb_build_object('detachment_id', pg_temp.u(236), 'position', 'Detachment Commander', 'position_since', pg_temp.d(50))))
           || ' ' || pg_temp.hist(134, 236), 'saved DC 50>now', 'a ticked site keeps its start date when the edited position changes without a date');
+-- catches: the rule that only an emptied known date clears being dropped, so a ticked site loses its start date with a change of shift
+select is(pg_temp.save(1, 237, 135, '{"shift":null,"position_since":null}', '{"shift":"DS","position_since":null}',
+            jsonb_build_array(jsonb_build_object('detachment_id', pg_temp.u(238), 'position', 'Supervisor', 'position_since', pg_temp.d(50))))
+          || ' ' || pg_temp.hist(135, 238), 'saved SUP 50>now', 'a ticked site keeps its start date when the edited one stays empty');
 
 -- ===== people who left =================================================================================================================================================
 -- catches: the clean-up of a leftover assignment dating the end of the position at the day of the click
@@ -283,6 +291,13 @@ create function pg_temp.remove_with(p_site int, p_emp int, p_exp jsonb) returns 
 select is(pg_temp.remove_with(217, 118, '{}') || ' ' || pg_temp.remove_with(217, 118, '{"assigned":false}') || ' '
           || (select count(*) from public.detachment_supervisors where detachment_id = pg_temp.u(217) and employee_id = pg_temp.u(118)),
           'SQLSTATE 22023 SQLSTATE 22023 1', 'a removal must say which position was on screen');
+-- catches: the rule that a removal says everything it takes away (position, shift, wording, start date) being dropped
+select is(pg_temp.remove_with(217, 118, '{"position":"CCTV"}') || ' '
+          || (select count(*) from public.detachment_supervisors where detachment_id = pg_temp.u(217) and employee_id = pg_temp.u(118)),
+          'SQLSTATE 22023 1', 'a removal with the position alone is an input error');
+select is(pg_temp.remove_with(217, 118, jsonb_build_object('position', 'CCTV', 'shift', 'DS', 'promotion_order_label', null, 'position_since', pg_temp.d(50))) || ' '
+          || (select count(*) from public.detachment_supervisors where detachment_id = pg_temp.u(217) and employee_id = pg_temp.u(118)),
+          'stale 1', 'a removal with an old shift is stale and the assignment stays');
 select is(pg_temp.save(1, 217, 117, '{"position":"Supervisor"}', '{"position":"Detachment Commander","reason":"x"}',
             jsonb_build_array(jsonb_build_object('detachment_id', pg_temp.u(219), 'position', 'Supervisor', 'position_since', pg_temp.d(50)))), 'not_assigned', 'a ticked site the person is not on');
 -- catches: a stale screen overwriting someone else's change (the edited site, a ticked site, "Supervisor since")

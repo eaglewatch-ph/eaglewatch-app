@@ -28,7 +28,7 @@ import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 import type { SevenDayAdvance, SevenDayDay, SevenDayGroup, SevenDayStatus } from '@/lib/seven-day/types'
 
 const ME = 'user-me'
-const SUB = { id: 's1', reason_preset: 'no_reliever' as const, reason_text: 'Reliever did not report for duty.', reliever_asked: true, submitted_by_login: 'user-sa', submitted_by_employee: null, on_behalf: false, created_at: '2026-10-08T01:00:00Z', submitted_by_name: 'Cruz, Ana' }
+const SUB = { id: 's1', reason_preset: 'no_reliever' as const, reason_text: 'Reliever did not report for duty.', reliever_asked: true as boolean | null, submitted_by_login: 'user-sa', submitted_by_employee: null, on_behalf: false, created_at: '2026-10-08T01:00:00Z', submitted_by_name: 'Cruz, Ana' }
 const DEC = { id: 'd1', submission_id: 's1', outcome: 'returned' as const, note: 'Name the reliever please', decided_by_login: 'user-adm', decided_by_employee: null, created_at: '2026-10-08T02:00:00Z', decided_by_name: 'Sample, Approver' }
 
 const day = (id: string, status: SevenDayStatus, over: Partial<SevenDayDay> = {}): SevenDayDay => ({
@@ -284,7 +284,7 @@ describe('the forms block bad input before the server', () => {
 
   // An old reason carried over unasked would be filed unanswered again.
   it('asks when the reason it starts from has no answer, and sends the one given', async () => {
-    const approved = day('a', 'approved', { current_submission: { ...SUB, reliever_asked: null } as typeof SUB })
+    const approved = day('a', 'approved', { current_submission: { ...SUB, reliever_asked: null } })
     renderQueue({ open: openOf([group([approved, day('b', 'pending_sa', { work_date: '2026-10-08', day_number: 8 })])]) })
     expect(screen.queryByText(/Confirm today/)).toBeNull()
     click('Give a reason')
@@ -376,7 +376,7 @@ describe('what is sent is what the person saw', () => {
     answer(filedRow('o1'), filedRow('o2'))
     renderQueue({ open: openOf([
       stillOn(1, 'Alpha', { reason_text: 'Reliever Alpha did not report.' }),
-      stillOn(2, 'Bravo', { reason_preset: 'client_request' as never, reason_text: 'Client request', reliever_asked: null as never }),
+      stillOn(2, 'Bravo', { reason_preset: 'client_request' as never, reason_text: 'Client request', reliever_asked: null }),
     ]) })
     expect(tickOf('Alpha, Test')).toBeChecked()
     click('Same reason for 2 guards')

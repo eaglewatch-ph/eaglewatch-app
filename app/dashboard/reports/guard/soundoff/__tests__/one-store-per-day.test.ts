@@ -172,11 +172,12 @@ describe('createGuardSoundoffAsSA — one store per day', () => {
     guardId: 'g1', detachmentId: 'dB', workDate: '2026-10-12', type: 'start' as 'start' | 'end',
     shift: 'DS' as const, hoursRendered: null, reasonCode: 'forgot' as never, reasonDetail: null,
   }
-  function useBackfill(window: unknown[]) {
+  function useBackfill(window: unknown[], type: 'start' | 'end' = 'start') {
     fake = fakeSupabase({
       tables: {
         detachments: { select: [ACTIVE, NAMES] },
-        guard_soundoffs: { select: loader(window) as never, insert: { data: { id: 'n1' } } },
+        // an End first reads the window, the two rows before it and the first rows after it to pick its time
+        guard_soundoffs: { select: [...(type === 'end' ? [...loader(window).slice(0, 3), { data: [] }] : []), ...loader(window)] as never, insert: { data: { id: 'n1' } } },
         // the caller's own-record read (#170: asked of an admin too) is an .or(user_id / linked_user_ids) filter: the caller owns no record here; the name lookup is the other read
         employees: { select: (filters) => (filters.some((f) => f[0] === 'or') ? { data: [], error: null } : { data: [{ id: 'g1', full_name: 'Juan Dela Cruz' }] }) },
       },
@@ -192,11 +193,21 @@ describe('createGuardSoundoffAsSA — one store per day', () => {
   })
 
   it('refuses a night-shift End backfilled on D+1 at another store (anchored to D)', async () => {
-    useBackfill([START_A])
+    useBackfill([START_A], 'end')
     const res = await createGuardSoundoffAsSA(
       { ...input, type: 'end', shift: 'NS', workDate: '2026-10-13', hoursRendered: 12 }, '/x',
     )
     expect(res.error).toContain('Store A on October 12, 2026')
+    expect(inserts()).toHaveLength(0)
+  })
+
+  it('an End still in the future does not show the time of a Start at a store outside the SA\'s scope', async () => {
+    vi.setSystemTime(new Date('2026-10-12T12:00:00.000Z')) // two hours after the Start at Store A
+    useBackfill([START_A], 'end')
+    getOwnSiteDetachmentIds.mockResolvedValue(['dB'])
+    const res = await createGuardSoundoffAsSA({ ...input, type: 'end', shift: 'NS', hoursRendered: 12 as never }, '/x')
+    expect(res.error).toContain('already has a sound-off at another store on October 12, 2026')
+    expect(res.error).not.toMatch(/\d:\d\d/)
     expect(inserts()).toHaveLength(0)
   })
 

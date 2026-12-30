@@ -77,6 +77,14 @@ describe('aggregateSoundoffEvidence', () => {
     expect(ev).toMatchObject({ ends: 0, modalEndCount: 0, modalEndHour: null, lastSoundoffDate: '2026-09-26' })
   })
 
+  // A staff-filed End's time is derived (Start + hours), not recorded: it must not feed the usual clock-out.
+  it('leaves a staff-filed End out of the clock-out evidence at any time of day, but keeps its date', () => {
+    const ev = aggregateSoundoffEvidence([
+      { ...row('NS', 'end', '2026-09-27T11:00:00Z'), filed_on_behalf: true }, // 19:00
+    ]).get('d1')!.night
+    expect(ev).toMatchObject({ ends: 0, modalEndCount: 0, modalEndHour: null, lastSoundoffDate: '2026-09-27' })
+  })
+
   it('breaks modal ties by the smaller hour and ignores unknown shifts', () => {
     const m = aggregateSoundoffEvidence([
       row('DS', 'start', '2026-09-25T01:00:00Z'), // 09

@@ -7,6 +7,7 @@ const h = vi.hoisted(() => ({
   notifyAdmins: vi.fn(), notifySupervisors: vi.fn(), rpc: vi.fn(),
   // read-failure injection (#2289): which of the three digest reads fails, and for how many calls
   fail: { read: null as null | 'compliance' | 'sub_findings' | 'missed_findings', times: 0 },
+  found: { sub: 0, missed: 0 },
 }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn(), hasAdminClient: () => true }))
 vi.mock('@/lib/notifications/admin-notify', () => ({ notifyAdmins: h.notifyAdmins }))
@@ -31,7 +32,7 @@ const chain = () => {
   let missed = false
   const q: Record<string, unknown> = {
     then: (res: (v: unknown) => unknown) =>
-      res(failNow(missed ? 'missed_findings' : 'sub_findings') ? { count: null, data: null, error: { code: 'XX000' } } : { count: 0, data: [], error: null }),
+      res(failNow(missed ? 'missed_findings' : 'sub_findings') ? { count: null, data: null, error: { code: 'XX000' } } : { count: missed ? h.found.missed : h.found.sub, data: [], error: null }),
   }
   q.select = () => q
   q.eq = (c: string) => { if (c === 'kind') missed = true; return q }
@@ -51,6 +52,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.spyOn(console, 'error').mockImplementation(() => {})
   h.fail.read = null; h.fail.times = 0
+  h.found.sub = 0; h.found.missed = 0
   h.rpc.mockResolvedValue({ data: BELOW, error: null })
   h.notifyAdmins.mockResolvedValue(adminOk)
   h.notifySupervisors.mockResolvedValue(supOk)
@@ -64,6 +66,16 @@ describe('shift digest per-leg cursors', () => {
     expect(h.notifyAdmins.mock.calls[0][0].idempotencyBase).toBe('post_inspections.shift_digest:d1:DS:2026-11-17:admin')
     expect(h.notifySupervisors.mock.calls[0][0].idempotencyBase).toBe('post_inspections.shift_digest:d1:DS:2026-11-17:supervisor')
     expect(h.notifyAdmins.mock.calls[0][0].restrictChannels).toBeUndefined()
+  })
+
+  // Catches: a below-target or equipment finding held back from the inbox although the morning summary lists missed rounds only.
+  it.each([
+    ['missed rounds only', [], 0, 2, 'daily-summary'], ['an area below target', BELOW, 0, 2, undefined], ['a finding from a filed form', [], 1, 1, undefined],
+  ])('supervisor leg with %s: inboxVia %s', async (_name, cells, sub, missed, inboxVia) => {
+    h.rpc.mockResolvedValue({ data: cells, error: null })
+    h.found.sub = sub; h.found.missed = missed
+    await run({})
+    expect(h.notifySupervisors.mock.calls[0][0].inboxVia).toBe(inboxVia)
   })
 
   it('supervisor in-app fails after an accepted email: only that leg is retried, in-app only, and the legacy key waits for both', async () => {

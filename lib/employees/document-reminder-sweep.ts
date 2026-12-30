@@ -1,7 +1,8 @@
 // lib/employees/document-reminder-sweep.ts
 import 'server-only'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { todayPHT } from '@/lib/datetime/pht'
+import { addDaysPHT, todayPHT } from '@/lib/datetime/pht'
+import { DOC201_DOC_KEYS, DOC201_EXPIRING_WINDOW_DAYS } from '@/lib/doc201/expiry'
 import { crossedReminderTiers, RESIGNATION_LETTER_DOC_KEY } from '@/lib/employees/documents-pure'
 import { notifyAdmins } from '@/lib/notifications/admin-notify'
 import { notifySupervisors } from '@/lib/notifications/supervisor-notify'
@@ -19,7 +20,7 @@ export type SweepRecord = {
   reminded_thresholds: number[]
   reminder_days: number[]
 }
-type RecordMeta = { label?: string; name?: string; userId?: string | null; linkedUserIds?: string[]; hrOnly?: boolean }
+type RecordMeta = { label?: string; name?: string; userId?: string | null; linkedUserIds?: string[]; hrOnly?: boolean; outside201?: boolean }
 export type SweepRecordWithMeta = SweepRecord & { meta: RecordMeta }
 
 export type ReminderAlert = {
@@ -48,7 +49,8 @@ export type SweepDeps = {
   loadRecords: () => Promise<SweepRecordWithMeta[]>
   detachmentNames: (ids: string[]) => Promise<Map<string, string>>
   notifyAdminsDigest: (d: { title: string; body: string; count: number }) => Promise<void>
-  notifySupervisorDigest: (detachmentId: string, d: { title: string; body: string }) => Promise<void>
+  /** `inSummary` = every line of this site's digest is one the morning summary lists. */
+  notifySupervisorDigest: (detachmentId: string, d: { title: string; body: string; inSummary: boolean }) => Promise<void>
   isPersonalDisabled: (kind: 'document.expiring' | 'document.expired') => Promise<boolean>
   insertPersonalCopies: (
     a: ReminderAlert, meta: RecordMeta, kind: 'document.expiring' | 'document.expired',
@@ -87,9 +89,15 @@ export async function runSweepWithDeps(deps: SweepDeps): Promise<SweepResult> {
   if (adminDigest) await deps.notifyAdminsDigest({ ...adminDigest, count: lines.length })
   // HR-only document types are for HR and the guard: their lines never reach a supervisor's digest (`lines` is index-aligned with `alerts`).
   const supDigests = buildSupervisorDigests(lines.filter((_, i) => !metaById.get(alerts[i].recordId)?.hrOnly))
+  // One digest per site holds every tier crossed this run. The morning summary lists only 201 papers expired or expiring within
+  // its window, so a site with any other line (an earlier tier, another kind of paper) keeps its inbox rows.
+  const horizon = addDaysPHT(deps.today, DOC201_EXPIRING_WINDOW_DAYS)
+  const notInSummary = new Set(alerts
+    .filter((a) => !metaById.get(a.recordId)?.hrOnly && (metaById.get(a.recordId)?.outside201 || recordById.get(a.recordId)!.expiry_date! > horizon))
+    .map((a) => a.detachmentId))
   // Sequential so a throw aborts before any stamping (Promise.all would let
   // some digests race ahead; sequential keeps the abort boundary crisp).
-  for (const [detId, d] of supDigests) await deps.notifySupervisorDigest(detId, d)
+  for (const [detId, d] of supDigests) await deps.notifySupervisorDigest(detId, { ...d, inSummary: !notInSummary.has(detId) })
 
   // ── Per-record: personal copy (gated) + stamp (always). ──
   const [expiringDisabled, expiredDisabled] = await Promise.all([
@@ -164,7 +172,8 @@ export function toSweepRecords(
       reminder_days: r.document_types?.reminder_days ?? [60, 30, 7],
       meta: { label: r.document_types?.label, name: r.employees?.full_name,
               userId: r.employees?.user_id, linkedUserIds: r.employees?.linked_user_ids ?? [],
-              ...(hrOnlyTypeIds.has(r.document_type_id) ? { hrOnly: true } : {}) },
+              ...(hrOnlyTypeIds.has(r.document_type_id) ? { hrOnly: true } : {}),
+              ...((DOC201_DOC_KEYS as readonly string[]).includes(r.document_types?.key) ? {} : { outside201: true }) },
     }))
 }
 
@@ -233,11 +242,11 @@ export async function runDocumentReminderSweep(): Promise<SweepResult> {
         idempotencyBase: `document.expiry_digest:${today}`,
       }))
     },
-    notifySupervisorDigest: async (detachmentId, { title, body }) => {
+    notifySupervisorDigest: async (detachmentId, { title, body, inSummary }) => {
       // lazy + memoized — one claim per run across all detachments
       await supRun.send((gate) => notifySupervisors({
         allFailed: 'queue',
-        inboxVia: 'daily-summary', type: 'document.expiry_digest', priority: 'medium', detachmentId, title, body, payload: {},
+        inboxVia: inSummary ? 'daily-summary' : undefined, type: 'document.expiry_digest', priority: 'medium', detachmentId, title, body, payload: {},
         restrictChannels: gate.send ? undefined : ['in_app'],
         idempotencyBase: `document.expiry_digest:${today}:${detachmentId}`,
       }))

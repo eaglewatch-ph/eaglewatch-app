@@ -3,7 +3,7 @@
 -- everything rolls back. Run by `supabase test db`. The two-session races (acks, edit vs ack, duplicate and same-id filing) are proved
 -- in scripts/sql-arms/20261205100100-beyond12-concurrency.mjs.
 --
--- Under test (supabase/migrations/20261205100100_beyond_12_supervisor_rpcs.sql):
+-- Under test (supabase/migrations/20261205100100_beyond_12_supervisor_rpcs.sql; latest restatements in 20270321100000):
 --   beyond12_file / beyond12_update / beyond12_acknowledge / beyond12_reopen / beyond12_search_guards  (EXECUTE: authenticated only)
 --   private helpers beyond12__caller_employee_id / __actor / __covers / __active_statuses / __guard_eligible / __clean_report / __missing_final / __inconsistent (EXECUTE: nobody)
 --
@@ -13,7 +13,7 @@
 -- deployment class), INADM (inactive admin), TMP (supervisor whose coverage is removed mid-test).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(175);
+select plan(192);
 
 -- ---- fixtures (privileged connection) --------------------------------------------------------------------------------------
 insert into auth.users (id, email, aud, role)
@@ -201,7 +201,7 @@ select is((select duplicate_override from public.beyond_12_hours where client_su
 
 -- ===== finalize checks at filing ===========================================================================================
 select is((select r->>'status' || '/' || (r->'missing' ? 'recalled_guard_id')::text from (select public.beyond12_file('d1210000-0000-4000-8000-000000000001',
-             current_setting('b12.init')::jsonb || '{"incident_date":"2026-11-07"}', 'final', 'c1210000-0000-4000-8000-000000000012') r) x),
+             current_setting('b12.init')::jsonb || '{"incident_date":"2026-11-07","reason":null}', 'final', 'c1210000-0000-4000-8000-000000000012') r) x),
           'invalid/true', 'Final with the Beyond-12 fields missing is invalid and names recalled_guard_id');
 select is((select count(*)::int from public.beyond_12_hours where client_submission_id = 'c1210000-0000-4000-8000-000000000012'), 0, '... and nothing is inserted');
 select is((select r->>'status' || '/' || (r->>'stage') from (select public.beyond12_file('d1210000-0000-4000-8000-000000000001',
@@ -238,6 +238,34 @@ select is((select (r->'missing')::text from (select public.beyond12_file('d12100
 select is((select r->>'status' from (select public.beyond12_file('d1210000-0000-4000-8000-000000000001',
              current_setting('b12.full')::jsonb || '{"incident_date":"2026-11-09","regular_end_at":"2026-11-09T04:00:00Z","time_out_at":"2026-11-09T04:30:00Z","recalled_at":"2026-11-09T10:50:00Z","recalled_time_in_at":"2026-11-09T11:00:00Z","recalled_duty_end_at":"2026-11-09T23:00:00Z"}', 'final', 'c1210000-0000-4000-8000-00000000001c') r) x),
           'created', 'a recall AFTER the regular end (day shift) is fine: a plain same-day report');
+
+-- No replacement guard called (20270317110000, issue #524): all four recalled fields blank + a reason
+select set_config('b12.norecall', (current_setting('b12.full')::jsonb - 'recalled_guard_id' - 'recalled_at' - 'recalled_time_in_at' - 'recalled_duty_end_at'
+  || '{"incident_date":"2026-11-20","regular_end_at":"2026-11-20T23:00:00Z","time_out_at":"2026-11-20T23:34:00Z","reason":"Client asked the guard to stay"}')::text, true);
+-- FAILS IF extra time with no recalled guard still cannot be made Final (and so never approved)
+select is((select r->>'status' || '/' || (r->>'stage') from (select public.beyond12_file('d1210000-0000-4000-8000-000000000001',
+             current_setting('b12.norecall')::jsonb, 'final', 'c1210000-0000-4000-8000-000000000040') r) x),
+          'created/final', 'a Final with no recalled guard and a reason is accepted');
+-- FAILS IF a Final with neither a recall nor a reason is accepted
+select is((select (r->'missing')::text from (select public.beyond12_file('d1210000-0000-4000-8000-000000000001',
+             current_setting('b12.norecall')::jsonb || '{"incident_date":"2026-11-21","regular_end_at":"2026-11-21T23:00:00Z","time_out_at":"2026-11-21T23:34:00Z","reason":"  "}', 'final', 'c1210000-0000-4000-8000-000000000041') r) x),
+          '["recalled_at", "recalled_duty_end_at", "recalled_guard_id", "recalled_time_in_at"]', 'no recall and a blank reason: the four recalled fields are missing');
+-- FAILS IF a reason of only a newline (btrim leaves it) waives the four recalled fields
+select is((select (r->'missing')::text from (select public.beyond12_file('d1210000-0000-4000-8000-000000000001',
+             current_setting('b12.norecall')::jsonb || '{"incident_date":"2026-11-21","regular_end_at":"2026-11-21T23:00:00Z","time_out_at":"2026-11-21T23:34:00Z","reason":"\n"}', 'final', 'c1210000-0000-4000-8000-000000000044') r) x),
+          '["recalled_at", "recalled_duty_end_at", "recalled_guard_id", "recalled_time_in_at"]', 'no recall and a newline-only reason: Final refused');
+-- FAILS IF a reason of only Unicode spaces that JavaScript trim() strips and Postgres \s does not waives the recalled fields
+select is((select (r->'missing')::text from (select public.beyond12_file('d1210000-0000-4000-8000-000000000001',
+             current_setting('b12.norecall')::jsonb || '{"incident_date":"2026-11-21","regular_end_at":"2026-11-21T23:00:00Z","time_out_at":"2026-11-21T23:34:00Z","reason":" \t\n\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"}', 'final', 'c1210000-0000-4000-8000-000000000045') r) x),
+          '["recalled_at", "recalled_duty_end_at", "recalled_guard_id", "recalled_time_in_at"]', 'no recall and a reason of Unicode spaces only: Final refused');
+-- FAILS IF a half-filled recall is accepted because a reason is there
+select is((select (r->'missing')::text from (select public.beyond12_file('d1210000-0000-4000-8000-000000000001',
+             current_setting('b12.norecall')::jsonb || '{"incident_date":"2026-11-21","regular_end_at":"2026-11-21T23:00:00Z","time_out_at":"2026-11-21T23:34:00Z","recalled_at":"2026-11-21T22:50:00Z"}', 'final', 'c1210000-0000-4000-8000-000000000042') r) x),
+          '["recalled_duty_end_at", "recalled_guard_id", "recalled_time_in_at"]', 'one recalled field filled: the other three are still required');
+-- FAILS IF the exemption also waives what is not about the recalled guard
+select is((select (r->'missing')::text from (select public.beyond12_file('d1210000-0000-4000-8000-000000000001',
+             current_setting('b12.norecall')::jsonb - 'hazard_pay' - 'time_out_at' || '{"incident_date":"2026-11-21","regular_end_at":"2026-11-21T23:00:00Z"}', 'final', 'c1210000-0000-4000-8000-000000000043') r) x),
+          '["hazard_pay", "time_out_at"]', 'with no recall the rest is still required');
 
 -- Unmanned
 select is((select r->>'status' from (select public.beyond12_file('d1210000-0000-4000-8000-000000000001',
@@ -288,7 +316,7 @@ select set_config('b12.u1ts', (select updated_at::text from public.beyond_12_hou
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"b1210000-0000-4000-8000-000000000001","role":"authenticated"}', true);
 
-select is((select r->>'status' || '/' || (r->'missing' ? 'recalled_guard_id')::text from (select public.beyond12_update(current_setting('b12.u1')::uuid, current_setting('b12.u1ts')::timestamptz, 'a1210000-0000-4000-8000-000000000005', '{}'::jsonb, true) r) x),
+select is((select r->>'status' || '/' || (r->'missing' ? 'recalled_guard_id')::text from (select public.beyond12_update(current_setting('b12.u1')::uuid, current_setting('b12.u1ts')::timestamptz, 'a1210000-0000-4000-8000-000000000005', '{"reason":null}'::jsonb, true) r) x),
           'invalid/true', 'finalizing with required fields missing is invalid');
 select is((select stage from public.beyond_12_hours where id = current_setting('b12.u1')::uuid), 'initial', '... and the row stays initial');
 
@@ -569,6 +597,63 @@ select set_config('request.jwt.claims', '{"sub":"b1210000-0000-4000-8000-0000000
 select throws_ok($$ select * from public.beyond12_search_guards('Guard Three', 'd1210000-0000-4000-8000-000000000001') $$, '42501', null, 'a guard cannot search');
 select set_config('request.jwt.claims', '{"sub":"b1210000-0000-4000-8000-00000000000e","role":"authenticated"}', true);
 select throws_ok($$ select * from public.beyond12_search_guards('Guard Three', 'd1210000-0000-4000-8000-000000000001') $$, '42501', null, 'an inactive admin cannot search');
+
+-- ===== "No guard was recalled" is kept (20270321100000, issue #564) =====================================================
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"b1210000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+select set_config('b12.said_no', (current_setting('b12.init')::jsonb || '{"incident_date":"2027-01-05","no_guard_recalled":true}')::text, true);
+-- FAILS IF the answer on an Initial is stored nowhere (the report then says the recalled guard is to follow)
+select public.beyond12_file('d1210000-0000-4000-8000-000000000001', current_setting('b12.said_no')::jsonb, 'initial', 'c1210000-0000-4000-8000-000000000050');
+select is((select no_guard_recalled from public.beyond_12_hours where client_submission_id = 'c1210000-0000-4000-8000-000000000050'), true,
+          'an Initial filed as "no guard was recalled" keeps the answer');
+-- FAILS IF the flag stands beside a recalled guard
+select public.beyond12_file('d1210000-0000-4000-8000-000000000001', current_setting('b12.said_no')::jsonb || '{"incident_date":"2027-01-06","recalled_guard_id":"91210000-0000-4000-8000-000000000002"}', 'initial', 'c1210000-0000-4000-8000-000000000051');
+select is((select no_guard_recalled from public.beyond_12_hours where client_submission_id = 'c1210000-0000-4000-8000-000000000051'), false,
+          '... but not when a recalled guard is filled in');
+-- FAILS IF an Unmanned Post can carry it
+select public.beyond12_file('d1210000-0000-4000-8000-000000000001', current_setting('b12.un')::jsonb || '{"incident_date":"2027-01-07","unmanned_from_at":"2027-01-07T15:00:00Z","no_guard_recalled":true}', 'initial', 'c1210000-0000-4000-8000-000000000052');
+select is((select no_guard_recalled from public.beyond_12_hours where client_submission_id = 'c1210000-0000-4000-8000-000000000052'), false,
+          '... and never on an Unmanned Post');
+
+reset role;
+select set_config('b12.n1', (select id::text from public.beyond_12_hours where client_submission_id = 'c1210000-0000-4000-8000-000000000050'), true);
+select set_config('b12.n1ts', (select updated_at::text from public.beyond_12_hours where id = current_setting('b12.n1')::uuid), true);
+select set_config('b12.n2', (select id::text from public.beyond_12_hours where client_submission_id = 'c1210000-0000-4000-8000-000000000051'), true);
+select set_config('b12.n2ts', (select updated_at::text from public.beyond_12_hours where id = current_setting('b12.n2')::uuid), true);
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"b1210000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+-- FAILS IF the update judges only the fields it was sent: the stored recalled guard must still clear the flag
+select public.beyond12_update(current_setting('b12.n2')::uuid, current_setting('b12.n2ts')::timestamptz, 'a1210000-0000-4000-8000-000000000050', '{"no_guard_recalled":true}'::jsonb, false);
+select is((select no_guard_recalled from public.beyond_12_hours where id = current_setting('b12.n2')::uuid), false,
+          'an update cannot set it beside an already stored recalled guard');
+-- FAILS IF an update without the answer (an app from before it) leaves a stale "No" behind
+select public.beyond12_update(current_setting('b12.n1')::uuid, current_setting('b12.n1ts')::timestamptz, 'a1210000-0000-4000-8000-000000000051', '{"post_assigned":"Gate 3"}'::jsonb, false);
+select is((select no_guard_recalled::text || '/' || post_assigned from public.beyond_12_hours where id = current_setting('b12.n1')::uuid), 'false/Gate 3',
+          'an update without the key clears it');
+reset role;
+select set_config('b12.n1ts', (select updated_at::text from public.beyond_12_hours where id = current_setting('b12.n1')::uuid), true);
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"b1210000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+-- FAILS IF saving the Initial again as "No" loses the answer
+select public.beyond12_update(current_setting('b12.n1')::uuid, current_setting('b12.n1ts')::timestamptz, 'a1210000-0000-4000-8000-000000000052', '{"no_guard_recalled":true}'::jsonb, false);
+select is((select no_guard_recalled from public.beyond_12_hours where id = current_setting('b12.n1')::uuid), true, 'an update that says "No" again stores it');
+
+-- FAILS IF "yes" or 1 is coerced into the answer "no guard was recalled" instead of being refused as a wrong format
+select throws_ok($$ select public.beyond12_file('d1210000-0000-4000-8000-000000000001', current_setting('b12.said_no')::jsonb || '{"incident_date":"2027-01-08","no_guard_recalled":"yes"}', 'initial', 'c1210000-0000-4000-8000-000000000053') $$,
+                 '22023', 'beyond12_file: a report value has the wrong format', 'a filing refuses "yes" as the answer');
+select throws_ok($$ select public.beyond12_file('d1210000-0000-4000-8000-000000000001', current_setting('b12.said_no')::jsonb || '{"incident_date":"2027-01-09","no_guard_recalled":1}', 'initial', 'c1210000-0000-4000-8000-000000000054') $$,
+                 '22023', 'beyond12_file: a report value has the wrong format', 'a filing refuses 1 as the answer');
+reset role;
+select set_config('b12.n1ts', (select updated_at::text from public.beyond_12_hours where id = current_setting('b12.n1')::uuid), true);
+select set_config('b12.n1row', (select to_jsonb(b)::text from public.beyond_12_hours b where b.id = current_setting('b12.n1')::uuid), true);
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"b1210000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+select throws_ok($$ select public.beyond12_update(current_setting('b12.n1')::uuid, current_setting('b12.n1ts')::timestamptz, 'a1210000-0000-4000-8000-000000000053', '{"post_assigned":"Gate 4","no_guard_recalled":"yes"}'::jsonb, false) $$,
+                 '22023', 'beyond12_update: a report value has the wrong format', 'an update refuses "yes" as the answer');
+select throws_ok($$ select public.beyond12_update(current_setting('b12.n1')::uuid, current_setting('b12.n1ts')::timestamptz, 'a1210000-0000-4000-8000-000000000054', '{"post_assigned":"Gate 4","no_guard_recalled":1}'::jsonb, false) $$,
+                 '22023', 'beyond12_update: a report value has the wrong format', 'an update refuses 1 as the answer');
+select is((select to_jsonb(b)::text from public.beyond_12_hours b where b.id = current_setting('b12.n1')::uuid), current_setting('b12.n1row'),
+          '... and the stored report is unchanged');
 
 -- ===== privileges ======================================================================================================
 reset role;

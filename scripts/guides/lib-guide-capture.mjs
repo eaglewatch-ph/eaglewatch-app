@@ -72,9 +72,13 @@ export async function newPage(browser, email, format = PHONE, { localStorage = {
   return page
 }
 
-/** Navigate and wait until the page is quiet (network idle + fonts + images). */
+/**
+ * Navigate and wait until the page is quiet (network idle + fonts + images). The idle wait is capped: a supervisor's
+ * offline guide check answers 403 and leaves its body unread, so Playwright counts that request as open for good.
+ */
 export async function go(page, url) {
-  await page.goto(BASE + url, { waitUntil: 'networkidle' })
+  await page.goto(BASE + url, { waitUntil: 'load', timeout: 60_000 })
+  await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => {})
   await settle(page)
 }
 

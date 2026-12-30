@@ -1,19 +1,29 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { loadRecertAnalytics, loadRecertKpis, countRecertsDue } from './recert-admin'
+import { loadRecertAnalytics, loadRecertKpis, loadRefresherDueRows, countRecertsDue } from './recert-admin'
 import { EMPLOYEE_INACTIVE_STATUSES, EMPLOYEE_TRAINING_ONLY_STATUSES } from '@/lib/employee-statuses'
 
-const { rpc, dueSoonDays } = vi.hoisted(() => ({ rpc: vi.fn(), dueSoonDays: vi.fn(async () => 14) }))
-
-vi.mock('@/lib/supabase/admin', () => ({
-  createAdminClient: () => ({
-    rpc,
-    from: () => ({ select: () => ({ eq: () => ({ eq: () => Promise.resolve({ data: [] }) }) }) }),
-  }),
+const { rpc, dueSoonDays, stubFrom } = vi.hoisted(() => ({
+  rpc: vi.fn(),
+  dueSoonDays: vi.fn(async () => 14),
+  // The two reads the row loader makes itself: the enforced curricula (a list) and the due-soon window (one setting row).
+  stubFrom: (over: Record<string, object> = {}) => (table: string) => {
+    const reply = { data: table === 'app_settings' ? null : [], error: null, status: 200, ...over[table] }
+    const query = {
+      select: () => query, eq: () => query, maybeSingle: async () => reply,
+      then: (resolve: (v: unknown) => unknown) => Promise.resolve(reply).then(resolve),
+    }
+    return query
+  },
 }))
+
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ rpc, from: stubFrom() }) }))
 vi.mock('@/lib/training/retro-admin', () => ({
   getRetroEnforcementImpact: async () => ({ lockedGuards: [] }),
 }))
-vi.mock('@/lib/training/settings', () => ({ getRefresherDueSoonDays: dueSoonDays }))
+vi.mock('@/lib/training/settings', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/training/settings')>()),
+  getRefresherDueSoonDays: dueSoonDays,
+}))
 vi.mock('@/lib/training/cadence-context', () => ({
   hasCadenceOverrides: async () => false,
   loadCadenceContext: async () => ({ cadenceFor: () => ({ value: 6, unit: 'months', source: 'module' }) }),
@@ -105,4 +115,17 @@ it('keeps Expiring Files counts scoped to the selected audience and employee', a
   expect(office.overdue + office.dueSoon).toBe(1)
   const other = await countRecertsDue({ audience: 'office', employeeId: 'guard' })
   expect(other.overdue + other.dueSoon).toBe(0)
+})
+
+// Catches the Refreshers list saying "not enforced" for everybody, or listing Due soon rows against the wrong window.
+describe('loadRefresherDueRows reads it cannot do without', () => {
+  it.each([
+    ['the enforced curricula', 'training_curricula'],
+    ['the due-soon window', 'app_settings'],
+  ])('rejects when %s do not load', async (_label, table) => {
+    for (const reply of [{ data: null, error: { code: '42501' }, status: 401 }, { data: null, error: null, status: 0 }]) {
+      const client = { from: stubFrom({ [table]: reply }) } as never
+      await expect(loadRefresherDueRows({ client, now })).rejects.toThrow(/did not load/)
+    }
+  })
 })

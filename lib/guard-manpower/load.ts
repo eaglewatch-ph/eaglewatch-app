@@ -216,7 +216,7 @@ async function loadClient(
         reliever,
         branches: bk.branches.map((b): GuardManpowerBranch => {
           const bIdofs = idofsByBranch.get(b.id) ?? []
-          const win = expectedShiftWindows(b, bIdofs)
+          const win = expectedShiftWindows(b, bIdofs, { date: today })
           const countLedger = countLedgerFor(b)
           const dsHasPost = shiftHasPost(countLedger, 'ds', today)
           const nsHasPost = cfg.showNs && shiftHasPost(countLedger, 'ns', today)

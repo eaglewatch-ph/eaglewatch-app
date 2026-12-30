@@ -70,6 +70,8 @@ export function SubmitDialog({ target, sending, onFile, onClose, onDone }: {
   const required = !!preset && needsTypedReason(preset)
   const badText = len > 0 && (len < 10 || len > REASON_TEXT_MAX)
   const noDay = !!only && only.days.every((d) => dropped.has(d.id))
+  // Days at more than one site: each box then names its own, or the person cannot tell which day they are leaving out.
+  const severalSites = !!only && new Set(only.days.map((d) => d.detachment_id)).size > 1
   const valid = !!preset && reasonTextToStore(preset, text) !== null && !noDay
   // A send of reasons under way locks this form's Send only when it sends reasons too.
   const off = busy || (target.kind === 'cases' && sending)
@@ -151,7 +153,7 @@ export function SubmitDialog({ target, sending, onFile, onClose, onDone }: {
                   id={`seven-day-day-${d.id}`} checked={!dropped.has(d.id)}
                   onCheckedChange={() => setDropped((s) => { const n = new Set(s); if (n.has(d.id)) n.delete(d.id); else n.add(d.id); return n })}
                 />
-                <span><CaseDays days={[d]} /></span>
+                <span className="min-w-0 break-words"><CaseDays days={[d]} />{severalSites && <>, {d.detachment_name ?? '—'}</>}</span>
               </Label>
             ))}
           </fieldset>

@@ -40,3 +40,31 @@ describe('Home "Addresses to confirm" card', () => {
     expect(addressesHref({ userId: 'u1', previewEmployeeId: 'sup-1' })).toBe('/dashboard/supervisors-portal/addresses?sup=sup-1')
   })
 })
+
+describe('Home card links', () => {
+  const hrefs = async (...args: Parameters<typeof getHomeCards>) =>
+    Object.fromEntries((await getHomeCards(...args)).map((c) => [c.key, c.href]))
+
+  // Failure caught: the Guard Requests count opening the roster, which lists no requests.
+  it('the requests card opens Movements & Requests, pre-scoped for a one-site scope', async () => {
+    expect((await hrefs(['dA'])).requests).toBe('/dashboard/supervisors-portal/movements-requests?det=dA')
+  })
+
+  // Failure caught: a card link dropping the previewed officer / supervisor, so the target page asks to pick again.
+  it('every card link keeps view and sup from the header', async () => {
+    const links = await hrefs(['dA', 'dB'], null, { view: 'officer-1', sup: 'sup-1' })
+    expect(links.requests).toBe('/dashboard/supervisors-portal/movements-requests?sup=sup-1&view=officer-1')
+    expect(links.awol).toBe('/dashboard/supervisors-portal/roster?sup=sup-1&view=officer-1')
+  })
+
+  // Failure caught: a count over sites A and B opening a page narrowed to A (the counts never read ?dets= or ?client=).
+  it('no card link forwards a narrowing the count did not use', async () => {
+    const links = await hrefs(['dA', 'dB'], null, { dets: 'dA', client: 'c1' })
+    expect(links).toEqual({
+      requests: '/dashboard/supervisors-portal/movements-requests',
+      dar: '/dashboard/supervisors-portal/daily-reports',
+      awol: '/dashboard/supervisors-portal/roster',
+      deviation: '/dashboard/supervisors-portal/manhour-deviation',
+    })
+  })
+})

@@ -14,15 +14,18 @@ import { useState } from 'react'
 import ArrivalStatusPill from '@/components/arrival-soundoff/ArrivalStatusPill'
 import RecordArrivalModal from '@/components/arrival-soundoff/RecordArrivalModal'
 import type { ArrivalStatus } from '@/lib/deployment-soundoff/arrival-status'
-import { TAP_ALWAYS } from '@/lib/ui/tap-target'
+import { TAP_ALWAYS, TAP_MD } from '@/lib/ui/tap-target'
 import { useSafeRefresh } from '@/lib/ui/safe-refresh'
 
 export default function ArrivalCell({
   arrival,
   guardName,
+  compact = false,
 }: {
   arrival: { movementId: string; status: ArrivalStatus }
   guardName: string
+  /** Table rows: a tighter top margin, and "Record Arrival" is 28px from md up. */
+  compact?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const safeRefresh = useSafeRefresh()
@@ -32,13 +35,13 @@ export default function ArrivalCell({
   const canRecord = status.state === 'pending' || status.state === 'overdue'
 
   return (
-    <span className="mt-1 flex flex-wrap items-center gap-1.5">
+    <span className={`flex flex-wrap items-center gap-1.5 ${compact ? 'mt-0.5' : 'mt-1'}`}>
       <ArrivalStatusPill status={status} />
       {canRecord && (
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className={`inline-flex items-center rounded border border-green-300 bg-white px-2 py-0.5 text-[11px] font-medium text-green-700 hover:bg-green-50 ${TAP_ALWAYS}`}
+          className={`inline-flex items-center rounded border border-green-300 bg-white px-2 py-0.5 text-[11px] font-medium text-green-700 hover:bg-green-50 ${compact ? `md:h-7 ${TAP_MD}` : TAP_ALWAYS}`}
           title="Record (relayed) that this guard reported to post"
         >
           Record Arrival

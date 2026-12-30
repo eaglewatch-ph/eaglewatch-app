@@ -4,6 +4,7 @@
 import { formatDatePHT } from '@/lib/datetime/pht'
 import { durationLabel, hhmmH } from './clock'
 import type { Beyond12Report } from './types'
+import { saysNoGuardRecalled } from './validate'
 
 const TO_FOLLOW = 'To follow'
 
@@ -18,6 +19,15 @@ const whenText = (r: Beyond12Report): string => (/^\d{4}-\d{2}-\d{2}$/.test(r.in
 export function buildBeyond12Text(r: Beyond12Report): string {
   const shift = r.shift === 'day' ? 'Day shift' : r.shift === 'night' ? 'Night shift' : TO_FOLLOW
   const hazard = r.hazard_pay === true ? 'Yes' : r.hazard_pay === false ? 'No' : TO_FOLLOW
+  const recall =
+    saysNoGuardRecalled(r)
+      ? ['No guard was recalled']
+      : [
+          `Recalled Guard's Name: ${text(r.recalled_guard_name)}`,
+          `Time Recalled by Supervisor: ${orFollow(hhmmH(r.recalled_at))}`,
+          `Time In: ${orFollow(hhmmH(r.recalled_time_in_at))}`,
+          `No. of Hours Duty: ${orFollow(durationLabel(r.recalled_time_in_at, r.recalled_duty_end_at))}`,
+        ]
   return [
     `BEYOND 12 HOURS REPORT (${stageWord(r)})`,
     'A. Incident',
@@ -27,10 +37,7 @@ export function buildBeyond12Text(r: Beyond12Report): string {
     `When: ${whenText(r)}`,
     `Why: ${text(r.reason)}`,
     'B. Recalled Guard',
-    `Recalled Guard's Name: ${text(r.recalled_guard_name)}`,
-    `Time Recalled by Supervisor: ${orFollow(hhmmH(r.recalled_at))}`,
-    `Time In: ${orFollow(hhmmH(r.recalled_time_in_at))}`,
-    `No. of Hours Duty: ${orFollow(durationLabel(r.recalled_time_in_at, r.recalled_duty_end_at))}`,
+    ...recall,
     `Eligible for Hazard Pay: ${hazard}`,
     'C. Extending (Outgoing) Guard',
     `Shift: ${shift}`,

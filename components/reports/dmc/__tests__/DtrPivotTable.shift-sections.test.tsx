@@ -9,12 +9,20 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(),
 }))
 vi.mock('@/lib/dmc-add-guard', () => ({ removeAddedGuard: vi.fn() }))
-vi.mock('@/components/reports/AddGuardToDmcModal', () => ({ default: () => null }))
+vi.mock('@/components/reports/AddGuardToDmcModal', () => ({
+  default: ({ existingGuardIds }: { existingGuardIds: string[] }) => <div data-testid="add-guard" data-existing={existingGuardIds.join(',')} />,
+}))
 vi.mock('@/components/reports/dmc/SoundoffCellCard', () => ({ default: () => null }))
 vi.mock('@/components/reports/dmc/EditCellModal', () => ({
   default: ({ target }: { target: { entryId?: string; guardName: string; workDate: string; shift?: string } }) => (
     <div data-testid="edit-modal" data-entry={target.entryId} data-guard={target.guardName} data-date={target.workDate} data-shift={target.shift} />
   ),
+}))
+const writeParams = vi.fn()
+vi.mock('@/lib/use-url-params', () => ({
+  useUrlParams: () => ({
+    writeParams: (mutate: (sp: URLSearchParams) => void) => { const sp = new URLSearchParams('det=det-1'); mutate(sp); writeParams(sp.toString()) },
+  }),
 }))
 const download = vi.fn()
 vi.mock('@/lib/share-or-download', () => ({ download: (...a: unknown[]) => download(...a) }))
@@ -159,5 +167,134 @@ describe('DtrPivotTable split by shift', () => {
       ['Branch A', 'NS', 'Guard B', 'DS', '12', '12'],
       ['Branch A', 'NS', 'Guard C', '12', '12', '24'],
     ])
+  })
+})
+
+/** The supervisors portal view (supervisorView): the props its page adds on top of the split. */
+const viewProps = (over: Record<string, unknown> = {}) => ({
+  splitByShift: true,
+  supervisorView: true,
+  detachmentBlocks: [{
+    ...props.detachmentBlocks[0],
+    authByDate: { [D1]: { ds: 3, ns: 0 }, [D2]: { ds: 3, ns: 1 } },
+    filled: { hasAuthorization: true, finished: { [D1]: { ds: true, ns: true }, [D2]: { ds: false, ns: false } } },
+    ...over,
+  }],
+})
+/** [data-fill, visible text] per day of the row carrying this label. */
+const fills = (label: string) =>
+  [...rows().find((r) => r.querySelector('td')!.textContent === label)!.querySelectorAll('td[data-fill]')]
+    .map((td) => [(td as HTMLElement).dataset.fill, td.querySelector('[aria-hidden]')!.textContent])
+
+describe('DtrPivotTable supervisors view: filled rows', () => {
+  it('counts every guard of the site under a search, and is short only for a shift that has finished', () => {
+    renderIt({ ...viewProps(), currentSearch: 'guard b' })
+    expect(labels()).not.toContain('Guard A')
+    expect(fills('Filled DS')).toEqual([['short', '2/3'], ['neutral', '1/3']])
+    expect(fills('Filled NS')).toEqual([['over', '1/0'], ['over', '2/1']])
+    expect(screen.getByText('2 present of 3 authorized on DS, short 1')).toBeTruthy()
+  })
+
+  it('shows the present count only, never short or over, for a site with no authorization on record', () => {
+    renderIt(viewProps({ authByDate: {}, filled: { hasAuthorization: false, finished: {} } }))
+    expect(fills('Filled DS')).toEqual([['neutral', '2'], ['neutral', '1']])
+  })
+
+  /** A guard present on D1 with no shift chosen. */
+  const noShift = (guardId: string, guardName: string) =>
+    ({ guardId, guardName, totalHours: 12, days: { [D1]: { ...cell(`${guardId}-1`, 'DS'), shift: null } } })
+
+  // Failure: a red "short" for a gap a present guard with no shift chosen fills, with nothing saying who.
+  it('stays grey and names the guard when present guards with no shift chosen could fill the gap', () => {
+    renderIt(viewProps({ guards: [...props.detachmentBlocks[0].guards, noShift('x', 'Sample, Guard X')] }))
+    expect(fills('Filled DS')[0]).toEqual(['neutral', '2/3'])
+    expect(screen.getByText('2 present of 3 authorized on DS, 1 present with no shift chosen: Sample, Guard X')).toBeTruthy()
+  })
+
+  // Failure: guards with no shift chosen hiding a shortage they cannot fill.
+  it('is still short when the gap is bigger than the guards with no shift chosen', () => {
+    renderIt(viewProps({
+      guards: [...props.detachmentBlocks[0].guards, noShift('x', 'Sample, Guard X'), noShift('y', 'Sample, Guard Y')],
+      authByDate: { [D1]: { ds: 5, ns: 0 }, [D2]: { ds: 3, ns: 1 } },
+    }))
+    expect(fills('Filled DS')[0]).toEqual(['short', '2/5'])
+    expect(screen.getByText('2 present of 5 authorized on DS, short 3, 2 present with no shift chosen: Sample, Guard X; Sample, Guard Y')).toBeTruthy()
+  })
+
+  // Failure: a red "short" on a DAR-owned date whose duty cells do not exist yet because its DAR is not submitted.
+  it('stays grey on an owned date whose DAR is not submitted, and says so', () => {
+    renderIt(viewProps({
+      filled: { hasAuthorization: true, finished: { [D1]: { ds: true, ns: true } }, darHold: { [D1]: 'unsubmitted' } },
+    }))
+    expect(fills('Filled DS')[0]).toEqual(['neutral', '2/3'])
+    expect(screen.getByText('2 present of 3 authorized on DS, DAR not submitted yet')).toBeTruthy()
+  })
+})
+
+describe('DtrPivotTable supervisors view: empty days and rostered guards', () => {
+  const rosterOnly = { guardId: 'r', guardName: 'Guard R', totalHours: 0, rosterOnly: true, days: {}, blankDays: { [D1]: 'off', [D2]: 'elsewhere' } }
+  const withRoster = () => viewProps({ guards: [...props.detachmentBlocks[0].guards, rosterOnly], clientGuardPool: [{ id: 'z' }] })
+
+  it('reads "Off" or "x" with its reason, keeps them clickable, and says "Off" in the CSV', async () => {
+    renderIt(withRoster())
+    expect(rowText('Guard R')).toEqual(['Off', 'x', '0'])
+    expect(screen.getByTitle('Has a record at another site this day').textContent).toBe('x')
+    fireEvent.click(screen.getByTitle('Not on the submitted DAR this day'))
+    expect(screen.getByTestId('edit-modal').dataset).toMatchObject({ guard: 'Guard R', date: D1 })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }))
+    const csv = await (download.mock.calls[0][0] as Blob).text()
+    expect(csv.split('\n').map((l) => l.replaceAll('"', '')).find((l) => l.includes('Guard R'))).toBe('Branch A,,Guard R,Off,x,0')
+  })
+
+  it('still offers a guard listed only from the roster to "+ Add Guard"', () => {
+    renderIt(withRoster())
+    fireEvent.click(screen.getByRole('button', { name: '+ Add Guard' }))
+    expect(screen.getByTestId('add-guard').dataset.existing).toBe('a,b,c')
+  })
+})
+
+describe('DtrPivotTable supervisors view: tiles and totals', () => {
+  it('applies a tile filter in one click and clears it on the second, with no Apply button', () => {
+    renderIt(viewProps())
+    expect(screen.queryByRole('button', { name: 'Apply' })).toBeNull()
+    const tile = screen.getByRole('button', { name: /Unconfirmed/ })
+    fireEvent.click(tile)
+    expect(tile.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(tile)
+    expect(tile.getAttribute('aria-pressed')).toBe('false')
+    expect(writeParams.mock.calls.map((c) => c[0])).toEqual(['det=det-1&status=unconfirmed', 'det=det-1'])
+  })
+
+  // The view prints no other date range, so a period label on a custom range misstates what the grid shows.
+  it('shows a range as custom unless both its ends are the period\'s', () => {
+    const payrollPeriods = [{ id: 'p-1', start: D1, end: '2026-06-15' }]
+    const selected = () =>
+      [...document.querySelectorAll('select')].find((el) => el.querySelector('option[value="p-1"]'))!.selectedOptions[0]
+    renderIt({ ...viewProps(), payrollPeriods })
+    expect(selected().value).toBe('p-1')
+    cleanup()
+
+    renderIt({ ...viewProps(), payrollPeriods, periodEnd: '2026-06-16' })
+    expect(selected().textContent).toMatch(/^Custom: /)
+  })
+
+  it('totals each day of every site in the Grand Total row, with thousands separators', () => {
+    const big = (id: string, shift: 'DS' | 'NS') => ({ ...guard(id, `Guard ${id}`, shift, shift), totalHours: 1200, days: { [D1]: { ...cell(`${id}-1`, shift), hours: 1200 } } })
+    const [first] = viewProps().detachmentBlocks
+    renderIt({ ...viewProps(), detachmentBlocks: [first, { ...first, detachmentId: 'det-2', detachmentName: 'Branch B', guards: [big('x', 'DS'), big('y', 'NS')], totalHours: 2400 }] })
+    // Branch A: 36 a day. Branch B: 2,400 on the first day.
+    expect(rowText('Grand Total')).toEqual(['2,436', '36', '2,472'])
+  })
+
+  // The McDonald's and Planet Sports DTR pages mount this grid without the prop: none of the portal's view may reach them.
+  it('without the view keeps the status chips with Apply, the legend strip and no day totals', () => {
+    renderIt()
+    expect(screen.getAllByRole('button', { name: 'Apply' })).toHaveLength(2) // the date range's and the chips'
+    expect(screen.getByRole('button', { name: 'Day-off' })).toBeTruthy()
+    expect(screen.getByText('Legend:')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Custom dates' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'What the colours mean' })).toBeNull()
+    expect(rowText('Grand Total')).toEqual(['', '', '72'])
   })
 })

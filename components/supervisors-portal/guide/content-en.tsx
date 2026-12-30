@@ -389,17 +389,21 @@ export const EN_SECTIONS: GuideSection[] = [
           alt="The manpower computation table"
           caption="The Manpower Roster Computation Table: required vs on-duty, reliever math, and the day-off health check (MDDBDO)." />
         <p>
-          The computation table at the top does the math for you: required
+          The summary strip at the top does the math for you: required
           headcount (from the site&rsquo;s authorization) vs on-duty, with a{' '}
           <strong>LACKING / COMPLETE / WITH DAY-OFF</strong> verdict, the
-          reliever requirement, and <strong>MDDBDO</strong> (how many days
-          between day-offs your guards are actually getting — a fatigue check).
+          reliever requirement, and <strong>days between day-offs</strong>{' '}
+          (MDDBDO, how often your guards are actually getting a day off — a
+          fatigue check). Tap <strong>How this is computed</strong> to open the
+          full computation table.
         </p>
         <p>
           On the <strong>On Duty</strong> section header, an amber{' '}
           <strong>⚠ Arrivals due</strong> pill counts guards who haven&rsquo;t
           confirmed arrival at post; tap it to filter down to them, and use{' '}
           <strong>Record Arrival</strong> when a guard reports in by call/text.
+          The table&rsquo;s <strong>Sound-off</strong> column shows only when a
+          guard there has an arrival to show.
         </p>
         <Fig src="roster-onduty.png" narrow
           alt="The On Duty section with the arrivals-due pill"
@@ -521,21 +525,43 @@ export const EN_SECTIONS: GuideSection[] = [
           <strong>Night shift</strong>. A guard who worked both appears in both,
           each with only that shift&rsquo;s hours; a small grey{' '}
           <strong>DS</strong> / <strong>NS</strong> marks a day worked on the
-          other shift. The italic <strong>Auth DS</strong> or{' '}
-          <strong>Auth NS</strong> row at the top of each section shows the
-          authorized headcount per day; the <strong>Total</strong> column sums
-          each row.
+          other shift. The italic <strong>Filled DS</strong> or{' '}
+          <strong>Filled NS</strong> row at the top of each section shows
+          present out of authorized per day, such as <strong>1/2</strong>:{' '}
+          <strong>red</strong> when a finished shift is short,{' '}
+          <strong>amber</strong> when over. A short shift stays grey while the
+          day&rsquo;s DAR is not submitted yet, or when present guards with no
+          shift chosen could fill the gap (hover the figure to see their names).
+          The count covers every guard of the
+          site, whatever you searched or filtered. The <strong>Total</strong>{' '}
+          column sums each row, and the Grand Total row sums each day.
+        </p>
+        <p>
+          In the current period every guard assigned to the site and on duty is
+          listed, even with no hours yet (under <strong>No shift yet</strong>).
+          For those guards, <strong>Off</strong> means the site&rsquo;s DAR for
+          that day was submitted and does not name them. The grey{' '}
+          <strong>x</strong> means not recorded.
+        </p>
+        <p>
+          The period is at the top; <strong>Custom dates</strong> opens the two
+          date boxes. The count tiles are also the filters: tap one to apply it,
+          tap it again to clear (the <strong>Confirmed</strong> box only counts
+          and does not filter). <strong>Day-off</strong> has its own small
+          button under them. Each site&rsquo;s name carries{' '}
+          <strong>DMC signed</strong> or <strong>DMC not signed</strong> once a
+          DMC exists for the period.
         </p>
         <Fig src="dmc-pivot.png" narrow
           alt="The DMC pivot grid with its legend"
-          caption="The DMC pivot. The legend above the grid is the key to every color and mark. This picture still shows the older single list; the page now lists Day shift and Night shift separately." />
-        <p>Cell colors and marks (from the on-page legend):</p>
+          caption="The DMC pivot. This picture shows an older screen: one list per site with the legend above it. The page now lists Day shift and Night shift separately and keeps the legend behind the ? button." />
+        <p>Cell colors and marks (tap the <strong>?</strong> button, &ldquo;What the colours mean&rdquo;):</p>
         <ul className="list-inside list-disc space-y-1 pl-2">
           <li><strong>Amber</strong> — over authorized hours (a duty extension).</li>
           <li><strong>Sky blue</strong> — under authorized hours (undertime).</li>
           <li><strong>Red</strong> — needs attention (a missing start or end sound-off, an hours mismatch, a day-off conflict).</li>
           <li><strong>Purple</strong> — duplicate sound-off.</li>
-          <li><strong>Green dot</strong> — confirmed · <strong>✎</strong> — edited · <strong>+</strong> — manually added · <strong>D</strong> — day-off · <strong>x</strong> — no record.</li>
+          <li><strong>Green dot</strong> — confirmed · <strong>✎</strong> — edited · <strong>+</strong> — manually added · <strong>D</strong> — day-off · <strong>Off</strong> — not on the submitted DAR · <strong>x</strong> — not recorded.</li>
         </ul>
         <p>
           Tap a cell to open its detail card: the <strong>Start of Duty</strong>{' '}
@@ -555,7 +581,8 @@ export const EN_SECTIONS: GuideSection[] = [
           <em>&ldquo;Payroll period is closed. Ask an admin to reopen
           it.&rdquo;</em> That is intentional: the period has been billed. The
           separate <strong>&ldquo;DMC signed&rdquo;</strong> badge only tracks
-          the physical sign-off document, not the lock.
+          the physical sign-off document, not the lock. A site with no DMC for
+          the period shows no badge.
         </p>
       </>
     ),

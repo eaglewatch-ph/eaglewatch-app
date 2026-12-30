@@ -1,8 +1,11 @@
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { toast } from '@/__tests__/helpers/sonner-mock'
 import TrainingModuleChips from '../TrainingModuleChips'
 import type { TrainingDashboardModule } from '@/lib/training/dashboard-loader'
+
+vi.mock('sonner', async () => (await import('@/__tests__/helpers/sonner-mock')).sonnerMock)
 
 const onboarding = (id: string, title: string, position: number): TrainingDashboardModule => ({
   id, title, position, curriculumId: 'c-onboarding', curriculumName: 'New Guard Onboarding',
@@ -76,6 +79,65 @@ describe('TrainingModuleChips', () => {
   })
 
   describe('Nudge all', () => {
+    const picked = (moduleId: string, run: () => Promise<{ ok: true; data: { guards: number; detachments: number; skipped: number } }>) => (
+      <TrainingModuleChips modules={MODULES} pendingCounts={COUNTS} activeModuleId={moduleId} onToggle={vi.fn()}
+        bulkNudge={{ guardCount: 7, run, scopeKey: moduleId }} />
+    )
+    const nudged = { ok: true as const, data: { guards: 7, detachments: 2, skipped: 0 } }
+
+    // The failure caught: after one nudge, another module keeps the old "Nudged …" line and offers no button.
+    it('offers Nudge all again when another module is picked', async () => {
+      const user = userEvent.setup()
+      const run = vi.fn().mockResolvedValue(nudged)
+      const view = render(picked('m1', run))
+      await user.click(screen.getByRole('button', { name: /Nudge all 7/ }))
+      await user.click(screen.getByRole('button', { name: 'Confirm' }))
+      expect(await screen.findByText('Nudged 2 detachments for 7 guards')).toBeInTheDocument()
+
+      view.rerender(picked('m2', run))
+      expect(screen.getByRole('button', { name: /Nudge all 7/ })).toBeInTheDocument()
+      expect(screen.queryByText(/Nudged 2/)).not.toBeInTheDocument()
+    })
+
+    // The failure caught: changing the module while a nudge is being sent throws its result away.
+    it('still reports a nudge that was being sent when another module was picked', async () => {
+      const user = userEvent.setup()
+      let land!: (r: typeof nudged) => void
+      const run = vi.fn(() => new Promise<typeof nudged>((r) => { land = r }))
+      const view = render(picked('m1', run))
+      await user.click(screen.getByRole('button', { name: /Nudge all 7/ }))
+      await user.click(screen.getByRole('button', { name: 'Confirm' }))
+      view.rerender(picked('m2', run))
+      await act(async () => { land(nudged) })
+
+      expect(screen.getByText('Nudged 2 detachments for 7 guards')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /Nudge all 7/ })).toBeEnabled()
+    })
+
+    /** Sends from m1, clears the filter (the button goes) while the send is in flight, then settles it. */
+    const settleAfterFilterCleared = async (result: Record<string, unknown>) => {
+      const user = userEvent.setup()
+      let land!: (r: any) => void
+      const run = vi.fn(() => new Promise<any>((r) => { land = r }))
+      const view = render(picked('m1', run))
+      await user.click(screen.getByRole('button', { name: /Nudge all 7/ }))
+      await user.click(screen.getByRole('button', { name: 'Confirm' }))
+      view.rerender(<TrainingModuleChips modules={MODULES} pendingCounts={COUNTS} activeModuleId={null} onToggle={vi.fn()} />)
+      await act(async () => { land(result) })
+    }
+
+    // The failure caught: clearing the filter mid-send removes the button, so the skipped guards are never reported.
+    it('toasts the result when the filter was cleared while the nudge was being sent', async () => {
+      await settleAfterFilterCleared({ ok: true, data: { guards: 7, detachments: 2, skipped: 3 } })
+      expect(toast.success).toHaveBeenCalledWith('Nudged 2 detachments for 7 guards · 3 skipped')
+    })
+
+    // The failure caught: a nudge that failed after the filter was cleared reads as sent.
+    it('toasts the failure when the filter was cleared while the nudge was being sent', async () => {
+      await settleAfterFilterCleared({ ok: false, error: 'Too many nudges — try again later' })
+      expect(toast.error).toHaveBeenCalledWith('Too many nudges — try again later')
+    })
+
     const nudgeProps = (run: () => Promise<any>) => ({
       modules: MODULES, pendingCounts: COUNTS, activeModuleId: 'm1', onToggle: vi.fn(),
       bulkNudge: { guardCount: 153, run },

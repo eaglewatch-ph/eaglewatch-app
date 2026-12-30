@@ -57,3 +57,14 @@ export function splitGuardsByShift(guards: DmcGuardRow[], dates: string[]): Shif
   for (const section of sections) section.totalHours = round2(section.rows.reduce((acc, r) => acc + r.totalHours, 0))
   return sections
 }
+
+/** The Grand Total row's figure per date: the sum of every site's section totals for that date. */
+export function grandDayTotals(blocks: { guards: DmcGuardRow[] }[], dates: string[]): Record<string, number> {
+  const totals: Record<string, number> = Object.fromEntries(dates.map((d) => [d, 0]))
+  for (const block of blocks) {
+    for (const section of splitGuardsByShift(block.guards, dates)) {
+      for (const d of dates) totals[d] = round2(totals[d] + section.dailyHours[d])
+    }
+  }
+  return totals
+}

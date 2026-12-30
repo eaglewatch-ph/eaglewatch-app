@@ -12,15 +12,16 @@ import {
 import EmployeeStatusPill from '@/components/status/EmployeeStatusPill'
 import GuardThumbnail from '@/components/admin/queue-page/GuardThumbnail'
 import { PhoneNumber } from '@/components/PhoneNumber'
-import { TAP_ALWAYS } from '@/lib/ui/tap-target'
+import { TAP_ALWAYS, TAP_MD } from '@/lib/ui/tap-target'
 import { diffDaysPHT } from '@/lib/datetime/pht'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 
-export function PositionCell({ g }: { g: GuardRow }) {
+export function PositionCell({ g, compact = false }: { g: GuardRow; compact?: boolean }) {
+  const size = compact ? 'px-1.5 text-xs leading-4' : 'px-2 py-0.5 text-xs'
   if (g.roleLabel) {
-    return <span className="inline-block rounded bg-purple-100 text-purple-800 px-2 py-0.5 text-xs font-medium whitespace-nowrap">{g.roleLabel}</span>
+    return <span className={`inline-block rounded bg-purple-100 text-purple-800 font-medium whitespace-nowrap ${size}`}>{g.roleLabel}</span>
   }
-  return <span className="inline-block rounded bg-gray-100 text-gray-600 px-2 py-0.5 text-xs font-medium whitespace-nowrap">Guard</span>
+  return <span className={`inline-block rounded bg-gray-100 text-gray-600 font-medium whitespace-nowrap ${size}`}>Guard</span>
 }
 
 // Compact PHT formatters for the Remarks "last edited" caption + tooltip.
@@ -42,7 +43,9 @@ export function RemarksCell({ g, fullWidth = false }: { g: GuardRow; fullWidth?:
   const editedAt = g.remarksUpdatedAt
   // In a card the Remarks input sits in the value column of an aligned grid so
   // it should fill that column (`fullWidth`); in the desktop table it keeps the
-  // fixed `sm:w-48` so the column doesn't blow out.
+  // fixed `sm:w-48` so the column doesn't blow out. The table also goes compact
+  // from md up and drops the "edited" caption there (the date stays in the
+  // tooltip), so the row stays short.
   return (
     <div className={`flex flex-col gap-0.5 w-full ${fullWidth ? '' : 'sm:w-48'}`}>
       <input
@@ -54,10 +57,10 @@ export function RemarksCell({ g, fullWidth = false }: { g: GuardRow; fullWidth?:
         disabled={saving}
         placeholder="—"
         title={editedAt ? `Last edited: ${formatPhtDateTime(editedAt, 'medium')}` : undefined}
-        className={`text-xs rounded border border-gray-300 px-2 py-1.5 bg-white w-full ${TAP_ALWAYS}`}
+        className={`text-xs rounded border border-gray-300 px-2 py-1.5 bg-white w-full ${fullWidth ? TAP_ALWAYS : `md:h-7 md:py-0 ${TAP_MD}`}`}
       />
       {editedAt && (g.remarks ?? '') !== '' && (
-        <span className="text-[10px] text-gray-400 leading-none" title={`Last edited: ${formatPhtDateTime(editedAt, 'medium')}`}>
+        <span className={`text-[10px] text-gray-400 leading-none ${fullWidth ? '' : 'md:hidden'}`} title={`Last edited: ${formatPhtDateTime(editedAt, 'medium')}`}>
           edited {fmtEditedShort(editedAt)}
         </span>
       )}
@@ -65,7 +68,12 @@ export function RemarksCell({ g, fullWidth = false }: { g: GuardRow; fullWidth?:
   )
 }
 
-export function ContactCell({ g, openContacts }: { g: GuardRow; openContacts: (g: GuardRow) => void }) {
+export function ContactCell({ g, openContacts, compact = false }: {
+  g: GuardRow
+  openContacts: (g: GuardRow) => void
+  /** Table rows: 28px from md up. */
+  compact?: boolean
+}) {
   const list = g.contactNumbers
   const first = list[0] ?? g.contactNumber ?? null
   if (!first) return <span className="block w-full">—</span>
@@ -87,7 +95,7 @@ export function ContactCell({ g, openContacts }: { g: GuardRow; openContacts: (g
       type="button"
       onClick={() => openContacts(g)}
       title={`${list.length} contact numbers — click to view all`}
-      className={`flex w-full items-center gap-1 text-left hover:underline ${TAP_ALWAYS}`}
+      className={`flex w-full items-center gap-1 text-left hover:underline ${compact ? `md:h-7 ${TAP_MD}` : TAP_ALWAYS}`}
     >
       <span>{first}</span>
       <span className="text-xs text-white bg-blue-600 rounded-full px-1.5 py-0.5 font-semibold">+{list.length - 1}</span>
@@ -145,27 +153,30 @@ export function Doc201Chip({ g }: { g: GuardRow }) {
   )
 }
 
-export function NameLink({ g, isAdmin }: { g: GuardRow; isAdmin: boolean }) {
+/** `compact` = table rows: 32px avatar beside two tight lines (36px in all), a long name truncated with
+ *  the full text in its tooltip, and the profile link 44px only below md. */
+export function NameLink({ g, isAdmin, compact = false }: { g: GuardRow; isAdmin: boolean; compact?: boolean }) {
   const code = g.guardCode
+  const name = compact ? <span className="truncate">{g.fullName}</span> : g.fullName
   return (
-    <span className="flex w-full items-start gap-2">
-      <GuardThumbnail id={g.id} fullName={g.fullName} size={32} className="flex-shrink-0 mt-0.5" />
-      <span className="flex flex-col leading-tight gap-0.5 min-w-0">
+    <span className={`flex w-full gap-2 ${compact ? 'items-center' : 'items-start'}`}>
+      <GuardThumbnail id={g.id} fullName={g.fullName} size={32} className={`flex-shrink-0 ${compact ? '' : 'mt-0.5'}`} />
+      <span className={`flex flex-col leading-tight min-w-0 ${compact ? '' : 'gap-0.5'}`}>
         <span className="flex items-center gap-1.5 flex-wrap">
           {code && <span className="text-[11px] text-gray-500 font-mono tracking-tight">{code}</span>}
           {code && <span className="text-[11px] text-gray-400">·</span>}
-          <PositionCell g={g} />
+          <PositionCell g={g} compact={compact} />
         </span>
         {isAdmin ? (
           <Link
             href={`/dashboard/admin/human-resources/employees/${g.id}`}
-            className={`inline-flex items-center text-blue-700 hover:underline font-medium ${TAP_ALWAYS}`}
-            title="Open full guard profile"
+            className={`inline-flex min-w-0 items-center text-blue-700 hover:underline font-medium ${compact ? TAP_MD : TAP_ALWAYS}`}
+            title={compact ? `${g.fullName} — open full guard profile` : 'Open full guard profile'}
           >
-            {g.fullName}
+            {name}
           </Link>
         ) : (
-          <span className="text-gray-900 font-medium">{g.fullName}</span>
+          <span className={`text-gray-900 font-medium ${compact ? 'truncate' : ''}`} title={compact ? g.fullName : undefined}>{g.fullName}</span>
         )}
       </span>
     </span>

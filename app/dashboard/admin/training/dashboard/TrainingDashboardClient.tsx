@@ -12,7 +12,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { Users, Clock, Award, TrendingUp, AlertTriangle, Loader2 } from 'lucide-react'
-import { toast } from 'sonner'
 import BulkSelectToggle from '@/components/admin/queue-page/BulkSelectToggle'
 import { BulkSelectionProvider, useBulkSelection } from '@/components/admin/queue-page/BulkSelectionContext'
 import PaginationFooter from '@/components/admin/queue-page/PaginationFooter'
@@ -49,8 +48,8 @@ import {
   trainingColumnsFor,
   trainingRowId,
   trainingSortOptions,
-  type NudgeState,
 } from './training-dashboard-config'
+import { useRowNudge } from './row-nudge'
 import { nudgeTrainingSupervisor, bulkNudgeTrainingSupervisors } from './nudge-actions'
 import { exportTrainingDashboardRows } from './export-actions'
 import TrainingEmptyState from './TrainingEmptyState'
@@ -201,7 +200,7 @@ export default function TrainingDashboardClient(props: Props) {
   const { readParams, writeParams, hrefWith } = useUrlParams()
   // The detachment filter is the one real navigation: it re-runs the loader, so it shows as working.
   const [pending, startTransition] = useTransition()
-  const [nudged, setNudged] = useState<Record<string, NudgeState>>({})
+  const { nudged, onNudge } = useRowNudge('training-dashboard:nudge', nudgeTrainingSupervisor)
   const [bulkMode, setBulkMode] = useState(false)
   // `?row=` (the employee profile's "View module checklist") opens that row on arrival: read once, never written back.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set(sp.getAll('row')))
@@ -313,21 +312,6 @@ export default function TrainingDashboardClient(props: Props) {
   // Nudges chase a guard through their supervisors: office records have none, and a view-only admin is refused by the server (edit axis).
   const canNudge = props.isAdminSurface && !office && Boolean(props.canEdit)
 
-  const onNudge = useCallback(async (employeeId: string) => {
-    const settle = (state: NudgeState) => setNudged((s) => ({ ...s, [employeeId]: state }))
-    settle('sending')
-    try {
-      const r = await nudgeTrainingSupervisor(employeeId)
-      settle(r.ok ? 'done' : 'error')
-      if (!r.ok) toast.error(r.error)
-    } catch (e) {
-      if (isNextRedirect(e)) return
-      addBreadcrumbLazy('action.rejected', 'training-dashboard:nudge')
-      settle('error')
-      toast.error(actionFailureText(e, maybeDoneText('Nudge', 'sent')))
-    }
-  }, [])
-
   const bulkActions = canNudge ? [{
     label: 'Nudge supervisors',
     tone: 'primary' as const,
@@ -357,6 +341,7 @@ export default function TrainingDashboardClient(props: Props) {
     const moduleTitle = moduleId ? (props.modules.find((m) => m.id === moduleId)?.title ?? null) : null
     return {
       guardCount: employeeIds.length,
+      scopeKey: `${moduleId ?? ''}|${trackId ?? ''}|${[...employeeIds].sort().join(',')}`,
       run: () => bulkNudgeTrainingSupervisors(employeeIds, { kind: 'onboarding' as const, moduleTitle }),
     }
   }, [canNudge, moduleId, trackId, filteredRows, props.modules])

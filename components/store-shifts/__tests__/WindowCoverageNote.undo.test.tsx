@@ -26,7 +26,7 @@ import type { ShiftConfidence } from '@/lib/store-shifts/evidence-strength'
 
 beforeEach(() => vi.clearAllMocks())
 
-const conf = (): ShiftConfidence => ({ starts: 20, startShare: 0.9, ends: 0, endShare: null, lastDate: '2026-10-04', endBasis: 'rate', tier: 'strong' })
+const conf = (): ShiftConfidence => ({ starts: 20, startShare: 0.9, ends: 0, endShare: null, lastDate: '2026-10-04', endBasis: 'rate', tier: 'strong', lateShare: 0, weekendStartHour: null })
 const SITE = (id: string) => ({
   detId: id, store: `Store ${id}`, region: 'NCR',
   suggestion: { detId: id, missing: { day: true, night: false }, day: { start: '10:00', end: '22:00' }, night: null, evidence: { day: conf() }, strength: 'strong' as const },

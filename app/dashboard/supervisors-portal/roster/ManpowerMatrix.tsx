@@ -71,14 +71,14 @@ export type ManpowerMatrixData = {
 
 // Semantic color tokens — single source of truth for state recognition.
 // Each state maps to a tint (card bg) + pill (badge) + text accent.
-const STATE_TOKENS = {
+export const STATE_TOKENS = {
   LACKING:      { tint: 'bg-rose-50',    pill: 'bg-rose-100 text-rose-700 ring-1 ring-rose-200',       accent: 'text-rose-700'    },
   COMPLETE:     { tint: 'bg-emerald-50', pill: 'bg-emerald-100 text-emerald-700 ring-1 ring-emerald-200', accent: 'text-emerald-700' },
   WITH_DAY_OFF: { tint: 'bg-emerald-50', pill: 'bg-emerald-100 text-emerald-700 ring-1 ring-emerald-200', accent: 'text-emerald-700' },
   EXCESS:       { tint: 'bg-sky-50',     pill: 'bg-sky-100 text-sky-700 ring-1 ring-sky-200',           accent: 'text-sky-700'     },
 } as const
 
-const SECTION_III_LABEL: Record<ManpowerMatrixData['lackingOrDayoffLabel'], string> = {
+export const SECTION_III_LABEL: Record<ManpowerMatrixData['lackingOrDayoffLabel'], string> = {
   LACKING:      'LACKING',
   COMPLETE:     'COMPLETE',
   WITH_DAY_OFF: 'WITH DAY-OFF',
@@ -92,15 +92,52 @@ const SECTION_III_LABEL: Record<ManpowerMatrixData['lackingOrDayoffLabel'], stri
 // undefined   = slate   (denominator was 0 — understaffed or no ratio)
 // (MddbdoState + the formula now live in lib/demand/mddbdo.ts — shared with
 // the detachment overview card so both surfaces show the same number.)
-const MDDBDO_TOKENS: Record<MddbdoState, { tint: string; pill: string; accent: string; label: string }> = {
+export const MDDBDO_TOKENS: Record<MddbdoState, { tint: string; pill: string; accent: string; label: string }> = {
   compliant:    { tint: 'bg-emerald-50', pill: 'bg-emerald-100 text-emerald-700 ring-1 ring-emerald-200', accent: 'text-emerald-700', label: 'COMPLIANT' },
   warning:      { tint: 'bg-amber-50',   pill: 'bg-amber-100 text-amber-700 ring-1 ring-amber-200',       accent: 'text-amber-700',   label: 'WARNING' },
   noncompliant: { tint: 'bg-rose-50',    pill: 'bg-rose-100 text-rose-700 ring-1 ring-rose-200',          accent: 'text-rose-700',    label: 'NON-COMPLIANT' },
   undefined:    { tint: 'bg-slate-50',   pill: 'bg-slate-100 text-slate-600 ring-1 ring-slate-200',       accent: 'text-slate-500',   label: 'INSUFFICIENT DATA' },
 }
 
-function fmt(n: number) {
+export function fmt(n: number) {
   return Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/\.?0+$/, '')
+}
+
+export const formatDelta = (n: number) => (n > 0 ? `+${n}` : `${n}`)
+
+/** MDDBDO's inputs, shared with the summary strip so the two figures cannot drift. Formula mirrors
+ *  lib/demand/totals.ts: R / (A + W/K), R = req. regulars, A = positive cushion, W = today's DOW
+ *  post-reductions, K = work-rest ratio. */
+export function mddbdoInputs(matrix: ManpowerMatrixData) {
+  return {
+    R: matrix.totalRequiredRegular,
+    A: Math.max(0, matrix.lackingOrDayoff),
+    W: matrix.guardsOnDayOffToday,
+    K: matrix.relieverRatio,
+  }
+}
+
+/** The main detachment a sub-only scope's verdict lives on (§8). */
+export function pooledMainName(matrix: ManpowerMatrixData) {
+  return Array.from(new Set(matrix.pooledNotes.map((n) => n.mainName))).join(' / ') || 'its main detachment'
+}
+
+/** The pool label and the "pooled with X" notes, shown above both the strip and the table. */
+export function PoolBanners({ matrix }: { matrix: ManpowerMatrixData }) {
+  return (
+    <>
+      {matrix.poolLabel && (
+        <div className="rounded-lg border border-blue-100 bg-blue-50/60 px-3 py-1.5 text-[12px] font-medium text-blue-800">
+          {matrix.poolLabel}
+        </div>
+      )}
+      {matrix.pooledNotes.map((n) => (
+        <div key={n.subName} className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-1.5 text-[12px] text-amber-900">
+          {n.subName} is pooled with {n.mainName} — its staffing verdict is on {n.mainName}&apos;s roster.
+        </div>
+      ))}
+    </>
+  )
 }
 
 function Num({ value, bold = false }: { value: number; bold?: boolean }) {
@@ -165,21 +202,15 @@ export default function ManpowerMatrix({
 
   const sec3 = STATE_TOKENS[matrix.lackingOrDayoffLabel]
   const sec5 = STATE_TOKENS[matrix.relieverDeltaLabel]
-  const formatDelta = (n: number) => (n > 0 ? `+${n}` : `${n}`)
 
-  // Section VI — MDDBDO. Formula mirrors lib/demand/totals.ts:131-138:
-  //   R / (A + W/K)   where R = req. regulars, A = positive cushion,
-  //   W = today's DOW post-reductions, K = work-rest ratio.
-  const mddbdoR = matrix.totalRequiredRegular
-  const mddbdoA = Math.max(0, matrix.lackingOrDayoff)
-  const mddbdoW = matrix.guardsOnDayOffToday
-  const mddbdoK = matrix.relieverRatio
+  // Section VI — MDDBDO (see mddbdoInputs).
+  const { R: mddbdoR, A: mddbdoA, W: mddbdoW, K: mddbdoK } = mddbdoInputs(matrix)
   const mddbdo = computeMddbdo({ R: mddbdoR, A: mddbdoA, W: mddbdoW, K: mddbdoK })
   const sec6 = MDDBDO_TOKENS[mddbdoState(mddbdo, mddbdoK)]
   const [showMddbdoMath, setShowMddbdoMath] = useState(false)
 
   // Sub-only scope (§8): the verdict (III / V / VI) lives on the main's roster, not here.
-  const hiddenMainName = Array.from(new Set(matrix.pooledNotes.map((n) => n.mainName))).join(' / ') || 'its main detachment'
+  const hiddenMainName = pooledMainName(matrix)
   const noVerdict = (
     <div className="mt-2 pt-2 border-t border-slate-200/60 text-[12px] text-slate-500 italic">
       Pooled with {hiddenMainName} — no verdict here.
@@ -195,16 +226,7 @@ export default function ManpowerMatrix({
         <span className="text-xs text-slate-400 font-medium">{formattedDate}</span>
       </div>
 
-      {matrix.poolLabel && (
-        <div className="rounded-lg border border-blue-100 bg-blue-50/60 px-3 py-1.5 text-[12px] font-medium text-blue-800">
-          {matrix.poolLabel}
-        </div>
-      )}
-      {matrix.pooledNotes.map((n) => (
-        <div key={n.subName} className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-1.5 text-[12px] text-amber-900">
-          {n.subName} is pooled with {n.mainName} — its staffing verdict is on {n.mainName}&apos;s roster.
-        </div>
-      ))}
+      <PoolBanners matrix={matrix} />
 
       {/* Section I — REQUIRED REGULAR + AUGMENT */}
       <div className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">

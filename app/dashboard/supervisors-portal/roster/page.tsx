@@ -740,7 +740,8 @@ async function RosterContent({
         // in the DB but the arrival cell doesn't apply to them.
         if (e.status !== 'on_duty' && e.status !== 'borrowed') return null
         const a = arrivalByGuard.get(e.id)
-        return a ? { movementId: a.movementId, status: a.status } : null
+        // An unrecorded arrival has nothing to show or chase here.
+        return a && !a.status.arrivalUnrecorded ? { movementId: a.movementId, status: a.status } : null
       })(),
       // ── Service Record (PR1) ────────────────────────────────────────────
       hireDateLabel: formatShortDate(e.start_date),

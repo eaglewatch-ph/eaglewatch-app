@@ -23,7 +23,7 @@ import { getRetroEnforcementImpact } from '@/lib/training/retro-admin'
 import { loadCadenceContext, loadCadenceContextOrDefaults, hasCadenceOverrides } from '@/lib/training/cadence-context'
 import type { CadenceSource } from '@/lib/training/cadence'
 import { buildRecertAnalytics, recertRate, type RecertAnalytics } from '@/lib/training/recert-analytics'
-import { getRefresherDueSoonDays } from '@/lib/training/settings'
+import { getRefresherDueSoonDays, getRefresherDueSoonDaysStrict } from '@/lib/training/settings'
 
 export interface RefresherDueRow {
   completionId: string
@@ -66,7 +66,8 @@ export interface LoadRefresherArgs {
 const STATE_ORDER: Record<RecertState, number> = { overdue: 0, due_soon: 1, up_to_date: 2, none: 3 }
 
 /** All current, completed cycles on RECURRING modules for non-terminal guards,
- *  with recert state computed. Sorted overdue → due_soon → up_to_date, soonest due first. */
+ *  with recert state computed. Sorted overdue → due_soon → up_to_date, soonest due first.
+ *  THROWS when the rows, the enforced curricula or the due-soon window do not load. */
 export async function loadRefresherDueRows(args: LoadRefresherArgs = {}): Promise<RefresherDueRow[]> {
   const client = (args.client ?? createAdminClient()) as any
   const now = (args.now ?? new Date()).getTime()
@@ -93,8 +94,10 @@ export async function loadRefresherDueRows(args: LoadRefresherArgs = {}): Promis
     }),
     client.from('training_curricula').select('id').eq('retro_enforced', true).eq('active', true),
     getRetroEnforcementImpact(args.now),
-    getRefresherDueSoonDays(client),
+    getRefresherDueSoonDaysStrict(client),
   ])
+  // A failed read here would say "not enforced" for everybody.
+  if (enforcedRes.error || enforcedRes.status === 0) throw new Error('The enforced curricula did not load', { cause: enforcedRes.error })
   const enforcedCurriculumIds = new Set<string>((enforcedRes.data ?? []).map((c: any) => c.id))
   const lockedIds = new Set<string>(impact.lockedGuards.map((g) => g.employeeId))
 

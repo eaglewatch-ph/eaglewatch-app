@@ -21,6 +21,7 @@ export async function capture(h) {
   // ── Computation table, Cards view (the phone default) ────────────────────
   {
     const page = await open()
+    await page.getByRole('button', { name: 'How this is computed' }).click()
     const title = page.getByText('Manpower Roster Computation Table', { exact: true })
     await title.waitFor()
     await page.getByText('VI. MDDBDO').waitFor()

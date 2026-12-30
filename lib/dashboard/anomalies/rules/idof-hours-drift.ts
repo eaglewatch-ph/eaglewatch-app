@@ -53,13 +53,13 @@ export async function loadDriftingStores(ctx: AnomalyCtx): Promise<DriftingStore
   if (dets.length === 0) return []
 
   // Shared read of every valid permanent + temporary IDOF row (also used by understaffed); this rule keeps the
-  // permanent-increase rows of its own detachments, exactly what its per-chunk query selected.
+  // permanent rows of its own detachments, increases and decreases (the drift rule nets cancellations out).
   const { data: idofData, error } = await readIdofValidOn(supabase, today)
   if (error) return null
   const detIdSet = new Set(dets.map((d) => d.id))
   const idofsByDet = new Map<string, IdofEntry[]>()
   for (const row of (idofData ?? []) as IdofEntry[]) {
-    if (row.post_type !== 'permanent' || row.request_type !== 'increase' || !detIdSet.has(row.detachment_id)) continue
+    if (row.post_type !== 'permanent' || !detIdSet.has(row.detachment_id)) continue
     const arr = idofsByDet.get(row.detachment_id)
     if (arr) arr.push(row); else idofsByDet.set(row.detachment_id, [row])
   }

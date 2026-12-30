@@ -23,6 +23,7 @@ const BLANK: Beyond12Report = {
   unmanned_from_at: null,
   hazard_pay: null,
   reported_by_name: null,
+  no_guard_recalled: false,
 }
 
 // The guide's night-shift example (synthetic names). Times are PHT on 2026-11-15; 0700H = 2026-11-14T23:00Z.
@@ -103,6 +104,27 @@ describe('buildBeyond12Text', () => {
     expect(text).toContain('Eligible for Hazard Pay: No')
     expect(text).toContain('Shift: Day shift')
     expect(text).toContain('Time Extended: To follow')
+  })
+
+  it('a Final with no recalled guard says so and gives the reason; an Initial still says To follow (#524)', () => {
+    const none = { ...GUIDE_EXAMPLE, recalled_guard_name: null, recalled_at: null, recalled_time_in_at: null, recalled_duty_end_at: null, reason: 'Client asked the guard to stay' }
+    const lines = buildBeyond12Text(none).split('\n')
+    expect(lines.slice(lines.indexOf('B. Recalled Guard'), lines.indexOf('C. Extending (Outgoing) Guard'))).toEqual([
+      'B. Recalled Guard', 'No guard was recalled', 'Eligible for Hazard Pay: Yes',
+    ])
+    expect(lines).toContain('Why: Client asked the guard to stay')
+    expect(buildBeyond12Text({ ...none, stage: 'initial' })).toContain("Recalled Guard's Name: To follow")
+  })
+
+  // FAILS IF an Initial answered "No guard was recalled" still tells Post Deployment / Manhour the recalled guard is to follow
+  it('an Initial saved as "No guard was recalled" says so and prints no recall lines (#564)', () => {
+    const lines = buildBeyond12Text({
+      ...GUIDE_EXAMPLE, stage: 'initial', no_guard_recalled: true, reason: 'Client asked the guard to stay',
+      recalled_guard_name: null, recalled_at: null, recalled_time_in_at: null, recalled_duty_end_at: null,
+    }).split('\n')
+    expect(lines.slice(lines.indexOf('B. Recalled Guard'), lines.indexOf('C. Extending (Outgoing) Guard'))).toEqual([
+      'B. Recalled Guard', 'No guard was recalled', 'Eligible for Hazard Pay: Yes',
+    ])
   })
 
   it('treats blank strings as unknown', () => {

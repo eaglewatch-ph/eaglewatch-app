@@ -20,11 +20,12 @@ export type EscalationPlan = {
 }
 
 /** True when a row is escalation-eligible: has a job, is older than the window,
- *  and is a real fire (not a recovery notice, not a test, not already escalated). */
+ *  and is a real fire (not a recovery notice, not a daily reminder, not a test, not already escalated). */
 export function isEscalationCandidate(row: EscalationRow, nowMs: number, escalationHours: number): boolean {
   const p = row.payload ?? {}
   if (typeof p.job !== 'string' || p.job === '') return false
   if (p.recovered) return false
+  if (p.reminder) return false
   if (p.test) return false
   if (p.escalated_at) return false
   const t = Date.parse(row.created_at)

@@ -665,10 +665,8 @@ export default function UsersSection({
   }
 
   return (
-    // scroll-mt clears the sticky bars so the section title isn't hidden when
-    // an anchor jumps here: mobile = header (h-12) + jump bar; desktop = the
-    // sticky jump-bar toolbar (top-0). With a notice as the first child, the margin clears the whole stacked toolbar (tabs, caption, chips).
-    <section id={anchorId} className={notice ? 'scroll-mt-44' : 'scroll-mt-28 md:scroll-mt-20'}>
+    // UsersTabs sets the scroll margin that keeps this section's title clear of its sticky toolbar.
+    <section id={anchorId}>
       {notice && (
         <div role="status" className="bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 text-xs text-blue-800 mb-3">
           {notice}

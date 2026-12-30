@@ -11,7 +11,7 @@ import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { PageHeading } from '@/components/ui/page-heading'
 
-export const metadata = { title: 'New Store' }
+export const metadata = { title: 'Add store' }
 
 const FRAME = 'max-w-4xl space-y-4 p-4 md:p-6'
 

@@ -23,7 +23,7 @@ const FRAME = 'max-w-4xl space-y-4 p-4 md:p-6'
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const name = await storeNameForTitle(id)
-  return { title: name ?? 'Store' }
+  return { title: name ?? 'Edit store' }
 }
 
 

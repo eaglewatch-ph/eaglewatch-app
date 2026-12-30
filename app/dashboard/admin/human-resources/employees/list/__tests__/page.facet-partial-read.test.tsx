@@ -44,7 +44,7 @@ vi.mock('@/lib/awol/rehire-flag', () => ({
 }))
 vi.mock('@/lib/medical/expiry-flag', () => ({ listExpiredMedicalIds: async () => new Set(db.ids) }))
 vi.mock('../EmployeesNewItemsBanner', () => ({ EmployeesNewItemsBanner: () => null }))
-vi.mock('../EmployeesHeadingActions', () => ({ EmployeeAddButton: () => null, EmployeeExportButton: () => null, EmployeeDashboardLink: () => null }))
+vi.mock('../EmployeesHeadingActions', () => ({ EmployeeAddButton: () => null, EmployeeExportButton: () => null, EmployeeDashboardLink: () => null, EmployeeNoLoginLink: () => null }))
 vi.mock('@/components/ui/load-failed-alert', () => ({ LoadFailedAlert: () => null }))
 vi.mock('../EmployeesListClient', () => ({
   default: (props: Record<string, unknown>) => { db.clientProps = props; return null },

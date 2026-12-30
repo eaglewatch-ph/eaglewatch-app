@@ -13,7 +13,6 @@ import {
 } from './constants'
 import { OnDutySection, OnLeaveSection, OutSection, arrivalNeedsSoundoff, type RosterViewMode } from './RosterSections'
 import CollapsibleSection from './CollapsibleSection'
-import DetachmentBubblePicker from './DetachmentBubblePicker'
 import RosterRealtime from './RosterRealtime'
 import RequestBackToDutyForm from '@/app/dashboard/admin/deployment/guard-movement/forms/RequestBackToDutyForm'
 import { BackToTop } from '@/components/ui/BackToTop'
@@ -21,8 +20,9 @@ import type { ModalGuard } from '@/lib/movements/modal-guard'
 import type { PreloadedGuard } from '@/components/quick-file/types'
 import { useQuickFile } from '@/components/quick-file/use-quick-file'
 import { MovementAccessProvider } from './movement-access'
-import { Plus, Download, Printer, Table2, LayoutGrid, TriangleAlert } from 'lucide-react'
+import { Plus, Download, Printer, Table2, LayoutGrid, TriangleAlert, ChevronDown } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { buildRosterCsv, rosterCsvFilename } from './roster-csv'
 import { todayPHT } from '@/lib/datetime/pht'
 import { Textarea } from '@/components/ui/textarea'
@@ -56,8 +56,6 @@ type Props = {
   reportDate: string
   combinedMode?: boolean
   combinedDetNames?: string[] | null
-  bubblePickerDetachments?: { id: string; name: string }[]
-  bubblePickerSelected?: string[]
   /**
    * Detachments in the current roster scope (id + name). Passed to the admin
    * "+ New Guard Movement" modal so its detachment picker can resolve the
@@ -137,60 +135,64 @@ function Print201ReportButton({ detachmentId }: { detachmentId: string }) {
   // (border-gray-300/bg-white/hover:bg-gray-50), which is what shadcn's
   // `outline` + `sm` renders to. asChild keeps this a real <a target="_blank">
   // rather than swallowing it into a <button>.
-  // The "Medical 201" sibling prints the same list filtered to APE + Chest PA (?types=).
   return (
     <>
-      {/* Button asChild renders ONE element (the <a>) — the tap-target
-          constant goes on the <a>, so `Button` itself is the tap-ok'd half
-          of the pair (see lib/ui/tap-target.ts trap 3). */}
-      {/* tap-ok: Button asChild collapses onto the <a> below — sizing lives there. */}
-      <Button asChild variant="outline" size="sm">
-        <a
-          href={`/dashboard/supervisors-portal/expiring-files/chase-list/pdf?det=${detachmentId}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          title="Open a printable 201 file compliance report for this detachment"
-          className={TAP_ALWAYS}
-        >
-          <Printer aria-hidden="true" />
-          Print 201 Report
-        </a>
-      </Button>
-      {/* tap-ok: Button asChild collapses onto the <a> below — sizing lives there. */}
-      <Button asChild variant="outline" size="sm">
-        <a
-          href={`/dashboard/supervisors-portal/expiring-files/chase-list/pdf?det=${detachmentId}&types=medical_cert,chest_xray`}
-          target="_blank"
-          rel="noopener noreferrer"
-          title="Printable chase list covering only APE and Chest PA — the medical officer's documents"
-          className={TAP_ALWAYS}
-        >
-          <Printer aria-hidden="true" />
-          Medical 201
-        </a>
-      </Button>
-      {/* The Excel twin of "Print 201 Report" (same detachment, every document): a file download, so no new tab. */}
-      {/* tap-ok: Button asChild collapses onto the <a> below — sizing lives there. */}
-      <Button asChild variant="outline" size="sm">
-        <a
-          href={`/dashboard/supervisors-portal/expiring-files/chase-list/xlsx?det=${detachmentId}`}
-          download
-          title="Download the 201 file chase list for this detachment as an Excel workbook"
-          className={TAP_ALWAYS}
-        >
-          <Download aria-hidden="true" />
-          Download Excel
-        </a>
-      </Button>
+      {report201Links(detachmentId).map(({ label, Icon, link }) => (
+        // Button asChild renders ONE element (the <a>) — the tap-target
+        // constant goes on the <a>, so `Button` itself is the tap-ok'd half
+        // of the pair (see lib/ui/tap-target.ts trap 3).
+        // tap-ok: Button asChild collapses onto the <a> below — sizing lives there.
+        <Button key={label} asChild variant="outline" size="sm">
+          <a {...link} className={TAP_ALWAYS}>
+            <Icon aria-hidden="true" />
+            {label}
+          </a>
+        </Button>
+      ))}
     </>
   )
+}
+
+/** The 201 file reports of one detachment: one list for the desktop buttons and the phone's "Export & print" menu. */
+function report201Links(detachmentId: string) {
+  const newTab = { target: '_blank', rel: 'noopener noreferrer' }
+  return [
+    {
+      label: 'Print 201 Report',
+      Icon: Printer,
+      link: {
+        href: `/dashboard/supervisors-portal/expiring-files/chase-list/pdf?det=${detachmentId}`,
+        ...newTab,
+        title: 'Open a printable 201 file compliance report for this detachment',
+      },
+    },
+    // The same list filtered to APE + Chest PA (?types=).
+    {
+      label: 'Medical 201',
+      Icon: Printer,
+      link: {
+        href: `/dashboard/supervisors-portal/expiring-files/chase-list/pdf?det=${detachmentId}&types=medical_cert,chest_xray`,
+        ...newTab,
+        title: "Printable chase list covering only APE and Chest PA — the medical officer's documents",
+      },
+    },
+    // The Excel twin of "Print 201 Report" (same detachment, every document): a file download, so no new tab.
+    {
+      label: 'Download Excel',
+      Icon: Download,
+      link: {
+        href: `/dashboard/supervisors-portal/expiring-files/chase-list/xlsx?det=${detachmentId}`,
+        download: true,
+        title: 'Download the 201 file chase list for this detachment as an Excel workbook',
+      },
+    },
+  ]
 }
 
 export default function RosterTable({
   detachmentId, detachmentName, relieverRatio, guards, counts, onDutyCounts, effectiveIsAdmin, matrix,
   reportDate,
   combinedMode = false, combinedDetNames = null,
-  bubblePickerDetachments = [], bubblePickerSelected = [],
   detachmentOptions = [],
   scopeDetachmentId = null,
   canFileMovements = true,
@@ -431,29 +433,48 @@ export default function RosterTable({
               <Plus className="h-4 w-4" aria-hidden="true" />
               New Guard Request
             </button>
-            <button
-              type="button"
-              onClick={exportCsv}
-              className={`inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-400 focus-visible:ring-offset-2 ${TAP_ALWAYS}`}
-            >
-              <Download className="h-4 w-4" aria-hidden="true" />
-              Export CSV
-            </button>
-            {/* Single-detachment scope only — see scopeDetachmentId doc comment
-                on Props. Combined/multi-det view has no one detachment's report
-                to print. */}
-            {scopeDetachmentId && <Print201ReportButton detachmentId={scopeDetachmentId} />}
+            {/* From `md` up: a button each. A phone has one "Export & print" menu for them, unless Export CSV is
+                the only one. */}
+            <div className={scopeDetachmentId ? 'hidden md:contents' : 'contents'}>
+              <button
+                type="button"
+                onClick={exportCsv}
+                className={`inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-400 focus-visible:ring-offset-2 ${TAP_ALWAYS}`}
+              >
+                <Download className="h-4 w-4" aria-hidden="true" />
+                Export CSV
+              </button>
+              {/* Single-detachment scope only — see scopeDetachmentId doc comment
+                  on Props. Combined/multi-det view has no one detachment's report
+                  to print. */}
+              {scopeDetachmentId && <Print201ReportButton detachmentId={scopeDetachmentId} />}
+            </div>
+            {scopeDetachmentId && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button type="button" variant="outline" size="sm" className={`md:hidden ${TAP_ALWAYS}`}>
+                    Export &amp; print
+                    <ChevronDown aria-hidden="true" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start">
+                  <DropdownMenuItem onSelect={exportCsv}>
+                    <Download aria-hidden="true" />
+                    Export CSV
+                  </DropdownMenuItem>
+                  {report201Links(scopeDetachmentId).map(({ label, Icon, link }) => (
+                    <DropdownMenuItem key={label} asChild>
+                      <a {...link} className={TAP_ALWAYS}>
+                        <Icon aria-hidden="true" />
+                        {label}
+                      </a>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
           </div>
         </div>
-
-        {bubblePickerDetachments.length > 1 && (
-          <DetachmentBubblePicker
-            // Its ticks live in state: a new header pick (other sites offered or selected) remounts it.
-            key={`${bubblePickerDetachments.map((d) => d.id).join()}|${bubblePickerSelected.join()}`}
-            detachments={bubblePickerDetachments}
-            selectedIds={bubblePickerSelected}
-          />
-        )}
 
         <ManpowerSummaryStrip matrix={matrix} detachmentId={detachmentId} reportDate={reportDate} combinedMode={combinedMode} />
 

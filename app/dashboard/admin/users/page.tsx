@@ -4,8 +4,8 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient, hasAdminClient } from '@/lib/supabase/admin'
 import { getAdminContext } from '@/lib/auth'
 import { getAdminAccess, canViewSection } from '@/lib/admin-rbac/access'
-import type { Profile } from '@/types/auth'
-import UsersSection, { type LinkedEmployee, type Row } from './UsersSection'
+import UsersSection, { type LinkedEmployee, type Row, type UserRowProfile } from './UsersSection'
+import { LinkedRowsProvider } from './LinkedRows'
 import UsersTabs from './UsersTabs'
 import type { LinkMatch } from './InlineLinkMatch'
 import GlobalUserSearch, { type UserSearchRecord } from './GlobalUserSearch'
@@ -19,7 +19,9 @@ import { findEmployeesByClaimedCodes, type MatchEmployeeRow } from './match-look
 import { lookupOfficeNameMatches, lookupPendingNameMatches, unlinkedOfficeNameInputs } from './name-match'
 import { isSystemActor } from '@/lib/system-actor'
 import { loadEmployeePii } from '@/lib/employees/pii-lookup'
-import { getRequestNow } from '@/lib/datetime/request-now'
+import { getRequestNow, getRequestTodayPHT } from '@/lib/datetime/request-now'
+import { isPermanentOutStatus } from '@/lib/employee-statuses'
+import { tenureText } from './match-compare'
 import { UUID_RE } from '@/lib/uuid'
 
 export const metadata = { title: 'Manage Users' }
@@ -28,6 +30,7 @@ const PENDING_PROFILE_NEXT_STEP = 'Awaiting profile setup: ask them to finish th
 const UNLINKED_OFFICE_NEXT_STEP = 'Accounts marked Office staff have no guard code: nothing links them, and nothing is granted automatically.'
 const PENDING_PROFILE_NEXT_STEP_SUPER = ' Head-office staff with no guard code: grant admin access in Manage.'
 
+type PageProfile = UserRowProfile & { last_seen_at: string | null }
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>
 
@@ -39,6 +42,10 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
   const supabase = await createClient()
   // The employee profile's own gate (requireAdminSection('human-resources')): the link toast's "Open employee" is offered only to a viewer it admits.
   const canOpenEmployees = canViewSection(await getAdminAccess(), 'human-resources')
+  // One server instant for the whole render, taken before the reads: the relative-time labels hydrate identically, and a newer value
+  // tells the client these rows were read afresh (LinkedRows).
+  const now = getRequestNow()
+  const today = getRequestTodayPHT()
 
   // The three base reads are independent — run them in parallel instead of
   // the previous 3 serial round-trips. Each goes through fetchAllRows (1000
@@ -66,8 +73,9 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
   // subqueries auth.users, which authenticated cannot read) — without the
   // admin client, skip the read instead of throwing.
   const [allProfiles, activityData, empData] = await Promise.all([
-    fetchAllRows<Profile>(
-      () => supabase.from('profiles').select('*').order('created_at', { ascending: false }),
+    fetchAllRows<PageProfile>(
+      // Only what the page and its client components read: every account is serialised to the browser.
+      () => supabase.from('profiles').select('id, email, full_name, roles, status, created_at, guard_code_input, first_name, middle_name, last_name, suffix, contact_number, profile_form_submitted_at, office_staff_claim, admin_classifications, last_seen_at').order('created_at', { ascending: false }),
       1000,
     ),
     hasAdminClient()
@@ -78,7 +86,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
         )
       : Promise.resolve([]),
     // employees has two detachment FKs, so the embed names detachment_id (a bare detachments(name) throws PGRST201).
-    fetchAllRows<Omit<LinkedEmployee, 'contact_number' | 'detachment_name'> & { linked_user_ids?: string[] | null; detachments?: { name: string | null } | { name: string | null }[] | null }>(
+    fetchAllRows<Omit<LinkedEmployee, 'detachment_name'> & { user_id: string | null; first_name: string | null; last_name: string | null; linked_user_ids?: string[] | null; detachments?: { name: string | null } | { name: string | null }[] | null }>(
       () =>
         supabase
           .from('employees')
@@ -87,6 +95,12 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
       1000,
     ),
   ])
+
+  // The match's name fields, type and tenure (no tenure for someone who has left): the reason chip and the side panel.
+  const matchExtras = (m: MatchEmployeeRow) => ({
+    first_name: m.first_name, middle_name: m.middle_name, last_name: m.last_name, suffix: m.suffix, employee_type: m.employee_type,
+    ...(isPermanentOutStatus(m.status) ? {} : { tenure: tenureText(m.start_date, today) }),
+  })
 
   // Pending-profile rows have no typed name, only the Google one: look for the one employee it names (and for the typed name of each Unlinked office-staff row). Started here, beside the pii read below, so it
   // does not wait behind it. The Pending bucket's own test, from the profile row alone: pending, not an admin, never submitted, no employee holds the login.
@@ -113,7 +127,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
     const byProfile: Record<string, LinkMatch> = {}
     const toLinkMatch = (m: MatchEmployeeRow, contact: string | null, loginCount = 0, namesakeCount?: number): LinkMatch => {
       const det = Array.isArray(m.detachments) ? m.detachments[0] : m.detachments
-      return { id: m.id, full_name: m.full_name ?? '(unnamed)', status: m.status, detachment_name: det?.name ?? null, guard_code: m.guard_code, contact_number: contact, linked_login_count: loginCount, ...(namesakeCount ? { namesake_count: namesakeCount } : {}) }
+      return { ...matchExtras(m), id: m.id, full_name: m.full_name ?? '(unnamed)', status: m.status, detachment_name: det?.name ?? null, guard_code: m.guard_code, contact_number: contact, linked_login_count: loginCount, ...(namesakeCount ? { namesake_count: namesakeCount } : {}) }
     }
     // Office-staff hints show id, name, guard code, status and login count only: no contact read, so a failed one cannot hide them.
     for (const [profileId, m] of officeLookup.matches) byProfile[profileId] = toLinkMatch(m, null, m.linked_login_count, m.namesake_count)
@@ -160,9 +174,10 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
     return { ...e, detachment_name: det?.name ?? null }
   })
 
-  const linkedByUser = new Map<string, LinkedEmployee>()
+  type LinkedRecord = LinkedEmployee & { first_name: string | null; last_name: string | null; contact_number: string | null }
+  const linkedByUser = new Map<string, LinkedRecord>()
   for (const e of employees) {
-    const withPii: LinkedEmployee = { ...e, contact_number: piiByEmployee.get(e.id)?.contact_number ?? null }
+    const withPii: LinkedRecord = { id: e.id, guard_code: e.guard_code, full_name: e.full_name, employee_type: e.employee_type, status: e.status, detachment_name: e.detachment_name, first_name: e.first_name, last_name: e.last_name, contact_number: piiByEmployee.get(e.id)?.contact_number ?? null }
     if (e.user_id && profileIds.has(e.user_id)) linkedByUser.set(e.user_id, withPii)
     for (const extra of (e.linked_user_ids ?? [])) {
       if (extra && profileIds.has(extra)) linkedByUser.set(extra, withPii)
@@ -180,10 +195,12 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
 
   const rows: Row[] = profiles.map((p) => {
     const linked = linkedByUser.get(p.id) ?? null
+    const { last_seen_at, ...profile } = p
+    const all = linkedAllByUser.get(p.id)
     return {
-      profile: p,
-      linked,
-      linkedEmployees: linkedAllByUser.get(p.id) ?? [],
+      profile,
+      linked: linked && { id: linked.id, guard_code: linked.guard_code, full_name: linked.full_name, employee_type: linked.employee_type, status: linked.status, detachment_name: linked.detachment_name },
+      ...(all ? { linkedEmployees: all } : {}),
       // Linked rows: pull from employees (canonical). Unlinked rows: fall
       // back to whatever the user submitted on the /profile-setup form.
       displayLast:      ((linked?.last_name      ?? p.last_name      ?? '') as string).trim(),
@@ -192,7 +209,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
       displayContact:    linked?.contact_number  ?? p.contact_number   ?? null,
       // Activity signals (plain ISO strings — safe across the Server→Client boundary).
       lastActivity: activityMap.get(p.id) ?? null,
-      lastSeen: (p as any).last_seen_at ?? null,
+      lastSeen: last_seen_at ?? null,
     }
   })
 
@@ -244,6 +261,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
       const logins = new Set([m.user_id, ...(m.linked_user_ids ?? [])].filter((x): x is string => !!x))
       if (m.guard_code) {
         matchByGuardCode.set(m.guard_code.trim().toLowerCase(), {
+          ...matchExtras(m),
           id: m.id,
           full_name: m.full_name ?? '(unnamed)',
           status: m.status,
@@ -259,13 +277,9 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
   const matchByGuardCodeObj: Record<string, LinkMatch> = {}
   for (const [k, v] of matchByGuardCode) matchByGuardCodeObj[k] = v
 
-  // One server-side reference time, threaded into each section so the
-  // relative-time labels render identically on SSR and client hydration.
-  const now = getRequestNow()
-
   // Multiple-logins triage: employees whose linked accounts resolve to >=2 real
   // profiles. Reuses data already loaded (empData + profiles + activityMap).
-  const profileById = new Map<string, Profile>()
+  const profileById = new Map<string, PageProfile>()
   for (const p of profiles) profileById.set(p.id, p)
   const multiLoginRows = groupMultiLoginEmployees(
     employees as EmployeeLinks[],
@@ -274,9 +288,9 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
       if (!p) return null
       return {
         email: p.email ?? null,
-        fullName: (p as { full_name?: string | null }).full_name ?? null,
+        fullName: p.full_name ?? null,
         lastActivity: activityMap.get(uid) ?? null,
-        lastSeen: (p as { last_seen_at?: string | null }).last_seen_at ?? null,
+        lastSeen: p.last_seen_at ?? null,
         accountStatus: p.status ?? null,
       }
     },
@@ -306,7 +320,6 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
     name: [r.displayFirst, r.displayLast].filter(Boolean).join(' ').trim() || (r.linked || r.profile.profile_form_submitted_at ? '' : (r.profile.full_name?.trim() ?? '')),
     bucket,
     anchor,
-    employeeId: r.linked?.id ?? null,
   })
   const searchIndex: UserSearchRecord[] = [
     ...adminRows.map((r) => toRecord(r, 'Admin', 'admin-accounts')),
@@ -316,8 +329,8 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
   ]
 
   return (
-    <div className={cn(WIDE_PAGE, 'py-4 sm:py-6')}>
-      <div className="flex items-center justify-between mb-6 gap-3">
+    <div className={cn(WIDE_PAGE, 'py-3 sm:py-6')}>
+      <div className="flex items-center justify-between mb-2 md:mb-6 gap-3">
         <h1 className="text-xl font-bold text-gray-900">Manage Users</h1>
         {ctx.isSuperAdmin && (
           <span className="inline-flex items-center text-[10px] font-bold uppercase tracking-wider px-2 py-1 rounded-full bg-purple-100 text-purple-800 border border-purple-200">
@@ -328,12 +341,15 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
 
       <GlobalUserSearch records={searchIndex} />
 
-      <div className="bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 text-xs text-blue-800 mb-4">
+      <div className="bg-blue-50 border border-blue-200 rounded-lg px-3 py-1.5 text-xs text-blue-800 mb-2 md:mb-4 md:py-2">
+        <span className="md:hidden">Automatic actions show as System (not listed).</span>
+        <span className="hidden md:inline">
         Actions the app files automatically (overnight AWOL sweeps, auto-closed
         augmentation reports) are recorded under the built-in{' '}
         <span className="font-semibold">System</span> actor. It
         isn&apos;t a login account, can&apos;t be edited or deleted, and is
         deliberately absent from the lists below.
+        </span>
       </div>
 
       {/* Two tabs separate accounts that can't use the app yet (Pending access
@@ -341,6 +357,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
           accounts). The sticky tab toolbar hosts the per-tab section chips;
           both panels stay mounted so the global search can deep-link across
           tabs. See UsersTabs. */}
+      <LinkedRowsProvider snapshot={now}>
       <UsersTabs
         focusRowId={loginShown}
         anchorTab={{
@@ -355,8 +372,8 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
         pendingCount={unlinkedRows.length + pendingRows.length}
         pendingCaption="Signed up but not yet linked to an employee — these accounts can't use Eaglewatch yet."
         pendingSections={[
-          { id: 'unlinked-accounts', label: 'Unlinked', count: unlinkedRows.length },
-          { id: 'pending-profile', label: 'Pending', count: pendingRows.length },
+          { id: 'unlinked-accounts', label: 'Unlinked', count: unlinkedRows.length, rowIds: unlinkedRows.map((r) => r.profile.id) },
+          { id: 'pending-profile', label: 'Pending', count: pendingRows.length, rowIds: pendingRows.map((r) => r.profile.id) },
         ]}
         pendingPanel={
           <>
@@ -376,11 +393,12 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
               now={now}
               bulkAction="delete"
               canPromote
+              hideLinked
               focusProfileId={loginShown}
               notice={loginGone ? 'That login is no longer waiting to be linked.' : null}
             />
             <div className="h-8" />
-            <UsersSection anchorId="pending-profile" title="Pending profile" rows={pendingRows} empty="No pending signups." matchByName={matchByName} nameMatchesUnavailable={pendingUnavailable || contactReadFailed} nextStep={PENDING_PROFILE_NEXT_STEP + (ctx.isSuperAdmin ? PENDING_PROFILE_NEXT_STEP_SUPER : '')} isSuperAdmin={ctx.isSuperAdmin} canOpenEmployees={canOpenEmployees} stalePendingAfterDays={14} now={now} bulkAction="delete" canPromote focusProfileId={loginShown} />
+            <UsersSection anchorId="pending-profile" hideLinked title="Pending profile" rows={pendingRows} empty="No pending signups." matchByName={matchByName} nameMatchesUnavailable={pendingUnavailable || contactReadFailed} nextStep={PENDING_PROFILE_NEXT_STEP + (ctx.isSuperAdmin ? PENDING_PROFILE_NEXT_STEP_SUPER : '')} isSuperAdmin={ctx.isSuperAdmin} canOpenEmployees={canOpenEmployees} stalePendingAfterDays={14} now={now} bulkAction="delete" canPromote focusProfileId={loginShown} />
           </>
         }
         activeLabel="Active accounts"
@@ -404,6 +422,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
           </>
         }
       />
+      </LinkedRowsProvider>
     </div>
   )
 }

@@ -117,8 +117,11 @@ describe('createGuardSoundoffAsSA — backfill at an auto-closed store', () => {
     const startRow = (day: string) => ({ id: 's1', type: 'start', submitted_at: `${day}T04:00:00Z`, detachment_id: 'dx' })
     const withStart = (day: string | null, store: unknown, closures: unknown[] = []) => {
       requireSAScope.mockImplementation(async () => ({ error: null, supabase: session.client, user: { id: 'sa-1' }, isAdmin }))
+      // an End first reads the guard's window + the two rows before it + the first rows after it (to pick its time), then the anchor lookup
+      const none = { data: [], error: null }
+      const window = { data: day === null ? [] : [startRow(day)], error: null }
       adminFake = fakeSupabase({ tables: {
-        guard_soundoffs: { select: day === null ? { data: null, error: { message: 'boom' } } : [{ data: [startRow(day)], error: null }, { data: [], error: null }] },
+        guard_soundoffs: { select: [window, none, none, none, ...(day === null ? [{ data: null, error: { message: 'boom' } }] : [window, none])] },
         dtr_entries: { select: { data: [], error: null } },
       } })
       setup(store, closures)

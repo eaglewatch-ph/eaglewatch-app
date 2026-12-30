@@ -26,13 +26,14 @@ import { parseDoc201Import } from '../actions'
 // future" bound the manual as-of edit does to the date parsed from the filename.
 const NOW = new Date('2026-11-11T04:00:00.000Z')
 
-function world() {
+function world(trackerError?: unknown) {
   const fake = makeFakeAdmin((table, calls: Call[]) => {
     if (table === 'document_types' && hasCall(calls, 'in')) {
       return { data: DOC201_DOC_KEYS.map((key) => ({ id: `t-${key}`, key, reminder_days: null })) }
     }
     if (table === 'document_types') return { data: { id: 't-lesc' } }
     if (table === 'doc201_import_batches' && hasCall(calls, 'insert')) return { data: { id: 'p1' } }
+    if (table === 'doc201_tracker_dates' && trackerError) return { error: trackerError }
     return { data: [] }
   })
   mocks.admin.current = fake.admin
@@ -112,5 +113,31 @@ describe('parseDoc201Import — filename date upper bound', () => {
     const res = await upload('masterlist.xls')
     expect(res).toMatchObject({ ok: true, preview: { fileDate: null, ignoredFutureFileDate: null, invalidFileDate: null } })
     expect(staged(chains).file_date).toBeNull()
+  })
+})
+
+describe('parseDoc201Import — where the file is from', () => {
+  const uploadFrom = (source: string) => {
+    const fd = new FormData()
+    fd.set('file', new File([new Uint8Array([1])], 'list_20261028.xls'))
+    fd.set('source', source)
+    return parseDoc201Import(fd)
+  }
+
+  // Failure caught: an old-system file is previewed with nothing protected because the read failed.
+  it('a failed read of the tracker dates saves nothing', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { chains } = world({ message: 'down' })
+    expect(await uploadFrom('old_system')).toEqual({ error: expect.stringContaining('Nothing has been saved') })
+    expect(chains.some((c) => c.table === 'doc201_import_batches' && hasCall(c.calls, 'insert'))).toBe(false)
+  })
+
+  // Failure caught: the choice on the form is not stored, so the commit cannot tell the two files apart.
+  it('stores the source, and reads anything unknown as the old system', async () => {
+    for (const [sent, stored] of [['tracker_sheet', 'tracker_sheet'], ['old_system', 'old_system'], ['other', 'old_system']]) {
+      const { chains } = world()
+      expect(await uploadFrom(sent)).toMatchObject({ ok: true, preview: { source: stored } })
+      expect(staged(chains).source).toBe(stored)
+    }
   })
 })

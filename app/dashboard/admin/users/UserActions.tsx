@@ -22,7 +22,8 @@ import { useFocusTrap } from '@/lib/use-focus-trap'
 import UserAuditPeek from './UserAuditPeek'
 import LinkAccountConfirmDialog from './LinkAccountConfirmDialog'
 import ConfirmActionDialog from '@/components/ConfirmActionDialog'
-import type { Profile, UserRole } from '@/types/auth'
+import type { UserRole } from '@/types/auth'
+import type { UserRowProfile } from './UsersSection'
 import { ROLES, getRoleLabel, hasSuperAdminRole, isPrivilegedProfile } from '@/lib/roles'
 import {
   Sheet,
@@ -45,7 +46,7 @@ interface LinkedEmployeeInfo {
 }
 
 interface UserActionsProps {
-  profile: Profile
+  profile: UserRowProfile
   linkedEmployee: LinkedEmployeeInfo | null
   isSuperAdmin: boolean
   /** The viewer can open the HR employee profile: only then does the link toast offer "Open employee" (the destination redirects anyone else to the dashboard). */
@@ -531,7 +532,7 @@ function sameSet(a: readonly string[], b: readonly string[]): boolean {
 // `setUserAdminRoles` action, which also flips status to 'active' (see
 // reconcileAccessStatus). Rendered only for the owner (gated by the caller on
 // isSuperAdmin).
-export function AdminAccessSection({ profile }: { profile: Profile }) {
+export function AdminAccessSection({ profile }: { profile: UserRowProfile }) {
   const safeRefresh = useSafeRefresh()
   const [pending, startTransition] = useTransition()
   const [err, setErr] = useState<string | null>(null)

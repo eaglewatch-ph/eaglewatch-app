@@ -152,6 +152,7 @@ export async function getDarEditableDetachmentIds(
 type CoverageWithEmployee = {
   id: string
   detachment_id: string
+  covering_employee_id: string
   covering_from: string
   covering_until: string
   revoked_at: string | null
@@ -200,6 +201,9 @@ async function closedDatesByDetachment(
  * a closed payroll period. The action re-checks every click - this only decides
  * which controls render. A failed read fails CLOSED (no controls), never throws,
  * and says so: `error` carries text the loaders fold into the DMC notice.
+ *
+ * `previewAs` is an admin's "See it as they do": the dates are judged as that officer (their own sites, their
+ * coverage windows, the period lock). Ignored for a non-admin, so it can never widen anything.
  */
 export const DAR_AMENDABLE_ERROR =
   "Couldn't check which DAR days you can change — the DAR buttons are hidden. Reload to try again."
@@ -211,29 +215,34 @@ export type DarAmendableResult = {
 
 export async function darAmendableDates(
   supabase: SupabaseClient,
-  args: { detachmentIds: string[]; dates: string[] },
+  args: { detachmentIds: string[]; dates: string[]; previewAs?: { detachmentIds: string[]; employeeIds: string[] } },
 ): Promise<DarAmendableResult> {
   const result = new Map<string, Set<string>>()
   if (args.detachmentIds.length === 0 || args.dates.length === 0) return { byDetachment: result, error: null }
   let access: SupervisorPortalAccess
   try { access = await requireSupervisorOrAdmin() } catch { return { byDetachment: result, error: null } }
-  if (access.isAdmin) {
+  const previewAs = access.isAdmin ? args.previewAs : undefined
+  if (access.isAdmin && !previewAs) {
     for (const id of args.detachmentIds) result.set(id, new Set(args.dates))
     return { byDetachment: result, error: null }
   }
   const from = args.dates.reduce((a, b) => (b < a ? b : a))
   const to = args.dates.reduce((a, b) => (b > a ? b : a))
   try {
-    for (const id of args.detachmentIds) if (access.detachmentIds.includes(id)) result.set(id, new Set(args.dates))
+    const ownIds = previewAs?.detachmentIds ?? access.detachmentIds
+    for (const id of args.detachmentIds) if (ownIds.includes(id)) result.set(id, new Set(args.dates))
     // Coverage windows (same shape as isCoveringSupervisor), chunked for wide scopes.
     const rows = await selectAllInChunks<CoverageWithEmployee>(args.detachmentIds, (chunk) =>
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (supabase as any).from('dar_supervisor_coverage')
-        .select('id, detachment_id, covering_from, covering_until, revoked_at, employees!covering_employee_id(user_id, linked_user_ids)')
+        .select('id, detachment_id, covering_employee_id, covering_from, covering_until, revoked_at, employees!covering_employee_id(user_id, linked_user_ids)')
         .in('detachment_id', chunk).is('revoked_at', null).lte('covering_from', to).gte('covering_until', from))
     for (const row of rows) {
       const e = row.employees
-      if (!e || !(e.user_id === access.userId || (Array.isArray(e.linked_user_ids) && e.linked_user_ids.includes(access.userId)))) continue
+      const mine = previewAs
+        ? previewAs.employeeIds.includes(row.covering_employee_id)
+        : !!e && (e.user_id === access.userId || (Array.isArray(e.linked_user_ids) && e.linked_user_ids.includes(access.userId)))
+      if (!mine) continue
       const set = result.get(row.detachment_id) ?? new Set<string>()
       for (const d of args.dates) if (d >= row.covering_from && d <= row.covering_until) set.add(d)
       result.set(row.detachment_id, set)

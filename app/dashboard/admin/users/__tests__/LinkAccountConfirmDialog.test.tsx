@@ -13,13 +13,21 @@ const actions = vi.hoisted(() => ({ previewLinkByGuardCode: vi.fn(), linkEmploye
 vi.mock('../actions', () => actions)
 
 import LinkAccountConfirmDialog from '../LinkAccountConfirmDialog'
+import { LinkedRowsProvider, useLinkedRows } from '../LinkedRows'
 import InlineLinkMatch from '../InlineLinkMatch'
 import ClaimedAccountLink from '@/app/dashboard/admin/human-resources/employees/[id]/ClaimedAccountLink'
 
 type Outcome = Record<string, unknown>
+const details = (extra: Record<string, unknown> = {}) => ({
+  guardCode: 'GC-001', status: 'on_duty', detachmentName: 'Alpha Detachment', startDate: '2024-09-14',
+  name: 'same', contact: 'same', logins: { rows: [], missing: 0 }, ...extra,
+})
 const preview = (outcome: Outcome, extra: Record<string, unknown> = {}) => ({
   ok: true as const,
-  data: { employee: { id: 'e1', full_name: 'Test Guard' }, selfReportedName: 'Tess Guardian', outcome, ...extra },
+  data: {
+    employee: { id: 'e1', full_name: 'Test Guard' }, selfReportedName: 'Tess Guardian', outcome, linksVersion: 3, today: '2026-12-30',
+    details: details(), ...extra,
+  },
 })
 const linkOutcome = (extra: Outcome = {}): Outcome => ({
   kind: 'link', slot: 'primary', linkDefaults: {}, effectiveType: 'guard',
@@ -77,6 +85,16 @@ describe('LinkAccountConfirmDialog', () => {
     expect(screen.queryByText('Signed up with code')).toBeNull()
   })
 
+  // Failure caught: a match by name alone presented as something the person typed, and "not on record" printed under the employee's real code.
+  it('labels the name on the account as such, and says no code was typed', async () => {
+    actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome(), { selfReportedName: null, accountName: 'Test Guard' }))
+    mount({ claimedCode: null, matchedByName: true })
+    const name = await screen.findByText('Name on the account')
+    expect(name.nextElementSibling?.textContent).toBe('Test Guardmatches')
+    expect(screen.getByText('Guard code').nextElementSibling?.textContent).toBe('GC-001no code typed at sign-up')
+    expect(screen.queryByText(/self-reported/i)).toBeNull()
+  })
+
   it('says plainly that an office link grants no guard role', async () => {
     actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome({ effectiveType: 'office', newRoles: [], addedRoles: [] })))
     mount()
@@ -98,7 +116,7 @@ describe('LinkAccountConfirmDialog', () => {
     await screen.findByText('Also removes it from Old Holder — a login belongs to one employee.')
     fireEvent.click(screen.getByRole('button', { name: 'Link account' }))
     await waitFor(() => expect(actions.linkEmployeeByGuardCode).toHaveBeenCalledWith(
-      'u1', 'GC-001', 'e1', { slot: 'primary', newRoles: ['guard'], removedRoles: [], movedFromIds: ['e0'], sets: {} }, null,
+      'u1', 'GC-001', 'e1', { slot: 'primary', newRoles: ['guard'], removedRoles: [], movedFromIds: ['e0'], sets: {}, linksVersion: 3 }, null,
     ))
   })
 
@@ -145,7 +163,7 @@ describe('LinkAccountConfirmDialog', () => {
     const { onOpenChange } = mount()
     fireEvent.click(await screen.findByRole('button', { name: 'Link account' }))
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Linked — now Guard + Supervisor', expect.anything()))
-    expect(actions.linkEmployeeByGuardCode).toHaveBeenCalledWith('u1', 'GC-001', 'e1', { slot: 'primary', newRoles: ['guard'], removedRoles: [], movedFromIds: [], sets: {} }, null)
+    expect(actions.linkEmployeeByGuardCode).toHaveBeenCalledWith('u1', 'GC-001', 'e1', { slot: 'primary', newRoles: ['guard'], removedRoles: [], movedFromIds: [], sets: {}, linksVersion: 3 }, null)
     expect(onOpenChange).toHaveBeenCalledWith(false)
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
   })
@@ -254,6 +272,58 @@ describe('LinkAccountConfirmDialog — reviewed details', () => {
   })
 })
 
+describe('LinkAccountConfirmDialog — who the employee is', () => {
+  // Failure caught: an admin links without seeing the employee already has a working login, or a failed read reads as "no logins".
+  it('shows tenure and existing logins, and says when the logins could not be loaded', async () => {
+    const logins = { rows: [{ id: 'u9', email: 'old+synthetic@example.com', accountStatus: 'active', lastSeenAt: null }], missing: 1 }
+    actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome(), { details: details({ logins }) }))
+    mount()
+    await screen.findByText('2y 3m, started Sep 14, 2024')
+    expect(screen.getByText('old+synthetic@example.com').closest('li')?.textContent).toContain('active · last seen not recorded')
+    expect(screen.getByText('1 login no longer exists')).toBeTruthy()
+    cleanup()
+    actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome(), { details: details({ logins: null, startDate: '2027-01-05' }) }))
+    mount()
+    await screen.findByText(/Existing logins could not be loaded/)
+    expect(screen.queryByText('No existing logins.')).toBeNull()
+    expect(screen.getByText('Starts Jan 5, 2027')).toBeTruthy()
+  })
+
+  // Failure caught: the admin types a different code than the person claimed and links without noticing.
+  it('says when the code is not the one the person typed at sign-up', async () => {
+    actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome()))
+    mount({ claimedCode: 'OTHER-9' })
+    await screen.findByText('This is not the code this person typed at sign-up.')
+  })
+})
+
+describe('LinkAccountConfirmDialog — the linked row leaves', () => {
+  function Hidden() {
+    return <p data-testid="hidden">{[...(useLinkedRows()?.hidden ?? [])].join(',')}</p>
+  }
+  const tree = (snapshot: number) => (
+    <LinkedRowsProvider snapshot={snapshot}>
+      <LinkAccountConfirmDialog open onOpenChange={() => {}} userId="u1" email="tess+synthetic@example.com" code="GC-001" submittedAt={null} />
+      <Hidden />
+    </LinkedRowsProvider>
+  )
+  // Failure caught: a refused link removing the row (the account silently drops off the list), or a linked row that never comes back
+  // although fresh server data still holds it.
+  it('hides the account only after a successful link, until fresh server rows arrive', async () => {
+    actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome()))
+    actions.linkEmployeeByGuardCode.mockResolvedValueOnce({ error: 'nope' }).mockResolvedValueOnce({ ok: true, data: { outcome: 'already_linked', roles: [] } })
+    const { rerender } = render(tree(1))
+    fireEvent.click(await screen.findByRole('button', { name: 'Link account' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('nope'))
+    expect(screen.getByTestId('hidden').textContent).toBe('')
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Link account' }) as HTMLButtonElement).disabled).toBe(false), { timeout: 5000 })
+    fireEvent.click(screen.getByRole('button', { name: 'Link account' }))
+    await waitFor(() => expect(screen.getByTestId('hidden').textContent).toBe('u1'), { timeout: 5000 }) // a busy machine needs more than the default second
+    rerender(tree(2))
+    expect(screen.getByTestId('hidden').textContent).toBe('')
+  })
+})
+
 describe('InlineLinkMatch', () => {
   it('opens the confirmation for the suggested employee and binds the link to that employee', async () => {
     actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome(), { submittedAt: '2026-11-01T00:00:00Z' }))
@@ -262,7 +332,7 @@ describe('InlineLinkMatch', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Link' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Link account' }))
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Already linked — nothing changed.', expect.anything()))
-    expect(actions.linkEmployeeByGuardCode).toHaveBeenCalledWith('u1', 'gc-001', 'e1', { slot: 'primary', newRoles: ['guard'], removedRoles: [], movedFromIds: [], sets: {} }, '2026-11-01T00:00:00Z')
+    expect(actions.linkEmployeeByGuardCode).toHaveBeenCalledWith('u1', 'gc-001', 'e1', { slot: 'primary', newRoles: ['guard'], removedRoles: [], movedFromIds: [], sets: {}, linksVersion: 3 }, '2026-11-01T00:00:00Z')
   })
 
   // Failure caught: an admin without Human Resources access got an "Open employee" button that only bounced them to the dashboard.
@@ -344,6 +414,19 @@ describe('InlineLinkMatch possible-match panel', () => {
     expect(rowOf('Contact number').textContent).not.toContain('differs')
   })
 
+})
+
+// Failure caught (bug): only the middle name differs, yet the panel warned "differs", so real warnings were ignored.
+describe('InlineLinkMatch name verdict', () => {
+  it('a different middle name is a plain note, not "differs"', () => {
+    const match = { id: 'e1', full_name: 'Cruz, Juan R.', first_name: 'Juan', middle_name: 'Reyes', last_name: 'Cruz', suffix: null }
+    render(<InlineLinkMatch userId="u1" email={null} guardCode="GC-001" typedName="Cruz, Juan S." typedNameParts={{ first_name: 'Juan', middle_name: 'Santos', last_name: 'Cruz' }} typedContact={null} submittedAt={null} match={match} />)
+    fireEvent.click(screen.getByRole('link', { name: /Cruz, Juan R\./ }))
+    const row = screen.getAllByRole('row').find((r) => r.textContent?.startsWith('Name'))!
+    expect(row.textContent).toContain('first and last name match, middle name or suffix differs')
+    expect(row.textContent).not.toMatch(/(^|[^x ])differs$/)
+    expect(row.querySelector('.text-amber-700')).toBeNull()
+  })
 })
 
 describe('ClaimedAccountLink (employee profile)', () => {

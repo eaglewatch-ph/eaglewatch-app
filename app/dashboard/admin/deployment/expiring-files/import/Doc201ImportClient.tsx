@@ -11,9 +11,13 @@ import {
   type Doc201RenewalConflictRow,
   type Doc201EarlierDateRow,
 } from './actions'
+import TrackerDatesKeptTable, { trackerRowKey } from '@/components/doc201/TrackerDatesKeptTable'
 import {
   DOC201_OPTIONAL_COLUMN_LABELS,
+  DOC201_SOURCE_LABELS,
   type Doc201BatchStats,
+  type Doc201ImportSource,
+  type Doc201TrackerDateKeptRow,
   type Doc201OptionalColumnKey,
   type Doc201SharedCodeGroup,
   type Doc201SharedCodeRowOutcome,
@@ -43,6 +47,9 @@ type Doc201DoneResult = {
   datesMovedEarlier: Doc201EarlierDateRow[]
   /** The server could not re-check which earlier dates were really saved. */
   datesMovedEarlierUnverified?: boolean
+  source: Doc201ImportSource
+  sourceFilename: string
+  trackerDatesKept: Doc201TrackerDateKeptRow[]
 }
 
 const EXPIRING_FILES_PATH = '/dashboard/admin/deployment/expiring-files'
@@ -75,6 +82,8 @@ export default function Doc201ImportClient({ unfinished }: { unfinished: Doc201U
   const [error, setError] = useState<string | null>(null)
   const [preview, setPreview] = useState<Doc201PreviewResult | null>(null)
   const [done, setDone] = useState<Doc201DoneResult | null>(null)
+  // Rows ticked "use the file's date" on the current preview; a new preview (re-dating included) starts with none.
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set())
   // Finishing an import that stopped halfway: own transition + per-row state so
   // the upload/Confirm controls and the other rows are not frozen by it.
   const [finishing, startFinish] = useTransition()
@@ -101,6 +110,7 @@ export default function Doc201ImportClient({ unfinished }: { unfinished: Doc201U
           else if (owed) await safeRefresh()
         } else {
           setPreview(res.preview)
+          setTicked(new Set())
           if (owed) await safeRefresh()
         }
       } catch (e) {
@@ -119,7 +129,10 @@ export default function Doc201ImportClient({ unfinished }: { unfinished: Doc201U
     setError(null)
     start(async () => {
       try {
-        const res = await commitDoc201Import({ importId: preview.importId })
+        const acceptHeld = (preview.trackerDatesKept ?? [])
+          .filter((r) => ticked.has(trackerRowKey(r)))
+          .map((r) => ({ employeeId: r.employeeId, documentTypeId: r.documentTypeId, existing: r.existing, incoming: r.incoming }))
+        const res = await commitDoc201Import({ importId: preview.importId, acceptHeld })
         // commitDoc201Import revalidates the expiring-files pages on its ok path: that is the one repaint owner (and it covers a refresh an earlier
         // rejection left owed), so an ok needs no client refresh. A returned error needs the owed refresh (or the unfinishedBlock re-read) itself.
         const owed = noteServerReached()
@@ -128,7 +141,7 @@ export default function Doc201ImportClient({ unfinished }: { unfinished: Doc201U
           if ('unfinishedBlock' in res && res.unfinishedBlock) await safeRefresh()
           else if (owed) await safeRefresh()
         } else {
-          setDone({ stats: res.stats, renewalConflicts: res.renewalConflicts, datesMovedEarlier: res.datesMovedEarlier, datesMovedEarlierUnverified: res.datesMovedEarlierUnverified })
+          setDone(res)
           setPreview(null)
         }
       } catch (e) {
@@ -160,7 +173,7 @@ export default function Doc201ImportClient({ unfinished }: { unfinished: Doc201U
           if ('unfinishedBlock' in res && res.unfinishedBlock) await safeRefresh()
           else if (owed) await safeRefresh()
         } else {
-          setDone({ stats: res.stats, renewalConflicts: res.renewalConflicts, datesMovedEarlier: res.datesMovedEarlier, datesMovedEarlierUnverified: res.datesMovedEarlierUnverified })
+          setDone(res)
           setPreview(null)
         }
       } catch (e) {
@@ -215,7 +228,10 @@ export default function Doc201ImportClient({ unfinished }: { unfinished: Doc201U
         // The server answered; re-dating revalidates nothing, so a refresh an earlier rejected attempt owed runs now.
         const owed = noteServerReached()
         if ('error' in res) setError(errText(res))
-        else setPreview(res.preview)
+        else {
+          setPreview(res.preview)
+          setTicked(new Set())
+        }
         if (owed) await safeRefresh()
       } catch (e) {
         // As onUpload: fixed text, one breadcrumb, one probed refresh (none when signed out); the current preview stays.
@@ -227,7 +243,7 @@ export default function Doc201ImportClient({ unfinished }: { unfinished: Doc201U
     })
   }
 
-  if (done) return <DoneView stats={done.stats} renewalConflicts={done.renewalConflicts} datesMovedEarlier={done.datesMovedEarlier} datesMovedEarlierUnverified={done.datesMovedEarlierUnverified} />
+  if (done) return <DoneView {...done} />
   // Above the upload form and above an open preview: a stuck import is the first
   // thing to deal with, and confirming a new preview is refused while one exists.
   const notice = (
@@ -243,6 +259,13 @@ export default function Doc201ImportClient({ unfinished }: { unfinished: Doc201U
       onDiscard={onDiscard}
     />
   )
+  function onToggleHeld(key: string) {
+    setTicked((prev) => {
+      const next = new Set(prev)
+      if (!next.delete(key)) next.add(key)
+      return next
+    })
+  }
   if (preview) {
     return (
       <div className="space-y-4">
@@ -255,6 +278,8 @@ export default function Doc201ImportClient({ unfinished }: { unfinished: Doc201U
           onConfirm={onConfirm}
           onCancel={onCancel}
           onSetAsOfDate={onSetAsOfDate}
+          ticked={ticked}
+          onToggleHeld={onToggleHeld}
         />
       </div>
     )
@@ -412,6 +437,22 @@ function UploadView({
       )}
 
       <form onSubmit={onUpload} className="max-w-lg space-y-4 rounded-lg border border-gray-200 bg-white p-4">
+        <fieldset className="space-y-1">
+          <legend className="text-sm font-medium text-foreground">Where is this file from?</legend>
+          <label className={cn(TAP_MD, 'flex items-center gap-2 text-sm text-foreground')}>
+            {/* tap-ok: the wrapping label is the 44px target */}
+            <input type="radio" name="source" value="old_system" defaultChecked className="h-4 w-4 shrink-0" />
+            {DOC201_SOURCE_LABELS.old_system} (201 expiration list)
+          </label>
+          <label className={cn(TAP_MD, 'flex items-center gap-2 text-sm text-foreground')}>
+            {/* tap-ok: the wrapping label is the 44px target */}
+            <input type="radio" name="source" value="tracker_sheet" className="h-4 w-4 shrink-0" aria-describedby="doc201-tracker-hint" />
+            {DOC201_SOURCE_LABELS.tracker_sheet}
+          </label>
+          <p id="doc201-tracker-hint" className="pl-6 text-xs text-muted-foreground">
+            Its dates will be protected from old-system files. The file must use the same column layout as the 201 list.
+          </p>
+        </fieldset>
         <label className="block text-sm font-medium text-gray-700">
           File
           <input
@@ -480,7 +521,8 @@ function statTiles(stats: Doc201BatchStats): StatTile[] {
     { label: 'Went blank', value: stats.wentBlank, tone: 'muted' },
     { label: 'Total expired (active scope)', value: stats.totalExpiredActiveScope, tone: 'muted' },
     { label: 'Renewal conflicts', value: stats.renewalConflicts, tone: stats.renewalConflicts > 0 ? 'warn' : 'muted' },
-    // Optional key: batches committed before the warning existed never counted it.
+    // Optional keys: batches committed before these existed never counted them.
+    { label: 'Tracker sheet dates kept', value: stats.trackerDatesKept ?? 0, tone: (stats.trackerDatesKept ?? 0) > 0 ? 'warn' : 'muted' },
     { label: 'Dates moved earlier', value: stats.datesMovedEarlier ?? 0, tone: (stats.datesMovedEarlier ?? 0) > 0 ? 'warn' : 'muted' },
   ]
 }
@@ -1245,6 +1287,8 @@ function PreviewView({
   onConfirm,
   onCancel,
   onSetAsOfDate,
+  ticked,
+  onToggleHeld,
 }: {
   preview: Doc201PreviewResult
   pending: boolean
@@ -1253,6 +1297,8 @@ function PreviewView({
   onConfirm: () => void
   onCancel: () => void
   onSetAsOfDate: (date: string) => void
+  ticked: ReadonlySet<string>
+  onToggleHeld: (key: string) => void
 }) {
   const { stats } = preview
   const busy = pending || redating
@@ -1262,6 +1308,7 @@ function PreviewView({
         <h1 className="text-xl font-semibold text-gray-900">Preview import</h1>
         <p className="text-sm text-gray-500">
           {preview.sourceFilename}
+          {preview.source ? ` · ${DOC201_SOURCE_LABELS[preview.source]}` : ''}
           {preview.fileDate ? ` · as of ${preview.fileDate}` : ''} — nothing has been saved yet.
         </p>
         <div className="mt-1">
@@ -1288,6 +1335,7 @@ function PreviewView({
       />
       <StatGrid stats={stats} />
       <PerTypeTable stats={stats} />
+      <TrackerDatesKeptTable rows={preview.trackerDatesKept} total={stats.trackerDatesKept ?? 0} ticked={ticked} onToggle={onToggleHeld} disabled={busy} />
       <RenewalConflictsTable rows={preview.renewalConflicts} />
       <DatesMovedEarlierTable rows={preview.datesMovedEarlier} total={stats.datesMovedEarlier ?? 0} />
       <SharedCodesTable stats={stats} />
@@ -1323,7 +1371,7 @@ function PreviewView({
 // Done
 // ---------------------------------------------------------------------------
 
-function DoneView({ stats, renewalConflicts, datesMovedEarlier, datesMovedEarlierUnverified }: { stats: Doc201BatchStats; renewalConflicts: Doc201RenewalConflictRow[]; datesMovedEarlier: Doc201EarlierDateRow[]; datesMovedEarlierUnverified?: boolean }) {
+function DoneView({ stats, renewalConflicts, datesMovedEarlier, datesMovedEarlierUnverified, source, sourceFilename, trackerDatesKept }: Doc201DoneResult) {
   return (
     <div className="space-y-4">
       <div className="rounded-md border border-green-200 bg-green-50 p-4 text-sm text-green-800">
@@ -1333,6 +1381,12 @@ function DoneView({ stats, renewalConflicts, datesMovedEarlier, datesMovedEarlie
         ({stats.renewed} renewed, {stats.newlyExpired} newly expired, {stats.wentBlank} went blank).
       </div>
 
+      {source && (
+        <p className="text-sm text-muted-foreground">
+          {sourceFilename} · {DOC201_SOURCE_LABELS[source]}
+        </p>
+      )}
+
       {(stats.skippedChangedSinceStaged ?? 0) > 0 && (
         <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
           {stats.skippedChangedSinceStaged} record{stats.skippedChangedSinceStaged === 1 ? ' was' : 's were'} left as {stats.skippedChangedSinceStaged === 1 ? 'it is' : 'they are'} because {stats.skippedChangedSinceStaged === 1 ? 'it' : 'they'} changed after this import started.
@@ -1341,6 +1395,7 @@ function DoneView({ stats, renewalConflicts, datesMovedEarlier, datesMovedEarlie
 
       <StatGrid stats={stats} />
       <PerTypeTable stats={stats} />
+      <TrackerDatesKeptTable rows={trackerDatesKept} total={stats.trackerDatesKept ?? 0} />
       <RenewalConflictsTable rows={renewalConflicts} />
       <DatesMovedEarlierTable rows={datesMovedEarlier} total={stats.datesMovedEarlier ?? 0} done unverified={datesMovedEarlierUnverified} />
       <SharedCodesTable stats={stats} done />

@@ -160,7 +160,7 @@ export function applyScopePick(query: URLSearchParams, change: Record<string, st
 
 /**
  * The portal scope params. `det` is a single detachment, `dets` the
- * comma-joined multi-detachment selection written by DetachmentBubblePicker;
+ * comma-joined multi-detachment selection written by PortalSitePicker;
  * `sup` / `client` / `view` are the header's other three axes. Kept in one
  * place because every "carry the scope forward" site must agree on the list —
  * roster/page.tsx and expiring-files/page.tsx build the same set by hand.

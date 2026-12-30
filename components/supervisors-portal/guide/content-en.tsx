@@ -44,7 +44,7 @@ export const EN_SECTIONS: GuideSection[] = [
           caption="The detachment picker. Choosing one navigates immediately and carries across tabs." />
         <ul className="list-inside list-disc space-y-1 pl-2">
           <li><strong>One site only?</strong> Everything auto-scopes to it — Home cards even open Daily Reports with your site pre-selected, and the DAR opens solo.</li>
-          <li><strong>Several sites?</strong> Roster and Movements show a <strong>Filter by detachment</strong> bubble picker — tap the site bubbles on/off, then <strong>Confirm</strong>. <strong>Select all</strong> / <strong>Clear all</strong> do what they say.</li>
+          <li><strong>Several sites?</strong> The <strong>Detachment</strong> picker works on every tab — tap a name to see only that site, or tick the ones you want, then <strong>Show … sites</strong>. <strong>All my sites</strong> brings them all back.</li>
           <li><strong>Admins</strong> can preview exactly what a supervisor sees: pick them under <strong>Supervisor</strong>, then turn on <strong>See it as they do</strong> — the small &ldquo;(preview) view&rdquo; label under the title is the only clue you&rsquo;re in it.</li>
         </ul>
       </>

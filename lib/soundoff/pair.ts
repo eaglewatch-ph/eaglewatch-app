@@ -173,20 +173,3 @@ export function pairSoundoffs({
   sessions.sort((a, b) => b.sort_at.localeCompare(a.sort_at))
   return sessions
 }
-
-// Detect whether a guard / SA has an open Start with no later End.
-// Used by submitGuardSoundoff and submitSASoundoff before allowing a new Start.
-//
-// NOTE: callers pass the rows already filtered by owner. This is a pure helper
-// — DB queries live in the actions.
-export function findOpenSession(rowsAsc: SoundoffRowMin[]): SoundoffRowMin | null {
-  let currentStart: SoundoffRowMin | null = null
-  for (const r of rowsAsc) {
-    if (r.type === 'start') {
-      currentStart = r
-    } else if (r.type === 'end' && currentStart) {
-      currentStart = null
-    }
-  }
-  return currentStart
-}

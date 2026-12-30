@@ -50,3 +50,22 @@ export async function viewerOwnEmployeeIds(userId: string, isAdmin: boolean): Pr
   const own = await ownDtrGuardIds(userId, isAdmin)
   return 'ids' in own ? [...own.ids].map((id) => canonicalUuid(id) ?? id) : []
 }
+
+/**
+ * The own employee ids of an officer an admin is previewing: every employee row of each login on the picked row, the picked row included. Call for a real admin only.
+ * Display only (the server judges the signed-in admin on every write), so a failed lookup or a missing service-role key gives the picked id alone.
+ */
+export async function officerOwnEmployeeIds(employeeId: string): Promise<string[]> {
+  if (!hasAdminClient()) return [employeeId]
+  const client = createAdminClient()
+  const { data, error } = await client.from('employees').select('user_id, linked_user_ids').eq('id', employeeId).maybeSingle()
+  if (error || !data) return [employeeId]
+  const officer = data as { user_id: string | null; linked_user_ids: string[] | null }
+  const logins = [officer.user_id, ...(officer.linked_user_ids ?? [])].filter((v): v is string => !!v)
+  const ids = new Set([employeeId])
+  for (const own of await Promise.all(logins.map((login) => loadOwnEmployeeIds(client, login)))) {
+    if (!own.ok) return [employeeId]
+    for (const id of own.ids) ids.add(canonicalUuid(id) ?? id)
+  }
+  return [...ids]
+}

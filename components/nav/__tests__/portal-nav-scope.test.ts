@@ -18,7 +18,7 @@ describe('portalScopeQuery', () => {
     for (const k of PORTAL_SCOPE_KEYS) expect(qs).toContain(`${k}=`)
   })
 
-  it('carries dets — the multi-detachment selection the bubble picker writes', () => {
+  it('carries dets — the multi-detachment selection the site picker writes', () => {
     expect(portalScopeQuery(new URLSearchParams({ dets: 'a,b' }))).toBe('?dets=a%2Cb')
   })
 

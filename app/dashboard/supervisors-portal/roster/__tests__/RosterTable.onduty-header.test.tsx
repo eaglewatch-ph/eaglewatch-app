@@ -1,6 +1,6 @@
 import React from 'react'
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { render, screen, cleanup } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 
 // The roster shell around the sections is the real RosterTable; only its heavy children are stubbed.
 const onDutyListed = vi.fn()
@@ -91,20 +91,21 @@ describe('RosterTable On Duty header count (D3/D4)', () => {
   })
 })
 
-describe('RosterTable site bubbles', () => {
-  // Failure caught: after a header pick the bubbles keep the old selection, and Confirm writes it back over the pick.
-  it('follow a new selection from the page', () => {
-    const table = (selected: string[]) => (
+describe('RosterTable header actions on a phone', () => {
+  // Failure caught: a phone user loses a report, or its menu entry drifts from the desktop button.
+  it('one detachment in scope: the "Export & print" menu holds the four actions, linked as the desktop buttons are', () => {
+    render(
       <RosterTable userId="u1"
         detachmentId="d1" detachmentName="Det One" relieverRatio="4:1" guards={[] as never}
         counts={{ roster: 0, onLeave: 0, absent: 0, authorizedToday: 0 }} onDutyCounts={{ onDuty: 0, incoming: 0 }} effectiveIsAdmin={false}
-        matrix={{} as never} reportDate="2026-10-07"
-        bubblePickerDetachments={[{ id: 'd1', name: 'Det One' }, { id: 'd2', name: 'Det Two' }]} bubblePickerSelected={selected}
-      />
+        matrix={{} as never} reportDate="2026-10-07" scopeDetachmentId="d1"
+      />,
     )
-    const view = render(table(['d1', 'd2']))
-    view.rerender(table(['d1']))
-    expect(screen.getByRole('button', { name: 'Select all' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: 'Confirm' })).toBeDisabled()
+    const attrs = (el: Element) => ['href', 'target', 'rel', 'download', 'title'].map((a) => el.getAttribute(a))
+    const names = ['Print 201 Report', 'Medical 201', 'Download Excel']
+    const desktop = names.map((name) => attrs(screen.getByRole('link', { name })))
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Export & print' }), { key: 'Enter' })
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Export CSV', ...names])
+    expect(names.map((name) => attrs(screen.getByRole('menuitem', { name })))).toEqual(desktop)
   })
 })

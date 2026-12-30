@@ -17,6 +17,7 @@
 import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { ChevronDown, Info, Search } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { ListExportMenu } from '@/components/dashboard/ListExportMenu'
 import { PhtDate } from '@/components/datetime/PhtDate'
 import type { ColumnDef } from '@/lib/dashboard/csv-export'
@@ -70,15 +71,17 @@ export function RetroLockPreviewPanel({ lockedGuards, lockedTotal }: {
 
   return (
     <div>
-      <button
+      <Button
         type="button"
+        variant="link"
+        size="sm"
         onClick={() => setOpen((s) => !s)}
         aria-expanded={open}
-        className={cn('flex items-center gap-1 text-xs font-medium text-indigo-700 hover:underline', TAP_MD)}
+        className={cn('h-auto gap-1 px-0 text-xs text-link has-[>svg]:px-0', TAP_MD)}
       >
         <ChevronDown className={`h-3.5 w-3.5 transition ${open ? 'rotate-180' : ''}`} aria-hidden />
         Preview who locks ({lockedGuards.length}{truncated ? ` of ${lockedTotal}` : ''})
-      </button>
+      </Button>
 
       {open && (
         <div className="mt-2 space-y-2">
@@ -86,11 +89,11 @@ export function RetroLockPreviewPanel({ lockedGuards, lockedTotal }: {
               Saying so is the whole point — an admin sizing up a lock decision
               must not read a truncated list as the complete one. */}
           {truncated && (
-            <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-900">
+            <div className="flex items-start gap-2 rounded-lg bg-warning-bg p-2.5 text-xs text-warning-fg">
               <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
               <span>
-                Showing the first <strong>{lockedGuards.length}</strong> of <strong>{lockedTotal}</strong> guards who
-                would lock. Export the CSV for the full named list, or narrow by curriculum below.
+                The list and its CSV hold the first <strong>{lockedGuards.length}</strong> of <strong>{lockedTotal}</strong> guards
+                who would lock.
               </span>
             </div>
           )}
@@ -98,25 +101,25 @@ export function RetroLockPreviewPanel({ lockedGuards, lockedTotal }: {
           {/* Filter band */}
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative">
-              <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" aria-hidden />
+              <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
               <input
                 type="search"
                 value={filters.q}
                 onChange={(e) => setFilters((f) => ({ ...f, q: e.target.value }))}
                 placeholder="Search guard, code or detachment…"
                 aria-label="Search the lock preview"
-                className={cn('h-8 w-60 rounded-md border border-slate-300 pl-7 pr-2 text-base md:text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-400', TAP_MD)}
+                className={cn('h-8 w-60 max-w-full rounded-md border border-input bg-background pl-7 pr-2 text-base md:text-xs', TAP_MD)}
               />
             </div>
 
             {/* Hidden while one curriculum is enforced — no choice, no control. */}
             {curricula.length > 1 && (
-              <label className="flex items-center gap-1.5 text-xs text-slate-500">
+              <label className="flex min-w-0 max-w-full flex-col gap-1 text-xs text-muted-foreground md:flex-row md:items-center md:gap-1.5">
                 Curriculum
                 <select
                   value={filters.curriculumName ?? ''}
                   onChange={(e) => setFilters((f) => ({ ...f, curriculumName: e.target.value || null }))}
-                  className={cn('rounded-md border border-slate-300 px-2 text-base md:text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-400', TAP_SELECT_MD, 'md:h-8')}
+                  className={cn('min-w-0 max-w-full rounded-md border border-input bg-background px-2 text-base text-foreground md:text-xs', TAP_SELECT_MD, 'md:h-8')}
                 >
                   <option value="">All curricula</option>
                   {curricula.map((c) => <option key={c} value={c}>{c}</option>)}
@@ -124,12 +127,12 @@ export function RetroLockPreviewPanel({ lockedGuards, lockedTotal }: {
               </label>
             )}
 
-            <label className="flex items-center gap-1.5 text-xs text-slate-500">
+            <label className="flex min-w-0 max-w-full flex-col gap-1 text-xs text-muted-foreground md:flex-row md:items-center md:gap-1.5">
               Reason
               <select
                 value={filters.reason ?? ''}
                 onChange={(e) => setFilters((f) => ({ ...f, reason: (e.target.value || null) as 'incomplete' | 'overdue' | null }))}
-                className={cn('rounded-md border border-slate-300 px-2 text-base md:text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-400', TAP_SELECT_MD, 'md:h-8')}
+                className={cn('min-w-0 max-w-full rounded-md border border-input bg-background px-2 text-base text-foreground md:text-xs', TAP_SELECT_MD, 'md:h-8')}
               >
                 <option value="">Any reason</option>
                 <option value="incomplete">Never completed</option>
@@ -137,19 +140,19 @@ export function RetroLockPreviewPanel({ lockedGuards, lockedTotal }: {
               </select>
             </label>
 
-            <label className="flex items-center gap-1.5 text-xs text-slate-500">
+            <label className="flex min-w-0 max-w-full flex-col gap-1 text-xs text-muted-foreground md:flex-row md:items-center md:gap-1.5">
               Sort
               <select
                 value={sortKey}
                 onChange={(e) => setSortKey(e.target.value as RetroLockSortKey)}
-                className={cn('rounded-md border border-slate-300 px-2 text-base md:text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-400', TAP_SELECT_MD, 'md:h-8')}
+                className={cn('min-w-0 max-w-full rounded-md border border-input bg-background px-2 text-base text-foreground md:text-xs', TAP_SELECT_MD, 'md:h-8')}
               >
                 {RETRO_LOCK_SORTS.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
               </select>
             </label>
 
             <ListExportMenu<RetroLockRow>
-              label="Retro lock preview"
+              label="Lock preview"
               csv={{
                 filename: `retro-lock-preview-${today}.csv`,
                 columns: ROSTER_CSV_COLUMNS,
@@ -159,7 +162,7 @@ export function RetroLockPreviewPanel({ lockedGuards, lockedTotal }: {
             />
           </div>
 
-          <p className="text-xs text-slate-500" role="status">
+          <p className="text-xs text-muted-foreground" role="status">
             {filtering
               ? <>Showing <strong>{visible.length}</strong> of {lockedGuards.length} · </>
               : <><strong>{visible.length}</strong> guard{visible.length === 1 ? '' : 's'} · </>}
@@ -168,7 +171,7 @@ export function RetroLockPreviewPanel({ lockedGuards, lockedTotal }: {
               <button
                 type="button"
                 onClick={() => setFilters(EMPTY_RETRO_LOCK_FILTERS)}
-                className={cn('ml-2 font-medium text-indigo-700 hover:underline', TAP_MD)}
+                className={cn('ml-2 font-medium text-link hover:underline', TAP_MD)}
               >
                 Clear filters
               </button>
@@ -176,32 +179,32 @@ export function RetroLockPreviewPanel({ lockedGuards, lockedTotal }: {
           </p>
 
           {visible.length === 0 ? (
-            <p className="rounded-lg border bg-slate-50 px-3 py-6 text-center text-xs text-slate-400">
+            <p className="rounded-lg border bg-muted px-3 py-6 text-center text-xs text-muted-foreground">
               No guards match these filters.
             </p>
           ) : (
             <ul className="max-h-96 overflow-auto rounded-lg border divide-y text-xs">
               {visible.map((gd) => (
                 <li key={gd.employeeId} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 py-1.5">
-                  <span className="font-medium text-slate-800">
+                  <span className="min-w-0 break-words font-medium">
                     {/* Every other roster in the app links the guard — the point
                         of a named dry-run is to go look at one. */}
                     <Link
                       href={`/dashboard/admin/human-resources/employees/${gd.employeeId}`}
-                      className={cn('text-blue-700 hover:underline', TAP_MD, 'inline-flex items-center md:inline')}
+                      className={cn('text-link hover:underline', TAP_MD, 'inline-flex items-center md:inline')}
                     >
                       {gd.fullName}
                     </Link>
-                    {gd.guardCode ? <span className="font-mono text-slate-500"> · {gd.guardCode}</span> : ''}
+                    {gd.guardCode ? <span className="font-mono text-muted-foreground"> · {gd.guardCode}</span> : ''}
                   </span>
-                  <span className="text-slate-500">
+                  <span className="min-w-0 break-words text-muted-foreground">
                     {gd.curriculumName}
                     {gd.reason ? ` · ${REASON_LABEL[gd.reason] ?? gd.reason}` : ''}
                     {gd.detachmentName ? ` · ${gd.detachmentName}` : ''}
                     {/* graceEndsAt was loaded and thrown away by the old list,
                         which left the most actionable field invisible. */}
                     {gd.graceEndsAt && (
-                      <span className="ml-1 rounded bg-amber-50 px-1 py-0.5 text-[10px] font-medium text-amber-700">
+                      <span className="ml-1 rounded bg-warning-bg px-1 py-0.5 text-xs font-medium text-warning-fg">
                         grace ends <PhtDate instant={gd.graceEndsAt} />
                       </span>
                     )}

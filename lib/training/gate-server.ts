@@ -4,7 +4,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { evaluateGate, toGateInputs, type GateDecision, type GateInputsRow } from './gate'
 import { evaluateRetroGate, toRetroInputs, type RetroGateDecision } from './retro-gate'
-import { getTrainingDashboardSettings, type TrainingGateMode } from './settings'
+import { getTrainingDashboardSettingsStrict, type TrainingGateMode } from './settings'
 
 // One RPC per request, shared by both gate readers below. Two separate
 // cache()'d closures each doing their own rpc() meant the training portal
@@ -46,7 +46,9 @@ export interface GatedIncompleteCounts {
 // already applies requireAdminSection('training') — that gate is the authz.
 export async function countGatedIncomplete(): Promise<GatedIncompleteCounts> {
   const supabase = createAdminClient()
-  const { data } = await (supabase as any).rpc('training_gate_incomplete_counts')
+  const { data, error, status } = await (supabase as any).rpc('training_gate_incomplete_counts')
+  // A lost read must not show "0 still incomplete"; an error-less status 0 reply is a network failure.
+  if (error || status === 0) throw new Error('The completion gate counts did not load', { cause: error })
   const row = (Array.isArray(data) ? data[0] : data) ?? {}
   return {
     inProcessIncomplete: Number(row.in_process_incomplete ?? 0),
@@ -55,9 +57,9 @@ export async function countGatedIncomplete(): Promise<GatedIncompleteCounts> {
   }
 }
 
-// The current gate mode (settings card initial value).
+// The current gate mode (settings card initial value). THROWS when the settings do not load: the default is not the saved mode.
 export async function getTrainingGateMode(): Promise<TrainingGateMode> {
   const sb: any = createAdminClient()
-  const { gateMode } = await getTrainingDashboardSettings(sb)
+  const { gateMode } = await getTrainingDashboardSettingsStrict(sb)
   return gateMode
 }

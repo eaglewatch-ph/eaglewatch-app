@@ -139,7 +139,7 @@ export default function PortalSitePicker({ id, sites, detId, detName, dets, url,
               onClick={showTicked}
               className={`w-full ${TAP_MD}`}
             >
-              Show {tickedIds.length} {tickedIds.length === 1 ? 'site' : 'sites'}
+              {tickedIds.length === 0 ? 'Show sites' : `Show ${tickedIds.length} ${tickedIds.length === 1 ? 'site' : 'sites'}`}
             </Button>
           </div>
         </div>

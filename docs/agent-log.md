@@ -320,3 +320,4 @@ full record.
 - 2026-12-29 · #554 · 7th-Day Duty pages load the whole list in one read, and the reason form names the site of each day (#517, #541) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · merged — prod smoke pending · Codex 7d: 599 runs (232 high)
 - 2026-12-29 · #578 · Four misleading messages fixed: false red short on the supervisors DMC, sign-in evidence, DAR post, nudge result (#565, #566, #560, #573) · risk high · rounds 2 · arbiter 2 (fix-verify 1) · awaiting-owner-merge · Codex 7d: 603 runs (235 high)
 - 2026-12-30 · #547 · 201 import: upload HR's tracker sheet to mark received originals · risk high · rounds 6 · arbiter 6 (fix-verify 4, opus 5) · merged · Codex 7d: 604 runs (236 high)
+- 2026-12-30 · #578 · Four misleading messages fixed: false red short on the supervisors DMC, sign-in evidence, DAR post, nudge result (#565, #566, #560, #573) · risk high · rounds 2 · arbiter 2 (fix-verify 1) · merged · Codex 7d: 607 runs (237 high)

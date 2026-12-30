@@ -18,7 +18,9 @@
 // The McDonald's / Planet Sports sound-off pages (soundoff-page-data.ts) use the in-window read alone
 // (loadSoundoffWindowRows, no lookback, for speed) under the same rule: guard ids from their RLS-scoped displayed
 // sound-offs only, and the outside rows only pair a Start with its End. The page says that a filing at another store
-// closes one here (guard name and shift date); no other site, time or id of those rows reaches it.
+// closes one here (guard name and shift date); no other site, time or id of those rows reaches it. A row its first read
+// did not return is read again by id with the viewer's own client, so a filing made at one of the page's own stores in
+// between is not called another store's; this read still selects no site.
 
 import { createAdminClient } from '@/lib/supabase/admin'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'

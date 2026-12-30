@@ -238,4 +238,34 @@ describe('buildSoundoffPageData — statuses follow the shift window', () => {
     expect(store.nsStatus).toBe('no_start')
     expect(store.nsEndList).toEqual([])
   })
+
+  it('a local End filed between the two reads is not reported as filed at another store', async () => {
+    nowIs('2026-10-12T12:00')
+    const soundoffs = [so('s1', 'start', 'DS', `${D}T06:55:00+08:00`)]
+    // Staff backfill the End (noon stamp) after the page's first read, just before the read of every store runs.
+    let filed = false
+    const sb = fake(tables(soundoffs, 1, 0), {
+      fail: (q) => {
+        if (!filed && q.filters.includes('lte:submitted_at')) {
+          filed = true
+          soundoffs.push(so('e1', 'end', 'DS', `${D}T12:00:00+08:00`, { filed_on_behalf: true }))
+        }
+        return false
+      },
+    })
+    const [store] = stores(await run(sb, D))
+    expect(filed).toBe(true)
+    expect(store.dsShift.findings).not.toContainEqual({ kind: 'ended_other_store', guard: 'Guard A' })
+    expect(store.dsStatus).toBe('no_end')
+  })
+
+  it("an End row security hides from the viewer still counts as filed at another store", async () => {
+    nowIs('2026-10-12T12:00')
+    const start = so('s1', 'start', 'DS', `${D}T06:55:00+08:00`)
+    const viewer = fake(tables([start], 1, 0))
+    // Built second, so it is the service-role client: it alone returns the other store's End.
+    fake(tables([start, so('away', 'end', 'DS', `${D}T19:00:00+08:00`, { detachment_id: 'd-other' })], 1, 0))
+    const [store] = stores(await run(viewer, D))
+    expect(store.dsShift.findings).toContainEqual({ kind: 'ended_other_store', guard: 'Guard A' })
+  })
 })

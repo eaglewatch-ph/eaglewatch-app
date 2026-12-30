@@ -460,7 +460,16 @@ export async function buildSoundoffPageData(
   const outsideRead = early(soundoffsRead.then(async (rows) => {
     const guardIds = [...new Set(rows.map((r) => r.guard_id))]
     try {
-      return { rows: await loadSoundoffWindowRows(guardIds, { fromTs: windowStart, toTs: windowEnd }), unchecked: [] as string[] }
+      const everywhere = await loadSoundoffWindowRows(guardIds, { fromTs: windowStart, toTs: windowEnd })
+      // A row the first read did not return is not proof of another store: it may have been filed here since. Those ids
+      // are read again with the viewer's own client; one at a store in this list is left to the next load, with its details.
+      const firstRead = new Set(rows.map((r) => r.id))
+      const missing = everywhere.filter((r) => r.type !== 'day_off' && !firstRead.has(r.id)).map((r) => r.id)
+      const again = await selectAllInChunks<{ id: string; detachment_id: string }>(missing, (chunk) =>
+        supabase.from('guard_soundoffs').select('id, detachment_id').in('id', chunk))
+      const listed = new Set(allDetachmentIds)
+      const filedHere = new Set(again.filter((r) => listed.has(r.detachment_id)).map((r) => r.id))
+      return { rows: everywhere.filter((r) => !filedHere.has(r.id)), unchecked: [] as string[] }
     } catch (e) {
       console.error('[soundoff] could not check sound-offs at other stores', e)
       return { rows: [], unchecked: guardIds }
@@ -609,8 +618,9 @@ export async function buildSoundoffPageData(
     }
   }
 
-  // Outside = not among the rows the viewer reads. The read's upper bound is inclusive, the page's window is not; a row filed
-  // after this request began may be one of this list's own that the first read ran too early to see.
+  // Outside = not among the rows the viewer reads (outsideRead has already dropped this list's own rows filed since the
+  // first read). The read's upper bound is inclusive, the page's window is not; a row stamped after this request began
+  // waits for the next load.
   const shown = new Set(allSoundoffs.map((r) => r.id))
   const elsewhere: ElsewhereRow[] = outside.rows.flatMap((r) => {
     const at = Date.parse(r.submitted_at)

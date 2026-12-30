@@ -71,7 +71,7 @@ link. Links you put inside Details need a `TAP_*` hit area.
 
 ## Not in EWDS yet (ask the owner before restyling)
 
-The phone app shell, menus and comboboxes, sheets, charts, print letterhead. `FilterChip` is planned; the
+The phone app shell, menus and comboboxes, sheets other than that one-item panel, charts, print letterhead. `FilterChip` is planned; the
 old `StatusPill`, `EmployeeStatusPill`, `MobileCard` and `EmptyStateHero` stay until a page batch replaces them.
 
 ## `lint:ewds`: no growth

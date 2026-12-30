@@ -1,8 +1,8 @@
 -- 20270319100000_allowance_tier_scheduled_date_can_move.sql
 -- A version set to start later could only be replaced from that date or after, so a too-late date could not be corrected.
--- A save now means "from p_effective_from on, these are the tiers": the floor is the start of the version in use today, and
--- every version reaching past the new date ends there (one scheduled on or after it becomes empty). Rows are never deleted,
--- and only effective_to changes. Everything else is as in 20270131183150.
+-- A save now means "from p_effective_from on, these are the tiers": the floor is the start of the version in use today (none
+-- in use: the latest end of a finished version), and every version reaching past the new date ends there (one scheduled on or
+-- after it becomes empty). Rows are never deleted, and only effective_to changes. Everything else is as in 20270131183150.
 
 -- admin-tier-ok: save_allowance_tier_version — the admin tier is checked through has_admin_tier_role(); the super_admin / department_manager literals mirror canEditSettings, they are not the tier test.
 CREATE OR REPLACE FUNCTION public.save_allowance_tier_version(p_effective_from date, p_rows jsonb, p_expected_version int)
@@ -71,12 +71,19 @@ BEGIN
     RAISE EXCEPTION 'The tier schedule was changed since this page was opened. Reload the page and try again.' USING ERRCODE = '22023';
   END IF;
   -- the floor is the version in use today, not the open one: an open version that has not started can be moved earlier.
-  -- No version started yet = v_in_force_from stays NULL = no floor.
+  -- None in use = v_in_force_from stays NULL; the finished versions are then the floor (below).
   SELECT max(t.effective_from) INTO v_in_force_from
     FROM public.allowance_tiers t
    WHERE t.effective_from <= v_today AND (t.effective_to IS NULL OR t.effective_to > v_today);
   IF v_open_from IS NOT NULL AND p_effective_from < v_in_force_from THEN
     RAISE EXCEPTION 'The start date is before the current tiers start.' USING ERRCODE = '22023';
+  END IF;
+  -- none in use: a finished version keeps its dates, so the floor is the latest end of one (empty ones were never used).
+  -- Only versions set to start later = no floor.
+  IF v_in_force_from IS NULL AND p_effective_from < (
+    SELECT max(t.effective_to) FROM public.allowance_tiers t WHERE t.effective_to <= v_today AND t.effective_to > t.effective_from
+  ) THEN
+    RAISE EXCEPTION 'The start date is before the previous tiers end.' USING ERRCODE = '22023';
   END IF;
   -- no open version (a half-written older save): the new start must not overlap the last closed version
   IF v_open_from IS NULL THEN
@@ -108,7 +115,7 @@ END;
 $fn$;
 
 COMMENT ON FUNCTION public.save_allowance_tier_version(date, jsonb, int) IS
-  'Inserts p_rows ([{threshold, amount, per_guard_addl}]) as the next allowance tier version from p_effective_from on, atomically: every version reaching past that date ends there (one scheduled on or after it is left empty). The date cannot be before the start of the version in use today. p_expected_version is the open version the caller loaded (NULL = none); a different open version refuses the save (a stale editor). Super Admin / Department Manager only (the only write path of allowance_tiers); refuses bad input with 22023.';
+  'Inserts p_rows ([{threshold, amount, per_guard_addl}]) as the next allowance tier version from p_effective_from on, atomically: every version reaching past that date ends there (one scheduled on or after it is left empty). The date cannot be before the start of the version in use today or, when none is in use, before the latest end of a finished version. p_expected_version is the open version the caller loaded (NULL = none); a different open version refuses the save (a stale editor). Super Admin / Department Manager only (the only write path of allowance_tiers); refuses bad input with 22023.';
 
 REVOKE ALL ON FUNCTION public.save_allowance_tier_version(date, jsonb, int) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.save_allowance_tier_version(date, jsonb, int) TO authenticated;

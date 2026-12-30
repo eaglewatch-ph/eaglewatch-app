@@ -5,6 +5,8 @@
 --   MOVE  : (migration 20270319100000) a date earlier than a version set to start later is saved; that version is left empty and
 --           the one in use ends at the new date; a date before the one in use starts is still refused. The failure caught: a
 --           version scheduled with a too-late date could never be corrected.
+--   FLOOR : with no version in use today, a date before the last finished version's end is refused and that end itself is
+--           accepted. The failure caught: a save shortened finished versions, changing allowances for dates already past.
 --   DENY  : an ordinary admin (admin role only), a guard (42501, nothing changed) and anon (no EXECUTE). The function is also the only
 --           write path: an ordinary admin's direct INSERT / UPDATE on allowance_tiers is refused. The failure caught: an ordinary admin
 --           could save tier schedules the app reserves for Super Admins and Department Managers (the old "admin write" policy and an
@@ -16,7 +18,7 @@
 -- Synthetic fixtures only; everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(45);
+select plan(50);
 
 insert into auth.users (id, email, aud, role) values
   ('31850000-0000-4000-8000-0000000000a1', 'pgtap-sat-superadmin@pgtap.invalid', 'authenticated', 'authenticated'),
@@ -192,6 +194,25 @@ select is((select public.save_allowance_tier_version((now() at time zone 'Asia/M
 reset role;
 select is(pg_temp.schedule(), '1:-100:5 2:30:30 3:60:60 4:5:open', 'both later versions are left empty');
 select is(pg_temp.bad_days(-100), 0::bigint, 'still exactly one version per date');
+
+-- no version in use today: 7 ended yesterday and left none open (a half-written older save), then 8 is saved to start tomorrow
+delete from public.allowance_tiers;
+insert into public.allowance_tiers (version, effective_from, effective_to, threshold, amount, per_guard_addl)
+values (7, pg_temp.today() - 100, pg_temp.today() - 1, 5, 1000, 100);
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"31850000-0000-4000-8000-0000000000a1","role":"authenticated"}', true);
+select is((select public.save_allowance_tier_version((now() at time zone 'Asia/Manila')::date + 1, '[{"threshold":3,"amount":500,"per_guard_addl":100}]'::jsonb, null)),
+  8, 'no version in use: the recovery save starting tomorrow is saved');
+select throws_ok($$ select public.save_allowance_tier_version((now() at time zone 'Asia/Manila')::date - 10, '[{"threshold":3,"amount":500,"per_guard_addl":100}]'::jsonb, 8) $$,
+  '22023', 'The start date is before the previous tiers end.', 'no version in use: a date before the finished version''s end is refused');
+reset role;
+select is(pg_temp.schedule(), '7:-100:-1 8:1:open', 'that refused save left the finished version''s dates alone');
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"31850000-0000-4000-8000-0000000000a1","role":"authenticated"}', true);
+select is((select public.save_allowance_tier_version((now() at time zone 'Asia/Manila')::date - 1, '[{"threshold":3,"amount":500,"per_guard_addl":100}]'::jsonb, 8)),
+  9, 'no version in use: the finished version''s end date itself is accepted');
+reset role;
+select is(pg_temp.schedule(), '7:-100:-1 8:1:1 9:-1:open', 'the finished version is untouched and the scheduled one is left empty');
 
 select * from finish();
 rollback;

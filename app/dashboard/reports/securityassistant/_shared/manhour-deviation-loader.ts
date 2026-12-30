@@ -154,10 +154,12 @@ export async function loadManhourDeviationData(p: ManhourDeviationLoadParams): P
   // (start_date, end_date) tuples across all batches the visible detachments belong to.
   const batchIds = [...new Set(allDets.map((d) => d.batch_id).filter((x): x is string => !!x))]
   let payrollPeriods: { id: string; start_date: string; end_date: string }[] = []
+  const today = getRequestTodayPHT()
   if (batchIds.length) {
+    // Started periods only: cut-offs are loaded a year ahead and must not use up the limit.
     const { data: ppData } = await supabase
       .from('payroll_periods').select('id, start_date, end_date').in('batch_id', batchIds)
-      .order('start_date', { ascending: false }).limit(96)
+      .lte('start_date', today).order('start_date', { ascending: false }).limit(96)
     const seen = new Set<string>()
     for (const row of (ppData ?? []) as { id: string; start_date: string; end_date: string }[]) {
       const key = `${row.start_date}|${row.end_date}`
@@ -171,7 +173,6 @@ export async function loadManhourDeviationData(p: ManhourDeviationLoadParams): P
   // 4) Default period — mode-dependent, callable can still override.
   // 'last7' is the new default: faster first paint with a recent-week view.
   // Users can widen to 30d / 90d / custom via the period chips in the UI.
-  const today = getRequestTodayPHT()
   let defaultStart: string, defaultEnd: string
   if (mode === 'currentPayroll') {
     const current = payrollPeriods.find((pp) => pp.start_date <= today && pp.end_date >= today) ?? payrollPeriods[0]

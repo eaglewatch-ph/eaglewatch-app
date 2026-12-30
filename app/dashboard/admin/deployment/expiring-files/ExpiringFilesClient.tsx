@@ -157,6 +157,10 @@ type Props = {
   // Whether to show the "Old Scans" tab at all: it needs Human Resources view
   // (the list's loader runs on the service role), which Deployment alone does not give.
   canViewOldScans?: boolean
+  // Rendered under the "Receive originals" tab (HandedInPapersForm: it holds the unsaved ticks, so this element stays in one place across refreshes).
+  receiveSlot?: React.ReactNode
+  // Whether to show the "Receive originals" tab and its header link: recording handed-in originals is for editors.
+  canReceive?: boolean
 }
 
 function fmtDate(d: string | null): string {
@@ -198,7 +202,7 @@ function rowToRecord(r: Row): DocumentRecord {
 }
 
 export default function ExpiringFilesClient(props: Props) {
-  const { today, recertSummary, rows, loadFailed, total, page, perPage, perPageOptions, window, documentTypes, filters, copyByRecord = {}, sort, exportProps, exportAction, overviewSlot, missingSlot, licencesSlot, trainingSlot, trainingTabEnabled, recertByEmployee, canEditDeployment, canEditDocuments, renewalsSlot, renewalsPendingCount, oldScansSlot, canViewOldScans } = props
+  const { today, recertSummary, rows, loadFailed, total, page, perPage, perPageOptions, window, documentTypes, filters, copyByRecord = {}, sort, exportProps, exportAction, overviewSlot, missingSlot, licencesSlot, trainingSlot, trainingTabEnabled, recertByEmployee, canEditDeployment, canEditDocuments, renewalsSlot, renewalsPendingCount, oldScansSlot, canViewOldScans, receiveSlot, canReceive } = props
   const safeRefresh = useSafeRefresh()
   const searchParams = useSearchParams()
   const { writeParams, hrefWith } = useUrlParams()
@@ -356,7 +360,7 @@ export default function ExpiringFilesClient(props: Props) {
     type: searchParams.get('type') ?? undefined,
     detachment: searchParams.get('detachment') ?? undefined,
     page: searchParams.get('page') ?? undefined,
-  }, { canViewOldScans: !!canViewOldScans, canViewTraining: !!trainingTabEnabled })
+  }, { canViewOldScans: !!canViewOldScans, canViewTraining: !!trainingTabEnabled, canReceive: !!canReceive })
   // A non-training viewer on ?tab=training (typed URL) resolves to Overview, the same tab the server built the slot for.
   const isRecordsTab = tab === 'records'
   // ── The All records list: one ResponsiveTable (the table from md up, a ListCard per row on phones) ──
@@ -479,6 +483,7 @@ export default function ExpiringFilesClient(props: Props) {
       id: 'renewals', label: 'Renewals', href: buildHref(tabLinkOverrides({ tab: 'renewals' })),
       count: !!renewalsPendingCount && renewalsPendingCount > 0 ? <span data-slot="tab-count" className="text-xs font-medium tabular-nums">{renewalsPendingCount}</span> : null,
     },
+    ...(canReceive ? [{ id: 'receive', label: 'Receive originals', href: buildHref(tabLinkOverrides({ tab: 'receive' })) }] : []),
     ...(trainingTabEnabled ? [{ id: 'training', label: 'Expiring Training', href: buildHref(tabLinkOverrides({ tab: 'training' })), count: <TrainingTabBadge summary={recertSummary ?? null} /> }] : []),
     ...(canViewOldScans ? [{ id: 'old-scans', label: 'Old Scans', href: buildHref(tabLinkOverrides({ tab: 'old-scans' })) }] : []),
   ]
@@ -503,6 +508,11 @@ export default function ExpiringFilesClient(props: Props) {
                 <Link href="/dashboard/admin/deployment/expiring-files/import" className={TAP_MD}>Import 201 list</Link>
               </Button>
             )}
+            {canReceive && (
+              <Button variant="outline" asChild className={TAP_MD}>
+                <Link href="/dashboard/admin/deployment/expiring-files?tab=receive" className={TAP_MD}>Receive originals</Link>
+              </Button>
+            )}
             {isRecordsTab && (
               <ListExportMenu<ExportRow>
                 label="201 Files Audit"
@@ -518,7 +528,7 @@ export default function ExpiringFilesClient(props: Props) {
         )}
       />
 
-      {tab !== 'old-scans' && !(tab === 'training' && searchParams.get('audience') === 'office') && (
+      {tab !== 'old-scans' && tab !== 'receive' && !(tab === 'training' && searchParams.get('audience') === 'office') && (
       <ExpiringFilesFilterBar
         filters={{
           detachment: filters.detachment,
@@ -533,7 +543,7 @@ export default function ExpiringFilesClient(props: Props) {
       />
       )}
 
-      {/* Tab bar: 7 links (each tab is its own URL) in the design-system Tabs look; one row, sideways scroll on a phone */}
+      {/* Tab bar: up to 8 links (each tab is its own URL) in the design-system Tabs look; one row, sideways scroll on a phone */}
       <ScrollHintRow>
         <nav aria-label="201 Files Audit sections" className="inline-flex items-center gap-1 rounded-lg bg-muted p-[3px] text-muted-foreground md:h-9">
           {tabLinks.map((t) => (
@@ -557,6 +567,8 @@ export default function ExpiringFilesClient(props: Props) {
         oldScansSlot ?? null
       ) : tab === 'renewals' ? (
         renewalsSlot ?? null
+      ) : tab === 'receive' ? (
+        receiveSlot ?? null
       ) : (
         <>
       {(monthParam || typesLabel || pendingExcluded) && (

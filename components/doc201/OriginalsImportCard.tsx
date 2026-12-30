@@ -6,9 +6,11 @@
 
 import { useRef, useState } from 'react'
 import Link from 'next/link'
+import { ExternalLink } from 'lucide-react'
 import { finishOriginalsImport, previewOriginals, recordOriginalsChunk, type OriginalsOutcome } from '@/lib/doc201/originals-actions'
 import { ORIGINALS_DOC_KEYS, OriginalsSheetError, readOriginalsWorkbook, type OriginalsRow, type OriginalsSheet } from '@/lib/doc201/originals-sheet'
-import { ORIGINALS_SKIP_LABELS, ORIGINALS_SKIP_REASONS, type OriginalsPlan, type OriginalsSkipped, type OriginalsToMark } from '@/lib/doc201/originals-plan'
+import { ORIGINALS_SKIP_LABELS, ORIGINALS_SKIP_REASONS, sameName, type OriginalsPlan, type OriginalsSkipped, type OriginalsToMark } from '@/lib/doc201/originals-plan'
+import type { OriginalsLastUpload } from '@/lib/doc201/originals-last-upload'
 import { DOC201_DOC_SHORT_LABELS } from '@/lib/doc201/expiry'
 import { downloadCSV, type ColumnDef } from '@/lib/dashboard/csv-export'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -16,6 +18,7 @@ import { Button } from '@/components/ui/button'
 import { Panel } from '@/components/ui/panel'
 import ConfirmActionDialog from '@/components/ConfirmActionDialog'
 import { PhtDate } from '@/components/datetime/PhtDate'
+import { PhtDateTime } from '@/components/datetime/PhtDateTime'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
@@ -39,15 +42,20 @@ type Phase = 'idle' | 'reading' | 'preview' | 'saving' | 'stopped' | 'done'
 /** An item the server has answered for good; 'failed' is sent again. */
 const isFinal = (o: OriginalsOutcome | undefined) => !!o && o !== 'failed'
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+const documentsPath = (employeeId: string) => `/dashboard/admin/human-resources/employees/${employeeId}?tab=documents`
 
 const CSV_COLUMNS: ColumnDef<OriginalsSkipped>[] = [
   { label: 'Reason', field: (r) => ORIGINALS_SKIP_LABELS[r.reason] },
   { label: 'Guard code', field: 'guardCode' },
-  { label: 'Name', field: 'name' },
+  { label: 'Name in the sheet', field: 'name' },
+  { label: 'Name in the app', field: 'appName' },
+  { label: 'Sheet row', field: 'rowNo' },
   { label: 'Document', field: (r) => DOC201_DOC_SHORT_LABELS[r.docKey] },
   { label: 'Sheet expiry', field: 'sheetExpiry' },
   { label: 'App expiry', field: 'appExpiry' },
   { label: 'ORIGINAL passed', field: 'passed' },
+  // Read at click time (downloadCSV), in the browser.
+  { label: 'Documents link (guard in the app)', field: (r) => (r.employeeId ? `${window.location.origin}${documentsPath(r.employeeId)}` : '') },
 ]
 
 const OUTCOME_LABELS: Record<OriginalsOutcome, string> = {
@@ -74,7 +82,7 @@ function downloadToMark(items: OriginalsToMark[], outcomes: OriginalsOutcome[], 
 
 const Day = ({ ymd }: { ymd: string | null }) => (ymd ? <PhtDate ymd={ymd} /> : <>—</>)
 
-export default function OriginalsImportCard() {
+export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?: OriginalsLastUpload }) {
   const safeRefresh = useSafeRefresh()
   const [phase, setPhase] = useState<Phase>('idle')
   const [loaded, setLoaded] = useState<Loaded | null>(null)
@@ -229,6 +237,13 @@ export default function OriginalsImportCard() {
           The received date is the &quot;ORIGINAL Passed&quot; date in the sheet. HR filled some of those in by counting back from
           the expiry date, so it is not always the exact day the paper arrived.
         </p>
+        <LastUpload lastUpload={lastUpload} />
+        {/* Gone once a sheet is picked: leaving the page would lose the preview. */}
+        {phase === 'idle' && !loaded && (
+          <Link href="/dashboard/admin/deployment/expiring-files?tab=receive" className={cn(TAP_MD, 'inline-flex items-center text-link underline')}>
+            Receive one guard&apos;s originals instead
+          </Link>
+        )}
         <label className="block font-medium">
           Tracker sheet (.xlsx)
           <input
@@ -309,6 +324,51 @@ export default function OriginalsImportCard() {
   )
 }
 
+function LastUpload({ lastUpload }: { lastUpload: OriginalsLastUpload }) {
+  if (!lastUpload) return null
+  if (lastUpload === 'failed') return <p className="text-muted-foreground">Could not load the last upload.</p>
+  return (
+    <p className="break-words">
+      Last upload: <PhtDateTime value={lastUpload.at} preset="medium" /> by {lastUpload.by ?? 'an unknown user'},{' '}
+      {plural(lastUpload.marked, 'original')} marked received.
+    </p>
+  )
+}
+
+/** Opens in a new tab: the preview lives only in this one. No prefetch, a list can hold 200 of these. */
+function GuardLink({ employeeId, children }: { employeeId: string; children: React.ReactNode }) {
+  return (
+    <Link
+      href={documentsPath(employeeId)}
+      prefetch={false}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={cn(TAP_MD, 'inline-flex items-center gap-1 text-link underline')}
+    >
+      <span>{children}</span>
+      <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <span className="sr-only">(opens in a new tab)</span>
+    </Link>
+  )
+}
+
+/** Who the sheet row is about, linked to the app's guard under that code. When the names differ (a reused code on a departed guard's row too), both are shown and the link is on the app's. */
+function SkippedGuard({ s }: { s: OriginalsSkipped }) {
+  const code = s.guardCode || 'No code'
+  if (s.reason === 'name_differs' || (s.employeeId && !sameName(s.name, s.appName))) {
+    return (
+      <>
+        <span className="font-medium">{code}</span> · Name in the sheet: <span className="font-medium">{s.name || 'blank'}</span> · Name in the app:{' '}
+        {s.employeeId
+          ? <GuardLink employeeId={s.employeeId}>{s.appName || 'blank'}</GuardLink>
+          : <span className="font-medium">{s.appName || 'blank'}</span>}
+      </>
+    )
+  }
+  const label = <span className="font-medium">{code} {s.name}</span>
+  return s.employeeId ? <GuardLink employeeId={s.employeeId}>{label}</GuardLink> : label
+}
+
 function PlanTable({ plan }: { plan: OriginalsPlan }) {
   return (
     <div className="overflow-x-auto">
@@ -357,7 +417,7 @@ function SkippedList({ skipped }: { skipped: OriginalsSkipped[] }) {
             <ul className="space-y-1 pb-3">
               {rows.slice(0, SHOWN_PER_REASON).map((s, i) => (
                 <li key={i} className="break-words">
-                  <span className="font-medium">{s.guardCode || 'No code'} {s.name}</span> · {DOC201_DOC_SHORT_LABELS[s.docKey]} · sheet expiry{' '}
+                  <SkippedGuard s={s} /> · sheet row {s.rowNo} · {DOC201_DOC_SHORT_LABELS[s.docKey]} · sheet expiry{' '}
                   <Day ymd={s.sheetExpiry} /> · app expiry <Day ymd={s.appExpiry} /> · passed <Day ymd={s.passed} />
                 </li>
               ))}

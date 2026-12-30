@@ -67,4 +67,19 @@ describe('OriginalsImportCard', () => {
     expect(sent(2)).toEqual(toMark.slice(200).map((i) => i.employeeId))
     expect(screen.getByText('Marked received: 250')).toBeTruthy()
   })
+
+  it('a departed guard\'s row whose code now belongs to another person links that person\'s name, not the sheet\'s', async () => {
+    const row = {
+      docKey: 'nbi_clearance', guardCode: 'G-7', name: 'Alpha, Former', employeeId: 'e7', appName: 'Bravo, Current', rowNo: 12,
+      sheetExpiry: null, appExpiry: null, passed: null,
+    }
+    h.preview.mockResolvedValue({ ok: true, data: { toMark: [], already: [], skipped: [{ ...row, reason: 'left_in_sheet' }, { ...row, reason: 'left_in_app' }] } })
+    render(<OriginalsImportCard />)
+    const file = Object.assign(new File(['x'], 'tracker.xlsx'), { arrayBuffer: async () => new ArrayBuffer(1) })
+    fireEvent.change(screen.getByLabelText('Tracker sheet (.xlsx)'), { target: { files: [file] } })
+    await screen.findByText('Skipped: 2')
+    const links = Array.from(document.querySelectorAll('a[target="_blank"]'))
+    expect(links.map((a) => a.textContent)).toEqual(Array(2).fill('Bravo, Current(opens in a new tab)'))
+    expect(screen.getAllByText('Alpha, Former')).toHaveLength(2)
+  })
 })

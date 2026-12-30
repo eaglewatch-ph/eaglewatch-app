@@ -15,6 +15,7 @@ import RecertExpiryView from './training/RecertExpiryView'
 import OverviewTab from './overview/OverviewTab'
 import RenewalsTab from './renewals/RenewalsTab'
 import OldScansPanel from '@/components/doc201/OldScansPanel'
+import HandedInPapersForm from '@/components/doc201/HandedInPapersForm'
 import { countPendingSubmissions } from './renewals/queries'
 import { resolveExpiringFilesTab } from './tabs'
 import { exportColumns, exportFilename } from './export-loader'
@@ -68,8 +69,13 @@ export default async function Page({
   const accessPromise = getAdminAccess()
   const resolvedAccess = await accessPromise
   const canViewOldScansTab = canViewOldScans(resolvedAccess)
+  const canEditDeployment = canEditSection(resolvedAccess, 'deployment')
+  // Mirrors requireDocumentEdit (lib/admin-rbac/document-edit.ts): every document write is allowed to Deployment edit OR Human Resources edit.
+  const canEditDocuments = canEditDeployment || canEditSection(resolvedAccess, 'human-resources')
+  // ?tab=receive needs both, as its server actions do (lib/doc201/originals-actions.ts gateOriginals). UX only: each action authorizes itself.
+  const canReceive = canEditDeployment && canEditDocuments
   // Same for ?tab=training without Training access: resolve the fallback here so the Overview slot below is built (the client shows Overview).
-  const tab = resolveExpiringFilesTab(sp, { canViewOldScans: canViewOldScansTab, canViewTraining: canViewSection(resolvedAccess, 'training') })
+  const tab = resolveExpiringFilesTab(sp, { canViewOldScans: canViewOldScansTab, canViewTraining: canViewSection(resolvedAccess, 'training'), canReceive })
   // Cross-tab guard filter, honouring the legacy ?remp= alias. Resolved once
   // here so every tab slot below scopes identically.
   const guardId = resolveGuardParam(sp)
@@ -83,6 +89,7 @@ export default async function Page({
   const isRecordsTab = tab === 'records'
   const isRenewalsTab = tab === 'renewals'
   const isOldScansTab = tab === 'old-scans'
+  const isReceiveTab = tab === 'receive'
   // ?copy= (hard / soft copy status) is not a column of the records view: the cohort comes from the projection RPC and the matching view
   // rows are paged in memory (records-copy.ts); without it the DB pages as before.
   const copyFilter = resolveCopyParam(sp)
@@ -118,7 +125,7 @@ export default async function Page({
       // without training access — honors "always optimize loading".
       // The Training tab is NOT missing-tab so this runs there too — its counts
       // drive the "Expiring training" tab badge.
-      if (isMissingTab || isOldScansTab || !canViewSection(a, 'training')) return null
+      if (isMissingTab || isOldScansTab || isReceiveTab || !canViewSection(a, 'training')) return null
       const counts = await countRecertsDue({ detachmentId: trainingDetachment ?? null, employeeId: trainingEmployee, audience: trainingAudience })
       return {
         overdue: counts.overdue,
@@ -150,9 +157,6 @@ export default async function Page({
       : Promise.resolve(null),
   ])
   const canViewTraining = canViewSection(access, 'training')
-  const canEditDeployment = canEditSection(access, 'deployment')
-  // Mirrors requireDocumentEdit (lib/admin-rbac/document-edit.ts): every document write is allowed to Deployment edit OR Human Resources edit.
-  const canEditDocuments = canEditDeployment || canEditSection(access, 'human-resources')
   // The training tab only actually renders (and skips the doc fetch) when the
   // viewer has training access. A non-training viewer who lands on ?tab=training
   // (stale link / manual URL) is redirected client-side to Overview now, not the
@@ -189,7 +193,7 @@ export default async function Page({
 
   // Same gate as inside the promise, known now: no promise (and so no skeleton) for
   // viewers who will never get a count.
-  const recertSummary = !isMissingTab && !isOldScansTab && canViewTraining ? recertSummaryPromise : null
+  const recertSummary = !isMissingTab && !isOldScansTab && !isReceiveTab && canViewTraining ? recertSummaryPromise : null
 
   // The view does not carry the version token: read the page's records' generations in the same request (the edit dialog's CAS key).
   const generations = await loadRecordGenerations(supabase, ((data ?? []) as any[]).map((r) => r.id as string))
@@ -288,6 +292,13 @@ export default async function Page({
         renewalsPendingCount={renewalsPendingCount}
         oldScansSlot={isOldScansTab ? <OldScansPanel headingLevel="h2" /> : undefined}
         canViewOldScans={canViewOldScansTab}
+        receiveSlot={isReceiveTab ? (
+          <div className="max-w-2xl space-y-3">
+            <p className="text-sm text-muted-foreground">Record the original 201 papers a guard has handed in.</p>
+            <HandedInPapersForm today={today} />
+          </div>
+        ) : undefined}
+        canReceive={canReceive}
       />
     </div>
   )

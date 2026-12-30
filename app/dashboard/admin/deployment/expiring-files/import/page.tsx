@@ -6,6 +6,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import Doc201ImportClient from './Doc201ImportClient'
 import OriginalsImportCard from '@/components/doc201/OriginalsImportCard'
 import { getRequestNow } from '@/lib/datetime/request-now'
+import { loadOriginalsLastUpload } from '@/lib/doc201/originals-last-upload'
 import { loadUnfinishedDoc201Imports, unfinishedAgeLabel } from './unfinished'
 
 export const metadata = { title: '201 Files Audit — Import' }
@@ -24,7 +25,8 @@ export default async function Doc201ImportPage() {
 
   // Batches whose save stopped halfway (a timeout mid-commit): without this the
   // page had no way back to them once the tab was closed.
-  const loaded = await loadUnfinishedDoc201Imports(createAdminClient())
+  const admin = createAdminClient()
+  const [loaded, lastUpload] = await Promise.all([loadUnfinishedDoc201Imports(admin), loadOriginalsLastUpload(admin)])
   // Age is computed here, from the request's one clock, and passed down as text.
   const nowMs = getRequestNow()
   const unfinished = loaded.map((it) => ({ ...it, ageLabel: unfinishedAgeLabel(it.startedAt, nowMs) }))
@@ -32,7 +34,7 @@ export default async function Doc201ImportPage() {
   return (
     <div className="mx-auto max-w-4xl space-y-6 p-4 sm:p-6 md:space-y-8">
       <Doc201ImportClient unfinished={unfinished} />
-      <OriginalsImportCard />
+      <OriginalsImportCard lastUpload={lastUpload} />
     </div>
   )
 }

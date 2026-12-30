@@ -1,21 +1,28 @@
 'use server'
 
-// Server actions of the "Originals received" upload (the second card of the 201 import page). The sheet is read in the
-// browser; only guard code, name, dates, flags and the documents to verify arrive here. No database function of its own: every receipt goes through
+// Server actions of received originals: the "Originals received" upload (the second card of the 201 import page) and the
+// "Receive originals" screen (one guard, several papers at once). Upload: the sheet is read in the browser; only guard code,
+// name, dates, flags and the documents to verify arrive here. No database function of its own: every receipt goes through
 // doc201_record_hard_copy, the writer behind the one-by-one "hard copy received" button, so its lock, generation
 // compare-and-swap and date checks all apply.
 
 import * as Sentry from '@sentry/nextjs'
+import { revalidatePath } from 'next/cache'
 import { requireDocumentEdit } from '@/lib/admin-rbac/document-edit'
 import { requireAdminSectionEdit } from '@/lib/admin-rbac/require'
 import { gate, rateLimitError } from '@/lib/rate-limit/wrap'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { createClient } from '@/lib/supabase/server'
+import { loadCopyStatus } from '@/lib/doc201/copy-status'
+import { recordHardCopyAs } from '@/lib/doc201/record-hard-copy'
+import { toReceivePapers, type ReceivePaper } from '@/lib/doc201/receive-papers'
+import type { RecordHardCopyInput } from '@/lib/doc201/copy-actions'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { logAuditEvent } from '@/lib/audit-log'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { isIsoDate } from '@/lib/store-shifts/date-range'
 import { UUID_RE } from '@/lib/doc201/copy-messages'
-import { revalidateDoc201CopyPagesBulk } from '@/lib/doc201/revalidate-pages'
+import { revalidateDoc201CopyPages, revalidateDoc201CopyPagesBulk } from '@/lib/doc201/revalidate-pages'
 import { planOriginals, type OriginalsPlan, type OriginalsToMark } from '@/lib/doc201/originals-plan'
 import {
   ORIGINALS_CODE_MAX,
@@ -30,9 +37,11 @@ import {
 const MAX_ROWS = 5000
 const MAX_CHUNK = 200
 const IN_FLIGHT = 8
+const MAX_PAPERS = 30
 const NOTE = "From HR's 201 tracker sheet"
 
 const PREVIEW_FAILED = 'Could not check the sheet against the app — try again. Nothing was saved.'
+const PAPERS_FAILED = "Could not load this guard's papers — try again."
 
 export type OriginalsItem = Pick<OriginalsToMark, 'employeeId' | 'docKey' | 'generation' | 'receivedOn' | 'expiry'>
 export type OriginalsOutcome = 'marked' | 'already_or_changed' | 'refused' | 'failed'
@@ -41,7 +50,7 @@ export type OriginalsOutcome = 'marked' | 'already_or_changed' | 'refused' | 'fa
 async function gateOriginals(): Promise<{ ok: true; userId: string } | { ok: false; error: string }> {
   const documents = await requireDocumentEdit()
   if (!documents.ok) return documents
-  const page = await requireAdminSectionEdit('deployment', 'upload received originals')
+  const page = await requireAdminSectionEdit('deployment', 'record received originals')
   if (!page.ok) return { ok: false, error: page.error }
   const userId = documents.userId
   const limit = await gate('default_server_action', `user:${userId}`, { userId, resourceType: 'doc201_hard_copy_receipts' })
@@ -188,5 +197,60 @@ export async function finishOriginalsImport(input: { importId: string }): Promis
   if (!gateRes.ok) return { error: gateRes.error }
   if (!isUuid(input?.importId)) return { error: 'The upload is not valid — upload the sheet again.' }
   revalidateDoc201CopyPagesBulk()
+  // The card's own page too: its "Last upload" line, in the same repaint.
+  revalidatePath('/dashboard/admin/deployment/expiring-files/import')
   return { ok: true, data: null }
+}
+
+/** One guard's papers for the "Receive originals" screen. Read as the caller (RLS), like the profile's copy card. */
+export async function loadReceivePapers(input: { employeeId: string }): Promise<{ ok: true; data: { papers: ReceivePaper[] } } | { error: string }> {
+  const gateRes = await gateOriginals()
+  if (!gateRes.ok) return { error: gateRes.error }
+  const employeeId = input?.employeeId
+  if (!isUuid(employeeId)) return { error: 'Guard is required.' }
+  try {
+    const today = getRequestTodayPHT()
+    const rows = await loadCopyStatus(await createClient(), { today, employeeIds: [employeeId], limit: 100, wholeFile: true })
+    const submittedAt: Record<string, string | null> = {}
+    const submissionIds = rows.map((r) => r.submission_id).filter((x): x is string => !!x)
+    if (submissionIds.length) {
+      const { data, error } = await (createAdminClient() as any).from('doc201_renewal_submissions').select('id, submitted_at').in('id', submissionIds)
+      if (error) throw error
+      for (const s of data ?? []) submittedAt[s.id] = s.submitted_at
+    }
+    return { ok: true, data: { papers: toReceivePapers(rows, submittedAt, today) } }
+  } catch (err) {
+    console.error('[doc201 originals] papers read failed', err instanceof Error ? err : undefined)
+    Sentry.addBreadcrumb({ category: 'action.rejected', message: 'doc201-receive:load', level: 'error' })
+    return { error: PAPERS_FAILED }
+  }
+}
+
+export type HardCopyItem = Pick<RecordHardCopyInput, 'docKey' | 'expectedGeneration' | 'forSubmissionId' | 'expectedReceiptId'>
+export type HardCopyItemResult = { docKey: string; error: string | null; uncertain?: true }
+
+/** Several papers of one guard, received the same day: each is recorded on its own, so a refusal does not lose the others. */
+export async function recordHardCopies(input: {
+  employeeId: string
+  receivedOn: string
+  note?: string | null
+  items: HardCopyItem[]
+}): Promise<{ ok: true; data: { results: HardCopyItemResult[] } } | { error: string }> {
+  const gateRes = await gateOriginals()
+  if (!gateRes.ok) return { error: gateRes.error }
+  const { employeeId, receivedOn, note, items } = input ?? {}
+  const valid = isUuid(employeeId) && Array.isArray(items) && items.length > 0 && items.length <= MAX_PAPERS
+    && items.every((i) => typeof i?.docKey === 'string') && new Set(items.map((i) => i.docKey)).size === items.length
+  if (!valid) return { error: 'The list to save is not valid — pick the guard again.' }
+
+  const results: HardCopyItemResult[] = []
+  for (const { docKey, expectedGeneration, forSubmissionId, expectedReceiptId } of items) {
+    const res = await recordHardCopyAs(gateRes.userId, {
+      employeeId, docKey, action: 'received', receivedOn, note, expectedGeneration, forSubmissionId, expectedReceiptId,
+    })
+    results.push('ok' in res ? { docKey, error: null } : { docKey, error: res.error, ...(res.uncertain ? { uncertain: true as const } : {}) })
+  }
+  // Once for the whole step (h21); also when a save may have landed without an answer.
+  if (results.some((r) => r.error === null || r.uncertain)) revalidateDoc201CopyPages(employeeId)
+  return { ok: true, data: { results } }
 }

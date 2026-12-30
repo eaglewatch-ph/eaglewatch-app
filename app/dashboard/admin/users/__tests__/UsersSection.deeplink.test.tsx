@@ -291,6 +291,18 @@ describe('UsersSection possible-match employee details', () => {
   })
 })
 
+describe('UsersSection repeat jump to the same account', () => {
+  // Failure caught: a second tap on the same search result does nothing after the admin paged away.
+  it('returns to the row\'s page when the same hash is asked for again', async () => {
+    window.location.hash = '#linked-accounts/u12'
+    render(ui(makeRows()))
+    fireEvent.click(screen.getByRole('button', { name: /prev/i }))
+    expect(document.querySelectorAll('[data-account-row="u12"]').length).toBe(0)
+    await act(async () => { window.dispatchEvent(new HashChangeEvent('hashchange')) })
+    expect(document.querySelectorAll('[data-account-row="u12"]').length).toBeGreaterThan(0)
+  })
+})
+
 describe('UsersSection failed match lookup', () => {
   // A failed possible-match read used to look identical to "nobody has this code": the admin would stop looking for the employee.
   it('shows "Matches unavailable" with Retry, not "No employee with this code", when the lookup failed', () => {

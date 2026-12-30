@@ -25,6 +25,7 @@ import { userFacingDbError } from '@/lib/supabase/user-facing-error'
 import { OWN_DTR_RECORD_REFUSED, GUARD_ID_INVALID, canonicalUuid, isOwnDtrRefusedError, ownDtrGuardIds } from '@/lib/dtr/own-record'
 import { loadDarContext } from '@/lib/dmc/dar-context'
 import { openDarConflictKeys, type DarCellRow, type DarEntriesByDet } from '@/lib/dmc/decorate-dar-blocks'
+import type { SoundoffSession } from '@/lib/dmc/dar-source'
 import { MAX_CLEAN_CONFIRM, hasUncountedTime, isCleanDtrCell } from '@/lib/dmc/clean-cell'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 
@@ -248,7 +249,7 @@ const pinRevision = (q: any, row: Record<string, unknown>) =>
   REVISION_COLUMNS.reduce((acc, col) => (row[col] === null || row[col] === undefined ? acc.is(col, null) : acc.eq(col, row[col])), q)
 
 /**
- * The compare-and-set confirm of one cell as `existing` read it, shared by the single and the clean-entries confirm. The write
+ * The compare-and-set confirm of one cell as `existing` read it (the single confirm). The write
  * lands only on the cell as it was read (#2763 R3-B2): a Day-Off that replaced it since (new post / store, status day_off) matches
  * nothing, so its replacement is never confirmed on this read. A null column is pinned with IS NULL.
  */
@@ -326,13 +327,13 @@ export async function confirmDtrEntry(
   return { ok: true }
 }
 
-/** A row as confirmCleanDtrEntries reads it: the cleanliness facts plus every column the compare-and-set write pins. */
+/** A row as confirmCleanDtrEntries reads it: the cleanliness facts plus every column the database compares before it confirms. */
 type CleanCandidate = DarCellRow & {
   id: string; guard_id: string; detachment_id: string | null; store_id: string | null; work_date: string
   is_extension: boolean; flag_type: string | null; confirmed_at: string | null
 }
 const SUPERVISOR_DMC_PATH = '/dashboard/supervisors-portal/dmc'
-/** Writes (and lock reads) in flight at once. */
+/** Database calls (and lock reads) in flight at once. */
 const CLEAN_CONFIRM_WINDOW = 6
 
 /** The entries of a well-formed request, keyed by id in canonical spelling; null for anything else. */
@@ -351,7 +352,8 @@ function cleanConfirmEntries(input: unknown): Map<string, DisplayedDtrScope> | n
 /**
  * #535: confirm the entries the supervisors' DMC showed as clean. Each one is read again and confirmed only if it is in the
  * caller's scope, not their own record, in an open period, still clean (lib/dmc/clean-cell.ts) and still the cell the screen showed;
- * the rest are counted as skipped. Every write is that one row's compare-and-set, never an update by site and date range.
+ * the rest are counted as skipped. Each write is one confirm_clean_dtr_entry call for one row, never an update by site and date
+ * range: it re-checks the row, its flag, the period and the compared sound-off under locks, in one transaction.
  */
 export async function confirmCleanDtrEntries(input: {
   entries: ({ id: string } & DisplayedDtrScope)[]
@@ -408,7 +410,10 @@ export async function confirmCleanDtrEntries(input: {
   }
 
   // Disagreements are read with the service role, so only for the sites already in scope. Unreadable = ownership unknown.
+  const cellKey = (r: CleanCandidate) => `${r.detachment_id}|${r.guard_id}|${r.work_date}`
   let conflicts = new Set<string>()
+  // The sound-off session each cell was compared with: the database refuses the confirm when it is no longer that one.
+  const sessions = new Map<string, SoundoffSession>()
   if (rows.length) {
     const dates = rows.map((r) => r.work_date).sort()
     const darCtx = await loadDarContext({
@@ -423,24 +428,36 @@ export async function confirmCleanDtrEntries(input: {
       byGuard.set(r.guard_id, byDate.set(r.work_date, r))
     }
     conflicts = openDarConflictKeys(darCtx, entriesByDet)
+    for (const list of darCtx.sessionsByDet.values()) for (const s of list) sessions.set(`${s.detachmentId}|${s.guardId}|${s.workDate}`, s)
   }
 
   const today = getRequestTodayPHT()
   const eligible = rows.filter((r) => isShownCell(r, shownById.get(r.id)!) && isCleanDtrCell({
     workDate: r.work_date, status: r.status, hours: r.hours_rendered ?? r.hours_worked, confirmed: !!r.confirmed_at,
     flagType: r.flag_type, isExtension: r.is_extension, handEdited: !!r.manually_edited_at, uncountedTime: hasUncountedTime(r),
-    darConflict: conflicts.has(`${r.detachment_id}|${r.guard_id}|${r.work_date}`), readOnly: false,
+    darConflict: conflicts.has(cellKey(r)), readOnly: false,
   }, today))
 
-  const confirmedAt = new Date().toISOString()
   const confirmed: CleanCandidate[] = []
   let writeError = null as string | null
   for (let i = 0; i < eligible.length && !writeError; i += CLEAN_CONFIRM_WINDOW) {
     await Promise.all(eligible.slice(i, i + CLEAN_CONFIRM_WINDOW).map(async (row) => {
-      const { data, error: updateError } = await retryWrite(
-        async () => await buildConfirmUpdate(supabase, row.id, row, user.id, confirmedAt), 'dtr-confirm-clean')
-      if (updateError) writeError = singleWriteErrorText(updateError)
-      else if (data?.length) confirmed.push(row) // no row matched = it changed since the read: skipped
+      const session = sessions.get(cellKey(row))
+      const { data, error: rpcError } = await retryWrite(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        async () => await (createAdminClient() as any).rpc('confirm_clean_dtr_entry', {
+          p_entry_id: row.id,
+          p_actor: user.id,
+          p_expected: {
+            detachment_id: row.detachment_id, store_id: row.store_id, status: row.status, time_in: row.time_in, time_out: row.time_out,
+            hours_rendered: row.hours_rendered, hours_worked: row.hours_worked, updated_at: row.updated_at,
+          },
+          p_session: session
+            ? { start_at: session.startAt, end_at: session.endAt, is_day_off: session.isDayOff, hours: session.hours }
+            : null,
+        }), 'dtr-confirm-clean')
+      if (rpcError) writeError = singleWriteErrorText(rpcError)
+      else if (data === 'confirmed') confirmed.push(row) // 'changed' / 'closed': skipped
     }))
   }
 

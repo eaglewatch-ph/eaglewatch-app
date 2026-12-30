@@ -286,12 +286,14 @@ describe('confirmCleanDtrEntries', () => {
   })
   type Row = ReturnType<typeof candidate>
   const darClear = () => ({ ownedByDet: new Map(), ownsFromByDet: new Map(), sessionsByDet: new Map(), resolutionsByKey: new Map(), error: null })
-  function arrange(rows: Row[], over: { update?: (id: string) => object; period?: (date: string) => object } = {}) {
+  type Sent = { p_entry_id: string; p_actor: string; p_expected: Record<string, unknown>; p_session: Record<string, unknown> | null }
+  // The write is one database function per entry (confirm_clean_dtr_entry); its own checks are proven in scripts/sql-arms.
+  function arrange(rows: Row[], over: { rpc?: (id: string) => object | undefined; period?: (date: string) => object } = {}) {
     fake = fakeSupabase({ tables: {
-      dtr_entries: { select: { data: rows }, update: (filters) => over.update?.(String(filters.find((f) => f[1] === 'id')![2])) ?? { data: [{ id: 'x' }], error: null } },
+      dtr_entries: { select: { data: rows } },
       detachments: { select: { data: { id: 'd1', batch_id: 'b1' } } },
       payroll_periods: { select: (filters) => over.period?.(String(filters.find((f) => f[1] === 'start_date')![2])) ?? { data: null } },
-    } })
+    }, rpc: { confirm_clean_dtr_entry: (args) => over.rpc?.((args as Sent).p_entry_id) ?? { data: 'confirmed', error: null } } })
   }
   // The request as the grid sends it: the facts each cell showed (by default, the row as it is now).
   const shownOf = (r: Row) => ({
@@ -299,7 +301,8 @@ describe('confirmCleanDtrEntries', () => {
     hours: r.hours_rendered ?? r.hours_worked, editedAt: r.manually_edited_at, rev: dtrRowRevision(UPDATED),
   })
   const run = (rows: Row[]) => confirmCleanDtrEntries({ entries: rows.map(shownOf), path: PATH })
-  const written = () => writes().map((w) => w.filters.find((f) => f[1] === 'id')![2])
+  const sent = () => fake.rpcCalls.filter((c) => c.fn === 'confirm_clean_dtr_entry').map((c) => c.args as Sent)
+  const written = () => sent().map((a) => a.p_entry_id)
 
   beforeEach(() => {
     ownIds.current = []
@@ -307,12 +310,16 @@ describe('confirmCleanDtrEntries', () => {
     loadDarContext.mockResolvedValue(darClear())
   })
 
-  // Failure: the button does nothing, or writes without the pins that stop it confirming a changed cell.
-  it('confirms a clean row, pinned like the single confirm', async () => {
+  // Failure: the button does nothing, or the database is not told what was read, so it cannot refuse a changed cell.
+  it('confirms a clean row, sending the values it read', async () => {
     const rows = [candidate(1)]
     arrange(rows)
     expect(await run(rows)).toEqual({ ok: true, data: { confirmed: 1, skipped: 0 } })
-    expect(writes()[0].filters).toEqual(expect.arrayContaining([['eq', 'id', uid(1)], ['is', 'confirmed_at', null], ['eq', 'updated_at', UPDATED], ['eq', 'hours_rendered', 8]]))
+    expect(sent()).toEqual([{
+      p_entry_id: uid(1), p_actor: 'sa-1', p_session: null,
+      p_expected: { detachment_id: 'd1', store_id: 's1', status: 'present', time_in: '2026-09-22T00:00:00+00:00', time_out: null, hours_rendered: 8, hours_worked: 8, updated_at: UPDATED },
+    }])
+    expect(writes()).toHaveLength(0)
   })
 
   // Failure: another supervisor corrects the entry after the dialog opened (editDtrEntry leaves updated_at alone) and the press confirms the correction unseen.
@@ -351,7 +358,7 @@ describe('confirmCleanDtrEntries', () => {
     expect(written()).toEqual([uid(1)])
     arrange([rows[1]], { period: () => locked })
     expect(await run([rows[1]])).toEqual({ error: text })
-    expect(writes()).toHaveLength(0)
+    expect(sent()).toHaveLength(0)
   })
 
   // Failure: a cell whose DAR and sound-off disagree gets confirmed without anyone choosing which hours are right.
@@ -373,13 +380,37 @@ describe('confirmCleanDtrEntries', () => {
     const rows = [candidate(1)]
     arrange(rows)
     expect(await run(rows)).toEqual({ error: "Couldn't check the DAR comparison — try again." })
-    expect(writes()).toHaveLength(0)
+    expect(sent()).toHaveLength(0)
   })
 
-  // Failure: a row someone else changed between the read and the write is reported as confirmed.
-  it('counts a lost race as skipped', async () => {
+  // Failure: an entry the database would not confirm (moved, flagged, or its period closed in the meantime) is reported as confirmed.
+  it.each(['changed', 'closed'])('counts an entry the database answers "%s" for as skipped', async (answer) => {
     const rows = [candidate(1), candidate(2)]
-    arrange(rows, { update: (id) => (id === uid(2) ? { data: [], error: null } : { data: [{ id }], error: null }) })
+    arrange(rows, { rpc: (id) => (id === uid(2) ? { data: answer, error: null } : undefined) })
     expect(await run(rows)).toEqual({ ok: true, data: { confirmed: 1, skipped: 1 } })
+  })
+
+  // Failure: a refused or failed write reads as a success.
+  it('says a save failed, and how many landed first', async () => {
+    const rows = [candidate(1), candidate(2)]
+    arrange(rows, { rpc: (id) => (id === uid(2) ? { data: null, error: { code: '42501', message: 'dtr_own_record_refused' } } : undefined) })
+    const res = await run(rows)
+    expect(res).toEqual({ error: expect.stringMatching(/^Confirmed 1, then a save failed\. /) })
+  })
+
+  // Failure: the database is given another sound-off than the one compared (or none), so a sound-off restored in between is not seen.
+  it('sends the sound-off session each cell was compared with', async () => {
+    const rows = [candidate(1, { source: 'dar' }), candidate(2, { source: 'dar' })]
+    loadDarContext.mockResolvedValue({
+      ...darClear(),
+      ownedByDet: new Map([['d1', new Set(['2026-09-22'])]]),
+      sessionsByDet: new Map([['d1', [{ guardId: uid(101), workDate: '2026-09-22', detachmentId: 'd1', startAt: '2026-09-22T00:00:00+00:00', endAt: null, hours: 8, isDayOff: false, darClaims: 1 }]]]),
+    })
+    arrange(rows)
+    expect(await run(rows)).toEqual({ ok: true, data: { confirmed: 2, skipped: 0 } })
+    expect(Object.fromEntries(sent().map((c) => [c.p_entry_id, c.p_session]))).toEqual({
+      [uid(1)]: { start_at: '2026-09-22T00:00:00+00:00', end_at: null, is_day_off: false, hours: 8 },
+      [uid(2)]: null,
+    })
   })
 })

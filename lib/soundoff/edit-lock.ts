@@ -5,9 +5,9 @@
 //   • an End belongs to the PHT date of the latest live Start STRICTLY before it
 //     that no live End closes — an End strictly after that Start and strictly
 //     before this one (SQL `soundoff_work_date`) — else its own PHT date (an
-//     orphan End). "Strictly" matters: a Start and an End at the SAME instant (the
-//     backfill stamps both at PHT noon) do not pair, so the Start stays open for
-//     the guard's next End.
+//     orphan End). "Strictly" matters: a Start and an End at the SAME instant (older
+//     staff backfills stamped both at PHT noon) do not pair, so the Start stays open
+//     for the guard's next End.
 // A lock check keyed on `String(submitted_at).slice(0, 10)` therefore tests the
 // wrong payroll period for 00:00–07:59 PHT sound-offs and for cross-midnight ends.
 //
@@ -73,7 +73,7 @@ export const isoFromMicros = (us: number): string => {
   return new Date(ms).toISOString().replace(/\.(\d{3})Z$/, `.$1${sub}Z`)
 }
 
-// Rows tie on submitted_at (a backfill stamps a Start and an End at the same noon): the id breaks the tie, in the loader AND in the
+// Rows tie on submitted_at (older backfills stamped a Start and an End at the same noon): the id breaks the tie, in the loader AND in the
 // SQL pin (guard_soundoff_pin_check), so the "latest row before the window" is the same row on both sides.
 const byMicrosThenId = (a: StartEndRow, b: StartEndRow): number =>
   ((parseMicros(a.submitted_at) ?? 0) - (parseMicros(b.submitted_at) ?? 0)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
@@ -137,6 +137,38 @@ export async function loadGuardStartEndRows(
   } catch {
     return null
   }
+}
+
+const SECOND_US = 1_000_000
+const MINUTE_US = 60 * SECOND_US
+
+/** The `submitted_at` of an End that staff file after the fact for `workDate`: PHT noon, unless the guard's latest Start of that date is at
+ *  or after noon and still open. Noon is BEFORE a night Start, so an End there would not close it and the duty would stay open. It then
+ *  lands at Start + hours (the DTR's time_out / hours_worked stay true), at least a minute after the Start (hours may be 0) and before the
+ *  guard's next Start. `rows`: loadGuardStartEndRows centred on the NEXT day, so the window covers a 48-hour End. */
+export function backfillEndStamp(rows: StartEndRow[], workDate: string, hours: number): string {
+  const noon = `${workDate}T12:00:00+08:00`
+  const noonUs = parseMicros(noon)
+  if (noonUs === null) return noon
+  let startUs: number | null = null
+  for (const r of rows) {
+    const us = r.type === 'start' ? parseMicros(r.submitted_at) : null
+    if (us !== null && us >= noonUs && phtDateOf(r.submitted_at) === workDate && (startUs === null || us > startUs)) startUs = us
+  }
+  if (startUs === null) return noon
+  let nextStartUs = Infinity
+  for (const r of rows) {
+    const us = r.type === 'start' ? parseMicros(r.submitted_at) : null
+    if (us !== null && us > startUs && us < nextStartUs) nextStartUs = us
+  }
+  const closed = rows.some((r) => {
+    const us = r.type === 'end' ? parseMicros(r.submitted_at) : null
+    return us !== null && us > startUs && us <= nextStartUs
+  })
+  if (closed) return noon
+  const workedUs = Math.max(Math.round(hours * 3600 * SECOND_US), MINUTE_US)
+  const stampUs = Math.min(startUs + workedUs, nextStartUs - SECOND_US)
+  return stampUs > startUs ? isoFromMicros(stampUs) : noon
 }
 
 /** The target's anchor, exactly as SQL soundoff_work_date: for an End, the latest

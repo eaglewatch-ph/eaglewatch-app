@@ -1,6 +1,6 @@
 'use client'
 
-// "7th-Day Approvals" (issue #393): both clients' cases by status and by Security Assistant, with bulk approve. The server sends the whole lists,
+// "7th-Day Approvals" (issue #393): both clients' cases by status and by Security Assistant, with bulk approve and return. The server sends the whole lists,
 // so the SA, client, guard and view filters run here and are only mirrored into the URL; the month is read by the server. Everything about
 // Waiting comes from the approval list, every other status from the overview read: no number mixes the two.
 import { useId, useMemo, useState } from 'react'
@@ -30,6 +30,7 @@ import { HistoryDrawer } from './HistoryDrawer'
 import { ApprovalCaseRow, type ApprovalCaseRowProps } from './approvals/ApprovalCaseRow'
 import { BulkApproveDialog } from './approvals/BulkApproveDialog'
 import { BulkBar, BulkOutcomeNotice } from './approvals/BulkBar'
+import { BulkReturnDialog } from './approvals/BulkReturnDialog'
 import { OverviewCaseList } from './approvals/OverviewCaseList'
 import { SaTable } from './approvals/SaTable'
 import { StatusTotals } from './approvals/StatusTotals'
@@ -305,11 +306,12 @@ export default function SevenDayApprovals({ viewerId, rights, list, loadError, l
       {(bulk.outcome || bulk.selection.length > 0) && (
         <div className="sticky bottom-2 z-20 space-y-2">
           {bulk.outcome && <BulkOutcomeNotice outcome={bulk.outcome} listed={listed} onDismiss={bulk.dismissOutcome} />}
-          {bulk.selection.length > 0 && <BulkBar selection={bulk.selection} onApprove={bulk.open} onClear={bulk.clear} />}
+          {bulk.selection.length > 0 && <BulkBar selection={bulk.selection} onApprove={() => bulk.open('approve')} onReturn={() => bulk.open('return')} onClear={bulk.clear} />}
         </div>
       )}
 
-      {bulk.frozen && <BulkApproveDialog items={bulk.frozen} running={bulk.running} changed={bulk.changed} onConfirm={bulk.run} onClose={bulk.close} />}
+      {bulk.frozen?.action === 'approve' && <BulkApproveDialog items={bulk.frozen.items} running={bulk.running} changed={bulk.changed} onConfirm={bulk.run} onClose={bulk.close} />}
+      {bulk.frozen?.action === 'return' && <BulkReturnDialog items={bulk.frozen.items} note={bulk.note} setNote={bulk.setNote} running={bulk.running} changed={bulk.changed} error={bulk.frozen.error} onConfirm={bulk.run} onClose={bulk.close} />}
       {decide && <DecideDialog target={decide.target} outcome={decide.outcome} onClose={() => setDecide(null)} onDone={onDone} />}
       {history && <HistoryDrawer group={history} legacy={legacy} legacyLoadFailed={legacyLoadFailed} onClose={() => setHistory(null)} />}
     </div>

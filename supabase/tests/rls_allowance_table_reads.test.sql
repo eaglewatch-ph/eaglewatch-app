@@ -6,7 +6,7 @@
 --   main detachment and on its sub. Every rule requires an active account.
 -- TWIN RULE: every DENY sits next to an ALLOW that differs in exactly one fact (link kind, owner of the row, role, status).
 -- Users: 1 supervisor A (user_id) · 2 supervisor B (ONLY linked_user_ids) · 3 INACTIVE supervisor C · 4 guard · 5 SA
---        6 super_admin · 7 department_manager · 8 admin · 9 INACTIVE admin
+--        6 super_admin · 7 department_manager · 8 admin · 9 INACTIVE admin (6 and 7 also hold admin: profiles_elevated_implies_admin)
 -- Detachments: 1 main, 2 its sub. Employees 1-3 = supervisors A, B, C.
 -- Rows: allowance A on main and sub, B on main, C on main · profiles A, B, C · one signatory · history A, B.
 -- pg_temp.seen() = fixture rows visible to the caller, "allowance/profiles/signatories/history".
@@ -38,8 +38,8 @@ update public.profiles set roles = array['supervisor'],         status = 'active
 update public.profiles set roles = array['supervisor'],         status = 'inactive' where id = pg_temp.u(3);
 update public.profiles set roles = array['guard'],              status = 'active'   where id = pg_temp.u(4);
 update public.profiles set roles = array['sa'],                 status = 'active'   where id = pg_temp.u(5);
-update public.profiles set roles = array['super_admin'],        status = 'active'   where id = pg_temp.u(6);
-update public.profiles set roles = array['department_manager'], status = 'active'   where id = pg_temp.u(7);
+update public.profiles set roles = array['super_admin','admin'], status = 'active'   where id = pg_temp.u(6);
+update public.profiles set roles = array['department_manager','admin'], status = 'active' where id = pg_temp.u(7);
 update public.profiles set roles = array['admin'],              status = 'active'   where id = pg_temp.u(8);
 update public.profiles set roles = array['admin'],              status = 'inactive' where id = pg_temp.u(9);
 

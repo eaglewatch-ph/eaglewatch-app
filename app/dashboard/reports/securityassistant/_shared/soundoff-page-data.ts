@@ -13,10 +13,9 @@ import {
 import type { IdofEntry } from '@/types/master-lists'
 import { DETACHMENT_ACTIVE_STATUSES } from '@/lib/detachment-statuses'
 import { isServedOn, loadClosedPeriods } from '@/lib/detachments/served-on'
-import { pickGuardDutyStates } from '@/lib/soundoff/duty-state'
 import { buildShiftBoard, unsettledGuards, type BoardRow, type BoardStore, type ShiftStatus, type ShiftView, type Unchecked } from '@/lib/soundoff/shift-board'
 import { addDaysPHT, isNoonPhtAnchor, phtDateOf } from '@/lib/datetime/pht'
-import { countCoverage, type Viewing } from './shift-coverage'
+import { cardDuties, countCoverage, type Viewing } from './shift-coverage'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 import { employeeForUser } from '@/lib/employees/employee-for-user'
 import { getRequestNow, getRequestTodayPHT } from '@/lib/datetime/request-now'
@@ -71,7 +70,8 @@ export type RequiredBreakdown = {
   sourceLines: IdofSourceLine[]
 }
 
-export type OnDutyGuard = { name: string; startTime: string; shift: string }
+/** A name on the phone card; startTime null = not known (no Start, or staff filed it at the noon date stamp). */
+export type OnDutyGuard = { name: string; startTime: string | null; shift: string }
 
 export type DetachmentStatus = {
   id: string; name: string
@@ -562,7 +562,7 @@ export async function buildSoundoffPageData(
   const isServedHere = (id: string) => servedIds.has(id)
 
   const allSoundoffs: SORow[] = soundoffsData
-  // The unmatched notice, the day-off list and the on-duty names keep to the viewed date.
+  // The unmatched notice and the day-off panel keep to the viewed date.
   const dayRows = allSoundoffs.filter((r) => phtDateOf(r.submitted_at) === dateStr)
 
   const requiredOn = (d: DetRow, date: string) => {
@@ -711,19 +711,6 @@ export async function buildSoundoffPageData(
     else slot.ds++
   }
 
-  // A worked shift wins over a day_off: a guard who filed a start is on duty,
-  // even if a stray day_off was filed later the same day. Keeps the on-duty
-  // tally in sync with the "Completed" shift pill (and with the DTR rule).
-  const guardLatest = pickGuardDutyStates(dayRows)
-
-  const onDutyByDet = new Map<string, OnDutyGuard[]>()
-  for (const [, latest] of guardLatest) {
-    if (latest.type !== 'start') continue
-    const list = onDutyByDet.get(latest.detachment_id) ?? []
-    list.push({ name: latest.employees?.full_name ?? 'Unknown', startTime: latest.submitted_at, shift: latest.shift })
-    onDutyByDet.set(latest.detachment_id, list)
-  }
-
   const rowById = new Map(allSoundoffs.map((r) => [r.id, r]))
   const soundoffsByDet = new Map<string, SORow[]>()
   const soundoffsByGuard = new Map<string, SORow[]>()
@@ -836,7 +823,8 @@ export async function buildSoundoffPageData(
     const nsTimeRange = nsCountAuth > 0 ? win.ns.rangeLabel : '—'
 
     const uirCounts = uirCountByDetShift.get(d.id) ?? { ds: 0, ns: 0 }
-    const onDutyHere = onDutyByDet.get(d.id) ?? []
+    const onDutyHere = cardDuties({ lastNight: shifts.lastNight, dsShift: shifts.day, nsShift: shifts.night }, viewing)
+      .map(({ shift, duty }) => ({ name: duty.guardName, startTime: duty.start?.at ?? null, shift }))
     // Guards on duty while the shift can still be worked; guards who reported once it is over.
     const dsActual = shifts.day.over ? shifts.day.reported : shifts.day.have
     const nsActual = shifts.night.over ? shifts.night.reported : shifts.night.have

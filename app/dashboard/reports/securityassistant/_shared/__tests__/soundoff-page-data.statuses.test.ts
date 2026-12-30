@@ -177,6 +177,24 @@ describe('buildSoundoffPageData — statuses follow the shift window', () => {
     expect(data.saGroups.flatMap((g) => g.guards.map((guard) => guard.guardName))).toEqual(['Guard A'])
   })
 
+  it("after midnight the phone card names last night's guard under a full badge", async () => {
+    nowIs(`${NEXT}T01:00`)
+    const sb = fake(tables([so('s1', 'start', 'NS', `${D}T18:55:00+08:00`)]))
+    const [store] = stores(await run(sb, NEXT))
+    expect(storeCoverage(store, 'today')).toMatchObject({ state: 'full' })
+    expect(store.onDutyGuards).toEqual([{ name: 'Guard A', startTime: `${D}T18:55:00+08:00`, shift: 'NS' }])
+  })
+
+  it('a guard who started and ended today is no longer named as on duty', async () => {
+    nowIs(`${D}T15:00`)
+    const sb = fake(tables([
+      so('s1', 'start', 'DS', `${D}T06:55:00+08:00`),
+      so('e1', 'end', 'DS', `${D}T13:00:00+08:00`, { hours_rendered: 6 }),
+    ], 1, 0))
+    const [store] = stores(await run(sb, D))
+    expect(store.onDutyGuards).toEqual([])
+  })
+
   it('a morning End whose Start is older than the window is not a missing Start', async () => {
     nowIs(`${NEXT}T15:20`)
     // Filed the morning of the viewed date's eve: it closes a night that began before the read window.

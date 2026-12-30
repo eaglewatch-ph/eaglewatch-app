@@ -30,7 +30,7 @@ type EditTarget = {
   end: string | null
 }
 
-type OnDutyGuard = { name: string; startTime: string; shift: string }
+type OnDutyGuard = { name: string; startTime: string | null; shift: string }
 type SoundoffSnapshot = ({
   time: string
   guardName: string
@@ -697,10 +697,10 @@ export default function DutyMonitorClient({ saSections, saGroups, dayOffTotal, t
                               <div key={i} className="flex items-center gap-2 text-sm">
                                 <span className={`w-2 h-2 rounded-full shrink-0 ${g.shift === 'DS' ? 'bg-green-500' : 'bg-indigo-500'}`} />
                                 <span className="font-medium text-gray-800">{g.name}</span>
-                                <span className="text-xs text-gray-500">{g.shift} · {filingText(g.startTime, false)}</span>
+                                <span className="text-xs text-gray-500">{g.shift}{g.startTime && ` · ${filingText(g.startTime, false)}`}</span>
                               </div>
                             )) : (
-                              <p className="text-sm text-gray-400 italic">No guards on duty.</p>
+                              <p className="text-sm text-gray-400 italic">{viewing === 'past' ? 'No guards reported.' : 'No guards on duty.'}</p>
                             )}
                             {d.dayOffGuards.length > 0 && (
                               <div className="pt-1 border-t border-gray-100">

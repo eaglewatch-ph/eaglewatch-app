@@ -120,8 +120,7 @@ export function validateProposal(live: LivePost[], items: ProposalItem[]): Valid
     }
   }
 
-  // A TEMPORARY post must carry every scheduling field explicitly — same
-  // rule the Add-post forms + createDetachmentPost enforce
+  // A TEMPORARY post must carry every scheduling field explicitly
   // (lib/detachment-posts/validate-fields.ts). The approve RPC
   // (apply_post_proposal, supabase/migrations/20260915100100_post_proposal_rpcs.sql)
   // writes ds_start/ds_end/ns_start/ns_end straight from the item (create) or

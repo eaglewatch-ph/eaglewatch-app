@@ -102,3 +102,28 @@ export function groupSoundoffsByGuardDate<T extends DmcSoundoffLike>(
   }
   return map
 }
+
+/** The admin DMC page's unfinished duties: guards whose last Start in `rows` (one detachment's) dated inside the period
+ *  has no End after it, up to the guard's next Start. That End and next Start may sit at any detachment (`anchorRows`).
+ *  Read both over `soundoffFetchWindow`, so a last-day night shift keeps its next-morning End. */
+export function countUnfinishedDuties(
+  rows: DmcAnchorRow[],
+  anchorRows: readonly DmcAnchorRow[],
+  periodStart: string,
+  periodEnd: string,
+): number {
+  const lastStart = new Map<string, number>()
+  for (const r of rows) {
+    const date = phtDateOf(r.submitted_at)
+    if (r.type !== 'start' || date < periodStart || date > periodEnd) continue
+    lastStart.set(r.guard_id, Math.max(Date.parse(r.submitted_at), lastStart.get(r.guard_id) ?? -Infinity))
+  }
+  const all = [...rows, ...anchorRows]
+  let count = 0
+  for (const [guardId, startMs] of lastStart) {
+    const later = all.filter((r) => r.guard_id === guardId && Date.parse(r.submitted_at) > startMs)
+    const nextStartMs = Math.min(...later.filter((r) => r.type === 'start').map((r) => Date.parse(r.submitted_at)))
+    if (!later.some((r) => r.type === 'end' && Date.parse(r.submitted_at) <= nextStartMs)) count++
+  }
+  return count
+}

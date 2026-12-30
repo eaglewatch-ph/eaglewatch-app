@@ -5,6 +5,7 @@
 // page's own filters. Scope + filters come from lib/soundoff/history-filter.ts, the
 // same module the page uses. Unlike the page — which shows the newest 1,500 events —
 // the export pages ALL rows in the (bounded) window. Pure mapping below the loader.
+import { exportMediaLink } from '@/lib/storage/media-href'
 import { toCsv, type CsvColumn } from '@/lib/csv'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
@@ -44,7 +45,7 @@ export type SoundoffExportRow = {
   detachments: { name: string | null; client_id: string | null } | null
 }
 
-export function soundoffExportColumns(clientNameById: ReadonlyMap<string, string>): CsvColumn<SoundoffExportRow>[] {
+export function soundoffExportColumns(clientNameById: ReadonlyMap<string, string>, appOrigin = ''): CsvColumn<SoundoffExportRow>[] {
   return [
     { header: 'Submitted At', accessor: (r) => formatPhtDateTime(r.submitted_at, 'mediumSeconds', { fallback: '' }) },
     { header: 'Guard Code', accessor: (r) => r.employees?.guard_code ?? '' },
@@ -56,8 +57,8 @@ export function soundoffExportColumns(clientNameById: ReadonlyMap<string, string
     { header: 'Hours Rendered', accessor: (r) => r.hours_rendered ?? '' },
     { header: 'Latitude', accessor: (r) => r.latitude ?? '' },
     { header: 'Longitude', accessor: (r) => r.longitude ?? '' },
-    // The `photos` bucket is public, so the stored URL is already a permanent link.
-    { header: 'Photo URL', accessor: (r) => (r.photo_lost_at ? 'Photo no longer available' : r.photo_url ?? '') },
+    // A public link goes out as stored; the app's own link is made absolute, so it opens from the file.
+    { header: 'Photo URL', accessor: (r) => (r.photo_lost_at ? 'Photo no longer available' : exportMediaLink(r.photo_url, appOrigin) ?? '') },
     { header: 'Photo Source', accessor: (r) => r.photo_source ?? '' },
     { header: 'Edited', accessor: (r) => [r.edit_reason_code, r.edit_reason_detail].filter((x) => !!x).join(': ') },
   ]
@@ -71,8 +72,9 @@ export function sortSoundoffExportRows(rows: readonly SoundoffExportRow[]): Soun
 export function buildSoundoffCsv(
   rows: readonly SoundoffExportRow[],
   clientNameById: ReadonlyMap<string, string>,
+  appOrigin = '',
 ): string {
-  return toCsv(soundoffExportColumns(clientNameById), sortSoundoffExportRows(rows))
+  return toCsv(soundoffExportColumns(clientNameById, appOrigin), sortSoundoffExportRows(rows))
 }
 
 /**

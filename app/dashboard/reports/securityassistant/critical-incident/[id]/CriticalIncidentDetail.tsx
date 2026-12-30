@@ -1,6 +1,6 @@
 'use client'
 
-import Image from 'next/image'
+import PhotoImage from '@/components/PhotoImage'
 import { useState, useRef, useTransition, useEffect } from 'react'
 import { useActionState } from 'react'
 import { useRouter } from 'next/navigation'
@@ -931,7 +931,7 @@ export default function CriticalIncidentDetail({
                   // the absolute inset-0 hover overlay inside it is non-interactive decoration.
                   <a key={i} href={url} target="_blank" rel="noopener noreferrer"
                     className="group relative block aspect-square rounded-xl overflow-hidden border border-gray-200">
-                    <Image src={url} alt={`Photo ${i + 1}`} width={112} height={112}
+                    <PhotoImage src={url} alt={`Photo ${i + 1}`} width={112} height={112}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200" loading="lazy" />
                     <div className="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors flex items-center justify-center">
                       <svg className="w-6 h-6 text-white opacity-0 group-hover:opacity-100 transition-opacity drop-shadow" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>

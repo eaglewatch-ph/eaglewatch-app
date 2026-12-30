@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { isCanonicalMediaLink, isMediaLike, mediaOwnerId, mediaPath, parseMediaRef, sameMediaKey, type MediaBucket } from './media-ref'
+import { exportMediaLink, photoHref } from './media-href'
 
 // One table read by this file AND by the SQL arms spec of public.storage_ref_candidates, so the two readers cannot drift apart.
 // `display` = what parseMediaRef returns, `sql` = every (bucket, name) pair SQL returns, `owner` = mediaOwnerId of `display`.
@@ -47,5 +48,41 @@ describe('isCanonicalMediaLink and sameMediaKey', () => {
     expect(new Set(forms.map((f) => sameMediaKey(f)))).toEqual(new Set(['photos/a/b.jpg']))
     expect(sameMediaKey('a/b.jpg', 'videos')).toBe('videos/a/b.jpg')
     expect(sameMediaKey('https://example.test/x')).toBe('https://example.test/x')
+  })
+})
+
+describe('photoHref and exportMediaLink', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  // Failure caught: an absolute app link loads from the host stored in the row, a bare name shows nothing, or a refused spelling of
+  // one of our objects is rendered anyway.
+  it('shows every stored form through one address', () => {
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://demo.supabase.co/')
+    expect(photoHref('/media/photos/a/b.jpg')).toBe('/media/photos/a/b.jpg')
+    expect(photoHref('https://old-host.example.test/media/videos/a/b.mp4')).toBe('/media/videos/a/b.mp4')
+    const publicLink = 'https://demo.supabase.co/storage/v1/object/public/photos/a/b.jpg'
+    expect(photoHref(publicLink)).toBe(publicLink)
+    expect(photoHref('a/b.jpg')).toBe(publicLink)
+    expect(photoHref('a/b.mp4', 'videos')).toBe('https://demo.supabase.co/storage/v1/object/public/videos/a/b.mp4')
+    for (const refused of ['/media/photos/a/b.jpg?x=1', 'https://demo.supabase.co/storage/v1/object/sign/photos/a/b.jpg?token=t']) {
+      expect([refused, photoHref(refused)]).toEqual([refused, null])
+    }
+    for (const none of [null, undefined, '']) expect(photoHref(none)).toBeNull()
+    for (const other of ['https://example.test/x.png', 'data:image/png;base64,AA/media/AA', 'blob:http://localhost/1', '/icons/a.png']) {
+      expect(photoHref(other)).toBe(other)
+    }
+  })
+
+  // Failure caught: a link written into an exported file is relative and opens nothing, or a public link is rewritten.
+  it("writes a full address for the app's own link and a bare name in an export", () => {
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://demo.supabase.co/')
+    expect(exportMediaLink('a/b.jpg', 'https://app.example.test')).toBe('https://demo.supabase.co/storage/v1/object/public/photos/a/b.jpg')
+    expect(exportMediaLink('a/b.mp4', 'https://app.example.test', 'videos')).toBe('https://demo.supabase.co/storage/v1/object/public/videos/a/b.mp4')
+    expect(exportMediaLink('/media/photos/a/b.jpg', 'https://app.example.test/')).toBe('https://app.example.test/media/photos/a/b.jpg')
+    expect(exportMediaLink('http://other.example.test/media/photos/a/b.jpg', 'https://app.example.test')).toBe('https://app.example.test/media/photos/a/b.jpg')
+    for (const same of ['https://demo.supabase.co/storage/v1/object/public/photos/a/b.jpg', 'https://example.test/x.png', '/media/photos/a/b.jpg?x=1', 'javascript:alert(1)', '']) {
+      expect(exportMediaLink(same, 'https://app.example.test')).toBe(same)
+    }
+    expect(exportMediaLink(null, 'https://app.example.test')).toBeNull()
   })
 })

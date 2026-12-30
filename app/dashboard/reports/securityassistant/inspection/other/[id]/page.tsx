@@ -1,7 +1,7 @@
+import { photoHref } from '@/lib/storage/media-href'
 import { notFound, redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { getAuthUser } from '@/lib/auth'
-import { createAdminClient } from '@/lib/supabase/admin'
 import { isAdminRole, activeRolesOf } from '@/lib/roles'
 import { CATEGORY_LABEL, CATEGORY_COLOR, fmtDate } from '@/lib/sa-other/format'
 import { TAP_ALWAYS } from '@/lib/ui/tap-target'
@@ -36,19 +36,7 @@ export default async function SAOtherActivityDetailPage({
   const { data } = await q.maybeSingle()
   if (!data) notFound()
 
-  // photo_url is a full public URL (getPublicUrl at upload); only a bare storage path needs signing.
-  let photoHref: string | null = null
-  if (data.photo_url) {
-    if (data.photo_url.startsWith('http')) {
-      photoHref = data.photo_url
-    } else {
-      const admin = createAdminClient()
-      const { data: signed } = await admin
-        .storage.from('photos')
-        .createSignedUrl(data.photo_url, 60 * 60 * 24)
-      photoHref = signed?.signedUrl ?? null
-    }
-  }
+  const photoLink = photoHref(data.photo_url)
 
   const categoryBadge = `inline-flex px-2.5 py-1 rounded-full text-sm font-medium border ${CATEGORY_COLOR[data.category] ?? 'bg-gray-100 text-gray-800 border-gray-200'}`
 
@@ -108,11 +96,11 @@ export default async function SAOtherActivityDetailPage({
       )}
 
       {/* Photo */}
-      {photoHref && (
+      {photoLink && (
         <section className="bg-white rounded-xl border border-gray-200 p-5">
           <h2 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Photo</h2>
           <a
-            href={photoHref}
+            href={photoLink}
             target="_blank"
             rel="noreferrer"
             className={`text-sm text-blue-600 hover:underline focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 rounded inline-flex items-center ${TAP_ALWAYS}`}

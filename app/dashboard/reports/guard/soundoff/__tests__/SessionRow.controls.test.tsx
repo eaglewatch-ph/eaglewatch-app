@@ -115,3 +115,19 @@ describe('day-off row', () => {
     expect(hrefs()).toEqual([])
   })
 })
+
+describe('a stored photo value that cannot be read', () => {
+  const session: Session = { ...paired, start: { ...leg('S', 'start'), photo_url: '/media/photos/uir/x/a.jpg?x=1' } }
+
+  // Catches: a "Photo" / "View" link with no address, which looks like a photo and opens nothing.
+  it('mobile card: "No photo" and no link', () => {
+    card(<SessionCard session={session} index={0} canSeeAll controls={controlsFor(session, {})} />)
+    expect(screen.getAllByText('No photo')).toHaveLength(2)
+    expect(screen.queryByText('Photo')).not.toBeInTheDocument()
+  })
+
+  it('desktop row: no View link', () => {
+    table(<SessionRow session={session} index={0} isTrueAdmin={false} canSeeAll controls={controlsFor(session, {})} />)
+    expect(screen.queryByText('View')).not.toBeInTheDocument()
+  })
+})

@@ -1,5 +1,6 @@
 'use server'
 
+import { photoAlreadyUsed } from '@/lib/storage/media-duplicates'
 import { safeExtension } from '@/lib/storage/safe-extension'
 import { redirect } from 'next/navigation'
 import { throwSignedOut, isSignedOutRejection } from '@/lib/auth/signed-out'
@@ -720,16 +721,17 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
   // gesture with the photo still attached) is refused. Runs after the replay check at the top,
   // so a retried identical submission is still a success no-op.
   if ((type === 'start' || type === 'end') && photoUrl) {
+    const since = new Date(Date.now() - PHOTO_REUSE_WINDOW_DAYS * 86_400_000).toISOString()
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { data: reused } = await (supabase as any)
+    const reused = await photoAlreadyUsed(photoUrl, (pattern, from, to) => (supabase as any)
       .from('guard_soundoffs')
-      .select('id')
+      .select('id, photo_url')
       .eq('guard_id', guard.id)
-      .eq('photo_url', photoUrl)
+      .like('photo_url', pattern)
       .is('deleted_at', null)
-      .gt('submitted_at', new Date(Date.now() - PHOTO_REUSE_WINDOW_DAYS * 86_400_000).toISOString())
-      .limit(1)
-      .maybeSingle()
+      .gt('submitted_at', since)
+      .order('id', { ascending: true })
+      .range(from, to))
     if (reused) return { error: PHOTO_REUSED_MESSAGE }
   }
 

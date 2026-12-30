@@ -49,6 +49,7 @@
     "lint:raw-error-text": "node scripts/check-raw-error-text.mjs",
     "lint:raw-db-error": "node scripts/check-raw-db-error.mjs",
     "lint:ewds": "node scripts/check-ewds-drift.mjs",
+    "lint:media-readers": "node scripts/check-media-readers.mjs",
     "lint:safe-refresh": "node scripts/check-safe-refresh.mjs",
     "lint:signed-out-catch": "node scripts/check-signed-out-catch.mjs",
     "lint:log-args": "node scripts/check-log-args.mjs",

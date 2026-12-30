@@ -243,6 +243,7 @@ export const PAGE_ROUTES: readonly string[] = [
   '/dashboard/moved',
   '/dashboard/notifications',
   '/dashboard/overview',
+  '/dashboard/photo',
   '/dashboard/reports/admin/sa-payroll',
   '/dashboard/reports/admin/sa-payroll/[id]',
   '/dashboard/reports/admin/sa-payroll/[id]/day/[date]',

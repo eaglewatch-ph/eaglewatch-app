@@ -107,6 +107,7 @@ export const GUARD_SCRIPTS = [
   'scripts/check-rls-admin-tier.mjs',
   'scripts/check-rls-active-gate.mjs',
   'scripts/check-runner-policy.mjs',
+  'scripts/check-media-readers.mjs',
   'scripts/pipeline/workflow-contexts.mjs',
 ];
 const GUARDS_CMD = GUARD_SCRIPTS.map((g) => `node ${g}`).join(' && ');

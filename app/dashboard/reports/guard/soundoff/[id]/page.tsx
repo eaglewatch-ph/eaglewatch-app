@@ -1,5 +1,6 @@
+import { photoHref } from '@/lib/storage/media-href'
+import PhotoImage from '@/components/PhotoImage'
 import Link from 'next/link'
-import Image from 'next/image'
 import { notFound, redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { getAuthUser, getMyActiveRoles } from '@/lib/auth'
@@ -54,6 +55,7 @@ export default async function GuardSoundoffDetailPage({
   const guardId: string | null = record.employees?.id ?? record.guard_id
   const detachmentName: string = record.detachments?.name ?? ''
   const clientName: string = record.detachments?.clients?.name ?? ''
+  const photoLink = photoHref(record.photo_url)
 
   const phtDate = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -152,16 +154,16 @@ export default async function GuardSoundoffDetailPage({
           )}
         </div>
 
-        {record.photo_url && (
+        {record.photo_url && (record.photo_lost_at || photoLink) && (
           <div>
             <div className="text-xs text-gray-400 mb-2">Photo on duty</div>
             {record.photo_lost_at ? (
               <LostPhotoNote reason={record.photo_lost_reason} />
-            ) : (
+            ) : photoLink && (
               // tap-ok: wraps a 480px photo thumbnail — already far larger than 44px in both axes
-              <a href={record.photo_url} target="_blank" rel="noreferrer" className="inline-block">
-                <Image
-                  src={record.photo_url}
+              <a href={photoLink} target="_blank" rel="noreferrer" className="inline-block">
+                <PhotoImage
+                  src={photoLink}
                   alt={`${guardName} sound-off photo`}
                   width={480}
                   height={480}

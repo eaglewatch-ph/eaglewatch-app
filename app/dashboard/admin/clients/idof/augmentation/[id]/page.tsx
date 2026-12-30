@@ -1,4 +1,5 @@
-import Image from 'next/image'
+import PhotoImage from '@/components/PhotoImage'
+import { photoHref } from '@/lib/storage/media-href'
 import { createClient } from '@/lib/supabase/server'
 import ReviewPanel from './ReviewPanel'
 import { cn } from '@/lib/utils'
@@ -74,9 +75,9 @@ export default async function ReportDetail({
           <div className="pt-2">
             <div className="text-gray-500 mb-1">Photos:</div>
             <div className="flex flex-wrap gap-2">
-              {data.photo_urls.map((url: string, i: number) => (
+              {data.photo_urls.map((p: string) => photoHref(p)).filter((u: string | null): u is string => u !== null).map((url: string, i: number) => (
                 <a key={i} href={url} target="_blank" rel="noopener noreferrer" className={cn(TAP_MD, 'inline-flex items-center')}>
-                  <Image src={url} alt="" width={128} height={128} className="w-32 h-32 object-cover rounded border border-gray-200" loading="lazy" />
+                  <PhotoImage src={url} alt="" width={128} height={128} className="w-32 h-32 object-cover rounded border border-gray-200" loading="lazy" />
                 </a>
               ))}
             </div>

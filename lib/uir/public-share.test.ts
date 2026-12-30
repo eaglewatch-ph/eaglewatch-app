@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest'
-import { minimizeUirForPublic, publicPhotoUrl, type RawSharedUirRow } from './public-share'
+import { photoHref } from '@/lib/storage/media-href'
+import { describe, it, expect, vi } from 'vitest'
+import { minimizeUirForPublic, type RawSharedUirRow } from './public-share'
 
 const raw = {
   id: 'internal-uuid',
@@ -57,12 +58,12 @@ describe('minimizeUirForPublic', () => {
   })
 })
 
-describe('publicPhotoUrl', () => {
+describe('photoHref on a shared report', () => {
   it('passes through absolute URLs', () => {
-    expect(publicPhotoUrl('https://x/b.jpg', 'https://proj.supabase.co')).toBe('https://x/b.jpg')
+    expect((vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://proj.supabase.co'), photoHref('https://x/b.jpg'))).toBe('https://x/b.jpg')
   })
   it('builds a public storage URL for a bare path', () => {
-    expect(publicPhotoUrl('uir/u1/a.jpg', 'https://proj.supabase.co')).toBe(
+    expect((vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://proj.supabase.co'), photoHref('uir/u1/a.jpg'))).toBe(
       'https://proj.supabase.co/storage/v1/object/public/photos/uir/u1/a.jpg',
     )
   })

@@ -10,6 +10,7 @@
 // mount point for awaiting_closeout rows (built out in Task 5b-13), and a
 // simple reviewed/completed audit summary.
 
+import { photoHref } from '@/lib/storage/media-href'
 import { useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
@@ -234,7 +235,7 @@ export default function AugmentationExpandedPanel({ row }: { row: AugmentationQu
           <div>
             <dt className="text-[11px] font-semibold uppercase tracking-wider text-gray-500 mb-1.5">Photos</dt>
             <dd className="flex flex-wrap gap-2">
-              {row.photo_urls.map((url, i) => (
+              {row.photo_urls.map((p) => photoHref(p)).filter((u): u is string => u !== null).map((url, i) => (
                 <PhotoLightbox key={url + i} src={url} alt={`Report photo ${i + 1}`} className="w-20 h-20">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={url} alt="" className="w-20 h-20 object-cover rounded border border-gray-200" loading="lazy" />

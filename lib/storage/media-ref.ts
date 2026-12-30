@@ -104,20 +104,26 @@ export const MEDIA_OWNER_SEGMENT: Readonly<Record<MediaBucket, Readonly<Record<s
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
+/** The listed folder an object name sits in (the longest one that matches), or null when it is in none. */
+export function mediaFolder(bucket: MediaBucket, key: string): string | null {
+  if (!isStrictMediaKey(key)) return null
+  const segments = key.split('/')
+  for (let n = segments.length - 1; n > 0; n--) {
+    const folder = segments.slice(0, n).join('/')
+    if (Object.hasOwn(MEDIA_OWNER_SEGMENT[bucket], folder)) return folder
+  }
+  return null
+}
+
 /**
  * The uploader's profile id written in an object name, or null (unknown folder, the segment is not an id, or nothing follows it).
  * A thumbnail sits next to its original, so it has the same owner.
  */
 export function mediaOwnerId(bucket: MediaBucket, key: string): string | null {
-  if (!isStrictMediaKey(key)) return null
+  const folder = mediaFolder(bucket, key)
+  if (folder === null) return null
   const segments = key.split('/')
-  const byFolder = MEDIA_OWNER_SEGMENT[bucket]
-  for (let n = segments.length - 1; n > 0; n--) {
-    const folder = segments.slice(0, n).join('/')
-    if (!Object.hasOwn(byFolder, folder)) continue
-    const at = byFolder[folder]
-    const id = segments[at - 1]
-    return segments.length > at && UUID.test(id) ? id : null
-  }
-  return null
+  const at = MEDIA_OWNER_SEGMENT[bucket][folder]
+  const id = segments[at - 1]
+  return segments.length > at && UUID.test(id) ? id : null
 }

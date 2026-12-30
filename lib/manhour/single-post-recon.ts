@@ -1,4 +1,5 @@
 // lib/manhour/single-post-recon.ts — pure single-post sound-off x DTR reconciler. No DB I/O.
+import { photoHref } from '@/lib/storage/media-href'
 import { snapHalfMonthRange } from '@/lib/dmc-period'
 import { pairSoundoffs, type SoundoffRowMin, type Session } from '@/lib/soundoff/pair'
 import { computeTamperRisk } from '@/lib/tamper-risk'
@@ -131,7 +132,7 @@ export function detectDiscrepancies(input: {
 
   // Index soundoff evidence by id for O(1) evidence lookups
   const soById = new Map<string, { photoPath: string | null; latitude: number | null; longitude: number | null }>(
-    soundoffRows.map((s) => [s.id, { photoPath: s.photo_url, latitude: s.latitude, longitude: s.longitude }])
+    soundoffRows.map((s) => [s.id, { photoPath: photoHref(s.photo_url), latitude: s.latitude, longitude: s.longitude }])
   )
 
   const out: Discrepancy[] = []

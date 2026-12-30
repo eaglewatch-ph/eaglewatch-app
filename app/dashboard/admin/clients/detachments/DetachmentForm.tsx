@@ -1,5 +1,6 @@
 'use client'
 
+import { photoHref } from '@/lib/storage/media-href'
 import { startTransition, useEffect, useMemo, useRef, useState, useActionState, type ReactNode } from 'react'
 import { useSearchParams } from 'next/navigation'
 import Link from 'next/link'
@@ -307,6 +308,7 @@ export default function DetachmentForm({
     () => (defaultValues.client_email_recipients ?? []).join(', ').trim() === '',
   )
   const dv = defaultValues
+  const currentPhotoLink = photoHref(dv.photo_url)
 
   // ── Status ↔ single-post-dominant client wiring (rules B + E) ──────────────
   // A site under a client like Planet Sports / McDonald's should be Single Post
@@ -755,9 +757,9 @@ export default function DetachmentForm({
                 capture={undefined}
                 onStateChange={setPhotoState}
               />
-              {dv.photo_url && (
+              {currentPhotoLink && (
                 <p className="text-xs text-gray-500 mt-1">
-                  Current: <a href={dv.photo_url} target="_blank" rel="noreferrer" className={cn(TAP_MD, 'inline-flex items-center md:inline text-blue-600 hover:underline')}>View photo</a>
+                  Current: <a href={currentPhotoLink} target="_blank" rel="noreferrer" className={cn(TAP_MD, 'inline-flex items-center md:inline text-blue-600 hover:underline')}>View photo</a>
                 </p>
               )}
             </div>

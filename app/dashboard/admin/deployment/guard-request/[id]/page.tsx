@@ -11,6 +11,7 @@
 // standalone "Supervisor recommendation" section into this one panel).
 // Request fetch + audit fetch run in Promise.all (independent).
 
+import { photoHref } from '@/lib/storage/media-href'
 import { headers } from 'next/headers'
 import { requireAdmin, getAuthUser } from '@/lib/auth'
 import { getAdminAccess, canEditSection } from '@/lib/admin-rbac/access'
@@ -141,6 +142,8 @@ export default async function RequestDetailPage({
   }
   const req = reqRes.data
   if (!req) return missing
+  const letterLink = photoHref(req.request_letter_url)
+  const ticketLink = photoHref(req.proof_ticket_url)
 
   // Project the comments + author names into the shape CommentThread expects.
   // profiles.id is the auth user id, so author_id resolves directly.
@@ -325,10 +328,10 @@ export default async function RequestDetailPage({
           {/* Attachments */}
           <Panel title="Attachments">
             <ul className="space-y-1 text-sm">
-              {req.request_letter_url ? (
+              {letterLink ? (
                 <li>
                   <a
-                    href={req.request_letter_url}
+                    href={letterLink}
                     target="_blank"
                     rel="noopener noreferrer"
                     className={cn(TAP_MD, 'inline-flex items-center md:inline text-link hover:underline')}
@@ -339,10 +342,10 @@ export default async function RequestDetailPage({
               ) : (
                 <li className="text-muted-foreground">No request letter attached.</li>
               )}
-              {req.proof_ticket_url ? (
+              {ticketLink ? (
                 <li>
                   <a
-                    href={req.proof_ticket_url}
+                    href={ticketLink}
                     target="_blank"
                     rel="noopener noreferrer"
                     className={cn(TAP_MD, 'inline-flex items-center md:inline text-link hover:underline')}

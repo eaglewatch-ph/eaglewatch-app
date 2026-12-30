@@ -466,6 +466,9 @@ jobs:
         run: node scripts/check-rls-active-gate.mjs
       - name: managed-runner policy guard
         run: node scripts/check-runner-policy.mjs
+
+      - name: One shared reader for stored photo links
+        run: node scripts/check-media-readers.mjs
       - name: workflow expression-context guard
         run: node scripts/pipeline/workflow-contexts.mjs
 

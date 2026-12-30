@@ -1,6 +1,6 @@
 'use client'
 
-import Image from 'next/image'
+import PhotoImage from '@/components/PhotoImage'
 import { useCallback, useState, useRef, useEffect } from 'react'
 import { useActionState } from 'react'
 import Link from 'next/link'
@@ -434,7 +434,7 @@ export default function InspectionDetail({ record: r, photoUrl, canEdit, canDele
         {photoUrl ? (
           <PhotoLightbox src={photoUrl} alt="Inspection photo">
             <div className="relative w-full h-80 rounded-2xl overflow-hidden border border-gray-200 shadow-sm">
-              <Image src={photoUrl} alt="Inspection photo" fill className="object-cover" sizes="(max-width: 640px) 100vw, 672px" loading="lazy" />
+              <PhotoImage src={photoUrl} alt="Inspection photo" fill className="object-cover" sizes="(max-width: 640px) 100vw, 672px" loading="lazy" />
             </div>
           </PhotoLightbox>
         ) : (

@@ -42,6 +42,9 @@ vi.mock('@/lib/supabase/server', () => ({
           const chain: any = {
             eq: (col: string, val: unknown) => { filters.push([col, val]); return chain },
             neq: () => chain,
+            like: (col: string, val: unknown) => { filters.push([`like:${col}`, val]); return chain },
+            order: () => chain,
+            range: () => chain,
             not: () => chain,
             limit: () => chain,
             maybeSingle: async () => {
@@ -68,7 +71,10 @@ vi.mock('@/lib/supabase/server', () => ({
 // OTHER SA's photo wrongly refusing this one.
 function photoRows(filters: Array<[string, unknown]>) {
   const existing = (s.rows ?? []) as Array<{ sa_id: string; photo_url: string }>
-  return existing.filter((r) => filters.every(([c, v]) => (r as Record<string, unknown>)[c] === v))
+  return existing.filter((r) => filters.every(([c, v]) => c.startsWith('like:')
+    // '%name' with `_` escaped: the file name the stored link ends in.
+    ? String((r as Record<string, unknown>)[c.slice(5)]).endsWith(String(v).slice(1).replace(/\\(.)/g, '$1'))
+    : (r as Record<string, unknown>)[c] === v))
 }
 
 import { submitSAOtherActivity } from '../actions'

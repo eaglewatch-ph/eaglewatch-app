@@ -1,5 +1,6 @@
 'use client'
 
+import { photoHref } from '@/lib/storage/media-href'
 import { useActionState, useTransition, useState, useRef, useEffect, useDeferredValue, useId, useMemo, useCallback, Fragment } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -172,6 +173,7 @@ export default function IdofEntryForm({ action, detachmentId, detachmentName, de
   const [state, formAction] = useActionState<IdofFormState, FormData>(action, {})
   const [isPending, startTransition] = useTransition()
   const dv = defaultValues
+  const legacyLink = photoHref(dv.attachment_url)
   // Report-owned rows have exactly one writer — the report's own approve/
   // reject/unapprove flow (see IdofRowActions). The row-actions menu already
   // hides Edit for these, but this form is still directly reachable by URL,
@@ -925,16 +927,19 @@ export default function IdofEntryForm({ action, detachmentId, detachmentName, de
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 mb-3">
             {keptPhotos.map((url) => {
               const isImage = !/\.(pdf|docx?)$/i.test(url)
+              const link = photoHref(url)
               return (
                 <div key={url} className="relative border border-gray-200 rounded-md overflow-hidden bg-gray-50">
-                  {isImage ? (
+                  {link === null ? (
+                    <div className="flex items-center justify-center h-24 text-xs text-muted-foreground">No photo</div>
+                  ) : isImage ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <a href={url} target="_blank" rel="noopener noreferrer"
+                    <a href={link} target="_blank" rel="noopener noreferrer"
                       className={cn(TAP_MD, 'inline-flex items-center')}>
-                      <img src={url} alt="IDOF photo" className="w-full h-24 object-cover" />
+                      <img src={link} alt="IDOF photo" className="w-full h-24 object-cover" />
                     </a>
                   ) : (
-                    <a href={url} target="_blank" rel="noopener noreferrer"
+                    <a href={link} target="_blank" rel="noopener noreferrer"
                       className={cn(TAP_MD, 'flex items-center justify-center h-24 text-xs text-blue-700 hover:underline')}>
                       View file
                     </a>
@@ -974,9 +979,9 @@ export default function IdofEntryForm({ action, detachmentId, detachmentName, de
 
         {/* Legacy single-attachment field — kept for back-compat with old
             IDOF rows. New uploads should go through Photos above. */}
-        {dv.attachment_url && (
+        {legacyLink && (
           <p className="text-xs text-gray-500 mt-2">
-            Legacy attachment: <a href={dv.attachment_url} target="_blank" rel="noreferrer" className={cn(TAP_MD, 'inline-flex items-center md:inline text-blue-600 hover:underline')}>View</a>
+            Legacy attachment: <a href={legacyLink} target="_blank" rel="noreferrer" className={cn(TAP_MD, 'inline-flex items-center md:inline text-blue-600 hover:underline')}>View</a>
           </p>
         )}
       </div>

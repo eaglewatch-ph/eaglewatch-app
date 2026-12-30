@@ -1,3 +1,4 @@
+import { photoHref } from '@/lib/storage/media-href'
 import { notFound, redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { getAuthUser } from '@/lib/auth'
@@ -89,18 +90,7 @@ export default async function SAInspectionSPDetailPage({
   const isAdmin = isAdminRole(activeRolesOf(profileData))
   const canEdit = isAdmin || user.id === r.submitted_by
 
-  // Resolve photo to signed URL (handle both full URLs and storage paths)
-  let photoUrl: string | null = null
-  if (r.photo_url) {
-    if (r.photo_url.startsWith('http')) {
-      photoUrl = r.photo_url
-    } else {
-      const { data: signed } = await supabase.storage
-        .from('photos')
-        .createSignedUrl(r.photo_url, 60 * 60 * 24 * 365)
-      photoUrl = signed?.signedUrl ?? null
-    }
-  }
+  const photoUrl = photoHref(r.photo_url)
 
   const breadcrumbLabel = r.detachments?.name
     ? `${r.detachments.name} · ${new Date(r.submitted_at).toLocaleDateString('en-PH', { dateStyle: 'medium', timeZone: 'Asia/Manila' })}`

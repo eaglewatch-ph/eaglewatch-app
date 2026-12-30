@@ -56,7 +56,6 @@ export default async function SharedInspectionPage({ params }: { params: Promise
     <SharedInspectionView
       shape={res.shape}
       data={res.data}
-      supabaseUrl={process.env.NEXT_PUBLIC_SUPABASE_URL!}
       brand={brand}
     />
   )

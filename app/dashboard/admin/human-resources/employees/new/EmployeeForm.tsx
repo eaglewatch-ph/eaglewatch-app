@@ -1,5 +1,6 @@
 'use client'
 
+import { photoHref } from '@/lib/storage/media-href'
 import { LICENCE_REASON_MAX, type LicenceBlocked } from '@/lib/movements/licence-gate'
 import Link from 'next/link'
 import { startTransition, useActionState, useEffect, useRef, useState } from 'react'
@@ -288,6 +289,7 @@ function EmployeeFormBody({
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [validationHint, setValidationHint] = useState<string | null>(null)
   const dv = defaultValues
+  const currentPhotoLink = photoHref(dv.photo_url)
   // Create only: ONE submission key per form instance (#3383), kept across every send and error reply of this form, so a double click or a retry after a lost response is the SAME
   // submission to the database. Made on the first send, in the handler (never in render: it would differ between the server render and hydration). A successful create redirects away,
   // which ends this instance, so the next new-employee form gets its own key.
@@ -647,10 +649,10 @@ function EmployeeFormBody({
                   variant="button"
                   onStateChange={setPhotoState}
                 />
-                {dv.photo_url && (
+                {currentPhotoLink && (
                   <p className="text-xs text-muted-foreground mt-1">
                     {/* tap-ok: inline prose link mid-sentence — 44px would break this line */}
-                    Current: <a href={dv.photo_url} target="_blank" rel="noreferrer" className="text-link hover:underline">View</a>
+                    Current: <a href={currentPhotoLink} target="_blank" rel="noreferrer" className="text-link hover:underline">View</a>
                   </p>
                 )}
               </div>

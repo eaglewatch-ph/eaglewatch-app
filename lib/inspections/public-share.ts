@@ -346,14 +346,3 @@ export function minimizeInspectionDetForPublic(row: RawSharedDetRow): PublicInsp
     photo_path: row.photo_url ?? null,
   }
 }
-
-// ─── Photo URL helper ─────────────────────────────────────────────────────────
-
-/** Resolve a stored media path to a public URL (photos bucket is public).
- *  Absolute URLs pass through. `supabaseUrl` = NEXT_PUBLIC_SUPABASE_URL.
- *  Note: inspection photo_url values are typically already full public URLs
- *  (pass-through); bare paths are resolved for defensive completeness. */
-export function publicInspectionPhotoUrl(path: string, supabaseUrl: string): string {
-  if (path.startsWith('http')) return path
-  return `${supabaseUrl.replace(/\/$/, '')}/storage/v1/object/public/photos/${path}`
-}

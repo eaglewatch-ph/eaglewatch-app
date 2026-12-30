@@ -1,3 +1,4 @@
+import { photoHref } from '@/lib/storage/media-href'
 import { notFound, redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { getAuthUser } from '@/lib/auth'
@@ -149,12 +150,10 @@ export default async function SACriticalIncidentDetailPage({
   // helper never redirects/throws and fails CLOSED, so the CI still renders.
   const aiReviewHint = canReviewAi && (await reviewHint('ci_review'))
 
-  const resolveUrl = (path: string) =>
-    path.startsWith('http') ? path : supabase.storage.from('photos').getPublicUrl(path).data.publicUrl
-
-  const photoUrls = incident.photo_urls.map(resolveUrl)
-  const videoUrls = (incident.video_urls ?? []).map(resolveUrl)
-  const cctvFormUrl = incident.cctv_form_url ? resolveUrl(incident.cctv_form_url) : null
+  const readable = (url: string | null): url is string => url !== null
+  const photoUrls = incident.photo_urls.map((p) => photoHref(p)).filter(readable)
+  const videoUrls = (incident.video_urls ?? []).map((p) => photoHref(p, 'videos')).filter(readable)
+  const cctvFormUrl = photoHref(incident.cctv_form_url)
 
   return (
     <>

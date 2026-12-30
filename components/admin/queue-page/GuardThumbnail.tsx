@@ -8,7 +8,8 @@
 //   - Color = deterministic hash of `id` → HSL hue (consistent across pages).
 //   - Same dimensions as the photo variant — zero layout shift.
 
-import Image from 'next/image'
+import { photoHref } from '@/lib/storage/media-href'
+import PhotoImage from '@/components/PhotoImage'
 
 type Props = {
   id: string
@@ -43,12 +44,13 @@ function hueFor(id: string): number {
 
 export default function GuardThumbnail({ id, fullName, photoUrl, size = 32, className }: Props) {
   const dim = `${size}px`
-  if (photoUrl) {
+  const src = photoHref(photoUrl)
+  if (src) {
     // width/height props feed Next.js srcset generation; inline style locks
     // the rendered CSS dimensions so a parent's max-width rule can't shrink it.
     return (
-      <Image
-        src={photoUrl}
+      <PhotoImage
+        src={src}
         alt={fullName ?? 'Guard photo'}
         width={size}
         height={size}

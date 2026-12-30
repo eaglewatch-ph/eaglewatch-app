@@ -1,5 +1,7 @@
 import 'server-only'
 import path from 'path'
+import { isAppMediaRef } from '@/lib/storage/media-href'
+import { mediaOwnerId, parseMediaRef } from '@/lib/storage/media-ref'
 import { isOwnStorageUrl } from '@/lib/storage/own-storage-url'
 
 export type DdoImageKind = 'empty' | 'data' | 'remote' | 'bundled'
@@ -96,6 +98,20 @@ export async function flattenToJpegDataUrl(input: Buffer, opts: FlattenOptions =
 // signatures + one banner on every page, so flatten each at most once.
 const cache = new Map<string, string | null>()
 
+/** The app's own photo link needs a freshly signed one, and only the report submitter's own file is embedded. The bytes
+ *  still come through the bounded download. The caller has already authorised the report row. */
+async function ownMediaDataUrl(ref: string, ownerId: string | null): Promise<string | null> {
+  const media = parseMediaRef(ref)!
+  if (!ownerId || mediaOwnerId(media.bucket, media.key) !== ownerId) return null
+  try {
+    const { getHourlySignedUrl } = await import('@/lib/storage/media-signed')
+    const signed = await getHourlySignedUrl(media.bucket, media.key)
+    return 'url' in signed ? await flattenToJpegDataUrl(await fetchOwnStorageImage(signed.url)) : null
+  } catch {
+    return null
+  }
+}
+
 /**
  * Resolve a DDO image ref to a white-flattened JPEG **data URL** safe for
  * `@react-pdf` `<Image>`. Bundled (`/ddo/x.png`) → read `public/` (never
@@ -105,7 +121,9 @@ const cache = new Map<string, string | null>()
  * Alpha is flattened onto white and re-encoded as JPEG (RGB, no alpha) per the
  * react-pdf transparency gotcha.
  */
-export async function ddoImageDataUrl(ref: string): Promise<string | null> {
+export async function ddoImageDataUrl(ref: string, ownerId: string | null = null): Promise<string | null> {
+  const appLink: boolean = isAppMediaRef(ref)
+  if (appLink) return ownMediaDataUrl(ref, ownerId)
   const kind = classifyDdoImageRef(ref)
   if (kind === 'empty') return null
   if (kind === 'data') return ref

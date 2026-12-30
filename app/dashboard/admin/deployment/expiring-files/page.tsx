@@ -1,4 +1,5 @@
 // app/dashboard/admin/deployment/expiring-files/page.tsx
+import { photoHref } from '@/lib/storage/media-href'
 import { createClient } from '@/lib/supabase/server'
 import { listDocumentTypes } from '@/lib/employees/document-types'
 import { parseSort } from '@/lib/queue-page/sort'
@@ -204,7 +205,7 @@ export default async function Page({
       employeeName: r.employee_name ?? '—',
       guardCode: r.guard_code ?? null,
       status: r.employee_status ?? null,
-      photoUrl: r.photo_url ?? null,
+      photoUrl: photoHref(r.photo_url),
       detachment: r.detachment_name ?? null,
       awol_notice_sequence: r.awol_notice_sequence ?? null,
       typeLabel: r.document_type_label ?? '—',

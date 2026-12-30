@@ -66,5 +66,5 @@ export async function soundoffHistoryExportResponse(request: Request): Promise<R
     loadSoundoffExportRows(supabase, effectiveDetIds, win),
     loadClientNames(supabase),
   ])
-  return csvResponse(`guard-soundoffs-${win.from}_${win.to}.csv`, buildSoundoffCsv(rows, clientNameById))
+  return csvResponse(`guard-soundoffs-${win.from}_${win.to}.csv`, buildSoundoffCsv(rows, clientNameById, new URL(request.url).origin))
 }

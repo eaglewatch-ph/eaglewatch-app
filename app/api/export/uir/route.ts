@@ -5,6 +5,7 @@ import { requireSaOrAdmin } from '@/lib/auth'
 import { getAdminAccess } from '@/lib/admin-rbac/access'
 import { passesSectionView } from '@/lib/admin-rbac/require'
 import { buildSaScopeOr } from '@/lib/uir/queue-filters'
+import { exportMediaLink } from '@/lib/storage/media-href'
 import { selectInChunks } from '@/lib/supabase/chunked-in'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { hardenWorksheet } from '@/lib/spreadsheet-injection'
@@ -181,6 +182,7 @@ export async function GET(request: NextRequest) {
     { header: 'Reviewer Notes',  key: 'reviewer_notes',   width: 40 },
   ]
 
+  const appOrigin = new URL(request.url).origin
   for (const u of uirs) {
     sheet.addRow({
       uir_ref:         u.uir_ref ?? '',
@@ -199,7 +201,7 @@ export async function GET(request: NextRequest) {
       why_text:        u.why_text ?? '',
       actions_taken:   u.actions_taken ?? '',
       agency_notified: u.agency_notified == null ? '' : u.agency_notified ? 'Yes' : 'No',
-      photo_urls:      (u.photo_urls ?? []).join(', '),
+      photo_urls:      (u.photo_urls ?? []).map((p: string) => exportMediaLink(p, appOrigin)).join(', '),
       reviewer_notes:  u.reviewer_notes ?? '',
     })
   }

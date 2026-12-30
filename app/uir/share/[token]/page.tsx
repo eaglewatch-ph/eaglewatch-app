@@ -1,5 +1,4 @@
 import { fetchSharedUir } from '@/lib/uir/fetch-shared-uir'
-import { publicPhotoUrl } from '@/lib/uir/public-share'
 import type { Metadata } from 'next'
 import { SharedUirView } from './SharedUirView'
 
@@ -52,7 +51,5 @@ export default async function SharedUirPage({ params }: { params: Promise<{ toke
     )
   }
   const uir = result
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL ?? ''
-  const photoUrls = uir.photo_paths.map((p) => publicPhotoUrl(p, supabaseUrl))
-  return <SharedUirView uir={uir} photoUrls={photoUrls} />
+  return <SharedUirView uir={uir} photoUrls={uir.photo_paths} />
 }

@@ -28,6 +28,8 @@ import { COLD_OPEN_FORM_PATHS, SHELL_CACHE_NAME } from "../lib/offline/cold-open
 import { handshake } from "../lib/offline/sw-handshake";
 // Also relative and import-free: the matcher for the Guard Guide's saved-copy fallback.
 import { guideFallbackMatcher } from "../lib/guard-guide/paths";
+// Also relative and import-free: what the image cache takes (never /media/).
+import { dropCachedStoredMedia, isStaticImagePath, STATIC_IMAGE_CACHE } from "../lib/offline/sw-static-images";
 
 // @serwist/next injects the precache manifest here at build time.
 declare const self: ServiceWorkerGlobalScope & {
@@ -57,6 +59,12 @@ declare const self: ServiceWorkerGlobalScope & {
 //  11. /icons/* and common image extensions (png/jpg/svg/webp)
 //      SWR is acceptable here because these are non-data visual assets.
 //      Prefer CacheFirst if you want to be maximally conservative.
+//
+// ⬜ NOT HANDLED (no rule matches, so the browser does the request itself):
+//      /media/* image and video sub-requests — stored photos and videos. Access is
+//      checked on every request, and video range requests are not proxied through
+//      the worker. An opened /media/ link is a document navigation and goes through
+//      rule 8 (network only, /offline fallback).
 
 // Retry a failed fetch exactly once, after a short pause, before the strategy
 // gives up (Sentry EWIAPP-C). A guard's phone routinely loses a single request
@@ -207,11 +215,9 @@ const runtimeCaching = [
   // ── 11. Icons and static public images ───────────────────────────────────
   // SWR is acceptable for these non-data visual assets.
   {
-    matcher: ({ url }: { url: URL }) =>
-      url.pathname.startsWith("/icons/") ||
-      /\.(png|jpe?g|svg|webp|gif|ico)$/i.test(url.pathname),
+    matcher: ({ url }: { url: URL }) => isStaticImagePath(url.pathname),
     handler: new StaleWhileRevalidate({
-      cacheName: "static-images",
+      cacheName: STATIC_IMAGE_CACHE,
     }),
   },
 ];
@@ -264,6 +270,7 @@ self.addEventListener("activate", (event) => {
       try {
         await self.clients.claim();
         await caches.delete("offline-form-shells"); // one-time cleanup of the pre-v2 cache
+        await dropCachedStoredMedia(caches); // never rejects
         const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
         await handshake(windows, {
           createChannel: () => new MessageChannel(),

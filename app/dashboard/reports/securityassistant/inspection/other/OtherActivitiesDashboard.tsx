@@ -1,3 +1,4 @@
+import { photoHref } from '@/lib/storage/media-href'
 import Link from 'next/link'
 import PageSizeSelect from '@/components/PageSizeSelect'
 import { CATEGORY_LABEL, CATEGORY_COLOR, fmtDateTimeParts, fmtDate } from '@/lib/sa-other/format'
@@ -154,7 +155,9 @@ export default function OtherActivitiesDashboard({
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {records.map((r) => (
+                {records.map((r) => {
+                  const photoLink = photoHref(r.photo_url)
+                  return (
                   <tr key={r.id} className="hover:bg-gray-50">
                     {isElevated && (
                       <td className="px-3 py-3 text-gray-700 whitespace-nowrap font-medium">
@@ -212,7 +215,7 @@ export default function OtherActivitiesDashboard({
                     </td>
                     <td className="px-3 py-3 text-center">
                       <div className="flex flex-col items-center gap-1">
-                        {r.photo_url && (
+                        {photoLink && (
                           // An in-flow FLEX CHILD of the stack above, so CSS blockifies it
                           // and the min-height binds — but a `display:block` anchor is
                           // TOP-aligned inside its 44px box (#1039), so it takes
@@ -220,7 +223,7 @@ export default function OtherActivitiesDashboard({
                           // middle. Measured: label top 0.93 → 14.93px at 390, and the
                           // anchor is 33.14x15.98 at 1024 either way.
                           <a
-                            href={r.photo_url}
+                            href={photoLink}
                             target="_blank"
                             rel="noreferrer"
                             className={`flex items-center justify-center text-xs text-blue-700 hover:underline focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 rounded ${TAP_MD}`}
@@ -232,7 +235,8 @@ export default function OtherActivitiesDashboard({
                       </div>
                     </td>
                   </tr>
-                ))}
+                  )
+                })}
               </tbody>
             </table>
           </div>

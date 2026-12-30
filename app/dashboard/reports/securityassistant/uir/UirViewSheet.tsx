@@ -6,9 +6,10 @@
 // is the "quick look" stop in between. Modeled after MovementViewSheet
 // so the UIR queue and the GM dashboard share the same drawer affordance.
 
+import PhotoImage from '@/components/PhotoImage'
+import { photoHref } from '@/lib/storage/media-href'
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import Image from 'next/image'
 import {
   Sheet,
   SheetTrigger,
@@ -170,12 +171,7 @@ export default function UirViewSheet({ row, open: controlledOpen, onOpenChange, 
   // Resolve storage paths to public URLs — same shape as the [id] page.
   const photoUrls: string[] = (() => {
     if (!data?.photo_urls) return []
-    const supabase = createClient()
-    return data.photo_urls.map((p) =>
-      p.startsWith('http')
-        ? p
-        : supabase.storage.from('photos').getPublicUrl(p).data.publicUrl,
-    )
+    return data.photo_urls.map((p) => photoHref(p)).filter((url): url is string => url !== null)
   })()
 
   // Attribution copy mirrors what ActionAttribution renders in the queue row.
@@ -356,7 +352,7 @@ export default function UirViewSheet({ row, open: controlledOpen, onOpenChange, 
                   <div className="flex flex-wrap gap-2">
                     {photoUrls.map((url, i) => (
                       <PhotoLightbox key={i} src={url} alt={`Photo ${i + 1}`} className="w-22">
-                        <Image
+                        <PhotoImage
                           src={url}
                           alt={`Photo ${i + 1}`}
                           width={88}

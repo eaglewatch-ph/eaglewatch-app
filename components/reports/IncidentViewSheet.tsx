@@ -1,11 +1,12 @@
 // components/reports/IncidentViewSheet.tsx
 'use client'
 
+import PhotoImage from '@/components/PhotoImage'
+import { photoHref } from '@/lib/storage/media-href'
 import { useShortcutSection } from '@/components/shortcuts/ShortcutsContext'
 import { shouldIgnoreShortcutKey } from '@/lib/shortcuts/single-key'
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import Image from 'next/image'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import {
@@ -295,11 +296,10 @@ function IncidentSheetBody({
   }
   const resolvedPrefs = recipientPrefs ?? normalizeRecipientPrefs({})
 
-  const supabase = createClient()
-  const resolveUrl = (p: string) => p.startsWith('http') ? p : supabase.storage.from('photos').getPublicUrl(p).data.publicUrl
-  const photoUrls = (data?.photo_urls ?? []).map(resolveUrl)
-  const videoUrls = (data?.video_urls ?? []).map(resolveUrl)
-  const cctvUrl = data?.cctv_form_url ? resolveUrl(data.cctv_form_url) : null
+  const readable = (url: string | null): url is string => url !== null
+  const photoUrls = (data?.photo_urls ?? []).map((p) => photoHref(p)).filter(readable)
+  const videoUrls = (data?.video_urls ?? []).map((p) => photoHref(p, 'videos')).filter(readable)
+  const cctvUrl = photoHref(data?.cctv_form_url)
 
   function handleCopy() {
     const text = buildIncidentSummaryText({
@@ -528,7 +528,7 @@ function IncidentSheetBody({
                 <div className="flex flex-wrap gap-2">
                   {photoUrls.map((url, i) => (
                     <PhotoLightbox key={i} src={url} alt={`Photo ${i + 1}`} className="w-20 h-20">
-                      <Image src={url} alt={`Photo ${i + 1}`} width={80} height={80}
+                      <PhotoImage src={url} alt={`Photo ${i + 1}`} width={80} height={80}
                         className="w-20 h-20 object-cover rounded-md border border-gray-200" loading="lazy" unoptimized />
                     </PhotoLightbox>
                   ))}

@@ -343,3 +343,14 @@ describe('soundoff export — CSV shape', () => {
     expect(guardsOf(body.slice(0, 1))).toEqual(['3']) // 03:00Z is the latest of the in-window C1 rows
   })
 })
+
+describe('soundoff export — photo links', () => {
+  // Catches: a relative app link in a downloaded file (it opens nothing outside the app), or a public link rewritten.
+  it('writes the app\u2019s own link absolute on the app origin and a public link unchanged', async () => {
+    as('uAdmin', [so(10, D1, '2026-10-02T07:00:00.000Z', { photo_url: '/media/photos/uir/x/a.jpg' })])
+    const { body } = await out(await soundoffHistoryExportResponse(url()))
+    const lineOf = (guard: number) => body.find((l) => l.includes(`Guard ${guard},`))
+    expect(lineOf(10)).toContain('http://x/media/photos/uir/x/a.jpg')
+    expect(lineOf(1)).toContain('https://x.supabase.co/storage/v1/object/public/photos/1.jpg')
+  })
+})

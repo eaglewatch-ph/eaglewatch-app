@@ -1,5 +1,6 @@
 'use client'
 
+import { photoHref } from '@/lib/storage/media-href'
 import Link from 'next/link'
 import TamperRiskBadge from '@/components/TamperRiskBadge'
 import LostPhotoNote, { type PhotoLostReason } from '@/components/reports/LostPhotoNote'
@@ -99,6 +100,7 @@ export default function SessionRow({
         latitude: start.latitude, longitude: start.longitude,
         photoUrl: start.photo_url, isOnDuty: true,
       })
+      const photoLink = photoHref(start.photo_url)
       return (
         <>
           <td className="px-4 py-3 text-gray-700 whitespace-nowrap">
@@ -110,8 +112,8 @@ export default function SessionRow({
           <td className="px-4 py-3">
             {start.photo_url && start.photo_lost_at ? (
               <LostPhotoNote className="py-2 px-3" reason={start.photo_lost_reason as PhotoLostReason} />
-            ) : start.photo_url ? (
-              <a href={start.photo_url} target="_blank" rel="noreferrer"
+            ) : photoLink ? (
+              <a href={photoLink} target="_blank" rel="noreferrer"
                 className="py-2 px-3 inline-block min-h-11 text-sm text-blue-600 hover:underline">View</a>
             ) : '—'}
           </td>
@@ -144,6 +146,7 @@ export default function SessionRow({
         latitude: end.latitude, longitude: end.longitude,
         photoUrl: end.photo_url, isOnDuty: true,
       })
+      const photoLink = photoHref(end.photo_url)
       return (
         <>
           <td className="px-4 py-3 text-gray-700 whitespace-nowrap">
@@ -155,8 +158,8 @@ export default function SessionRow({
           <td className="px-4 py-3">
             {end.photo_url && end.photo_lost_at ? (
               <LostPhotoNote className="py-2 px-3" reason={end.photo_lost_reason as PhotoLostReason} />
-            ) : end.photo_url ? (
-              <a href={end.photo_url} target="_blank" rel="noreferrer"
+            ) : photoLink ? (
+              <a href={photoLink} target="_blank" rel="noreferrer"
                 className="py-2 px-3 inline-block min-h-11 text-sm text-blue-600 hover:underline">View</a>
             ) : '—'}
           </td>
@@ -249,6 +252,7 @@ function SessionLeg({
     latitude: leg.latitude, longitude: leg.longitude,
     photoUrl: leg.photo_url, isOnDuty: true,
   })
+  const photoLink = photoHref(leg.photo_url)
   return (
     <div className="rounded-lg bg-gray-50 p-2 space-y-1">
       <p className="text-[10px] uppercase tracking-wide text-gray-400">{label}</p>
@@ -256,8 +260,8 @@ function SessionLeg({
       <div className="flex items-center gap-2 flex-wrap text-xs">
         {leg.photo_url && leg.photo_lost_at ? (
           <LostPhotoNote reason={leg.photo_lost_reason as PhotoLostReason} />
-        ) : leg.photo_url ? (
-          <a href={leg.photo_url} target="_blank" rel="noreferrer" className={`inline-flex items-center text-blue-600 hover:underline ${TAP_MD}`}>Photo</a>
+        ) : photoLink ? (
+          <a href={photoLink} target="_blank" rel="noreferrer" className={`inline-flex items-center text-blue-600 hover:underline ${TAP_MD}`}>Photo</a>
         ) : (
           <span className="text-gray-300">No photo</span>
         )}

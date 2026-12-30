@@ -246,6 +246,89 @@ describe('middleware /api/offline/guard-guide contract', () => {
   })
 })
 
+// Stored photos and videos (app/media). Signed out, an image must get a bare 401 and a clicked link must survive sign-in.
+describe('middleware /media', () => {
+  const PHOTO = '/media/photos/uir/u1/a.jpg'
+  const session = (user: { id: string } | null, extra: Record<string, unknown> = {}) => {
+    const supabaseResponse = NextResponse.next()
+    supabaseResponse.cookies.set('sb-test-auth-token', '', { maxAge: 0, path: '/' })
+    mockUpdateSession.mockResolvedValue({ supabaseResponse, user, authOutage: false, supabase: {}, ...extra })
+  }
+  const req = (path: string, headers: Record<string, string> = {}, method = 'GET') =>
+    new NextRequest(`http://localhost${path}`, { method, headers })
+  const navigation = { accept: 'text/html', 'sec-fetch-dest': 'document', 'sec-fetch-mode': 'navigate' }
+  const image = { accept: 'image/*', 'sec-fetch-dest': 'image', 'sec-fetch-mode': 'no-cors' }
+
+  // Failure caught: the image exemption keeps /media/*.jpg away from the middleware, so the session is never refreshed there and
+  // staging serves it to anyone.
+  it('runs for image-named media paths, and still not for other images', () => {
+    const first = new RegExp(`^${config.matcher[0] as string}$`)
+    for (const path of [PHOTO, '/media/photos/a/b.jpg.thumb.jpg', '/media/videos/a/b.mp4']) expect([path, first.test(path)]).toEqual([path, true])
+    expect(first.test('/logo.png')).toBe(false)
+  })
+
+  // Failure caught: a late background request expires the cookie of the next person signed in on a shared phone, or an image
+  // is answered with the sign-in page.
+  it.each([['an image', image, 'GET'], ['a fetch', { accept: '*/*' }, 'GET'], ['a server-action POST', { 'next-action': 'abc' }, 'POST'],
+    ['a form POST that looks like a navigation', navigation, 'POST']])('signed out, %s is a fresh 401 with no cookie', async (_label, headers, method) => {
+    session(null)
+    const res = await middleware(req(PHOTO, headers as Record<string, string>, method))
+    expect(res.status).toBe(401)
+    expect(res.headers.get('location')).toBeNull()
+    expect(res.headers.get('set-cookie')).toBeNull()
+    expect(res.headers.get('cache-control')).toBe('private, no-store')
+  })
+
+  it('signed out, an opened link goes to sign-in and back through /dashboard/photo', async () => {
+    session(null)
+    const res = await middleware(req(PHOTO, navigation))
+    expect(res.status).toBe(307)
+    const location = new URL(res.headers.get('location')!)
+    expect(location.pathname).toBe('/login')
+    expect(location.searchParams.get('next')).toBe(`/dashboard/photo?src=${encodeURIComponent(PHOTO)}`)
+  })
+
+  it('a signed-in request passes through without the page-only profiles read', async () => {
+    const profiles = vi.fn()
+    session({ id: 'u1' }, { supabase: { from: (...a: unknown[]) => { profiles(...a); return {} } } })
+    const res = await middleware(req(PHOTO, image))
+    expect(res.status).toBe(200)
+    expect(profiles).not.toHaveBeenCalled()
+  })
+
+  it('staging: an anonymous image is a 401 with no cookie, an anonymous link goes to sign-in', async () => {
+    // Catches: the staging gate redirecting an <img> to /login and carrying the dead session's cookie deletions with it.
+    vi.stubEnv('APP_ENV', 'staging')
+    vi.stubEnv('VERCEL_TARGET_ENV', 'staging')
+    vi.stubEnv('STAGING_SUPABASE_REF', 'staging-ref-example')
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://staging-ref-example.supabase.co')
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://staging.example.test')
+    vi.stubEnv('APP_URL', 'https://staging.example.test')
+    vi.stubEnv('STAGING_ALLOWED_EMAILS', 'person@example.test')
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'synthetic-service-key')
+    resetStagingMaintenanceCache()
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('false', { status: 200 })))
+    try {
+      session(null)
+      const anon = await middleware(req(PHOTO, image))
+      expect(anon.status).toBe(401)
+      expect(anon.headers.get('set-cookie')).toBeNull()
+      const link = await middleware(req(PHOTO, navigation))
+      expect(new URL(link.headers.get('location')!).searchParams.get('next')).toBe(`/dashboard/photo?src=${encodeURIComponent(PHOTO)}`)
+    } finally {
+      vi.unstubAllEnvs()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('an auth outage is the existing 503, never a redirect', async () => {
+    session(null, { authOutage: true })
+    const res = await middleware(req(PHOTO, image))
+    expect(res.status).toBe(503)
+    expect(res.headers.get('location')).toBeNull()
+  })
+})
+
 // The staging gate (lib/staging; Rev 4). Synthetic values only. Every case names the failure it catches.
 describe('middleware staging gate', () => {
   const fetchMock = vi.fn()

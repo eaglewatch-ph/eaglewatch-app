@@ -47,6 +47,14 @@ describe('thumbUrlFor', () => {
     expect(thumbUrlFor(null)).toBeNull()
     expect(thumbUrlFor('')).toBeNull()
   })
+  // Failure caught: a card showing a photo stored as the app's own link downloads the full-size original, or asks for a thumbnail
+  // of an address that is not a photo.
+  it("names the thumbnail of the app's own link, relative or absolute, and nothing else under /media/", () => {
+    expect(thumbUrlFor('/media/photos/sound/u1/1.jpg')).toBe('/media/photos/sound/u1/1.jpg.thumb.jpg')
+    expect(thumbUrlFor('https://app.example.test/media/photos/sound/u1/1.jpg')).toBe('https://app.example.test/media/photos/sound/u1/1.jpg.thumb.jpg')
+    for (const none of ['/media/videos/a/b.mp4', '/media/photos/guard-movements/s1/u1/m.jpg', '/media/photos/a/b.jpg.thumb.jpg',
+      '/media/photos/a/b.jpg?x=1', '/media/photos/a/b%20c.jpg']) expect([none, thumbUrlFor(none)]).toEqual([none, null])
+  })
   it('survives an undecodable key (%E0%A4%A) without throwing', () => {
     expect(thumbUrlFor(`${BASE}a/bad%E0%A4%A.jpg`)).toBe(`${BASE}a/bad%E0%A4%A.jpg.thumb.jpg`)
   })

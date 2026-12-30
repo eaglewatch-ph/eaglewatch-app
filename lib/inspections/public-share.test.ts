@@ -1,8 +1,8 @@
-import { describe, it, expect } from 'vitest'
+import { photoHref } from '@/lib/storage/media-href'
+import { describe, it, expect, vi } from 'vitest'
 import {
   minimizeInspectionSpForPublic,
   minimizeInspectionDetForPublic,
-  publicInspectionPhotoUrl,
   type RawSharedSpRow,
   type RawSharedDetRow,
 } from './public-share'
@@ -365,19 +365,19 @@ describe('minimizeInspectionDetForPublic — security gate', () => {
 
 // ─── Photo URL helper ─────────────────────────────────────────────────────────
 
-describe('publicInspectionPhotoUrl', () => {
+describe('photoHref on a shared report', () => {
   it('passes through absolute http URLs unchanged', () => {
-    expect(publicInspectionPhotoUrl('https://cdn.example.com/photo.jpg', 'https://x.supabase.co'))
+    expect((vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://x.supabase.co'), photoHref('https://cdn.example.com/photo.jpg')))
       .toBe('https://cdn.example.com/photo.jpg')
   })
 
   it('builds storage URL for bare paths', () => {
-    expect(publicInspectionPhotoUrl('inspections/sp/photo.jpg', 'https://x.supabase.co'))
+    expect((vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://x.supabase.co'), photoHref('inspections/sp/photo.jpg')))
       .toBe('https://x.supabase.co/storage/v1/object/public/photos/inspections/sp/photo.jpg')
   })
 
   it('strips trailing slash on supabaseUrl before building path', () => {
-    expect(publicInspectionPhotoUrl('inspections/det/photo.jpg', 'https://x.supabase.co/'))
+    expect((vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://x.supabase.co'), photoHref('inspections/det/photo.jpg')))
       .toBe('https://x.supabase.co/storage/v1/object/public/photos/inspections/det/photo.jpg')
   })
 })

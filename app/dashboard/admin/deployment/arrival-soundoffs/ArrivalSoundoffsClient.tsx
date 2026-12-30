@@ -11,6 +11,7 @@
 // assignment order" / "Remove arrival record" actions, the guard and detachment
 // links, bulk selection + the shared bulk bar, and refresh on success.
 
+import { photoHref } from '@/lib/storage/media-href'
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
@@ -108,7 +109,7 @@ function ArrivalProof({ row }: { row: ClientRow }) {
     <div className="flex items-center gap-2">
       {row.photoUrl && row.photoLost && <LostPhotoNote reason={row.photoLostReason as PhotoLostReason} />}
       {row.photoUrl && !row.photoLost && (
-        <PhotoLightbox src={row.photoUrl} alt="Arrival photo" className="w-8 shrink-0">
+        <PhotoLightbox src={photoHref(row.photoUrl) ?? ''} alt="Arrival photo" className="w-8 shrink-0">
           <PhotoThumb
             src={row.photoUrl}
             alt="Arrival photo"

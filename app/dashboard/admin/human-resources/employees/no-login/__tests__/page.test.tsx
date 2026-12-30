@@ -152,6 +152,26 @@ describe('Employees with no login: who a confirmed send goes to', () => {
     expect(vi.mocked(sendBulkTrainingInvites).mock.calls[0][1]).toEqual({ rules: 'no-login', includeDiscipline: true })
   })
 
+  // The failure caught: a send the provider never answered reads "Failed" here, though the invite may have gone out.
+  it('shows an unknown outcome as not confirmed and a definite failure as failed', async () => {
+    vi.mocked(sendBulkTrainingInvites).mockResolvedValue({
+      ok: true,
+      results: [
+        { employeeId: 'empty', email: 'a@example.test', ok: false, error: 'This operation was aborted', indeterminate: true },
+        { employeeId: 'null', email: 'b@example.test', ok: false, error: 'Refused' },
+      ],
+    })
+    tick('empty')
+    await open()
+    await typeEmail('typed@example.test')
+    const confirm = await dialogBtn('Send 1 invite')
+    await act(async () => { confirm.click() })
+    expect(screen.getByRole('status')).toHaveTextContent('0 sent · 1 failed · 1 not confirmed')
+    expect(screen.getByText('Not confirmed')).toBeInTheDocument()
+    expect(screen.getByText('Failed')).toBeInTheDocument()
+    expect(screen.getByText(/the invite may have gone out/)).toBeInTheDocument()
+  })
+
   // The failure caught: a double click on the confirm button runs two group sends to the same people.
   it('sends once however fast the confirm button is clicked twice', async () => {
     tick('empty')

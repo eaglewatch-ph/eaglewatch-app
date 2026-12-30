@@ -20,6 +20,8 @@ export interface BulkInviteResultRow {
   email: string
   ok: boolean
   error?: string
+  /** Not ok, but nobody knows: the invite may have gone out. */
+  indeterminate?: boolean
   /** The invite went out, but something beside it did not happen. */
   note?: string
 }
@@ -147,7 +149,7 @@ export async function sendBulkTrainingInvites(
         guardName: t.guardName,
         invitedBy: user.id,
       })
-      row = { employeeId: t.employeeId, email: t.email, ok: res.ok, error: res.ok ? undefined : res.error }
+      row = { employeeId: t.employeeId, email: t.email, ok: res.ok, error: res.ok ? undefined : res.error, indeterminate: res.indeterminate }
     } catch (e) {
       console.error('[training] bulk invite send failed', { employeeId: logId(t.employeeId), name: e instanceof Error ? e.name : typeof e })
       row = { employeeId: t.employeeId, email: t.email, ok: false, error: 'Could not send this invite. Please try again.' }

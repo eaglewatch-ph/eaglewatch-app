@@ -141,6 +141,15 @@ describe('sendBulkTrainingInvites: a target that already has a login', () => {
   })
 })
 
+describe('sendBulkTrainingInvites: a send nobody can vouch for', () => {
+  // The failure caught: the unknown-outcome marker is dropped here and both screens go back to saying "Failed".
+  it('passes the unknown outcome on to the screen', async () => {
+    send.mockResolvedValue({ ok: false, error: 'This operation was aborted', indeterminate: true })
+    const r = await sendBulkTrainingInvites([{ employeeId: 'g1', email: 'old@example.test', guardName: 'Sample Guard' }])
+    expect(r).toMatchObject({ ok: true, results: [{ ok: false, indeterminate: true }] })
+  })
+})
+
 describe('sendBulkTrainingInvites: who may send', () => {
   const target = [{ employeeId: 'g1', email: 'old@example.test', guardName: 'Sample Guard' }]
 

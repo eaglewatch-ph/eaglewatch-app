@@ -358,7 +358,7 @@ export function ManageAreasDrawer(props: {
           </div>
 
           <form
-            className="flex items-center gap-2 mb-6"
+            className="flex flex-wrap items-center gap-2 mb-6"
             onSubmit={e => {
               e.preventDefault();
               if (!newAreaName.trim()) return;

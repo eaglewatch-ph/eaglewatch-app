@@ -329,3 +329,4 @@ full record.
 - 2026-12-30 · #584 · Beyond 12: the answer that no guard was recalled is kept on an Initial report (#564) · risk high · rounds 2 · arbiter 2 · awaiting-owner-merge · Codex 7d: 620 runs (243 high)
 - 2026-12-30 · #561 · Cron Health: remind daily while a job stays broken; monthly jobs no longer look overdue (#558) · risk medium · rounds 3 · arbiter 3 · merged · Codex 7d: 624 runs (245 high)
 - 2026-12-30 · #598 · Cron Health: two checks running at the same time no longer send the same message twice (#576) · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 624 runs (245 high)
+- 2026-12-30 · #585 · Nightly clean-up of unused photos can finish again: cheaper scan, same result (#553) · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 630 runs (249 high)

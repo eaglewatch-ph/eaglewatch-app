@@ -415,7 +415,7 @@ export function ManageAreasDrawer(props: {
                 return (
                   <li key={post.id} className="px-3 py-2 text-xs">
                     <div className="flex flex-wrap items-baseline gap-2">
-                      <span className="font-mono text-muted-foreground">{post.post_code}</span>
+                      <span className="font-mono text-muted-foreground min-w-0 break-words">{post.post_code}</span>
                       <span className="font-medium min-w-0 break-words">{post.post_name}</span>
                       {post.command_role && (
                         <span className="font-semibold bg-muted text-muted-foreground rounded px-1">

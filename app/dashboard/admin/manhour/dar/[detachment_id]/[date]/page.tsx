@@ -165,10 +165,11 @@ export default async function DARPage(
   // Filter Boolean BEFORE sort — both columns are NOT NULL in schema today, but
   // a future nullable migration would let JS sort coerce nulls to 'null' string
   // (sorts after digits), and downstream `updated_at > 'null'` is always false.
-  // Active pool only — a deactivated post's updated_at (e.g. the
-  // deactivation itself) must not trip DARForm's stale-data check.
+  // ALL posts, inactive too: /api/dar/pool-updated has no is_active filter, and
+  // both sides must cover the same rows, else a deactivation makes the "Pool was
+  // updated" banner return after every reload.
   const poolUpdatedAtAtLoad = (() => {
-    const a = (posts ?? []).filter((p: any) => p.is_active).map((p: any) => p.updated_at as string | null).filter(Boolean).sort().pop() ?? null;
+    const a = (posts ?? []).map((p: any) => p.updated_at as string | null).filter(Boolean).sort().pop() ?? null;
     const b = (idofs ?? []).map((i: any) => i.updated_at as string | null).filter(Boolean).sort().pop() ?? null;
     return [a, b].filter(Boolean).sort().pop() ?? null;
   })();

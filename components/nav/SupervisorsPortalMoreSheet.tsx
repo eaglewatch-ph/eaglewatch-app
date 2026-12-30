@@ -8,7 +8,7 @@ import Link from 'next/link'
 import { Search } from 'lucide-react'
 import { usePathname, useSearchParams } from 'next/navigation'
 import {
-  MORE_TABS, TabBadge, portalTabHref, DOC201_EXPIRED_BADGE_LABEL, DOC201_EXPIRING_BADGE_LABEL,
+  MORE_SECTIONS, isTabActive, TabBadge, portalTabHref, DOC201_EXPIRED_BADGE_LABEL, DOC201_EXPIRING_BADGE_LABEL,
 } from './portal-nav-config'
 import { usePortalBadges } from './PortalBadgeProvider'
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription, SheetClose } from '@/components/ui/sheet'
@@ -64,30 +64,40 @@ export default function SupervisorsPortalMoreSheet({
               </button>
             </SheetClose>
           )}
-          {MORE_TABS.filter((t) => !hiddenTabPaths.includes(t.basePath)).map((tab) => {
-            const active = pathname.startsWith(tab.basePath)
-            const href = portalTabHref(tab, params)
-            const Icon = tab.icon
+          {MORE_SECTIONS.map((section) => {
+            const tabs = section.tabs.filter((t) => !hiddenTabPaths.includes(t.basePath))
+            if (tabs.length === 0) return null
             return (
-              <SheetClose asChild key={tab.basePath}>
-                <Link
-                  href={href}
-                  className={cn(
-                    'flex items-center gap-3 rounded-lg px-3 min-h-[48px] text-sm font-medium',
-                    active ? 'bg-blue-50 text-blue-700' : 'text-gray-700 hover:bg-gray-50',
-                  )}
-                >
-                  <Icon className="h-5 w-5 shrink-0" />
-                  <span className="flex-1">{tab.label}</span>
-                  {tab.isRequests && <TabBadge count={pendingRequests} label="pending" />}
-                  {tab.isDoc201 && (
-                    <span className="flex items-center gap-1">
-                      <TabBadge count={expiredDocs} label={DOC201_EXPIRED_BADGE_LABEL} />
-                      <TabBadge count={expiringDocs} tone="amber" label={DOC201_EXPIRING_BADGE_LABEL} />
-                    </span>
-                  )}
-                </Link>
-              </SheetClose>
+              <section key={section.label}>
+                <h3 className="px-3 pt-3 pb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{section.label}</h3>
+                {tabs.map((tab) => {
+                  const active = isTabActive(tab, pathname)
+                  const href = portalTabHref(tab, params)
+                  const Icon = tab.icon
+                  return (
+                    <SheetClose asChild key={tab.basePath}>
+                      <Link
+                        href={href}
+                        aria-current={active ? 'page' : undefined}
+                        className={cn(
+                          'flex items-center gap-3 rounded-lg px-3 min-h-[48px] text-sm font-medium',
+                          active ? 'bg-info-bg text-info-fg' : 'text-foreground hover:bg-muted',
+                        )}
+                      >
+                        <Icon className="h-5 w-5 shrink-0" />
+                        <span className="flex-1">{tab.label}</span>
+                        {tab.isRequests && <TabBadge count={pendingRequests} label="pending" />}
+                        {tab.isDoc201 && (
+                          <span className="flex items-center gap-1">
+                            <TabBadge count={expiredDocs} label={DOC201_EXPIRED_BADGE_LABEL} />
+                            <TabBadge count={expiringDocs} tone="amber" label={DOC201_EXPIRING_BADGE_LABEL} />
+                          </span>
+                        )}
+                      </Link>
+                    </SheetClose>
+                  )
+                })}
+              </section>
             )
           })}
         </div>

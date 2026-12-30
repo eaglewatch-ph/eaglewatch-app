@@ -23,7 +23,11 @@ import { getRoleLabel, isAdminRole } from '@/lib/roles'
 import { operationalRolesLabel } from '@/lib/employees/link-outcome'
 import type { UserRole } from '@/types/auth'
 import { linkEmployeeByGuardCode, previewLinkByGuardCode, type LinkConfirmation, type LinkPreview } from './actions'
-import type { ContactUpdate } from './match-compare'
+import { tenureText, type ContactUpdate, type NameComparison } from './match-compare'
+import { useLinkedRows } from './LinkedRows'
+import { PhtDate } from '@/components/datetime/PhtDate'
+import { isPermanentOutStatus } from '@/lib/employee-statuses'
+import { employeeStatusText } from '@/lib/employees'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 
@@ -79,7 +83,7 @@ export default function LinkAccountConfirmDialog(props: LinkAccountConfirmDialog
   const safeRefresh = useSafeRefresh()
   return (
     <AlertDialog open={open} onOpenChange={(o) => { if (!busy) onOpenChange(o) }}>
-      <AlertDialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+      <AlertDialogContent>
         {/* Mounted only while open, so every opening starts at "loading" and fetches a fresh preview. */}
         <DialogBody {...props} busy={busy} setBusy={setBusy} safeRefresh={safeRefresh} />
       </AlertDialogContent>
@@ -104,6 +108,7 @@ function DialogBody({
   // "Update contact number": pre-ticked whenever the preview offers it (the dialog body remounts on every opening).
   const [updateContact, setUpdateContact] = useState(true)
   const router = useRouter()
+  const linkedRows = useLinkedRows()
 
   useEffect(() => {
     let cancelled = false
@@ -157,7 +162,9 @@ function DialogBody({
         }
         onLinked?.()
         onOpenChange(false)
-        await safeRefresh() // the action revalidated nothing: repaint once, after the server answered
+        // Linked (or already): the row leaves now. A failure above never gets here, so its row stays.
+        linkedRows?.markLinked(userId)
+        await (linkedRows ? linkedRows.refresh() : safeRefresh()) // the action revalidated nothing: repaint once, after the server answered
       } catch (e) {
         if (isNextRedirect(e)) return
         addBreadcrumbLazy('action.rejected', 'admin-users:link-employee')
@@ -179,6 +186,7 @@ function DialogBody({
           newRoles: ready.outcome.newRoles,
           removedRoles: ready.outcome.removedRoles,
           movedFromIds: ready.outcome.movedFrom.map((m) => m.id),
+          linksVersion: ready.linksVersion,
           sets: ready.outcome.linkDefaults,
           // an offered update always sends the two numbers the admin saw, with the tick as `replace`; not offered sends nothing and the link only fills blanks
           ...(ready.contactUpdate ? { contactOffer: { onFile: ready.contactUpdate.onFile, typed: ready.contactUpdate.typed, replace: updateContact } } : {}),
@@ -202,7 +210,7 @@ function DialogBody({
         <p className="text-sm text-red-700" role="alert">{preview.text}</p>
       ) : (
         <PreviewDetails
-          email={email} code={code} claimedCode={claimedCode} data={preview.data} warning={warning}
+          email={email} code={code} claimedCode={claimedCode} matchedByName={matchedByName} data={preview.data} warning={warning}
           updateContact={updateContact} onUpdateContact={setUpdateContact} disabled={isPending || busy}
         />
       )}
@@ -225,13 +233,57 @@ function DialogBody({
   )
 }
 
-function PreviewDetails({ email, code, claimedCode, data, warning, updateContact, onUpdateContact, disabled }: {
-  email: string | null; code: string; claimedCode?: string | null; data: LinkPreview; warning?: string
+const COMPARE_TEXT: Record<NameComparison, string> = {
+  same: 'matches',
+  'same-first-last': 'first and last name match, middle name or suffix differs',
+  differs: 'differs',
+  unknown: 'not on record',
+}
+
+function CompareLine({ label, value, verdict, unknownText = COMPARE_TEXT.unknown }: { label: string; value: React.ReactNode; verdict: NameComparison; unknownText?: string }) {
+  return (
+    <>
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="text-foreground break-words">
+        {value}
+        <span className={cn('block text-xs', verdict === 'differs' ? 'font-medium text-warning-fg' : 'text-muted-foreground')}>{verdict === 'unknown' ? unknownText : COMPARE_TEXT[verdict]}</span>
+      </dd>
+    </>
+  )
+}
+
+// The employee's other logins. A failed read says so: it must never look like "no logins".
+function ExistingLogins({ logins }: { logins: NonNullable<LinkPreview['details']>['logins'] }) {
+  if (!logins) return <p className="text-xs text-warning-fg">Existing logins could not be loaded — close and open this again to check.</p>
+  if (logins.rows.length === 0 && logins.missing === 0) return <p className="text-xs text-muted-foreground">No existing logins.</p>
+  return (
+    <div className="text-xs">
+      <p className="font-medium text-foreground">Existing logins</p>
+      <ul className="space-y-1">
+        {logins.rows.map((l) => (
+          <li key={l.id} className="break-words text-muted-foreground">
+            <span className="text-foreground">{l.email ?? '(no email)'}</span>
+            {' · '}{l.accountStatus ?? 'no status'}{' · '}
+            {l.lastSeenAt ? <>last seen <PhtDate instant={l.lastSeenAt} month="short" /></> : 'last seen not recorded'}
+          </li>
+        ))}
+        {logins.missing > 0 ? (
+          <li className="text-muted-foreground">{logins.missing === 1 ? '1 login no longer exists' : `${logins.missing} logins no longer exist`}</li>
+        ) : null}
+      </ul>
+    </div>
+  )
+}
+
+function PreviewDetails({ email, code, claimedCode, matchedByName, data, warning, updateContact, onUpdateContact, disabled }: {
+  email: string | null; code: string; claimedCode?: string | null; matchedByName?: boolean; data: LinkPreview; warning?: string
   updateContact: boolean; onUpdateContact: (v: boolean) => void; disabled: boolean
 }) {
   const claim = (claimedCode ?? '').trim()
   const isClaim = claim !== '' && claim.toLowerCase() === code.toLowerCase()
-  const { employee, selfReportedName, outcome } = data
+  // A code the admin typed that is not the person's own claim (claimedCode omitted = the caller does not know it).
+  const notTheirCode = !matchedByName && claimedCode !== undefined && !isClaim
+  const { employee, selfReportedName, accountName, outcome, details, today } = data
   const name = employee.full_name ?? '(unnamed)'
   const profileHref = employeeProfileHref(employee.id)
   const profileLink = (
@@ -261,71 +313,106 @@ function PreviewDetails({ email, code, claimedCode, data, warning, updateContact
 
   return (
     <div className="space-y-3 text-sm">
+      {/* 1. What the sign-up typed against the employee record. */}
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
-        <dt className="text-gray-500">Account</dt>
-        <dd className="font-medium text-gray-900 break-all">{email ?? '—'}</dd>
-        <dt className="text-gray-500">Signed up as</dt>
-        <dd className="text-gray-900">
-          {selfReportedName ?? '—'} <span className="text-xs text-gray-500">(self-reported)</span>
-        </dd>
-        <dt className="text-gray-500">{isClaim ? 'Claimed code' : 'Guard code'}</dt>
-        <dd className="font-mono text-gray-900">{code}</dd>
+        <dt className="text-muted-foreground">Account</dt>
+        <dd className="font-medium text-foreground break-all">{email ?? '—'}</dd>
+        <dt className="text-muted-foreground">Links to</dt>
+        <dd>{profileLink}</dd>
+        <CompareLine
+          label={accountName ? 'Name on the account' : 'Signed up as'}
+          value={accountName ?? <>{selfReportedName ?? '—'} <span className="text-xs text-muted-foreground">(self-reported)</span></>}
+          verdict={details?.name ?? 'unknown'}
+        />
+        <CompareLine
+          label={isClaim ? 'Claimed code' : 'Guard code'}
+          value={<span className="font-mono">{code}</span>}
+          verdict={!details?.guardCode || !claim ? 'unknown' : claim.toLowerCase() === details.guardCode.toLowerCase() ? 'same' : 'differs'}
+          // The code is the employee's own, so "not on record" would read backwards: what is missing is a typed one.
+          unknownText={claimedCode === undefined ? '' : 'no code typed at sign-up'}
+        />
         {claim && !isClaim ? (
           <>
-            <dt className="text-gray-500">Signed up with code</dt>
-            <dd className="font-mono text-gray-900">{claim}</dd>
+            <dt className="text-muted-foreground">Signed up with code</dt>
+            <dd className="font-mono text-foreground">{claim}</dd>
           </>
         ) : null}
-        <dt className="text-gray-500">Links to</dt>
-        <dd className="text-gray-900">
-          {profileLink}
-          {outcome.slot === 'additional' ? (
-            <span className="block text-xs text-gray-600">Becomes a second login for this employee.</span>
-          ) : null}
-          {outcome.movedFrom.length > 0 ? (
-            <span className="block text-xs font-medium text-amber-800">
-              Also removes it from {outcome.movedFrom.map((m) => m.fullName ?? '(unnamed)').join(', ')} — a login belongs to one employee.
-            </span>
-          ) : null}
-        </dd>
-        <dt className="text-gray-500">Will get</dt>
-        <dd className="font-medium text-gray-900">
+        <dt className="text-muted-foreground">Contact number</dt>
+        <dd className={details?.contact === 'differs' ? 'font-medium text-warning-fg' : 'text-foreground'}>{COMPARE_TEXT[details?.contact ?? 'unknown']}</dd>
+      </dl>
+
+      {/* 2. Warnings for this person. */}
+      {notTheirCode ? (
+        <p className="text-xs font-medium text-warning-fg">
+          This is not the code this person typed at sign-up{claim ? '' : ' — they typed none'}.
+        </p>
+      ) : null}
+      {outcome.slot === 'additional' ? (
+        <p className="text-xs text-muted-foreground">Becomes a second login for this employee.</p>
+      ) : null}
+      {outcome.movedFrom.length > 0 ? (
+        <p className="text-xs font-medium text-warning-fg">
+          Also removes it from {outcome.movedFrom.map((m) => m.fullName ?? '(unnamed)').join(', ')} — a login belongs to one employee.
+        </p>
+      ) : null}
+      {warning ? <p className="text-xs font-medium text-info-fg">{warning}</p> : null}
+      {data.contactUpdate ? (
+        <ContactUpdateOption update={data.contactUpdate} checked={updateContact} onChange={onUpdateContact} disabled={disabled} />
+      ) : null}
+
+      {/* 3. Who the employee is now, and 4. the logins they already have. */}
+      {details ? (
+        <>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
+            <dt className="text-muted-foreground">Status</dt>
+            <dd className="text-foreground">{details.status ? employeeStatusText(details.status) : '—'}</dd>
+            <dt className="text-muted-foreground">Detachment</dt>
+            <dd className="text-foreground break-words">{details.detachmentName ?? '—'}</dd>
+            {isPermanentOutStatus(details.status) ? null : (
+              <>
+                <dt className="text-muted-foreground">Tenure</dt>
+                <dd className="text-foreground">{tenureText(details.startDate, today)}</dd>
+              </>
+            )}
+          </dl>
+          <ExistingLogins logins={details.logins} />
+        </>
+      ) : null}
+
+      {/* 5. What the account gets. */}
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
+        <dt className="text-muted-foreground">Will get</dt>
+        <dd className="font-medium text-foreground">
           {willGet.length > 0
             ? willGet.map((r) => getRoleLabel(r)).join(' + ')
             : <span className="font-normal">No guard role — head-office access is granted in Admin Classifications</span>}
         </dd>
         {outcome.removedRoles.length > 0 ? (
           <>
-            <dt className="text-gray-500">Removes</dt>
-            <dd className="text-red-800">{labels(outcome.removedRoles)}</dd>
+            <dt className="text-muted-foreground">Removes</dt>
+            <dd className="text-danger-fg">{labels(outcome.removedRoles)}</dd>
           </>
         ) : null}
         {outcome.keptRoles.length > 0 ? (
           <>
-            <dt className="text-gray-500">Keeps</dt>
-            <dd className="text-gray-900">{labels(outcome.keptRoles)}</dd>
+            <dt className="text-muted-foreground">Keeps</dt>
+            <dd className="text-foreground">{labels(outcome.keptRoles)}</dd>
           </>
         ) : null}
       </dl>
 
       {setsParts.length > 0 ? (
-        <p className="text-xs text-gray-600">Also sets {setsParts.join(', ')}</p>
+        <p className="text-xs text-muted-foreground">Also sets {setsParts.join(', ')}</p>
       ) : null}
 
-      {data.contactUpdate ? (
-        <ContactUpdateOption update={data.contactUpdate} checked={updateContact} onChange={onUpdateContact} disabled={disabled} />
-      ) : null}
-
-      <p className="text-xs text-gray-600">
+      <p className="text-xs text-muted-foreground">
         Need a different role? Use <span className="font-medium">Change role</span> on the{' '}
         {/* tap-ok: inline link inside a sentence; the same destination is the full-size name link in the table above */}
         <Link href={profileHref} className="text-blue-700 hover:underline">employee profile</Link> first.
       </p>
 
-      {warning ? <p className="text-xs font-medium text-purple-800">{warning}</p> : null}
-
-      <p className={cn('rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800')}>
-        Self-reported — confirm this is the same person before linking.
+      <p className="rounded-md border bg-muted px-3 py-2 text-xs text-muted-foreground">
+        {accountName ? 'Not verified' : 'Self-reported'} — confirm this is the same person before linking.
       </p>
     </div>
   )

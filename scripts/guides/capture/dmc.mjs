@@ -1,5 +1,6 @@
 // scripts/guides/capture/dmc.mjs — figures for section "dmc" (needs world/dmc.mjs and world/dar.mjs seeded).
 // dmc-pivot.png     the grid's toolbar (search, "?" legend button) and first rows, scrolled to the cells worth looking at.
+// dmc-night.png     the same grid scrolled down to where the Night shift section starts.
 // dmc-cell-card.png a cell's detail card (Start tab: photo, submitter, GPS, verified, buttons) over the pivot.
 // Harborview only (?det=): with no ?det= the supervisor's three sites stack in one grid.
 
@@ -26,6 +27,13 @@ export async function capture(h) {
     await scrollUnderHeader(page, legend, 70)
     await blur(page)
     await shot(page, OUT.portal, 'dmc-pivot')
+
+    // The Day shift list alone is taller than the screen, so the Night shift section gets its own figure.
+    const night = page.locator('tr', { hasText: /^\s*Night shift/ }).first()
+    await scrollUnderHeader(page, night, 200)
+    await blur(page)
+    await shot(page, OUT.portal, 'dmc-night')
+    await scrollUnderHeader(page, legend, 70)
 
     const alcaraz = GUARDS.find((g) => g.last === 'Alcaraz')
     await page.locator('tr', { hasText: alcaraz.fullName }).locator('td').nth(1 + k + 1).click()

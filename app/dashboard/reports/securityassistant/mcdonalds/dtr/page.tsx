@@ -178,7 +178,7 @@ export default async function DtrPage({
 
   if (!visibleIds.length) return empty
 
-  // Sound-offs are read a day wider than the period: a last-night End lands after the final second and its Start can
+  // Sound-offs are read wider than the period: a last-night End lands after the final second and its Start can
   // precede the first (lib/dmc/soundoffs-by-guard-date.ts). Cells outside the period are never looked up.
   const soundoffWindow = soundoffFetchWindow(periodStart, periodEnd)
   const allDetIds = detachments.map((d) => d.id)

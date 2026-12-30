@@ -106,11 +106,21 @@ describe('planOriginals', () => {
   it('carries what the action and the skipped list need', () => {
     const input = { employees: [employee()], records: [record({ expiryDate: '2027-04-01' })], receipts: [], today: TODAY }
     expect(planOriginals({ ...input, rows: [row()] }).skipped).toEqual([
-      { reason: 'expiry_differs', docKey: 'nbi_clearance', guardCode: 'G-1', name: 'Kilo, Alpha', sheetExpiry: '2027-03-01', appExpiry: '2027-04-01', passed: '2026-03-10' },
+      { reason: 'expiry_differs', docKey: 'nbi_clearance', guardCode: 'G-1', name: 'Kilo, Alpha', sheetExpiry: '2027-03-01', appExpiry: '2027-04-01', passed: '2026-03-10', employeeId: 'e1', appName: 'Kilo, Alpha', rowNo: 3 },
     ])
     expect(planOriginals({ ...input, records: [record()], rows: [row()] }).toMark).toEqual([
       { employeeId: 'e1', docKey: 'nbi_clearance', generation: GEN, receivedOn: '2026-03-10', expiry: '2027-03-01', guardCode: 'G-1', guardName: 'Kilo, Alpha' },
     ])
+  })
+
+  it('a skipped paper says who the app has under the code, so HR can tell the two names apart and open the guard', () => {
+    const run = (r: Partial<OriginalsRow>, employees = [employee()]) =>
+      planOriginals({ rows: [row(r)], employees, records: [record()], receipts: [], today: TODAY }).skipped[0]
+    expect(run({ name: 'Lima, Bravo', rowNo: 7 })).toMatchObject({ reason: 'name_differs', name: 'Lima, Bravo', appName: 'Kilo, Alpha', employeeId: 'e1', rowNo: 7 })
+    // A row the sheet marks as left keeps that reason but is still linked, when the code is exactly one guard's.
+    expect(run({ active: false })).toMatchObject({ reason: 'left_in_sheet', employeeId: 'e1', appName: 'Kilo, Alpha' })
+    const shared = [employee({ guardCode: 'NEW', previousGuardCodes: ['G-1'] }), employee({ id: 'e2', guardCode: 'NEW2', previousGuardCodes: ['G-1'] })]
+    expect(run({ active: false }, shared)).toMatchObject({ reason: 'left_in_sheet', employeeId: null, appName: null })
   })
 
   it('a verify-expiry note on one of two rows holds the paper back', () => {

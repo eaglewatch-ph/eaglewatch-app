@@ -97,19 +97,24 @@ export async function loadTrainingDashboard(args: LoadArgs): Promise<LoadResult>
 
   // v_training_required_complete is a VIEW with no `id` — one row per
   // enrollment, so (employee_id, curriculum_id) is its natural key.
-  const view = await fetchAllRows<any>(
+  const detFilter = args.detachmentId
+    ? [args.detachmentId]
+    : args.scopeDetachmentIds ?? null
+  const readView = (ids: string[] | null) => fetchAllRows<any>(
     () => {
       let qy = (admin as any).from('v_training_required_complete').select('*')
-      const detFilter = args.detachmentId
-        ? [args.detachmentId]
-        : args.scopeDetachmentIds ?? null
-      // wide-scope-ok: a single detachment id from the filter bar
-      if (detFilter) qy = qy.in('detachment_id', detFilter)
+      // wide-scope-ok: at most IN_CHUNK_SIZE ids (chunked below)
+      if (ids) qy = qy.in('detachment_id', ids)
       return qy
     },
     1000,
     { tiebreak: ['employee_id', 'curriculum_id'] },
   )
+  // A header pick can name many sites (a supervisor, or several), so the ids go in chunks.
+  const chunks = detFilter
+    ? Array.from({ length: Math.ceil(detFilter.length / IN_CHUNK_SIZE) }, (_, i) => detFilter.slice(i * IN_CHUNK_SIZE, (i + 1) * IN_CHUNK_SIZE))
+    : [null]
+  const view = (await Promise.all(chunks.map(readView))).flat()
 
   const employeeIds = view.map((v) => v.employee_id)
   if (employeeIds.length === 0) return { rows: [], metrics: buildTrainingDashboardMetrics([], now, args.audience ?? 'guards'), noRequiredCurriculum, ...EMPTY_MODULE_DATA }

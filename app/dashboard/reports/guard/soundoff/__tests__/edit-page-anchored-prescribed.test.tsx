@@ -14,6 +14,7 @@ const record = {
 }
 let rows: { id: string; type: string; submitted_at: string; detachment_id: string | null }[] | null = null
 const matrixDates: string[] = []
+let storeStatus = 'operational'
 
 const chainOf = (result: unknown): unknown => {
   const chain: unknown = new Proxy({}, { get: (_, prop) => (prop === 'then' ? (res: (v: unknown) => unknown) => res(result) : () => chain) })
@@ -33,7 +34,7 @@ vi.mock('@/lib/supabase/server', () => ({
     from: (table: string) => chainOf(
       table === 'guard_soundoffs' ? { data: record, error: null }
       : table === 'profiles' ? { data: { roles: ['guard'], status: 'active' }, error: null }
-      : table === 'detachments' ? { data: [{ id: 'd-1', name: 'Store One' }], error: null }
+      : table === 'detachments' ? { data: [{ id: 'd-1', name: 'Store One', status: storeStatus }], error: null }
       : { data: [], error: null }),
   })),
 }))
@@ -48,8 +49,10 @@ vi.mock('@/lib/soundoff/prescribed-matrix-cache', () => ({
   getPrescribedHoursMatrix: vi.fn(async (_c: unknown, date: string) => {
     matrixDates.push(date)
     // Monday prescribes 8 h, Tuesday 12 h at the post: the two days answer differently on purpose
-    return [{ detachment_id: 'd-1', shift: 'NS', hours: date === '2027-03-01' ? 8 : 12 }]
+    // like the real matrix, a closed store is left out
+    return storeStatus === 'terminated' ? [] : [{ detachment_id: 'd-1', shift: 'NS', hours: date === '2027-03-01' ? 8 : 12 }]
   }),
+  getStorePrescribedHours: vi.fn(async (_c: unknown, _id: string, date: string) => ({ prescribed_ds: null, prescribed_ns: date === '2027-03-01' ? 8 : 12 })),
 }))
 vi.mock('@/lib/soundoff/edit-lock', async (orig) => ({ ...(await orig<typeof import('@/lib/soundoff/edit-lock')>()), loadGuardStartEndRows: vi.fn(async () => rows) }))
 vi.mock('@/components/nav/breadcrumbs/BreadcrumbContext', () => ({ BreadcrumbName: () => null }))
@@ -70,6 +73,7 @@ const render = async () => findForm(await EditGuardSoundoffPage({ params: Promis
 
 beforeEach(() => {
   matrixDates.length = 0
+  storeStatus = 'operational'
   rows = [
     { id: 'so-start', type: 'start', submitted_at: START_AT, detachment_id: 'd-1' },
     { id: 'so-end', type: 'end', submitted_at: SUBMITTED_AT, detachment_id: 'd-1' },
@@ -81,6 +85,13 @@ describe('own End edit page: prescribed hours of the anchored work date', () => 
     const form = await render()
     expect(matrixDates).toEqual(['2027-03-01'])
     expect(form?.readOnly).toBe(false)
+    expect(form?.detachments[0]?.prescribed_ns).toBe(8)
+  })
+
+  // Fails if a closed store's End can be corrected (the action allows it) but the form gets no prescribed hours: no report question, so every save that owes one is refused.
+  it('still gets the prescribed hours when the End\'s store has since closed', async () => {
+    storeStatus = 'terminated'
+    const form = await render()
     expect(form?.detachments[0]?.prescribed_ns).toBe(8)
   })
 

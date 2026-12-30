@@ -1,5 +1,9 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
+
+const getCloseStoreActivity = vi.hoisted(() => vi.fn())
+vi.mock('../close-warning-actions', () => ({ getCloseStoreActivity }))
+
 import TerminationDateDialog from '../TerminationDateDialog'
 import ReactivateDialog from '../ReactivateDialog'
 
@@ -31,6 +35,27 @@ describe('TerminationDateDialog', () => {
     expect(screen.getByText('Boom')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(onCancel).toHaveBeenCalled()
+  })
+})
+
+// Advice only: it must never stand between the admin and Terminate.
+describe('TerminationDateDialog: what is still happening at the store', () => {
+  const open = () => render(<TerminationDateDialog open storeLabel="Alpha" storeId="d1" today={TODAY} onConfirm={vi.fn()} onCancel={vi.fn()} />)
+  const terminate = () => screen.getByRole('button', { name: 'Terminate' }) as HTMLButtonElement
+
+  it('shows the warning and leaves Terminate enabled', async () => {
+    getCloseStoreActivity.mockResolvedValue({ ok: true, storeCount: 1, data: { assigned: 2, onDutyNow: 0, dutyAfter: 0, latestDutyAfter: null } })
+    open()
+    expect(await screen.findByText('2 guards are still assigned to this store.')).toBeTruthy()
+    expect(getCloseStoreActivity).toHaveBeenCalledWith({ stores: { mode: 'ids', ids: ['d1'] }, endDate: TODAY })
+    expect(terminate().disabled).toBe(false)
+  })
+
+  it('says it could not check when the read fails, and leaves Terminate enabled', async () => {
+    getCloseStoreActivity.mockRejectedValue(new Error('network'))
+    open()
+    expect(await screen.findByText("Couldn't check for guards still at this store.")).toBeTruthy()
+    expect(terminate().disabled).toBe(false)
   })
 })
 

@@ -11,7 +11,7 @@ import {
   sortDetachmentsByRelevance,
   recentPickableIds,
 } from '@/lib/soundoff/default-detachment'
-import { getPrescribedHoursMatrix } from '@/lib/soundoff/prescribed-matrix-cache'
+import { getPrescribedHoursMatrix, getStorePrescribedHours } from '@/lib/soundoff/prescribed-matrix-cache'
 import { suggestStartFor } from '@/lib/soundoff/suggest-start'
 import { phtDateOf, formatTimestampDatePHT, formatPhtTimeIso } from '@/lib/datetime/pht'
 import { getRequestNow, getRequestTodayPHT } from '@/lib/datetime/request-now'
@@ -19,6 +19,9 @@ import ShellOwnerGate from '@/components/offline/ShellOwnerGate'
 
 export const metadata = { title: 'New Sound-off' }
 
+
+// One column list for the active stores and for the closed store of an open Start.
+const DETACHMENT_COLUMNS = 'id, name, city, area, status, latitude, longitude, duty_ds_start, duty_ds_end, duty_ns_start, duty_ns_end'
 
 export default async function NewGuardSoundoffPage() {
   const supabase = await createClient()
@@ -49,7 +52,7 @@ export default async function NewGuardSoundoffPage() {
       // Four time columns over the active list is a negligible payload bump.
       // latitude/longitude feed the wrong-store GPS warning below — all 309
       // active detachments carry coordinates, so the check is near-universal.
-      .select('id, name, city, area, status, latitude, longitude, duty_ds_start, duty_ds_end, duty_ns_start, duty_ns_end')
+      .select(DETACHMENT_COLUMNS)
       .neq('status', 'terminated')
       .order('name', { ascending: true }),
   ])
@@ -110,7 +113,7 @@ export default async function NewGuardSoundoffPage() {
   // so today is the right date for the next one.
   // A failed my_open_start read fails CLOSED, like the action's own read: a guessed "no open Start" would anchor an overnight End to today's prescribed hours and hide the extension report. The page still renders (a throw here streams as an HTTP 200 the service worker would cache as the offline shell): the form gets openStartUnreadable and files no End online.
   const openStartUnreadable = Boolean(openStartRes.error)
-  const openStartRow = ((openStartRes.data as { id: string; submitted_at: string }[] | null) ?? [])[0] ?? null
+  const openStartRow = ((openStartRes.data as { id: string; submitted_at: string; detachment_id: string | null }[] | null) ?? [])[0] ?? null
   const latestWorked = openStartRow ? { submitted_at: openStartRow.submitted_at, type: 'start' } : null
   const anchorDate =
     latestWorked ? phtDateOf(latestWorked.submitted_at) : today
@@ -177,6 +180,27 @@ export default async function NewGuardSoundoffPage() {
     homeDetachmentId: homeDetId,
   })
 
+  // The open Start's store may have closed since the guard started there, so it is missing from the list above. The guard can still
+  // End that duty there (the action allows exactly this), so hand it to the form on its own. A failed read leaves it out and the form asks for a reload on End.
+  const openStoreId = openStartRow?.detachment_id ?? null
+  let closedOpenStore: ((typeof detachmentsWithBaseline)[number] & { isHome: boolean }) | null = null
+  let openStoreUnreadable = false
+  if (openStoreId && !activeDetachmentIds.includes(openStoreId)) {
+    const { data: openStore, error: openStoreError } = await supabase
+      .from('detachments')
+      .select(DETACHMENT_COLUMNS)
+      .eq('id', openStoreId)
+      .maybeSingle<(typeof detachments)[number]>()
+    if (openStoreError) {
+      console.error('[guard-soundoff] open Start store read failed', openStoreError)
+      openStoreUnreadable = true
+    }
+    if (openStore?.status === 'terminated') {
+      const hours = await getStorePrescribedHours(supaAny, openStoreId, anchorDate)
+      closedOpenStore = { ...openStore, ...hours, isHome: openStoreId === homeDetId }
+    }
+  }
+
   let terminatedHomeName: string | null = null
   if (homeDetId && !homeIsActive) {
     const { data: homeDet } = await supabase
@@ -206,6 +230,8 @@ export default async function NewGuardSoundoffPage() {
           usualDetachmentId={usualDetachmentId}
           usualDetachmentName={usualDetachmentName}
           terminatedHomeName={terminatedHomeName}
+          closedOpenStore={closedOpenStore}
+          openStoreUnreadable={openStoreUnreadable}
           userId={user.id}
           nowMs={nowMs}
         />

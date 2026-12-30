@@ -231,6 +231,29 @@ export interface Doc201StatusDisagreement {
   appFullName: string | null
   appStatus: string | null
 }
+/** Where an uploaded file came from (doc201_import_batches.source). Only an old-system file is held back by the dates HR's
+ *  tracker sheet corrected. */
+export type Doc201ImportSource = 'old_system' | 'tracker_sheet'
+export const DOC201_SOURCE_LABELS: Record<Doc201ImportSource, string> = {
+  old_system: "HR's old system",
+  tracker_sheet: "HR's tracker sheet",
+}
+
+/** One paper an old-system file disagreed with where the app kept the tracker sheet's date, resolved for display. */
+export interface Doc201TrackerDateKeptRow {
+  employeeId: string
+  documentTypeId: string
+  guardName: string
+  guardCode: string | null
+  docLabel: string
+  /** The date on record — kept. */
+  existing: string
+  /** The file's date — not saved unless the person accepts it. */
+  incoming: string
+  /** old_date: the file still has the date the sheet replaced. new_date: a date neither of them had. */
+  kind: 'old_date' | 'new_date'
+}
+
 export interface Doc201BatchStats {
   rowsRead: number
   matchedByCode: number
@@ -284,6 +307,9 @@ export interface Doc201BatchStats {
   wentBlank: number
   totalExpiredActiveScope: number
   renewalConflicts: number
+  /** Dates an old-system file disagreed with and the app kept because HR's tracker sheet corrected them. Absent on batches
+   *  committed before this existed — readers use `?? 0`. */
+  trackerDatesKept?: number
   /** Expiries the file moved EARLIER than the one on record (written anyway;
    *  warning only). Absent on batches committed before this existed — readers
    *  use `?? 0`. */

@@ -83,4 +83,10 @@ describe('resolveExpiringFilesTab', () => {
     expect(resolveExpiringFilesTab({ tab: 'training' }, { canViewTraining: false })).toBe('overview')
     expect(resolveExpiringFilesTab({ tab: 'training', window: '30' }, { canViewTraining: false })).toBe('records')
   })
+
+  it('?tab=receive resolves to receive for an editor, else the default as if no tab were given', () => {
+    expect(resolveExpiringFilesTab({ tab: 'receive' }, { canReceive: true })).toBe('receive')
+    expect(resolveExpiringFilesTab({ tab: 'receive' }, { canReceive: false })).toBe('overview')
+    expect(resolveExpiringFilesTab({ tab: 'receive', window: '30' }, { canReceive: false })).toBe('records')
+  })
 })

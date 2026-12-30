@@ -15,7 +15,7 @@ export function validateModuleForPublish(input: PublishInput): PublishResult {
   if (input.lessonCount < 1) reasons.push('Add at least one lesson before publishing.')
   if (input.hasExam) {
     if (input.questionCount < input.drawCount) {
-      reasons.push(`Exam needs at least ${input.drawCount} questions (has ${input.questionCount}).`)
+      reasons.push(`Exam needs at least ${input.drawCount} question${input.drawCount === 1 ? '' : 's'} (has ${input.questionCount}).`)
     }
     if (input.passPct < 1 || input.passPct > 100) {
       reasons.push('Pass percentage must be between 1 and 100.')

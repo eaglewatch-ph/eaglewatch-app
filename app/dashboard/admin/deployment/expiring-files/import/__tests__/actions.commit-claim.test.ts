@@ -26,6 +26,7 @@ const NOW = new Date('2026-10-30T12:00:00.000Z')
 const TYPE_IDS = Object.fromEntries(DOC201_DOC_KEYS.map((k) => [k, `t-${k}`]))
 const STILL_SAVING = /^This import is still saving \(started .+\)\. Wait a few minutes, then reload the page\.$/
 const APPLY = 'doc201_apply_import_writes'
+const MARK = 'doc201_mark_tracker_dates'
 const CLAIM_LOST = { error: 'Another save took over this import. Reload the page to see where it stands.', unfinishedBlock: true }
 const RETRY = (what: string) => ({ error: `${what} The import was not committed; you can retry.` })
 
@@ -98,6 +99,13 @@ interface World {
   omitSkippedMarkerIds?: boolean
   /** Runs when the plan is about to be staged (e.g. a takeover landing first). */
   beforeStage?: (model: Model) => void
+  /** Rows of doc201_tracker_dates, or the error reading them. */
+  tracker?: unknown[]
+  trackerError?: unknown
+  /** An error for doc201_mark_tracker_dates. */
+  markError?: unknown
+  /** document_types.id per record key (default: TYPE_IDS). */
+  typeIds?: Record<string, string>
 }
 
 /** The apply function, as far as these tests need it: the same fence, the same
@@ -167,6 +175,7 @@ function world(w: World) {
   for (const [k, v] of Object.entries(w.licences ?? {})) model.licences.set(k, v)
 
   const handler: Handler = (table, calls) => {
+    if (table === 'doc201_tracker_dates') return w.trackerError ? { error: w.trackerError } : { data: w.tracker ?? [] }
     if (isBatchTable(table)) {
       if (hasCall(calls, 'gt')) return w.committedError ? { error: w.committedError } : { data: w.committed ?? [] }
       if (isClaim(table, calls)) {
@@ -199,7 +208,7 @@ function world(w: World) {
       return { data: w.reread === undefined ? w.batch : w.reread }
     }
     if (table === 'document_types') {
-      if (hasCall(calls, 'in')) return { data: DOC201_DOC_KEYS.map((k) => ({ id: TYPE_IDS[k], key: k, reminder_days: [60, 30, 7] })) }
+      if (hasCall(calls, 'in')) return { data: DOC201_DOC_KEYS.map((k) => ({ id: (w.typeIds ?? TYPE_IDS)[k], key: k, reminder_days: [60, 30, 7] })) }
       return { data: { id: 't-lesc' } }
     }
     if (w.liveReads && table === 'employee_document_records' && callArgs(calls, 'select')?.[0] === 'employee_id, document_type_id, expiry_date') {
@@ -216,6 +225,8 @@ function world(w: World) {
     return { data: [] }
   }
   const rpcHandler: RpcHandler = (fn, args, index) => {
+    // before the flip: the fence still reads preview when the dates are marked
+    if (fn === MARK) return w.markError ? { error: w.markError } : { data: model.fence.status === 'preview' ? 1 : -1 }
     if (fn !== APPLY) return { error: { code: '42883' } }
     w.beforeRpc?.(index, model)
     const fail = w.rpcFail?.(index, args)
@@ -1048,7 +1059,7 @@ describe('the claim returns the row the commit works from', () => {
     const { chains } = world({ batch: stuckBatch(basePlan({})) })
     await commitDoc201Import({ importId: 'b1' })
     const [claim] = claimCalls(chains)
-    expect(callArgs(claim.calls, 'select')).toEqual(['id, status, file_date, created_at, source_filename, parsed_payload, commit_plan, stats'])
+    expect(callArgs(claim.calls, 'select')).toEqual(['id, status, source, file_date, created_at, source_filename, parsed_payload, commit_plan, stats'])
   })
 
   it('a plan staged between the pre-read and the claim is replayed, not re-diffed over', async () => {
@@ -1086,5 +1097,114 @@ describe('the final flip is fenced on our own claim', () => {
     // our release only clears our own stamp
     const release = chains.find((c) => isRelease(c.table, c.calls))!
     expect(release.calls).toContainEqual(['eq', ['commit_started_at', NOW.toISOString()]])
+  })
+})
+
+// ---- dates corrected from HR's tracker sheet (#593) ----
+
+describe('a tracker sheet import records the dates it corrected', () => {
+  const tracker = (over: Partial<World> = {}) => ({ batch: { ...stuckBatch(basePlan({ recordWrites: [ins('e1')] })), source: 'tracker_sheet' }, ...over })
+
+  // Failure caught: the dates are never marked, or marked after the batch is closed to a retry.
+  it('calls the mark function after the writes and before the status flip', async () => {
+    const { chains, rpcCalls, model } = world(tracker())
+    expect(await commitDoc201Import({ importId: 'b1' })).toMatchObject({ ok: true, source: 'tracker_sheet' })
+    expect(rpcCalls.map((c) => c.fn)).toEqual([APPLY, MARK])
+    expect(rpcCalls[1].args).toEqual({ p_batch: 'b1', p_claimed_at: NOW.toISOString() })
+    expect(model.fence.status).toBe('committed')
+    expect(chains.some((c) => isFlip(c.table, c.calls))).toBe(true)
+  })
+
+  // Failure caught: the batch closes although its dates are unprotected.
+  it('does not commit when marking fails', async () => {
+    const { chains } = world(tracker({ markError: { code: 'XX', message: 'secret detail' } }))
+    expect(await commitDoc201Import({ importId: 'b1' })).toEqual(RETRY('Failed to protect the dates from the tracker sheet.'))
+    expect(chains.some((c) => isFlip(c.table, c.calls))).toBe(false)
+    expect(chains.some((c) => isRelease(c.table, c.calls))).toBe(true)
+  })
+
+  it('reports a lost claim from the mark function as the writes do', async () => {
+    world(tracker({ markError: { code: 'P0001', message: 'doc201_claim_lost' } }))
+    expect(await commitDoc201Import({ importId: 'b1' })).toEqual(CLAIM_LOST)
+  })
+
+  it('an old-system import marks nothing', async () => {
+    const { rpcCalls } = world({ batch: { ...stuckBatch(basePlan({ recordWrites: [ins('e1')] })), source: 'old_system' } })
+    expect(await commitDoc201Import({ importId: 'b1' })).toMatchObject({ ok: true })
+    expect(rpcCalls.map((c) => c.fn)).toEqual([APPLY])
+  })
+})
+
+describe('an old-system import keeps the tracker sheet dates', () => {
+  const EMP = '00000000-0000-4000-8000-000000000001'
+  const typeIds = Object.fromEntries(DOC201_DOC_KEYS.map((k, i) => [k, `00000000-0000-4000-8000-0000000001${String(i).padStart(2, '0')}`]))
+  const NBI = typeIds.nbi_clearance
+  const tick = { employeeId: EMP, documentTypeId: NBI, existing: '2027-03-01', incoming: '2026-12-01' }
+  const row = {
+    rowIndex: 1, guardCode: '100', name: 'Alpha, Ana A.', fileStatus: 'Active', detachmentName: null, licenseExpiry: null,
+    expiries: { ...Object.fromEntries(DOC201_DOC_KEYS.map((k) => [k, null])), nbi_clearance: '2026-12-01' },
+  }
+  const held = (over: Partial<World> = {}) => ({
+    batch: { ...stuckBatch(null), source: 'old_system', parsed_payload: { rows: [row], fileDate: '2026-10-27' } },
+    employees: [{ id: EMP, guard_code: '100', full_name: 'Alpha, Ana A.', status: 'on_duty', license_expiry_date: null }],
+    records: { [`${EMP}:${NBI}`]: '2027-03-01' }, liveReads: true, typeIds,
+    tracker: [{ employee_id: EMP, document_type_id: NBI, expiry: '2027-03-01', replaced_expiry: '2026-12-01' }],
+    ...over,
+  })
+  const stagedPlan = (chains: Chains) => updateArg(chains.find((c) => isStage(c.table, c.calls))!.calls)!.commit_plan as any
+
+  it('keeps the date, lists it and writes nothing to the record', async () => {
+    const { chains, model } = world(held())
+    const res = await commitDoc201Import({ importId: 'b1', acceptHeld: [] })
+    expect(res).toMatchObject({ ok: true, stats: { trackerDatesKept: 1 }, trackerDatesKept: [{ guardName: 'Alpha, Ana A.', guardCode: '100', existing: '2027-03-01', incoming: '2026-12-01', kind: 'old_date' }] })
+    expect(stagedPlan(chains).recordWrites).toEqual([])
+    expect(model.records.get(`${EMP}:${NBI}`)).toBe('2027-03-01')
+  })
+
+  // Failure caught: the ticks are dropped on the way to the diff and the person's choice is ignored.
+  it('writes the file date for an accepted row', async () => {
+    const { chains, model } = world(held())
+    expect(await commitDoc201Import({ importId: 'b1', acceptHeld: [tick] })).toMatchObject({ ok: true, trackerDatesKept: [] })
+    expect(stagedPlan(chains).recordWrites).toEqual([expect.objectContaining({ employeeId: EMP, documentTypeId: NBI, expiry: '2026-12-01' })])
+    expect(model.records.get(`${EMP}:${NBI}`)).toBe('2026-12-01')
+  })
+
+  // Failure caught: an unreadable protection list reads as "nothing protected" and the old dates go back.
+  it('saves nothing when the tracker dates cannot be read', async () => {
+    const { chains, rpcCalls } = world(held({ trackerError: { message: 'down' } }))
+    expect(await commitDoc201Import({ importId: 'b1' })).toEqual({ error: expect.stringContaining('Nothing has been saved') })
+    expect(chains.some((c) => isStage(c.table, c.calls))).toBe(false)
+    expect(rpcCalls).toEqual([])
+    expect(chains.some((c) => isRelease(c.table, c.calls))).toBe(true)
+  })
+
+  it('refuses ticks it cannot read, before claiming anything', async () => {
+    const { chains } = world(held())
+    expect(await commitDoc201Import({ importId: 'b1', acceptHeld: [{ ...tick, existing: 'soon' }] })).toEqual({ error: expect.stringContaining('ticked dates') })
+    expect(chains).toEqual([])
+  })
+
+  // Failure caught: Finish replays a plan staged before the protection existed and writes the replaced date back.
+  it('refuses to finish an older plan that would put a replaced date back', async () => {
+    const write = { employeeId: EMP, documentTypeId: NBI, expiry: '2026-12-01', op: 'update', remindedThresholds: [], prevExpiry: '2027-03-01' }
+    const { rpcCalls, chains } = world(held({ batch: { ...stuckBatch(basePlan({ recordWrites: [write] })), source: 'old_system' } }))
+    expect(await commitDoc201Import({ importId: 'b1' })).toEqual({ error: expect.stringContaining('put old dates back') })
+    expect(rpcCalls).toEqual([])
+    expect(chains.some((c) => isRelease(c.table, c.calls))).toBe(true)
+    // The oldest plans carry no prevExpiry, and the database applies those updates unconditionally.
+    const { prevExpiry: _, ...legacy } = write
+    const old = world(held({ batch: { ...stuckBatch(basePlan({ recordWrites: [legacy] })), source: 'old_system' } }))
+    expect(await commitDoc201Import({ importId: 'b1' })).toEqual({ error: expect.stringContaining('put old dates back') })
+    expect(old.rpcCalls).toEqual([])
+  })
+
+  // Failure caught: the person unticks after a failed save, confirms again, and the first ticks are saved silently.
+  it('a second Confirm with other ticks than the staged plan is refused; Finish replays the plan', async () => {
+    const batch = { ...stuckBatch(basePlan({ acceptedHeld: [tick] })), source: 'old_system' }
+    const refused = world({ batch })
+    expect(await commitDoc201Import({ importId: 'b1', acceptHeld: [] })).toEqual({ error: expect.stringContaining('Use Finish import'), unfinishedBlock: true })
+    expect(refused.rpcCalls).toEqual([])
+    world({ batch })
+    expect(await commitDoc201Import({ importId: 'b1' })).toMatchObject({ ok: true })
   })
 })

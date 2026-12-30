@@ -7,7 +7,7 @@ import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { isNextControlFlowError } from '@/lib/pdf/error-response'
 import { loadFailedText } from '@/lib/ui/failure-text'
 import { monthBoundsPHT } from '@/lib/datetime/pht'
-import { DUTY_COLUMNS, readSasBySite, readSiteNames, toSummaryDuties, type DutyRow } from './duty-rows'
+import { DUTY_COLUMNS, readSasBySite, readSites, toSummaryDuties, type DutyRow } from './duty-rows'
 import { buildSummaryCases, type SummaryCase } from './summary'
 import type { SevenDayClientKind, SevenDayLoadResult } from './types'
 
@@ -24,8 +24,8 @@ export async function loadSevenDaySummary(clientKind: SevenDayClientKind, month:
     )
 
     const siteIds = [...new Set(rows.map((r) => r.detachment_id))]
-    const [siteName, sasBySite] = await Promise.all([readSiteNames(supabase, siteIds), readSasBySite(supabase, siteIds)])
-    return { ok: true, data: buildSummaryCases(toSummaryDuties(rows, siteName), sasBySite) }
+    const [sites, sasBySite] = await Promise.all([readSites(supabase, siteIds), readSasBySite(supabase, siteIds)])
+    return { ok: true, data: buildSummaryCases(toSummaryDuties(rows, sites), sasBySite) }
   } catch (e) {
     if (isNextControlFlowError(e)) throw e
     return { error: loadFailedText('the 7th-day duty summary') }

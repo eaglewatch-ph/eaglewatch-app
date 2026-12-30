@@ -100,10 +100,10 @@ test.describe.serial('Supervisors Portal width with unread notifications', () =>
         // has loaded (the bell and the tab badge read the same rows).
         await expect(page.locator('[data-portal-bell]')).toHaveAttribute('aria-label', /\(\d+ unread\)/, { timeout: 20_000 })
         if (nav === 'strip') {
-          // The desktop tab strip's Notifications badge — the element that
+          // The desktop tab strip's Inbox (Notifications) badge — the element that
           // escaped. It may sit scrolled out of the strip, so attached, not visible.
           await expect(
-            page.locator('div.overflow-x-auto a', { hasText: 'Notifications' }).locator('span.bg-rose-500'),
+            page.locator('div.overflow-x-auto a', { hasText: 'Inbox' }).locator('span.bg-rose-500'),
           ).toBeAttached()
         } else {
           // The phone's badge, in the fixed bottom bar. Visible (not just
@@ -139,7 +139,7 @@ test.describe.serial('Supervisors Portal width with unread notifications', () =>
       await expect(bell).toHaveAttribute('aria-label', before - 1 > 0 ? `Notifications (${before - 1} unread)` : 'Notifications')
       // The tab-strip badge polls on its own 60s clock; the bell nudges it, so
       // it must agree within seconds, not on the next poll.
-      const tabBadge = page.locator('div.overflow-x-auto a', { hasText: 'Notifications' }).locator('span.bg-rose-500 [aria-hidden="true"]')
+      const tabBadge = page.locator('div.overflow-x-auto a', { hasText: 'Inbox' }).locator('span.bg-rose-500 [aria-hidden="true"]')
       if (before - 1 > 0) await expect(tabBadge).toHaveText(String(before - 1), { timeout: 10_000 })
       else await expect(tabBadge).toHaveCount(0, { timeout: 10_000 })
       await expect.poll(async () => {

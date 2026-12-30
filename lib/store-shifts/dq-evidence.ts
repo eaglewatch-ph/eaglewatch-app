@@ -18,6 +18,8 @@ export interface SoundoffEvidenceRow {
   shift: string | null
   type: string | null
   submitted_at: string
+  /** staff-filed: an End's time is then derived, not recorded */
+  filed_on_behalf?: boolean | null
 }
 
 export interface ShiftEvidence {
@@ -166,7 +168,7 @@ export function aggregateSoundoffEvidence(rows: SoundoffEvidenceRow[]): Map<stri
     if (r.type === 'start') {
       const dow = dayOfWeekPHT(d)
       a.starts.push({ minute: phtMinute(r.submitted_at), weekend: dow === 0 || dow === 6, anchor: isNoonPhtAnchor(r.submitted_at) })
-    } else if (r.type === 'end' && !isNoonPhtAnchor(r.submitted_at)) a.ends.push(phtRoundedHour(r.submitted_at))
+    } else if (r.type === 'end' && !r.filed_on_behalf && !isNoonPhtAnchor(r.submitted_at)) a.ends.push(phtRoundedHour(r.submitted_at))
     if (!a.last || d > a.last) a.last = d
   }
   const out = new Map<string, Record<EvShift, ShiftEvidence>>()

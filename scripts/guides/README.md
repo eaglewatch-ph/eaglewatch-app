@@ -11,7 +11,7 @@ real guards' and staff members' names into the repository (#1444).
 
 | Output | Script | Data |
 |---|---|---|
-| `public/guides/supervisors-portal/*.png` (30) and `public/guides/post-inspections/*.png` (13) | `capture-guide-figures.mjs` (one module per section in `capture/`) | `seed-guide-world.mjs` (one module per section in `world/`) |
+| `public/guides/supervisors-portal/*.png` (31) and `public/guides/post-inspections/*.png` (13) | `capture-guide-figures.mjs` (one module per section in `capture/`) | `seed-guide-world.mjs` (one module per section in `world/`) |
 | `public/guides/supervisors-portal/post-setup-*.png` (4) | `capture-post-setup-figures.mjs` | `seed-post-setup-capture.mjs` (Northgate Plaza) |
 | `public/guides/post-inspections/sample-*.pdf` (2) | `capture/inspections-admin.mjs` (the app's own export) | `world/inspections.mjs` |
 | `docs/guides/<date>-*.pdf` (4) | `render-guide-pdfs.mjs` (prints the in-app guide) | the figures above |
@@ -37,7 +37,7 @@ node scripts/guides/capture-guide-figures.mjs   # or: … capture-guide-figures.
 node scripts/guides/capture-post-setup-figures.mjs
 GUIDES_DATE=2026-10-19 node scripts/guides/render-guide-pdfs.mjs post-inspections
 GUIDES_DATE=2026-10-19 node scripts/guides/render-guide-pdfs.mjs post-proposals
-GUIDES_DATE=2026-11-17 node scripts/guides/render-guide-pdfs.mjs portal-en portal-tl
+GUIDES_DATE=2026-12-30 node scripts/guides/render-guide-pdfs.mjs portal-en portal-tl
 ```
 
 `GUIDES_DATE` keeps each PDF's file name in step with the "Last updated" line

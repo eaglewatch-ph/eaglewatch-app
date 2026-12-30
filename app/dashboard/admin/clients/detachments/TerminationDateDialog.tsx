@@ -9,10 +9,13 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { TERMINATION_COPY, validateTerminationDate } from '@/lib/detachments/termination'
+import CloseStoreWarning from '@/components/admin/clients/CloseStoreWarning'
 
 type Props = {
   open: boolean
   storeLabel: string
+  /** The store being terminated: shows what is still happening there. */
+  storeId?: string
   startDate?: string | null
   today: string
   busy?: boolean
@@ -21,7 +24,7 @@ type Props = {
   onCancel: () => void
 }
 
-export default function TerminationDateDialog({ open, storeLabel, startDate, today, busy = false, error, onConfirm, onCancel }: Props) {
+export default function TerminationDateDialog({ open, storeLabel, storeId, startDate, today, busy = false, error, onConfirm, onCancel }: Props) {
   const [value, setValue] = useState(today)
   // Reset only when the dialog opens (not when `today` ticks over while it is open and the user is mid-edit).
   const wasOpen = useRef(false)
@@ -45,6 +48,7 @@ export default function TerminationDateDialog({ open, storeLabel, startDate, tod
             aria-invalid={!!problem} aria-describedby={shown ? 'termination-date-problem' : undefined} />
           {shown && <p id="termination-date-problem" role="alert" className="text-xs text-red-600">{shown}</p>}
           {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+          {open && storeId && <CloseStoreWarning stores={{ mode: 'ids', ids: [storeId] }} endDate={value} today={today} />}
         </div>
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onCancel} disabled={busy} className={TAP_MD}>Cancel</Button>

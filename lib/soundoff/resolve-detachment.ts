@@ -12,6 +12,10 @@
 // work date. Start/End must be at a served post (block otherwise, error on missing);
 // a Day-Off needs no detachment, so a blocked candidate is dropped to null
 // rather than dead-ending a guard who is mid-reconciliation.
+//
+// One exception: an End at the store of the Start it closes goes through even though
+// that store is now blocked. A store can be closed while a guard is on duty there, and
+// no other End could close that duty (one store per day, one open Start).
 
 export type SoundoffType = 'start' | 'end' | 'day_off'
 
@@ -24,12 +28,14 @@ export function decideSoundoffDetachment(opts: {
   type: SoundoffType
   candidateDetachmentId: string | null
   candidateIsTerminated: boolean
+  /** The store of the Start an End closes, as the SERVER read it (never from the form). */
+  startDetachmentId?: string | null
 }): DetachmentDecision {
-  const { type, candidateDetachmentId, candidateIsTerminated } = opts
+  const { type, candidateDetachmentId, candidateIsTerminated, startDetachmentId } = opts
 
   if (type !== 'day_off' && !candidateDetachmentId) return { kind: 'missing' }
 
-  if (candidateIsTerminated) {
+  if (candidateIsTerminated && !(type === 'end' && startDetachmentId === candidateDetachmentId)) {
     return type === 'day_off'
       ? { kind: 'ok', detachmentId: null }
       : { kind: 'block' }

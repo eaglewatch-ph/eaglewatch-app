@@ -719,7 +719,11 @@ export function ProposalEditor(props: ProposalEditorProps) {
           <ProposalStatusPill status={status} />
           <span className="text-sm text-zinc-500">{detachmentName}</span>
           {mode === 'admin' && status === 'submitted' && (
-            <span className="text-xs text-muted-foreground">Waiting for approval. Approve or reject it above, or withdraw it to make changes.</span>
+            <span className="text-xs text-muted-foreground">
+              {props.canApply
+                ? 'Waiting for approval. Approve or reject it above, or withdraw it to make changes.'
+                : 'Waiting for approval by an admin who can edit Clients. Withdraw it to make changes.'}
+            </span>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">

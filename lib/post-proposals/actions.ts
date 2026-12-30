@@ -88,7 +88,7 @@ function friendlyRpcError(error: any, staleText?: string): string {
   if (!error) return 'Could not complete this action. Please try again.'
   const code = error.code ?? ''
   if (code === 'EWT01') {
-    return staleText ?? 'A post was edited since this proposal was captured. Ask the filer to refresh and resubmit.'
+    return staleText ?? 'A post in this request was changed by someone else after the request was made, so it was not approved. Ask the filer to withdraw it, use Revert or Undo on each post they changed or deactivated, make those changes again and send it.'
   }
   if (code === 'P0001') {
     const msg = String(error.message ?? '').replace(/^P0001:\s*/, '').trim()

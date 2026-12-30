@@ -1,39 +1,43 @@
 import 'server-only'
 import { createClient } from '@/lib/supabase/server'
+import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
+import { selectAllInChunks } from '@/lib/supabase/chunked-in'
+import { TrainingReadError, assertRead } from '@/lib/training/read-error'
 import type { ModuleWithDetail, TrainingCurriculum } from '@/types/training'
 
-export async function getDefaultCurriculum(): Promise<TrainingCurriculum | null> {
-  const supabase = await createClient()
-  const { data } = await (supabase as any)
-    .from('training_curricula').select('*').eq('is_default', true).limit(1).maybeSingle()
-  return (data as TrainingCurriculum) ?? null
+/** assertRead, plus the dropped request that comes back with no `.error` (status 0): not an empty result either. */
+function assertArrived(result: { error?: unknown; status?: number }, read: string): void {
+  assertRead(result, read)
+  if (result.status === 0) throw new TrainingReadError(read)
 }
 
 export async function getModulesWithDetail(curriculumId: string): Promise<ModuleWithDetail[]> {
   const supabase = await createClient()
-  const { data: modules } = await (supabase as any)
+  const modules = await (supabase as any)
     .from('training_modules').select('*').eq('curriculum_id', curriculumId)
     .order('position', { ascending: true })
-  const list = (modules ?? []) as ModuleWithDetail[]
+  assertArrived(modules, 'training_modules')
+  const list = (modules.data ?? []) as ModuleWithDetail[]
   if (list.length === 0) return []
 
+  // Chunked and paged: the ids travel in the URL, and a response holds at most 1,000 rows.
   const ids = list.map((m) => m.id)
-  const { data: lessons } = await (supabase as any)
-    .from('training_lessons').select('*').in('module_id', ids).order('position', { ascending: true })
-  const { data: exams } = await (supabase as any)
-    .from('training_exams').select('*').in('module_id', ids)
-  const examIds = (exams ?? []).map((e: any) => e.id)
+  const [lessons, exams] = await Promise.all([
+    selectAllInChunks<any>(ids, (chunk) => (supabase as any)
+      .from('training_lessons').select('*').in('module_id', chunk).order('position', { ascending: true })),
+    selectAllInChunks<any>(ids, (chunk) => (supabase as any)
+      .from('training_exams').select('*').in('module_id', chunk)),
+  ])
   // count only active questions, to match the publish gate in setModuleStatus
-  const { data: questions } = examIds.length
-    ? await (supabase as any).from('training_exam_questions').select('id, exam_id').in('exam_id', examIds).eq('active', true)
-    : { data: [] }
+  const questions = await selectAllInChunks<{ id: string; exam_id: string }>(exams.map((e) => e.id), (chunk) => (supabase as any)
+    .from('training_exam_questions').select('id, exam_id').in('exam_id', chunk).eq('active', true))
 
   return list.map((m) => {
-    const exam = (exams ?? []).find((e: any) => e.module_id === m.id) ?? null
-    const qCount = exam ? (questions ?? []).filter((q: any) => q.exam_id === exam.id).length : 0
+    const exam = exams.find((e) => e.module_id === m.id) ?? null
+    const qCount = exam ? questions.filter((q) => q.exam_id === exam.id).length : 0
     return {
       ...m,
-      lessons: (lessons ?? []).filter((l: any) => l.module_id === m.id),
+      lessons: lessons.filter((l) => l.module_id === m.id),
       exam,
       questionCount: qCount,
     }
@@ -42,16 +46,10 @@ export async function getModulesWithDetail(curriculumId: string): Promise<Module
 
 export async function getAllCurricula(): Promise<TrainingCurriculum[]> {
   const supabase = await createClient()
-  const { data } = await (supabase as any)
+  const res = await (supabase as any)
     .from('training_curricula').select('*').order('is_default', { ascending: false }).order('name')
-  return (data ?? []) as TrainingCurriculum[]
-}
-
-export async function getCurriculum(id: string): Promise<TrainingCurriculum | null> {
-  const supabase = await createClient()
-  const { data } = await (supabase as any)
-    .from('training_curricula').select('*').eq('id', id).maybeSingle()
-  return (data as TrainingCurriculum) ?? null
+  assertArrived(res, 'training_curricula')
+  return (res.data ?? []) as TrainingCurriculum[]
 }
 
 export interface CurriculumModuleLite { id: string; title: string }
@@ -93,16 +91,19 @@ export async function getCurriculumAssignments(curriculumId: string): Promise<Cu
   const { countGuardsReached } = await import('@/lib/training/assignment')
   const admin: any = createAdminClient()
 
-  const [{ data: rows }, { data: covRows }, { data: modRows }] = await Promise.all([
-    admin.from('training_curriculum_assignments')
+  // Targets and overrides are paged: a response holds at most 1,000 rows. Ordered so they list in the order added.
+  const [rows, covRows, modRes] = await Promise.all([
+    fetchAllRows<any>(() => admin.from('training_curriculum_assignments')
       .select('detachment_id, client_id, position, detachments(name), clients(name)')
-      .eq('curriculum_id', curriculumId),
-    admin.from('training_cadence_overrides')
+      .eq('curriculum_id', curriculumId).order('created_at', { ascending: true })),
+    fetchAllRows<any>(() => admin.from('training_cadence_overrides')
       .select('module_id, detachment_id, client_id, mode, refresher_interval_value, refresher_interval_unit')
-      .eq('curriculum_id', curriculumId),
+      .eq('curriculum_id', curriculumId).order('created_at', { ascending: true })),
     admin.from('training_modules')
       .select('id, title').eq('curriculum_id', curriculumId).order('position', { ascending: true }),
   ])
+  assertArrived(modRes, 'training_modules')
+  const { data: modRows } = modRes
 
   const modules: CurriculumModuleLite[] = (modRows ?? []).map((m: any) => ({ id: m.id, title: m.title }))
   const titleById = new Map<string, string>(modules.map((m) => [m.id, m.title]))
@@ -111,7 +112,7 @@ export async function getCurriculumAssignments(curriculumId: string): Promise<Cu
   const trackByClient = new Map<string, AssignmentTargetView['cadence']>()
   const modByDet = new Map<string, ModuleCadenceOverride[]>()
   const modByClient = new Map<string, ModuleCadenceOverride[]>()
-  for (const c of (covRows ?? []) as any[]) {
+  for (const c of covRows) {
     const cad = { mode: c.mode as 'interval' | 'never', value: c.refresher_interval_value ?? null, unit: c.refresher_interval_unit ?? null }
     const key = c.detachment_id ?? c.client_id
     if (!key) continue
@@ -126,35 +127,34 @@ export async function getCurriculumAssignments(curriculumId: string): Promise<Cu
     }
   }
 
-  const detachments: AssignmentTargetView[] = (rows ?? []).filter((r: any) => r.detachment_id).map((r: any) => ({
+  const detachments: AssignmentTargetView[] = rows.filter((r: any) => r.detachment_id).map((r: any) => ({
     id: r.detachment_id, name: r.detachments?.name ?? '—',
     cadence: trackByDet.get(r.detachment_id) ?? null,
     moduleOverrides: modByDet.get(r.detachment_id) ?? [],
   }))
-  const clients: AssignmentTargetView[] = (rows ?? []).filter((r: any) => r.client_id).map((r: any) => ({
+  const clients: AssignmentTargetView[] = rows.filter((r: any) => r.client_id).map((r: any) => ({
     id: r.client_id, name: r.clients?.name ?? '—',
     cadence: trackByClient.get(r.client_id) ?? null,
     moduleOverrides: modByClient.get(r.client_id) ?? [],
   }))
 
   // Position targets: per-position distinct active-workforce holder counts.
-  const positionKeys: string[] = (rows ?? []).filter((r: any) => r.position).map((r: any) => r.position as string)
+  const positionKeys: string[] = rows.filter((r: any) => r.position).map((r: any) => r.position as string)
   let positions: PositionTargetView[] = []
   if (positionKeys.length) {
     const { positionRank } = await import('@/lib/allowance/types')
-    const { selectInChunks } = await import('@/lib/supabase/chunked-in')
     const { EMPLOYEE_INACTIVE_STATUSES } = await import('@/lib/employee-statuses')
-    const { data: ds } = await admin.from('detachment_supervisors')
-      .select('employee_id, position').in('position', positionKeys)
-    const holderIds = [...new Set(((ds ?? []) as { employee_id: string }[]).map((r) => r.employee_id))]
+    const ds = await fetchAllRows<{ employee_id: string; position: string }>(() => admin.from('detachment_supervisors')
+      .select('employee_id, position').in('position', positionKeys))
+    const holderIds = [...new Set(ds.map((r) => r.employee_id))]
     const activeRows = holderIds.length
-      ? await selectInChunks<{ id: string }>(holderIds, (chunk) => admin
+      ? await selectAllInChunks<{ id: string }>(holderIds, (chunk) => admin
           .from('employees').select('id').in('id', chunk)
           .not('status', 'in', `(${EMPLOYEE_INACTIVE_STATUSES.join(',')})`))
       : []
     const active = new Set(activeRows.map((e) => e.id))
     const byPosition = new Map<string, Set<string>>()
-    for (const r of (ds ?? []) as { employee_id: string; position: string }[]) {
+    for (const r of ds) {
       if (!active.has(r.employee_id)) continue
       const set = byPosition.get(r.position) ?? new Set<string>()
       set.add(r.employee_id)
@@ -170,15 +170,17 @@ export async function getCurriculumAssignments(curriculumId: string): Promise<Cu
     clientIds: clients.map((c) => c.id),
     positions: positionKeys,
   })
-  const { count } = await admin.from('training_modules')
+  const published = await admin.from('training_modules')
     .select('id', { count: 'exact', head: true })
     .eq('curriculum_id', curriculumId).eq('status', 'published').eq('is_required', true)
-  return { detachments, clients, positions, modules, reachCount, hasPublishedRequiredModule: (count ?? 0) > 0 }
+  assertArrived(published, 'training_modules')
+  return { detachments, clients, positions, modules, reachCount, hasPublishedRequiredModule: (published.count ?? 0) > 0 }
 }
 
 /** All clients for the assignment multi-select (small table). */
 export async function getAllClients(): Promise<{ id: string; name: string }[]> {
   const supabase = await createClient()
-  const { data } = await (supabase as any).from('clients').select('id, name').order('name')
-  return (data ?? []) as { id: string; name: string }[]
+  const res = await (supabase as any).from('clients').select('id, name').order('name')
+  assertArrived(res, 'clients')
+  return (res.data ?? []) as { id: string; name: string }[]
 }

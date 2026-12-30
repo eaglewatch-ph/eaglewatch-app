@@ -77,14 +77,13 @@ test.describe('Training authoring (admin)', () => {
     await page.goto('/dashboard/admin/training')
     await page.waitForLoadState('networkidle')
 
-    // The seeded default curriculum (from the migration) renders in the header
-    // ("Curricula — <name>"; the page was "Onboarding & Training" before #1782).
+    // The seeded default curriculum (from the migration) is the one shown in the
+    // curriculum picker under the "Training curricula" heading.
     // Generous timeout absorbs the first-hit Turbopack route compile in CI.
-    const heading = page.getByRole('heading', { name: /Curricula — /i })
+    const heading = page.getByRole('heading', { level: 1, name: 'Training curricula' })
     await expect(heading).toBeVisible({ timeout: 30_000 })
-    // Scoped to the heading on purpose: a curriculum-switcher <select> was added
-    // later, so a bare getByText would match the header AND the <option>.
-    await expect(heading).toContainText('New Guard Onboarding')
+    // The picked <option>, not a bare getByText: the name is also in the option list.
+    await expect(page.getByLabel('Curriculum', { exact: true }).locator('option:checked')).toContainText('New Guard Onboarding')
     await page.screenshot(SHOT('1-home'))
 
     // 1) Create a module
@@ -95,7 +94,7 @@ test.describe('Training authoring (admin)', () => {
     const created = watchSave(page)
     await page.getByRole('button', { name: 'Create' }).click()
 
-    const card = page.locator('div.rounded-xl.border', { hasText: title })
+    const card = page.getByTestId('module-card').filter({ hasText: title })
     await expectSaved('create module', created, (timeout) => expect(card).toBeVisible({ timeout }))
     await expect(card).toContainText(/draft/i)
     await expect(card).toContainText(/0 lessons/i)
@@ -116,15 +115,15 @@ test.describe('Training authoring (admin)', () => {
     // lesson TYPE is incidental to what this test covers (create → lesson →
     // exam → publish), so it shouldn't put a file upload on the critical path.
     await card.getByLabel('Lesson type').selectOption('guide')
-    await card.getByPlaceholder('Lesson title').fill('Welcome (guide)')
-    await card.getByPlaceholder('content').fill('Welcome aboard.')
+    await card.getByLabel('Lesson title').fill('Welcome (guide)')
+    await card.getByLabel('Guide text (markdown)').fill('Welcome aboard.')
     const lessonSaved = watchSave(page)
     await card.getByRole('button', { name: 'Add lesson' }).click()
     await expectSaved('add lesson', lessonSaved, (timeout) => expect(card).toContainText(/Welcome \(guide\)/, { timeout }))
-    await expect(card).toContainText(/1 lessons/i)
+    await expect(card).toContainText(/1 lesson(?!s)/i)
     await page.screenshot(SHOT('3-lesson-added'))
 
-    // 3) Paste-import a 1-question exam, draw = 1
+    // 3) Paste-import a 1-question exam, 1 question per exam. A first import has no confirm box.
     // Targeted by its own placeholder rather than `.last()` textbox in the card:
     // the card's textbox set changes with the selected lesson type and with
     // fields added over time, so positional selection silently drifts.
@@ -134,10 +133,10 @@ test.describe('Training authoring (admin)', () => {
     )
     // By label, not input[type=number]: a "Refresher interval value" number
     // input was added to the card later, so the bare selector is now ambiguous.
-    await card.getByLabel('Draw', { exact: true }).fill('1')
+    await card.getByLabel('Questions per exam', { exact: true }).fill('1')
     const examSaved = watchSave(page)
     await card.getByRole('button', { name: 'Import exam' }).click()
-    await expectSaved('import exam', examSaved, (timeout) => expect(card).toContainText(/1 questions/i, { timeout }))
+    await expectSaved('import exam', examSaved, (timeout) => expect(card).toContainText(/1 question(?!s)/i, { timeout }))
     await page.screenshot(SHOT('4-exam-imported'))
 
     // 4) Publish — should succeed (1 lesson + 1 question, draw 1)
@@ -157,7 +156,7 @@ test.describe('Training authoring (admin)', () => {
     const created = watchSave(page)
     await page.getByRole('button', { name: 'Create' }).click()
 
-    const card = page.locator('div.rounded-xl.border', { hasText: title })
+    const card = page.getByTestId('module-card').filter({ hasText: title })
     await expectSaved('create module', created, (timeout) => expect(card).toBeVisible({ timeout }))
     await card.getByRole('button', { name: 'Publish' }).click()
     // stays draft + shows a validation reason

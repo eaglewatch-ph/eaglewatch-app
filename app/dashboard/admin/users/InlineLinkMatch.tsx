@@ -7,7 +7,7 @@ import { isPermanentOutStatus } from '@/lib/employee-statuses'
 import { employeeStatusText } from '@/lib/employees'
 import { employeeStatusPill } from '@/lib/employee-status-pill'
 import LinkAccountConfirmDialog, { employeeProfileHref } from './LinkAccountConfirmDialog'
-import { compareCodes, compareNames, comparePhones, type CodeComparison, type Comparison } from './match-compare'
+import { compareCodes, compareNames, comparePhones, type CodeComparison, type NameComparison, type NameParts } from './match-compare'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
@@ -25,6 +25,13 @@ export type LinkMatch = {
   linked_login_count?: number
   /** Office-staff hint only: how many OTHER employees have a similar name (same first given name, matching surname). */
   namesake_count?: number
+  first_name?: string | null
+  middle_name?: string | null
+  last_name?: string | null
+  suffix?: string | null
+  employee_type?: string | null
+  /** Ready to show ("2y 3m, started …"), worked out on the server; absent for someone who has left. */
+  tenure?: string
 }
 
 interface InlineLinkMatchProps {
@@ -33,6 +40,8 @@ interface InlineLinkMatchProps {
   guardCode: string | null
   /** The name this account typed at sign-up (first + last); shown in the "Possible match" panel. */
   typedName: string
+  /** The same name as separate fields, when the person typed it on the sign-up form. */
+  typedNameParts?: NameParts
   /** The contact number this account typed at sign-up. */
   typedContact: string | null
   /** The account's profile_form_submitted_at as this page showed it. */
@@ -76,14 +85,15 @@ function isPlainClick(e: MouseEvent): boolean {
   return e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey
 }
 
-function Verdict({ result }: { result: CodeComparison }) {
+function Verdict({ result }: { result: CodeComparison | NameComparison }) {
+  if (result === 'same-first-last') return <span className="text-muted-foreground">first and last name match, middle name or suffix differs</span>
   if (result === 'same') return <span className="text-green-700">✓<span className="sr-only"> matches</span></span>
   if (result === 'same-other-case') return <span className="font-medium text-amber-700">same code, different case</span>
   if (result === 'differs') return <span className="font-medium text-amber-700">differs</span>
   return null
 }
 
-function CompareRow({ label, typed, record, result }: { label: string; typed: string | null; record: string | null; result: CodeComparison }) {
+function CompareRow({ label, typed, record, result }: { label: string; typed: string | null; record: string | null; result: CodeComparison | NameComparison }) {
   return (
     <tr className="align-top">
       <th scope="row" className="py-1.5 pr-2 text-left text-xs font-medium text-gray-500">{label}</th>
@@ -145,7 +155,7 @@ function loginsText(count: number | undefined): string {
 // confirmation (LinkAccountConfirmDialog) — linking an account to the wrong
 // employee is an impersonation risk, and linking also decides the account's
 // roles, so the admin sees both before confirming.
-export default function InlineLinkMatch({ userId, email, guardCode, typedName, typedContact, submittedAt, match, matchedBy = 'guard_code', isSuperAdmin, canOpenEmployees = false }: InlineLinkMatchProps) {
+export default function InlineLinkMatch({ userId, email, guardCode, typedName, typedNameParts, typedContact, submittedAt, match, matchedBy = 'guard_code', isSuperAdmin, canOpenEmployees = false }: InlineLinkMatchProps) {
   const [open, setOpen] = useState(false)
   const [panelOpen, setPanelOpen] = useState(false)
   // The panel has no trigger of its own, so closing it would drop focus to the page: hand it back to the name link
@@ -193,13 +203,14 @@ export default function InlineLinkMatch({ userId, email, guardCode, typedName, t
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
-              <CompareRow label="Name" typed={typedName} record={match.full_name} result={compareNames(typedName, match.full_name)} />
+              <CompareRow label="Name" typed={typedName} record={match.full_name} result={compareNames(typedNameParts ?? typedName, match)} />
               {byName
                 ? <CompareRow label="Guard code" typed={null} record={match.guard_code ?? null} result="unknown" />
                 : <CompareRow label="Guard code" typed={code || null} record={match.guard_code ?? null} result={compareCodes(code, match.guard_code)} />}
               <CompareRow label="Contact number" typed={typedContact} record={match.contact_number ?? null} result={comparePhones(typedContact, match.contact_number)} />
               <InfoRow label="Status">{match.status ? <StatusPill status={match.status} /> : '—'}</InfoRow>
               <InfoRow label="Detachment">{match.detachment_name || '—'}</InfoRow>
+              {match.tenure ? <InfoRow label="Tenure">{match.tenure}</InfoRow> : null}
               <InfoRow label="Linked login">{loginsText(match.linked_login_count)}</InfoRow>
             </tbody>
           </table>

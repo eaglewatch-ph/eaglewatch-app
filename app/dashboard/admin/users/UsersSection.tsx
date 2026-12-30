@@ -22,16 +22,15 @@ import { cn } from '@/lib/utils'
 import TableToolbar from './TableToolbar'
 import TablePager from './TablePager'
 import { pageOfRow } from './focus-row'
+import { useLinkedRows } from './LinkedRows'
+import { linkReason, type LinkReason } from './match-compare'
 import TableShell, { TH, TD, MOBILE_CARD, PIN_HEAD, PIN_CELL, PIN_BG } from './TableShell'
 
+/** The linked employee as sent to the browser: only what the rows and the Manage sheet read. */
 export type LinkedEmployee = {
   id: string
-  user_id: string | null
   guard_code: string | null
   full_name: string | null
-  first_name: string | null
-  last_name: string | null
-  contact_number: string | null
   employee_type: string
   /** employees.status (raw key; label via STATUS_LABELS). */
   status: string | null
@@ -39,8 +38,12 @@ export type LinkedEmployee = {
   detachment_name: string | null
 }
 
+/** The account columns the page and these components read; the page selects no more. */
+export type UserRowProfile = Pick<Profile,
+  'id' | 'email' | 'full_name' | 'roles' | 'status' | 'created_at' | 'guard_code_input' | 'first_name' | 'middle_name' | 'last_name' | 'suffix' | 'contact_number' | 'profile_form_submitted_at' | 'office_staff_claim' | 'admin_classifications'>
+
 export type Row = {
-  profile: Profile
+  profile: UserRowProfile
   linked: LinkedEmployee | null
   /** EVERY employee this login is linked to (primary or alias): the edit-history links in the Manage sheet. `linked` keeps one. */
   linkedEmployees?: Array<{ id: string; name: string | null }>
@@ -97,6 +100,8 @@ interface UsersSectionProps {
   focusProfileId?: string | null
   // A fixed note shown inside the section, under its anchor, so a link to the section lands next to it.
   notice?: string | null
+  /** The not-yet-linked sections: a row just linked leaves at once (LinkedRows). */
+  hideLinked?: boolean
 }
 
 // Explicit locale — `undefined` resolves to the runtime's locale, which
@@ -151,6 +156,25 @@ function lookupMatch(map: Record<string, LinkMatch> | undefined, guardCode: stri
 function typedNameOf(r: Row): string {
   return buildFullName({ first_name: r.displayFirst, middle_name: r.profile.middle_name, last_name: r.displayLast, suffix: r.profile.suffix })
     || [r.displayFirst, r.displayLast].filter(Boolean).join(' ')
+}
+
+// The name fields this sign-up typed, for comparing with the employee record.
+function typedPartsOf(r: Row) {
+  return { first_name: r.displayFirst, middle_name: r.profile.middle_name, last_name: r.displayLast, suffix: r.profile.suffix }
+}
+
+const REASON_CHIP: Record<LinkReason, { tone: 'info' | 'warning' | 'danger'; text: string }> = {
+  supervisor_or_sa: { tone: 'info', text: 'Supervisor or SA' },
+  has_login: { tone: 'warning', text: 'Already has a login' },
+  name_differs: { tone: 'warning', text: 'Name differs' },
+  code_not_found: { tone: 'warning', text: 'Code not found' },
+  has_left: { tone: 'danger', text: 'Has left' },
+}
+
+// Why this account is waiting for an admin: one chip at most.
+function ReasonChip({ reason }: { reason: LinkReason | null }) {
+  if (!reason) return null
+  return <StatusChip tone={REASON_CHIP[reason].tone} icon="attention" className="self-start">{REASON_CHIP[reason].text}</StatusChip>
 }
 
 // An employee's status ("On Duty", "Resigned"…); "—" when there is none (e.g. the login isn't linked).
@@ -424,7 +448,7 @@ function OfficeStaffCell({ row, nameMatch, nameMatchesUnavailable, canOpenEmploy
 
 export default function UsersSection({
   title,
-  rows,
+  rows: allRows,
   empty,
   nextStep,
   isSuperAdmin,
@@ -441,7 +465,10 @@ export default function UsersSection({
   canPromote = false,
   focusProfileId = null,
   notice = null,
+  hideLinked = false,
 }: UsersSectionProps) {
+  const hidden = useLinkedRows()?.hidden
+  const rows = useMemo(() => (hideLinked && hidden?.size ? allRows.filter((r) => !hidden.has(r.profile.id)) : allRows), [allRows, hidden, hideLinked])
   // Unlinked (claimedGroup) defaults to 'attention' so rows with a suggested
   // match float to the top; every other table defaults to guard_name asc.
   const [sortKey, setSortKey] = useState<SortKey>(claimedGroup ? 'attention' : 'guard_name')
@@ -458,6 +485,10 @@ export default function UsersSection({
   // resubmission must not hand bulk Delete the newer stamp, or the database's "changed" check would pass and erase the new answers.
   const [selected, setSelected] = useState<Map<string, string | null>>(new Map())
   const clearSelection = () => setSelected(new Map())
+  // A ticked account that left the section (linked, then refreshed away) is dropped for good, so it comes back unticked. Done during
+  // render: a bulk action never gets a departed id, not even for one render.
+  const heldIds = useMemo(() => new Set(rows.map((r) => r.profile.id)), [rows])
+  if ([...selected.keys()].some((id) => !heldIds.has(id))) setSelected(new Map([...selected].filter(([id]) => heldIds.has(id))))
 
   // Deep link '#<anchorId>/<profileId>' (the employee profile's "Manage →"): clear the
   // filters, jump to the page holding that account and ring it. UsersTabs picks the
@@ -465,6 +496,8 @@ export default function UsersSection({
   const [focusedId, setFocusedId] = useState<string | null>(null)
   // The id a pending jump is for (not focusedId: a state update to a new id may land after the commit that runs the jump).
   const jumpPending = useRef<string | null>(null)
+  // Counts jumps, so asking for the same account again (a second search tap) runs one even when nothing else changed.
+  const [jumpCount, setJumpCount] = useState(0)
   // The hash stays in the URL after the jump and `rows` gets a new identity on every router.refresh(), so the effect re-runs after each
   // action: apply a given hash only once, or a refresh would wipe the filters the user has since typed and jump back to the linked row.
   // An explicit hashchange (a new Manage link) always applies.
@@ -482,6 +515,7 @@ export default function UsersSection({
       setNameQuery('')
       jumpPending.current = profileId
       setFocusedId(profileId)
+      setJumpCount((n) => n + 1)
     }
     const onHashChange = () => focusFromHash(true)
     focusFromHash(false)
@@ -498,6 +532,7 @@ export default function UsersSection({
     setNameQuery('')
     jumpPending.current = focusProfileId
     setFocusedId(focusProfileId)
+    setJumpCount((n) => n + 1)
   }, [focusProfileId, rows])
 
   function toggleSort(key: SortKey) {
@@ -589,7 +624,7 @@ export default function UsersSection({
     // beyond the current page this section scrolls to it itself once it is on screen.
     if (target !== page) scrollAfterJump.current = wanted
     setPage(target)
-  }, [focusedId, filteredSorted, pageSize, page, roleFilter, nameQuery])
+  }, [jumpCount, focusedId, filteredSorted, pageSize, page, roleFilter, nameQuery])
 
   useEffect(() => {
     const wanted = scrollAfterJump.current
@@ -666,7 +701,7 @@ export default function UsersSection({
 
   return (
     // UsersTabs sets the scroll margin that keeps this section's title clear of its sticky toolbar.
-    <section id={anchorId}>
+    <section id={anchorId} className="flex flex-col">
       {notice && (
         <div role="status" className="bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 text-xs text-blue-800 mb-3">
           {notice}
@@ -674,11 +709,12 @@ export default function UsersSection({
       )}
       <TableToolbar
         title={title}
+        moreActive={!!roleFilter}
         shown={filteredSorted.length}
         total={rows.length}
         query={nameQuery}
         onQuery={(q) => { setNameQuery(q); setPage(1); clearSelection() }}
-      >
+        more={<>
         <label className="text-xs text-gray-500">Filter by role</label>
         <select
           value={roleFilter}
@@ -699,12 +735,13 @@ export default function UsersSection({
         >
           Export CSV
         </button>
-      </TableToolbar>
+        </>}
+      />
 
-      {nextStep && <p className="mb-2 text-xs text-gray-500">{nextStep}</p>}
+      {nextStep && <p className="order-last mt-2 text-xs text-gray-500 md:order-none md:mt-0 md:mb-2">{nextStep}</p>}
 
       {claimedGroup && (
-        <p className="mb-2 inline-flex items-start gap-1.5 rounded-md border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-800">
+        <p className="mb-2 hidden items-start gap-1.5 self-start rounded-md border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-800 md:inline-flex">
           <span aria-hidden className="mt-px font-bold">!</span>
           <span>
             The <span className="font-semibold">email, guard code, name &amp; contact</span> below are
@@ -943,8 +980,11 @@ export default function UsersSection({
                     {claimedGroup && (
                       // min width: the name, "(suggested)" and Link stay on one line, with the status · detachment line under them
                       <td className={`${TD} text-xs min-w-[18rem]`}>
+                        <div className="flex flex-col gap-1">
+                        {matchesUnavailable && !match ? null : <ReasonChip reason={linkReason(match, typedPartsOf(r), !!r.displayGuardCode?.trim())} />}
                         {match ? (
                           <InlineLinkMatch
+                            typedNameParts={typedPartsOf(r)}
                             userId={r.profile.id}
                             email={r.profile.email}
                             guardCode={r.displayGuardCode}
@@ -962,10 +1002,13 @@ export default function UsersSection({
                         ) : (
                           <span className="text-gray-400">No employee with this code</span>
                         )}
+                        </div>
                       </td>
                     )}
                     {showNameMatchCol && (
                       <td className={`${TD} text-xs min-w-[18rem]`}>
+                        <div className="flex flex-col gap-1">
+                        <ReasonChip reason={nameMatchFor(r) ? linkReason(nameMatchFor(r), googleNameOf(r) ?? '', false) : null} />
                         {nameMatchFor(r) ? (
                           <InlineLinkMatch
                             userId={r.profile.id}
@@ -984,6 +1027,7 @@ export default function UsersSection({
                         ) : (
                           <span className="text-muted-foreground">—</span>
                         )}
+                        </div>
                       </td>
                     )}
                     <td className={TD}>
@@ -1121,6 +1165,52 @@ function UserCard({
           </p>
         )}
       </div>
+      {claimedGroup && (
+        <div className="flex flex-col gap-1 text-xs">
+          {matchesUnavailable && !match ? null : <ReasonChip reason={linkReason(match, typedPartsOf(row), !!row.displayGuardCode?.trim())} />}
+          {match ? (
+            <InlineLinkMatch
+              typedNameParts={typedPartsOf(row)}
+              userId={row.profile.id}
+              email={row.profile.email}
+              guardCode={row.displayGuardCode}
+              typedName={typedNameOf(row)}
+              typedContact={row.displayContact}
+              submittedAt={row.profile.profile_form_submitted_at ?? null}
+              match={match}
+              isSuperAdmin={isSuperAdmin}
+              canOpenEmployees={canOpenEmployees}
+            />
+          ) : matchesUnavailable && row.displayGuardCode?.trim() ? (
+            <MatchesUnavailable />
+          ) : row.profile.office_staff_claim ? (
+            <OfficeStaffCell row={row} nameMatch={nameMatch} nameMatchesUnavailable={nameMatchesUnavailable} canOpenEmployees={canOpenEmployees} />
+          ) : (
+            <span className="text-gray-400">No employee with this code</span>
+          )}
+        </div>
+      )}
+      {showNameMatch && (nameMatch || (nameMatchesUnavailable && googleNameOf(row))) && (
+        <div className="flex flex-col gap-1 text-xs">
+          {nameMatch ? <ReasonChip reason={linkReason(nameMatch, googleNameOf(row) ?? '', false)} /> : null}
+          {nameMatch ? (
+            <InlineLinkMatch
+              userId={row.profile.id}
+              email={row.profile.email}
+              guardCode={null}
+              matchedBy="name"
+              typedName={googleNameOf(row) ?? ''}
+              typedContact={null}
+              submittedAt={row.profile.profile_form_submitted_at ?? null}
+              match={nameMatch}
+              isSuperAdmin={isSuperAdmin}
+              canOpenEmployees={canOpenEmployees}
+            />
+          ) : (
+            <MatchesUnavailable />
+          )}
+        </div>
+      )}
       <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-500">
         {showEmployeeCols && <span>Employee: <span className="text-gray-700">{employeeStatusLabel(row.linked?.status)}</span></span>}
         <span className="inline-flex items-center gap-1">Account: <AccountStatusChip status={row.profile.status} /></span>
@@ -1135,7 +1225,7 @@ function UserCard({
       </p>
       {claimedGroup ? (
         <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 space-y-1">
-          <p className="text-[10px] font-bold uppercase tracking-wide text-amber-700">Claimed</p>
+          <p className="text-[10px] font-bold uppercase tracking-wide text-amber-700">Claimed — verify before linking</p>
           <div className="text-xs text-gray-700 flex items-center gap-1">
             <span className="truncate">Email: <span className="text-gray-900">{row.profile.email}</span></span>
             <CopyButton value={row.profile.email} label="Email" />
@@ -1162,49 +1252,6 @@ function UserCard({
             {row.displayGuardCode == null && row.profile.office_staff_claim ? <OfficeStaffBadge /> : <span className="text-gray-700 font-mono">{row.displayGuardCode ?? '—'}</span>}
             <CopyButton value={row.displayGuardCode} label="Guard code" />
           </span>
-        </div>
-      )}
-      {claimedGroup && (
-        <div className="text-xs">
-          {match ? (
-            <InlineLinkMatch
-              userId={row.profile.id}
-              email={row.profile.email}
-              guardCode={row.displayGuardCode}
-              typedName={typedNameOf(row)}
-              typedContact={row.displayContact}
-              submittedAt={row.profile.profile_form_submitted_at ?? null}
-              match={match}
-              isSuperAdmin={isSuperAdmin}
-              canOpenEmployees={canOpenEmployees}
-            />
-          ) : matchesUnavailable && row.displayGuardCode?.trim() ? (
-            <MatchesUnavailable />
-          ) : row.profile.office_staff_claim ? (
-            <OfficeStaffCell row={row} nameMatch={nameMatch} nameMatchesUnavailable={nameMatchesUnavailable} canOpenEmployees={canOpenEmployees} />
-          ) : (
-            <span className="text-gray-400">No employee with this code</span>
-          )}
-        </div>
-      )}
-      {showNameMatch && (nameMatch || (nameMatchesUnavailable && googleNameOf(row))) && (
-        <div className="text-xs">
-          {nameMatch ? (
-            <InlineLinkMatch
-              userId={row.profile.id}
-              email={row.profile.email}
-              guardCode={null}
-              matchedBy="name"
-              typedName={googleNameOf(row) ?? ''}
-              typedContact={null}
-              submittedAt={row.profile.profile_form_submitted_at ?? null}
-              match={nameMatch}
-              isSuperAdmin={isSuperAdmin}
-              canOpenEmployees={canOpenEmployees}
-            />
-          ) : (
-            <MatchesUnavailable />
-          )}
         </div>
       )}
       <RoleChips roles={row.profile.roles} />

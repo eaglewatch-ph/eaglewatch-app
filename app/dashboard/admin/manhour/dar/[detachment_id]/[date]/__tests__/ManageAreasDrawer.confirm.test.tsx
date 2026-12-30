@@ -7,7 +7,7 @@ import { analyzeFile } from '@/__tests__/helpers/action-calls'
 
 vi.mock('sonner', async () => (await import('@/__tests__/helpers/sonner-mock')).sonnerMock)
 
-const { deleteArea, deactivatePost, moveArea, refresh, breadcrumb } = vi.hoisted(() => ({ deleteArea: vi.fn(), deactivatePost: vi.fn(), moveArea: vi.fn(), refresh: vi.fn(), breadcrumb: vi.fn() }))
+const { deleteArea, moveArea, refresh, breadcrumb } = vi.hoisted(() => ({ deleteArea: vi.fn(), moveArea: vi.fn(), refresh: vi.fn(), breadcrumb: vi.fn() }))
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh, push: vi.fn() }) }))
 vi.mock('@/lib/monitoring/sentry-lazy', () => ({ addBreadcrumbLazy: breadcrumb }))
@@ -16,23 +16,18 @@ vi.mock('@/lib/detachment-areas/actions', () => ({
   createArea: vi.fn(), renameArea: vi.fn(), recolorArea: vi.fn(), moveArea: (...a: unknown[]) => moveArea(...a), setAreaLead: vi.fn(),
   deleteArea: (...a: unknown[]) => deleteArea(...a),
 }))
-vi.mock('@/app/dashboard/admin/clients/detachments/[id]/posts/actions', () => ({
-  createDetachmentPost: vi.fn(), updateDetachmentPost: vi.fn(), moveDetachmentPost: vi.fn(),
-  deactivateDetachmentPost: (...a: unknown[]) => deactivatePost(...a),
-}))
-
 import { ManageAreasDrawer, type AreaRow, type ManagePost } from '../ManageAreasDrawer'
 
 const area = (id: string, name: string, sort_order: number): AreaRow => ({ id, name, sort_order, color: null, updated_at: `${id}-u` })
-const post = (id: string, code: string, name: string, display_order: number, updated_at = `${id}-u`): ManagePost => ({
-  id, post_code: code, post_name: name, display_order, shift_filter: 'BOTH', command_role: null, post_type: 'permanent',
-  area_id: null, ds_start: null, ds_end: null, ns_start: null, ns_end: null, updated_at,
+const post = (id: string, code: string, name: string, display_order: number): ManagePost => ({
+  id, post_code: code, post_name: name, display_order, shift_filter: 'BOTH', command_role: null,
+  area_id: null, ds_start: null, ds_end: null, ns_start: null, ns_end: null,
 })
 const AREAS = [area('a1', 'Lobby', 1), area('a2', 'Parking', 2)]
 const POSTS = [post('p1', 'P1', 'Main Gate', 1), post('p2', 'P2', 'Back Gate', 2)]
 
 const onClose = vi.fn()
-const drawer = (posts = POSTS) => (
+const drawer = (access: { canEditClients?: boolean; canViewClients?: boolean } = {}) => (
   <ManageAreasDrawer
     open
     onClose={onClose}
@@ -40,11 +35,13 @@ const drawer = (posts = POSTS) => (
     detachmentName="Store A"
     detachmentWindows={{ duty_ds_start: '08:00', duty_ds_end: '20:00', duty_ns_start: '20:00', duty_ns_end: '08:00' }}
     areas={AREAS}
-    posts={posts}
+    posts={POSTS}
     assignments={[]}
     canEdit
     canEditClients
+    canViewClients
     canEditMasterLists
+    {...access}
   />
 )
 const addAreaInput = () => screen.getByPlaceholderText('+ Add area (e.g. Tower 1)', { exact: false }) as HTMLInputElement
@@ -54,19 +51,11 @@ const openDeleteArea = (name = 'Parking') => {
   fireEvent.click(screen.getByRole('button', { name: `Delete ${name}` }))
   return view
 }
-const postTrigger = (code: string) => () =>
-  within(screen.getByText(code, { exact: true, selector: 'td' }).closest('tr')!).getByRole('button', { name: 'Deactivate', hidden: true })
-const openDeactivatePost = (code = 'P2') => {
-  const view = render(drawer())
-  fireEvent.click(postTrigger(code)())
-  return view
-}
 
 let ping: ReturnType<typeof stubPing>
 beforeEach(() => {
   ping = stubPing()
   deleteArea.mockResolvedValue({ ok: true })
-  deactivatePost.mockResolvedValue({ ok: true })
   window.confirm = vi.fn(() => true)
 })
 afterEach(() => { cleanup(); resetSafeRefresh(); vi.unstubAllGlobals(); vi.clearAllMocks() })
@@ -78,13 +67,6 @@ describe.each([
     confirmLabel: 'Delete', pendingLabel: 'Deleting…', success: 'Area deleted',
     rejectedText: 'Delete failed — check your connection and try again. It may already be deleted.', crumb: 'dar-areas:delete-area',
     retryTrigger: () => screen.getByRole('button', { name: 'Delete Parking', hidden: true }),
-  },
-  {
-    name: 'deactivate post', open: () => openDeactivatePost(), action: deactivatePost, args: ['p2', 'p2-u'],
-    title: 'Deactivate post "P2 — Back Gate"?', description: 'It is removed from the DAR roster; DARs already filed keep it.',
-    confirmLabel: 'Deactivate', pendingLabel: 'Deactivating…', success: 'Post deactivated',
-    rejectedText: 'Deactivate failed — check your connection and try again. It may already be deactivated.', crumb: 'dar-areas:deactivate-post',
-    retryTrigger: postTrigger('P2'),
   },
 ])('ManageAreasDrawer $name confirmation', (c) => {
   it('opens an in-app alertdialog, never window.confirm, and does nothing yet', async () => {
@@ -100,13 +82,12 @@ describe.each([
   it('Cancel runs nothing, keeps the drawer open and a typed drawer input intact', async () => {
     render(drawer())
     fireEvent.change(addAreaInput(), { target: { value: 'Tower 9' } })
-    if (c.name === 'delete area') fireEvent.click(screen.getByRole('button', { name: 'Delete Parking' }))
-    else fireEvent.click(postTrigger('P2')())
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Parking' }))
     fireEvent.click(await dialogBtn('Cancel'))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(c.action).not.toHaveBeenCalled()
     expect(onClose).not.toHaveBeenCalled()
-    expect(screen.getByText('Manage posts, areas & hours')).toBeInTheDocument()
+    expect(screen.getByText('Areas, hours & posts')).toBeInTheDocument()
     expect(addAreaInput().value).toBe('Tower 9')
   })
 
@@ -246,14 +227,13 @@ describe.each([
   it('Escape in the real confirm closes only the confirm: drawer stays open, typed input survives, nothing runs', async () => {
     render(drawer())
     fireEvent.change(addAreaInput(), { target: { value: 'Tower 9' } })
-    if (c.name === 'delete area') fireEvent.click(screen.getByRole('button', { name: 'Delete Parking' }))
-    else fireEvent.click(postTrigger('P2')())
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Parking' }))
     await dialog()
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(onClose).not.toHaveBeenCalled()
     expect(c.action).not.toHaveBeenCalled()
-    expect(screen.getByText('Manage posts, areas & hours')).toBeInTheDocument()
+    expect(screen.getByText('Areas, hours & posts')).toBeInTheDocument()
     expect(addAreaInput().value).toBe('Tower 9')
   })
 
@@ -294,34 +274,37 @@ describe('ManageAreasDrawer Escape listener', () => {
   })
 })
 
-describe('ManageAreasDrawer deactivate post — row targeting', () => {
-  it('uses the updated_at captured when the button was clicked, even if the props change while the confirm is open', async () => {
-    const view = openDeactivatePost('P2')
-    expect(await dialog()).toHaveTextContent('Deactivate post "P2 — Back Gate"?')
-    // the pool is refreshed behind the modal: P2 now has a newer updated_at and a new name
-    view.rerender(drawer([post('p1', 'P1', 'Main Gate', 1), post('p2', 'P2', 'Renamed', 2, 'p2-NEWER')]))
-    expect(screen.getByRole('alertdialog')).toHaveTextContent('Deactivate post "P2 — Back Gate"?')
-    fireEvent.click(await dialogBtn('Deactivate'))
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Post deactivated'))
-    expect(deactivatePost).toHaveBeenCalledTimes(1)
-    expect(deactivatePost).toHaveBeenCalledWith('p2', 'p2-u')
+describe('ManageAreasDrawer posts list', () => {
+  it('shows the post and the link to the posts page, and offers no Add or Deactivate control', () => {
+    render(drawer())
+    expect(screen.getByText('Back Gate')).toBeInTheDocument()
+    const link = screen.getByRole('link', { name: /Change posts on the posts page/ })
+    expect(link).toHaveAttribute('href', '/dashboard/admin/clients/detachments/det-1/posts')
+    // A new tab: the DAR form has no autosave, so a same-tab link would drop unsaved entries.
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(screen.queryByRole('button', { name: /add post|deactivate/i })).toBeNull()
   })
 
-  it('deactivating the first post acts on that post only', async () => {
-    openDeactivatePost('P1')
-    fireEvent.click(await dialogBtn('Deactivate'))
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Post deactivated'))
-    expect(deactivatePost).toHaveBeenCalledWith('p1', 'p1-u')
+  it('an admin who can only view Clients gets the same link, worded as a request', () => {
+    render(drawer({ canEditClients: false, canViewClients: true }))
+    const link = screen.getByRole('link', { name: /Request a post change on the posts page.*opens in a new tab/ })
+    expect(link).toHaveAttribute('href', '/dashboard/admin/clients/detachments/det-1/posts')
+    expect(link).toHaveAttribute('target', '_blank')
+  })
+
+  it('an admin with no Clients access gets a note and no link', () => {
+    render(drawer({ canEditClients: false, canViewClients: false }))
+    expect(screen.getByText('An admin with access to Clients changes posts.')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /posts page/ })).toBeNull()
   })
 })
 
-// R8 — one success repaint owner. deleteArea / deactivateDetachmentPost revalidatePath, and revalidatePath on ANY path
+// R8 — one success repaint owner. deleteArea revalidatePaths, and revalidatePath on ANY path
 // makes the action response carry a flight render of the current route, so the drawer must not also router.refresh()
 // on success. If a later PR drops the revalidate, THIS goes red and the drawer's success refresh must come back.
 describe('ManageAreasDrawer — who repaints on success', () => {
   it.each([
     ['lib/detachment-areas/actions.ts', 'deleteArea'],
-    ['app/dashboard/admin/clients/detachments/[id]/posts/actions.ts', 'deactivateDetachmentPost'],
   ])('%s: %s reaches revalidatePath (so the drawer\'s success branch must NOT refresh)', (file, action) => {
     expect(
       analyzeFile(file).reaches(action, 'revalidatePath'),

@@ -221,7 +221,7 @@ export async function loadDqFixContext(
       supabase.from('branch_guard_slots').select('id, detachment_id, slot_number').in('detachment_id', chunk)),
     selectAllInChunks<SoundoffEvidenceRow & { id: string }>(detIds, (chunk) =>
       supabase.from('guard_soundoffs')
-        .select('id, detachment_id, shift, type, submitted_at')
+        .select('id, detachment_id, shift, type, submitted_at, filed_on_behalf')
         .in('detachment_id', chunk)
         .is('deleted_at', null)
         .gte('submitted_at', sinceUtc)),

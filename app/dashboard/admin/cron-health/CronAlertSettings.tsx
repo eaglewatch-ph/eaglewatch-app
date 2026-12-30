@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useTransition } from 'react'
 import { saveCronHealthSettings, sendTestCronAlert, snoozeCronAlert } from './actions'
-import { MAX_STALE_HOURS, MIN_RETENTION_DAYS, MAX_RETENTION_DAYS, MIN_ESCALATION_HOURS, MAX_ESCALATION_HOURS } from '@/lib/cron-health/settings'
+import { MAX_STALE_HOURS, minStaleHours, MIN_RETENTION_DAYS, MAX_RETENTION_DAYS, MIN_ESCALATION_HOURS, MAX_ESCALATION_HOURS } from '@/lib/cron-health/settings'
 import { CRON_AUDIENCE_PRESET_KEYS, CRON_AUDIENCE_PRESET_LABELS } from '@/lib/cron-health/audiences'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
@@ -14,6 +14,7 @@ export type CronSettingRow = {
   label: string
   mode: 'heartbeat' | 'pg_cron'
   staleHours: number
+  defaultStaleHours: number
   failStreak: number
   enabled: boolean
   channels: string
@@ -226,7 +227,11 @@ export default function CronAlertSettings({
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
-            {rows.map((r) => (
+            {rows.map((r) => {
+              const minStale = minStaleHours(r.defaultStaleHours)
+              const staleTooLow = minStale > 1 && r.staleHours.trim() !== '' && Math.round(Number(r.staleHours)) < minStale
+              const staleNoteId = `cron-stale-note-${r.key}`
+              return (
               <tr key={r.key} className="align-middle">
                 <td className="px-3 py-2">
                   <div className="text-sm text-gray-800">{r.label}</div>
@@ -234,11 +239,17 @@ export default function CronAlertSettings({
                 </td>
                 <td className="px-3 py-2">
                   <input
-                    type="number" min={1} max={MAX_STALE_HOURS} value={r.staleHours} disabled={!canEdit || pending}
+                    type="number" min={minStale} max={MAX_STALE_HOURS} value={r.staleHours} disabled={!canEdit || pending}
                     onChange={(e) => patch(r.key, { staleHours: e.target.value })}
                     className={cn(TAP_MD, "w-24 rounded border border-gray-300 px-2 py-1 text-base md:text-sm tabular-nums")}
                     aria-label={`${r.label} stale window in hours`}
+                    aria-describedby={staleTooLow ? staleNoteId : undefined}
                   />
+                  {staleTooLow && (
+                    <div id={staleNoteId} className="mt-1 text-xs text-amber-700">
+                      This job runs monthly, so the window must be {minStale} to {MAX_STALE_HOURS} hours. A lower number is saved as {r.defaultStaleHours}.
+                    </div>
+                  )}
                 </td>
                 <td className="px-3 py-2">
                   <input
@@ -307,7 +318,8 @@ export default function CronAlertSettings({
                   )}
                 </td>
               </tr>
-            ))}
+              )
+            })}
           </tbody>
         </table>
       </div>

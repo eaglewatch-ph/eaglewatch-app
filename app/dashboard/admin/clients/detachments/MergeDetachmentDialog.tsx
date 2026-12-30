@@ -126,6 +126,7 @@ export default function MergeDetachmentDialog({ open, onOpenChange, srcId, srcNa
       pendingLabel="Merging…"
       pending={pending}
       confirmDisabled={!canConfirm}
+      hasDropdown
       onConfirm={() => void run()}
     >
       <div className="space-y-3 text-sm">

@@ -65,6 +65,7 @@ export const STEP_HREF_OVERRIDES: Readonly<Record<string, string>> = {
 export const SEGMENT_LABELS: Record<string, string> = {
   securityassistant: 'Security Assistant',
   'supervisors-portal': 'Supervisors Portal',
+  'critical-incidents': 'Critical Incidents',
   'human-resources': 'Human Resources',
   'non-conforming-tags': 'Non-Conforming Tags',
   'sa-payroll': 'SA Payroll',

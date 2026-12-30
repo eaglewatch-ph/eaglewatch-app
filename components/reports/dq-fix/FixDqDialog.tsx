@@ -20,6 +20,7 @@ import { Button } from '@/components/ui/button'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 import { TERMINATION_COPY } from '@/lib/detachments/termination'
+import CloseStoreWarning from '@/components/admin/clients/CloseStoreWarning'
 import type { DqFix, FixOption } from '@/lib/store-shifts/dq-fix-suggest'
 import { backfillDutyWindows, undoBackfillDutyWindows } from '@/app/dashboard/admin/master-lists/stores/backfill-window-actions'
 import { actionFailureText } from '@/lib/ui/failure-text'
@@ -249,6 +250,7 @@ export default function FixDqDialog({ fix, options, dayOnly, today, open, onOpen
               <input type="date" aria-label="Termination date" max={today} value={endDate} onChange={(e) => setEndDate(e.target.value)} className={input} />
             </label>
             {endDateInFuture && <p className="text-xs text-red-600">{TERMINATION_COPY.future}</p>}
+            {open && <CloseStoreWarning stores={{ mode: 'ids', ids: [fix.detId] }} endDate={endDate} today={today} />}
             {(selected.slotCount ?? 0) > 0 && (
               <label className={cn(TAP_MD, 'flex items-center gap-2')}>
                 <input type="checkbox" checked={clearSlots} onChange={(e) => setClearSlots(e.target.checked)} />

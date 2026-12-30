@@ -107,6 +107,11 @@ interface Props {
    *  picker excludes it, so we warn the guard to get reassigned instead of
    *  silently leaving them with no valid default. */
   terminatedHomeName?: string | null
+  /** The store of the open Start, when it has closed since. Offered in the picker (and preselected) only while the type is End of
+   *  Duty; `isHome` = it is also the guard's assigned detachment. */
+  closedOpenStore?: (Detachment & { isHome?: boolean }) | null
+  /** The server could not load the open Start's store, so a closed one is missing from the picker: the End asks for a reload. */
+  openStoreUnreadable?: boolean
   userId: string
   // Server-computed — never derive from Date.now() here, or the server HTML
   // and the device clock (guard phones are often skewed) can disagree and
@@ -133,6 +138,8 @@ export default function NewGuardSoundoffForm({
   usualDetachmentId,
   usualDetachmentName,
   terminatedHomeName,
+  closedOpenStore = null,
+  openStoreUnreadable = false,
   userId,
   nowMs: initialNowMs,
 }: Props) {
@@ -179,6 +186,8 @@ export default function NewGuardSoundoffForm({
   // anything contradicting them (McDo Zabarte, 162 sound-offs). See
   // lib/soundoff/configured-shifts.ts.
   const [shift, setShift] = useState<ShiftKey | ''>('')
+  // True once the guard taps a shift themselves; until then `shift` is only the picked store's default.
+  const [shiftPicked, setShiftPicked] = useState(false)
   const [validationError, setValidationError] = useState<string | null>(null)
   // When the user switches Type after seeing a warning (open_session,
   // duplicate, error) from a previous submission, hide the now-stale
@@ -330,6 +339,7 @@ export default function NewGuardSoundoffForm({
     setValidationError(null)
     setType(null)
     setShift('')
+    setShiftPicked(false)
     setDetachmentId(defaultDetachmentId ?? '')
     setHoursRendered('')
     setExtensionReason('')
@@ -381,6 +391,35 @@ export default function NewGuardSoundoffForm({
     setHoursRendered((h) => (h === '' ? String(suggestedHours) : h))
   }, [type, suggestedHours])
 
+  // A closed store takes nothing but the End of the duty started there: offered for End, withdrawn for the rest. It is preselected only on a live render (a cold-opened shell's open Start is an old cache).
+  // Moved while rendering, not in an effect, so the shift default below never sees End with the previous store still picked.
+  const closedStoreId = closedOpenStore?.id ?? null
+  const storeMoveKey = closedStoreId ? `${type}:${closedStoreId}` : ''
+  const [storeMovedFor, setStoreMovedFor] = useState('')
+  if (storeMoveKey !== storeMovedFor) {
+    setStoreMovedFor(storeMoveKey)
+    let next = detachmentId
+    if (type === 'end') {
+      if (closedStoreId && liveRender) next = closedStoreId
+    } else if (detachmentId === closedStoreId) {
+      next = defaultDetachmentId ?? ''
+    }
+    if (next !== detachmentId) {
+      setDetachmentId(next)
+      // The previous store's default shift does not carry over to this one.
+      if (!shiftPicked) setShift('')
+    }
+  }
+  const offeredClosedStore = type === 'end' ? closedOpenStore : null
+  const offeredStores = offeredClosedStore ? [offeredClosedStore, ...detachments] : detachments
+
+  // A store changed by hand (picker or "Switch to") drops a default shift the same way.
+  function pickStore(id: string) {
+    if (id === detachmentId) return
+    setDetachmentId(id)
+    if (!shiftPicked) setShift('')
+  }
+
   const isOnDuty = type === 'start' || type === 'end'
   const isSuperAdmin = useIsSuperAdmin()
   const guardLang = useGuardLang()
@@ -390,7 +429,7 @@ export default function NewGuardSoundoffForm({
   // where the IDB-cached picker pool carries no duty columns) — every helper
   // treats that as "we know nothing", so the picker just behaves as before.
   const selectedDetachment = detachmentId
-    ? detachments.find((d) => d.id === detachmentId)
+    ? offeredStores.find((d) => d.id === detachmentId)
     : undefined
   const soleShift = soleConfiguredShift(selectedDetachment)
   const shiftIsUnposted = isUnpostedShift(selectedDetachment, shift)
@@ -414,7 +453,7 @@ export default function NewGuardSoundoffForm({
   const nearest = storeDistance?.isFar
     ? nearestStore(
         coords ? { lat: coords.lat, lng: coords.lng } : null,
-        detachments,
+        offeredStores,
         detachmentId,
       )
     : null
@@ -424,8 +463,11 @@ export default function NewGuardSoundoffForm({
   // the cached identity, so behaviour is identical either way. `null` means the
   // store posts no IDOF for that shift: we show no threshold and file nothing
   // rather than inventing a number.
+  // Offline, the cached map holds active stores only: a closed one keeps the hours it was rendered with.
   const effectivePrescribedHours = prescribedForPick(
-    online ? selectedDetachment : (cachedPrescribed?.[detachmentId] ?? undefined),
+    online
+      ? selectedDetachment
+      : (cachedPrescribed?.[detachmentId] ?? (detachmentId === offeredClosedStore?.id ? offeredClosedStore : undefined)),
     shift as ShiftKey | '',
   )
 
@@ -653,7 +695,7 @@ export default function NewGuardSoundoffForm({
       {restoredAt !== null && !draftDismissed && (
         <RestoredDraftBanner savedAt={restoredAt} onDiscard={discardDraft} />
       )}
-      {terminatedHomeName && (
+      {terminatedHomeName && !offeredClosedStore?.isHome && (
         <div className="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900 space-y-1">
           <p className="font-semibold">⚠ Your detachment has been terminated.</p>
           <p className="text-red-800">
@@ -702,13 +744,24 @@ export default function NewGuardSoundoffForm({
           <DetachmentPicker
             name="detachment_id"
             detachments={detachments}
-            recentIds={recentDetachmentIds}
+            recentIds={offeredClosedStore ? [offeredClosedStore.id, ...(recentDetachmentIds ?? [])] : recentDetachmentIds}
+            pinned={offeredClosedStore}
             defaultId={defaultDetachmentId}
             required={isOnDuty}
             selectedId={detachmentId}
-            onChange={setDetachmentId}
+            onChange={pickStore}
             onSelectedChange={setSelectedOption}
           />
+          {offeredClosedStore && liveRender && (
+            <p className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              <span className="font-semibold">{offeredClosedStore.name}</span> is now closed. You can still end the duty you started there.
+            </p>
+          )}
+          {type === 'end' && openStoreUnreadable && online && (
+            <p role="alert" className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              We could not load the store you started at. Reload the page and try again.
+            </p>
+          )}
           {type === 'day_off' && (
             <p className="mt-1 text-xs text-gray-400">
               Where you&apos;re covering today — change it only if it&apos;s not your usual detachment.
@@ -719,7 +772,7 @@ export default function NewGuardSoundoffForm({
               store is legitimate; this just guards against an accidental
               wrong-store pick that would hide their duty from monitoring. */}
           {usualDetachmentId && usualDetachmentName &&
-            detachmentId && detachmentId !== usualDetachmentId && detachmentId !== defaultDetachmentId && (
+            detachmentId && detachmentId !== offeredClosedStore?.id && detachmentId !== usualDetachmentId && detachmentId !== defaultDetachmentId && (
             <p className="mt-2 flex items-start gap-1.5 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
               <span aria-hidden>💡</span>
               <span>
@@ -760,7 +813,7 @@ export default function NewGuardSoundoffForm({
                   </span>
                   <button
                     type="button"
-                    onClick={() => setDetachmentId(nearest.store.id)}
+                    onClick={() => pickStore(nearest.store.id)}
                     className={`inline-flex items-center rounded-md bg-red-700 px-2.5 py-1 font-medium text-white hover:bg-red-800 ${TAP_ALWAYS}`}
                   >
                     Switch to {nearest.store.name}
@@ -800,7 +853,7 @@ export default function NewGuardSoundoffForm({
                     value={opt.value}
                     required
                     checked={shift === opt.value}
-                    onChange={() => setShift(opt.value)}
+                    onChange={() => { setShift(opt.value); setShiftPicked(true) }}
                     className="peer sr-only"
                   />
                   <RadioDot color="blue" />

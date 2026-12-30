@@ -1,13 +1,13 @@
 'use client'
 
-import { useMemo, useState, useEffect } from 'react'
-import { useRouter, useSearchParams } from 'next/navigation'
+import { useState } from 'react'
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useUrlParams } from '@/lib/use-url-params'
 import SearchableSelect from '@/components/SearchableSelect'
 import { SupervisorNotificationsBell } from '@/components/supervisors-portal/SupervisorNotificationsBell'
 import { useSessionOwnerState } from '@/lib/offline/use-session-owner'
 import { TAP_MD } from '@/lib/ui/tap-target'
-import { PORTAL_BASE } from './portal-nav-config'
+import { applyScopePick, portalPickPath } from './portal-nav-config'
 
 type Detachment = { id: string; name: string; status: string; clientId: string | null; clientName: string | null }
 type Supervisor = { id: string; fullName: string; employeeType: string; detachmentIds: string[] }
@@ -40,259 +40,221 @@ export default function SupervisorsPortalHeader({
   const covered = owner === 'covered'
   const shown = owner === 'open' || covered
   const router = useRouter()
+  const pathname = usePathname()
   const params = useSearchParams()
   const { writeParams } = useUrlParams()
-  const currentDetachmentId  = params.get('det') ?? ''
-  const currentSupervisorId  = params.get('sup') ?? ''
-  const currentClientId      = params.get('client') ?? ''
-  const viewingAsOfficerId   = isAdmin ? (params.get('view') ?? '') : ''
-  const viewingAsOfficer     = isAdmin && !!viewingAsOfficerId
-  const effectiveIsAdmin     = isAdmin && !viewingAsOfficer
 
-  const [pendingDet, setPendingDet]       = useState<string>(currentDetachmentId)
-  const [pendingSup, setPendingSup]       = useState<string>(currentSupervisorId)
-  const [pendingClient, setPendingClient] = useState<string>(currentClientId)
+  // A pick shows at once: the URL only moves when the new page arrives. Dropped as soon as the page or query changes
+  // (a tab pressed meanwhile carries the old query to another page).
+  const query = params.toString()
+  const live = `${pathname}?${query}`
+  const [picked, setPicked] = useState<{ from: string; to: string } | null>(null)
+  if (picked && picked.from !== live) setPicked(null)
+  const current = new URLSearchParams(picked?.from === live ? picked.to : query)
 
-  useEffect(() => { setPendingDet(currentDetachmentId) }, [currentDetachmentId])
-  useEffect(() => { setPendingSup(currentSupervisorId) }, [currentSupervisorId])
-  useEffect(() => { setPendingClient(currentClientId) }, [currentClientId])
+  const detId = current.get('det') ?? ''
+  const clientId = current.get('client') ?? ''
+  const view = isAdmin ? (current.get('view') ?? '') : ''
+  const officerId = view === 'supervisor' ? '' : view
+  // One Supervisor picker over two params: ?sup= shows their sites, ?view= also hides the admin controls.
+  const supervisorId = (isAdmin ? current.get('sup') : null) || officerId
+  const asTheySee = !!view
+  const chosen = supervisors.find((s) => s.id === supervisorId) ?? null
+  const viewingOfficer = officerId ? (supervisors.find((s) => s.id === officerId) ?? null) : null
+  // A supervisor with a single site has nothing to pick: the header just names it.
+  const oneSite = !isAdmin && detachments.length === 1
 
-  // Detachments filtered by officer preview, chosen supervisor (admin only), and client
-  const visibleDetachments = useMemo(() => {
-    let list = detachments
-    if (viewingAsOfficer && viewingAsOfficerId) {
-      const officer = supervisors.find((s) => s.id === viewingAsOfficerId)
-      if (officer) {
-        const allow = new Set(officer.detachmentIds)
-        list = list.filter((d) => allow.has(d.id))
-      }
-    } else if (effectiveIsAdmin && pendingSup) {
-      const sup = supervisors.find((s) => s.id === pendingSup)
-      if (sup) {
-        const allow = new Set(sup.detachmentIds)
-        list = list.filter((d) => allow.has(d.id))
-      }
-    }
-    if (pendingClient) list = list.filter((d) => d.clientId === pendingClient)
-    return list
-  }, [effectiveIsAdmin, viewingAsOfficer, viewingAsOfficerId, pendingSup, pendingClient, detachments, supervisors])
+  const sitesOf = (ids: string[]) => {
+    const allow = new Set(ids)
+    return detachments.filter((d) => allow.has(d.id))
+  }
+  const supervisorSites = chosen ? sitesOf(chosen.detachmentIds) : detachments
+  const visibleDetachments = clientId ? supervisorSites.filter((d) => d.clientId === clientId) : supervisorSites
+  const clientIds = new Set(supervisorSites.map((d) => d.clientId))
+  const visibleClients = chosen ? clients.filter((c) => clientIds.has(c.id)) : clients
 
-  // If pending supervisor changes and current pendingDet is no longer in visible list, clear it
-  useEffect(() => {
-    if (pendingDet && !visibleDetachments.some((d) => d.id === pendingDet)) {
-      setPendingDet('')
-    }
-  }, [visibleDetachments, pendingDet])
+  // The Roster's several-sites selection applies on every tab, so the picker says so instead of looking empty.
+  const dets = current.get('dets') ?? ''
+  const selectedIds = new Set(dets.split(','))
+  const selectedCount = visibleDetachments.filter((d) => selectedIds.has(d.id)).length
 
-  // Picking any scope (supervisor / detachment / client / view-as) routes to the
-  // Dashboard so "look up a supervisor" consistently lands on their at-a-glance
-  // overview, regardless of which tab you were on. The tabs then carry the scope
-  // forward (portalScopeQuery) so you can drill into Roster/DMC for that scope.
-  function apply() {
-    const next = new URLSearchParams(params.toString())
-    if (pendingDet) next.set('det', pendingDet); else next.delete('det')
-    if (effectiveIsAdmin) {
-      if (pendingSup) next.set('sup', pendingSup); else next.delete('sup')
-    }
-    if (pendingClient) next.set('client', pendingClient); else next.delete('client')
-    router.push(`${PORTAL_BASE}?${next.toString()}`)
+  // A one-site supervisor has no pickers, so a link naming another site or client (an old notification, a changed
+  // assignment) needs its own way out.
+  const staleLink = oneSite && (
+    (!!detId && detId !== detachments[0].id) ||
+    (!!clientId && clientId !== detachments[0].clientId) ||
+    (!!dets && !selectedIds.has(detachments[0].id))
+  )
+  const hasFilters = !oneSite || staleLink
+
+  function pick(change: Record<string, string | null>) {
+    const next = new URLSearchParams(current.toString())
+    applyScopePick(next, change)
+    setPicked({ from: live, to: next.toString() })
+    const path = portalPickPath(pathname)
+    if (path === pathname) writeParams((sp) => applyScopePick(sp, change), { push: true })
+    else router.push(next.size ? `${path}?${next}` : path)
   }
 
-  // Unlike its four siblings above/below (apply/applySupFilter/applyDetFilter/
-  // View-As-Officer), which deliberately bounce to the hardcoded PORTAL_BASE,
-  // Clear targets whatever supervisors-portal route is current — a genuine
-  // same-route write, so it goes through useUrlParams to avoid racing a
-  // sibling control's in-flight change (e.g. DetachmentBubblePicker on /roster).
+  function pickClient(value: string) {
+    const keepsDet = !value || detachments.some((d) => d.id === detId && d.clientId === value)
+    pick(keepsDet ? { client: value || null } : { client: value || null, det: null })
+  }
+
+  function pickSupervisor(value: string) {
+    const sites = supervisors.find((s) => s.id === value)?.detachmentIds
+    const change: Record<string, string | null> = { det: null }
+    // A client the new supervisor has no site of would leave an empty page.
+    if (clientId && sites && !sitesOf(sites).some((d) => d.clientId === clientId)) change.client = null
+    if (officerId) Object.assign(change, { view: value || null, sup: null })
+    else change.sup = value || null
+    pick(change)
+  }
+
+  function setAsTheySee(on: boolean) {
+    pick(on
+      ? { view: supervisorId, sup: null, det: detId || null }
+      : { sup: supervisorId, view: null, det: detId || null })
+  }
+
   function clear() {
-    setPendingSup('')
-    setPendingDet('')
-    setPendingClient('')
-    writeParams((next) => {
-      next.delete('det')
-      next.delete('sup')
-      next.delete('client')
-      next.delete('type')
-    }, { push: true })
+    pick({ det: null, sup: null, client: null, view: null, type: null })
   }
 
-  const hasAnyFilter =
-    !!(pendingSup || pendingDet || pendingClient ||
-       currentDetachmentId || currentSupervisorId || currentClientId)
-
-  const pendingDiffers =
-    pendingDet !== currentDetachmentId ||
-    pendingClient !== currentClientId
-
-  function applySupFilter(supValue: string) {
-    setPendingSup(supValue)
-    setPendingDet('')
-    const next = new URLSearchParams(params.toString())
-    if (supValue) next.set('sup', supValue); else next.delete('sup')
-    next.delete('det')
-    router.push(`${PORTAL_BASE}?${next.toString()}`)
-  }
-
-  // Detachment pick auto-navigates the same way Supervisor does — saves the
-  // supervisor a trip to the Apply button (especially on mobile).
-  function applyDetFilter(detValue: string) {
-    setPendingDet(detValue)
-    const next = new URLSearchParams(params.toString())
-    if (detValue) next.set('det', detValue); else next.delete('det')
-    router.push(`${PORTAL_BASE}?${next.toString()}`)
-  }
-
-  const viewingOfficer = viewingAsOfficerId ? supervisors.find((s) => s.id === viewingAsOfficerId) : null
+  const hasAnyFilter = ['det', 'dets', 'sup', 'client', 'view', 'type'].some((k) => current.get(k))
   const roleLabel = viewingOfficer
     ? `${viewingOfficer.fullName} (preview)`
     : isAdmin ? 'Admin' : isSupervisor ? 'Supervisor' : ''
 
-  // When previewing as an officer, restrict client list to only clients in that officer's detachments
-  const visibleClients = useMemo(() => {
-    if (!viewingAsOfficer || !viewingOfficer) return clients
-    const allow = new Set(viewingOfficer.detachmentIds)
-    const officerClientIds = new Set(
-      detachments.filter((d) => allow.has(d.id)).map((d) => d.clientId).filter(Boolean)
-    )
-    return clients.filter((c) => officerClientIds.has(c.id))
-  }, [viewingAsOfficer, viewingOfficer, detachments, clients])
-
   // Which cells and buttons exist. The real controls and the pending placeholder both read this one list,
   // so the placeholder can never reserve a different number of grid rows than the header that replaces it.
   const show = {
-    client: visibleClients.length > 0,
-    supervisor: effectiveIsAdmin,
-    viewAs: isAdmin && supervisors.length > 0,
-    clear: effectiveIsAdmin,
+    detachment: !oneSite,
+    client: !oneSite && visibleClients.length > 0,
+    supervisor: isAdmin && supervisors.length > 0,
+    asTheySee: !!chosen && isAdmin,
+    // Nothing picked = nothing to clear, so the button (a whole row on a phone) is not there.
+    clear: oneSite ? staleLink : hasAnyFilter,
   }
-  const placeholderCells = 1 + [show.client, show.supervisor, show.viewAs].filter(Boolean).length
+  const placeholderCells = [show.detachment, show.client, show.supervisor].filter(Boolean).length
 
   // Style: dark navy bar; inputs use white background with dark text for high contrast.
-  const labelCls = 'flex flex-col gap-1 min-w-0'
-  const labelSpanCls = 'text-[11px] font-semibold text-blue-200 uppercase tracking-wide'
-  const buttonCls = 'h-10 rounded-md px-4 text-sm font-semibold whitespace-nowrap'
+  // Desktop: pickers, switch and Clear share one row. Phone: pickers two-up, the buttons on a row of their own.
+  const barCls = 'flex flex-col gap-2 lg:flex-row lg:items-end lg:gap-3'
+  const gridCls = 'grid grid-cols-2 lg:grid-cols-3 gap-2 lg:w-full lg:max-w-3xl'
+  const buttonsCls = 'flex flex-wrap items-center gap-2'
+  const fieldCls = 'flex flex-col gap-1 min-w-0'
+  const labelCls = 'text-xs font-semibold text-blue-200 uppercase tracking-wide'
 
   return (
-    <div className="bg-[#0b2545] text-white px-4 md:px-6 py-4 space-y-3">
+    <div className="bg-[#0b2545] text-white px-4 md:px-6 py-2 md:py-3 space-y-2">
       <div className="flex items-start justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-bold tracking-wide uppercase leading-tight">Supervisors Portal</h1>
+        <div className="min-w-0">
+          <h1 className="text-base md:text-lg font-bold tracking-wide uppercase leading-tight">Supervisors Portal</h1>
           {owner === 'pending' && (isAdmin || isSupervisor) && (
-            <span className="mt-1 block h-3 w-24 animate-pulse rounded bg-white/10" aria-hidden="true" />
+            <span data-portal-line="pending" className="mt-0.5 block h-4 w-24 animate-pulse rounded bg-white/10" aria-hidden="true" />
           )}
-          {shown && roleLabel && (
-            <p hidden={covered} className="text-xs text-blue-200 opacity-90 mt-0.5">{roleLabel} view</p>
+          {shown && (oneSite || roleLabel) && (
+            <p hidden={covered} className="text-xs text-blue-200 opacity-90 mt-0.5 break-words">
+              {oneSite ? detachments[0].name : `${roleLabel} view`}
+            </p>
           )}
         </div>
         <SupervisorNotificationsBell userId={userId} />
       </div>
 
-      {owner === 'pending' && (
+      {hasFilters && owner === 'pending' && (
         // Data-free placeholder, same grid and button row, sized only from `show` (the flags the real controls use).
         // Fields carry the real trigger's TAP_MD floor and the label the real label's line box (nbsp), so heights match.
-        <div data-portal-filters="pending" aria-hidden="true" className="space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
+        <div data-portal-filters="pending" aria-hidden="true" className={barCls}>
+          {placeholderCells > 0 && (
+          <div className={gridCls}>
             {Array.from({ length: placeholderCells }, (_, i) => (
-              <div key={i} data-portal-cell className="flex flex-col gap-1 min-w-0">
-                <span className="w-20 animate-pulse rounded bg-white/10 text-[11px] select-none">&nbsp;</span>
+              <div key={i} data-portal-cell className={fieldCls}>
+                <span className="w-20 animate-pulse rounded bg-white/10 text-xs select-none">&nbsp;</span>
                 <span className={`h-10 animate-pulse rounded-md bg-white/10 ${TAP_MD}`} />
               </div>
             ))}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span data-portal-button className="h-10 flex-1 sm:flex-initial sm:w-20 animate-pulse rounded-md bg-white/10" />
-            {show.clear && <span data-portal-button className="h-10 flex-1 sm:flex-initial sm:w-20 animate-pulse rounded-md bg-white/10" />}
+          )}
+          {(show.asTheySee || show.clear) && (
+          <div className={buttonsCls}>
+            {show.asTheySee && <span data-portal-button className={`h-10 w-44 animate-pulse rounded-md bg-white/10 ${TAP_MD}`} />}
+            {show.clear && <span data-portal-button className={`h-10 w-20 animate-pulse rounded-md bg-white/10 ${TAP_MD}`} />}
           </div>
+          )}
         </div>
       )}
 
-      {shown && (
-      <div data-portal-filters={owner} hidden={covered} inert={covered} className="space-y-3">
-      {/* Filter grid — stacks on mobile, two-up on small tablets, fans out on
-          larger screens. Order: Client, Detachment, Supervisor, Type, View As Officer. */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
+      {hasFilters && shown && (
+      <div data-portal-filters={owner} hidden={covered} inert={covered} className={covered ? undefined : barCls}>
+      {!oneSite && (
+      <div className={gridCls}>
         {show.client && (
-          <label className={labelCls}>
-            <span className={labelSpanCls}>Client</span>
+          <div data-portal-field className={fieldCls}>
+            <label htmlFor="portal-client" className={labelCls}>Client</label>
             <SearchableSelect
-              value={pendingClient}
-              onChange={setPendingClient}
+              id="portal-client"
+              value={clientId}
+              onChange={pickClient}
               options={visibleClients.map((c) => ({ value: c.id, label: c.name }))}
               placeholder="— all clients —"
             />
-          </label>
+          </div>
         )}
 
-        <label className={labelCls}>
-          <span className={labelSpanCls}>Detachment</span>
+        <div data-portal-field className={fieldCls}>
+          <label htmlFor="portal-detachment" className={labelCls}>Detachment</label>
           <SearchableSelect
-            value={pendingDet}
-            onChange={applyDetFilter}
+            id="portal-detachment"
+            value={detId}
+            onChange={(v) => pick({ det: v || null })}
             options={visibleDetachments.map((d) => ({ value: d.id, label: d.name }))}
-            placeholder={isAdmin ? '— pick a detachment —' : '— pick one —'}
+            placeholder={!detId && selectedCount > 0
+              ? `${selectedCount} ${selectedCount === 1 ? 'site' : 'sites'} selected`
+              : isAdmin ? '— pick a detachment —' : '— pick one —'}
           />
-        </label>
+        </div>
 
         {show.supervisor && (
-          <label className={labelCls}>
-            <span className={labelSpanCls}>Supervisor</span>
+          <div data-portal-field className={fieldCls}>
+            <label htmlFor="portal-supervisor" className={labelCls}>Supervisor</label>
             <SearchableSelect
-              value={pendingSup}
-              onChange={applySupFilter}
+              id="portal-supervisor"
+              value={supervisorId}
+              onChange={pickSupervisor}
               options={supervisors.map((s) => ({
                 value: s.id,
                 label: s.fullName,
                 hint: `${s.employeeType === 'sa' ? 'SA' : 'Supervisor'} · ${s.detachmentIds.length}`,
               }))}
               placeholder="— all supervisors —"
+              highlight={!!officerId}
             />
-          </label>
-        )}
-
-        {show.viewAs && (
-          <label className={labelCls}>
-            <span className={labelSpanCls}>View As Officer</span>
-            <SearchableSelect
-              value={viewingAsOfficerId}
-              onChange={(v) => {
-                const next = new URLSearchParams(params.toString())
-                if (v) next.set('view', v); else next.delete('view')
-                next.delete('det')
-                next.delete('sup')
-                next.delete('client')
-                router.push(`${PORTAL_BASE}?${next.toString()}`)
-              }}
-              options={supervisors.map((s) => ({
-                value: s.id,
-                label: s.fullName,
-                hint: s.employeeType === 'sa' ? 'SA' : 'Supervisor',
-              }))}
-              placeholder="— All (Admin view) —"
-              highlight={!!viewingAsOfficerId}
-            />
-          </label>
+          </div>
         )}
       </div>
+      )}
 
-      <div className="flex flex-wrap items-center gap-2">
+      {(show.asTheySee || show.clear) && (
+      <div className={buttonsCls}>
+        {show.asTheySee && (
+          <label className={`inline-flex items-center gap-2 text-sm cursor-pointer ${TAP_MD}`}>
+            <input type="checkbox" role="switch" className="h-5 w-5" checked={asTheySee} onChange={(e) => setAsTheySee(e.target.checked)} />
+            See it as they do
+          </label>
+        )}
+        {show.clear && (
         <button
           type="button"
-          onClick={apply}
-          disabled={!pendingDiffers}
-          className={`${buttonCls} flex-1 sm:flex-initial text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed`}
+          onClick={clear}
+          className={`h-10 rounded-md px-4 text-sm font-medium whitespace-nowrap text-white border border-white/30 bg-transparent hover:bg-white/10 ${TAP_MD}`}
         >
-          Apply
+          Clear
         </button>
-        {show.clear && (
-          <button
-            type="button"
-            onClick={clear}
-            disabled={!hasAnyFilter}
-            className={`${buttonCls} flex-1 sm:flex-initial font-medium text-white border border-white/30 bg-transparent hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed`}
-          >
-            Clear
-          </button>
         )}
       </div>
+      )}
       </div>
       )}
     </div>

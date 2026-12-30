@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseStaleHours, parseFailStreak, parseRetentionDays, DEFAULT_STALE_HOURS, DEFAULT_FAIL_STREAK, MAX_STALE_HOURS, isSnoozedUntil, parseSnoozeHours, MAX_SNOOZE_HOURS, parseEscalationHours, DEFAULT_ESCALATION_HOURS } from './settings'
+import { parseStaleHours, minStaleHours, parseFailStreak, parseRetentionDays, DEFAULT_STALE_HOURS, DEFAULT_FAIL_STREAK, MAX_STALE_HOURS, isSnoozedUntil, parseSnoozeHours, MAX_SNOOZE_HOURS, parseEscalationHours, DEFAULT_ESCALATION_HOURS } from './settings'
 
 describe('parseStaleHours', () => {
   it('defaults on blank / non-numeric', () => {
@@ -28,6 +28,17 @@ describe('parseStaleHours', () => {
     expect(parseStaleHours('30', 774)).toBe(774)
     expect(parseStaleHours('400', 774)).toBe(774)
     expect(parseStaleHours('780', 774)).toBe(780)
+  })
+})
+
+describe('minStaleHours', () => {
+  it('is the lowest window the server keeps on a monthly job, so the form and server cannot disagree', () => {
+    expect(minStaleHours(774)).toBe(401)
+    expect(parseStaleHours(String(minStaleHours(774)), 774)).toBe(401)
+    expect(parseStaleHours(String(minStaleHours(774) - 1), 774)).toBe(774)
+  })
+  it('is 1 on a normal job, so the form does not refuse a short window the server accepts', () => {
+    expect(minStaleHours(DEFAULT_STALE_HOURS)).toBe(1)
   })
 })
 

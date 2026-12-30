@@ -21,9 +21,9 @@ export const EN_SECTIONS: GuideSection[] = [
           header. On your phone the five most-used sections sit in the{' '}
           <strong>bottom bar</strong> — Dashboard, Roster, Daily Reports,
           Notifications — and everything else is one tap deeper behind{' '}
-          <strong>More</strong>: Movements, Inspections, DMC, Manhour Deviation,
-          Manhour Audits, Training, DDO, and this Guide. On a desktop all tabs
-          show in one strip along the top. Red count pills mark things waiting
+          <strong>More</strong>, listed under Guards, Time, Site and Help. On a
+          desktop the tabs are grouped along the top: press <strong>Guards</strong>,{' '}
+          <strong>Time</strong> or <strong>Site</strong> to see that group&rsquo;s tabs. Red count pills mark things waiting
           for you (unread notifications, pending requests).
         </p>
         <Fig src="nav-home-bottom.png" narrow
@@ -34,11 +34,10 @@ export const EN_SECTIONS: GuideSection[] = [
           caption="The More sheet — the rest of the portal, one tap deeper." />
         <p>
           The <strong>bell</strong> at the top-right shows your unread count and
-          jumps to Notifications. Under the header sits the filter row: pick a{' '}
-          <strong>Detachment</strong> and the portal navigates immediately — no
-          Apply needed. One thing to know: picking a filter always lands you back
-          on the Dashboard for that new scope, so if you were on another tab,
-          just tap it again — your chosen site carries over.
+          jumps to Notifications. If you look after more than one site, the
+          filters sit under the header: pick a <strong>Detachment</strong> and
+          the page changes at once, on the tab you are on. The choice carries
+          across the other tabs.
         </p>
         <Fig src="nav-header.png" narrow
           alt="The header filter row with the detachment picker open"
@@ -46,7 +45,7 @@ export const EN_SECTIONS: GuideSection[] = [
         <ul className="list-inside list-disc space-y-1 pl-2">
           <li><strong>One site only?</strong> Everything auto-scopes to it — Home cards even open Daily Reports with your site pre-selected, and the DAR opens solo.</li>
           <li><strong>Several sites?</strong> Roster and Movements show a <strong>Filter by detachment</strong> bubble picker — tap the site bubbles on/off, then <strong>Confirm</strong>. <strong>Select all</strong> / <strong>Clear all</strong> do what they say.</li>
-          <li><strong>Admins</strong> can preview exactly what an officer sees via the <strong>VIEW AS OFFICER</strong> dropdown — the small &ldquo;(preview) view&rdquo; label under the title is the only clue you&rsquo;re in it.</li>
+          <li><strong>Admins</strong> can preview exactly what a supervisor sees: pick them under <strong>Supervisor</strong>, then turn on <strong>See it as they do</strong> — the small &ldquo;(preview) view&rdquo; label under the title is the only clue you&rsquo;re in it.</li>
         </ul>
       </>
     ),
@@ -569,9 +568,25 @@ export const EN_SECTIONS: GuideSection[] = [
           <strong>DMC signed</strong> or <strong>DMC not signed</strong> once a
           DMC exists for the period.
         </p>
+        <p>
+          <strong>Confirm N clean</strong> under a site&rsquo;s name confirms,
+          in one step, its entries that need no look; the small check with a
+          number under the name row does the same for one day. Clean means a
+          past day with no flag, no extension, hours counted, no time on duty
+          left uncounted on a DAR, and no disagreement between the DAR and the
+          sound-off. An entry corrected or added by hand is not clean. You are
+          asked first. Everything else stays unconfirmed for
+          you to open one cell at a time, and your own record is never included.
+          When the dates shown are one payroll period of the site,{' '}
+          <strong>Print draft DMC</strong> opens a watermarked preview. It is not
+          the signed DMC: nothing is saved, numbered or signed.
+        </p>
         <Fig src="dmc-pivot.png" narrow
-          alt="The DMC pivot grid with its legend"
-          caption="The DMC pivot. This picture shows an older screen: one list per site with the legend above it. The page now lists Day shift and Night shift separately and keeps the legend behind the ? button." />
+          alt="The Day shift section of the DMC grid, with the ? button above it"
+          caption="The DMC pivot, Day shift section. The ? button above the grid opens the key to every color and mark." />
+        <Fig src="dmc-night.png" narrow
+          alt="The Night shift section of the DMC grid"
+          caption="Further down the same site: the Night shift section, with its own Filled NS row." />
         <p>Cell colors and marks (tap the <strong>?</strong> button, &ldquo;What the colours mean&rdquo;):</p>
         <ul className="list-inside list-disc space-y-1 pl-2">
           <li><strong>Amber</strong> — over authorized hours (a duty extension).</li>

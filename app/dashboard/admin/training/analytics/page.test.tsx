@@ -5,11 +5,12 @@ import { buildRecertAnalytics } from '@/lib/training/recert-analytics'
 import { loadRecertAnalytics } from '@/lib/training/recert-admin'
 import { loadComplianceTrend, loadRecertThroughput } from '@/lib/training/recert-snapshot'
 import RecertAnalyticsClient from './RecertAnalyticsClient'
+import { getAllClients, getAllCurricula } from '../loader'
 import { TodayProvider } from '@/lib/datetime/today-context'
 
 vi.mock('@/lib/training/recert-admin', () => ({ loadRecertAnalytics: vi.fn() }))
 vi.mock('@/lib/training/recert-snapshot', () => ({ loadComplianceTrend: vi.fn(), loadRecertThroughput: vi.fn() }))
-vi.mock('../loader', () => ({ getAllClients: async () => [], getAllCurricula: async () => [] }))
+vi.mock('../loader', () => ({ getAllClients: vi.fn(), getAllCurricula: vi.fn() }))
 vi.mock('./RecertAnalyticsClient', () => ({ default: vi.fn(() => null) }))
 vi.mock('@/lib/training/settings', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/training/settings')>()),
@@ -41,6 +42,8 @@ beforeEach(() => {
   vi.mocked(loadRecertAnalytics).mockResolvedValue(buildRecertAnalytics([], 0))
   vi.mocked(loadComplianceTrend).mockResolvedValue([])
   vi.mocked(loadRecertThroughput).mockResolvedValue([])
+  vi.mocked(getAllClients).mockResolvedValue([])
+  vi.mocked(getAllCurricula).mockResolvedValue([])
 })
 
 describe('Analytics audience search param', () => {
@@ -84,6 +87,16 @@ describe('Analytics reads that do not load', () => {
     expect(getByRole('heading', { level: 1, name: 'Training analytics' })).toBeInTheDocument()
     expect(getByRole('alert')).toHaveTextContent('Couldn\'t load the training analytics')
     expect(RecertAnalyticsClient).not.toHaveBeenCalled()
+    log.mockRestore()
+  })
+
+  // Catches a lost filter list taking the whole page down.
+  it('a failed client list is said under the heading and the figures still show', async () => {
+    vi.mocked(getAllClients).mockRejectedValue(new Error('down'))
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { getByRole } = render(await TrainingAnalyticsPage({ searchParams: Promise.resolve({}) }))
+    expect(getByRole('alert')).toHaveTextContent('Couldn\'t load the client and curriculum filters')
+    expect(RecertAnalyticsClient).toHaveBeenCalled()
     log.mockRestore()
   })
 

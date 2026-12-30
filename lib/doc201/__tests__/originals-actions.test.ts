@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeFakeAdmin, type Handler, type RpcHandler } from '@/app/dashboard/admin/deployment/expiring-files/import/__tests__/fake-admin'
 
-const h = vi.hoisted(() => ({ documentEdit: vi.fn(), pageEdit: vi.fn(), admin: null as any, audit: vi.fn(), revalidate: vi.fn() }))
+const h = vi.hoisted(() => ({ documentEdit: vi.fn(), pageEdit: vi.fn(), admin: null as any, audit: vi.fn(), revalidate: vi.fn(), copyRows: vi.fn() }))
 
 vi.mock('@sentry/nextjs', () => ({ addBreadcrumb: vi.fn() }))
 vi.mock('next/cache', () => ({ revalidatePath: (...a: unknown[]) => h.revalidate(...a) }))
@@ -12,8 +12,10 @@ vi.mock('@/lib/rate-limit/wrap', () => ({ gate: vi.fn(async () => ({ allowed: tr
 vi.mock('@/lib/audit-log', () => ({ logAuditEvent: (a: unknown) => { h.audit(a); return Promise.resolve() } }))
 vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-12-29' }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => h.admin }))
+vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(async () => ({})) }))
+vi.mock('@/lib/doc201/copy-status', () => ({ loadCopyStatus: (...a: unknown[]) => h.copyRows(...a) }))
 
-import { finishOriginalsImport, previewOriginals, recordOriginalsChunk } from '../originals-actions'
+import { finishOriginalsImport, loadReceivePapers, previewOriginals, recordHardCopies, recordOriginalsChunk } from '../originals-actions'
 
 const IMPORT = '99999999-9999-4999-8999-999999999999'
 const GEN = '11111111-1111-4111-8111-111111111111'
@@ -28,6 +30,8 @@ const row = {
   ],
   verify: [],
 }
+
+const paper = (docKey: string) => ({ docKey, expectedGeneration: GEN, expectedReceiptId: null })
 
 function fake(handler: Handler = () => ({ data: [] }), rpc: RpcHandler = () => ({ data: { status: 'ok' } })) {
   const f = makeFakeAdmin(handler, rpc)
@@ -51,6 +55,10 @@ describe('who may use them', () => {
     expect(await previewOriginals({ rows: [row] })).toEqual({ error: 'Read-only' })
     expect(await recordOriginalsChunk({ importId: IMPORT, items: [item(1)] })).toEqual({ error: 'Read-only' })
     expect(await finishOriginalsImport({ importId: IMPORT })).toEqual({ error: 'Read-only' })
+    expect(await loadReceivePapers({ employeeId: emp(1) })).toEqual({ error: 'Read-only' })
+    expect(await recordHardCopies({ employeeId: emp(1), receivedOn: '2026-12-29', items: [paper('nbi_clearance')] })).toEqual({ error: 'Read-only' })
+    expect(h.copyRows).not.toHaveBeenCalled()
+    expect(h.audit).not.toHaveBeenCalled()
     expect(f.chains).toEqual([])
     expect(f.rpcCalls).toEqual([])
     expect(h.revalidate).not.toHaveBeenCalled()
@@ -121,5 +129,44 @@ describe('recordOriginalsChunk', () => {
     const f = fake()
     expect(await recordOriginalsChunk({ importId: IMPORT, items })).toHaveProperty('error')
     expect(f.rpcCalls).toEqual([])
+  })
+})
+
+describe('recordHardCopies', () => {
+  const save = (items: unknown[]) => recordHardCopies({ employeeId: emp(1), receivedOn: '2026-12-29', note: ' from the desk ', items: items as never })
+
+  it('one refused paper does not stop the others; each answers for itself and the pages repaint once', async () => {
+    const f = fake(undefined, (_fn, args) => {
+      if (args.p_doc_key === 'police_clearance') return { data: { status: 'stale' } }
+      if (args.p_doc_key === 'drug_test') throw new Error('socket hang up')
+      return { data: { status: 'ok', receipt_id: 7 } }
+    })
+    const res = await save([paper('police_clearance'), paper('drug_test'), paper('nbi_clearance'), { docKey: 'lesc', forSubmissionId: IMPORT, expectedReceiptId: null }])
+    expect(res).toEqual({ ok: true, data: { results: [
+      { docKey: 'police_clearance', error: expect.stringContaining('changed') },
+      { docKey: 'drug_test', error: expect.stringContaining('may already be recorded'), uncertain: true },
+      { docKey: 'nbi_clearance', error: null },
+      { docKey: 'lesc', error: null },
+    ] } })
+    expect(f.rpcCalls[3].args).toMatchObject({
+      p_employee_id: emp(1), p_received_on: '2026-12-29', p_note: 'from the desk', p_for_submission_id: IMPORT, p_expected_generation: null, p_actor: 'u1',
+    })
+    // The history entry of the one-by-one button, once per paper saved.
+    expect(h.audit.mock.calls.map((c) => [c[0].action, c[0].metadata.doc_key])).toEqual([
+      ['doc201.hard_copy.received', 'nbi_clearance'], ['doc201.hard_copy.received', 'lesc'],
+    ])
+    // One repaint of the four pages, not one per paper.
+    expect(h.revalidate).toHaveBeenCalledTimes(4)
+  })
+
+  it.each([
+    ['no paper', []],
+    ['more than 30 papers', Array.from({ length: 31 }, (_, n) => paper(`doc_${n}`))],
+    ['the same paper twice', [paper('nbi_clearance'), paper('nbi_clearance')]],
+  ])('%s is refused before anything is written', async (_n, items) => {
+    const f = fake()
+    expect(await save(items)).toHaveProperty('error')
+    expect(f.rpcCalls).toEqual([])
+    expect(h.revalidate).not.toHaveBeenCalled()
   })
 })

@@ -14,7 +14,7 @@
 //     longer allowed to be filed (lib/soundoff/one-store-per-day), but older rows exist, and a
 //     cell must never open another store's sound-off under this store's period lock.
 //
-// Feed it the rows the grid loaded (read over `soundoffFetchWindow`, a day wider each side than the period)
+// Feed it the rows the grid loaded (read over `soundoffFetchWindow`, a little wider than the period)
 // and `anchorRows` from `loadSoundoffAnchorRows`: the same guards' sound-offs at EVERY detachment, because the
 // Start an End closes may sit at another store. The work date comes from the one resolver,
 // `soundoffWorkDates` (lib/dmc/soundoffs-by-guard-date.ts); anchor rows only feed it and never land in a cell.

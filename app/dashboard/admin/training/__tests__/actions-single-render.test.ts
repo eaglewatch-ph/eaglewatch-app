@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { requireAdminSectionEdit } from '@/lib/admin-rbac/require'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { reopenModule } from '@/lib/training/reopen'
 import { analyzeFile } from '@/__tests__/helpers/action-calls'
 
 // Admin Training writes must not revalidatePath: every caller router.refresh()es
@@ -190,6 +192,106 @@ describe('createAudioUploadUrl ids', () => {
     const res = await createAudioUploadUrl({ ...ids, fileName: 'a.mp3' })
     expect(res).toEqual({ ok: false, error: 'Could not start the upload. Refresh the page and try again.' })
     expect(JSON.stringify(spy.mock.calls)).not.toContain('secret')
+    spy.mockRestore()
+  })
+})
+
+type Read = { data?: unknown; count?: number | null; status?: number; error: { code: string; message: string } | null }
+
+/** A PostgREST-like query: every filter returns itself; awaiting it (or single / maybeSingle) gives `res`. A response holds at most
+ *  1,000 rows, so only `range` reaches the rows past them. `updates` records what was written. */
+function query(res: Read, updates: unknown[]) {
+  const rows = Array.isArray(res.data) ? res.data : null
+  const answer = rows ? { ...res, data: rows.slice(0, 1000) } : res
+  const q: Record<string, unknown> = {}
+  for (const f of ['select', 'eq', 'is', 'not', 'order']) q[f] = () => q
+  q.update = (patch: unknown) => { updates.push(patch); return q }
+  q.range = async (from: number, to: number) => (rows ? { ...res, data: rows.slice(from, Math.min(to + 1, from + 1000)) } : res)
+  q.single = q.maybeSingle = async () => answer
+  q.then = (ok: (v: Read) => unknown, no: (e: unknown) => unknown) => Promise.resolve(answer).then(ok, no)
+  return q
+}
+const LOST: Read = { data: null, count: null, error: { code: '57014', message: 'canceling statement' } }
+
+// A read that did not arrive was taken as "none": the module was told it had no lessons, or (a lost exam read on an optional module)
+// was published without the exam checks at all.
+describe('setModuleStatus publish check', () => {
+  // In the order the action reads them.
+  const reads = (): Record<string, Read> => ({
+    module: { data: { is_required: false }, error: null },
+    'lesson count': { count: 2, error: null },
+    'acknowledgement count': { count: 0, error: null },
+    exam: { data: { id: 'e-1', draw_count: 1, pass_pct: 80 }, error: null },
+    'question count': { count: 3, error: null },
+  })
+  async function publish(all: Record<string, Read>) {
+    const updates: unknown[] = []
+    const queue = [...Object.values(all), { error: null }]
+    vi.mocked(createAdminClient).mockReturnValueOnce({ from: () => query(queue.shift()!, updates) } as never)
+    const { setModuleStatus } = await import('../actions')
+    return { res: await setModuleStatus('m-1', 'published'), updates }
+  }
+
+  it('publishes when every read arrives', async () => {
+    const { res, updates } = await publish(reads())
+    expect(res).toEqual({ ok: true })
+    expect(updates).toEqual([{ status: 'published' }])
+  })
+
+  it.each(['lesson count', 'acknowledgement count', 'exam', 'question count'])('a lost %s read says it could not check, and does not publish', async (lost) => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const { res, updates } = await publish({ ...reads(), [lost]: LOST })
+    expect(res).toEqual({ ok: false, error: 'Could not check the module before publishing. Please try again.' })
+    expect(updates).toEqual([])
+    spy.mockRestore()
+  })
+
+  // Catches a reply with no error and no answer (status 0, or a 404 with an empty body, which postgrest-js gives as 204) read as
+  // zero lessons or questions, or as no exam, which publishes past the exam checks.
+  const NO_ANSWER = [0, 204].flatMap((status) => ['lesson count', 'acknowledgement count', 'exam', 'question count'].map((read) => [read, status] as const))
+  it.each(NO_ANSWER)('an empty %s reply without an error (status %i) says it could not check, and does not publish', async (read, status) => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const { res, updates } = await publish({ ...reads(), [read]: { data: null, count: null, error: null, status } })
+    expect(res).toEqual({ ok: false, error: 'Could not check the module before publishing. Please try again.' })
+    expect(updates).toEqual([])
+    spy.mockRestore()
+  })
+
+  // Catches the empty-reply guard refusing every module that simply has no exam.
+  it('publishes an optional module that has no exam', async () => {
+    const all: Record<string, Read> = { ...reads(), exam: { data: null, error: null, status: 200 } }
+    delete all['question count']
+    const { res, updates } = await publish(all)
+    expect(res).toEqual({ ok: true })
+    expect(updates).toEqual([{ status: 'published' }])
+  })
+})
+
+describe('forceRetakeModule target list', () => {
+  async function retake(targets: Read) {
+    const updates: unknown[] = []
+    vi.mocked(createAdminClient).mockReturnValueOnce({
+      from: (table: string) => query(table === 'training_modules' ? { data: { id: 'm-1', status: 'published', version: 1 }, error: null } : targets, updates),
+    } as never)
+    vi.mocked(reopenModule).mockReset().mockResolvedValue({ ok: true, cycle: 2 })
+    const { forceRetakeModule } = await import('../actions')
+    return { res: await forceRetakeModule('m-1', { contentUpdate: true }), updates }
+  }
+
+  // Catches the certified guards past the first response (1,000 rows) silently keeping their certification.
+  it('reopens guards beyond the first 1,000 rows', async () => {
+    const data = Array.from({ length: 1500 }, (_, i) => ({ employee_id: `e-${i}` }))
+    const { res } = await retake({ data, error: null })
+    expect(res).toEqual({ ok: true, data: { count: 1500, failures: 0 } })
+  })
+
+  // Catches the version being bumped (every signature voided) when nobody can be reopened, or the read rejecting the whole action.
+  it('a failed list read returns a retry sentence before the version is bumped', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const { res, updates } = await retake(LOST)
+    expect(res).toEqual({ ok: false, error: 'Could not look up who to re-open the module for. Please try again.' })
+    expect(updates).toEqual([])
+    expect(reopenModule).not.toHaveBeenCalled()
     spy.mockRestore()
   })
 })

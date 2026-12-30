@@ -42,11 +42,11 @@ describe('the layout switch', () => {
     expect(table()).toBeInTheDocument()
   })
 
-  it('follows a newer choice made in another tab when this one gets focus', () => {
+  it('follows a newer choice made in another tab when this one gets focus', async () => {
     render(<Page initial="phone" />)
     press('Laptop layout')
     document.cookie = 'ew_layout=phone; Path=/'
-    act(() => { window.dispatchEvent(new Event('focus')) })
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
     expect(cards()).toBeInTheDocument()
     expect(table()).toBeNull()
   })

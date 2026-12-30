@@ -89,8 +89,8 @@ export function RetroLockPreviewPanel({ lockedGuards, lockedTotal }: {
             <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-900">
               <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
               <span>
-                Showing the first <strong>{lockedGuards.length}</strong> of <strong>{lockedTotal}</strong> guards who
-                would lock. Export the CSV for the full named list, or narrow by curriculum below.
+                The list and its CSV hold the first <strong>{lockedGuards.length}</strong> of <strong>{lockedTotal}</strong> guards
+                who would lock.
               </span>
             </div>
           )}

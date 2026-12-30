@@ -18,11 +18,13 @@ export type QueueItem = { userId: string; email: string | null; code: string; em
 export default function LinkQueue({ items }: { items: QueueItem[] }) {
   const linkedRows = useLinkedRows()
   const markLinked = linkedRows?.markLinked
+  const markOwed = linkedRows?.markOwed
   const [run, setRun] = useState<{ list: QueueItem[]; at: number } | null>(null)
   const tally = useRef({ linked: new Set<string>(), skipped: 0, owed: false })
 
   const onLinked = useCallback((accountId: string) => { tally.current.linked.add(accountId); markLinked?.(accountId) }, [markLinked])
-  const onOwed = useCallback(() => { tally.current.owed = true }, [])
+  // Also kept by the linked rows: the admin can leave the page before the queue ends.
+  const onOwed = useCallback(() => { tally.current.owed = true; markOwed?.() }, [markOwed])
 
   function start() {
     tally.current = { linked: new Set(), skipped: 0, owed: false }

@@ -326,13 +326,15 @@ describe('LinkAccountConfirmDialog — the linked row leaves', () => {
 })
 
 describe('Link one by one', () => {
+  afterEach(() => { vi.useRealTimers() })
   const person = (n: number, employeeId = `e${n}`) => ({ userId: `u${n}`, email: `tess+synthetic${n}@example.com`, code: `GC-00${n}`, employeeId, submittedAt: null })
   // Each test gets its own snapshot: the linked-rows memory outlives a mount.
   let snapshot = 100
   const personPreview = (employeeId: string, outcome: Outcome = linkOutcome()) => preview(outcome, { employee: { id: employeeId, full_name: `Guard ${employeeId}` } })
   const linked = { ok: true as const, data: { outcome: 'linked' as const, roles: ['guard'] } }
   const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
-  const ready = (name = 'Link and next') => waitFor(() => expect(button(name).disabled).toBe(false))
+  // A later person's buttons stay off for a moment after they appear, so this may take longer than the default second on a busy machine.
+  const ready = (name = 'Link and next') => waitFor(() => expect(button(name).disabled).toBe(false), { timeout: 5000 })
   function start(items = [person(1), person(2), person(3)]) {
     snapshot += 1
     const view = render(<LinkedRowsProvider snapshot={snapshot}><LinkQueue items={items} /></LinkedRowsProvider>)
@@ -359,6 +361,7 @@ describe('Link one by one', () => {
     expect(button('Link and finish').disabled).toBe(true)
     expect(screen.queryByText('Guard e1')).toBeNull()
     await act(async () => { answers[1](personPreview('e2')) })
+    await ready('Link and finish')
     fireEvent.click(button('Link and finish'))
     await waitFor(() => expect(actions.linkEmployeeByGuardCode).toHaveBeenCalledTimes(1))
     expect(actions.linkEmployeeByGuardCode.mock.calls[0].slice(0, 3)).toEqual(['u2', 'GC-002', 'e2'])
@@ -374,6 +377,7 @@ describe('Link one by one', () => {
     fireEvent.click(button('Link and next'))
     await screen.findByText('Becomes a second login for this employee.')
     expect(actions.linkEmployeeByGuardCode).toHaveBeenCalledTimes(1)
+    await ready('Link and finish')
     fireEvent.click(button('Link and finish'))
     await waitFor(() => expect(actions.linkEmployeeByGuardCode).toHaveBeenCalledTimes(2))
     expect(actions.linkEmployeeByGuardCode.mock.calls[1][3]).toMatchObject({ slot: 'additional' })
@@ -395,6 +399,25 @@ describe('Link one by one', () => {
     await act(async () => { answer(linked) })
     expect(actions.linkEmployeeByGuardCode).toHaveBeenCalledTimes(1)
     await screen.findByText('2 of 3')
+  })
+
+  // Failure caught: the link and the next preview both answer between the two taps of a double tap, and the second tap links someone unseen.
+  it('does not let a double tap confirm the next person when everything answers at once', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    start()
+    await act(async () => {})
+    expect(button('Link and next').disabled).toBe(false) // the first person is not slowed
+    await act(async () => { fireEvent.click(button('Link and next')) })
+    await act(async () => {})
+    expect(screen.getByRole('link', { name: 'Guard e2' })).toBeTruthy()
+    await act(async () => { fireEvent.click(button('Link and next')) })
+    expect(actions.linkEmployeeByGuardCode).toHaveBeenCalledTimes(1)
+    expect(button('Skip').disabled).toBe(true)
+    expect(button('Stop').disabled).toBe(false)
+    await act(async () => { vi.advanceTimersByTime(500) })
+    await act(async () => { fireEvent.click(button('Link and next')) })
+    expect(actions.linkEmployeeByGuardCode).toHaveBeenCalledTimes(2)
+    expect(actions.linkEmployeeByGuardCode.mock.calls[1][0]).toBe('u2')
   })
 
   // Failure caught: Skip linking the person, or a queue of skips repainting the page and claiming links.
@@ -439,6 +462,8 @@ describe('Link one by one', () => {
     fireEvent.click(button('Link and next'))
     await screen.findByText('This person needs an individual look.')
     expect(screen.getByText('1 of 3')).toBeTruthy()
+    // "1 of 3" does not say which account to look up in the list afterwards.
+    expect(screen.getByText('tess+synthetic1@example.com').closest('p')?.textContent).toBe('tess+synthetic1@example.com · claimed code GC-001')
     expect(screen.queryByRole('button', { name: 'Link and next' })).toBeNull()
     await waitFor(() => expect(button('Skip').disabled).toBe(false))
     fireEvent.click(button('Check again'))
@@ -472,6 +497,23 @@ describe('Link one by one', () => {
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
     expect(toast.success).toHaveBeenCalledWith('Linked 1, skipped 0.')
     expect(actions.linkEmployeeByGuardCode).toHaveBeenCalledTimes(1)
+  })
+
+  // Failure caught: leaving mid-queue after a lost response, then Back shows the cached rows (the account still waiting) and nothing re-reads them.
+  it('re-reads the page on return when the admin left before a lost link could be checked', async () => {
+    actions.linkEmployeeByGuardCode.mockRejectedValue(new TypeError('Failed to fetch'))
+    actions.previewLinkByGuardCode.mockResolvedValueOnce(personPreview('e1')).mockImplementationOnce(() => new Promise(() => {}))
+    const view = start()
+    await ready()
+    fireEvent.click(button('Link and next'))
+    await screen.findByText(/It may already be linked/)
+    view.unmount()
+    await settleProbes()
+    expect(refresh).not.toHaveBeenCalled()
+    render(<LinkedRowsProvider snapshot={snapshot}><LinkQueue items={[]} /></LinkedRowsProvider>)
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+    await settleProbes()
+    expect(refresh).toHaveBeenCalledTimes(1)
   })
 })
 

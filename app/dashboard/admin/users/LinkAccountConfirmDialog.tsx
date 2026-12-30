@@ -36,6 +36,8 @@ const DETAILS_CHANGED = 'This person just updated their details — reload the p
 const EMPLOYEE_CHANGED = 'The employee for this code changed — close and confirm again.'
 // Long enough to read the result and reach for the next step (same length as the other toasts that carry an action).
 const NEXT_STEP_TOAST_MS = 10_000
+// How long a queue's next person is on screen before their buttons answer: a link and preview can both return between the two taps of a double tap.
+const QUEUE_SETTLE_MS = 500
 const ADMIN_CLASSIFICATIONS_HREF = '/dashboard/admin/settings/admin-classifications'
 
 /** The employee profile page, shared by every link to it from the Manage Users screens. */
@@ -95,12 +97,19 @@ export default function LinkAccountConfirmDialog(props: LinkAccountConfirmDialog
   const [busy, setBusy] = useState(false)
   // Owned here, not in the body: the body unmounts the moment the dialog closes, and a refresh that outlives its hook instance is dropped.
   const safeRefresh = useSafeRefresh()
+  // Also owned here, as the body restarts with each account. The account the dialog opened on counts as settled.
+  const [settledUserId, setSettledUserId] = useState(props.userId)
+  const settling = !!props.queue && settledUserId !== props.userId
+  useEffect(() => {
+    const timer = setTimeout(() => setSettledUserId(props.userId), QUEUE_SETTLE_MS)
+    return () => clearTimeout(timer)
+  }, [props.userId])
   return (
     <AlertDialog open={open} onOpenChange={(o) => { if (!busy) onOpenChange(o) }}>
       <AlertDialogContent>
         {/* Mounted only while open, so every opening starts at "loading" and fetches a fresh preview. Keyed by account: in a queue
             nothing (preview, contact tick, error, a late answer) carries over from one person to the next. */}
-        <DialogBody key={props.userId} {...props} busy={busy} setBusy={setBusy} safeRefresh={safeRefresh} />
+        <DialogBody key={props.userId} {...props} busy={busy} setBusy={setBusy} safeRefresh={safeRefresh} settling={settling} />
       </AlertDialogContent>
     </AlertDialog>
   )
@@ -116,8 +125,8 @@ function labels(roles: readonly UserRole[]): string {
 }
 
 function DialogBody({
-  userId, email, code, claimedCode, expectedEmployeeId, matchedByName, bindPreviewToEmployee, submittedAt, warning, onError, onLinked, isSuperAdmin = false, showOpenEmployee = true, queue, onOpenChange, busy, setBusy, safeRefresh,
-}: LinkAccountConfirmDialogProps & { busy: boolean; setBusy: (b: boolean) => void; safeRefresh: () => Promise<SafeRefreshResult> }) {
+  userId, email, code, claimedCode, expectedEmployeeId, matchedByName, bindPreviewToEmployee, submittedAt, warning, onError, onLinked, isSuperAdmin = false, showOpenEmployee = true, queue, onOpenChange, busy, setBusy, safeRefresh, settling,
+}: LinkAccountConfirmDialogProps & { busy: boolean; setBusy: (b: boolean) => void; safeRefresh: () => Promise<SafeRefreshResult>; settling: boolean }) {
   const [isPending, startTransition] = useTransition()
   const [preview, setPreview] = useState<PreviewState>({ status: 'loading' })
   // "Update contact number": pre-ticked whenever the preview offers it (the dialog body remounts on every opening).
@@ -261,6 +270,13 @@ function DialogBody({
 
       {notice ? <p className="text-sm text-danger-fg" role="alert">{notice}</p> : null}
 
+      {/* A refusal or changed details replace the preview, and "3 of 12" does not say whose account to look up in the list. */}
+      {queue && (preview.status === 'error' || stale) ? (
+        <p className="text-xs text-muted-foreground">
+          <span className="break-all">{email ?? '—'}</span> · claimed code <span className="font-mono">{code}</span>
+        </p>
+      ) : null}
+
       {preview.status === 'loading' ? (
         <p className="text-sm text-gray-500" role="status">Checking what this link will do…</p>
       ) : preview.status === 'error' ? (
@@ -280,17 +296,17 @@ function DialogBody({
         </AlertDialogCancel>
         {queue && !alreadyLinked ? (
           // Off until this person is on screen: the second tap of a double tap must not skip someone nobody saw.
-          <Button type="button" variant="outline" className={TAP_MD} disabled={preview.status === 'loading' || isPending || busy} onClick={queue.onSkip}>Skip</Button>
+          <Button type="button" variant="outline" className={TAP_MD} disabled={preview.status === 'loading' || isPending || busy || settling} onClick={queue.onSkip}>Skip</Button>
         ) : null}
         {queue && alreadyLinked ? (
-          <Button type="button" className={TAP_MD} onClick={queue.onNext}>{queue.position === queue.total ? 'Finish' : 'Next'}</Button>
+          <Button type="button" className={TAP_MD} disabled={settling} onClick={queue.onNext}>{queue.position === queue.total ? 'Finish' : 'Next'}</Button>
         ) : queue && preview.status === 'error' ? (
-          <Button type="button" className={TAP_MD} onClick={recheck}>Check again</Button>
+          <Button type="button" className={TAP_MD} disabled={settling} onClick={recheck}>Check again</Button>
         ) : linkable || (queue && preview.status === 'loading') ? (
           // A queue keeps the button in place, off until THIS person's preview has answered.
           <AlertDialogAction
             className={TAP_MD}
-            disabled={!linkable || isPending || busy}
+            disabled={!linkable || isPending || busy || settling}
             onClick={(e) => { e.preventDefault(); if (linkable) handleConfirm(linkable.employeeId, linkable.confirmation) }}
           >
             {isPending ? 'Linking…' : !queue ? 'Link account' : queue.position === queue.total ? 'Link and finish' : 'Link and next'}

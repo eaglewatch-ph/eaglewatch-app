@@ -229,7 +229,7 @@ describe('clearing a refresher setting that may have changed since its preview',
     id: 'o-1', curriculum_id: 'c-1', detachment_id: null, client_id: 'cl-1',
     mode: 'interval', refresher_interval_value: 6, refresher_interval_unit: 'months',
   }
-  const changed = { ok: false, error: 'This refresher setting changed after you opened the box. Nothing was cleared. Check it and try again.' }
+  const changed = { ok: false, error: 'This refresher setting, or what clearing it would do, changed after you opened the box. Nothing was cleared. Check it and try again.' }
   const moduleDefault = { id: 'm-1', refresher_interval_value: null as number | null, refresher_interval_unit: null as string | null }
   const clears = [
     ['the track setting', null, async (expected: CadenceExpected) =>

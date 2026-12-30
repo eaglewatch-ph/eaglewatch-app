@@ -803,7 +803,7 @@ async function deleteCadenceRow(
     || !(Array.isArray(expected.impact.resumes) && expected.impact.resumes.every((r) => Number.isInteger(r?.modules)))) {
     return { ok: false, error: 'The setting to clear was not sent. Reload the page and try again.' }
   }
-  const changed = { ok: false as const, error: 'This refresher setting changed after you opened the box. Nothing was cleared. Check it and try again.' }
+  const changed = { ok: false as const, error: 'This refresher setting, or what clearing it would do, changed after you opened the box. Nothing was cleared. Check it and try again.' }
   // The fallback rules live in other rows, so this is a re-read just before the DELETE, not one transaction with it.
   try {
     const now = await readCadenceClear(admin, {

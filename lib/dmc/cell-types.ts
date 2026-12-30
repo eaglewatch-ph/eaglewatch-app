@@ -93,6 +93,8 @@ export type DmcDayCell = {
   darConflict: DarConflictView | null
   /** A no-post Day-Off shown under its guard's home-store site (lib/dmc/home-store-dayoffs.ts): the cell has no post, so the grid never opens or edits it. Absent otherwise. */
   readOnly?: true
+  /** Supervisors portal only: a DAR cell with more time on duty than is counted (lib/dmc/clean-cell.ts), so it is not "clean". Absent otherwise. */
+  hasUncountedTime?: true
 } | null
 
 /** One site's `dmc_documents` status for the period; no document = no status (and no chip). */
@@ -142,6 +144,8 @@ export type DmcDetachmentBlock = {
   filled?: { hasAuthorization: boolean; finished: Record<string, { ds: boolean; ns: boolean }>; darHold?: Record<string, DmcDarHold> }
   /** Supervisors portal only: the signed chip in the site's header row. */
   dmcStatus?: DmcSiteStatus
+  /** Supervisors portal only: the dates shown are exactly one payroll period of the site's own batch, so a draft DMC can be printed. */
+  draftPrintable?: boolean
   /**
    * The store's duty window per shift with a post ("7AM-7PM"; null = no post on that shift), shown beside the name. McDonald's DTR page
    * only (opt-in, like `dtrCompliance` on the table); absent elsewhere. Built by lib/dmc/store-duty-info.ts.

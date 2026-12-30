@@ -569,6 +569,19 @@ export const EN_SECTIONS: GuideSection[] = [
           <strong>DMC signed</strong> or <strong>DMC not signed</strong> once a
           DMC exists for the period.
         </p>
+        <p>
+          <strong>Confirm N clean</strong> under a site&rsquo;s name confirms,
+          in one step, its entries that need no look; the small check with a
+          number under the name row does the same for one day. Clean means a
+          past day with no flag, no extension, hours counted, no time on duty
+          left uncounted on a DAR, and no disagreement between the DAR and the
+          sound-off. An entry corrected or added by hand is not clean. You are
+          asked first. Everything else stays unconfirmed for
+          you to open one cell at a time, and your own record is never included.
+          When the dates shown are one payroll period of the site,{' '}
+          <strong>Print draft DMC</strong> opens a watermarked preview. It is not
+          the signed DMC: nothing is saved, numbered or signed.
+        </p>
         <Fig src="dmc-pivot.png" narrow
           alt="The Day shift section of the DMC grid, with the ? button above it"
           caption="The DMC pivot, Day shift section. The ? button above the grid opens the key to every color and mark." />

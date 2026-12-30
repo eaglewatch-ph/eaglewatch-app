@@ -589,6 +589,21 @@ export const TL_SECTIONS: GuideSection[] = [
           <strong>DMC signed</strong> o <strong>DMC not signed</strong> sa tabi
           ng pangalan ng site kapag may DMC na para sa period.
         </p>
+        <p>
+          Ang <strong>Confirm N clean</strong> sa ilalim ng pangalan ng site ay
+          sabay-sabay na nagko-confirm ng mga entry na hindi na kailangang
+          silipin; ganoon din para sa isang araw ang maliit na check na may
+          numero sa hanay ng pangalan ng site. Ang &ldquo;clean&rdquo; ay
+          lumipas nang araw na walang flag, walang extension, may bilang na
+          oras, walang oras sa duty sa DAR na hindi nabilang, at walang
+          pagkakaiba ang DAR at sound-off. Hindi &ldquo;clean&rdquo; ang entry
+          na itinama o idinagdag nang mano-mano. Tatanungin ka muna. Ang iba ay
+          mananatiling unconfirmed para buksan mo isa-isa, at hindi kasama ang
+          sarili mong record. Kapag ang petsang nakikita ay eksaktong isang
+          payroll period ng site, bubuksan ng <strong>Print draft DMC</strong>{' '}
+          ang preview na may watermark. Hindi ito ang pirmadong DMC: walang
+          nase-save, nanu-number o napipirmahan.
+        </p>
         <Fig src="dmc-pivot.png" narrow
           alt="Ang Day shift section ng DMC grid, na may ? button sa taas"
           caption="Ang DMC pivot, Day shift section. Ang ? button sa taas ng grid ang magbubukas ng paliwanag sa bawat kulay at marka." />

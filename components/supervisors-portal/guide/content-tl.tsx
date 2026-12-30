@@ -590,8 +590,11 @@ export const TL_SECTIONS: GuideSection[] = [
           ng pangalan ng site kapag may DMC na para sa period.
         </p>
         <Fig src="dmc-pivot.png" narrow
-          alt="Ang DMC pivot grid na may legend"
-          caption="Ang DMC pivot. Lumang screen ang nasa picture na ito: iisang listahan bawat site at nasa taas ang legend. Sa page ngayon, magkahiwalay na ang Day shift at Night shift at nasa ? button ang legend." />
+          alt="Ang Day shift section ng DMC grid, na may ? button sa taas"
+          caption="Ang DMC pivot, Day shift section. Ang ? button sa taas ng grid ang magbubukas ng paliwanag sa bawat kulay at marka." />
+        <Fig src="dmc-night.png" narrow
+          alt="Ang Night shift section ng DMC grid"
+          caption="Sa ibaba ng parehong site: ang Night shift section, na may sariling Filled NS row." />
         <p>Mga kulay at marka ng cell (i-tap ang <strong>?</strong> button, &ldquo;What the colours mean&rdquo;):</p>
         <ul className="list-inside list-disc space-y-1 pl-2">
           <li><strong>Amber</strong> — lampas sa authorized hours (duty extension).</li>

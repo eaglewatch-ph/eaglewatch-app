@@ -25,14 +25,14 @@
     "reason": "print of the in-app Post Proposals admin guide (scripts/guides/render-guide-pdfs.mjs), text and tables only, rendered on a local stack (#1444) — figures unchanged since the real-data list check (0 hits, 2026-10-14); re-rendered 2026-10-19 with reworded text only (no real-data OCR re-run)"
   },
   {
-    "path": "docs/guides/2026-11-17-supervisors-portal-guide-en.pdf",
-    "sha256": "07ffba235420650195373597fbd1cf7745c2503f060847af18f41287d64f464c",
-    "reason": "print of the in-app Supervisors Portal guide, English (scripts/guides/render-guide-pdfs.mjs): guide text plus figures of the invented guide world only (names, sites, licence dates); synthetic guide world; OCR vs real-data lists: 0 hits, 2026-11-17 (#1444)"
+    "path": "docs/guides/2026-12-30-supervisors-portal-guide-en.pdf",
+    "sha256": "7897943a84d772929a0a8f35fb45ee9677ef432bed056d698ea08da1ea8133f1",
+    "reason": "print of the in-app Supervisors Portal guide, English (scripts/guides/render-guide-pdfs.mjs): guide text plus figures of the invented guide world only (names, sites, licence dates); OCR vs real-data lists: 0 hits, 2026-11-17 (#1444); re-rendered 2026-12-30 with recaptured DMC and roster figures of the same invented world, looked at (no real-data OCR re-run)"
   },
   {
-    "path": "docs/guides/2026-11-17-supervisors-portal-guide-tl.pdf",
-    "sha256": "1535a96d0325325ea85a2a792086511ba69c88159e24d9e258906401c98e50a2",
-    "reason": "print of the in-app Supervisors Portal guide, Tagalog (scripts/guides/render-guide-pdfs.mjs): guide text plus figures of the invented guide world only (names, sites, licence dates); synthetic guide world; OCR vs real-data lists: 0 hits, 2026-11-17 (#1444)"
+    "path": "docs/guides/2026-12-30-supervisors-portal-guide-tl.pdf",
+    "sha256": "7b6fd2ded882c0fa125bb5e9e61d486c1d55f96576d5423a9e3f3c1d214541e3",
+    "reason": "print of the in-app Supervisors Portal guide, Tagalog (scripts/guides/render-guide-pdfs.mjs): guide text plus figures of the invented guide world only (names, sites, licence dates); OCR vs real-data lists: 0 hits, 2026-11-17 (#1444); re-rendered 2026-12-30 with recaptured DMC and roster figures of the same invented world, looked at (no real-data OCR re-run)"
   },
   {
     "path": "lib/idof-import/__tests__/fixtures/idof-history-synthetic.csv",
@@ -181,13 +181,18 @@
   },
   {
     "path": "public/guides/supervisors-portal/dmc-cell-card.png",
-    "sha256": "00e8831da8b9a9456149f48ccc011846561df096525f86ca74e30f8dc565217a",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "e8ab644e800d01cd1784662728f24bd7eaebe25ea62ef2c4decb3cb880d5c3bf",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check 2026-12-30"
+  },
+  {
+    "path": "public/guides/supervisors-portal/dmc-night.png",
+    "sha256": "4a658ddbdf227bb5ecb12398cac2a1948d7cb64a9ec15d0a92519f6906272684",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check 2026-12-30"
   },
   {
     "path": "public/guides/supervisors-portal/dmc-pivot.png",
-    "sha256": "b28c3013b7535351c327ea0f6ef784880f5940a009f4b172979407ff1e315644",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "0908cfee7e3358a05b0d2da8e161f0030b05e98360ba462e2857500daf6991c6",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check 2026-12-30"
   },
   {
     "path": "public/guides/supervisors-portal/home-cards.png",
@@ -291,18 +296,18 @@
   },
   {
     "path": "public/guides/supervisors-portal/roster-actions.png",
-    "sha256": "cc531fe4e504d4a23e1d5785f6e9a11680936b9164116b71aee0284c8aef5a2a",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "2d81d13947749cc7f127216aa69dccc31a3b2580f52b459a3bcb40f74df2ba52",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check 2026-12-30"
   },
   {
     "path": "public/guides/supervisors-portal/roster-matrix.png",
-    "sha256": "9b191b70a3f38522409983c02356b1194b10fcf7601b3d8be83adb95fc6eb0b4",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "412be5b8c5c53bf55b7c726f61f272d6fd68d83c20c03efaf9588450566be3ea",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check 2026-12-30"
   },
   {
     "path": "public/guides/supervisors-portal/roster-onduty.png",
-    "sha256": "21a6310fa297ac6bda352be13989e60cf505f9dfdf0c836965403d97f16e2e76",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "5a5fc329c41f1b3b461059b34bb4d89f5c57ea47792d9bd90bc716e50e18e4d7",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check 2026-12-30"
   },
   {
     "path": "public/guides/supervisors-portal/training.png",

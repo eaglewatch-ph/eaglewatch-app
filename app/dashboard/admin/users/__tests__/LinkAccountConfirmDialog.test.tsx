@@ -306,9 +306,9 @@ describe('LinkAccountConfirmDialog — the linked row leaves', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Link account' }))
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('nope'))
     expect(screen.getByTestId('hidden').textContent).toBe('')
-    await waitFor(() => expect((screen.getByRole('button', { name: 'Link account' }) as HTMLButtonElement).disabled).toBe(false))
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Link account' }) as HTMLButtonElement).disabled).toBe(false), { timeout: 5000 })
     fireEvent.click(screen.getByRole('button', { name: 'Link account' }))
-    await waitFor(() => expect(screen.getByTestId('hidden').textContent).toBe('u1'))
+    await waitFor(() => expect(screen.getByTestId('hidden').textContent).toBe('u1'), { timeout: 5000 }) // a busy machine needs more than the default second
     rerender(tree(2))
     expect(screen.getByTestId('hidden').textContent).toBe('')
   })

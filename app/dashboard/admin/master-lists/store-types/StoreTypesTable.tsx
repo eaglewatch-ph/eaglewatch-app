@@ -203,12 +203,12 @@ export default function StoreTypesTable({ initialData, clients, usage = {}, clie
         </Alert>
       )}
       {/* Every control below is a native input/button with no createPortal, so the
-          disabled fieldset reaches all of them; `contents` keeps the layout
-          untouched. The Action column and the "Add store type" button are dropped
+          disabled fieldset reaches all of them; it spaces its own children (a
+          `contents` fieldset would ignore the gap). The Action column and the "Add store type" button are dropped
           outright rather than disabled — without them showAddForm/editingId can
           never flip true, so the fieldset on the inline form is belt-and-braces
           for a state already unreachable from the UI. */}
-      <fieldset disabled={!canEdit} className="contents">
+      <fieldset disabled={!canEdit} className="min-w-0 space-y-4">
       {showAddForm && <InlineForm {...formProps} />}
       {editingRow && <InlineForm key={editingRow.id} {...formProps} defaultRow={editingRow} />}
       <Panel as="div" className="p-0">

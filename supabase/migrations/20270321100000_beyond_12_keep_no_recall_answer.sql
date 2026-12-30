@@ -7,8 +7,9 @@
 --   beyond12_file          (20261205100100)  stores it;
 --   beyond12_update        (20261217100000)  stores it; an absent key counts as false.
 -- The stored value is true only for a 'beyond_12_hours' report whose RESULTING row has all four recalled fields blank, so a filled field or an
--- Unmanned Post clears it. A value of the wrong type ends in the functions' existing 22023 path. beyond12__missing_final is unchanged (a Final
--- already follows from the four blanks plus a reason). No backfill: an old Initial that said "No" cannot be told from one still to follow.
+-- Unmanned Post clears it. A no_guard_recalled that is neither a JSON boolean nor null (after blank strings become null) ends in the functions'
+-- existing 22023 path. beyond12__missing_final is unchanged (a Final already follows from the four blanks plus a reason). No backfill: an old
+-- Initial that said "No" cannot be told from one still to follow.
 --
 -- GRANTS. No table grant and no policy change: the SELECT grant covers the column and writes stay with these functions. CREATE OR REPLACE
 -- (never DROP + CREATE); the function grants are re-stated as in the source files.
@@ -90,6 +91,10 @@ BEGIN
   END IF;
 
   v_clean := public.beyond12__clean_report(p_report);
+  -- jsonb_populate_record would read "yes" or 1 as true. An absent key makes this NULL, which does not raise.
+  IF jsonb_typeof(v_clean -> 'no_guard_recalled') NOT IN ('boolean', 'null') THEN
+    RAISE EXCEPTION 'beyond12_file: a report value has the wrong format' USING ERRCODE = '22023';
+  END IF;
   BEGIN
     r := jsonb_populate_record(NULL::public.beyond_12_hours, v_clean);
   EXCEPTION WHEN data_exception THEN
@@ -227,6 +232,10 @@ BEGIN
   END IF;
 
   v_clean := public.beyond12__clean_report(p_report);
+  -- jsonb_populate_record would read "yes" or 1 as true. An absent key makes this NULL, which does not raise.
+  IF jsonb_typeof(v_clean -> 'no_guard_recalled') NOT IN ('boolean', 'null') THEN
+    RAISE EXCEPTION 'beyond12_update: a report value has the wrong format' USING ERRCODE = '22023';
+  END IF;
   BEGIN
     n := jsonb_populate_record(r, v_clean);   -- absent keys keep the stored value, an explicit null clears it
   EXCEPTION WHEN data_exception THEN

@@ -13,7 +13,7 @@
 -- deployment class), INADM (inactive admin), TMP (supervisor whose coverage is removed mid-test).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(187);
+select plan(192);
 
 -- ---- fixtures (privileged connection) --------------------------------------------------------------------------------------
 insert into auth.users (id, email, aud, role)
@@ -637,6 +637,23 @@ select set_config('request.jwt.claims', '{"sub":"b1210000-0000-4000-8000-0000000
 -- FAILS IF saving the Initial again as "No" loses the answer
 select public.beyond12_update(current_setting('b12.n1')::uuid, current_setting('b12.n1ts')::timestamptz, 'a1210000-0000-4000-8000-000000000052', '{"no_guard_recalled":true}'::jsonb, false);
 select is((select no_guard_recalled from public.beyond_12_hours where id = current_setting('b12.n1')::uuid), true, 'an update that says "No" again stores it');
+
+-- FAILS IF "yes" or 1 is coerced into the answer "no guard was recalled" instead of being refused as a wrong format
+select throws_ok($$ select public.beyond12_file('d1210000-0000-4000-8000-000000000001', current_setting('b12.said_no')::jsonb || '{"incident_date":"2027-01-08","no_guard_recalled":"yes"}', 'initial', 'c1210000-0000-4000-8000-000000000053') $$,
+                 '22023', 'beyond12_file: a report value has the wrong format', 'a filing refuses "yes" as the answer');
+select throws_ok($$ select public.beyond12_file('d1210000-0000-4000-8000-000000000001', current_setting('b12.said_no')::jsonb || '{"incident_date":"2027-01-09","no_guard_recalled":1}', 'initial', 'c1210000-0000-4000-8000-000000000054') $$,
+                 '22023', 'beyond12_file: a report value has the wrong format', 'a filing refuses 1 as the answer');
+reset role;
+select set_config('b12.n1ts', (select updated_at::text from public.beyond_12_hours where id = current_setting('b12.n1')::uuid), true);
+select set_config('b12.n1row', (select to_jsonb(b)::text from public.beyond_12_hours b where b.id = current_setting('b12.n1')::uuid), true);
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"b1210000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+select throws_ok($$ select public.beyond12_update(current_setting('b12.n1')::uuid, current_setting('b12.n1ts')::timestamptz, 'a1210000-0000-4000-8000-000000000053', '{"post_assigned":"Gate 4","no_guard_recalled":"yes"}'::jsonb, false) $$,
+                 '22023', 'beyond12_update: a report value has the wrong format', 'an update refuses "yes" as the answer');
+select throws_ok($$ select public.beyond12_update(current_setting('b12.n1')::uuid, current_setting('b12.n1ts')::timestamptz, 'a1210000-0000-4000-8000-000000000054', '{"post_assigned":"Gate 4","no_guard_recalled":1}'::jsonb, false) $$,
+                 '22023', 'beyond12_update: a report value has the wrong format', 'an update refuses 1 as the answer');
+select is((select to_jsonb(b)::text from public.beyond_12_hours b where b.id = current_setting('b12.n1')::uuid), current_setting('b12.n1row'),
+          '... and the stored report is unchanged');
 
 -- ===== privileges ======================================================================================================
 reset role;

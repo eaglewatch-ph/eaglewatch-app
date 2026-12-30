@@ -2,14 +2,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // Edges only: the sweeps' own rules are theirs to test; here each contributes whatever the case needs.
 const h = vi.hoisted(() => ({
-  meta: {} as Record<string, object>, audience: [] as string[], refreshers: [] as object[], notify: vi.fn(), release: vi.fn(),
+  meta: {} as Record<string, object>, audience: [] as string[], refreshers: [] as object[], inspected: [] as { id: string }[],
+  notify: vi.fn(), release: vi.fn(),
 }))
 vi.mock('server-only', () => ({}))
 vi.mock('@/lib/doc201/read', () => ({ getDoc201Records: async () => [], getDoc201TypeMap: async () => new Map() }))
 vi.mock('@/lib/training/stuck-sweep', () => ({ loadStuckRows: async () => [], classifyStuckEnrollments: () => [] }))
 vi.mock('@/lib/training/recert-sweep', () => ({ loadRecertRows: async () => [], classifyDueRefreshers: () => h.refreshers }))
 vi.mock('@/lib/fatigue/fatigue-sweep', () => ({ loadFatiguePopulation: async () => [] }))
-vi.mock('@/lib/post-inspections/automation', () => ({ loadEnabledInspectionDetachments: async () => [] }))
+vi.mock('@/lib/post-inspections/automation', () => ({ loadEnabledInspectionDetachments: async () => h.inspected }))
 vi.mock('@/lib/accessibility/nudge', () => ({ selectNudgeTargets: () => [] }))
 vi.mock('@/lib/accessibility/resolve', () => ({ fetchEmployeesByUserIds: async () => new Map() }))
 vi.mock('@/lib/notifications/resolve-audience', () => ({ resolveAudience: async () => h.audience }))
@@ -40,7 +41,7 @@ function fakeAdmin(tables: Record<string, Row[]>, failing: string[] = [], rpc?: 
         order: (c: string) => { rows = [...rows].sort((a, b) => String(a[c] ?? '').localeCompare(String(b[c] ?? ''))); return query },
         eq: (c: string, v: unknown) => keep(c, (x) => x === v), is: (c: string, v: unknown) => keep(c, (x) => x === v),
         in: (c: string, v: unknown[]) => keep(c, (x) => v.includes(x)),
-        gte: (c: string, v: string) => keep(c, (x) => x >= v), lte: (c: string, v: string) => keep(c, (x) => x <= v),
+        lt: (c: string, v: string) => keep(c, (x) => x < v), gte: (c: string, v: string) => keep(c, (x) => x >= v), lte: (c: string, v: string) => keep(c, (x) => x <= v),
         limit: (n: number) => { size = n; return query },
         range: (a: number, b: number) => { from = a; size = Math.min(b - a + 1, 1000); return query },
         then: (done: (reply: object) => unknown) => Promise.resolve(failing.includes(table)
@@ -95,7 +96,7 @@ describe('buildSummaries', () => {
     expect(buildSummaries([who({ muted: new Set(['fatigue']) })], { fatigue: at(['s1']) }, names, TODAY)).toEqual([])
   })
   // Catches: a number the linked page does not show, or a link it refuses (the files, roster and training pages open own sites only).
-  it.each(['files_expired', 'files_expiring', 'accessibility', 'refreshers', 'training_stuck', 'fatigue'] as const)(
+  it.each(['files_expired', 'files_expiring', 'missed_rounds', 'accessibility', 'refreshers', 'training_stuck', 'fatigue'] as const)(
     'counts %s over own sites only', (key) => {
       expect(buildSummaries([who({ sites: ['s1', 's2'] })], { [key]: at(['s2']) }, names, TODAY)).toEqual([])
     })
@@ -131,6 +132,32 @@ describe('loadSummaryState', () => {
     const s = await state()
     h.meta = {}
     expect(s.recipients.filter((r) => r.muted.has('refreshers')).map((r) => r.userId).sort()).toEqual(muted)
+  })
+  // Catches: an expired line folded out of the daily expiry digest while the section carrying it follows the backlog digest alone.
+  const officeOnly = { route_via_registry: true, audience: [{ t: 'class_admin', c: 'deployment' }] }
+  it.each([
+    ['backlog digest off, expiry digest on', { 'doc201.expired_backlog_digest': { enabled: false } }, false],
+    ['backlog audience without supervisors, expiry digest on', { 'doc201.expired_backlog_digest': officeOnly }, false],
+    ['both off', { 'doc201.expired_backlog_digest': { enabled: false }, 'document.expiry_digest': { enabled: false } }, true],
+  ])('expired files, %s: muted %s', async (_name, meta, muted) => {
+    h.meta = meta
+    h.audience = ['past']
+    const s = await state()
+    h.meta = {}
+    expect(s.recipients.map((r) => r.muted.has('files_expired'))).toEqual([muted, muted, muted])
+  })
+  // Catches: a night-shift round flagged after one morning's run being in no summary, or a round listed two mornings running.
+  it('takes missed rounds flagged from yesterday 06:30 up to today 06:30 PHT, whatever their shift date', async () => {
+    h.inspected = [{ id: 's1' }]
+    const flagged = (id: string, created_at: string) => ({ id, detachment_id: 's1', kind: 'missed_round', status: 'open', created_at })
+    const s = await state({ ...world(), inspection_findings: [
+      flagged('a', '2027-03-06T22:00:00.000Z'), // 06:00 yesterday: yesterday's summary had it
+      flagged('b', '2027-03-06T23:00:00.000Z'), // 07:00 yesterday, after that run
+      flagged('c', '2027-03-07T22:00:00.000Z'), // 06:00 today
+      flagged('d', '2027-03-07T23:00:00.000Z'), // 07:00 today: tomorrow's
+    ] })
+    h.inspected = []
+    expect(s.counts.missed_rounds).toEqual(new Map([['s1', { count: 2 }]]))
   })
   // Catches: missed rounds following the nudge's switch while the notice actually held back is the shift digest.
   it('mutes missed rounds with the shift digest, whose row it replaces', async () => {

@@ -3,7 +3,7 @@
 import 'server-only'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { selectAllInChunks, selectInChunksStrict } from '@/lib/supabase/chunked-in'
-import { addDaysPHT } from '@/lib/datetime/pht'
+import { addDaysPHT, phtLocalToIso } from '@/lib/datetime/pht'
 import { EMPLOYEE_INACTIVE_STATUSES } from '@/lib/employee-statuses'
 import { getDoc201Records, getDoc201TypeMap } from '@/lib/doc201/read'
 import { buildGuardDocRows, lescRecords, type Doc201Guard } from '@/lib/doc201/portal-rows'
@@ -29,17 +29,19 @@ import { loadDarSites } from './dar-sites'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-export const SECTION_KINDS: Record<SectionKey, string> = {
-  missed_dar: 'dar.deadline_missed',
-  files_expired: 'doc201.expired_backlog_digest',
+/** The notices each section replaces: it is muted only for a login that NONE of them would reach. */
+export const SECTION_KINDS: Record<SectionKey, string[]> = {
+  missed_dar: ['dar.deadline_missed'],
+  // Also carries the expired lines of the daily expiry digest.
+  files_expired: ['doc201.expired_backlog_digest', 'document.expiry_digest'],
   // The digest is the row the fold holds back; the missed-round nudge itself keeps going out.
-  missed_rounds: 'post_inspections.shift_digest',
-  accessibility: 'accessibility.overdue_digest',
-  refreshers: 'training.refresher_due',
-  training_stuck: 'training.guard_stuck',
-  files_expiring: 'document.expiry_digest',
-  fatigue: 'guard.fatigue_digest',
-  dar_today: 'dar.deadline_missed',
+  missed_rounds: ['post_inspections.shift_digest'],
+  accessibility: ['accessibility.overdue_digest'],
+  refreshers: ['training.refresher_due'],
+  training_stuck: ['training.guard_stuck'],
+  files_expiring: ['document.expiry_digest'],
+  fatigue: ['guard.fatigue_digest'],
+  dar_today: ['dar.deadline_missed'],
 }
 
 type SupervisorSites = { sites: Set<string>; own: Set<string>; covered: NonNullable<Recipient['covered']> }
@@ -135,11 +137,15 @@ async function loadAccessibility(admin: any, now: Date): Promise<SiteCounts['acc
   return tally(bag)
 }
 
+/** Open findings flagged since the previous morning's run, by creation time: a night round flagged after 06:30 carries the
+ *  earlier shift date, so a date filter would leave it out of every summary. The fixed window puts each in exactly one. */
 async function loadMissedRounds(admin: any, today: string): Promise<SiteCounts['missed_rounds']> {
+  const from = phtLocalToIso(`${addDaysPHT(today, -1)}T06:30`)!
+  const until = phtLocalToIso(`${today}T06:30`)!
   const enabled = await loadEnabledInspectionDetachments(admin)
   const findings = await selectAllInChunks<any>(enabled.map((d) => d.id), (chunk) => admin.from('inspection_findings')
     .select('id, detachment_id').eq('kind', 'missed_round').eq('status', 'open')
-    .eq('details->>eff_date', addDaysPHT(today, -1)).in('detachment_id', chunk))
+    .gte('created_at', from).lt('created_at', until).in('detachment_id', chunk))
   const bag: Bag = new Map()
   for (const f of findings) put(bag, f.detachment_id, f.id)
   return tally(bag)
@@ -183,6 +189,18 @@ async function configuredAudience(meta: NotificationMetaRow): Promise<'nobody' |
   return ids.length > 0 ? new Set(ids) : null
 }
 
+/** The logins a replaced notice would reach: the kind on, inside its configured audience, not switched off by the person. */
+async function reachedBy(admin: any, kind: string, userIds: string[], dar: boolean): Promise<string[]> {
+  const meta = await getNotificationMetaStrict('supervisor', kind)
+  const allowed = dar ? (meta.enabled ? null : 'nobody') : await configuredAudience(meta)
+  if (allowed === 'nobody') return []
+  const ids = allowed ? userIds.filter((id) => allowed.has(id)) : userIds
+  if (meta.mandatory) return ids
+  const off = await readOptedOutUserIds(admin, ids, kind)
+  // Unknown read = include it (an extra line is harmless).
+  return off.known ? ids.filter((id) => !off.ids.has(id)) : ids
+}
+
 export async function loadSummaryState(admin: any, today: string, now: Date): Promise<SummaryState> {
   const bySupervisor = await loadSupervisorSites(admin, today)
   // linked_user_ids has no foreign key: one deleted login would fail the whole insert (resolveAudience's own active-profile check).
@@ -204,16 +222,15 @@ export async function loadSummaryState(admin: any, today: string, now: Date): Pr
 
   const userIds = [...bySupervisor.keys()]
   const muted = new Map<string, Set<SectionKey>>(userIds.map((id) => [id, new Set()]))
-  for (const [key, kind] of Object.entries(SECTION_KINDS) as [SectionKey, string][]) {
-    const meta = await getNotificationMetaStrict('supervisor', kind)
+  const reachedByKind = new Map<string, string[]>()
+  for (const [key, kinds] of Object.entries(SECTION_KINDS) as [SectionKey, string[]][]) {
     // The two DAR sections replace the SQL sweeper's notice, which never used the configured routing.
-    const allowed = kind === SECTION_KINDS.missed_dar ? (meta.enabled ? null : 'nobody') : await configuredAudience(meta)
-    if (allowed === 'nobody') { for (const set of muted.values()) set.add(key); continue }
-    if (allowed) for (const [id, set] of muted) if (!allowed.has(id)) set.add(key)
-    if (meta.mandatory) continue
-    const off = await readOptedOutUserIds(admin, userIds, kind)
-    // Unknown read = include it (an extra line is harmless).
-    if (off.known) for (const id of off.ids) muted.get(id)?.add(key)
+    const dar = key === 'missed_dar' || key === 'dar_today'
+    for (const kind of kinds) {
+      if (!reachedByKind.has(kind)) reachedByKind.set(kind, await reachedBy(admin, kind, userIds, dar))
+    }
+    const reached = new Set(kinds.flatMap((kind) => reachedByKind.get(kind)!))
+    for (const [id, set] of muted) if (!reached.has(id)) set.add(key)
   }
   return {
     recipients: [...bySupervisor].map(([userId, s]) => ({ userId, sites: [...s.sites], ownSites: [...s.own], covered: s.covered, muted: muted.get(userId)! })),

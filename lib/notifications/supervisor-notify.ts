@@ -74,7 +74,7 @@ export type SupervisorNotifyInput = {
    *  every other caller keeps today's fail-open behavior. */
   strictLookup?: boolean
   /** Set ONLY by the cron senders whose subject the morning summary (`portal.daily_summary`, lib/supervisor-summary) already lists: the
-   *  in-app rows of the site's supervisors are not written while that kind has a real, enabled and routed registry row. Everyone else in the audience,
+   *  in-app rows of the site's own supervisors are not written while that kind has a real, enabled and routed registry row. Everyone else in the audience,
    *  the email leg and the "[no supervisors]" stand-in are unchanged, and a folded row reads as delivered. */
   inboxVia?: 'daily-summary'
 }
@@ -234,14 +234,9 @@ async function insertSupervisorRows(admin: any, rows: unknown[]): Promise<boolea
   return !error
 }
 
-/** Kinds whose summary section follows a page that lists only a supervisor's OWN sites (expiring files, roster, training):
- *  the summary counts them over own sites only, so a coverer keeps the row. */
-const OWN_SITES_ONLY = new Set([
-  'document.expiry_digest', 'doc201.expired_backlog_digest', 'accessibility.overdue_digest', 'training.refresher_due',
-  'training.guard_stuck', 'guard.fatigue_digest',
-])
-
-/** The recipients who still get their own inbox row. Any doubt (no registry row, a failed read) keeps every row. */
+/** The recipients who still get their own inbox row. Only the site's OWN supervisors are skipped: every notice folded here is
+ *  one the summary counts over own sites only, so a covering supervisor keeps the row. Any doubt (no registry row, a failed
+ *  read) keeps every row. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function inboxRecipients(admin: any, input: SupervisorNotifyInput, ids: string[]): Promise<string[]> {
   if (input.inboxVia !== 'daily-summary' || ids.length === 0) return ids
@@ -249,16 +244,10 @@ async function inboxRecipients(admin: any, input: SupervisorNotifyInput, ids: st
     const { data, error } = await admin.from('notification_registry').select('enabled, route_via_registry')
       .eq('source', 'supervisor').eq('key', 'portal.daily_summary').maybeSingle()
     if (error || !summaryIsOn(data)) return ids
-    let covered: string[]
-    if (OWN_SITES_ONLY.has(input.type)) {
-      const sups = await admin.from('detachment_supervisors').select('employees!employee_id(user_id, linked_user_ids, status)')
-        .eq('detachment_id', input.detachmentId)
-      if (sups.error) return ids
-      covered = collectSupervisorUserIds(sups.data, [])
-    } else {
-      covered = await detachmentSupervisorUserIds(admin, input.detachmentId, getRequestTodayPHT())
-    }
-    const skip = new Set(covered)
+    const sups = await admin.from('detachment_supervisors').select('employees!employee_id(user_id, linked_user_ids, status)')
+      .eq('detachment_id', input.detachmentId)
+    if (sups.error) return ids
+    const skip = new Set(collectSupervisorUserIds(sups.data, []))
     return ids.filter((id) => !skip.has(id))
   } catch (e) {
     console.error('[notifySupervisors] daily-summary fold check failed; writing every row', e)

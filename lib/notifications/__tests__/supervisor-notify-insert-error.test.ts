@@ -153,7 +153,7 @@ describe('notifySupervisors inboxVia daily-summary (the morning summary carries 
   it.each([
     ['accessibility.overdue_digest', ['cover1', 'office1']], ['training.refresher_due', ['cover1', 'office1']],
     ['training.guard_stuck', ['cover1', 'office1']], ['guard.fatigue_digest', ['cover1', 'office1']],
-    ['post_inspections.shift_digest', ['office1']],
+    ['post_inspections.shift_digest', ['cover1', 'office1']],
   ])('%s with a covering supervisor writes %j', async (type, expected) => {
     h.coverUsers = ['cover1']
     h.dispatch.mockResolvedValue({ mode: 'registry', recipientIds: ['sup1', 'cover1', 'office1'] })

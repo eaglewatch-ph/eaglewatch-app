@@ -12,7 +12,7 @@ export type Recipient = {
   userId: string
   /** Every site of this login (primary + active coverage). */
   sites: string[]
-  /** Primary sites only: what the expiring-files, roster and training pages show them. */
+  /** Primary sites only: what every count but the two DAR lines is made over (the linked pages open these). */
   ownSites: string[]
   /** DAR coverage windows of the last 7 days, ended ones included: a missed date is owed by whoever covered THAT date. */
   covered?: { site: string; from: string; until: string }[]
@@ -45,7 +45,7 @@ const LABELS: Record<SectionKey, (n: number) => string> = {
 // Expired and missed first; the reminder last (it never makes a notice by itself).
 const ORDER: SectionKey[] = ['missed_dar', 'files_expired', 'missed_rounds', 'accessibility', 'refreshers', 'training_stuck', 'files_expiring', 'fatigue', 'dar_today']
 
-const OWN_SITES_ONLY = new Set<SectionKey>(['files_expired', 'files_expiring', 'accessibility', 'refreshers', 'training_stuck', 'fatigue'])
+const OWN_SITES_ONLY = new Set<SectionKey>(['files_expired', 'files_expiring', 'missed_rounds', 'accessibility', 'refreshers', 'training_stuck', 'fatigue'])
 
 /** The missed dates this login answers for: every one at an own site, elsewhere only the dates it covered. */
 function missedFor(r: Recipient, missed: SiteCounts['missed_dar']): NonNullable<SiteCounts['missed_dar']> {

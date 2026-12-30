@@ -93,12 +93,18 @@ describe('formatSevenDayCopy', () => {
     expect(out[6]).toBe('Status: Returned: Add the reliever name')
   })
 
-  // Failure caught: one day's reliever answer copied to management as the answer of every selected day.
-  it('says the reliever answers differ by day instead of printing the first day’s, and prints a shared answer once', () => {
-    const filed = (n: number, reliever_asked: boolean) => day(n, { status: 'for_approval', current_submission: { ...SUB, id: `sub-${n}`, reliever_asked } })
-    const reason = (second: boolean) => lines(formatSevenDayCopy(group([filed(7, true), filed(8, second)]), ['day-7', 'day-8'], ORIGIN))[5]
-    expect(reason(false)).toBe('Reason: No reliever available (reliever answers differ by day) — Reliever called in sick, no one else free.')
-    expect(reason(true)).toBe('Reason: No reliever available (asked for one) — Reliever called in sick, no one else free.')
+  // Failure caught: one day's reason or reliever answer copied to management as that of every selected day.
+  it('names each day’s own reason when the selected days differ, and prints a shared one once', () => {
+    const filed = (n: number, over: Partial<SevenDaySubmission> = {}) => day(n, { status: 'for_approval', current_submission: { ...SUB, id: `sub-${n}`, reliever_asked: true, ...over } })
+    const reason = (days: SevenDayDay[]) => lines(formatSevenDayCopy(group(days), days.map((d) => d.id), ORIGIN))[5]
+    const bare = { reason_text: 'No reliever available' }
+    const words = 'No reliever available (asked for one) — Reliever called in sick, no one else free.'
+    expect(reason([filed(7, bare), filed(8, { reason_preset: 'client_request', reason_text: 'Client request', reliever_asked: null })])).toBe(
+      'Reason: day 7: No reliever available (asked for one); day 8: Client request',
+    )
+    expect(reason([filed(7, bare), filed(8, { ...bare, reliever_asked: false })])).toBe('Reason: day 7: No reliever available (asked for one); day 8: No reliever available (did not ask for one)')
+    expect(reason([filed(7), day(8), filed(9)])).toBe(`Reason: days 7, 9: ${words}; day 8: not yet given`)
+    expect(reason([filed(7), filed(8)])).toBe(`Reason: ${words}`)
   })
 
   it('approved: names the approver and the PHT date and time', () => {

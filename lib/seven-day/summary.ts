@@ -192,14 +192,13 @@ export function changeText(cases: number, previous: number): string {
   return cases > previous ? `up ${cases - previous}` : `down ${previous - cases}`
 }
 
-const monthText = (month: string, parts: Intl.DateTimeFormatOptions) =>
-  new Date(`${month}-01T12:00:00Z`).toLocaleDateString('en-PH', { ...parts, timeZone: 'UTC' })
+const midMonth = (month: string) => new Date(`${month}-01T12:00:00Z`)
 /** "December 2026" */
-export const longMonth = (month: string) => monthText(month, { month: 'long', year: 'numeric' })
+export const longMonth = (month: string) => midMonth(month).toLocaleDateString('en-PH', { month: 'long', year: 'numeric', timeZone: 'UTC' })
 /** "December" */
-export const monthName = (month: string) => monthText(month, { month: 'long' })
+export const monthName = (month: string) => midMonth(month).toLocaleDateString('en-PH', { month: 'long', timeZone: 'UTC' })
 /** "Dec" */
-export const shortMonth = (month: string) => monthText(month, { month: 'short' })
+export const shortMonth = (month: string) => midMonth(month).toLocaleDateString('en-PH', { month: 'short', timeZone: 'UTC' })
 
 /** What the reader must know about the comparison. The screen and the Excel file say the same things. */
 export function comparisonNotes(input: { month: string; currentMonth: string; floor: string | null; previous: PreviousMonth }): string[] {

@@ -66,11 +66,14 @@ describe('StoreTypesTable error handling', () => {
     expect((screen.getByPlaceholderText(/Store type e\.g\./) as HTMLInputElement).value).toBe('Typed value')
   })
 
-  it('{ ok: true } closes the form, says so and refreshes the list once', async () => {
+  // The action revalidates the page itself, so a client refresh on top was a second full render of it.
+  it('{ ok: true } closes the form, says so and adds no client refresh', async () => {
     updateStoreType.mockResolvedValue({ ok: true })
     openEdit()
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    await settleProbes()
+    expect(refresh).not.toHaveBeenCalled()
     expect(toast.success).toHaveBeenCalledWith('Store type saved')
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   })

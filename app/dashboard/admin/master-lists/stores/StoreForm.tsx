@@ -52,9 +52,10 @@ interface StoreFormProps {
   /** Offer "Add “…” as a new client" in the Client picker (clients-edit; server-gated too). */
   canAddClient?: boolean
   /**
-   * Edit page only: what the store's IDOF says today (permanent DS / NS) and whether the IDOF is the store's source
-   * (idofCoversStore; CLAUDE.md invariant #3). Drives the note under the count inputs; absent (new store, or a failed
-   * read) = no note.
+   * Edit page only: what the IDOF of the store's saved detachment says today (permanent DS / NS) and whether it covers
+   * (idofCoversStore; CLAUDE.md invariant #3). Drives the note under the count inputs, which says the guard counts come
+   * from the detachment, not from those inputs. Shown only while the picker holds the saved detachment; absent (new
+   * store, no detachment, or a failed read) = no note.
    */
   idofToday?: { ds: number; ns: number; covers: boolean }
 }
@@ -79,6 +80,8 @@ export default function StoreForm({
   // A Store-type picker write (add / rename / merge / undo) in flight: Save waits, or the old store_type_id is submitted.
   const [typeBusy, setTypeBusy] = useState(false)
   const dv = defaultValues
+  // The picker's choice: the IDOF note is about the saved detachment only.
+  const [detachmentId, setDetachmentId] = useState(dv.detachment_id ?? '')
   const scheduleDefaults = dv as unknown as Record<string, number>
 
   return (
@@ -129,7 +132,7 @@ export default function StoreForm({
                 A master list, so inactive sites stay findable; the picker resolves the
                 current one's name from its id. */}
             <DetachmentPicker name="detachment_id" defaultValue={dv.detachment_id ?? ''}
-              searchOpts={{ activeOnly: false }} />
+              searchOpts={{ activeOnly: false }} onChange={(d) => setDetachmentId(d?.id ?? '')} />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="store-batch">Batch</Label>
@@ -159,20 +162,17 @@ export default function StoreForm({
             </div>
           ))}
         </div>
-        {idofToday && (
+        {idofToday && dv.detachment_id && detachmentId === dv.detachment_id && (
           <div className="mt-2 space-y-1" data-testid="idof-count-note">
-            {idofToday.covers ? (
-              <>
-                <p className="text-xs text-muted-foreground">
-                  IDOF today: {idofToday.ds} DS / {idofToday.ns} NS. These saved counts are not used for this store; its permanent IDOF is the source.
-                </p>
-                {((dv.ds_count ?? 0) !== idofToday.ds || (dv.ns_count ?? 0) !== idofToday.ns) && (
-                  <p className="text-xs text-warning-fg">Saved counts differ from the IDOF.</p>
-                )}
-              </>
-            ) : (
-              <p className="text-xs text-muted-foreground">No permanent IDOF: these saved counts (plus any live temporary augmentation or reduction) are used as the store&apos;s guard counts.</p>
-            )}
+            <p className="text-xs text-muted-foreground">
+              {idofToday.covers
+                ? <>IDOF today: {idofToday.ds} DS / {idofToday.ns} NS. The guard counts come from the detachment&apos;s permanent IDOF, not from the boxes above.</>
+                : 'No permanent IDOF: the guard counts come from the counts saved on the detachment (plus any live temporary augmentation or reduction), not from the boxes above.'}
+            </p>
+            <Link href={`/dashboard/admin/clients/detachments/${dv.detachment_id}`}
+              className={cn(TAP_MD, 'inline-flex items-center text-xs font-medium text-link underline')}>
+              Open the detachment
+            </Link>
           </div>
         )}
         <div className="mt-4">

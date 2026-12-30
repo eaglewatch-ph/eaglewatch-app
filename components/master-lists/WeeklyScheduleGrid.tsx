@@ -3,6 +3,9 @@
 // Works with HTML form submission and server actions — no JS state required.
 'use client'
 
+import { TAP_MD } from '@/lib/ui/tap-target'
+import { cn } from '@/lib/utils'
+
 const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const
 const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
@@ -48,7 +51,7 @@ export default function WeeklyScheduleGrid({
                       aria-label={`${row.label}, ${DAY_NAMES[i]}`}
                       defaultValue={defaultValues[fieldName] ?? 0}
                       min="0"
-                      className="w-14 text-center border border-input rounded px-1 py-1 text-base md:text-sm"
+                      className={cn(TAP_MD, 'w-14 text-center border border-input rounded px-1 py-1 text-base md:text-sm')}
                     />
                   </td>
                 )

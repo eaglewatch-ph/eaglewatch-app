@@ -98,8 +98,8 @@ export default async function EditStorePage({
     )
   }
 
-  // What the IDOF says today, so the editor can see which source decides this store's guard counts (invariant #3). A failed
-  // read shows no note rather than a wrong one.
+  // What the detachment's IDOF says today, so the editor can see where the guard counts come from (invariant #3): that IDOF,
+  // else the counts saved on the detachment. A failed read shows no note rather than a wrong one.
   const idofs = (idofRows ?? []) as IdofEntry[]
   const today = getRequestTodayPHT()
   const idofToday = idofError || !idofRows ? undefined : {

@@ -169,7 +169,6 @@ export default function StoreTypesTable({ initialData, clients, usage = {}, clie
         setShowAddForm(false)
         setEditingId(null)
         toast.success(id ? 'Store type saved' : 'Store type added')
-        void safeRefresh()
       } catch (e) {
         setError(actionFailureText(e, failedText('Save')))
         if (!isSignedOutRejection(e)) {

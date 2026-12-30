@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { REASON_PRESETS, isValidReasonText, needsTypedReason, reasonTextToStore, reasonWords } from '../presets'
+import { REASON_PRESETS, isValidReasonText, needsTypedReason, reasonTextToStore, reasonLabel, reasonWords } from '../presets'
 
 describe('reasonTextToStore', () => {
   // A label shortened below the database's 10 characters would make every "pick and send" of that reason fail.
@@ -21,6 +21,17 @@ describe('reasonTextToStore', () => {
 describe('reasonWords', () => {
   // "Client request — Client request" on the row, the report and the sheet.
   it('says the label once when the stored text is the label', () => {
-    expect(reasonWords('client_request', 'Client request')).toBe('Client request')
+    expect(reasonWords({ reason_preset: 'client_request', reason_text: 'Client request' })).toBe('Client request')
+  })
+
+  // An older case the form never asked, read as "did not ask"; or the answer lost where only the label was stored.
+  it('shows the reliever answer, and nothing when there is none', () => {
+    const none = { reason_preset: 'no_reliever' as const, reason_text: 'No reliever available' }
+    expect(reasonWords(none)).toBe('No reliever available')
+    expect(reasonWords({ ...none, reliever_asked: null })).toBe('No reliever available')
+    expect(reasonWords({ ...none, reliever_asked: true })).toBe('No reliever available (asked for one)')
+    expect(reasonWords({ ...none, reason_text: 'The relief called in sick.', reliever_asked: false }, ': '))
+      .toBe('No reliever available (did not ask for one): The relief called in sick.')
+    expect(reasonLabel('emergency', false)).toBe('Emergency')
   })
 })

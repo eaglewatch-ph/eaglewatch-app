@@ -80,7 +80,7 @@ export function formatSevenDayCopy(group: SevenDayGroup, selectedDayIds: readonl
   const submitters = [...new Set(selected.map((d) => d.current_submission?.submitted_by_name).filter((n): n is string => !!n))]
   const submission = selected.map((d) => d.current_submission).find((s) => s != null)
   const reason = submission
-    ? reasonWords(submission.reason_preset, oneLine(submission.reason_text))
+    ? reasonWords({ ...submission, reason_text: oneLine(submission.reason_text) })
     : 'not yet given'
 
   const base = origin.replace(/\/+$/, '')

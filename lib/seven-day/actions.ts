@@ -34,7 +34,7 @@ import {
   sevenDayFileRefusal,
 } from './errors'
 import { loadSevenDayById } from './load'
-import { isReasonPreset, isValidReasonText, reasonTextToStore } from './presets'
+import { asksForReliever, isReasonPreset, isValidReasonText, reasonTextToStore, type ReasonPreset } from './presets'
 import {
   SEVEN_DAY_MAX_BULK_CASES,
   type SevenDayAdvanceOutcome,
@@ -127,6 +127,12 @@ async function withFreshDays(firstId: string, rows: SevenDayWriteRow[]): Promise
     return { ...row, day: day && day.version === row.version ? day : null }
   })
 }
+
+const isAskedValue = (v: unknown) => v === undefined || v === null || typeof v === 'boolean'
+type AskedArg = { p_reliever_asked?: boolean }
+/** The reliever answer as the database takes it: left out for another reason, and when there is none (a page opened before the question). */
+const askedArg = (preset: ReasonPreset, asked: boolean | null | undefined): AskedArg =>
+  asksForReliever(preset) && typeof asked === 'boolean' ? { p_reliever_asked: asked } : {}
 
 type DayInput = { ids: string[]; versions: number[] } | null
 
@@ -337,11 +343,12 @@ export async function submitSevenDayCases(cases: SevenDayFileCase[]): Promise<Se
   const user = await authorize()
   const parsed = parseCases(cases)
   if (!parsed) return failed('seven-day:submit-cases:input', SEVEN_DAY_NOTHING_SENT)
-  const reasons: { preset: string; text: string }[] = []
+  const reasons: { preset: string; text: string; asked: AskedArg }[] = []
   for (const c of cases) {
+    if (!isAskedValue(c.asked)) return failed('seven-day:submit-cases:input', SEVEN_DAY_NOTHING_SENT)
     const text = isReasonPreset(c.preset) ? reasonTextToStore(c.preset, c.text) : null
     if (text === null) return failed('seven-day:submit-cases:text', `${SEVEN_DAY_NOTHING_SENT} ${SEVEN_DAY_REASON_ERROR}`)
-    reasons.push({ preset: c.preset, text })
+    reasons.push({ preset: c.preset, text, asked: askedArg(c.preset as ReasonPreset, c.asked) })
   }
   const blocked = await limited(user.id)
   if (blocked) return { error: `${SEVEN_DAY_NOTHING_SENT} ${blocked.error}` }
@@ -357,7 +364,7 @@ export async function submitSevenDayCases(cases: SevenDayFileCase[]): Promise<Se
   const data = await runCases(db, parsed, {
     action: 'seven-day:submit-cases',
     rpc: 'seven_day_submit',
-    args: (c, i) => ({ p_duty_ids: c.ids, p_expected_versions: c.versions, p_reason_preset: reasons[i].preset, p_reason_text: reasons[i].text }),
+    args: (c, i) => ({ p_duty_ids: c.ids, p_expected_versions: c.versions, p_reason_preset: reasons[i].preset, p_reason_text: reasons[i].text, ...reasons[i].asked }),
     status: 'for_approval',
     outcome: 'filed',
     refusal: sevenDayFileRefusal,
@@ -377,9 +384,10 @@ export async function submitAdvance(
   latestWorkDate: string,
   preset: string,
   text: string,
+  asked?: boolean | null,
 ): Promise<SevenDayWriteResult<SevenDayAdvanceSubmitRow>> {
   const user = await authorize()
-  if (!isUuid(guardId) || !validDate(latestWorkDate) || !isReasonPreset(preset)) return failed('seven-day:advance-submit:input')
+  if (!isUuid(guardId) || !validDate(latestWorkDate) || !isReasonPreset(preset) || !isAskedValue(asked)) return failed('seven-day:advance-submit:input')
   const reason = reasonTextToStore(preset, text)
   if (reason === null) return failed('seven-day:advance-submit:text', SEVEN_DAY_REASON_ERROR)
   const blocked = await limited(user.id)
@@ -391,6 +399,7 @@ export async function submitAdvance(
       p_latest_work_date: latestWorkDate,
       p_reason_preset: preset,
       p_reason_text: reason,
+      ...askedArg(preset, asked),
     })
     if ('code' in r) return failed('seven-day:advance-submit', sevenDayErrorText(r.code))
     const row = r.rows[0] as SevenDayAdvanceSubmitRow | undefined
@@ -415,9 +424,10 @@ export async function resubmitAdvance(
   version: number,
   preset: string,
   text: string,
+  asked?: boolean | null,
 ): Promise<SevenDayWriteResult<SevenDayAdvanceWriteRow>> {
   const user = await authorize()
-  if (!isUuid(requestId) || !validVersion(version) || !isReasonPreset(preset)) return failed('seven-day:advance-resubmit:input')
+  if (!isUuid(requestId) || !validVersion(version) || !isReasonPreset(preset) || !isAskedValue(asked)) return failed('seven-day:advance-resubmit:input')
   const reason = reasonTextToStore(preset, text)
   if (reason === null) return failed('seven-day:advance-resubmit:text', SEVEN_DAY_REASON_ERROR)
   const blocked = await limited(user.id)
@@ -429,6 +439,7 @@ export async function resubmitAdvance(
       p_expected_version: version,
       p_reason_preset: preset,
       p_reason_text: reason,
+      ...askedArg(preset, asked),
     })
     if ('code' in r) return failed('seven-day:advance-resubmit', sevenDayErrorText(r.code))
     const row = r.rows[0] as SevenDayAdvanceWriteRow | undefined

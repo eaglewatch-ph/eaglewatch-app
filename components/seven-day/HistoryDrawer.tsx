@@ -43,7 +43,7 @@ export function HistoryDrawer({ group, legacy, legacyLoadFailed, onClose }: { gr
                       <span className="text-muted-foreground">{l.detachment_name_snapshot}</span>
                     </div>
                     {l.submission && (
-                      <p>{reasonWords(l.submission.reason_preset, l.submission.reason_text)}
+                      <p>{reasonWords(l.submission)}
                         <span className="block text-xs text-muted-foreground">{l.submission.submitted_by_name ?? '—'} · <PhtDateTime value={l.submission.created_at} preset="medium" /></span>
                       </p>
                     )}

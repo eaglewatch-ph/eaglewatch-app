@@ -48,12 +48,14 @@ export function isOwnDecision(day: SevenDayDay, viewerId: string): boolean {
   return !!x && (x.viewer_is_decider ?? x.decided_by_login === viewerId)
 }
 
-export type ReasonDraft = { preset: ReasonPreset | ''; text: string }
+export type ReasonDraft = { preset: ReasonPreset | ''; text: string; asked: boolean | null }
 
 /** What a justification form starts with: a reason already given, else empty. A picked reason with nothing typed is stored as its label: the
  *  form's text box starts empty then. */
 export function draftFrom(s: SevenDaySubmission | null): ReasonDraft {
-  return s ? { preset: s.reason_preset, text: s.reason_text === REASON_PRESET_LABELS[s.reason_preset] ? '' : s.reason_text } : { preset: '', text: '' }
+  return s
+    ? { preset: s.reason_preset, text: s.reason_text === REASON_PRESET_LABELS[s.reason_preset] ? '' : s.reason_text, asked: s.reliever_asked ?? null }
+    : { preset: '', text: '', asked: null }
 }
 
 /** "Last, First" when both are known, else the full name, else a dash. */

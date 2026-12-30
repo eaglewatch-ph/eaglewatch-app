@@ -32,6 +32,8 @@ export type SevenDaySubmission = {
   id: string
   reason_preset: ReasonPreset
   reason_text: string
+  /** "Did you ask for a reliever?", only with no_reliever. Null = not asked in the form. Absent until the migration is live. */
+  reliever_asked?: boolean | null
   submitted_by_login: string
   submitted_by_employee: string | null
   /** The database's own rule: the viewer is the person who filed this, by any of their logins. Absent until the migration is live. */
@@ -208,7 +210,7 @@ export type SevenDayCaseResult<S extends string> =
   | { outcome: 'not_tried' }
 export type SevenDayApproveCaseResult = SevenDayCaseResult<'approved'>
 /** One case to file a reason for: days of one guard and streak, the versions shown, and the reason. */
-export type SevenDayFileCase = { ids: string[]; versions: number[]; preset: string; text: string }
+export type SevenDayFileCase = { ids: string[]; versions: number[]; preset: string; text: string; asked?: boolean | null }
 /** `data` has one entry per sent case, in the order sent. `{ error }` = nothing was approved. */
 export type SevenDayApproveResult = SevenDayWriteResult<SevenDayApproveCaseResult[]>
 /** Every load answers `{ ok: true, data }` or `{ error }` (a failure is never an empty list). */

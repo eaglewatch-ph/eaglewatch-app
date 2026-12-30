@@ -1,6 +1,7 @@
 // The to-do list of the 7th-Day Duty page: which block each open case belongs to. Pure: `today` is the server's PHT date.
 import { addDaysPHT } from '@/lib/datetime/pht'
 import { approvalKey } from '@/lib/seven-day/approvals'
+import { asksForReliever } from '@/lib/seven-day/presets'
 import type { SevenDayDay, SevenDayGroup, SevenDaySubmission } from '@/lib/seven-day/types'
 import { MAX_DAYS_PER_WRITE, guardLabel } from '../helpers'
 
@@ -29,9 +30,11 @@ export function newestReason(days: readonly SevenDayDay[]): SevenDaySubmission |
   return best
 }
 
-/** The same reason in the same words, whichever filing carries it. */
-export function sameReason(a: Pick<SevenDaySubmission, 'reason_preset' | 'reason_text'> | null, b: Pick<SevenDaySubmission, 'reason_preset' | 'reason_text'> | null): boolean {
-  return !!a && !!b && a.reason_preset === b.reason_preset && a.reason_text === b.reason_text
+type SaidReason = Pick<SevenDaySubmission, 'reason_preset' | 'reason_text' | 'reliever_asked'>
+
+/** The same reason in the same words with the same reliever answer, whichever filing carries it. */
+export function sameReason(a: SaidReason | null, b: SaidReason | null): boolean {
+  return !!a && !!b && a.reason_preset === b.reason_preset && a.reason_text === b.reason_text && (a.reliever_asked ?? null) === (b.reliever_asked ?? null)
 }
 
 /** "Still on duty. Is the reason the same?": may `last` be filed again for the open days, with one tap? */
@@ -42,6 +45,8 @@ function sameReasonStands(
   const carrying = listed.filter(carries)
   // One reason can cover days at several sites: a no on any of them is a no to the words.
   return carrying.every(isFiled) && offSite.filter(carries).every(isFiled)
+    // Filed before the form asked about a reliever: one tap would file it unanswered again, so the form asks.
+    && !(asksForReliever(last.reason_preset) && last.reliever_asked == null)
     // A reason only goes forward: it must stand on an earlier duty day than every open one.
     && open.every((d) => d.work_date > carrying[0].work_date)
     // A night guard's last duty date is yesterday until the evening.

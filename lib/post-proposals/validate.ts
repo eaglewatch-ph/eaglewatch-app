@@ -79,10 +79,14 @@ export function validateProposal(live: LivePost[], items: ProposalItem[], { canB
       } else if (item.op === 'update' && !post.is_active) {
         // No clientKey: a deactivated post has no grid row to scroll to.
         issues.push({ clientKey: null, field: 'post_id', message: `Post ${post.post_code} is deactivated. Use Reactivate to bring it back, then send the request again.` })
+      } else if (item.op === 'deactivate' && !post.is_active) {
+        // Reactivate replaces the old change with a row, and Undo on that row drops it.
+        issues.push({ clientKey: null, field: 'post_id', message: `Post ${post.post_code} is already deactivated. To clear the old change, use Reactivate under Deactivated posts, then Undo on its row.` })
       }
     }
 
-    if (item.op === 'deactivate' && (!item.note || item.note.trim() === '')) {
+    // A post already deactivated has no row to give a reason on; it is flagged above.
+    if (item.op === 'deactivate' && liveById.get(item.post_id ?? '')?.is_active !== false && (!item.note || item.note.trim() === '')) {
       issues.push({ clientKey: item.clientKey, field: 'note', message: 'A reason is required to deactivate a post.' })
     }
 

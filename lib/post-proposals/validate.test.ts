@@ -56,6 +56,14 @@ describe('validateProposal', () => {
     expect(validateProposal([live({ id: 'off', post_code: 'DS-3' })], update)).toEqual([])
   })
 
+  // Catches: a saved deactivation of a post deactivated elsewhere passing the check, then refused at approval with no row to fix.
+  it('flags a deactivation of an already deactivated post once, with how to clear it, not one of an active post', () => {
+    const deactivate = [item({ clientKey: 'off', op: 'deactivate', post_id: 'off', post_code: 'DS-3' })] // no reason: that has no row either
+    expect(validateProposal([live({ id: 'off', post_code: 'DS-3', is_active: false })], deactivate).map(i => [i.clientKey, i.message]))
+      .toEqual([[null, 'Post DS-3 is already deactivated. To clear the old change, use Reactivate under Deactivated posts, then Undo on its row.']])
+    expect(validateProposal([live({ id: 'off', post_code: 'DS-3' })], [{ ...deactivate[0], note: 'closed' }])).toEqual([])
+  })
+
   it('does not flag two distinct codes', () => {
     const issues = validateProposal(
       [live({ id: 'p1', post_code: 'DS-01' })],

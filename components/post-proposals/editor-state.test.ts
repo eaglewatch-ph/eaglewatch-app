@@ -364,4 +364,23 @@ describe('editorReducer: a post brought back', () => {
     const changedSince = approved.map(p => (p.id === 'old' ? { ...p, command_role: 'dc' as const, updated_at: 'v3' } : p))
     expect(dispatch(edited, changedSince, closed).items).toMatchObject([{ op: 'update', expected_updated_at: 'v1', post_name: 'Gate', command_role: 'dc' }])
   })
+
+  // Catches: unsaved edits thrown away when the same post was brought back from another tab, so the closed request never held this
+  // row; or the change that keeps them clearing the post's role or passing as current over the other tab's write.
+  it('keeps unsaved edits when the closed request had no reactivation of the post', () => {
+    const edited = dispatch(back, posts, editorActions.editRow('old', { post_name: 'Gate' }))
+    const approved = posts.map(p => (p.id === 'old' ? { ...p, is_active: true, command_role: 'adc' as const, updated_at: 'v2' } : p))
+    expect(dispatch(edited, approved, editorActions.requestClosed([], false)).items)
+      .toMatchObject([{ op: 'update', post_id: 'old', expected_updated_at: 'v1', post_name: 'Gate', command_role: 'adc' }])
+  })
+
+  // Catches: an edit to a text field read as a time ("08:00" and "08:00:00" are different names) and dropped as unchanged.
+  it('keeps a name edit that looks like a time', () => {
+    const named = posts.map(p => (p.id === 'old' ? { ...p, post_name: '08:00' } : p))
+    const saved = dispatch(initialEditorState, named, editorActions.reactivate('old'))
+    const edited = dispatch(saved, named, editorActions.editRow('old', { post_name: '08:00:00' }))
+    const approved = named.map(p => (p.id === 'old' ? { ...p, is_active: true, command_role: null, updated_at: 'v2' } : p))
+    expect(dispatch(edited, approved, editorActions.requestClosed(saved.items, false)).items)
+      .toMatchObject([{ op: 'update', post_name: '08:00:00', expected_updated_at: 'v2' }])
+  })
 })

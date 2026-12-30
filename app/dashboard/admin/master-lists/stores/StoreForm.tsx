@@ -1,6 +1,6 @@
 'use client'
 
-import { useActionState, useState } from 'react'
+import { startTransition, useActionState, useState } from 'react'
 import Link from 'next/link'
 import WeeklyScheduleGrid from '@/components/master-lists/WeeklyScheduleGrid'
 import ClientPicker from '@/components/clients/ClientPicker'
@@ -82,7 +82,16 @@ export default function StoreForm({
   const scheduleDefaults = dv as unknown as Record<string, number>
 
   return (
-    <form action={formAction}>
+    <form
+      // React resets an action form once the action settles, so a returned error would lose what was typed: submit through
+      // onSubmit instead. `action` stays, so a submit before hydration still posts natively.
+      action={formAction}
+      onSubmit={(e) => {
+        e.preventDefault()
+        const formData = new FormData(e.currentTarget)
+        startTransition(() => formAction(formData))
+      }}
+    >
       <fieldset disabled={!canEdit} className="min-w-0 space-y-6 md:space-y-8">
       <Panel title="Basic info">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

@@ -99,6 +99,32 @@ describe('SupervisorsTable — Start Date of a replaced person', () => {
     fireEvent.click(screen.getByTestId('pick-e2'))
     expect(new FormData(form).get('supervisor_start_dates')).toBe('2026-10-14')
   })
+
+  // The tab reloads its data after a save, so the table gets a new defaultAssigned without remounting.
+  function typeThenReloadThenReplace(savedDate: string) {
+    const table = (start_date: string) => (
+      <form>
+        <SupervisorsTable detachmentId="det-1" options={OPTIONS}
+          defaultAssigned={[{ employee_id: 'e1', position: 'Supervisor', shift: 'DS', promotion_order_label: '', start_date }] as never}
+          today="2026-10-14" />
+      </form>
+    )
+    const { container, rerender } = render(table('2026-01-01'))
+    fireEvent.change(container.querySelector('input[type="date"]')!, { target: { value: '2026-05-05' } })
+    rerender(table(savedDate))
+    fireEvent.click(screen.getByTestId('pick-e2'))
+    return new FormData(container.querySelector('form')!).get('supervisor_start_dates')
+  }
+
+  it('a typed date that was saved is that person\'s own: it does not follow to their replacement', () => {
+    // Failure caught: type, save, replace wrote the first person's new date on the second person's profile.
+    expect(typeThenReloadThenReplace('2026-05-05')).toBe('2026-10-14')
+  })
+
+  it('a typed date still unsaved when the data reloads stays typed', () => {
+    // Failure caught: a reload (allowance change, failed save) silently replacing what the user typed.
+    expect(typeThenReloadThenReplace('2026-01-01')).toBe('2026-05-05')
+  })
 })
 
 describe('DetachmentForm — tells its slots a save succeeded', () => {

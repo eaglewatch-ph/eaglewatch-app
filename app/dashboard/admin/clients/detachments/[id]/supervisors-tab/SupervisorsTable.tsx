@@ -171,6 +171,19 @@ export default function SupervisorsTable({ detachmentId, options, defaultAssigne
     })))
   }, [rows, options, extraOptions, onRowsChange])
 
+  // A save reloads the saved data without remounting the table: a date now on file for its row's person is theirs.
+  // Returns the same rows when nothing changes, so a caller passing a new array on every render cannot loop.
+  useEffect(() => {
+    setRows((prev) => {
+      const next = prev.map((row) => (
+        !row._personDate && row.start_date && defaultAssigned.some((s) => s.employee_id === row.employee_id && s.start_date === row.start_date)
+          ? { ...row, _personDate: true }
+          : row
+      ))
+      return next.some((row, i) => row !== prev[i]) ? next : prev
+    })
+  }, [defaultAssigned])
+
   // Re-sort by position whenever a position changes, so the table always reads
   // in command order. Other edits (shift, label, start date) don't reorder.
   function updateRow(i: number, patch: Partial<AssignedSupervisor>) {

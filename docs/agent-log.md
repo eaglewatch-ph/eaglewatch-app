@@ -331,3 +331,4 @@ full record.
 - 2026-12-30 · #598 · Cron Health: two checks running at the same time no longer send the same message twice (#576) · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 624 runs (245 high)
 - 2026-12-30 · #585 · Nightly clean-up of unused photos can finish again: cheaper scan, same result (#553) · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 630 runs (249 high)
 - 2026-12-30 · #613 · Long confirm boxes scroll on a phone; Cron Health explains a refused monthly limit (#588, #582) · risk medium · rounds 1 · arbiter 0 · blocked · Codex 7d: 636 runs (252 high)
+- 2026-12-30 · #556 · One shared reader for every stored photo link format, and the app's own photo link · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 640 runs (253 high)

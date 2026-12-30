@@ -64,10 +64,11 @@ link. Links you put inside Details need a `TAP_*` hit area.
 - List pages: keep every column and wrap; one main action plus "Action ···"; phone = compact card + "Details".
 - When a table must scroll sideways, the row's action columns (main action + "Action ···") stay pinned right: `pinEnd` on the column (owner 2026-12-05).
 - A viewer with no allowed actions sees no main action and no menu, only "Details".
+- A panel for one item opens from the bottom on a phone and beside the item on a laptop, always with a Close button and 44 px targets (owner 2026-12-30).
 
 ## Not in EWDS yet (ask the owner before restyling)
 
-The phone app shell, menus and comboboxes, sheets, charts, print letterhead. `SegmentedToggle` and `FilterChip` are planned; the
+The phone app shell, menus and comboboxes, sheets other than that one-item panel, charts, print letterhead. `SegmentedToggle` and `FilterChip` are planned; the
 old `StatusPill`, `EmployeeStatusPill`, `MobileCard` and `EmptyStateHero` stay until a page batch replaces them.
 
 ## `lint:ewds`: no growth

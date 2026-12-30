@@ -21,7 +21,7 @@ type Det = Props['saSections'][number]['groups'][number]['detachments'][number]
 // A neutral, fully-shaped row (no sound-offs, nothing on duty, no IDOF drift).
 const requiredZero = { total: 0, base: 0, temp: 0, actual: 0, staticCount: 0, drift: false, sourceLines: [] }
 const emptyShift: Det['dsShift'] = {
-  status: 'na', required: 0, have: 0, reported: 0, atEnd: 0, over: false, running: false, needsAction: false, at: null,
+  status: 'na', required: 0, have: 0, reported: 0, atEnd: 0, coveredByDay: 0, over: false, running: false, needsAction: false, at: null,
   findings: [], duties: [], dayOffNames: [],
 }
 const det: Det = {

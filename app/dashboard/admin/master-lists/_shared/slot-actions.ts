@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { requireSaOrAdmin } from '@/lib/auth'
 import { requireSectionEdit, assertSectionView } from '@/lib/admin-rbac/require'
 import { gate as rateGate, rateLimitError } from '@/lib/rate-limit/wrap'
@@ -303,26 +304,26 @@ export async function moveSlot(
 }
 
 export async function getSlotHistory(detachmentId: string): Promise<SlotHistoryRow[]> {
-  // Read, but it returns guard names AND phone numbers, and it had no auth check
-  // at all while its three write siblings above all go through
-  // requireSlotEditAccess. RLS does not backstop it either: guard_slot_history is
-  // created with a blanket GRANT to `authenticated` and no RLS policy (see
-  // supabase/migrations/000_bootstrap_out_of_band.sql), so "just a select" was
-  // readable by any signed-in account for any detachment. Reuses the same
-  // helper — and therefore the same SA-scope rule and throw-on-forbidden
-  // convention — as the writes.
+  // Read, but it returns guard names AND phone numbers, so it takes the same
+  // gate as the writes above (same helper, same SA-scope rule and
+  // throw-on-forbidden convention). The history rows are read with the service
+  // role (the read rules of this table name the admin tier): this gate is the
+  // only gate on them, and the read stays narrowed to the one detachment.
   const { supabase } = await requireSlotEditAccess(detachmentId)
   await assertSectionView('master-lists')
   // Phone columns are closed to the session client (migration F2): select the non-phone columns here and merge the phones
   // from guard_slot_history_phones by id. A failed phone read keeps the list and marks it `phones_unavailable`.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data } = await (supabase as any)
+  const { data, error } = await createAdminClient()
     .from('guard_slot_history')
     .select('id, slot_number, action, old_guard_name, new_guard_name, changed_at')
     .eq('detachment_id', detachmentId)
     .order('changed_at', { ascending: false })
     .order('id', { ascending: false })
     .limit(50)
+  if (error) {
+    console.error('[getSlotHistory] history read failed', { error })
+    throw new Error('Could not load the history — try again.')
+  }
   const lines = (data ?? []) as unknown as Omit<SlotHistoryRow, 'old_guard_phone' | 'new_guard_phone'>[]
   if (lines.length === 0) return []
   const loaded = await loadSlotHistoryPhones(supabase, lines.map((l) => l.id))

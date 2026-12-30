@@ -1,5 +1,6 @@
 'use client'
 
+import { StatusChip } from '@/components/ui/status-chip'
 import type { Doc201TrackerDateKeptRow } from '@/lib/doc201/types'
 import { TAP_ICON_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
@@ -33,10 +34,10 @@ export default function TrackerDatesKeptTable({
   ] as const
   return (
     <section aria-labelledby="doc201-tracker-kept" className="space-y-2">
-      <h2 id="doc201-tracker-kept" className="text-sm font-semibold text-gray-900">
+      <h2 id="doc201-tracker-kept" className="text-sm font-semibold text-foreground">
         Dates from the tracker sheet: kept ({count})
       </h2>
-      <p className="text-xs text-gray-500">
+      <p className="text-xs text-muted-foreground">
         {onToggle
           ? "HR's old system disagrees with dates corrected from HR's tracker sheet. The app's date is kept unless you tick “Use the file's date”."
           : "HR's old system disagreed with dates corrected from HR's tracker sheet. The app's date was kept."}
@@ -45,7 +46,7 @@ export default function TrackerDatesKeptTable({
         <p className="text-xs text-amber-800">Showing the first {rows.length} of {count}. The rest are kept.</p>
       )}
       {onToggle && (
-        <p className="text-sm text-gray-700" aria-live="polite">
+        <p className="text-sm text-foreground" aria-live="polite">
           {tickedCount} ticked to use the file&apos;s date
         </p>
       )}
@@ -54,11 +55,9 @@ export default function TrackerDatesKeptTable({
         if (list.length === 0) return null
         return (
           <details key={g.kind} className="rounded-lg border border-amber-200 bg-amber-50" open={g.open}>
-            <summary className="flex cursor-pointer items-center justify-between px-3 py-2.5 text-sm font-medium text-gray-900 select-none">
+            <summary className="flex cursor-pointer items-center justify-between px-3 py-2.5 text-sm font-medium text-foreground select-none">
               <span>{g.title}</span>
-              <span className="rounded-full border border-amber-300 bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
-                {list.length}
-              </span>
+              <StatusChip tone="warning">{list.length}</StatusChip>
             </summary>
             <div className="max-h-96 overflow-auto border-t border-amber-200">
               <table className="min-w-full text-sm">
@@ -77,8 +76,8 @@ export default function TrackerDatesKeptTable({
                     const guard = `${r.guardName}${r.guardCode ? ` (${r.guardCode})` : ''}`
                     return (
                       <tr key={key}>
-                        <td className="px-2 py-1.5 text-gray-800 sm:px-3">{guard}</td>
-                        <td className="px-2 py-1.5 text-gray-600 sm:px-3">{r.docLabel}</td>
+                        <td className="px-2 py-1.5 text-foreground sm:px-3">{guard}</td>
+                        <td className="px-2 py-1.5 text-muted-foreground sm:px-3">{r.docLabel}</td>
                         <td className="whitespace-nowrap px-2 py-1.5 text-emerald-700 sm:px-3">{r.existing}</td>
                         <td className="whitespace-nowrap px-2 py-1.5 text-amber-800 sm:px-3">{r.incoming}</td>
                         {onToggle && (

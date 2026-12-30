@@ -257,7 +257,7 @@ export default function RefresherLensClient(props: Props) {
         ) : undefined}
         secondary={listShown ? (
           <>
-            <Button asChild variant="outline" className={cn(TAP_MD, 'md:h-9')}><Link href={expiringFilesHref}>Expiring files</Link></Button>
+            <Button asChild variant="outline" className="md:h-9"><Link href={expiringFilesHref} className={TAP_MD}>Expiring files</Link></Button>
             <ListExportMenu<RefresherDueRow>
               label="Training Refreshers"
               triggerLabel="Export"

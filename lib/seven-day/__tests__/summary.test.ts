@@ -7,7 +7,7 @@ import { buildSummaryCases, shareText, summarizeSevenDay, summaryMonths, type Su
 let n = 0
 const duty = (over: Partial<SummaryDuty> = {}): SummaryDuty => ({
   id: `d${++n}`, guardId: 'g1', guardName: 'Sample, Guard', guardCode: 'G-0001', workDate: '2027-01-10', streakStart: '2027-01-04',
-  status: 'pending_sa', submissionId: null, reason: null, siteId: 's1', siteName: 'Store One', ...over,
+  status: 'pending_sa', submissionId: null, reason: null, siteId: 's1', siteName: 'Store One', siteOpen: true, ...over,
 })
 const sas = new Map<string, SummaryRef[]>([['s1', [{ id: 'sa1', name: 'Sample SA' }]]])
 const counts = (buckets: { key: string; cases: unknown[] }[]) => Object.fromEntries(buckets.filter((b) => b.cases.length).map((b) => [b.key, b.cases.length]))

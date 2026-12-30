@@ -1,5 +1,5 @@
 // The monthly summary screen. Failures caught: a count that opens other cases than the ones it counted, a case link that points elsewhere, a site
-// past the tenth that cannot be reached, a failed read shown as a month with no duties, and "Borrow a guard" opening the wrong form or site.
+// past the tenth that cannot be reached, a failed read shown as a month with no duties, and "Borrow a guard" opening the wrong form or site, or offered for a closed one.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 
@@ -15,7 +15,7 @@ afterEach(cleanup)
 
 const caseOf = (id: string, over: Partial<SummaryCase> = {}): SummaryCase => ({
   key: `sub:${id}`, dutyId: `duty-${id}`, guardId: `g-${id}`, guardName: `Sample, Guard ${id}`, guardCode: null, dates: ['2027-01-10'],
-  sites: [{ id: 's1', name: 'Store One' }], sas: [{ id: 'sa1', name: 'Sample SA' }], reason: 'emergency', outcome: 'approved', ...over,
+  sites: [{ id: 's1', name: 'Store One', open: true }], sas: [{ id: 'sa1', name: 'Sample SA' }], reason: 'emergency', outcome: 'approved', ...over,
 })
 const view = (cases: SummaryCase[] | null, canBorrow = false) =>
   render(<SevenDaySummary clientKind="mcdonalds" month="2027-01" months={['2027-01', '2026-12']} cases={cases} canBorrow={canBorrow} />)
@@ -37,14 +37,14 @@ describe('SevenDaySummary', () => {
   })
 
   it('lists ten sites until "Show all" is pressed', () => {
-    view(Array.from({ length: 11 }, (_, i) => caseOf(String(i), { sites: [{ id: `s${i}`, name: `Store ${String(i).padStart(2, '0')}` }] })))
+    view(Array.from({ length: 11 }, (_, i) => caseOf(String(i), { sites: [{ id: `s${i}`, name: `Store ${String(i).padStart(2, '0')}`, open: true }] })))
     expect(screen.queryByText('Store 10')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Show all 11' }))
     expect(screen.getByText('Store 10')).toBeTruthy()
   })
 
   it('lists a site with two "no reliever" cases, counting same-named guards apart, and opens exactly those cases', () => {
-    const storeTwo = [{ id: 's2', name: 'Store Two' }]
+    const storeTwo = [{ id: 's2', name: 'Store Two', open: true }]
     view([
       short('A', { guardName: 'Sample, Same' }), short('B', { guardName: 'Sample, Same' }), caseOf('C'),
       short('D', { sites: storeTwo }), caseOf('E', { sites: storeTwo }),
@@ -58,15 +58,20 @@ describe('SevenDaySummary', () => {
       .toEqual(['duty-A', 'duty-B'])
   })
 
-  it('opens the Borrowed form for that row’s site, and offers it only to someone who may file and only for a site that exists', () => {
+  it('opens the Borrowed form for that row’s site, and offers it only to someone who may file and only for an open site', () => {
+    const removed = [{ id: 's9', name: '(removed site)', open: false }]
+    const closed = [{ id: 's3', name: 'Store Closed', open: false }]
     const cases = [
       short('A'), short('B'),
-      short('C', { sites: [{ id: 's9', name: '(removed site)' }] }), short('D', { sites: [{ id: 's9', name: '(removed site)' }] }),
+      short('C', { sites: removed }), short('D', { sites: removed }),
+      short('E', { sites: closed }), short('F', { sites: closed }),
     ]
     view(cases)
     expect(screen.queryByRole('button', { name: /^Borrow a guard/ })).toBeNull()
     cleanup()
     view(cases, true)
+    expect(within(screen.getByRole('list', { name: SHORT })).getAllByRole('listitem')).toHaveLength(3)
+    expect(screen.getByRole('button', { name: '2 cases, show them: Store Closed' })).toBeTruthy()
     expect(screen.getAllByRole('button', { name: /^Borrow a guard/ })).toHaveLength(1)
     fireEvent.click(screen.getByRole('button', { name: 'Borrow a guard for Store One' }))
     expect(quickFile.open).toHaveBeenCalledWith({

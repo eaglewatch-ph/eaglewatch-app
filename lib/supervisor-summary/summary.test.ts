@@ -3,16 +3,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // Edges only: the sweeps' own rules are theirs to test; here each contributes whatever the case needs.
 const h = vi.hoisted(() => ({
   meta: {} as Record<string, object>, audience: [] as string[], refreshers: [] as object[], inspected: [] as { id: string }[],
+  fatigue: [] as object[], nudged: [] as { id: string }[], employees: new Map<string, object>(),
   notify: vi.fn(), release: vi.fn(),
 }))
 vi.mock('server-only', () => ({}))
 vi.mock('@/lib/doc201/read', () => ({ getDoc201Records: async () => [], getDoc201TypeMap: async () => new Map() }))
 vi.mock('@/lib/training/stuck-sweep', () => ({ loadStuckRows: async () => [], classifyStuckEnrollments: () => [] }))
 vi.mock('@/lib/training/recert-sweep', () => ({ loadRecertRows: async () => [], classifyDueRefreshers: () => h.refreshers }))
-vi.mock('@/lib/fatigue/fatigue-sweep', () => ({ loadFatiguePopulation: async () => [] }))
+vi.mock('@/lib/fatigue/fatigue-sweep', () => ({ loadFatiguePopulation: async () => h.fatigue }))
 vi.mock('@/lib/post-inspections/automation', () => ({ loadEnabledInspectionDetachments: async () => h.inspected }))
-vi.mock('@/lib/accessibility/nudge', () => ({ selectNudgeTargets: () => [] }))
-vi.mock('@/lib/accessibility/resolve', () => ({ fetchEmployeesByUserIds: async () => new Map() }))
+vi.mock('@/lib/accessibility/nudge', () => ({ selectNudgeTargets: () => h.nudged }))
+vi.mock('@/lib/accessibility/resolve', () => ({ fetchEmployeesByUserIds: async () => h.employees }))
 vi.mock('@/lib/notifications/resolve-audience', () => ({ resolveAudience: async () => h.audience }))
 vi.mock('@/lib/notifications/registry', () => {
   const meta = async (_source: string, kind: string) =>
@@ -100,6 +101,18 @@ describe('buildSummaries', () => {
     'counts %s over own sites only', (key) => {
       expect(buildSummaries([who({ sites: ['s1', 's2'] })], { [key]: at(['s2']) }, names, TODAY)).toEqual([])
     })
+  // Catches: a supervisor told the name of a guard outside their own sites, or names with no site when they have several.
+  it('names only own-site guards, sorted, each with its site when there are several', () => {
+    const counts: SiteCounts = { fatigue: new Map([
+      ['s1', { count: 2, people: ['Guard Two', 'Guard One'] }],
+      ['s2', { count: 1, people: ['Guard Three'] }],
+      ['s3', { count: 1, people: ['Guard Elsewhere'] }],
+    ]) }
+    const [several] = buildSummaries([who({ sites: ['s1', 's2', 's3'], ownSites: ['s1', 's2'] })], counts, names, TODAY)
+    expect(several.payload.sections[0].people).toEqual(['Guard One (Site A)', 'Guard Three (Site B)', 'Guard Two (Site A)'])
+    const [one] = buildSummaries([who()], counts, names, TODAY)
+    expect(one.payload.sections[0].people).toEqual(['Guard One', 'Guard Two'])
+  })
   // Catches: "File today's daily report" landing a covering supervisor on "Access denied" (only the dated page honours coverage).
   it('links the reminder to today\u2019s dated report page', () => {
     const [row] = buildSummaries([who()], { missed_rounds: at(['s1']), dar_today: at(['s1']) }, names, TODAY)
@@ -139,6 +152,18 @@ describe('loadSummaryState', () => {
     const missed = rows.filter((r) => r.payload.sections.some((x) => x.key === 'missed_dar')).map((r) => r.recipient_user_id)
     expect(missed.sort()).toEqual(['own', 'past'])
     expect(rows.find((r) => r.recipient_user_id === 'past')!.payload.sections.map((x) => x.key)).toEqual(['missed_dar'])
+  })
+  // Catches: a count with no names behind it, or one person listed twice.
+  it('names the people behind the fatigue and accessibility counts, once per employee', async () => {
+    const run = { detachmentId: 's1', guardId: 'g1', guardName: 'Guard One' }
+    const seven = { id: 'e7', detachment_id: 's1', full_name: 'Guard Seven' }
+    h.fatigue = [run, run]
+    h.nudged = [{ id: 'own' }, { id: 'past' }, { id: 'now' }]
+    h.employees = new Map<string, object>([['own', seven], ['past', seven], ['now', { id: 'e8', detachment_id: 's1', full_name: null }]])
+    const s = await state()
+    h.fatigue = []; h.nudged = []; h.employees = new Map()
+    expect(s.counts.fatigue).toEqual(new Map([['s1', { count: 1, people: ['Guard One'] }]]))
+    expect(s.counts.accessibility).toEqual(new Map([['s1', { count: 2, people: ['Guard Seven', 'Guard'] }]]))
   })
   // Catches: a training count reaching a supervisor the notice's custom audience leaves out, and the floor or the default muting everyone.
   it.each([

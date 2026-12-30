@@ -80,7 +80,9 @@ const put = (bag: Bag, site: string | null | undefined, item: string) => {
   if (!set) bag.set(site, (set = new Set()))
   set.add(item)
 }
-const tally = (bag: Bag) => new Map([...bag].map(([site, set]) => [site, { count: set.size }]))
+/** `names` (by the bag's own ids) lists who is behind each count. */
+const tally = (bag: Bag, names?: Map<string, string | null>) => new Map([...bag].map(([site, set]) =>
+  [site, { count: set.size, ...(names ? { people: [...set].map((id) => names.get(id) || 'Guard') } : {}) }]))
 
 /** The expiring-files page's own population and rows: everyone active at the site, pending renewals and HR-only papers left out. */
 async function loadFiles(admin: any, siteIds: string[], today: string): Promise<Pick<SiteCounts, 'files_expired' | 'files_expiring'>> {
@@ -130,11 +132,14 @@ async function loadAccessibility(admin: any, now: Date): Promise<SiteCounts['acc
   const targets = selectNudgeTargets(profiles, now.getTime(), true)
   const employees = await fetchEmployeesByUserIds(admin, targets.map((t) => t.id))
   const bag: Bag = new Map()
+  const names = new Map<string, string | null>()
   for (const t of targets) {
     const emp = employees.get(t.id)
-    if (emp) put(bag, emp.detachment_id, emp.id)
+    if (!emp) continue
+    put(bag, emp.detachment_id, emp.id)
+    names.set(emp.id, emp.full_name)
   }
-  return tally(bag)
+  return tally(bag, names)
 }
 
 /** Open findings flagged since the previous morning's run, by creation time: a night round flagged after 06:30 carries the
@@ -219,6 +224,7 @@ export async function loadSummaryState(admin: any, today: string, now: Date): Pr
   ])
   const fatigue: Bag = new Map()
   for (const r of fatigueRows) put(fatigue, r.detachmentId, r.guardId)
+  const guardNames = new Map(fatigueRows.map((r) => [r.guardId, r.guardName]))
 
   const userIds = [...bySupervisor.keys()]
   const muted = new Map<string, Set<SectionKey>>(userIds.map((id) => [id, new Set()]))
@@ -234,7 +240,7 @@ export async function loadSummaryState(admin: any, today: string, now: Date): Pr
   }
   return {
     recipients: [...bySupervisor].map(([userId, s]) => ({ userId, sites: [...s.sites], ownSites: [...s.own], covered: s.covered, muted: muted.get(userId)! })),
-    counts: { ...files, ...training, ...dar, fatigue: tally(fatigue), accessibility, missed_rounds: missedRounds },
+    counts: { ...files, ...training, ...dar, fatigue: tally(fatigue, guardNames), accessibility, missed_rounds: missedRounds },
     siteNames: new Map(names.map((d: any) => [d.id as string, d.name as string])),
   }
 }

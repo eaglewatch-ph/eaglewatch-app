@@ -79,9 +79,12 @@ describe('sendTrainingInviteEmail — the e-mail did not go', () => {
   })
 
   // The failure caught: a lost reply kills the link in an e-mail that was in fact delivered.
-  it('keeps the link when nobody knows whether the e-mail went', async () => {
+  it.each([
+    'This operation was aborted',
+    'Resend 503: request rejected',
+  ])('keeps the link when nobody knows whether the e-mail went (%s)', async (error) => {
     vi.stubEnv('NODE_ENV', 'production')
-    sendEmail.mockResolvedValueOnce({ ok: false, error: 'This operation was aborted' })
+    sendEmail.mockResolvedValueOnce({ ok: false, error })
     expect((await sendTrainingInviteEmail(opts)).ok).toBe(false)
     expect(expired).not.toHaveBeenCalled()
   })

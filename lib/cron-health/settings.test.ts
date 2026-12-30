@@ -24,6 +24,11 @@ describe('parseStaleHours', () => {
     expect(parseStaleHours('999', 192)).toBe(192)
     expect(parseStaleHours('48', 192)).toBe(48)
   })
+  it('ignores a leftover <= 400h window on a job whose default is above 400h (monthly crons)', () => {
+    expect(parseStaleHours('30', 774)).toBe(774)
+    expect(parseStaleHours('400', 774)).toBe(774)
+    expect(parseStaleHours('780', 774)).toBe(780)
+  })
 })
 
 describe('parseFailStreak', () => {

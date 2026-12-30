@@ -9,6 +9,7 @@
 //   R6  a check and a save at once, and a check at B with "This guard worked here" asked at A: exactly one ok
 //   R7  a sound-off for the same guard and date while a save is open does not wait
 //   R8  the SA's assignment ends while the save waits: 42501, no row
+//   R9  a wait at A from a "here" answer is taken back while B saves its half of that answer again: the take-back waits for B's lock and B's save stands
 // Every interleaving is forced: the holder commits only after the other session is SEEN waiting on it (or, for R7, seen finished), never after a fixed sleep,
 // and each arm asserts what the waiter waited on.
 //
@@ -254,6 +255,21 @@ const askA = `public.timesheet_ask('${LOGIN_A}', '${A}', DATE '${HALF}', ${stamp
 const periodBIs = (want) => is(`SELECT coalesce((SELECT status FROM public.timesheet_periods WHERE detachment_id = '${B}' AND half_start = DATE '${HALF}'), 'none')`, want, 'the half month of B')
 const requests = (want) => is(`SELECT count(*) FROM public.timesheet_requests`, want, 'the requests')
 
+// ── R9: the other half of a "here" answer ────────────────────────────────────
+// The two days a "here" answer leaves when the hours wait: A's worked day above the order, B's "worked elsewhere", one batch, their history lines and the
+// request. Then the take-back at A, which puts both back and so needs B's lock as well.
+const HERE_BATCH = id(8900), HERE_ASK = id(8901)
+const hereWaiting = `INSERT INTO public.dtr_entries (guard_id, detachment_id, work_date, status, shift, hours_worked, source) VALUES ('${G}', '${B}', DATE '${D2}', 'present', 'DS', 9, 'manual');
+INSERT INTO public.timesheet_days (detachment_id, guard_id, work_date, kind, shift, hours, how, reason, needs, seen, batch_id, saved_by) VALUES
+  ('${A}', '${G}', DATE '${D2}', 'worked', 'DS', 12.5, 'changed', 'two_stores', ARRAY['over_order'], '{"record": null, "elsewhere": []}', '${HERE_BATCH}', '${LOGIN_A}'),
+  ('${B}', '${G}', DATE '${D2}', 'other_store', NULL, NULL, 'changed', 'two_stores', '{}', '{"record": null, "elsewhere": []}', '${HERE_BATCH}', '${LOGIN_A}');
+INSERT INTO public.timesheet_log (actor, action, detachment_id, half_start, batch_id, guard_id, work_date, new)
+SELECT '${LOGIN_A}', 'answer:here', t.detachment_id, DATE '${HALF}', t.batch_id, t.guard_id, t.work_date, to_jsonb(t) FROM public.timesheet_days t;
+INSERT INTO public.timesheet_requests (id, detachment_id, half_start, kind, work_date, shift, with_days, asked_by) VALUES ('${HERE_ASK}', '${A}', DATE '${HALF}', 'over_order', DATE '${D2}', 'DS', true, '${LOGIN_A}');
+${takeStamp('B', LOGIN_B, B)}`
+const saveHalfAtB = () => save(LOGIN_B, B, 'B', [{ ...day(D2, { how: 'kept' }), kind: 'other_store', shift: null, hours: null, expect_version: 1 }])
+const takeBackAtA = `public.timesheet_take_back('${LOGIN_A}', '${HERE_ASK}')`
+
 // ── R7: what a sound-off does while the save is open ─────────────────────────
 // the real insert path (Start, then End), then the row locks a sound-off writer or an employee / store edit takes beside it: none of them may wait for the save
 const soundOff = `DO $e$ BEGIN
@@ -398,6 +414,16 @@ ${movedIs(D2, 'true')}`,
     check: `${waitedOn(...events)}\n${answered('s2', '42501 timesheet_not_allowed')}\n${nothingSaved}`,
     expect: 'pass',
   })),
+
+  // ── R9: the other store of a "here" answer ─────────────────────────────────
+  {
+    name: 'R9: B saves its half of a "here" answer again while the wait at A is taken back: the take-back waits for B\'s lock, A\'s day goes, B\'s save stands',
+    inject: hereWaiting,
+    race: race({ hold: record('s1', saveHalfAtB()), other: record('s2', takeBackAtA) }),
+    check: `${waitedOn('advisory')}\n${answered('s1', 'ok')}\n${answered('s2', 'ok')}\n${daysAre(`B ${D2} other_store`)}
+${is(`SELECT how FROM public.timesheet_days WHERE detachment_id = '${B}'`, 'kept', 'the day B saved')}`,
+    expect: 'pass',
+  },
 ]
 
 export default {

@@ -12,6 +12,7 @@ import { audioExt, buildAudioPath, ALLOWED_AUDIO_EXTS } from '@/lib/training/aud
 import { reopenModule } from '@/lib/training/reopen'
 import { userFacingDbError } from '@/lib/supabase/user-facing-error'
 import { buildCadenceRowPayload, type CadenceRow } from '@/lib/training/cadence-write'
+import type { CadenceClearImpact } from '@/lib/training/cadence-preview'
 import { fetchAllRows, type FetchAllRowsError } from '@/lib/dashboard/fetch-all-rows'
 import { POSITION_ORDER, type Position } from '@/lib/allowance/types'
 import type { LessonType, ModuleStatus, TrainingExamQuestion } from '@/types/training'
@@ -913,6 +914,40 @@ export async function previewCadenceImpact(input: {
   } catch (e) {
     unstable_rethrow(e)
     console.error('[training] cadence preview read failed', { curriculumId: logId(input.curriculumId) }, e)
+    return { ok: false, error: 'The preview could not be loaded. Nothing was changed. Try again.' }
+  }
+}
+
+/** Dry-run: what removing one cadence override (track-level when moduleId is null) would change for its target.
+ *  No writes. Backs the confirm box before a clear. */
+export async function previewCadenceClear(input: {
+  curriculumId: string
+  moduleId?: string | null
+  detachmentId?: string | null
+  clientId?: string | null
+}): Promise<Result<CadenceClearImpact>> {
+  const g = await guardCadenceWrite(); if (!g.ok) return g
+  const hasDet = !!input.detachmentId, hasClient = !!input.clientId
+  if (hasDet === hasClient) return { ok: false, error: 'Pick exactly one target — a detachment or a client.' }
+
+  const { loadCadenceClearCohort } = await import('@/lib/training/recert-admin')
+  const { summarizeCadenceClear } = await import('@/lib/training/cadence-preview')
+  const { buildCadenceContext } = await import('@/lib/training/cadence-context')
+  const { getRefresherDueSoonDaysStrict } = await import('@/lib/training/settings')
+  try {
+    const [cohort, dueSoonDays] = await Promise.all([
+      loadCadenceClearCohort(g.admin, {
+        curriculumId: input.curriculumId, detachmentId: input.detachmentId ?? null, clientId: input.clientId ?? null,
+      }),
+      getRefresherDueSoonDaysStrict(g.admin),
+    ])
+    return { ok: true, data: summarizeCadenceClear({
+      ...cohort, curriculumId: input.curriculumId, moduleId: input.moduleId ?? null, detachmentId: input.detachmentId ?? null,
+      buildContext: buildCadenceContext, now: Date.now(), dueSoonDays,
+    }) }
+  } catch (e) {
+    unstable_rethrow(e)
+    console.error('[training] cadence clear preview read failed', { curriculumId: logId(input.curriculumId) }, e)
     return { ok: false, error: 'The preview could not be loaded. Nothing was changed. Try again.' }
   }
 }

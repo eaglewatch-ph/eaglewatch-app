@@ -61,7 +61,7 @@ vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => fakeClient() }
 vi.mock('@/lib/admin-rbac/require', () => ({ requireSectionEdit: async () => ({ ok: true, access: { isAdmin: true } }) }))
 vi.mock('@/lib/rate-limit/wrap', () => ({ gate: async () => ({ allowed: true }), rateLimitError: () => ({ message: 'rate limited' }) }))
 
-import { previewCadenceImpact } from '../actions'
+import { previewCadenceClear, previewCadenceImpact } from '../actions'
 import { getAllClients, getAllCurricula, getCurriculumAssignments, getModulesWithDetail } from '../loader'
 
 const curricula = () => getAllCurricula()
@@ -143,6 +143,42 @@ describe('refresher change preview', () => {
     try {
       await expect(preview()).resolves.toMatchObject({ ok: true, data: { affectedGuards: 1001 } })
     } finally {
+      delete ROWS.training_module_completions
+    }
+  })
+})
+
+// The box before a clear prints what resumes and who it affects: a lost read must not answer ok with "no guard's due date changes".
+describe('refresher clear preview', () => {
+  const preview = () => previewCadenceClear({ curriculumId: 'c-1', clientId: 'cl-1' })
+  const previewReads = ['detachments', 'training_module_completions', 'training_modules', 'training_cadence_overrides', 'app_settings']
+
+  it.each(previewReads.flatMap((name) => replies.map(([kind, reply]) => [name, kind, reply] as const)))(
+    '%s: %s returns a retry message, not counts', async (name, _kind, reply) => {
+      h.fail = { when: table(name), reply }
+      await expect(preview()).resolves.toEqual(
+        { ok: false, error: 'The preview could not be loaded. Nothing was changed. Try again.' })
+    })
+
+  // Catches the reads dropping the module or detachment of a completion, which answers "no guard's due date changes" for a clear
+  // that makes guards overdue.
+  it('counts from the stored rows', async () => {
+    const before = { modules: ROWS.training_modules, overrides: ROWS.training_cadence_overrides }
+    ROWS.training_modules = [{ id: 'm-1', refresher_interval_value: 6, refresher_interval_unit: 'months' }]
+    ROWS.training_cadence_overrides = [{
+      curriculum_id: 'c-1', module_id: null, detachment_id: null, client_id: 'cl-1',
+      mode: 'never', refresher_interval_value: null, refresher_interval_unit: null,
+    }]
+    ROWS.training_module_completions = [
+      { employee_id: 'e-1', module_id: 'm-1', completed_at: '2020-01-01T00:00:00Z', employees: { detachment_id: 'd-2' } },
+    ]
+    try {
+      await expect(preview()).resolves.toEqual({ ok: true, data: {
+        affectedGuards: 1, dueNow: 0, overdueNow: 1, resumes: [{ value: 6, unit: 'months', source: 'module', modules: 1 }],
+      } })
+    } finally {
+      ROWS.training_modules = before.modules
+      ROWS.training_cadence_overrides = before.overrides
       delete ROWS.training_module_completions
     }
   })

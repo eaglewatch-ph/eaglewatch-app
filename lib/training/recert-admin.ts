@@ -20,7 +20,7 @@ import { EMPLOYEE_INACTIVE_STATUSES, EMPLOYEE_TRAINING_ONLY_STATUSES } from '@/l
 import type { TrainingAudience } from '@/lib/training/dashboard-state'
 import type { RecertState } from '@/types/training'
 import { getRetroEnforcementImpact } from '@/lib/training/retro-admin'
-import { loadCadenceContext, loadCadenceContextOrDefaults, hasCadenceOverrides } from '@/lib/training/cadence-context'
+import { loadCadenceContext, loadCadenceContextOrDefaults, hasCadenceOverrides, type CadenceOverrideRow } from '@/lib/training/cadence-context'
 import type { CadenceSource } from '@/lib/training/cadence'
 import { buildRecertAnalytics, recertRate, type RecertAnalytics } from '@/lib/training/recert-analytics'
 import { getRefresherDueSoonDays, getRefresherDueSoonDaysStrict } from '@/lib/training/settings'
@@ -321,7 +321,7 @@ export async function getEmployeeCurriculumCertifications(
 export async function loadCohortCompletions(
   admin: any,
   opts: { curriculumId: string; moduleId?: string | null; detachmentId?: string | null; clientId?: string | null },
-): Promise<{ employeeId: string; completedAt: string }[]> {
+): Promise<{ employeeId: string; completedAt: string; moduleId: string; detachmentId: string | null }[]> {
   const detIds: string[] = []
   if (opts.detachmentId) {
     detIds.push(opts.detachmentId)
@@ -333,7 +333,7 @@ export async function loadCohortCompletions(
 
   const rows = await selectAllInChunks<any>(detIds, (chunk) => {
     let q = admin.from('training_module_completions')
-      .select('employee_id, completed_at, employees!inner(detachment_id, status)')
+      .select('employee_id, module_id, completed_at, employees!inner(detachment_id, status)')
       .eq('curriculum_id', opts.curriculumId)
       .is('superseded_at', null)
       .not('completed_at', 'is', null)
@@ -344,7 +344,36 @@ export async function loadCohortCompletions(
   })
   return rows
     .filter((r: any) => r.employee_id && r.completed_at)
-    .map((r: any) => ({ employeeId: r.employee_id, completedAt: r.completed_at }))
+    .map((r: any) => ({
+      employeeId: r.employee_id, completedAt: r.completed_at, moduleId: r.module_id, detachmentId: r.employees?.detachment_id ?? null,
+    }))
+}
+
+/** What the "clear this refresher setting" preview is counted from: the target's live completions (every module of the track, so a
+ *  guard already overdue elsewhere in it is known), the module defaults, the override rows and the target's client.
+ *  THROWS when a read does not load: a lost one would be shown as "no guard's due date changes". */
+export async function loadCadenceClearCohort(
+  admin: any,
+  opts: { curriculumId: string; detachmentId?: string | null; clientId?: string | null },
+) {
+  const [completions, modules, overrides, targetDets] = await Promise.all([
+    loadCohortCompletions(admin, opts),
+    fetchAllRows<any>(() => admin.from('training_modules')
+      .select('id, refresher_interval_value, refresher_interval_unit')
+      .eq('curriculum_id', opts.curriculumId).order('position', { ascending: true })),
+    fetchAllRows<CadenceOverrideRow>(() => admin.from('training_cadence_overrides')
+      .select('curriculum_id, module_id, detachment_id, client_id, mode, refresher_interval_value, refresher_interval_unit')
+      .eq('curriculum_id', opts.curriculumId)),
+    opts.detachmentId
+      ? fetchAllRows<any>(() => admin.from('detachments').select('client_id').eq('id', opts.detachmentId))
+      : Promise.resolve([]),
+  ])
+  return {
+    completions,
+    modules: modules.map((m: any) => ({ id: m.id as string, value: m.refresher_interval_value ?? null, unit: m.refresher_interval_unit ?? null })),
+    overrides,
+    clientId: (opts.clientId ?? targetDets[0]?.client_id ?? null) as string | null,
+  }
 }
 
 /** Per-guard worst badge state (overdue / due_soon / none) for a set of employee ids.

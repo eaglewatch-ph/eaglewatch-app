@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { requireAdminSectionEdit } from '@/lib/admin-rbac/require'
+import { requireAdminSectionEdit, requireSectionEdit } from '@/lib/admin-rbac/require'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { reopenModule } from '@/lib/training/reopen'
 import { analyzeFile } from '@/__tests__/helpers/action-calls'
@@ -12,7 +12,7 @@ import { analyzeFile } from '@/__tests__/helpers/action-calls'
 // push-only caller leaves Back/Forward stale unless the action revalidated).
 
 const FILE = 'app/dashboard/admin/training/actions.ts'
-const NO_REVALIDATE_EVER = ['createAudioUploadUrl', 'getLessonAudioSignedUrl', 'getExamQuestions', 'previewCadenceImpact']
+const NO_REVALIDATE_EVER = ['createAudioUploadUrl', 'getLessonAudioSignedUrl', 'getExamQuestions', 'previewCadenceImpact', 'previewCadenceClear']
 const KEEP = ['forceRetakeModule', 'createCurriculum']
 const DROP = ['createModule', 'updateModule', 'addLesson', 'deleteLesson', 'setLessonAudio', 'setLessonVideoUrl', 'importExam', 'setModuleStatus',
   'addCurriculumAssignment', 'removeCurriculumAssignment', 'updateCurriculum',
@@ -293,5 +293,17 @@ describe('forceRetakeModule target list', () => {
     expect(updates).toEqual([])
     expect(reopenModule).not.toHaveBeenCalled()
     spy.mockRestore()
+  })
+})
+
+// The preview returns cohort counts read with the service-role client, so the training edit gate has to stand in front of it.
+describe('previewCadenceClear gate', () => {
+  it('refuses a caller without training edit: no service-role read', async () => {
+    vi.mocked(requireSectionEdit).mockResolvedValueOnce({ ok: false, error: 'You do not have edit access to Training.' } as never)
+    vi.mocked(createAdminClient).mockClear()
+    const { previewCadenceClear } = await import('../actions')
+    const res = await previewCadenceClear({ curriculumId: 'c-1', clientId: 'cl-1' })
+    expect(res).toEqual({ ok: false, error: 'You do not have edit access to Training.' })
+    expect(createAdminClient).not.toHaveBeenCalled()
   })
 })

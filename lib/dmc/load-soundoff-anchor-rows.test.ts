@@ -225,6 +225,17 @@ describe('late closing Ends (#651)', () => {
     for (const r of late) expect(r).not.toHaveProperty('detachment_id')
   })
 
+  // Catches: the viewer's own End disappearing from the grid when another site's End shares its instant. One query per
+  // guard also keeps a correction between two reads from pairing the duty with the wrong End.
+  it('looks a guard up with one query and keeps every End at the first instant after the window', async () => {
+    const other = row('eB', 'g1', 'end', '2026-09-18T08:00:00+08:00', 'det-B')
+    const { client, late, lateCalls } = await loadBoth([start, other, lateEnd, row('e3', 'g1', 'end', '2026-09-19T08:00:00+08:00')])
+    expect(lateCalls).toHaveLength(1)
+    expect(lateCalls[0].types).toEqual(['start', 'end']) // a day-off read here would hide the End behind it
+    expect(late.map((r) => r.id).sort()).toEqual(['e', 'eB'])
+    expect((await loadShownLateEnds(client, late, ['det-A'])).map((r) => r.id)).toEqual(['e'])
+  })
+
   // Catches: a later shift's End closing the forgotten duty.
   it('drops an End filed after the guard\'s next Start: the earlier duty stays unfinished', async () => {
     const next = row('s2', 'g1', 'start', '2026-09-18T19:00:00+08:00')

@@ -123,11 +123,16 @@ export default function SupervisorsPortalHeader({
     client: visibleClients.length > 0,
     supervisor: isAdmin && supervisors.length > 0,
     asTheySee: !!chosen && isAdmin,
+    // Nothing picked = nothing to clear, so the button (a whole row on a phone) is not there.
+    clear: hasAnyFilter,
   }
   const placeholderCells = 1 + [show.client, show.supervisor].filter(Boolean).length
 
   // Style: dark navy bar; inputs use white background with dark text for high contrast.
-  const gridCls = 'grid grid-cols-2 lg:grid-cols-3 gap-2 lg:max-w-4xl'
+  // Desktop: pickers, switch and Clear share one row. Phone: pickers two-up, the buttons on a row of their own.
+  const barCls = 'flex flex-col gap-2 lg:flex-row lg:items-end lg:gap-3'
+  const gridCls = 'grid grid-cols-2 lg:grid-cols-3 gap-2 lg:w-full lg:max-w-3xl'
+  const buttonsCls = 'flex flex-wrap items-center gap-2'
   const fieldCls = 'flex flex-col gap-1 min-w-0'
   const labelCls = 'text-xs font-semibold text-blue-200 uppercase tracking-wide'
 
@@ -151,7 +156,7 @@ export default function SupervisorsPortalHeader({
       {!oneSite && owner === 'pending' && (
         // Data-free placeholder, same grid and button row, sized only from `show` (the flags the real controls use).
         // Fields carry the real trigger's TAP_MD floor and the label the real label's line box (nbsp), so heights match.
-        <div data-portal-filters="pending" aria-hidden="true" className="space-y-2">
+        <div data-portal-filters="pending" aria-hidden="true" className={barCls}>
           <div className={gridCls}>
             {Array.from({ length: placeholderCells }, (_, i) => (
               <div key={i} data-portal-cell className={fieldCls}>
@@ -160,15 +165,17 @@ export default function SupervisorsPortalHeader({
               </div>
             ))}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          {(show.asTheySee || show.clear) && (
+          <div className={buttonsCls}>
             {show.asTheySee && <span data-portal-button className={`h-10 w-44 animate-pulse rounded-md bg-white/10 ${TAP_MD}`} />}
-            <span data-portal-button className={`h-10 w-20 animate-pulse rounded-md bg-white/10 ${TAP_MD}`} />
+            {show.clear && <span data-portal-button className={`h-10 w-20 animate-pulse rounded-md bg-white/10 ${TAP_MD}`} />}
           </div>
+          )}
         </div>
       )}
 
       {!oneSite && shown && (
-      <div data-portal-filters={owner} hidden={covered} inert={covered} className="space-y-2">
+      <div data-portal-filters={owner} hidden={covered} inert={covered} className={covered ? undefined : barCls}>
       <div className={gridCls}>
         {show.client && (
           <div data-portal-field className={fieldCls}>
@@ -215,22 +222,25 @@ export default function SupervisorsPortalHeader({
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
+      {(show.asTheySee || show.clear) && (
+      <div className={buttonsCls}>
         {show.asTheySee && (
           <label className={`inline-flex items-center gap-2 text-sm cursor-pointer ${TAP_MD}`}>
             <input type="checkbox" role="switch" className="h-5 w-5" checked={asTheySee} onChange={(e) => setAsTheySee(e.target.checked)} />
             See it as they do
           </label>
         )}
+        {show.clear && (
         <button
           type="button"
           onClick={clear}
-          disabled={!hasAnyFilter}
-          className={`h-10 rounded-md px-4 text-sm font-medium whitespace-nowrap text-white border border-white/30 bg-transparent hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed ${TAP_MD}`}
+          className={`h-10 rounded-md px-4 text-sm font-medium whitespace-nowrap text-white border border-white/30 bg-transparent hover:bg-white/10 ${TAP_MD}`}
         >
           Clear
         </button>
+        )}
       </div>
+      )}
       </div>
       )}
     </div>

@@ -101,17 +101,17 @@ describe('SupervisorsPortalHeader owner gate', () => {
     expect(html).not.toContain('Admin view')
     expect(html).toContain('Supervisors Portal')
     expect(html).toContain('data-portal-filters="pending"')
-    // Sized from isAdmin / clients: three cells (client, detachment, supervisor) plus Clear.
+    // Sized from isAdmin / clients: three cells (client, detachment, supervisor); Clear only exists once something is picked.
     expect(html.match(/data-portal-cell/g)).toHaveLength(3)
-    expect(html.match(/data-portal-button/g)).toHaveLength(1)
+    expect(html).not.toContain('data-portal-button')
   })
 
-  it('the placeholder of a non-admin supervisor without clients with several sites has only the detachment cell and Clear', () => {
+  it('the placeholder of a non-admin supervisor without clients with several sites has only the detachment cell', () => {
     const html = renderToString(
       <SupervisorsPortalHeader {...props} detachments={twoSites} isAdmin={false} isSupervisor clients={[]} supervisors={[]} />,
     )
     expect(html.match(/data-portal-cell/g)).toHaveLength(1)
-    expect(html.match(/data-portal-button/g)).toHaveLength(1)
+    expect(html).not.toContain('data-portal-button')
   })
 
   it('the placeholder fields carry the same TAP_MD floor as the real pickers, and the label keeps the real label line box', () => {
@@ -153,10 +153,10 @@ describe('SupervisorsPortalHeader owner gate', () => {
         const real = slot(container) as HTMLElement
         expect(real.getAttribute('data-portal-filters')).toBe('open')
         const realCells = real.querySelectorAll('[data-portal-field]').length
-        // Clear, plus the switch's row when a supervisor is picked.
+        // Clear once something is picked, plus the switch when that is a supervisor.
         const realButtons = [...real.querySelectorAll('button, input')].filter((el) => !el.closest('[data-portal-field]')).length
         expect(html.match(/data-portal-cell/g)).toHaveLength(realCells)
-        expect(html.match(/data-portal-button/g)).toHaveLength(realButtons)
+        expect(html.match(/data-portal-button/g) ?? []).toHaveLength(realButtons)
       })
     }
 

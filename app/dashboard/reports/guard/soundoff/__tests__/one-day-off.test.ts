@@ -564,6 +564,7 @@ describe('a deadlock on the one insert request', () => {
     ['the Start read fails', { data: [DUTY_END] }, { data: null, error: { code: '57014', message: 'timeout' } }, { data: [] }],
     ['the End is a staff backfill stamped at the noon anchor', { data: [{ id: END_ID, submitted_at: '2026-09-30T04:00:00Z' }] }, { data: { submitted_at: '2026-09-29T17:47:00Z' } }, { data: [] }],
     ['the Start is a staff backfill stamped at the noon anchor', { data: [DUTY_END] }, { data: { submitted_at: '2026-09-30T04:00:00Z' } }, { data: [] }],
+    ['the End was filed by staff (its time was never recorded)', { data: [{ ...DUTY_END, filed_on_behalf: true }] }, { data: DUTY_START }, { data: [] }],
     ['the between read fails', { data: [DUTY_END] }, { data: DUTY_START }, { data: null, error: { code: '57014', message: 'timeout' } }],
   ])('guard submit (Start): EWS04 day_already_ended but %s -> the fixed copy', async (_n, endsRead, startRead, betweenRead) => {
     expect(await day205(endsRead, startRead, betweenRead)).toEqual({ error: 'You already ended duty today. Ask your SA to file this Start for you.' })

@@ -424,7 +424,7 @@ async function dayAlreadyEndedResult(guardId: string, today: string): Promise<Su
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data: ends, error: endsErr } = await (admin as any)
     .from('guard_soundoffs')
-    .select('id, submitted_at')
+    .select('id, submitted_at, filed_on_behalf')
     .eq('guard_id', guardId)
     .eq('type', 'end')
     .is('deleted_at', null)
@@ -432,13 +432,13 @@ async function dayAlreadyEndedResult(guardId: string, today: string): Promise<Su
     .lte('submitted_at', lteUtc)
     .order('submitted_at', { ascending: false })
     .limit(3)
-  const end = !endsErr && Array.isArray(ends) ? (ends[0] as { id: string; submitted_at: string } | undefined) : undefined
-  // a staff backfill is stamped at the noon PHT anchor, a time nobody recorded: never shown as a duty time
-  if (!end || isNoonPhtAnchor(end.submitted_at)) return fixed
+  const end = !endsErr && Array.isArray(ends) ? (ends[0] as { id: string; submitted_at: string; filed_on_behalf: boolean | null } | undefined) : undefined
+  // a staff-filed row (filed_on_behalf; older ones only by their noon PHT stamp) carries a time nobody recorded: never shown as a duty time
+  if (!end || end.filed_on_behalf || isNoonPhtAnchor(end.submitted_at)) return fixed
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data: start, error: startErr } = await (admin as any)
     .from('guard_soundoffs')
-    .select('id, submitted_at')
+    .select('id, submitted_at, filed_on_behalf')
     .eq('guard_id', guardId)
     .eq('type', 'start')
     .is('deleted_at', null)
@@ -446,7 +446,7 @@ async function dayAlreadyEndedResult(guardId: string, today: string): Promise<Su
     .order('submitted_at', { ascending: false })
     .limit(1)
     .maybeSingle()
-  if (startErr || !start || isNoonPhtAnchor(start.submitted_at as string) || phtDateOf(start.submitted_at as string) !== today) return fixed
+  if (startErr || !start || start.filed_on_behalf || isNoonPhtAnchor(start.submitted_at as string) || phtDateOf(start.submitted_at as string) !== today) return fixed
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data: between, error: betweenErr } = await (admin as any)
     .from('guard_soundoffs')

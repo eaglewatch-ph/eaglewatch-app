@@ -333,7 +333,7 @@ describe('loadDqFixContext', () => {
     const { client, calls } = fakeSupabase({ detachments: [det('a', 'A')] })
     await loadDqFixContext(client, config(false), [dq('a', 'A', 'day', 'idof_no_window')], TODAY)
     const ops = opsOf(calls, 'guard_soundoffs')
-    expect(ops).toContainEqual(['select', 'id, detachment_id, shift, type, submitted_at'])
+    expect(ops).toContainEqual(['select', 'id, detachment_id, shift, type, submitted_at, filed_on_behalf'])
     expect(ops).toContainEqual(['in', 'detachment_id', ['a']])
     expect(ops).toContainEqual(['is', 'deleted_at', null])
     expect(EVIDENCE_LOOKBACK_DAYS).toBe(45)

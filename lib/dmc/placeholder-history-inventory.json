@@ -111,6 +111,7 @@
     { "table": "doc201_license_versions", "column": "employee_id", "reason": "trigger" },
     { "table": "doc201_license_changes", "column": "employee_id", "reason": "trigger" },
     { "table": "doc201_renewal_submissions", "column": "employee_id", "reason": "hr-file" },
+    { "table": "doc201_tracker_dates", "column": "employee_id", "reason": "hr-file" },
     { "table": "employee_addresses", "column": "employee_id", "reason": "hr-file" },
     { "table": "employee_appraisals", "column": "employee_id", "reason": "hr-file" },
     { "table": "employee_background_investigations", "column": "employee_id", "reason": "hr-file" },

@@ -376,6 +376,59 @@ describe('act() — Import exam', () => {
   })
 })
 
+// The import writes every exam setting (training_import_exam upserts them), so the form must send back what is saved.
+describe('Import exam keeps the saved exam settings', () => {
+  const saved = (draw = 5) => makeModule({
+    exam: { ...makeModule().exam!, pass_pct: 70, draw_count: draw, attempts_before_alert: 2, time_limit_seconds: 1800, show_answers_policy: 'never' },
+    questionCount: 8,
+  })
+  const box = () => document.getElementById('draw-count-m1') as HTMLInputElement
+  const card = (m: ModuleWithDetail) => <RefreshGate><ModuleCard module={m} open onToggle={() => {}} canEdit /></RefreshGate>
+
+  // Catches a re-import silently resetting the pass mark, the draw, the time limit, the alert and the answers policy to the defaults.
+  it('sends the saved settings, not the defaults, and says which ones are kept', async () => {
+    h.importExam.mockResolvedValue({ ok: true })
+    render(card(saved()))
+    typeRaw(); clickImport()
+    await waitFor(() => expect(h.importExam).toHaveBeenCalledWith(expect.objectContaining({
+      passPct: 70, drawCount: 5, attemptsBeforeAlert: 2, timeLimitSeconds: 1800, showAnswersPolicy: 'never',
+    })))
+    expect(screen.getByText(/Pass mark 70%, 30-minute limit, .*Importing keeps these\./)).toBeTruthy()
+  })
+
+  // Catches a module's first import sending empty settings because there is no saved exam to copy.
+  it('a module with no exam yet sends the defaults', async () => {
+    h.importExam.mockResolvedValue({ ok: true })
+    render(card(makeModule({ exam: null, questionCount: 0 })))
+    typeRaw(); clickImport()
+    await waitFor(() => expect(h.importExam).toHaveBeenCalledWith(expect.objectContaining({
+      passPct: 80, drawCount: 10, attemptsBeforeAlert: 3, timeLimitSeconds: null, showAnswersPolicy: 'after_pass',
+    })))
+  })
+
+  // Catches a box stuck on the value it mounted with (it would overwrite a newer saved draw), a refresh wiping a typed value,
+  // and the box falling back to the old saved value between a successful import and the refreshed module.
+  it('the questions-per-exam box follows the saved value until typed in, and keeps a typed value until the import succeeds', async () => {
+    h.importExam.mockResolvedValueOnce({ ok: false, error: 'Row 3 is bad' }).mockResolvedValue({ ok: true })
+    const view = render(card(saved(5)))
+    expect(box().value).toBe('5')
+    view.rerender(card(saved(6)))
+    expect(box().value).toBe('6')
+    fireEvent.change(box(), { target: { value: '8' } })
+    view.rerender(card(saved(4)))
+    expect(box().value).toBe('8')
+    typeRaw(); clickImport()
+    await msg('Row 3 is bad'); await settled()
+    expect(box().value).toBe('8')
+    clickImport()
+    await waitFor(() => expect((document.querySelector('textarea') as HTMLTextAreaElement).value).toBe(''))
+    await settled()
+    expect(box().value).toBe('8') // the module props still carry the old exam
+    view.rerender(card(saved(9)))
+    expect(box().value).toBe('9')
+  })
+})
+
 describe('addLessonHandler', () => {
   const addArgs = expect.objectContaining({ moduleId: 'm1', type: 'audio', title: 'New lesson', audioPath: null })
 

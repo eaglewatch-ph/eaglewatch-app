@@ -16,7 +16,7 @@ import { ChevronDown, Check, Lightbulb, ChevronsUpDown, RotateCcw } from 'lucide
 import { validateAudioFile, ALLOWED_AUDIO_EXTS } from '@/lib/training/audio-upload'
 import { normalizeTitle } from '@/lib/training/normalize-title'
 import { moduleCadenceNotes, describeCadence, type CadenceNote, type CadenceTargetLike } from '@/lib/training/cadence-summary'
-import type { LessonType, ModuleStatus, ModuleWithDetail, TrainingLesson, TrainingExamQuestion } from '@/types/training'
+import type { LessonType, ModuleStatus, ModuleWithDetail, TrainingExam, TrainingLesson, TrainingExamQuestion } from '@/types/training'
 import { TAP_MD, TAP_SELECT_MD, TAP_SLOP_FIXED_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 import { UNSAVED_EDITS_TOAST_TEXT, noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
@@ -97,6 +97,19 @@ const MODULE_LIST_MISSING = 'The module list had not loaded, so this click did n
 /** Stable default: an inline `[]` default would change identity every render and look like refreshed props. */
 const NO_TITLES: readonly string[] = []
 const AUDIO_ACCEPT = ALLOWED_AUDIO_EXTS.map((e) => `.${e}`).join(',') + ',audio/*'
+
+/** What a module's first import saves. After that the saved exam is sent back: the import writes every setting. */
+const NEW_EXAM = { pass_pct: 80, draw_count: 10, attempts_before_alert: 3, time_limit_seconds: null, show_answers_policy: 'after_pass' } as const
+
+const ANSWERS_WORDS = { after_pass: 'answers shown after passing', always: 'answers always shown', never: 'answers never shown' }
+
+/** The settings an import keeps, in one sentence (questions per exam has its own box). */
+function examSettingsSentence(e: Pick<TrainingExam, 'pass_pct' | 'attempts_before_alert' | 'time_limit_seconds' | 'show_answers_policy'>) {
+  const secs = e.time_limit_seconds
+  const limit = secs === null ? 'no time limit' : secs % 60 === 0 ? `${secs / 60}-minute limit` : `${secs}-second limit`
+  const tries = `${e.attempts_before_alert} ${e.attempts_before_alert === 1 ? 'try' : 'tries'}`
+  return `Pass mark ${e.pass_pct}%, ${limit}, alert after ${tries} without passing, ${ANSWERS_WORDS[e.show_answers_policy]}.`
+}
 
 /**
  * Upload an audio file DIRECTLY to Storage via a one-time signed URL (bypasses
@@ -476,7 +489,12 @@ export function ModuleCard({ module, open, onToggle, cadenceNotes = [], canEdit 
   }, [module.lessons])
 
   const [raw, setRaw] = useState('')
-  const [drawCount, setDrawCount] = useState(10)
+  const examSettings = module.exam ?? NEW_EXAM
+  // Questions per exam: null = untouched, so the box follows the saved exam. A typed value is kept until an import succeeds.
+  const [drawTyped, setDrawTyped] = useState<number | null>(null)
+  // What that import saved, shown until the refreshed module arrives (its `exam` is then a new object).
+  const [drawImported, setDrawImported] = useState<{ value: number; over: TrainingExam | null } | null>(null)
+  const drawCount = drawTyped ?? (drawImported && drawImported.over === module.exam ? drawImported.value : examSettings.draw_count)
 
   // Lazy-loaded question-bank review (admins verify hints/answers before publish).
   const [reviewOpen, setReviewOpen] = useState(false)
@@ -797,19 +815,22 @@ export function ModuleCard({ module, open, onToggle, cadenceNotes = [], canEdit 
         )}
         <Textarea rows={6} value={raw} onChange={(e) => setRaw(e.target.value)}
           placeholder={'Q: A guard’s primary duty is to…\nA) Detain\n*B) Observe & report\nC) Investigate\nHint: Think about what a guard records, not what they enforce.\nExplanation: Guards observe and report — they don’t detain or investigate.'} />
+        <p className="text-xs text-muted-foreground">
+          {examSettingsSentence(examSettings)} {module.exam ? 'Importing keeps these.' : 'The first import saves these.'}
+        </p>
         <p className="text-[11px] text-muted-foreground">
           Mark the correct option with <code>*</code>. Optional <code>Hint:</code> shows during the exam (advisory); optional <code>Explanation:</code> shows in answer review after passing.
         </p>
         <div className="flex items-center gap-2">
           <Label htmlFor={`draw-count-${module.id}`} className="text-sm">Draw</Label>
           <Input id={`draw-count-${module.id}`} type="number" min={1} className={cn('w-20', TAP_MD)} value={drawCount}
-                 onChange={(e) => setDrawCount(Math.max(1, Number(e.target.value) || 1))} />
+                 onChange={(e) => setDrawTyped(Math.max(1, Number(e.target.value) || 1))} />
           <Button size="sm" variant="outline" className={TAP_MD} disabled={pending || !raw.trim()} onClick={() => act(async () => {
             const res = await importExam({
-              moduleId: module.id, passPct: 80, drawCount, attemptsBeforeAlert: 3,
-              timeLimitSeconds: null, showAnswersPolicy: 'after_pass', rawQuestions: raw,
+              moduleId: module.id, passPct: examSettings.pass_pct, drawCount, attemptsBeforeAlert: examSettings.attempts_before_alert,
+              timeLimitSeconds: examSettings.time_limit_seconds, showAnswersPolicy: examSettings.show_answers_policy, rawQuestions: raw,
             })
-            if (res.ok) setRaw('')
+            if (res.ok) { setRaw(''); setDrawImported({ value: drawCount, over: module.exam }); setDrawTyped(null) }
             return res
           }, { verb: 'Import', label: 'import-exam', partial: 'The question bank may already be replaced.', mayHaveWritten: true })}>Import exam</Button>
         </div>

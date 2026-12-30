@@ -403,7 +403,7 @@ export default function DtrPivotTable({
     const bySite = new Map<string, ReturnType<typeof siteCleanEntries>>()
     if (!supervisorView || !today || writesLocked || darCompareFailed) return bySite
     for (const b of detachmentBlocks) {
-      if (rosterEditable.has(b.detachmentId)) bySite.set(b.detachmentId, siteCleanEntries(b.guards, dates, today, (id) => isOwnDtrCell(viewer, id)))
+      if (rosterEditable.has(b.detachmentId)) bySite.set(b.detachmentId, siteCleanEntries(b, dates, today, (id) => isOwnDtrCell(viewer, id)))
     }
     return bySite
   }, [supervisorView, today, writesLocked, darCompareFailed, detachmentBlocks, rosterEditable, dates, viewer])

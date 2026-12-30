@@ -558,7 +558,8 @@ export const EN_SECTIONS: GuideSection[] = [
           number under the name row does the same for one day. Clean means a
           past day with no flag, no extension, hours counted, no time on duty
           left uncounted on a DAR, and no disagreement between the DAR and the
-          sound-off. You are asked first. Everything else stays unconfirmed for
+          sound-off. An entry corrected or added by hand is not clean. You are
+          asked first. Everything else stays unconfirmed for
           you to open one cell at a time, and your own record is never included.
           When the dates shown are one payroll period of the site,{' '}
           <strong>Print draft DMC</strong> opens a watermarked preview. It is not

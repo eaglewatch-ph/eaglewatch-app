@@ -59,7 +59,7 @@ export function ConfirmCleanDialog({ request, path, onClose }: { request: CleanR
   function run() {
     if (busy.current || !request) return
     busy.current = true
-    const entries = request.entries.slice(0, MAX_CLEAN_CONFIRM).map(({ id, rev }) => ({ id, rev }))
+    const entries = request.entries.slice(0, MAX_CLEAN_CONFIRM)
     startTransition(async () => {
       try {
         const res = await confirmCleanDtrEntries({ entries, path })

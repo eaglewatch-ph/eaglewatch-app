@@ -293,7 +293,12 @@ describe('confirmCleanDtrEntries', () => {
       payroll_periods: { select: (filters) => over.period?.(String(filters.find((f) => f[1] === 'start_date')![2])) ?? { data: null } },
     } })
   }
-  const run = (rows: Row[]) => confirmCleanDtrEntries({ entries: rows.map((r) => ({ id: r.id, rev: dtrRowRevision(UPDATED) })), path: PATH })
+  // The request as the grid sends it: the facts each cell showed (by default, the row as it is now).
+  const shownOf = (r: Row) => ({
+    id: r.id, detachmentId: r.detachment_id, storeId: r.store_id, status: r.status, timeIn: r.time_in, timeOut: r.time_out,
+    hours: r.hours_rendered ?? r.hours_worked, editedAt: r.manually_edited_at as string | null, rev: dtrRowRevision(UPDATED),
+  })
+  const run = (rows: Row[]) => confirmCleanDtrEntries({ entries: rows.map(shownOf), path: PATH })
   const written = () => writes().map((w) => w.filters.find((f) => f[1] === 'id')![2])
 
   beforeEach(() => {
@@ -310,6 +315,14 @@ describe('confirmCleanDtrEntries', () => {
     expect(writes()[0].filters).toEqual(expect.arrayContaining([['eq', 'id', uid(1)], ['is', 'confirmed_at', null], ['eq', 'updated_at', UPDATED], ['eq', 'hours_rendered', 8]]))
   })
 
+  // Failure: another supervisor corrects the entry after the dialog opened (editDtrEntry leaves updated_at alone) and the press confirms the correction unseen.
+  it('skips a hand correction made after the screen was read', async () => {
+    const corrected = candidate(2, { status: 'day_off', hours_rendered: 0, hours_worked: 0, manually_edited_at: '2026-09-22T05:00:00+00:00' })
+    arrange([candidate(1), corrected])
+    expect(await run([candidate(1), candidate(2)])).toEqual({ ok: true, data: { confirmed: 1, skipped: 1 } })
+    expect(written()).toEqual([uid(1)])
+  })
+
   // Failure: a supervisor confirms hours they may not (another site, their own) or nobody has looked at.
   it.each<[string, Partial<Row>]>([
     ['a site outside the caller\'s scope', { detachment_id: 'd9' }],
@@ -318,6 +331,7 @@ describe('confirmCleanDtrEntries', () => {
     ['a row changed since it was shown', { updated_at: '2026-09-22T00:00:01+00:00' }],
     ['a DAR cell with time on duty that is not counted', { source: 'dar', hours_worked: 8.05 }],
     ['today\'s entry', { work_date: '2026-09-25' }],
+    ['an entry corrected or added by hand, shown as it is', { time_in: null, hours_worked: 8, manually_edited_at: '2026-09-22T05:00:00+00:00' }],
   ])('skips %s and confirms the rest', async (_name, over) => {
     ownIds.current = [uid(999)]
     const rows = [candidate(1), candidate(2, over)]

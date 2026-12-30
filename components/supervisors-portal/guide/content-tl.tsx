@@ -578,7 +578,8 @@ export const TL_SECTIONS: GuideSection[] = [
           numero sa hanay ng pangalan ng site. Ang &ldquo;clean&rdquo; ay
           lumipas nang araw na walang flag, walang extension, may bilang na
           oras, walang oras sa duty sa DAR na hindi nabilang, at walang
-          pagkakaiba ang DAR at sound-off. Tatanungin ka muna. Ang iba ay
+          pagkakaiba ang DAR at sound-off. Hindi &ldquo;clean&rdquo; ang entry
+          na itinama o idinagdag nang mano-mano. Tatanungin ka muna. Ang iba ay
           mananatiling unconfirmed para buksan mo isa-isa, at hindi kasama ang
           sarili mong record. Kapag ang petsang nakikita ay eksaktong isang
           payroll period ng site, bubuksan ng <strong>Print draft DMC</strong>{' '}

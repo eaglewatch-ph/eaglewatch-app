@@ -216,6 +216,30 @@ export type DisplayedDtrScope = {
 }
 const CELL_CHANGED = 'This duty changed after you opened it. Reload the page and check it again.'
 
+const isTextOrNull = (v: unknown) => v === null || typeof v === 'string'
+const isNumberOrNull = (v: unknown) => v === null || (typeof v === 'number' && Number.isFinite(v))
+/** The screen's account of a cell is whole and strictly typed: `''` or `false` as hours would coerce to a zero-hour cell's 0. */
+function isDisplayedScope(value: unknown): value is DisplayedDtrScope {
+  const s = value as Partial<Record<keyof DisplayedDtrScope, unknown>> | null | undefined
+  return !!s && [s.detachmentId, s.storeId, s.timeIn, s.timeOut, s.editedAt].every(isTextOrNull)
+    && typeof s.status === 'string' && isNumberOrNull(s.hours) && isNumberOrNull(s.rev)
+}
+
+/**
+ * Whether a dtr_entries row is still the cell the screen showed, shared by the single and the clean-entries confirm. R5-B1: a later
+ * Start at the same post + store restores `present` on that same id with a new time in, so the shown times are part of the scope.
+ * `withRev` is off on the single confirm's lost-race re-read: the winner's own confirm may bump updated_at, and it confirmed the very cell shown.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function isShownCell(r: any, shown: DisplayedDtrScope, withRev = true) {
+  const toNum = (v: unknown) => (v == null ? null : Number(v))
+  return (r.detachment_id ?? null) === shown.detachmentId && (r.store_id ?? null) === shown.storeId && r.status === shown.status &&
+    (r.time_in ?? null) === shown.timeIn && (r.time_out ?? null) === shown.timeOut &&
+    // #2974: Edit Cell can save other hours on the same scope and times; numeric may arrive as a string
+    toNum(r.hours_rendered ?? r.hours_worked) === toNum(shown.hours) && (r.manually_edited_at ?? null) === shown.editedAt &&
+    (!withRev || dtrRowRevision(r.updated_at) === shown.rev)
+}
+
 // The columns a hand edit overwrites and every other writer (a correction, a sound-off or DAR amend, a confirm) also moves; none of them is touched by
 // the flag recompute (unlike updated_at, which it bumps), so a write pinned to them fails only on a real change by someone else.
 const REVISION_COLUMNS = ['status', 'hours_rendered', 'hours_worked', 'time_in', 'time_out', 'manually_edited_at', 'confirmed_at'] as const
@@ -267,16 +291,7 @@ export async function confirmDtrEntry(
     .maybeSingle()
   if (!existing) return { error: 'Entry not found' }
   // R4-B2: a Day-Off that replaced the cell in place keeps its id, so the id alone cannot tell the cell the confirmer looked at from its replacement. Missing or different scope = stale.
-  // R5-B1: a later Start at the same post + store restores `present` on that same id with a new time in, so the shown times are part of the scope.
-  const toNum = (v: unknown) => (v == null ? null : Number(v))
-  // `withRev` is off on the lost-race re-read: the winner's own confirm may bump updated_at, and it confirmed the very cell shown
-  const isShown = (r: any, withRev = true) =>
-    (r.detachment_id ?? null) === shown.detachmentId && (r.store_id ?? null) === shown.storeId && r.status === shown.status &&
-    (r.time_in ?? null) === shown.timeIn && (r.time_out ?? null) === shown.timeOut &&
-    // #2974: Edit Cell can save other hours on the same scope and times; numeric may arrive as a string
-    toNum(r.hours_rendered ?? r.hours_worked) === toNum(shown.hours) && (r.manually_edited_at ?? null) === shown.editedAt &&
-    (!withRev || dtrRowRevision(r.updated_at) === shown.rev)
-  if (!shown || shown.detachmentId === undefined || shown.storeId === undefined || typeof shown.status !== 'string' || shown.timeIn === undefined || shown.timeOut === undefined || !(shown.hours === null || (typeof shown.hours === 'number' && Number.isFinite(shown.hours))) || !(shown.editedAt === null || typeof shown.editedAt === 'string') || !(shown.rev === null || (typeof shown.rev === 'number' && Number.isFinite(shown.rev))) || !isShown(existing)) return { error: CELL_CHANGED }
+  if (!isDisplayedScope(shown) || !isShownCell(existing, shown)) return { error: CELL_CHANGED }
   if (existing.confirmed_at) return { ok: true }
 
   const allowed = await getSaActionableDetachmentIds(supabase, user.id, isAdmin)
@@ -299,7 +314,7 @@ export async function confirmDtrEntry(
   if (!confirmedRows?.length) {
     // lost a race: fine if the winner confirmed the very cell shown, otherwise it moved or was unconfirmed meanwhile
     const { data: now } = await (supabase as any).from('dtr_entries').select('detachment_id, store_id, status, time_in, time_out, hours_rendered, hours_worked, manually_edited_at, confirmed_at').eq('id', entryId).maybeSingle()
-    return now?.confirmed_at && isShown(now, false) ? { ok: true } : { error: CELL_CHANGED }
+    return now?.confirmed_at && isShownCell(now, shown, false) ? { ok: true } : { error: CELL_CHANGED }
   }
   void logAuditEvent({
     action: AUDIT_ACTIONS.dtr.entry.confirm,
@@ -320,31 +335,30 @@ const SUPERVISOR_DMC_PATH = '/dashboard/supervisors-portal/dmc'
 /** Writes (and lock reads) in flight at once. */
 const CLEAN_CONFIRM_WINDOW = 6
 
-/** The entries of a well-formed request, ids in canonical spelling; null for anything else. */
-function cleanConfirmEntries(input: unknown): Map<string, number | null> | null {
+/** The entries of a well-formed request, keyed by id in canonical spelling; null for anything else. */
+function cleanConfirmEntries(input: unknown): Map<string, DisplayedDtrScope> | null {
   const { entries, path } = (input ?? {}) as { entries?: unknown; path?: unknown }
   if (path !== SUPERVISOR_DMC_PATH || !Array.isArray(entries) || entries.length < 1 || entries.length > MAX_CLEAN_CONFIRM) return null
-  const revById = new Map<string, number | null>()
-  for (const e of entries as Array<{ id?: unknown; rev?: unknown } | null>) {
-    const id = canonicalUuid(e?.id)
-    const rev = e?.rev
-    if (!id || revById.has(id) || !(rev === null || (typeof rev === 'number' && Number.isFinite(rev)))) return null
-    revById.set(id, rev)
+  const shownById = new Map<string, DisplayedDtrScope>()
+  for (const e of entries as unknown[]) {
+    const id = canonicalUuid((e as { id?: unknown } | null)?.id)
+    if (!id || shownById.has(id) || !isDisplayedScope(e)) return null
+    shownById.set(id, e)
   }
-  return revById
+  return shownById
 }
 
 /**
  * #535: confirm the entries the supervisors' DMC showed as clean. Each one is read again and confirmed only if it is in the
- * caller's scope, not their own record, in an open period, still clean (lib/dmc/clean-cell.ts) and still the revision shown;
+ * caller's scope, not their own record, in an open period, still clean (lib/dmc/clean-cell.ts) and still the cell the screen showed;
  * the rest are counted as skipped. Every write is that one row's compare-and-set, never an update by site and date range.
  */
 export async function confirmCleanDtrEntries(input: {
-  entries: { id: string; rev: number | null }[]
+  entries: ({ id: string } & DisplayedDtrScope)[]
   path: string
 }): Promise<{ ok: true; data: { confirmed: number; skipped: number } } | { error: string }> {
-  const revById = cleanConfirmEntries(input)
-  if (!revById) return { error: "That selection isn't valid. Reload the page and try again." }
+  const shownById = cleanConfirmEntries(input)
+  if (!shownById) return { error: "That selection isn't valid. Reload the page and try again." }
 
   const { error, supabase, user, isAdmin } = await requireSA()
   if (error) return { error }
@@ -355,7 +369,7 @@ export async function confirmCleanDtrEntries(input: {
 
   let read: CleanCandidate[]
   try {
-    read = await selectInChunksStrict<CleanCandidate>([...revById.keys()], (chunk) =>
+    read = await selectInChunksStrict<CleanCandidate>([...shownById.keys()], (chunk) =>
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (supabase as any)
         .from('dtr_entries')
@@ -412,9 +426,9 @@ export async function confirmCleanDtrEntries(input: {
   }
 
   const today = getRequestTodayPHT()
-  const eligible = rows.filter((r) => dtrRowRevision(r.updated_at) === revById.get(r.id) && isCleanDtrCell({
+  const eligible = rows.filter((r) => isShownCell(r, shownById.get(r.id)!) && isCleanDtrCell({
     workDate: r.work_date, status: r.status, hours: r.hours_rendered ?? r.hours_worked, confirmed: !!r.confirmed_at,
-    flagType: r.flag_type, isExtension: r.is_extension, uncountedTime: hasUncountedTime(r),
+    flagType: r.flag_type, isExtension: r.is_extension, handEdited: !!r.manually_edited_at, uncountedTime: hasUncountedTime(r),
     darConflict: conflicts.has(`${r.detachment_id}|${r.guard_id}|${r.work_date}`), readOnly: false,
   }, today))
 
@@ -444,7 +458,7 @@ export async function confirmCleanDtrEntries(input: {
   }
   revalidatePath(input.path)
   if (writeError) return { error: `Confirmed ${confirmed.length}, then a save failed. ${writeError}` }
-  return { ok: true, data: { confirmed: confirmed.length, skipped: revById.size - confirmed.length } }
+  return { ok: true, data: { confirmed: confirmed.length, skipped: shownById.size - confirmed.length } }
 }
 
 export async function unconfirmDtrEntry(

@@ -129,21 +129,25 @@ describe("McDonald's Territories tab", () => {
 })
 
 // On a phone the strip scrolls sideways and a far tab (7th-Day Duty) was off screen on arrival. jsdom lays nothing out, so each link is given a
-// place: tab n starts at n * 100 px and is 100 px wide in a 360 px strip.
+// place: tab n starts at n * 100 px and is 100 px wide in a 360 px strip, with 200 px of room past the last tab. Like a browser, the strip cannot be
+// scrolled past its end.
 describe.each(BARS)('$name tab bar on a narrow screen', ({ Bar, cases }) => {
   let widened = 0
+  let width = 360
   let resized: () => void = () => {}
   const DUTY = 8
 
   beforeEach(() => {
     widened = 0
+    width = 360
     const places = new WeakMap<Element, number>()
     const index = (el: HTMLElement) => Array.from(el.parentElement?.children ?? []).indexOf(el)
     vi.spyOn(HTMLElement.prototype, 'offsetLeft', 'get').mockImplementation(function (this: HTMLElement) { return index(this) * 100 + widened })
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(100)
-    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(360)
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(() => width)
+    vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) { return this.querySelectorAll('a').length * 100 + 200 + widened })
     vi.spyOn(Element.prototype, 'scrollLeft', 'get').mockImplementation(function (this: Element) { return places.get(this) ?? 0 })
-    vi.spyOn(Element.prototype, 'scrollLeft', 'set').mockImplementation(function (this: Element, v: number) { places.set(this, v) })
+    vi.spyOn(Element.prototype, 'scrollLeft', 'set').mockImplementation(function (this: Element, v: number) { places.set(this, Math.max(0, Math.min(v, this.scrollWidth - this.clientWidth))) })
     vi.stubGlobal('ResizeObserver', class {
       constructor(cb: () => void) { resized = cb }
       observe() {}
@@ -156,6 +160,13 @@ describe.each(BARS)('$name tab bar on a narrow screen', ({ Bar, cases }) => {
   const strip = () => screen.getByRole('navigation').parentElement!
   /** Where the strip must be for tab n to sit in its middle. */
   const centred = (n: number) => n * 100 - 130
+  /** Turning the phone: the strip changes width, and the browser pulls a position now past the end back to it (with a fraction of a pixel). */
+  const turn = async (to: number) => {
+    width = to
+    const end = strip().scrollWidth - to
+    if (strip().scrollLeft > end) strip().scrollLeft = end - 0.5
+    await act(async () => resized())
+  }
 
   it('centres the current tab on arrival and when the page changes', () => {
     nav.pathname = dutyPath
@@ -180,5 +191,22 @@ describe.each(BARS)('$name tab bar on a narrow screen', ({ Bar, cases }) => {
     strip().scrollLeft = 0
     await act(async () => resized())
     expect(strip().scrollLeft).toBe(0)
+  })
+
+  it('centres the tab again after the phone is turned wide and back', async () => {
+    nav.pathname = dutyPath
+    render(<Bar />)
+    await turn(840)
+    await turn(360)
+    expect(strip().scrollLeft).toBe(centred(DUTY))
+  })
+
+  it('keeps a scroll the person made while the phone was wide', async () => {
+    nav.pathname = dutyPath
+    render(<Bar />)
+    await turn(840)
+    strip().scrollLeft = 100
+    await turn(360)
+    expect(strip().scrollLeft).toBe(100)
   })
 })

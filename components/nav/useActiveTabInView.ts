@@ -14,8 +14,11 @@ export function useActiveTabInView(activeHref: string | undefined) {
     // Only the strip's own scroll position: scrollIntoView can move the page too.
     const centre = () => {
       const tab = strip.querySelector<HTMLElement>('[aria-current="page"]')
+      // A wider strip (a phone turned) makes the browser pull the position back to the new end: that is not the person scrolling.
+      const end = strip.scrollWidth - strip.clientWidth
+      const clamped = end < left && Math.abs(strip.scrollLeft - end) <= 1
       // The person has scrolled the strip since: leave it where they put it.
-      if (!tab || strip.scrollLeft !== left) return
+      if (!tab || (strip.scrollLeft !== left && !clamped)) return
       strip.scrollLeft = tab.offsetLeft - (strip.clientWidth - tab.offsetWidth) / 2
       left = strip.scrollLeft
     }

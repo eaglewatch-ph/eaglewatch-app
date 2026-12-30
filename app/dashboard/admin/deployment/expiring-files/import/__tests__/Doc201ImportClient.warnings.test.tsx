@@ -4,11 +4,12 @@ import { render, screen, fireEvent, cleanup, within } from '@testing-library/rea
 
 const parseDoc201Import = vi.fn()
 const commitDoc201Import = vi.fn()
+const setDoc201PreviewAsOfDate = vi.fn()
 vi.mock('../actions', () => ({
   parseDoc201Import: (...a: unknown[]) => parseDoc201Import(...a),
   commitDoc201Import: (...a: unknown[]) => commitDoc201Import(...a),
   discardDoc201Import: vi.fn(),
-  setDoc201PreviewAsOfDate: vi.fn(),
+  setDoc201PreviewAsOfDate: (...a: unknown[]) => setDoc201PreviewAsOfDate(...a),
 }))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }),
@@ -342,5 +343,43 @@ describe('Doc201ImportClient — dates moving earlier', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Confirm import' }))
     const details = (await screen.findByText('Dates moved earlier — file date saved')).closest('details')!
     expect(within(details).getByText('Some of these may have been left as they are because they changed after this import started.')).toBeInTheDocument()
+  })
+})
+
+describe('Doc201ImportClient — dates from the tracker sheet', () => {
+  const kept = (n: number, kind: 'old_date' | 'new_date', incoming: string) => ({
+    employeeId: `e${n}`, documentTypeId: 't-nbi', guardName: `Guard ${n}`, guardCode: `700${n}`, docLabel: 'NBI', existing: '2027-03-01', incoming, kind,
+  })
+  const trackerDatesKept = [kept(1, 'new_date', '2027-06-01'), kept(2, 'old_date', '2026-09-01')]
+  const open = () => openPreview({ source: 'old_system', trackerDatesKept, stats: { trackerDatesKept: 2 } })
+  const box = (name: string) => screen.getByRole('checkbox', { name: `Use the file's date for ${name}, NBI`, hidden: true })
+
+  it('uploads as the old system unless the tracker sheet is chosen', () => {
+    render(<Doc201ImportClient unfinished={[]} />)
+    expect(screen.getByRole('radio', { name: 'HR\'s old system (201 expiration list)' })).toBeChecked()
+    expect(screen.getByRole('radio', { name: 'HR\'s tracker sheet' })).not.toBeChecked()
+  })
+
+  // Failure caught: the tick is shown but never sent, so the file's date is silently not used.
+  it('sends exactly the ticked rows with Confirm', async () => {
+    commitDoc201Import.mockResolvedValueOnce({ error: 'no' })
+    await open()
+    fireEvent.click(box('Guard 2 (7002)'))
+    expect(screen.getByText('1 ticked to use the file\'s date')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm import' }))
+    await screen.findByText('no')
+    expect(commitDoc201Import).toHaveBeenCalledWith({ importId: 'new-1', acceptHeld: [{ employeeId: 'e2', documentTypeId: 't-nbi', existing: '2027-03-01' }] })
+  })
+
+  // Failure caught: a tick survives onto a preview whose figures were recomputed, and applies to it unseen.
+  it('drops the ticks when a new preview replaces the old one', async () => {
+    setDoc201PreviewAsOfDate.mockResolvedValueOnce({ ok: true, preview: { ...preview, source: 'old_system', trackerDatesKept, fileDate: '2026-10-29', stats: { ...stats, trackerDatesKept: 2 } } })
+    await open()
+    fireEvent.click(box('Guard 1 (7001)'))
+    fireEvent.click(screen.getByRole('button', { name: 'Change as-of date' }))
+    fireEvent.change(screen.getByLabelText('As of'), { target: { value: '2026-10-29' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+    await screen.findByText('0 ticked to use the file\'s date')
+    expect(box('Guard 1 (7001)')).not.toBeChecked()
   })
 })

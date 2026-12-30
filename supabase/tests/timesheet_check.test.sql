@@ -323,6 +323,32 @@ select is(pg_temp.run(format('select public.timesheet_answer(%L, %L, %L, null, %
 -- catches: a settled transfer cannot be checked at either store, with nothing touched since the answer
 select is(pg_temp.chk(901, 19) || ',' || pg_temp.chk(901, 18), 'ok +,ok +', 'both stores check');
 
+-- ===== a signed half month and its order ===========================================================================================================================
+-- store 17: two guards at 12 on an order of two and 24 hours, and a third with a day off
+insert into public.dtr_entries (guard_id, detachment_id, work_date, status, shift, hours_worked, source)
+select pg_temp.u(g), pg_temp.u(17), '2026-11-17', s, 'DS', h, 'manual' from (values (126, 'present', 12), (127, 'present', 12), (129, 'day_off', 0)) v(g, s, h);
+select is(pg_temp.chk(901, 17, orders => pg_temp.orders(2, 24)), 'ok +', 'checked at its order');
+update public.dtr_entries set hours_worked = 12.5 where guard_id = pg_temp.u(126);
+-- catches: hours above the order count under a signature because the save did not say they are above it
+select is(pg_temp.sv(901, 17, pg_temp.d(26, '2026-11-17', 12.5, 'new_record')), 'refused:over_order', '24.5 on 24 without an approval');
+-- catches: a day that waits for head office sits under a signature
+select is(pg_temp.sv(901, 17, pg_temp.d(26, '2026-11-17', 12.5, 'new_record', 'worked', '{"over_order": true}')), 'refused:over_order', 'nor to wait for one');
+select is(pg_temp.sv(906, 17, pg_temp.d(26, '2026-11-17', 12.5, 'new_record', 'worked', '{"over_order": true}'),
+                     '[{"work_date": "2026-11-17", "shift": "DS", "guards": 2, "hours": 24.5}]'), 'ok +', 'who may approve does so in the same save');
+update public.dtr_entries set hours_worked = 11 where guard_id = pg_temp.u(126);
+select is(pg_temp.sv(901, 17, pg_temp.d(26, '2026-11-17', 11, 'new_record')), 'ok +', 'hours that go down are taken');
+-- catches: a guard more than ordered joins a signed shift whose hours still fit
+update public.dtr_entries set status = 'present', hours_worked = 0.5 where guard_id = pg_temp.u(129);
+select is(pg_temp.sv(901, 17, pg_temp.d(29, '2026-11-17', 0.5, 'new_record')), 'refused:over_order', 'three guards on an order of two');
+-- catches: an approval already given is not counted, and the record it covers cannot be taken
+update public.dtr_entries set hours_worked = 12.5 where guard_id = pg_temp.u(126);
+select is(pg_temp.sv(901, 17, pg_temp.d(26, '2026-11-17', 12.5, 'new_record')), 'ok +', 'within the approved 24.5');
+-- catches: a correction downward is refused because the shift is above what was signed already
+update public.timesheet_periods set checked_orders = pg_temp.orders(1, 12) where detachment_id = pg_temp.u(17);
+update public.dtr_entries set hours_worked = 11 where guard_id = pg_temp.u(127);
+select is(pg_temp.sv(901, 17, pg_temp.d(27, '2026-11-17', 11, 'new_record')), 'ok +', 'lower is taken on a shift that is over');
+select is(pg_temp.status(17), 'checked', 'and the signature stands');
+
 -- ===== 7. who may execute ==========================================================================================================================================
 create temp table fns as select unnest(array['public.timesheet_check_store(uuid, uuid, date, text, jsonb, jsonb)', 'public.timesheet_open_again(uuid, uuid, date, text)',
   'public.timesheet_mark_copied(uuid, uuid, date, text, text)', 'public.timesheet_set_compare_store(uuid, uuid, boolean)']) as f;

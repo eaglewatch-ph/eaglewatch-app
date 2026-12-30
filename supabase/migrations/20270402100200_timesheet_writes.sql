@@ -388,7 +388,7 @@ begin
   if (v_facts -> 'store' ->> 'dar_owns_hours_from')::date <= (v_facts ->> 'half_end')::date then
     return jsonb_build_object('status', 'refused', 'why', 'dar_owned');
   end if;
-  -- A checked store takes only Keep (the value it holds) and Use the new one, on a day whose records moved.
+  -- A checked store takes only Keep (the value it holds) and Use the new one, on a day whose records moved. What is written is checked again below.
   if v_facts -> 'period' ->> 'status' = 'checked'
      and exists (select 1 from jsonb_array_elements(p_days) e
                   cross join lateral (select public.timesheet__entry(v_facts -> 'days', (e ->> 'guard_id')::uuid, (e ->> 'work_date')::date) as j) s
@@ -418,12 +418,38 @@ begin
         v_waiting := v_waiting + 1;
       end if;
     end loop;
-  exception when unique_violation then
-    get stacked diagnostics v_index = constraint_name;
-    if v_index <> 'timesheet_days_one_worked' then
-      raise;
+    -- Under a signature nothing waits, and no date and shift goes UP past what was checked there unless an approval covers it (the comparison of
+    -- timesheet_check_store, on the days and approvals as this save leaves them). Hours that go down or stay the same are taken.
+    if v_facts -> 'period' ->> 'status' = 'checked' and (v_waiting > 0 or exists (
+         select 1
+           from (select to_char(d.work_date, 'YYYY-MM-DD') as work_date, d.shift, count(*) as guards, sum(d.hours) as hours
+                   from public.timesheet_days d
+                  where d.detachment_id = p_detachment and d.work_date between p_half_start and public.timesheet_half_end(p_half_start) and d.kind = 'worked'
+                  group by d.work_date, d.shift) s
+          cross join lateral (
+            select count(*) as guards, coalesce(sum((w ->> 'hours')::numeric), 0) as hours
+              from jsonb_array_elements(v_facts -> 'days') w
+             where w ->> 'kind' = 'worked' and w ->> 'work_date' = s.work_date and w ->> 'shift' = s.shift) was
+          cross join lateral (
+            select coalesce(max(q.guards), 0) as guards, coalesce(max(q.hours), 0) as hours
+              from public.timesheet_requests q
+             where q.detachment_id = p_detachment and q.half_start = p_half_start and q.kind = 'over_order' and q.answer = 'approve'
+               and q.work_date = s.work_date::date and q.shift = s.shift) a
+          where (s.guards > was.guards
+                 and s.guards > greatest(coalesce((v_facts -> 'period' -> 'checked_orders' -> s.work_date -> lower(s.shift) ->> 'n')::numeric, 0), a.guards))
+             or (s.hours > was.hours
+                 and s.hours > greatest(coalesce((v_facts -> 'period' -> 'checked_orders' -> s.work_date -> lower(s.shift) ->> 'h')::numeric, 0), a.hours)))) then
+      raise sqlstate 'TS001';   -- takes every write of this call back
     end if;
-    return jsonb_build_object('status', 'two_stores');
+  exception
+    when unique_violation then
+      get stacked diagnostics v_index = constraint_name;
+      if v_index <> 'timesheet_days_one_worked' then
+        raise;
+      end if;
+      return jsonb_build_object('status', 'two_stores');
+    when sqlstate 'TS001' then
+      return jsonb_build_object('status', 'refused', 'why', 'over_order');
   end;
   perform public.timesheet__close_orphans(p_detachment, p_half_start);
   return jsonb_build_object('status', 'ok', 'saved', v_saved, 'waiting', v_waiting, 'batch', p_batch);

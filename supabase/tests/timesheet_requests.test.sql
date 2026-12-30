@@ -210,11 +210,21 @@ select pg_temp.u(901), 'check', pg_temp.u(1), '2026-11-01', t.batch_id, t.guard_
 insert into public.timesheet_periods (detachment_id, half_start, status, checked_by, checked_at) values (pg_temp.u(1), '2026-11-01', 'checked', pg_temp.u(901), now());
 create temp table seen13 as select t.seen from public.timesheet_days t where t.batch_id = pg_temp.u(699);
 update public.dtr_entries set hours_worked = 12.5 where guard_id = pg_temp.u(113) and work_date = '2026-11-05';
-select is(pg_temp.sv(901, jsonb_build_array(pg_temp.hi(13, '2026-11-05', hw => 'new_record'))), 'ok +', 'use the new 12.5 on a checked store: it waits');
+-- a save leaves nothing waiting under a signature, so the wait is made with the half month open and it is signed again afterwards: a day that waits in a
+-- signed half month can still be put back
+create function pg_temp.sign13(status text) returns void language sql as $$
+  update public.timesheet_periods p set status = $1 where p.detachment_id = pg_temp.u(1) and p.half_start = '2026-11-01'
+$$;
+select is(pg_temp.sv(901, jsonb_build_array(pg_temp.hi(13, '2026-11-05', hw => 'new_record'))), 'refused:over_order', 'use the new 12.5 on a checked store: nothing may wait');
+select pg_temp.sign13('open');
+select is(pg_temp.sv(901, jsonb_build_array(pg_temp.hi(13, '2026-11-05', hw => 'new_record'))), 'ok +', 'use the new 12.5: it waits');
+select pg_temp.sign13('checked');
 select is(pg_temp.tb(901, pg_temp.rid('over_order', '2026-11-05')), 'ok +', 'taken back');
 select ok(pg_temp.row(13, '2026-11-05') = 'worked/12.00/record' and (select t.seen from public.timesheet_days t where t.guard_id = pg_temp.u(113)) = (select seen from seen13),
           'the 12 of the check is back with what was seen then, not gone');
+select pg_temp.sign13('open');
 select is(pg_temp.sv(901, jsonb_build_array(pg_temp.hi(13, '2026-11-05', hw => 'new_record'))), 'ok +', 'again');
+select pg_temp.sign13('checked');
 select is(pg_temp.ans(906, pg_temp.rid('over_order', '2026-11-05'), 'refuse'), 'ok +', 'refused, in a checked store');
 select ok(pg_temp.row(13, '2026-11-05') = 'worked/12.00/record' and (select t.seen from public.timesheet_days t where t.guard_id = pg_temp.u(113)) = (select seen from seen13),
           'again the 12 of the check');

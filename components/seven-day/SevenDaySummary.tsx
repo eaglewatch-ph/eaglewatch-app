@@ -81,7 +81,7 @@ export function SevenDaySummary({ clientKind, month, months, cases, previous, cu
             key={month} kind="xlsx" disabled={pending} className={buttonVariants({ variant: 'outline' })}
             href={`/dashboard/reports/securityassistant/${clientKind}/seven-day-duty/summary/xlsx?month=${month}`}
             label="Download Excel" title={`Download ${longMonth(month)} as an Excel file`}
-            fallbackFilename={`7th-day-duty-summary-${clientKind}-${month}.xlsx`} busyHint="Building the Excel file. Keep this tab open."
+            fallbackFilename={`7th-day-duty-summary-${clientKind}-${month}.xlsx`} noun="Excel file" busyHint="Building the Excel file. Keep this tab open."
           />
         )}
       </div>

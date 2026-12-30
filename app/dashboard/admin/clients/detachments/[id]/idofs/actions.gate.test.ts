@@ -5,7 +5,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('react', async (orig) => ({ ...(await orig<typeof import('react')>()), cache: <T,>(fn: T) => fn }))
 
-const { profile, restrictions, rpc, redirect } = vi.hoisted(() => ({
+const { profile, restrictions, rpc, redirect, detachmentInsert } = vi.hoisted(() => ({
+  detachmentInsert: vi.fn(),
   profile: { current: null as Record<string, unknown> | null },
   restrictions: { current: [] as Array<{ classification: string; section_key: string; restricted_action: string }> },
   rpc: vi.fn(),
@@ -22,17 +23,23 @@ vi.mock('@/lib/auth', () => ({
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     // the restriction matrix is read whole (`await select()`); the delete's ownership read chains .eq().maybeSingle() and finds no row
-    from: () => {
+    from: (table: string) => {
+      // createDetachment reads every picked person back before it writes.
+      if (table === 'employees') return { select: () => ({ in: async () => ({ data: [{ id: 'sup-1', status: 'on_duty' }], error: null }) }) }
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const q: any = {
         select: () => q, eq: () => q, maybeSingle: async () => ({ data: null, error: null }),
+        insert: (row: unknown) => { detachmentInsert(row); return q }, single: async () => ({ data: { id: DET }, error: null }),
         then: (res: (v: unknown) => unknown) => Promise.resolve({ data: restrictions.current }).then(res),
       }
       return q
     },
     auth: { getUser: async () => ({ data: { user: { id: 'u1' } } }) },
+    rpc: async () => ({ error: null }),
   }),
 }))
+vi.mock('@/lib/detachments/resolve-location', () => ({ resolveLocation: async () => ({ lat: null, lng: null }) }))
+vi.mock('@/lib/screening/data', () => ({ upsertScreeningCriteriaFromForm: async () => undefined }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ rpc }) }))
 vi.mock('next/navigation', () => ({ redirect, RedirectType: { push: 'push', replace: 'replace' } }))
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
@@ -42,6 +49,7 @@ vi.mock('@/lib/idof/accounting-notify', () => ({ notifyAccountingAfterIdofWrite:
 vi.mock('@/lib/audit-log', () => ({ logAuditEvent: vi.fn(), AUDIT_ACTIONS: { idof: {} } }))
 
 import { createIdof, updateIdof, deleteIdof } from './actions'
+import { createDetachment } from '../../actions'
 
 const DET = 'det-1'
 
@@ -92,5 +100,35 @@ describe('IDOF service-role writes — who may reach the RPC', () => {
     expect(save?.[1]).toMatchObject({ p_op: 'insert', p_actor: 'u1' })
     expect(await deleteIdof(DET, 'idof-1')).toEqual({ deleted: true })
     expect(rpc).toHaveBeenCalledWith('delete_idof_entry', { p_detachment_id: DET, p_id: 'idof-1' })
+  })
+})
+
+// createDetachment writes its first manhours line through the same service-role RPC, so it needs the same gate.
+describe('Add Detachment — who may create it with its first line', () => {
+  function newStore(): FormData {
+    const fd = new FormData()
+    const fields = {
+      name: 'Synthetic Post', city: 'Manila', area: 'NCR', status: 'operational', batch_id: 'b1',
+      first_line_post_type: 'permanent', first_line_start_date: '2026-09-01', first_line_mon_ds_count: '1',
+      supervisor_ids: 'sup-1', supervisor_positions: 'Supervisor',
+    }
+    for (const [k, v] of Object.entries(fields)) fd.set(k, v)
+    return fd
+  }
+
+  it('refuses an inactive or read-only admin before the detachment or the line is written', async () => {
+    profile.current = adminProfile('inactive')
+    expect(await createDetachment({}, newStore())).toEqual({ error: 'Your account is not active.' })
+    profile.current = adminProfile('active')
+    restrictions.current = [{ classification: 'operations', section_key: 'clients', restricted_action: 'write' }]
+    expect(await createDetachment({}, newStore())).toEqual({ error: 'Read-only access for your classification' })
+    expect(detachmentInsert).not.toHaveBeenCalled()
+    expect(rpc).not.toHaveBeenCalled()
+  })
+
+  it('lets an ACTIVE editor create it, saving the line as that user', async () => {
+    await createDetachment({}, newStore())
+    expect(detachmentInsert).toHaveBeenCalledTimes(1)
+    expect(rpc).toHaveBeenCalledWith('save_idof_entry', expect.objectContaining({ p_op: 'insert', p_actor: 'u1' }))
   })
 })

@@ -46,6 +46,8 @@ const ASSIGNABLE_COLUMNS = 'id, full_name, employee_type, guard_code, position, 
 export async function fetchAssignableEmployees<T extends { id: string; full_name: string | null }>(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   supabase: any,
+  /** Throw on a failed read instead of returning a short list. */
+  opts: { strict?: boolean } = {},
 ): Promise<T[]> {
   const [byType, byTitle] = await Promise.all([
     supabase.from('employees').select(ASSIGNABLE_COLUMNS)
@@ -55,6 +57,8 @@ export async function fetchAssignableEmployees<T extends { id: string; full_name
       .in('position', [...SUPPORT_JOB_TITLES])
       .order('full_name'),
   ])
+
+  if (opts.strict && (byType.error || byTitle.error)) throw new Error('Could not load the assignable people.')
 
   const merged = new Map<string, T>()
   for (const row of [...((byType.data ?? []) as T[]), ...((byTitle.data ?? []) as T[])]) {

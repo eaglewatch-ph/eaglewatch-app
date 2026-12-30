@@ -127,7 +127,8 @@ async function fetchSharedInspectionImpl(
   const row = data as unknown as { photo_url: string | null; submitted_by: string | null }
   const [photo] = await signSharedMedia({
     values: [row.photo_url], bucket: 'photos', ownerId: row.submitted_by, staffUploaderAllowed: true,
-    allowedFolders: [table.replace(/_/g, '-')],
+    // Planet Sports photos uploaded before 2026-05-07 sit in the general folder of the same shape.
+    allowedFolders: [table.replace(/_/g, '-'), `sa-inspections-${shape}`],
   })
   if (shape === 'sp') {
     return { shape: 'sp', kind, data: { ...minimizeInspectionSpForPublic(data as unknown as RawSharedSpRow), photo_path: photo } }

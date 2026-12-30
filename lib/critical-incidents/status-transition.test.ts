@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {
   buildCiStatusPatch, buildCiReviewRollbackPatch, tooManySelected, isReviewEmailInFlight,
-  CI_EMAIL_SEND_LEASE_MS, CI_EMAIL_SEND_DEADLINE_MARGIN_MS, ciEmailSendNotAfter, hasLiveEmailSendClaim,
+  CI_EMAIL_SEND_LEASE_MS, CI_EMAIL_ACTION_MAX_SECONDS, CI_EMAIL_SEND_DEADLINE_MARGIN_MS, ciEmailSendNotAfter, hasLiveEmailSendClaim,
 } from './status-transition'
 
 const base = { actorId: 'u1', now: '2026-10-06T01:00:00.000Z', resolvedAt: null }
@@ -120,3 +120,17 @@ describe('CI email send claim lease', () => {
     expect(hasLiveEmailSendClaim({}, now)).toBe(false)
   })
 })
+
+// Failure caught: a page an incident email is sent from keeps a shorter limit than the send deadlines are counted from, and the
+// action is killed mid-send.
+describe('pages that send incident emails', () => {
+  it.each([
+    'app/dashboard/reports/securityassistant/critical-incident/page.tsx',
+    'app/dashboard/reports/securityassistant/critical-incident/[id]/page.tsx',
+    'app/dashboard/admin/settings/page.tsx',
+  ])('%s exports the action limit', (file) => {
+    expect(fs.readFileSync(path.resolve(process.cwd(), file), 'utf8'))
+      .toMatch(new RegExp(`^export const maxDuration = ${CI_EMAIL_ACTION_MAX_SECONDS}$`, 'm'))
+  })
+})
+

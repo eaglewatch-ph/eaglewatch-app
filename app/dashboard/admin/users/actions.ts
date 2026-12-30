@@ -166,6 +166,8 @@ type LinkProfileRow = {
   full_name: string | null
   /** When the person last submitted /profile-setup (a correction restamps it). */
   profile_form_submitted_at: string | null
+  /** The guard code they typed there. */
+  guard_code_input: string | null
 }
 
 // The page offers a Link button for a code matched case-insensitively (match-lookup.ts
@@ -180,7 +182,7 @@ async function findEmployeeByGuardCode(
   supabase: Awaited<ReturnType<typeof createClient>>,
   code: string,
   expectedEmployeeId?: string,
-): Promise<{ emp: LinkEmployeeRow } | { error: string }> {
+): Promise<{ emp: LinkEmployeeRow; shared: boolean } | { error: string }> {
   const { data, error } = await supabase
     .from('employees')
     .select('id, guard_code, user_id, linked_user_ids, full_name, employee_type, status, position, employment_type, first_name, middle_name, last_name, suffix, start_date, links_version, detachments:detachment_id(name)')
@@ -193,10 +195,10 @@ async function findEmployeeByGuardCode(
   if (expectedEmployeeId) {
     const expected = rows.find((r) => r.id === expectedEmployeeId)
     if (!expected) return { error: 'The employee for this code changed — close and confirm again.' }
-    return { emp: expected }
+    return { emp: expected, shared: rows.length > 1 }
   }
   if (rows.length > 1) return { error: 'Several employees share this code — link from the employee profile.' }
-  return { emp: rows[0] }
+  return { emp: rows[0], shared: false }
 }
 
 // The target account's own row: its self-reported name / contact (carried onto
@@ -210,7 +212,7 @@ async function readLinkTargetProfile(
 ): Promise<{ prof: LinkProfileRow } | { error: string }> {
   const { data, error } = await supabase
     .from('profiles')
-    .select('first_name, middle_name, last_name, suffix, contact_number, email, full_name, profile_form_submitted_at')
+    .select('first_name, middle_name, last_name, suffix, contact_number, email, full_name, profile_form_submitted_at, guard_code_input')
     .eq('id', userId)
     .maybeSingle<LinkProfileRow>()
   if (error) return { error: "Couldn't read this account — try again." }
@@ -220,6 +222,9 @@ async function readLinkTargetProfile(
 
 const NAME_MATCH_NOT_PENDING_TEXT = 'This account is no longer pending, so the match by name is out of date. Refresh the page.'
 const NAME_MATCH_TAKEN_TEXT ='This employee already has a login, and a match by name alone is not enough to add another. Check it is the same person, then use Manage → Employee link with their verified guard code.'
+
+// "Link and next" links without the admin opening the person, so it takes only the plain case; the single link stays the way for the rest.
+const queueRefusalText = (reason: string) => `This person needs an individual look: ${reason}. Skip them and link them from the list.`
 
 type LinkDecision = {
   auth: UserEditAuth
@@ -244,6 +249,7 @@ async function readLinkDecision(
   code: string,
   expectedEmployeeId?: string,
   matchedByName = false,
+  queueMode = false,
 ): Promise<LinkDecision | { error: string }> {
   let auth: UserEditAuth
   try {
@@ -304,6 +310,17 @@ async function readLinkDecision(
   if (matchedByName && outcome.kind !== 'already_linked' && auth.targetStatus !== 'pending') {
     return { error: NAME_MATCH_NOT_PENDING_TEXT }
   }
+  // The queue's rules, checked on what was read here (the database step re-checks the status and the holders under its locks).
+  // Already on this employee stays the idempotent success: that is how a retry of a link that landed reads.
+  if (queueMode && outcome.kind !== 'already_linked') {
+    const reason = [...holders.keys()].some((id) => id !== emp.id) ? 'this login is already linked to another employee'
+      : auth.targetStatus !== 'pending' ? 'the account is no longer pending'
+      : !profRead.prof.profile_form_submitted_at ? 'they have not sent in the sign-up form'
+      : (profRead.prof.guard_code_input ?? '').trim().toLowerCase() !== code.toLowerCase() ? 'this is not the guard code they signed up with'
+      : found.shared ? 'several employees share this guard code'
+      : null
+    if (reason) return { error: queueRefusalText(reason) }
+  }
   // Replacing an occupied contact number is an employee edit: the HR form's gate (requireSectionEdit('human-resources')), not just the
   // right to manage this login. Without it the link still works; only the replace is withheld.
   const canReplaceContact = canEditSection(await getAdminAccess(), 'human-resources')
@@ -356,7 +373,7 @@ export type LinkEmployeeResult =
 // profile_form_submitted_at the admin's screen showed; a pending person can correct
 // their details, so a different stamp now means the admin judged stale details.
 // Omitted = "never submitted" (null), so a caller that forgets it is refused for
-// anyone who has submitted, never waved through.
+// anyone who has submitted, never waved through. `queueMode`: the "Link and next" queue, which refuses anything but the plain case.
 export async function linkEmployeeByGuardCode(
   userId: string,
   guardCode: string,
@@ -364,9 +381,10 @@ export async function linkEmployeeByGuardCode(
   expected?: LinkConfirmation,
   expectedSubmittedAt: string | null = null,
   matchedByName = false,
+  queueMode = false,
 ): Promise<LinkEmployeeResult> {
   const code = guardCode.trim()
-  const decision = await readLinkDecision(userId, code, expectedEmployeeId, matchedByName)
+  const decision = await readLinkDecision(userId, code, expectedEmployeeId, matchedByName, queueMode)
   if ('error' in decision) return decision
   const { auth, targetRoles, targetStatus, emp, prof, holderIds, outcome, canReplaceContact } = decision
 
@@ -664,8 +682,9 @@ export async function previewLinkByGuardCode(
   guardCode: string,
   expectedEmployeeId?: string,
   matchedByName = false,
+  queueMode = false,
 ): Promise<{ ok: true; data: LinkPreview } | { error: string }> {
-  const decision = await readLinkDecision(userId, guardCode.trim(), expectedEmployeeId, matchedByName)
+  const decision = await readLinkDecision(userId, guardCode.trim(), expectedEmployeeId, matchedByName, queueMode)
   if ('error' in decision) return decision
   const { emp, prof, outcome, canReplaceContact } = decision
   // The employee's number is read only for a link that would proceed and an account that typed one. Every admin gets the verdict; only one who

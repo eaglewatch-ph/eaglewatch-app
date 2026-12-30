@@ -49,6 +49,7 @@ export function formatCiBulkSummary(mode: CiBulkMode, res: CiBulkResult): CiBulk
   if (res.rollbackFailed) parts.push(`${res.rollbackFailed} not sent and could not be moved back — check Reviewed & Emailed`)
   // A provider timeout: the email may have gone out, so say so rather than call it failed (and do not invite a retry).
   if (res.sendUnconfirmed) parts.push(`${res.sendUnconfirmed} timed out — may have been sent, check delivery before sending again`)
+  if (res.notStarted?.length) parts.push(`${res.notStarted.length} not started, still selected: send again`)
   const lead = res.processed > 0 || parts.length === 0 ? [head(mode, res.processed)] : []
   return {
     tone: res.failed > 0 || res.rollbackFailed || res.sendUnconfirmed ? 'error' : parts.length > 0 ? 'warning' : 'success',

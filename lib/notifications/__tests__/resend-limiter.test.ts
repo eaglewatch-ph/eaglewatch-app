@@ -225,3 +225,20 @@ describe('fetchResendWithRetry', () => {
     timeoutSpy.mockRestore()
   })
 })
+
+// A send that holds an action open: its last attempt must not outlive the deadline, and every attempt must be the same request
+// (the provider refuses a reused Idempotency-Key with a different body).
+describe('fetchResendWithRetry with its own attempt timeout and a deadline', () => {
+  it('cuts each attempt to the time left and posts the same body again', async () => {
+    const timeouts = vi.spyOn(AbortSignal, 'timeout')
+    const fetchMock = vi.fn().mockResolvedValueOnce(resendResponse(429, '2')).mockResolvedValueOnce(resendResponse(200))
+    vi.stubGlobal('fetch', fetchMock)
+    const p = fetchResendWithRetry('https://api.resend.com/emails', { method: 'POST', body: '{"a":1}' },
+      { notAfter: Date.now() + 5_000, attemptTimeoutMs: 30_000 })
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect((await p).status).toBe(200)
+    expect(timeouts.mock.calls.map(([ms]) => ms)).toEqual([5_000, 3_000])
+    expect(fetchMock.mock.calls.map(([, init]) => (init as RequestInit).body)).toEqual(['{"a":1}', '{"a":1}'])
+    timeouts.mockRestore()
+  })
+})

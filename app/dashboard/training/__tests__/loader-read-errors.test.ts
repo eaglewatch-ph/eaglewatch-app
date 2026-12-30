@@ -9,10 +9,11 @@ type Table = { many?: unknown[]; one?: unknown }
 const h = vi.hoisted(() => ({
   session: { tables: {} as Record<string, { many?: unknown[]; one?: unknown }>, errors: [] as string[] },
   admin: { tables: {} as Record<string, { many?: unknown[]; one?: unknown }>, errors: [] as string[] },
+  adminSelects: [] as string[],
   historyError: false,
 }))
 
-function fakeClient(state: { tables: Record<string, Table>; errors: string[] }) {
+function fakeClient(state: { tables: Record<string, Table>; errors: string[] }, selects?: string[]) {
   return {
     from: (table: string) => {
       let single = false
@@ -25,7 +26,11 @@ function fakeClient(state: { tables: Record<string, Table>; errors: string[] }) 
               return Promise.resolve({ data: single ? (t.one ?? null) : (t.many ?? []), error: null }).then(res)
             }
           }
-          return (..._a: unknown[]) => { if (prop === 'maybeSingle' || prop === 'single') single = true; return chain }
+          return (...a: unknown[]) => {
+            if (prop === 'maybeSingle' || prop === 'single') single = true
+            if (prop === 'select') selects?.push(`${table}: ${a[0]}`)
+            return chain
+          }
         },
       })
       return chain
@@ -35,7 +40,7 @@ function fakeClient(state: { tables: Record<string, Table>; errors: string[] }) 
 
 vi.mock('server-only', () => ({}))
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => fakeClient(h.session) }))
-vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => fakeClient(h.admin) }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => fakeClient(h.admin, h.adminSelects) }))
 vi.mock('@/lib/auth', () => ({
   getAuthUser: async () => ({ id: 'u-1' }),
   getMyEmployeeId: async () => 'emp-1',
@@ -63,6 +68,7 @@ beforeEach(() => {
   h.session.errors = []
   h.admin.errors = []
   h.historyError = false
+  h.adminSelects.length = 0
   h.admin.tables = {
     employees: { one: { detachment_id: null } },
     training_curricula: { one: { id: 'c-1' }, many: [{ id: 'c-1' }] },
@@ -126,5 +132,44 @@ describe('training loaders reject on a read error', () => {
 
   it('an admin\'s malformed ?as= id resolves to no target', () => {
     expect(resolveTarget({ employeeId: 'e-1', isAdmin: true }, 'nope')).toEqual({ employeeId: null, preview: true })
+  })
+})
+
+// After the office unpublishes a module, the guard's own session reads no lesson, exam or module of it (#652).
+describe('records in an unpublished module', () => {
+  beforeEach(() => {
+    const at = (day: number) => `2026-09-0${day}T00:00:00Z`
+    h.session.tables = {
+      training_lesson_progress: { many: [
+        { lesson_id: 'l-1', completed_at: at(1), status: 'completed', training_lessons: null },
+        { lesson_id: 'l-2', completed_at: at(2), status: 'completed', training_lessons: null },
+      ] },
+      training_acknowledgements: { many: [{ lesson_id: 'l-2', ack_at: at(2), signature_text: 'Test Guard', training_lessons: null }] },
+      training_exam_attempts: { many: [{ exam_id: 'x-1', score_pct: 90, passed: true, submitted_at: at(3), training_exams: null }] },
+    }
+    h.admin.tables = {
+      training_lessons: { many: [
+        { id: 'l-1', title: 'Intro', type: 'text', module_id: 'm-1' },
+        { id: 'l-2', title: 'House rules', type: 'acknowledgement', module_id: 'm-1' },
+      ] },
+      training_exams: { many: [{ id: 'x-1', module_id: 'm-1' }] },
+      training_modules: { many: [{ id: 'm-1', title: 'Fire Safety' }] },
+    }
+  })
+
+  // The failures caught: finished work loses its names, a signed lesson is listed twice, an exam loses its module; and the
+  // service-role read widens to lesson content the guard may no longer open.
+  it('names each record once, reading names and types only with the service role', async () => {
+    const rows = await getGuardRecords()
+    expect(rows.map((r) => [r.kind, r.lessonTitle, r.moduleTitle])).toEqual([
+      ['exam', 'Fire Safety', 'Fire Safety'],
+      ['acknowledgement', 'House rules', 'Fire Safety'],
+      ['lesson', 'Intro', 'Fire Safety'],
+    ])
+    expect([...h.adminSelects].sort()).toEqual([
+      'training_exams: id, module_id',
+      'training_lessons: id, title, type, module_id',
+      'training_modules: id, title',
+    ])
   })
 })

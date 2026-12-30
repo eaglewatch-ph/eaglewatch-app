@@ -73,8 +73,8 @@ export type ResendBounds = {
   /** Local epoch ms. No provider attempt STARTS at or after it; a Retry-After sleep that would cross it returns the last 429
    *  instead (a failed send). Before the FIRST attempt there is no response to return, so that case throws. */
   notAfter?: number
-  /** Abort each provider fetch after this many ms (a hung connection must not outlive the lease). Default 20 s, shortened to
-   *  the time left before `notAfter` when that is tighter. */
+  /** Abort each provider fetch after this many ms (a hung connection must not outlive the lease). Default 20 s. Either one is
+   *  shortened to the time left before `notAfter` when that is tighter. */
   attemptTimeoutMs?: number
 }
 
@@ -98,7 +98,8 @@ export async function fetchResendWithRetry(
       if (response) return response
       throw new Error('Email send deadline passed before the provider call')
     }
-    const timeoutMs = attemptTimeoutMs ?? Math.max(1, Math.min(DEFAULT_ATTEMPT_TIMEOUT_MS, notAfter === undefined ? Infinity : notAfter - Date.now()))
+    // Never past `notAfter`, also for a caller's own timeout: a retry that starts just before it must not outlive the action.
+    const timeoutMs = Math.max(1, Math.min(attemptTimeoutMs ?? DEFAULT_ATTEMPT_TIMEOUT_MS, notAfter === undefined ? Infinity : notAfter - Date.now()))
     response = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) })
     if (response.status !== 429 || attempt >= MAX_ATTEMPTS) return response
     const delay = retryDelayMs(response, attempt)

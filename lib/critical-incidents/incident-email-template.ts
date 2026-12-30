@@ -78,7 +78,22 @@ function fmtPHTDate(ts: string): string {
   return new Date(ts).toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium' })
 }
 
-export interface IncidentEmailTemplateArgs {
+/** What the body shows of the incident's own files (incident-email-media.ts). */
+export interface IncidentEmailMedia {
+  /** Image sources of the photos shown: `cid:` references of the attached copies in a sent email, short-lived links in a preview. */
+  photoUrls: string[]
+  /** Photos beyond the inline limit. */
+  photosMore: number
+  /** Photos of the report that could not be put in this email; the shared report page shows them. */
+  photosMissing: number
+  /** Stored photo values that are not taken as this report's photos: the email never points to the shared page for them. */
+  photosRefused: number
+  videoCount: number
+  /** The CCTV request form: `src` is its image when one is shown inline; 'missing' when it could not be attached. */
+  cctvForm: { src: string | null } | 'missing' | null
+}
+
+export interface IncidentEmailTemplateArgs extends Partial<IncidentEmailMedia> {
   riskCategory: string
   incidentDate: string
   reportedAt?: string | null
@@ -109,11 +124,8 @@ export interface IncidentEmailTemplateArgs {
   summaryText?: string | null
   /** Authed in-app report page — the audit-trailed route for internal staff. */
   reportUrl: string
-  photoUrls?: string[]
-  /** Video attachments — linked, never embedded (no mail app plays inline video). */
-  videoUrls?: string[]
-  /** Uploaded CCTV request form, if one is on file — a photo (shown inline) or a PDF (linked). */
-  cctvFormUrl?: string | null
+  /** No client address is on this email: a reader without the share link may be sent to the app report for the files. */
+  staffOnly?: boolean
   /** CCTV toggles from the form; drive the "CCTV" section's status rows. */
   cctvRequested?: boolean | null
   cctvGivenToPolice?: boolean | null
@@ -250,8 +262,8 @@ export function mapsUrl(lat: number, lng: number): string {
  *
  * Structure: navy masthead → risk colour band → incident-type title → detail
  * table → assessment tiles (criticality / agency / guard) → 5W+H narrative
- * blocks → investigation & follow-up blocks → CCTV (status rows + the request
- * form, inline when it is a photo) → inline photos → attached videos → links
+ * blocks → investigation & follow-up blocks → CCTV (status rows + the attached
+ * request form, shown inline when it is a photo) → inline photos → videos → links
  * (public share link first when present, since the client contacts on the
  * email can't open the authed one).
  */
@@ -315,32 +327,36 @@ export function buildIncidentEmailHtml(args: IncidentEmailTemplateArgs): string 
       followUps.map((f) => followUpBlock(f.label, f.text, bandColor)).join('') +
     `</table>`
 
-  const photoUrls = args.photoUrls ?? []
-  const inlinePhotos = photoUrls.slice(0, MAX_INLINE_PHOTOS)
-  const photosHtml = inlinePhotos.length === 0 ? '' :
-    sectionHeading(`Photos (${photoUrls.length})`) +
-    `<div>` +
-    inlinePhotos.map((u) =>
-      `<a href="${escapeHtml(u)}"><img src="${escapeHtml(u)}" alt="Incident photo" width="280" style="max-width:100%;height:auto;border-radius:6px;border:1px solid #e5e7eb;margin:0 8px 8px 0" /></a>`
-    ).join('') +
-    `</div>` +
-    (photoUrls.length > MAX_INLINE_PHOTOS
-      ? `<p style="margin:4px 0 0;font-size:13px;color:#6b7280">+${photoUrls.length - MAX_INLINE_PHOTOS} more photo(s) in the full report.</p>`
-      : '')
+  // Where a reader goes for the incident's files: the share page, else (staff only) the app report. A client without a share link
+  // is never sent to a page that needs a sign-in, and no file is ever linked at its storage address.
+  const filesPage = args.shareUrl ?? (args.staffOnly ? args.reportUrl : null)
+  const filesPageLabel = args.shareUrl ? 'on the shared report page' : 'in the full report'
+  const textLink = (href: string, label: string) =>
+    `<a href="${escapeHtml(href)}" style="color:${BRAND_NAVY};font-size:13px">${escapeHtml(label)} &rarr;</a>`
+  /** A muted line about files that are not in this email, with the way to them: `page`, else whom to ask. */
+  const elsewhere = (text: string, page = filesPage, pageLabel = filesPageLabel) =>
+    `<p style="margin:4px 0 0;font-size:13px;color:#6b7280">${escapeHtml(text)}` +
+    (page ? `. ${textLink(page, `View them ${pageLabel}`)}` : ' — please ask your Eagle Watch contact.') +
+    `</p>`
+  /** An inline image, opening `page` when there is one (by default the files page). */
+  const image = (src: string, alt: string, style: string, page = filesPage) => {
+    const img = `<img src="${escapeHtml(src)}" alt="${alt}" width="280" style="max-width:100%;height:auto;border-radius:6px;border:1px solid #e5e7eb;${style}" />`
+    return page ? `<a href="${escapeHtml(page)}">${img}</a>` : img
+  }
 
-  // CCTV — the two toggles as status rows plus the request form itself. A
-  // photographed form is shown inline under its own label (the reader should
-  // not have to click to see it); a PDF upload is a labelled link.
-  const cctvUrl = args.cctvFormUrl?.trim() || null
-  const showCctv = cctvUrl !== null || args.cctvRequested === true
+  // CCTV — the two toggles as status rows plus the request form itself, which travels as an attachment (an image form is also
+  // shown under its own label). The share page does not show the form, so neither its picture nor a missing one is linked to it.
+  const cctvForm = args.cctvForm ?? null
+  const showCctv = cctvForm !== null || args.cctvRequested === true
   const yesNo = (v: boolean | null | undefined) => (v ? 'Yes' : 'No')
-  const cctvFormHtml = !cctvUrl ? '' :
+  const formNote = (text: string) => `<p style="margin:4px 0 0;font-size:12px;color:#6b7280">${text}</p>`
+  const cctvFormHtml = cctvForm === null ? '' :
     `<div style="margin:10px 0 0">` +
       `<div style="font-size:12px;font-weight:700;letter-spacing:0.4px;text-transform:uppercase;color:${BRAND_NAVY};margin:0 0 6px">CCTV request form</div>` +
-      (isImageUrl(cctvUrl)
-        ? `<a href="${escapeHtml(cctvUrl)}"><img src="${escapeHtml(cctvUrl)}" alt="CCTV request form" width="280" style="max-width:100%;height:auto;border-radius:6px;border:1px solid #e5e7eb;display:block" /></a>` +
-          `<p style="margin:4px 0 0;font-size:12px;color:#6b7280">Tap the image to open it full size.</p>`
-        : `<a href="${escapeHtml(cctvUrl)}" style="color:${BRAND_NAVY};font-size:13px;font-weight:600">Open the CCTV request form (PDF) &rarr;</a>`) +
+      (cctvForm === 'missing'
+        ? formNote('The CCTV request form could not be attached. Please ask your Eagle Watch contact for it.')
+        : (cctvForm.src ? image(cctvForm.src, 'CCTV request form', 'display:block', args.shareUrl ? null : filesPage) : '') +
+          formNote('The CCTV request form is attached to this email.')) +
     `</div>`
   const cctvHtml = !showCctv ? '' :
     sectionHeading('CCTV') +
@@ -350,16 +366,31 @@ export function buildIncidentEmailHtml(args: IncidentEmailTemplateArgs): string 
     `</table>` +
     cctvFormHtml
 
-  // Attached files — videos. Linked rather than embedded: no mail client
-  // plays inline video.
-  const videoUrls = args.videoUrls ?? []
-  const fileLinks: string[] = videoUrls.map((u, i) => ({ href: u, label: videoUrls.length > 1 ? `Video ${i + 1}` : 'Video' }))
-  .map(({ href, label }) =>
-    `<li style="margin:0 0 6px"><a href="${escapeHtml(href)}" style="color:${BRAND_NAVY};font-size:13px">${escapeHtml(label)} &rarr;</a></li>`
-  )
-  const filesHtml = fileLinks.length === 0 ? '' :
-    sectionHeading('Attached files') +
-    `<ul style="margin:0;padding-left:18px">${fileLinks.join('')}</ul>`
+  // Videos are never attached or embedded (too large, and no mail client plays them inline): they are on the files page.
+  const videoCount = args.videoCount ?? 0
+  const videosHtml = videoCount === 0 ? '' :
+    sectionHeading('Videos') +
+    (filesPage
+      ? `<ul style="margin:0;padding-left:18px">` +
+        Array.from({ length: videoCount }, (_, i) =>
+          `<li style="margin:0 0 6px">${textLink(filesPage, videoCount > 1 ? `Video ${i + 1}` : 'Video')}</li>`).join('') +
+        `</ul>`
+      : elsewhere(`${videoCount} video(s) on file`))
+
+  const photoUrls = args.photoUrls ?? []
+  const inlinePhotos = photoUrls.slice(0, MAX_INLINE_PHOTOS)
+  const morePhotos = photoUrls.length - inlinePhotos.length + (args.photosMore ?? 0)
+  const missingPhotos = args.photosMissing ?? 0
+  const refusedPhotos = args.photosRefused ?? 0
+  const photoTotal = inlinePhotos.length + morePhotos + missingPhotos + refusedPhotos
+  const photosHtml = photoTotal === 0 ? '' :
+    sectionHeading(`Photos (${photoTotal})`) +
+    (inlinePhotos.length === 0 ? '' : `<div>${inlinePhotos.map((u) => image(u, 'Incident photo', 'margin:0 8px 8px 0')).join('')}</div>`) +
+    (morePhotos > 0 ? elsewhere(`+${morePhotos} more photo(s)`) : '') +
+    (missingPhotos > 0 ? elsewhere(`${missingPhotos} photo(s) could not be attached`) : '') +
+    (refusedPhotos > 0
+      ? elsewhere(`${refusedPhotos} photo(s) could not be included`, args.staffOnly ? args.reportUrl : null, 'in the full report')
+      : '')
 
   const shareHtml = !args.shareUrl ? '' :
     button(args.shareUrl, 'View the incident report →', bandColor) +
@@ -413,7 +444,7 @@ export function buildIncidentEmailHtml(args: IncidentEmailTemplateArgs): string 
       followUpHtml +
       cctvHtml +
       photosHtml +
-      filesHtml +
+      videosHtml +
       sectionHeading('Full report') +
       shareHtml +
       `<p style="margin:0;font-size:13px"><a href="${escapeHtml(args.reportUrl)}" style="color:${BRAND_NAVY}">View full report in Eagle Watch &rarr;</a>` +

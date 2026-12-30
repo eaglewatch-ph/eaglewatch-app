@@ -1,11 +1,15 @@
 // The bulk invite send writes a typed-in address to the profile after the invite has gone out.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
-const { saved, onFile, send, gateResult } = vi.hoisted(() => ({ saved: vi.fn(), onFile: vi.fn(), send: vi.fn(), gateResult: vi.fn() }))
+const { saved, onFile, send, gateResult, fresh, freshInvites } = vi.hoisted(() => ({
+  saved: vi.fn(), onFile: vi.fn(), send: vi.fn(), gateResult: vi.fn(), fresh: vi.fn(), freshInvites: vi.fn(),
+}))
 vi.mock('@/lib/admin-rbac/require', () => ({ requireSectionEdit: gateResult }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ auth: { getUser: async () => ({ data: { user: { id: 'u1' } } }) } }) }))
 vi.mock('@/lib/supabase/admin', () => ({
-  createAdminClient: () => ({ from: () => ({ select: () => ({ in: onFile }) }) }),
+  createAdminClient: () => ({ from: (table: string) => ({
+    select: () => (table === 'training_invites' ? { eq: freshInvites } : { in: onFile, eq: () => personQuery() }),
+  }) }),
   createAdminClientAs: () => ({ from: () => ({ update: () => ({ eq: saved }) }) }),
 }))
 vi.mock('@/lib/rate-limit/wrap', () => ({ gate: async () => ({ allowed: true }), rateLimitError: vi.fn() }))
@@ -14,12 +18,28 @@ vi.mock('@/lib/training/bulk-invite-candidates', () => ({ getBulkInviteCandidate
 
 import { sendBulkTrainingInvites } from '../bulk-invite-actions'
 
+/** The fresh read of one person, applying the list's status and type filters as the database would. */
+function personQuery() {
+  let reply = fresh()
+  const drop = () => { reply = { ...reply, data: null } }
+  const q = {
+    not: (column: string, _op: string, list: string) => { if (list.slice(1, -1).split(',').includes(reply.data?.[column])) drop(); return q },
+    neq: (column: string, value: string) => { if (reply.data?.[column] === value) drop(); return q },
+    maybeSingle: async () => reply,
+  }
+  return q
+}
+const listed = { status: 'on_duty', employee_type: 'guard', is_placeholder: false, user_id: null, linked_user_ids: null }
+const found = (over: Record<string, unknown> = {}) => ({ data: { ...listed, ...over }, error: null, status: 200 })
+
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
   saved.mockReset()
   send.mockReset().mockResolvedValue({ ok: true })
   gateResult.mockReset().mockResolvedValue({ ok: true, access: { isAdmin: true } })
   onFile.mockResolvedValue({ data: [{ id: 'g1', email: 'old@example.test' }], error: null })
+  fresh.mockReset().mockReturnValue(found())
+  freshInvites.mockReset().mockResolvedValue({ data: [], error: null, status: 200 })
 })
 afterEach(() => { vi.restoreAllMocks() })
 
@@ -121,6 +141,15 @@ describe('sendBulkTrainingInvites: a target that already has a login', () => {
   })
 })
 
+describe('sendBulkTrainingInvites: a send nobody can vouch for', () => {
+  // The failure caught: the unknown-outcome marker is dropped here and both screens go back to saying "Failed".
+  it('passes the unknown outcome on to the screen', async () => {
+    send.mockResolvedValue({ ok: false, error: 'This operation was aborted', indeterminate: true })
+    const r = await sendBulkTrainingInvites([{ employeeId: 'g1', email: 'old@example.test', guardName: 'Sample Guard' }])
+    expect(r).toMatchObject({ ok: true, results: [{ ok: false, indeterminate: true }] })
+  })
+})
+
 describe('sendBulkTrainingInvites: who may send', () => {
   const target = [{ employeeId: 'g1', email: 'old@example.test', guardName: 'Sample Guard' }]
 
@@ -134,5 +163,79 @@ describe('sendBulkTrainingInvites: who may send', () => {
     expect(r.ok).toBe(false)
     expect(send).not.toHaveBeenCalled()
     expect(gateResult).toHaveBeenCalledWith('training')
+  })
+})
+
+describe('sendBulkTrainingInvites: sent from the no-login list, each person is checked again', () => {
+  const target = [{ employeeId: 'g1', email: 'old@example.test', guardName: 'Sample Guard' }]
+  const fromList = (includeDiscipline = false) => sendBulkTrainingInvites(target, { rules: 'no-login', includeDiscipline })
+  const invite = (expires_at: string) => ({ data: [{ consumed_at: null, expires_at }], error: null, status: 200 })
+  const refused = (error: string) => ({ ok: true, results: [{ employeeId: 'g1', email: 'old@example.test', ok: false, error }] })
+
+  // The failure caught: someone else invited, offboarded, suspended or moved this person after the page loaded, and they are e-mailed anyway.
+  it.each([
+    ['was invited meanwhile', () => freshInvites.mockResolvedValue(invite('2999-01-01T00:00:00Z')), 'Already invited, so nothing was sent.'],
+    ['left meanwhile', () => fresh.mockReturnValue(found({ status: 'resigned' })), 'This person is no longer on the no-login list, so nothing was sent.'],
+    ['moved to the office meanwhile', () => fresh.mockReturnValue(found({ employee_type: 'office' })), 'This person is no longer on the no-login list, so nothing was sent.'],
+    ['was suspended meanwhile', () => fresh.mockReturnValue(found({ status: 'suspended' })), 'On a discipline or AWOL status, so nothing was sent.'],
+    ['became a supervisor meanwhile', () => fresh.mockReturnValue(found({ employee_type: 'supervisor' })), 'Link in Manage Users after they sign up'],
+    ['is now a placeholder record', () => fresh.mockReturnValue(found({ is_placeholder: true })), 'Placeholder record, cannot be invited'],
+    ['got a login since the batch started', () => fresh.mockReturnValue(found({ user_id: 'login-1' })), 'This person already has a login now.'],
+  ])('does not send to someone who %s', async (_what, arrange, reason) => {
+    arrange()
+    expect(await fromList()).toEqual(refused(reason))
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  // The failure caught: an address corrected while the batch is sending, and the invite goes to the old one anyway.
+  it.each([
+    ['the address the list showed', 'old@example.test'],
+    ['a typed address', 'typed@example.test'],
+  ])('does not send to %s when the address on file changed since the batch read', async (_what, email) => {
+    fresh.mockReturnValue(found({ email: 'corrected@example.test' }))
+    const r = await sendBulkTrainingInvites([{ ...target[0], email, expectedEmail: 'old@example.test' }], { rules: 'no-login', includeDiscipline: false })
+    expect(r).toMatchObject({ ok: true, results: [{ ok: false, error: 'Their e-mail on file changed after this list loaded, so nothing was sent. Check it and send again.' }] })
+    expect(send).not.toHaveBeenCalled()
+    expect(saved).not.toHaveBeenCalled()
+  })
+
+  // The failure caught: the second check compares with the address being sent to, so every typed address is refused.
+  it('sends to a typed address while the address on file is still the one the list showed', async () => {
+    saved.mockReturnValue({ eq: () => ({ select: async () => ({ data: [{ id: 'g1' }], error: null }) }) })
+    fresh.mockReturnValue(found({ email: ' Old@Example.test ' }))
+    const r = await sendBulkTrainingInvites([{ ...target[0], email: 'typed@example.test', expectedEmail: 'old@example.test' }], { rules: 'no-login', includeDiscipline: false })
+    expect(r).toEqual({ ok: true, results: [{ employeeId: 'g1', email: 'typed@example.test', ok: true }] })
+  })
+
+  // The failure caught: a person the admin deliberately included is refused by the second check.
+  it('sends to a suspended person the admin chose to include', async () => {
+    fresh.mockReturnValue(found({ status: 'suspended' }))
+    expect(await fromList(true)).toMatchObject({ results: [{ ok: true }] })
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  // The failure caught: the row of a send that definitely failed (expired at once) reads as "already invited" and blocks the retry.
+  it('sends again when the earlier invite was expired by a failed send', async () => {
+    freshInvites.mockResolvedValue(invite(new Date(Date.now() - 1000).toISOString()))
+    expect(await fromList()).toMatchObject({ results: [{ ok: true }] })
+  })
+
+  // The failure caught: a lost read reads as "never invited, still here" and the person is e-mailed unchecked.
+  it.each([
+    ['the person read errors', () => fresh.mockReturnValue({ data: null, error: { message: 'timeout' }, status: 500 })],
+    ['the person read gets no reply', () => fresh.mockReturnValue({ data: null, error: null, status: 0 })],
+    ['the invite read errors', () => freshInvites.mockResolvedValue({ data: null, error: { message: 'timeout' }, status: 500 })],
+    ['the invite read gets no reply', () => freshInvites.mockResolvedValue({ data: null, error: null, status: 0 })],
+  ])('does not send when %s', async (_what, arrange) => {
+    arrange()
+    expect(await fromList()).toEqual(refused('Could not check this person, so nothing was sent. Please try again.'))
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  // The failure caught: the training pop-up, which states no rules, starts being filtered by the no-login list's.
+  it('leaves a send that states no rules as it was', async () => {
+    fresh.mockReturnValue(found({ status: 'suspended', employee_type: 'sa' }))
+    freshInvites.mockResolvedValue(invite('2999-01-01T00:00:00Z'))
+    expect(await sendBulkTrainingInvites(target)).toMatchObject({ results: [{ ok: true }] })
   })
 })

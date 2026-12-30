@@ -23,6 +23,7 @@ import TableToolbar from './TableToolbar'
 import TablePager from './TablePager'
 import { pageOfRow } from './focus-row'
 import { useLinkedRows } from './LinkedRows'
+import LinkQueue, { type QueueItem } from './LinkQueue'
 import { linkReason, type LinkReason } from './match-compare'
 import TableShell, { TH, TD, MOBILE_CARD, PIN_HEAD, PIN_CELL, PIN_BG } from './TableShell'
 
@@ -598,6 +599,15 @@ export default function UsersSection({
   // The Pending table gets a Possible match column only when the page looked names up.
   const showNameMatchCol = !claimedGroup && !!matchByName
 
+  // "Link one by one": the plain cases among the sign-ups as filtered and sorted here, all pages. A name-only match, office staff, a code
+  // several employees share or an employee who has left needs an individual look. The server refuses the same again.
+  const queueItems: QueueItem[] = claimedGroup ? filteredSorted.flatMap((r) => {
+    const p = r.profile
+    const m = lookupMatch(matchByGuardCode, r.displayGuardCode)
+    if (!m || m.code_shared || isPermanentOutStatus(m.status) || r.linked || p.status !== 'pending' || !p.profile_form_submitted_at || p.office_staff_claim) return []
+    return [{ userId: p.id, email: p.email, code: (r.displayGuardCode ?? '').trim(), employeeId: m.id, submittedAt: p.profile_form_submitted_at }]
+  }) : []
+
   // Employee status + Detachment columns show the linked employee's values. Unlinked (claimedGroup) never has
   // them: the suggested employee's status/detachment sit under the Possible match cell instead. A section with
   // no linked row would show "—" on every row: hide them.
@@ -737,6 +747,8 @@ export default function UsersSection({
         </button>
         </>}
       />
+
+      {claimedGroup && <LinkQueue items={queueItems} />}
 
       {nextStep && <p className="order-last mt-2 text-xs text-gray-500 md:order-none md:mt-0 md:mb-2">{nextStep}</p>}
 

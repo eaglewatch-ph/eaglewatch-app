@@ -3,16 +3,10 @@
 import { requireAdmin } from '@/lib/auth'
 import { getAdminAccess, canViewSection } from '@/lib/admin-rbac/access'
 import { gate, rateLimitError } from '@/lib/rate-limit/wrap'
-import { loadSupervisorsTabData, type SupervisorsTabData } from './data'
+import { loadSupervisorsTabData, loadNewDetachmentSupervisorOptions, type SupervisorsTabData, type NewDetachmentSupervisors } from './data'
 
-/**
- * Read-only fetch for the Supervisors tab, called by the tab panel the first
- * time the user opens it (and again after any change that revalidates the
- * page). Gated the way the rest of this page's read path is: admin tier, then
- * the classification's VIEW axis on `clients` — the section the calling page
- * lives under.
- */
-export async function loadSupervisorsTab(detachmentId: string): Promise<SupervisorsTabData> {
+/** The read gate both loads share. Not exported: an export of a 'use server' file is an endpoint. */
+async function gateSupervisorsRead(detachmentId?: string): Promise<void> {
   await requireAdmin()
   const access = await getAdminAccess()
   if (!access || !canViewSection(access, 'clients')) {
@@ -31,5 +25,22 @@ export async function loadSupervisorsTab(detachmentId: string): Promise<Supervis
   if (!limit.allowed) {
     throw new Error(rateLimitError(limit, 'default_server_action').message)
   }
+}
+
+/** The picker list for "Add Detachment" (no saved detachment yet), gated like the tab's own load. */
+export async function loadNewDetachmentSupervisors(): Promise<NewDetachmentSupervisors> {
+  await gateSupervisorsRead()
+  return loadNewDetachmentSupervisorOptions()
+}
+
+/**
+ * Read-only fetch for the Supervisors tab, called by the tab panel the first
+ * time the user opens it (and again after any change that revalidates the
+ * page). Gated the way the rest of this page's read path is: admin tier, then
+ * the classification's VIEW axis on `clients` — the section the calling page
+ * lives under.
+ */
+export async function loadSupervisorsTab(detachmentId: string): Promise<SupervisorsTabData> {
+  await gateSupervisorsRead(detachmentId)
   return loadSupervisorsTabData(detachmentId)
 }

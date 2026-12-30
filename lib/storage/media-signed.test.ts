@@ -20,7 +20,7 @@ const GUARD = '11111111-1111-4111-8111-111111111111'
 const OTHER_GUARD = '22222222-2222-4222-8222-222222222222'
 const ADMIN = '33333333-3333-4333-8333-333333333333'
 const GONE_ADMIN = '44444444-4444-4444-8444-444444444444'
-const PUBLIC = 'https://demo.supabase.co/storage/v1/object/public/photos/uir/x/a.jpg'
+const PUBLIC = `https://demo.supabase.co/storage/v1/object/public/photos/uir/${GUARD}/a.jpg`
 
 beforeEach(() => {
   signed.length = 0
@@ -48,15 +48,15 @@ describe('signSharedMedia', () => {
         `/media/photos/uir/${GUARD}/own.jpg?x=1`,
         PUBLIC,
         'https://example.test/x.png',
-        'uir/x/bare.jpg',
+        `uir/${GUARD}/bare.jpg`,
       ],
       bucket: 'photos', allowedFolders: ['uir'], ownerId: GUARD, staffUploaderAllowed: false,
     })
     expect(out).toEqual([
       `https://signed.example.test/photos/uir/${GUARD}/own.jpg`, null, null, null, null, null,
-      PUBLIC, 'https://example.test/x.png', 'https://demo.supabase.co/storage/v1/object/public/photos/uir/x/bare.jpg',
+      `https://signed.example.test/photos/uir/${GUARD}/a.jpg`, 'https://example.test/x.png', `https://signed.example.test/photos/uir/${GUARD}/bare.jpg`,
     ])
-    expect(signed).toEqual([`photos/uir/${GUARD}/own.jpg`])
+    expect(signed).toEqual([`photos/uir/${GUARD}/own.jpg`, `photos/uir/${GUARD}/a.jpg`, `photos/uir/${GUARD}/bare.jpg`])
     expect(console.warn).toHaveBeenCalledWith('[media] left stored files out of a shared report', { kind: 'photos', count: 5 })
   })
 
@@ -77,5 +77,23 @@ describe('signSharedMedia', () => {
       `https://signed.example.test/photos/incidents/${GONE_ADMIN}/departed.jpg`,
     ])
     expect(signed).toEqual([`photos/incidents/${ADMIN}/replaced.jpg`, `photos/incidents/${GONE_ADMIN}/departed.jpg`])
+  })
+
+  // Failure caught: the rule applies to the app's own link only, so another person's file stored as a public link or a bare name is
+  // still shown on the public share page.
+  it('leaves out a public link and a bare name outside the rule, as it does the app link', async () => {
+    const out = await signSharedMedia({
+      values: [
+        `https://demo.supabase.co/storage/v1/object/public/photos/uir/${OTHER_GUARD}/foreign.jpg`,
+        `uir/${OTHER_GUARD}/foreign-bare.jpg`,
+        `https://demo.supabase.co/storage/v1/object/public/photos/incidents/cctv/${GUARD}/form.jpg`,
+        `https://demo.supabase.co/storage/v1/object/public/videos/uir/${GUARD}/other-bucket.jpg`,
+        'uir/x/no-uploader.jpg',
+      ],
+      bucket: 'photos', allowedFolders: ['uir'], ownerId: GUARD, staffUploaderAllowed: false,
+    })
+    expect(out).toEqual([null, null, null, null, null])
+    expect(signed).toEqual([])
+    expect(console.warn).toHaveBeenCalledWith('[media] left stored files out of a shared report', { kind: 'photos', count: 5 })
   })
 })

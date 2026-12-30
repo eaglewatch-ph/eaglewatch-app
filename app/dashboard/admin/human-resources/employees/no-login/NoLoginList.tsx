@@ -151,7 +151,7 @@ export function NoLoginList({
       if (stopRef.current) break
       let r: Awaited<ReturnType<typeof sendBulkTrainingInvites>>
       try {
-        r = await sendBulkTrainingInvites(batch)
+        r = await sendBulkTrainingInvites(batch, { rules: 'no-login', includeDiscipline })
       } catch (e) {
         if (isNextRedirect(e)) { runningRef.current = false; return }
         addBreadcrumbLazy('action.rejected', 'employees:no-login-invite')
@@ -165,7 +165,7 @@ export function NoLoginList({
       const names = new Map(batch.map((t) => [t.employeeId, t.guardName]))
       out.push(...r.results.map((x): Result => ({
         employeeId: x.employeeId, name: names.get(x.employeeId) ?? '', email: x.email,
-        outcome: x.ok ? 'sent' : 'failed', detail: x.error ?? x.note,
+        outcome: x.ok ? 'sent' : x.indeterminate ? 'not confirmed' : 'failed', detail: x.error ?? x.note,
       })))
       setProgress({ done: out.length, total: targets.length })
     }

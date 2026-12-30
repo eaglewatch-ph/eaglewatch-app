@@ -72,7 +72,9 @@ describe('sendTrainingInviteEmail — the e-mail did not go', () => {
   ])('expires only its own row when the send is %s', async (_what, reply) => {
     vi.stubEnv('NODE_ENV', 'production')
     sendEmail.mockResolvedValueOnce(reply)
-    expect(await sendTrainingInviteEmail(opts)).toMatchObject({ ok: false, error: reply.error })
+    const r = await sendTrainingInviteEmail(opts)
+    expect(r).toMatchObject({ ok: false, error: reply.error })
+    expect(r.indeterminate).toBeFalsy()
     const [patch, column, value] = expired.mock.calls[0]
     expect([column, value]).toEqual(['token_hash', inserted.mock.calls[0][0].token_hash])
     expect(Date.parse((patch as { expires_at: string }).expires_at)).toBeLessThanOrEqual(Date.now())
@@ -85,7 +87,8 @@ describe('sendTrainingInviteEmail — the e-mail did not go', () => {
   ])('keeps the link when nobody knows whether the e-mail went (%s)', async (error) => {
     vi.stubEnv('NODE_ENV', 'production')
     sendEmail.mockResolvedValueOnce({ ok: false, error })
-    expect((await sendTrainingInviteEmail(opts)).ok).toBe(false)
+    // Marked unknown, so the screens do not call it "Failed" (#634).
+    expect(await sendTrainingInviteEmail(opts)).toMatchObject({ ok: false, indeterminate: true })
     expect(expired).not.toHaveBeenCalled()
   })
 })

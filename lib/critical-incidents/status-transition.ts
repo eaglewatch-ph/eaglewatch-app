@@ -33,6 +33,24 @@ export function ciEmailSendNotAfter(claimStartedMs: number): number {
   return claimStartedMs + CI_EMAIL_SEND_LEASE_MS - CI_EMAIL_SEND_DEADLINE_MARGIN_MS
 }
 
+/** The time limit of an action that sends incident emails: every page one can be sent from exports this as its `maxDuration`
+ *  (a literal there, as Next requires; a unit test pins them to it). */
+export const CI_EMAIL_ACTION_MAX_SECONDS = 300
+/** The end of such an action is kept free of provider attempts: record the outcome, release the claim, answer. */
+export const CI_EMAIL_ACTION_RESERVE_MS = 25_000
+/** One row of a bulk send at its worst: files 20 s + provider 30 s + bookkeeping. */
+export const CI_BULK_EMAIL_ROW_WORST_CASE_MS = 75_000
+
+/** Local time after which no provider attempt of the action that started at `actionStartedMs` may still be running. */
+export function ciEmailActionNotAfter(actionStartedMs: number): number {
+  return actionStartedMs + CI_EMAIL_ACTION_MAX_SECONDS * 1000 - CI_EMAIL_ACTION_RESERVE_MS
+}
+
+/** Whether a bulk send may still claim its next row. */
+export function hasTimeForBulkEmailRow(actionStartedMs: number, nowMs: number): boolean {
+  return actionStartedMs + CI_EMAIL_ACTION_MAX_SECONDS * 1000 - nowMs >= CI_BULK_EMAIL_ROW_WORST_CASE_MS
+}
+
 /** What ci_claim_email_send answers. Only `won` carries a token. */
 export type CiClaimOutcome = 'won' | 'in_flight' | 'changed' | 'gone' | 'denied'
 
@@ -144,7 +162,8 @@ export function buildCiReviewRollbackPatch(prior: CiReviewSnapshot): CiStatusPat
 }
 
 /** Every selected id lands in exactly ONE bucket, so
- *  processed + skipped + failed + (skippedNoRecipients ?? 0) + (skippedInFlight ?? 0) + (rollbackFailed ?? 0) + (sendUnconfirmed ?? 0) = unique ids.
+ *  processed + skipped + failed + (skippedNoRecipients ?? 0) + (skippedInFlight ?? 0) + (rollbackFailed ?? 0) + (sendUnconfirmed ?? 0)
+ *  + (notStarted?.length ?? 0) = unique ids.
  *  rollbackFailed is its OWN bucket, not a subset of failed: a review send that
  *  failed AND whose rollback did not apply, so the row may be stranded in
  *  email_sent with no email (failed counts only the sends that were cleanly
@@ -159,6 +178,8 @@ export type CiBulkCounts = {
   /** Review and resend: sends whose provider request timed out (CI_EMAIL_SEND_INDETERMINATE): the email may have gone out, so the row is
    *  NOT rolled back and NOT in failedIds (a retry would risk a second email). */
   sendUnconfirmed?: number
+  /** Review and resend: ids of the rows not reached before the action's time ran out. Nothing was written on them; they stay ticked. */
+  notStarted?: string[]
   /** Ids of the rows counted in failed + rollbackFailed (never skipped rows): the list keeps
    *  exactly these ticked after a run so the admin can retry them. */
   failedIds?: string[]

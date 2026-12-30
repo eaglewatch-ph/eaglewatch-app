@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, act } from '@testing-library/react'
 
-vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }) }))
+const router = vi.hoisted(() => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }))
+vi.mock('next/navigation', () => ({ useRouter: () => router }))
 vi.mock('../UserActions', () => ({ default: () => null }))
 // Renders the match it receives, so a test can tell a blank cell or a wrong-row match from the right one.
 // A test that needs the real cell (the ✓ / ≠ marks) sets `realMatch.on`.
@@ -20,6 +21,8 @@ vi.mock('../BulkActionBar', () => ({ default: (p: typeof bulkProps) => { bulkPro
 
 import UsersSection, { type Row } from '../UsersSection'
 import MultipleLoginsSection from '../MultipleLoginsSection'
+import UsersTabs from '../UsersTabs'
+import GlobalUserSearch from '../GlobalUserSearch'
 import type { Profile } from '@/types/auth'
 
 const mkRow = (n: number): Row => ({
@@ -385,5 +388,48 @@ describe('Unlinked office-staff name hint', () => {
   it('says the name check is unavailable when the lookup failed', () => {
     unlinked({ matchByName: {}, nameMatchesUnavailable: true, rows: [{ ...officeRow(), displayFirst: 'Juan', displayLast: 'Dela Cruz' }] })
     expect(document.body.textContent).toContain('Name check unavailable')
+  })
+})
+
+// The Active accounts panel is read only for ?tab=active.
+describe('the Active tab is read on demand', () => {
+  const tabs = (activeLoaded: boolean) => (
+    <UsersTabs
+      pendingLabel="Pending access" pendingCount={0} pendingCaption="" pendingSections={[]} pendingPanel={null}
+      activeLabel="Active accounts" activeCount={3} activeCaption="" activeSections={[]} activePanel={null} activeLoaded={activeLoaded}
+      anchorTab={{ 'unlinked-accounts': 'pending', 'linked-accounts': 'active', 'multiple-logins': 'active' }}
+    />
+  )
+  beforeEach(() => { router.replace.mockClear() })
+  afterEach(() => { window.history.replaceState(null, '', '/') })
+
+  // Failure caught: a bookmarked or in-app '#multiple-logins' link (the server never sees a hash) landing on "Pending access", or on an empty tab.
+  it.each(['#multiple-logins', '#linked-accounts/u1'])('an old %s link navigates to ?tab=active keeping the hash', (hash) => {
+    window.location.hash = hash
+    render(tabs(false))
+    expect(router.replace).toHaveBeenCalledTimes(1)
+    expect(router.replace).toHaveBeenCalledWith(`/?tab=active${hash}`, { scroll: false })
+    expect(screen.getByRole('status').textContent).toBe('Loading active accounts…')
+  })
+
+  // Failure caught: a shallow URL write on a tab switch. Next drops a repaint still on its way, so someone just linked stays missing.
+  it('leaving the Active tab navigates and drops that tab\'s hash', () => {
+    window.history.replaceState(null, '', '/?tab=active#linked-accounts/u1')
+    render(tabs(true))
+    expect(router.replace).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('tab', { name: /Pending access/ }))
+    expect(router.replace).toHaveBeenCalledTimes(1)
+    expect(router.replace).toHaveBeenCalledWith('/', { scroll: false })
+  })
+
+  // Failure caught: a search result for a linked account leading to the tab that does not hold it.
+  it('a search result on the Active tab carries tab=active, a waiting one does not', () => {
+    window.location.hash = ''
+    render(<GlobalUserSearch records={[
+      { profileId: 'u1', email: 'synthetic1@example.com', guardCode: null, name: '', bucket: 'Linked' },
+      { profileId: 'u2', email: 'synthetic2@example.com', guardCode: null, name: '', bucket: 'Unlinked' },
+    ]} />)
+    fireEvent.change(screen.getByLabelText('Search all users'), { target: { value: 'synthetic' } })
+    expect(screen.getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual(['?tab=active#linked-accounts/u1', '#unlinked-accounts/u2'])
   })
 })

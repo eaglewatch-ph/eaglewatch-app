@@ -12,9 +12,10 @@ export default async function SupervisorCriticalIncidentsPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>
 }) {
-  await requireSupervisorOrAdminPage()
+  const access = await requireSupervisorOrAdminPage()
   const params = await searchParams
-  const scoped = PORTAL_SCOPE_KEYS.some((k) => params[k])
+  // A one-site supervisor has no pickers, so there is no pick to explain.
+  const scoped = (access.isAdmin || access.detachments.length > 1) && PORTAL_SCOPE_KEYS.some((k) => params[k])
   return (
     <CriticalIncidentList
       incidentsHref={`${PORTAL_BASE}/critical-incidents`}

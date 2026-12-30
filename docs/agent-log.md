@@ -339,3 +339,4 @@ full record.
 - 2026-12-30 · #587 · Nudges that sent nothing now say so; one guard with no shift no longer hides a gap on both DMC shifts · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 647 runs (258 high)
 - 2026-12-30 · #605 · 7th-day duty: dashboard warning, phone layout, sites without relievers (#590, #591, #592) · risk high · rounds 3 · arbiter 3 (fix-verify 2, opus 2) · awaiting-owner-merge · Codex 7d: 650 runs (260 high)
 - 2026-12-30 · #628 · Payroll Periods page lists every cut-off once a third year is loaded (#624) · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 655 runs (261 high)
+- 2026-12-30 · #620 · Training Curricula page: standard look, and a list that did not load says so (EWDS H16) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 658 runs (263 high)

@@ -9,7 +9,7 @@ import Link from 'next/link'
 import { ExternalLink } from 'lucide-react'
 import { finishOriginalsImport, previewOriginals, recordOriginalsChunk, type OriginalsOutcome } from '@/lib/doc201/originals-actions'
 import { ORIGINALS_DOC_KEYS, OriginalsSheetError, readOriginalsWorkbook, type OriginalsRow, type OriginalsSheet } from '@/lib/doc201/originals-sheet'
-import { ORIGINALS_SKIP_LABELS, ORIGINALS_SKIP_REASONS, type OriginalsPlan, type OriginalsSkipped, type OriginalsToMark } from '@/lib/doc201/originals-plan'
+import { ORIGINALS_SKIP_LABELS, ORIGINALS_SKIP_REASONS, sameName, type OriginalsPlan, type OriginalsSkipped, type OriginalsToMark } from '@/lib/doc201/originals-plan'
 import type { OriginalsLastUpload } from '@/lib/doc201/originals-last-upload'
 import { DOC201_DOC_SHORT_LABELS } from '@/lib/doc201/expiry'
 import { downloadCSV, type ColumnDef } from '@/lib/dashboard/csv-export'
@@ -42,6 +42,7 @@ type Phase = 'idle' | 'reading' | 'preview' | 'saving' | 'stopped' | 'done'
 /** An item the server has answered for good; 'failed' is sent again. */
 const isFinal = (o: OriginalsOutcome | undefined) => !!o && o !== 'failed'
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+const documentsPath = (employeeId: string) => `/dashboard/admin/human-resources/employees/${employeeId}?tab=documents`
 
 const CSV_COLUMNS: ColumnDef<OriginalsSkipped>[] = [
   { label: 'Reason', field: (r) => ORIGINALS_SKIP_LABELS[r.reason] },
@@ -53,6 +54,8 @@ const CSV_COLUMNS: ColumnDef<OriginalsSkipped>[] = [
   { label: 'Sheet expiry', field: 'sheetExpiry' },
   { label: 'App expiry', field: 'appExpiry' },
   { label: 'ORIGINAL passed', field: 'passed' },
+  // Read at click time (downloadCSV), in the browser.
+  { label: 'Documents link (guard in the app)', field: (r) => (r.employeeId ? `${window.location.origin}${documentsPath(r.employeeId)}` : '') },
 ]
 
 const OUTCOME_LABELS: Record<OriginalsOutcome, string> = {
@@ -336,7 +339,7 @@ function LastUpload({ lastUpload }: { lastUpload: OriginalsLastUpload }) {
 function GuardLink({ employeeId, children }: { employeeId: string; children: React.ReactNode }) {
   return (
     <Link
-      href={`/dashboard/admin/human-resources/employees/${employeeId}?tab=documents`}
+      href={documentsPath(employeeId)}
       prefetch={false}
       target="_blank"
       rel="noopener noreferrer"
@@ -349,10 +352,10 @@ function GuardLink({ employeeId, children }: { employeeId: string; children: Rea
   )
 }
 
-/** Who the sheet row is about, linked to the app's guard under that code; both names when they differ. */
+/** Who the sheet row is about, linked to the app's guard under that code. When the names differ (a reused code on a departed guard's row too), both are shown and the link is on the app's. */
 function SkippedGuard({ s }: { s: OriginalsSkipped }) {
   const code = s.guardCode || 'No code'
-  if (s.reason === 'name_differs') {
+  if (s.reason === 'name_differs' || (s.employeeId && !sameName(s.name, s.appName))) {
     return (
       <>
         <span className="font-medium">{code}</span> · Name in the sheet: <span className="font-medium">{s.name || 'blank'}</span> · Name in the app:{' '}
@@ -414,7 +417,7 @@ function SkippedList({ skipped }: { skipped: OriginalsSkipped[] }) {
             <ul className="space-y-1 pb-3">
               {rows.slice(0, SHOWN_PER_REASON).map((s, i) => (
                 <li key={i} className="break-words">
-                  <SkippedGuard s={s} /> · {DOC201_DOC_SHORT_LABELS[s.docKey]} · sheet expiry{' '}
+                  <SkippedGuard s={s} /> · sheet row {s.rowNo} · {DOC201_DOC_SHORT_LABELS[s.docKey]} · sheet expiry{' '}
                   <Day ymd={s.sheetExpiry} /> · app expiry <Day ymd={s.appExpiry} /> · passed <Day ymd={s.passed} />
                 </li>
               ))}

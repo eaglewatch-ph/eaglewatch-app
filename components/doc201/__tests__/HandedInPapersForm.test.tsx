@@ -82,4 +82,35 @@ describe('HandedInPapersForm', () => {
     expect(box('bravo_paper')).toBeTruthy()
     expect(screen.queryByRole('checkbox', { name: /alpha_paper/ })).toBeNull()
   })
+
+  // A paper with a renewal waiting and a current document: two lanes, the renewal first.
+  const lane = paper('nbi_clearance').lanes[0]
+  const renewal = { ...lane, lane: 'pending' as const, label: 'For the renewal', target: { kind: 'pending' as const, submissionId: 'sub-1' } }
+  const twoLanes = (pending = renewal): ReceivePaper => ({ ...paper('nbi_clearance'), lanes: [pending, lane] })
+
+  it('a refused paper whose document changed is not left ticked, so a retry cannot record it against the other one', async () => {
+    h.load.mockResolvedValueOnce(papers(twoLanes())).mockResolvedValue(papers(paper('nbi_clearance')))
+    h.save.mockResolvedValue({ ok: true, data: { results: [{ docKey: 'nbi_clearance', error: 'That renewal is no longer pending.' }] } })
+    render(<HandedInPapersForm today="2026-12-29" />)
+    await pick('Alpha')
+    fireEvent.click(box('nbi_clearance'))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Mark 1 paper received' })) })
+    expect(box('nbi_clearance').checked).toBe(false)
+    expect((screen.getByRole('button', { name: 'Mark received' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByRole('alert').textContent).toBe('That renewal is no longer pending.')
+  })
+
+  it('both lanes of one paper saved in turn are listed apart, each with its document', async () => {
+    h.load.mockResolvedValueOnce(papers(twoLanes())).mockResolvedValue(papers(twoLanes({ ...renewal, held: true })))
+    h.save.mockResolvedValue({ ok: true, data: { results: [{ docKey: 'nbi_clearance', error: null }] } })
+    render(<HandedInPapersForm today="2026-12-29" />)
+    await pick('Alpha')
+    fireEvent.click(box('nbi_clearance'))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Mark 1 paper received' })) })
+    fireEvent.click(screen.getByRole('radio', { name: 'For the current document' }))
+    fireEvent.click(box('nbi_clearance'))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Mark 1 paper received' })) })
+    const listed = Array.from(screen.getByRole('status').querySelectorAll('li'), (li) => li.textContent)
+    expect(listed).toEqual(['nbi_clearance · For the renewal', 'nbi_clearance · For the current document'])
+  })
 })

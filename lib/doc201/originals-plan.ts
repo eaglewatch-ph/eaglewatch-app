@@ -106,7 +106,7 @@ function twelveMonthsAfter(date: string): string {
  * name (or initial) is one of the app's given part and so is every other full given word; a sheet surname word repeated
  * there counts for nothing. Anything inconclusive is left to a person.
  */
-function sameName(sheetName: string, appName: string | null): boolean {
+export function sameName(sheetName: string, appName: string | null): boolean {
   const comma = sheetName.indexOf(',')
   const appComma = appName?.indexOf(',') ?? -1
   if (comma < 0 || appComma < 0) return false

@@ -27,8 +27,11 @@ const LOAD_REJECTED = loadFailedText("this guard's papers")
 const SAVE_REJECTED = maybeDoneText('Saving', 'saved')
 
 type Guard = { id: string; name: string; code: string | null }
-type Saved = { docKey: string; label: string }
+type Saved = { key: string; label: string }
 type Failure = { label: string; error: string }
+
+/** The document a tick is for: the lane and its submission or generation. A tick holds only while the lane shown is still that one. */
+const targetOf = (l: ReceiveLane) => `${l.lane}:${l.target.kind === 'pending' ? l.target.submissionId : l.target.expectedGeneration}`
 
 export default function HandedInPapersForm({ today }: { today: string }) {
   const safeRefresh = useSafeRefresh()
@@ -37,7 +40,8 @@ export default function HandedInPapersForm({ today }: { today: string }) {
   const [pickerKey, setPickerKey] = useState(0)
   const [papers, setPapers] = useState<ReceivePaper[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set())
+  /** docKey -> targetOf(the lane ticked). */
+  const [ticked, setTicked] = useState<ReadonlyMap<string, string>>(new Map())
   const [laneChoice, setLaneChoice] = useState<Record<string, CopyLane>>({})
   const [failures, setFailures] = useState<Record<string, Failure>>({})
   const [saved, setSaved] = useState<Saved[]>([])
@@ -76,7 +80,7 @@ export default function HandedInPapersForm({ today }: { today: string }) {
     setGuard(next)
     setPapers(null)
     setLoadError(null)
-    setTicked(new Set())
+    setTicked(new Map())
     setLaneChoice({})
     setFailures({})
     setSaved([])
@@ -86,9 +90,10 @@ export default function HandedInPapersForm({ today }: { today: string }) {
   }
 
   const laneOf = (p: ReceivePaper): ReceiveLane | null => p.lanes.find((l) => l.lane === laneChoice[p.docKey]) ?? p.lanes[0] ?? null
+  const isTicked = (docKey: string, lane: ReceiveLane | null) => !!lane && !lane.held && ticked.get(docKey) === targetOf(lane)
   const chosen = (papers ?? []).flatMap((paper) => {
     const lane = laneOf(paper)
-    return lane && !lane.held && ticked.has(paper.docKey) ? [{ paper, lane }] : []
+    return lane && isTicked(paper.docKey, lane) ? [{ paper, lane }] : []
   })
   const invalidDate = !receivedOn || receivedOn > today
 
@@ -116,12 +121,18 @@ export default function HandedInPapersForm({ today }: { today: string }) {
         if (owed) await safeRefresh()
         return
       }
-      const nameOf = (docKey: string) => chosen.find((c) => c.paper.docKey === docKey)?.paper.docLabel ?? docKey
+      const sent = (docKey: string) => chosen.find((c) => c.paper.docKey === docKey)
+      const nameOf = (docKey: string) => sent(docKey)?.paper.docLabel ?? docKey
       const done = res.data.results.filter((r) => r.error === null)
       const failed = res.data.results.filter((r) => r.error !== null)
-      setSaved((before) => [...before, ...done.map((r) => ({ docKey: r.docKey, label: nameOf(r.docKey) }))])
+      // Which document each receipt was for: both lanes of one paper can be saved in turn.
+      const added: Saved[] = done.map((r) => {
+        const lane = sent(r.docKey)?.lane
+        return { key: `${r.docKey}:${lane ? targetOf(lane) : ''}`, label: lane ? `${nameOf(r.docKey)} · ${lane.label}` : nameOf(r.docKey) }
+      })
+      setSaved((before) => [...before.filter((s) => !added.some((a) => a.key === s.key)), ...added])
       setFailures(Object.fromEntries(failed.map((r) => [r.docKey, { label: nameOf(r.docKey), error: r.error! }])))
-      setTicked(new Set(failed.map((r) => r.docKey)))
+      setTicked((before) => new Map([...before].filter(([docKey]) => failed.some((r) => r.docKey === docKey))))
       // Nothing saved means nothing was revalidated, so a refresh an earlier rejected save owed still has to run.
       if (owed && done.length === 0) void safeRefresh()
       // Saved, refused or unsure: the next save must compare against what is there now.
@@ -169,7 +180,7 @@ export default function HandedInPapersForm({ today }: { today: string }) {
                 <AlertDescription>
                   <p className="font-medium">Saved as received:</p>
                   <ul className="list-disc pl-5">
-                    {saved.map((s) => <li key={s.docKey} className="break-words">{s.label}</li>)}
+                    {saved.map((s) => <li key={s.key} className="break-words">{s.label}</li>)}
                   </ul>
                 </AlertDescription>
               </Alert>
@@ -205,13 +216,18 @@ export default function HandedInPapersForm({ today }: { today: string }) {
                             type="checkbox"
                             className="h-5 w-5 shrink-0"
                             disabled={busy || !tickable}
-                            checked={tickable && ticked.has(paper.docKey)}
-                            onChange={(e) => setTicked((before) => {
-                              const next = new Set(before)
-                              if (e.target.checked) next.add(paper.docKey)
-                              else next.delete(paper.docKey)
-                              return next
-                            })}
+                            checked={isTicked(paper.docKey, lane)}
+                            onChange={(e) => {
+                              const { checked } = e.target
+                              setTicked((before) => {
+                                const next = new Map(before)
+                                if (checked && lane) next.set(paper.docKey, targetOf(lane))
+                                else next.delete(paper.docKey)
+                                return next
+                              })
+                              // Stay on this document after a reload, even if another one is then listed first.
+                              if (checked && lane) setLaneChoice((before) => ({ ...before, [paper.docKey]: lane.lane }))
+                            }}
                           />
                           <span className="min-w-0 break-words">
                             <span className="font-medium">{paper.docLabel}</span>
@@ -232,7 +248,11 @@ export default function HandedInPapersForm({ today }: { today: string }) {
                                   className="h-4 w-4 shrink-0"
                                   disabled={busy}
                                   checked={lane?.lane === l.lane}
-                                  onChange={() => setLaneChoice((before) => ({ ...before, [paper.docKey]: l.lane }))}
+                                  onChange={() => {
+                                    // The user's own switch: a ticked paper stays ticked, now for this document.
+                                    if (isTicked(paper.docKey, lane)) setTicked((before) => new Map(before).set(paper.docKey, targetOf(l)))
+                                    setLaneChoice((before) => ({ ...before, [paper.docKey]: l.lane }))
+                                  }}
                                 />
                                 <span>{l.label}</span>
                               </label>

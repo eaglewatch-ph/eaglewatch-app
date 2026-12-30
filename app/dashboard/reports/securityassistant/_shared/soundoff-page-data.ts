@@ -935,7 +935,7 @@ export async function buildSoundoffPageData(
   // The panel lists the board's day-offs, so it agrees with the grid (a morning End of last night's duty cancels none).
   for (const [detId, { day }] of board.stores) {
     if (day.dayOffNames.length === 0) continue
-    const off = new Set(day.dayOffNames)
+    const off = new Set(day.dayOffIds)
     // detStatusMap only holds rendered (active + IDOF) detachments, so a
     // day-off filed at a terminated / no-IDOF store falls through to the
     // full-list metadata before the raw UUID.
@@ -947,7 +947,7 @@ export async function buildSoundoffPageData(
     const saName  = saLabelFor(key, groupSnapshot.rawLabelBySaKey, saNameById, 'No SA Assigned')
 
     if (!saGroupMap.has(key)) saGroupMap.set(key, { saKey: key, saName, guards: [] })
-    const detSOs = (soundoffsByDet.get(detId) ?? []).filter((so) => so.type === 'day_off' && off.has(so.employees?.full_name ?? 'Unknown'))
+    const detSOs = (soundoffsByDet.get(detId) ?? []).filter((so) => off.has(so.id))
     for (const so of detSOs) {
       const guardSOs = soundoffsByGuard.get(so.guard_id) ?? []
       const startSOs = guardSOs.filter((s) => s.type === 'start')

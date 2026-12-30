@@ -27,7 +27,7 @@ const duty = (startId: string, endId: string) => ({
 })
 const view: Det['dsShift'] = {
   status: 'completed', required: 1, have: 0, reported: 1, atEnd: 1, coveredByDay: 0, over: true, running: false, needsAction: false, at: null,
-  findings: [], duties: [duty('s1', 'e1'), duty('s2', 'e2')], dayOffNames: [],
+  findings: [], duties: [duty('s1', 'e1'), duty('s2', 'e2')], dayOffNames: [], dayOffIds: [],
 }
 const required = { total: 1, base: 1, temp: 0, actual: 1, staticCount: 0, drift: false, sourceLines: [] }
 const det: Det = {

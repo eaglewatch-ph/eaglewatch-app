@@ -268,4 +268,17 @@ describe('buildSoundoffPageData — statuses follow the shift window', () => {
     const [store] = stores(await run(viewer, D))
     expect(store.dsShift.findings).toContainEqual({ kind: 'ended_other_store', guard: 'Guard A' })
   })
+
+  it('the day-off panel lists the guard who is off, not a same-named guard who reported', async () => {
+    nowIs(`${D}T12:00`)
+    const twin = { guard_id: 'g2' }
+    const data = await run(fake(tables([
+      so('o0', 'day_off', 'DS', `${D}T05:00:00+08:00`),
+      so('o1', 'day_off', 'DS', `${D}T05:30:00+08:00`),
+      so('o2', 'day_off', 'DS', `${D}T05:45:00+08:00`, twin),
+      so('s2', 'start', 'DS', `${D}T06:55:00+08:00`, twin),
+    ], 1, 0)), D)
+    expect(data.saGroups.flatMap((g) => g.guards.map((guard) => guard.submittedAt))).toEqual([`${D}T05:30:00+08:00`])
+    expect(data.dayOffTotal).toBe(1)
+  })
 })

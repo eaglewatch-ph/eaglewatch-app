@@ -22,7 +22,7 @@ type Det = Props['saSections'][number]['groups'][number]['detachments'][number]
 const requiredZero = { total: 0, base: 0, temp: 0, actual: 0, staticCount: 0, drift: false, sourceLines: [] }
 const emptyShift: Det['dsShift'] = {
   status: 'na', required: 0, have: 0, reported: 0, atEnd: 0, coveredByDay: 0, over: false, running: false, needsAction: false, at: null,
-  findings: [], duties: [], dayOffNames: [],
+  findings: [], duties: [], dayOffNames: [], dayOffIds: [],
 }
 const det: Det = {
   id: 'd1', name: 'PS Alpha',

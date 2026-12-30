@@ -111,6 +111,8 @@ export type ShiftView = {
   findings: Finding[]
   duties: Duty[]
   dayOffNames: string[]
+  /** The day-off rows those names come from, in the same order: two guards can share a name. */
+  dayOffIds: string[]
 }
 
 export type StoreBoard = { lastNight: ShiftView | null; day: ShiftView; night: ShiftView }
@@ -355,6 +357,7 @@ type ShiftArgs = {
   dayDuties: PairedDuty[]
   dayHours: ShiftHours | null
   dayOffNames: string[]
+  dayOffIds: string[]
   /** Guards whose End here closes a Start outside the list. */
   closesElsewhere: string[]
   today: string
@@ -402,7 +405,7 @@ function shiftView(a: ShiftArgs): ShiftView {
     ...[...new Set(a.duties.filter((d) => d.endedElsewhere).map((d) => d.guardName))].map((guard): Finding => ({ kind: 'ended_other_store', guard })),
   ]
   const base = {
-    required, have, reported, atEnd, coveredByDay: 0, duties, dayOffNames: a.dayOffNames,
+    required, have, reported, atEnd, coveredByDay: 0, duties, dayOffNames: a.dayOffNames, dayOffIds: a.dayOffIds,
     over: window ? nowMs >= window.e : a.date < a.today,
   }
   const view = (status: ShiftStatus, extra: Partial<ShiftView> = {}): ShiftView => ({
@@ -571,7 +574,7 @@ export function buildShiftBoard(input: ShiftBoardInput): ShiftBoard {
 
   // A day-off counts only for a guard with no Start or End whose work date is that date: this morning's End of last night's
   // duty belongs to yesterday. A guard's latest day-off of the date says at which store.
-  const dayOffAt = new Map<string, string[]>()
+  const dayOffAt = new Map<string, BoardRow[]>()
   for (const day of [date, prev]) {
     const latest = new Map<string, BoardRow>()
     for (const row of input.rows.filter((r) => r.type === 'day_off' && phtDateOf(r.submittedAt) === day).sort((a, b) => msOf(a) - msOf(b))) {
@@ -580,7 +583,7 @@ export function buildShiftBoard(input: ShiftBoardInput): ShiftBoard {
     for (const row of latest.values()) {
       if (worked.has(`${row.guardId}|${day}`)) continue
       const key = `${row.storeId}|${day}`
-      dayOffAt.set(key, [...(dayOffAt.get(key) ?? []), row.guardName])
+      dayOffAt.set(key, [...(dayOffAt.get(key) ?? []), row])
     }
   }
 
@@ -590,6 +593,7 @@ export function buildShiftBoard(input: ShiftBoardInput): ShiftBoard {
     const build = (day: string, shift: ShiftCode, required: number, served: boolean): ShiftView => {
       const duties = dutiesAt.get(`${store.id}|${day}|${shift}`) ?? []
       const window = windowOf(day, store.hours[shift])
+      const off = dayOffAt.get(`${store.id}|${day}`) ?? []
       if (served && required > 0 && day >= addDaysPHT(today, -1)) {
         if (window) boundaries.push(window.s, window.s + GRACE_MS, window.e, window.e + LATE_END_MS)
         else for (const d of duties) if (d.start && !d.end && !d.endedElsewhere) boundaries.push(msOf(d.start) + NO_HOURS_OPEN_MS)
@@ -599,7 +603,8 @@ export function buildShiftBoard(input: ShiftBoardInput): ShiftBoard {
         hours: store.hours[shift],
         dayDuties: dutiesAt.get(`${store.id}|${day}|DS`) ?? [],
         dayHours: store.hours.DS,
-        dayOffNames: dayOffAt.get(`${store.id}|${day}`) ?? [],
+        dayOffNames: off.map((r) => r.guardName),
+        dayOffIds: off.map((r) => r.id),
         closesElsewhere: closesAt.get(`${store.id}|${day}|${shift}`) ?? [],
       })
     }

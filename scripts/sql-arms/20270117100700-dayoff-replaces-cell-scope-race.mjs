@@ -16,6 +16,7 @@
 //     snapshot older than the review -> the cell MOVES. This one IS the lock-removed control of the FOR UPDATE.
 //   B1  (#676) a hand-edited cell with no hours is still uncommitted: s1 INSERTs it; s2 files an End, waits, s1 commits -> the End completes the cell AND one `overwritten` record is written.
 //   B2  (#676) a committed cell with a Start and no hours is being hand-edited (uncommitted): s2 files a Start, waits, s1 commits -> one `overwritten` record.
+//   CONTROL B1 + B2 (the guard-day lock and FOR UPDATE removed from the Start and End branches): the same interleavings complete the cell and write NO record.
 // Nothing is timed by sleeping: every wait is "until blocked" / "until finished", bounded; a race that did not happen fails the arm.
 import { slice, id, asService, asPostgres, assert } from './lib/kit.mjs'
 
@@ -54,6 +55,11 @@ const singleUpsert = `      INSERT INTO public.dtr_entries (guard_id, store_id, 
       WHERE public.dtr_entries.status NOT IN ('leave', 'absent') AND public.dtr_entries.manually_edited_at IS NULL;
 `
 const upsertOnly = PAYLOAD.slice(0, a) + singleUpsert + PAYLOAD.slice(b + LOOP_TO.length)
+
+// CONTROL B1 + B2: the lock lines of the Start and End branches removed (the unlocked read before the upsert)
+const PRIOR_LOCK = /[ \t]*PERFORM public\.dar_claim_lock\(p_guard_id, v_work_date\);\n([ \t]*SELECT \* INTO v_prior FROM public\.dtr_entries\n[ \t]*WHERE guard_id = p_guard_id AND work_date = v_work_date)\n[ \t]*FOR UPDATE;/g
+if ((PAYLOAD.match(PRIOR_LOCK) ?? []).length !== 2) throw new Error('control: the locked read before the Start and End upserts is not in the payload')
+const noPriorLock = PAYLOAD.replace(PRIOR_LOCK, '$1;')
 
 const G = id(701), P1 = id(801), S1 = id(601), S2 = id(602)
 const DAY = '2026-07-20'
@@ -203,6 +209,20 @@ export default {
       payload: noLock,
       ...A3,
       check: check(null, S2, 'control A3: without the lock the cell must have moved to S2 / no post (the race did not happen)'),
+      expect: 'pass',
+    },
+    {
+      name: 'CONTROL B1 (lock lines removed): the same interleaving completes the hand-edited cell and writes NO record, so the race above really happened',
+      payload: noPriorLock,
+      ...B1,
+      check: historyIs(ENDED, 0, 'control B1'),
+      expect: 'pass',
+    },
+    {
+      name: 'CONTROL B2 (lock lines removed): the same interleaving replaces the Start of the hand-edited cell and writes NO record',
+      payload: noPriorLock,
+      ...B2,
+      check: historyIs(STARTED, 0, 'control B2'),
       expect: 'pass',
     },
   ],

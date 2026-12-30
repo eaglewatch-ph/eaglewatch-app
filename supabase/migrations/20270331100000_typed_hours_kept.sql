@@ -6,7 +6,8 @@
 -- The rule: manually_edited_at IS NOT NULL AND COALESCE(hours_rendered, hours_worked) IS NOT NULL.
 --
 -- WHAT CHANGES: (1) apply_soundoff_to_dtr(): the Start and End upserts refuse such a cell (judged on the locked row); completing a hand-edited cell is logged `overwritten` whatever its
--- source; a Day-Off refused by a hand-edited cell is logged. (2) dtr_log_soundoff_refusal(): for a hand-edited, non-DAR cell the log's prior hours are the typed ones.
+-- source; a Day-Off refused by a hand-edited cell is logged. The Start and End branches read the prior record under the guard-day and row locks, so a hand edit committing at the same moment is logged.
+-- (2) dtr_log_soundoff_refusal(): for a hand-edited, non-DAR cell the log's prior hours are the typed ones, and a refusal is a repeat (not logged again) only if the kept hours and status match too.
 -- Both are otherwise the bodies of 20270117100700 and 20261008190000, with the same SECURITY DEFINER, search_path and service_role-only grant.
 --
 -- PRE-CHECK on production before applying:
@@ -58,8 +59,11 @@ BEGIN
   END IF;
 
   IF p_type = 'start' THEN
+    -- #676: read the prior record under the guard-day lock, then the row lock (rederive_dtr_cell's order), so a hand insert or edit still uncommitted is seen and logged
+    PERFORM public.dar_claim_lock(p_guard_id, v_work_date);
     SELECT * INTO v_prior FROM public.dtr_entries
-     WHERE guard_id = p_guard_id AND work_date = v_work_date;
+     WHERE guard_id = p_guard_id AND work_date = v_work_date
+       FOR UPDATE;
     v_had_prior := FOUND;
 
     INSERT INTO public.dtr_entries
@@ -108,8 +112,11 @@ BEGIN
     v_prescribed := public.prescribed_hours_for_shift(p_detachment_id, v_work_date, p_shift);
     v_end_ts     := public.duty_end_for_shift(p_detachment_id, v_work_date, p_shift);
 
+    -- #676: the Start branch's locked read
+    PERFORM public.dar_claim_lock(p_guard_id, v_work_date);
     SELECT * INTO v_prior FROM public.dtr_entries
-     WHERE guard_id = p_guard_id AND work_date = v_work_date;
+     WHERE guard_id = p_guard_id AND work_date = v_work_date
+       FOR UPDATE;
     v_had_prior := FOUND;
 
     INSERT INTO public.dtr_entries
@@ -271,20 +278,23 @@ BEGIN
    WHERE guard_id = p_guard_id AND work_date = p_work_date
    FOR UPDATE;
   IF NOT FOUND THEN RETURN; END IF;
+  -- #676: on a hand-edited record the log's prior hours are the TYPED ones (local copy only, the record is not written)
+  IF v_cur.manually_edited_at IS NOT NULL AND v_cur.source IS DISTINCT FROM 'dar' THEN
+    v_cur.hours_worked := COALESCE(v_cur.hours_rendered, v_cur.hours_worked);
+  END IF;
+  -- A repeat only if what was kept is also the same: a hand edit changes the hours or status without moving updated_at
   IF EXISTS (
     SELECT 1 FROM public.dtr_source_conflicts c
      WHERE c.guard_id = v_cur.guard_id AND c.work_date = v_cur.work_date
        AND c.to_source = 'soundoff' AND c.resolution = 'kept_prior'
        AND c.prior_updated_at IS NOT DISTINCT FROM v_cur.updated_at
+       AND c.prior_hours_worked IS NOT DISTINCT FROM v_cur.hours_worked
+       AND c.prior_status     IS NOT DISTINCT FROM v_cur.status
        AND c.new_time_in      IS NOT DISTINCT FROM p_new_time_in
        AND c.new_time_out     IS NOT DISTINCT FROM p_new_time_out
        AND c.new_hours_worked IS NOT DISTINCT FROM p_new_hours
        AND c.new_status       IS NOT DISTINCT FROM p_new_status) THEN
     RETURN;
-  END IF;
-  -- #676: on a hand-edited record the log's prior hours are the TYPED ones (local copy only, the record is not written)
-  IF v_cur.manually_edited_at IS NOT NULL AND v_cur.source IS DISTINCT FROM 'dar' THEN
-    v_cur.hours_worked := COALESCE(v_cur.hours_rendered, v_cur.hours_worked);
   END IF;
   PERFORM public.dtr_record_source_conflict(
     v_cur, 'soundoff', 'kept_prior', p_new_time_in, p_new_time_out, p_new_hours, p_new_status);

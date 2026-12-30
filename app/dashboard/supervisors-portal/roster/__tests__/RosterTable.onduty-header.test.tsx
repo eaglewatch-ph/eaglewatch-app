@@ -12,7 +12,7 @@ vi.mock('../RosterSections', () => ({
 }))
 vi.mock('../ManpowerSummaryStrip', () => ({ default: () => null }))
 vi.mock('../RosterRealtime', () => ({ default: () => null }))
-vi.mock('../DetachmentBubblePicker', () => ({ default: () => null }))
+vi.mock('@/lib/use-url-params', () => ({ useUrlParams: () => ({ writeParams: vi.fn() }) }))
 vi.mock('@/app/dashboard/admin/deployment/guard-movement/forms/RequestBackToDutyForm', () => ({ default: () => null }))
 vi.mock('@/components/ui/BackToTop', () => ({ BackToTop: () => null }))
 vi.mock('@/components/admin/queue-page/GuardThumbnail', () => ({ default: () => null }))
@@ -88,5 +88,23 @@ describe('RosterTable On Duty header count (D3/D4)', () => {
     const header = screen.getByText('On Duty Guards').closest('[aria-expanded]') as HTMLElement
     expect(header).toHaveTextContent('On Duty Guards(1)')
     expect(header).not.toHaveTextContent('incoming')
+  })
+})
+
+describe('RosterTable site bubbles', () => {
+  // Failure caught: after a header pick the bubbles keep the old selection, and Confirm writes it back over the pick.
+  it('follow a new selection from the page', () => {
+    const table = (selected: string[]) => (
+      <RosterTable userId="u1"
+        detachmentId="d1" detachmentName="Det One" relieverRatio="4:1" guards={[] as never}
+        counts={{ roster: 0, onLeave: 0, absent: 0, authorizedToday: 0 }} onDutyCounts={{ onDuty: 0, incoming: 0 }} effectiveIsAdmin={false}
+        matrix={{} as never} reportDate="2026-10-07"
+        bubblePickerDetachments={[{ id: 'd1', name: 'Det One' }, { id: 'd2', name: 'Det Two' }]} bubblePickerSelected={selected}
+      />
+    )
+    const view = render(table(['d1', 'd2']))
+    view.rerender(table(['d1']))
+    expect(screen.getByRole('button', { name: 'Select all' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Confirm' })).toBeDisabled()
   })
 })

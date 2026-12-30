@@ -64,5 +64,6 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
     .map((id) => ({ id, name: detName.get(id) ?? '—', regenRequested: regenSet.has(id) }))
     .sort((a, b) => a.name.localeCompare(b.name))
 
-  return <SupervisorDdoList rows={rows} detachments={detachments} />
+  // The list keeps its site filter and page in state, so a new header pick remounts it.
+  return <SupervisorDdoList key={targetDetIds.join()} rows={rows} detachments={detachments} />
 }

@@ -71,10 +71,15 @@ const EDGE_GAP = 8
 const USEFUL_BELOW = 240
 const MIN_PANEL = 160
 
-function placePanel(trigger: HTMLElement) {
+/** `openedUp`, on a re-measure of an open panel, is the side it is on. */
+function placePanel(trigger: HTMLElement, openedUp?: boolean) {
   const r = trigger.getBoundingClientRect()
-  let top = 0
-  let bottom = window.innerHeight
+  // An on-screen keyboard can shrink only the visual viewport; its offset is in the same terms as the rect. Pinch
+  // zoom shrinks it too and would make the list tiny, so the layout viewport then.
+  const view = window.visualViewport
+  const visual = view && view.scale <= 1 ? view : null
+  let top = visual ? visual.offsetTop : 0
+  let bottom = visual ? visual.offsetTop + visual.height : window.innerHeight
   // Can what runs past the bottom limit be scrolled to? The nearest ancestor that scrolls, clips or is
   // fixed decides; with none of those the page itself scrolls.
   let reachable: boolean | undefined
@@ -95,7 +100,12 @@ function placePanel(trigger: HTMLElement) {
   const below = bottom - r.bottom - EDGE_GAP
   const above = r.top - top - EDGE_GAP
   // Nothing past the top of a box can be scrolled to, so upward never exceeds the room there.
-  const up = below < USEFUL_BELOW && above > below && (above >= MIN_PANEL || reachable === false)
+  let up = below < USEFUL_BELOW && above > below && (above >= MIN_PANEL || reachable === false)
+  if (openedUp !== undefined) {
+    // Stays on its side, or it would jump across the search box being typed in; moves only off an unusable side.
+    const [side, other] = openedUp ? [above, below] : [below, above]
+    up = side < MIN_PANEL && other >= MIN_PANEL ? !openedUp : openedUp
+  }
   const room = up ? above : reachable === false ? below : Math.max(MIN_PANEL, below)
   return { up, maxHeight: Math.max(0, room) }
 }
@@ -135,14 +145,21 @@ export default function SearchableSelect({
     function onDocClick(e: MouseEvent) {
       if (!wrapRef.current?.contains(e.target as Node)) setOpen(false)
     }
+    const view = window.visualViewport
     function onResize() {
-      if (triggerRef.current) setPlace(placePanel(triggerRef.current))
+      const trigger = triggerRef.current
+      // With a visual viewport the keyboard may fire either resize, so the side holds for both.
+      if (trigger) setPlace((now) => placePanel(trigger, view ? now?.up : undefined))
     }
     document.addEventListener('mousedown', onDocClick)
     window.addEventListener('resize', onResize)
+    view?.addEventListener('resize', onResize)
+    view?.addEventListener('scroll', onResize)
     return () => {
       document.removeEventListener('mousedown', onDocClick)
       window.removeEventListener('resize', onResize)
+      view?.removeEventListener('resize', onResize)
+      view?.removeEventListener('scroll', onResize)
     }
   }, [open])
 

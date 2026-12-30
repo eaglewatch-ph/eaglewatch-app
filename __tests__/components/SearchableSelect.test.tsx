@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
 import SearchableSelect from '@/components/SearchableSelect'
 
 afterEach(cleanup)
@@ -191,6 +191,37 @@ describe('SearchableSelect panel placement', () => {
   it('keeps a usable minimum height where the page can scroll to the rest', () => {
     openAt(320, 130) // 142px below, 122px above
     expect(panel().style.maxHeight).toBe('160px')
+  })
+
+  /** jsdom has no visual viewport: the part of the screen the on-screen keyboard leaves. */
+  function stubVisualViewport(height: number) {
+    const view = Object.assign(new EventTarget(), { height, offsetTop: 0, scale: 1 })
+    vi.stubGlobal('visualViewport', view)
+    return view
+  }
+
+  // The failures caught: the list runs on behind the keyboard (only the visual viewport shrinks), or jumps above the
+  // search box being typed in.
+  it('caps the list to what the keyboard leaves and keeps the side it opened on', () => {
+    const view = stubVisualViewport(667)
+    openAt(667, 250)
+    expect(opensUp()).toBe(false)
+    expect(panel().style.maxHeight).toBe('369px')
+    view.height = 480 // 182px below, 242px above: a fresh opening would go up
+    act(() => { view.dispatchEvent(new Event('resize')) })
+    expect(opensUp()).toBe(false)
+    expect(panel().style.maxHeight).toBe('182px')
+  })
+
+  // The failure caught: every opening leaves its listeners behind on the viewport.
+  it('stops listening to the visual viewport when it closes', () => {
+    const view = stubVisualViewport(667)
+    const added = vi.spyOn(view, 'addEventListener')
+    const removed = vi.spyOn(view, 'removeEventListener')
+    openAt(667, 250)
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' })
+    expect(added.mock.calls.map(([type]) => type)).toEqual(['resize', 'scroll'])
+    expect(removed.mock.calls).toEqual(added.mock.calls)
   })
 
   it('inside a fixed box, which nothing scrolls, never runs past the room on the side it opens', () => {

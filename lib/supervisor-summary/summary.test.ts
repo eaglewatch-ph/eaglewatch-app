@@ -105,6 +105,26 @@ describe('buildSummaries', () => {
     const [row] = buildSummaries([who()], { missed_rounds: at(['s1']), dar_today: at(['s1']) }, names, TODAY)
     expect(row.payload.sections[1].href).toBe('/dashboard/supervisors-portal/daily-reports/2027-03-08/dar?det=s1')
   })
+  // Catches: a supervisor with two sites sent to the bare /daily-reports, whose picker opens own sites only.
+  it.each([
+    ['one own and one covered site', ['s1']],
+    ['a coverer of two sites', []],
+  ])('gives each site its own dated DAR links: %s', (_name, ownSites) => {
+    const counts: SiteCounts = {
+      missed_dar: new Map([['s2', { count: 1, dates: ['2027-03-05'] }], ['s1', { count: 2, dates: ['2027-03-04', '2027-03-06'] }]]),
+      dar_today: at(['s2', 's1']),
+    }
+    const covered = ['s1', 's2'].filter((s) => !ownSites.includes(s)).map((s) => ({ site: s, from: '2027-03-01', until: '2027-03-20' }))
+    const [row] = buildSummaries([who({ sites: ['s2', 's1'], ownSites, covered })], counts, names, TODAY)
+    const dar = (date: string, det: string) => `/dashboard/supervisors-portal/daily-reports/${date}/dar?det=${det}`
+    expect(row.title).toBe('Today at your sites: 2 things to check')
+    expect(row.payload.sections.map((s) => [s.label, s.href])).toEqual([
+      ['2 missed daily reports (Mar 4, Mar 6) \u2014 Site A', dar('2027-03-06', 's1')],
+      ['1 missed daily report (Mar 5) \u2014 Site B', dar('2027-03-05', 's2')],
+      ['File today\u2019s daily report \u2014 Site A', dar(TODAY, 's1')],
+      ['File today\u2019s daily report \u2014 Site B', dar(TODAY, 's2')],
+    ])
+  })
 })
 
 describe('loadSummaryState', () => {

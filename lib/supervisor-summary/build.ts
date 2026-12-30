@@ -69,10 +69,9 @@ function hrefFor(key: SectionKey, sites: string[], ownSites: string[], latest: s
       // ?dets pins the page to the same sites the count was made over (an admin who also supervises lands on a pick prompt without it).
       return `${PORTAL}/expiring-files?tab=${key === 'files_expired' ? 'expired' : 'expiring'}&dets=${ownSites.join(',')}`
     case 'missed_dar':
-      return one && latest ? `${PORTAL}/daily-reports/${latest}/dar?det=${one}` : `${PORTAL}/daily-reports`
     case 'dar_today':
-      // The dated page honours coverage; the site's list page admits primary assignments only.
-      return one ? `${PORTAL}/daily-reports/${today}/dar?det=${one}` : `${PORTAL}/daily-reports`
+      // These lines are per site. The dated page honours coverage; the list page admits primary assignments only.
+      return `${PORTAL}/daily-reports/${latest ?? today}/dar?det=${sites[0]}`
     case 'missed_rounds':
       return `${PORTAL}/inspections${q}`
     case 'training_stuck':
@@ -85,6 +84,7 @@ function hrefFor(key: SectionKey, sites: string[], ownSites: string[], latest: s
 
 export function buildSummaries(recipients: Recipient[], counts: SiteCounts, siteNames: Map<string, string>, today: string): SummaryRow[] {
   const rows: SummaryRow[] = []
+  const nameOf = (site: string) => siteNames.get(site) ?? 'a site'
   for (const r of recipients) {
     const sections: SummarySection[] = []
     const missed = r.muted.has('missed_dar') ? new Map() : missedFor(r, counts.missed_dar)
@@ -97,15 +97,19 @@ export function buildSummaries(recipients: Recipient[], counts: SiteCounts, site
       const scope = key === 'missed_dar' ? mine : OWN_SITES_ONLY.has(key) ? r.ownSites : r.sites
       const hit = scope.filter((s) => (bySite?.get(s)?.count ?? 0) > 0)
       if (hit.length === 0) continue
-      const count = hit.reduce((n, s) => n + bySite!.get(s)!.count, 0)
-      const dates = [...new Set(hit.flatMap((s) => bySite!.get(s)!.dates ?? []))].sort()
-      let label = LABELS[key](count)
-      if (dates.length > 0) label += ` (${dates.map(shortDay).join(', ')})`
-      if (mine.length > 1) {
-        const names = hit.map((s) => siteNames.get(s) ?? 'a site').sort((a, b) => a.localeCompare(b))
-        label += ` \u2014 ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`
+      // A DAR link opens one site's report, so those two keys get a line per site, in site-name order.
+      const lines = key === 'missed_dar' || key === 'dar_today' ? [...hit].sort((a, b) => nameOf(a).localeCompare(nameOf(b))).map((s) => [s]) : [hit]
+      for (const group of lines) {
+        const count = group.reduce((n, s) => n + bySite!.get(s)!.count, 0)
+        const dates = [...new Set(group.flatMap((s) => bySite!.get(s)!.dates ?? []))].sort()
+        let label = LABELS[key](count)
+        if (dates.length > 0) label += ` (${dates.map(shortDay).join(', ')})`
+        if (mine.length > 1) {
+          const names = group.map(nameOf).sort((a, b) => a.localeCompare(b))
+          label += ` \u2014 ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`
+        }
+        sections.push({ key, label, count, href: hrefFor(key, group, r.ownSites, dates[dates.length - 1] ?? null, today) })
       }
-      sections.push({ key, label, count, href: hrefFor(key, hit, r.ownSites, dates[dates.length - 1] ?? null, today) })
     }
     if (sections.length === 0) continue
     const things = sections.filter((s) => s.key !== 'dar_today').length

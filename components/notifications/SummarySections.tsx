@@ -9,7 +9,7 @@ export function SummarySections({ sections, onFollow }: { sections: SummarySecti
   return (
     <ul className="mt-1">
       {sections.map((s) => (
-        <li key={s.key}>
+        <li key={`${s.key} ${s.href}`}>
           <Link
             href={s.href}
             onClick={(e) => onFollow(!isNewTabClick(e))}

@@ -1,13 +1,14 @@
 // lib/post-proposals/gate.ts
 import { authorizedGdsForDate } from '@/app/dashboard/admin/master-lists/stores/duty-utils'   // pure, client-safe
 import type { IdofEntry } from '@/types/master-lists'
-import { addDaysPHT, dayOfWeekPHT } from '@/lib/datetime/pht'
+import { addDaysPHT, dayOfWeekPHT, formatDatePHT } from '@/lib/datetime/pht'
 import { WEEKDAYS, type LivePost, type ProposalItem, type Weekday } from './types'
 import { applyItemsToPosts, countCell } from './apply-preview'
 
 export type CellVerdict = {
   shift: 'DS'|'NS'; dow: Weekday; sampleDate: string
   before: number; after: number; authorized: number; authorizedTotal: number
+  temporaryAfter: number             // temporary posts on the cell after the changes (`before` / `after` are permanent)
   raised: boolean; overshoot: boolean; shortfall: boolean
 }
 export type GateResult = {
@@ -30,6 +31,24 @@ export function sampleDateForDow(todayStr: string, dow: Weekday): string {
   return addDaysPHT(todayStr, offset)
 }
 
+/** The IDOF to pre-select when hours change and none is linked: the entry in force on `today` (permanent before temporary,
+ *  then the latest start), else the newest one filed. Null when the site has none. */
+export function suggestIdofEntryId(idofs: IdofEntry[], today: string): string | null {
+  const newest = (a: IdofEntry, b: IdofEntry) => (b.created_at ?? '').localeCompare(a.created_at ?? '')
+  const inForce = idofs.filter(i => (!i.start_date || i.start_date <= today) && (!i.end_date || i.end_date >= today))
+  const best = inForce.length
+    ? inForce.sort((a, b) => Number(a.post_type !== 'permanent') - Number(b.post_type !== 'permanent')
+        || (b.start_date ?? '').localeCompare(a.start_date ?? '') || newest(a, b))
+    : [...idofs].sort(newest)
+  return best[0]?.id ?? null
+}
+
+/** How an IDOF reads in the link selects. */
+export function idofOptionLabel(e: IdofEntry): string {
+  const range = `${formatDatePHT(e.start_date)} – ${e.end_date ? formatDatePHT(e.end_date) : 'ongoing'}`
+  return e.idof_number ? `${e.idof_number} · ${range}` : range
+}
+
 export function evaluateGate(input: {
   live: LivePost[]; items: ProposalItem[]; idofs: IdofEntry[]; todayStr: string; idofLinked: boolean
 }): GateResult {
@@ -42,7 +61,7 @@ export function evaluateGate(input: {
     const authorized = authorizedGdsForDate(input.idofs, sampleDate, s, 'permanent')
     const authorizedTotal = authorized + authorizedGdsForDate(input.idofs, sampleDate, s, 'temporary')
     const raised = a.permanent > b.permanent
-    cells.push({ shift, dow, sampleDate, before: b.permanent, after: a.permanent, authorized, authorizedTotal,
+    cells.push({ shift, dow, sampleDate, before: b.permanent, after: a.permanent, temporaryAfter: a.temporary, authorized, authorizedTotal,
       raised, overshoot: a.permanent > authorized, shortfall: a.permanent + a.temporary < authorizedTotal })
   }
   const liveById = new Map(input.live.map(p => [p.id, p]))

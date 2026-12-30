@@ -18,7 +18,7 @@ import type { LivePost } from '@/lib/post-proposals/types'
 import type { IdofEntry } from '@/types/master-lists'
 import type { AdminAccess } from '@/lib/admin-rbac/access'
 import { canEditSection } from '@/lib/admin-rbac/access'
-import { formatDatePHT } from '@/lib/datetime/pht'
+import { idofOptionLabel } from '@/lib/post-proposals/gate'
 import { PhtDate } from '@/components/datetime/PhtDate'
 import { employeeFullNameForUser } from '@/lib/employees/full-name-for-user'
 import { ReviewPanel } from '@/components/post-proposals/ReviewPanel'
@@ -44,11 +44,6 @@ async function resolveFilerName(userId: string): Promise<string> {
   } catch {
     return '(unnamed)'
   }
-}
-
-function idofOptionLabel(e: IdofEntry): string {
-  const range = `${formatDatePHT(e.start_date)} – ${e.end_date ? formatDatePHT(e.end_date) : 'ongoing'}`
-  return e.idof_number ? `${e.idof_number} · ${range}` : range
 }
 
 export async function PendingChangesPanel({

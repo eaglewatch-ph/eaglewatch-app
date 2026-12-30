@@ -1,6 +1,6 @@
 // lib/post-proposals/seed.test.ts
 import { describe, it, expect } from 'vitest'
-import { seedFromIdof, parsePaste, cloneItems, refreshReopenedItems } from './seed'
+import { seedFromIdof, parsePaste, cloneItems, refreshReopenedItems, nextPostCode } from './seed'
 import { WEEKDAYS, type LivePost, type ProposalItem } from './types'
 import type { IdofEntry } from '@/types/master-lists'
 
@@ -332,5 +332,14 @@ describe('refreshReopenedItems', () => {
     )
     expect(out.items[0].command_role).toBeNull()
     expect(out.changes).toEqual(['NEW: duplicate command role removed'])
+  })
+})
+
+describe('nextPostCode', () => {
+  // Catches: a long numeric suffix counted as a Number: a wrong next code, or (at 2^53 itself) a loop that never ends and freezes the editor.
+  it('counts a suffix too large for a Number exactly', () => {
+    expect(nextPostCode('DS-9007199254740993', ['DS-9007199254740993'])).toBe('DS-9007199254740994')
+    expect(nextPostCode('DS-9007199254740992', ['DS-9007199254740992'])).toBe('DS-9007199254740993')
+    expect(nextPostCode('DS-007', ['DS-007', 'DS-008'])).toBe('DS-009')
   })
 })

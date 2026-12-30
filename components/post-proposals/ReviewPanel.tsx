@@ -13,6 +13,10 @@
 // (linkProposalIdof / approveProposal / rejectProposal) is imported and
 // called directly from here, exactly like ProposalEditor.tsx.
 //
+// When hours change and no IDOF is linked, one is pre-selected and linked by
+// the approval itself. The DAR tick starts off: the stored enable_dar is a
+// column default, not somebody's choice.
+//
 // Approve is gated on BOTH `evaluateGate(...).canApprove` (the IDOF
 // reconciliation the reviewer can see and reason about) AND
 // `validateProposal(...)` (structural rules — e.g. a `create` item with an
@@ -22,7 +26,10 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
+import { UNSAVED_EDITS_TOAST_TEXT, noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
+import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
+import { actionFailureText, maybeDoneText } from '@/lib/ui/failure-text'
+import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { toast } from 'sonner'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
@@ -34,10 +41,10 @@ import type { IdofEntry } from '@/types/master-lists'
 import type { DetachmentArea } from '@/lib/detachment-areas/types'
 import type { CommandRole, LivePost, Proposal, ProposalItem, Weekday } from '@/lib/post-proposals/types'
 import { PhtDate } from '@/components/datetime/PhtDate'
-import { evaluateGate } from '@/lib/post-proposals/gate'
+import { evaluateGate, suggestIdofEntryId } from '@/lib/post-proposals/gate'
 import { validateProposal } from '@/lib/post-proposals/validate'
 import { summarizeDiff, describeDiff } from '@/lib/post-proposals/diff'
-import { DAR_ON_NO_POSTS_TEXT, ENABLE_DAR_NO_POSTS_TEXT, leavesDarWithoutPosts } from '@/lib/post-proposals/dar-posts'
+import { DAR_ON_NO_POSTS_TEXT, DAR_TICK_TEXT, ENABLE_DAR_NO_POSTS_TEXT, leavesDarWithoutPosts } from '@/lib/post-proposals/dar-posts'
 import { approveProposal, rejectProposal, linkProposalIdof } from '@/lib/post-proposals/actions'
 import { ReconciliationCounter } from './ReconciliationCounter'
 import { KindChip } from './ProposalRow'
@@ -205,8 +212,29 @@ export function ReviewPanel(props: ReviewPanelProps) {
 
   const liveById = useMemo(() => new Map(live.map(p => [p.id, p])), [live])
 
-  const [idofEntryId, setIdofEntryId] = useState<string | null>(proposal.idof_entry_id)
-  const [enableDar, setEnableDar] = useState<boolean>(proposal.enable_dar)
+  // What the request has linked, and what the select shows: they differ only while a pre-selection waits for the approval.
+  // Undefined: a link call's answer was lost, so what is linked is unknown and the approval sends what the select shows.
+  const [linkedIdofId, setLinkedIdofId] = useState<string | null | undefined>(proposal.idof_entry_id)
+  // The revision on screen, which approval is held to. Our own IDOF link moves it without changing what is shown, so remember where it
+  // went until the props catch up (the queue's expanded panel never re-reads them).
+  const [moved, setMoved] = useState<{ from: string; to: string } | null>(null)
+  const version = moved?.from === proposal.updated_at ? moved.to : proposal.updated_at
+  const noteVersion = (to: string) => setMoved({ from: proposal.updated_at, to })
+  // What the select starts from: the linked IDOF, else the one the approval would link.
+  const shownIdof = () => proposal.idof_entry_id
+    ?? (evaluateGate({ live, items: proposal.items, idofs, todayStr, idofLinked: false }).hoursChanged ? suggestIdofEntryId(idofs, todayStr) : null)
+  const [idofEntryId, setIdofEntryId] = useState<string | null>(shownIdof)
+  // A refresh can bring a version that is not from our own link: somebody else wrote it, so show what is attached now.
+  const [seenVersion, setSeenVersion] = useState(proposal.updated_at)
+  if (proposal.updated_at !== seenVersion) {
+    setSeenVersion(proposal.updated_at)
+    if (proposal.updated_at !== moved?.to) {
+      setLinkedIdofId(proposal.idof_entry_id)
+      setIdofEntryId(shownIdof())
+    }
+  }
+  const [darTicked, setDarTicked] = useState(false)
+  const enableDar = darTicked && !darOn
   const [rejecting, setRejecting] = useState(false)
   const [rejectReason, setRejectReason] = useState('')
   const [busy, setBusy] = useState<'approve' | 'reject' | 'link' | null>(null)
@@ -226,28 +254,52 @@ export function ReviewPanel(props: ReviewPanelProps) {
   const noPostsForDar = leavesDarWithoutPosts({ live, items: proposal.items, darOn, enableDar })
   const canApprove = canEdit && !noChanges && !noPostsForDar && gate.canApprove && issues.length === 0
 
+  // Each catch below: a server-action call that REJECTS must not escape the handler, or the page falls to the error screen with the busy flag stuck (h34).
+  // The write may have landed, so show the fixed note, unlock, and re-read once (never after a signed-out rejection).
+
   async function handleLinkIdof(value: string) {
     setActionError(null)
     setBusy('link')
     const nextId = value === '' ? null : value
-    const res = await linkProposalIdof(proposal.id, nextId)
-    setBusy(null)
-    if (!res.ok) { setActionError(res.error); return }
-    setIdofEntryId(nextId)
-    toast.success(nextId ? 'IDOF linked.' : 'IDOF unlinked.')
+    try {
+      const res = await linkProposalIdof(proposal.id, nextId, version)
+      const refreshOwed = noteServerReached() // as in handleApprove
+      if (!res.ok && refreshOwed) await safeRefresh()
+      setBusy(null)
+      if (!res.ok) { setActionError(res.error); return }
+      setIdofEntryId(nextId)
+      setLinkedIdofId(nextId)
+      if (res.data.updatedAt) noteVersion(res.data.updatedAt)
+      toast.success(nextId ? 'IDOF linked.' : 'IDOF unlinked.')
+    } catch (e) {
+      setLinkedIdofId(undefined)
+      addBreadcrumbLazy('action.rejected', 'post-proposals:link')
+      setActionError(actionFailureText(e, nextId ? maybeDoneText('Link', 'linked') : maybeDoneText('Unlink', 'unlinked')))
+      setBusy(null)
+      if (!isSignedOutRejection(e)) void safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
+    }
   }
 
   async function handleApprove() {
     setActionError(null)
     setBusy('approve')
-    const res = await approveProposal(proposal.id, { enableDar })
-    // The server answered. An ok approve already revalidated this page (queue, posts page), so no second refresh; a returned error
-    // revalidated nothing, so it runs the recovery refresh an earlier rejected call may owe.
-    const refreshOwed = noteServerReached()
-    if (!res.ok && refreshOwed) await safeRefresh()
-    setBusy(null)
-    if (!res.ok) { setActionError(res.error); return }
-    toast.success('Proposal approved.')
+    try {
+      const res = await approveProposal(proposal.id, { enableDar, idofEntryId: idofEntryId === linkedIdofId ? null : idofEntryId, expectedUpdatedAt: version })
+      // Refused after the link was written: go on from the version it left, or the next try reads as "changed".
+      if (!res.ok && res.updatedAt) { noteVersion(res.updatedAt); setLinkedIdofId(idofEntryId) }
+      // The server answered. An ok approve already revalidated this page (queue, posts page), so no second refresh; after a returned
+      // error it runs the recovery refresh an earlier rejected call may owe.
+      const refreshOwed = noteServerReached()
+      if (!res.ok && refreshOwed) await safeRefresh()
+      setBusy(null)
+      if (!res.ok) { setActionError(res.error); return }
+      toast.success('Proposal approved.')
+    } catch (e) {
+      addBreadcrumbLazy('action.rejected', 'post-proposals:approve')
+      setActionError(actionFailureText(e, maybeDoneText('Approve', 'approved')))
+      setBusy(null)
+      if (!isSignedOutRejection(e)) void safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
+    }
   }
 
   async function handleReject() {
@@ -255,12 +307,19 @@ export function ReviewPanel(props: ReviewPanelProps) {
     if (!trimmed) { setActionError('A reason is required to reject a proposal.'); return }
     setActionError(null)
     setBusy('reject')
-    const res = await rejectProposal(proposal.id, trimmed)
-    const refreshOwed = noteServerReached() // as in handleApprove: an ok reject revalidated this page
-    if (!res.ok && refreshOwed) await safeRefresh()
-    setBusy(null)
-    if (!res.ok) { setActionError(res.error); return }
-    toast.success('Proposal rejected.')
+    try {
+      const res = await rejectProposal(proposal.id, trimmed)
+      const refreshOwed = noteServerReached() // as in handleApprove: an ok reject revalidated this page
+      if (!res.ok && refreshOwed) await safeRefresh()
+      setBusy(null)
+      if (!res.ok) { setActionError(res.error); return }
+      toast.success('Proposal rejected.')
+    } catch (e) {
+      addBreadcrumbLazy('action.rejected', 'post-proposals:reject')
+      setActionError(actionFailureText(e, maybeDoneText('Reject', 'rejected')))
+      setBusy(null)
+      if (!isSignedOutRejection(e)) void safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
+    }
   }
 
   return (
@@ -320,17 +379,22 @@ export function ReviewPanel(props: ReviewPanelProps) {
         >
           File IDOF
         </Link>
+        {idofEntryId && idofEntryId !== linkedIdofId && (
+          <span className="text-xs text-muted-foreground">Pre-selected. It is linked when you approve.</span>
+        )}
       </div>
 
-      <label className={cn(TAP_MD, 'flex w-fit items-center gap-2 text-sm text-zinc-700')}>
-        <Checkbox
-          className={TAP_SLOP_FIXED_MD}
-          checked={enableDar}
-          disabled={!canEdit || busy !== null}
-          onCheckedChange={v => setEnableDar(v === true)}
-        />
-        Enable DAR on approval
-      </label>
+      {!darOn && (
+        <label className={cn(TAP_MD, 'flex w-fit items-center gap-2 text-sm text-zinc-700')}>
+          <Checkbox
+            className={TAP_SLOP_FIXED_MD}
+            checked={darTicked}
+            disabled={!canEdit || busy !== null}
+            onCheckedChange={v => setDarTicked(v === true)}
+          />
+          {DAR_TICK_TEXT}
+        </label>
+      )}
       {noPostsForDar && (
         <p className="text-xs text-rose-700">{darOn ? DAR_ON_NO_POSTS_TEXT : ENABLE_DAR_NO_POSTS_TEXT}</p>
       )}

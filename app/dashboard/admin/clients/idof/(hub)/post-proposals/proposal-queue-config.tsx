@@ -34,6 +34,8 @@ export type ProposalQueueRow = {
   filerName: string
   submittedAt: string | null
   createdAt: string
+  /** The request's version as listed: an approval from this row or the bulk bar is held to it. */
+  updatedAt: string
   /** describeDiff(summarizeDiff(...)) for 'submitted' rows (the live posts
    *  are already loaded to compute the gate); a cheaper item-op-count summary
    *  for draft/approved/rejected rows, where loading every detachment's live
@@ -43,7 +45,8 @@ export type ProposalQueueRow = {
   /** Only meaningful for 'submitted' rows — evaluateGate(...) computed
    *  server-side in page.tsx. null for every other status. */
   gateKey: ProposalGateKey | null
-  enableDar: boolean
+  /** The site's DAR is on (never the request's stored enable_dar, which nobody chose). */
+  darOn: boolean
   itemCount: number
 }
 
@@ -141,7 +144,7 @@ export const proposalColumns: ColumnDef<ProposalQueueRow>[] = [
     label: 'DAR',
     width: '70px',
     className: 'text-xs text-zinc-600',
-    render: (r) => (r.enableDar ? 'Yes' : 'No'),
+    render: (r) => (!r.detachmentId ? '—' : r.darOn ? 'On' : 'Off'),
   },
 ]
 
@@ -151,9 +154,9 @@ export const proposalMobileFields: MobileFieldsConfig<ProposalQueueRow> = {
     <div className="space-y-1.5">
       <div className="flex flex-wrap items-center gap-1.5">
         <GateChip gateKey={r.gateKey} />
-        {r.enableDar && (
+        {r.darOn && (
           <span className="inline-flex items-center rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-medium text-indigo-800 whitespace-nowrap">
-            DAR
+            DAR on
           </span>
         )}
       </div>

@@ -1,9 +1,8 @@
 import { requireAdmin } from '@/lib/auth';
-import { getAdminAccess } from '@/lib/admin-rbac/access';
+import { getAdminAccess, canEditSection } from '@/lib/admin-rbac/access';
+import ShiftTimesEditor from '../ShiftTimesEditor'
 import { redirect } from 'next/navigation';
 import { IdofMismatchWidget } from '@/components/admin/IdofMismatchWidget';
-import { PoolEditor } from './PoolEditor';
-import { PoolPreview } from './PoolPreview'
 import { PendingChangesPanel } from './PendingChangesPanel'
 import { ProposalEditor } from '@/components/post-proposals/ProposalEditor'
 import { loadEditorContext, readOpenProposal, readLatestRejected } from '@/lib/post-proposals/read'
@@ -51,6 +50,7 @@ export default async function DetachmentPostsPage({
 
   const { live, idofs, areas, dutyWindows, detachmentName } = editorContext;
   const openProposal = openRead.proposal;
+  const canEditClients = canEditSection(access, 'clients');
 
   return (
     <div className={cn(DOCUMENT_PAGE, 'py-6 space-y-4')}>
@@ -59,8 +59,11 @@ export default async function DetachmentPostsPage({
         <div>
           <h1 className="text-xl font-semibold">DAR Post Pool — {detachmentName}</h1>
           <p className="text-sm text-zinc-600">
-            Manage the pool of named physical posts. DAR auto-fits to IDOF authorized
-            counts per day. Posts in excess of IDOF still render but flag as over-IDOF.
+            Posts are the places guards stand; the DAR lists one line for each post.
+            {canEditClients
+              ? ' Apply changes makes your edits live at once; Save draft keeps them for later. '
+              : ' Changes to posts are saved as a request and take effect once it is approved. '}
+            Moving a post up or down takes effect at once.
           </p>
         </div>
         <a
@@ -93,6 +96,20 @@ export default async function DetachmentPostsPage({
         darOn={editorContext.darOn}
       />
 
+      <section id="site-shift-hours" className="scroll-mt-20">
+        <ShiftTimesEditor
+          detachmentId={id}
+          detachmentName={detachmentName}
+          dsStart={dutyWindows.duty_ds_start}
+          dsEnd={dutyWindows.duty_ds_end}
+          nsStart={dutyWindows.duty_ns_start}
+          nsEnd={dutyWindows.duty_ns_end}
+          canEdit={canEditSection(access, 'master-lists')}
+          title="Site shift hours"
+          description="Posts with no hours of their own use these. They also set when the DAR is late, the times filled in on the DAR, and the manhour calculations."
+        />
+      </section>
+
       <ProposalEditor
         live={live}
         idofs={idofs}
@@ -106,17 +123,10 @@ export default async function DetachmentPostsPage({
         latestRejected={rejectedRead.proposal}
         requestReadFailed={openRead.failed || rejectedRead.failed}
         currentUserId={access?.userId}
+        canReorder={canEditClients}
+        canApply={canEditClients}
+        darOn={editorContext.darOn}
       />
-
-      <details className="rounded-lg border border-zinc-200 bg-white">
-        <summary className={cn(TAP_MD, 'cursor-pointer select-none px-3 py-2 text-sm font-medium text-zinc-700')}>
-          Direct edit (bypasses approval — admin only)
-        </summary>
-        <div className="space-y-4 border-t border-zinc-100 p-3">
-          <PoolPreview posts={live as any} idofs={idofs as any} />
-          <PoolEditor detachmentId={id} posts={live as any} />
-        </div>
-      </details>
     </div>
   );
 }

@@ -14,20 +14,26 @@ import type { EditableProposalFields } from '@/lib/post-proposals/fields'
 import type { EditorAction } from './editor-state'
 import { editorActions } from './editor-state'
 import type { EditorRow } from './ProposalEditor'
-import { AreaField, CommittedTextField, DeactivateAction, KindChip, TimeRangeField } from './ProposalRow'
+import { AreaField, CommittedTextField, DeactivateAction, KindChip, MoveButtons, ROW_ACTION, type MoveProps } from './ProposalRow'
+import { SelectBox } from './PostSelectBox'
+import { PostHoursField } from './PostHoursField'
 
-export type ProposalCardProps = {
+export type ProposalCardProps = MoveProps & {
   row: EditorRow
   areas: DetachmentArea[]
   dutyWindows: DetachmentDutyWindows
   readOnly: boolean
+  busy: boolean
   dispatch: Dispatch<EditorAction>
+  onDuplicate: (clientKey: string) => void
+  selected?: boolean
+  onToggle: (clientKey: string) => void
 }
 
-function ProposalCardImpl({ row, areas, dutyWindows, readOnly, dispatch }: ProposalCardProps) {
+function ProposalCardImpl({ row, areas, dutyWindows, readOnly, busy, dispatch, onDuplicate, selected, onToggle, ...move }: ProposalCardProps) {
   const [expanded, setExpanded] = useState(false)
   const f = row.fields
-  const locked = readOnly || row.kind === 'deactivate'
+  const locked = readOnly || busy || row.kind === 'deactivate'
   const cmdRoleLocked = f.command_role !== null
 
   const commit = (patch: Partial<EditableProposalFields>) => dispatch(editorActions.editRow(row.clientKey, patch))
@@ -44,10 +50,14 @@ function ProposalCardImpl({ row, areas, dutyWindows, readOnly, dispatch }: Propo
         row.kind === 'deactivate' && 'bg-rose-50/40',
       )}
     >
+      <div className="flex items-center">
+      {selected !== undefined && (
+        <SelectBox label={`Select ${f.post_code || 'new row'}`} checked={selected} disabled={busy} onChange={() => onToggle(row.clientKey)} />
+      )}
       <button
         type="button"
         onClick={() => setExpanded(v => !v)}
-        className={cn(TAP_MD, 'flex w-full items-center justify-between gap-2 px-3 py-3 text-left')}
+        className={cn(TAP_MD, 'flex min-w-0 flex-1 items-center justify-between gap-2 px-3 py-3 text-left')}
         aria-expanded={expanded}
       >
         <div className="min-w-0">
@@ -66,6 +76,7 @@ function ProposalCardImpl({ row, areas, dutyWindows, readOnly, dispatch }: Propo
         </div>
         <span aria-hidden className="shrink-0 text-zinc-400">{expanded ? '▾' : '▸'}</span>
       </button>
+      </div>
 
       {expanded && (
         <div className="space-y-3 border-t border-zinc-100 px-3 py-3">
@@ -142,48 +153,39 @@ function ProposalCardImpl({ row, areas, dutyWindows, readOnly, dispatch }: Propo
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-2">
-            <div className="text-xs text-zinc-500">
-              Day-shift in/out
-              <div className="mt-1">
-                <TimeRangeField
-                  label="Day-shift in/out" start={f.ds_start} end={f.ds_end} disabled={locked}
-                  placeholderStart={dutyWindows.duty_ds_start?.slice(0, 5)} placeholderEnd={dutyWindows.duty_ds_end?.slice(0, 5)}
-                  onCommit={(s, e) => commit({ ds_start: s, ds_end: e })}
-                />
-              </div>
-            </div>
-            <div className="text-xs text-zinc-500">
-              Night-shift in/out
-              <div className="mt-1">
-                <TimeRangeField
-                  label="Night-shift in/out" start={f.ns_start} end={f.ns_end} disabled={locked}
-                  placeholderStart={dutyWindows.duty_ns_start?.slice(0, 5)} placeholderEnd={dutyWindows.duty_ns_end?.slice(0, 5)}
-                  onCommit={(s, e) => commit({ ns_start: s, ns_end: e })}
-                />
-              </div>
+          <div className="text-xs text-zinc-500">
+            Hours
+            <div className="mt-1">
+              <PostHoursField fields={f} dutyWindows={dutyWindows} readOnly={readOnly || row.kind === 'deactivate'} disabled={busy} onCommit={commit} />
             </div>
           </div>
 
+          {readOnly && <div className="flex justify-end gap-2"><MoveButtons row={row} {...move} /></div>}
           {!readOnly && (
-            <div className="flex items-center justify-end gap-2 border-t border-zinc-100 pt-2">
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-zinc-100 pt-2">
+              <MoveButtons row={row} {...move} />
+              {row.kind !== 'deactivate' && (
+                <button type="button" disabled={busy} onClick={() => onDuplicate(row.clientKey)} className={cn(TAP_MD, ROW_ACTION, 'text-muted-foreground hover:bg-muted')}>
+                  Duplicate
+                </button>
+              )}
               {row.kind === 'update' && (
-                <button type="button" onClick={onRemove} className={cn(TAP_MD, 'rounded px-2 py-1 text-xs font-medium text-zinc-600 hover:bg-zinc-100')}>
+                <button type="button" disabled={busy} onClick={onRemove} className={cn(TAP_MD, ROW_ACTION, 'text-zinc-600 hover:bg-zinc-100')}>
                   Revert changes
                 </button>
               )}
               {row.kind === 'create' && (
-                <button type="button" onClick={onRemove} className={cn(TAP_MD, 'rounded px-2 py-1 text-xs font-medium text-zinc-600 hover:bg-zinc-100')}>
+                <button type="button" disabled={busy} onClick={onRemove} className={cn(TAP_MD, ROW_ACTION, 'text-zinc-600 hover:bg-zinc-100')}>
                   Remove row
                 </button>
               )}
               {row.kind === 'deactivate' && (
-                <button type="button" onClick={onRemove} className={cn(TAP_MD, 'rounded px-2 py-1 text-xs font-medium text-zinc-600 hover:bg-zinc-100')}>
+                <button type="button" disabled={busy} onClick={onRemove} className={cn(TAP_MD, ROW_ACTION, 'text-zinc-600 hover:bg-zinc-100')}>
                   Undo deactivation
                 </button>
               )}
               {(row.kind === 'live' || row.kind === 'update') && (
-                <DeactivateAction postLabel={f.post_name || f.post_code || 'this post'} onConfirm={onDeactivate} />
+                <DeactivateAction postLabel={f.post_name || f.post_code || 'this post'} onConfirm={onDeactivate} disabled={busy} />
               )}
             </div>
           )}

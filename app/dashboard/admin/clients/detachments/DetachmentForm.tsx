@@ -138,6 +138,8 @@ interface DetachmentFormProps {
   // Arrival Sound-off per-detachment enrollment toggle (PR5c) — sits alongside
   // DAR enrollment at the top of the Timekeeping & DAR tab.
   arrivalSoundoffSlot?: ReactNode
+  // The four-step DAR setup checklist, first on the Timekeeping & DAR tab. Omitted on the create form.
+  darChecklistSlot?: ReactNode
   // PR 3: Open-DAR quick-link rendered at the top of the Timekeeping & DAR tab.
   // Null when the detachment isn't enrolled in DAR (page.tsx decides).
   openDarSlot?: ReactNode
@@ -215,6 +217,7 @@ export default function DetachmentForm({
   darEnrollmentSlot,
   darCoverageSlot,
   arrivalSoundoffSlot,
+  darChecklistSlot,
   openDarSlot,
   trainingTracksSlot,
   exitTimingSlot,
@@ -239,11 +242,16 @@ export default function DetachmentForm({
   // the Manhour Deviation page's clickable detachment name) can deep-link
   // straight to the Manhours / IDOF view.
   const searchParams = useSearchParams()
-  const initialTab = (() => {
-    const t = searchParams.get('tab')
-    return t && TABS.some((tab) => tab.id === t) ? t : 'basic'
-  })()
-  const [activeTab, setActiveTab] = useState(initialTab)
+  const tabParam = searchParams.get('tab')
+  const urlTab = tabParam && TABS.some((tab) => tab.id === tabParam) ? tabParam : null
+  const [activeTab, setActiveTab] = useState(urlTab ?? 'basic')
+  // A link on this same page does not remount the form, so follow the URL when it names another tab. A URL that
+  // drops `tab` leaves the person where they are.
+  const [seenUrlTab, setSeenUrlTab] = useState(urlTab)
+  if (seenUrlTab !== urlTab) {
+    setSeenUrlTab(urlTab)
+    if (urlTab) setActiveTab(urlTab)
+  }
   const { writeParams } = useUrlParams()
   const [dirty, setDirty] = useState(false)
   // Every edit bumps the revision; a submit remembers the revision its FormData was taken at. A save only clears
@@ -887,6 +895,7 @@ export default function DetachmentForm({
         {/* Tab 4: Timekeeping & DAR — enrollment, timekeeping mode, deadlines,
             MD-BDO pattern, and cross-detachment supervisor coverage. */}
         <div {...panelProps('dar')} className={activeTab !== 'dar' ? 'hidden' : 'space-y-4'}>
+          {darChecklistSlot}
           {openDarSlot}
           {darEnrollmentSlot}
           {arrivalSoundoffSlot}

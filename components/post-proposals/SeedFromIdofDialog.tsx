@@ -20,17 +20,19 @@ export type SeedFromIdofDialogProps = {
   onOpenChange: (open: boolean) => void
   idofs: IdofEntry[]
   todayStr: string
+  /** Codes the new posts must step over (held by deactivated posts). */
+  takenCodes: string[]
   onAccept: (items: ProposalItem[], mode: 'replace' | 'append') => void
 }
 
-export function SeedFromIdofDialog({ open, onOpenChange, idofs, todayStr, onAccept }: SeedFromIdofDialogProps) {
+export function SeedFromIdofDialog({ open, onOpenChange, idofs, todayStr, takenCodes, onAccept }: SeedFromIdofDialogProps) {
   const [dsPrefix, setDsPrefix] = useState('DS')
   const [nsPrefix, setNsPrefix] = useState('NS')
   const [mode, setMode] = useState<'replace' | 'append'>('append')
 
   const preview = useMemo(
-    () => seedFromIdof(idofs, todayStr, { codePrefix: { DS: dsPrefix || 'DS', NS: nsPrefix || 'NS' } }),
-    [idofs, todayStr, dsPrefix, nsPrefix],
+    () => seedFromIdof(idofs, todayStr, { codePrefix: { DS: dsPrefix || 'DS', NS: nsPrefix || 'NS' }, takenCodes }),
+    [idofs, todayStr, dsPrefix, nsPrefix, takenCodes],
   )
   const dsCount = preview.filter(i => i.shift_filter === 'DS').length
   const nsCount = preview.filter(i => i.shift_filter === 'NS').length

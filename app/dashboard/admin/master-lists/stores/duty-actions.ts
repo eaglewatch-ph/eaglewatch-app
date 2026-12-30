@@ -20,6 +20,7 @@ const PATHS = [
 function revalidateAll(detachmentId: string) {
   PATHS.forEach((p) => revalidatePath(p))
   revalidatePath(`/dashboard/admin/clients/detachments/${detachmentId}`)
+  revalidatePath(`/dashboard/admin/clients/detachments/${detachmentId}/posts`)
 }
 
 // ─── Direct save (admin or SA in scope) ────────────────────────────────────

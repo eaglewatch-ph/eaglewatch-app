@@ -292,7 +292,7 @@ export function ManageAreasDrawer(props: {
               layout untouched. */}
           <div className="flex items-center justify-between mb-2">
             <div className="text-[11px] uppercase tracking-wide text-zinc-400 font-bold">
-              Detachment shift hours (default for every post)
+              Site shift hours (used by every post without its own hours)
             </div>
             {!canEditMasterLists && (
               <span className="text-[11px] text-zinc-500 italic">

@@ -27,6 +27,8 @@ import { DetachmentCommuteSummaryCard } from '@/components/detachment/Detachment
 import Doc201RollupCard from '@/components/detachment/Doc201RollupCard'
 import { DarEnrollmentSection } from '@/components/dashboard/DarEnrollmentSection'
 import { computeDarReadiness } from '@/lib/dar/readiness'
+import { classifyHoursOwnership } from '@/lib/dar/hours-ownership'
+import { DarSetupChecklist } from '@/components/dashboard/DarSetupChecklist'
 import { ArrivalSoundoffSection } from '@/components/dashboard/ArrivalSoundoffSection'
 import { isArrivalSoundoffGloballyEnabled } from '@/lib/deployment-soundoff/enabled'
 import { ARRIVAL_SETTINGS_KEYS, resolveArrivalDefaults } from '@/lib/deployment-soundoff/settings'
@@ -602,6 +604,21 @@ export default async function EditDetachmentPage({
         detachmentScreening={detachmentScreening}
         clientScreening={clientScreening}
         supervisorsTabSlot={<SupervisorsTab key="supervisors-tab" detachmentId={id} renderKey={renderKey} />}
+        darChecklistSlot={
+          <DarSetupChecklist
+            key="dar-checklist"
+            detachmentId={id}
+            readiness={darReadiness}
+            postsUnknown={!!sitePostsAndIdofs.postsError}
+            dsStart={det.duty_ds_start}
+            dsEnd={det.duty_ds_end}
+            nsStart={det.duty_ns_start}
+            nsEnd={det.duty_ns_end}
+            darEnabled={det.is_dar_enabled ?? false}
+            darEnabledAt={det.dar_enabled_at}
+            hoursLabel={classifyHoursOwnership({ ownedToday: darOwnedToday, ownsHoursFrom: det.dar_owns_hours_from ?? null, today: todayISO }).label}
+          />
+        }
         openDarSlot={
           det.is_dar_enabled ? (
             <div key="open-dar" className="flex justify-end">
@@ -626,7 +643,8 @@ export default async function EditDetachmentPage({
             ownedToday={darOwnedToday}
             ownsHistory={((darHoursHistoryRaw ?? []) as { id: number; owned_from: string; owned_until: string }[]).map((h) => ({ id: h.id, from: h.owned_from, until: h.owned_until }))}
             today={todayISO}
-            readiness={darReadiness}
+            // A failed posts read would count 0 posts and lock the switch: pass nothing instead.
+            readiness={sitePostsAndIdofs.postsError ? null : darReadiness}
           />
         }
         arrivalSoundoffSlot={

@@ -75,6 +75,7 @@ export default async function PostProposalsQueuePage({ searchParams }: { searchP
   const submittedRows = listRows.filter((r) => r.status === 'submitted')
   const submittedDetIds = [...new Set(submittedRows.map((r) => r.detachmentId).filter((v): v is string => !!v))]
   const allProposalIds = listRows.map((r) => r.id)
+  const allDetIds = [...new Set(listRows.map((r) => r.detachmentId).filter((v): v is string => !!v))]
 
   const supabase = await createClient()
 
@@ -112,9 +113,9 @@ export default async function PostProposalsQueuePage({ searchParams }: { searchP
         (supabase as any).from('idof_entries').select('*').in('detachment_id', chunk),
       )
     : Promise.resolve([])
-  // Whether DAR is already on: such a site keeps at least one active post ('needs-posts' below).
+  // Whether the SITE's DAR is on: the DAR column of every row, and such a site keeps at least one active post ('needs-posts' below).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const siteRowsPromise = selectAllInChunks<any>(submittedDetIds, (chunk) =>
+  const siteRowsPromise = selectAllInChunks<any>(allDetIds, (chunk) =>
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (supabase as any).from('detachments').select('id, is_dar_enabled').in('id', chunk),
   )
@@ -169,7 +170,8 @@ export default async function PostProposalsQueuePage({ searchParams }: { searchP
     if (items.length === 0) return 'empty'
     const live = liveByDet.get(row.detachmentId) ?? []
     // Also refused by approveProposal and the database, whatever the IDOF reconciliation says.
-    if (leavesDarWithoutPosts({ live, items, darOn: darOnSites.has(row.detachmentId), enableDar: row.enableDar })) return 'needs-posts'
+    // A queue approval never turns DAR on.
+    if (leavesDarWithoutPosts({ live, items, darOn: darOnSites.has(row.detachmentId), enableDar: false })) return 'needs-posts'
     const idofs = idofByDet.get(row.detachmentId) ?? []
     const verdict = evaluateGate({ live, items, idofs, todayStr, idofLinked: !!row.idofEntryId })
     if (verdict.canApprove) return 'ready'
@@ -196,9 +198,10 @@ export default async function PostProposalsQueuePage({ searchParams }: { searchP
       filerName: r.proposerName,
       submittedAt: r.submittedAt,
       createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
       summary: summaryFor(r, items),
       gateKey: gateKeyFor(r, items),
-      enableDar: r.enableDar,
+      darOn: !!r.detachmentId && darOnSites.has(r.detachmentId),
       itemCount: r.itemCount,
     }
   })

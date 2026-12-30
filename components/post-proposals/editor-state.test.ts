@@ -23,6 +23,31 @@ function dispatch(state: EditorState, live: LivePost[], action: EditorAction): E
 }
 
 describe('editorReducer', () => {
+  // The database's unique code rule counts deactivated posts, so a copy taking one is refused at approval.
+  it('duplicate takes the next code no post of the site holds, deactivated ones included, without the command role', () => {
+    const posts = [live({ id: 'p6', post_code: 'DS-6', command_role: 'dc' }), live({ id: 'p7', post_code: 'DS-7', is_active: false })]
+    const once = dispatch(initialEditorState, posts, editorActions.duplicate(['p6']))
+    const twice = dispatch(once, posts, editorActions.duplicate(['p6']))
+    expect(twice.items.map(i => [i.op, i.post_code, i.command_role])).toEqual([['create', 'DS-8', null], ['create', 'DS-9', null]])
+  })
+
+  // A new row cannot be deactivated (there is no post yet): the bulk action must remove it, not throw or file it.
+  it('bulk deactivate removes new rows and deactivates existing posts with the one reason', () => {
+    const posts = [live({ id: 'p1' }), live({ id: 'p2', post_code: 'P2' })]
+    const added = dispatch(initialEditorState, posts, editorActions.addRow())
+    const state = dispatch(added, posts, editorActions.bulkDeactivate(['p1', 'p2', added.items[0].clientKey], 'Closed'))
+    expect(state.items.map(i => [i.post_id, i.op, i.note])).toEqual([['p1', 'deactivate', 'Closed'], ['p2', 'deactivate', 'Closed']])
+  })
+
+  // The hidden pair would still be saved and applied to the post.
+  it('a shift change clears the other shift hours', () => {
+    const p1 = live({ id: 'p1', shift_filter: 'BOTH', ds_start: '07:00', ds_end: '19:00', ns_start: '19:00', ns_end: '07:00' })
+    const toNs = dispatch(initialEditorState, [p1], editorActions.editRow('p1', { shift_filter: 'NS' }))
+    expect(toNs.items[0]).toMatchObject({ ds_start: null, ds_end: null, ns_start: '19:00', ns_end: '07:00' })
+    const toDs = dispatch(initialEditorState, [p1], editorActions.editRow('p1', { shift_filter: 'DS' }))
+    expect(toDs.items[0]).toMatchObject({ ds_start: '07:00', ds_end: '19:00', ns_start: null, ns_end: null })
+  })
+
   // -------------------------------------------------------------------
   // THE CRITICAL RULE
   // -------------------------------------------------------------------
@@ -158,6 +183,15 @@ describe('editorReducer', () => {
     expect(state.items).toHaveLength(3)
     expect(state.items[0].clientKey).toBe(manualKey) // the manual create row is untouched, still first
     expect(state.items.slice(1).map(i => i.clientKey)).toEqual(['seed:DS-01', 'seed:DS-02'])
+  })
+
+  // Seed keys rows by code, so appending a second time gave two rows one key: editing or ticking one acted on both.
+  it('appending the same seed twice keeps every row key unique', () => {
+    const seeded = [item({ clientKey: 'seed:DS-01', post_code: 'DS-01' })]
+    const once = dispatch(initialEditorState, [], editorActions.seed(seeded))
+    const twice = dispatch(once, [], editorActions.seed(seeded))
+    const edited = dispatch(twice, [], editorActions.editRow(twice.items[1].clientKey, { post_name: 'Second' }))
+    expect(edited.items.map(i => i.post_name)).toEqual(['X', 'Second'])
   })
 
   it('pasteAccept appends parsed paste rows', () => {

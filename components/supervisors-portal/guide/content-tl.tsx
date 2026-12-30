@@ -271,13 +271,13 @@ export const TL_SECTIONS: GuideSection[] = [
 
         <h3 className="mt-4 font-medium text-gray-900">Pagpuno ng isang row</h3>
         <ul className="list-inside list-disc space-y-1 pl-2">
-          <li><strong>Code</strong> at <strong>Name</strong> — ang maikling label at ang tawag sa post sa site. Kailangan pareho, at hindi pwedeng magkapareho ang code.</li>
+          <li><strong>Code</strong> at <strong>Name</strong> — ang maikling label at ang tawag sa post sa site. Kailangan pareho, at hindi pwedeng magkapareho ang code. Ginagamit pa rin ang code ng post na na-deactivate sa site na ito, kaya gumamit ng iba.</li>
           <li><strong>Shift</strong> — <strong>DS</strong> (araw), <strong>NS</strong> (gabi), o <strong>BOTH</strong> kung may tao ang post buong maghapon at magdamag. Isang beses binibilang ang BOTH na post sa bawat shift.</li>
           <li><strong>Type</strong> — <strong>Permanent</strong> para sa nakatayong post; <strong>Temporary</strong> para sa pansamantala. Ang permanente lang ang sinusukat laban sa awtorisadong bilang.</li>
           <li><strong>Days</strong> — kung anong araw ng linggo umiiral ang post. Isang tap lang ang <strong>Daily</strong>, <strong>Weekdays</strong> at <strong>Weekends</strong>; kung hindi, i-tsek ang mga araw. Ang post na walang araw ay hindi lumalabas sa DAR, kaya kailangan ng kahit isa.</li>
           <li><strong>Cmd role</strong> — markahan ang <strong>DC</strong> (Detachment Commander) at <strong>ADC</strong>. Tig-isa lang ang pwede; laging permanenteng day shift ang DC at permanenteng night shift ang ADC, at kusang naka-set iyon kapag pumili ka.</li>
           <li><strong>Area</strong> — opsyonal na grupo, ginagamit ng inspection rounds. Pumili ng meron na o <strong>+ New area…</strong> at mag-type ng pangalan.</li>
-          <li><strong>DS in/out</strong> at <strong>NS in/out</strong> — iwanang blangko para sundin ang karaniwang duty hours ng site (naka-gray na palatandaan). Punan lang kapag talagang iba ang post na ito.</li>
+          <li><strong>Hours</strong> — iisang column para sa duty hours ng post; ang shift o mga shift lang na pinapasukan nito ang lumalabas. Ang <strong>Site hours</strong> ay ibig sabihing sinusunod ng post ang karaniwang duty hours ng site. Kapag talagang iba ang post na ito, i-tap ang <strong>Set own hours</strong> at ilagay ang simula at tapos; ang <strong>Use site hours</strong> ang nagbabalik. Kailangan ng sariling oras ang temporary na post. Kapag pinalitan ang shift, nabubura ang oras ng shift na hindi na nito pinapasukan.</li>
         </ul>
         <p>
           May chip ang bawat row para makita mo ang nagalaw mo:{' '}
@@ -290,9 +290,25 @@ export const TL_SECTIONS: GuideSection[] = [
           habang nagda-draft ka pa.
         </p>
 
+        <h3 className="mt-4 font-medium text-foreground">Duplicate, at sabay-sabay na pagbabago</h3>
+        <p>
+          Ang <strong>Duplicate</strong> sa isang row ay nagdadagdag ng bagong
+          row na pareho ang detalye at may susunod na bakanteng code. Hindi
+          kinokopya ang command role at anumang note.
+        </p>
+        <p>
+          Para sabay-sabay na baguhin ang ilang post, i-tsek ang mga kahon nila
+          (o <strong>Select all</strong>). May lalabas na bar sa ibaba na may{' '}
+          <strong>Deactivate</strong> (iisang dahilan para sa lahat; ang mga
+          naka-tsek na bagong row ay tinatanggal lang),{' '}
+          <strong>Duplicate</strong>, <strong>Set days</strong>,{' '}
+          <strong>Set area</strong> at <strong>Use site hours</strong> (nananatili
+          sa sariling oras ang mga temporary na post).
+        </p>
+
         <Fig src="post-setup-rows.png" narrow
           alt="Isang bukas na post row, kita lahat ng field"
-          caption="Bukas na row. Iwanang blangko ang DS/NS in-out maliban kung talagang iba ang oras ng post na ito sa site." />
+          caption="Bukas na row. Hayaang nasa site hours ang post maliban kung talagang iba ang oras nito." />
         <h3 className="mt-4 font-medium text-gray-900">Ang counter sa itaas — basahin bago mag-submit</h3>
         <p>
           Ganito ang nakalagay sa gray na bar:{' '}
@@ -337,6 +353,8 @@ export const TL_SECTIONS: GuideSection[] = [
           sandaling mag-submit ka. Kapag nagdesisyon sila,{' '}
           <strong>ikaw</strong> ang inaabisuhan — ikaw mismo, hindi ang buong
           site — kasama ang resulta at, kung tinanggihan, ang dahilan. Ang
+          isang <strong>Approve</strong> lang ng admin ang
+          nag-aapply ng buong request; wala nang pangalawang hakbang. Ang
           approval ang sandaling nagiging live DAR roster ito; pwede ring
           buksan ng admin ang DAR ng site sa parehong sandali.
         </p>

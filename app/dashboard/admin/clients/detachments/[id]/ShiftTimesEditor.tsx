@@ -16,6 +16,9 @@ interface Props {
    *  `requireSectionEdit('master-lists')` gate. False for an admin whose
    *  classification is read-only on master-lists. */
   canEdit?: boolean
+  /** The card's heading and explanation, for a page that says it differently (the posts page). */
+  title?: string
+  description?: string
 }
 
 function fmt(start: string | null, end: string | null): string {
@@ -32,17 +35,17 @@ export default function ShiftTimesEditor({
   nsStart,
   nsEnd,
   canEdit = true,
+  title = 'Duty shift times',
+  description = 'Used by the soundoff page header and by manhour calculations. Every change is audited below.',
 }: Props) {
   const [target, setTarget] = useState<'ds' | 'ns' | null>(null)
 
   return (
     <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
       <div className="px-4 py-2.5 bg-gray-50 border-b border-gray-200">
-        <h3 className="text-sm font-semibold text-gray-700">Duty shift times</h3>
+        <h3 className="text-sm font-semibold text-gray-700">{title}</h3>
         <p className="text-xs text-gray-500">Saves immediately.</p>
-        <p className="text-xs text-gray-500 mt-0.5">
-          Used by the soundoff page header and by manhour calculations. Every change is audited below.
-        </p>
+        <p className="text-xs text-gray-500 mt-0.5">{description}</p>
       </div>
       <div className="divide-y divide-gray-100">
         <Row label="Day shift" value={fmt(dsStart, dsEnd)} onEdit={() => setTarget('ds')} canEdit={canEdit} />

@@ -10,8 +10,9 @@
 // path below that produces an `op:'update'` item goes through
 // `liveFieldSnapshot` / `itemFieldSnapshot` so the full set is always
 // present.
-import type { LivePost, Proposal, ProposalItem } from '@/lib/post-proposals/types'
+import { WEEKDAYS, type LivePost, type Proposal, type ProposalItem } from '@/lib/post-proposals/types'
 import { EDITABLE_KEYS, liveFieldSnapshot, type EditableProposalFields } from '@/lib/post-proposals/fields'
+import { nextPostCode } from '@/lib/post-proposals/seed'
 
 export type EditorState = { items: ProposalItem[]; dirty: boolean }
 
@@ -27,6 +28,9 @@ export type EditorAction =
   | { type: 'addRow' }
   | { type: 'editRow'; clientKey: string; patch: Partial<EditableProposalFields> }
   | { type: 'removeRow'; clientKey: string }
+  | { type: 'duplicate'; keys: string[]; newKeys: string[] }
+  | { type: 'bulkEdit'; keys: string[]; patch: Partial<EditableProposalFields> }
+  | { type: 'bulkDeactivate'; keys: string[]; note: string }
   | { type: 'markDeactivate'; clientKey: string; note: string }
   | { type: 'seed'; items: ProposalItem[] }
   | { type: 'pasteAccept'; items: ProposalItem[] }
@@ -39,6 +43,10 @@ export const editorActions = {
   addRow: (): EditorAction => ({ type: 'addRow' }),
   editRow: (clientKey: string, patch: Partial<EditableProposalFields>): EditorAction => ({ type: 'editRow', clientKey, patch }),
   removeRow: (clientKey: string): EditorAction => ({ type: 'removeRow', clientKey }),
+  bulkEdit: (keys: string[], patch: Partial<EditableProposalFields>): EditorAction => ({ type: 'bulkEdit', keys, patch }),
+  bulkDeactivate: (keys: string[], note: string): EditorAction => ({ type: 'bulkDeactivate', keys, note }),
+  /** The new rows' keys are minted here, so the caller can find the rows afterwards and the reducer stays pure. */
+  duplicate: (keys: string[]): Extract<EditorAction, { type: 'duplicate' }> => ({ type: 'duplicate', keys, newKeys: keys.map(() => `new:${genClientKey()}`) }),
   markDeactivate: (clientKey: string, note: string): EditorAction => ({ type: 'markDeactivate', clientKey, note }),
   seed: (items: ProposalItem[]): EditorAction => ({ type: 'seed', items }),
   pasteAccept: (items: ProposalItem[]): EditorAction => ({ type: 'pasteAccept', items }),
@@ -50,6 +58,24 @@ export const editorActions = {
 // ---------------------------------------------------------------------
 // Field snapshots
 // ---------------------------------------------------------------------
+
+/** Mirrors lib/post-proposals/apply-preview.ts's applyItemsToPosts COALESCE
+ *  rules exactly — the canonical merge semantics for an op:'update' item
+ *  against its live post (five fields fall back to live when null, five
+ *  apply unconditionally so a proposal can clear them). */
+export function itemToFields(item: ProposalItem, live: LivePost | null): EditableProposalFields {
+  return {
+    post_code: item.post_code ?? live?.post_code ?? '',
+    post_name: item.post_name ?? live?.post_name ?? '',
+    shift_filter: item.shift_filter ?? live?.shift_filter ?? 'DS',
+    days_active: item.days_active ?? live?.days_active ?? [],
+    post_type: item.post_type ?? live?.post_type ?? 'permanent',
+    command_role: item.command_role,
+    ds_start: item.ds_start, ds_end: item.ds_end, ns_start: item.ns_start, ns_end: item.ns_end,
+    area_id: item.area_id, area_name: item.area_name,
+    note: item.note,
+  }
+}
 
 function itemFieldSnapshot(item: ProposalItem): EditableProposalFields {
   return {
@@ -142,11 +168,18 @@ function handleAddRow(state: EditorState): EditorState {
   const item: ProposalItem = {
     clientKey: `new:${genClientKey()}`, op: 'create', post_id: null, expected_updated_at: null,
     sort_order: nextSortOrder(state.items),
-    post_code: '', post_name: '', shift_filter: 'DS', command_role: null, days_active: [],
+    post_code: '', post_name: '', shift_filter: 'DS', command_role: null, days_active: [...WEEKDAYS],
     post_type: 'permanent', area_id: null, area_name: null,
     ds_start: null, ds_end: null, ns_start: null, ns_end: null, note: null,
   }
   return addItem(state, item)
+}
+
+/** A post holds hours only for the shift it works, so setting the shift drops the other shift's pair. */
+function clearOtherShiftHours<T extends Partial<EditableProposalFields>>(patch: T): T {
+  if (patch.shift_filter === 'DS') return { ...patch, ns_start: null, ns_end: null }
+  if (patch.shift_filter === 'NS') return { ...patch, ds_start: null, ds_end: null }
+  return patch
 }
 
 /**
@@ -168,8 +201,9 @@ function handleAddRow(state: EditorState): EditorState {
  *   never auto-reverts this way — only removeRow cancels a deactivation.
  */
 function handleEditRow(
-  state: EditorState, live: LivePost[], clientKey: string, patch: Partial<EditableProposalFields>,
+  state: EditorState, live: LivePost[], clientKey: string, rawPatch: Partial<EditableProposalFields>,
 ): EditorState {
+  const patch = clearOtherShiftHours(rawPatch)
   const existing = state.items.find(i => i.clientKey === clientKey)
   const liveP = live.find(p => p.id === clientKey)
 
@@ -194,6 +228,39 @@ function handleEditRow(
     sort_order: liveP.display_order, ...mergedFields,
   }
   return addItem(state, newItem)
+}
+
+/** A new post per key with the same fields: no command role (one per site), no note, the next free code. A post being
+ *  deactivated is not copied. */
+function handleDuplicate(state: EditorState, live: LivePost[], keys: string[], newKeys: string[]): EditorState {
+  const taken = [...live.map(p => p.post_code), ...state.items.map(i => i.post_code ?? '')]
+  return keys.reduce((next, key, n) => {
+    const item = state.items.find(i => i.clientKey === key) ?? null
+    const liveP = live.find(p => p.id === key) ?? null
+    if (item?.op === 'deactivate' || (!item && !liveP)) return next
+    const fields = item ? itemToFields(item, liveP) : liveFieldSnapshot(liveP!)
+    const post_code = nextPostCode(fields.post_code, taken)
+    taken.push(post_code)
+    return addItem(next, clearOtherShiftHours({
+      ...fields, post_code, command_role: null, note: null,
+      clientKey: newKeys[n], op: 'create' as const, post_id: null, expected_updated_at: null, sort_order: nextSortOrder(next.items),
+    }))
+  }, state)
+}
+
+/** The same change on every ticked row; a post being deactivated is left alone. */
+function handleBulkEdit(state: EditorState, live: LivePost[], keys: string[], patch: Partial<EditableProposalFields>): EditorState {
+  return keys.reduce((next, key) => (next.items.find(i => i.clientKey === key)?.op === 'deactivate' ? next : handleEditRow(next, live, key, patch)), state)
+}
+
+/** New rows are removed; existing posts are marked for deactivation with the one reason. */
+function handleBulkDeactivate(state: EditorState, live: LivePost[], keys: string[], note: string): EditorState {
+  return keys.reduce((next, key) => {
+    const item = next.items.find(i => i.clientKey === key)
+    if (item?.op === 'create') return removeItemByKey(next, key)
+    if (item?.op === 'deactivate' || !live.some(p => p.id === key)) return next
+    return handleMarkDeactivate(next, live, key, note)
+  }, state)
 }
 
 /** A `create` row disappears entirely; an `update` or `deactivate` row
@@ -226,11 +293,18 @@ function handleMarkDeactivate(state: EditorState, live: LivePost[], clientKey: s
 /** Shared by `seed` and `pasteAccept`: both append at the end of the current
  *  items list — which, since existing `create` items are already in that
  *  list, always lands the new rows after them — renumbering `sort_order` to
- *  continue the existing sequence so the grid orders deterministically. */
+ *  continue the existing sequence so the grid orders deterministically.
+ *  Seed and paste key a row by its code, so a key already in the list gets a suffix: two rows sharing one are edited as one. */
 function appendItems(state: EditorState, incoming: ProposalItem[]): EditorState {
   let next = nextSortOrder(state.items)
-  const withOrder = incoming.map(i => ({ ...i, sort_order: next++ }))
-  return { ...state, items: [...state.items, ...withOrder] }
+  const used = new Set(state.items.map(i => i.clientKey))
+  const added = incoming.map(i => {
+    let clientKey = i.clientKey
+    for (let n = 2; used.has(clientKey); n++) clientKey = `${i.clientKey}#${n}`
+    used.add(clientKey)
+    return { ...i, clientKey, sort_order: next++ }
+  })
+  return { ...state, items: [...state.items, ...added] }
 }
 
 function handleLoadProposal(proposal: Proposal): EditorState {
@@ -313,6 +387,12 @@ export function editorReducer(state: EditorState, action: EditorAction, live: Li
       return { ...handleEditRow(state, live, action.clientKey, action.patch), dirty: true }
     case 'removeRow':
       return { ...handleRemoveRow(state, action.clientKey), dirty: true }
+    case 'duplicate':
+      return { ...handleDuplicate(state, live, action.keys, action.newKeys), dirty: true }
+    case 'bulkEdit':
+      return { ...handleBulkEdit(state, live, action.keys, action.patch), dirty: true }
+    case 'bulkDeactivate':
+      return { ...handleBulkDeactivate(state, live, action.keys, action.note), dirty: true }
     case 'markDeactivate':
       return { ...handleMarkDeactivate(state, live, action.clientKey, action.note), dirty: true }
     case 'seed':

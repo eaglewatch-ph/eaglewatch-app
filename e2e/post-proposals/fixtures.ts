@@ -159,16 +159,16 @@ export async function cleanupPostSetupFixture(): Promise<void> {
   await db.from('detachments').delete().eq('id', POST_SETUP_DETACHMENT_ID)
 }
 
-export async function activePosts(): Promise<{ post_code: string; shift_filter: string; days_active: string[] }[]> {
+export async function activePosts(): Promise<{ post_code: string; post_name: string; shift_filter: string; days_active: string[] }[]> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data, error } = await (admin() as any)
     .from('detachment_posts')
-    .select('post_code, shift_filter, days_active')
+    .select('post_code, post_name, shift_filter, days_active')
     .eq('detachment_id', POST_SETUP_DETACHMENT_ID)
     .eq('is_active', true)
     .order('post_code')
   if (error) throw new Error(`fixtures: active posts read failed: ${error.message}`)
-  return (data ?? []) as { post_code: string; shift_filter: string; days_active: string[] }[]
+  return (data ?? []) as { post_code: string; post_name: string; shift_filter: string; days_active: string[] }[]
 }
 
 /** The single open (draft/submitted) proposal's id + status, or null. */

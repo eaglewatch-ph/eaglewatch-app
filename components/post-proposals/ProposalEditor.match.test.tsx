@@ -234,8 +234,8 @@ describe('ProposalEditor — seed from ?match=idof', () => {
     expect(ping.pings()).toBe(0)
     expect(nav.refresh).not.toHaveBeenCalled()
     expect(toast.error).not.toHaveBeenCalled()
-    // Unlocked again: admin keeps Submit; a supervisor's submitted proposal is read-only and offers Withdraw instead.
-    const again = screen.getByRole('button', { name: mode === 'admin' ? 'Submit for approval' : 'Withdraw' }) as HTMLButtonElement
+    // Unlocked again: a submitted proposal is read-only for an admin as for a supervisor, and offers Withdraw instead.
+    const again = screen.getByRole('button', { name: 'Withdraw' }) as HTMLButtonElement
     await waitFor(() => expect(again.disabled).toBe(false))
   })
 
@@ -882,6 +882,8 @@ describe('ProposalEditor — a rejected server-action call', () => {
 // approval" and the next Save failed with "changed since you loaded it".
 describe('ProposalEditor — the request is decided while the editor is open', () => {
   const submitted = { ...openProposal, status: 'submitted', items: [renamed] } as unknown as Proposal
+  // A submitted request's grid is read-only, so the tests that edit or save on a held request hold a draft (another admin can apply that).
+  const held = { ...submitted, status: 'draft' } as unknown as Proposal
   const props = {
     live, idofs, areas: [], dutyWindows, mode: 'admin' as const, todayStr: '2026-09-16',
     detachmentId: 'target', detachmentName: 'Target', latestRejected: null,
@@ -901,7 +903,7 @@ describe('ProposalEditor — the request is decided while the editor is open', (
   })
 
   it('with unsaved edits: keeps the unsaved rows with a note, drops what was approved, and saves them as a new draft', async () => {
-    const { rerender } = render(<ProposalEditor {...props} proposal={submitted} />)
+    const { rerender } = render(<ProposalEditor {...props} proposal={held} />)
     fireEvent.click(screen.getByRole('button', { name: '+ Add row' }))
 
     rerender(<ProposalEditor {...props} proposal={null} />)
@@ -918,12 +920,12 @@ describe('ProposalEditor — the request is decided while the editor is open', (
   // Catches: a failed re-read being taken for a decision, which drops the open request's id and rows, so the next Save is refused and the edits are lost.
   it('a failed re-read keeps the pill, id and rows, and the next good "none" closes the request', async () => {
     actions.saveProposalDraft.mockResolvedValueOnce({ ok: false, error: 'Not saved.' })
-    const { rerender } = render(<ProposalEditor {...props} proposal={submitted} />)
+    const { rerender } = render(<ProposalEditor {...props} proposal={held} />)
 
     rerender(<ProposalEditor {...props} proposal={null} requestReadFailed />)
     expect(screen.getByText(/could not be re-read/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled()
-    expect(screen.getByText('Awaiting approval')).toBeInTheDocument()
+    expect(screen.getByText('Draft')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
     await screen.findByText('Not saved.')
     expect(actions.saveProposalDraft.mock.calls[0][0]).toMatchObject({ proposalId: 'draft', items: [renamed] })
@@ -954,7 +956,7 @@ describe('ProposalEditor — the request is decided while the editor is open', (
   it('a save that answers after the request was closed does not bring its id back', async () => {
     let answer: (v: unknown) => void = () => {}
     actions.saveProposalDraft.mockReturnValueOnce(new Promise(r => { answer = r }))
-    const { rerender } = render(<ProposalEditor {...props} proposal={submitted} />)
+    const { rerender } = render(<ProposalEditor {...props} proposal={held} />)
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
     await waitFor(() => expect(actions.saveProposalDraft).toHaveBeenCalledTimes(1))
 

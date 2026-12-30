@@ -9,6 +9,7 @@
 'use client'
 
 import { memo, useEffect, useState, type Dispatch } from 'react'
+import { ArrowDown, ArrowUp } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Textarea } from '@/components/ui/textarea'
@@ -21,6 +22,8 @@ import type { EditableProposalFields } from '@/lib/post-proposals/fields'
 import type { EditorAction } from './editor-state'
 import { editorActions } from './editor-state'
 import type { EditorRow } from './ProposalEditor'
+import { PostHoursField } from './PostHoursField'
+import { SelectBox } from './PostSelectBox'
 
 // ---------------------------------------------------------------------
 // Shared bits — reused by ProposalCard.tsx
@@ -51,6 +54,8 @@ export function CommittedTextField({
     />
   )
 }
+
+export const ROW_ACTION = 'rounded px-2 py-1 text-xs font-medium disabled:opacity-40'
 
 const NEW_AREA_SENTINEL = '__new__'
 const NO_AREA_SENTINEL = '__none__'
@@ -105,47 +110,6 @@ export function AreaField({
   )
 }
 
-function toInputTime(v: string | null): string { return v ? v.slice(0, 5) : '' }
-function fromInputTime(v: string): string | null { return v ? `${v}:00` : null }
-
-/** One shift's in/out pair (e.g. DS start + DS end). Native `<input
- *  type="time">` values are "HH:MM"; the stored column is "HH:MM:SS". */
-export function TimeRangeField({
-  label, start, end, onCommit, disabled, placeholderStart, placeholderEnd,
-}: {
-  label: string; start: string | null; end: string | null
-  onCommit: (start: string | null, end: string | null) => void
-  disabled?: boolean; placeholderStart?: string; placeholderEnd?: string
-}) {
-  const [localStart, setLocalStart] = useState(toInputTime(start))
-  const [localEnd, setLocalEnd] = useState(toInputTime(end))
-  useEffect(() => { setLocalStart(toInputTime(start)); setLocalEnd(toInputTime(end)) }, [start, end])
-
-  const commit = (s: string, e: string) => {
-    if (s === toInputTime(start) && e === toInputTime(end)) return
-    onCommit(fromInputTime(s), fromInputTime(e))
-  }
-
-  return (
-    <div className="flex items-center gap-1">
-      <span className="sr-only">{label}</span>
-      <input
-        type="time" value={localStart} disabled={disabled} placeholder={placeholderStart}
-        onChange={e => setLocalStart(e.target.value)}
-        onBlur={() => commit(localStart, localEnd)}
-        className={cn(TAP_MD, 'w-[6.5rem] rounded border border-zinc-300 px-1 text-xs md:text-sm')}
-      />
-      <span aria-hidden className="text-zinc-400">–</span>
-      <input
-        type="time" value={localEnd} disabled={disabled} placeholder={placeholderEnd}
-        onChange={e => setLocalEnd(e.target.value)}
-        onBlur={() => commit(localStart, localEnd)}
-        className={cn(TAP_MD, 'w-[6.5rem] rounded border border-zinc-300 px-1 text-xs md:text-sm')}
-      />
-    </div>
-  )
-}
-
 /** The only path that can produce op:'deactivate' — requires a non-blank
  *  note, matching handleMarkDeactivate's own guard in editor-state.ts. */
 export function DeactivateAction({
@@ -181,21 +145,54 @@ export function DeactivateAction({
   )
 }
 
+export type MoveProps = {
+  /** Set only for an existing post, for someone who may reorder. Stable, so the row memo holds. */
+  onMove?: (postId: string, direction: 'up' | 'down') => void
+  moveDisabled?: boolean
+  isFirst?: boolean
+  isLast?: boolean
+}
+
+/** Up / down for an existing post. A move is saved at once, not as part of the request. */
+export function MoveButtons({ row, onMove, moveDisabled, isFirst, isLast }: MoveProps & { row: EditorRow }) {
+  const post = row.livePost
+  if (!onMove || !post) return null
+  // Not named `className`: the tap-target check would read every `className=` in this file as this constant.
+  const moveClass = cn(TAP_ICON_MD, ROW_ACTION, 'inline-flex items-center justify-center text-muted-foreground hover:bg-muted')
+  return (
+    <>
+      <button type="button" aria-label={`Move ${post.post_code} up`} disabled={moveDisabled || isFirst} onClick={() => onMove(post.id, 'up')} className={moveClass}>
+        <ArrowUp aria-hidden className="size-4" />
+      </button>
+      <button type="button" aria-label={`Move ${post.post_code} down`} disabled={moveDisabled || isLast} onClick={() => onMove(post.id, 'down')} className={moveClass}>
+        <ArrowDown aria-hidden className="size-4" />
+      </button>
+    </>
+  )
+}
+
 // ---------------------------------------------------------------------
 // The row itself
 // ---------------------------------------------------------------------
 
-export type ProposalRowProps = {
+export type ProposalRowProps = MoveProps & {
   row: EditorRow
   areas: DetachmentArea[]
   dutyWindows: DetachmentDutyWindows
   readOnly: boolean
+  /** A write is running: controls stay where they are, switched off. */
+  busy: boolean
   dispatch: Dispatch<EditorAction>
+  /** Stable, so the row memo holds. */
+  onDuplicate: (clientKey: string) => void
+  /** Undefined = this view has no bulk selection. */
+  selected?: boolean
+  onToggle: (clientKey: string) => void
 }
 
-function ProposalRowImpl({ row, areas, dutyWindows, readOnly, dispatch }: ProposalRowProps) {
+function ProposalRowImpl({ row, areas, dutyWindows, readOnly, busy, dispatch, onDuplicate, selected, onToggle, ...move }: ProposalRowProps) {
   const f = row.fields
-  const locked = readOnly || row.kind === 'deactivate'
+  const locked = readOnly || busy || row.kind === 'deactivate'
   const cmdRoleLocked = f.command_role !== null
 
   const commit = (patch: Partial<EditableProposalFields>) => dispatch(editorActions.editRow(row.clientKey, patch))
@@ -212,6 +209,11 @@ function ProposalRowImpl({ row, areas, dutyWindows, readOnly, dispatch }: Propos
         row.kind === 'deactivate' ? 'bg-rose-50/40' : 'hover:bg-zinc-50',
       )}
     >
+      {selected !== undefined && (
+        <td className="px-1 py-2">
+          <SelectBox label={`Select ${f.post_code || 'new row'}`} checked={selected} disabled={busy} onChange={() => onToggle(row.clientKey)} />
+        </td>
+      )}
       <td className="px-2 py-2">
         <div className="flex items-center gap-1.5">
           <CommittedTextField
@@ -274,43 +276,41 @@ function ProposalRowImpl({ row, areas, dutyWindows, readOnly, dispatch }: Propos
         <AreaField areaId={f.area_id} areaName={f.area_name} areas={areas} disabled={locked} onCommit={commitArea} />
       </td>
       <td className="px-2 py-2">
-        <TimeRangeField
-          label="Day-shift in/out" start={f.ds_start} end={f.ds_end} disabled={locked}
-          placeholderStart={dutyWindows.duty_ds_start?.slice(0, 5)} placeholderEnd={dutyWindows.duty_ds_end?.slice(0, 5)}
-          onCommit={(s, e) => commit({ ds_start: s, ds_end: e })}
-        />
-      </td>
-      <td className="px-2 py-2">
-        <TimeRangeField
-          label="Night-shift in/out" start={f.ns_start} end={f.ns_end} disabled={locked}
-          placeholderStart={dutyWindows.duty_ns_start?.slice(0, 5)} placeholderEnd={dutyWindows.duty_ns_end?.slice(0, 5)}
-          onCommit={(s, e) => commit({ ns_start: s, ns_end: e })}
-        />
+        <PostHoursField fields={f} dutyWindows={dutyWindows} readOnly={readOnly || row.kind === 'deactivate'} disabled={busy} onCommit={commit} />
       </td>
       <td className="px-2 py-2 text-right whitespace-nowrap">
+        {/* A request waiting for approval: nothing to edit, and the move buttons stay, switched off, beside the reason above the table. */}
+        {readOnly && <div className="flex items-center justify-end gap-1"><MoveButtons row={row} {...move} /></div>}
         {!readOnly && row.kind !== 'deactivate' && (
           <div className="flex items-center justify-end gap-1">
+            <MoveButtons row={row} {...move} />
+            <button type="button" disabled={busy} onClick={() => onDuplicate(row.clientKey)} className={cn(TAP_MD, ROW_ACTION, 'text-muted-foreground hover:bg-muted')}>
+              Duplicate
+            </button>
             {row.kind === 'update' && (
-              <button type="button" onClick={onRemove} className={cn(TAP_MD, 'rounded px-2 py-1 text-xs font-medium text-zinc-600 hover:bg-zinc-100')}>
+              <button type="button" disabled={busy} onClick={onRemove} className={cn(TAP_MD, ROW_ACTION, 'text-zinc-600 hover:bg-zinc-100')}>
                 Revert
               </button>
             )}
             {row.kind === 'create' ? (
               <button
-                type="button" onClick={onRemove} aria-label="Remove row"
-                className={cn(TAP_ICON_MD, 'inline-flex items-center justify-center rounded px-2 py-1 text-xs font-medium text-zinc-600 hover:bg-zinc-100')}
+                type="button" disabled={busy} onClick={onRemove} aria-label="Remove row"
+                className={cn(TAP_ICON_MD, ROW_ACTION, 'inline-flex items-center justify-center text-zinc-600 hover:bg-zinc-100')}
               >
                 Remove
               </button>
             ) : (
-              <DeactivateAction postLabel={f.post_name || f.post_code || 'this post'} onConfirm={onDeactivate} />
+              <DeactivateAction postLabel={f.post_name || f.post_code || 'this post'} onConfirm={onDeactivate} disabled={busy} />
             )}
           </div>
         )}
         {!readOnly && row.kind === 'deactivate' && (
-          <button type="button" onClick={onRemove} className={cn(TAP_MD, 'rounded px-2 py-1 text-xs font-medium text-zinc-600 hover:bg-zinc-100')}>
-            Undo
-          </button>
+          <div className="flex items-center justify-end gap-1">
+            <MoveButtons row={row} {...move} />
+            <button type="button" disabled={busy} onClick={onRemove} className={cn(TAP_MD, ROW_ACTION, 'text-zinc-600 hover:bg-zinc-100')}>
+              Undo
+            </button>
+          </div>
         )}
       </td>
     </tr>

@@ -3,7 +3,7 @@
 -- UUIDs); everything rolls back. The cross-session races are proved by scripts/sql-arms/20261223100000-guard-soundoff-locked-writes.mjs.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(601);
+select plan(602);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27700000-0000-4000-8000-0000000000' || lpad(n::text, 2, '0'))::uuid $$;
 create function pg_temp.so(n int) returns uuid language sql immutable as $$ select ('27700000-0000-4000-8000-00000050' || lpad(n::text, 4, '0'))::uuid $$;
@@ -2406,6 +2406,21 @@ select ok((select time_out = '2026-08-12 19:00+08' and hours_rendered = 12 and c
 -- FAILS IF a Day-Off refused by a hand-added record with the default source is dropped silently
 select ok((select count(*) = 1 and bool_and(resolution = 'kept_prior' and new_status = 'day_off' and prior_hours_worked = 8)
              from public.dtr_source_conflicts where guard_id = pg_temp.g(676) and work_date = '2026-08-12'), 'deny (#676): a Day-Off over a hand-added record is logged kept_prior');
+
+-- 677: a hand-added record with 8 typed hours; a Day-Off, that Day-Off trashed, the typed hours changed to 10 (as Edit Cell writes them: updated_at does not move), a second Day-Off
+insert into public.employees (id, employee_type, full_name, guard_code) select pg_temp.g(n), 'guard', 'LW Guard ' || n, 'LW-' || n from generate_series(677, 677) n;
+insert into public.dtr_entries (guard_id, detachment_id, work_date, status, hours_worked, hours_rendered, manually_edited_at, manually_edited_by)
+  values (pg_temp.g(677), pg_temp.d(1), '2026-08-12', 'present', 8, 8, now(), pg_temp.u(1));
+insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at) values
+  (pg_temp.so(6770), pg_temp.g(677), pg_temp.u(3), pg_temp.d(1), null, 'day_off', '2026-08-12 09:00+08');
+update public.guard_soundoffs set deleted_at = now(), deleted_by = pg_temp.u(1) where id = pg_temp.so(6770);
+update public.dtr_entries set hours_rendered = 10, manually_edited_at = now(), manually_edited_by = pg_temp.u(1) where guard_id = pg_temp.g(677) and work_date = '2026-08-12';
+insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at) values
+  (pg_temp.so(6771), pg_temp.g(677), pg_temp.u(3), pg_temp.d(1), null, 'day_off', '2026-08-12 10:00+08');
+-- FAILS IF the second refused Day-Off counts as a repeat of the first although the typed hours changed, so the 10 hours that were kept are never logged
+select is((select array_agg(prior_hours_worked::int order by prior_hours_worked) from public.dtr_source_conflicts
+             where guard_id = pg_temp.g(677) and work_date = '2026-08-12' and resolution = 'kept_prior' and new_status = 'day_off'),
+          array[8, 10], 'deny (#676): a second refused Day-Off after the typed hours changed is logged with the new hours');
 
 select * from finish();
 rollback;

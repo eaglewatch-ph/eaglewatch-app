@@ -3,7 +3,7 @@
 -- everything rolls back. Run by `supabase test db`. The two-session races (acks, edit vs ack, duplicate and same-id filing) are proved
 -- in scripts/sql-arms/20261205100100-beyond12-concurrency.mjs.
 --
--- Under test (supabase/migrations/20261205100100_beyond_12_supervisor_rpcs.sql):
+-- Under test (supabase/migrations/20261205100100_beyond_12_supervisor_rpcs.sql; latest restatements in 20270321100000):
 --   beyond12_file / beyond12_update / beyond12_acknowledge / beyond12_reopen / beyond12_search_guards  (EXECUTE: authenticated only)
 --   private helpers beyond12__caller_employee_id / __actor / __covers / __active_statuses / __guard_eligible / __clean_report / __missing_final / __inconsistent (EXECUTE: nobody)
 --
@@ -13,7 +13,7 @@
 -- deployment class), INADM (inactive admin), TMP (supervisor whose coverage is removed mid-test).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(181);
+select plan(187);
 
 -- ---- fixtures (privileged connection) --------------------------------------------------------------------------------------
 insert into auth.users (id, email, aud, role)
@@ -597,6 +597,46 @@ select set_config('request.jwt.claims', '{"sub":"b1210000-0000-4000-8000-0000000
 select throws_ok($$ select * from public.beyond12_search_guards('Guard Three', 'd1210000-0000-4000-8000-000000000001') $$, '42501', null, 'a guard cannot search');
 select set_config('request.jwt.claims', '{"sub":"b1210000-0000-4000-8000-00000000000e","role":"authenticated"}', true);
 select throws_ok($$ select * from public.beyond12_search_guards('Guard Three', 'd1210000-0000-4000-8000-000000000001') $$, '42501', null, 'an inactive admin cannot search');
+
+-- ===== "No guard was recalled" is kept (20270321100000, issue #564) =====================================================
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"b1210000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+select set_config('b12.said_no', (current_setting('b12.init')::jsonb || '{"incident_date":"2027-01-05","no_guard_recalled":true}')::text, true);
+-- FAILS IF the answer on an Initial is stored nowhere (the report then says the recalled guard is to follow)
+select public.beyond12_file('d1210000-0000-4000-8000-000000000001', current_setting('b12.said_no')::jsonb, 'initial', 'c1210000-0000-4000-8000-000000000050');
+select is((select no_guard_recalled from public.beyond_12_hours where client_submission_id = 'c1210000-0000-4000-8000-000000000050'), true,
+          'an Initial filed as "no guard was recalled" keeps the answer');
+-- FAILS IF the flag stands beside a recalled guard
+select public.beyond12_file('d1210000-0000-4000-8000-000000000001', current_setting('b12.said_no')::jsonb || '{"incident_date":"2027-01-06","recalled_guard_id":"91210000-0000-4000-8000-000000000002"}', 'initial', 'c1210000-0000-4000-8000-000000000051');
+select is((select no_guard_recalled from public.beyond_12_hours where client_submission_id = 'c1210000-0000-4000-8000-000000000051'), false,
+          '... but not when a recalled guard is filled in');
+-- FAILS IF an Unmanned Post can carry it
+select public.beyond12_file('d1210000-0000-4000-8000-000000000001', current_setting('b12.un')::jsonb || '{"incident_date":"2027-01-07","unmanned_from_at":"2027-01-07T15:00:00Z","no_guard_recalled":true}', 'initial', 'c1210000-0000-4000-8000-000000000052');
+select is((select no_guard_recalled from public.beyond_12_hours where client_submission_id = 'c1210000-0000-4000-8000-000000000052'), false,
+          '... and never on an Unmanned Post');
+
+reset role;
+select set_config('b12.n1', (select id::text from public.beyond_12_hours where client_submission_id = 'c1210000-0000-4000-8000-000000000050'), true);
+select set_config('b12.n1ts', (select updated_at::text from public.beyond_12_hours where id = current_setting('b12.n1')::uuid), true);
+select set_config('b12.n2', (select id::text from public.beyond_12_hours where client_submission_id = 'c1210000-0000-4000-8000-000000000051'), true);
+select set_config('b12.n2ts', (select updated_at::text from public.beyond_12_hours where id = current_setting('b12.n2')::uuid), true);
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"b1210000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+-- FAILS IF the update judges only the fields it was sent: the stored recalled guard must still clear the flag
+select public.beyond12_update(current_setting('b12.n2')::uuid, current_setting('b12.n2ts')::timestamptz, 'a1210000-0000-4000-8000-000000000050', '{"no_guard_recalled":true}'::jsonb, false);
+select is((select no_guard_recalled from public.beyond_12_hours where id = current_setting('b12.n2')::uuid), false,
+          'an update cannot set it beside an already stored recalled guard');
+-- FAILS IF an update without the answer (an app from before it) leaves a stale "No" behind
+select public.beyond12_update(current_setting('b12.n1')::uuid, current_setting('b12.n1ts')::timestamptz, 'a1210000-0000-4000-8000-000000000051', '{"post_assigned":"Gate 3"}'::jsonb, false);
+select is((select no_guard_recalled::text || '/' || post_assigned from public.beyond_12_hours where id = current_setting('b12.n1')::uuid), 'false/Gate 3',
+          'an update without the key clears it');
+reset role;
+select set_config('b12.n1ts', (select updated_at::text from public.beyond_12_hours where id = current_setting('b12.n1')::uuid), true);
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"b1210000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+-- FAILS IF saving the Initial again as "No" loses the answer
+select public.beyond12_update(current_setting('b12.n1')::uuid, current_setting('b12.n1ts')::timestamptz, 'a1210000-0000-4000-8000-000000000052', '{"no_guard_recalled":true}'::jsonb, false);
+select is((select no_guard_recalled from public.beyond_12_hours where id = current_setting('b12.n1')::uuid), true, 'an update that says "No" again stores it');
 
 -- ===== privileges ======================================================================================================
 reset role;

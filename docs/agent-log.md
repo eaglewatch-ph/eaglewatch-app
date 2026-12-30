@@ -333,3 +333,4 @@ full record.
 - 2026-12-30 · #613 · Long confirm boxes scroll on a phone; Cron Health explains a refused monthly limit (#588, #582) · risk medium · rounds 1 · arbiter 0 · blocked · Codex 7d: 636 runs (252 high)
 - 2026-12-30 · #556 · One shared reader for every stored photo link format, and the app's own photo link · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 640 runs (253 high)
 - 2026-12-30 · #611 · DMC, DTR and deviation pages keep opening on the current cut-off when a year is loaded ahead · risk low · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 640 runs (253 high)
+- 2026-12-30 · #577 · Allowance tiers: a scheduled start date can be moved earlier; critical incident rule matches the app · risk high · rounds 3 · arbiter 2 · awaiting-owner-merge · Codex 7d: 642 runs (255 high)

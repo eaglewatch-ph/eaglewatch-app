@@ -369,3 +369,4 @@ full record.
 - 2026-12-30 · #649 · Bring back a deactivated DAR post; a deactivated post gives up its DC / ADC role · risk high · rounds 5 · arbiter 5 (fix-verify 1, opus 2) · awaiting-owner-merge · Codex 7d: 650 runs (255 high)
 - 2026-12-30 · #649 · Bring back a deactivated DAR post; a deactivated post gives up its DC / ADC role · risk high · rounds 5 · arbiter 5 (fix-verify 1, opus 2) · merged · Codex 7d: 646 runs (255 high)
 - 2026-12-30 · #656 · Supervisors portal: clearer tab names, one total on both bars, and small fixes (#646) · risk high · rounds 2 · arbiter 2 · awaiting-owner-merge · Codex 7d: 645 runs (255 high)
+- 2026-12-30 · #680 · DMC: a duty closed days late no longer counts as unfinished, and its End shows in the grid (#651) · risk high · rounds 2 · arbiter 2 · awaiting-owner-merge · Codex 7d: 646 runs (256 high)

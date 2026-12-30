@@ -721,7 +721,7 @@ export function ModuleCard({ module, open, onToggle, cadenceNotes = [], canEdit 
       {/* A disabled fieldset disables every native control inside it, so a view-only admin reads the
           module's settings without any field that would only error on save. */}
       <fieldset disabled={!canEdit} className="contents">
-      <div className="space-y-3 rounded-lg bg-muted p-3 md:space-y-2">
+      <div className="mb-3 space-y-3 rounded-lg bg-muted p-3 md:space-y-2">
         <div className={FIELD}>
           <Label htmlFor={`title-${module.id}`} className={FIELD_LABEL}>Title</Label>
           <div className="flex min-w-0 flex-1 items-center gap-2">

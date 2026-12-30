@@ -191,6 +191,8 @@ describe('refresher clear preview', () => {
       const asked = h.queries.find((q) => q.table === 'training_module_completions')!.select
       expect(asked).toMatch(/\bmodule_id\b/)
       expect(asked).toMatch(/employees!inner\([^)]*\bdetachment_id\b/)
+      // Without the row id the box cannot say which setting it judged, and every clear is refused.
+      expect(h.queries.find((q) => q.table === 'training_cadence_overrides')!.select).toMatch(/\bid\b/)
     } finally {
       ROWS.training_modules = before.modules
       ROWS.training_cadence_overrides = before.overrides

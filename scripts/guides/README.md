@@ -37,7 +37,7 @@ node scripts/guides/capture-guide-figures.mjs   # or: … capture-guide-figures.
 node scripts/guides/capture-post-setup-figures.mjs
 GUIDES_DATE=2026-10-19 node scripts/guides/render-guide-pdfs.mjs post-inspections
 GUIDES_DATE=2026-10-19 node scripts/guides/render-guide-pdfs.mjs post-proposals
-GUIDES_DATE=2026-11-17 node scripts/guides/render-guide-pdfs.mjs portal-en portal-tl
+GUIDES_DATE=2026-12-30 node scripts/guides/render-guide-pdfs.mjs portal-en portal-tl
 ```
 
 `GUIDES_DATE` keeps each PDF's file name in step with the "Last updated" line

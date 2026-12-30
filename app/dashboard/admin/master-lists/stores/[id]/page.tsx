@@ -15,6 +15,10 @@ import { BreadcrumbName } from '@/components/nav/breadcrumbs/BreadcrumbContext'
 import { loadFailedText } from '@/lib/ui/failure-text'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { isUuid } from '@/lib/uuid'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { PageHeading } from '@/components/ui/page-heading'
+
+const FRAME = 'max-w-4xl space-y-4 p-4 md:p-6'
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
@@ -70,11 +74,9 @@ export default async function EditStorePage({
   if ((storeError || storeStatus === 0) && isUuid(id)) {
     console.error('[stores] could not read the store for the store form', { storeId: id, storeError })
     return (
-      <div className="p-6 max-w-4xl">
-        <h1 className="text-xl font-bold text-foreground mb-6">Edit Store</h1>
-        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
-          {loadFailedText('the store')} Nothing was changed.
-        </div>
+      <div className={FRAME}>
+        <PageHeading title="Edit store" />
+        <LoadFailedAlert what="the store" error={`${loadFailedText('the store')} Nothing was changed.`} />
       </div>
     )
   }
@@ -89,11 +91,9 @@ export default async function EditStorePage({
   if (clientsError || batchesError || !clients || clientMissing || batchMissing) {
     console.error('[stores] could not read the client or batch lists for the store form', { storeId: id, clientsError, batchesError })
     return (
-      <div className="p-6 max-w-4xl">
-        <h1 className="text-xl font-bold text-foreground mb-6">Edit Store</h1>
-        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
-          {loadFailedText('the clients and payroll batches')} Nothing was changed.
-        </div>
+      <div className={FRAME}>
+        <PageHeading title="Edit store" />
+        <LoadFailedAlert what="the clients and payroll batches" error={`${loadFailedText('the clients and payroll batches')} Nothing was changed.`} />
       </div>
     )
   }
@@ -109,9 +109,9 @@ export default async function EditStorePage({
   }
 
   return (
-    <div className="p-6 max-w-4xl">
+    <div className={FRAME}>
       <BreadcrumbName value={id} label={store?.name} />
-      <h1 className="text-xl font-bold text-gray-900 mb-6">Edit Store</h1>
+      <PageHeading title="Edit store" />
       {!canEdit && (
         <ReadOnlyNotice>
           Read-only — your classification can view this store but not save changes.

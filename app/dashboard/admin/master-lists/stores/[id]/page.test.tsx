@@ -22,6 +22,8 @@ vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2027-0
 vi.mock('@/lib/page-titles', () => ({ storeNameForTitle: async () => 'S' }))
 vi.mock('@/components/nav/breadcrumbs/BreadcrumbContext', () => ({ BreadcrumbName: () => null }))
 vi.mock('../actions', () => ({ updateStore: async () => ({}) }))
+// The load-failed alert's Retry needs a router.
+vi.mock('next/navigation', async (importOriginal) => ({ ...(await importOriginal<object>()), useRouter: () => ({ refresh: vi.fn() }) }))
 vi.mock('../StoreForm', () => ({
   default: ({ batches, idofToday }: { batches: { id: string; active?: boolean }[]; idofToday?: { covers: boolean } }) => (
     <div data-testid="form" data-batches={batches.map((b) => `${b.id}:${b.active}`).join(',')} data-idof={idofToday ? String(idofToday.covers) : 'none'} />

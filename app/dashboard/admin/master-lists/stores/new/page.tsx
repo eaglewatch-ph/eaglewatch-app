@@ -8,8 +8,12 @@ import { isActiveAccount } from '@/lib/option-lists/active'
 import { loadStoreTypeOptions } from '../../store-types/load-store-type-options'
 import { loadFailedText } from '@/lib/ui/failure-text'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { PageHeading } from '@/components/ui/page-heading'
 
 export const metadata = { title: 'New Store' }
+
+const FRAME = 'max-w-4xl space-y-4 p-4 md:p-6'
 
 
 export default async function NewStorePage() {
@@ -38,18 +42,16 @@ export default async function NewStorePage() {
   if (clientsError || batchesError || !clients || !batches) {
     console.error('[stores] could not read the client or batch lists for the new-store form', { clientsError, batchesError })
     return (
-      <div className="p-6 max-w-4xl">
-        <h1 className="text-xl font-bold text-foreground mb-6">Add Store</h1>
-        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
-          {loadFailedText('the clients and payroll batches')}
-        </div>
+      <div className={FRAME}>
+        <PageHeading title="Add store" />
+        <LoadFailedAlert what="the clients and payroll batches" error={loadFailedText('the clients and payroll batches')} />
       </div>
     )
   }
 
   return (
-    <div className="p-6 max-w-4xl">
-      <h1 className="text-xl font-bold text-gray-900 mb-6">Add Store</h1>
+    <div className={FRAME}>
+      <PageHeading title="Add store" />
       {!canEdit && (
         <ReadOnlyNotice>
           Read-only — your classification can view this form but not save a new store.

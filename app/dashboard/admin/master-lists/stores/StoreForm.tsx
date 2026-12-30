@@ -7,9 +7,22 @@ import ClientPicker from '@/components/clients/ClientPicker'
 import DetachmentPicker from '@/components/pickers/DetachmentPicker'
 import type { Store, Client, PayrollBatch } from '@/types/master-lists'
 import type { ManagedOption } from '@/lib/option-lists/types'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Panel } from '@/components/ui/panel'
+import { Textarea } from '@/components/ui/textarea'
 import StoreTypeCombobox from '../store-types/StoreTypeCombobox'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
+
+const COUNT_FIELDS = [
+  ['ds_count', 'Day shift guards'],
+  ['ns_count', 'Night shift guards'],
+  ['augment_count', 'Augmentation guards'],
+] as const
+
+const SELECT_CLASS = cn(TAP_SELECT_MD, 'w-full rounded-md border border-input bg-background px-3 text-base md:text-sm')
 
 interface StoreFormProps {
   action: (prevState: { error?: string }, formData: FormData) => Promise<{ error?: string }>
@@ -69,75 +82,71 @@ export default function StoreForm({
   const scheduleDefaults = dv as unknown as Record<string, number>
 
   return (
-    <form action={formAction} className="space-y-8">
-      <fieldset disabled={!canEdit} className="contents">
-      <div>
-        <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-4">Basic Info</h2>
+    <form action={formAction}>
+      <fieldset disabled={!canEdit} className="min-w-0 space-y-6 md:space-y-8">
+      <Panel title="Basic info">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Name <span className="text-red-500">*</span>
-            </label>
-            <input type="text" name="name" required defaultValue={dv.name ?? ''}
-              className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')} />
+          <div className="space-y-1.5">
+            <Label htmlFor="store-name">
+              Name <span aria-hidden="true" className="text-destructive">*</span>
+            </Label>
+            <Input id="store-name" type="text" name="name" required defaultValue={dv.name ?? ''} className={TAP_MD} />
           </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Area <span className="text-red-500">*</span>
-            </label>
-            <input type="text" name="area" required defaultValue={dv.area ?? ''}
-              className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')} />
+          <div className="space-y-1.5">
+            <Label htmlFor="store-area">
+              Area <span aria-hidden="true" className="text-destructive">*</span>
+            </Label>
+            <Input id="store-area" type="text" name="area" required defaultValue={dv.area ?? ''} className={TAP_MD} />
           </div>
-          <div>
-            <label htmlFor="store-client" className="block text-sm font-medium text-gray-700 mb-1">Client</label>
+          <div className="space-y-1.5">
+            <Label htmlFor="store-client">Client</Label>
             <ClientPicker id="store-client" name="client_id" ariaLabel="Client"
               clients={clients} defaultValue={dv.client_id ?? ''} onBusyChange={setClientAdding}
               canAddClient={canAddClient && canEdit} />
           </div>
-          <div>
+          <div className="space-y-1.5">
             {/* A sibling label + the picker's id, never a wrapping <label>: the popover is not portaled, so a wrapping
                 label would re-click the trigger and close it (R-LABEL). */}
-            <label htmlFor="store-type-id" className="block text-sm font-medium text-gray-700 mb-1">Store Type</label>
+            <Label htmlFor="store-type-id">Store type</Label>
             <StoreTypeCombobox id="store-type-id" name="store_type_id" ariaLabel="Store Type" placeholder="— None —" allowClear
               defaultValue={dv.store_type_id ?? ''} fallbackLabel={currentStoreTypeName} options={storeTypes} degraded={storeTypesDegraded}
               canAdd={canEditTypes} canManage={canEditTypes} boundRecord={storeId ? { table: 'stores', id: storeId } : undefined}
               onBusyChange={setTypeBusy} />
           </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Detachment</label>
+          {/* A named group: the picker takes no id, and its search box and Change button swap places. */}
+          <div role="group" aria-labelledby="store-detachment-label" className="space-y-1.5">
+            <p id="store-detachment-label" className="text-sm leading-none font-medium">Detachment</p>
             {/* Server-searched (invariant #9 — never a <select> over every detachment).
                 A master list, so inactive sites stay findable; the picker resolves the
                 current one's name from its id. */}
             <DetachmentPicker name="detachment_id" defaultValue={dv.detachment_id ?? ''}
               searchOpts={{ activeOnly: false }} />
           </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Batch</label>
-            <select name="batch_id" defaultValue={dv.batch_id ?? ''}
-              className={cn(TAP_SELECT_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')}>
+          <div className="space-y-1.5">
+            <Label htmlFor="store-batch">Batch</Label>
+            <select id="store-batch" name="batch_id" defaultValue={dv.batch_id ?? ''} className={SELECT_CLASS}>
               <option value="">— None —</option>
               {batches.map((b) => (
                 <option key={b.id} value={b.id}>Batch {b.batch_number}{b.active === false ? ' (inactive)' : ''}</option>
               ))}
             </select>
           </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>
-            <select name="status" defaultValue={dv.status ?? 'active'}
-              className={cn(TAP_SELECT_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')}>
+          <div className="space-y-1.5">
+            <Label htmlFor="store-status">Status</Label>
+            <select id="store-status" name="status" defaultValue={dv.status ?? 'active'} className={SELECT_CLASS}>
               <option value="active">Active</option>
               <option value="inactive">Inactive</option>
             </select>
           </div>
         </div>
-        <div className="grid grid-cols-3 gap-4 mt-4">
-          {(['ds_count', 'ns_count', 'augment_count'] as const).map((field) => (
-            <div key={field}>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                {field.replace('_count', '').toUpperCase()} Count
-              </label>
-              <input type="number" name={field} min="0" defaultValue={dv[field] ?? 0}
-                className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')} />
+      </Panel>
+
+      <Panel title="Guard counts and weekly schedule">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          {COUNT_FIELDS.map(([field, label]) => (
+            <div key={field} className="space-y-1.5">
+              <Label htmlFor={`store-${field}`}>{label}</Label>
+              <Input id={`store-${field}`} type="number" name={field} min="0" defaultValue={dv[field] ?? 0} className={TAP_MD} />
             </div>
           ))}
         </div>
@@ -145,58 +154,55 @@ export default function StoreForm({
           <div className="mt-2 space-y-1" data-testid="idof-count-note">
             {idofToday.covers ? (
               <>
-                <p className="text-xs text-gray-500">
+                <p className="text-xs text-muted-foreground">
                   IDOF today: {idofToday.ds} DS / {idofToday.ns} NS. These saved counts are not used for this store; its permanent IDOF is the source.
                 </p>
                 {((dv.ds_count ?? 0) !== idofToday.ds || (dv.ns_count ?? 0) !== idofToday.ns) && (
-                  <p className="text-xs text-amber-700">Saved counts differ from the IDOF.</p>
+                  <p className="text-xs text-warning-fg">Saved counts differ from the IDOF.</p>
                 )}
               </>
             ) : (
-              <p className="text-xs text-gray-500">No permanent IDOF: these saved counts (plus any live temporary augmentation or reduction) are used as the store&apos;s guard counts.</p>
+              <p className="text-xs text-muted-foreground">No permanent IDOF: these saved counts (plus any live temporary augmentation or reduction) are used as the store&apos;s guard counts.</p>
             )}
           </div>
         )}
-      </div>
-
-      <div>
-        <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-4">Weekly Schedule</h2>
-        <WeeklyScheduleGrid
-          rows={[{ label: 'Auth DS', prefix: 'auth_ds' }, { label: 'Auth NS', prefix: 'auth_ns' }]}
-          defaultValues={scheduleDefaults}
-        />
-      </div>
-
-      <div className="space-y-4">
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">
-            Client Email Recipients
-            <span className="text-gray-400 font-normal ml-1">(comma-separated)</span>
-          </label>
-          <input type="text" name="client_email_recipients"
-            defaultValue={(dv.client_email_recipients ?? []).join(', ')}
-            placeholder="email1@example.com, email2@example.com"
-            className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')} />
+        <div className="mt-4">
+          <WeeklyScheduleGrid
+            rows={[{ label: 'Auth DS', prefix: 'auth_ds' }, { label: 'Auth NS', prefix: 'auth_ns' }]}
+            defaultValues={scheduleDefaults}
+          />
         </div>
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">Remarks</label>
-          <textarea name="remarks" rows={3} defaultValue={dv.remarks ?? ''}
-            className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')} />
+      </Panel>
+
+      <Panel title="Contacts and remarks">
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="store-emails" className="flex-wrap">
+              Client email recipients
+              <span className="font-normal text-muted-foreground">(comma-separated)</span>
+            </Label>
+            <Input id="store-emails" type="text" name="client_email_recipients"
+              defaultValue={(dv.client_email_recipients ?? []).join(', ')}
+              placeholder="email1@example.com, email2@example.com"
+              className={TAP_MD} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="store-remarks">Remarks</Label>
+            <Textarea id="store-remarks" name="remarks" rows={3} defaultValue={dv.remarks ?? ''} className={TAP_MD} />
+          </div>
         </div>
-      </div>
+      </Panel>
 
       {state?.error && (
-        <p className="text-sm text-red-600">{state.error}</p>
+        <p role="alert" className="text-sm text-danger-fg">{state.error}</p>
       )}
-      <div className="flex gap-3 pt-4 border-t border-gray-100">
-        <button type="submit" disabled={isPending || clientAdding || typeBusy}
-          className={cn(TAP_MD, 'px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 disabled:opacity-50')}>
-          {clientAdding ? 'Adding client\u2026' : isPending ? 'Saving\u2026' : 'Save Store'}
-        </button>
-        <Link href="/dashboard/admin/master-lists/stores"
-          className={cn(TAP_MD, 'inline-flex items-center px-4 py-2 text-sm text-gray-600 hover:text-gray-900')}>
-          Cancel
-        </Link>
+      <div className="flex gap-3">
+        <Button type="submit" disabled={isPending || clientAdding || typeBusy} className={TAP_MD}>
+          {clientAdding ? 'Adding client\u2026' : isPending ? 'Saving\u2026' : 'Save store'}
+        </Button>
+        <Button asChild variant="outline" className={TAP_MD}>
+          <Link href="/dashboard/admin/master-lists/stores" className={TAP_MD}>Cancel</Link>
+        </Button>
       </div>
       </fieldset>
     </form>

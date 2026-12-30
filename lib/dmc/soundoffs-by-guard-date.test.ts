@@ -132,6 +132,9 @@ describe('countUnfinishedDuties (period 2026-09-01..15)', () => {
   const earlierForgotten = row('s0', 'start', '2026-09-10T06:00:00+08:00')
   const laterStart = row('s3', 'start', '2026-09-12T06:00:00+08:00')
   const laterEnd = row('e3', 'end', '2026-09-12T18:00:00+08:00')
+  // A staff backfill of a whole day stamped the Start and the End at the same PHT noon.
+  const noonStart = row('s4', 'start', '2026-09-15T12:00:00+08:00')
+  const noonEnd = row('e4', 'end', '2026-09-15T12:00:00+08:00')
 
   // [case, this store's rows, rows at other stores, guards counted]
   it.each<[string, Row[], Row[], number]>([
@@ -141,6 +144,13 @@ describe('countUnfinishedDuties (period 2026-09-01..15)', () => {
     ['a Start after the period with no End', [nextDayStart], [], 0],
     ['an End filed at another store', [lastNight], [nextMorning], 0],
     ['an earlier forgotten Start, then a completed duty in the period', [earlierForgotten, laterStart, laterEnd], [], 0],
+    ['a Start and an End at the same instant, the End read from the all-sites rows', [noonStart], [noonEnd], 0],
+    ['a tied End that closes an earlier date\'s Start instead', [earlierForgotten, noonStart, noonEnd], [], 1],
+    ['an End microseconds after the next Start, within one millisecond', [
+      lastNight,
+      row('s5', 'start', '2026-09-16T07:00:00.123100+08:00'),
+      row('e5', 'end', '2026-09-16T07:00:00.123900+08:00'),
+    ], [], 1],
   ])('%s', (_case, rows, elsewhere, expected) => {
     expect(countUnfinishedDuties(rows, [...rows, ...elsewhere], '2026-09-01', '2026-09-15')).toBe(expected)
   })

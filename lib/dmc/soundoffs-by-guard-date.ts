@@ -15,7 +15,7 @@
 // rows are used to compute dates and are never returned or rendered.
 
 import { addDaysPHT, phtDateOf } from '@/lib/datetime/pht'
-import { anchorAt, type StartEndRow } from '@/lib/soundoff/edit-lock'
+import { anchorAt, parseMicros, type StartEndRow } from '@/lib/soundoff/edit-lock'
 
 export type DmcSoundoffLike = {
   id: string
@@ -104,8 +104,10 @@ export function groupSoundoffsByGuardDate<T extends DmcSoundoffLike>(
 }
 
 /** The admin DMC page's unfinished duties: guards whose last Start in `rows` (one detachment's) dated inside the period
- *  has no End after it, up to the guard's next Start. That End and next Start may sit at any detachment (`anchorRows`).
- *  Read both over `soundoffFetchWindow`, so a last-day night shift keeps its next-morning End. */
+ *  has no End after it, up to the guard's next Start. An End at that Start's own instant (a staff backfill stamped both at
+ *  noon) closes it too, unless the work-date rule gives that End to an earlier date's Start. The End and next Start may sit
+ *  at any detachment (`anchorRows`). Read both over `soundoffFetchWindow`, so a last-day night shift keeps its
+ *  next-morning End. */
 export function countUnfinishedDuties(
   rows: DmcAnchorRow[],
   anchorRows: readonly DmcAnchorRow[],
@@ -114,16 +116,24 @@ export function countUnfinishedDuties(
 ): number {
   const lastStart = new Map<string, number>()
   for (const r of rows) {
+    const us = parseMicros(r.submitted_at)
+    if (us === null || r.type !== 'start') continue
     const date = phtDateOf(r.submitted_at)
-    if (r.type !== 'start' || date < periodStart || date > periodEnd) continue
-    lastStart.set(r.guard_id, Math.max(Date.parse(r.submitted_at), lastStart.get(r.guard_id) ?? -Infinity))
+    if (date < periodStart || date > periodEnd) continue
+    lastStart.set(r.guard_id, Math.max(us, lastStart.get(r.guard_id) ?? -Infinity))
   }
-  const all = [...rows, ...anchorRows]
+  const all = [...new Map([...rows, ...anchorRows].map((r) => [r.id, r])).values()].flatMap((r) => {
+    const us = parseMicros(r.submitted_at)
+    return us === null ? [] : [{ ...r, us, detachment_id: null }]
+  })
+  const workDates = soundoffWorkDates(all)
   let count = 0
-  for (const [guardId, startMs] of lastStart) {
-    const later = all.filter((r) => r.guard_id === guardId && Date.parse(r.submitted_at) > startMs)
-    const nextStartMs = Math.min(...later.filter((r) => r.type === 'start').map((r) => Date.parse(r.submitted_at)))
-    if (!later.some((r) => r.type === 'end' && Date.parse(r.submitted_at) <= nextStartMs)) count++
+  for (const [guardId, startUs] of lastStart) {
+    const mine = all.filter((r) => r.guard_id === guardId)
+    const nextStartUs = Math.min(...mine.filter((r) => r.type === 'start' && r.us > startUs).map((r) => r.us))
+    const closed = mine.some((r) => r.type === 'end' && r.us <= nextStartUs &&
+      (r.us > startUs || (r.us === startUs && workDates.get(r.id) === phtDateOf(r.submitted_at))))
+    if (!closed) count++
   }
   return count
 }

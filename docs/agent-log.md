@@ -367,3 +367,4 @@ full record.
 - 2026-12-30 · #653 · Supervisors get one daily summary instead of many notices (#537) · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 653 runs (257 high)
 - 2026-12-30 · #668 · Non-Compliance page reads only the chosen period, DAR areas panel fits a phone · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · merged · Codex 7d: 654 runs (257 high)
 - 2026-12-30 · #649 · Bring back a deactivated DAR post; a deactivated post gives up its DC / ADC role · risk high · rounds 5 · arbiter 5 (fix-verify 1, opus 2) · awaiting-owner-merge · Codex 7d: 650 runs (255 high)
+- 2026-12-30 · #649 · Bring back a deactivated DAR post; a deactivated post gives up its DC / ADC role · risk high · rounds 5 · arbiter 5 (fix-verify 1, opus 2) · merged · Codex 7d: 646 runs (255 high)

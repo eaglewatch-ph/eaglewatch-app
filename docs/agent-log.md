@@ -362,3 +362,4 @@ full record.
 - 2026-12-30 · #657 · Incident emails carry their photos and CCTV form; long bulk sends say what was not started · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 661 runs (261 high)
 - 2026-12-30 · #671 · Group invites check each person again before sending; three small fixes · risk medium · rounds 2 · arbiter 2 · awaiting-owner-merge · Codex 7d: 662 runs (261 high)
 - 2026-12-30 · #663 · Add Detachment: Authorized Manhours and Supervisors must be filled in before saving · risk high · rounds 4 · arbiter 4 (fix-verify 2, opus 3) · awaiting-owner-merge · Codex 7d: 662 runs (261 high)
+- 2026-12-30 · #669 · Manage Users: link waiting sign-ups one after another, and a lighter first load · risk high · rounds 2 · arbiter 2 (fix-verify 1) · awaiting-owner-merge · Codex 7d: 659 runs (259 high)

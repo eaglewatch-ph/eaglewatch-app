@@ -70,6 +70,15 @@ export async function sendTrainingInviteEmail(opts: {
   })
 
   const debug = process.env.NODE_ENV !== 'production' ? { rawToken, inviteUrl } : undefined
-  if (!send.ok && process.env.NODE_ENV === 'production') return { ok: false, error: send.error, debug }
+  if (!send.ok && process.env.NODE_ENV === 'production') {
+    // A link nobody received must not read as a live invite for a week. Only this call's row, and only when the e-mail
+    // surely did not go (held, or the provider said no): after a lost reply it may have, and its link must keep working.
+    if (send.suppressed || /^(Resend \d{3}:|Email provider not configured)/.test(send.error)) {
+      const { error: expErr } = await (admin as any).from('training_invites')
+        .update({ expires_at: new Date().toISOString() }).eq('token_hash', tokenHash)
+      if (expErr) console.error('[training-invite] the unsent invite was not expired', { employeeId: opts.employeeId, error: expErr })
+    }
+    return { ok: false, error: send.error, debug }
+  }
   return { ok: true, debug }
 }

@@ -1,15 +1,15 @@
--- RLS proof for the read rules of detachment_supervisor_allowance, supervisor_profiles, promotion_order_signatories and
--- employee_classification_changes (migration 20270328100000_allowance_table_read_rules.sql), executed as the REAL session roles
--- (`set local role` + request.jwt.claims). Run by `supabase test db` (scripts/verify.mjs `db` step).
+-- RLS proof for the read rules of detachment_supervisor_allowance, supervisor_profiles, promotion_order_signatories,
+-- employee_classification_changes and employee_training_entries (migration 20270328100000_allowance_table_read_rules.sql),
+-- executed as the REAL session roles (`set local role` + request.jwt.claims). Run by `supabase test db` (scripts/verify.mjs `db` step).
 --
---   The admin tier reads all four tables. A supervisor reads their own allowance rows, linked by user_id or by linked_user_ids, on a
+--   The admin tier reads all five tables. A supervisor reads their own allowance rows, linked by user_id or by linked_user_ids, on a
 --   main detachment and on its sub. Every rule requires an active account.
 -- TWIN RULE: every DENY sits next to an ALLOW that differs in exactly one fact (link kind, owner of the row, role, status).
 -- Users: 1 supervisor A (user_id) · 2 supervisor B (ONLY linked_user_ids) · 3 INACTIVE supervisor C · 4 guard · 5 SA
 --        6 super_admin · 7 department_manager · 8 admin · 9 INACTIVE admin (6 and 7 also hold admin: profiles_elevated_implies_admin)
 -- Detachments: 1 main, 2 its sub. Employees 1-3 = supervisors A, B, C.
--- Rows: allowance A on main and sub, B on main, C on main · profiles A, B, C · one signatory · history A, B.
--- pg_temp.seen() = fixture rows visible to the caller, "allowance/profiles/signatories/history".
+-- Rows: allowance A on main and sub, B on main, C on main · profiles A, B, C · one signatory · history A, B · training A, B.
+-- pg_temp.seen() = fixture rows visible to the caller, "allowance/profiles/signatories/history/training".
 -- Synthetic fixtures only (.invalid addresses, fixed UUIDs); everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
@@ -30,7 +30,8 @@ create function pg_temp.seen() returns text language sql as $$
     (select count(*) from public.detachment_supervisor_allowance where employee_id in (pg_temp.e(1), pg_temp.e(2), pg_temp.e(3))),
     (select count(*) from public.supervisor_profiles where employee_id in (pg_temp.e(1), pg_temp.e(2), pg_temp.e(3))),
     (select count(*) from public.promotion_order_signatories where id = pg_temp.r(1)),
-    (select count(*) from public.employee_classification_changes where id in (pg_temp.r(2), pg_temp.r(3)))) $$;
+    (select count(*) from public.employee_classification_changes where id in (pg_temp.r(2), pg_temp.r(3))),
+    (select count(*) from public.employee_training_entries where id in (pg_temp.r(4), pg_temp.r(5)))) $$;
 
 insert into auth.users (id, email, aud, role)
 select pg_temp.u(i), 'pgtap-atr-' || i || '@pgtap.invalid', 'authenticated', 'authenticated' from generate_series(1, 9) i;
@@ -62,27 +63,30 @@ insert into public.promotion_order_signatories (id, role_label, name, title) val
 insert into public.employee_classification_changes (id, employee_id, from_type, to_type, direction) values
   (pg_temp.r(2), pg_temp.e(1), 'guard', 'supervisor', 'promote'),
   (pg_temp.r(3), pg_temp.e(2), 'guard', 'supervisor', 'promote');
+insert into public.employee_training_entries (id, employee_id, name) values
+  (pg_temp.r(4), pg_temp.e(1), 'pgTAP Training'),
+  (pg_temp.r(5), pg_temp.e(2), 'pgTAP Training');
 
 set local role authenticated;
 
 -- ===== admin tier: every fixture row =====
-select pg_temp.act(6); select is(pg_temp.seen(), '4/3/1/2', 'super_admin reads every row of the four tables');
-select pg_temp.act(7); select is(pg_temp.seen(), '4/3/1/2', 'department_manager reads every row of the four tables');
-select pg_temp.act(8); select is(pg_temp.seen(), '4/3/1/2', 'admin reads every row of the four tables');
-select pg_temp.act(9); select is(pg_temp.seen(), '0/0/0/0', 'INACTIVE admin reads no row of the four tables');
+select pg_temp.act(6); select is(pg_temp.seen(), '4/3/1/2/2', 'super_admin reads every row of the five tables');
+select pg_temp.act(7); select is(pg_temp.seen(), '4/3/1/2/2', 'department_manager reads every row of the five tables');
+select pg_temp.act(8); select is(pg_temp.seen(), '4/3/1/2/2', 'admin reads every row of the five tables');
+select pg_temp.act(9); select is(pg_temp.seen(), '0/0/0/0/0', 'INACTIVE admin reads no row of the five tables');
 
 -- ===== supervisors: own allowance rows only =====
 select pg_temp.act(1); select is(pg_temp.dsa(1), 2, 'supervisor A (user_id) reads own allowance rows on the main and the sub');
-select pg_temp.act(1); select is(pg_temp.seen(), '2/0/0/0', '... and nothing else: no colleague row, no profile or history (own included), no signatory');
+select pg_temp.act(1); select is(pg_temp.seen(), '2/0/0/0/0', '... and nothing else: no colleague row, no profile, history or training (own included), no signatory');
 select pg_temp.act(2); select is(pg_temp.dsa(2), 1, 'supervisor B (linked_user_ids only) reads own allowance row');
 select pg_temp.act(2); select is(pg_temp.dsa(1), 0, 'supervisor B reads none of supervisor A''s allowance rows (twin)');
-select pg_temp.act(2); select is(pg_temp.seen(), '1/0/0/0', 'supervisor B reads nothing else');
+select pg_temp.act(2); select is(pg_temp.seen(), '1/0/0/0/0', 'supervisor B reads nothing else');
 select pg_temp.act(3); select is(pg_temp.dsa(3), 0, 'INACTIVE supervisor reads none of their own allowance rows');
-select pg_temp.act(3); select is(pg_temp.seen(), '0/0/0/0', 'INACTIVE supervisor reads no row of the four tables');
+select pg_temp.act(3); select is(pg_temp.seen(), '0/0/0/0/0', 'INACTIVE supervisor reads no row of the five tables');
 
 -- ===== other roles: nothing =====
-select pg_temp.act(4); select is(pg_temp.seen(), '0/0/0/0', 'guard reads no row of the four tables');
-select pg_temp.act(5); select is(pg_temp.seen(), '0/0/0/0', 'SA reads no row of the four tables');
+select pg_temp.act(4); select is(pg_temp.seen(), '0/0/0/0/0', 'guard reads no row of the five tables');
+select pg_temp.act(5); select is(pg_temp.seen(), '0/0/0/0/0', 'SA reads no row of the five tables');
 
 -- ===== the admin write path still works =====
 select pg_temp.act(8);
@@ -99,9 +103,10 @@ select is((select string_agg(client_subsidized || case when effective_to is null
 drop policy "dsa: admin write" on public.detachment_supervisor_allowance;
 drop policy "supervisor_profiles: admin write" on public.supervisor_profiles;
 drop policy "po_signatories: admin write" on public.promotion_order_signatories;
+drop policy "employee_training_entries: admin write" on public.employee_training_entries;
 set local role authenticated;
-select pg_temp.act(8); select is(pg_temp.seen(), '5/3/1/2', 'without the write policies an admin still reads all four tables');
-select pg_temp.act(1); select is(pg_temp.seen(), '3/0/0/0', 'without the write policies supervisor A still reads only own allowance rows');
+select pg_temp.act(8); select is(pg_temp.seen(), '5/3/1/2/2', 'without the write policies an admin still reads all five tables');
+select pg_temp.act(1); select is(pg_temp.seen(), '3/0/0/0/0', 'without the write policies supervisor A still reads only own allowance rows');
 reset role;
 
 select * from finish();

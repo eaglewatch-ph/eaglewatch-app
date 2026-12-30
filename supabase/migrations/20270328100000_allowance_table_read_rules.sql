@@ -1,16 +1,17 @@
--- Read rules of four supervisor allowance and promotion tables.
+-- Read rules of five supervisor allowance, promotion and training tables.
 --
 --   detachment_supervisor_allowance   the admin tier; a supervisor reads their own rows (is_my_employee)
 --   supervisor_profiles               the admin tier
 --   promotion_order_signatories       the admin tier
 --   employee_classification_changes   the admin tier
+--   employee_training_entries         the admin tier
 --
 -- Every rule also requires an active account. Each read rule names the admin tier itself, so it does not depend on the FOR ALL write
 -- policies on the same tables.
 -- public.detachment_supervisors is deliberately unchanged: guard, SA and supervisor pages read it for site assignments.
 -- Write policies and grants unchanged; no data change. Policy names are kept.
 -- LOCKS: ALTER POLICY takes a brief ACCESS EXCLUSIVE on each table: caps 2 s lock / 20 s transaction.
--- BACKOUT: restore the four USING clauses from docs/rls/policies.snapshot.json at the parent commit.
+-- BACKOUT: restore the five USING clauses from docs/rls/policies.snapshot.json at the parent commit.
 -- Proof: supabase/tests/rls_allowance_table_reads.test.sql.
 
 -- BEGIN UNIT
@@ -35,6 +36,9 @@ BEGIN
   ALTER POLICY ecc_read ON public.employee_classification_changes
     USING ((SELECT public.is_active_user()) AND (SELECT public.is_admin_tier()));
 
+  ALTER POLICY "employee_training_entries: authenticated read" ON public.employee_training_entries
+    USING ((SELECT public.is_active_user()) AND (SELECT public.is_admin_tier()));
+
   -- postconditions, accumulated and raised once
   FOR v_rule IN
     SELECT *
@@ -42,7 +46,8 @@ BEGIN
         ('detachment_supervisor_allowance', 'dsa: authenticated read', true),
         ('supervisor_profiles', 'supervisor_profiles: authenticated read', false),
         ('promotion_order_signatories', 'po_signatories: authenticated read', false),
-        ('employee_classification_changes', 'ecc_read', false)
+        ('employee_classification_changes', 'ecc_read', false),
+        ('employee_training_entries', 'employee_training_entries: authenticated read', false)
       ) AS t(tbl, pol, own_rows)
   LOOP
     SELECT p.qual INTO v_qual FROM pg_policies p

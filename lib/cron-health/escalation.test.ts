@@ -18,7 +18,9 @@ describe('planEscalations', () => {
   it('skips rows younger than the window (defense-in-depth vs the SQL cutoff)', () => {
     expect(planEscalations([row({ created_at: new Date(NOW - 2 * H).toISOString() })], NOW, 6)).toHaveLength(0)
   })
-  it('skips recovered / test / already-escalated / job-less rows', () => {
+  it('skips recovered / daily-reminder / test / already-escalated / job-less rows', () => {
+    // a reminder row that escalated would send one more [CRITICAL] notice every day
+    expect(planEscalations([row({ payload: { job: 'x', reminder: true } })], NOW, 6)).toHaveLength(0)
     expect(planEscalations([row({ payload: { job: 'x', recovered: true } })], NOW, 6)).toHaveLength(0)
     expect(planEscalations([row({ payload: { job: 'x', test: true } })], NOW, 6)).toHaveLength(0)
     expect(planEscalations([row({ payload: { job: 'x', escalated_at: '2026-07-03T09:00:00Z' } })], NOW, 6)).toHaveLength(0)

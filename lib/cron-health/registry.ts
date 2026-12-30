@@ -772,6 +772,8 @@ export const experienceDrainRecalibrate = defineHeartbeatCron({
   key: 'experience-drain-recalibrate',
   label: 'Experience drain auto-recalibration',
   schedule: '15 2 1 * *',
+  // monthly: the longest gap is 31 days, plus the usual 30 h grace
+  defaultStaleHours: 774,
 })
 
 /** Monthly nudge (1st of the month) that checks whether LAST month's 1/5/10-yr
@@ -784,6 +786,8 @@ export const experienceMilestoneNudge = defineHeartbeatCron({
   key: 'experience-milestone-nudge',
   label: 'Loyalty-award milestone nudge',
   schedule: '30 2 1 * *',
+  // monthly: the longest gap is 31 days, plus the usual 30 h grace
+  defaultStaleHours: 774,
 })
 
 /** 201 list import-staleness reminder (Vercel cron, daily 05:15 PHT). Nudges

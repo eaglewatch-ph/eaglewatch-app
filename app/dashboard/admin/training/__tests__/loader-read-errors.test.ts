@@ -8,6 +8,7 @@ type Query = { table: string; select: string; head: boolean; in: string | null }
 type Reply = { data: unknown; error: unknown; status: number; count?: number }
 const h = vi.hoisted(() => ({
   fail: null as null | { when: (q: Query) => boolean; reply: Reply },
+  queries: [] as Query[],
 }))
 
 const ROWS: Record<string, unknown[]> = {
@@ -38,6 +39,7 @@ function fakeClient() {
         get: (_t, prop) => {
           if (prop === 'then') {
             return (res: (v: Reply) => unknown, rej: (e: unknown) => unknown) => {
+              h.queries.push(q)
               const reply: Reply = h.fail?.when(q) ? h.fail.reply : { data: (ROWS[table] ?? []).slice(from, from + 1000), error: null, status: 200, count: 1 }
               return Promise.resolve(reply).then(res, rej)
             }
@@ -95,6 +97,7 @@ const replies: [string, Reply][] = [
 
 beforeEach(() => {
   h.fail = null
+  h.queries = []
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
@@ -183,6 +186,10 @@ describe('refresher clear preview', () => {
         affectedGuards: 1, dueNow: 0, overdueNow: 1, resumes: [{ value: 6, unit: 'months', source: 'module', modules: 1 }],
         expected: { mode: 'never', value: null, unit: null },
       } })
+      // The fake answers with whole rows whatever was asked for, so the columns the count needs are checked here.
+      const asked = h.queries.find((q) => q.table === 'training_module_completions')!.select
+      expect(asked).toMatch(/\bmodule_id\b/)
+      expect(asked).toMatch(/employees!inner\([^)]*\bdetachment_id\b/)
     } finally {
       ROWS.training_modules = before.modules
       ROWS.training_cadence_overrides = before.overrides

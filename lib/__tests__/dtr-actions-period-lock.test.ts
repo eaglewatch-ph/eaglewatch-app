@@ -9,6 +9,12 @@ type Fake = ReturnType<typeof fakeSupabase>
 let fake: Fake
 let isAdminFlag = false
 const getSaActionableDetachmentIds = vi.hoisted(() => vi.fn())
+// The clean-entries confirm also reads the DAR comparison, the caller's own records and today's date.
+const loadDarContext = vi.hoisted(() => vi.fn())
+const ownIds = vi.hoisted(() => ({ current: [] as string[] }))
+vi.mock('@/lib/dmc/dar-context', () => ({ loadDarContext }))
+vi.mock('@/lib/sa-payroll/own-employees', () => ({ loadOwnEmployeeIds: async () => ({ ok: true, ids: new Set(ownIds.current) }) }))
+vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-09-25', getRequestNow: () => Date.parse('2026-09-25T12:00:00+08:00') }))
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('@/lib/rate-limit/wrap', () => ({
@@ -26,7 +32,7 @@ vi.mock('@/lib/dtr-scope', async (orig) => ({
   getSaActionableDetachmentIds,
 }))
 
-import { confirmDtrEntry, confirmDtrEntries } from '../dtr-actions'
+import { confirmDtrEntry, confirmDtrEntries, confirmCleanDtrEntries } from '../dtr-actions'
 import { dtrRowRevision } from '@/lib/dmc/build-day-cell'
 
 const CLOSED = 'Payroll period is closed. Ask an admin to reopen it.'
@@ -267,4 +273,99 @@ describe('confirmDtrEntries (range) period lock', () => {
       expect(writes()).toHaveLength(0)
     },
   )
+})
+
+// #535: the supervisors' one-step confirm. The request only names rows and the revision shown; everything else is re-decided here.
+describe('confirmCleanDtrEntries', () => {
+  const PATH = '/dashboard/supervisors-portal/dmc'
+  const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+  const candidate = (n: number, over: object = {}) => ({
+    id: uid(n), guard_id: uid(100 + n), detachment_id: 'd1', store_id: 's1', work_date: '2026-09-22', status: 'present',
+    time_in: '2026-09-22T00:00:00+00:00', time_out: null, hours_rendered: 8, hours_worked: 8, is_extension: false, flag_type: null,
+    source: 'soundoff', manually_edited_at: null, confirmed_at: null, updated_at: UPDATED, ...over,
+  })
+  type Row = ReturnType<typeof candidate>
+  const darClear = () => ({ ownedByDet: new Map(), ownsFromByDet: new Map(), sessionsByDet: new Map(), resolutionsByKey: new Map(), error: null })
+  function arrange(rows: Row[], over: { update?: (id: string) => object; period?: (date: string) => object } = {}) {
+    fake = fakeSupabase({ tables: {
+      dtr_entries: { select: { data: rows }, update: (filters) => over.update?.(String(filters.find((f) => f[1] === 'id')![2])) ?? { data: [{ id: 'x' }], error: null } },
+      detachments: { select: { data: { id: 'd1', batch_id: 'b1' } } },
+      payroll_periods: { select: (filters) => over.period?.(String(filters.find((f) => f[1] === 'start_date')![2])) ?? { data: null } },
+    } })
+  }
+  const run = (rows: Row[]) => confirmCleanDtrEntries({ entries: rows.map((r) => ({ id: r.id, rev: dtrRowRevision(UPDATED) })), path: PATH })
+  const written = () => writes().map((w) => w.filters.find((f) => f[1] === 'id')![2])
+
+  beforeEach(() => {
+    ownIds.current = []
+    loadDarContext.mockReset()
+    loadDarContext.mockResolvedValue(darClear())
+  })
+
+  // Failure: the button does nothing, or writes without the pins that stop it confirming a changed cell.
+  it('confirms a clean row, pinned like the single confirm', async () => {
+    const rows = [candidate(1)]
+    arrange(rows)
+    expect(await run(rows)).toEqual({ ok: true, data: { confirmed: 1, skipped: 0 } })
+    expect(writes()[0].filters).toEqual(expect.arrayContaining([['eq', 'id', uid(1)], ['is', 'confirmed_at', null], ['eq', 'updated_at', UPDATED], ['eq', 'hours_rendered', 8]]))
+  })
+
+  // Failure: a supervisor confirms hours they may not (another site, their own) or nobody has looked at.
+  it.each<[string, Partial<Row>]>([
+    ['a site outside the caller\'s scope', { detachment_id: 'd9' }],
+    ['the caller\'s own record', { guard_id: uid(999) }],
+    ['a flagged entry', { flag_type: 'undertime' }],
+    ['a row changed since it was shown', { updated_at: '2026-09-22T00:00:01+00:00' }],
+    ['a DAR cell with time on duty that is not counted', { source: 'dar', hours_worked: 8.05 }],
+    ['today\'s entry', { work_date: '2026-09-25' }],
+  ])('skips %s and confirms the rest', async (_name, over) => {
+    ownIds.current = [uid(999)]
+    const rows = [candidate(1), candidate(2, over)]
+    arrange(rows)
+    expect(await run(rows)).toEqual({ ok: true, data: { confirmed: 1, skipped: 1 } })
+    expect(written()).toEqual([uid(1)])
+  })
+
+  // Failure: one closed date blocks the whole press, or an unreadable lock is taken as open.
+  it.each<[string, object, string]>([
+    ['closed', { data: { status: 'closed' } }, CLOSED],
+    ['unreadable', { data: null, error: { message: 'x' } }, UNKNOWN],
+  ])('skips the rows of a %s date; with nothing left it says why and writes nothing', async (_name, locked, text) => {
+    const rows = [candidate(1), candidate(2, { work_date: '2026-09-15' })]
+    arrange(rows, { period: (date) => (date === '2026-09-15' ? locked : { data: null }) })
+    expect(await run(rows)).toEqual({ ok: true, data: { confirmed: 1, skipped: 1 } })
+    expect(written()).toEqual([uid(1)])
+    arrange([rows[1]], { period: () => locked })
+    expect(await run([rows[1]])).toEqual({ error: text })
+    expect(writes()).toHaveLength(0)
+  })
+
+  // Failure: a cell whose DAR and sound-off disagree gets confirmed without anyone choosing which hours are right.
+  it('skips an open DAR disagreement', async () => {
+    const rows = [candidate(1), candidate(2, { source: 'dar' })]
+    loadDarContext.mockResolvedValue({
+      ...darClear(),
+      ownedByDet: new Map([['d1', new Set(['2026-09-22'])]]),
+      sessionsByDet: new Map([['d1', [{ guardId: uid(102), workDate: '2026-09-22', detachmentId: 'd1', darClaims: 2 }]]]),
+    })
+    arrange(rows)
+    expect(await run(rows)).toEqual({ ok: true, data: { confirmed: 1, skipped: 1 } })
+    expect(written()).toEqual([uid(1)])
+  })
+
+  // Failure: a failed comparison read is taken as "no disagreement".
+  it('writes nothing when the DAR comparison could not be read', async () => {
+    loadDarContext.mockResolvedValue({ ...darClear(), error: 'x' })
+    const rows = [candidate(1)]
+    arrange(rows)
+    expect(await run(rows)).toEqual({ error: "Couldn't check the DAR comparison — try again." })
+    expect(writes()).toHaveLength(0)
+  })
+
+  // Failure: a row someone else changed between the read and the write is reported as confirmed.
+  it('counts a lost race as skipped', async () => {
+    const rows = [candidate(1), candidate(2)]
+    arrange(rows, { update: (id) => (id === uid(2) ? { data: [], error: null } : { data: [{ id }], error: null }) })
+    expect(await run(rows)).toEqual({ ok: true, data: { confirmed: 1, skipped: 1 } })
+  })
 })

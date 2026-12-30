@@ -93,6 +93,8 @@ export type DmcDayCell = {
   darConflict: DarConflictView | null
   /** A no-post Day-Off shown under its guard's home-store site (lib/dmc/home-store-dayoffs.ts): the cell has no post, so the grid never opens or edits it. Absent otherwise. */
   readOnly?: true
+  /** Supervisors portal only: a DAR cell with more time on duty than is counted (lib/dmc/clean-cell.ts), so it is not "clean". Absent otherwise. */
+  hasUncountedTime?: true
 } | null
 
 /** One site's `dmc_documents` status for the period; no document = no status (and no chip). */

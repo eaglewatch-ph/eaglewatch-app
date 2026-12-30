@@ -30,9 +30,9 @@ describe('portal tab groups', () => {
   it('opens on the current page group, shows another group on press, and falls back after a navigation', () => {
     const view = render(<SupervisorsPortalTabBar />)
     expect(row2()[0]).toBe('Manpower Roster')
-    fireEvent.click(group(/^Time/))
-    expect(row2()).toEqual(['Daily Reports', 'DMC', 'Manhour Deviation', 'Manhour Audits'])
-    expect(group(/^Time/).getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(group(/^Duty Hours/))
+    expect(row2()).toEqual(['Daily Reports (DAR)', 'Manhour Chart (DMC)', 'Manhour Deviation', 'Manhour Audits'])
+    expect(group(/^Duty Hours/).getAttribute('aria-expanded')).toBe('true')
     // Guards is closed now, so it carries its tabs' waiting work.
     expect(group(/^Guards/).textContent).toContain('5')
     nav.path = '/dashboard/supervisors-portal/ddo'
@@ -44,7 +44,7 @@ describe('portal tab groups', () => {
     nav.path = '/dashboard/supervisors-portal'
     render(<SupervisorsPortalTabBar />)
     expect(row2()).toEqual([])
-    fireEvent.click(group(/^Site/))
+    fireEvent.click(group(/^Site Records/))
     expect(row2()).toEqual(['Inspections', 'Duty Detail Order', 'My Critical Incidents'])
   })
 

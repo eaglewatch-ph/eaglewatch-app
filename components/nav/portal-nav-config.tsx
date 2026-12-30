@@ -15,6 +15,9 @@ export { GUARD_GUIDE_PATH, SUPERVISOR_GUIDE_HREF }
 
 export type PortalNavKey = 'today' | 'guards' | 'time' | 'site' | 'inbox' | 'help'
 
+/** The groups that open a second row, in order. Desktop row 1 and the More sheet's headings both read these names. */
+export const PORTAL_GROUPS = [['guards', 'Guards'], ['time', 'Duty Hours'], ['site', 'Site Records']] as const
+
 export type PortalTab = {
   label: string
   /** Desktop top-strip label when it differs from the compact mobile label. */
@@ -43,10 +46,10 @@ export const PORTAL_TABS: PortalTab[] = [
   { label: 'Dashboard',         basePath: BASE,                       icon: LayoutDashboard, group: 'primary', nav: 'today' },
   { label: 'Roster',            desktopLabel: 'Manpower Roster',      basePath: `${BASE}/roster`,           icon: Users,          group: 'primary', nav: 'guards' },
   { label: 'Movements',         desktopLabel: 'Movements & Requests', basePath: `${BASE}/movements-requests`, icon: ArrowRightLeft, group: 'more', nav: 'guards', isRequests: true },
-  { label: 'Daily Reports',     basePath: `${BASE}/daily-reports`,    icon: ClipboardList,  group: 'primary', nav: 'time' },
+  { label: 'Daily Reports',     desktopLabel: 'Daily Reports (DAR)',  basePath: `${BASE}/daily-reports`,    icon: ClipboardList,  group: 'primary', nav: 'time' },
   { label: 'Inspections',       basePath: `${BASE}/inspections`,      icon: ListChecks,     group: 'more', nav: 'site' },
-  { label: 'Notifications',     basePath: `${BASE}/notifications`,    icon: Bell,           group: 'primary', nav: 'inbox', isNotifications: true },
-  { label: 'DMC',               basePath: `${BASE}/dmc`,              icon: LayoutGrid,     group: 'more', nav: 'time' },
+  { label: 'Inbox',             basePath: `${BASE}/notifications`,    icon: Bell,           group: 'primary', nav: 'inbox', isNotifications: true },
+  { label: 'Manhour Chart (DMC)', basePath: `${BASE}/dmc`,              icon: LayoutGrid,     group: 'more', nav: 'time' },
   { label: 'Manhour Deviation', basePath: `${BASE}/manhour-deviation`,icon: TrendingDown,   group: 'more', nav: 'time' },
   { label: 'Manhour Audits',    basePath: `${BASE}/manhour-audits`,   icon: ClipboardCheck, group: 'more', nav: 'time' },
   { label: 'Training',          basePath: `${BASE}/training`,         icon: GraduationCap,  group: 'more', nav: 'guards' },
@@ -54,9 +57,9 @@ export const PORTAL_TABS: PortalTab[] = [
   { label: 'Addresses',        desktopLabel: 'Addresses to confirm', basePath: `${BASE}/addresses`, icon: MapPin, group: 'more', nav: 'guards' },
   // The same list as the SA portal's Critical Incidents page, inside this frame. RLS and that page's own gate
   // scope a supervisor to cases they filed/own plus anything an admin shared at the widest tier (D15b), never
-  // the full org list, hence "My Cases" rather than a bare "Critical Incidents".
-  { label: 'My Cases',          desktopLabel: 'My Critical Incidents', basePath: `${BASE}/critical-incidents`, icon: AlertTriangle, group: 'more', nav: 'site' },
-  { label: 'DDO',               desktopLabel: 'Duty Detail Order',    basePath: `${BASE}/ddo`,              icon: FileText,       group: 'more', nav: 'site' },
+  // the full org list, hence "My Critical Incidents" rather than a bare "Critical Incidents".
+  { label: 'My Critical Incidents', basePath: `${BASE}/critical-incidents`, icon: AlertTriangle, group: 'more', nav: 'site' },
+  { label: 'Duty Detail Order', basePath: `${BASE}/ddo`,              icon: FileText,       group: 'more', nav: 'site' },
   // Mobile label says "Portal Guide" so it cannot be mistaken for the Supervisor Guide row right below it.
   { label: 'Portal Guide',      desktopLabel: 'Portal Guide',         basePath: `${BASE}/guide`,            icon: BookOpen,       group: 'more', nav: 'help' },
   // The same guide page, opened at the supervisors' group (the sidebar's Supervisor → Supervisor Guide). Hidden by
@@ -97,7 +100,7 @@ export function guideHiddenPaths(show: boolean): string[] {
   return show ? [] : [GUARD_GUIDE_PATH]
 }
 
-/** The 5 primary slots for the mobile bottom bar (Home, Roster, Daily Reports, Notifications, then the "More" launcher is appended in the component). */
+/** The 5 primary slots for the mobile bottom bar (Home, Roster, Daily Reports, Inbox, then the "More" launcher is appended in the component). */
 export const BOTTOM_PRIMARY_TABS = PORTAL_TABS.filter((t) => t.group === 'primary')
 
 /** The destinations inside the "More" sheet. */
@@ -118,7 +121,7 @@ export function isMoreActive(pathname: string): boolean {
 
 /** The More sheet's headings, in order; each lists the sheet's own rows of that group. */
 export const MORE_SECTIONS: { label: string; tabs: PortalTab[] }[] = (
-  [['guards', 'Guards'], ['time', 'Time'], ['site', 'Site'], ['help', 'Help']] as const
+  [...PORTAL_GROUPS, ['help', 'Help']] as const
 ).map(([key, label]) => ({
   label,
   tabs: [...TOP_STRIP_TABS, ...PORTAL_TABS.filter((t) => t.nav === 'help')].filter((t) => t.nav === key && t.group === 'more'),
@@ -301,7 +304,7 @@ export function TabBadge({
   return (
     // `relative` is load-bearing. The screen-reader copy below is `sr-only`
     // — position:absolute — and with no positioned ancestor it escaped the
-    // desktop tab strip's own overflow-x scroller. The Notifications tab sits
+    // desktop tab strip's own overflow-x scroller. The Inbox tab sits
     // past the strip's right edge, so whenever a supervisor had unread
     // notifications that invisible 1px span stretched the WHOLE page sideways
     // (+558px at 1280px wide; a supervisor with 41 unread, 2026-10-06). Anchoring it

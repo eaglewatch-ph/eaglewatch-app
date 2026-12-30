@@ -155,7 +155,7 @@ describe('groups', () => {
       if (tab.label !== 'Supervisor Guide') expect(desktop).toContain(tab.basePath)
       expect(phone.filter((p) => p === tab.basePath)).toHaveLength(1)
     }
-    expect(MORE_SECTIONS.map((s) => s.label)).toEqual(['Guards', 'Time', 'Site', 'Help'])
+    expect(MORE_SECTIONS.map((s) => s.label)).toEqual(['Guards', 'Duty Hours', 'Site Records', 'Help'])
   })
 })
 

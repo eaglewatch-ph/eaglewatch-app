@@ -26,6 +26,7 @@ import {
 import type { PageLayout } from '@/lib/ui/page-layout'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { usePageLayout } from '@/lib/ui/use-page-layout'
+import { cn } from '@/lib/utils'
 import { plural } from './approvals/model'
 import { DecideDialog, type DecideOutcome, type DecideTarget } from './DecideDialog'
 import { DutyStreakWarningPanel } from './DutyStreakWarningPanel'
@@ -34,9 +35,10 @@ import { buildToDo, caseSignature, newestReason, toDoTotals, type ToDoCase, type
 import { ToDoList } from './duty/ToDoList'
 import type { ToDoRowActions } from './duty/ToDoRow'
 import { useFileReasons, type FileItem, type FileVia } from './duty/use-file-reasons'
+import { ACTION_COL, NAME_COL, PIN_LEFT, PIN_RIGHT, PinnedTable } from './case-list/PinnedTable'
 import { HistoryDrawer } from './HistoryDrawer'
 import { PayrollListDialog, type PayrollOptions } from './PayrollListButton'
-import { StreakGroupRow, type RowActions } from './StreakGroupRow'
+import { filedRowStart, StreakGroupRow, type FiledRowState, type RowActions } from './StreakGroupRow'
 import { SubmitDialog, type SubmitTarget } from './SubmitDialog'
 import { FILED_STATUSES, MAX_DAYS_PER_WRITE, SECTION_ORDER, SECTION_TITLES, guardLabel } from './helpers'
 import { usePaintedWrites } from './use-painted-writes'
@@ -255,10 +257,28 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
   ]
   const advanceDecide = (a: SevenDayAdvance, result: Exclude<DecideOutcome, 'reopen'>) => setDecide({ target: { kind: 'advance', request: a }, outcome: result })
 
-  const rowFor = (g: SevenDayGroup, s: SevenDayStatus, highlighted: boolean) => (
-    <StreakGroupRow key={`${g.guard_id}:${g.streak_start}:${s}:${filters.detachment}:${saSites ? `[${saSites.join('+')}]` : '-'}:${g.days.map((d) => `${d.id}.${d.version}.${d.status}`).join(',')}`}
-      group={g} status={s} rights={rights} viewerId={viewerId} highlighted={highlighted} siteFilter={filters.detachment} saSites={saSites}
-      fileSites={fileSites} busy={running !== null} actions={actions} />
+  // The rows drawn now: the linked case's and the filed list's. One case can stand in both, and a tick in one must not change the other.
+  const rowRules = { rights, viewerId, siteFilter: filters.detachment, saSites }
+  const drawnRow = (place: 'link' | 'list', group: SevenDayGroup, status: SevenDayStatus, highlighted: boolean) => ({
+    key: `${place}:${group.guard_id}:${group.streak_start}:${status}:${filters.detachment}:${saSites ? `[${saSites.join('+')}]` : '-'}:${group.days.map((d) => `${d.id}.${d.version}.${d.status}`).join(',')}`,
+    group, status, highlighted,
+  })
+  const linkedRows = caseRequested && linked ? SECTION_ORDER.filter((s) => linked.days.some((d) => d.status === s)).map((s) => drawnRow('link', linked, s, true)) : []
+  const filedRows = tab === 'filed' && page
+    ? filed.flatMap((g) => shownStatuses.filter((s) => g.days.some((d) => d.status === s))
+      .map((s) => drawnRow('list', g, s, linked?.days.some((d) => g.days.some((x) => x.id === d.id)) ?? false)))
+    : []
+
+  // Each row's ticks and open day list live here, above the layout. Kept only while the row is drawn: after a filter, page, tab or data change it
+  // starts from the default ticks again; a change of layout draws the same rows.
+  const [rowStates, setRowStates] = useState<ReadonlyMap<string, FiledRowState>>(new Map())
+  const drawnStates = new Map([...linkedRows, ...filedRows].map((r) => [r.key, rowStates.get(r.key) ?? filedRowStart({ ...rowRules, group: r.group, status: r.status })]))
+  if (drawnStates.size !== rowStates.size || [...drawnStates.keys()].some((k) => !rowStates.has(k))) setRowStates(drawnStates)
+
+  const rowFor = (row: ReturnType<typeof drawnRow>, rowLayout: PageLayout) => (
+    <StreakGroupRow key={row.key} {...rowRules} layout={rowLayout} group={row.group} status={row.status} highlighted={row.highlighted}
+      fileSites={fileSites} busy={running !== null} actions={actions}
+      state={drawnStates.get(row.key)!} onState={(next) => setRowStates((m) => new Map(m).set(row.key, next))} />
   )
   const tabButton = (value: Tab, label: string, count: number | null) => (
     <Button type="button" className={TAP_MD} variant={tab === value ? 'default' : 'outline'} aria-pressed={tab === value} onClick={() => chooseTab(value)}>
@@ -271,7 +291,8 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
       {caseRequested && linked && (
         <div role="status" className="rounded-lg border bg-info-bg p-3 text-sm text-info-fg">
           <p className="mb-2 font-medium">Shown from a link</p>
-          <ul className="space-y-2">{SECTION_ORDER.filter((s) => linked.days.some((d) => d.status === s)).map((s) => rowFor(linked, s, true))}</ul>
+          {/* Always cards: the banner is one case, not a list. */}
+          <ul className={cn('space-y-2', layout === 'phone' && 'max-w-2xl')}>{linkedRows.map((r) => rowFor(r, 'phone'))}</ul>
         </div>
       )}
       {caseRequested && !linked && !loadError && (props.linkedLoadFailed
@@ -351,11 +372,24 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
               <p role="status" className="text-sm text-muted-foreground">{loadError}</p>
             </>
           )}
-          {page && (() => {
-            const rows = filed.flatMap((g) => shownStatuses.filter((s) => g.days.some((d) => d.status === s)).map((s) => rowFor(g, s, linked?.days.some((d) => g.days.some((x) => x.id === d.id)) ?? false)))
-            if (rows.length > 0) return <ul className="space-y-2">{rows}</ul>
-            return filtered ? <EmptyState kind="no-match" message="Nothing matches these filters." onClearFilters={clearFilters} /> : <p className="text-sm text-muted-foreground">Nothing here.</p>
-          })()}
+          {page && (filedRows.length === 0
+            ? filtered ? <EmptyState kind="no-match" message="Nothing matches these filters." onClearFilters={clearFilters} /> : <p className="text-sm text-muted-foreground">Nothing here.</p>
+            : layout === 'phone' ? <ul className="max-w-2xl space-y-2">{filedRows.map((r) => rowFor(r, 'phone'))}</ul>
+              : (
+                <PinnedTable
+                  label="Filed cases"
+                  head={(
+                    <>
+                      <th scope="col" className={cn(PIN_LEFT, NAME_COL, 'p-2 font-medium')}>Guard</th>
+                      <th scope="col" className="p-2 font-medium">Days and site</th>
+                      <th scope="col" className="p-2 font-medium">Reason</th>
+                      <th scope="col" className={cn(PIN_RIGHT, ACTION_COL, 'p-2 text-right font-medium')}>Action</th>
+                    </>
+                  )}
+                >
+                  {filedRows.map((r) => rowFor(r, 'laptop'))}
+                </PinnedTable>
+              ))}
           {page && (page.total_groups > filters.limit || filters.offset > 0) && (
             <div className="flex items-center gap-2">
               <Button type="button" variant="outline" className={TAP_MD} disabled={filters.offset <= 0} onClick={() => navigate({ offset: String(Math.max(0, Math.min(filters.offset - filters.limit, lastPageOffset))) })}>Previous</Button>

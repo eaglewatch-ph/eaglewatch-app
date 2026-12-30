@@ -3,7 +3,7 @@
 // deep link that vanishes outside the filter, a history that drops its old reasons, and a load failure that reads as an empty queue.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { dialogBtn } from '../../../__tests__/helpers/confirm-dialog'
+import { dialog, dialogBtn } from '../../../__tests__/helpers/confirm-dialog'
 
 const m = vi.hoisted(() => ({
   submitSevenDayCases: vi.fn(), decideSevenDay: vi.fn(), submitAdvance: vi.fn(), resubmitAdvance: vi.fn(), decideAdvance: vi.fn(),
@@ -62,6 +62,7 @@ const names = () => screen.queryAllByRole('button').map((b) => b.textContent)
 const button = (name: string | RegExp) => screen.getByRole('button', { name })
 const click = (name: string | RegExp) => fireEvent.click(button(name))
 const toFiled = () => click(/^Filed/)
+const chooseDays = () => click('Choose days')
 const toTodo = () => click(/^To do/)
 const comingUp = () => click(/^Coming up/)
 const tickOf = (name: string) => screen.getByRole('checkbox', { name: `Tick ${name}` })
@@ -177,11 +178,16 @@ describe('buttons follow the matrix', () => {
   it("does not let the viewer select or decide a day the database calls their own, whatever login filed it", () => {
     renderQueue({ rights: ADMIN, page: pageOf([group([day('b', 'for_approval', { current_submission: { ...SUB, viewer_is_submitter: true } })])]) })
     toFiled()
+    chooseDays()
     expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).toBeDisabled()
     expect(names()).not.toContain('Approve')
     cleanup()
-    renderQueue({ rights: ADMIN, page: pageOf([group([day('b', 'for_approval', { current_submission: { ...SUB, viewer_is_submitter: false } })])]) })
+    renderQueue({ rights: ADMIN, page: pageOf([group([
+      day('b', 'for_approval', { current_submission: { ...SUB, viewer_is_submitter: false } }),
+      day('c', 'for_approval', { work_date: '2026-10-08', day_number: 8, current_submission: { ...SUB, viewer_is_submitter: false } }),
+    ])]) })
     toFiled()
+    chooseDays()
     expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).toBeEnabled()
     expect(names()).toContain('Approve')
   })
@@ -852,6 +858,7 @@ describe('what an approver sees before deciding, and paging and search after a w
     const g = group([day('a', 'for_approval', { current_submission: SUB }), day('b', 'for_approval', { work_date: '2026-10-08', day_number: 8, detachment_id: 'det2', detachment_name: 'Store Two', current_submission: sub2 })])
     const view = renderQueue({ rights: ADMIN, page: pageOf([g]) })
     toFiled()
+    chooseDays()
     expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).toBeChecked()
     expect(screen.getByRole('checkbox', { name: 'Select 2026-10-08' })).toBeChecked()
     view.again({ saSites: [], filters: { ...FILTERS, sa: 'sa1' } })
@@ -866,6 +873,7 @@ describe('what an approver sees before deciding, and paging and search after a w
     const page = (own: boolean) => pageOf([group([day('a', 'for_approval', { current_submission: { ...SUB, viewer_is_submitter: own } }), b])])
     const view = renderQueue({ rights: ADMIN, page: page(false) })
     toFiled()
+    chooseDays()
     expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).toBeChecked()
     view.again({ page: page(true) })
     expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).not.toBeChecked()
@@ -925,6 +933,157 @@ describe('what an approver sees before deciding, and paging and search after a w
     renderQueue({ legacyLoadFailed: true, open: openOf([group([day('a', 'pending_sa', { links: [link] })])]) })
     click('History')
     expect(await screen.findByText(/earlier reasons could not be loaded/i)).toBeInTheDocument()
+  })
+})
+
+describe.each(['phone', 'laptop'] as const)('Filed in the %s layout', (initialLayout) => {
+  const filedSub = { current_submission: SUB }
+  const waiting = () => group([day('a', 'for_approval', filedSub), day('b', 'for_approval', { ...filedSub, work_date: '2026-10-08', day_number: 8, version: 5 })])
+  const approvedByOther = { ...DEC, outcome: 'approved' as const, note: null, decided_by_login: 'other' }
+  const filedQueue = (over: Partial<SevenDayQueueProps>) => {
+    const view = renderQueue({ rights: ADMIN, initialLayout, ...over })
+    toFiled()
+    return view
+  }
+  const NOTE = 'Name the reliever please'
+  // Approve and Reject confirm in an alert dialog; Return and Reopen in a form of their own.
+  const confirmed = async (name: 'Approve' | 'Return' | 'Reject' | 'Reopen') => {
+    const write = (dlg: HTMLElement) => fireEvent.change(within(dlg).getByRole('textbox'), { target: { value: NOTE } })
+    if (name === 'Approve') return fireEvent.click(await dialogBtn(name))
+    if (name === 'Reject') {
+      write(await dialog())
+      return fireEvent.click(await dialogBtn(name))
+    }
+    const dlg = await form()
+    write(dlg)
+    fireEvent.click(within(dlg).getByRole('button', { name }))
+  }
+
+  it.each([['Approve', 'approved'], ['Return', 'returned'], ['Reject', 'rejected'], ['Reopen', 'reopen']] as const)('sends %s the row\'s day ids and versions', async (name, outcome) => {
+    const g = outcome === 'reopen'
+      ? group([day('a', 'approved', { ...filedSub, current_decision: approvedByOther }), day('b', 'approved', { ...filedSub, work_date: '2026-10-08', day_number: 8, version: 5, current_decision: approvedByOther })])
+      : waiting()
+    filedQueue({ page: pageOf([g]) })
+    click(name)
+    await confirmed(name)
+    await waitFor(() => expect(m.decideSevenDay).toHaveBeenCalledWith(['a', 'b'], [3, 5], outcome, outcome === 'approved' ? null : NOTE))
+  })
+
+  it('copies the row\'s days and opens its history', async () => {
+    const g = waiting()
+    filedQueue({ page: pageOf([g]) })
+    click('Copy')
+    await waitFor(() => expect(m.copySevenDay).toHaveBeenCalledWith(g, ['a', 'b']))
+    click('History')
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+  })
+
+  const twoSites = () => group([day('a', 'for_approval', filedSub), day('b', 'for_approval', { ...filedSub, work_date: '2026-10-08', day_number: 8, version: 5, detachment_id: 'det2', detachment_name: 'Store Two' })])
+  const storeOne = { ...FILTERS, detachment: 'det1', detachmentName: 'Store One' }
+  const other = () => (initialLayout === 'phone' ? 'Laptop layout' : 'Phone layout')
+  const approve = async () => {
+    click('Approve')
+    fireEvent.click(await dialogBtn('Approve'))
+    await waitFor(() => expect(m.decideSevenDay).toHaveBeenCalledTimes(1))
+    return m.decideSevenDay.mock.calls[0].slice(0, 2)
+  }
+  const box = (date: string) => screen.getByRole('checkbox', { name: `Select ${date}` })
+  const closeDays = () => fireEvent.click(screen.getAllByRole('button', { name: 'Close day choice' })[0])
+
+  // Opening, closing or switching the layout must never add or drop a day.
+  it.each(['as drawn', 'closed', 'opened again', 'switched'])('sends only the day inside the store filter (%s)', async (how) => {
+    filedQueue({ page: pageOf([twoSites()]), filters: storeOne })
+    expect(screen.getByText('1 of 2 days ticked')).toBeInTheDocument()
+    if (how === 'closed' || how === 'opened again') closeDays()
+    if (how === 'opened again') chooseDays()
+    if (how === 'switched') click(other())
+    expect(await approve()).toEqual([['a'], [3]])
+  })
+
+  it('keeps a hand untick and an added day through a change of layout', async () => {
+    filedQueue({ page: pageOf([twoSites()]), filters: storeOne })
+    fireEvent.click(box('2026-10-07'))
+    fireEvent.click(box('2026-10-08'))
+    click(other())
+    expect(box('2026-10-07')).not.toBeChecked()
+    expect(box('2026-10-08')).toBeChecked()
+    expect(await approve()).toEqual([['b'], [5]])
+  })
+
+  // The ticks are the queue's now: one that outlived its row would send a day chosen under another filter or page.
+  it.each([
+    ['another store and back', (view: ReturnType<typeof renderQueue>) => { view.again({ filters: { ...storeOne, detachment: 'det2' } }); view.again({ filters: storeOne }) }],
+    ['another page and back', (view: ReturnType<typeof renderQueue>) => { view.again({ page: pageOf([]) }); view.again({ page: pageOf([twoSites()]) }) }],
+    ['To do and back', () => { toTodo(); toFiled() }],
+  ])('starts from the default ticks after %s', (_what, away) => {
+    const view = filedQueue({ page: pageOf([twoSites()]), filters: storeOne })
+    fireEvent.click(box('2026-10-07'))
+    expect(box('2026-10-07')).not.toBeChecked()
+    away(view)
+    expect(box('2026-10-07')).toBeChecked()
+    expect(box('2026-10-08')).not.toBeChecked()
+  })
+
+  it('keeps the ticks of a linked case and of its row in the list apart', async () => {
+    const g = twoSites()
+    filedQueue({ page: pageOf([g]), caseRequested: true, linkedGroup: g, filters: storeOne })
+    // The linked copy stands first; a day ticked there must not join the list row's send.
+    fireEvent.click(screen.getAllByRole('checkbox', { name: 'Select 2026-10-08' })[0])
+    fireEvent.click(screen.getAllByRole('button', { name: 'Approve' }).at(-1)!)
+    fireEvent.click(await dialogBtn('Approve'))
+    await waitFor(() => expect(m.decideSevenDay).toHaveBeenCalledWith(['a'], [3], 'approved', null))
+  })
+
+  // The one day is outside the store filter: it can be chosen, sent, and unchosen again after closing.
+  it('lets a lone day outside the filter be ticked and sent, or unticked again after closing', async () => {
+    const lone = () => pageOf([group([day('b', 'for_approval', { ...filedSub, version: 5, detachment_id: 'det2', detachment_name: 'Store Two' })])])
+    filedQueue({ page: lone(), filters: storeOne })
+    expect(button('Approve')).toBeDisabled()
+    closeDays()
+    chooseDays()
+    fireEvent.click(box('2026-10-07'))
+    closeDays()
+    chooseDays()
+    fireEvent.click(box('2026-10-07'))
+    expect(button('Approve')).toBeDisabled()
+    fireEvent.click(box('2026-10-07'))
+    expect(await approve()).toEqual([['b'], [5]])
+  })
+
+  it('starts with nothing ticked when the chosen SA\'s sites could not be read', () => {
+    filedQueue({ page: pageOf([waiting()]), saSites: [], filters: { ...FILTERS, sa: 'sa1' } })
+    expect(box('2026-10-07')).not.toBeChecked()
+    expect(box('2026-10-08')).not.toBeChecked()
+    expect(button('Approve')).toBeDisabled()
+  })
+
+  it('shows an SA the days but no decide action', () => {
+    filedQueue({ rights: SA, page: pageOf([waiting()]) })
+    click('Show days')
+    expect(screen.getByRole('list', { name: 'Days' })).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: /^Select / })).toBeNull()
+    for (const w of ['Approve', 'Return', 'Reject', 'Reopen', 'Choose days']) expect(names()).not.toContain(w)
+  })
+
+  it('sends only the other day when one is the viewer\'s own, for a decision and for a reopen', async () => {
+    filedQueue({ page: pageOf([group([day('a', 'for_approval', { current_submission: { ...SUB, submitted_by_login: ME } }), day('b', 'for_approval', { ...filedSub, version: 5 })])]) })
+    expect(await approve()).toEqual([['b'], [5]])
+    cleanup()
+    m.decideSevenDay.mockClear()
+    // Day a was filed by the viewer and approved by someone else: still not theirs to reopen.
+    filedQueue({ page: pageOf([group([
+      day('a', 'approved', { current_submission: { ...SUB, submitted_by_login: ME }, current_decision: approvedByOther }),
+      day('b', 'approved', { ...filedSub, version: 5, current_decision: approvedByOther }),
+    ])]) })
+    click('Reopen')
+    await confirmed('Reopen')
+    await waitFor(() => expect(m.decideSevenDay).toHaveBeenCalledWith(['b'], [5], 'reopen', NOTE))
+  })
+
+  it('offers Copy and History only on a void linked case', () => {
+    renderQueue({ rights: ADMIN, initialLayout, caseRequested: true, linkedGroup: group([day('v', 'void', filedSub)]) })
+    const banner = screen.getByText('Shown from a link').parentElement!
+    expect(within(banner).getAllByRole('button').map((b) => b.textContent)).toEqual(['Action ···', 'Copy', 'History'])
   })
 })
 
@@ -1036,20 +1195,20 @@ describe('on a phone', () => {
     day('c', 'for_approval', { work_date: '2026-10-09', day_number: 9, current_submission: SUB }),
   ])
 
-  it('says what a folded case hides, and after opening it approves only the days still ticked', async () => {
+  it('says what a closed day list holds back, and after opening it approves only the days still ticked', async () => {
     m.decideSevenDay.mockResolvedValue({ ok: true, data: [] })
     renderQueue({ rights: ADMIN, page: pageOf([three()]) })
     toFiled()
-    const show = button('Show days')
-    expect(show).toHaveAttribute('aria-expanded', 'false')
-    const line = show.parentElement!
-    expect(line).toHaveTextContent('Days 7 to 9, Oct 7 to 9, 3 days')
-    expect(line).toHaveTextContent('Overdue 1')
-    expect(line).not.toHaveTextContent('ticked')
-    fireEvent.click(show)
-    expect(button('Hide days')).toHaveAttribute('aria-controls', screen.getByRole('list', { name: 'Days' }).id)
+    expect(screen.queryByRole('list', { name: 'Days' })).toBeNull()
+    expect(document.body).toHaveTextContent('Days 7 to 9, Oct 7 to 9')
+    expect(screen.getByText('Overdue 1')).toBeInTheDocument()
+    expect(screen.queryByText(/days? ticked/)).toBeNull()
+    chooseDays()
+    const hide = screen.getAllByRole('button', { name: 'Close day choice' }).at(-1)!
+    expect(hide).toHaveAttribute('aria-controls', screen.getByRole('list', { name: 'Days' }).id)
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select 2026-10-08' }))
-    expect(line).toHaveTextContent('2 of 3 days ticked')
+    fireEvent.click(hide)
+    expect(screen.getByText('2 of 3 days ticked')).toBeInTheDocument()
     click('Approve')
     fireEvent.click(await dialogBtn('Approve'))
     await waitFor(() => expect(m.decideSevenDay).toHaveBeenCalledWith(['a', 'c'], [3, 3], 'approved', null))
@@ -1058,7 +1217,7 @@ describe('on a phone', () => {
   it('has nothing to fold in a one-day case', () => {
     renderQueue({ page: pageOf([group([day('a', 'for_approval', { current_submission: SUB })])]) })
     toFiled()
-    expect(screen.queryByRole('button', { name: 'Show days' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^(Show|Choose) days$/ })).toBeNull()
   })
 
   it('brings the text box into view when a reason that needs words is picked, not when the form opens with one', async () => {

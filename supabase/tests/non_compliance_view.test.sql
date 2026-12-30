@@ -27,7 +27,7 @@
 -- Synthetic fixtures only (.invalid addresses, fixed UUIDs).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(166);
+select plan(171);
 
 set local timezone = 'UTC';
 
@@ -877,6 +877,100 @@ reset role;
 select is((select string_agg(p.proname || ':' || p.provolatile::text, ',' order by p.proname) from pg_proc p
             where p.oid in ('public.dtr_cell_uirs(uuid, date)'::regprocedure, 'public.uir_guard_day_counts(uuid[], date, date)'::regprocedure)),
           'dtr_cell_uirs:s,uir_guard_day_counts:s', 'cell: the function and the count it calls are STABLE');
+
+-- ===== the Lacking days are read from v_uir_guard_attendance (issue 581, 20270322100000) ===================================
+-- Three blocks in months no proof above uses. Detachments B1 (client ON), B2 (client OFF), B3 (required since 2025-08-15), B4 (ON).
+--   August, the "client requires UIRs" rule, one DS start per guard:
+--     R1 08-10 B1; R2 08-10 B2 (OFF); R3 08-14 B3 and R4 08-15 B3 (before / on the since date)
+--     R5 08-10 B1 at an OFF client's store; R6 08-10 B2 at an ON client's store (the store's client decides)
+--     R7 08-10 B1 at a store with no client of its own under B2 (that detachment's client decides: OFF)
+--   September, period 09-10 .. 09-12, Manila edges: E1..E4 starts, F1..F4 for_revision reports (00:30 on the first day, 23:30 on the last,
+--     23:30 the day before, 00:30 the day after); E5 a DTR-only day on the first day.
+--   October, a confirmed DTR day 10-10 at B4 per guard, and one live sound-off filed at B1:
+--     V1 / V2 day-off 00:00 / 23:59, V3 / V4 start 00:00 / 23:59 (cancel it); V5 day-off / V6 start at 00:00 on 10-11, V7 day-off 10-09 23:59
+alter table public.clients disable trigger clients_uirs_required_since_guard;
+insert into public.clients (id, name, uirs_required, uirs_required_since)
+values ('a9c00004-0000-4000-8000-000000000003', 'pgTAP NC Since Client', true, '2025-08-15');
+alter table public.clients enable trigger clients_uirs_required_since_guard;
+insert into public.detachments (id, name, area, city, client_id, start_date)
+select ('a9c00003-0000-4000-8000-0000000000' || det)::uuid, 'pgTAP NC Site ' || upper(det), 'NCR', 'Pgtap City',
+       ('a9c00004-0000-4000-8000-00000000000' || client)::uuid, '2025-01-01'
+  from (values ('b1', '1'), ('b2', '2'), ('b3', '3'), ('b4', '1')) v(det, client);
+insert into public.stores (id, name, area, detachment_id, client_id) values
+  ('a9c0000c-0000-4000-8000-000000000005', 'pgTAP NC Store R5', 'NCR', 'a9c00003-0000-4000-8000-0000000000b1', 'a9c00004-0000-4000-8000-000000000002'),
+  ('a9c0000c-0000-4000-8000-000000000006', 'pgTAP NC Store R6', 'NCR', 'a9c00003-0000-4000-8000-0000000000b2', 'a9c00004-0000-4000-8000-000000000001'),
+  ('a9c0000c-0000-4000-8000-000000000007', 'pgTAP NC Store R7', 'NCR', 'a9c00003-0000-4000-8000-0000000000b2', null);
+insert into public.employees (id, employee_type, full_name, guard_code)
+select ('a9c00002-0000-4000-8000-000000000' || suffix)::uuid, 'guard', 'Range, ' || code, 'NC-' || code
+  from (values ('c01', 'R1'), ('c02', 'R2'), ('c03', 'R3'), ('c04', 'R4'), ('c05', 'R5'), ('c06', 'R6'), ('c07', 'R7'),
+               ('e01', 'E1'), ('e02', 'E2'), ('e03', 'E3'), ('e04', 'E4'), ('e05', 'E5'),
+               ('f01', 'F1'), ('f02', 'F2'), ('f03', 'F3'), ('f04', 'F4'),
+               ('d01', 'V1'), ('d02', 'V2'), ('d03', 'V3'), ('d04', 'V4'), ('d05', 'V5'), ('d06', 'V6'), ('d07', 'V7')) v(suffix, code);
+alter table public.guard_soundoffs disable trigger user;
+insert into public.guard_soundoffs (guard_id, submitted_by, detachment_id, store_id, shift, type, submitted_at)
+select ('a9c00002-0000-4000-8000-000000000' || g)::uuid, 'a9c00001-0000-4000-8000-000000000001',
+       ('a9c00003-0000-4000-8000-0000000000' || det)::uuid, ('a9c0000c-0000-4000-8000-00000000000' || store)::uuid, 'DS', type, at::timestamptz
+  from (values ('c01', 'b1', null, 'start', '2025-08-10 08:00+08'), ('c02', 'b2', null, 'start', '2025-08-10 08:00+08'),
+               ('c03', 'b3', null, 'start', '2025-08-14 08:00+08'), ('c04', 'b3', null, 'start', '2025-08-15 08:00+08'),
+               ('c05', 'b1', '5',  'start', '2025-08-10 08:00+08'), ('c06', 'b2', '6',  'start', '2025-08-10 08:00+08'),
+               ('c07', 'b1', '7',  'start', '2025-08-10 08:00+08'),
+               ('e01', 'b4', null, 'start', '2025-09-10 00:30+08'), ('e02', 'b4', null, 'start', '2025-09-12 23:30+08'),
+               ('e03', 'b4', null, 'start', '2025-09-09 23:30+08'), ('e04', 'b4', null, 'start', '2025-09-13 00:30+08'),
+               ('d01', 'b1', null, 'day_off', '2025-10-10 00:00+08'), ('d02', 'b1', null, 'day_off', '2025-10-10 23:59+08'),
+               ('d03', 'b1', null, 'start',   '2025-10-10 00:00+08'), ('d04', 'b1', null, 'start',   '2025-10-10 23:59+08'),
+               ('d05', 'b1', null, 'day_off', '2025-10-11 00:00+08'), ('d06', 'b1', null, 'start',   '2025-10-11 00:00+08'),
+               ('d07', 'b1', null, 'day_off', '2025-10-09 23:59+08')) v(g, det, store, type, at);
+alter table public.guard_soundoffs enable trigger user;
+insert into public.guard_uirs (guard_id, submitted_by, detachment_id, review_status, incident_date)
+select ('a9c00002-0000-4000-8000-000000000' || g)::uuid, 'a9c00001-0000-4000-8000-000000000001',
+       'a9c00003-0000-4000-8000-0000000000b4', 'for_revision', at::timestamptz
+  from (values ('f01', '2025-09-10 00:30+08'), ('f02', '2025-09-12 23:30+08'),
+               ('f03', '2025-09-09 23:30+08'), ('f04', '2025-09-13 00:30+08')) v(g, at);
+alter table public.dtr_entries disable trigger user;
+insert into public.dtr_entries (guard_id, detachment_id, work_date, shift, status, hours_worked, hours_rendered,
+                                manually_edited_by, manually_edited_at, confirmed_by, confirmed_at)
+select ('a9c00002-0000-4000-8000-000000000' || g)::uuid, 'a9c00003-0000-4000-8000-0000000000b4', day::date, 'DS', 'present', 8, 8,
+       'a9c00001-0000-4000-8000-000000000001', day::date + interval '2 days', 'a9c00001-0000-4000-8000-000000000001', day::date + interval '3 days'
+  from (values ('e05', '2025-09-10'), ('d01', '2025-10-10'), ('d02', '2025-10-10'), ('d03', '2025-10-10'), ('d04', '2025-10-10'),
+               ('d05', '2025-10-10'), ('d06', '2025-10-10'), ('d07', '2025-10-10')) v(g, day);
+alter table public.dtr_entries enable trigger user;
+
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"a9c00001-0000-4000-8000-000000000001","role":"authenticated"}', true);
+select is((select string_agg(guard_code || ' ' || row_date, '; ' order by guard_code)
+             from public.non_compliance_rows(array['a9c00003-0000-4000-8000-0000000000b1', 'a9c00003-0000-4000-8000-0000000000b2', 'a9c00003-0000-4000-8000-0000000000b3']::uuid[],
+                                             '2025-08-01', '2025-08-31', 'mcdonalds')
+            where kind = 'lacking'),
+          'NC-R1 2025-08-10; NC-R4 2025-08-15; NC-R6 2025-08-10',
+          'UIR rule: an OFF switch, a day before the since date and an OFF store client list nothing; the store''s client decides over the detachment''s');
+select is((select string_agg(row_uid, ',' order by row_uid)
+             from public.non_compliance_rows(array['a9c00003-0000-4000-8000-0000000000b1', 'a9c00003-0000-4000-8000-0000000000b2', 'a9c00003-0000-4000-8000-0000000000b3']::uuid[],
+                                             '2025-08-01', '2025-08-31', 'mcdonalds')
+            where kind = 'lacking'),
+          (select string_agg(d.uid, ',' order by d.uid)
+             from (select 'uir:lacking:' || concat_ws(':', s.guard_id::text, s.detachment_id::text, coalesce(s.store_id::text, ''),
+                                                      to_char(s.report_date, 'YYYY-MM-DD'), coalesce(s.shift, '')) as uid
+                     from public.v_uir_shortfall_daily s
+                    where s.detachment_id in ('a9c00003-0000-4000-8000-0000000000b1', 'a9c00003-0000-4000-8000-0000000000b2', 'a9c00003-0000-4000-8000-0000000000b3')
+                      and s.report_date between '2025-08-01' and '2025-08-31' and s.uir_count < 2) d),
+          'UIR rule: the Lacking rows are exactly the days v_uir_shortfall_daily lists (the two copies of the rule agree)');
+select is((select string_agg(guard_code || ' ' || row_date, '; ' order by guard_code)
+             from public.non_compliance_rows(array['a9c00003-0000-4000-8000-0000000000b4']::uuid[], '2025-09-10', '2025-09-12', 'mcdonalds')
+            where kind = 'lacking'),
+          'NC-E1 2025-09-10; NC-E2 2025-09-12; NC-E5 2025-09-10',
+          'period edges, Lacking: 00:30 on the first day, 23:30 on the last and a DTR-only first day are in; the day before and after are out');
+select is((select string_agg(guard_code || ' ' || row_date, '; ' order by guard_code)
+             from public.non_compliance_rows(array['a9c00003-0000-4000-8000-0000000000b4']::uuid[], '2025-09-10', '2025-09-12', 'mcdonalds')
+            where kind = 'for_revision'),
+          'NC-F1 2025-09-10; NC-F2 2025-09-12',
+          'period edges, for_revision: 00:30 on the first day and 23:30 on the last are in; the day before and after are out');
+select is((select string_agg(e.guard_code, ',' order by e.guard_code)
+             from public.v_uir_guard_attendance a
+             join public.employees e on e.id = a.guard_id
+            where a.detachment_id = 'a9c00003-0000-4000-8000-0000000000b4' and a.report_date = '2025-10-10'),
+          'NC-V5,NC-V6,NC-V7',
+          'DTR day cancelled by a day-off or start at 00:00 or 23:59 Manila of that day, not by one at 00:00 the next day or 23:59 the day before');
+reset role;
 
 select * from finish();
 rollback;

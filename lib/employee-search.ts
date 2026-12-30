@@ -1,6 +1,7 @@
 'use server'
 
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { requireSaOrAdmin, requireSupervisorOrAdmin } from '@/lib/auth'
 import { chunkIds } from '@/lib/supabase/chunked-in'
 import { EMPLOYEE_INACTIVE_STATUSES, EMPLOYEE_TRAINING_ONLY_STATUSES } from '@/lib/employee-statuses'
@@ -110,8 +111,7 @@ async function resolveSearchScope(): Promise<string[] | null> {
 }
 
 // Row -> result mapping shared by the typed search and the id lookup.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function toResults(supabase: any, rows: unknown[]): Promise<EmployeeSearchResult[]> {
+async function toResults(rows: unknown[]): Promise<EmployeeSearchResult[]> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const results: EmployeeSearchResult[] = (rows as any[]).map((r) => ({
     id: r.id,
@@ -134,7 +134,8 @@ async function toResults(supabase: any, rows: unknown[]): Promise<EmployeeSearch
     (r) => !r.detachment_id && r.status && (EMPLOYEE_INACTIVE_STATUSES as readonly string[]).includes(r.status),
   )
   if (needsEpisodeDet.length > 0) {
-    const lastDets = await getLastClosedDetachments(supabase, needsEpisodeDet.map((r) => r.id))
+    // Service role (the read rules of the episodes table name the admin tier): pass only ids the gated query returned.
+    const lastDets = await getLastClosedDetachments(createAdminClient(), needsEpisodeDet.map((r) => r.id))
     for (const r of needsEpisodeDet) {
       const last = lastDets.get(r.id)
       if (last) r.detachment_name = last.detachmentName
@@ -202,7 +203,7 @@ async function searchEmployeesIn(
       console.error('[searchEmployees] id lookup failed', { error })
       return []
     }
-    return toResults(supabase, (data ?? []) as unknown[])
+    return toResults((data ?? []) as unknown[])
   }
 
   // Name path: AND each token via repeated .ilike(full_name_unaccent, ...) so
@@ -272,7 +273,7 @@ async function searchEmployeesIn(
     merged.push(row)
     if (merged.length >= limit) break
   }
-  return toResults(supabase, merged)
+  return toResults(merged)
 }
 
 // Single-employee resolution by id, used by pickers to render the
@@ -301,7 +302,7 @@ export async function getEmployeeById(id: string): Promise<EmployeeSearchResult 
   }
   // Same episode fallback as searchEmployees — display label only.
   if (!result.detachment_id && result.status && (EMPLOYEE_INACTIVE_STATUSES as readonly string[]).includes(result.status)) {
-    const lastDets = await getLastClosedDetachments(supabase, [result.id])
+    const lastDets = await getLastClosedDetachments(createAdminClient(), [result.id])
     const last = lastDets.get(result.id)
     if (last) result.detachment_name = last.detachmentName
   }

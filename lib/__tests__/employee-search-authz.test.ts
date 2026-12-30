@@ -13,6 +13,7 @@ const h = vi.hoisted(() => ({
   // opt-in: honour the recorded .in() filters over h.rows, so allow/deny is decided by the query and not by the fixture
   filterRows: false,
   lastDets: vi.fn(),
+  admin: { client: 'service-role' },
   saOrAdmin: vi.fn(),
   supervisorOrAdmin: vi.fn(),
 }))
@@ -22,6 +23,7 @@ vi.mock('@/lib/auth', () => ({
   requireSupervisorOrAdmin: h.supervisorOrAdmin,
 }))
 vi.mock('@/lib/episodes/effective-detachment', () => ({ getLastClosedDetachments: h.lastDets }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => h.admin }))
 vi.mock('@/lib/supabase/server', () => ({
   createClient: vi.fn(async () => ({
     from: (table: string) => {
@@ -34,6 +36,7 @@ vi.mock('@/lib/supabase/server', () => ({
           return b
         }
       }
+      b.maybeSingle = async () => ({ data: h.rows[0] ?? null })
       b.then = (resolve: (v: unknown) => void) =>
         resolve({ data: h.filterRows ? h.rows.filter((r) => inFilters.every(([col, list]) => list.includes(r[col]))) : h.rows })
       return b
@@ -41,7 +44,7 @@ vi.mock('@/lib/supabase/server', () => ({
   })),
 }))
 
-import { searchEmployees } from '../employee-search'
+import { getEmployeeById, searchEmployees } from '../employee-search'
 
 const DET_A = '11111111-1111-4111-8111-111111111111'
 const DET_B = '22222222-2222-4222-8222-222222222222'
@@ -198,6 +201,17 @@ describe('searchEmployees id lookup (picker recents)', () => {
     expect(res).toHaveLength(1)
     expect(res[0].detachment_id).toBeNull()
     expect(res[0].detachment_name).toBe('Det Last')
+  })
+
+  // Catches: the last-site label going blank at either call site, or a service-role lookup for ids the gated query did not return.
+  it('looks the last closed detachment up with the service role, for the returned ids only', async () => {
+    asSaOrAdmin()
+    h.rows = [row(ID_GONE, null, { status: 'resigned' }), row(ID_IN, DET_A)]
+    await searchEmployees('test guard')
+    expect(h.lastDets.mock.calls).toEqual([[h.admin, [ID_GONE]]])
+    h.lastDets.mockClear()
+    await getEmployeeById(ID_GONE)
+    expect(h.lastDets.mock.calls).toEqual([[h.admin, [ID_GONE]]])
   })
 })
 

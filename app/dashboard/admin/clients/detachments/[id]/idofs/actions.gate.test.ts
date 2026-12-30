@@ -23,7 +23,9 @@ vi.mock('@/lib/auth', () => ({
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     // the restriction matrix is read whole (`await select()`); the delete's ownership read chains .eq().maybeSingle() and finds no row
-    from: () => {
+    from: (table: string) => {
+      // createDetachment reads every picked person back before it writes.
+      if (table === 'employees') return { select: () => ({ in: async () => ({ data: [{ id: 'sup-1', status: 'on_duty' }], error: null }) }) }
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const q: any = {
         select: () => q, eq: () => q, maybeSingle: async () => ({ data: null, error: null }),

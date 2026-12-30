@@ -118,6 +118,7 @@ beforeEach(() => {
     'detachments.update': { data: null, error: null },
     'detachments.insert': { data: { id: POST }, error: null },
     'detachment_supervisors.select': { data: [], error: null },
+    'employees.select': { data: [{ id: 'sup-1', full_name: 'Synthetic Supervisor', employee_type: 'supervisor', status: 'on_duty' }], error: null },
     'mcdo_stores.select': { data: { store_code: '123' }, error: null },
   }
 })
@@ -272,6 +273,40 @@ describe('createDetachment — first manhours line and supervisors', () => {
     expect(m.inserts).toEqual([])
   })
 
+  // Failure caught: a valid roster refused because two relievers carry the same label (the database allows it).
+  it('saves two people who share a Promotion Order Label', async () => {
+    m.results['employees.select'] = { data: [{ id: 'sup-1', status: 'on_duty' }, { id: 'sup-2', status: 'on_duty' }], error: null }
+    const fd = appended(form({ ...SETUP, supervisor_ids: null, supervisor_positions: null }), [['sup-1', 'Supervisor Reliever'], ['sup-2', 'Supervisor Reliever']])
+    fd.append('supervisor_labels', 'SIC Reliever')
+    fd.append('supervisor_labels', 'SIC Reliever')
+    await expect(createDetachment({}, fd)).rejects.toThrow(PAGE)
+    expect((m.rpc.mock.calls[0][1] as { p_rows: unknown[] }).p_rows).toHaveLength(2)
+  })
+
+  // Failure caught: a form left open while the person left creates a store whose only supervisor the tab hides.
+  it.each<[string, unknown[], RegExp]>([
+    ['is marked permanently out', [{ id: 'sup-1', full_name: 'Synthetic Gone', employee_type: 'supervisor', status: 'resigned' }], /Supervisors tab: Synthetic Gone is marked permanently out/],
+    ['is not in the reply', [], /Supervisors tab: could not check the people you picked/],
+  ])('refuses the only picked person when they %s, before any write', async (_case, data, message) => {
+    m.results['employees.select'] = { data, error: null }
+    expect((await create()).error).toMatch(message)
+    nothingWritten()
+  })
+
+  // Failure caught: a Start Date (one per person, across every store) written for someone who was never assigned.
+  it('leaves Start Dates unwritten and names them when the supervisors did not save', async () => {
+    m.rpc.mockResolvedValue({ error: { message: 'boom' } })
+    await expect(create({ supervisor_start_dates: '2026-11-20' })).rejects.toThrow(`${PAGE}&nudge=supervisors,start_dates&tab=supervisors`)
+    expect(m.upserts).toEqual([])
+  })
+
+  // Failure caught: with the comparison read failed, a cleared date looks unchanged and is reported as saved.
+  it('names the Start Dates when the stored ones cannot be read', async () => {
+    m.results['supervisor_profiles.select'] = { data: null, error: { message: 'boom' } }
+    await expect(create()).rejects.toThrow(`${PAGE}&nudge=start_dates&tab=supervisors`)
+    expect(m.upserts).toEqual([])
+  })
+
   it('a terminated (historical) store needs neither and saves neither', async () => {
     await expect(createDetachment({}, form({ status: 'terminated', end_date: '2026-11-01' }))).rejects.toThrow(PAGE)
     expect(m.adminRpc).not.toHaveBeenCalled()
@@ -379,6 +414,16 @@ describe('updateDetachment — stale roster save (#452)', () => {
     expect(r.error).toBe('Detachment details were saved, but the supervisor assignments could not be verified and were NOT changed. Please save again.')
     expect(m.rpc).not.toHaveBeenCalled()
     expect(m.upserts).toEqual([])
+  })
+
+  // Failure caught: the edit page says "Saved" while the typed Start Dates were never written.
+  it('says so when the Start Dates could not be saved', async () => {
+    m.results['detachment_supervisors.select'] = { data: [onRoster(STAYS, 'on_duty')], error: null }
+    m.results['supervisor_profiles.select'] = { data: null, error: { message: 'boom' } }
+    const r = await updateDetachment(POST, {}, rosterForm([STAYS]))
+    expect(r.error).toBe("Detachment saved, but the supervisors' Start Dates could not be saved. Please save again.")
+    expect(m.upserts).toEqual([])
+    expect(m.screening).toHaveBeenCalled()
   })
 
   it('changes no assignment when the added people cannot be checked', async () => {

@@ -41,6 +41,7 @@ vi.mock('@/lib/supabase/server', () => ({
         }
       }
       if (table === 'detachment_supervisors') return { select: () => ({ eq: async () => mocks.supRows() }) }
+      if (table === 'employees') return { select: () => ({ in: async () => ({ data: [{ id: 'sup-1', status: 'on_duty' }], error: null }) }) }
       throw new Error(`unexpected table ${table}`)
     },
   })),

@@ -336,10 +336,15 @@ async function syncSupervisorStartDates(
   if (empIds.length === 0) return true
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data: existing } = await (supabase as any)
+  const { data: existing, error: readError } = await (supabase as any)
     .from('supervisor_profiles')
     .select('employee_id, start_date')
     .in('employee_id', empIds)
+  // Without the stored dates a cleared one would look unchanged and be reported as saved.
+  if (readError) {
+    console.error('[detachments] supervisor start dates were not saved', { error: readError })
+    return false
+  }
   const existingMap = new Map<string, string | null>(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     ((existing ?? []) as any[]).map((r) => [r.employee_id as string, (r.start_date as string | null) ?? null]),
@@ -385,19 +390,25 @@ async function checkNewRoster(
   roster: ReturnType<typeof rosterFromForm>,
   required: boolean,
 ): Promise<string | null> {
-  let types = new Map<string, string>()
-  // The database allows one Security Assistant EMPLOYEE per detachment, whatever position they are given here.
-  if (roster.length > 1) {
-    try {
-      const people = await selectInChunksStrict<{ id: string; employee_type: string }>(
-        [...new Set(roster.map((r) => r.employee_id))],
-        (chunk) => supabase.from('employees').select('id, employee_type').in('id', chunk))
-      types = new Map(people.map((p) => [p.id, p.employee_type]))
-    } catch (e) {
-      console.error('[createDetachment] could not check the picked supervisors', { error: e })
-      return 'Supervisors tab: could not check the people you picked. Please try again.'
-    }
+  const ids = [...new Set(roster.map((r) => r.employee_id))]
+  let people: { id: string; full_name: string | null; employee_type: string; status: string }[]
+  try {
+    people = await selectInChunksStrict(ids, (chunk) =>
+      supabase.from('employees').select('id, full_name, employee_type, status').in('id', chunk))
+    // Every id must come back: an error-less null or short reply would read as "nobody is out".
+    const found = new Set(people.map((p) => p.id))
+    if (ids.some((id) => !found.has(id))) throw new Error('Employee rows missing from the reply')
+  } catch (e) {
+    console.error('[createDetachment] could not check the picked supervisors', { error: e })
+    return 'Supervisors tab: could not check the people you picked. Please try again.'
   }
+  // #452, as on update: someone marked permanently out while the form was open must not be assigned.
+  const departed = people.filter((p) => isPermanentOutStatus(p.status)).map((p) => p.full_name || 'One person')
+  if (departed.length > 0) {
+    return `Supervisors tab: ${departed.join(', ')} ${departed.length === 1 ? 'is' : 'are'} marked permanently out. Remove them from the list and save again.`
+  }
+  // The database allows one Security Assistant EMPLOYEE per detachment, whatever position they are given here.
+  const types = new Map(people.map((p) => [p.id, p.employee_type]))
   return rosterProblem(roster.map((r) => ({ ...r, employee_type: types.get(r.employee_id) })), required)
 }
 
@@ -603,21 +614,25 @@ export async function createDetachment(
     failed.push('idof_line')
   }
   if (roster.length > 0) {
+    let assigned = false
     try {
       const supSync = await syncSupervisors(detachmentId, roster)
-      if ('error' in supSync) {
-        console.error('[createDetachment] supervisors were not saved', { detachmentId, error: supSync.cause })
-        failed.push('supervisors')
-      }
+      if ('error' in supSync) console.error('[createDetachment] supervisors were not saved', { detachmentId, error: supSync.cause })
+      else assigned = true
     } catch (e) {
       console.error('[createDetachment] supervisors were not saved', { detachmentId, error: e })
-      failed.push('supervisors')
     }
-    try {
-      if (!(await syncSupervisorStartDates(roster))) failed.push('start_dates')
-    } catch (e) {
-      console.error('[createDetachment] supervisor start dates were not saved', { detachmentId, error: e })
-      failed.push('start_dates')
+    // A Start Date is the person's own, across every store: written only for people who were assigned.
+    if (!assigned) {
+      failed.push('supervisors')
+      if (roster.some((r) => r.start_date)) failed.push('start_dates')
+    } else {
+      try {
+        if (!(await syncSupervisorStartDates(roster))) failed.push('start_dates')
+      } catch (e) {
+        console.error('[createDetachment] supervisor start dates were not saved', { detachmentId, error: e })
+        failed.push('start_dates')
+      }
     }
   }
   try {
@@ -877,6 +892,7 @@ export async function updateDetachment(
   // opened the tab (or whose load failed) carries no roster. The table also posts `supervisors_loaded` — even
   // with zero rows, so removing everyone still saves. Without the marker the roster is left untouched:
   // syncSupervisors is a wipe-and-replace and would delete every supervisor and SA of the post.
+  let startDatesSaved = true
   if (formData.get('supervisors_loaded') === '1') {
     const ids = formData.getAll('supervisor_ids').map(String)
     const positions = formData.getAll('supervisor_positions').map(String)
@@ -950,7 +966,7 @@ export async function updateDetachment(
     const supSync = await syncSupervisors(id, assigned.filter((a) => !departed.has(a.employee_id)))
     if ('error' in supSync) return done({ error: supSync.error })
     // A stale form must not overwrite a departed person's profile start date either.
-    await syncSupervisorStartDates(
+    startDatesSaved = await syncSupervisorStartDates(
       ids.map((employee_id, i) => ({ employee_id, start_date: startDates[i]?.trim() || null }))
         .filter((p) => p.employee_id && !departed.has(p.employee_id)),
     )
@@ -970,6 +986,8 @@ export async function updateDetachment(
   // client form already reflects the user's edits, so staying put + the banner
   // is the desired "saved, stay on page" UX.
   revalidatePath(LIST_PATH)
+  // Told after the other steps have run. An error, not a warning: the form's warning banner points at the email fields.
+  if (!startDatesSaved) return done({ error: "Detachment saved, but the supervisors' Start Dates could not be saved. Please save again." })
   if (shouldNudgeMissingRecipients({ status: parsed.status, client_email_recipients: parsed.client_email_recipients }))
     return done({ ok: true, warning: MISSING_RECIPIENTS_NUDGE })
   if (detachmentEmailCollidesWithClient({ email: parsed.email, client_email_recipients: parsed.client_email_recipients }))

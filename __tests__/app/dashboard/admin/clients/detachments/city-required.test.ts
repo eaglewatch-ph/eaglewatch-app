@@ -38,7 +38,12 @@ function makeClient() {
   q.maybeSingle = async () => ({ data: null, error: null })
   q.then = (resolve: (v: unknown) => unknown) => resolve({ data: [], error: null })
   return {
-    from: (...a: unknown[]) => { mocks.from(...a); return q },
+    from: (...a: unknown[]) => {
+      mocks.from(...a)
+      // createDetachment reads every picked person back before it writes.
+      if (a[0] === 'employees') return { select: () => ({ in: async () => ({ data: [{ id: 'sup-1', status: 'on_duty' }], error: null }) }) }
+      return q
+    },
     rpc: async () => ({ data: [], error: null }),
   }
 }

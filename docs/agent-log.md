@@ -384,3 +384,4 @@ full record.
 - 2026-12-30 · #688 · 7th-Day Approvals: return several cases to the SA with one note · risk medium · rounds 3 · arbiter 1 · awaiting-owner-merge · Codex 7d: 618 runs (241 high)
 - 2026-12-30 · #688 · 7th-Day Approvals: return several cases to the SA with one note · risk medium · rounds 3 · arbiter 1 · merged · Codex 7d: 619 runs (243 high)
 - 2026-12-30 · #692 · Client requirements, part 1: one set of requirements per client that detachments can follow · risk high · rounds 3 · arbiter 3 · blocked · Codex 7d: 621 runs (244 high)
+- 2026-12-30 · #695 · Photos and videos: one stored form for their links · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · blocked · Codex 7d: 621 runs (244 high)

@@ -151,7 +151,7 @@ export async function getTodoRows(
       const { overdueCount } = await getOutGuardsForDetachments(scopeIds)
       return overdueCount === 0 ? null : {
         severity: 'danger',
-        text: `${plural(overdueCount, 'guard is', 'guards are')} overdue to return`,
+        text: plural(overdueCount, 'overdue return', 'overdue returns'),
       }
     }),
 

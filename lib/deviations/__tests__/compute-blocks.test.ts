@@ -200,6 +200,23 @@ describe('computeDeviationBlocks — SA headings use the one canonical rule', ()
     await expect(computeDeviationBlocks(sb as any, ALL_IDS, PERIOD)).rejects.toThrow('detachments')
   })
 
+  // Failure caught: the calendar half-month stands in for the real cut-off, a period with no finished day, and the hours check says nothing.
+  it('a failed payroll-period read is thrown, never replaced by calendar half-months', async () => {
+    const sb = fakeSupabase(world({ tables: { ...world().tables, detachments: [det('d-alpha', 'Alpha', { batch_id: 'b1' })] } }))
+    const realFrom = sb.from
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    sb.from = ((table: string): any => {
+      const q = realFrom(table)
+      if (table !== 'payroll_periods') return q
+      Object.assign(q, { limit: () => q })
+      q.then = (res: (r: Result) => unknown, rej?: (e: unknown) => unknown) =>
+        Promise.resolve({ data: null, error: { message: 'payroll periods down' } } as Result).then(res, rej)
+      return q
+    })
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await expect(computeDeviationBlocks(sb as any, ['d-alpha'])).rejects.toThrow('payroll periods down')
+  })
+
   it('a failed Detachment Commander read degrades: one console.error, no DC heading, every store kept', async () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {})
     const sb = fakeSupabase(world())

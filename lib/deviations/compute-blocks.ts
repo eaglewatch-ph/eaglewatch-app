@@ -58,9 +58,11 @@ export async function computeDeviationBlocks(
   const today = getRequestTodayPHT()
   if (batchIds.length) {
     // Started periods only: cut-offs are loaded a year ahead and must not use up the limit.
-    const { data: ppData } = await (supabase as any)
+    const { data: ppData, error: ppError } = await (supabase as any)
       .from('payroll_periods').select('id, start_date, end_date').in('batch_id', batchIds)
       .lte('start_date', today).order('start_date', { ascending: false }).limit(48)
+    // Thrown: the half-month fallback below is for no seeded periods, not for a failed read, which would judge the wrong period.
+    if (ppError) throw new Error(`deviation payroll periods read failed: ${ppError.message}`)
     const seen = new Set<string>()
     for (const row of (ppData ?? []) as { id: string; start_date: string; end_date: string }[]) {
       const key = `${row.start_date}|${row.end_date}`

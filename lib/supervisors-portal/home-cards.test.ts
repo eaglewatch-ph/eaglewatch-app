@@ -92,6 +92,18 @@ describe('Dashboard to-do rows', () => {
     expect((await byKey(['dA'])).expired).toMatchObject({ severity: 'danger', text: '2 guards have an expired 201 document' })
   })
 
+  // Failure caught: a reply that never reached the server reads as nobody overdue, and the list says nothing needs you.
+  it('an overdue count that comes back without a number is "Could not check"', async () => {
+    m.world.v_overdue_movements = { count: null, error: null }
+    expect((await byKey(['dA'])).returns).toMatchObject({ text: 'Could not check overdue returns' })
+  })
+
+  // Failure caught: the view holds one row per overdue movement, so one guard with two of them reads as two guards.
+  it('words the overdue number as returns, not guards', async () => {
+    m.world.v_overdue_movements = { count: 2, error: null }
+    expect((await byKey(['dA'])).returns).toMatchObject({ severity: 'danger', text: '2 overdue returns' })
+  })
+
   it('an address list that is not live or not the viewer\'s to see is no row', async () => {
     for (const answer of [{ notLive: true }, { error: 'You cannot see this list.' }]) {
       m.loadList.mockResolvedValue(answer)

@@ -9,7 +9,7 @@
 -- Synthetic fixtures only (.invalid addresses, fixed UUIDs); everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(120);
+select plan(123);
 
 -- ---- helpers -------------------------------------------------------------------------------------------------------------------
 create function pg_temp.a(n int) returns uuid language sql immutable as $f$ select ('c1c1c1c1-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $f$;
@@ -454,6 +454,22 @@ select is(pg_temp.lk(pg_temp.a(907), pg_temp.a(822), pg_temp.e(822), 'primary', 
           'ok', 'read-only on human-resources, no replace: the link still succeeds');
 select is((select contact_number from public.employees where id = pg_temp.e(822)), '09000010027', 'read-only on human-resources, no replace: the number on file is untouched');
 select is((select count(*)::int from public.employee_contact_confirmations where employee_id = pg_temp.e(822)), 0, 'read-only on human-resources, no replace: no confirmation row');
+
+-- R1-B1 (20270324100000): the version the admin saw (links_version) is re-checked under the employee lock. An e-mail-only edit moves no
+-- other value the snapshot carries, so without this arm a stale confirmation would still link.
+select pg_temp.acct(830); select pg_temp.mk(830);
+insert into t_sn select 'v1', pg_temp.snap(pg_temp.a(830), pg_temp.e(830)) || jsonb_build_object('links_version', links_version) from public.employees where id = pg_temp.e(830);
+update public.employees set email = 'pgtap-lk-edited-830@pgtap.invalid' where id = pg_temp.e(830);
+select is(pg_temp.try('v1', pg_temp.a(901), pg_temp.a(830), pg_temp.e(830)), 'changed/links_version',
+          'an e-mail edit since the admin looked: changed, nothing written (state unchanged)');
+insert into t_sn select 'v2', pg_temp.snap(pg_temp.a(830), pg_temp.e(830)) || jsonb_build_object('links_version', links_version) from public.employees where id = pg_temp.e(830);
+select is(pg_temp.lk(pg_temp.a(901), pg_temp.a(830), pg_temp.e(830), 'primary', array['guard'], '{}', (select s from t_sn where k = 'v2')) ->> 'status',
+          'ok', 'the version as it is now: links');
+-- no key (app code from before it was sent): unchanged behaviour
+select pg_temp.acct(831); select pg_temp.mk(831); select pg_temp.sv('v3', pg_temp.a(831), pg_temp.e(831));
+update public.employees set email = 'pgtap-lk-edited-831@pgtap.invalid' where id = pg_temp.e(831);
+select is(pg_temp.lk(pg_temp.a(901), pg_temp.a(831), pg_temp.e(831), 'primary', array['guard'], '{}', (select s from t_sn where k = 'v3')) ->> 'status',
+          'ok', 'no links_version key: an e-mail edit since does not refuse the link');
 
 select * from finish();
 rollback;

@@ -468,6 +468,8 @@ export async function linkEmployeeByGuardCode(
       linked_user_ids: (emp.linked_user_ids ?? []).filter((id): id is string => typeof id === 'string'),
       holder_ids: holderIds,
       guard_code: emp.guard_code,
+      // the version the admin SAW: a login or address change that lands after the check above is refused under the employee lock
+      ...(expected ? { links_version: expected.linksVersion } : {}),
       // checked again under the profile lock (null = never submitted)
       profile_form_submitted_at: expectedSubmittedAt,
       // the two numbers as stored (already checked against what the admin saw), compared under the employee / profile locks; sent untrimmed

@@ -537,6 +537,15 @@ describe('the confirmation is bound to the logins it showed', () => {
     expect(await linkEmployeeByGuardCode('u1', 'GC-001', 'e1', without)).toEqual(CONFIRM_AGAIN)
     expect(db.rpc).not.toHaveBeenCalled()
   })
+
+  // Failure caught (R1-B1): an e-mail or login edit lands after the app's check; without the seen version in p_expect the locked database
+  // step cannot refuse the stale confirmation.
+  it('hands the version the admin saw to the database step, and none without a confirmation', async () => {
+    await linkEmployeeByGuardCode('u1', 'GC-001', 'e1', confirmed())
+    expect(rpcArgs().p_expect).toMatchObject({ links_version: 3 })
+    await linkEmployeeByGuardCode('u1', 'GC-001')
+    expect(rpcArgs().p_expect).not.toHaveProperty('links_version')
+  })
 })
 
 describe('previewLinkByGuardCode details', () => {

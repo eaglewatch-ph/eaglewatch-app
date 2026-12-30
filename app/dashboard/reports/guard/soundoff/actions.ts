@@ -57,6 +57,7 @@ import { checkOneStorePerDay, isOneStoreViolation, oneStoreDbMessage } from '@/l
 import { closedStoreRefusalForSa } from '@/lib/detachments/served-on'
 import { loadOwnEmployeeIds } from '@/lib/sa-payroll/own-employees'
 import { SOUNDOFF_EMPLOYEE_TYPES, pickSoundoffEmployee } from '@/lib/soundoff/employee-types'
+import { mediaPath } from '@/lib/storage/media-ref'
 
 const OWN_END_LOOKUP_ERROR = "Could not check whose hours these are — try again."
 
@@ -719,7 +720,7 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
         .from('photos')
         .upload(path, file, { contentType: file.type })
       if (uploadError) return { error: `Photo upload failed: ${uploadError.message}` }
-      photoUrl = supabase.storage.from('photos').getPublicUrl(path).data.publicUrl
+      photoUrl = mediaPath({ bucket: 'photos', key: path })
     } else if (type !== 'day_off') {
       return { error: 'Please take a photo before submitting.' }
     }

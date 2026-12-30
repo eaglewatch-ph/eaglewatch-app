@@ -10,6 +10,7 @@ import { contentTypeFor, hasNoRecognisedType } from '@/lib/storage/photo-bucket-
 import { VIDEO_BAD_TYPE_MESSAGE } from '@/lib/storage/video-bucket-limits'
 import { safeExtension } from '@/lib/storage/safe-extension'
 import { createClient } from '@/lib/supabase/client'
+import { mediaPath } from '@/lib/storage/media-ref'
 
 const BUCKET = 'videos'
 
@@ -36,7 +37,7 @@ export async function uploadVideoDirect(
     contentType: contentTypeFor(file),
   })
   if (error) return { ok: false, error: error.message }
-  const url = supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl
+  const url = mediaPath({ bucket: BUCKET, key: path })
   return { ok: true, url }
 }
 

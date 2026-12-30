@@ -1,6 +1,6 @@
 'use server'
 
-import { mediaFolder, mediaOwnerId, parseMediaRef, sameMediaKey, type MediaBucket } from '@/lib/storage/media-ref'
+import { mediaFolder, mediaOwnerId, mediaPath, parseMediaRef, sameMediaKey, type MediaBucket } from '@/lib/storage/media-ref'
 import { retiredRefMessage } from '@/lib/storage/retired-ref-error'
 import { isOwnStorageUrl } from '@/lib/storage/own-storage-url'
 import { safeExtension } from '@/lib/storage/safe-extension'
@@ -1217,7 +1217,7 @@ export async function updateSACriticalIncident(
       const { error: uploadErr } = await supabase.storage
         .from('photos').upload(path, photo, { contentType: photo.type })
       if (uploadErr) return { error: `Photo upload failed: ${uploadErr.message}` }
-      newPhotoUrls.push(path)
+      newPhotoUrls.push(mediaPath({ bucket: 'photos', key: path }))
     }
   }
 
@@ -1230,7 +1230,7 @@ export async function updateSACriticalIncident(
       const ext = safeExtension(cctvFile, 'pdf')
       const path = `incidents/cctv/${user.id}/${Date.now()}.${ext}`
       const { error: cctvErr } = await supabase.storage.from('photos').upload(path, cctvFile, { contentType: cctvFile.type })
-      if (!cctvErr) cctvFormUrl = path
+      if (!cctvErr) cctvFormUrl = mediaPath({ bucket: 'photos', key: path })
     }
   }
 

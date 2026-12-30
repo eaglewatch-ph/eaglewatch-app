@@ -8,6 +8,7 @@ import { requireSectionEdit } from '@/lib/admin-rbac/require';
 import { createClient } from '@/lib/supabase/server';
 import { gate, rateLimitError } from '@/lib/rate-limit/wrap';
 import { safeExtension } from '@/lib/storage/safe-extension';
+import { mediaPath } from '@/lib/storage/media-ref';
 
 const BUCKET = 'photos';
 const FOLDER = 'dar-evidence';
@@ -55,8 +56,7 @@ export async function uploadDARPhoto(input: {
     });
     if (upErr) return { error: upErr.message };
 
-    const { data: pub } = admin.storage.from(BUCKET).getPublicUrl(path);
-    const url = pub.publicUrl;
+    const url = mediaPath({ bucket: BUCKET, key: path });
 
     // Append URL to dar_entries.photo_urls.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

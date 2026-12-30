@@ -122,3 +122,13 @@ describe('assignmentProgress', () => {
     expect(assignmentProgress(assignment, posts, membership, subs).filed).toBe(0)
   })
 })
+
+// Failure caught: a filing whose photo was just uploaded (the value is the app link) is refused as "has not finished".
+describe('photo answers', () => {
+  it('accepts the app link and a public link, and refuses a local preview', () => {
+    const q = { type: 'photo', required: true } as Parameters<typeof validateAnswer>[0]
+    expect(validateAnswer(q, '/media/photos/post-inspections/u/a.jpg')).toBeNull()
+    expect(validateAnswer(q, 'https://x/p.jpg')).toBeNull()
+    expect(validateAnswer(q, 'blob:https://x/1')).toBe('Photo upload has not finished.')
+  })
+})

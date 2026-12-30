@@ -4,6 +4,7 @@
 // against the published question set, answer→row mapping (typed columns,
 // flag evaluation), and per-assignment progress for the filing home.
 
+import { isCanonicalMediaLink } from '@/lib/storage/media-ref'
 import { CINA_CHOICES, YES_NO_CHOICES, evaluateFlagRule, type QuestionDraft } from './form'
 import { coveredPostIds } from './settings'
 import type {
@@ -33,7 +34,8 @@ export function validateAnswer(q: QuestionDraft, value: string): string | null {
     case 'time':
       return TIME_RE.test(raw) ? null : 'Enter a valid time (HH:MM).'
     case 'photo':
-      return /^https?:\/\//.test(raw) ? null : 'Photo upload has not finished.'
+      // The app's photo link, or a public link an open tab or a queued filing still sends.
+      return isCanonicalMediaLink(raw) || /^https?:\/\//.test(raw) ? null : 'Photo upload has not finished.'
     default:
       return null
   }

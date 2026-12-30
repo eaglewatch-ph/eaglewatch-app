@@ -16,6 +16,7 @@ import { buildNarrativePatch } from '@/lib/reports/narrative-patch'
 import { UIR_NARRATIVE_SELECT, explainZeroRowUpdate, pickNarrative } from '@/lib/reports/narrative-save'
 import type { NarrativeValues } from '@/lib/reports/narrative-fields'
 import { isUuid } from '@/lib/uuid'
+import { mediaPath } from '@/lib/storage/media-ref'
 
 const GUARD_CONFLICT_MESSAGE =
   'Your supervisor updated this report while you were revising it. Reload to see their changes — your draft is kept.'
@@ -100,7 +101,7 @@ export async function submitGuardUIR(
         .from('photos')
         .upload(path, photo, { contentType: photo.type })
       if (uploadErr) return { error: `Photo upload failed: ${uploadErr.message}` }
-      photoPaths.push(path)
+      photoPaths.push(mediaPath({ bucket: 'photos', key: path }))
     }
   }
 

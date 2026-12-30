@@ -166,19 +166,19 @@ describe.each(BARS)('$name tab bar on a narrow screen', ({ Bar, cases }) => {
     expect(strip().scrollLeft).toBe(centred(2))
   })
 
-  it('keeps it centred when a count badge widens the strip after the first paint', () => {
+  it('keeps it centred when a count badge widens the strip after the first paint', async () => {
     nav.pathname = dutyPath
     render(<Bar />)
     widened = 30
-    act(() => resized())
+    await act(async () => resized())
     expect(strip().scrollLeft).toBe(centred(DUTY) + 30)
   })
 
-  it('leaves a strip the person has scrolled where it is', () => {
+  it('leaves a strip the person has scrolled where it is', async () => {
     nav.pathname = dutyPath
     render(<Bar />)
     strip().scrollLeft = 0
-    act(() => resized())
+    await act(async () => resized())
     expect(strip().scrollLeft).toBe(0)
   })
 })

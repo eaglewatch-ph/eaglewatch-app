@@ -4,7 +4,8 @@
 //   cases    – give or fix the reason of one or several cases (frozen when the form opened)   -> submitSevenDayCases, through `onFile`
 //   advance  – "Request ahead": file the guard's expected day 7 on day 5 or 6                -> submitAdvance
 //   resubmit – send a returned advance request back for approval                             -> resubmitAdvance
-// One case starts with its last reason filled in; the person still confirms it.
+// One case starts with its last reason filled in; the person still confirms it. A `cases` form whose days all wait for approval CHANGES their
+// reason: it starts from the one it replaces, and does not send what already stands.
 import { useEffect, useRef, useState } from 'react'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
@@ -14,7 +15,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { PhtDate } from '@/components/datetime/PhtDate'
 import { resubmitAdvance, submitAdvance } from '@/lib/seven-day/actions'
-import { REASON_PRESETS, REASON_PRESET_LABELS, REASON_TEXT_MAX, needsTypedReason, reasonTextToStore } from '@/lib/seven-day/presets'
+import { REASON_PRESETS, REASON_PRESET_LABELS, REASON_TEXT_MAX, needsTypedReason, reasonTextToStore, reasonWords } from '@/lib/seven-day/presets'
 import type { SevenDayAdvance, SevenDaySubmission } from '@/lib/seven-day/types'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
@@ -25,7 +26,7 @@ import { TAP_MD } from '@/lib/ui/tap-target'
 import { draftFrom, guardLabel, type ReasonDraft, type WriteDone } from './helpers'
 import { useWriteOutcome } from './use-write-outcome'
 import { CaseDays } from './duty/CaseDays'
-import { countWords, newestReason, returnNotes, type ToDoCase } from './duty/model'
+import { countWords, newestReason, returnNotes, sameReason, type ToDoCase } from './duty/model'
 import type { FileItem, FileResult } from './duty/use-file-reasons'
 
 export type SubmitTarget =
@@ -37,6 +38,7 @@ export type SubmitTarget =
   | { kind: 'resubmit'; request: SevenDayAdvance }
 
 const sitesOf = (c: ToDoCase) => [...new Set(c.days.map((d) => d.detachment_name ?? '—'))].join(', ')
+const isChange = (c: ToDoCase) => c.days.every((d) => d.status === 'for_approval')
 
 function initialDraft(target: SubmitTarget): ReasonDraft {
   if (target.kind === 'resubmit') return draftFrom(target.request.current_submission)
@@ -44,6 +46,8 @@ function initialDraft(target: SubmitTarget): ReasonDraft {
   const [item] = target.items
   // Only the days that start ticked: another site's words must not be sent for them. None ticked = nothing to start from.
   const ticked = item.days.filter((d) => !target.unticked?.includes(d.id))
+  // A change starts from the reason it replaces, never from `startWith`, which may come from a newer approved day.
+  if (isChange(item)) return draftFrom(newestReason(ticked))
   return draftFrom(ticked.length ? newestReason(ticked.filter((d) => d.status === 'returned')) ?? target.startWith : null)
 }
 
@@ -79,7 +83,14 @@ export function SubmitDialog({ target, sending, onFile, onClose, onDone }: {
   const noDay = !!only && only.days.every((d) => dropped.has(d.id))
   // Days at more than one site: each box then names its own, or the person cannot tell which day they are leaving out.
   const severalSites = !!only && new Set(only.days.map((d) => d.detachment_id)).size > 1
-  const valid = !!preset && reasonTextToStore(preset, text) !== null && !noDay
+  const change = !!only && isChange(only)
+  // Several reasons among the listed days: each box then names the one a tick would replace.
+  const mixed = change && only.days.some((d) => !sameReason(d.current_submission, only.days[0].current_submission))
+  const stored = preset ? reasonTextToStore(preset, text) : null
+  // Sending what every ticked day already says would only file it again and tell the approvers twice.
+  const unchanged = change && !!preset && stored !== null
+    && only.days.every((d) => dropped.has(d.id) || sameReason(d.current_submission, { reason_preset: preset, reason_text: stored }))
+  const valid = stored !== null && !noDay && !unchanged
   // A send of reasons under way locks this form's Send only when it sends reasons too.
   const off = busy || (target.kind === 'cases' && sending)
 
@@ -151,6 +162,8 @@ export function SubmitDialog({ target, sending, onFile, onClose, onDone }: {
           </p>
         ))}
 
+        {change && <p className="text-sm text-muted-foreground">This replaces the reason already sent. The old one stays in History.</p>}
+
         {only && (only.days.length > 1 || unticked.length > 0) && (
           <fieldset className="grid gap-1" disabled={off}>
             <legend className="mb-1 text-sm font-medium">Which days?</legend>
@@ -160,7 +173,10 @@ export function SubmitDialog({ target, sending, onFile, onClose, onDone }: {
                   id={`seven-day-day-${d.id}`} checked={!dropped.has(d.id)}
                   onCheckedChange={() => setDropped((s) => { const n = new Set(s); if (n.has(d.id)) n.delete(d.id); else n.add(d.id); return n })}
                 />
-                <span className="min-w-0 break-words"><CaseDays days={[d]} />{severalSites && <>, {d.detachment_name ?? '—'}</>}</span>
+                <span className="min-w-0 break-words">
+                  <CaseDays days={[d]} />{severalSites && <>, {d.detachment_name ?? '—'}</>}
+                  {mixed && d.current_submission && <>: {reasonWords(d.current_submission.reason_preset, d.current_submission.reason_text)}</>}
+                </span>
               </Label>
             ))}
           </fieldset>

@@ -104,6 +104,17 @@ describe('blocks', () => {
     expect(where(build([filed(7, 's1', 8), day(8, 'for_approval'), day(9)]))).toBe('fresh:9')
   })
 
+  // Day 7's waiting reason was changed, so it is now the newest filing: one tap would send its words over what day 8 says.
+  it('does not offer the newest filing over another reason on a later day', () => {
+    const changed = filed(7, 's3', 10, 'for_approval')
+    const later = (reason_text: string) => {
+      const d = filed(8, 's2', 8, 'for_approval')
+      return { ...d, current_submission: { ...d.current_submission!, reason_text } }
+    }
+    expect(where(build([changed, later('The reliever called in sick.'), day(9)]))).toBe('fresh:9')
+    expect(where(build([changed, later('No reliever available'), day(9)]))).toBe('confirm:9')
+  })
+
   it('puts a case with an overdue day under Older', () => {
     expect(where(build([day(7, 'pending_sa', { overdue: true }), day(9)]))).toBe('older:7,9')
   })

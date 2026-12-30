@@ -1,0 +1,164 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { buildSoundoffPageData } from '../soundoff-page-data'
+
+vi.mock('@/lib/employees/pii-lookup', () => ({ loadEmployeePii: async () => new Map() }))
+
+// Shift statuses follow the shift's own window, not the calendar day. The fake applies the filters the loader sends
+// (eq / in / gte / gt / lte / lt / order / limit), so a row outside the read window really is not returned.
+
+type Row = Record<string, unknown>
+
+const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const
+const D = '2026-10-06' // a Tuesday
+const NEXT = '2026-10-07'
+
+const idof = (ds: number, ns: number) => ({
+  id: 'idof-d1', detachment_id: 'd1', post_type: 'permanent', request_type: 'increase', start_date: '2026-01-01', end_date: null,
+  ...Object.fromEntries(DAYS.flatMap((d) => [[`${d}_ds_count`, ds], [`${d}_ns_count`, ns]])),
+  hours_per_day: 12, shift: 'day',
+})
+const det = (over: Row = {}) => ({
+  id: 'd1', name: 'Store 1', city: 'Iloilo', area: null, store_group: 1, status: 'operational', end_date: null, start_date: null,
+  ds_count: 0, ns_count: 0, duty_ds_start: '07:00:00', duty_ds_end: '19:00:00', duty_ns_start: '19:00:00', duty_ns_end: '07:00:00',
+  shift_cutoff_time: null, ...over,
+})
+const so = (id: string, type: string, shift: string, submitted_at: string, over: Row = {}): Row => ({
+  id, guard_id: 'g1', detachment_id: 'd1', type, shift, hours_rendered: type === 'end' ? 12 : null, photo_url: null, photo_source: null,
+  latitude: null, longitude: null, submitted_at, updated_at: null, submitted_by: 'u-g1', filed_on_behalf: false, last_edited_by: null,
+  edit_reason_code: null, edit_reason_detail: null, deleted_at: null, employees: { full_name: 'Guard A' }, ...over,
+})
+
+type Query = { table: string; filters: string[] }
+
+function fake(tables: Record<string, Row[]>, opts: { fail?: (q: Query) => boolean } = {}) {
+  const queries: Query[] = []
+  const chain = (table: string): unknown => {
+    const q: Query = { table, filters: [] }
+    queries.push(q)
+    const tests: ((r: Row) => boolean)[] = []
+    const orders: { col: string; asc: boolean }[] = []
+    let range: [number, number] | null = null
+    let limit: number | null = null
+    const at = (v: unknown) => Date.parse(String(v))
+    const proxy: unknown = new Proxy(function () {}, {
+      get(_t, prop) {
+        if (prop === 'then') {
+          return (res: (v: unknown) => unknown) => {
+            if (opts.fail?.(q)) return res({ data: null, error: { message: 'read failed' }, status: 500 })
+            let rows = (tables[table] ?? []).filter((r) => tests.every((t) => t(r)))
+            for (const o of [...orders].reverse()) rows = [...rows].sort((a, b) => String(a[o.col]).localeCompare(String(b[o.col])) * (o.asc ? 1 : -1))
+            if (range) rows = rows.slice(range[0], range[1] + 1)
+            if (limit !== null) rows = rows.slice(0, limit)
+            return res({ data: rows, error: null, status: 200 })
+          }
+        }
+        if (prop === 'single' && table === 'clients') return () => Promise.resolve({ data: { id: 'c1' }, error: null })
+        return (col: string, v: unknown, extra?: { ascending?: boolean }) => {
+          if (prop === 'eq' && table === 'guard_soundoffs') { q.filters.push(`eq:${col}`); tests.push((r) => r[col] === v) }
+          if (prop === 'in') { q.filters.push(`in:${col}`); tests.push((r) => !(col in r) || (v as unknown[]).includes(r[col])) }
+          if (prop === 'gte') { q.filters.push(`gte:${col}`); if (col === 'submitted_at') tests.push((r) => at(r[col]) >= at(v)) }
+          if (prop === 'lte') { q.filters.push(`lte:${col}`); if (col === 'submitted_at') tests.push((r) => at(r[col]) <= at(v)) }
+          if (prop === 'lt') { q.filters.push(`lt:${col}`); if (col === 'submitted_at') tests.push((r) => at(r[col]) < at(v)) }
+          if (prop === 'order' && table === 'guard_soundoffs') orders.push({ col, asc: (v as { ascending?: boolean })?.ascending !== false })
+          if (prop === 'range') range = [col as unknown as number, v as number]
+          if (prop === 'limit') limit = col as unknown as number
+          void extra
+          return proxy
+        }
+      },
+      apply() { return proxy },
+    })
+    return proxy
+  }
+  return {
+    queries,
+    client: {
+      from: chain,
+      rpc: vi.fn(async (name: string) => name === 'load_store_groups'
+        ? { data: { branches: [], names: [], relievers: [] }, error: null }
+        : { data: [], error: null }),
+    },
+  }
+}
+
+const tables = (soundoffs: Row[], ds = 0, ns = 1, detOver: Row = {}): Record<string, Row[]> => ({
+  detachments: [det(detOver)], idof_entries: [idof(ds, ns)], guard_soundoffs: soundoffs,
+})
+
+const run = (sb: ReturnType<typeof fake>, dateStr: string) => buildSoundoffPageData({
+  supabase: sb.client as never, clientName: 'McDonalds', userId: 'u1', isAdmin: true, isSA: false, dateStr,
+})
+const stores = (data: Awaited<ReturnType<typeof run>>) => data.saSections.flatMap((s) => s.groups.flatMap((g) => g.detachments))
+
+/** `local` is a PHT wall clock "YYYY-MM-DDTHH:mm". */
+const nowIs = (local: string) => vi.setSystemTime(new Date(`${local}:00+08:00`))
+
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }) })
+afterEach(() => { vi.useRealTimers() })
+
+describe('buildSoundoffPageData — statuses follow the shift window', () => {
+  it('a night-only store at 3:20 PM is Due, not a missing Start, though last night ended this morning', async () => {
+    nowIs(`${NEXT}T15:20`)
+    const sb = fake(tables([
+      so('s1', 'start', 'NS', `${D}T18:55:00+08:00`),
+      so('e1', 'end', 'NS', `${NEXT}T07:05:00+08:00`),
+    ]))
+    const [store] = stores(await run(sb, NEXT))
+    expect(store.nsStatus).toBe('due')
+  })
+
+  it('a night duty that ended at 7 AM next morning, seen the next day, is Completed', async () => {
+    nowIs(`${NEXT}T15:20`)
+    const sb = fake(tables([
+      so('s1', 'start', 'NS', `${D}T18:55:00+08:00`),
+      so('e1', 'end', 'NS', `${NEXT}T07:05:00+08:00`),
+    ]))
+    const [store] = stores(await run(sb, D))
+    expect(store.nsStatus).toBe('completed')
+  })
+
+  it("keeps tomorrow's Start and day-off off the page", async () => {
+    nowIs('2026-10-12T12:00')
+    const sb = fake(tables([
+      so('s2', 'start', 'NS', `${NEXT}T18:55:00+08:00`),
+      so('o1', 'day_off', 'DS', `${NEXT}T06:00:00+08:00`, { guard_id: 'g2', employees: { full_name: 'Guard B' } }),
+    ], 1, 1))
+    const data = await run(sb, D)
+    const [store] = stores(data)
+    expect([store.dsStartList, store.nsStartList, store.dayOffGuards, store.onDutyGuards, data.saGroups]).toEqual([[], [], [], [], []])
+  })
+
+  it('pairs an End filed after the read window through the side read', async () => {
+    nowIs('2026-10-12T12:00')
+    const sb = fake(tables([
+      so('s1', 'start', 'DS', `${D}T06:55:00+08:00`),
+      so('e1', 'end', 'DS', '2026-10-09T08:00:00+08:00'),
+    ], 1, 0))
+    const [store] = stores(await run(sb, D))
+    expect(store.dsStatus).toBe('completed')
+    expect(store.dsEndList.map((s) => s.id)).toEqual(['e1'])
+  })
+
+  it('a failed side read says Could not check the End, never No End', async () => {
+    nowIs('2026-10-12T12:00')
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const sb = fake(tables([so('s1', 'start', 'DS', `${D}T06:55:00+08:00`)], 1, 0), {
+      fail: (q) => q.table === 'guard_soundoffs' && q.filters.includes('eq:guard_id'),
+    })
+    const [store] = stores(await run(sb, D))
+    expect(store.dsStatus).toBe('end_unchecked')
+    vi.restoreAllMocks()
+  })
+
+  it('a morning End whose Start is older than the window is not a missing Start', async () => {
+    nowIs(`${NEXT}T15:20`)
+    // Filed the morning of the viewed date's eve: it closes a night that began before the read window.
+    const sb = fake(tables([
+      so('s0', 'start', 'NS', '2026-10-04T18:55:00+08:00'),
+      so('e0', 'end', 'NS', '2026-10-05T07:05:00+08:00'),
+    ]))
+    const [store] = stores(await run(sb, D))
+    expect(store.nsStatus).toBe('no_start')
+    expect(store.nsEndList).toEqual([])
+  })
+})

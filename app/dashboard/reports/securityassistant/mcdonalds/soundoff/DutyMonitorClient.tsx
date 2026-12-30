@@ -12,6 +12,11 @@ import type { UnmatchedSoundoff, HiddenActiveStore } from '../../_shared/soundof
 import { ScrollHintRow } from '@/components/ui/ScrollHintRow'
 import PullToRefresh from '@/components/admin/queue-page/PullToRefresh'
 import { useSafeRefresh } from '@/lib/ui/safe-refresh'
+import BoardClock from '../../_shared/BoardClock'
+import { countCoverage, storeCoverage, type Viewing } from '../../_shared/shift-coverage'
+import { LastNightLine, ShiftStatusBlock, filingText } from '../../_shared/shift-status'
+import type { ShiftStatus, ShiftView } from '@/lib/soundoff/shift-board'
+import { formatPhtTimeMs } from '@/lib/datetime/pht'
 import GroupHeaderLabel from '@/components/store-groups/GroupHeaderLabel'
 import MoveToGroupButton from '@/components/store-groups/MoveToGroupButton'
 import { UNGROUPED_LABEL } from '@/lib/store-groups/label'
@@ -40,6 +45,7 @@ type SoundoffSnapshot = ({
   photoLostAt?: string | null
   photoLostReason?: string | null
   photoReused?: boolean
+  byStaff?: boolean
   latitude: number | null
   longitude: number | null
   updatedAt: string | null
@@ -54,7 +60,6 @@ type SoundoffSnapshot = ({
   undertimeDetail: { prescribed: number; actual: number } | null
 }) | null
 type SnapItem = NonNullable<SoundoffSnapshot>
-type ShiftStatus = 'na' | 'completed' | 'active' | 'missing_start' | 'missing_end' | 'no_soundoff' | 'day_off' | 'pending'
 type IdofSourceLine = {
   shift: 'day' | 'night'
   postType: 'permanent' | 'temporary'
@@ -91,6 +96,9 @@ type DetachmentStatus = {
   nsEndList:   SnapItem[]
   dsStatus: ShiftStatus
   nsStatus: ShiftStatus
+  dsShift: ShiftView
+  nsShift: ShiftView
+  lastNight: ShiftView | null
   dsUirCount: number
   nsUirCount: number
   dsRequired: RequiredBreakdown
@@ -112,6 +120,10 @@ interface Props {
   dayOffTotal: number
   today: string
   dateValue: string
+  // Which day is viewed, the request's instant, and the next moment a status changes by time alone.
+  viewing: Viewing
+  nowMs: number
+  nextChangeAt: number | null
   // Display-level admin (admin OR supervisor). Drives detachment links,
   // expand-row affordances, etc. Does NOT bypass shift-time approval.
   isAdmin: boolean
@@ -143,46 +155,16 @@ interface Props {
   reusedPhotoIds?: Promise<string[]>
 }
 
-function statusOf(s: DetachmentStatus) {
-  const expected = s.dsCount + s.nsCount
-  if (expected === 0) return 'full'
-  if (s.onDutyGuards.length === 0) return 'none'
-  if (s.onDutyGuards.length >= expected) return 'full'
-  return 'partial'
-}
-
 const STATUS_DOT: Record<string, string> = {
-  full: 'bg-green-500', partial: 'bg-amber-400', none: 'bg-red-500',
+  full: 'bg-green-500', partial: 'bg-amber-400', none: 'bg-red-500', idle: 'bg-muted-foreground',
 }
 const STATUS_BADGE: Record<string, string> = {
   full:    'bg-green-100 text-green-800 border border-green-200',
   partial: 'bg-amber-100 text-amber-800 border border-amber-200',
   none:    'bg-red-100 text-red-800 border border-red-200',
+  idle:    'bg-muted text-muted-foreground border border-border',
 }
-const STATUS_LABEL: Record<string, string> = { full: 'Full', partial: 'Partial', none: 'No Guard' }
-
-// Per-shift compliance pill — one cell per (branch, shift). Each state
-// reflects what the SA needs to do (or not) for that shift.
-const SHIFT_STATUS_BADGE: Record<ShiftStatus, string> = {
-  na:            'bg-gray-100 text-gray-500 border border-gray-200',
-  completed:     'bg-green-100 text-green-800 border border-green-200',
-  active:        'bg-blue-100 text-blue-800 border border-blue-200',
-  missing_start: 'bg-red-100 text-red-800 border border-red-200',
-  missing_end:   'bg-amber-100 text-amber-800 border border-amber-200',
-  no_soundoff:   'bg-red-100 text-red-800 border border-red-200',
-  day_off:       'bg-blue-50 text-blue-700 border border-blue-200',
-  pending:       'bg-gray-100 text-gray-600 border border-gray-200',
-}
-const SHIFT_STATUS_LABEL: Record<ShiftStatus, string> = {
-  na:            '—',
-  completed:     '✓ Completed',
-  active:        '⏵ Active',
-  missing_start: '⚠ Missing Start',
-  missing_end:   '⚠ Missing End',
-  no_soundoff:   '✕ No Sound-off',
-  day_off:       '🌴 Day-Off',
-  pending:       'Pending',
-}
+const STATUS_LABEL: Record<string, string> = { full: 'Full', partial: 'Partial', none: 'No Guard', idle: 'No shift now' }
 
 function fmtTime(iso: string) {
   return new Date(iso).toLocaleTimeString('en-PH', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Manila' })
@@ -192,7 +174,7 @@ function fmtDate(iso: string) {
   return new Date(iso).toLocaleDateString('en-PH', { month: 'short', day: 'numeric', timeZone: 'Asia/Manila' })
 }
 
-export default function DutyMonitorClient({ saSections, saGroups, dayOffTotal, today, dateValue, isAdmin, userIsAdminTier, canEditMasterLists, userId, saDetachmentIds = [], ownEmployeeIds = [], unmatchedSoundoffs = [], hiddenActiveNoIdof = [], canEditGroups, scopeToggle, reusedPhotoIds }: Props) {
+export default function DutyMonitorClient({ saSections, saGroups, dayOffTotal, today, dateValue, viewing, nowMs, nextChangeAt, isAdmin, userIsAdminTier, canEditMasterLists, userId, saDetachmentIds = [], ownEmployeeIds = [], unmatchedSoundoffs = [], hiddenActiveNoIdof = [], canEditGroups, scopeToggle, reusedPhotoIds }: Props) {
   const editableScope = useMemo(() => new Set(saDetachmentIds), [saDetachmentIds])
   const [editTarget, setEditTarget] = useState<EditTarget | null>(null)
   // The admin tier can edit any detachment's shift times directly; everyone
@@ -256,13 +238,18 @@ export default function DutyMonitorClient({ saSections, saGroups, dayOffTotal, t
   function openCardForSnap(d: DetachmentStatus, shift: 'DS' | 'NS', tab: 'start' | 'end', clicked: SnapItem) {
     const starts = shift === 'DS' ? d.dsStartList : d.nsStartList
     const ends   = shift === 'DS' ? d.dsEndList   : d.nsEndList
-    const startSnap: SoundoffSnapshot = starts.find((s) => s.guardId === clicked.guardId) ?? null
-    const endSnap:   SoundoffSnapshot = ends.find((s) => s.guardId === clicked.guardId) ?? null
+    // The duty the clicked row belongs to, by its exact ids: one guard can have two duties on a shift.
+    const duties = (shift === 'DS' ? d.dsShift : d.nsShift).duties
+    const duty = duties.find((x) => x.startId === clicked.id || x.endId === clicked.id)
+    // A staff End that matched no Start opens on its own.
+    const startSnap: SoundoffSnapshot = duty ? starts.find((s) => s.id === duty.startId) ?? null : null
+    const endSnap:   SoundoffSnapshot = ends.find((s) => s.id === (duty ? duty.endId : clicked.id)) ?? null
+    const workDate = duty?.workDate ?? duties.find((x) => x.unmatchedStaffEndId === clicked.id)?.workDate ?? dateValue
     setCardTarget({
       guardId: clicked.guardId,
       detachmentId: d.id,
       guardName: clicked.guardName,
-      workDate: dateValue,
+      workDate,
       detachmentName: d.name,
       initialTab: tab,
       startSummary: snapshotToSummary(startSnap),
@@ -319,33 +306,19 @@ export default function DutyMonitorClient({ saSections, saGroups, dayOffTotal, t
   }, [q, expandedSAs, allSaKeys])
 
   function saSummary(groups: SASection['groups']) {
-    let branches = 0, full = 0, partial = 0, none = 0
-    for (const g of groups) {
-      for (const d of g.detachments) {
-        branches += 1
-        const st = statusOf(d)
-        if (st === 'full') full += 1
-        else if (st === 'partial') partial += 1
-        else none += 1
-      }
-    }
-    return { branches, full, partial, none }
+    const c = countCoverage(groups.flatMap((g) => g.detachments), viewing)
+    return { branches: c.totalStores, full: c.fullCount, partial: c.partialCount, none: c.noneCount }
   }
 
-  const displayStats = useMemo(() => {
-    const allDets = filteredSections.flatMap((sec) => sec.groups.flatMap((g) => g.detachments))
-    const exp = (s: DetachmentStatus) => s.dsCount + s.nsCount
-    return {
-      totalStores: allDets.length,
-      fullCount:    allDets.filter((s) => exp(s) > 0 && s.onDutyGuards.length >= exp(s)).length,
-      partialCount: allDets.filter((s) => exp(s) > 0 && s.onDutyGuards.length > 0 && s.onDutyGuards.length < exp(s)).length,
-      noneCount:    allDets.filter((s) => exp(s) > 0 && s.onDutyGuards.length === 0).length,
-    }
-  }, [filteredSections])
+  const displayStats = useMemo(
+    () => countCoverage(filteredSections.flatMap((sec) => sec.groups.flatMap((g) => g.detachments)), viewing),
+    [filteredSections, viewing],
+  )
 
   return (
     <PullToRefresh onRefresh={async () => { await safeRefresh() }}>
     <div className="min-h-dvh bg-gray-50">
+      <BoardClock nowMs={nowMs} nextChangeAt={nextChangeAt} />
       {cardTarget && (
         <ReusedPhotoIdsProvider ids={reusedPhotoIds}>
         <SoundoffCellCard
@@ -394,6 +367,10 @@ export default function DutyMonitorClient({ saSections, saGroups, dayOffTotal, t
             }>
               <DateFilter currentDate={dateValue} />
             </Suspense>
+            {viewing === 'today' && (
+              // ewds-ok: on the existing dark header, beside the date
+              <span className="text-xs text-slate-300">As of {formatPhtTimeMs(nowMs).replace(/^0/, '')}</span>
+            )}
           </div>
         </div>
       </div>
@@ -413,6 +390,12 @@ export default function DutyMonitorClient({ saSections, saGroups, dayOffTotal, t
             </div>
           ))}
         </div>
+
+        {viewing === 'today' && displayStats.idleCount > 0 && (
+          <p className="-mt-4 text-xs text-muted-foreground">
+            {displayStats.idleCount === 1 ? '1 store has' : `${displayStats.idleCount} stores have`} no shift running now
+          </p>
+        )}
 
         <UnmatchedSoundoffsNotice
           unmatched={unmatchedSoundoffs}
@@ -592,26 +575,27 @@ export default function DutyMonitorClient({ saSections, saGroups, dayOffTotal, t
                                         <MoveToGroupButton detachmentId={d.id} currentGroup={group?.storeGroup ?? null} targets={targets} triggerLabel="Move" title="Move to another group" />
                                       </span>
                                     )}
+                                    <LastNightLine view={d.lastNight} />
                                   </td>
 
                                   {/* DAY SHIFT */}
-                                  <ShiftStatusCell status={d.dsStatus} />
-                                  <RequiredGdsCell req={d.dsRequired} timeRange={d.dsTimeRange} hoursPerDay={d.dsHoursPerDay}
+                                  <td className="px-2 py-3 text-center align-top"><ShiftStatusBlock view={d.dsShift} isToday={viewing === 'today'} /></td>
+                                  <RequiredGdsCell shift={d.dsShift} req={d.dsRequired} timeRange={d.dsTimeRange} hoursPerDay={d.dsHoursPerDay}
                                     onEditTimes={canEditDetachment(d.id)
                                       ? () => setEditTarget({ detachmentId: d.id, detachmentName: d.name, shift: 'ds', start: d.dsStart, end: d.dsEnd })
                                       : undefined} windowDriftTip={d.dsDriftTip} />
-                                  <SoundoffSnapCell snaps={d.dsStartList} accent="green" onSnapClick={(s) => openCardForSnap(d, 'DS', 'start', s)} />
-                                  <SoundoffSnapCell snaps={d.dsEndList}   accent="green" endVariant onSnapClick={(s) => openCardForSnap(d, 'DS', 'end',   s)} />
+                                  <SoundoffSnapCell onDate={dateValue} snaps={d.dsStartList} accent="green" onSnapClick={(s) => openCardForSnap(d, 'DS', 'start', s)} />
+                                  <SoundoffSnapCell onDate={dateValue} snaps={d.dsEndList}   accent="green" endVariant onSnapClick={(s) => openCardForSnap(d, 'DS', 'end',   s)} />
                                   <UirCountCell count={d.dsUirCount} href={uirHrefDS} />
 
                                   {/* NIGHT SHIFT */}
-                                  <ShiftStatusCell status={d.nsStatus} />
-                                  <RequiredGdsCell req={d.nsRequired} timeRange={d.nsTimeRange} hoursPerDay={d.nsHoursPerDay}
+                                  <td className="px-2 py-3 text-center align-top"><ShiftStatusBlock view={d.nsShift} isToday={viewing === 'today'} /></td>
+                                  <RequiredGdsCell shift={d.nsShift} req={d.nsRequired} timeRange={d.nsTimeRange} hoursPerDay={d.nsHoursPerDay}
                                     onEditTimes={canEditDetachment(d.id)
                                       ? () => setEditTarget({ detachmentId: d.id, detachmentName: d.name, shift: 'ns', start: d.nsStart, end: d.nsEnd })
                                       : undefined} windowDriftTip={d.nsDriftTip} />
-                                  <SoundoffSnapCell snaps={d.nsStartList} accent="indigo" onSnapClick={(s) => openCardForSnap(d, 'NS', 'start', s)} />
-                                  <SoundoffSnapCell snaps={d.nsEndList}   accent="indigo" endVariant onSnapClick={(s) => openCardForSnap(d, 'NS', 'end',   s)} />
+                                  <SoundoffSnapCell onDate={dateValue} snaps={d.nsStartList} accent="indigo" onSnapClick={(s) => openCardForSnap(d, 'NS', 'start', s)} />
+                                  <SoundoffSnapCell onDate={dateValue} snaps={d.nsEndList}   accent="indigo" endVariant onSnapClick={(s) => openCardForSnap(d, 'NS', 'end',   s)} />
                                   <UirCountCell count={d.nsUirCount} href={uirHrefNS} />
                                 </tr>
                                 {isExpanded && d.dayOffGuards.length > 0 && (
@@ -679,7 +663,8 @@ export default function DutyMonitorClient({ saSections, saGroups, dayOffTotal, t
                       : <span className="text-xs font-bold text-white uppercase tracking-widest">{UNGROUPED_LABEL}</span>}
                   </div>
                   {detachments.map((d) => {
-                    const st = statusOf(d)
+                    const coverage = storeCoverage(d, viewing)
+                    const st = coverage.state
                     const isExpanded = expandedId === d.id
                     return (
                       <div key={d.id} className="bg-white rounded-xl border border-gray-200 overflow-hidden shadow-sm">
@@ -693,6 +678,7 @@ export default function DutyMonitorClient({ saSections, saGroups, dayOffTotal, t
                         >
                           <div>
                             <p className="font-medium text-gray-900 text-sm">{d.name}</p>
+                            <LastNightLine view={d.lastNight} />
                             <p className="text-xs text-gray-500">
                               {d.dsHrsLabel && `DS: ${d.dsHrsLabel}`}
                               {d.dsHrsLabel && d.nsHrsLabel && ' · '}
@@ -701,7 +687,7 @@ export default function DutyMonitorClient({ saSections, saGroups, dayOffTotal, t
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
                             <span className="text-sm font-mono font-semibold text-gray-700">
-                              {d.onDutyGuards.length}/{d.dsCount + d.nsCount}
+                              {coverage.have}/{coverage.required}
                             </span>
                             <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${STATUS_BADGE[st]}`}>
                               <span className={`w-1.5 h-1.5 rounded-full ${STATUS_DOT[st]}`} />
@@ -722,7 +708,7 @@ export default function DutyMonitorClient({ saSections, saGroups, dayOffTotal, t
                               <div key={i} className="flex items-center gap-2 text-sm">
                                 <span className={`w-2 h-2 rounded-full shrink-0 ${g.shift === 'DS' ? 'bg-green-500' : 'bg-indigo-500'}`} />
                                 <span className="font-medium text-gray-800">{g.name}</span>
-                                <span className="text-xs text-gray-500">{g.shift} · {fmtTime(g.startTime)}</span>
+                                <span className="text-xs text-gray-500">{g.shift} · {filingText(g.startTime, false)}</span>
                               </div>
                             )) : (
                               <p className="text-sm text-gray-400 italic">No guards on duty.</p>
@@ -836,23 +822,13 @@ export default function DutyMonitorClient({ saSections, saGroups, dayOffTotal, t
   )
 }
 
-// Per-shift compliance pill cell.
-function ShiftStatusCell({ status }: { status: ShiftStatus }) {
-  return (
-    <td className="px-2 py-3 text-center align-top">
-      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium whitespace-nowrap ${SHIFT_STATUS_BADGE[status]}`}>
-        {SHIFT_STATUS_LABEL[status]}
-      </span>
-    </td>
-  )
-}
-
 // Sound-off snapshot cell — renders one row per guard who filed a
 // sound-off of this (shift, type) so multi-guard branches no longer hide
 // the second submission. Click any row to open the per-guard review card.
 function SoundoffSnapCell({
-  snaps, accent, endVariant = false, onSnapClick,
+  snaps, accent, onDate, endVariant = false, onSnapClick,
 }: {
+  onDate: string
   snaps: SnapItem[]
   accent: 'green' | 'indigo'
   endVariant?: boolean
@@ -885,7 +861,7 @@ function SoundoffSnapCell({
             <span className={`mt-1 w-1.5 h-1.5 rounded-full shrink-0 ${endVariant ? 'bg-gray-400' : dotColor}`} />
             <div className="leading-tight">
               <p className="font-medium text-gray-800 hover:text-blue-700">{snap.guardName}</p>
-              <p className="text-gray-400">{fmtTime(snap.time)}</p>
+              <p className="text-gray-400">{filingText(snap.time, !!snap.byStaff, onDate)}</p>
             </div>
           </button>
         ))}
@@ -898,19 +874,20 @@ function SoundoffSnapCell({
 // Color: green when actual >= total, amber when over (extra guards), red
 // when under, gray when total = 0. Drift chip surfaces masterlist
 // inconsistency between detachments.ds_count and the IDOF base.
-function RequiredGdsCell({ req, timeRange, hoursPerDay, onEditTimes, windowDriftTip }: { req: RequiredBreakdown; timeRange: string; hoursPerDay: number; onEditTimes?: () => void; windowDriftTip?: string | null }) {
+function RequiredGdsCell({ shift, req, timeRange, hoursPerDay, onEditTimes, windowDriftTip }: { shift: ShiftView; req: RequiredBreakdown; timeRange: string; hoursPerDay: number; onEditTimes?: () => void; windowDriftTip?: string | null }) {
   const { total, actual, base, temp, drift, staticCount, sourceLines } = req
   if (total === 0) {
     return <td className="px-2 py-3 text-center text-xs text-gray-300 align-top">—</td>
   }
   let ratioCls = 'text-gray-700'
-  if (actual === 0) ratioCls = 'text-red-600 font-bold'
+  if (actual < total && !shift.needsAction) ratioCls = 'text-foreground'
+  else if (actual === 0) ratioCls = 'text-red-600 font-bold'
   else if (actual < total) ratioCls = 'text-red-600 font-semibold'
   else if (actual > total) ratioCls = 'text-amber-700 font-semibold'
   else ratioCls = 'text-green-700 font-semibold'
 
   const tooltipParts: string[] = []
-  tooltipParts.push(`Authorized: ${total} · On duty: ${actual}`)
+  tooltipParts.push(`Authorized: ${total} · ${shift.over ? 'Reported' : 'On duty'}: ${actual}`)
   if (base > 0) tooltipParts.push(`• Permanent (IDOF): ${base}`)
   // temp is SIGNED: + augmentation, − temporary reduction (authorizedGdsBreakdown).
   if (temp > 0) tooltipParts.push(`• Temporary (IDOF): +${temp} augmentation`)

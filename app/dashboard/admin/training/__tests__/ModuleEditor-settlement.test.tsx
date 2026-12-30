@@ -536,7 +536,7 @@ describe('confirm boxes', () => {
     expect(within(await dialog()).getByRole('checkbox')).not.toBeChecked()
     fireEvent.click(within(await dialog()).getByRole('checkbox'))
     await runReopen()
-    await waitFor(() => expect(h.forceRetakeModule).toHaveBeenCalledWith('m1', { contentUpdate: true }))
+    await waitFor(() => expect(h.forceRetakeModule).toHaveBeenCalledWith('m1', { contentUpdate: true, operationId: expect.any(String) }))
   })
 
   // Catches the box that closed itself on a failure coming back still ticked (a lost response may already have bumped the version once).
@@ -673,7 +673,7 @@ describe('ForceRetakeControl.run (action keeps its revalidate)', () => {
   it('ok → summary shown, refresh ×0', async () => {
     h.forceRetakeModule.mockResolvedValue({ ok: true, data: { count: 2 } })
     renderCard(published()); openReopen(); await runReopen()
-    await waitFor(() => expect(h.forceRetakeModule).toHaveBeenCalledWith('m1', { contentUpdate: false }))
+    await waitFor(() => expect(h.forceRetakeModule).toHaveBeenCalledWith('m1', { contentUpdate: false, operationId: expect.any(String) }))
     await msg('Reopened for 2 guards.')
     await boxClosed()
     expect(h.refresh).not.toHaveBeenCalled()
@@ -682,7 +682,7 @@ describe('ForceRetakeControl.run (action keeps its revalidate)', () => {
   it('returned failure → error shown, refresh ×0', async () => {
     h.forceRetakeModule.mockResolvedValue({ ok: false, error: 'No rights' })
     renderCard(published()); openReopen(); await runReopen()
-    await waitFor(() => expect(h.forceRetakeModule).toHaveBeenCalledWith('m1', { contentUpdate: false }))
+    await waitFor(() => expect(h.forceRetakeModule).toHaveBeenCalledWith('m1', { contentUpdate: false, operationId: expect.any(String) }))
     await msg('No rights'); await boxClosed()
     expect(h.refresh).not.toHaveBeenCalled()
   })
@@ -690,11 +690,32 @@ describe('ForceRetakeControl.run (action keeps its revalidate)', () => {
   it('rejects → message, breadcrumb, refresh ×1', async () => {
     h.forceRetakeModule.mockRejectedValue(new Error(RAW))
     renderCard(published()); openReopen(); await runReopen()
-    await waitFor(() => expect(h.forceRetakeModule).toHaveBeenCalledWith('m1', { contentUpdate: false }))
-    await msg('No answer came back, so the module may or may not have been reopened. Check your connection and try again.')
+    await waitFor(() => expect(h.forceRetakeModule).toHaveBeenCalledWith('m1', { contentUpdate: false, operationId: expect.any(String) }))
+    await msg('No answer came back, so the module may or may not have been reopened. Please check before trying again.')
     await boxClosed()
     rawAbsent(); crumb('force-retake')
     expect(h.refresh).toHaveBeenCalledTimes(1)
+  })
+
+  // Catches a retry of a reopen that did commit (its answer lost) going out under a new id and running twice, or a later
+  // reopen reusing a finished one's id and doing nothing.
+  it('keeps the operation id until an ok answer or a changed tick', async () => {
+    const failed = { ok: false, error: 'No rights' }
+    h.forceRetakeModule.mockReset()
+      .mockRejectedValueOnce(new Error(RAW)).mockResolvedValueOnce(failed).mockResolvedValueOnce({ ok: true, data: { count: 2 } })
+      .mockResolvedValue(failed)
+    renderCard(published())
+    for (const tick of [false, false, false, false, true]) {
+      openReopen()
+      if (tick) fireEvent.click(within(await dialog()).getByRole('checkbox'))
+      await runReopen()
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+      await boxClosed()
+    }
+    const [lost, retry, confirmed, next, changed] = h.forceRetakeModule.mock.calls.map((c) => c[1].operationId as string)
+    expect([retry, confirmed]).toEqual([lost, lost])
+    expect(next).not.toBe(lost)
+    expect(changed).not.toBe(next)
   })
 })
 
@@ -983,7 +1004,7 @@ describe('recovery refresh with the server unreachable', () => {
     ping.setReachable(false)
     h.forceRetakeModule.mockRejectedValueOnce(new Error(RAW))
     renderCard(published()); openReopen(); await runReopen()
-    const text = 'No answer came back, so the module may or may not have been reopened. Check your connection and try again.'
+    const text = 'No answer came back, so the module may or may not have been reopened. Please check before trying again.'
     await msg(text)
     await waitFor(() => expect(reopenTrigger()).toBeEnabled())
     await connectionToast(OFFLINE_TOAST_TEXT)

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { requireAdminSectionEdit } from '@/lib/admin-rbac/require'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { logAuditEvent } from '@/lib/audit-log'
+import { logAuditEvent, resolveAuditContext } from '@/lib/audit-log'
 import { analyzeFile } from '@/__tests__/helpers/action-calls'
 
 // Admin Training writes must not revalidatePath: every caller router.refresh()es
@@ -72,7 +72,10 @@ vi.mock('@/lib/supabase/admin', () => ({
     }),
   })),
 }))
-vi.mock('@/lib/audit-log', () => ({ logAuditEvent: vi.fn(async () => undefined) }))
+vi.mock('@/lib/audit-log', () => ({
+  logAuditEvent: vi.fn(async () => undefined),
+  resolveAuditContext: vi.fn(async () => ({ actor: { id: 'u-1', email: 'admin@example.test', role: 'admin' }, ip: '203.0.113.7', userAgent: 'vitest' })),
+}))
 
 describe('admin training actions — behaviour', () => {
   beforeEach(() => h.revalidatePath.mockClear())
@@ -264,27 +267,47 @@ describe('setModuleStatus publish check', () => {
 })
 
 describe('forceRetakeModule', () => {
-  async function retake(reply: { data: number | null; error: { code: string; message: string } | null }) {
-    const updates: unknown[] = []
+  const OP = '32800000-0000-4000-8000-000000000051'
+  async function retake(reply: { data: number | null; error: { code: string; message: string } | null }, operationId = OP) {
     const rpc = vi.fn(async () => reply)
-    vi.mocked(createAdminClient).mockReturnValueOnce({
-      from: () => query({ data: { id: 'm-1', status: 'published' }, error: null }, updates),
-      rpc,
-    } as never)
+    // No `from`: the action reads nothing itself, the function answers for an unpublished module.
+    vi.mocked(createAdminClient).mockReturnValue({ rpc } as never)
     vi.mocked(logAuditEvent).mockClear()
     h.revalidatePath.mockClear()
     const { forceRetakeModule } = await import('../actions')
-    return { res: await forceRetakeModule('m-1', { contentUpdate: true, detachmentId: 'd-1' }), rpc, updates }
+    const res = await forceRetakeModule('m-1', { contentUpdate: true, operationId, detachmentId: 'd-1' })
+    return { res, rpc }
   }
 
   // Catches a per-guard loop outrunning the page's time limit, a dropped detachment filter reopening everyone, or a
   // dropped version bump leaving old signatures valid.
   it('reopens the group with one database call', async () => {
-    const { res, rpc, updates } = await retake({ data: 1500, error: null })
+    const { res, rpc } = await retake({ data: 1500, error: null })
     expect(res).toEqual({ ok: true, data: { count: 1500 } })
-    expect(rpc.mock.calls).toEqual([['reopen_training_module', { p_module_id: 'm-1', p_source: 'recert', p_bump_version: true, p_detachment_id: 'd-1' }]])
-    expect(updates).toEqual([])
-    expect(logAuditEvent).toHaveBeenCalledWith(expect.objectContaining({ metadata: { content_update: true, detachment_id: 'd-1', reopened: 1500 } }))
+    // p_audit: without it the function writes no audit row, and without its operation id a retry runs the reopen twice.
+    expect(rpc.mock.calls).toEqual([['reopen_training_module', { p_module_id: 'm-1', p_source: 'recert', p_bump_version: true, p_detachment_id: 'd-1',
+      p_audit: { actor_id: 'u-1', actor_email: 'admin@example.test', actor_role: 'admin', ip: '203.0.113.7', user_agent: 'vitest', operation_id: OP } }]])
+    // the function wrote the row; a second one from here would count the reopen twice
+    expect(logAuditEvent).not.toHaveBeenCalled()
+  })
+
+  // Catches a reopen committed with nobody on record, or under an id no retry can be matched to.
+  it.each([
+    ['a session that reads as anonymous', { id: 'u-1', role: 'anonymous' as const }, OP],
+    ['a session read that fails', { role: 'anonymous' as const }, OP],
+    ['an operation id that is not a uuid', null, 'not-an-id'],
+  ])('%s is refused before anything changes', async (_name, actor, operationId) => {
+    if (actor) vi.mocked(resolveAuditContext).mockResolvedValueOnce({ actor, ip: null, userAgent: null })
+    const { res, rpc } = await retake({ data: 1, error: null }, operationId)
+    expect(res).toEqual({ ok: false, error: expect.stringMatching(/nothing was changed/i) })
+    expect(rpc).not.toHaveBeenCalled()
+  })
+
+  // Catches an unpublished or missing module reported as a reopen that reached nobody.
+  it('a module that is not published says so', async () => {
+    const { res } = await retake({ data: null, error: null })
+    expect(res).toEqual({ ok: false, error: 'Only a published module can be force-retaken.' })
+    expect(h.revalidatePath).not.toHaveBeenCalled()
   })
 
   // Catches a failed reopen recorded as done, or (when the reply was lost, so it may have committed) reported as

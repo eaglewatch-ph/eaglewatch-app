@@ -9,6 +9,7 @@ import { parseQuestionImport } from '@/lib/training/question-import'
 import { validateModuleForPublish } from '@/lib/training/module-validation'
 import { audioExt, buildAudioPath, ALLOWED_AUDIO_EXTS } from '@/lib/training/audio-upload'
 import { userFacingDbError } from '@/lib/supabase/user-facing-error'
+import { resolveAuditContext } from '@/lib/audit-log'
 import { buildCadenceRowPayload, type CadenceRow } from '@/lib/training/cadence-write'
 import { POSITION_ORDER, type Position } from '@/lib/allowance/types'
 import type { LessonType, ModuleStatus, TrainingExamQuestion } from '@/types/training'
@@ -122,16 +123,18 @@ export async function updateModule(id: string, patch: {
  * - `contentUpdate:false` ("cohort") reopens without a version bump — existing signatures stand;
  *   guards redo lessons/exam per the module's refresher_scope.
  *
- * The whole reopen is one database transaction (reopen_training_module): everyone targeted is reopened and
- * the version bumped, or nothing changes.
+ * The whole reopen is one database transaction (reopen_training_module): everyone targeted is reopened, the
+ * version bumped and the audit row written, or nothing changes. `operationId` names one intended reopen: sending
+ * it again (a retry after a lost reply) answers the recorded count and changes nothing.
  * Soft: reopen flips the curriculum enrollment back to in_progress but never gates duty.
- * Audited. Rate-limited (training_force_retake) because one call reaches many guards.
+ * Rate-limited (training_force_retake) because one call reaches many guards.
  */
 export async function forceRetakeModule(moduleId: string, opts: {
-  contentUpdate: boolean; detachmentId?: string | null
+  contentUpdate: boolean; operationId: string; detachmentId?: string | null
 }): Promise<Result<{ count: number }>> {
   const g = await requireSectionEdit('training'); if (!g.ok) return g
   if (!g.access.isAdmin) return { ok: false, error: 'Admin access required.' }
+  if (!isUuid(opts.operationId)) return { ok: false, error: 'Nothing was changed. Please reload the page and try again.' }
 
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
@@ -139,13 +142,20 @@ export async function forceRetakeModule(moduleId: string, opts: {
   const limit = await gate('training_force_retake', `user:${user.id}`, { userId: user.id, resourceType: 'training_force_retake' })
   if (!limit.allowed) return { ok: false, error: rateLimitError(limit, 'training_force_retake').message }
 
-  const admin: any = createAdminClient()
-  const { data: mod } = await admin.from('training_modules')
-    .select('id, status').eq('id', moduleId).maybeSingle()
-  if (!mod || mod.status !== 'published') return { ok: false, error: 'Only a published module can be force-retaken.' }
+  // The function writes the audit row inside the reopen's transaction, so the actor is resolved BEFORE the call; a session
+  // read that fails comes back as 'anonymous' and is refused rather than recorded.
+  const { actor, ip, userAgent } = await resolveAuditContext()
+  if (actor.id !== user.id || actor.role === 'anonymous') {
+    return { ok: false, error: 'Could not record who is re-opening the module, so nothing was changed. Please try again.' }
+  }
 
+  const admin: any = createAdminClient()
   const { data: count, error } = await admin.rpc('reopen_training_module', {
     p_module_id: moduleId, p_source: 'recert', p_bump_version: opts.contentUpdate, p_detachment_id: opts.detachmentId || null,
+    p_audit: {
+      actor_id: user.id, actor_email: actor.email ?? null, actor_role: actor.role, ip, user_agent: userAgent,
+      operation_id: opts.operationId,
+    },
   })
   if (error) {
     console.error('[training] force retake failed', { moduleId: logId(moduleId), code: error.code })
@@ -154,15 +164,8 @@ export async function forceRetakeModule(moduleId: string, opts: {
     if (!error.code) return { ok: false, error: 'No answer came back, so the module may or may not have been re-opened. Please check before trying again.' }
     return { ok: false, error: userFacingDbError(error, 'Could not re-open the module, so nobody was re-opened. Please try again.') }
   }
-  // NULL: unpublished since the check above.
+  // NULL: the module is missing or not published.
   if (count === null) return { ok: false, error: 'Only a published module can be force-retaken.' }
-
-  const { logAuditEvent } = await import('@/lib/audit-log')
-  await logAuditEvent({
-    action: 'training.module.force_retake',
-    resourceType: 'training_modules', resourceId: moduleId,
-    metadata: { content_update: opts.contentUpdate, detachment_id: opts.detachmentId ?? null, reopened: count },
-  })
 
   revalidatePath(ROUTE)
   return { ok: true, data: { count } }

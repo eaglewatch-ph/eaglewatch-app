@@ -25,6 +25,7 @@ import { cn } from '@/lib/utils'
 import { UNSAVED_EDITS_TOAST_TEXT, noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import { makeUuid } from '@/lib/uuid'
 
 const STATUS_WORDS: Record<ModuleStatus, string> = { draft: 'Draft', published: 'Published', archived: 'Archived' }
 /** On a phone the label sits above its field; from `md` they share a row. */
@@ -402,9 +403,13 @@ function ForceRetakeControl({ module }: { module: ModuleWithDetail }) {
   const [pending, start] = useTransition()
   const [msg, setMsg] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  // One id per intended reopen, kept across a failed or unanswered attempt: a retry of a call that did commit changes nothing.
+  const operationRef = useRef<{ id: string; contentUpdate: boolean } | null>(null)
 
   function run() {
     setErr(null); setMsg(null)
+    const operation = operationRef.current?.contentUpdate === contentUpdate ? operationRef.current : { id: makeUuid(), contentUpdate }
+    operationRef.current = operation
     // forceRetakeModule KEEPS its revalidatePath, so a response that arrives already carries
     // the repaint: success and a returned failure never refresh here. A REJECTED call lost
     // its response — and with it that revalidate — after possibly reopening the guards,
@@ -412,16 +417,17 @@ function ForceRetakeControl({ module }: { module: ModuleWithDetail }) {
     start(async () => {
       let repaint = false
       try {
-        const res = await forceRetakeModule(module.id, { contentUpdate })
+        const res = await forceRetakeModule(module.id, { contentUpdate, operationId: operation.id })
         // The server answered. Every ok revalidates (the action keeps its revalidatePath), so only a returned error can owe
         // a refresh here (an earlier rejected retake may have reopened guards).
         const refreshOwed = noteServerReached()
         if (!res.ok) { setErr(res.error); repaint = refreshOwed; return }
+        operationRef.current = null
         const count = res.data?.count ?? 0
         setMsg(`Reopened for ${count} guard${count === 1 ? '' : 's'}.`)
       } catch (e) {
         addBreadcrumbLazy('action.rejected', 'training:force-retake')
-        setErr(actionFailureText(e, 'No answer came back, so the module may or may not have been reopened. Check your connection and try again.'))
+        setErr(actionFailureText(e, 'No answer came back, so the module may or may not have been reopened. Please check before trying again.'))
         if (!isSignedOutRejection(e)) repaint = true
       } finally {
         // Awaited inside the transition (`pending` locks the confirm box until the probe is decided).

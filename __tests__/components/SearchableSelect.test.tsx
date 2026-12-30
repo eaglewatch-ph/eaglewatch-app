@@ -126,3 +126,80 @@ describe('SearchableSelect form wiring + opt-in Add row', () => {
     expect(document.activeElement).toBe(trigger)
   })
 })
+
+// The panel is not portalled: what runs past the screen, or past a scrolling ancestor's box, can't be reached (#633).
+describe('SearchableSelect panel placement', () => {
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+  const box = (top: number, bottom: number) => ({ top, bottom }) as DOMRect
+
+  /** A screen `screenHeight` tall, the trigger at `triggerTop` (40px high) and, optionally, a box around it. */
+  function openAt(
+    screenHeight: number,
+    triggerTop: number,
+    around?: { style: React.CSSProperties; rect?: [number, number] },
+  ) {
+    vi.stubGlobal('innerHeight', screenHeight)
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this.getAttribute('aria-haspopup') === 'listbox') return box(triggerTop, triggerTop + 40)
+      if (around?.rect && this.getAttribute('data-testid') === 'around') return box(...around.rect)
+      return box(0, 0)
+    })
+    const select = <SearchableSelect value="" onChange={() => {}} options={opts} ariaLabel="Fruit" />
+    render(around ? <div data-testid="around" style={around.style}>{select}</div> : select)
+    open()
+  }
+  const scrollBox = (top: number, bottom: number) => ({ style: { overflowY: 'auto' as const }, rect: [top, bottom] as [number, number] })
+  const fixedBox = { style: { position: 'fixed' as const } }
+  const panel = () => screen.getByRole('listbox').parentElement as HTMLElement
+  const opensUp = () => panel().classList.contains('bottom-full')
+
+  it('opens upward when there is little room below and more above, and re-measures on resize', () => {
+    openAt(667, 500)
+    expect(opensUp()).toBe(true)
+    expect(panel().style.maxHeight).toBe('492px')
+    vi.stubGlobal('innerHeight', 1200)
+    fireEvent(window, new Event('resize'))
+    expect(opensUp()).toBe(false)
+    expect(panel().style.maxHeight).toBe('652px')
+  })
+
+  it('stays below and limits the height when room is short on both sides', () => {
+    openAt(420, 180)
+    expect(opensUp()).toBe(false)
+    expect(panel().style.maxHeight).toBe('192px')
+  })
+
+  it('with plenty of room it opens below and the limit never bites', () => {
+    openAt(900, 100)
+    expect(opensUp()).toBe(false)
+    expect(parseInt(panel().style.maxHeight)).toBeGreaterThan(360) // search box + max-h-72 list
+    expect(screen.getByRole('listbox')).toHaveClass('max-h-72')
+  })
+
+  it('opens upward no further than the top of a scrolling ancestor', () => {
+    openAt(1000, 500, scrollBox(200, 560))
+    expect(opensUp()).toBe(true)
+    expect(panel().style.maxHeight).toBe('292px')
+  })
+
+  it('does not open upward into a scrolling ancestor with no room up there', () => {
+    openAt(560, 500, scrollBox(440, 560))
+    expect(opensUp()).toBe(false)
+  })
+
+  it('keeps a usable minimum height where the page can scroll to the rest', () => {
+    openAt(320, 130) // 142px below, 122px above
+    expect(panel().style.maxHeight).toBe('160px')
+  })
+
+  it('inside a fixed box, which nothing scrolls, never runs past the room on the side it opens', () => {
+    openAt(320, 130, fixedBox)
+    expect(opensUp()).toBe(false)
+    expect(panel().style.maxHeight).toBe('142px')
+    cleanup()
+    openAt(320, 150, fixedBox) // more room above than below, both under the minimum
+    expect(opensUp()).toBe(true)
+    expect(panel().style.maxHeight).toBe('142px')
+  })
+})

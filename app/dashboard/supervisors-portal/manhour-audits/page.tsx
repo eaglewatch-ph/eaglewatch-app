@@ -123,11 +123,13 @@ export default async function ManhourAuditsPage({
   // notification but land on an empty tab without this because requireSupervisorOrAdminPage
   // only looks at detachment_supervisors, not coverage windows).
   let detachmentIds = access.detachmentIds
+  // Covered sites with their client id, so a client pick in the header keeps them.
+  let detachments = access.detachments
   if (!access.isAdmin && access.employeeId) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { data: cov, error } = await (supabase as any)
       .from('dar_supervisor_coverage')
-      .select('detachment_id')
+      .select('detachment_id, detachments(client_id)')
       .eq('covering_employee_id', access.employeeId)
       .is('revoked_at', null)
     // With a site picked, a silently dropped coverage list would deny a site the caller does cover.
@@ -136,12 +138,14 @@ export default async function ManhourAuditsPage({
     if (coverageDetIds.length) {
       const merged = new Set([...detachmentIds, ...coverageDetIds])
       detachmentIds = Array.from(merged)
+      detachments = [...detachments, ...(cov as { detachment_id: string; detachments: { client_id: string | null } | null }[])
+        .map((r) => ({ id: r.detachment_id, name: '', status: '', clientId: r.detachments?.client_id ?? null, clientName: null }))]
     }
   }
 
   // The header pick narrows the list, the same way as Roster and 201 Files.
   if (picked) {
-    const scope = resolveRosterScope(params, { ...access, detachmentIds })
+    const scope = resolveRosterScope(params, { ...access, detachmentIds, detachments })
     if (!scope.ok) return <EmptyState title={scope.title} body={scope.body} />
     detachmentIds = scope.scopeIds
   }

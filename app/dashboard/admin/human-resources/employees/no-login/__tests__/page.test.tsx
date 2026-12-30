@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { NextRequest } from 'next/server'
 
 const { section, training, employees, invites, redirect } = vi.hoisted(() => ({
@@ -17,6 +17,8 @@ vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ from: () =>
 vi.mock('@/lib/employees/pii-lookup', () => ({ loadEmployeePii: async () => new Map() }))
 vi.mock('@/app/dashboard/admin/training/dashboard/bulk-invite-actions', () => ({ sendBulkTrainingInvites: vi.fn() }))
 
+import { dialog, dialogBtn } from '@/__tests__/helpers/confirm-dialog'
+import { sendBulkTrainingInvites } from '@/app/dashboard/admin/training/dashboard/bulk-invite-actions'
 import NoLoginPage from '../page'
 import { GET } from '../export/route'
 import { loadNoLogin } from '../data'
@@ -111,5 +113,38 @@ describe('Employees with no login: who gets data', () => {
     expect(screen.queryByRole('button', { name: 'Send invites' }) !== null).toBe(offered)
     expect(screen.queryAllByRole('checkbox').length > 0).toBe(offered)
     expect(screen.getAllByText('Sample null').length).toBeGreaterThan(0)
+  })
+})
+
+describe('Employees with no login: who a confirmed send goes to', () => {
+  const open = async () => fireEvent.click(screen.getByRole('button', { name: 'Send invites' }))
+  const tick = (id: string) => fireEvent.click(screen.getAllByRole('checkbox', { name: `Select Sample ${id}` })[0])
+  const typeEmail = async (value: string) =>
+    fireEvent.change((await dialog()).querySelector('input[type="email"]')!, { target: { value } })
+
+  beforeEach(async () => {
+    vi.mocked(sendBulkTrainingInvites).mockReset().mockResolvedValue({ ok: true, results: [] })
+    render(await NoLoginPage({ searchParams: Promise.resolve({}) }))
+  })
+
+  // The failure caught: a cancelled address stays behind, the field hides for a group, and it is e-mailed and saved anyway.
+  it('forgets a typed address when the dialog is cancelled', async () => {
+    tick('empty')
+    await open()
+    await typeEmail('typed@example.test')
+    fireEvent.click(await dialogBtn('Cancel'))
+    tick('null')
+    await open()
+    expect(await dialogBtn('Send 0 invites')).toBeDisabled()
+  })
+
+  // The failure caught: a double click on the confirm button runs two group sends to the same people.
+  it('sends once however fast the confirm button is clicked twice', async () => {
+    tick('empty')
+    await open()
+    await typeEmail('typed@example.test')
+    const confirm = await dialogBtn('Send 1 invite')
+    await act(async () => { confirm.click(); confirm.click() })
+    expect(sendBulkTrainingInvites).toHaveBeenCalledTimes(1)
   })
 })

@@ -93,6 +93,8 @@ export function NoLoginList({
   // Sent from this screen: left out even if the page has not re-read their invite yet.
   const [sentIds, setSentIds] = useState<ReadonlySet<string>>(new Set())
   const stopRef = useRef(false)
+  // Read at once, unlike state: the closing confirm dialog still takes a second click.
+  const runningRef = useRef(false)
   const searchId = useId()
   const typedId = useId()
   const sending = progress !== null
@@ -111,24 +113,31 @@ export function NoLoginList({
   const goTo = (n: number) => writeParams((sp) => { if (n > 1) sp.set('page', String(n)); else sp.delete('page') })
   const filtered = NO_LOGIN_FILTER_KEYS.some((k) => filters[k])
 
-  const tick = (ids: string[], on: boolean) =>
+  // A typed address is for one dialog about one person: it goes with a dismissal or a change of ticks.
+  const clearTyped = () => setTyped({ id: '', email: '' })
+  const tick = (ids: string[], on: boolean) => {
+    clearTyped()
     setTicked((prev) => {
       const next = new Set(prev)
       for (const id of ids) { if (on) next.add(id); else next.delete(id) }
       return next
     })
+  }
 
   const selected = (inviteRows ?? [])
     .filter((r) => ticked.has(r.id))
     .map((r): NoLoginRow => (sentIds.has(r.id) ? { ...r, invite: 'waiting' } : r))
-  const plan: InvitePlan = planNoLoginInvites(selected, { includeDiscipline, typedEmail: typed })
   // One person with no usable address can be given one here, as in the training dialog.
   const typeFor = selected.length === 1 && !emailUsable(selected[0].email) && !inviteBlock(selected[0]) ? selected[0] : null
+  // A typed address counts only while its field is shown.
+  const plan: InvitePlan = planNoLoginInvites(selected, { includeDiscipline, typedEmail: typeFor ? typed : undefined })
   const disciplineCount = selected.filter((r) => isDisciplineStatus(r.status)).length
   const inviteIds = (inviteRows ?? []).map((r) => r.id)
   const pageAllTicked = rows.length > 0 && rows.every((r) => ticked.has(r.id))
 
   async function send(targets: InvitePlan['send']) {
+    if (runningRef.current) return
+    runningRef.current = true
     setConfirming(false)
     setFatal(null)
     setResults(null)
@@ -144,7 +153,7 @@ export function NoLoginList({
       try {
         r = await sendBulkTrainingInvites(batch)
       } catch (e) {
-        if (isNextRedirect(e)) return
+        if (isNextRedirect(e)) { runningRef.current = false; return }
         addBreadcrumbLazy('action.rejected', 'employees:no-login-invite')
         signedOut = isSignedOutRejection(e)
         setFatal(actionFailureText(e, maybeDoneText('Sending', 'sent')))
@@ -164,8 +173,9 @@ export function NoLoginList({
     setResults(out)
     setSentIds((prev) => new Set([...prev, ...out.filter((x) => x.outcome === 'sent').map((x) => x.employeeId)]))
     setTicked(new Set())
-    setTyped({ id: '', email: '' })
+    clearTyped()
     setProgress(null)
+    runningRef.current = false
     if (!signedOut) void safeRefresh()
   }
 
@@ -284,7 +294,7 @@ export function NoLoginList({
             Tick all {matchingCount} matching
           </Button>
           {selected.length > 0 && (
-            <Button type="button" variant="ghost" className={TAP_MD} disabled={sending} onClick={() => setTicked(new Set())}>Clear ticks</Button>
+            <Button type="button" variant="ghost" className={TAP_MD} disabled={sending} onClick={() => { clearTyped(); setTicked(new Set()) }}>Clear ticks</Button>
           )}
           <span className="text-sm text-muted-foreground md:ml-auto">{selected.length} ticked</span>
           <Button type="button" className={TAP_MD} disabled={sending || selected.length === 0} onClick={() => { setIncludeDiscipline(false); setConfirming(true) }}>Send invites</Button>
@@ -334,7 +344,7 @@ export function NoLoginList({
 
       <ConfirmActionDialog
         open={confirming}
-        onOpenChange={setConfirming}
+        onOpenChange={(o) => { setConfirming(o); if (!o) clearTyped() }}
         title="Send invites?"
         confirmLabel={`Send ${plan.send.length} invite${plan.send.length === 1 ? '' : 's'}`}
         confirmDisabled={plan.send.length === 0}

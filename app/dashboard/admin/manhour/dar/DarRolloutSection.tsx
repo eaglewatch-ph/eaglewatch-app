@@ -1,5 +1,6 @@
 // "Sites using the DAR": the office's rollout table. Server only, behind the page's admin gate, streamed in its own Suspense.
 import { createAdminClient, hasAdminClient } from '@/lib/supabase/admin'
+import { canViewSection, getAdminAccess } from '@/lib/admin-rbac/access'
 import { PhtDate } from '@/components/datetime/PhtDate'
 import { isPermanentOutStatus } from '@/lib/employee-statuses'
 import { selectInChunksStrict } from '@/lib/supabase/chunked-in'
@@ -68,6 +69,8 @@ async function loadRollout(today: string, nowMs: number): Promise<Site[]> {
 
 export async function DarRolloutSection({ today }: { today: string }) {
   const nowMs = getRequestNow()
+  // The layout's section gate may not run on a client navigation, and this read bypasses RLS: gate it here too.
+  if (!canViewSection(await getAdminAccess(), 'manhour')) return null
   if (!hasAdminClient()) return null
   let sites: Site[]
   try {

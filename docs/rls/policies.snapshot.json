@@ -1582,8 +1582,8 @@
       "roles": [
         "authenticated"
       ],
-      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier))",
-      "check": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier))"
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier) AND ( SELECT can_edit_admin_section('clients'::text) AS can_edit_admin_section))",
+      "check": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier) AND ( SELECT can_edit_admin_section('clients'::text) AS can_edit_admin_section))"
     },
     {
       "schema": "public",
@@ -1606,7 +1606,7 @@
       "roles": [
         "authenticated"
       ],
-      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier))",
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier) AND ( SELECT can_edit_admin_section('clients'::text) AS can_edit_admin_section))",
       "check": null
     },
     {
@@ -1619,7 +1619,7 @@
         "authenticated"
       ],
       "using": null,
-      "check": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier))"
+      "check": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier) AND ( SELECT can_edit_admin_section('clients'::text) AS can_edit_admin_section))"
     },
     {
       "schema": "public",
@@ -1630,8 +1630,8 @@
       "roles": [
         "authenticated"
       ],
-      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier))",
-      "check": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier))"
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier) AND ( SELECT can_edit_admin_section('clients'::text) AS can_edit_admin_section))",
+      "check": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier) AND ( SELECT can_edit_admin_section('clients'::text) AS can_edit_admin_section))"
     },
     {
       "schema": "public",
@@ -2374,7 +2374,7 @@
       "roles": [
         "authenticated"
       ],
-      "using": "(( SELECT is_active_user() AS is_active_user) AND true)",
+      "using": "( SELECT can_view_supervisor_records() AS can_view_supervisor_records)",
       "check": null
     },
     {
@@ -4678,8 +4678,8 @@
       "roles": [
         "authenticated"
       ],
-      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier))",
-      "check": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier))"
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier) AND (( SELECT p.roles\n   FROM profiles p\n  WHERE (p.id = ( SELECT auth.uid() AS uid))) && ARRAY['super_admin'::text, 'department_manager'::text]))",
+      "check": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier) AND (( SELECT p.roles\n   FROM profiles p\n  WHERE (p.id = ( SELECT auth.uid() AS uid))) && ARRAY['super_admin'::text, 'department_manager'::text]))"
     },
     {
       "schema": "public",
@@ -5688,6 +5688,18 @@
       ],
       "using": "(( SELECT is_active_user() AS is_active_user) AND (recipient_user_id = ( SELECT auth.uid() AS uid)))",
       "check": "(( SELECT is_active_user() AS is_active_user) AND (recipient_user_id = ( SELECT auth.uid() AS uid)))"
+    },
+    {
+      "schema": "public",
+      "table": "supervisor_position_history",
+      "name": "supervisor_position_history: read with Clients or HR view",
+      "cmd": "SELECT",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "authenticated"
+      ],
+      "using": "( SELECT can_view_supervisor_records() AS can_view_supervisor_records)",
+      "check": null
     },
     {
       "schema": "public",

@@ -37,7 +37,7 @@ export function cardDuties(store: StoreShifts, viewing: Viewing): { shift: Shift
     const shift: ShiftCode = view === store.dsShift ? 'DS' : 'NS'
     const byGuard = new Map<string, Duty>()
     for (const duty of view.duties) {
-      if (viewing === 'today' && (!duty.start || duty.endId)) continue
+      if (viewing === 'today' && (!duty.start || duty.endId || duty.endedElsewhere)) continue
       // The duty with a Start, for its time.
       if (!byGuard.get(duty.guardId)?.start) byGuard.set(duty.guardId, duty)
     }

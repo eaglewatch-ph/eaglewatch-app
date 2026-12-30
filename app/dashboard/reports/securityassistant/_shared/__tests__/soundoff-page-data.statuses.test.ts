@@ -3,6 +3,9 @@ import { buildSoundoffPageData } from '../soundoff-page-data'
 import { storeCoverage } from '../shift-coverage'
 
 vi.mock('@/lib/employees/pii-lookup', () => ({ loadEmployeePii: async () => new Map() }))
+// The read of the same guards' sound-offs at every store uses the service-role client: the same fake, unfiltered by store.
+const admin = vi.hoisted(() => ({ client: null as unknown }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => admin.client }))
 
 // Shift statuses follow the shift's own window, not the calendar day. The fake applies the filters the loader sends
 // (eq / in / gte / gt / lte / lt / order / limit), so a row outside the read window really is not returned.
@@ -71,15 +74,14 @@ function fake(tables: Record<string, Row[]>, opts: { fail?: (q: Query) => boolea
     })
     return proxy
   }
-  return {
-    queries,
-    client: {
-      from: chain,
-      rpc: vi.fn(async (name: string) => name === 'load_store_groups'
-        ? { data: { branches: [], names: [], relievers: [] }, error: null }
-        : { data: [], error: null }),
-    },
+  const client = {
+    from: chain,
+    rpc: vi.fn(async (name: string) => name === 'load_store_groups'
+      ? { data: { branches: [], names: [], relievers: [] }, error: null }
+      : { data: [], error: null }),
   }
+  admin.client = client
+  return { queries, client }
 }
 
 const tables = (soundoffs: Row[], ds = 0, ns = 1, detOver: Row = {}): Record<string, Row[]> => ({
@@ -193,6 +195,29 @@ describe('buildSoundoffPageData — statuses follow the shift window', () => {
     ], 1, 0))
     const [store] = stores(await run(sb, D))
     expect(store.onDutyGuards).toEqual([])
+  })
+
+  it('an End here that closes a Start at a store outside the list is not Start missing', async () => {
+    nowIs('2026-10-12T12:00')
+    const sb = fake(tables([
+      so('away', 'start', 'DS', `${D}T06:53:00+08:00`, { detachment_id: 'd-other' }),
+      so('e1', 'end', 'DS', `${D}T19:00:00+08:00`),
+    ], 1, 0))
+    const [store] = stores(await run(sb, D))
+    expect(store.dsStatus).toBe('no_start')
+    expect(store.dsShift.findings).toContainEqual({ kind: 'closes_other_store', guard: 'Guard A' })
+    expect(JSON.stringify(store)).not.toMatch(/away|d-other|06:53/)
+  })
+
+  it('a failed read of the other stores says Could not check, never No End', async () => {
+    nowIs('2026-10-12T12:00')
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const sb = fake(tables([so('s1', 'start', 'DS', `${D}T06:55:00+08:00`)], 1, 0), {
+      fail: (q) => q.table === 'guard_soundoffs' && q.filters.includes('lte:submitted_at'),
+    })
+    const [store] = stores(await run(sb, D))
+    expect(store.dsStatus).toBe('end_unchecked')
+    vi.restoreAllMocks()
   })
 
   it('a morning End whose Start is older than the window is not a missing Start', async () => {

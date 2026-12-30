@@ -79,23 +79,26 @@ export function findingText(f: Finding, view: ShiftView, isToday: boolean): stri
     case 'day_guard_on': return 'Day guard still on duty'
     case 'no_end_here': return 'No End filed at this store'
     case 'day_off': return `${isToday ? 'Day off today' : 'Day off'}: ${f.names.join(', ')}`
+    case 'closes_other_store': return `${f.guard}'s End here closes a Start at another store.`
+    case 'ended_other_store': return `${f.guard}'s End was filed at another store.`
   }
 }
 
 /** The status chip with the findings lines under it. */
 export function ShiftStatusBlock({ view, isToday }: { view: ShiftView; isToday: boolean }) {
-  if (view.status === 'na') return <span className="text-xs text-muted-foreground">—</span>
   const label = shiftLabel(view.status, view)
   return (
     <div className="flex flex-col items-center gap-1">
-      <StatusChip
-        tone={view.status === 'partial_on_duty' && !view.needsAction ? 'neutral' : TONE[view.status]}
-        icon={view.needsAction ? 'attention' : 'waiting'}
-        // A short status stays on one line; the few long ones may wrap instead of widening the table.
-        className={label.length <= 16 ? 'whitespace-nowrap' : undefined}
-      >
-        {label}
-      </StatusChip>
+      {view.status === 'na' ? <span className="text-xs text-muted-foreground">—</span> : (
+        <StatusChip
+          tone={view.status === 'partial_on_duty' && !view.needsAction ? 'neutral' : TONE[view.status]}
+          icon={view.needsAction ? 'attention' : 'waiting'}
+          // A short status stays on one line; the few long ones may wrap instead of widening the table.
+          className={label.length <= 16 ? 'whitespace-nowrap' : undefined}
+        >
+          {label}
+        </StatusChip>
+      )}
       {view.findings.map((f, i) => (
         <span key={i} className="max-w-44 text-xs leading-tight text-muted-foreground">{findingText(f, view, isToday)}</span>
       ))}
@@ -120,12 +123,17 @@ function lastNightDuty(d: ShiftView['duties'][number]): string {
 /** "Last night: No End, Guard A" or "Last night: Completed, Guard A, 6:45 PM to 6:05 AM" under the store name on today's page:
  *  this morning's End belongs to last night, so this line is the only place it shows. */
 export function LastNightLine({ view }: { view: ShiftView | null }) {
-  if (!view || view.status === 'na' || view.status === 'closed') return null
+  if (!view || view.status === 'closed') return null
+  // A filing at another store is only said by its finding: the End here has no duty of its own.
+  const outside = view.findings.filter((f) => f.kind === 'closes_other_store' || f.kind === 'ended_other_store')
+  if (view.status === 'na' && outside.length === 0) return null
   const open = view.duties.filter((d) => !d.end)
   const duties = [...open, ...view.duties.filter((d) => d.end)].map(lastNightDuty)
+  const head = view.status === 'na' ? '' : [shiftLabel(view.status, view), ...(duties.length ? [duties.join('; ')] : [])].join(', ')
+  const lines = [head && (outside.length ? `${head}.` : head), ...outside.map((f) => findingText(f, view, true))]
   return (
     <span className="block text-xs font-normal text-muted-foreground">
-      Last night: {[shiftLabel(view.status, view), ...(duties.length ? [duties.join('; ')] : [])].join(', ')}
+      Last night: {lines.filter(Boolean).join(' ')}
     </span>
   )
 }

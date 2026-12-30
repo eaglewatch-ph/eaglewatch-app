@@ -23,7 +23,7 @@ const snap = (id: string, type: 'start' | 'end', time: string): Det['dsStartList
   lastEditedByName: null, editReasonCode: null, editReasonDetail: null, prior: null, extensionDetail: null, undertimeDetail: null,
 })
 const duty = (startId: string, endId: string) => ({
-  guardId: 'g1', guardName: 'Guard A', workDate: '2026-10-06', startId, endId, unmatchedStaffEndId: null, start: null, end: null,
+  guardId: 'g1', guardName: 'Guard A', workDate: '2026-10-06', startId, endId, unmatchedStaffEndId: null, start: null, end: null, endedElsewhere: false,
 })
 const view: Det['dsShift'] = {
   status: 'completed', required: 1, have: 0, reported: 1, atEnd: 1, coveredByDay: 0, over: true, running: false, needsAction: false, at: null,

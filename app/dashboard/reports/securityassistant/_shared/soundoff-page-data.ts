@@ -13,7 +13,8 @@ import {
 import type { IdofEntry } from '@/types/master-lists'
 import { DETACHMENT_ACTIVE_STATUSES } from '@/lib/detachment-statuses'
 import { isServedOn, loadClosedPeriods } from '@/lib/detachments/served-on'
-import { buildShiftBoard, unsettledGuards, type BoardRow, type BoardStore, type ShiftStatus, type ShiftView, type Unchecked } from '@/lib/soundoff/shift-board'
+import { buildShiftBoard, unsettledGuards, type BoardRow, type BoardStore, type ElsewhereRow, type ShiftStatus, type ShiftView, type Unchecked } from '@/lib/soundoff/shift-board'
+import { loadSoundoffWindowRows } from '@/lib/dmc/load-soundoff-anchor-rows'
 import { addDaysPHT, isNoonPhtAnchor, phtDateOf } from '@/lib/datetime/pht'
 import { cardDuties, countCoverage, type Viewing } from './shift-coverage'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
@@ -453,6 +454,18 @@ export async function buildSoundoffPageData(
     return { rows: [...byId.values()], unchecked: { ends: b.unchecked, starts: a.unchecked } }
   }
   const rowsRead = early(soundoffsRead.then(settle))
+  // The same guards' Starts and Ends at stores outside this list, inside the read window: without them an End here that
+  // closes a Start at another store reads "Start missing", and a Start closed there reads "No End". Guard ids come only
+  // from the row-secured sound-offs above, and these rows only pair (see load-soundoff-anchor-rows.ts). Runs beside settle.
+  const outsideRead = early(soundoffsRead.then(async (rows) => {
+    const guardIds = [...new Set(rows.map((r) => r.guard_id))]
+    try {
+      return { rows: await loadSoundoffWindowRows(guardIds, { fromTs: windowStart, toTs: windowEnd }), unchecked: [] as string[] }
+    } catch (e) {
+      console.error('[soundoff] could not check sound-offs at other stores', e)
+      return { rows: [], unchecked: guardIds }
+    }
+  }))
   const uirsRead = early(selectAllInChunks<unknown>(allDetachmentIds, (chunk) =>
     supabase
       .from('guard_uirs')
@@ -519,8 +532,8 @@ export async function buildSoundoffPageData(
         }))
     : Promise.resolve([])
 
-  const [allIdofsData, { rows: soundoffsData, unchecked }, uirsData, saAssignmentsData, closures] = await Promise.all([
-    idofsRead, rowsRead, uirsRead, saAssignmentsRead, closuresRead,
+  const [allIdofsData, { rows: soundoffsData, unchecked }, uirsData, saAssignmentsData, closures, outside] = await Promise.all([
+    idofsRead, rowsRead, uirsRead, saAssignmentsRead, closuresRead, outsideRead,
   ])
 
   const allIdofs: IdofEntry[] = (allIdofsData ?? []) as unknown as IdofEntry[]
@@ -596,8 +609,20 @@ export async function buildSoundoffPageData(
     }
   }
 
+  // Outside = not among the rows the viewer reads. The read's upper bound is inclusive, the page's window is not; a row filed
+  // after this request began may be one of this list's own that the first read ran too early to see.
+  const shown = new Set(allSoundoffs.map((r) => r.id))
+  const elsewhere: ElsewhereRow[] = outside.rows.flatMap((r) => {
+    const at = Date.parse(r.submitted_at)
+    return r.type !== 'day_off' && !shown.has(r.id) && at < Date.parse(windowEnd) && at <= nowMs
+      ? [{ id: r.id, guardId: r.guard_id, type: r.type === 'end' ? 'end' as const : 'start' as const, submittedAt: r.submitted_at }]
+      : []
+  })
+
   const board = buildShiftBoard({
-    date: dateStr, nowMs, unchecked, rows: allSoundoffs.map(toBoardRow),
+    date: dateStr, nowMs, rows: allSoundoffs.map(toBoardRow), elsewhere,
+    // A failed read of the other stores leaves those guards unjudged: never a false "missing".
+    unchecked: { ends: new Set([...unchecked.ends, ...outside.unchecked]), starts: new Set([...unchecked.starts, ...outside.unchecked]) },
     stores: detachments.map((d) => {
       const now = requiredOn(d, dateStr)
       const before = requiredOn(d, prevDate)

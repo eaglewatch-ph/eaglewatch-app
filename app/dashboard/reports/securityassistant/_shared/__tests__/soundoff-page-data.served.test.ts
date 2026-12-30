@@ -6,6 +6,8 @@ const { loadEmployeePii } = vi.hoisted(() => ({
   loadEmployeePii: vi.fn(async (ids: string[]) => new Map(ids.map((id) => [id, { contact_number: '+639170000000' }]))),
 }))
 vi.mock('@/lib/employees/pii-lookup', () => ({ loadEmployeePii }))
+const admin = vi.hoisted(() => ({ client: null as unknown }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => admin.client }))
 
 // A dated sound-off grid draws the stores SERVED on that date: an auto-closed store is still on the grid for dates up to
 // its last day (and outside any closed period of a reopened store), and gone after.
@@ -45,12 +47,14 @@ function fake(dets: ReturnType<typeof DET>[], closures: Array<{ detachment_id: s
     })
     return proxy
   }
-  return {
+  const client = {
     from: (table: string) => chain(table),
     rpc: vi.fn(async (name: string) => name === 'load_store_groups'
       ? { data: { branches: [], names: [], relievers: [] }, error: null }
       : { data: [], error: null }),
   }
+  admin.client = client
+  return client
 }
 
 const run = (sb: unknown, dateStr: string) => buildSoundoffPageData({

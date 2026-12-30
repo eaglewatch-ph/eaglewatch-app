@@ -332,3 +332,28 @@ describe('shift board: a day off after last night', () => {
     expect(finding(night, 'day_off')).toMatchObject({ names: ['Guard A'] })
   })
 })
+
+describe('shift board: a Start or an End at a store outside the list', () => {
+  const away = (type: 'start' | 'end', at: string) => ({ id: `away-${type}`, guardId: 'A', type, submittedAt: at })
+  const dayAt = (now: string, rows: BoardRow[], elsewhere: ReturnType<typeof away>[]) =>
+    buildShiftBoard({ date: D, nowMs: Date.parse(now), stores: [store()], rows, elsewhere }).stores.get('s1')!.day
+
+  it('an End filed there closes the Start here: never on duty or No End, leaving time not known', () => {
+    const rows = [start('A', 'DS', iso(D, '07:00'))]
+    const elsewhere = [away('end', iso(D, '13:07'))]
+    expect(dayAt(iso(D, '15:00'), rows, elsewhere)).toMatchObject({ status: 'ended_time_unknown', have: 0 })
+    const later = dayAt(iso(D1, '12:00'), rows, elsewhere)
+    expect(later.status).toBe('completed')
+    expect(later.findings).toEqual([{ kind: 'ended_other_store', guard: 'Guard A' }])
+    expect(JSON.stringify(later)).not.toContain('away-')
+    expect(JSON.stringify(later)).not.toContain(iso(D, '13:07'))
+  })
+
+  it('an End here that closes a Start there is not Start missing, and is nobody reporting here', () => {
+    const day = dayAt(iso(D1, '12:00'), [end('A', 'DS', iso(D, '19:00'))], [away('start', iso(D, '06:53'))])
+    expect(day).toMatchObject({ status: 'no_start', reported: 0, duties: [] })
+    expect(day.findings).toEqual([{ kind: 'closes_other_store', guard: 'Guard A' }])
+    expect(JSON.stringify(day)).not.toContain('away-')
+    expect(JSON.stringify(day)).not.toContain(iso(D, '06:53'))
+  })
+})

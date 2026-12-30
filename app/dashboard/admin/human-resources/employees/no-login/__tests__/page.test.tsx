@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { NextRequest } from 'next/server'
 
 const { section, training, employees, invites, redirect } = vi.hoisted(() => ({
@@ -136,6 +136,20 @@ describe('Employees with no login: who a confirmed send goes to', () => {
     tick('null')
     await open()
     expect(await dialogBtn('Send 0 invites')).toBeDisabled()
+  })
+
+  // The failure caught: the list states no rules (nothing is re-checked), or loses the include choice (a chosen person is refused).
+  it('tells the server to apply this list\'s rules, with the include choice', async () => {
+    cleanup()
+    employees.mockImplementation(() => query([person('susp', { status: 'suspended' })]))
+    render(await NoLoginPage({ searchParams: Promise.resolve({}) }))
+    tick('susp')
+    await open()
+    fireEvent.click((await dialog()).querySelector('[role="checkbox"]')!)
+    await typeEmail('typed@example.test')
+    const confirm = await dialogBtn('Send 1 invite')
+    await act(async () => { confirm.click() })
+    expect(vi.mocked(sendBulkTrainingInvites).mock.calls[0][1]).toEqual({ rules: 'no-login', includeDiscipline: true })
   })
 
   // The failure caught: a double click on the confirm button runs two group sends to the same people.

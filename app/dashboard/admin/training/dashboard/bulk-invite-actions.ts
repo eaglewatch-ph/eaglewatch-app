@@ -11,7 +11,7 @@ import {
 } from '@/lib/training/bulk-invite'
 import { getBulkInviteCandidates, type BulkInviteCandidateResult } from '@/lib/training/bulk-invite-candidates'
 import { logId } from '@/lib/uuid'
-import { hasNoLogin } from '@/lib/employees/no-login'
+import { hasNoLogin, inviteRefusal, inviteStateFor, onNoLoginList } from '@/lib/employees/no-login'
 
 // Caller-supplied ids reach failure logs only when they are real uuids; anything else could be a pasted email or note.
 
@@ -24,9 +24,39 @@ export interface BulkInviteResultRow {
   note?: string
 }
 
+/** The eligibility rules of the calling screen that each person is checked against again, just before their send.
+ *  Stated by the no-login list only: the training pop-up states none. */
+export interface BulkInviteRules {
+  rules: 'no-login'
+  /** The sender chose to include people on a discipline or AWOL status. */
+  includeDiscipline: boolean
+}
+
+/** Why the no-login list would leave this person out if it were read now, or null. Throws when a read did not load. */
+async function noLoginRefusal(admin: unknown, employeeId: string, email: string, includeDiscipline: boolean): Promise<string | null> {
+  const db = admin as any
+  const [person, invites] = await Promise.all([
+    onNoLoginList(db.from('employees')
+      .select('status, employee_type, is_placeholder, user_id, linked_user_ids')
+      .eq('id', employeeId)).maybeSingle(),
+    db.from('training_invites').select('consumed_at, expires_at').eq('employee_id', employeeId),
+  ])
+  // A network failure can answer with no error at all (status 0, no data).
+  if (person.error || invites.error) throw person.error ?? invites.error
+  if (person.status === 0 || !invites.data) throw new Error('the read got no reply')
+  const row = person.data
+  if (!row) return 'This person is no longer on the no-login list, so nothing was sent.'
+  if (!hasNoLogin(row.user_id, row.linked_user_ids)) return 'This person already has a login now.'
+  return inviteRefusal({
+    id: employeeId, name: '', email, status: row.status, type: row.employee_type, isPlaceholder: !!row.is_placeholder,
+    invite: inviteStateFor(invites.data, Date.now()).state,
+  }, { includeDiscipline })
+}
+
 export async function sendBulkTrainingInvites(
   /** `expectedEmail`, when a caller states it, is the address on file its list showed. */
   targets: { employeeId: string; email: string; guardName: string; expectedEmail?: string | null }[],
+  list?: BulkInviteRules,
 ): Promise<{ ok: true; results: BulkInviteResultRow[] } | { ok: false; error: string }> {
   // Enforced SERVER-side. The dialog also batches under this cap, but a client
   // cap is a hint, not a control — and this action is reachable by anyone who
@@ -95,6 +125,19 @@ export async function sendBulkTrainingInvites(
     if (listed !== undefined && (listed ?? '').trim().toLowerCase() !== currentEmail.get(t.employeeId)) {
       results.push({ employeeId: t.employeeId, email: t.email, ok: false, error: 'Their e-mail on file changed after this list loaded, so nothing was sent. Check it and send again.' })
       continue
+    }
+    if (list?.rules === 'no-login') {
+      let refusal: string | null
+      try {
+        refusal = await noLoginRefusal(admin, t.employeeId, t.email, list.includeDiscipline === true)
+      } catch {
+        console.error('[training] bulk invite: a person could not be checked before sending', { employeeId: logId(t.employeeId) })
+        refusal = 'Could not check this person, so nothing was sent. Please try again.'
+      }
+      if (refusal) {
+        results.push({ employeeId: t.employeeId, email: t.email, ok: false, error: refusal })
+        continue
+      }
     }
     let row: BulkInviteResultRow
     try {

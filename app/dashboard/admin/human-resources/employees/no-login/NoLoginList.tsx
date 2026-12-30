@@ -151,7 +151,7 @@ export function NoLoginList({
       if (stopRef.current) break
       let r: Awaited<ReturnType<typeof sendBulkTrainingInvites>>
       try {
-        r = await sendBulkTrainingInvites(batch)
+        r = await sendBulkTrainingInvites(batch, { rules: 'no-login', includeDiscipline })
       } catch (e) {
         if (isNextRedirect(e)) { runningRef.current = false; return }
         addBreadcrumbLazy('action.rejected', 'employees:no-login-invite')

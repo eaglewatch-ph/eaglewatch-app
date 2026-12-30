@@ -9,6 +9,7 @@ import { viewerOwnEmployeeIds } from '@/lib/dtr/own-record'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { selectInChunks } from '@/lib/supabase/chunked-in'
 import EmptyState from '@/components/supervisors-portal/EmptyState'
+import { resolveRosterScope } from '@/lib/supervisors-portal/scope'
 import { halfMonthPeriodsThrough } from '@/lib/payroll/periods'
 import { getRequestNow, getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { shiftFinished } from '@/lib/deviations/shift-hours'
@@ -37,6 +38,7 @@ export const dynamic = 'force-dynamic'
 
 type SP = {
   det?: string
+  dets?: string
   sup?: string
   view?: string
   client?: string
@@ -53,45 +55,10 @@ export default async function SupervisorDmcPage({
 }) {
   const params = await searchParams
   const access = await requireSupervisorOrAdminPage()
-  const detId = params.det ?? null
-  const supId = (access.isAdmin ? params.sup : null) ?? null
-  const viewingAsOfficerId = access.isAdmin && params.view && params.view !== 'supervisor' ? params.view : null
-
-  let targetDetIds: string[]
-  if (detId) {
-    if (!access.detachmentIds.includes(detId)) {
-      return <EmptyState title="Access denied" body="You don't have access to this detachment." />
-    }
-    targetDetIds = [detId]
-  } else if (supId) {
-    const supEntry = access.supervisors?.find((s) => s.id === supId)
-    targetDetIds = (supEntry?.detachmentIds ?? []).filter((id) => access.detachmentIds.includes(id))
-    if (!targetDetIds.length) {
-      return <EmptyState title="No detachments found" body="This supervisor has no assigned detachments." />
-    }
-  } else if (viewingAsOfficerId) {
-    const officer = access.supervisors?.find((s) => s.id === viewingAsOfficerId)
-    let ofDets = (officer?.detachmentIds ?? []).filter((id) => access.detachmentIds.includes(id))
-    if (params.client) {
-      const clientSet = new Set(access.detachments.filter((d) => d.clientId === params.client).map((d) => d.id))
-      ofDets = ofDets.filter((id) => clientSet.has(id))
-    }
-    if (!ofDets.length) {
-      return <EmptyState title="No detachments found" body="This officer has no detachments under the selected client." />
-    }
-    targetDetIds = ofDets
-  } else if (!access.isAdmin && access.isSupervisor && access.detachmentIds.length > 0) {
-    targetDetIds = access.detachmentIds
-  } else {
-    return (
-      <EmptyState
-        title="Pick a detachment"
-        body={access.isAdmin
-          ? 'Choose a supervisor or detachment from the header to view the manpower chart.'
-          : 'Choose one of your assigned detachments from the header to view its manpower chart.'}
-      />
-    )
-  }
+  // One scope rule for every portal tab (det > sup > view > own sites / dets, narrowed by client).
+  const scope = resolveRosterScope(params, access)
+  if (!scope.ok) return <EmptyState title={scope.title} body={scope.body} />
+  const targetDetIds = scope.scopeIds
 
   return (
     <Suspense fallback={<DmcSkeleton />}>

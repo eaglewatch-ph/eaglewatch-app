@@ -4,28 +4,35 @@ import TrainingDashboardClient from '@/app/dashboard/admin/training/dashboard/Tr
 import { getRequestNow } from '@/lib/datetime/request-now'
 import { getAdminAccess, canViewSection } from '@/lib/admin-rbac/access'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
+import EmptyState from '@/components/supervisors-portal/EmptyState'
+import { PORTAL_SCOPE_KEYS } from '@/components/nav/portal-nav-config'
+import { resolveRosterScope, type RosterScopeParams } from '@/lib/supervisors-portal/scope'
 
 export const metadata = { title: 'Training' }
 
 
 export const dynamic = 'force-dynamic'
 
-// Only `det` is read server-side: search / module / track / sort are applied
+// The portal scope keys are read server-side; search / module / track / sort are applied
 // CLIENT-side over the scoped row set (see TrainingDashboardClient) — a module
 // id belongs to a curriculum, not a detachment, so client filtering can only
 // ever NARROW rows the scope already admitted.
 export default async function SupervisorTrainingPage({
   searchParams,
-}: { searchParams: Promise<{ det?: string }> }) {
+}: { searchParams: Promise<RosterScopeParams> }) {
   // The gate redirects on denial, so no local catch is needed. The previous
   // `.catch(() => null)` also swallowed the NEXT_REDIRECT thrown by the
   // signed-out redirect('/login') — see CLAUDE.md #7.
   const access = await requireSupervisorOrAdminPage()
   const sp = await searchParams
-  const detFilter = sp.det ?? null
-  const scope = access.isAdmin ? null : access.detachmentIds
-  // Defence-in-depth: a supervisor cannot filter to a detachment they don't own.
-  const detachmentId = detFilter && (access.isAdmin || access.detachmentIds.includes(detFilter)) ? detFilter : null
+  let scope: string[] | null = access.isAdmin ? null : access.detachmentIds
+  // An admin with nothing picked sees the whole company; a supervisor with no site keeps the empty list.
+  if (access.isAdmin ? PORTAL_SCOPE_KEYS.some((k) => sp[k]) : access.detachmentIds.length > 0) {
+    const picked = resolveRosterScope(sp, access)
+    if (!picked.ok) return <EmptyState title={picked.title} body={picked.body} />
+    scope = picked.scopeIds
+  }
+  const detachmentId = sp.det && scope?.includes(sp.det) ? sp.det : null
   // One `now` for the loader AND the client's metric recomputation, so the
   // server-derived row states and the client-derived KPI cards can't disagree.
   const now = new Date(getRequestNow())

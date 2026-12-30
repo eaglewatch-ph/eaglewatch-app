@@ -5,53 +5,6 @@ export type PortalAccessLike = {
   supervisors: { id: string; detachmentIds: string[] }[]
 }
 
-export type PortalScopeParams = {
-  det?: string
-  sup?: string
-  view?: string
-}
-
-export type PortalScope = {
-  /** Effective detachment IDs to aggregate the Home cards over. */
-  scopeIds: string[]
-  /** Admin landed on Home without selecting a detachment/supervisor — show a "pick" prompt instead of aggregating across everything. */
-  mustPick: boolean
-}
-
-/**
- * Resolve the effective detachment scope for the supervisor-portal Home
- * screen. Mirrors the precedence in roster/page.tsx (det > sup > view >
- * default), intersected with the caller's own access so a tampered URL
- * can't widen scope.
- */
-export function resolvePortalScopeIds(
-  params: PortalScopeParams,
-  access: PortalAccessLike,
-): PortalScope {
-  const allowed = new Set(access.detachmentIds)
-
-  // 1. Explicit single detachment wins.
-  if (params.det) {
-    return { scopeIds: allowed.has(params.det) ? [params.det] : [], mustPick: false }
-  }
-
-  // 2. Admin-only: a chosen supervisor or previewed officer.
-  const supId = params.sup || (access.isAdmin ? params.view : undefined)
-  if (access.isAdmin && supId) {
-    const sup = access.supervisors.find((s) => s.id === supId)
-    const ids = sup ? sup.detachmentIds.filter((id) => allowed.has(id)) : []
-    return { scopeIds: ids, mustPick: false }
-  }
-
-  // 3. Non-admin supervisor → all their detachments.
-  if (!access.isAdmin) {
-    return { scopeIds: access.detachmentIds, mustPick: false }
-  }
-
-  // 4. Admin with nothing selected → don't aggregate across the whole company.
-  return { scopeIds: [], mustPick: true }
-}
-
 // ─── Roster scope resolver ──────────────────────────────────────────────
 //
 // Shared by any portal page that needs det/dets/sup/view/client precedence —
@@ -125,6 +78,11 @@ export function resolveRosterScope(
     ? requestedDets.filter((id) => access.detachmentIds.includes(id))
     : null
 
+  // ?client= narrows every branch except an explicit ?det= (which wins over everything). It can only remove ids.
+  const clientSet = client ? new Set(access.detachments.filter((d) => d.clientId === client).map((d) => d.id)) : null
+  const ofClient = (ids: string[]) => (clientSet ? ids.filter((id) => clientSet.has(id)) : ids)
+  const noneForClient = (who: string): RosterScope => ({ ok: false, title: 'No detachments found', body: `${who} no detachments under the selected client.` })
+
   // Determine mode & scope
   let scopeIds: string[] = []
   let combinedMode = false
@@ -148,6 +106,8 @@ export function resolveRosterScope(
     if (scopeIds.length === 0) {
       return { ok: false, title: 'No accessible detachments', body: "This supervisor's detachments are outside your current access." }
     }
+    scopeIds = ofClient(scopeIds)
+    if (scopeIds.length === 0) return noneForClient('This supervisor has')
     combinedMode = true
   } else if (viewingAsOfficerId) {
     // Admin previewing as a specific officer — scope to that officer's detachments
@@ -157,14 +117,8 @@ export function resolveRosterScope(
     }
     supervisorName = officer.fullName
     const allowed = new Set(access.detachmentIds)
-    let ofDets = officer.detachmentIds.filter((id) => allowed.has(id))
-    if (client) {
-      const clientSet = new Set(access.detachments.filter((d) => d.clientId === client).map((d) => d.id))
-      ofDets = ofDets.filter((id) => clientSet.has(id))
-    }
-    if (ofDets.length === 0) {
-      return { ok: false, title: 'No detachments found', body: 'This officer has no detachments under the selected client.' }
-    }
+    const ofDets = ofClient(officer.detachmentIds.filter((id) => allowed.has(id)))
+    if (ofDets.length === 0) return noneForClient('This officer has')
     scopeIds = ofDets
     combinedMode = scopeIds.length > 1
   } else if (!access.isAdmin && access.isSupervisor && access.detachmentIds.length > 0) {
@@ -172,7 +126,8 @@ export function resolveRosterScope(
     // optionally narrowed by ?dets= bubble-picker selection. Empty/missing
     // selection falls back to "all" so first-time visitors see the same view
     // they always have.
-    scopeIds = filteredDets && filteredDets.length > 0 ? filteredDets : access.detachmentIds
+    scopeIds = ofClient(filteredDets && filteredDets.length > 0 ? filteredDets : access.detachmentIds)
+    if (scopeIds.length === 0) return noneForClient('You have')
     supervisorName = 'My Detachments'
     combinedMode = scopeIds.length > 1
     if (scopeIds.length === 1) {
@@ -182,7 +137,8 @@ export function resolveRosterScope(
   } else if (access.isAdmin && filteredDets && filteredDets.length > 0) {
     // Admin arrived with ?dets= (e.g. Demand page row click for a clustered
     // supervisor). Show a combined roster scoped to exactly those detachments.
-    scopeIds = filteredDets
+    scopeIds = ofClient(filteredDets)
+    if (scopeIds.length === 0) return noneForClient('The selection has')
     combinedMode = scopeIds.length > 1
     // Try to derive the supervisor name from the SA assigned to all members.
     const owningSa = access.supervisors.find((s) => {
@@ -191,7 +147,7 @@ export function resolveRosterScope(
     })
     supervisorName = owningSa?.fullName ?? (combinedMode ? 'Selected detachments' : null)
   } else {
-    return { ok: false, title: 'Pick a detachment or supervisor', body: 'Choose a detachment or supervisor from the header to view a roster.' }
+    return { ok: false, title: 'Pick a detachment or supervisor', body: 'Choose a detachment or supervisor in the header.' }
   }
 
   // Show the bubble picker only when the supervisor has >1 detachment to

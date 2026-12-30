@@ -2,7 +2,7 @@ import { Suspense } from 'react'
 import Link from 'next/link'
 import { requireSupervisorOrAdminPage } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
-import { resolvePortalScopeIds } from '@/lib/supervisors-portal/scope'
+import { resolveRosterScope } from '@/lib/supervisors-portal/scope'
 import { getHomeCards } from '@/lib/supervisors-portal/home-cards'
 import HomeSummaryCard from '@/components/supervisors-portal/HomeSummaryCard'
 import { RoleHomeHeader } from '@/components/dashboard/role-home/RoleHomeHeader'
@@ -32,9 +32,12 @@ export default async function SupervisorsPortalHome({
   searchParams: Promise<{ det?: string; dets?: string; sup?: string; view?: string; client?: string }>
 }) {
   const params = await searchParams
-  const { det, sup, view } = params
+  const { det, dets, sup, view } = params
   const access = await requireSupervisorOrAdminPage()
-  const { scopeIds, mustPick } = resolvePortalScopeIds({ det, sup, view }, access)
+  // An admin who picked no site and no person is asked to pick, never shown the whole company.
+  const mustPick = access.isAdmin && !det && !dets && !sup && (!view || view === 'supervisor')
+  const scope = resolveRosterScope(params, access)
+  const scopeIds = scope.ok ? scope.scopeIds : []
 
   // Placeholder branches (unchanged behavior): admin hasn't picked, or no scope.
   if (mustPick) {
@@ -61,9 +64,11 @@ export default async function SupervisorsPortalHome({
       <div className="mx-auto w-full max-w-2xl p-4 sm:p-6 space-y-4">
         <h1 className="text-lg font-bold text-gray-900">At a glance</h1>
         {reasonsToFile}
+        {/* A pick that matches nothing says why; a viewer with no site at all keeps the plain message. */}
         <Panel
-          title="No detachments in scope"
-          body="You don't currently have any assigned detachments to summarize."
+          {...(!scope.ok && access.detachmentIds.length > 0
+            ? { title: scope.title, body: scope.body }
+            : { title: 'No detachments in scope', body: "You don't currently have any assigned detachments to summarize." })}
         />
       </div>
     )

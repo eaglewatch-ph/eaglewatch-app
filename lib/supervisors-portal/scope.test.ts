@@ -1,48 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { resolvePortalScopeIds, resolveRosterScope, singleDetachmentDefault, type PortalAccessLike } from './scope'
-
-const base: PortalAccessLike = {
-  isAdmin: false,
-  isSupervisor: true,
-  detachmentIds: ['d1', 'd2'],
-  supervisors: [],
-}
-
-describe('resolvePortalScopeIds', () => {
-  it('non-admin supervisor with no params → all their detachments', () => {
-    const r = resolvePortalScopeIds({}, base)
-    expect(r).toEqual({ scopeIds: ['d1', 'd2'], mustPick: false })
-  })
-
-  it('valid ?det in scope → single detachment', () => {
-    const r = resolvePortalScopeIds({ det: 'd2' }, base)
-    expect(r).toEqual({ scopeIds: ['d2'], mustPick: false })
-  })
-
-  it('?det not in scope → empty (access denied)', () => {
-    const r = resolvePortalScopeIds({ det: 'zzz' }, base)
-    expect(r).toEqual({ scopeIds: [], mustPick: false })
-  })
-
-  it('admin with no selection → mustPick', () => {
-    const r = resolvePortalScopeIds({}, { ...base, isAdmin: true, detachmentIds: ['a', 'b', 'c'] })
-    expect(r).toEqual({ scopeIds: [], mustPick: true })
-  })
-
-  it("admin selecting a supervisor → that supervisor's in-scope detachments", () => {
-    const admin: PortalAccessLike = {
-      isAdmin: true, isSupervisor: false, detachmentIds: ['a', 'b', 'c'],
-      supervisors: [{ id: 's1', detachmentIds: ['b', 'c', 'x'] }],
-    }
-    const r = resolvePortalScopeIds({ sup: 's1' }, admin)
-    expect(r).toEqual({ scopeIds: ['b', 'c'], mustPick: false })
-  })
-
-  it('non-admin supervisor with zero detachments → empty, not mustPick', () => {
-    const r = resolvePortalScopeIds({}, { ...base, detachmentIds: [] })
-    expect(r).toEqual({ scopeIds: [], mustPick: false })
-  })
-})
+import { resolveRosterScope, singleDetachmentDefault } from './scope'
 
 const baseAccess = {
   isAdmin: false,
@@ -146,6 +103,34 @@ describe('resolveRosterScope viewerAccessibleIds (spec §8: the whole accessible
     const access = { ...baseAccess, isAdmin: true, isSupervisor: false, detachmentIds: ['d1', 'd2'] }
     const r = resolveRosterScope({ det: 'd1', view: 'supervisor' }, access)
     expect(r).toMatchObject({ ok: true, effectiveIsAdmin: false, viewingAsOfficerId: null, viewerAccessibleIds: null })
+  })
+})
+
+describe('resolveRosterScope ?client= narrows, never widens', () => {
+  const admin = {
+    ...baseAccess, isAdmin: true, isSupervisor: false,
+    supervisors: [{ id: 's1', fullName: 'Sup One', employeeType: 'supervisor', detachmentIds: ['d1', 'd2', 'dZ'] }],
+  }
+  // Failure caught: a tab listing other clients' sites under a picked client (own sites, a supervisor, a multi-site selection).
+  it.each([
+    ['own sites', {}, baseAccess],
+    ['a supervisor', { sup: 's1' }, admin],
+    ["an admin's dets", { dets: 'd1,d2' }, admin],
+  ])('%s', (_name, params, access) => {
+    expect(resolveRosterScope({ ...params, client: 'c2' }, access)).toMatchObject({ ok: true, scopeIds: ['d2'] })
+    expect(resolveRosterScope({ ...params, client: 'cX' }, access)).toMatchObject({ ok: false, title: 'No detachments found' })
+  })
+
+  it('det wins over client, and the viewer set is not narrowed', () => {
+    expect(resolveRosterScope({ det: 'd1', client: 'c2' }, baseAccess)).toMatchObject({ ok: true, scopeIds: ['d1'], viewerAccessibleIds: ['d1', 'd2'] })
+    expect(resolveRosterScope({ client: 'c2' }, baseAccess)).toMatchObject({ ok: true, scopeIds: ['d2'], viewerAccessibleIds: ['d1', 'd2'] })
+  })
+
+  // Failure caught: a hand-edited URL opening a site outside the caller's access.
+  it('a forged det, dets or client never widens', () => {
+    expect(resolveRosterScope({ det: 'dZ', client: 'c1' }, baseAccess)).toMatchObject({ ok: false })
+    expect(resolveRosterScope({ dets: 'dZ', client: 'c1' }, baseAccess)).toMatchObject({ ok: true, scopeIds: ['d1'] })
+    expect(resolveRosterScope({ dets: 'dZ' }, admin)).toMatchObject({ ok: false })
   })
 })
 

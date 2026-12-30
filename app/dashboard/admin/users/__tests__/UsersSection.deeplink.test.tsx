@@ -135,6 +135,18 @@ describe('UsersSection bulk Delete stamp (R3-B1)', () => {
     expect(stamps.u1).toBe(OLD)
     expect(Object.entries(stamps).filter(([id]) => id !== 'u1').map(([, s]) => s)).toEqual(Array(9).fill(NEW))
   })
+
+  // Catches (R1-B2): an account that left the section (linked on its own row, then refreshed away) staying in the selection, so a
+  // later bulk action (Delete, Make admin) still acts on it.
+  it('drops a ticked row that left the section and keeps the other\'s original stamp', () => {
+    const { rerender } = render(bulkUi(withStamp(OLD)))
+    fireEvent.click(screen.getAllByLabelText('Select user1@example.com')[0])
+    fireEvent.click(screen.getAllByLabelText('Select user2@example.com')[0])
+    expect(bulkProps?.selectedIds).toEqual(['u1', 'u2'])
+    rerender(bulkUi(withStamp(NEW).filter((r) => r.profile.id !== 'u2')))
+    expect(bulkProps?.selectedIds).toEqual(['u1'])
+    expect(bulkProps?.formSubmittedAtById).toEqual({ u1: OLD })
+  })
 })
 
 // "Rows per page" — catches a page-size change that leaves the wrong number of rows on screen.

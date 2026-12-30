@@ -485,6 +485,11 @@ export default function UsersSection({
   // resubmission must not hand bulk Delete the newer stamp, or the database's "changed" check would pass and erase the new answers.
   const [selected, setSelected] = useState<Map<string, string | null>>(new Map())
   const clearSelection = () => setSelected(new Map())
+  // What a bulk action gets: only ticked rows the section still holds, so one that was linked and left is never acted on.
+  const liveSelected = useMemo(() => {
+    const ids = new Set(rows.map((r) => r.profile.id))
+    return [...selected].filter(([id]) => ids.has(id))
+  }, [rows, selected])
 
   // Deep link '#<anchorId>/<profileId>' (the employee profile's "Manage →"): clear the
   // filters, jump to the page holding that account and ring it. UsersTabs picks the
@@ -1055,11 +1060,11 @@ export default function UsersSection({
 
           <TablePager total={total} page={safePage} pageSize={pageSize} onPageSize={(n) => { setPageSize(n); setPage(1) }} onPage={setPage} />
 
-          {bulkAction && selected.size > 0 && (
+          {bulkAction && liveSelected.length > 0 && (
             <BulkActionBar
               action={bulkAction}
-              selectedIds={[...selected.keys()].filter((id) => !hidden?.has(id))}
-              formSubmittedAtById={Object.fromEntries([...selected].filter(([id]) => !hidden?.has(id)))}
+              selectedIds={liveSelected.map(([id]) => id)}
+              formSubmittedAtById={Object.fromEntries(liveSelected)}
               onClear={clearSelection}
               onClearIds={(ids) => setSelected((prev) => { const next = new Map(prev); for (const id of ids) next.delete(id); return next })}
               canPromote={canPromote && isSuperAdmin}

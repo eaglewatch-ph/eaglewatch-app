@@ -319,7 +319,7 @@ export async function deleteClient(id: string): Promise<{ ok: true } | { error: 
   const { error } = await supabase.from('clients').delete().eq('id', id)
   if (error) {
     console.error('[deleteClient] delete failed', { error })
-    // The delete guard (20270328100000): active detachments would silently lose the requirements they inherit.
+    // The delete guard (20270330100000): active detachments would silently lose the requirements they inherit.
     if (error.message?.includes('client_has_requirements')) {
       return { error: 'This company still has active detachments that use its requirements. Move them to another company first.' }
     }

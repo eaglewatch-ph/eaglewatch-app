@@ -1,4 +1,4 @@
--- client_requirements (migrations 20270328100000 / 100100 / 100200), executed as the real session roles (set local role + request.jwt.claims).
+-- client_requirements (migrations 20270330100000 / 100100 / 100200), executed as the real session roles (set local role + request.jwt.claims).
 -- Run by `supabase test db` (scripts/verify.mjs db step). Synthetic fixtures only; everything rolls back.
 --   * save_client_requirements is the only session writer: a Clients editor saves; view-only, edit-without-view, supervisor and inactive are refused
 --   * a stale version writes nothing; matching active detachments of that client follow, the rest keep their own value

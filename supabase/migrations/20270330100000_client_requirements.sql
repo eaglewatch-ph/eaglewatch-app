@@ -1,7 +1,7 @@
 -- Client requirements, part A of 3: one row of guard requirements per client. A detachment column that is NULL means "same as client".
 -- Goes live BEFORE the code that uses it: that code reads the new table and writes NULL into the two flags that were NOT NULL. The running app
 -- is unaffected (it never names the table and keeps writing true / false).
--- The save function gets no EXECUTE grant here: 20270328100200 (apply-after-deploy) grants it once the old "never ticked" false values are
+-- The save function gets no EXECUTE grant here: 20270330100200 (apply-after-deploy) grants it once the old "never ticked" false values are
 -- NULL, so no client default can exist before that.
 
 SET LOCAL lock_timeout = '5s';

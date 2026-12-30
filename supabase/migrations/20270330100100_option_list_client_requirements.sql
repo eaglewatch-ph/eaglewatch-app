@@ -1,6 +1,6 @@
 -- Client requirements, part B of 3: the uniform list also covers client_requirements.uniform_type, so a client default is canonicalised on
 -- write, counted as usage, and follows a rename / merge / undo like a detachment's own value.
--- Goes live with part A (20270328100000), before the merge. Harmless to the running app: the new table is empty.
+-- Goes live with part A (20270330100000), before the merge. Harmless to the running app: the new table is empty.
 -- The four functions restate 20261006160000_option_lists.sql, changed only for uniform_type, with every SET and grant kept. Journal rows
 -- written before this hold no 'client_requirements' key; option_list_undo's coalesce(..., '[]') covers them.
 

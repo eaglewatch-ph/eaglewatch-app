@@ -181,7 +181,7 @@ const k = (f) => `${f.kind}\t${f.table}\t${f.column}`
 // vacuously when the function is reformatted.
 const dropFunctionArm = `DO $$ DECLARE d text; n text; BEGIN
   d := pg_get_functiondef('public.get_orphan_storage_paths(integer)'::regprocedure);
-  n := regexp_replace(d, '\\n[ \\t]*UNION SELECT regexp_replace\\(photo_url,[^\\n]*FROM public\\.sa_soundoffs WHERE[^\\n]*', '');
+  n := regexp_replace(d, '\\n[ \\t]*UNION( ALL)? SELECT (regexp_replace\\(photo_url,[^\\n]*|photo_url AS ref )FROM public\\.sa_soundoffs WHERE[^\\n]*', '');
   IF n = d THEN RAISE EXCEPTION 'self-test could not remove the sa_soundoffs arm from get_orphan_storage_paths'; END IF;
   EXECUTE n; END $$;`
 

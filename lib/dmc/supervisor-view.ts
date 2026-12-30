@@ -21,13 +21,19 @@ export function presentWithNoShift(guards: readonly DmcGuardRow[], date: string)
 
 export type ShiftFill = 'short' | 'over' | 'neutral'
 
+/** Guards missing on a finished shift. An unfinished or future shift may still fill, so it has no gap yet. */
+export function shiftGap(present: number, authorized: number, finished: boolean): number {
+  return finished ? Math.max(0, authorized - present) : 0
+}
+
 /**
- * `short` is judged only for a shift that has finished: an unfinished or future shift may still fill. Nor is it short while the
- * guards present with no shift chosen (`noShift`) could fill the gap.
+ * `short` is judged only for a shift with a gap (shiftGap). Nor is it short while the guards present with no shift chosen (`noShift`)
+ * could fill every gap of the date: this shift's and the other shift's (`otherGap`), as one such guard can fill only one of them.
  */
-export function shiftFill(present: number, authorized: number, finished: boolean, noShift = 0): ShiftFill {
+export function shiftFill(present: number, authorized: number, finished: boolean, noShift = 0, otherGap = 0): ShiftFill {
   if (present > authorized) return 'over'
-  return finished && authorized - present > noShift ? 'short' : 'neutral'
+  const gap = shiftGap(present, authorized, finished)
+  return gap > 0 && gap + otherGap > noShift ? 'short' : 'neutral'
 }
 
 export type DarLine = { detachment_id: string; work_date: string; guard_id: string | null; draft_or_submitted: string }

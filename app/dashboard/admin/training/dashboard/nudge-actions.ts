@@ -4,9 +4,12 @@ import { ROLE_CHECK_RETRY } from '@/lib/soundoff/soundoff-inspection-routes'
 import { requireSectionEdit } from '@/lib/admin-rbac/require'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { gate, rateLimitError } from '@/lib/rate-limit/wrap'
-import { notifySupervisors } from '@/lib/notifications/supervisor-notify'
+import { notifySupervisors, type SupervisorNotifyResult } from '@/lib/notifications/supervisor-notify'
 import { buildTrainingNudgeContent, buildTrainingBulkNudgeContent, type TrainingNudgeKind } from '@/lib/training/nudge-content'
 import { selectInChunks } from '@/lib/supabase/chunked-in'
+
+/** notifySupervisors can resolve having sent nothing (insert failed, kind switched off, everybody opted out). */
+const wentOut = (r: SupervisorNotifyResult) => r.inAppWritten || r.emailSent
 
 export async function nudgeTrainingSupervisor(
   employeeId: string,
@@ -42,7 +45,7 @@ export async function nudgeTrainingSupervisor(
   if (!r.allowed) return { ok: false, error: rateLimitError(r, 'training_nudge').message }
 
   const content = buildTrainingNudgeContent(kind, emp.full_name ?? 'A guard')
-  await notifySupervisors({
+  const sent = await notifySupervisors({
     allFailed: 'queue',
     type: content.type,
     priority: 'high',
@@ -50,7 +53,11 @@ export async function nudgeTrainingSupervisor(
     title: content.title,
     body: content.body,
     payload: { employee_id: employeeId, source: 'nudge', nudge_kind: kind },
-  }).catch(() => {})
+  }).then(wentOut).catch((e) => {
+    console.error('[nudgeTrainingSupervisor] send failed', e)
+    return false
+  })
+  if (!sent) return { ok: false, error: 'The notice was not sent. Try again; if it keeps failing, check the notification settings.' }
 
   return { ok: true }
 }
@@ -60,7 +67,7 @@ export interface BulkNudgeResult {
   guards: number
   /** Detachments notified — one message each, not one per guard. */
   detachments: number
-  /** Guards dropped, with why (no detachment / outside a supervisor's scope). */
+  /** Guards dropped, with why (no detachment / outside a supervisor's scope / their site's notice did not go out). */
   skipped: number
 }
 
@@ -129,7 +136,7 @@ export async function bulkNudgeTrainingSupervisors(
     const sorted = [...fullNames].sort((a, b) => a.localeCompare(b))
     const content = buildTrainingBulkNudgeContent(kind, { fullNames: sorted, moduleTitle: opts?.moduleTitle ?? null })
     try {
-      await notifySupervisors({
+      const res = await notifySupervisors({
         allFailed: 'queue',
         type: content.type,
         priority: 'high',
@@ -143,15 +150,22 @@ export async function bulkNudgeTrainingSupervisors(
           module_title: opts?.moduleTitle ?? null,
         },
       })
-      guards += sorted.length
-      detachments += 1
-    } catch {
+      if (wentOut(res)) {
+        guards += sorted.length
+        detachments += 1
+      } else {
+        skipped += sorted.length
+      }
+    } catch (e) {
+      console.error('[bulkNudgeTrainingSupervisors] send failed', e)
       // One detachment's failure must not sink the rest — count its guards as
       // skipped so the caller reports an honest partial result rather than
       // claiming everyone was nudged.
       skipped += sorted.length
     }
   }))
+
+  if (detachments === 0) return { ok: false, error: 'No notice was sent. Try again; if it keeps failing, check the notification settings.' }
 
   return { ok: true, data: { guards, detachments, skipped } }
 }

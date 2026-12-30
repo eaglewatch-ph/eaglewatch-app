@@ -547,7 +547,8 @@ export const EN_SECTIONS: GuideSection[] = [
           <strong>red</strong> when a finished shift is short,{' '}
           <strong>amber</strong> when over. A short shift stays grey while the
           day&rsquo;s DAR is not submitted yet, or when present guards with no
-          shift chosen could fill the gap (hover the figure to see their names).
+          shift chosen could fill the day&rsquo;s gaps, day and night added
+          together (hover the figure to see their names).
           The count covers every guard of the
           site, whatever you searched or filtered. The <strong>Total</strong>{' '}
           column sums each row, and the Grand Total row sums each day.

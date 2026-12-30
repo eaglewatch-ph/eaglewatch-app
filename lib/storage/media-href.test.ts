@@ -8,4 +8,13 @@ describe('photoHref for stored forms that must not load as stored', () => {
     expect(photoHref('/media/photos/uir/x/a.jpg?x=1')).toBeNull()
     expect(photoHref('https://demo.supabase.co/storage/v1/object/sign/photos/uir/x/a.jpg?token=t')).toBeNull()
   })
+
+  // Failure caught: a stored string with a script or app-launch scheme becomes a link on a page or in an email.
+  it('gives no link for a scheme other than http(s), in any spelling a browser reads as one', () => {
+    for (const value of ['javascript:alert(1)', 'JavaScript:alert(1)', ' \u0001javascript:alert(1)', '\n\tjavascript:alert(1)',
+      'java\tscript:alert(1)', 'intent://scan/#Intent;end', 'tel:000', 'vbscript:x', ' data:text/html,x']) {
+      expect([value, photoHref(value)]).toEqual([value, null])
+    }
+    expect(photoHref('HTTPS://example.test/x.png')).toBe('HTTPS://example.test/x.png')
+  })
 })

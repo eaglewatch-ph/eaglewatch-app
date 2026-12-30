@@ -79,3 +79,17 @@ describe('resendIncidentEmail: public share link for a client reachable only by 
     expect(h.send).toHaveBeenCalledWith(expect.objectContaining({ shareUrl: null }))
   })
 })
+
+describe('resendIncidentEmail: the file links the email carries', () => {
+  // Failure caught: a stored string that is not a web address reaches the client's email as a link.
+  it('keeps only http(s) links', async () => {
+    h.incident = {
+      ...incident,
+      photo_urls: ['https://example.test/a.png', '/icons/a.png', 'data:image/png;base64,AA'],
+      video_urls: ['intent://scan/#Intent;end'],
+      cctv_form_url: 'javascript:alert(1)',
+    }
+    await resendIncidentEmail('i1', {}, fd({ notification_emails: 'ops@eaglewatch.ph' }))
+    expect(h.send).toHaveBeenCalledWith(expect.objectContaining({ photoUrls: ['https://example.test/a.png'], videoUrls: [], cctvFormUrl: null }))
+  })
+})

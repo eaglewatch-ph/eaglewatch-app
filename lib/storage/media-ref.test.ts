@@ -74,10 +74,13 @@ describe('photoHref and exportMediaLink', () => {
   })
 
   // Failure caught: a link written into an exported file is relative and opens nothing, or a public link is rewritten.
-  it("makes only the app's own link absolute in an export", () => {
+  it("writes a full address for the app's own link and a bare name in an export", () => {
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://demo.supabase.co/')
+    expect(exportMediaLink('a/b.jpg', 'https://app.example.test')).toBe('https://demo.supabase.co/storage/v1/object/public/photos/a/b.jpg')
+    expect(exportMediaLink('a/b.mp4', 'https://app.example.test', 'videos')).toBe('https://demo.supabase.co/storage/v1/object/public/videos/a/b.mp4')
     expect(exportMediaLink('/media/photos/a/b.jpg', 'https://app.example.test/')).toBe('https://app.example.test/media/photos/a/b.jpg')
     expect(exportMediaLink('http://other.example.test/media/photos/a/b.jpg', 'https://app.example.test')).toBe('https://app.example.test/media/photos/a/b.jpg')
-    for (const same of ['https://demo.supabase.co/storage/v1/object/public/photos/a/b.jpg', 'a/b.jpg', '/media/photos/a/b.jpg?x=1', '']) {
+    for (const same of ['https://demo.supabase.co/storage/v1/object/public/photos/a/b.jpg', 'https://example.test/x.png', '/media/photos/a/b.jpg?x=1', 'javascript:alert(1)', '']) {
       expect(exportMediaLink(same, 'https://app.example.test')).toBe(same)
     }
     expect(exportMediaLink(null, 'https://app.example.test')).toBeNull()

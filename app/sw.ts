@@ -61,8 +61,10 @@ declare const self: ServiceWorkerGlobalScope & {
 //      Prefer CacheFirst if you want to be maximally conservative.
 //
 // ⬜ NOT HANDLED (no rule matches, so the browser does the request itself):
-//      /media/* — stored photos and videos. Access is checked on every request,
-//      and video range requests are not proxied through the worker.
+//      /media/* image and video sub-requests — stored photos and videos. Access is
+//      checked on every request, and video range requests are not proxied through
+//      the worker. An opened /media/ link is a document navigation and goes through
+//      rule 8 (network only, /offline fallback).
 
 // Retry a failed fetch exactly once, after a short pause, before the strategy
 // gives up (Sentry EWIAPP-C). A guard's phone routinely loses a single request

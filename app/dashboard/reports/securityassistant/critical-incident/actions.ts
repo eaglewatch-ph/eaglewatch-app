@@ -169,10 +169,11 @@ function incidentEmailBodyFields(inc: IncidentEmailFields) {
 }
 
 /** The link an email carries: it is read outside the app, so the app's own link becomes this project's public one.
- *  Every other value is what photoHref shows; an unreadable stored file is left out. */
+ *  Only an http(s) link is kept; an unreadable stored file is left out. */
 function resolveIncidentFileUrl(path: string, bucket: MediaBucket = 'photos'): string | null {
   const ref = isAppMediaRef(path) ? parseMediaRef(path) : null
-  return photoHref(ref ? ref.key : path, ref?.bucket ?? bucket)
+  const href = photoHref(ref ? ref.key : path, ref?.bucket ?? bucket)
+  return href && /^https?:\/\//i.test(href) ? href : null
 }
 
 function resolveIncidentPhotoUrls(paths: string[] | null | undefined, bucket: MediaBucket = 'photos'): string[] {

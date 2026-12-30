@@ -1,7 +1,8 @@
 // lib/training/assignment.ts
 import { EMPLOYEE_INACTIVE_STATUSES } from '@/lib/employee-statuses'
-import { selectInChunksStrict } from '@/lib/supabase/chunked-in'
-import { TrainingReadError, assertRead } from '@/lib/training/read-error'
+import { selectAllInChunks } from '@/lib/supabase/chunked-in'
+import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
+import { assertRead } from '@/lib/training/read-error'
 
 export interface CurriculumAssignmentRow {
   curriculumId: string
@@ -276,15 +277,13 @@ export async function countGuardsReached(
 
   const detSet = new Set<string>(target.detachmentIds)
   if (target.clientIds.length) {
-    const detRes = await admin.from('detachments')
+    const dets = await fetchAllRows<{ id: string }>(() => admin.from('detachments')
       // wide-scope-ok: the clients explicitly chosen for this assignment target
-      .select('id').in('client_id', target.clientIds)
-    assertRead(detRes, 'detachments')
-    if (detRes.status === 0) throw new TrainingReadError('detachments')
-    for (const d of (detRes.data ?? [])) detSet.add(d.id)
+      .select('id').in('client_id', target.clientIds))
+    for (const d of dets) detSet.add(d.id)
   }
   if (detSet.size > 0) {
-    const emps = await selectInChunksStrict<{ id: string }>([...detSet], (chunk) => admin
+    const emps = await selectAllInChunks<{ id: string }>([...detSet], (chunk) => admin
       .from('employees').select('id')
       .in('detachment_id', chunk)
       .not('status', 'in', notInactive))
@@ -292,14 +291,11 @@ export async function countGuardsReached(
   }
 
   if (target.positions.length) {
-    const posRes = await admin.from('detachment_supervisors')
-      .select('employee_id').in('position', target.positions)
-    assertRead(posRes, 'detachment_supervisors')
-    if (posRes.status === 0) throw new TrainingReadError('detachment_supervisors')
-    const { data: posRows } = posRes
-    const holderIds = [...new Set(((posRows ?? []) as { employee_id: string }[]).map((r) => r.employee_id))]
+    const posRows = await fetchAllRows<{ employee_id: string }>(() => admin.from('detachment_supervisors')
+      .select('employee_id').in('position', target.positions))
+    const holderIds = [...new Set(posRows.map((r) => r.employee_id))]
     if (holderIds.length) {
-      const emps = await selectInChunksStrict<{ id: string }>(holderIds, (chunk) => admin
+      const emps = await selectAllInChunks<{ id: string }>(holderIds, (chunk) => admin
         .from('employees').select('id')
         .in('id', chunk)
         .not('status', 'in', notInactive))

@@ -149,21 +149,19 @@ export async function getCurriculumAssignments(curriculumId: string): Promise<Cu
   let positions: PositionTargetView[] = []
   if (positionKeys.length) {
     const { positionRank } = await import('@/lib/allowance/types')
-    const { selectInChunksStrict } = await import('@/lib/supabase/chunked-in')
+    const { selectAllInChunks } = await import('@/lib/supabase/chunked-in')
     const { EMPLOYEE_INACTIVE_STATUSES } = await import('@/lib/employee-statuses')
-    const dsRes = await admin.from('detachment_supervisors')
-      .select('employee_id, position').in('position', positionKeys)
-    assertArrived(dsRes, 'detachment_supervisors')
-    const { data: ds } = dsRes
-    const holderIds = [...new Set(((ds ?? []) as { employee_id: string }[]).map((r) => r.employee_id))]
+    const ds = await fetchAllRows<{ employee_id: string; position: string }>(() => admin.from('detachment_supervisors')
+      .select('employee_id, position').in('position', positionKeys))
+    const holderIds = [...new Set(ds.map((r) => r.employee_id))]
     const activeRows = holderIds.length
-      ? await selectInChunksStrict<{ id: string }>(holderIds, (chunk) => admin
+      ? await selectAllInChunks<{ id: string }>(holderIds, (chunk) => admin
           .from('employees').select('id').in('id', chunk)
           .not('status', 'in', `(${EMPLOYEE_INACTIVE_STATUSES.join(',')})`))
       : []
     const active = new Set(activeRows.map((e) => e.id))
     const byPosition = new Map<string, Set<string>>()
-    for (const r of (ds ?? []) as { employee_id: string; position: string }[]) {
+    for (const r of ds) {
       if (!active.has(r.employee_id)) continue
       const set = byPosition.get(r.position) ?? new Set<string>()
       set.add(r.employee_id)

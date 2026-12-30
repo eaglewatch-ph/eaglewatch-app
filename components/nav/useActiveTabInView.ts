@@ -21,8 +21,9 @@ export function useActiveTabInView(activeHref: string | undefined) {
     }
     centre()
     if (typeof ResizeObserver === 'undefined') return
-    // A count badge loads after the first paint and widens its tab, pushing the ones after it along.
+    // A count badge loads after the first paint and widens its tab, pushing the ones after it along; turning the phone resizes the strip itself.
     const observer = new ResizeObserver(centre)
+    observer.observe(strip)
     strip.querySelectorAll('a').forEach((a) => observer.observe(a))
     return () => observer.disconnect()
   }, [activeHref])

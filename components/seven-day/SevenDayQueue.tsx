@@ -212,7 +212,7 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
   const clearFilters = () => {
     setDraft('')
     lastQ.current = ''
-    navigate({ status: null, sa: null, detachment: null, q: null, overdue: null, offset: null })
+    navigate({ status: null, sa: null, detachment: null, q: null, overdue: null, offset: null, ...(tab === 'filed' ? { void: null } : {}) })
   }
 
   // A returned advance request at one of the viewer's sites is work still to do, and a cut list of requests may hide one.
@@ -288,7 +288,7 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
             ? <><input type="checkbox" checked={filters.overdueOnly} onChange={(e) => navigate({ overdue: e.target.checked ? '1' : null, offset: null })} /> Overdue only</>
             : <><input type="checkbox" checked={showVoid} onChange={(e) => navigate({ void: e.target.checked ? '1' : null, offset: null })} /> Show void</>}
         </label>
-        {filtered && <Button type="button" variant="ghost" className={TAP_MD} onClick={clearFilters}>Clear filters</Button>}
+        {(filtered || (tab === 'filed' && filters.showVoid)) && <Button type="button" variant="ghost" className={TAP_MD} onClick={clearFilters}>Clear filters</Button>}
         <Button type="button" variant="outline" className={`${TAP_MD} ml-auto`} disabled={copyItems.length === 0} onClick={bulkCopy}>Copy all on this page</Button>
       </div>
 

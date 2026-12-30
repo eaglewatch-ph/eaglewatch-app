@@ -828,6 +828,25 @@ describe('what an approver sees before deciding, and paging and search after a w
     expect(screen.getByRole('searchbox', { name: 'Search guard' })).toHaveValue('')
   })
 
+  // Show void counts in "Filters (N)": Clear must be offered for it alone and must switch it off with the rest.
+  it('clears Show void together with a search on Filed, and offers Clear for Show void alone', () => {
+    const cleared = () => {
+      const url = new URLSearchParams('tab=filed&void=1&q=Cruz')
+      m.writeParams.mock.calls.at(-1)![0](url)
+      return url.toString()
+    }
+    const view = renderQueue({ filters: { ...FILTERS, showVoid: true, q: 'Cruz' } })
+    toFiled()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Clear filters' })[0])
+    expect(cleared()).toBe('tab=filed')
+    m.writeParams.mockClear()
+    view.again({ filters: { ...FILTERS, showVoid: true } })
+    click('Clear filters')
+    expect(cleared()).toBe('tab=filed')
+    // Nothing was filtered out: an empty list is not "no match".
+    expect(screen.queryByText('Nothing matches these filters.')).toBeNull()
+  })
+
   it('shows a failed linked read as a load failure, not as a missing case', () => {
     renderQueue({ caseRequested: true, linkedGroup: null, linkedLoadFailed: true })
     expect(screen.queryByText(/not available to you/)).toBeNull()

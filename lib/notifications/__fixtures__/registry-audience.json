@@ -1297,5 +1297,21 @@
    "class_admin",
    "class_manager"
   ]
+ },
+ {
+  "source": "supervisor",
+  "key": "dar.getting_started",
+  "targets": [
+   "detachment_supervisor",
+   "class_admin",
+   "class_manager"
+  ]
+ },
+ {
+  "source": "supervisor",
+  "key": "portal.daily_summary",
+  "targets": [
+   "detachment_supervisor"
+  ]
  }
 ]

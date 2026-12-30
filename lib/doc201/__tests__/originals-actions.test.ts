@@ -54,7 +54,7 @@ describe('who may use them', () => {
     const f = fake()
     expect(await previewOriginals({ rows: [row] })).toEqual({ error: 'Read-only' })
     expect(await recordOriginalsChunk({ importId: IMPORT, items: [item(1)] })).toEqual({ error: 'Read-only' })
-    expect(await finishOriginalsImport({ importId: IMPORT })).toEqual({ error: 'Read-only' })
+    expect(await finishOriginalsImport({ importId: IMPORT, rows: [row], seenSync: 0 })).toEqual({ error: 'Read-only' })
     expect(await loadReceivePapers({ employeeId: emp(1) })).toEqual({ error: 'Read-only' })
     expect(await recordHardCopies({ employeeId: emp(1), receivedOn: '2026-12-29', items: [paper('nbi_clearance')] })).toEqual({ error: 'Read-only' })
     expect(h.copyRows).not.toHaveBeenCalled()
@@ -83,6 +83,16 @@ describe('previewOriginals', () => {
     // The row's verify list survives the server's field-by-field rebuild.
     const held = await previewOriginals({ rows: [{ ...row, verify: ['nbi_clearance'] }] })
     expect(held).toMatchObject({ data: { toMark: [], skipped: [{ docKey: 'nbi_clearance', reason: 'verify_expiry' }] } })
+  })
+
+  // Without the number seen at preview the database cannot tell an old upload's retry from a new upload.
+  it('says which sheet sync it saw, and still previews when that cannot be read', async () => {
+    fake((table) => (table === 'doc201_sheet_check_syncs' ? { data: { id: 7 } } : { data: [] }))
+    expect(await previewOriginals({ rows: [row] })).toMatchObject({ data: { seenSync: 7 } })
+    fake(() => ({ data: [] }))
+    expect(await previewOriginals({ rows: [row] })).toMatchObject({ data: { seenSync: 0 } })
+    fake((table) => (table === 'doc201_sheet_check_syncs' ? { data: null, error: { message: 'no such table' } } : { data: [] }))
+    expect(await previewOriginals({ rows: [row] })).toMatchObject({ ok: true, data: { seenSync: null } })
   })
 
   it('a failed read is an error, never a partial plan', async () => {
@@ -129,6 +139,81 @@ describe('recordOriginalsChunk', () => {
     const f = fake()
     expect(await recordOriginalsChunk({ importId: IMPORT, items })).toHaveProperty('error')
     expect(f.rpcCalls).toEqual([])
+  })
+})
+
+describe('finishOriginalsImport', () => {
+  // The app right after the run: the NBI original is marked, the police expiry still differs from the sheet's.
+  const afterRun: Handler = (table) => ({
+    data: {
+      document_types: [{ id: 't-nbi', key: 'nbi_clearance' }, { id: 't-pol', key: 'police_clearance' }],
+      employees: [{ id: emp(1), guard_code: 'G-1', previous_guard_codes: null, full_name: 'Kilo, Alpha', status: 'deployed' }],
+      employee_document_records: [['t-nbi', '2027-03-01'], ['t-pol', '2027-02-01']]
+        .map(([t, expiry]) => ({ employee_id: emp(1), document_type_id: t, expiry_date: expiry, issue_date: null, generation: GEN })),
+      doc201_hard_copy_receipts: [{ id: 4, employee_id: emp(1), doc_key: 'nbi_clearance', action: 'received', clears_id: null, for_generation: GEN }],
+    }[table],
+  })
+  const paperOf = (doc_key: string) => ({ employee_id: emp(1), doc_key })
+  const finish = () => finishOriginalsImport({ importId: IMPORT, rows: [row], seenSync: 4 })
+
+  it('syncs the To check list from a fresh plan: a paper just marked is in scope and not listed', async () => {
+    const f = fake(afterRun, () => ({ data: { status: 'ok', opened: 1, updated: 0, agreed: 2, gone: 1 } }))
+    expect(await finish()).toEqual({ ok: true, data: { listed: 1, opened: 1, closed: 3 } })
+    expect(f.rpcCalls).toEqual([{
+      fn: 'doc201_sheet_checks_sync',
+      args: {
+        p_import_id: IMPORT, p_actor: 'u1',
+        p_rows: [{ ...paperOf('police_clearance'), reason: 'expiry_differs', sheet_expiry: '2027-03-01', sheet_original_date: '2026-03-10', app_expiry: '2027-02-01' }],
+        // Every paper of the covered guard, each with the app date the plan saw: the database writes nothing if one it would close moved.
+        p_scope: [
+          { ...paperOf('police_clearance'), app_expiry: '2027-02-01' }, { ...paperOf('drug_test'), app_expiry: null },
+          { ...paperOf('nbi_clearance'), app_expiry: '2027-03-01' }, { ...paperOf('barangay_clearance'), app_expiry: null },
+        ],
+        p_seen_sync: 4,
+      },
+    }])
+    expect(h.audit.mock.calls.map((c) => c[0].metadata)).toEqual([{ import_id: IMPORT, listed: 1, opened: 1, updated: 0, agreed: 2, gone: 1 }])
+  })
+
+  // A paper the plan saw agree can be edited before the sync runs: the database then writes nothing.
+  it('plans again from the app when the sync answers moved', async () => {
+    let police = '2027-03-01'
+    let calls = 0
+    const f = fake(
+      (table, ...rest) => (table === 'employee_document_records'
+        ? { data: [{ employee_id: emp(1), document_type_id: 't-pol', expiry_date: police, issue_date: null, generation: GEN }] }
+        : afterRun(table, ...rest)),
+      () => {
+        if (++calls > 1) return { data: { status: 'ok', opened: 1, updated: 0, agreed: 0, gone: 0 } }
+        police = '2027-02-15'
+        return { data: { status: 'moved' } }
+      },
+    )
+    expect(await finish()).toEqual({ ok: true, data: { listed: 1, opened: 1, closed: 0 } })
+    expect(f.rpcCalls).toHaveLength(2)
+    expect(f.rpcCalls[0].args.p_rows).not.toContainEqual(expect.objectContaining(paperOf('police_clearance')))
+    expect(f.rpcCalls[1].args.p_rows).toContainEqual(expect.objectContaining({ ...paperOf('police_clearance'), app_expiry: '2027-02-15' }))
+  })
+
+  it('gives up with the retry message when the sync still answers moved after 3 calls', async () => {
+    const f = fake(afterRun, () => ({ data: { status: 'moved' } }))
+    expect(await finish()).toEqual({ error: expect.stringContaining('To check'), repainted: true })
+    expect(f.rpcCalls).toHaveLength(3)
+    expect(h.audit).not.toHaveBeenCalled()
+  })
+
+  it('an upload overtaken by a newer one is told so, and nothing is audited as synced', async () => {
+    fake(afterRun, () => ({ data: { status: 'superseded' } }))
+    expect(await finish()).toEqual({ error: expect.stringContaining('A newer upload already updated'), repainted: true, superseded: true })
+    expect(h.audit).not.toHaveBeenCalled()
+  })
+
+  it('a failed sync says so AND still repaints: originals may already be saved', async () => {
+    fake(afterRun, () => ({ data: null, error: { message: 'down' } }))
+    expect(await finish()).toEqual({ error: expect.stringContaining('To check'), repainted: true })
+    expect(h.revalidate).toHaveBeenCalledWith('/dashboard/admin/deployment/expiring-files')
+    expect(h.revalidate).toHaveBeenCalledWith('/dashboard/admin/deployment/expiring-files/import')
+    expect(h.audit).not.toHaveBeenCalled()
   })
 })
 

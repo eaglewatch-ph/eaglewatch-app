@@ -1,8 +1,8 @@
 // The shared "link this account" confirmation. Linking replaces the account's operational roles and the admin never picks
 // them, so each test names what an admin would otherwise confirm blind or what a stale/failed answer would do.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
-import { stubPing, resetSafeRefresh } from '@/__tests__/helpers/safe-refresh'
+import { act, render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { stubPing, resetSafeRefresh, settleProbes } from '@/__tests__/helpers/safe-refresh'
 
 const refresh = vi.hoisted(() => vi.fn())
 const push = vi.hoisted(() => vi.fn())
@@ -15,6 +15,7 @@ vi.mock('../actions', () => actions)
 import LinkAccountConfirmDialog from '../LinkAccountConfirmDialog'
 import { LinkedRowsProvider, useLinkedRows } from '../LinkedRows'
 import InlineLinkMatch from '../InlineLinkMatch'
+import LinkQueue from '../LinkQueue'
 import ClaimedAccountLink from '@/app/dashboard/admin/human-resources/employees/[id]/ClaimedAccountLink'
 
 type Outcome = Record<string, unknown>
@@ -321,6 +322,198 @@ describe('LinkAccountConfirmDialog — the linked row leaves', () => {
     await waitFor(() => expect(screen.getByTestId('hidden').textContent).toBe('u1'), { timeout: 5000 }) // a busy machine needs more than the default second
     rerender(tree(2))
     expect(screen.getByTestId('hidden').textContent).toBe('')
+  })
+})
+
+describe('Link one by one', () => {
+  afterEach(() => { vi.useRealTimers() })
+  const person = (n: number, employeeId = `e${n}`) => ({ userId: `u${n}`, email: `tess+synthetic${n}@example.com`, code: `GC-00${n}`, employeeId, submittedAt: null })
+  // Each test gets its own snapshot: the linked-rows memory outlives a mount.
+  let snapshot = 100
+  const personPreview = (employeeId: string, outcome: Outcome = linkOutcome()) => preview(outcome, { employee: { id: employeeId, full_name: `Guard ${employeeId}` } })
+  const linked = { ok: true as const, data: { outcome: 'linked' as const, roles: ['guard'] } }
+  const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
+  // A later person's buttons stay off for a moment after they appear, so this may take longer than the default second on a busy machine.
+  const ready = (name = 'Link and next') => waitFor(() => expect(button(name).disabled).toBe(false), { timeout: 5000 })
+  function start(items = [person(1), person(2), person(3)]) {
+    snapshot += 1
+    const view = render(<LinkedRowsProvider snapshot={snapshot}><LinkQueue items={items} /></LinkedRowsProvider>)
+    fireEvent.click(button(`Link one by one (${items.length})`))
+    return view
+  }
+  beforeEach(() => {
+    actions.previewLinkByGuardCode.mockImplementation(async (_u: string, _c: string, employeeId: string) => personPreview(employeeId))
+    actions.linkEmployeeByGuardCode.mockResolvedValue(linked)
+  })
+
+  // Failure caught: a tap confirming person 2 with person 1's employee, or the second tap of a double tap skipping someone nobody saw.
+  it('keeps Confirm and Skip off until THIS person\'s preview answers', async () => {
+    const answers: Array<(v: unknown) => void> = []
+    actions.previewLinkByGuardCode.mockImplementation(() => new Promise((resolve) => { answers.push(resolve) }))
+    start([person(1), person(2)])
+    expect(screen.getByText('1 of 2')).toBeTruthy()
+    expect(button('Skip').disabled).toBe(true)
+    expect(button('Stop').disabled).toBe(false)
+    await act(async () => { answers[0](personPreview('e1')) })
+    fireEvent.click(button('Skip'))
+    fireEvent.click(button('Skip'))
+    expect(screen.getByText('2 of 2')).toBeTruthy()
+    expect(button('Link and finish').disabled).toBe(true)
+    expect(screen.queryByText('Guard e1')).toBeNull()
+    await act(async () => { answers[1](personPreview('e2')) })
+    await ready('Link and finish')
+    fireEvent.click(button('Link and finish'))
+    await waitFor(() => expect(actions.linkEmployeeByGuardCode).toHaveBeenCalledTimes(1))
+    expect(actions.linkEmployeeByGuardCode.mock.calls[0].slice(0, 3)).toEqual(['u2', 'GC-002', 'e2'])
+  })
+
+  // Failure caught: the second account for one employee linked on what was true before the first link: silently, as a first login.
+  it('reads the second account for one employee afresh and shows it as a second login', async () => {
+    let holders = 0
+    actions.previewLinkByGuardCode.mockImplementation(async () => personPreview('e1', linkOutcome({ slot: holders ? 'additional' : 'primary' })))
+    actions.linkEmployeeByGuardCode.mockImplementation(async () => { holders += 1; return linked })
+    start([person(1, 'e1'), person(2, 'e1')])
+    await ready()
+    fireEvent.click(button('Link and next'))
+    await screen.findByText('Becomes a second login for this employee.')
+    expect(actions.linkEmployeeByGuardCode).toHaveBeenCalledTimes(1)
+    await ready('Link and finish')
+    fireEvent.click(button('Link and finish'))
+    await waitFor(() => expect(actions.linkEmployeeByGuardCode).toHaveBeenCalledTimes(2))
+    expect(actions.linkEmployeeByGuardCode.mock.calls[1][3]).toMatchObject({ slot: 'additional' })
+  })
+
+  // Failure caught: a double tap writing twice, or Stop / Skip / Escape moving on while a link is being written.
+  it('links once on a double tap, and nothing else works while it is being written', async () => {
+    let answer: (v: unknown) => void = () => {}
+    actions.linkEmployeeByGuardCode.mockImplementation(() => new Promise((resolve) => { answer = resolve }))
+    start()
+    await ready()
+    const link = button('Link and next')
+    fireEvent.click(link)
+    fireEvent.click(link)
+    expect(button('Stop').disabled).toBe(true)
+    expect(button('Skip').disabled).toBe(true)
+    fireEvent.keyDown(screen.getByRole('alertdialog'), { key: 'Escape' })
+    expect(screen.getByText('1 of 3')).toBeTruthy()
+    await act(async () => { answer(linked) })
+    expect(actions.linkEmployeeByGuardCode).toHaveBeenCalledTimes(1)
+    await screen.findByText('2 of 3')
+  })
+
+  // Failure caught: the link and the next preview both answer between the two taps of a double tap, and the second tap links someone unseen.
+  it('does not let a double tap confirm the next person when everything answers at once', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    start()
+    await act(async () => {})
+    expect(button('Link and next').disabled).toBe(false) // the first person is not slowed
+    await act(async () => { fireEvent.click(button('Link and next')) })
+    await act(async () => {})
+    expect(screen.getByRole('link', { name: 'Guard e2' })).toBeTruthy()
+    await act(async () => { fireEvent.click(button('Link and next')) })
+    expect(actions.linkEmployeeByGuardCode).toHaveBeenCalledTimes(1)
+    expect(button('Skip').disabled).toBe(true)
+    expect(button('Stop').disabled).toBe(false)
+    await act(async () => { vi.advanceTimersByTime(500) })
+    await act(async () => { fireEvent.click(button('Link and next')) })
+    expect(actions.linkEmployeeByGuardCode).toHaveBeenCalledTimes(2)
+    expect(actions.linkEmployeeByGuardCode.mock.calls[1][0]).toBe('u2')
+  })
+
+  // Failure caught: Skip linking the person, or a queue of skips repainting the page and claiming links.
+  it('writes nothing for a skipped person', async () => {
+    start([person(1), person(2)])
+    await ready()
+    fireEvent.click(button('Skip'))
+    await ready('Link and finish')
+    fireEvent.click(button('Skip'))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(actions.linkEmployeeByGuardCode).not.toHaveBeenCalled()
+    expect(toast.success).toHaveBeenCalledWith('Linked 0, skipped 2.')
+    await settleProbes()
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  // Failure caught: a repaint after every link (rows and dialog jumping), none at the end, or a dialog that dies with its rows.
+  it('repaints once, at the end, with one summary', async () => {
+    start()
+    await ready()
+    fireEvent.click(button('Link and next'))
+    await screen.findByText('2 of 3')
+    await ready()
+    fireEvent.click(button('Skip'))
+    await ready('Link and finish')
+    await settleProbes()
+    expect(refresh).not.toHaveBeenCalled()
+    expect(toast.success).not.toHaveBeenCalled()
+    fireEvent.click(button('Link and finish'))
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+    await settleProbes()
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(toast.success).toHaveBeenCalledTimes(1)
+    expect(toast.success).toHaveBeenCalledWith('Linked 2, skipped 1.')
+  })
+
+  // Failure caught: the queue moving past a link that was refused, so the admin believes it was made.
+  it('stays on a refused person and reads them again only on "Check again"', async () => {
+    actions.linkEmployeeByGuardCode.mockResolvedValue({ error: 'This person needs an individual look.' })
+    start()
+    await ready()
+    fireEvent.click(button('Link and next'))
+    await screen.findByText('This person needs an individual look.')
+    expect(screen.getByText('1 of 3')).toBeTruthy()
+    // "1 of 3" does not say which account to look up in the list afterwards.
+    expect(screen.getByText('tess+synthetic1@example.com').closest('p')?.textContent).toBe('tess+synthetic1@example.com · claimed code GC-001')
+    expect(screen.queryByRole('button', { name: 'Link and next' })).toBeNull()
+    await waitFor(() => expect(button('Skip').disabled).toBe(false))
+    fireEvent.click(button('Check again'))
+    await ready()
+    expect(actions.previewLinkByGuardCode).toHaveBeenCalledTimes(2)
+    fireEvent.click(button('Stop'))
+    await settleProbes()
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  // Failure caught: after a lost response, a second tap writing again on the old preview, or the landed link never leaving the list.
+  it('reads the person again after a lost response before anything can be confirmed', async () => {
+    let answer: (v: unknown) => void = () => {}
+    actions.linkEmployeeByGuardCode.mockRejectedValue(new TypeError('Failed to fetch'))
+    actions.previewLinkByGuardCode
+      .mockResolvedValueOnce(personPreview('e1'))
+      .mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+    start()
+    await ready()
+    fireEvent.click(button('Link and next'))
+    await screen.findByText(/It may already be linked/)
+    expect(button('Link and next').disabled).toBe(true)
+    expect(screen.getByText('1 of 3')).toBeTruthy()
+    await act(async () => { answer(personPreview('e1', { kind: 'already_linked' })) })
+    await screen.findByText(/already linked to/)
+    fireEvent.click(button('Next'))
+    await screen.findByText('2 of 3')
+    await settleProbes()
+    expect(refresh).not.toHaveBeenCalled()
+    fireEvent.click(button('Stop'))
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+    expect(toast.success).toHaveBeenCalledWith('Linked 1, skipped 0.')
+    expect(actions.linkEmployeeByGuardCode).toHaveBeenCalledTimes(1)
+  })
+
+  // Failure caught: leaving mid-queue after a lost response, then Back shows the cached rows (the account still waiting) and nothing re-reads them.
+  it('re-reads the page on return when the admin left before a lost link could be checked', async () => {
+    actions.linkEmployeeByGuardCode.mockRejectedValue(new TypeError('Failed to fetch'))
+    actions.previewLinkByGuardCode.mockResolvedValueOnce(personPreview('e1')).mockImplementationOnce(() => new Promise(() => {}))
+    const view = start()
+    await ready()
+    fireEvent.click(button('Link and next'))
+    await screen.findByText(/It may already be linked/)
+    view.unmount()
+    await settleProbes()
+    expect(refresh).not.toHaveBeenCalled()
+    render(<LinkedRowsProvider snapshot={snapshot}><LinkQueue items={[]} /></LinkedRowsProvider>)
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+    await settleProbes()
+    expect(refresh).toHaveBeenCalledTimes(1)
   })
 })
 

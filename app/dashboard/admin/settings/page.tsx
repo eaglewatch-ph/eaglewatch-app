@@ -30,6 +30,8 @@ import { cn } from '@/lib/utils'
 import { DOCUMENT_PAGE } from '@/lib/ui/page-width'
 
 export const metadata = { title: 'Admin Settings' }
+// Sending an incident email from this page reads its files first: CI_EMAIL_ACTION_MAX_SECONDS (lib/critical-incidents).
+export const maxDuration = 300
 
 
 export default async function SettingsPage({

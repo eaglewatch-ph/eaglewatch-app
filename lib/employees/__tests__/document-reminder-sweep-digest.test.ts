@@ -98,6 +98,23 @@ describe('runDocumentReminderSweep: the email cadence slots (#1996) and provider
   })
 })
 
+describe('runDocumentReminderSweep: what the morning summary may carry', () => {
+  const paper = (id: string, expiry_date: string, key = 'nbi_clearance') =>
+    ({ ...expiredRecord, id, expiry_date, document_types: { ...expiredRecord.document_types, key } })
+  // Catches: a 60-day reminder, or a paper that is not a 201 file, held back from the inbox although the summary never lists it.
+  it.each([
+    ['expiring in 18 days', [paper('a', '2026-10-30')], 'daily-summary'],
+    ['already expired', [paper('a', '2026-10-01')], 'daily-summary'],
+    ['expiring in 45 days (the 60-day tier)', [paper('a', '2026-11-26')], undefined],
+    ['not a 201 file', [paper('a', '2026-10-30', 'synthetic_permit')], undefined],
+    ['one line inside the window and one beyond', [paper('a', '2026-10-30'), paper('b', '2026-11-26')], undefined],
+  ])('a digest %s', async (_name, records, inboxVia) => {
+    fetchAllRows.mockResolvedValue(records)
+    await runDocumentReminderSweep()
+    expect(notifySupervisors.mock.calls[0][0].inboxVia).toBe(inboxVia)
+  })
+})
+
 describe('runDocumentReminderSweep: HR-only document types (20270306102000)', () => {
   const hrRecord = {
     ...expiredRecord, id: 'r2', document_type_id: 'hr-type',

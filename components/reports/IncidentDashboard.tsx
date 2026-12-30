@@ -1062,7 +1062,7 @@ export default function IncidentDashboard({ sheetParam = 'view', allRecords, tot
         if ('error' in res) { setBulkError(res.error); return }
         toastBulkSummary(formatCiBulkSummary(mode, res))
         const sel = mode === 'resend' ? sentSel : mode === 'resolved' ? activeSel : reviewSel
-        keepOnlyFailed(sel, [activeSel, reviewSel, sentSel], res.failedIds)
+        keepOnlyFailed(sel, [activeSel, reviewSel, sentSel], [...(res.failedIds ?? []), ...(res.notStarted ?? [])])
         setBulkModal(null)
       } catch (e) {
         rejected = true

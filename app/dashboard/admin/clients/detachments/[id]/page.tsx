@@ -33,7 +33,7 @@ import { ArrivalSoundoffSection } from '@/components/dashboard/ArrivalSoundoffSe
 import { isArrivalSoundoffGloballyEnabled } from '@/lib/deployment-soundoff/enabled'
 import { ARRIVAL_SETTINGS_KEYS, resolveArrivalDefaults } from '@/lib/deployment-soundoff/settings'
 import { updateDetachment } from '../actions'
-import { MISSING_RECIPIENTS_NUDGE, EMAIL_COLLISION_WARNING, completenessScore, type RemediationRow } from '@/lib/detachments/remediation'
+import { completenessScore, type RemediationRow } from '@/lib/detachments/remediation'
 import { missingFieldItems } from '@/lib/detachments/remediation-targets'
 import CompletenessBadge from '../CompletenessBadge'
 import { getDetachmentScreeningRow, getClientScreeningCriteria } from '@/lib/screening/data'
@@ -44,7 +44,8 @@ import { collectDriftingStores, expectedShiftWindows, driftForShift } from '@/ap
 import { BulkResolveDriftBanner } from '@/app/dashboard/admin/master-lists/stores/BulkResolveDrift'
 import { reconciledLabels } from '@/app/dashboard/admin/master-lists/stores/ReconciledChip'
 import { getAdminAccess, canEditSection, canViewSection } from '@/lib/admin-rbac/access'
-import { loadPostStoreType, MCDO_STORE_TYPE_NUDGE, MCDO_STORE_TYPE_NUDGE_TEXT } from '@/lib/mcdo-stores/post-store-type'
+import { loadPostStoreType } from '@/lib/mcdo-stores/post-store-type'
+import { createNudgeText } from '../new/create-nudge'
 import type { Detachment, IdofEntry } from '@/types/master-lists'
 import { DarCoverageSection } from '@/components/dashboard/DarCoverageSection'
 import { CoverageExpiryBanner } from '@/components/admin/clients/CoverageExpiryBanner'
@@ -563,7 +564,7 @@ export default async function EditDetachmentPage({
       <DetachmentForm
         sheetDifferenceCount={sheetDifferenceCount}
         action={updateDetachment.bind(null, id)}
-        initialWarning={sp.nudge === 'no_recipients' ? MISSING_RECIPIENTS_NUDGE : sp.nudge === 'email_collision' ? EMAIL_COLLISION_WARNING : sp.nudge === MCDO_STORE_TYPE_NUDGE ? MCDO_STORE_TYPE_NUDGE_TEXT : undefined}
+        initialWarning={createNudgeText(sp.nudge)}
         clients={clients ?? []}
         canAddClient={canEditSection(access, 'clients')}
         batches={withCurrentBatch((batches ?? []) as BatchOption[], (detachment as { batch_id?: string | null }).batch_id, currentBatchRow?.data as BatchOption | null | undefined)}

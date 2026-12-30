@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState, useTransition } from 'react'
+import { Suspense, use, useCallback, useEffect, useRef, useState, useTransition } from 'react'
 import Link from 'next/link'
 import Image from 'next/image'
 import { MoreHorizontal } from 'lucide-react'
@@ -161,6 +161,10 @@ type Props = {
   receiveSlot?: React.ReactNode
   // Whether to show the "Receive originals" tab and its header link: recording handed-in originals is for editors.
   canReceive?: boolean
+  // Rendered under the "To check" tab (#596). Only present on ?tab=to-check.
+  toCheckSlot?: React.ReactNode
+  // Lines on the To check list, for the tab label. A promise (page.tsx does not await it); null = the read failed.
+  toCheckCount?: Promise<number | null>
 }
 
 function fmtDate(d: string | null): string {
@@ -184,6 +188,20 @@ function tabClass(current: boolean): string {
   )
 }
 
+function ToCheckCount({ count }: { count: Promise<number | null> }) {
+  const n = use(count)
+  return n ? <span data-slot="tab-count" className="text-xs font-medium tabular-nums">{n}</span> : null
+}
+
+/** Count badge on the "To check" tab, streamed like TrainingTabBadge (RecertSummary.tsx). */
+function ToCheckTabBadge({ count }: { count: Promise<number | null> }) {
+  return (
+    <Suspense fallback={<span aria-hidden="true" className="inline-block h-4 w-4 animate-pulse rounded bg-muted" />}>
+      <ToCheckCount count={count} />
+    </Suspense>
+  )
+}
+
 function rowToRecord(r: Row): DocumentRecord {
   return {
     id: r.id,
@@ -202,7 +220,7 @@ function rowToRecord(r: Row): DocumentRecord {
 }
 
 export default function ExpiringFilesClient(props: Props) {
-  const { today, recertSummary, rows, loadFailed, total, page, perPage, perPageOptions, window, documentTypes, filters, copyByRecord = {}, sort, exportProps, exportAction, overviewSlot, missingSlot, licencesSlot, trainingSlot, trainingTabEnabled, recertByEmployee, canEditDeployment, canEditDocuments, renewalsSlot, renewalsPendingCount, oldScansSlot, canViewOldScans, receiveSlot, canReceive } = props
+  const { today, recertSummary, rows, loadFailed, total, page, perPage, perPageOptions, window, documentTypes, filters, copyByRecord = {}, sort, exportProps, exportAction, overviewSlot, missingSlot, licencesSlot, trainingSlot, trainingTabEnabled, recertByEmployee, canEditDeployment, canEditDocuments, renewalsSlot, renewalsPendingCount, oldScansSlot, canViewOldScans, receiveSlot, canReceive, toCheckSlot, toCheckCount } = props
   const safeRefresh = useSafeRefresh()
   const searchParams = useSearchParams()
   const { writeParams, hrefWith } = useUrlParams()
@@ -484,6 +502,7 @@ export default function ExpiringFilesClient(props: Props) {
       count: !!renewalsPendingCount && renewalsPendingCount > 0 ? <span data-slot="tab-count" className="text-xs font-medium tabular-nums">{renewalsPendingCount}</span> : null,
     },
     ...(canReceive ? [{ id: 'receive', label: 'Receive originals', href: buildHref(tabLinkOverrides({ tab: 'receive' })) }] : []),
+    { id: 'to-check', label: 'To check', href: buildHref(tabLinkOverrides({ tab: 'to-check' })), count: toCheckCount ? <ToCheckTabBadge count={toCheckCount} /> : null },
     ...(trainingTabEnabled ? [{ id: 'training', label: 'Expiring Training', href: buildHref(tabLinkOverrides({ tab: 'training' })), count: <TrainingTabBadge summary={recertSummary ?? null} /> }] : []),
     ...(canViewOldScans ? [{ id: 'old-scans', label: 'Old Scans', href: buildHref(tabLinkOverrides({ tab: 'old-scans' })) }] : []),
   ]
@@ -528,7 +547,7 @@ export default function ExpiringFilesClient(props: Props) {
         )}
       />
 
-      {tab !== 'old-scans' && tab !== 'receive' && !(tab === 'training' && searchParams.get('audience') === 'office') && (
+      {tab !== 'old-scans' && tab !== 'receive' && tab !== 'to-check' && !(tab === 'training' && searchParams.get('audience') === 'office') && (
       <ExpiringFilesFilterBar
         filters={{
           detachment: filters.detachment,
@@ -543,7 +562,7 @@ export default function ExpiringFilesClient(props: Props) {
       />
       )}
 
-      {/* Tab bar: up to 8 links (each tab is its own URL) in the design-system Tabs look; one row, sideways scroll on a phone */}
+      {/* Tab bar: up to 9 links (each tab is its own URL) in the design-system Tabs look; one row, sideways scroll on a phone */}
       <ScrollHintRow>
         <nav aria-label="201 Files Audit sections" className="inline-flex items-center gap-1 rounded-lg bg-muted p-[3px] text-muted-foreground md:h-9">
           {tabLinks.map((t) => (
@@ -569,6 +588,8 @@ export default function ExpiringFilesClient(props: Props) {
         renewalsSlot ?? null
       ) : tab === 'receive' ? (
         receiveSlot ?? null
+      ) : tab === 'to-check' ? (
+        toCheckSlot ?? null
       ) : (
         <>
       {(monthParam || typesLabel || pendingExcluded) && (

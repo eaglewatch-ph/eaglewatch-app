@@ -45,6 +45,7 @@ describe('unfinished-import guard in the actions', () => {
     mocks.block.mockResolvedValueOnce(BLOCK_MSG)
     const fd = new FormData()
     fd.set('file', new File([new Uint8Array([1])], 'new.xls'))
+    fd.set('source', 'old_system')
     expect(await parseDoc201Import(fd)).toEqual({ error: BLOCK_MSG, unfinishedBlock: true })
     expect(mocks.block).toHaveBeenCalledWith(expect.anything())
     expect(mocks.parseWorkbook).not.toHaveBeenCalled()

@@ -137,16 +137,8 @@ async function emailGuardRefresherNotice(
   }
 }
 
-/** IMPURE: run the sweep, fire supervisor + guard notices (fire-then-stamp = at-least-once),
- *  and stamp the per-cycle dedup tier. Per-run cap (settings.recertSweepMaxPerRun) ramps a
- *  cadence-shortening blast; the remainder catches up on the next daily run. */
-export async function runTrainingRecertSweep(
-  now = new Date(),
-): Promise<{ scanned: number; fired: number; errors: number; deferred: number; guardNotified: number }> {
-  const admin = createAdminClient()
-  const settings = await getTrainingDashboardSettings(admin)
-  const cap = settings.recertSweepMaxPerRun
-
+/** Every live completion with its resolved cadence (the sweep and the supervisors' daily summary share this read). */
+export async function loadRecertRows(admin: any): Promise<RecertRow[]> {
   // Scan-widening gate: if any cadence overrides exist, a module with a NULL default may still
   // recur for some client/detachment — so we cannot pre-filter to recurring modules in SQL.
   const widen = await hasCadenceOverrides(admin)
@@ -192,6 +184,20 @@ export async function runTrainingRecertSweep(
       }
     })
     .filter((r: RecertRow) => Boolean(r.intervalValue && r.intervalUnit))
+  return rows
+}
+
+/** IMPURE: run the sweep, fire supervisor + guard notices (fire-then-stamp = at-least-once),
+ *  and stamp the per-cycle dedup tier. Per-run cap (settings.recertSweepMaxPerRun) ramps a
+ *  cadence-shortening blast; the remainder catches up on the next daily run. */
+export async function runTrainingRecertSweep(
+  now = new Date(),
+): Promise<{ scanned: number; fired: number; errors: number; deferred: number; guardNotified: number }> {
+  const admin = createAdminClient()
+  const settings = await getTrainingDashboardSettings(admin)
+  const cap = settings.recertSweepMaxPerRun
+
+  const rows = await loadRecertRows(admin)
 
   const allHits = classifyDueRefreshers(rows, now.getTime(), settings.refresherDueSoonDays)
   const hits = allHits.slice(0, cap)
@@ -228,6 +234,7 @@ export async function runTrainingRecertSweep(
       // notice below: it runs once per tier (others marker) and the supervisor leg retries on its own next run (#2520).
       const supRes = await notifySupervisors({
         allFailed: 'queue',
+        inboxVia: 'daily-summary',
         type: 'training.refresher_due',
         priority: overdue || enforced ? 'high' : 'medium',
         detachmentId: h.detachmentId,

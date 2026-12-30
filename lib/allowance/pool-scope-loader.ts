@@ -2,6 +2,8 @@
 // Server loader for the allowance surfaces: resolves the pool(s) once, then reads IDOFs, supervisors and stored allowance rows for
 // EVERY member, always through selectAllInChunks (chunked .in() + every page, throws on any error — a short pool would silently
 // change money). Runs under the CALLER's Supabase client (viewer RLS for the portal; never the service role).
+// Under a non-admin viewer the stored allowance rows returned are only the viewer's own (the table's read rule), so the calculation
+// must look stored rows up by the person's own id only, never by another supervisor's.
 // Pool MEMBERSHIP uses CURRENT topology (lib/detachments/pools.ts): historical callers pass topologyDate = today (E-U1).
 import 'server-only'
 import { resolvePools } from '@/lib/detachments/pools'

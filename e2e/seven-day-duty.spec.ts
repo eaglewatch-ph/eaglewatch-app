@@ -33,13 +33,25 @@ test.afterAll(() => {
   for (const f of Object.values(STATE)) fs.rmSync(f, { force: true })
 })
 
+/** The walk reads the laptop layout (the Filed list is a table there), so it names it rather than leaning on the device headers. */
+async function laptopContext(browser: Browser, options: Parameters<Browser['newContext']>[0]) {
+  const ctx = await browser.newContext(options)
+  await ctx.addCookies([{ name: 'ew_layout', value: 'laptop', url: test.info().project.use.baseURL! }])
+  return ctx
+}
+
 async function open(browser: Browser, state: string): Promise<Page> {
-  const ctx = await browser.newContext({ storageState: state, permissions: ['clipboard-read', 'clipboard-write'] })
+  const ctx = await laptopContext(browser, { storageState: state, permissions: ['clipboard-read', 'clipboard-write'] })
   const page = await ctx.newPage()
   await page.goto(`${TAB}?case=${seed.dutyId}`)
   return page
 }
 const banner = (page: Page) => page.getByRole('status').filter({ hasText: 'Shown from a link' })
+/** Return and Copy are in the row's "Action ···" menu, which is drawn outside the banner: open it there, choose on the page. */
+async function fromRowMenu(page: Page, item: string) {
+  await banner(page).getByRole('button', { name: /^Action ··· for / }).click()
+  await page.getByRole('menuitem', { name: item, exact: true }).click()
+}
 
 test('the SA gives the reason of the pending day', async ({ browser }) => {
   const page = await open(browser, STATE.sa)
@@ -55,7 +67,7 @@ test('the SA gives the reason of the pending day', async ({ browser }) => {
 
 test('an admin returns it with a note', async ({ browser }) => {
   const page = await open(browser, STATE.admin1)
-  await banner(page).getByRole('button', { name: 'Return', exact: true }).click()
+  await fromRowMenu(page, 'Return')
   const dlg = page.getByRole('dialog')
   await dlg.getByLabel(/Note/).fill(RETURN_NOTE)
   await dlg.getByRole('button', { name: 'Return' }).click()
@@ -85,7 +97,7 @@ test('a different admin approves, and Copy gives the exact report text', async (
   // The row is painted "Approved" from the action's result before the revalidated page (the one that carries the approver's name) arrives, and a Copy in that window has no
   // decision to read: "Status: Approved by an approver —". Copy again until the text holds the approver, then check every line exactly.
   const copyText = async () => {
-    await banner(page).getByRole('button', { name: 'Copy', exact: true }).click()
+    await fromRowMenu(page, 'Copy')
     return page.evaluate(() => navigator.clipboard.readText())
   }
   await expect.poll(copyText).toContain(`Status: Approved by ${ADMIN2_NAME} `)
@@ -106,7 +118,7 @@ test('a different admin approves, and Copy gives the exact report text', async (
 })
 
 test('the SA gives one reason for two guards at once', async ({ browser }) => {
-  const ctx = await browser.newContext({ storageState: STATE.sa })
+  const ctx = await laptopContext(browser, { storageState: STATE.sa })
   const page = await ctx.newPage()
   await page.goto(TAB)
   for (const g of BULK_GUARDS) await page.getByRole('checkbox', { name: `Tick ${g.name}` }).click()
@@ -119,8 +131,8 @@ test('the SA gives one reason for two guards at once', async ({ browser }) => {
   await page.getByRole('button', { name: /^Filed/ }).click()
   for (const g of BULK_GUARDS) {
     // the database keeps earlier runs' rows under the same name, and their dates can overlap: only this run's streak
-    const row = page.locator(`li[id^="seven-day-${g.id}-${seed.streakStart}-"]`)
-    await expect(row.getByText('Reason: Client request')).toBeVisible()
+    const row = page.locator(`[id^="seven-day-${g.id}-${seed.streakStart}-"]`)
+    await expect(row.getByText('Client request')).toBeVisible()
     await expect(row.getByText('For approval', { exact: true })).toBeVisible()
   }
   await ctx.close()

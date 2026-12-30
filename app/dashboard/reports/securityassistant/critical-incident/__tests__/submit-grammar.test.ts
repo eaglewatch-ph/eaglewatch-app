@@ -1,5 +1,5 @@
 // app/dashboard/reports/securityassistant/critical-incident/__tests__/submit-grammar.test.ts
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 const s: Record<string, unknown> = {}
 const order: string[] = []
@@ -176,5 +176,26 @@ describe('submitSACriticalIncident — gate + recorder wiring', () => {
         expect(insertedPayloads[0][f]).toBe(persistedForm(f, raw))
       }
     }
+  })
+})
+
+describe('submitSACriticalIncident: the files a filing may name', () => {
+  const SA = '11111111-1111-4111-8111-111111111111'
+  const OTHER = '33333333-3333-4333-8333-333333333333'
+  afterEach(() => { vi.unstubAllEnvs() })
+
+  // Failure caught: another person's stored file, or a full link outside this project's own storage, is saved on a new incident.
+  it('refuses a file uploaded by someone else or linked on another host and inserts nothing; the filer\'s own is inserted', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://demo.supabase.co')
+    const { requireUser } = await import('@/lib/auth')
+    vi.mocked(requireUser).mockResolvedValue({ id: SA } as never)
+    const named = (owner: string) => fd({ ...minimalFields, photo_urls: JSON.stringify([`incidents/${owner}/a.jpg`]) })
+    expect(await submitSACriticalIncident({}, named(OTHER))).toEqual({ error: expect.stringContaining('could not be accepted') })
+    const elsewhere = `https://elsewhere.example.test/storage/v1/object/public/photos/incidents/${SA}/a.jpg`
+    expect(await submitSACriticalIncident({}, fd({ ...minimalFields, photo_urls: JSON.stringify([elsewhere]) })))
+      .toEqual({ error: expect.stringContaining('could not be accepted') })
+    expect(insertedPayloads).toEqual([])
+    await expect(submitSACriticalIncident({}, named(SA))).rejects.toMatchObject(REDIRECT)
+    expect(insertedPayloads).toHaveLength(1)
   })
 })

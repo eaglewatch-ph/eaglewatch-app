@@ -311,6 +311,9 @@ export const NOTIFICATION_KINDS = [
   // The nightly Resignation filing (#2607 ruling f): written by _resignation_overdue_movement_impl straight into Discipline / Deployment staff's inbox
   // (in-app only, registry-mandatory, recipients decided in SQL: resignation_movement_staff_users()). state 'filed' | 'no_site'.
   'resignation_movement_filed',
+  // Supervisors' morning summary and the weekly 'DAR is on, nothing filed' notice (lib/supervisor-summary), written to the supervisor inbox.
+  'portal.daily_summary',
+  'dar.getting_started',
 ] as const
 export type NotificationKind = typeof NOTIFICATION_KINDS[number]
 
@@ -380,6 +383,7 @@ export const OPTIONAL_NOTIFICATIONS: Set<NotificationKind> = new Set([
   'doc201.hard_copy_due_soon',
   'doc201.hard_copy_due',
   'doc201.hard_copy_overdue',
+  'dar.getting_started',
 ])
 
 // Kinds the inbox collapses into per-day digest cards. Used by the inbox
@@ -470,6 +474,8 @@ export const KIND_LABELS: Record<NotificationKind, string> = {
   'training.invite_sent':          'A guard was invited to training',
   // LMS HR-dashboard kinds (Plan 5). guard_stuck fired by the Nudge action +
   // the daily training-stuck-sweep cron; onboarding_completed by recomputeAndFlipEnrollment.
+  'portal.daily_summary':          'Daily summary for your sites',
+  'dar.getting_started':           'DAR is on but nothing has been filed yet',
   'training.guard_stuck':          'Guard stuck in onboarding training',
   'training.guard_stuck_personal': 'You have training waiting',
   'training.onboarding_completed': 'Guard completed onboarding training',
@@ -610,4 +616,6 @@ export const KIND_AUDIENCE: Record<NotificationKind, AudienceRole[]> = {
   'resignation_last_day_hr': ['admin'],
   'dar.claim_clash_decided': ['supervisor'],
   'resignation_movement_filed': ['admin'],
+  'portal.daily_summary': ['supervisor'],
+  'dar.getting_started': ['supervisor', 'admin'],
 }

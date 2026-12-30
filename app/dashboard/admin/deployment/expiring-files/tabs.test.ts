@@ -84,6 +84,11 @@ describe('resolveExpiringFilesTab', () => {
     expect(resolveExpiringFilesTab({ tab: 'training', window: '30' }, { canViewTraining: false })).toBe('records')
   })
 
+  it('?tab=to-check resolves to to-check, also with filters in the URL', () => {
+    expect(resolveExpiringFilesTab({ tab: 'to-check' })).toBe('to-check')
+    expect(resolveExpiringFilesTab({ tab: 'to-check', window: '30', detachment: 'some-detachment-id' })).toBe('to-check')
+  })
+
   it('?tab=receive resolves to receive for an editor, else the default as if no tab were given', () => {
     expect(resolveExpiringFilesTab({ tab: 'receive' }, { canReceive: true })).toBe('receive')
     expect(resolveExpiringFilesTab({ tab: 'receive' }, { canReceive: false })).toBe('overview')

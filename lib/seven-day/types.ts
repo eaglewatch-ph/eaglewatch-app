@@ -196,9 +196,9 @@ export type SevenDayAdvanceSubmitRow = SevenDayAdvanceWriteRow & { expected_date
 /** Every write answers `{ ok: true, data }` or `{ error }` with fixed words. */
 export type SevenDayWriteResult<T> = { ok: true; data: T } | { error: string }
 
-/** The most cases one bulk approve takes. */
+/** The most cases one bulk approve or bulk return takes. */
 export const SEVEN_DAY_MAX_BULK_CASES = 50
-/** One case of a bulk approve: days of one guard and streak, each with the version shown when it was ticked. */
+/** One case of a bulk approve or return: days of one guard and streak, each with the version shown when it was ticked. */
 export type SevenDayApproveCase = { ids: string[]; versions: number[] }
 /** What happened to one case of a run. `refused` = nothing was saved; `unknown` = it may have been saved; `not_tried` = the run stopped before it. */
 export type SevenDayCaseResult<S extends string> =
@@ -211,6 +211,8 @@ export type SevenDayApproveCaseResult = SevenDayCaseResult<'approved'>
 export type SevenDayFileCase = { ids: string[]; versions: number[]; preset: string; text: string }
 /** `data` has one entry per sent case, in the order sent. `{ error }` = nothing was approved. */
 export type SevenDayApproveResult = SevenDayWriteResult<SevenDayApproveCaseResult[]>
+/** The same for a bulk return: `{ error }` = nothing was returned. */
+export type SevenDayReturnResult = SevenDayWriteResult<SevenDayCaseResult<'returned'>[]>
 /** Every load answers `{ ok: true, data }` or `{ error }` (a failure is never an empty list). */
 export type SevenDayLoadResult<T> = { ok: true; data: T } | { error: string }
 /** Every open case of one client (a day waiting for a reason, or returned), with every open advance request. */

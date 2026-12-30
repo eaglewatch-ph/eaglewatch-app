@@ -74,6 +74,7 @@ const ROUTES: Record<string, RouteSpec> = {
   'seven-day-deliver':               { family: 'wrapped', load: () => import('../seven-day-deliver/route') },
   'dmc-drift-sweep':                 { family: 'wrapped', load: () => import('../dmc-drift-sweep/route') },
   'dar-not-filed-digest':            { family: 'wrapped', load: () => import('../dar-not-filed-digest/route') },
+  'supervisor-daily-summary':            { family: 'wrapped', load: () => import('../supervisor-daily-summary/route') },
   'detachment-auto-close':           { family: 'wrapped', load: () => import('../detachment-auto-close/route') },
   'payroll-period-auto-close':       { family: 'wrapped', load: () => import('../payroll-period-auto-close/route') },
   'db-rollback-ratio':               { family: 'wrapped', load: () => import('../db-rollback-ratio/route') },

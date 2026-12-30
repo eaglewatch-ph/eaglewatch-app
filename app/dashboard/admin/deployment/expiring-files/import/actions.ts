@@ -80,6 +80,9 @@ const EXPIRING_FILES_PATH = '/dashboard/admin/deployment/expiring-files'
 /** Most kept (and so tickable) rows sent to the page; the true total travels in the stats. */
 const TRACKER_ROW_CAP = 2000
 const TRACKER_CHECK_FAILED = 'Could not check the dates from HR\u2019s tracker sheet. Nothing has been saved \u2014 please try again.'
+const SOURCE_REQUIRED = 'Choose where this file is from: HR\'s old system or HR\'s tracker sheet. Nothing has been saved.'
+/** An upload must say where its file is from; a stored batch reads anything else as the old system (sourceOf). */
+const isSource = (v: unknown): v is Doc201ImportSource => v === 'old_system' || v === 'tracker_sheet'
 const sourceOf = (v: unknown): Doc201ImportSource => (v === 'tracker_sheet' ? 'tracker_sheet' : 'old_system')
 
 /** A renewal conflict resolved to display-ready fields (spec §5 — the owner
@@ -473,7 +476,8 @@ export const parseDoc201Import = withRateLimit(null, async (
 
   const file = fd.get('file') as File | null
   if (!file) return { error: 'No file uploaded.' }
-  const source = sourceOf(fd.get('source'))
+  const source = fd.get('source')
+  if (!isSource(source)) return { error: SOURCE_REQUIRED }
   const admin = createAdminClient()
 
   // A fresh diff against a half-written register would mis-count, so an import

@@ -1,10 +1,6 @@
 import 'server-only'
 import type { ReconClassification } from '@/app/dashboard/reports/securityassistant/mcdonalds/stores/reconcile/types'
 
-/** `?nudge=` value the create action sends to the new post's edit page when the McDo store type could not be saved after the post was. */
-export const MCDO_STORE_TYPE_NUDGE = 'mcdo_store_type'
-export const MCDO_STORE_TYPE_NUDGE_TEXT = 'Post created, but the McDo store type could not be saved: set it on Reconcile.'
-
 /** The McDo store code this post is linked to (any store row, open or closed), or null. A failed read throws. */
 export async function loadLinkedStoreCode(supabase: any, detachmentId: string): Promise<string | null> {
   const { data, error } = await supabase

@@ -27,7 +27,7 @@
 -- Synthetic fixtures only (.invalid addresses, fixed UUIDs).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(171);
+select plan(173);
 
 set local timezone = 'UTC';
 
@@ -886,6 +886,7 @@ select is((select string_agg(p.proname || ':' || p.provolatile::text, ',' order 
 --     R7 08-10 B1 at a store with no client of its own under B2 (that detachment's client decides: OFF)
 --   September, period 09-10 .. 09-12, Manila edges: E1..E4 starts, F1..F4 for_revision reports (00:30 on the first day, 23:30 on the last,
 --     23:30 the day before, 00:30 the day after); E5 a DTR-only day on the first day.
+--     L1..L3 late starts at B5 (NS saved 00:00), each 00:30: on the first day, on the last and on the day after.
 --   October, a confirmed DTR day 10-10 at B4 per guard, and one live sound-off filed at B1:
 --     V1 / V2 day-off 00:00 / 23:59, V3 / V4 start 00:00 / 23:59 (cancel it); V5 day-off / V6 start at 00:00 on 10-11, V7 day-off 10-09 23:59
 alter table public.clients disable trigger clients_uirs_required_since_guard;
@@ -896,6 +897,8 @@ insert into public.detachments (id, name, area, city, client_id, start_date)
 select ('a9c00003-0000-4000-8000-0000000000' || det)::uuid, 'pgTAP NC Site ' || upper(det), 'NCR', 'Pgtap City',
        ('a9c00004-0000-4000-8000-00000000000' || client)::uuid, '2025-01-01'
   from (values ('b1', '1'), ('b2', '2'), ('b3', '3'), ('b4', '1')) v(det, client);
+insert into public.detachments (id, name, area, city, client_id, start_date, duty_ns_start, duty_ns_end) values
+  ('a9c00003-0000-4000-8000-0000000000b5', 'pgTAP NC Site B5', 'NCR', 'Pgtap City', 'a9c00004-0000-4000-8000-000000000001', '2025-01-01', '00:00', '08:00');
 insert into public.stores (id, name, area, detachment_id, client_id) values
   ('a9c0000c-0000-4000-8000-000000000005', 'pgTAP NC Store R5', 'NCR', 'a9c00003-0000-4000-8000-0000000000b1', 'a9c00004-0000-4000-8000-000000000002'),
   ('a9c0000c-0000-4000-8000-000000000006', 'pgTAP NC Store R6', 'NCR', 'a9c00003-0000-4000-8000-0000000000b2', 'a9c00004-0000-4000-8000-000000000001'),
@@ -905,7 +908,8 @@ select ('a9c00002-0000-4000-8000-000000000' || suffix)::uuid, 'guard', 'Range, '
   from (values ('c01', 'R1'), ('c02', 'R2'), ('c03', 'R3'), ('c04', 'R4'), ('c05', 'R5'), ('c06', 'R6'), ('c07', 'R7'),
                ('e01', 'E1'), ('e02', 'E2'), ('e03', 'E3'), ('e04', 'E4'), ('e05', 'E5'),
                ('f01', 'F1'), ('f02', 'F2'), ('f03', 'F3'), ('f04', 'F4'),
-               ('d01', 'V1'), ('d02', 'V2'), ('d03', 'V3'), ('d04', 'V4'), ('d05', 'V5'), ('d06', 'V6'), ('d07', 'V7')) v(suffix, code);
+               ('d01', 'V1'), ('d02', 'V2'), ('d03', 'V3'), ('d04', 'V4'), ('d05', 'V5'), ('d06', 'V6'), ('d07', 'V7'),
+               ('1a1', 'L1'), ('1a2', 'L2'), ('1a3', 'L3')) v(suffix, code);
 alter table public.guard_soundoffs disable trigger user;
 insert into public.guard_soundoffs (guard_id, submitted_by, detachment_id, store_id, shift, type, submitted_at)
 select ('a9c00002-0000-4000-8000-000000000' || g)::uuid, 'a9c00001-0000-4000-8000-000000000001',
@@ -920,6 +924,10 @@ select ('a9c00002-0000-4000-8000-000000000' || g)::uuid, 'a9c00001-0000-4000-800
                ('d03', 'b1', null, 'start',   '2025-10-10 00:00+08'), ('d04', 'b1', null, 'start',   '2025-10-10 23:59+08'),
                ('d05', 'b1', null, 'day_off', '2025-10-11 00:00+08'), ('d06', 'b1', null, 'start',   '2025-10-11 00:00+08'),
                ('d07', 'b1', null, 'day_off', '2025-10-09 23:59+08')) v(g, det, store, type, at);
+insert into public.guard_soundoffs (guard_id, submitted_by, detachment_id, shift, type, submitted_at)
+select ('a9c00002-0000-4000-8000-000000000' || g)::uuid, 'a9c00001-0000-4000-8000-000000000001',
+       'a9c00003-0000-4000-8000-0000000000b5', 'NS', 'start', at::timestamptz
+  from (values ('1a1', '2025-09-10 00:30+08'), ('1a2', '2025-09-12 00:30+08'), ('1a3', '2025-09-13 00:30+08')) v(g, at);
 alter table public.guard_soundoffs enable trigger user;
 insert into public.guard_uirs (guard_id, submitted_by, detachment_id, review_status, incident_date)
 select ('a9c00002-0000-4000-8000-000000000' || g)::uuid, 'a9c00001-0000-4000-8000-000000000001',
@@ -943,6 +951,11 @@ select is((select string_agg(guard_code || ' ' || row_date, '; ' order by guard_
             where kind = 'lacking'),
           'NC-R1 2025-08-10; NC-R4 2025-08-15; NC-R6 2025-08-10',
           'UIR rule: an OFF switch, a day before the since date and an OFF store client list nothing; the store''s client decides over the detachment''s');
+select is((select string_agg(guard_code || ' ' || row_date, '; ' order by guard_code)
+             from public.non_compliance_rows(array['a9c00003-0000-4000-8000-0000000000b1']::uuid[], '2025-08-01', '2025-08-31', 'mcdonalds')
+            where kind = 'lacking'),
+          'NC-R1 2025-08-10',
+          'UIR rule: with B1 alone selected, R7 still lists nothing: its store sits under B2, and that OFF client decides');
 select is((select string_agg(row_uid, ',' order by row_uid)
              from public.non_compliance_rows(array['a9c00003-0000-4000-8000-0000000000b1', 'a9c00003-0000-4000-8000-0000000000b2', 'a9c00003-0000-4000-8000-0000000000b3']::uuid[],
                                              '2025-08-01', '2025-08-31', 'mcdonalds')
@@ -964,6 +977,11 @@ select is((select string_agg(guard_code || ' ' || row_date, '; ' order by guard_
             where kind = 'for_revision'),
           'NC-F1 2025-09-10; NC-F2 2025-09-12',
           'period edges, for_revision: 00:30 on the first day and 23:30 on the last are in; the day before and after are out');
+select is((select string_agg(guard_code || ' ' || row_date, '; ' order by guard_code)
+             from public.non_compliance_rows(array['a9c00003-0000-4000-8000-0000000000b5']::uuid[], '2025-09-10', '2025-09-12', 'mcdonalds')
+            where kind = 'late_start'),
+          'NC-L1 2025-09-10; NC-L2 2025-09-12',
+          'period edges, late start: 00:30 Manila on the first day and on the last are listed, 00:30 on the day after is not');
 select is((select string_agg(e.guard_code, ',' order by e.guard_code)
              from public.v_uir_guard_attendance a
              join public.employees e on e.id = a.guard_id

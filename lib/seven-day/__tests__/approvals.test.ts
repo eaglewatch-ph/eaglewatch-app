@@ -11,14 +11,14 @@ vi.mock('@/lib/supabase/server', () => ({
 
 import { mergeApprovals, type ApprovalClientRead } from '../approvals'
 import { loadSevenDayApprovals, loadSevenDayOpen } from '../load'
-import type { SevenDayAdvance, SevenDayClientKind, SevenDayGroup, SevenDayStatus } from '../types'
+import type { SevenDayAdvance, SevenDayClientKind, SevenDayGroup, SevenDayLink, SevenDayStatus } from '../types'
 
-const group = (guard: string, clientKind: SevenDayClientKind, days: { date: string; status?: SevenDayStatus; filedAt?: string }[]): SevenDayGroup => ({
+const group = (guard: string, clientKind: SevenDayClientKind, days: { date: string; status?: SevenDayStatus; filedAt?: string; links?: SevenDayLink[] }[]): SevenDayGroup => ({
   guard_id: guard, guard_full_name: null, guard_last_name: null, guard_first_name: null, guard_code: null, streak_start: '2026-10-01', streak_bounded: true,
   client_kind: clientKind, first_work_date: days[0].date, last_work_date: days[days.length - 1].date, day_count: days.length, repeat_this_month: 1,
   days: days.map((d, i) => ({
     id: `${guard}-${clientKind}-${i}`, work_date: d.date, detachment_id: 'det1', detachment_name: null, client_kind: clientKind, shift: null, day_number: 7 + i,
-    status: d.status ?? 'for_approval', version: 1, pending_since: null, overdue: false, rejected: false, missing_since: null, current_decision: null, links: [],
+    status: d.status ?? 'for_approval', version: 1, pending_since: null, overdue: false, rejected: false, missing_since: null, current_decision: null, links: d.links ?? [],
     current_submission: d.filedAt
       ? { id: `s-${guard}-${i}`, reason_preset: 'no_reliever', reason_text: 'No reliever came.', submitted_by_login: 'sa', submitted_by_employee: null, on_behalf: false, created_at: d.filedAt, submitted_by_name: null }
       : null,
@@ -43,6 +43,20 @@ describe('mergeApprovals', () => {
     ])
     expect(list.rows.map((r) => r.group.guard_id)).toEqual(['g-old', 'g-mid', 'g-new'])
     expect(list.rows[0].waitingSince).toBe('2026-10-07T01:00:00Z')
+  })
+
+  // A change of a waiting reason makes a new filing: read alone, it would send the case to the bottom of the list with a fresh "Waiting 0 days".
+  it('keeps a reason changed twice at its first filing', () => {
+    // ids as strings, out of order: sorted as text, "10" would come before "9"
+    const link = (id: string, filedAt: string, live = false) => ({
+      id, decision_id: null, superseded_at: live ? null : '2026-10-09T00:00:00Z', superseded_reason: live ? null : 'resubmitted', submission: { created_at: filedAt },
+    }) as unknown as SevenDayLink
+    const changed = [link('11', '2026-10-09T01:00:00Z', true), link('9', '2026-10-02T01:00:00Z'), link('10', '2026-10-05T01:00:00Z')]
+    const list = mergeApprovals([read({ groups: [
+      group('g-other', 'mcdonalds', [{ date: '2026-10-02', filedAt: '2026-10-04T01:00:00Z' }]),
+      group('g-changed', 'mcdonalds', [{ date: '2026-10-02', filedAt: '2026-10-09T01:00:00Z', links: changed }]),
+    ] })])
+    expect(list.rows.map((r) => [r.group.guard_id, r.waitingSince])).toEqual([['g-changed', '2026-10-02T01:00:00Z'], ['g-other', '2026-10-04T01:00:00Z']])
   })
 
   // Keying by guard + streak alone would drop one client's days of a streak that spans both, and nobody would decide them.

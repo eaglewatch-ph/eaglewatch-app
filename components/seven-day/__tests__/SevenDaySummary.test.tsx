@@ -1,5 +1,6 @@
 // The monthly summary screen. Failures caught: a count that opens other cases than the ones it counted, a case link that points elsewhere, a site
-// past the tenth that cannot be reached, a failed read shown as a month with no duties, and "Borrow a guard" opening the wrong form or site, or offered for a closed one.
+// past the tenth that cannot be reached, a failed read shown as a month with no duties, a month before that could not be read shown as zero,
+// a month still running compared without saying so, sites gone quiet hidden without a word, and "Borrow a guard" opening the wrong form or site, or offered for a closed one.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 
@@ -9,7 +10,7 @@ const quickFile = vi.hoisted(() => ({ open: vi.fn() }))
 vi.mock('@/components/quick-file/use-quick-file', () => ({ useQuickFile: () => quickFile }))
 
 import { SevenDaySummary } from '../SevenDaySummary'
-import type { SummaryCase } from '@/lib/seven-day/summary'
+import type { PreviousMonth, SummaryCase } from '@/lib/seven-day/summary'
 
 afterEach(cleanup)
 
@@ -17,8 +18,13 @@ const caseOf = (id: string, over: Partial<SummaryCase> = {}): SummaryCase => ({
   key: `sub:${id}`, dutyId: `duty-${id}`, guardId: `g-${id}`, guardName: `Sample, Guard ${id}`, guardCode: null, dates: ['2027-01-10'],
   sites: [{ id: 's1', name: 'Store One', open: true }], sas: [{ id: 'sa1', name: 'Sample SA' }], reason: 'emergency', outcome: 'approved', ...over,
 })
-const view = (cases: SummaryCase[] | null, canBorrow = false) =>
-  render(<SevenDaySummary clientKind="mcdonalds" month="2027-01" months={['2027-01', '2026-12']} cases={cases} canBorrow={canBorrow} />)
+const view = (cases: SummaryCase[] | null, canBorrow = false, { previous = { state: 'none' }, currentMonth = '2027-02' }: { previous?: PreviousMonth; currentMonth?: string } = {}) =>
+  render(
+    <SevenDaySummary
+      clientKind="mcdonalds" month="2027-01" months={['2027-01', '2026-12']} cases={cases} canBorrow={canBorrow}
+      previous={previous} currentMonth={currentMonth} floor="2026-12-01"
+    />,
+  )
 const SHORT = 'Sites that keep running out of relievers'
 const short = (id: string, over: Partial<SummaryCase> = {}) => caseOf(id, { reason: 'no_reliever', ...over })
 
@@ -78,6 +84,29 @@ describe('SevenDaySummary', () => {
       kind: 'movement', lockKind: true, audience: 'admin', scope: { mode: 'admin' },
       prefillType: 'on_duty_borrowed', prefillInitial: { borrowed_to_detachment_id: 's1' },
     })
+  })
+
+  it('says the month before could not be loaded, and shows no comparison in its place', () => {
+    view([caseOf('A')], false, { previous: { state: 'failed', month: '2026-12' } })
+    expect(screen.getByRole('alert')).toHaveTextContent(/Couldn't load .*December 2026/)
+    expect(screen.queryByText(/same|December 2026: /)).toBeNull()
+    expect(screen.queryByRole('columnheader', { name: 'Dec' })).toBeNull()
+    expect(screen.getByText('1 case in January 2027.')).toBeTruthy()
+  })
+
+  it('says the current month is not over yet', () => {
+    const previous: PreviousMonth = { state: 'loaded', month: '2026-12', cases: [caseOf('A')] }
+    view([caseOf('B')], false, { previous, currentMonth: '2027-01' })
+    expect(screen.getByText('January 2027 is not over yet, so it is compared with the whole of December 2026.')).toBeTruthy()
+  })
+
+  it('says while collapsed that sites had cases the month before and none now', () => {
+    const at = (id: string, i: number) => caseOf(id, { sites: [{ id: `s${i}`, name: `Store ${String(i).padStart(2, '0')}`, open: true }] })
+    view(Array.from({ length: 10 }, (_, i) => at(`now${i}`, i)), false, { previous: { state: 'loaded', month: '2026-12', cases: [at('a', 20), at('b', 21)] } })
+    const line = '2 sites had cases in December and none in January.'
+    expect(screen.getByText(line)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 12' }))
+    expect(screen.queryByText(line)).toBeNull()
   })
 
   it('a failed read is an error, not a month with no duties', () => {

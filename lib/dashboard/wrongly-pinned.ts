@@ -77,7 +77,7 @@ export function severityForPinError(
   return row.median_km >= dangerKm ? 'danger' : 'warn'
 }
 
-/** `14.850573, 120.804921` — 6 dp is ~0.1 m, past any GPS precision. */
+/** `10.123456, 120.654321` — 6 dp is ~0.1 m, past any GPS precision. */
 export function formatCoords(lat: number | null, lng: number | null): string | null {
   if (lat == null || lng == null) return null
   return `${lat.toFixed(6)}, ${lng.toFixed(6)}`
@@ -97,9 +97,7 @@ export function describePinError(row: WronglyPinnedDetachment): string {
     parts.push(`${row.total_rows} sound-offs`)
     // Only ever suggested for a CONFIRMED site. On a single-guard site the
     // "suggested pin" is wherever that one guard stands — and if they are simply
-    // filing at the wrong store, it is another client's site entirely. Accenture
-    // Cybergate One computes a suggested pin sitting on McDo Store 140 Road,
-    // because Gonzales files at Accenture while standing in Pulilan. Printing
+    // filing at the wrong store, it is another client's site entirely. Printing
     // that invites exactly the wrong repair.
     const suggested = formatCoords(row.suggested_lat, row.suggested_lng)
     if (suggested) parts.push(`suggested pin ${suggested}`)

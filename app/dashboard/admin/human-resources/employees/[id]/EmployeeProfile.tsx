@@ -419,7 +419,7 @@ function LinkedAccountsCard({
                   )}
                 </div>
                 <Link
-                  href={`/dashboard/admin/users#${a.anchor}/${a.id}`}
+                  href={`/dashboard/admin/users?tab=active#${a.anchor}/${a.id}`}
                   className={cn(TAP_MD, 'inline-flex items-center shrink-0 text-xs text-link hover:underline whitespace-nowrap')}
                 >
                   Manage →

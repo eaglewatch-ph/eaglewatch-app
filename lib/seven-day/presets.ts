@@ -20,10 +20,15 @@ export function isReasonPreset(v: unknown): v is ReasonPreset {
   return typeof v === 'string' && (REASON_PRESETS as readonly string[]).includes(v)
 }
 
+/** Characters after trim, counted as the database's char_length does: code points, not UTF-16 units. */
+export function reasonTextLength(s: string): number {
+  return [...s.trim()].length
+}
+
 /** True when the text is a valid reason / note: 10..1000 characters after trim (the database rule, checked first so a short text never costs a round trip). */
 export function isValidReasonText(v: unknown): v is string {
   if (typeof v !== 'string') return false
-  const n = v.trim().length
+  const n = reasonTextLength(v)
   return n >= REASON_TEXT_MIN && n <= REASON_TEXT_MAX
 }
 

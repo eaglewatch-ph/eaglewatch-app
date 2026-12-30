@@ -1,7 +1,7 @@
 // The "7th-Day Approvals" list: every case waiting for a decision, both clients together, oldest first (issue #393). Pure, so the loader and the
 // tests agree. The database reads one client at a time, so a streak that spans both clients comes back once per client with only that client's
 // days: both rows are kept, told apart by the client in the key.
-import type { SevenDayAdvance, SevenDayClientKind, SevenDayGroup } from './types'
+import type { SevenDayAdvance, SevenDayClientKind, SevenDayDay, SevenDayGroup } from './types'
 
 export const APPROVAL_CLIENTS: readonly SevenDayClientKind[] = ['mcdonalds', 'planet-sports']
 
@@ -19,7 +19,7 @@ export type ApprovalClientRead = {
 export type ApprovalRow = {
   key: string
   group: SevenDayGroup
-  /** When the longest-waiting reason among the row's for-approval days was filed; null when none is readable. */
+  /** When the longest-waiting reason among the row's for-approval days was FIRST filed; null when none is readable. */
   waitingSince: string | null
 }
 
@@ -29,6 +29,31 @@ export type SevenDayApprovalList = {
   truncated: boolean
   advance: SevenDayAdvance[]
   advanceForApproval: number
+}
+
+/** A day's link as the waiting clock reads it. */
+export type ClockLink = {
+  id: string | number
+  superseded_at: string | null
+  superseded_reason: string | null
+  decision_id: string | null
+  submission: { created_at: string } | null
+}
+
+/** When the reason that waits was FIRST filed: a change must not restart the wait. A change supersedes the link `resubmitted` with no decision (a returned reason sent again has one, so its wait
+ *  starts anew), and the walk goes back over exactly those. `current` = the current filing's time, the answer without a live link; null when the first filing cannot be read. */
+export function firstFiledAt(links: readonly ClockLink[], current: string | null): string | null {
+  const sorted = [...links].sort((a, b) => Number(a.id) - Number(b.id))
+  let i = sorted.findIndex((l) => l.superseded_at === null)
+  if (i < 0) return current
+  while (i > 0 && sorted[i - 1].superseded_reason === 'resubmitted' && !sorted[i - 1].decision_id) i--
+  return sorted[i].submission?.created_at ?? null
+}
+
+/** `firstFiledAt` for a day of a page read, where an unreadable first filing falls back to the current one. */
+export function dayFiledAt(day: Pick<SevenDayDay, 'links' | 'current_submission'>): string | null {
+  const current = day.current_submission?.created_at ?? null
+  return firstFiledAt(day.links, current) ?? current
 }
 
 function earliest(values: string[]): string | null {
@@ -43,7 +68,7 @@ export function mergeApprovals(reads: readonly ApprovalClientRead[]): SevenDayAp
   const rows = new Map<string, ApprovalRow & { sortAt: number }>()
   for (const group of reads.flatMap((r) => r.groups)) {
     const waiting = group.days.filter((d) => d.status === 'for_approval')
-    const waitingSince = earliest(waiting.flatMap((d) => (d.current_submission ? [d.current_submission.created_at] : [])))
+    const waitingSince = earliest(waiting.flatMap((d) => dayFiledAt(d) ?? []))
     const sortAt = Date.parse(waitingSince ?? earliest(waiting.map((d) => d.work_date)) ?? group.first_work_date)
     const key = approvalKey(group)
     rows.set(key, { key, group, waitingSince, sortAt })

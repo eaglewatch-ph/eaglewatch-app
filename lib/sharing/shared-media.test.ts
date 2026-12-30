@@ -66,4 +66,17 @@ describe('media on a public share page', () => {
     expect(res).toMatchObject({ data: { photo_path: signed(`sa-inspections-sp/${ADMIN}/new.jpg`) } })
     expect(JSON.stringify(res)).not.toContain('submitted_by')
   })
+
+  // Failure caught: a Planet Sports report whose photo was uploaded into the general inspection folder loses it when shared.
+  it.each([
+    ['ps_sp', 'sp', 'det'],
+    ['ps_det', 'det', 'sp'],
+  ])("a %s inspection shows a photo from the general folder of its shape, not the other shape's", async (kind, shape, other) => {
+    rows.inspection_share_tokens = { ...token, resource_kind: kind, resource_id: 'i-1' }
+    const report = (folder: string) => ({ submitted_by: AUTHOR, photo_url: `/media/photos/${folder}/${AUTHOR}/old.jpg` })
+    rows[`sa_inspections_planet_sports_${shape}`] = report(`sa-inspections-${shape}`)
+    expect(await fetchSharedInspection('t')).toMatchObject({ data: { photo_path: signed(`sa-inspections-${shape}/${AUTHOR}/old.jpg`) } })
+    rows[`sa_inspections_planet_sports_${shape}`] = report(`sa-inspections-${other}`)
+    expect(await fetchSharedInspection('t')).toMatchObject({ data: { photo_path: null } })
+  })
 })

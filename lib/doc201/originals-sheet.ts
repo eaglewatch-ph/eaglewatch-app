@@ -30,7 +30,7 @@ export interface OriginalsRow {
   name: string
   /** The sheet's "active" column says still employed. */
   active: boolean
-  /** Only the documents whose ORIGINAL cell is filled; none when the row is kept only for `verify`. */
+  /** Only the documents whose ORIGINAL cell is filled; none for an employed guard with no original, or a row kept only for `verify`. */
   docs: OriginalsDoc[]
   /** The documents the row's note says to verify the expiry of, in ORIGINALS_DOC_KEYS order, passed date or not. */
   verify: OriginalsDocKey[]
@@ -225,8 +225,10 @@ export async function readOriginalsWorkbook(data: ArrayBuffer): Promise<Original
       if (inDoubt?.has(ANY_DATE) || (passed && inDoubt?.has(passed))) flags.push('doubted')
       docs.push({ key: col.key, expiry, passed, flags })
     }
-    if (docs.length === 0 && verify.length === 0) continue
-    rows.push({ rowNo: r + 1, guardCode, name, active: guardCodeText(sheet.cell(r, activeCol)) === '1', docs, verify })
+    const active = guardCodeText(sheet.cell(r, activeCol)) === '1'
+    // An employed guard is kept even with nothing filled: the sheet covers them, so their To check lines can close (#596).
+    if (!active && docs.length === 0 && verify.length === 0) continue
+    rows.push({ rowNo: r + 1, guardCode, name, active, docs, verify })
   }
 
   return { rows, toCheckTabFound: doubted !== null, guardRows }

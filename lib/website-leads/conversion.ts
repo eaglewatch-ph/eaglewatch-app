@@ -45,41 +45,6 @@ export function markApplicationHired(
   return { ...base, hired_employee_id: args.employeeId, hired_at: args.at, hired_by: args.by }
 }
 
-// --- IDOF baseline seed (spec §5.1 "+IDOF seed", former OOS 7) ---
-// Respects invariant #3: writes an IDOF ledger line (the authoritative source),
-// never detachments.ds_count. Day-shift baseline of N guards every day of week;
-// authorizedGdsForDate reads *_ds_count for 'day'. Legacy *_count mirrored the
-// way the IDOF form's parse() does, for any consumer still reading them.
-const DOW = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const
-
-export function buildBaselineIdofPayload(args: {
-  detachmentId: string
-  numGuards: number
-  today: string
-  createdBy: string | null
-}): Record<string, unknown> {
-  const n = Math.max(0, Math.round(args.numGuards))
-  const row: Record<string, unknown> = {
-    detachment_id: args.detachmentId,
-    post_assignment: 'General',
-    request_type: 'increase',
-    shift: 'day',
-    post_type: 'permanent',
-    start_date: args.today,
-    end_date: null,
-    hours_per_day: 12,
-    remarks: 'Baseline authorized headcount from website inquiry (auto-seeded)',
-    photo_urls: [],
-    created_by: args.createdBy,
-  }
-  for (const d of DOW) {
-    row[`${d}_ds_count`] = n
-    row[`${d}_ns_count`] = 0
-    row[`${d}_count`] = n
-  }
-  return row
-}
-
 // PR6d-5: client-scaffold breadcrumb (bulk find-or-create clients on the inbox).
 // DISTINCT from `converted` (which means a real detachment exists) — see plan
 // "Deviation from spec §5.6". A scaffold records the matched/created client only.

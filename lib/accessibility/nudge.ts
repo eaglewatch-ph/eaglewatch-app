@@ -225,6 +225,8 @@ export async function runAccessibilityNudge(sb: AnyClient, input: {
       const { title, body } = digestCopy(names)
       return notifySupervisors({
         allFailed: 'queue',
+        // Only the weekly cron is carried by the morning summary; a manual nudge stays immediate.
+        ...(input.source === 'cron' ? { inboxVia: 'daily-summary' as const } : {}),
         type: DIGEST_KIND, priority: 'low', detachmentId, title, body,
         payload: { guard_names: names, count: names.length },
       }).catch((e) => console.error('[accessibility/nudge] digest failed', { detachmentId, error: e }))

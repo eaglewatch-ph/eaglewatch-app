@@ -318,3 +318,69 @@ describe('requestClosed', () => {
     expect(dispatch({ items: [...closed], dirty: true }, after, editorActions.requestClosed(closed, false))).toEqual(initialEditorState)
   })
 })
+
+describe('editorReducer: a post brought back', () => {
+  const posts = [live({ id: 'old', is_active: false, command_role: 'dc', updated_at: 'v1' }), live({ id: 'p2', post_code: 'P2' })]
+  const back = dispatch(initialEditorState, posts, editorActions.reactivate('old'))
+
+  // Catches: the old command role or another code being sent (refused by the database), or removing the row leaving an item behind.
+  it('files the stored post without a role, keeps its code, and Remove returns to nothing', () => {
+    const edited = dispatch(back, posts, editorActions.editRow('old', { post_name: 'Gate', post_code: 'NEW', command_role: 'dc' }))
+    expect(edited.items).toMatchObject([{ op: 'reactivate', post_id: 'old', expected_updated_at: 'v1', post_code: 'P1', post_name: 'Gate', command_role: null }])
+    expect(dispatch(edited, posts, editorActions.removeRow('old')).items).toEqual([])
+  })
+
+  // Catches: the bulk action filing a deactivation of a post that is already deactivated.
+  it('bulk deactivate leaves it as a reactivation', () => {
+    const state = dispatch(back, posts, editorActions.bulkDeactivate(['old', 'p2'], 'Closed'))
+    expect(state.items.map(i => [i.post_id, i.op])).toEqual([['old', 'reactivate'], ['p2', 'deactivate']])
+  })
+
+  // Catches: an unsaved reactivation thrown away because its post is not active, or kept after the post is already back.
+  it('survives a closed request only while the post is still deactivated', () => {
+    const closed = editorActions.requestClosed([], false)
+    expect(dispatch(back, posts, closed).items).toHaveLength(1)
+    expect(dispatch(back, posts.map(p => ({ ...p, is_active: true })), closed)).toEqual(initialEditorState)
+  })
+
+  // Catches: a change saved before the post was deactivated blocking Reactivate, so the draft cannot be fixed.
+  it('replaces a stale change to a deactivated post with a reactivation at its current version', () => {
+    for (const op of ['update', 'deactivate'] as const) {
+      const stale = item({ clientKey: 'old', op, post_id: 'old', expected_updated_at: 'v0', post_name: 'Stale', command_role: 'dc', note: 'closed', sort_order: 7 })
+      const state = dispatch({ items: [stale], dirty: false }, posts, editorActions.reactivate('old'))
+      expect(state.items).toMatchObject([{ clientKey: 'old', op: 'reactivate', expected_updated_at: 'v1', post_name: 'Lobby', command_role: null, note: null, sort_order: 7 }])
+    }
+  })
+
+  // Catches: unsaved work on a returning post thrown away when the saved request is approved elsewhere, a role cleared by
+  // the change that carries it over, or a later edit by someone else overwritten.
+  it('keeps unsaved edits as a change to the approved post, and drops an unedited row', () => {
+    const edited = dispatch(back, posts, editorActions.editRow('old', { post_name: 'Gate' }))
+    const closed = editorActions.requestClosed(back.items, false)
+    const approved = posts.map(p => (p.id === 'old' ? { ...p, is_active: true, command_role: null, updated_at: 'v2' } : p))
+    expect(dispatch(edited, approved, closed).items).toMatchObject([{ op: 'update', post_id: 'old', expected_updated_at: 'v2', post_name: 'Gate', command_role: null }])
+    expect(dispatch({ ...back, dirty: true }, approved, closed)).toEqual(initialEditorState)
+
+    const changedSince = approved.map(p => (p.id === 'old' ? { ...p, command_role: 'dc' as const, updated_at: 'v3' } : p))
+    expect(dispatch(edited, changedSince, closed).items).toMatchObject([{ op: 'update', expected_updated_at: 'v1', post_name: 'Gate', command_role: 'dc' }])
+  })
+
+  // Catches: unsaved edits thrown away when the same post was brought back from another tab, so the closed request never held this
+  // row; or the change that keeps them clearing the post's role or passing as current over the other tab's write.
+  it('keeps unsaved edits when the closed request had no reactivation of the post', () => {
+    const edited = dispatch(back, posts, editorActions.editRow('old', { post_name: 'Gate' }))
+    const approved = posts.map(p => (p.id === 'old' ? { ...p, is_active: true, command_role: 'adc' as const, updated_at: 'v2' } : p))
+    expect(dispatch(edited, approved, editorActions.requestClosed([], false)).items)
+      .toMatchObject([{ op: 'update', post_id: 'old', expected_updated_at: 'v1', post_name: 'Gate', command_role: 'adc' }])
+  })
+
+  // Catches: an edit to a text field read as a time ("08:00" and "08:00:00" are different names) and dropped as unchanged.
+  it('keeps a name edit that looks like a time', () => {
+    const named = posts.map(p => (p.id === 'old' ? { ...p, post_name: '08:00' } : p))
+    const saved = dispatch(initialEditorState, named, editorActions.reactivate('old'))
+    const edited = dispatch(saved, named, editorActions.editRow('old', { post_name: '08:00:00' }))
+    const approved = named.map(p => (p.id === 'old' ? { ...p, is_active: true, command_role: null, updated_at: 'v2' } : p))
+    expect(dispatch(edited, approved, editorActions.requestClosed(saved.items, false)).items)
+      .toMatchObject([{ op: 'update', post_name: '08:00:00', expected_updated_at: 'v2' }])
+  })
+})

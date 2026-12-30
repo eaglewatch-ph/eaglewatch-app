@@ -1,9 +1,7 @@
 'use server'
 
-import { retiredRefMessage } from '@/lib/storage/retired-ref-error'
 import { redirect, RedirectType } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
-import { after } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { requireAdmin } from '@/lib/auth'
@@ -21,64 +19,8 @@ import { notifyAccountingAfterIdofWrite, idofCountsChanged } from '@/lib/idof/ac
 import type { IdofEntryLike } from '@/lib/idof/history-row'
 import { parseIdofForm, parseAutoCloseAnswer } from './parse-idof-form'
 import { validateIdof, applySyntheticEndDate } from './validate-idof'
+import { saveIdofViaRpc, afterIdofWrite, type IdofSaveResult, type RpcSaved } from './save-idof'
 import { UUID_RE } from '@/lib/uuid'
-
-// Fixed text for a failed IDOF write: the raw DB message can carry constraint
-// names and column data, so it is logged (allowlisted ids + the Error), never returned.
-const IDOF_SAVE_FAILED = "Couldn't save this IDOF. Please try again."
-type IdofSaveResult = { error?: string; field?: string; ask?: boolean }
-
-// The write goes through the service-role RPC save_idof_entry (migration 20261122100000): it takes the detachment-row lock first, decides
-// on FRESH state whether the "close this store automatically?" answer is required, and stamps who answered. Callers have already passed
-// requireAdmin() + requireAdminSectionEdit('clients') (ACTIVE admin, clients classification can edit) and every pre-check below; the RPC is
-// unreachable by session roles. The old session-client writes were also stopped by is_active_user() in RLS; the service role bypasses that, so
-// the active-admin check lives in the gate (requireSectionEdit alone lets an inactive profile through as a non-admin).
-const ANSWER_REQUIRED = 'Another change just made this the last line. Choose whether to close the store automatically.'
-const IDOF_STALE = 'This line was changed by someone else while you were editing. Reload the page and try again.'
-type RpcSaved = { id: string; storeStatus: string | null; storeEndDate: string | null }
-
-async function saveIdofViaRpc(args: {
-  op: 'insert' | 'update'
-  detachmentId: string
-  idofId: string | null
-  /** The verified acting admin (the gate's access.userId): stamped as auto_close_answered_by / accounting_informed_by by the RPC. */
-  actorId: string | null | undefined
-  payload: Record<string, unknown>
-  answer: 'yes' | 'no' | null
-  expectSynthetic: boolean | null
-}): Promise<RpcSaved | IdofSaveResult> {
-  // A NULL actor would commit the save with no 'answered by' / 'sent to Accounting by' stamp: refuse instead of writing blank.
-  if (!args.actorId) return { error: 'Not signed in' }
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { detachment_id: _omit, ...row } = args.payload
-  void _omit
-  // authz-ok: requireAdmin() + requireAdminSectionEdit('clients') ran in the calling action; this RPC is service_role-only.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data, error } = await (createAdminClient() as any).rpc('save_idof_entry', {
-    p_op: args.op, p_detachment_id: args.detachmentId, p_id: args.idofId, p_row: row,
-    p_answer: args.answer, p_actor: args.actorId, p_expect_synthetic: args.expectSynthetic,
-  })
-  if (error) {
-    console.error('[idof-save] rpc failed', { detachmentId: args.detachmentId, op: args.op, code: error.code, error })
-    return { error: retiredRefMessage(error) ?? IDOF_SAVE_FAILED }
-  }
-  const r = (Array.isArray(data) ? data[0] : null) as { outcome?: string; id?: string; store_status?: string | null; store_end_date?: string | null } | null
-  switch (r?.outcome) {
-    case 'saved':
-      return { id: r.id as string, storeStatus: r.store_status ?? null, storeEndDate: r.store_end_date ?? null }
-    case 'answer_required':
-      return { error: ANSWER_REQUIRED, field: 'auto_close_when_ended', ask: true }
-    case 'report_owned':
-      return { error: 'This entry is owned by an approved augmentation report. Edit it from the report queue instead.' }
-    case 'stale':
-      return { error: IDOF_STALE }
-    case 'not_found':
-      return { error: 'This IDOF line no longer exists. Go back to the store and check its lines.' }
-    default:
-      console.error('[idof-save] rpc returned no outcome', { detachmentId: args.detachmentId, op: args.op })
-      return { error: IDOF_SAVE_FAILED }
-  }
-}
 
 /** The store closed itself (auto-close) before this save landed: the line is saved, and the admin is told once on the next page. */
 function withClosedStoreNotice(url: string, saved: RpcSaved): string {
@@ -97,27 +39,6 @@ async function fetchDetachmentName(supabase: any, detachmentId: string): Promise
 // hidden input per kept URL: name="photo_urls_keep" value="<url>".
 function readKeptPhotoUrls(fd: FormData): string[] {
   return (fd.getAll('photo_urls_keep') as string[]).filter((s) => typeof s === 'string' && s.length > 0)
-}
-
-// Post-write side effects for a headcount-affecting IDOF mutation: the
-// tier-crossing re-computation (a SECOND full allowance pass — 6 more queries)
-// and, on create/update, the accounting notice, which is a real Resend send
-// plus its send-log row and two stamp updates. None of it changes what the user
-// sees on the page they land on, but awaiting it put ~10 sequential round trips
-// and an external API call inside every save — the write itself lands in well
-// under a second. after() runs the block once the response has flushed
-// (reliable on Vercel; a bare dangling promise can be dropped), so the Save
-// button releases as soon as the ledger row is written.
-//
-// The `before` snapshot deliberately stays in the critical path — it has to be
-// read before the mutation to be a "before".
-//
-// Both helpers already swallow their own errors; the catch here is belt-and-
-// braces so nothing can surface as an unhandled rejection in the background task.
-function afterIdofWrite(fn: () => Promise<void>): void {
-  after(async () => {
-    try { await fn() } catch (e) { console.error('[idof after-write] failed:', e) }
-  })
 }
 
 // The guarded form (useUnsavedChangesGuard) sends history=replace when its guard history entry is on top: the

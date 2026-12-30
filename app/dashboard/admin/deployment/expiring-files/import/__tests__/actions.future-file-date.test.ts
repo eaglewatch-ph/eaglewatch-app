@@ -43,6 +43,7 @@ function world(trackerError?: unknown) {
 async function upload(name: string) {
   const fd = new FormData()
   fd.set('file', new File([new Uint8Array([1])], name))
+  fd.set('source', 'old_system')
   const res = await parseDoc201Import(fd)
   return res
 }
@@ -117,10 +118,10 @@ describe('parseDoc201Import — filename date upper bound', () => {
 })
 
 describe('parseDoc201Import — where the file is from', () => {
-  const uploadFrom = (source: string) => {
+  const uploadFrom = (source: string | Blob | null) => {
     const fd = new FormData()
     fd.set('file', new File([new Uint8Array([1])], 'list_20261028.xls'))
-    fd.set('source', source)
+    if (source !== null) fd.set('source', source)
     return parseDoc201Import(fd)
   }
 
@@ -132,12 +133,18 @@ describe('parseDoc201Import — where the file is from', () => {
     expect(chains.some((c) => c.table === 'doc201_import_batches' && hasCall(c.calls, 'insert'))).toBe(false)
   })
 
-  // Failure caught: the choice on the form is not stored, so the commit cannot tell the two files apart.
-  it('stores the source, and reads anything unknown as the old system', async () => {
-    for (const [sent, stored] of [['tracker_sheet', 'tracker_sheet'], ['old_system', 'old_system'], ['other', 'old_system']]) {
+  // Failure caught: the choice is not stored, or an upload with no choice is staged as the old system,
+  // so a tracker-sheet file lands unprotected.
+  it('stores the chosen source, and refuses a missing or unknown one without staging anything', async () => {
+    for (const source of ['tracker_sheet', 'old_system']) {
       const { chains } = world()
-      expect(await uploadFrom(sent)).toMatchObject({ ok: true, preview: { source: stored } })
-      expect(staged(chains).source).toBe(stored)
+      expect(await uploadFrom(source)).toMatchObject({ ok: true, preview: { source } })
+      expect(staged(chains).source).toBe(source)
+    }
+    for (const sent of [null, '', 'other', new File([], 'tracker_sheet')]) {
+      const { chains } = world()
+      expect(await uploadFrom(sent)).toEqual({ error: 'Choose where this file is from: HR\'s old system or HR\'s tracker sheet. Nothing has been saved.' })
+      expect(chains.some((c) => c.table === 'doc201_import_batches' && hasCall(c.calls, 'insert'))).toBe(false)
     }
   })
 })

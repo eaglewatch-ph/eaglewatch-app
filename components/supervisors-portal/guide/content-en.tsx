@@ -20,21 +20,21 @@ export const EN_SECTIONS: GuideSection[] = [
           Everything lives under the dark-blue <strong>SUPERVISORS PORTAL</strong>{' '}
           header. On your phone the five most-used sections sit in the{' '}
           <strong>bottom bar</strong> — Dashboard, Roster, Daily Reports,
-          Notifications — and everything else is one tap deeper behind{' '}
-          <strong>More</strong>, listed under Guards, Time, Site and Help. On a
+          Inbox — and everything else is one tap deeper behind{' '}
+          <strong>More</strong>, listed under Guards, Duty Hours, Site Records and Help. On a
           desktop the tabs are grouped along the top: press <strong>Guards</strong>,{' '}
-          <strong>Time</strong> or <strong>Site</strong> to see that group&rsquo;s tabs. Red count pills mark things waiting
+          <strong>Duty Hours</strong> or <strong>Site Records</strong> to see that group&rsquo;s tabs. Red count pills mark things waiting
           for you (unread notifications, pending requests).
         </p>
         <Fig src="nav-home-bottom.png" narrow
           alt="Portal home on a phone with the bottom bar"
-          caption="The phone bottom bar: Dashboard, Roster, Daily Reports, Notifications, and More." />
+          caption="The phone bottom bar: Dashboard, Roster, Daily Reports, Inbox, and More." />
         <Fig src="nav-more-sheet.png" narrow
           alt="The More sheet open on a phone"
           caption="The More sheet — the rest of the portal, one tap deeper." />
         <p>
           The <strong>bell</strong> at the top-right shows your unread count and
-          jumps to Notifications. If you look after more than one site, the
+          jumps to your Inbox. If you look after more than one site, the
           filters sit under the header: pick a <strong>Detachment</strong> and
           the page changes at once, on the tab you are on. The choice carries
           across the other tabs.
@@ -191,7 +191,7 @@ export const EN_SECTIONS: GuideSection[] = [
 
         <h3 className="mt-4 font-medium text-gray-900">Finding it, and what the card is telling you</h3>
         <p>
-          It lives on <strong>Daily Reports</strong>, as a blue{' '}
+          It lives on <strong>Daily Reports (DAR)</strong>, as a blue{' '}
           <strong>Post setup</strong> card above your submissions. The small
           line under the title is the status of your site, and it is worth
           reading before you tap:
@@ -260,7 +260,7 @@ export const EN_SECTIONS: GuideSection[] = [
 
         <h3 className="mt-4 font-medium text-gray-900">Filling in a row</h3>
         <ul className="list-inside list-disc space-y-1 pl-2">
-          <li><strong>Code</strong> and <strong>Name</strong> — the short label and what the post is called on site. Both are required, and codes must be unique. The code of a post that was deactivated at this site is still taken, so use another one.</li>
+          <li><strong>Code</strong> and <strong>Name</strong> — the short label and what the post is called on site. Both are required, and codes must be unique. The code of a post that was deactivated at this site is still taken, so use another one. To bring that post back instead, open &ldquo;Deactivated posts&rdquo; under the table and press Reactivate.</li>
           <li><strong>Shift</strong> — <strong>DS</strong> (day), <strong>NS</strong> (night), or <strong>BOTH</strong> if the post is manned around the clock. A BOTH post counts once on each shift.</li>
           <li><strong>Type</strong> — <strong>Permanent</strong> for the standing post; <strong>Temporary</strong> for a short-term one. Only permanent posts are checked against the authorised numbers.</li>
           <li><strong>Days</strong> — which days of the week the post exists. <strong>Daily</strong>, <strong>Weekdays</strong> and <strong>Weekends</strong> are one tap; otherwise tick the days. A post with no days is hidden from the DAR entirely, so at least one is required.</li>
@@ -681,7 +681,7 @@ export const EN_SECTIONS: GuideSection[] = [
     body: (
       <>
         <p>
-          The DDO tab lists the generated Duty Detail Orders for your sites.{' '}
+          The Duty Detail Order tab lists the generated Duty Detail Orders for your sites.{' '}
           <strong>View</strong> opens the printable document (it offers Print
           automatically); <strong>PDF</strong> downloads it;{' '}
           <strong>Copy</strong> grabs the DDO number. The status pills:{' '}
@@ -790,11 +790,11 @@ export const EN_SECTIONS: GuideSection[] = [
   // ── 11 ───────────────────────────────────────────────────────────────
   {
     id: 'notifications-training',
-    label: 'Notifications & Training',
+    label: 'Inbox & Training',
     body: (
       <>
         <p>
-          <strong>Notifications</strong> is your inbox, newest first. The left
+          <strong>Inbox</strong> lists your notifications, newest first. The left
           border is the priority — red critical, amber high — and the blue dot
           marks unread. <strong>Tapping a row opens the exact screen it&rsquo;s
           about</strong> (a DAR date, an audit, a flagged movement) and marks it

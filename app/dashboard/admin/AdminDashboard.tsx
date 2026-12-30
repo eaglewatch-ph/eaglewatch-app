@@ -274,7 +274,7 @@ const CARD_COMPONENTS: Partial<Record<CardKey, CardRegistryEntry>> = {
   'guards-multiple-logins': {
     Component: GuardsMultipleLoginsCard,
     title: 'Guards with multiple logins',
-    fallbackHref: '/dashboard/admin/users#multiple-logins',
+    fallbackHref: '/dashboard/admin/users?tab=active#multiple-logins',
   },
   'website-sales-funnel': {
     Component: WebsiteSalesFunnelCard,

@@ -1,6 +1,6 @@
 import { crossedReminderTiers } from '@/lib/employees/documents-pure'
 import { zeroPerTypeStats } from './expiry'
-import { DOC201_DOC_KEYS, type Doc201DocKey, type Doc201OptionalColumnKey, type Doc201ParsedRow, type Doc201BatchStats } from './types'
+import { DOC201_DOC_KEYS, type Doc201DocKey, type Doc201OptionalColumnKey, type Doc201ParsedRow, type Doc201BatchStats, type Doc201ImportSource, type Doc201TrackerDateKeptRow } from './types'
 
 export interface Doc201MatchedRow {
   employeeId: string
@@ -45,7 +45,16 @@ export interface Doc201DiffInput {
    *  that "went blank" — the file never had a cell to blank. Nothing else about
    *  the diff changes (writes were already skipped on null). */
   absentOptionalColumns?: readonly Doc201OptionalColumnKey[]
+  /** Where the file came from; a tracker-sheet file is never held. Default: the old system. */
+  source?: Doc201ImportSource
+  /** Dates HR's tracker sheet corrected, keyed `${employeeId}:${documentTypeId}` (record types only: the tracker load does
+   *  not write the licence). A record is protected only while it still holds `expiry`. */
+  trackerByKey?: Map<string, { expiry: string; replacedExpiry: string | null }>
+  /** Held rows the person ticked "use the file's date" on. Void when the record no longer holds `existing`. */
+  acceptedHeld?: ReadonlyArray<{ key: string; existing: string }>
 }
+/** A protected date the file disagrees with: nothing is written. */
+export type Doc201TrackerDateKept = Pick<Doc201TrackerDateKeptRow, 'employeeId' | 'documentTypeId' | 'existing' | 'incoming' | 'kind'>
 export interface Doc201RecordWrite {
   employeeId: string
   documentTypeId: string
@@ -108,7 +117,11 @@ export interface Doc201DiffResult {
   /** employees.license_expiry_date writes (LESC). */
   licenseWrites: Doc201LicenseWrite[]
   events: Doc201EventWrite[]
-  stats: Pick<Doc201BatchStats, 'recordsCreated' | 'recordsUpdated' | 'licensesCreated' | 'licensesUpdated' | 'perType' | 'renewed' | 'newlyExpired' | 'wentBlank' | 'renewalConflicts' | 'datesMovedEarlier'>
+  stats: Pick<Doc201BatchStats, 'recordsCreated' | 'recordsUpdated' | 'licensesCreated' | 'licensesUpdated' | 'perType' | 'renewed' | 'newlyExpired' | 'wentBlank' | 'renewalConflicts' | 'datesMovedEarlier' | 'trackerDatesKept'>
+  /** Old-system dates held back by the tracker sheet. */
+  trackerDatesKept: Doc201TrackerDateKept[]
+  /** Protected records that take the file's date because the person accepted it. */
+  trackerDatesAccepted: number
   /** Pending submissions HR's file agrees with (>= proposed expiry) — the
    *  commit closes these as confirmed_by_import and clears their markers. */
   confirmedSubmissionIds: string[]
@@ -149,6 +162,9 @@ export function diffDoc201(input: Doc201DiffInput): Doc201DiffResult {
   }
   const renewalConflicts: Doc201RenewalConflict[] = []
   const datesMovedEarlier: Doc201EarlierDate[] = []
+  const trackerDatesKept: Doc201TrackerDateKept[] = []
+  let trackerDatesAccepted = 0
+  const accepted = new Set((input.acceptedHeld ?? []).map((a) => `${a.key}:${a.existing}`))
   let recordsCreated = 0, recordsUpdated = 0, renewed = 0, newlyExpired = 0, wentBlank = 0
   // Counted apart from recordsCreated/Updated: licences write to a COLUMN on
   // `employees`, not a row in employee_document_records. The lifecycle counters
@@ -197,11 +213,31 @@ export function diffDoc201(input: Doc201DiffInput): Doc201DiffResult {
         perType[key].created++
         continue
       }
+      const pending = pendingByKey?.get(mapKey)
+
+      // An old-system file never quietly undoes a date corrected from HR's tracker sheet, in either direction: nothing is
+      // written or confirmed. Let through when the person accepted it, or when the guard's own pending renewal scan
+      // corroborates a later date. An approved-renewal conflict stays the conflict below (accepting could not write it).
+      const mark = input.source === 'tracker_sheet' ? undefined : input.trackerByKey?.get(mapKey)
+      if (existing !== null && incoming !== existing && mark?.expiry === existing
+        && !(incoming < existing && approvedExpiryByKey?.get(mapKey) === existing)
+        && !(pending && incoming > existing && incoming >= pending.proposedExpiry)) {
+        if (accepted.has(`${mapKey}:${existing}`)) {
+          trackerDatesAccepted++
+        } else {
+          trackerDatesKept.push({ employeeId, documentTypeId, existing, incoming, kind: incoming === mark.replacedExpiry ? 'old_date' : 'new_date' })
+          if (justCrossed(existing, existing)) {
+            events.push({ employeeId, documentTypeId, kind: 'newly_expired', oldExpiry: existing, newExpiry: existing })
+            newlyExpired++
+          }
+          continue
+        }
+      }
+
       // Auto-confirm: a pending renewal submission HR's file now agrees with
       // (same-or-later expiry) closes as confirmed — regardless of whether
       // this cell's date is changing (a guard whose file already carried the
       // renewed date must still confirm, not linger pending forever).
-      const pending = pendingByKey?.get(mapKey)
       if (pending && incoming >= pending.proposedExpiry) {
         confirm(pending)
       }
@@ -298,7 +334,9 @@ export function diffDoc201(input: Doc201DiffInput): Doc201DiffResult {
     recordWrites,
     licenseWrites,
     events,
-    stats: { recordsCreated, recordsUpdated, licensesCreated, licensesUpdated, perType, renewed, newlyExpired, wentBlank, renewalConflicts: renewalConflicts.length, datesMovedEarlier: datesMovedEarlier.length },
+    stats: { recordsCreated, recordsUpdated, licensesCreated, licensesUpdated, perType, renewed, newlyExpired, wentBlank, renewalConflicts: renewalConflicts.length, datesMovedEarlier: datesMovedEarlier.length, trackerDatesKept: trackerDatesKept.length },
+    trackerDatesKept,
+    trackerDatesAccepted,
     confirmedSubmissionIds,
     confirmedSubmissionFences,
     renewalConflicts,

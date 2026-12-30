@@ -526,3 +526,91 @@ describe('diffDoc201 — dates moving earlier (warning only)', () => {
     expect(later.datesMovedEarlier).toEqual([])
   })
 })
+
+describe('dates corrected from HR’s tracker sheet', () => {
+  const KEY = 'e1:t-nbi'
+  // The sheet replaced 2026-09-01 with 2027-03-01.
+  const run = (incoming: string, over: Partial<Doc201DiffInput> = {}, existing = '2027-03-01') => diffDoc201(base({
+    matched: [row('e1', { nbi_clearance: incoming })], currentByKey: new Map([[KEY, existing]]),
+    trackerByKey: new Map([[KEY, { expiry: '2027-03-01', replacedExpiry: '2026-09-01' }]]), ...over,
+  }))
+
+  // Failure caught: the old system's export puts the replaced date back without anyone seeing it.
+  it('holds the old date: no write, no event, no renewal confirmed', () => {
+    const pendingByKey = new Map([[KEY, { submissionId: 's1', proposedExpiry: '2026-08-01' }]])
+    const out = run('2026-09-01', { pendingByKey })
+    expect(out.recordWrites).toEqual([])
+    expect(out.events).toEqual([])
+    expect(out.confirmedSubmissionIds).toEqual([])
+    expect(out.trackerDatesKept).toEqual([{ employeeId: 'e1', documentTypeId: 't-nbi', existing: '2027-03-01', incoming: '2026-09-01', kind: 'old_date' }])
+    expect(out.stats).toMatchObject({ trackerDatesKept: 1, recordsUpdated: 0, datesMovedEarlier: 0 })
+  })
+
+  // Failure caught: only earlier dates are guarded, so a later wrong date overwrites the correction.
+  it.each(['2027-06-01', '2026-12-25'])('holds a date neither had (%s), marked to be checked', (incoming) => {
+    const out = run(incoming)
+    expect(out.recordWrites).toEqual([])
+    expect(out.trackerDatesKept).toEqual([expect.objectContaining({ incoming, kind: 'new_date' })])
+  })
+
+  // Failure caught: the tick does nothing, so the person cannot use the file's date.
+  it('writes the file date the person accepted', () => {
+    const out = run('2026-09-01', { acceptedHeld: [{ key: KEY, existing: '2027-03-01' }] })
+    expect(out.recordWrites).toEqual([expect.objectContaining({ expiry: '2026-09-01', prevExpiry: '2027-03-01' })])
+    expect(out.trackerDatesKept).toEqual([])
+    expect(out.trackerDatesAccepted).toBe(1)
+  })
+
+  // Failure caught: a tick made against one date is applied to a record that has since changed.
+  it('ignores a tick made against a date the record no longer has', () => {
+    const out = run('2026-09-01', { acceptedHeld: [{ key: KEY, existing: '2027-01-15' }] })
+    expect(out.recordWrites).toEqual([])
+    expect(out.trackerDatesKept).toHaveLength(1)
+  })
+
+  it('an accepted date still cannot undo an approved renewal', () => {
+    const out = run('2026-09-01', { acceptedHeld: [{ key: KEY, existing: '2027-03-01' }], approvedExpiryByKey: new Map([[KEY, '2027-03-01']]) })
+    expect(out.recordWrites).toEqual([])
+    expect(out.renewalConflicts).toHaveLength(1)
+    expect(out.trackerDatesKept).toEqual([])
+  })
+
+  // Failure caught: a real renewal the guard already scanned is held, and the submission stays pending.
+  it('lets a later date through when the guard’s pending renewal scan agrees, and confirms it', () => {
+    const out = run('2028-03-01', { pendingByKey: new Map([[KEY, { submissionId: 's1', proposedExpiry: '2028-03-01' }]]) })
+    expect(out.recordWrites).toEqual([expect.objectContaining({ expiry: '2028-03-01' })])
+    expect(out.confirmedSubmissionIds).toEqual(['s1'])
+    expect(out.trackerDatesKept).toEqual([])
+  })
+
+  it('holds a later date the pending scan does not reach', () => {
+    const out = run('2028-03-01', { pendingByKey: new Map([[KEY, { submissionId: 's1', proposedExpiry: '2028-04-01' }]]) })
+    expect(out.recordWrites).toEqual([])
+    expect(out.confirmedSubmissionIds).toEqual([])
+  })
+
+  // Failure caught: a newer tracker upload is blocked by the dates of the one before it.
+  it('never holds a tracker sheet file', () => {
+    const out = run('2027-06-01', { source: 'tracker_sheet' })
+    expect(out.recordWrites).toEqual([expect.objectContaining({ expiry: '2027-06-01' })])
+    expect(out.trackerDatesKept).toEqual([])
+  })
+
+  // Failure caught: a record renewed or edited since the sheet stays frozen at the old mark.
+  it('no longer protects a record that moved on from the marked date', () => {
+    const out = run('2028-05-01', {}, '2028-03-01')
+    expect(out.recordWrites).toEqual([expect.objectContaining({ expiry: '2028-05-01' })])
+    expect(out.trackerDatesKept).toEqual([])
+  })
+
+  // Failure caught: a kept date that has now lapsed never reaches the newly-expired list.
+  it('still reports a kept date that just expired', () => {
+    const out = diffDoc201(base({
+      matched: [row('e1', { nbi_clearance: '2026-03-01' })], currentByKey: new Map([[KEY, '2026-07-10']]),
+      trackerByKey: new Map([[KEY, { expiry: '2026-07-10', replacedExpiry: '2026-03-01' }]]),
+    }))
+    expect(out.recordWrites).toEqual([])
+    expect(out.events).toEqual([{ employeeId: 'e1', documentTypeId: 't-nbi', kind: 'newly_expired', oldExpiry: '2026-07-10', newExpiry: '2026-07-10' }])
+    expect(out.stats.newlyExpired).toBe(1)
+  })
+})

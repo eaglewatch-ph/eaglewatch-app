@@ -25,18 +25,31 @@ const proposal: Proposal = {
 
 afterEach(cleanup)
 
+const panel = (request: Proposal) => (
+  <ReviewPanel
+    proposal={request} live={live} idofs={[idofLine({ ds: 1 })]} areas={[]} todayStr="2026-09-16"
+    idofOptions={[{ id: 'current', label: 'Current IDOF' }, { id: 'other', label: 'Other IDOF' }]} detachmentId="target" canEdit darOn={false}
+  />
+)
+
 describe('ReviewPanel', () => {
+  // Catches: another reviewer's IDOF link arriving with a refresh while the select keeps the old one, so this approval passes the
+  // version check and publishes with an IDOF the admin was not shown.
+  it('shows the IDOF of a newer version that is not its own link, and approves that', async () => {
+    actions.approveProposal.mockResolvedValue({ ok: true, data: { postIds: [] } })
+    const { rerender } = render(panel({ ...proposal, idof_entry_id: 'current' }))
+    rerender(panel({ ...proposal, idof_entry_id: 'other', updated_at: 'v9' }))
+    expect(screen.getByLabelText('Linked IDOF')).toHaveValue('other')
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    await waitFor(() => expect(actions.approveProposal).toHaveBeenCalledWith('request', expect.objectContaining({ expectedUpdatedAt: 'v9', idofEntryId: null })))
+  })
+
   // Catches: the approval after linking an IDOF here still sending the version from before the link, so it is refused as "changed".
   // The queue's expanded panel keeps the props it first read, so nothing else brings the new version.
   it('approves at the version its own IDOF link left', async () => {
     actions.linkProposalIdof.mockResolvedValue({ ok: true, data: { updatedAt: 'v2' } })
     actions.approveProposal.mockResolvedValue({ ok: true, data: { postIds: [] } })
-    render(
-      <ReviewPanel
-        proposal={proposal} live={live} idofs={[idofLine({ ds: 1 })]} areas={[]} todayStr="2026-09-16"
-        idofOptions={[{ id: 'current', label: 'Current IDOF' }]} detachmentId="target" canEdit darOn={false}
-      />,
-    )
+    render(panel(proposal))
     fireEvent.change(screen.getByLabelText('Linked IDOF'), { target: { value: 'current' } })
     await waitFor(() => expect(actions.linkProposalIdof).toHaveBeenCalledWith('request', 'current', 'v1'))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled())

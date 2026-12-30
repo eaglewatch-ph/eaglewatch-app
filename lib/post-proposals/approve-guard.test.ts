@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   savedOver: false, // someone else saves the draft right after ours
   sentOver: false, // ... and sends it for approval before we do
   resentAfterSend: false, // someone withdraws, changes and sends it again after our send
+  lost: null as 'send' | 'send throws' | 'link' | null, // the write lands but its answer never arrives
   filedBy: 'admin',
   idofSite: 'site',
   writes: [] as string[],
@@ -45,6 +46,10 @@ vi.mock('@/lib/supabase/server', () => ({
           const hit = (!eq.status || eq.status === mocks.request.status) && (!eq.updated_at || eq.updated_at === mocks.request.updated_at)
           // the touch trigger moves updated_at on every write
           if (hit) mocks.request = { status: patch.status ?? mocks.request.status, updated_at: `${mocks.request.updated_at}+` }
+          if (mocks.lost && (mocks.lost === 'link' ? 'idof_entry_id' in patch : patch.status === 'submitted')) {
+            if (mocks.lost === 'send throws') throw new Error('socket closed')
+            return Promise.resolve(resolve({ data: null, error: { code: '', message: 'fetch failed' } }))
+          }
           return Promise.resolve(resolve({ data: hit ? [row()] : [], error: null }))
         },
       }
@@ -110,6 +115,7 @@ beforeEach(() => {
   mocks.savedOver = false
   mocks.sentOver = false
   mocks.resentAfterSend = false
+  mocks.lost = null
   mocks.filedBy = 'admin'
   mocks.idofSite = 'site'
   mocks.writes = []
@@ -259,6 +265,16 @@ describe('applyProposalChanges', () => {
   it.each(['sentOver', 'resentAfterSend'] as const)("leaves somebody else's submission alone (%s)", async (when) => {
     mocks[when] = true
     expect(await apply()).toEqual({ ok: false, error: expect.stringContaining('Someone else changed this request'), current: null, pending: false })
+    expect(mocks.request.status).toBe('submitted')
+    expect(mocks.rpc).not.toHaveBeenCalled()
+    expect(logAuditEvent).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'w' }))
+  })
+
+  // Catches: our own send or link, whose answer was lost, reported as somebody else's while it waits in the approval queue.
+  it.each(['send', 'send throws', 'link'] as const)('says a waiting request may be our own when an answer is lost (%s)', async (lost) => {
+    mocks.lost = lost
+    const res = await applyProposalChanges({ detachmentId: 'site', proposalId: null, expectedUpdatedAt: null, items: [], idofEntryId: 'idof-1', enableDar: false })
+    expect(res).toEqual({ ok: false, error: expect.stringContaining('may be your own'), current: null, pending: true })
     expect(mocks.request.status).toBe('submitted')
     expect(mocks.rpc).not.toHaveBeenCalled()
     expect(logAuditEvent).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'w' }))

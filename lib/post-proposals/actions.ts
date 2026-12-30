@@ -120,6 +120,12 @@ export type SaveProposalDraftInput = {
   items: ProposalItem[]
 }
 
+// An error carrying a SQLSTATE means the database answered and rolled back; only a transport failure (no SQLSTATE) or a missing result may have committed.
+const isAnswered = (error: { code?: unknown }) => typeof error.code === 'string' && /^[0-9A-Z]{5}$/.test(error.code)
+
+/** A write's refusal. `unconfirmed`: its answer was lost, so it may have committed. */
+type WriteResult<T> = { ok: true; data: T } | { ok: false; error: string; unconfirmed?: boolean }
+
 /**
  * Creates the draft row if `proposalId` is null and no open proposal already
  * exists for the detachment (rejects a stale editor instead of overwriting
@@ -161,9 +167,7 @@ export async function saveProposalDraft(input: SaveProposalDraftInput): Promise<
       p_expected_updated_at: input.expectedUpdatedAt, p_items: items,
     }).single()
     if (error?.code === 'EWT01') return { ok: false, error: 'This proposal was changed since you loaded it. Reload and try again.' }
-    // An error carrying a SQLSTATE means the database answered and rolled back; only a transport failure (no SQLSTATE) or a missing result may have committed.
-    const answered = typeof error?.code === 'string' && /^[0-9A-Z]{5}$/.test(error.code)
-    if (error || !data) return { ok: false, ...(error && answered ? {} : { unconfirmed: true }), error: 'Could not confirm the save. Reload to check the latest draft before trying again.' }
+    if (error || !data) return { ok: false, ...(error && isAnswered(error) ? {} : { unconfirmed: true }), error: 'Could not confirm the save. Reload to check the latest draft before trying again.' }
     const proposalId = data.proposal_id as string
 
     void logAuditEvent({
@@ -206,7 +210,7 @@ async function submitDraft(
   supabase: Awaited<ReturnType<typeof createClient>>,
   proposal: SubmittableProposal,
   { notify }: { notify: boolean },
-): Promise<Result<{ updatedAt: string }>> {
+): Promise<WriteResult<{ updatedAt: string }>> {
   if (proposal.status !== 'draft') {
     return { ok: false, error: `This proposal is already ${proposal.status}.` }
   }
@@ -237,7 +241,7 @@ async function submitDraft(
     .eq('detachment_id', proposal.detachment_id)
     .eq('updated_at', proposal.updated_at)
     .select('id, updated_at')
-  if (updErr) return { ok: false, error: 'Could not submit this proposal. Please try again.' }
+  if (updErr) return { ok: false, ...(isAnswered(updErr) ? {} : { unconfirmed: true }), error: 'Could not submit this proposal. Please try again.' }
   if (!submitted?.length) return { ok: false, error: 'This proposal changed while you were submitting it. Reload and try again.' }
 
   void logAuditEvent({
@@ -451,7 +455,7 @@ export async function reopenFromRejected(detachmentId: string): Promise<Result<{
 const REQUEST_CHANGED_TEXT = 'This request was changed after you opened it, so nothing was approved. Reload the page to see the changes, then approve it again.'
 
 /** `expectedUpdatedAt`: link only that revision. The link moves the version, so the new one comes back. */
-async function linkIdof(proposalId: string, idofEntryId: string | null, expectedUpdatedAt?: string): Promise<Result<{ detachmentId: string | null; updatedAt: string | null }>> {
+async function linkIdof(proposalId: string, idofEntryId: string | null, expectedUpdatedAt?: string): Promise<WriteResult<{ detachmentId: string | null; updatedAt: string | null }>> {
   const supabase = await createClient()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data: proposal, error } = await (supabase as any)
@@ -484,7 +488,7 @@ async function linkIdof(proposalId: string, idofEntryId: string | null, expected
     .eq('id', proposalId)
   if (expectedUpdatedAt !== undefined) update = update.eq('updated_at', expectedUpdatedAt)
   const { data: linked, error: updErr } = await update.select('updated_at')
-  if (updErr) return { ok: false, error: 'Could not link this IDOF. Please try again.' }
+  if (updErr) return { ok: false, ...(isAnswered(updErr) ? {} : { unconfirmed: true }), error: 'Could not link this IDOF. Please try again.' }
   if (expectedUpdatedAt !== undefined && !linked?.length) return { ok: false, error: REQUEST_CHANGED_TEXT }
 
   void logAuditEvent({
@@ -527,7 +531,7 @@ const APPLY_STALE_POST_TEXT = 'A post was changed by someone else since you star
  *  revalidation and the request is now at this version. */
 type ApproveOutcome =
   | { ok: true; data: { postIds: string[]; detachmentId: string | undefined } }
-  | { ok: false; error: string; linkedSite?: string; linkedVersion?: string }
+  | { ok: false; error: string; linkedSite?: string; linkedVersion?: string; unconfirmed?: boolean }
 
 async function approveSubmitted(proposalId: string, { expectedUpdatedAt, reviewerId, enableDar, idofEntryId, notify, staleText }: {
   /** The revision the admin confirmed; nothing else is published. */
@@ -694,8 +698,11 @@ export type ApplyProposalChangesResult =
   | ApplyRefusal
 
 /** Puts a draft whose approval was refused back the way the editor can go on with it. `sent`: the version of the submission this
- *  call made (null: it sent nothing). Only that one is withdrawn; a submission at any other version is somebody else's. */
-async function returnToDraft(detachmentId: string, saved: { proposalId: string; updatedAt: string }, sent: string | null, refusal: string): Promise<ApplyRefusal> {
+ *  call made (null: none confirmed). Only that one is withdrawn; a submission at any other version is somebody else's, unless
+ *  `unconfirmed` (an answer to our send or link was lost), when it may be our own. */
+async function returnToDraft(
+  detachmentId: string, saved: { proposalId: string; updatedAt: string }, sent: string | null, unconfirmed: boolean, refusal: string,
+): Promise<ApplyRefusal> {
   const { proposalId } = saved
   const at = (updatedAt: string) => ({ proposalId, updatedAt })
   const refused = (current: ApplyRefusal['current'], error = refusal): ApplyRefusal => ({ ok: false, error, current, pending: false })
@@ -739,8 +746,12 @@ async function returnToDraft(detachmentId: string, saved: { proposalId: string; 
       .maybeSingle()
     if (rowErr || !row) return revertFailed ? waiting(null) : refused(null)
     if (row.status === 'submitted') {
-      return row.updated_at === sent ? waiting(at(sent!))
-        : refused(null, 'Someone else changed this request and sent it for approval while you were applying it, so nothing was applied. Reload the page to see it.')
+      if (row.updated_at === sent) return waiting(at(sent!))
+      if (unconfirmed) {
+        return { ok: false, current: null, pending: true,
+          error: 'Nothing was applied. This request is waiting for approval, and because an answer was lost it may be your own: reload the page to check it before approving or withdrawing it.' }
+      }
+      return refused(null, 'Someone else changed this request and sent it for approval while you were applying it, so nothing was applied. Reload the page to see it.')
     }
     if (row.status === 'approved') return refused(null, 'This request has already been approved, so the posts are live. Reload to see them.')
     if (row.status === 'rejected') return refused(null, 'This request was rejected while it was being applied. Reload to see it.')
@@ -770,9 +781,13 @@ export async function applyProposalChanges(input: ApplyProposalChangesInput): Pr
   let refusal: string
   // The version of our own submission, followed through the IDOF link; null while we have sent nothing.
   let ours: string | null = null
+  // Our send, or the link after it, may have landed at a version we never learnt.
+  let unconfirmed = false
   try {
     const supabase = await createClient()
     const read = await readForSubmit(supabase, proposalId)
+    // From here a thrown error leaves the outcome unknown; a returned refusal says for itself.
+    unconfirmed = true
     // Only the version just saved: a save by someone else in between would put changes live that this admin never saw. From 'submitted' on, items cannot be edited.
     const sent = !read.ok ? read
       : read.data.updated_at !== saved.data.updatedAt ? { ok: false as const, error: 'Someone else changed this draft while you were applying it. Reload the page to see their changes, then apply again.' }
@@ -794,13 +809,14 @@ export async function applyProposalChanges(input: ApplyProposalChangesInput): Pr
     }
     refusal = res.error
     ours = res.linkedVersion ?? ours
+    unconfirmed = !!res.unconfirmed
   } catch (err) {
     if (isNextRedirect(err)) throw err
     console.error('[applyProposalChanges] unexpected error', { proposalId, error: err })
     refusal = 'Could not apply these changes. Please try again.'
   }
 
-  const left = await returnToDraft(detachmentId, saved.data, ours, refusal)
+  const left = await returnToDraft(detachmentId, saved.data, ours, unconfirmed, refusal)
   revalidatePath(POSTS_PATH(detachmentId))
   revalidatePath(QUEUE_PATH)
   return left

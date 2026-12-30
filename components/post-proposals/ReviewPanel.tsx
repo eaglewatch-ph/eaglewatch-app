@@ -220,10 +220,19 @@ export function ReviewPanel(props: ReviewPanelProps) {
   const [moved, setMoved] = useState<{ from: string; to: string } | null>(null)
   const version = moved?.from === proposal.updated_at ? moved.to : proposal.updated_at
   const noteVersion = (to: string) => setMoved({ from: proposal.updated_at, to })
-  const [idofEntryId, setIdofEntryId] = useState<string | null>(() =>
-    proposal.idof_entry_id
-    ?? (evaluateGate({ live, items: proposal.items, idofs, todayStr, idofLinked: false }).hoursChanged ? suggestIdofEntryId(idofs, todayStr) : null),
-  )
+  // What the select starts from: the linked IDOF, else the one the approval would link.
+  const shownIdof = () => proposal.idof_entry_id
+    ?? (evaluateGate({ live, items: proposal.items, idofs, todayStr, idofLinked: false }).hoursChanged ? suggestIdofEntryId(idofs, todayStr) : null)
+  const [idofEntryId, setIdofEntryId] = useState<string | null>(shownIdof)
+  // A refresh can bring a version that is not from our own link: somebody else wrote it, so show what is attached now.
+  const [seenVersion, setSeenVersion] = useState(proposal.updated_at)
+  if (proposal.updated_at !== seenVersion) {
+    setSeenVersion(proposal.updated_at)
+    if (proposal.updated_at !== moved?.to) {
+      setLinkedIdofId(proposal.idof_entry_id)
+      setIdofEntryId(shownIdof())
+    }
+  }
   const [darTicked, setDarTicked] = useState(false)
   const enableDar = darTicked && !darOn
   const [rejecting, setRejecting] = useState(false)

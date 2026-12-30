@@ -8,18 +8,25 @@ import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { RotateCw } from 'lucide-react'
 import type { RecertAnalytics, AgingBuckets } from '@/lib/training/recert-analytics'
-import { rateBand, type RateBand } from './recert-analytics-config'
+import { rateBand, refreshersHref, type RateBand, type ScopeFilters } from './recert-analytics-config'
+import { RECERT_SLA_TARGET } from '@/lib/training/recert'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { Panel } from '@/components/ui/panel'
 import { HealthLineChart } from '@/components/dashboard/charts/HealthLineChart'
 import { HealthBarChart } from '@/components/dashboard/charts/HealthBarChart'
 import type { TrendPoint, ThroughputBarRow } from '@/lib/training/recert-trend'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
 
-const BAND_FILL: Record<RateBand, string> = { ok: '#10b981', soon: '#f59e0b', over: '#dc2626' }
+const BAND_FILL: Record<RateBand, string> = { ok: 'bg-success-solid', soon: 'bg-warning-icon', over: 'bg-danger-fg' }
 
 function pct1(n: number, total: number): number {
   return total === 0 ? 0 : Math.round((n / total) * 1000) / 10
 }
+
+const swatch = (fill: string) => <span className={cn('size-3 shrink-0 rounded-sm', fill)} aria-hidden="true" />
+const note = 'text-xs text-muted-foreground'
+const empty = 'py-6 text-center text-sm text-muted-foreground'
 
 /** 100% horizontal stacked composition bar — the accessible alternative to a donut
  *  (donut = a11y grade C, color-only slices). role="img" + aria summary; counts + %
@@ -27,125 +34,92 @@ function pct1(n: number, total: number): number {
 export function WorkforceCompositionBar({ kpis, audience = 'guards' }: { kpis: RecertAnalytics['kpis']; audience?: TrainingAudience }) {
   const total = kpis.totalGuards
   const segs = [
-    { label: 'Compliant', n: kpis.compliant, color: '#10b981' },
-    { label: 'Due soon', n: kpis.dueSoon, color: '#f59e0b' },
-    { label: 'Overdue', n: kpis.overdue, color: '#dc2626' },
+    { label: 'Compliant', n: kpis.compliant, fill: 'bg-success-solid' },
+    { label: 'Due soon', n: kpis.dueSoon, fill: 'bg-warning-icon' },
+    { label: 'Overdue', n: kpis.overdue, fill: 'bg-danger-fg' },
   ]
   const aria = segs.map((s) => `${pct1(s.n, total)}% ${s.label.toLowerCase()}`).join(', ')
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-4">
-      <div className="mb-1 flex items-start justify-between gap-2">
-        <div>
-          <h3 className="text-sm font-semibold">Workforce by recert state</h3>
-          <p className="text-[11.5px] text-slate-400">Distinct {audience === 'office' ? 'office staff' : 'guards'} · {total} with a recurring cert</p>
-        </div>
-        <span className="text-[10.5px] font-semibold text-slate-400">SLA target ≥ 90%</span>
-      </div>
+    <Panel title="Workforce by state" actions={<span className={note}>Target {RECERT_SLA_TARGET}%</span>}>
+      <p className={note}>{total} {audience === 'office' ? 'office staff' : 'guards'} with a repeating certification</p>
       {total === 0 ? (
-        <p className="py-6 text-center text-sm text-slate-400">No recurring certifications yet.</p>
+        <p className={empty}>No repeating certifications yet.</p>
       ) : (
         <>
-          <div className="mt-1.5 flex h-8 overflow-hidden rounded-lg border border-slate-200" role="img" aria-label={aria}>
-            {segs.map((s) => {
-              if (s.n === 0) return null
-              const w = pct1(s.n, total)
-              return (
-                <div
-                  key={s.label}
-                  className="flex items-center justify-center text-xs font-bold tabular-nums text-white"
-                  style={{ width: `${w}%`, background: s.color }}
-                >
-                  {w >= 8 ? `${w}%` : ''}
-                </div>
-              )
-            })}
+          <div className="mt-2 flex h-6 overflow-hidden rounded-lg bg-muted" role="img" aria-label={aria}>
+            {segs.map((s) => (s.n === 0 ? null : <div key={s.label} className={s.fill} style={{ width: `${pct1(s.n, total)}%` }} />))}
           </div>
-          <div className="mt-2.5 flex flex-wrap gap-3.5 text-xs text-slate-500">
+          <div className="mt-3 flex flex-wrap gap-4 text-sm">
             {segs.map((s) => (
-              <span key={s.label} className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-sm" style={{ background: s.color }} aria-hidden />
-                {s.label} · <b className="text-slate-900 tabular-nums">{s.n}</b>
+              <span key={s.label} className="inline-flex items-center gap-2">
+                {swatch(s.fill)}
+                {s.label} · <b className="tabular-nums">{s.n}</b> <span className="text-muted-foreground tabular-nums">({pct1(s.n, total)}%)</span>
               </span>
             ))}
           </div>
-          <p className="mt-2.5 text-[11px] text-slate-400">Counts + % stay visible as text — readable without distinguishing hues.</p>
         </>
       )}
-    </div>
+    </Panel>
   )
 }
 
-/** Overdue aging — segmented bar of distinct overdue guards by days past due. Each
- *  band links to the Refreshers lens (band-window scoping is the 7c §F follow-up). */
-export function OverdueAgingBar({ aging, overdue, audience = 'guards' }: { aging: AgingBuckets; overdue: number; audience?: TrainingAudience }) {
+/** Overdue aging — distinct overdue people by days past due: the bar is a picture, and each band under it opens the Refreshers list filtered to it. */
+export function OverdueAgingBar({ aging, overdue, audience = 'guards', filters }: { aging: AgingBuckets; overdue: number; audience?: TrainingAudience; filters?: ScopeFilters }) {
+  const people = audience === 'office' ? 'office staff' : 'guards'
   const bands = [
-    { label: '0–30 days', n: aging.d0_30, color: '#f59e0b' },
-    { label: '31–60', n: aging.d31_60, color: '#ea580c' },
-    { label: '61–90', n: aging.d61_90, color: '#dc2626' },
-    { label: '90+', n: aging.d90_plus, color: '#7f1d1d' },
+    { age: '0_30', label: '0–30 days', n: aging.d0_30, fill: 'bg-warning-icon' },
+    { age: '31_60', label: '31–60 days', n: aging.d31_60, fill: 'bg-warning-fg' },
+    { age: '61_90', label: '61–90 days', n: aging.d61_90, fill: 'bg-danger-fg' },
+    { age: '90_plus', label: '90+ days', n: aging.d90_plus, fill: 'bg-foreground' },
   ]
-  const href = `/dashboard/admin/training/refreshers${audience === 'office' ? '?audience=office' : ''}`
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-4">
-      <h3 className="text-sm font-semibold">Overdue aging</h3>
-      <p className="mb-2 text-[11.5px] text-slate-400">Distinct overdue {audience === 'office' ? 'office staff' : 'guards'} by days past due — click a band to open the lens</p>
+    <Panel title="How long overdue">
+      <p className={note}>Overdue {people} by days past due. Pick a band to see them.</p>
       {overdue === 0 ? (
-        <p className="py-6 text-center text-sm text-slate-400">No overdue {audience === 'office' ? 'office staff' : 'guards'}.</p>
+        <p className={empty}>No overdue {people}.</p>
       ) : (
         <>
-          <div className="mt-1.5 flex h-12 overflow-hidden rounded-lg border border-slate-200">
-            {bands.map((b) =>
-              b.n === 0 ? null : (
-                <Link
-                  key={b.label}
-                  href={href}
-                  className={cn('flex flex-col items-center justify-center text-white transition-opacity hover:opacity-90', TAP_MD)}
-                  style={{ width: `${pct1(b.n, overdue)}%`, background: b.color }}
-                >
-                  <span className="text-[15px] font-bold tabular-nums">{b.n}</span>
-                  <span className="text-[10px] font-semibold uppercase tracking-wide opacity-90">{b.label}</span>
-                </Link>
-              ),
-            )}
+          <div className="mt-2 flex h-6 overflow-hidden rounded-lg bg-muted" role="img" aria-label={bands.map((b) => `${b.n} at ${b.label}`).join(', ')}>
+            {bands.map((b) => (b.n === 0 ? null : <div key={b.age} className={b.fill} style={{ width: `${pct1(b.n, overdue)}%` }} />))}
           </div>
-          <p className="mt-2.5 text-[11px] text-slate-400">The 90+ band is the priority queue for retro-enforcement hard-lock candidates.</p>
+          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2">
+            {bands.map((b) => (
+              <Link key={b.age} href={refreshersHref({ age: b.age }, audience, filters)} className={cn(TAP_MD, 'inline-flex items-center gap-2 text-sm text-link hover:underline')}>
+                {swatch(b.fill)}
+                {b.label} · <b className="tabular-nums">{b.n}</b>
+              </Link>
+            ))}
+          </div>
         </>
       )}
-    </div>
+    </Panel>
   )
 }
 
-/** Full-width callout: how many overdue certs are driven by a client/site cadence
- *  override (Phase 8), linking the cadence editor. Shown only when at least one
- *  overdue cert is override-driven (the callout is specifically about overrides). */
+/** Full-width callout: how many overdue certifications follow a client or site schedule, linking the schedule editor. Shown only when at least one does. */
 export function CadenceSourceCallout({ overrideOverdue, totalOverdueRows }: { overrideOverdue: number; totalOverdueRows: number }) {
   if (totalOverdueRows === 0 || overrideOverdue === 0) return null
   return (
-    <div className="mt-3.5 flex items-center gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3">
-      <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-indigo-200 bg-white text-indigo-600" aria-hidden>
-        <RotateCw className="h-4 w-4" />
-      </span>
-      <p className="text-[13px] text-slate-600">
-        <b className="text-slate-900">{overrideOverdue} of {totalOverdueRows}</b> overdue certs are driven by a{' '}
-        <b className="text-slate-900">client / site cadence override</b> (Phase 8), not the module default.
+    <Panel as="div" className="flex flex-wrap items-center gap-3">
+      <RotateCw className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <p className="min-w-0 flex-1 break-words text-sm">
+        <b>{overrideOverdue} of {totalOverdueRows}</b> overdue certifications follow a client or site schedule, not the module&apos;s own.
       </p>
-      <Link href="/dashboard/admin/training" className={cn('ml-auto whitespace-nowrap text-[12.5px] font-bold text-indigo-700 hover:underline', TAP_MD, 'inline-flex items-center md:inline')}>
-        Manage cadences →
+      <Link href="/dashboard/admin/training" className={cn(TAP_MD, 'inline-flex items-center text-sm font-medium text-link hover:underline md:inline')}>
+        Manage schedules
       </Link>
-    </div>
+    </Panel>
   )
 }
 
-/** Bullet rate cell (AAA): threshold-banded fill + a fixed 90% SLA target marker +
+/** Bullet rate cell (AAA): threshold-banded fill + a fixed target marker +
  *  the exact % as tabular text — never hover-only. */
 export function RateBulletCell({ rate }: { rate: number }) {
-  const band = rateBand(rate)
   return (
     <div className="flex items-center justify-end gap-2">
-      <span className="relative h-2 w-24 overflow-hidden rounded-full bg-slate-100">
-        <span className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${Math.min(100, rate)}%`, background: BAND_FILL[band] }} />
-        {/* 90% SLA target marker */}
-        <span className="absolute inset-y-0 w-0.5 bg-slate-900/40" style={{ left: '90%' }} aria-hidden />
+      <span className="relative h-2 w-24 overflow-hidden rounded-full bg-muted">
+        <span className={cn('absolute inset-y-0 left-0 rounded-full', BAND_FILL[rateBand(rate)])} style={{ width: `${Math.min(100, rate)}%` }} />
+        <span className="absolute inset-y-0 w-0.5 bg-foreground/40" style={{ left: `${RECERT_SLA_TARGET}%` }} aria-hidden="true" />
       </span>
       <span className="w-12 text-right font-bold tabular-nums">{rate.toFixed(1)}%</span>
     </div>
@@ -154,78 +128,79 @@ export function RateBulletCell({ rate }: { rate: number }) {
 
 /** Compliance rate over time (snapshot-forward). Single series + a scope selector
  *  rendered by the parent. connectNulls=false → honest gaps for sparse history.
- *  "History begins at launch" because past rate is unreconstructable (spec §B1). */
+ *  "History begins at launch" because past rate is unreconstructable (spec §B1).
+ *  `points` null = the read did not load. */
 export function ComplianceTrendCard({
   points,
   scopeControl,
   launchNote,
 }: {
-  points: TrendPoint[]
+  points: TrendPoint[] | null
   scopeControl: ReactNode
   launchNote: string
 }) {
   // Date-only label anchored to noon-UTC → same calendar day in either zone (lint:tz-safe).
-  const rows = points.map((p) => ({
+  const rows = (points ?? []).map((p) => ({
     label: new Date(p.day + 'T12:00:00Z').toLocaleDateString('en-PH', { month: 'short', day: 'numeric', timeZone: 'Asia/Manila' }),
     rate: p.rate,
   }))
-  const latest = points.length ? points[points.length - 1].rate : null
+  const latest = points?.length ? points[points.length - 1].rate : null
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-4">
-      <div className="mb-1 flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h3 className="text-sm font-semibold">Compliance rate over time</h3>
-          <p className="text-[11.5px] text-slate-400">
-            {latest == null ? 'No snapshots yet' : `Latest ${latest.toFixed(1)}%`} · {launchNote}
-          </p>
-        </div>
-        {scopeControl}
-      </div>
-      <div
-        role="img"
-        aria-label={
-          points.length
-            ? `Compliance rate trend across ${points.length} day(s), latest ${latest?.toFixed(1)}%`
-            : 'Compliance rate trend — no snapshots recorded yet'
-        }
-      >
-        <HealthLineChart
-          rows={rows}
-          xKey="label"
-          height={200}
-          connectNulls={false}
-          series={[{ dataKey: 'rate', label: 'Compliance rate %', color: 'hsl(var(--chart-1))' }]}
-        />
-      </div>
-      <p className="mt-2 text-[11px] text-slate-400">
-        Rate is snapshotted forward daily — it cannot be reconstructed for dates before launch.
-      </p>
-    </div>
+    <Panel title="Compliance rate over time" actions={scopeControl}>
+      {!points ? (
+        <LoadFailedAlert what="the compliance history" />
+      ) : (
+        <>
+          <p className={cn(note, 'mb-2')}>{latest == null ? 'No snapshots yet' : `Latest ${latest.toFixed(1)}%`} · {launchNote}</p>
+          <div
+            role="img"
+            aria-label={
+              points.length
+                ? `Compliance rate trend across ${points.length} day(s), latest ${latest?.toFixed(1)}%`
+                : 'Compliance rate trend — no snapshots recorded yet'
+            }
+          >
+            <HealthLineChart
+              rows={rows}
+              xKey="label"
+              height={200}
+              connectNulls={false}
+              series={[{ dataKey: 'rate', label: 'Compliance rate %', color: 'hsl(var(--chart-1))' }]}
+            />
+          </div>
+          <p className={cn(note, 'mt-2')}>The rate is recorded once a day, so there is none for days before recording began.</p>
+        </>
+      )}
+    </Panel>
   )
 }
 
-/** Recert activity per month (event-derived, retroactive). Stacked bars by source.
- *  Works day 1 over existing completed_at timestamps (spec §B2). */
-export function ThroughputCard({ rows, allAudiences = false }: { rows: ThroughputBarRow[]; allAudiences?: boolean }) {
-  const total = rows.reduce((s, r) => s + r.initial + r.retake + r.recert, 0)
+/** Completed training per month (event-derived, retroactive), stacked by source. Always every audience and every client: the read takes neither.
+ *  `rows` null = the read did not load. */
+export function ThroughputCard({ rows }: { rows: ThroughputBarRow[] | null }) {
+  const total = (rows ?? []).reduce((s, r) => s + r.initial + r.retake + r.recert, 0)
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-4">
-      <h3 className="text-sm font-semibold">Recert activity per month</h3>
-      <p className="mb-1 text-[11.5px] text-slate-400">{allAudiences ? 'All audiences · ' : ''}Completed module cycles by type · {total} in range</p>
-      <div role="img" aria-label={`Monthly recert activity across ${rows.length} month(s), ${total} completions total`}>
-        <HealthBarChart
-          rows={rows as unknown as Record<string, string | number>[]}
-          xKey="label"
-          height={220}
-          stacked
-          series={[
-            { dataKey: 'initial', label: 'Initial', color: 'hsl(var(--chart-1))' },
-            { dataKey: 'retake', label: 'Retake', color: 'hsl(var(--chart-2))' },
-            { dataKey: 'recert', label: 'Recert', color: 'hsl(var(--chart-3))' },
-          ]}
-        />
-      </div>
-      <p className="mt-2 text-[11px] text-slate-400">Initial = first pass · Retake = exam re-sit · Recert = recurring refresher.</p>
-    </div>
+    <Panel title="Completed training per month">
+      {!rows ? (
+        <LoadFailedAlert what="the monthly activity" />
+      ) : (
+        <>
+          <p className={cn(note, 'mb-2')}>Everyone, all clients · {total} in the last 12 months</p>
+          <div role="img" aria-label={`Completed training across ${rows.length} month(s), ${total} completions total`}>
+            <HealthBarChart
+              rows={rows as unknown as Record<string, string | number>[]}
+              xKey="label"
+              height={220}
+              stacked
+              series={[
+                { dataKey: 'initial', label: 'First time', color: 'hsl(var(--chart-1))' },
+                { dataKey: 'retake', label: 'Retake', color: 'hsl(var(--chart-2))' },
+                { dataKey: 'recert', label: 'Refresher', color: 'hsl(var(--chart-3))' },
+              ]}
+            />
+          </div>
+        </>
+      )}
+    </Panel>
   )
 }

@@ -21,7 +21,7 @@ function makeGuardRow(overrides: Partial<DmcGuardRow> & { guardId: string }): Dm
 
 // Helper to build a minimal DmcAggregate
 function makeAggregate(guards: DmcGuardRow[]): DmcAggregate {
-  return { guards, beyond: [], dailyTotals: {} }
+  return { guards, beyond: [], dailyTotals: {}, recordedShifts: {} }
 }
 
 describe('computeDrift', () => {

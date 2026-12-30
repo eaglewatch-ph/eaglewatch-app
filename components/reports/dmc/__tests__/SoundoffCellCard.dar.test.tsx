@@ -7,6 +7,12 @@ vi.mock('@/app/dashboard/reports/guard/soundoff/actions', () => ({
   editGuardSoundoffWithReason: vi.fn(), createGuardSoundoffAsSA: vi.fn(), deleteGuardSoundoffSilent: vi.fn(),
 }))
 
+const loadDtrCellDarPost = vi.fn()
+vi.mock('@/lib/dmc/soundoff-summary-action', () => ({
+  loadDtrCellSoundoffs: vi.fn(),
+  loadDtrCellDarPost: (...a: unknown[]) => loadDtrCellDarPost(...a),
+}))
+
 import SoundoffCellCard, { type SoundoffSummary } from '../SoundoffCellCard'
 
 const so = (id: string, type: 'start' | 'end'): SoundoffSummary => ({
@@ -45,5 +51,34 @@ describe('SoundoffCellCard at a DAR-owned date', () => {
   it('a hand-edited cell off the DAR still offers "Delete entry"', () => {
     renderIt()
     expect(screen.getByRole('button', { name: 'Delete entry' })).toBeInTheDocument()
+  })
+})
+
+// Failure caught: a day whose hours come from the daily report reading as two missing sound-offs, with a
+// button that creates a sound-off the DAR would override.
+describe('SoundoffCellCard at a DAR-owned day with no sound-off', () => {
+  const NONE = { startSoundoff: null, endSoundoff: null, timeIn: '2026-10-02T22:00:00Z', timeOut: '2026-10-03T10:00:00Z', hours: 12 }
+
+  it('shows the DAR times, with no missing flags, tabs or create button', () => {
+    renderIt({ ...NONE, darOwned: true })
+    expect(screen.getByText('From the daily report (DAR)')).toBeInTheDocument()
+    expect(screen.getByText(/6:00.?AM/i)).toBeInTheDocument()
+    expect(screen.getByText(/6:00.?PM/i)).toBeInTheDocument()
+    expect(screen.queryByText(/Missing (start|end) sound-off/)).toBeNull()
+    expect(screen.queryByRole('button', { name: /Start of Duty|End of Duty/ })).toBeNull()
+  })
+
+  // Failure caught: a DAR line the viewer cannot read showing "Post —", as if no post had been entered.
+  it('says the post is not available when no DAR line can be read', async () => {
+    loadDtrCellDarPost.mockResolvedValue({ ok: true, data: { post: null, filed: false } })
+    renderIt({ ...NONE, darOwned: true, surface: 'supervisor-dmc', soundoffIds: { start: null, end: null, dayOff: null } })
+    expect(await screen.findByText('Not available')).toBeInTheDocument()
+  })
+
+  it('off the DAR the same day still shows both', () => {
+    renderIt({ ...NONE, darOwned: false })
+    expect(screen.getByText(/Missing start sound-off/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Create Start of Duty/ })).toBeInTheDocument()
+    expect(screen.queryByText('From the daily report (DAR)')).toBeNull()
   })
 })

@@ -151,6 +151,8 @@ export default async function CronHealthPage({
       .select('payload')
       .eq('type', 'cron.health_alert')
       .eq('status', 'unread')
+      // Daily reminders are never escalated; left in, they would crowd the escalated rows out of the limit.
+      .is('payload->>reminder', null)
       .limit(200)
       .then(({ data }: { data: OpenAlertRow[] | null }) => data ?? [])
       .catch((e: unknown) => {

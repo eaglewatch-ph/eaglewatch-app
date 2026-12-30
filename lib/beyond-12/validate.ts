@@ -1,5 +1,5 @@
-// Client-side mirror of the database checks (beyond12__missing_final and beyond12__inconsistent in
-// supabase/migrations/20261205100100_beyond_12_supervisor_rpcs.sql), so the form can block "Save as Final" and say which field is
+// Client-side mirror of the database checks (beyond12__missing_final in supabase/migrations/20270317110000_beyond_12_final_without_recall.sql,
+// beyond12__inconsistent in 20261205100100_beyond_12_supervisor_rpcs.sql), so the form can block "Save as Final" and say which field is
 // wrong BEFORE it submits or queues. validate.test.ts reads the migration and fails if the required-at-Final lists or the span caps drift.
 // Pure and client-safe.
 
@@ -8,12 +8,11 @@ import type { Beyond12Report } from './types'
 
 /** Required at Final for both report types (field names are the database's). */
 export const FINAL_REQUIRED_COMMON = ['guard_id', 'incident_date', 'post_assigned'] as const
-/** Required at Final for a Beyond 12 report. */
+/** The fields about the replacement guard. None filled and a reason given = no guard was recalled, and none of them is required. */
+export const RECALL_FIELDS = ['recalled_guard_id', 'recalled_at', 'recalled_time_in_at', 'recalled_duty_end_at'] as const
+/** Required at Final for a Beyond 12 report (RECALL_FIELDS unless no guard was recalled). */
 export const FINAL_REQUIRED_BEYOND_12 = [
-  'recalled_guard_id',
-  'recalled_at',
-  'recalled_time_in_at',
-  'recalled_duty_end_at',
+  ...RECALL_FIELDS,
   'regular_end_at',
   'time_out_at',
   'shift',
@@ -38,16 +37,29 @@ const blank = (v: string | null | undefined): boolean => (v ?? '').trim() === ''
 /** SQL `ORDER BY ... COLLATE "C"`: plain code-unit order, which is JavaScript's default sort for these ASCII names. */
 const sortedUnique = (fields: string[]): string[] => [...new Set(fields)].sort()
 
+/** A Beyond 12 report on which no replacement guard was called: all four recalled fields blank and the reason given. */
+export function noGuardRecalled(r: Pick<Beyond12Report, 'report_type' | 'reason' | (typeof RECALL_FIELDS)[number]>): boolean {
+  return r.report_type === 'beyond_12_hours' && RECALL_FIELDS.every((f) => !r[f]) && !blank(r.reason)
+}
+
+/**
+ * Does the report SAY nobody was recalled (its text, its page, the form's opening answer)? A Final says it by its blanks and reason. An
+ * Initial's blanks may simply be still to follow, so it says it only when the supervisor answered No.
+ */
+export function saysNoGuardRecalled(
+  r: Pick<Beyond12Report, 'stage' | 'no_guard_recalled' | 'report_type' | 'reason' | (typeof RECALL_FIELDS)[number]>,
+): boolean {
+  if (r.stage === 'final') return noGuardRecalled(r)
+  return r.report_type === 'beyond_12_hours' && r.no_guard_recalled && RECALL_FIELDS.every((f) => !r[f])
+}
+
 function requiredAtFinal(r: Beyond12Report): string[] {
   const v: string[] = []
   if (!r.guard_id) v.push('guard_id')
   if (!r.incident_date) v.push('incident_date')
   if (blank(r.post_assigned)) v.push('post_assigned')
   if (r.report_type === 'beyond_12_hours') {
-    if (!r.recalled_guard_id) v.push('recalled_guard_id')
-    if (!r.recalled_at) v.push('recalled_at')
-    if (!r.recalled_time_in_at) v.push('recalled_time_in_at')
-    if (!r.recalled_duty_end_at) v.push('recalled_duty_end_at')
+    if (!noGuardRecalled(r)) v.push(...RECALL_FIELDS.filter((f) => !r[f]))
     if (!r.regular_end_at) v.push('regular_end_at')
     if (!r.time_out_at) v.push('time_out_at')
     if (!r.shift) v.push('shift')

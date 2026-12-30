@@ -208,8 +208,8 @@ const HERO_STATS: Array<{
     key: 'drifted',
     cls: 'text-red-700',
     hint: [
-      'Signed DMCs whose hours no longer match the timekeeping behind them, as of the nightly 4:20 AM check.',
-      'Only signed, non-voided charts are checked at all — an unsigned chart can never appear here, however wrong its numbers are. A chart can be drifted with a zero-hour difference when a shift moved between two days.',
+      'Signed DMCs that no longer match the timekeeping behind them, as of the nightly 4:20 AM check.',
+      'Only signed, non-voided charts are checked at all — an unsigned chart can never appear here, however wrong its numbers are. A chart can be drifted with a zero-hour difference when a shift moved between two days, or from day to night.',
     ],
   },
 ]

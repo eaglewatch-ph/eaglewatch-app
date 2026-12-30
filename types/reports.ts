@@ -533,6 +533,8 @@ export interface Beyond12Hours {
   unmanned_from_at: string | null
   hazard_pay: boolean | null
   reported_by_name: string | null
+  /** "No guard was recalled" was answered (20270321100000); only ever true with all four recalled fields null. */
+  no_guard_recalled: boolean
   finalized_at: string | null
   finalized_by: string | null
   deployment_ack_at: string | null

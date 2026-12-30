@@ -4,6 +4,8 @@
 // Expiring Files admin page. No 'use client'.
 import Link from 'next/link'
 import { loadRefresherDueRows } from '@/lib/training/recert-admin'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { StatePill } from '@/app/dashboard/admin/training/refreshers/refresher-lens-config'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
@@ -39,7 +41,13 @@ export default async function RecertExpiryView({
   employeeId?: string
   audience?: TrainingAudience
 }) {
-  const allRows = await loadRefresherDueRows({ detachmentId: detachmentId ?? null, audience })
+  // A failed read is said here, so it does not take the whole Expiring Files page down.
+  const allRows = await loadRefresherDueRows({ detachmentId: detachmentId ?? null, audience }).catch((error: unknown) => {
+    if (isNextRedirect(error)) throw error
+    console.error('[expiring-training] the certifications did not load', { error })
+    return null
+  })
+  if (!allRows) return <LoadFailedAlert what="the expiring training" />
   // The loader has no per-employee option, so the cross-tab guard filter is
   // applied to the rows it returns — no extra query.
   const scoped = employeeId ? allRows.filter((r) => r.employeeId === employeeId) : allRows

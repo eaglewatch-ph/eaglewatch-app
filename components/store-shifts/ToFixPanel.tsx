@@ -19,7 +19,7 @@ import BackfillWindowsDialog, {
 } from '@/components/reports/BackfillWindowsDialog'
 import DqFixButton from '@/components/reports/dq-fix/DqFixButton'
 import AskSasButton from '@/components/store-shifts/AskSasButton'
-import { distinctStores, partitionAskSaTargets } from '@/lib/store-shifts/backfill-dialog-model'
+import { distinctStores, partitionAskSaTargets, startNotes } from '@/lib/store-shifts/backfill-dialog-model'
 import { EVIDENCE_LOOKBACK_DAYS } from '@/lib/store-shifts/dq-evidence'
 import { dqFixKey } from '@/lib/store-shifts/dq-fix-suggest'
 import { SOME_MIN_STARTS } from '@/lib/store-shifts/evidence-strength'
@@ -34,12 +34,12 @@ import { cn } from '@/lib/utils'
 
 /** Rows a step shows before "Show all". Print shows every row. */
 const ROWS_SHOWN = 5
-/** Under this share of sound-offs at the suggested start, the match is flagged. */
+/** Under this share of sound-offs fitting the suggested start, the match is flagged. */
 const LOW_MATCH_PCT = 75
 
 const STEP_TEXT: Record<ToFixStep, { title: string; hint: string }> = {
   ready: { title: 'Ready to fill', hint: 'The sound-offs agree on these times. Look them over, then fill them together.' },
-  check: { title: 'Check the times', hint: 'There are few sound-offs, or their times vary. Check each store before saving.' },
+  check: { title: 'Check the times', hint: 'The sound-offs are few or do not settle the times. Check each store before saving.' },
   ask: { title: 'Ask the SA', hint: 'At least one shift has no sound-offs to go on. Ask the SA for its hours.' },
   missing: { title: 'No saved shift times', hint: 'An authorized post has no saved shift times.' },
   other: { title: 'Other problems', hint: 'Fix these one store at a time.' },
@@ -153,15 +153,21 @@ export default function ToFixPanel({
     const times = sg[item.shift]
     const noSoundoffs = evidence?.starts === 0
     const pct = evidence?.startShare == null ? null : Math.round(evidence.startShare * 100)
-    const count = evidence && evidence.starts < SOME_MIN_STARTS ? ` (${evidence.starts} sound-off${evidence.starts === 1 ? '' : 's'})` : ''
+    // The match % is of the sound-offs that carry a sign-in time, so a thin count is of those.
+    const timed = evidence?.timedStarts ?? evidence?.starts ?? 0
+    const noun = evidence?.timedStarts == null ? 'sound-off' : 'sign-in time'
+    const count = evidence && timed < SOME_MIN_STARTS ? ` (${timed} ${noun}${timed === 1 ? '' : 's'})` : ''
+    const notes = evidence && !noSoundoffs ? startNotes(evidence).join(' · ') : ''
     return (
       <div key={item.shift} className="flex flex-wrap items-center gap-2 text-sm">
         {!dayOnly && <span className="font-medium md:w-12">{item.shift === 'day' ? 'Day' : 'Night'}</span>}
         {noSoundoffs ? (
           <span className="text-muted-foreground md:w-48">{sg.asked?.[item.shift] ? 'Asked this week' : `No sound-offs in ${EVIDENCE_LOOKBACK_DAYS} days`}</span>
+        ) : !times ? (
+          <span className="text-muted-foreground md:w-48">No sign-in times</span>
         ) : (
           <>
-            {times && <span className="tabular-nums md:w-24">{times.start}–{times.end}</span>}
+            <span className="tabular-nums md:w-24">{times.start}–{times.end}</span>
             {pct != null && (
               <span className="md:w-48">
                 {pct < LOW_MATCH_PCT
@@ -172,6 +178,7 @@ export default function ToFixPanel({
           </>
         )}
         {fixButton(item, noSoundoffs ? 'Ask' : 'Set times')}
+        {notes && <span className="basis-full text-muted-foreground">{notes}</span>}
       </div>
     )
   }

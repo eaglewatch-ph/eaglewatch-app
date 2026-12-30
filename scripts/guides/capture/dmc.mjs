@@ -1,5 +1,5 @@
 // scripts/guides/capture/dmc.mjs — figures for section "dmc" (needs world/dmc.mjs and world/dar.mjs seeded).
-// dmc-pivot.png     the legend above the grid, with the grid's first rows scrolled to the cells worth looking at.
+// dmc-pivot.png     the grid's toolbar (search, "?" legend button) and first rows, scrolled to the cells worth looking at.
 // dmc-cell-card.png a cell's detail card (Start tab: photo, submitter, GPS, verified, buttons) over the pivot.
 // Harborview only (?det=): with no ?det= the supervisor's three sites stack in one grid.
 
@@ -13,7 +13,7 @@ export async function capture(h) {
   const page = await newPage(browser, GUIDE_SUPERVISOR.email, PHONE)
   try {
     await go(page, `/dashboard/supervisors-portal/dmc?det=${DETACHMENTS.harborview.id}`)
-    const legend = page.getByText('Legend:')
+    const legend = page.getByRole('button', { name: 'What the colours mean' })
     await legend.waitFor()
     // Scroll the grid sideways so the framed columns sit beside the sticky name column.
     await page.evaluate((col) => {
@@ -23,7 +23,7 @@ export async function capture(h) {
       const th = table.querySelectorAll('thead th')[1 + col]
       if (box && th) box.scrollLeft = th.offsetLeft - 200
     }, k)
-    await scrollUnderHeader(page, legend.locator('xpath=..'), 70)
+    await scrollUnderHeader(page, legend, 70)
     await blur(page)
     await shot(page, OUT.portal, 'dmc-pivot')
 

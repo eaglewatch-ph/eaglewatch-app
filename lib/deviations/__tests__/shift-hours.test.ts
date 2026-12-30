@@ -55,9 +55,10 @@ describe('storeShiftHours — the breakdown', () => {
     expect(h.nsGap).toEqual({ noRecordHrs: 0, shortHrs: 0, noEndReportHrs: 0, extraHrs: 0 })
     expect([h.dsAuthHrs, h.dsTempHrs, h.dsActualHrs]).toEqual([24, 24, 24])
     expect(h.dsGap.extraHrs - h.dsGap.shortHrs - h.dsGap.noRecordHrs).toBe(h.dsActualHrs - (h.dsAuthHrs + h.dsTempHrs))
-    expect(h.hasOpenShift).toBe(true)
+    expect([h.dsPending, h.nsPending]).toEqual([false, true])
     // A store with neither authorization nor duty on that shift is not waiting for anything.
-    expect(storeShiftHours([], [], countedDates('2026-09-15', '2026-09-15'), all, lastNight, []).hasOpenShift).toBe(false)
+    const idle = storeShiftHours([], [], countedDates('2026-09-15', '2026-09-15'), all, lastNight, [])
+    expect([idle.dsPending, idle.nsPending]).toEqual([false, false])
   })
 })
 

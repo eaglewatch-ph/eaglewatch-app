@@ -17,7 +17,7 @@ import Link from 'next/link'
 import { ArrowRightLeft, CalendarPlus, History } from 'lucide-react'
 import type { GuardRow } from './types'
 import { rosterRowActions, type RosterRowActionKey } from './row-actions'
-import { TAP_ALWAYS } from '@/lib/ui/tap-target'
+import { TAP_ALWAYS, TAP_MD } from '@/lib/ui/tap-target'
 import { useCanFileMovements } from './movement-access'
 
 const ICON = {
@@ -51,9 +51,9 @@ export default function GuardRowActions({
   onFileMovement: (g: GuardRow) => void
   onFileRequest: (g: GuardRow) => void
   /** Table rows pass true: smaller buttons with the "File " prefix dropped
-   *  ("Movement" / "Request") so BOTH fit on one line inside the fixed Action
-   *  column and every table's rows stay the same compact height. The card
-   *  view keeps the full-size labeled buttons (phone tap targets). */
+   *  ("Movement" / "Request") so ALL fit on one line inside the fixed Action
+   *  column and the rows stay 48px on desktop. The card view keeps the
+   *  full-size labeled buttons (phone tap targets). */
   compact?: boolean
 }) {
   // The roster-wide movement right (admin without Deployment edit) hides the action everywhere.
@@ -62,13 +62,12 @@ export default function GuardRowActions({
   if (items.length === 0) return <span className="text-gray-300">—</span>
 
   const code = g.guardCode || g.fullName
-  // Both variants hit the full 44px tap floor (TAP_ALWAYS) — compact only
-  // shrinks the horizontal padding/label so 2-3 actions still fit on one
-  // line in the Action column; the row is free to grow taller for it.
-  const sizeCls = compact ? 'px-1.5 py-0.5 text-[11px]' : 'px-2.5 py-1 text-xs'
-  const buttonCls = `inline-flex items-center gap-1 rounded-md border bg-white font-medium whitespace-nowrap ${sizeCls} ${TAP_ALWAYS}`
+  // Table (compact): 44px below md, 28px from md up so the row stays short.
+  // Card: 44px at every width.
+  const sizeCls = compact ? `px-1.5 py-0.5 text-[11px] md:h-7 ${TAP_MD}` : `px-2.5 py-1 text-xs ${TAP_ALWAYS}`
+  const buttonCls = `inline-flex items-center gap-1 rounded-md border bg-white font-medium whitespace-nowrap ${sizeCls}`
   return (
-    <div className={`flex flex-wrap items-center ${compact ? 'gap-1' : 'gap-1.5'}`}>
+    <div className={`flex items-center ${compact ? 'flex-nowrap gap-1' : 'flex-wrap gap-1.5'}`}>
       {items.map((item) => {
         const Icon = ICON[item.key]
         // Compact table rows shorten labels so all buttons fit on one line;

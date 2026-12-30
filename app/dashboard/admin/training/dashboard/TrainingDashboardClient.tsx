@@ -12,7 +12,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { Users, Clock, Award, TrendingUp, AlertTriangle, Loader2 } from 'lucide-react'
-import { toast } from 'sonner'
 import BulkSelectToggle from '@/components/admin/queue-page/BulkSelectToggle'
 import { BulkSelectionProvider, useBulkSelection } from '@/components/admin/queue-page/BulkSelectionContext'
 import PaginationFooter from '@/components/admin/queue-page/PaginationFooter'
@@ -49,8 +48,8 @@ import {
   trainingColumnsFor,
   trainingRowId,
   trainingSortOptions,
-  type NudgeState,
 } from './training-dashboard-config'
+import { useRowNudge } from './row-nudge'
 import { nudgeTrainingSupervisor, bulkNudgeTrainingSupervisors } from './nudge-actions'
 import { exportTrainingDashboardRows } from './export-actions'
 import TrainingEmptyState from './TrainingEmptyState'
@@ -201,12 +200,19 @@ export default function TrainingDashboardClient(props: Props) {
   const { readParams, writeParams, hrefWith } = useUrlParams()
   // The detachment filter is the one real navigation: it re-runs the loader, so it shows as working.
   const [pending, startTransition] = useTransition()
-  const [nudged, setNudged] = useState<Record<string, NudgeState>>({})
+  const { nudged, onNudge } = useRowNudge('training-dashboard:nudge', nudgeTrainingSupervisor)
   const [bulkMode, setBulkMode] = useState(false)
   // `?row=` (the employee profile's "View module checklist") opens that row on arrival: read once, never written back.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set(sp.getAll('row')))
   /** The address the page was opened with; while it stands, the linked row's section shows the page holding it. Null once the person pages. */
   const [arrival, setArrival] = useState<string | null>(() => sp.toString())
+  /** The last page turn made with a section's own pager, and the address it produced. Only that turn may move the window; Back/Forward forgets it. */
+  const [turned, setTurned] = useState<{ id: string; at: string } | null>(null)
+  useEffect(() => {
+    const forget = () => setTurned(null)
+    window.addEventListener('popstate', forget)
+    return () => window.removeEventListener('popstate', forget)
+  }, [])
   /** Complete, folded or open by the person's own click; `q` ties the choice to the search it was made under. */
   const [fold, setFold] = useState<{ q: string; open: boolean } | null>(null)
   const searchReset = useRef<(() => void) | null>(null)
@@ -306,21 +312,6 @@ export default function TrainingDashboardClient(props: Props) {
   // Nudges chase a guard through their supervisors: office records have none, and a view-only admin is refused by the server (edit axis).
   const canNudge = props.isAdminSurface && !office && Boolean(props.canEdit)
 
-  const onNudge = useCallback(async (employeeId: string) => {
-    const settle = (state: NudgeState) => setNudged((s) => ({ ...s, [employeeId]: state }))
-    settle('sending')
-    try {
-      const r = await nudgeTrainingSupervisor(employeeId)
-      settle(r.ok ? 'done' : 'error')
-      if (!r.ok) toast.error(r.error)
-    } catch (e) {
-      if (isNextRedirect(e)) return
-      addBreadcrumbLazy('action.rejected', 'training-dashboard:nudge')
-      settle('error')
-      toast.error(actionFailureText(e, maybeDoneText('Nudge', 'sent')))
-    }
-  }, [])
-
   const bulkActions = canNudge ? [{
     label: 'Nudge supervisors',
     tone: 'primary' as const,
@@ -350,6 +341,7 @@ export default function TrainingDashboardClient(props: Props) {
     const moduleTitle = moduleId ? (props.modules.find((m) => m.id === moduleId)?.title ?? null) : null
     return {
       guardCount: employeeIds.length,
+      scopeKey: `${moduleId ?? ''}|${trackId ?? ''}|${[...employeeIds].sort().join(',')}`,
       run: () => bulkNudgeTrainingSupervisors(employeeIds, { kind: 'onboarding' as const, moduleTitle }),
     }
   }, [canNudge, moduleId, trackId, filteredRows, props.modules])
@@ -383,7 +375,10 @@ export default function TrainingDashboardClient(props: Props) {
     // Page 1 drops `complete_page`, which would otherwise fold the section under the person's thumb.
     if (id === 'complete') setFold({ q, open: true })
     const key = `${id}_page`
-    writeParams((p) => { if (n <= 1) p.delete(key); else p.set(key, String(n)) }, { push: true, shallow: true })
+    writeParams((p) => {
+      if (n <= 1) p.delete(key); else p.set(key, String(n))
+      setTurned({ id, at: p.toString() })
+    }, { push: true, shallow: true })
   }
 
   const listShown = !props.loadFailed && !props.noRequiredCurriculum
@@ -501,6 +496,7 @@ export default function TrainingDashboardClient(props: Props) {
                         rowPadClass="py-3"
                         tableMinWidth={office ? '1200px' : '1400px'}
                         page={page}
+                        holdScreen={!(turned?.id === t.id && turned.at === sp.toString())}
                         cardDetails={{ open: (r) => expanded.has(trainingRowId(r)), onToggle: (r) => onToggle(trainingRowId(r)) }}
                         expandedRow={(r) => (expanded.has(trainingRowId(r)) ? <div id={modulesId(r)}><TrainingModuleChecklist row={r} /></div> : null)}
                         emptyState={filtersActive

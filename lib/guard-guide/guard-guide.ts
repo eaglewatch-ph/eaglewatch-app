@@ -1494,7 +1494,7 @@ export const SECTIONS = [
     blocks: [
       {
         type: "text",
-        text: "Send the INITIAL report as soon as a duty will run past 12 hours. Write \"To follow\" for anything not yet known. Send the FINAL report once the recalled guard has timed in and the outgoing guard has timed out. Send the text and file it in EagleWatch.",
+        text: "Send the INITIAL report as soon as a duty will run past 12 hours. Write \"To follow\" for anything not yet known. Send the FINAL report once the recalled guard has timed in and the outgoing guard has timed out. If no guard was recalled, choose \"No guard was recalled\" in the form and give the reason the guard stayed longer. Send the text and file it in EagleWatch.",
       },
       {
         type: "rules",

@@ -10,7 +10,7 @@ vi.mock('../RosterSections', () => ({
   OutSection: () => null,
   OnLeaveSection: () => null,
 }))
-vi.mock('../ManpowerMatrix', () => ({ default: () => null }))
+vi.mock('../ManpowerSummaryStrip', () => ({ default: () => null }))
 vi.mock('../RosterRealtime', () => ({ default: () => null }))
 vi.mock('../DetachmentBubblePicker', () => ({ default: () => null }))
 vi.mock('@/app/dashboard/admin/deployment/guard-movement/forms/RequestBackToDutyForm', () => ({ default: () => null }))

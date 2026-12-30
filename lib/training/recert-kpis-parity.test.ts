@@ -17,7 +17,7 @@ vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: () => ({ from: () => ({ select: () => ({ eq: () => ({ eq: () => Promise.resolve({ data: [] }) }) }) }) }),
 }))
 vi.mock('@/lib/training/retro-admin', () => ({ getRetroEnforcementImpact: async () => ({ lockedGuards: [] }) }))
-vi.mock('@/lib/training/settings', () => ({ getRefresherDueSoonDays: async () => state.s.dueSoonDays }))
+vi.mock('@/lib/training/settings', () => ({ getRefresherDueSoonDaysStrict: async () => state.s.dueSoonDays }))
 // Real cadence resolution over the scenario's override rows (the REAL buildCadenceContext, unlike recert-admin.test.ts).
 vi.mock('@/lib/training/cadence-context', async (orig) => {
   const actual: any = await orig()

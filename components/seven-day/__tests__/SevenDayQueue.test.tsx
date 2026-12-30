@@ -241,6 +241,8 @@ describe('the forms block bad input before the server', () => {
     const dlg = await form()
     pick(dlg, 'Client request')
     const boxes = within(within(dlg).getByRole('group', { name: 'Which days?' })).getAllByRole('checkbox')
+    // One site: the header names it once, the boxes do not repeat it.
+    for (const box of boxes) expect(box).not.toHaveAccessibleName(/Store One/)
     fireEvent.click(boxes[0])
     fireEvent.click(boxes[1])
     expect(within(dlg).getByRole('button', { name: 'Send' })).toBeDisabled()
@@ -418,6 +420,10 @@ describe('what is sent is what the person saw', () => {
     renderQueue({ rights: ADMIN, ownList: false, caseRequested: true, linkedGroup: group([own, other]), saSites: ['det1'], filters: { ...FILTERS, sa: 'sa1' } })
     click('Give a reason')
     let dlg = await form()
+    // Days at two sites: each box says which, or one cannot tell what the unticked day is.
+    expect(dayBoxes(dlg)).toHaveLength(2)
+    expect(dayBoxes(dlg)[0]).toHaveAccessibleName(/Day 7.*, Store One$/)
+    expect(dayBoxes(dlg)[1]).toHaveAccessibleName(/Day 8.*, Store Two$/)
     pick(dlg, 'Client request')
     send(dlg)
     await waitFor(() => expect(sent()).toEqual([{ ids: ['a'], versions: [3], preset: 'client_request', text: '' }]))

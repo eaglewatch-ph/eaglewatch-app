@@ -47,4 +47,6 @@ export type DmcAggregate = {
   guards: DmcGuardRow[]
   beyond: BeyondTwelveCase[]
   dailyTotals: Record<string, number>  // work_date -> Σ rendered that day
+  /** guardId -> date -> the shift on the duty rows themselves (no profile fill), null = a row there has none. For the drift check; not printed. */
+  recordedShifts: Record<string, Record<string, DmcShift | null>>
 }

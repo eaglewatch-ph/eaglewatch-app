@@ -59,6 +59,8 @@ export type ResponsiveTableProps<TRow> = {
   className?: string
   /** The page these rows belong to; when it changes, the list goes back to its start. */
   page?: number
+  /** The page changed for a reason other than this list's own pager: the list's box still goes back to its start, but the window does not move. */
+  holdScreen?: boolean
 }
 
 // An EmptyState brings its own vertical padding (py-12): the box around it must not add a second one (#3059). Any other empty state keeps the box padding.
@@ -257,7 +259,7 @@ function CardList<TRow>(props: ResponsiveTableProps<TRow>) {
 }
 
 export default function ResponsiveTable<TRow>(props: ResponsiveTableProps<TRow>) {
-  const { view, className, page } = props
+  const { view, className, page, holdScreen } = props
   const wrapRef = useRef<HTMLDivElement>(null)
   const scrollerRef = useRef<HTMLDivElement>(null)
   const shownPage = useRef(page)
@@ -266,11 +268,11 @@ export default function ResponsiveTable<TRow>(props: ResponsiveTableProps<TRow>)
     shownPage.current = page
     if (scrollerRef.current) scrollerRef.current.scrollTop = 0
     const el = wrapRef.current
-    if (!el) return
+    if (!el || holdScreen) return
     const margin = parseFloat(getComputedStyle(el).scrollMarginTop) || 0
     // A top that is already on screen stays put.
     if (el.getBoundingClientRect().top < margin) el.scrollIntoView?.({ block: 'start' })
-  }, [page])
+  }, [page, holdScreen])
   const wrapClass = page === undefined ? className : cn('scroll-mt-20', className)
   const table = <DataTable {...props} scrollerRef={scrollerRef} />
   return (

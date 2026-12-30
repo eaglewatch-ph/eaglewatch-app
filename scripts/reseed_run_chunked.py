@@ -54,10 +54,14 @@ as a WARNING line naming only the code). KEEP BOTH when editing this runner for 
 
 After the last chunk the rows the run held back are saved as JSON beside the round's report (`--report-dir`, default the sheet's folder;
 `<report>-held-back.json`, `-dryrun` for a dry run; it carries names), and gen_ship_report.py lists them from that file and refuses without
-it (#503). A save that does not work is printed and never stops the import. The list belongs to this run and this sheet: an --apply does not start
+it (#503). The same file carries the run's dedup result (the survivor count after the codeless shadow drop, the same-name merges, the
+namesake groups kept apart with their held-back rows): they depend on the employees read, which the generator does not make, so it takes them
+from here and refuses a file without them (#527). A save that does not work is printed and never stops the import. The list belongs to
+this run and this sheet: an --apply does not start
 when it could not remove the earlier apply list, and deletes that list once the run is open, before the first chunk (a run that does not open sent
 nothing, so the list stays). No list is saved when the file on disk is no longer the one the rows were read from (`digest`). KEEP the check, the
-deletion, both sheet_digest reads and the write_held_back call when editing this runner for a new round.
+deletion, both sheet_digest reads, `survivor_count` (taken right after drop_codeless_shadow_rows) and the write_held_back call with its
+dedup arguments when editing this runner for a new round.
 
 Since 20270216100100 an --apply does not start while the previous import run is unfinished or not ok: the database refuses, and the runner
 stops before any chunk with a message naming that run. After checking it, `--accept-run N` (apply only) names that run and the apply goes on.
@@ -526,6 +530,7 @@ def main() -> int:
     # the codeless-unmatched guard below: this drops shadows that DO name-match, that
     # one drops codeless rows that DON'T.
     shadow_codeless = r.drop_codeless_shadow_rows(rows)
+    survivor_count = len(rows)  # the ship report's "After dedup" (#527): before the codeless-unmatched and name/code drops below
 
     # SAFETY GUARD (advisor-flagged): a CODELESS row that does not EXACTLY name-match
     # an existing employee would be INSERTed by the RPC — but the exact match is only
@@ -767,7 +772,8 @@ def main() -> int:
 
         # The ship report is written later, by gen_ship_report.py, and only this run knows what it held back (#503): names in the file, never here.
         try:
-            saved = write_held_back(report_file, r.XLSX_PATH, digest, args.apply, name_code_conflicts)
+            saved = write_held_back(report_file, r.XLSX_PATH, digest, args.apply, name_code_conflicts,
+                                    survivor_count, merged_same_name, kept_namesakes)
             print(f"\nheld-back rows saved ({len(name_code_conflicts)}): {saved}")
         except Exception as e:  # noqa: BLE001 - the chunks are already sent: report it, never stop the import; only our own words or the type are printed
             why = str(e) if isinstance(e, SheetChanged) else type(e).__name__

@@ -1,4 +1,4 @@
-// The 7th-Day Approvals list (issue #393): the merge of the two clients' reads, and the loader that pages through them.
+// The 7th-Day Approvals list (issue #393): the merge of the two clients' reads, and the loaders that take a whole list in one call.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const m = vi.hoisted(() => ({ rpc: vi.fn(), evidence: vi.fn() }))
@@ -10,7 +10,7 @@ vi.mock('@/lib/supabase/server', () => ({
 }))
 
 import { mergeApprovals, type ApprovalClientRead } from '../approvals'
-import { APPROVALS_MAX_PAGES, loadSevenDayApprovals, loadSevenDayOpen } from '../load'
+import { loadSevenDayApprovals, loadSevenDayOpen } from '../load'
 import type { SevenDayAdvance, SevenDayClientKind, SevenDayGroup, SevenDayStatus } from '../types'
 
 const group = (guard: string, clientKind: SevenDayClientKind, days: { date: string; status?: SevenDayStatus; filedAt?: string }[]): SevenDayGroup => ({
@@ -62,9 +62,13 @@ describe('mergeApprovals', () => {
   })
 })
 
-const page = (groups: SevenDayGroup[], total: number) => ({
-  data: { groups, total_groups: total, advance_total: 0, advance: [], counts: { by_status: {}, overdue: 0, advance_for_approval: 0 } }, error: null,
+const page = (groups: SevenDayGroup[], total: number, open: SevenDayAdvance[] = []) => ({
+  data: { groups, total_groups: total, advance_total: open.length, advance: open, counts: { by_status: {}, overdue: 0, advance_for_approval: 0 } }, error: null,
 })
+/** The database side of McDonalds (the other client has nothing): as many of `waiting` as the call asks for, with the count of all. */
+const serve = (waiting: SevenDayGroup[], open: SevenDayAdvance[] = []) => m.rpc.mockImplementation(async (_fn: string, args: { p_client_kind: string; p_offset: number; p_limit: number }) => (
+  args.p_client_kind === 'mcdonalds' ? page(waiting.slice(args.p_offset, args.p_offset + args.p_limit), waiting.length, open) : page([], 0)))
+const groups = (n: number, status?: SevenDayStatus) => Array.from({ length: n }, (_, i) => group(`g-${i}`, 'mcdonalds', [{ date: '2026-10-07', status }]))
 
 describe('loadSevenDayApprovals', () => {
   beforeEach(() => {
@@ -105,105 +109,46 @@ describe('loadSevenDayApprovals', () => {
     expect(await loadSevenDayApprovals()).toEqual({ error: expect.any(String) })
   })
 
-  /** The database side of one client: `waiting` in its order, and what happens to it right after the first page was read. */
-  const serve = (waiting: SevenDayGroup[], afterFirstRead: () => void = () => {}) => {
-    let changed = false
-    m.rpc.mockImplementation(async (_fn: string, args: { p_client_kind: string; p_offset: number; p_limit: number }) => {
-      if (args.p_client_kind !== 'mcdonalds') return page([], 0)
-      const answer = page(waiting.slice(args.p_offset, args.p_offset + args.p_limit), waiting.length)
-      if (!changed) { changed = true; afterFirstRead() }
-      return answer
-    })
-  }
-  const groups = (n: number) => Array.from({ length: n }, (_, i) => group(`g-${i}`, 'mcdonalds', [{ date: '2026-10-07' }]))
   const load = async () => {
     const r = await loadSevenDayApprovals()
     if ('error' in r) throw new Error('unexpected load error')
-    return { ...r.data, guards: r.data.rows.map((x) => x.group.guard_id) }
+    return r.data
   }
 
-  // Reading only the first page would silently hide every case past the 100th.
-  it('reads every page of a client', async () => {
+  // Asking for 100 would hide every case past the 100th, and reading page by page brings back the slow loop.
+  it('takes a list of more than 100 cases whole, in one call per client', async () => {
     serve(groups(250))
     const list = await load()
-    expect(new Set(list.guards).size).toBe(250)
+    expect(list.rows).toHaveLength(250)
     expect(list.truncated).toBe(false)
+    expect(m.rpc.mock.calls.map(([, args]) => [args.p_client_kind, args.p_limit])).toEqual([['mcdonalds', 1000], ['planet-sports', 1000]])
   })
 
-  // Another approver decides between two page reads: later cases move up, and the one that crosses the page edge is in neither page.
-  it.each<[string, (w: SevenDayGroup[]) => void]>([
-    ['a case left the list', (w) => { w.shift() }],
-    ['only the latest day of a case was decided, so it moved to the end (same total)', (w) => { w.push(w.shift()!) }],
-    ['one case left while another arrived (same total)', (w) => { w.shift(); w.push(group('g-new', 'mcdonalds', [{ date: '2026-10-07' }])) }],
-    ['a case left while one from a later page moved up (same page edge)', (w) => { w.shift(); w.unshift(w.pop()!) }],
-    ['two cases swapped pages (same total, same page edge)', (w) => { const last = w.pop()!; w.push(w.shift()!); w.unshift(last) }],
-    ['one case left, one moved up and an older one arrived (same total, same page edge, same case count)', (w) => {
-      w.shift()
-      const up = w.splice(99, 1)[0]
-      w.unshift(up)
-      w.push(group('g-new', 'mcdonalds', [{ date: '2026-10-07' }]))
-    }],
-  ])('reads the client again when %s', async (_name, change) => {
-    const waiting = groups(130)
-    serve(waiting, () => change(waiting))
-    const list = await load()
-    expect([...list.guards].sort()).toEqual(waiting.map((g) => g.guard_id).sort())
-    expect(list.truncated).toBe(false)
-  })
-
-  // A list that keeps changing must end as "may be cut", not loop or pass for complete.
-  it('says the list may be cut when it changes on every try', async () => {
-    const waiting = groups(130)
-    m.rpc.mockImplementation(async (_fn: string, args: { p_client_kind: string; p_offset: number; p_limit: number }) => {
-      if (args.p_client_kind !== 'mcdonalds') return page([], 0)
-      waiting.push(waiting.shift()!)
-      return page(waiting.slice(args.p_offset, args.p_offset + args.p_limit), waiting.length)
-    })
-    expect((await load()).truncated).toBe(true)
-  })
-
-  // The same case can hop over the page edge in both passes: they agree with each other, but a case is listed twice and one is missing.
-  it('does not accept two equal passes that list a case twice', async () => {
-    const waiting = groups(101)
-    m.rpc.mockImplementation(async (_fn: string, args: { p_client_kind: string; p_offset: number }) => {
-      if (args.p_client_kind !== 'mcdonalds') return page([], 0)
-      return page(args.p_offset === 0 ? waiting.slice(0, 100) : [waiting[99]], 101)
-    })
-    expect((await load()).truncated).toBe(true)
-  })
-
-  // One page is one database read: reading it twice would only slow the usual case down.
-  it('reads a client with a single page once', async () => {
-    serve(groups(100))
-    expect((await load()).truncated).toBe(false)
-    expect(m.rpc).toHaveBeenCalledTimes(2)
-  })
-
-  // An unbounded loop would time the page out; a silent stop would show a cut list as the whole one.
-  it('stops at the page cap and says the list is cut', async () => {
+  // A cut list shown as the whole one: the cases left out would wait unseen.
+  it('says the list is cut when there are more cases than one call returns', async () => {
     serve(groups(1_200))
     expect(await load()).toMatchObject({ truncated: true, totalGroups: 1_200 })
-    expect(m.rpc.mock.calls.length).toBeLessThanOrEqual(2 * APPROVALS_MAX_PAGES + 1)
   })
 })
 
 describe('loadSevenDayOpen', () => {
   beforeEach(() => { m.rpc.mockReset() })
 
-  // A case listed twice is ticked and sent twice; a returned advance request left out is never resubmitted.
-  it('holds each case once over two pages and keeps every open advance request', async () => {
-    const waiting = Array.from({ length: 101 }, (_, i) => group(`g-${i}`, 'mcdonalds', [{ date: '2026-10-07', status: 'pending_sa' }]))
-    m.rpc.mockImplementation(async (_fn: string, args: { p_offset: number }) => ({
-      data: {
-        ...page(args.p_offset === 0 ? waiting.slice(0, 100) : [waiting[99]], 101).data,
-        advance_total: 1, advance: [advance('returned', '2026-10-09', 'returned')],
-      },
-      error: null,
-    }))
+  // Asking for 100 would hide every case past the 100th; a returned advance request left out is never resubmitted.
+  it('takes a list of more than 100 cases whole, in one call, with every open advance request', async () => {
+    serve(groups(250, 'pending_sa'), [advance('returned', '2026-10-09', 'returned')])
     const r = await loadSevenDayOpen({ clientKind: 'mcdonalds' })
     if ('error' in r) throw new Error('unexpected load error')
-    expect(r.data.groups.map((g) => g.guard_id)).toEqual(waiting.slice(0, 100).map((g) => g.guard_id))
-    expect(r.data).toMatchObject({ truncated: true, advanceTotal: 1, advance: [{ id: 'returned' }] })
-    expect(m.rpc).toHaveBeenCalledWith('seven_day_page', expect.objectContaining({ p_status: ['pending_sa', 'returned'] }))
+    expect(r.data.groups).toHaveLength(250)
+    expect(r.data).toMatchObject({ truncated: false, advanceTotal: 1, advance: [{ id: 'returned' }] })
+    expect(m.rpc).toHaveBeenCalledTimes(1)
+    expect(m.rpc).toHaveBeenCalledWith('seven_day_page', expect.objectContaining({ p_status: ['pending_sa', 'returned'], p_limit: 1000 }))
+  })
+
+  // A cut list shown as the whole one reads as "nothing else to file".
+  it('says the list is cut when there are more cases than one call returns', async () => {
+    serve(groups(1_200, 'pending_sa'))
+    const r = await loadSevenDayOpen({ clientKind: 'mcdonalds' })
+    expect(r).toMatchObject({ ok: true, data: { truncated: true } })
   })
 })

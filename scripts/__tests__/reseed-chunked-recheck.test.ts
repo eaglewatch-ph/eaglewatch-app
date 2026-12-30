@@ -708,7 +708,8 @@ describe('the rows the run held back reach the ship report (#503)', () => {
     'import hashlib, importlib.util, json, re, runpy, sys, types',
     'from collections import Counter',
     'sys.modules["openpyxl"] = types.SimpleNamespace(load_workbook=None)',
-    'gen, scripts, sheet, note = sys.argv[1:5]',
+    'gen, scripts, sheet, note, sheet_rows = sys.argv[1:6]',
+    'sheet_rows = json.loads(sheet_rows)',
     'sys.path.insert(0, scripts)',
     'src = open(gen, encoding="utf-8").read()',
     'counts = {k: int(v) for k, v in re.findall(r\'"(\\w+)": (\\d+)\', re.search(r"_apply_resolver = \\{(.*?)\\}", src, re.S).group(1))}',
@@ -727,8 +728,9 @@ describe('the rows the run held back reach the ship report (#503)', () => {
     '            m.http_get_all = lambda url, key, path: []',
     '            m.DetachmentResolver = lambda dets: types.SimpleNamespace(matched_exact=counts["exact"], matched_strip=counts["strip"], matched_alias=counts["alias"],',
     '                matched_redirect=counts["redirect"], none_or_blank=counts["none"], unmatched=Counter(marker=counts["unmatched"]))',
-    '            m.load_rows = lambda resolver: []',
-    '            m.dedupe = lambda rows: ([], [], [], [])',
+    '            m.load_rows = lambda resolver: sheet_rows or []',
+    '            if sheet_rows is None:',
+    '                m.dedupe = lambda rows: ([], [], [], [])',
     '        spec.loader.exec_module = exec_module',
     '    return spec',
     'importlib.util.spec_from_file_location = stubbed_spec',
@@ -737,6 +739,15 @@ describe('the rows the run held back reach the ship report (#503)', () => {
   ].join('\n')
   const day = /^CAPTURED_FOR = "([0-9-]+)"/m.exec(readFileSync(GEN, 'utf8'))![1]
   const held = () => [A(), row('80000', TAVOLO, ['90000'], 5), row('70000', 'Tavolo, Quenti', ['90000'], 6)]
+  // Runs the generator and returns what it refused with ('' when it wrote the report). With `sheetRows` it parses those rows and runs the real dedup.
+  const generate = (sheet: string, note: string, sheetRows: Array<Record<string, unknown>> | null = null): string => {
+    try {
+      execFileSync(PYTHON, ['-c', GEN_DRIVER, GEN, SCRIPTS, sheet, note, JSON.stringify(sheetRows)], { encoding: 'utf8', stdio: 'pipe' })
+      return ''
+    } catch (e) {
+      return (e as { stderr: string }).stderr
+    }
+  }
 
   it('the run saves them beside the report, the generator lists them, and refuses a missing, dry-run or other-sheet list', () => {
     const dir = mkdtempSync(join(tmpdir(), 'reseed-held-'))
@@ -751,30 +762,21 @@ describe('the rows the run held back reach the ship report (#503)', () => {
       writeFileSync(note, '<p>synthetic note</p>')
       const importRun = (apply: boolean) =>
         run(held(), [[emp('90000', TAVOLO)]], apply, 1, [], [], false, 0, [], [], false, day, { sheet, today: day })
-      const generate = (): string => {
-        try {
-          execFileSync(PYTHON, ['-c', GEN_DRIVER, GEN, SCRIPTS, sheet, note], { encoding: 'utf8', stdio: 'pipe' })
-          return ''
-        } catch (e) {
-          return (e as { stderr: string }).stderr
-        }
-      }
-
       // bug caught: a report that says "None" because nothing told it what the run held back
-      expect(generate()).toContain('REFUSED: the list of rows the apply held back is missing')
+      expect(generate(sheet, note)).toContain('REFUSED: the list of rows the apply held back is missing')
       const dry = importRun(false)
       expect(existsSync(list)).toBe(false)
       expect(JSON.parse(readFileSync(dryList, 'utf8'))).toMatchObject({ sheet: `${day}-guards.xlsx`, applied: false })
       expect(dry.out).toContain(dryList)
-      expect(generate()).toContain('is missing')
+      expect(generate(sheet, note)).toContain('is missing')
       copyFileSync(dryList, list) // a renamed dry-run list is still a dry run
-      expect(generate()).toContain('REFUSED: the list of rows the apply held back is from a dry run')
+      expect(generate(sheet, note)).toContain('REFUSED: the list of rows the apply held back is from a dry run')
       expect(existsSync(report)).toBe(false)
 
       const applied = importRun(true)
       expect(applied.out).toContain(list)
       expect(applied.out).not.toContain('Tavolo')
-      expect(generate()).toBe('')
+      expect(generate(sheet, note)).toBe('')
       const html = readFileSync(report, 'utf8')
       expect(html).toContain('2 row(s) held back: rows of the sheet name the same previous code')
       expect(html).toContain('<td>80000</td><td>Tavolo, Quenti V.</td>')
@@ -786,10 +788,77 @@ describe('the rows the run held back reach the ship report (#503)', () => {
       // bug caught: another export of the same day reported with this run's rows
       rmSync(report)
       writeFileSync(sheet, 'another export of the same day')
-      expect(generate()).toContain('REFUSED: the list of rows the apply held back was saved for another sheet')
+      expect(generate(sheet, note)).toContain('REFUSED: the list of rows the apply held back was saved for another sheet')
       writeFileSync(list, '{"sheet": ')
-      expect(generate()).toContain('REFUSED: cannot read the list of rows the apply held back')
+      expect(generate(sheet, note)).toContain('REFUSED: cannot read the list of rows the apply held back')
       expect(existsSync(report)).toBe(false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  // bug caught (#527): the generator re-ran the dedup with no DB read, so namesakes the apply kept apart were reported as merged, with 0 kept apart,
+  // 0 held back and an empty namesake section
+  it('reports the dedup the apply ran: namesakes kept apart and held back, not merged; the figures add up', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reseed-held-'))
+    try {
+      const sheet = join(dir, `${day}-guards.xlsx`)
+      const note = join(dir, 'note.html')
+      const stem = `${day}-guard-roster-reseed-deliverable`
+      writeFileSync(sheet, 'synthetic sheet bytes')
+      writeFileSync(note, '<p>synthetic note</p>')
+      // two namesakes (the DB says two employees; 20002 is only an OLD code of one) and one real reapplicant
+      const rows = [
+        row('10001', TAVOLO, [], 11),
+        { ...row('20002', TAVOLO, [], 12), contact_number: '09000000001' },
+        row('40004', SHEET, [], 13),
+        row('50005', SHEET, [], 14),
+      ]
+      run(rows, [[]], true, 10, [
+        { id: 'e1', full_name: TAVOLO, guard_code: '10001' },
+        { id: 'e2', full_name: TAVOLO, guard_code: '30003', previous_guard_codes: ['20002'] },
+        { id: 'e3', full_name: SHEET, guard_code: '40004' },
+      ], [], false, 0, [], [], true, day, { sheet, today: day })
+      // bug caught: whole sheet rows (other personal fields) saved beside the report
+      expect(readFileSync(join(dir, `${stem}-held-back.json`), 'utf8')).not.toContain('09000000001')
+      expect(generate(sheet, note, rows)).toBe('')
+      const html = readFileSync(join(dir, `${stem}.html`), 'utf8')
+      const figure = (label: string) => new RegExp(`${label.replace(/[()]/g, '\\$&')}</div><div class="val">(\\d+)<`).exec(html)?.[1]
+      // 4 raw = 2 after dedup + 0 skipped + 1 merged + 1 held back
+      expect({
+        raw: figure('Raw rows in xls'),
+        afterDedup: figure('After dedup'),
+        skipped: figure('Skipped (same code, diff names)'),
+        merged: figure('Merged (same name, diff codes)'),
+        keptApart: figure('Kept apart (namesakes)'),
+        heldBack: figure('Held back (same name, see reason)'),
+      }).toEqual({ raw: '4', afterDedup: '2', skipped: '0', merged: '1', keptApart: '1', heldBack: '1' })
+      expect(html).toContain(`<tr><td>${TAVOLO}</td><td>10001, 20002</td><td>2</td><td>20002 (would match by name only)</td></tr>`)
+      expect(html).toContain(`<tr><td>50005</td><td>40004</td><td>${SHEET}</td></tr>`)
+      expect(html).not.toContain(`<td>10001</td><td>${TAVOLO}</td></tr>`)
+      expect(html).not.toContain(`<td>20002</td><td>10001</td>`)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  // bug caught: a list saved by the earlier runner (no dedup result) read as "nothing kept apart, nothing held back, nothing merged"
+  it('refuses a saved list that has no dedup result, or a broken one, and writes no report', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reseed-held-'))
+    try {
+      const sheet = join(dir, `${day}-guards.xlsx`)
+      const note = join(dir, 'note.html')
+      const stem = `${day}-guard-roster-reseed-deliverable`
+      const list = join(dir, `${stem}-held-back.json`)
+      writeFileSync(sheet, 'synthetic sheet bytes')
+      writeFileSync(note, '<p>synthetic note</p>')
+      run(held(), [[emp('90000', TAVOLO)]], true, 1, [], [], false, 0, [], [], false, day, { sheet, today: day })
+      const { dedup, ...earlierShape } = JSON.parse(readFileSync(list, 'utf8'))
+      writeFileSync(list, JSON.stringify(earlierShape))
+      expect(generate(sheet, note)).toContain('REFUSED: the list of rows the apply held back has no dedup result')
+      writeFileSync(list, JSON.stringify({ ...earlierShape, dedup: { ...dedup, namesakes: [{ name: TAVOLO }] } }))
+      expect(generate(sheet, note)).toContain('REFUSED: cannot read the list of rows the apply held back')
+      expect(existsSync(join(dir, `${stem}.html`))).toBe(false)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

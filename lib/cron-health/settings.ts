@@ -3,16 +3,22 @@
 
 export const DEFAULT_STALE_HOURS = 30
 export const DEFAULT_FAIL_STREAK = 2
-/** Upper bound for a stale window (hours). Weekly jobs default to 192h (8 days)
- *  so this must sit well above that; 400 ≈ 16 days of headroom. */
-export const MAX_STALE_HOURS = 400
+/** Upper bound for a stale window (hours). Monthly jobs default to 774h (31 days
+ *  + 30h) so this must sit above that; 800 ≈ 33 days. */
+export const MAX_STALE_HOURS = 800
+/** The upper bound was 400h before the monthly jobs got their 774h default. */
+const OLD_MAX_STALE_HOURS = 400
 
-/** Coerce a raw app_settings value to a stale window in hours (1–400). The
- *  fallback is the cron's registry default (cadence-aware), not the global. */
+/** Coerce a raw app_settings value to a stale window in hours (1–800). The
+ *  fallback is the cron's registry default (cadence-aware), not the global.
+ *  A job whose default is above 400h also gets the fallback for any value
+ *  <= 400: that is a leftover of the old default/limit (a saved row, or a
+ *  settings form left open) and can only raise false "overdue" alerts. */
 export function parseStaleHours(raw: string | null | undefined, fallback: number = DEFAULT_STALE_HOURS): number {
   const n = Number(raw)
   if (!Number.isFinite(n)) return fallback
   const r = Math.round(n)
+  if (fallback > OLD_MAX_STALE_HOURS && r <= OLD_MAX_STALE_HOURS) return fallback
   return r >= 1 && r <= MAX_STALE_HOURS ? r : fallback
 }
 

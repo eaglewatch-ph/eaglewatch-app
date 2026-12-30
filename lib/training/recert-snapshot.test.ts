@@ -1,20 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { snapshotRecertCompliance, loadComplianceTrend } from './recert-snapshot'
+import { snapshotRecertCompliance, loadComplianceTrend, loadRecertThroughput } from './recert-snapshot'
 import { loadRecertAnalytics } from './recert-admin'
 import { buildRecertAnalytics } from './recert-analytics'
 import type { ComplianceSnapshotRow } from './recert-trend'
 
-const db = vi.hoisted(() => ({ rows: [] as ComplianceSnapshotRow[], conflicts: [] as string[], filters: [] as [string, unknown][] }))
+const db = vi.hoisted(() => ({ rows: [] as ComplianceSnapshotRow[], conflicts: [] as string[], filters: [] as [string, unknown][], failed: null as null | object }))
 vi.mock('./recert-admin', () => ({ loadRecertAnalytics: vi.fn() }))
 vi.mock('@/lib/supabase/admin', () => ({
-  createAdminClient: () => ({ from: () => {
+  createAdminClient: () => ({ rpc: async () => db.failed ?? { data: [], error: null, status: 200 }, from: () => {
     const filters: [string, unknown][] = []
     const query = {
       select: () => query,
       eq: (key: string, value: unknown) => { filters.push([key, value]); db.filters.push([key, value]); return query },
       is: (key: string, value: unknown) => query.eq(key, value),
       gte: () => query, lte: () => query, order: () => query,
-      then: (resolve: (v: unknown) => unknown) => Promise.resolve({
+      then: (resolve: (v: unknown) => unknown) => Promise.resolve(db.failed ?? {
         data: db.rows.filter((r) => filters.every(([key, value]) => r[key as keyof ComplianceSnapshotRow] === value)), error: null,
       }).then(resolve),
       upsert: async (rows: ComplianceSnapshotRow[], opts: { onConflict: string }) => {
@@ -33,7 +33,7 @@ vi.mock('@/lib/supabase/admin', () => ({
 
 beforeEach(() => {
   vi.clearAllMocks()
-  db.rows = []; db.conflicts = []; db.filters = []
+  db.rows = []; db.conflicts = []; db.filters = []; db.failed = null
   vi.mocked(loadRecertAnalytics).mockImplementation(async ({ audience } = {}) => ({
     ...buildRecertAnalytics([], 0),
     kpis: { totalGuards: 10, compliant: audience === 'office' ? 3 : 8, dueSoon: 0, overdue: 2, rate: 80, modulesTracked: 1 },
@@ -66,11 +66,25 @@ describe('loadComplianceTrend', () => {
     const points = await loadComplianceTrend({ audience, scope: 'global', fromDay: '2026-09-01', toDay: '2026-09-30' })
     expect(db.filters).toContainEqual(['audience', audience ?? 'guards'])
     expect(points).toHaveLength(1)
-    expect(points[0].compliant).toBe(audience === 'office' ? 3 : 8)
+    expect(points?.[0].compliant).toBe(audience === 'office' ? 3 : 8)
   })
   it('returns a genuine empty series before the first office snapshot', async () => {
     await snapshotRecertCompliance(now)
     db.rows = db.rows.filter((r) => r.audience === 'guards')
     expect(await loadComplianceTrend({ audience: 'office', scope: 'global', fromDay: '2026-09-01', toDay: '2026-09-30' })).toEqual([])
+  })
+})
+
+// Catches a failed read drawing as an empty chart ("No snapshots yet", "0 in range").
+describe('a read that does not load', () => {
+  it.each([
+    ['a database error', { data: null, error: { code: '42501' }, status: 401 }],
+    ['an unreachable server', { data: null, error: null, status: 0 }],
+  ])('answers null, not an empty series, on %s', async (_label, reply) => {
+    db.failed = reply
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await loadComplianceTrend({ scope: 'global', fromDay: '2026-09-01', toDay: '2026-09-30' })).toBeNull()
+    expect(await loadRecertThroughput({ fromDay: '2026-09-01', toDay: '2026-09-30' })).toBeNull()
+    log.mockRestore()
   })
 })

@@ -11,7 +11,7 @@ real guards' and staff members' names into the repository (#1444).
 
 | Output | Script | Data |
 |---|---|---|
-| `public/guides/supervisors-portal/*.png` (30) and `public/guides/post-inspections/*.png` (13) | `capture-guide-figures.mjs` (one module per section in `capture/`) | `seed-guide-world.mjs` (one module per section in `world/`) |
+| `public/guides/supervisors-portal/*.png` (31) and `public/guides/post-inspections/*.png` (13) | `capture-guide-figures.mjs` (one module per section in `capture/`) | `seed-guide-world.mjs` (one module per section in `world/`) |
 | `public/guides/supervisors-portal/post-setup-*.png` (4) | `capture-post-setup-figures.mjs` | `seed-post-setup-capture.mjs` (Northgate Plaza) |
 | `public/guides/post-inspections/sample-*.pdf` (2) | `capture/inspections-admin.mjs` (the app's own export) | `world/inspections.mjs` |
 | `docs/guides/<date>-*.pdf` (4) | `render-guide-pdfs.mjs` (prints the in-app guide) | the figures above |

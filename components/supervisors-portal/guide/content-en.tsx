@@ -553,8 +553,11 @@ export const EN_SECTIONS: GuideSection[] = [
           DMC exists for the period.
         </p>
         <Fig src="dmc-pivot.png" narrow
-          alt="The DMC pivot grid with its legend"
-          caption="The DMC pivot. This picture shows an older screen: one list per site with the legend above it. The page now lists Day shift and Night shift separately and keeps the legend behind the ? button." />
+          alt="The Day shift section of the DMC grid, with the ? button above it"
+          caption="The DMC pivot, Day shift section. The ? button above the grid opens the key to every color and mark." />
+        <Fig src="dmc-night.png" narrow
+          alt="The Night shift section of the DMC grid"
+          caption="Further down the same site: the Night shift section, with its own Filled NS row." />
         <p>Cell colors and marks (tap the <strong>?</strong> button, &ldquo;What the colours mean&rdquo;):</p>
         <ul className="list-inside list-disc space-y-1 pl-2">
           <li><strong>Amber</strong> — over authorized hours (a duty extension).</li>

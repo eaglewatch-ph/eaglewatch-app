@@ -14,11 +14,16 @@
 // and places the DISPLAYED rows alone in cells: no out-of-scope row is rendered, placed in a cell, or sent to the
 // client — only the computed date reaches the grid. `detachment_id` is deliberately not selected: the work-date rule
 // has no site term, so the other-site rows carry no site at all.
+//
+// A duty closed days late (#651) has its End past the window. Two more reads find it. loadLateClosingEnds is a service-role
+// read of the same kind (same guards, all sites, same columns): its Ends only date and count. loadShownLateEnds then re-reads
+// those ids with the VIEWER's own client and keeps the detachments on screen; only its rows may be shown, never an anchor row.
 
 import { createAdminClient } from '@/lib/supabase/admin'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
-import { LOOKBACK_DAYS } from '@/lib/soundoff/edit-lock'
-import type { DmcAnchorRow } from './soundoffs-by-guard-date'
+import { phtDateOf } from '@/lib/datetime/pht'
+import { LOOKBACK_DAYS, parseMicros } from '@/lib/soundoff/edit-lock'
+import { soundoffFetchWindow, type DmcAnchorRow, type DmcSoundoffLike } from './soundoffs-by-guard-date'
 
 export const ANCHOR_COLUMNS = 'id, guard_id, type, submitted_at'
 
@@ -90,4 +95,77 @@ export async function loadSoundoffAnchorRows(
     ),
   )
   return [...older.flat(), ...loaded]
+}
+
+/** The Ends filed AFTER the fetch window that close a duty the window shows as open. `anchorRows` are
+ *  loadSoundoffAnchorRows's. Looked up only for a guard whose latest loaded start / end row is a Start dated inside the
+ *  period (a later Start is open at the window's edge too, but no cell or count of this period shows it): the first live End
+ *  and first live Start after the window, keeping the End only when it is not past that Start. No query while the window is
+ *  still running at `nowMs` (the request time). Every read throws on error. */
+export async function loadLateClosingEnds(
+  anchorRows: readonly DmcAnchorRow[],
+  periodStart: string,
+  periodEnd: string,
+  nowMs: number,
+): Promise<DmcAnchorRow[]> {
+  const { toTs } = soundoffFetchWindow(periodStart, periodEnd)
+  if (nowMs <= Date.parse(toTs)) return []
+  // Each guard's latest instant, and the Start at it if there is one (a tie with an End still looks ahead).
+  const latest = new Map<string, { us: number; startAt: string | null }>()
+  for (const r of anchorRows) {
+    const us = r.type === 'day_off' ? null : parseMicros(r.submitted_at)
+    if (us === null) continue
+    const startAt = r.type === 'start' ? r.submitted_at : null
+    const seen = latest.get(r.guard_id)
+    if (!seen || us > seen.us) latest.set(r.guard_id, { us, startAt })
+    else if (us === seen.us && startAt) seen.startAt = startAt
+  }
+  const open = [...latest].filter(([, { startAt }]) => {
+    if (!startAt) return false
+    const date = phtDateOf(startAt)
+    return date >= periodStart && date <= periodEnd
+  }).map(([guardId]) => guardId)
+  if (open.length === 0) return []
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const supabase = createAdminClient() as any
+  const ends = await Promise.all(open.map(async (guardId) => {
+    const [end, nextStart] = await Promise.all((['end', 'start'] as const).map(async (type) => {
+      const { data, error } = await supabase
+        .from('guard_soundoffs')
+        .select(ANCHOR_COLUMNS)
+        .eq('guard_id', guardId)
+        .eq('type', type)
+        .is('deleted_at', null)
+        .gt('submitted_at', toTs)
+        .order('submitted_at', { ascending: true })
+        .limit(1)
+      if (error || !Array.isArray(data)) throw new Error('Late sound-off read failed')
+      return data[0] as DmcAnchorRow | undefined
+    }))
+    // An End at the next Start's own instant still closes the earlier one (as countUnfinishedDuties); a later one is that Start's.
+    const closes = end && (!nextStart || parseMicros(end.submitted_at)! <= parseMicros(nextStart.submitted_at)!)
+    return closes ? [end] : []
+  }))
+  return ends.flat()
+}
+
+/** The late Ends a grid may SHOW: read again by id through the viewer's own client (row security applies, as for every
+ *  other displayed sound-off) and kept only at the detachments on screen. Throws on a failed read. */
+export async function loadShownLateEnds(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  viewerClient: any,
+  lateEnds: readonly DmcAnchorRow[],
+  detachmentIds: readonly string[],
+): Promise<(DmcSoundoffLike & { detachment_id: string })[]> {
+  const rows = await selectAllInChunks<DmcSoundoffLike & { detachment_id: string }>(
+    lateEnds.map((r) => r.id),
+    (chunk) =>
+      viewerClient
+        .from('guard_soundoffs')
+        .select('id, guard_id, detachment_id, type, submitted_at')
+        .in('id', chunk)
+        .is('deleted_at', null),
+  )
+  const shown = new Set(detachmentIds)
+  return rows.filter((r) => shown.has(r.detachment_id))
 }

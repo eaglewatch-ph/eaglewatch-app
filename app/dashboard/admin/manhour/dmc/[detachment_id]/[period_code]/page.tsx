@@ -5,7 +5,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { computePreflight } from '@/lib/dmc/preflight'
 import { countUnfinishedDuties, soundoffFetchWindow, type DmcAnchorRow } from '@/lib/dmc/soundoffs-by-guard-date'
-import { loadSoundoffAnchorRows } from '@/lib/dmc/load-soundoff-anchor-rows'
+import { loadLateClosingEnds, loadSoundoffAnchorRows } from '@/lib/dmc/load-soundoff-anchor-rows'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { SingleDmcClient } from './SingleDmcClient'
 import { DmcScanHistory, type DmcScanHistoryRow } from './DmcScanHistory'
@@ -266,7 +266,9 @@ export default async function SingleDmcPage({
 
   // A duty's End, or the guard's next Start, may sit at another detachment: pair across all of them, as the DMC grids do.
   const anchorRows = await loadSoundoffAnchorRows(soundoffs.map((r) => r.guard_id), soundoffWindow)
-  const openSoundoffCount = countUnfinishedDuties(soundoffs, anchorRows, start, end)
+  // A forgotten duty closed days later has its End past the window.
+  const lateEnds = await loadLateClosingEnds(anchorRows, start, end, getRequestNow())
+  const openSoundoffCount = countUnfinishedDuties(soundoffs, [...anchorRows, ...lateEnds], start, end)
 
   const preflight = computePreflight({
     periodClosed: periodStatus === 'closed',

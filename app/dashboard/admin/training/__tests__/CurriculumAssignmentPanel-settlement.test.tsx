@@ -131,9 +131,9 @@ const cases: Case[] = [
     args: { curriculumId: 'c1', moduleId: 'm2', clientId: 'cl1', mode: 'never' },
     preview: { args: { curriculumId: 'c1', clientId: 'cl1', moduleId: 'm2', mode: 'never' }, confirm: 'Stop requiring re-certification' },
     drive: () => {
-      click('+ per-module cadence', 0)
+      click('+ per-module refresher', 0)
       fireEvent.change(screen.getByLabelText('Module'), { target: { value: 'm2' } })
-      fireEvent.change(screen.getByLabelText('Module cadence mode'), { target: { value: 'never' } })
+      fireEvent.change(screen.getByLabelText('Module refresher mode'), { target: { value: 'never' } })
       fireEvent.click(within(screen.getByLabelText('Module').parentElement!).getByRole('button', { name: 'Add' }))
     },
   },
@@ -150,8 +150,8 @@ const cases: Case[] = [
     },
     preview: { args: { curriculumId: 'c1', clientId: 'cl1', mode: 'interval', value: 3, unit: 'months', moduleId: null }, confirm: 'Apply every 3 months' },
     drive: () => {
-      click(/Set one cadence on all 2 targets/)
-      fireEvent.change(screen.getByLabelText('Bulk cadence value'), { target: { value: '3' } })
+      click(/Set one refresher on all 2 targets/)
+      fireEvent.change(screen.getByLabelText('Bulk refresher every'), { target: { value: '3' } })
       click('Apply to all')
     },
   },
@@ -317,9 +317,21 @@ describe('confirm boxes', () => {
   // The bulk numbers come from the first target alone and read as the total for all of them.
   it('the bulk box names the one target its numbers come from', async () => {
     renderPanel()
-    click(/Set one cadence on all 2 targets/)
-    fireEvent.change(screen.getByLabelText('Bulk cadence value'), { target: { value: '3' } })
+    click(/Set one refresher on all 2 targets/)
+    fireEvent.change(screen.getByLabelText('Bulk refresher every'), { target: { value: '3' } })
     click('Apply to all')
     expect(await dialog()).toHaveTextContent('Checked on Acme only')
+  })
+})
+
+describe('a refresher number that cannot be saved', () => {
+  // Save did nothing and said nothing, so the admin believed the refresher was set.
+  it.each(['', '0', '1.5'])('"%s" is said beside the field and nothing is checked or saved', async (typed) => {
+    renderPanel()
+    fireEvent.change(screen.getAllByLabelText('Refresher every')[0], { target: { value: typed } })
+    click('Save', 0)
+    expect(screen.getByText('Enter a whole number of 1 or more')).toBeTruthy()
+    expect(h.previewCadenceImpact).not.toHaveBeenCalled()
+    expect(h.setAssignmentCadence).not.toHaveBeenCalled()
   })
 })

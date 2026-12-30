@@ -3,7 +3,9 @@
 import { useState, useTransition } from 'react'
 import { toast } from 'sonner'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
-import { ShieldAlert, Info } from 'lucide-react'
+import { Info } from 'lucide-react'
+import { Panel } from '@/components/ui/panel'
+import { SegmentedToggle } from '@/components/ui/segmented-toggle'
 import { setTrainingGateMode } from './actions'
 import { noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
 import { actionFailureText } from '@/lib/ui/failure-text'
@@ -82,19 +84,16 @@ export function TrainingGateSettingsCard({
   }
 
   return (
-    <section className="rounded-xl border bg-white p-4 space-y-3">
-      <div className="flex items-center gap-2">
-        <ShieldAlert className="h-4 w-4 text-slate-500" aria-hidden />
-        <h2 className="text-sm font-semibold text-slate-800">Completion gate</h2>
-      </div>
-      <p className="text-xs text-slate-500">
-        Controls whether guards who haven&apos;t finished the default "New Guard Onboarding"
+    <Panel title="Completion gate">
+    <div className="space-y-3">
+      <p className="text-xs text-muted-foreground">
+        Controls whether guards who haven&apos;t finished the default &quot;New Guard Onboarding&quot;
         curriculum are nudged (soft) or blocked (hard). Duty surfaces — sound-off, DTR,
         settings, notifications — are never blocked.
       </p>
 
       {!hasPublishedRequired && (
-        <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-900">
+        <div className="flex items-start gap-2 rounded-lg bg-warning-bg p-2.5 text-xs text-warning-fg">
           <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
           <span>
             No required modules are published yet — the gate is inactive regardless of this
@@ -103,32 +102,19 @@ export function TrainingGateSettingsCard({
         </div>
       )}
 
-      <div role="group" aria-label="Gate mode" className="inline-flex rounded-lg border p-0.5">
-        {MODES.map((m) => (
-          <button
-            key={m.value}
-            type="button"
-            disabled={isSaving}
-            aria-pressed={current === m.value}
-            onClick={() => onSelect(m.value)}
-            className={`min-h-[44px] rounded-md px-4 text-sm font-medium transition ${
-              current === m.value ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-100'
-            } disabled:opacity-50`}
-          >
-            {m.label}
-          </button>
-        ))}
-      </div>
-      <p className="text-xs text-slate-500">{MODES.find((m) => m.value === current)?.hint}</p>
+      <fieldset disabled={isSaving} className="m-0 min-w-0 border-0 p-0">
+        <SegmentedToggle label="Gate mode" options={MODES} value={current} onChange={onSelect} />
+      </fieldset>
+      <p className="text-xs text-muted-foreground">{MODES.find((m) => m.value === current)?.hint}</p>
 
       <div className="grid grid-cols-2 gap-3 text-sm">
-        <div className="rounded-lg bg-slate-50 p-3">
-          <div className="text-2xl font-semibold text-slate-800">{inProcessIncomplete}</div>
-          <div className="text-xs text-slate-500">in-process guards still incomplete</div>
+        <div className="min-w-0 rounded-lg bg-muted p-3">
+          <div className="text-2xl font-semibold">{inProcessIncomplete}</div>
+          <div className="text-xs text-muted-foreground">in-process guards still incomplete</div>
         </div>
-        <div className="rounded-lg bg-slate-50 p-3">
-          <div className="text-2xl font-semibold text-slate-800">{deployedIncomplete}</div>
-          <div className="text-xs text-slate-500">deployed guards incomplete (soft nudge only)</div>
+        <div className="min-w-0 rounded-lg bg-muted p-3">
+          <div className="text-2xl font-semibold">{deployedIncomplete}</div>
+          <div className="text-xs text-muted-foreground">deployed guards incomplete (soft nudge only)</div>
         </div>
       </div>
 
@@ -143,6 +129,7 @@ export function TrainingGateSettingsCard({
         confirmLabel="Turn on hard gate" confirmVariant="destructive" pending={isSaving} pendingLabel="Applying…"
         onConfirm={() => apply('hard')}
       />
-    </section>
+    </div>
+    </Panel>
   )
 }

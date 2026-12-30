@@ -17,6 +17,13 @@ import type { CurriculumAssignmentsView, AssignmentTargetView, CurriculumModuleL
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import ConfirmActionDialog from '@/components/ConfirmActionDialog'
+import { Button } from '@/components/ui/button'
+import { Panel } from '@/components/ui/panel'
+
+const WHOLE_NUMBER = 'Enter a whole number of 1 or more'
+/** The typed refresher interval, or null when it is not a whole number of 1 or more. */
+const wholeNumber = (value: string) => (Number.isInteger(Number(value)) && Number(value) >= 1 ? Number(value) : null)
+const FIELD = 'rounded-md border border-input bg-background px-2 py-1 text-base md:text-xs'
 
 type Result = { ok: boolean; error?: string }
 type PreviewArgs = {
@@ -97,30 +104,26 @@ export function CurriculumAssignmentPanel({ curriculumId, view, clients, shownTo
   }
 
   return (
-    <div className="rounded-xl border bg-white p-4 space-y-3">
-      <div className="flex items-center justify-between">
-        <h2 className="text-sm font-semibold text-slate-700">Assignment</h2>
-        <span className="text-xs text-slate-500">Reaches <span className="font-semibold tabular-nums">{view.reachCount}</span> guard{view.reachCount === 1 ? '' : 's'}</span>
-      </div>
+    <Panel title="Assignment" actions={<span className="text-xs text-muted-foreground">Reaches <span className="font-semibold tabular-nums">{view.reachCount}</span> guard{view.reachCount === 1 ? '' : 's'}</span>}>
+    <div className="space-y-3">
       {!view.hasPublishedRequiredModule && (
-        <p className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800">Guards won&apos;t see this track until you publish a required module.</p>
+        <p className="rounded-md bg-warning-bg px-3 py-2 text-xs text-warning-fg">Guards won&apos;t see this track until you publish a required module.</p>
       )}
-      {err && <p className="text-sm text-red-600">{err}</p>}
+      {err && <p className="text-sm text-danger-fg">{err}</p>}
 
       <div className="space-y-2">
         {view.positions.map((p) => (
-          <div key={`p-${p.position}`} className="rounded-md border bg-amber-50/60 px-2.5 py-1.5">
-            <span className="inline-flex items-center gap-1 text-xs text-amber-800">
+          <div key={`p-${p.position}`} className="flex flex-wrap items-center gap-2 rounded-md border bg-muted px-2.5 py-1.5 text-xs">
+            <span className="min-w-0 break-words">
               Position: {p.position} ({POSITION_SHORT[p.position as keyof typeof POSITION_SHORT] ?? p.position})
-              <span className="text-amber-600">— reaches {p.count} {p.count === 1 ? 'person' : 'people'}</span>
-              <button aria-label={`Remove ${p.position}`} disabled={pending}
-                className={cn('inline-flex items-center justify-center', TAP_ICON_MD)}
-                onClick={() => setRemoval({ name: p.position, kind: 'position', action: () => removeCurriculumAssignment({ curriculumId, position: p.position }) })}><X className="size-3.5" /></button>
+              <span className="text-muted-foreground"> — reaches {p.count} {p.count === 1 ? 'person' : 'people'}</span>
             </span>
+            <Button type="button" variant="ghost" size="icon" aria-label={`Remove ${p.position}`} disabled={pending} className={cn('size-7', TAP_ICON_MD)}
+              onClick={() => setRemoval({ name: p.position, kind: 'position', action: () => removeCurriculumAssignment({ curriculumId, position: p.position }) })}><X aria-hidden="true" className="size-3.5" /></Button>
           </div>
         ))}
         {view.positions.length > 0 && (
-          <p className="text-[11px] text-amber-700/80">Position targets cover the role at ANY detachment and follow each module&apos;s default cadence.</p>
+          <p className="text-xs text-muted-foreground">Position targets cover the role at ANY detachment and follow each module&apos;s default refresher.</p>
         )}
         {view.clients.map((c) => (
           <TargetRow key={`c-${c.id}`} curriculumId={curriculumId} target={c} kind="client" modules={view.modules}
@@ -132,7 +135,7 @@ export function CurriculumAssignmentPanel({ curriculumId, view, clients, shownTo
             pending={pending} commit={commit}
             onRemove={() => setRemoval({ name: d.name, kind: 'detachment', action: () => removeCurriculumAssignment({ curriculumId, detachmentId: d.id }) })} />
         ))}
-        {view.clients.length === 0 && view.detachments.length === 0 && view.positions.length === 0 && <span className="text-xs text-slate-400">No targets yet.</span>}
+        {view.clients.length === 0 && view.detachments.length === 0 && view.positions.length === 0 && <span className="text-xs text-muted-foreground">No targets yet.</span>}
       </div>
 
       {(view.clients.length + view.detachments.length) > 1 && (
@@ -156,11 +159,11 @@ export function CurriculumAssignmentPanel({ curriculumId, view, clients, shownTo
         />
       )}
 
-      <p className="text-[11px] text-slate-400">A track cadence applies to all modules in this track for guards at that client/detachment, overriding each module&apos;s default. A per-module cadence overrides just that module. &ldquo;Never&rdquo; opts the track or module out of recurring re-certification. Leave blank to inherit module defaults.</p>
+      <p className="text-xs text-muted-foreground">A refresher set for a target applies to all modules in this track for guards at that client or detachment, overriding each module&apos;s default. A per-module refresher overrides just that module. &ldquo;Never re-certify&rdquo; turns the recurring refresher off for the track or module. Leave blank to keep the module defaults.</p>
 
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
-          <label className="block text-xs font-medium text-slate-600 mb-1">Add a detachment</label>
+          <label className="mb-1 block text-xs font-medium">Add a detachment</label>
           <DetachmentPicker name="assign_detachment" recentKey="training-assign"
             onChange={(d) => { if (d) commit(() => addCurriculumAssignment({ curriculumId, detachmentId: d.id })) }} />
         </div>
@@ -173,13 +176,13 @@ export function CurriculumAssignmentPanel({ curriculumId, view, clients, shownTo
             (client names reach 55 chars) — the old <select> overflowed the card by 135px
             on desktop and pushed the page into horizontal scroll below 1024px. */}
         <div className="min-w-0">
-          <label htmlFor="assign-client" className="block text-xs font-medium text-slate-600 mb-1">Add a client (covers all its stores)</label>
+          <label htmlFor="assign-client" className="mb-1 block text-xs font-medium">Add a client (covers all its stores)</label>
           <div className="flex gap-2">
             <SearchableSelect id="assign-client" ariaLabel="Add a client" value={clientId} onChange={setClientId}
               placeholder="Select a client…" className="min-w-0 flex-1"
               options={clients.map((c) => ({ value: c.id, label: c.name }))} />
-            <button disabled={!clientId || pending} onClick={() => { commit(() => addCurriculumAssignment({ curriculumId, clientId })); setClientId('') }}
-                    className={cn('shrink-0 rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50', TAP_MD)}>Add</button>
+            <Button type="button" variant="outline" disabled={!clientId || pending} onClick={() => { commit(() => addCurriculumAssignment({ curriculumId, clientId })); setClientId('') }}
+                    className={cn('shrink-0', TAP_MD)}>Add</Button>
           </div>
         </div>
       </div>
@@ -215,6 +218,7 @@ export function CurriculumAssignmentPanel({ curriculumId, view, clients, shownTo
         />
       )}
     </div>
+    </Panel>
   )
 }
 
@@ -225,14 +229,14 @@ function PositionAdder({ assigned, pending, onAdd }: {
   const addable = POSITION_ORDER.filter((p) => !assigned.includes(p))
   return (
     <div className="min-w-0">
-      <label className="block text-xs font-medium text-slate-600 mb-1">Add a position (role at any detachment)</label>
+      <label className="mb-1 block text-xs font-medium">Add a position (role at any detachment)</label>
       <div className="flex gap-2">
-        <select value={position} onChange={(e) => setPosition(e.target.value)} className={cn('min-w-0 flex-1 rounded-md border px-2 py-1.5 text-base md:text-sm', TAP_SELECT_MD)}>
+        <select value={position} onChange={(e) => setPosition(e.target.value)} className={cn('min-w-0 flex-1 rounded-md border border-input bg-background px-2 py-1.5 text-base md:text-sm', TAP_SELECT_MD)}>
           <option value="">Select a position…</option>
           {addable.map((p) => <option key={p} value={p}>{p} ({POSITION_SHORT[p]})</option>)}
         </select>
-        <button disabled={!position || pending} onClick={() => { onAdd(position); setPosition('') }}
-                className={cn('shrink-0 rounded-md bg-amber-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50', TAP_MD)}>Add</button>
+        <Button type="button" variant="outline" disabled={!position || pending} onClick={() => { onAdd(position); setPosition('') }}
+                className={cn('shrink-0', TAP_MD)}>Add</Button>
       </div>
     </div>
   )
@@ -249,14 +253,13 @@ function TargetRow({ curriculumId, target, kind, modules, pending, commit, onRem
   onRemove: () => void
 }) {
   const ids = targetIds(kind, target.id)
-  const wrap = kind === 'client' ? 'border bg-indigo-50/40' : 'border bg-slate-50'
   return (
-    <div className={`rounded-md px-2.5 py-1.5 ${wrap}`}>
-      <span className={`inline-flex items-center gap-1 text-xs ${kind === 'client' ? 'text-indigo-700' : 'text-slate-700'}`}>
-        {kind === 'client' ? `Client: ${target.name}` : target.name}
-        <button aria-label={`Remove ${target.name}`} disabled={pending} onClick={onRemove}
-          className={cn('inline-flex items-center justify-center', TAP_ICON_MD)}><X className="size-3.5" /></button>
-      </span>
+    <div className="rounded-md border bg-muted px-2.5 py-1.5">
+      <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
+        <span className="min-w-0 break-words">{kind === 'client' ? `Client: ${target.name}` : target.name}</span>
+        <Button type="button" variant="ghost" size="icon" aria-label={`Remove ${target.name}`} disabled={pending} onClick={onRemove}
+          className={cn('size-7', TAP_ICON_MD)}><X aria-hidden="true" className="size-3.5" /></Button>
+      </div>
 
       <CadenceEditor
         key={`track-${target.id}-${target.cadence ? target.cadence.mode + (target.cadence.value ?? '') + (target.cadence.unit ?? '') : 'none'}`}
@@ -285,38 +288,42 @@ function CadenceEditor({ cadence, pending, onSave, onClear }: {
   const [mode, setMode] = useState<'interval' | 'never'>(cadence?.mode ?? 'interval')
   const [value, setValue] = useState(cadence?.value?.toString() ?? '')
   const [unit, setUnit] = useState<'months' | 'days'>(cadence?.unit ?? 'months')
+  const [bad, setBad] = useState(false)
 
   const save = () => {
+    setBad(false)
     if (mode === 'never') { onSave('never', null, null); return }
-    const n = parseInt(value, 10)
-    if (!Number.isInteger(n) || n < 1) return
+    const n = wholeNumber(value)
+    if (n === null) { setBad(true); return }
     onSave('interval', n, unit)
   }
 
   return (
-    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
-      <span className="text-slate-400">Track cadence:</span>
-      <select value={mode} onChange={(e) => setMode(e.target.value as 'interval' | 'never')}
-              className={cn('rounded border px-1 py-0.5 text-base md:text-xs', TAP_SELECT_MD)} aria-label="Cadence mode">
-        <option value="interval">Every…</option>
-        <option value="never">Never re-certify</option>
-      </select>
-      {mode === 'interval' && (
-        <>
-          <input type="number" min={1} value={value} onChange={(e) => setValue(e.target.value)}
-                 className={cn('w-14 rounded border px-1.5 py-0.5 text-base md:text-xs', TAP_MD)} aria-label="Cadence value" />
-          <select value={unit} onChange={(e) => setUnit(e.target.value as 'months' | 'days')}
-                  className={cn('rounded border px-1 py-0.5 text-base md:text-xs', TAP_SELECT_MD)} aria-label="Cadence unit">
-            <option value="months">months</option>
-            <option value="days">days</option>
-          </select>
-        </>
-      )}
-      <button disabled={pending} onClick={save}
-              className={cn('rounded bg-slate-700 px-2 py-0.5 text-xs font-medium text-white disabled:opacity-50', TAP_MD)}>Save</button>
-      {cadence && (
-        <button disabled={pending} onClick={onClear} className={cn('text-slate-400 underline', TAP_MD)}>Clear</button>
-      )}
+    <div className="mt-1 space-y-1 text-xs">
+      <span className="block text-muted-foreground">Refresher for this target:</span>
+      <div className="flex flex-wrap items-center gap-2">
+        <select value={mode} onChange={(e) => { setMode(e.target.value as 'interval' | 'never'); setBad(false) }}
+                className={cn(FIELD, TAP_SELECT_MD)} aria-label="Refresher mode">
+          <option value="interval">Every…</option>
+          <option value="never">Never re-certify</option>
+        </select>
+        {mode === 'interval' && (
+          <>
+            <input type="number" min={1} value={value} onChange={(e) => { setValue(e.target.value); setBad(false) }}
+                   className={cn('w-16', FIELD, TAP_MD)} aria-label="Refresher every" aria-invalid={bad} />
+            <select value={unit} onChange={(e) => setUnit(e.target.value as 'months' | 'days')}
+                    className={cn(FIELD, TAP_SELECT_MD)} aria-label="Refresher unit">
+              <option value="months">months</option>
+              <option value="days">days</option>
+            </select>
+          </>
+        )}
+        <Button type="button" variant="outline" size="sm" disabled={pending} onClick={save} className={TAP_MD}>Save</Button>
+        {cadence && (
+          <Button type="button" variant="ghost" size="sm" disabled={pending} onClick={onClear} className={TAP_MD}>Clear</Button>
+        )}
+      </div>
+      {bad && <p role="alert" className="text-xs text-danger-fg">{WHOLE_NUMBER}</p>}
     </div>
   )
 }
@@ -330,34 +337,39 @@ function BulkCadenceBar({ count, pending, onApply }: {
   const [mode, setMode] = useState<'interval' | 'never'>('interval')
   const [value, setValue] = useState('')
   const [unit, setUnit] = useState<'months' | 'days'>('months')
+  const [bad, setBad] = useState(false)
   const apply = () => {
+    setBad(false)
     if (mode === 'never') { onApply('never', null, null); setOpen(false); return }
-    const n = parseInt(value, 10)
-    if (!Number.isInteger(n) || n < 1) return
+    const n = wholeNumber(value)
+    if (n === null) { setBad(true); return }
     onApply('interval', n, unit)
     setOpen(false); setValue('')
   }
   if (!open) {
-    return <button onClick={() => setOpen(true)} className={cn('text-xs text-indigo-600 underline', TAP_MD)}>Set one cadence on all {count} targets…</button>
+    return <Button type="button" variant="link" size="sm" onClick={() => setOpen(true)} className={cn('h-auto px-0 text-xs text-link whitespace-normal', TAP_MD)}>Set one refresher on all {count} targets…</Button>
   }
   return (
-    <div className="rounded-md border bg-slate-50 px-2.5 py-2 flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
-      <span className="text-slate-500">Set all {count} targets to:</span>
-      <select value={mode} onChange={(e) => setMode(e.target.value as 'interval' | 'never')} className={cn('rounded border px-1 py-0.5 text-base md:text-xs', TAP_SELECT_MD)} aria-label="Bulk cadence mode">
-        <option value="interval">Every…</option>
-        <option value="never">Never re-certify</option>
-      </select>
-      {mode === 'interval' && (
-        <>
-          <input type="number" min={1} value={value} onChange={(e) => setValue(e.target.value)} className={cn('w-14 rounded border px-1.5 py-0.5 text-base md:text-xs', TAP_MD)} aria-label="Bulk cadence value" />
-          <select value={unit} onChange={(e) => setUnit(e.target.value as 'months' | 'days')} className={cn('rounded border px-1 py-0.5 text-base md:text-xs', TAP_SELECT_MD)} aria-label="Bulk cadence unit">
-            <option value="months">months</option>
-            <option value="days">days</option>
-          </select>
-        </>
-      )}
-      <button disabled={pending} onClick={apply} className={cn('rounded bg-indigo-600 px-2.5 py-0.5 font-medium text-white disabled:opacity-50', TAP_MD)}>Apply to all</button>
-      <button onClick={() => setOpen(false)} className={cn('text-slate-400 underline', TAP_MD)}>cancel</button>
+    <div className="space-y-1 rounded-md border bg-muted px-2.5 py-2 text-xs">
+      <span className="block text-muted-foreground">Set all {count} targets to:</span>
+      <div className="flex flex-wrap items-center gap-2">
+        <select value={mode} onChange={(e) => { setMode(e.target.value as 'interval' | 'never'); setBad(false) }} className={cn(FIELD, TAP_SELECT_MD)} aria-label="Bulk refresher mode">
+          <option value="interval">Every…</option>
+          <option value="never">Never re-certify</option>
+        </select>
+        {mode === 'interval' && (
+          <>
+            <input type="number" min={1} value={value} onChange={(e) => { setValue(e.target.value); setBad(false) }} className={cn('w-16', FIELD, TAP_MD)} aria-label="Bulk refresher every" aria-invalid={bad} />
+            <select value={unit} onChange={(e) => setUnit(e.target.value as 'months' | 'days')} className={cn(FIELD, TAP_SELECT_MD)} aria-label="Bulk refresher unit">
+              <option value="months">months</option>
+              <option value="days">days</option>
+            </select>
+          </>
+        )}
+        <Button type="button" variant="outline" size="sm" disabled={pending} onClick={apply} className={TAP_MD}>Apply to all</Button>
+        <Button type="button" variant="ghost" size="sm" onClick={() => { setOpen(false); setBad(false) }} className={TAP_MD}>Cancel</Button>
+      </div>
+      {bad && <p role="alert" className="text-xs text-danger-fg">{WHOLE_NUMBER}</p>}
     </div>
   )
 }
@@ -373,17 +385,19 @@ function ModuleCadenceList({ curriculumId, ids, modules, overrides, pending, com
   const [mode, setMode] = useState<'interval' | 'never'>('interval')
   const [value, setValue] = useState('')
   const [unit, setUnit] = useState<'months' | 'days'>('months')
+  const [bad, setBad] = useState(false)
   const overriddenIds = new Set(overrides.map((o) => o.moduleId))
   const addable = modules.filter((m) => !overriddenIds.has(m.id))
 
   const add = () => {
     if (!moduleId) return
+    setBad(false)
     if (mode === 'never') {
       commit(() => setModuleCadence({ curriculumId, moduleId, ...ids, mode: 'never' }),
         { ...ids, moduleId, mode: 'never' })
     } else {
-      const n = parseInt(value, 10)
-      if (!Number.isInteger(n) || n < 1) return
+      const n = wholeNumber(value)
+      if (n === null) { setBad(true); return }
       commit(() => setModuleCadence({ curriculumId, moduleId, ...ids, mode: 'interval', value: n, unit }),
         { ...ids, moduleId, mode: 'interval', value: n, unit })
     }
@@ -391,44 +405,47 @@ function ModuleCadenceList({ curriculumId, ids, modules, overrides, pending, com
   }
 
   return (
-    <div className="mt-1 pl-3 border-l-2 border-slate-200 space-y-1">
+    <div className="mt-1 space-y-1 border-l-2 pl-3 text-xs">
       {overrides.length > 0 && (
         <ul className="space-y-0.5">
           {overrides.map((o) => (
-            <li key={o.moduleId} className="flex items-center gap-1.5 text-[11px] text-slate-500">
-              <span className="font-medium text-slate-600">{o.moduleTitle}:</span>
+            <li key={o.moduleId} className="flex flex-wrap items-center gap-2 text-muted-foreground">
+              <span className="min-w-0 break-words font-medium text-foreground">{o.moduleTitle}:</span>
               <span>{o.mode === 'never' ? 'Never re-certify' : `every ${o.value} ${o.unit}`}</span>
-              <button disabled={pending} className={cn('text-slate-400 underline', TAP_MD)}
-                onClick={() => commit(() => clearModuleCadence({ curriculumId, moduleId: o.moduleId, ...ids }))}>Remove</button>
+              <Button type="button" variant="ghost" size="sm" disabled={pending} className={TAP_MD}
+                onClick={() => commit(() => clearModuleCadence({ curriculumId, moduleId: o.moduleId, ...ids }))}>Remove</Button>
             </li>
           ))}
         </ul>
       )}
       {adding ? (
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
-          <select value={moduleId} onChange={(e) => setModuleId(e.target.value)} className={cn('rounded border px-1 py-0.5 text-base md:text-[11px]', TAP_SELECT_MD)} aria-label="Module">
-            <option value="">Pick a module…</option>
-            {addable.map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}
-          </select>
-          <select value={mode} onChange={(e) => setMode(e.target.value as 'interval' | 'never')} className={cn('rounded border px-1 py-0.5 text-base md:text-[11px]', TAP_SELECT_MD)} aria-label="Module cadence mode">
-            <option value="interval">Every…</option>
-            <option value="never">Never</option>
-          </select>
-          {mode === 'interval' && (
-            <>
-              <input type="number" min={1} value={value} onChange={(e) => setValue(e.target.value)} className={cn('w-12 rounded border px-1 py-0.5 text-base md:text-[11px]', TAP_MD)} aria-label="Module cadence value" />
-              <select value={unit} onChange={(e) => setUnit(e.target.value as 'months' | 'days')} className={cn('rounded border px-1 py-0.5 text-base md:text-[11px]', TAP_SELECT_MD)} aria-label="Module cadence unit">
-                <option value="months">months</option>
-                <option value="days">days</option>
-              </select>
-            </>
-          )}
-          <button disabled={pending || !moduleId} onClick={add} className={cn('rounded bg-slate-700 px-2 py-0.5 text-[11px] font-medium text-white disabled:opacity-50', TAP_MD)}>Add</button>
-          <button onClick={() => setAdding(false)} className={cn('text-slate-400 underline', TAP_MD)}>cancel</button>
-        </div>
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <select value={moduleId} onChange={(e) => setModuleId(e.target.value)} className={cn('min-w-0 max-w-full', FIELD, TAP_SELECT_MD)} aria-label="Module">
+              <option value="">Pick a module…</option>
+              {addable.map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}
+            </select>
+            <select value={mode} onChange={(e) => { setMode(e.target.value as 'interval' | 'never'); setBad(false) }} className={cn(FIELD, TAP_SELECT_MD)} aria-label="Module refresher mode">
+              <option value="interval">Every…</option>
+              <option value="never">Never re-certify</option>
+            </select>
+            {mode === 'interval' && (
+              <>
+                <input type="number" min={1} value={value} onChange={(e) => { setValue(e.target.value); setBad(false) }} className={cn('w-16', FIELD, TAP_MD)} aria-label="Module refresher every" aria-invalid={bad} />
+                <select value={unit} onChange={(e) => setUnit(e.target.value as 'months' | 'days')} className={cn(FIELD, TAP_SELECT_MD)} aria-label="Module refresher unit">
+                  <option value="months">months</option>
+                  <option value="days">days</option>
+                </select>
+              </>
+            )}
+            <Button type="button" variant="outline" size="sm" disabled={pending || !moduleId} onClick={add} className={TAP_MD}>Add</Button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => { setAdding(false); setBad(false) }} className={TAP_MD}>Cancel</Button>
+          </div>
+          {bad && <p role="alert" className="text-xs text-danger-fg">{WHOLE_NUMBER}</p>}
+        </>
       ) : (
         addable.length > 0 && (
-          <button onClick={() => setAdding(true)} className={cn('text-[11px] text-indigo-600 underline', TAP_MD)}>+ per-module cadence</button>
+          <Button type="button" variant="link" size="sm" onClick={() => setAdding(true)} className={cn('h-auto px-0 text-xs text-link', TAP_MD)}>+ per-module refresher</Button>
         )
       )}
     </div>

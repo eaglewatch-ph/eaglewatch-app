@@ -4,7 +4,10 @@ import { useState, useTransition } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
-import { ShieldAlert, Info } from 'lucide-react'
+import { Info } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Panel } from '@/components/ui/panel'
+import { SegmentedToggle } from '@/components/ui/segmented-toggle'
 import { setRetroEnforcementMode, setCurriculumRetroEnforced, setRetroGraceDays, setRetroScheduledHardAt } from './actions'
 import { RetroExemptionsPanel, type ExemptionRow, type EnforcedCurriculumOption } from './RetroExemptionsPanel'
 import { RetroLockPreviewPanel } from './RetroLockPreviewPanel'
@@ -20,7 +23,7 @@ type Mode = 'off' | 'soft' | 'hard'
 type Result = { ok: true } | { ok: false; error: string }
 
 const MODES: { value: Mode; label: string; hint: string }[] = [
-  { value: 'off', label: 'Off', hint: 'No retro nudges or locks on any curriculum.' },
+  { value: 'off', label: 'Off', hint: 'No re-certification nudges or locks on any curriculum.' },
   { value: 'soft', label: 'Soft', hint: 'Banner when an enforced curriculum is incomplete or its refresher is overdue. Never blocks.' },
   { value: 'hard', label: 'Hard', hint: 'After the grace period, restricts dashboard access (duty surfaces always reachable) until they comply.' },
 ]
@@ -78,7 +81,7 @@ export function RetroEnforcementSettingsCard({
   }
   function applyMode(next: Mode) {
     save('retro-mode', () => setRetroEnforcementMode(next), () => {
-      setCurrent(next); toast.success(`Retro enforcement set to ${next}.`)
+      setCurrent(next); toast.success(`Re-certification enforcement set to ${next}.`)
     })
   }
   function onSelect(next: Mode) {
@@ -113,75 +116,65 @@ export function RetroEnforcementSettingsCard({
   }
 
   return (
-    <section className="rounded-xl border bg-white p-4 space-y-3">
-      <div className="flex items-center gap-2">
-        <ShieldAlert className="h-4 w-4 text-slate-500" aria-hidden />
-        <h2 className="text-sm font-semibold text-slate-800">Re-certification enforcement</h2>
-      </div>
-      <p className="text-xs text-slate-500">
+    <Panel title="Re-certification enforcement">
+    <div className="space-y-3">
+      <p className="text-xs text-muted-foreground">
         Independently enforces selected curricula on <strong>all active guards</strong> (including deployed) — an
         incomplete enrolment or an overdue refresher nudges (soft) or, after the grace period, restricts access
         (hard). Duty surfaces — sound-off, DTR, settings, notifications, training — are never blocked.
       </p>
 
       {enforcedCount === 0 && (
-        <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-900">
+        <div className="flex items-start gap-2 rounded-lg bg-warning-bg p-2.5 text-xs text-warning-fg">
           <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
           <span>No curriculum is enforced yet — this gate is inactive regardless of the mode below.</span>
         </div>
       )}
 
       {/* Mode */}
-      <div role="group" aria-label="Retro enforcement mode" className="inline-flex rounded-lg border p-0.5">
-        {MODES.map((m) => (
-          <button key={m.value} type="button" disabled={isSaving} aria-pressed={current === m.value}
-            onClick={() => onSelect(m.value)}
-            className={`min-h-[44px] rounded-md px-4 text-sm font-medium transition ${current === m.value ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-100'} disabled:opacity-50`}>
-            {m.label}
-          </button>
-        ))}
-      </div>
-      <p className="text-xs text-slate-500">{MODES.find((m) => m.value === current)?.hint}</p>
+      <fieldset disabled={isSaving} className="m-0 min-w-0 border-0 p-0">
+        <SegmentedToggle label="Re-certification enforcement mode" options={MODES} value={current} onChange={onSelect} />
+      </fieldset>
+      <p className="text-xs text-muted-foreground">{MODES.find((m) => m.value === current)?.hint}</p>
 
       {/* Enforced curricula checklist */}
       <div className="space-y-1.5">
-        <div className="text-xs font-medium text-slate-700">Enforced curricula</div>
+        <div className="text-xs font-medium">Enforced curricula</div>
         {curricula.map((c) => (
           <label key={c.id} className={cn('flex items-center gap-2 text-sm', TAP_MD)}>
             {/* tap-ok: native checkbox — the wrapping <label> carries TAP_MD and forwards the tap */}
             <input type="checkbox" checked={c.retroEnforced} disabled={isSaving}
               onChange={(e) => toggleCurriculum(c.id, e.target.checked)} className="h-4 w-4" />
-            <span>{c.name}{c.isDefault && <span className="ml-1 text-xs text-slate-400">(default)</span>}</span>
+            <span className="min-w-0 break-words">{c.name}{c.isDefault && <span className="ml-1 text-xs text-muted-foreground">(default)</span>}</span>
           </label>
         ))}
       </div>
 
       {/* Grace */}
-      <div className="flex items-end gap-2">
-        <label className="text-xs text-slate-700">
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="text-xs font-medium">
           Grace period (days)
           <input type="number" min={0} max={365} value={grace} disabled={isSaving}
             onChange={(e) => setGrace(Math.max(0, Math.min(365, Number.parseInt(e.target.value || '0', 10))))}
-            className={cn('mt-1 block w-24 rounded-md border px-2 py-1.5 text-base md:text-sm', TAP_MD)} />
+            className={cn('mt-1 block w-24 rounded-md border border-input bg-background px-2 py-1.5 text-base font-normal md:text-sm', TAP_MD)} />
         </label>
-        <button type="button" disabled={isSaving || grace === graceDays} onClick={saveGrace}
-          className={cn('min-h-[40px] rounded-md border px-3 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50', TAP_MD, 'md:min-h-[40px]')}>Save</button>
+        <Button type="button" variant="outline" disabled={isSaving || grace === graceDays} onClick={saveGrace} className={TAP_MD}>Save</Button>
       </div>
 
-      {/* Scheduled auto-flip */}
+      {/* Scheduled automatic switch */}
       <div className="flex flex-wrap items-end gap-2">
-        <label className="text-xs text-slate-700">
-          Auto-switch to hard on
-          <input type="date" value={schedDate} disabled={isSaving} onChange={(e) => setSchedDate(e.target.value)} className={cn('mt-1 block rounded-md border px-2 py-1.5 text-base md:text-sm', TAP_MD)} />
+        <label className="text-xs font-medium">
+          Automatic switch to hard on
+          <input type="date" value={schedDate} disabled={isSaving} onChange={(e) => setSchedDate(e.target.value)} className={cn('mt-1 block rounded-md border border-input bg-background px-2 py-1.5 text-base font-normal md:text-sm', TAP_MD)} />
         </label>
-        <button type="button" disabled={isSaving || schedDate === savedSchedDate} onClick={onSaveSchedule} className={cn('min-h-[36px] rounded-md border px-3 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50', TAP_MD, 'md:min-h-[36px]')}>Save</button>
+        <Button type="button" variant="outline" disabled={isSaving || schedDate === savedSchedDate} onClick={onSaveSchedule} className={TAP_MD}>Save</Button>
         {scheduledHardAt && (
-          <button type="button" disabled={isSaving} onClick={clearSchedule} className={cn('min-h-[36px] rounded-md border px-3 text-sm font-medium text-slate-500 hover:bg-slate-100 disabled:opacity-50', TAP_MD, 'md:min-h-[36px]')}>Clear</button>
+          <Button type="button" variant="ghost" disabled={isSaving} onClick={clearSchedule} className={TAP_MD}>Clear</Button>
         )}
       </div>
 
       {/* The saved value is 8:00 AM Manila of the day; the sweep that acts on it runs daily at 11:00 AM (vercel.json). */}
-      <p className="text-xs text-slate-500">
+      <p className="text-xs text-muted-foreground">
         Switches to hard around 11:00 AM (Manila time) on that date. It only switches from Soft.
         {current === 'off' && ' The mode is Off now, so nothing will switch until you choose Soft.'}
       </p>
@@ -191,11 +184,11 @@ export function RetroEnforcementSettingsCard({
 
       {/* Impact counts */}
       <div className="grid grid-cols-3 gap-3 text-sm">
-        <div className="rounded-lg bg-red-50 p-3"><div className="text-2xl font-semibold text-red-800">{impact.locked}</div><div className="text-xs text-red-600">would be locked (hard)</div></div>
-        <div className="rounded-lg bg-amber-50 p-3"><div className="text-2xl font-semibold text-amber-800">{impact.withinGrace}</div><div className="text-xs text-amber-600">within grace (warned)</div></div>
-        <div className="rounded-lg bg-slate-50 p-3"><div className="text-2xl font-semibold text-slate-800">{impact.compliant}</div><div className="text-xs text-slate-500">compliant</div></div>
+        <div className="min-w-0 rounded-lg bg-danger-bg p-3 text-danger-fg"><div className="text-2xl font-semibold">{impact.locked}</div><div className="text-xs">would be locked (hard)</div></div>
+        <div className="min-w-0 rounded-lg bg-warning-bg p-3 text-warning-fg"><div className="text-2xl font-semibold">{impact.withinGrace}</div><div className="text-xs">within grace (warned)</div></div>
+        <div className="min-w-0 rounded-lg bg-muted p-3"><div className="text-2xl font-semibold">{impact.compliant}</div><div className="text-xs text-muted-foreground">compliant</div></div>
       </div>
-      <Link href="/dashboard/admin/training/refreshers" className={cn('text-xs font-medium text-indigo-700 hover:underline', TAP_MD, 'inline-flex items-center md:inline')}>View overdue refreshers →</Link>
+      <Link href="/dashboard/admin/training/refreshers" className={cn('text-xs font-medium text-link hover:underline', TAP_MD, 'inline-flex items-center md:inline')}>View overdue refreshers →</Link>
 
       {/* Named dry-run — search / curriculum / reason / sort / CSV live in the
           panel, which also surfaces the server-side roster cap honestly. */}
@@ -225,6 +218,7 @@ export function RetroEnforcementSettingsCard({
           onConfirm={saveSchedule}
         />
       )}
-    </section>
+    </div>
+    </Panel>
   )
 }

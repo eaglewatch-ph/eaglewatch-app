@@ -6,6 +6,9 @@ import { getRetroCurricula, getRetroEnforcementImpact, getRetroExemptions } from
 import { getRefresherDueSoonDaysStrict } from '@/lib/training/settings'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { PageHeading } from '@/components/ui/page-heading'
+import { DOCUMENT_PAGE } from '@/lib/ui/page-width'
+import { cn } from '@/lib/utils'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { getAdminAccess, canEditSection } from '@/lib/admin-rbac/access'
 import ReadOnlyNotice from '@/components/master-lists/ReadOnlyNotice'
@@ -46,22 +49,18 @@ export default async function TrainingCompliancePage() {
   ])
 
   return (
-    <div className="p-4 md:p-6">
-      <div className="max-w-3xl space-y-4">
-        <div>
-          <h1 className="text-lg font-semibold text-slate-900">Compliance &amp; enforcement</h1>
-          <p className="text-sm text-slate-500">
-            Control how unfinished onboarding and overdue re-certifications nudge or restrict guards. Duty
-            surfaces — sound-off, DTR, settings, notifications, training — are never blocked.
-          </p>
-        </div>
+    <div className={cn(DOCUMENT_PAGE, 'py-6 space-y-6')}>
+        <PageHeading
+          title="Compliance & enforcement"
+          caption="Control how unfinished onboarding and overdue re-certifications nudge or restrict guards. Duty surfaces — sound-off, DTR, settings, notifications, training — are never blocked."
+        />
         {!canEdit && (
           <ReadOnlyNotice>
             Read-only — your classification can view these settings but not change them.
           </ReadOnlyNotice>
         )}
         {/* One disabled fieldset per card (view-only admins see but cannot change), none around an alert: Retry only re-reads. */}
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-6">
           {completionGate ? (
             <fieldset disabled={!canEdit} className="contents">
               <TrainingGateSettingsCard
@@ -91,7 +90,6 @@ export default async function TrainingCompliancePage() {
             </fieldset>
           ) : <LoadFailedAlert what="the enforcement settings" />}
         </div>
-      </div>
     </div>
   )
 }

@@ -218,19 +218,19 @@ cells('RetroEnforcementSettingsCard.saveSchedule (00:00 UTC ISO preserved)', {
   action: h.setRetroScheduledHardAt,
   run: async () => {
     retro()
-    fireEvent.change(screen.getByLabelText(/Auto-switch to hard on/), { target: { value: '2026-11-01' } })
+    fireEvent.change(screen.getByLabelText(/Automatic switch to hard on/), { target: { value: '2026-11-01' } })
     fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[1])
     await confirmWith('Schedule the switch')
   },
   called: () => expect(h.setRetroScheduledHardAt).toHaveBeenCalledWith(SCHEDULED),
-  settled: () => waitFor(() => expect(screen.getByLabelText(/Auto-switch to hard on/)).toBeEnabled()),
+  settled: () => waitFor(() => expect(screen.getByLabelText(/Automatic switch to hard on/)).toBeEnabled()),
   label: 'retro-schedule', message: SAVE_MSG,
 })
 cells('RetroEnforcementSettingsCard.clearSchedule', {
   action: h.setRetroScheduledHardAt,
   run: () => { retro({ scheduledHardAt: SCHEDULED }); fireEvent.click(screen.getByRole('button', { name: 'Clear' })) },
   called: () => expect(h.setRetroScheduledHardAt).toHaveBeenCalledWith(null),
-  settled: () => waitFor(() => expect(screen.getByLabelText(/Auto-switch to hard on/)).toBeEnabled()),
+  settled: () => waitFor(() => expect(screen.getByLabelText(/Automatic switch to hard on/)).toBeEnabled()),
   label: 'retro-schedule-clear', message: SAVE_MSG,
 })
 
@@ -417,7 +417,7 @@ describe('confirm boxes', () => {
     ['hard enforcement', () => { retro(); fireEvent.click(screen.getByRole('button', { name: 'Hard' })) }, h.setRetroEnforcementMode],
     ['a scheduled switch', () => {
       retro()
-      fireEvent.change(screen.getByLabelText(/Auto-switch to hard on/), { target: { value: '2026-11-01' } })
+      fireEvent.change(screen.getByLabelText(/Automatic switch to hard on/), { target: { value: '2026-11-01' } })
       fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[1])
     }, h.setRetroScheduledHardAt],
     ['removing an exemption', () => { panel(); fireEvent.click(screen.getByRole('button', { name: 'Remove exemption' })) }, h.removeRetroExemption],
@@ -431,7 +431,7 @@ describe('confirm boxes', () => {
   // The schedule box named no date, or a time the sweep does not run at.
   it('the schedule box names the picked date and the sweep hour', async () => {
     retro()
-    fireEvent.change(screen.getByLabelText(/Auto-switch to hard on/), { target: { value: '2026-11-01' } })
+    fireEvent.change(screen.getByLabelText(/Automatic switch to hard on/), { target: { value: '2026-11-01' } })
     fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[1])
     const box = await dialog()
     expect(box).toHaveTextContent('around 11:00 AM (Manila time) on November 1, 2026')

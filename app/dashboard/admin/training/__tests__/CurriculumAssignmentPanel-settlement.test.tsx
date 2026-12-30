@@ -19,7 +19,7 @@ const h = vi.hoisted(() => ({
   addCurriculumAssignment: vi.fn(), removeCurriculumAssignment: vi.fn(),
   setAssignmentCadence: vi.fn(), clearAssignmentCadence: vi.fn(),
   setModuleCadence: vi.fn(), clearModuleCadence: vi.fn(),
-  bulkSetCadence: vi.fn(), previewCadenceImpact: vi.fn(),
+  bulkSetCadence: vi.fn(), previewCadenceImpact: vi.fn(), previewCadenceClear: vi.fn(),
 }))
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: h.refresh, push: h.push }) }))
@@ -29,7 +29,7 @@ vi.mock('../actions', () => ({
   addCurriculumAssignment: h.addCurriculumAssignment, removeCurriculumAssignment: h.removeCurriculumAssignment,
   setAssignmentCadence: h.setAssignmentCadence, clearAssignmentCadence: h.clearAssignmentCadence,
   setModuleCadence: h.setModuleCadence, clearModuleCadence: h.clearModuleCadence,
-  bulkSetCadence: h.bulkSetCadence, previewCadenceImpact: h.previewCadenceImpact,
+  bulkSetCadence: h.bulkSetCadence, previewCadenceImpact: h.previewCadenceImpact, previewCadenceClear: h.previewCadenceClear,
 }))
 // The real picker queries Supabase; a button that picks detachment d9 is enough here.
 vi.mock('@/components/pickers/DetachmentPicker', () => ({
@@ -75,7 +75,8 @@ type Case = {
   args: unknown
   label: string
   mayHaveWritten?: boolean
-  preview?: { args: unknown; confirm: string }
+  /** `fn`: the preview read, when it is not the one for setting a refresher. */
+  preview?: { args: unknown; confirm: string; fn?: ReturnType<typeof vi.fn> }
   drive: () => void
   /** A write that waits behind a confirm box without a preview: the box's button. */
   confirm?: string
@@ -124,6 +125,7 @@ const cases: Case[] = [
   {
     name: 'clear assignment cadence', fn: h.clearAssignmentCadence, label: 'assignment',
     args: { curriculumId: 'c1', clientId: 'cl1' },
+    preview: { args: { curriculumId: 'c1', clientId: 'cl1' }, confirm: 'Clear setting', fn: h.previewCadenceClear },
     drive: () => click('Clear'),
   },
   {
@@ -140,6 +142,7 @@ const cases: Case[] = [
   {
     name: 'clear module cadence', fn: h.clearModuleCadence, label: 'assignment',
     args: { curriculumId: 'c1', moduleId: 'm1', clientId: 'cl1' },
+    preview: { args: { curriculumId: 'c1', moduleId: 'm1', clientId: 'cl1' }, confirm: 'Remove setting', fn: h.previewCadenceClear },
     drive: () => click('Remove'),
   },
   {
@@ -162,22 +165,28 @@ beforeEach(() => {
   vi.clearAllMocks()
   ping = stubPing() // the recovery refresh probes /api/public/ping first: the server answers unless a test flips it
   h.previewCadenceImpact.mockResolvedValue(previewImpact)
+  h.previewCadenceClear.mockResolvedValue({ ok: true, data: { ...previewImpact.data, resumes: [] } })
 })
 afterEach(() => { cleanup(); resetSafeRefresh(); vi.unstubAllGlobals() })
+
+const previewFn = (c: Case) => c.preview!.fn ?? h.previewCadenceImpact
 
 // Drives a case through its preview or confirm box (if any) up to and including the confirm click.
 async function run(c: Case) {
   c.drive()
   if (c.confirm) fireEvent.click(await dialogBtn(c.confirm))
   if (c.preview) {
-    await waitFor(() => expect(h.previewCadenceImpact).toHaveBeenCalledWith(c.preview!.args))
+    await waitFor(() => expect(previewFn(c)).toHaveBeenCalledWith(c.preview!.args))
     // The confirm shows while the preview transition is still pending (button disabled):
     // clicking before it re-enables is a no-op, so wait for it.
     await dialog()
     await waitFor(async () => expect(await dialogBtn(c.preview!.confirm)).toBeEnabled())
+    // A write that runs before the admin confirms has already changed the guards' due dates.
+    expect(c.fn).not.toHaveBeenCalled()
     fireEvent.click(await dialogBtn(c.preview.confirm))
   }
   await waitFor(() => expect(c.fn).toHaveBeenCalledWith(c.args))
+  expect(c.fn).toHaveBeenCalledTimes(1)
 }
 
 describe.each(cases)('$name', (c) => {
@@ -218,9 +227,9 @@ describe.each(cases)('$name', (c) => {
 
 describe.each(cases.filter((c) => c.preview))('$name — preview', (c) => {
   it('preview returns {ok:false} → error shown, write never called, refresh ×0', async () => {
-    h.previewCadenceImpact.mockResolvedValue({ ok: false, error: 'Too many targets' })
+    previewFn(c).mockResolvedValue({ ok: false, error: 'Too many targets' })
     renderPanel(); c.drive()
-    await waitFor(() => expect(h.previewCadenceImpact).toHaveBeenCalledWith(c.preview!.args))
+    await waitFor(() => expect(previewFn(c)).toHaveBeenCalledWith(c.preview!.args))
     await msg('Too many targets'); await settled()
     expect(c.fn).not.toHaveBeenCalled()
     expect(screen.queryByRole('button', { name: c.preview!.confirm })).toBeNull()
@@ -229,9 +238,9 @@ describe.each(cases.filter((c) => c.preview))('$name — preview', (c) => {
   })
 
   it('preview rejects → message, breadcrumb, write never called, refresh ×0', async () => {
-    h.previewCadenceImpact.mockRejectedValue(new Error(RAW))
+    previewFn(c).mockRejectedValue(new Error(RAW))
     renderPanel(); c.drive()
-    await waitFor(() => expect(h.previewCadenceImpact).toHaveBeenCalledWith(c.preview!.args))
+    await waitFor(() => expect(previewFn(c)).toHaveBeenCalledWith(c.preview!.args))
     await msg(PREVIEW_MSG); await settled()
     rawAbsent(); crumb('preview-cadence')
     expect(c.fn).not.toHaveBeenCalled()
@@ -312,6 +321,28 @@ describe('confirm boxes', () => {
   ])('shownToAll=%s: the remove box says what happens to My training', async (shownToAll, words) => {
     renderPanel(shownToAll); click('Remove Acme')
     expect(await dialog()).toHaveTextContent(words)
+  })
+
+  // The admin agrees to a clear on these words: a wrong rule or count hides that finished modules become overdue.
+  it.each([
+    ['Clear', 'Clear this refresher setting?', 'After this, these modules change to:2 modules: every 12 months (from the client\'s setting)1 module: no refresher'],
+    ['Remove', 'Remove this module\'s refresher setting?', 'After this, this module\'s refresher is: every 12 months (from the client\'s setting).'],
+  ])('%s asks first and says which rule resumes and who it affects', async (button, title, rule) => {
+    h.previewCadenceClear.mockResolvedValue({ ok: true, data: {
+      affectedGuards: 3, overdueNow: 1, dueNow: 2,
+      resumes: [{ value: 12, unit: 'months', source: 'client', modules: 2 }, { value: null, unit: null, source: 'module', modules: 1 }],
+    } })
+    renderPanel(); click(button)
+    const box = await dialog()
+    expect(box).toHaveTextContent(title)
+    expect(box).toHaveTextContent(rule)
+    expect(box).toHaveTextContent('This affects 3 guards — 1 becomes overdue immediately, 2 become due soon.')
+  })
+
+  it('a clear that changes nobody says so', async () => {
+    h.previewCadenceClear.mockResolvedValue({ ok: true, data: { affectedGuards: 0, overdueNow: 0, dueNow: 0, resumes: [] } })
+    renderPanel(); click('Clear')
+    expect(await dialog()).toHaveTextContent('No module\'s refresher changes.No guard\'s due date changes.')
   })
 
   // The bulk numbers come from the first target alone and read as the total for all of them.

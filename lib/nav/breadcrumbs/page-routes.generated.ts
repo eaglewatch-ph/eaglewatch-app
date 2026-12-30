@@ -148,6 +148,7 @@ export const PAGE_ROUTES: readonly string[] = [
   '/dashboard/admin/human-resources/employees/[id]/promotion-order',
   '/dashboard/admin/human-resources/employees/list',
   '/dashboard/admin/human-resources/employees/new',
+  '/dashboard/admin/human-resources/employees/no-login',
   '/dashboard/admin/human-resources/experience',
   '/dashboard/admin/human-resources/experience/awards',
   '/dashboard/admin/human-resources/experience/awol-90d',

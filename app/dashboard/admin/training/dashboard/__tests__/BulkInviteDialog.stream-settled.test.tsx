@@ -119,7 +119,7 @@ describe('<BulkInviteDialog> ?invite= deferral', () => {
 
 const guard = (employeeId: string, fullName: string) => ({
   employeeId, fullName, guardCode: null, status: 'on_duty', email: `${employeeId}@example.test`,
-  detachmentName: null, clientName: null, positions: [], trackNames: [],
+  detachmentName: null, clientName: null, positions: [], trackNames: [], adminLink: false,
 })
 const oldList = { ...initial, candidates: [guard('g1', 'Sample Guard One')] }
 const click = async (name: RegExp | string) => {
@@ -296,5 +296,25 @@ describe('<BulkInviteDialog> a run that loses a call', () => {
 
     expect(screen.getByText('1 sent · 0 failed · 1 not confirmed')).toBeInTheDocument()
     expect(screen.getByText('The new address was not saved on the profile.')).toBeInTheDocument()
+  })
+})
+
+describe('<BulkInviteDialog> people an admin still has to link (#616)', () => {
+  beforeEach(() => { nav.search = '' })
+
+  // Without the count the sender believes a supervisor's login works once the invite is opened.
+  it('counts only the ticked supervisors and SAs, before the send and after it', async () => {
+    sendInvites.mockResolvedValue({ ok: true, results: ['g1', 's1'].map((id) => ({ employeeId: id, email: `${id}@example.test`, ok: true })) })
+    const sup = { ...guard('s1', 'Sample Supervisor One'), adminLink: true }
+    render(<BulkInviteDialog initial={{ ...initial, candidates: [guard('g1', 'Sample Guard One'), sup] }} />)
+    await click(/bulk invite/i)
+    expect(screen.getAllByText('Link in Manage Users after they sign up')).toHaveLength(1)
+    tickGuard('Sample Guard One')
+    expect(screen.queryByText(/an admin still has to link/)).not.toBeInTheDocument()
+    tickGuard('Sample Supervisor One')
+    expect(screen.getByText(/^1 of these is a supervisor or SA/)).toBeInTheDocument()
+    await click('Send 2 invites')
+    expect(screen.getByText('2 sent · 0 failed')).toBeInTheDocument()
+    expect(screen.getByText(/^1 of these is a supervisor or SA/)).toBeInTheDocument()
   })
 })

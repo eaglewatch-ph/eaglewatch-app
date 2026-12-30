@@ -135,6 +135,7 @@ export function StoreClosedRevertDialog({
         softDisabled={settling && !pending}
         confirmDisabled={!picked}
         ignoreKeyRepeat
+        hasDropdown
         secondary={{ label: 'Back', onSelect: () => { setStep('choose'); setPicked('') } }}
         onConfirm={() => { if (picked) onReassign(picked) }}
       >

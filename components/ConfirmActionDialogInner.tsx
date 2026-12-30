@@ -21,7 +21,7 @@ import { cn } from '@/lib/utils'
 import type { ConfirmActionDialogProps } from './ConfirmActionDialog'
 
 export default function ConfirmActionDialogInner({
-  open, onOpenChange, title, description, confirmLabel, confirmVariant, pendingLabel, pending = false, softDisabled = false, confirmDisabled = false, ignoreKeyRepeat = false, secondary, children, cancelLabel = 'Cancel', hideCancel = false, onConfirm,
+  open, onOpenChange, title, description, confirmLabel, confirmVariant, pendingLabel, pending = false, softDisabled = false, confirmDisabled = false, ignoreKeyRepeat = false, secondary, children, cancelLabel = 'Cancel', hideCancel = false, hasDropdown = false, onConfirm,
   onCloseAutoFocus,
 }: ConfirmActionDialogProps & {
   /** Radix restores focus only to a registered trigger; the wrapper has none, so it supplies this. */
@@ -30,6 +30,7 @@ export default function ConfirmActionDialogInner({
   return (
     <AlertDialog open={open} onOpenChange={(o) => { if (!pending && !softDisabled) onOpenChange(o) }}>
       <AlertDialogContent
+        className={hasDropdown ? 'max-h-none overflow-visible' : undefined}
         onCloseAutoFocus={onCloseAutoFocus}
         // Radix's Escape listener skips a default-prevented event, so a repeated Escape neither dismisses nor leaks to an outer layer.
         onEscapeKeyDown={ignoreKeyRepeat ? (e) => { if (e.repeat) e.preventDefault() } : undefined}

@@ -22,6 +22,13 @@ cell by editing the soundoff (`editGuardSoundoffWithReason`); `editDtrEntry`
 is the fallback only for cells with no underlying soundoff. → skill
 `eaglewatch-dtr-dmc`.
 
+**Typed hours always stay** (owner 2026-12-30). On a hand-edited record that has
+its hours (`manually_edited_at IS NOT NULL AND COALESCE(hours_rendered,
+hours_worked) IS NOT NULL`, which includes a hand-set day off, absence or leave)
+a late Start or End changes neither the hours nor the confirmation: the report is
+saved as a sound-off and logged `kept_prior` in `dtr_source_conflicts`. An End
+still completes a hand-edited record that has no hours, logged `overwritten`.
+
 **Exception — DAR sites.** At a detachment that owns its hours in the DAR
 (`dar_owns_hours(detachment, date)` — a current `detachments.dar_owns_hours_from`
 or a closed period in `detachment_dar_hours_history`), **only the DAR writes

@@ -467,14 +467,14 @@ select lives_ok($q$ select public.apply_master_sheet_import('f5000000-0000-4000-
 -- a NULL flag (follows the client): the preview's old is null, and the pair applies and is logged like any other value
 reset role;
 update public.detachments set lady_guard_required = null, lg_height_req = null where id = 'd5000000-0000-4000-8000-000000000004';
-insert into public.master_sheet_import_previews (id, run_id, created_by, items) values ('f5000000-0000-4000-8000-0000000000f9', 'f5000000-0000-4000-8000-0000000000a0', 'f5000000-0000-4000-8000-000000000001', jsonb_build_array(
+insert into public.master_sheet_import_previews (id, run_id, created_by, items) values ('f5000000-0000-4000-8000-0000000009e1', 'f5000000-0000-4000-8000-0000000000a0', 'f5000000-0000-4000-8000-000000000001', jsonb_build_array(
   public._pgtap_ms_item('RID-D', 'd5000000-0000-4000-8000-000000000004', 'lady_guard_required', 'null'::jsonb, 'true'::jsonb, 'lg'),
   public._pgtap_ms_item('RID-D', 'd5000000-0000-4000-8000-000000000004', 'lg_height_req', 'null'::jsonb, '"5''2"'::jsonb, 'lg')));
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"f5000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
-select lives_ok($q$ select public.apply_master_sheet_import('f5000000-0000-4000-8000-0000000000f9', 'f5000000-0000-4000-8000-0000000000a1', '[{"sheet_row_id":"RID-D","fields":["lady_guard_required","lg_height_req"]}]'::jsonb) $q$, 'an import over a NULL lady-guard flag applies');
+select lives_ok($q$ select public.apply_master_sheet_import('f5000000-0000-4000-8000-0000000009e1', 'f5000000-0000-4000-8000-0000000000a1', '[{"sheet_row_id":"RID-D","fields":["lady_guard_required","lg_height_req"]}]'::jsonb) $q$, 'an import over a NULL lady-guard flag applies');
 select is((select lady_guard_required from public.detachments where id = 'd5000000-0000-4000-8000-000000000004'), true, 'and the flag is now stored');
-select is((select old_value from public.master_sheet_import_log where preview_id = 'f5000000-0000-4000-8000-0000000000f9' and field = 'lady_guard_required'), 'null'::jsonb, 'and the log keeps the NULL it replaced');
+select is((select old_value from public.master_sheet_import_log where preview_id = 'f5000000-0000-4000-8000-0000000009e1' and field = 'lady_guard_required'), 'null'::jsonb, 'and the log keeps the NULL it replaced');
 
 -- the preview stored the alias-resolved uniform label; an option-list merge undone since means the sheet's own label resolves elsewhere
 reset role;

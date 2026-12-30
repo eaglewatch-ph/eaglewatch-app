@@ -55,27 +55,32 @@ export async function sendBulkTrainingInvites(
   // action (invite-actions.ts). The same read says who got a login since the
   // caller's list loaded. Targets are capped at 50, so one .in() is fine.
   const admin = createAdminClient()
-  const { data: currentRows, error: currentError } = await (admin as any)
+  const { data: currentRows, error: currentError, status } = await (admin as any)
     // pii-read: service-role — requireSectionEdit('training') + an explicit isAdmin check at the top of this action
     .from('employees')
     .select('id, email, user_id, linked_user_ids')
     .in('id', targets.map((t) => t.employeeId))
-  // Without this read nobody is known to be without a login: nothing is sent blind.
-  if (currentError) {
+  // Without this read nobody is known to be without a login: nothing is sent blind. A network failure
+  // can answer with no error at all (status 0, no data).
+  if (currentError || status === 0 || !currentRows) {
     console.error('[training] bulk invite: the employee records did not load', { employeeIds: targets.map((t) => logId(t.employeeId)) })
     return { ok: false, error: 'Could not check who already has a login, so nothing was sent. Please try again.' }
   }
   const currentEmail = new Map<string, string>(
-    (currentRows ?? []).map((r: any) => [r.id as string, ((r.email as string | null) ?? '').trim().toLowerCase()]),
+    currentRows.map((r: any) => [r.id as string, ((r.email as string | null) ?? '').trim().toLowerCase()]),
   )
   const hasLogin = new Set<string>(
-    (currentRows ?? [])
+    currentRows
       .filter((r: any) => !hasNoLogin(r.user_id, r.linked_user_ids))
       .map((r: any) => r.id as string),
   )
 
   const results: BulkInviteResultRow[] = []
   for (const t of targets) {
+    if (!currentEmail.has(t.employeeId)) {
+      results.push({ employeeId: t.employeeId, email: t.email, ok: false, error: 'This person’s record could not be found, so nothing was sent.' })
+      continue
+    }
     if (hasLogin.has(t.employeeId)) {
       results.push({ employeeId: t.employeeId, email: t.email, ok: false, error: 'This person already has a login now.' })
       continue

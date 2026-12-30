@@ -44,6 +44,29 @@ describe('sendBulkTrainingInvites: the profile address', () => {
   })
 })
 
+describe('sendBulkTrainingInvites: a record that could not be checked', () => {
+  const target = [{ employeeId: 'g1', email: 'new@example.test', guardName: 'Sample Guard' }]
+
+  // The failure caught: a network failure answers { data: null, error: null } and the whole batch is e-mailed blind.
+  it.each([
+    ['no reply from the server', { data: null, error: null, status: 0 }],
+    ['no rows at all', { data: null, error: null, status: 200 }],
+  ])('sends nothing on %s', async (_what, reply) => {
+    onFile.mockResolvedValue(reply)
+    const r = await sendBulkTrainingInvites(target)
+    expect(r.ok).toBe(false)
+    expect(send).not.toHaveBeenCalled()
+    expect(saved).not.toHaveBeenCalled()
+  })
+
+  // The failure caught: somebody the lookup did not return is e-mailed with their login state unknown.
+  it('does not send to a target the read did not return', async () => {
+    const r = await sendBulkTrainingInvites([...target, { employeeId: 'gone', email: 'gone@example.test', guardName: 'Sample Gone' }])
+    expect(r).toMatchObject({ ok: true, results: [{ employeeId: 'g1', ok: true }, { employeeId: 'gone', ok: false }] })
+    expect(send.mock.calls.map(([a]) => a.employeeId)).toEqual(['g1'])
+  })
+})
+
 describe('sendBulkTrainingInvites: a target that already has a login', () => {
   // The failure caught: someone who got a login after the page loaded is still e-mailed (and can end up with a second account).
   it('refuses that target only and sends the rest', async () => {

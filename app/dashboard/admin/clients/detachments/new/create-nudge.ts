@@ -24,8 +24,9 @@ export function failedStepsQuery(failed: readonly CreateStep[], storeTypeFailed:
   return `&nudge=${codes.join(',')}${failed.length > 0 ? `&tab=${STEPS[failed[0]].tab}` : ''}`
 }
 
-export function createNudgeText(nudge: string | undefined): string | undefined {
-  if (!nudge) return undefined
+export function createNudgeText(nudge: string | string[] | undefined): string | undefined {
+  // A repeated ?nudge= arrives as an array.
+  if (!nudge || typeof nudge !== 'string') return undefined
   if (nudge === 'no_recipients') return MISSING_RECIPIENTS_NUDGE
   if (nudge === 'email_collision') return EMAIL_COLLISION_WARNING
   const codes = nudge.split(',')

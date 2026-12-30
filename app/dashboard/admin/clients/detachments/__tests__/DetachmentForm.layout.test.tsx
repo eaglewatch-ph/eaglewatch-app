@@ -242,6 +242,10 @@ describe('DetachmentForm — Supervisors tab count', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Supervisors tab')
     expect(screen.queryByRole('button', { name: 'Add recipients' })).toBeNull()
   })
+  it('ignores a repeated ?nudge=, which arrives as an array', () => {
+    // Failure caught: a hand-edited URL threw while rendering the whole detachment page.
+    expect(createNudgeText(['idof_line', 'supervisors'])).toBeUndefined()
+  })
   it('the tab id stays "supervisors" (deep links) and the Sub-detachments count is unaffected', () => {
     renderForm({ defaultValues: { id: 'det-1', client_id: 'globe' }, supervisorCount: 2, subCount: 5 })
     expect(screen.getByRole('tab', { name: 'Supervisors (2)' }).id).toBe('tab-supervisors')

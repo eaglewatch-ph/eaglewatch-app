@@ -33,7 +33,12 @@ function makeQuery(rows: Row[]) {
   let to = Infinity
   const q = {
     select: () => q,
-    order: () => q,
+    // Only a descending order (the payroll_periods read) sorts; the others keep the fixture order.
+    order: (col: string, o?: { ascending?: boolean }) => {
+      if (o?.ascending === false) out = [...out].sort((a, b) => (b[col] as string).localeCompare(a[col] as string))
+      return q
+    },
+    limit: (n: number) => { to = from + n - 1; return q },
     eq: (col: string, v: unknown) => { out = out.filter((r) => r[col] === v); return q },
     in: (col: string, vs: unknown[]) => { out = out.filter((r) => vs.includes(r[col])); return q },
     gte: (col: string, v: string) => { out = out.filter((r) => (r[col] as string) >= v); return q },
@@ -230,6 +235,29 @@ describe('loadManhourDeviationData — totals (unchanged by the SA-heading rule)
     })
     expect(blocks).toHaveLength(1)
     expect([blocks[0].dsAuthHrs, blocks[0].dsActualHrs, blocks[0].nsAuthHrs, blocks[0].nsActualHrs]).toEqual([252, 250.5, 168, 170])
+  })
+})
+
+// ── Period options ──────────────────────────────────────────────────────
+describe('loadManhourDeviationData — payroll period options', () => {
+  it('cut-offs loaded a year ahead do not push the current period out of the list', async () => {
+    const batches = ['b1', 'b2', 'b3', 'b4'] // 4 × 24 future rows fill the read's limit of 96 on their own
+    const months = ['2026-10', '2026-11', '2026-12', ...Array.from({ length: 9 }, (_, i) => `2027-0${i + 1}`)]
+    const periods = batches.flatMap((batch_id) => [
+      '2026-09-01', '2026-09-16', ...months.flatMap((m) => [`${m}-01`, `${m}-16`]),
+    ].map((start_date) => ({
+      id: `${batch_id}-${start_date}`, batch_id, start_date,
+      end_date: `${start_date.slice(0, 8)}${start_date.endsWith('01') ? '15' : '28'}`,
+    })))
+    const w = world()
+    w.tables = { ...w.tables, detachments: batches.map((b) => det(`d-${b}`, b, { batch_id: b })), payroll_periods: periods }
+    const r = await loadManhourDeviationData({
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      supabase: fakeSupabase(w) as any,
+      userId: 'u1', isAdmin: true, isSA: false, clientName: null, defaultPeriodMode: 'currentPayroll',
+    })
+    expect(r.periodStart).toBe('2026-09-16')
+    expect(r.periods.map((p) => p.start)).toEqual(['2026-09-16', '2026-09-01'])
   })
 })
 

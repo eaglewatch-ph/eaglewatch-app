@@ -52,10 +52,12 @@ export async function computeDeviationBlocks(
 
   const batchIds = [...new Set((detRows ?? []).map((d) => d.batch_id).filter((x): x is string => !!x))]
   let payrollPeriods: { id: string; start_date: string; end_date: string }[] = []
+  const today = getRequestTodayPHT()
   if (batchIds.length) {
+    // Started periods only: cut-offs are loaded a year ahead and must not use up the limit.
     const { data: ppData } = await (supabase as any)
       .from('payroll_periods').select('id, start_date, end_date').in('batch_id', batchIds)
-      .order('start_date', { ascending: false }).limit(48)
+      .lte('start_date', today).order('start_date', { ascending: false }).limit(48)
     const seen = new Set<string>()
     for (const row of (ppData ?? []) as { id: string; start_date: string; end_date: string }[]) {
       const key = `${row.start_date}|${row.end_date}`
@@ -66,7 +68,6 @@ export async function computeDeviationBlocks(
   }
   if (!payrollPeriods.length) payrollPeriods = halfMonthPeriodsThrough(getRequestTodayPHT(), 12)
 
-  const today = getRequestTodayPHT()
   const currentPeriod = payrollPeriods.find((p) => p.start_date <= today && p.end_date >= today) ?? payrollPeriods[0]
   const defaultStart = currentPeriod?.start_date ?? today
   const defaultEnd   = currentPeriod?.end_date ?? today

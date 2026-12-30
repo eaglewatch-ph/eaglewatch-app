@@ -10,15 +10,15 @@ import { wronglyPinnedDetachmentsRule } from '@/lib/dashboard/anomalies/rules/wr
 function row(over: Partial<WronglyPinnedDetachment> = {}): WronglyPinnedDetachment {
   return {
     detachment_id: 'det-1',
-    detachment_name: 'McDo Blas Oples',
-    client_name: 'McDonalds',
-    city: 'Marilao, Bulacan',
+    detachment_name: 'Sample Site A',
+    client_name: 'Sample Client',
+    city: 'Sample City',
     geocode_precision: 'rooftop',
     geocode_source: 'google',
-    pin_lat: 14.759018,
-    pin_lng: 120.943889,
-    suggested_lat: 14.850573,
-    suggested_lng: 120.804921,
+    pin_lat: 10.1,
+    pin_lng: 120.1,
+    suggested_lat: 10.123456,
+    suggested_lng: 120.654321,
     guards: 3,
     far_guards: 3,
     total_rows: 30,
@@ -44,22 +44,21 @@ describe('severityForPinError', () => {
   })
 
   it('never escalates an unconfirmed single-guard site, however far off', () => {
-    // Planet Sports Tagum City is 42.9 km out but has one guard — from the data
-    // alone that is indistinguishable from that guard filing at the wrong store,
-    // so it must not read as a settled fact.
+    // One guard 42.9 km out: from the data alone that is indistinguishable from
+    // that guard filing at the wrong store, so it must not read as a settled fact.
     expect(severityForPinError(row({ confirmed: false, median_km: 42.87 }))).toBe('warn')
   })
 })
 
 describe('formatCoords', () => {
   it('renders 6 decimal places', () => {
-    expect(formatCoords(14.850573, 120.804921)).toBe('14.850573, 120.804921')
-    expect(formatCoords(14.85, 120.8)).toBe('14.850000, 120.800000')
+    expect(formatCoords(10.123456, 120.654321)).toBe('10.123456, 120.654321')
+    expect(formatCoords(10.12, 120.6)).toBe('10.120000, 120.600000')
   })
 
   it('returns null when either half is missing', () => {
-    expect(formatCoords(null, 120.8)).toBeNull()
-    expect(formatCoords(14.85, null)).toBeNull()
+    expect(formatCoords(null, 120.6)).toBeNull()
+    expect(formatCoords(10.12, null)).toBeNull()
   })
 
   it('does not treat a zero coordinate as missing', () => {
@@ -74,8 +73,8 @@ describe('describePinError', () => {
     expect(s).toContain('all 3 guards')
     expect(s).toContain('18 km away')
     expect(s).toContain('30 sound-offs')
-    expect(s).toContain('suggested pin 14.850573, 120.804921')
-    expect(s).toContain('McDonalds')
+    expect(s).toContain('suggested pin 10.123456, 120.654321')
+    expect(s).toContain('Sample Client')
   })
 
   it('says out loud that a single-guard site is not settled', () => {
@@ -86,14 +85,13 @@ describe('describePinError', () => {
 
   it('never suggests a pin for an unconfirmed site', () => {
     // The suggested pin on a single-guard site is wherever that one guard
-    // stands. If they are misfiling, that is another client's site — Accenture
-    // Cybergate One computes a pin sitting on McDo Store 140 Road. Printing
-    // it invites moving the wrong record.
+    // stands. If they are misfiling, that is another client's site. Printing it
+    // invites moving the wrong record.
     const s = describePinError(
-      row({ confirmed: false, guards: 1, far_guards: 1, suggested_lat: 14.944902, suggested_lng: 120.841419 }),
+      row({ confirmed: false, guards: 1, far_guards: 1, suggested_lat: 10.3, suggested_lng: 120.3 }),
     )
     expect(s).not.toContain('suggested pin')
-    expect(s).not.toContain('14.944902')
+    expect(s).not.toContain('10.300000')
   })
 
   it('keeps one decimal for short distances and rounds long ones', () => {

@@ -146,6 +146,38 @@ describe('TiersEditor', () => {
     })
   })
 
+  // The failure caught: with no version in use (the last one finished, the next starting later) the editor had no floor, so a date
+  // inside the finished version was offered for saving, also after this form's own save of a later version.
+  it('with no version in use, refuses a date before the finished one ended, also after saving a later version', async () => {
+    save.mockReset()
+    save.mockResolvedValue({ ok: true, data: { version: 9 } })
+    const finished = { version: 7, effective_from: '2026-01-01', effective_to: '2027-01-31', threshold: 5, amount: 1000, per_guard_addl: 100 }
+    const later: TierRow = { version: 8, effective_from: '2027-03-01', effective_to: null, threshold: 5, amount: 1000, per_guard_addl: 100 }
+    render(<TiersEditor current={[later]} currentVersion={8} today="2027-02-01" timeline={tierTimeline([finished, later], '2027-02-01')} />)
+    const saveBtn = () => screen.getByRole('button', { name: /Save as new version|Saving/ })
+    const startOn = (ymd: string) => fireEvent.change(document.querySelector('input[type="date"]') as HTMLInputElement, { target: { value: ymd } })
+    const refused = () => {
+      startOn('2027-01-22')
+      fireEvent.click(saveBtn())
+      expect(screen.getByText('The start date cannot be before the date the previous tiers ended.')).toBeInTheDocument()
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    }
+
+    refused()
+    startOn('2027-02-15')
+    fireEvent.click(saveBtn())
+    fireEvent.click(await dialogBtn('Save new version'))
+    await waitFor(() => expect(screen.getByText('Saved as version 9.')).toBeInTheDocument())
+    await waitFor(() => expect(saveBtn()).not.toHaveAttribute('aria-disabled'))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    refused()
+    expect(save).toHaveBeenCalledTimes(1)
+    // The end date itself is allowed.
+    startOn('2027-01-31')
+    fireEvent.click(saveBtn())
+    expect(await dialog()).toHaveTextContent('Version 9 was set to start on February 15, 2027')
+  })
+
   // The failure caught: a saved version cannot be edited or removed, and one press saved it; a slip in an amount was then permanent.
   it('saves only from the dialog, which lists what changes; Cancel saves nothing and a second press while saving sends nothing', async () => {
     save.mockReset()

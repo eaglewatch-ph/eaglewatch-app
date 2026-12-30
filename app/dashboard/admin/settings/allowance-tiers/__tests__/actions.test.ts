@@ -5,6 +5,7 @@ const h = vi.hoisted(() => ({
   requireSettingsEdit: vi.fn(),
   upsert: vi.fn(),
   del: vi.fn(),
+  rpc: vi.fn(),
 }))
 
 vi.mock('@/lib/auth', () => ({ requireAdmin: h.requireAdmin }))
@@ -12,7 +13,7 @@ vi.mock('@/lib/admin-rbac/require', () => ({ requireSettingsEdit: h.requireSetti
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     from: () => ({ upsert: h.upsert, delete: () => ({ in: h.del }) }),
-    rpc: vi.fn(),
+    rpc: h.rpc,
   }),
 }))
 
@@ -27,6 +28,7 @@ beforeEach(() => {
   h.requireSettingsEdit.mockReset().mockResolvedValue({})
   h.upsert.mockReset().mockResolvedValue({ error: null })
   h.del.mockReset().mockResolvedValue({ error: null })
+  h.rpc.mockReset()
 })
 
 // The failure caught: the outer catch returned e.message, so any thrown non-auth error (a dropped connection, a library
@@ -47,6 +49,16 @@ describe('allowance-tiers actions: a thrown error', () => {
       expect(r).toHaveProperty('error')
       expect((r as { error: string }).error).not.toMatch(/ECONNREFUSED|10\.0\.0\.5/)
     }
+  })
+})
+
+// The failure caught: with no version in use, a start date inside the finished ones was answered with "not before the current
+// tiers start", though none are current.
+describe('saveTierVersion: a start date before the previous tiers end', () => {
+  it('says so', async () => {
+    h.rpc.mockResolvedValue({ data: null, error: { code: '22023', message: 'The start date is before the previous tiers end.' } })
+    expect(await saveTierVersion({ effectiveFrom: '2027-01-01', expectedVersion: 8, rows: [{ threshold: 1, amount: 1, per_guard_addl: 0 }] }))
+      .toEqual({ error: 'The start date is before the previous tiers end.' })
   })
 })
 

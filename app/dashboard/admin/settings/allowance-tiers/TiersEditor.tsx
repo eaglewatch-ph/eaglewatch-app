@@ -94,7 +94,7 @@ function TiersForm({ current, currentVersion, timeline, canEdit = true, today }:
   const addRow = () => setRows((rs) => [...rs, NEW_ROW])
   const removeRow = (i: number) => setRows((rs) => rs.filter((_, j) => j !== i))
 
-  const check = checkTierDraft({ rows, effectiveFrom, currentStart: base.inForce?.start ?? null })
+  const check = checkTierDraft({ rows, effectiveFrom, currentStart: base.inForce?.start ?? null, previousEnd: base.previousEnd })
 
   const handleSave = () => {
     if (isPending) return
@@ -139,7 +139,7 @@ function TiersForm({ current, currentVersion, timeline, canEdit = true, today }:
         setBase({
           version: mine.version, start: mine.start, rows: sent.rows,
           ...(mine.start > today
-            ? { inForce: base.inForce, upcoming: [...base.upcoming.filter((v) => v.start < mine.start), mine] }
+            ? { inForce: base.inForce, previousEnd: base.previousEnd, upcoming: [...base.upcoming.filter((v) => v.start < mine.start), mine] }
             : { inForce: mine, upcoming: [] }),
         })
         await safeRefresh({ startTransition }) // awaited: the form stays locked until the refreshed page lands

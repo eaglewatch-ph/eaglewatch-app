@@ -13,6 +13,7 @@ vi.mock('@/lib/supabase/admin', () => ({
   }),
 }))
 
+import { buildIncidentEmailHtml } from './incident-email-template'
 import { incidentEmailMediaForPreview, incidentEmailMediaForSend, CI_EMAIL_ATTACHMENT_MAX_BYTES } from './incident-email-media'
 
 const SA = '11111111-1111-4111-8111-111111111111'
@@ -80,6 +81,12 @@ describe('incidentEmailMediaForSend', () => {
     expect(media).toMatchObject({ photosMissing: 3, videoCount: 1, cctvForm: 'missing' })
     expect(media.photoUrls).toEqual(['cid:incident-photo-1', 'cid:incident-photo-2', 'cid:incident-photo-3'])
     expect(attachments.map((a) => a.content_id)).toEqual(['incident-photo-1', 'incident-photo-2', 'incident-photo-3'])
+    // no storage address in the body that is sent, whichever form the value was stored in
+    const html = buildIncidentEmailHtml({
+      ...media, riskCategory: 'red', incidentDate: '2026-10-05T00:00:00Z', locationName: 'Store 1', saName: null,
+      reportUrl: 'https://app.example.test/r/1', shareUrl: 'https://app.example.test/ci/share/t',
+    })
+    expect(html).not.toMatch(/\/storage\/|\/media\/|signed\.example|demo\.supabase/)
   })
 
   // Failure caught: full-size photos go into the email (too large to deliver), or nine of them are decoded at once.

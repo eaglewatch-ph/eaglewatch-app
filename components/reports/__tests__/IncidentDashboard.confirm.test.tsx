@@ -36,6 +36,7 @@ vi.mock('../IncidentTable', () => ({
 }))
 
 import IncidentDashboard from '../IncidentDashboard'
+import { bulkResendIncidentEmail } from '@/app/dashboard/reports/securityassistant/critical-incident/actions'
 import { stubPing, settleProbes, resetSafeRefresh } from '@/__tests__/helpers/safe-refresh'
 
 const NOW = Date.parse('2026-09-10T00:00:00Z')
@@ -204,5 +205,18 @@ describe('IncidentDashboard bulk delete confirmation', () => {
     expect(toast.error).not.toHaveBeenCalled()
     expect(toast.success).not.toHaveBeenCalled()
     expect(screen.getByText('2 selected')).toBeInTheDocument()
+  })
+})
+
+// Failure caught: a bulk send that ran out of time unticks the incidents it never reached, so "send again" has nothing selected.
+describe('IncidentDashboard bulk send that ran out of time', () => {
+  it('keeps the incidents not started selected and says so', async () => {
+    vi.mocked(bulkResendIncidentEmail).mockResolvedValue({ ok: true, processed: 0, skipped: 0, failed: 0, notStarted: ['s1'] })
+    renderDashboard()
+    select('s1')
+    fireEvent.click(screen.getByRole('button', { name: 'Resend email' }))
+    await clickWhenEnabled(() => screen.getByRole('button', { name: 'Resend 1 email' }))
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining('1 not started, still selected: send again')))
+    expect(screen.getByText('1 selected')).toBeInTheDocument()
   })
 })

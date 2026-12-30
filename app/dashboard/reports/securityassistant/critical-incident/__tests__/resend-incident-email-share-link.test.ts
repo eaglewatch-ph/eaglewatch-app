@@ -80,9 +80,9 @@ describe('resendIncidentEmail: public share link for a client reachable only by 
   })
 })
 
-describe('resendIncidentEmail: the file links the email carries', () => {
-  // Failure caught: a stored string that is not a web address reaches the client's email as a link.
-  it('keeps only http(s) links', async () => {
+describe('resendIncidentEmail: the files and the deadline of the send', () => {
+  // Failure caught: a stored string that is not one of the incident's own files reaches the client's email.
+  it('passes no stored string of another kind to the send', async () => {
     h.incident = {
       ...incident,
       photo_urls: ['https://example.test/a.png', '/icons/a.png', 'data:image/png;base64,AA'],
@@ -90,6 +90,19 @@ describe('resendIncidentEmail: the file links the email carries', () => {
       cctv_form_url: 'javascript:alert(1)',
     }
     await resendIncidentEmail('i1', {}, fd({ notification_emails: 'ops@eaglewatch.ph' }))
-    expect(h.send).toHaveBeenCalledWith(expect.objectContaining({ photoUrls: ['https://example.test/a.png'], videoUrls: [], cctvFormUrl: null }))
+    expect(h.send).toHaveBeenCalledWith(expect.objectContaining({
+      photoUrls: [], attachments: [], photosMissing: 3, videoCount: 0, cctvForm: 'missing', staffOnly: false,
+    }))
+    expect(JSON.stringify(h.send.mock.calls[0][0])).not.toMatch(/example\.test|icons|intent:|javascript:|data:image/)
+  })
+
+  // Failure caught: the deadline is the send claim's (8 minutes), so a slow or rate-limited provider holds the send past the
+  // action's own limit and its outcome is never recorded.
+  it('ends provider attempts 25 s before the action limit', async () => {
+    const before = Date.now()
+    await resendIncidentEmail('i1', {}, fd({ notification_emails: 'ops@eaglewatch.ph' }))
+    const { notAfter } = h.send.mock.calls[0][0] as { notAfter: number }
+    expect(notAfter).toBeGreaterThanOrEqual(before + 275_000)
+    expect(notAfter).toBeLessThanOrEqual(Date.now() + 275_000)
   })
 })

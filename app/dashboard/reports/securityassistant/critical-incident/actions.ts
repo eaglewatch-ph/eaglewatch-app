@@ -1,7 +1,5 @@
 'use server'
 
-import { parseMediaRef, type MediaBucket } from '@/lib/storage/media-ref'
-import { isAppMediaRef, photoHref } from '@/lib/storage/media-href'
 import { retiredRefMessage } from '@/lib/storage/retired-ref-error'
 import { safeExtension } from '@/lib/storage/safe-extension'
 import { revalidatePath } from 'next/cache'
@@ -18,7 +16,7 @@ import type { ReviewStatus, IncidentStatus } from '@/types/reports'
 import {
   buildCiStatusPatch, buildCiReviewRollbackPatch, CI_STATUS_CONFLICT, CI_REVIEW_CLAIM_LOST, CI_STATUS_RECHECK_FAILED,
   CI_REVIEW_EMAIL_IN_FLIGHT, CI_EMAIL_SEND_INDETERMINATE, CI_EMAIL_SEND_LEASE_MS, isReviewEmailInFlight, ciEmailSendNotAfter, hasLiveEmailSendClaim,
-  CI_BULK_STATUS_CAP, CI_BULK_EMAIL_CAP, CI_BULK_READ_FAILED, tooManySelected,
+  CI_BULK_STATUS_CAP, CI_BULK_EMAIL_CAP, CI_BULK_READ_FAILED, tooManySelected, ciEmailActionNotAfter, hasTimeForBulkEmailRow,
   type CiReviewSnapshot, type CiStatusPatch, type CiBulkResult, type CiClaimOutcome,
 } from '@/lib/critical-incidents/status-transition'
 import { buildIncidentNarrative } from '@/lib/reports/incident-summary'
@@ -52,6 +50,7 @@ import type {
 } from '@/lib/reports/bulk-recipient-preview'
 import { resolveCiRecipients } from '@/lib/detachments/ci-recipients'
 import { ensureCiShareLinkForEmail } from '@/lib/critical-incidents/ensure-share-link'
+import { incidentEmailMediaForPreview, incidentEmailMediaForSend } from '@/lib/critical-incidents/incident-email-media'
 import { resolveIncidentShareLink, onceAsync } from '@/lib/critical-incidents/incident-share-link'
 import { selectInChunks, selectAllInChunks, chunkIds } from '@/lib/supabase/chunked-in'
 import { partitionReassign, buildReassignPatch, REASSIGN_CAP } from '@/lib/reports/reassign'
@@ -122,6 +121,7 @@ const CI_RECIPIENT_PREVIEW_SELECT_FIELDS = 'id, submitted_by, detachment_id, det
 
 /** Display + body fields needed to render an incident email. */
 type IncidentEmailFields = {
+  submitted_by: string | null
   risk_category: string; incident_type: string | null; incident_date: string
   created_at: string; resolved_at: string | null; photo_urls: string[] | null
   criticality_rating: number | null; agency_rating: number | null; guard_rating: number | null
@@ -166,18 +166,6 @@ function incidentEmailBodyFields(inc: IncidentEmailFields) {
     latitude: inc.latitude,
     longitude: inc.longitude,
   }
-}
-
-/** The link an email carries: it is read outside the app, so the app's own link becomes this project's public one.
- *  Only an http(s) link is kept; an unreadable stored file is left out. */
-function resolveIncidentFileUrl(path: string, bucket: MediaBucket = 'photos'): string | null {
-  const ref = isAppMediaRef(path) ? parseMediaRef(path) : null
-  const href = photoHref(ref ? ref.key : path, ref?.bucket ?? bucket)
-  return href && /^https?:\/\//i.test(href) ? href : null
-}
-
-function resolveIncidentPhotoUrls(paths: string[] | null | undefined, bucket: MediaBucket = 'photos'): string[] {
-  return (paths ?? []).map((p) => resolveIncidentFileUrl(p, bucket)).filter((url): url is string => url !== null)
 }
 
 /**
@@ -282,6 +270,10 @@ async function dispatchIncidentEmail(params: RecipientInput & {
     deliveryAvailable: params.deliveryAvailable ?? emailDeliveryAvailable,
   })
 
+  const allClientEmails = [...clientEmails, ...clientCcEmails, ...clientBccEmails]
+  // The files are read now, inside the send's deadline, and travel as attachments.
+  const { media, attachments } = await incidentEmailMediaForSend(inc, { notAfter: params.claim.notAfter })
+
   const sendResult = await sendIncidentEmail({
     recipientEmails: to,
     ccEmails: cc,
@@ -290,9 +282,9 @@ async function dispatchIncidentEmail(params: RecipientInput & {
     incidentDate: inc.incident_date,
     reportedAt: inc.created_at,
     resolvedAt: inc.resolved_at,
-    photoUrls: resolveIncidentPhotoUrls(inc.photo_urls),
-    videoUrls: resolveIncidentPhotoUrls(inc.video_urls, 'videos'),
-    cctvFormUrl: inc.cctv_form_url ? resolveIncidentFileUrl(inc.cctv_form_url) : null,
+    ...media,
+    attachments,
+    staffOnly: !hasClientAudience(allClientEmails, to, cc, bcc),
     shareUrl: shareLink?.url ?? null,
     shareExpiresAt: shareLink?.expiresAt ?? null,
     locationName: inc.detachments?.name ?? null,
@@ -559,6 +551,8 @@ export async function getIncidentEmailPreview(
 
   const reportUrl = `${process.env.NEXT_PUBLIC_APP_URL ?? 'https://ewiapp.eaglewatch.ph'}${LIST_PATH}/${incidentId}`
 
+  const media = await incidentEmailMediaForPreview(inc)
+
   return {
     ok: true,
     data: {
@@ -576,9 +570,8 @@ export async function getIncidentEmailPreview(
         saName: inc.security_assistants?.full_name ?? null,
         ...incidentEmailBodyFields(inc),
         reportUrl,
-        photoUrls: resolveIncidentPhotoUrls(inc.photo_urls),
-        videoUrls: resolveIncidentPhotoUrls(inc.video_urls, 'videos'),
-        cctvFormUrl: inc.cctv_form_url ? resolveIncidentFileUrl(inc.cctv_form_url) : null,
+        ...media,
+        staffOnly: !clientOnEmail,
         shareUrl: shareLink?.url ?? null,
         shareExpiresAt: shareLink?.expiresAt ?? null,
       }),
@@ -888,6 +881,7 @@ export async function sendCiSettingsTestEmail(): Promise<{
   incidentLabel?: string
   error?: string
 }> {
+  const actionStartedMs = Date.now()
   try {
     const editGate = await requireSettingsEditAction()
     if (!editGate.ok) return { error: editGate.error }
@@ -939,6 +933,8 @@ export async function sendCiSettingsTestEmail(): Promise<{
       `${bcc.length ? `; BCC: ${bcc.join(', ')}` : ''}.`
     const reportUrl = `${process.env.NEXT_PUBLIC_APP_URL ?? 'https://ewiapp.eaglewatch.ph'}${LIST_PATH}/${inc.id}`
     const testShareLink = await ensureCiShareLinkForEmail(inc.id, null, { mintIfMissing: false })
+    const notAfter = ciEmailActionNotAfter(actionStartedMs)
+    const { media, attachments } = await incidentEmailMediaForSend(inc, { notAfter })
 
     const sendResult = await sendIncidentEmail({
       recipientEmails: [adminEmail],
@@ -948,9 +944,11 @@ export async function sendCiSettingsTestEmail(): Promise<{
       incidentDate: inc.incident_date,
       reportedAt: inc.created_at,
       resolvedAt: inc.resolved_at,
-      photoUrls: resolveIncidentPhotoUrls(inc.photo_urls),
-      videoUrls: resolveIncidentPhotoUrls(inc.video_urls, 'videos'),
-      cctvFormUrl: inc.cctv_form_url ? resolveIncidentFileUrl(inc.cctv_form_url) : null,
+      ...media,
+      attachments,
+      // As the real send would address it, so the copy words its links the same way.
+      staffOnly: !hasClientAudience([...clientEmails, ...normalizeClientList(inc.detachments?.clients?.client_email_cc), ...normalizeClientList(inc.detachments?.clients?.client_email_bcc)], to, cc, bcc),
+      notAfter,
       // Reuse-only: a diagnostic send shows the share button if this incident
       // already has a live link, but never mints a real public token.
       shareUrl: testShareLink?.url ?? null,
@@ -1334,6 +1332,8 @@ type EmailSendClaim =
  */
 async function claimEmailSend(
   supabase: Supa, id: string, expectStatus: string | null, expectReviewId: string | null,
+  /** When the calling action started: the send's deadline is the earlier of the claim's and that action's. */
+  actionStartedMs: number,
   /** "Resend to the same recipients" only: the last_emailed_at of the recipient snapshot the caller read. A send that finished since
    *  replaced that snapshot, so the claim answers `changed` rather than replaying old recipients. */
   replay?: { lastEmailedAt: string | null },
@@ -1349,7 +1349,7 @@ async function claimEmailSend(
       return { outcome: 'error', error: userFacingDbError(error, "Couldn't start sending this email — refresh and try again.") }
     }
     const row = (Array.isArray(data) ? data[0] : data) as { outcome?: string; token?: string | null } | null | undefined
-    if (row?.outcome === 'won' && row.token) return { outcome: 'won', token: row.token, notAfter: ciEmailSendNotAfter(startedMs) }
+    if (row?.outcome === 'won' && row.token) return { outcome: 'won', token: row.token, notAfter: Math.min(ciEmailSendNotAfter(startedMs), ciEmailActionNotAfter(actionStartedMs)) }
     if (row?.outcome === 'in_flight' || row?.outcome === 'changed' || row?.outcome === 'gone' || row?.outcome === 'denied') {
       return { outcome: row.outcome }
     }
@@ -1434,6 +1434,7 @@ export async function updateIncidentStatus(
   _prevState: { error?: string; success?: boolean; wrote?: boolean },
   formData: FormData,
 ): Promise<{ error?: string; success?: boolean; wrote?: boolean }> {
+  const actionStartedMs = Date.now()
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { error: 'Not authenticated.' }
@@ -1523,7 +1524,7 @@ export async function updateIncidentStatus(
   // The claim: the incident's send claim (one send at a time across review AND resend) for the status and review
   // generation read above, THEN the review UPDATE fenced by its token. Two admins pressing Send together → one email; the
   // other is told.
-  const sendClaim = await claimEmailSend(supabase, id, 'resolved', ex.review_id ?? null)
+  const sendClaim = await claimEmailSend(supabase, id, 'resolved', ex.review_id ?? null, actionStartedMs)
   if (sendClaim.outcome !== 'won') return { error: emailSendRefusal(sendClaim) }
   const claim = await claimReview(supabase, id, { ...patch, review_id: crypto.randomUUID() }, sendClaim.token)
   if (claim.error) {
@@ -1587,6 +1588,7 @@ export async function resendIncidentEmail(
   _prevState: { error?: string; success?: boolean },
   formData: FormData
 ): Promise<{ error?: string; success?: boolean; emailError?: string; wrote?: boolean }> {
+  const actionStartedMs = Date.now()
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { error: 'Not authenticated.' }
@@ -1640,7 +1642,7 @@ export async function resendIncidentEmail(
   // One send at a time per incident: refused (no write) while another send holds the claim or the row moved on since it was read.
   // Taken after the pure checks and BEFORE the defaults write, so a refusal keeps the `wrote` contract above.
   // A resend keeps working on any status (the detail page offers it on a reopened row).
-  const sendClaim = await claimEmailSend(supabase, id, inc.status ?? null, inc.review_id ?? null)
+  const sendClaim = await claimEmailSend(supabase, id, inc.status ?? null, inc.review_id ?? null, actionStartedMs)
   if (sendClaim.outcome !== 'won') return { error: emailSendRefusal(sendClaim) }
 
   let sent: Awaited<ReturnType<typeof dispatchIncidentEmail>> | null = null
@@ -1678,6 +1680,7 @@ export async function resendIncidentEmail(
 export async function resendIncidentEmailToLastRecipients(
   id: string,
 ): Promise<{ error?: string; success?: boolean; emailError?: string; to?: string[] }> {
+  const actionStartedMs = Date.now()
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { error: 'Not authenticated.' }
@@ -1721,7 +1724,7 @@ export async function resendIncidentEmailToLastRecipients(
   // One send at a time per incident (see resendIncidentEmail); any status, like the single resend.
   // The claim also names the recipient snapshot this replay read: a send that finished since replaced it, and replaying the old list
   // could email an address the other admin removed, so that is a conflict instead.
-  const sendClaim = await claimEmailSend(supabase, id, inc.status ?? null, inc.review_id ?? null, { lastEmailedAt: inc.last_emailed_at ?? null })
+  const sendClaim = await claimEmailSend(supabase, id, inc.status ?? null, inc.review_id ?? null, actionStartedMs, { lastEmailedAt: inc.last_emailed_at ?? null })
   if (sendClaim.outcome !== 'won') return { error: emailSendRefusal(sendClaim) }
 
   let sent: Awaited<ReturnType<typeof dispatchIncidentEmail>> | null = null
@@ -1841,6 +1844,7 @@ export async function bulkUpdateIncidentStatus(
   bccEmails?: string,
   groupPrefs?: RecipientPrefs,
 ): Promise<CiBulkResult> {
+  const actionStartedMs = Date.now()
   const supabase = await createClient()
   const g = await bulkGate(supabase)
   if ('error' in g) return g
@@ -1884,7 +1888,10 @@ export async function bulkUpdateIncidentStatus(
   let processed = 0, failed = 0, skippedNoRecipients = 0, rollbackFailed = 0, skippedInFlight = 0, sendUnconfirmed = 0
   const failedIds: string[] = []
   let skipped = unique.length - eligible.length
-  for (const row of eligible) {
+  let notStarted: string[] = []
+  for (const [i, row] of eligible.entries()) {
+    // No row is claimed that the action could not finish: the rest stay as they are, to be sent again.
+    if (!hasTimeForBulkEmailRow(actionStartedMs, Date.now())) { notStarted = eligible.slice(i).map((r) => r.id); break }
     const recipientInput: RecipientInput = {
       inc: row, submitterEmail: emailMap.get(row.submitted_by), alwaysToEmails,
       toRaw: notificationEmails, ccRaw: ccEmails, bccRaw: bccEmails, groups: groupPrefs,
@@ -1892,7 +1899,7 @@ export async function bulkUpdateIncidentStatus(
     if (resolveIncidentRecipientSet(recipientInput).to.length === 0) { skippedNoRecipients++; continue }
     // Per row: the incident's send claim for the status + review generation the batch read (only a row still 'resolved' is
     // sent), THEN the review UPDATE fenced by its token (see updateIncidentStatus).
-    const sendClaim = await claimEmailSend(supabase, row.id, 'resolved', row.review_id ?? null)
+    const sendClaim = await claimEmailSend(supabase, row.id, 'resolved', row.review_id ?? null, actionStartedMs)
     if (sendClaim.outcome === 'error') { failed++; failedIds.push(row.id); continue }
     if (sendClaim.outcome === 'in_flight') { skippedInFlight++; continue }
     if (sendClaim.outcome !== 'won') { skipped++; continue }   // changed / gone / denied
@@ -1929,7 +1936,8 @@ export async function bulkUpdateIncidentStatus(
   // no revalidatePath — IncidentDashboard.runBulk refreshes once after the run (one render per click).
   return {
     ok: true, processed, skipped, failed, skippedNoRecipients, rollbackFailed,
-    ...(skippedInFlight > 0 ? { skippedInFlight } : {}), ...(sendUnconfirmed > 0 ? { sendUnconfirmed } : {}), failedIds,
+    ...(skippedInFlight > 0 ? { skippedInFlight } : {}), ...(sendUnconfirmed > 0 ? { sendUnconfirmed } : {}),
+    ...(notStarted.length > 0 ? { notStarted } : {}), failedIds,
   }
 }
 
@@ -1978,6 +1986,7 @@ export async function bulkResendIncidentEmail(
   bccEmails?: string,
   groupPrefs?: RecipientPrefs,
 ): Promise<CiBulkResult> {
+  const actionStartedMs = Date.now()
   const supabase = await createClient()
   const g = await bulkGate(supabase)
   if ('error' in g) return g
@@ -2016,7 +2025,10 @@ export async function bulkResendIncidentEmail(
 
   let processed = 0, failed = 0, skippedNoRecipients = 0, skippedByClaim = 0, inFlightByClaim = 0, sendUnconfirmed = 0
   const failedIds: string[] = []
-  for (const row of rows) {
+  let notStarted: string[] = []
+  for (const [i, row] of rows.entries()) {
+    // No row is claimed that the action could not finish (as in the review path).
+    if (!hasTimeForBulkEmailRow(actionStartedMs, Date.now())) { notStarted = rows.slice(i).map((r) => r.id); break }
     // The try covers the claim + the send only: once a send was delivered nothing below can move the row into `failed`.
     let sent: Awaited<ReturnType<typeof dispatchIncidentEmail>> | null = null
     let token: string | null = null
@@ -2030,7 +2042,7 @@ export async function bulkResendIncidentEmail(
       if (resolveIncidentRecipientSet(recipientInput).to.length === 0) { skippedNoRecipients++; continue }
       // Right before this row's own dispatch: the claim for the status + review generation the batch read, so a row reopened
       // and re-reviewed (or sending right now) since is never sent a stale resend.
-      const sendClaim = await claimEmailSend(supabase, row.id, 'email_sent', row.review_id ?? null)
+      const sendClaim = await claimEmailSend(supabase, row.id, 'email_sent', row.review_id ?? null, actionStartedMs)
       if (sendClaim.outcome === 'error') { failed++; failedIds.push(row.id); continue }
       if (sendClaim.outcome === 'in_flight') { inFlightByClaim++; continue }
       if (sendClaim.outcome !== 'won') { skippedByClaim++; continue }   // changed / gone / denied
@@ -2053,7 +2065,8 @@ export async function bulkResendIncidentEmail(
   const totalInFlight = inFlight + inFlightByClaim
   return {
     ok: true, processed, skipped: unique.length - rows.length - inFlight + skippedByClaim, failed, skippedNoRecipients,
-    ...(totalInFlight > 0 ? { skippedInFlight: totalInFlight } : {}), ...(sendUnconfirmed > 0 ? { sendUnconfirmed } : {}), failedIds,
+    ...(totalInFlight > 0 ? { skippedInFlight: totalInFlight } : {}), ...(sendUnconfirmed > 0 ? { sendUnconfirmed } : {}),
+    ...(notStarted.length > 0 ? { notStarted } : {}), failedIds,
   }
 }
 

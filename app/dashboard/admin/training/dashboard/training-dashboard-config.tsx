@@ -5,7 +5,6 @@
 // rest in Details). Imported only by TrainingDashboardClient, so the render functions never cross an RSC boundary. The page owns every call.
 
 import Link from 'next/link'
-import { Bell, Check } from 'lucide-react'
 import type { RTColumn } from '@/components/cards/responsive-table'
 import type { MobileSortOption } from '@/components/tables/MobileSortSelect'
 import type { TrainingDashboardRow } from '@/lib/training/dashboard-loader'
@@ -20,6 +19,7 @@ import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 import { GuardName, sortHead, type SortOpts } from '../../deployment/accessibility/accessibility-columns'
 import TrainingModuleChecklist from './TrainingModuleChecklist'
+import { NudgeButton, type NudgeState } from './row-nudge'
 
 export const TRAINING_STATE_TAXONOMY: { id: TrainingState; label: string; selectable: boolean; definition: string; empty: string }[] = [
   { id: 'overdue', label: 'Overdue / stuck', selectable: true, definition: 'Past the soft deadline or no activity for too long — needs a nudge.', empty: 'Nobody is overdue or stuck.' },
@@ -87,8 +87,6 @@ function ProgressBar({ row }: { row: TrainingDashboardRow }) {
   )
 }
 
-export type NudgeState = 'sending' | 'done' | 'error'
-
 export type TrainingColumnOpts = SortOpts & {
   audience: 'guards' | 'office'
   /** Which names link to their record: only for a viewer who can open that section (others would bounce). */
@@ -115,16 +113,10 @@ function rowActions(r: TrainingDashboardRow, o: TrainingColumnOpts) {
   const canPrint = o.isAdminSurface && r.enrollmentStatus === 'complete' && Boolean(r.completedAt)
   const canNudge = o.canNudge && (r.state === 'overdue' || r.state === 'due_soon')
   if (!canPrint && !canNudge) return null
-  const state = o.nudged[r.employeeId]
   const print = canPrint ? (
     <CertificateLink scope="curriculum" id={r.curriculumId} previewAs={r.employeeId} subjectName={`${r.fullName} — ${r.curriculumName}`} label="Print" className="justify-center" />
   ) : null
-  const nudge = canNudge ? (
-    <Button type="button" variant="outline" className={TAP_MD} disabled={state === 'sending' || state === 'done'} onClick={() => o.onNudge(r.employeeId)}>
-      {state === 'done' ? <Check aria-hidden="true" /> : <Bell aria-hidden="true" />}
-      {state === 'done' ? 'Nudged' : state === 'sending' ? 'Nudging…' : state === 'error' ? 'Retry' : 'Nudge'}
-    </Button>
-  ) : null
+  const nudge = canNudge ? <NudgeButton state={o.nudged[r.employeeId]} onClick={() => o.onNudge(r.employeeId)} /> : null
   return print && nudge ? <div className="flex flex-wrap justify-end gap-2">{print}{nudge}</div> : (nudge ?? print)
 }
 

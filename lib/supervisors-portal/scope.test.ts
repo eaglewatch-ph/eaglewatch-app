@@ -170,6 +170,17 @@ describe('resolveRosterScope ids and picker', () => {
     const r = resolveRosterScope({ client: 'c1' }, access)
     expect(r.ok && r.pickerDetachments.map((d) => d.id)).toEqual(['d1', 'd3'])
   })
+
+  // Failure caught: ?det= outside the picked client starts a bubble the picker never shows, so ticking one site reads as "all".
+  it('the bubble picker never starts with a site it does not offer', () => {
+    const access = {
+      ...baseAccess,
+      detachmentIds: ['d1', 'd2', 'd3'],
+      detachments: [...baseAccess.detachments, { id: 'd3', name: 'Det 3', status: 'operational', clientId: 'c1', clientName: 'C1' }],
+    }
+    const r = resolveRosterScope({ det: 'd2', client: 'c1' }, access)
+    expect(r).toMatchObject({ ok: true, scopeIds: ['d2'], pickerSelectedIds: [] })
+  })
 })
 
 describe('singleDetachmentDefault', () => {

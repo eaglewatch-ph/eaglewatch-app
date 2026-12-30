@@ -26,6 +26,8 @@ const state = vi.hoisted(() => ({
   anchorRows: [] as Json[],
   /** The props the page handed the grid. */
   pivot: null as Json | null,
+  /** What the page asked darAmendableDates. */
+  amendArgs: null as Json | null,
   /** Runs before a paged read answers. */
   onRead: null as ((db: string, table: string) => Promise<void> | void) | null,
 }))
@@ -69,7 +71,9 @@ vi.mock('@/lib/dmc/decorate-dar-blocks', () => ({
   },
   joinDarNotices: () => null,
 }))
-vi.mock('@/lib/dar-scope', () => ({ darAmendableDates: async () => ({ byDetachment: new Map(), error: null }) }))
+vi.mock('@/lib/dar-scope', () => ({
+  darAmendableDates: async (_client: unknown, args: Json) => { state.amendArgs = args; return { byDetachment: new Map(), error: null } },
+}))
 
 /** A query over the rows above. A filter on a column a row does not carry keeps the row. */
 function chain(db: 'session' | 'admin', table: string) {
@@ -77,7 +81,13 @@ function chain(db: 'session' | 'admin', table: string) {
   const filters: ((r: Json) => boolean)[] = []
   const b: Json = {}
   const when = (col: string, test: (v: any) => boolean) => { filters.push((r) => !(col in r) || test(r[col])); return b }
-  for (const m of ['or', 'not', 'order', 'limit']) b[m] = () => b
+  for (const m of ['not', 'order', 'limit']) b[m] = () => b
+  // Only the own-record form (lib/auth-link.ts aliasMatchOr) bites; any other `or` keeps every row.
+  b.or = (expr: string) => {
+    const login = /^user_id\.eq\.([^,]+),linked_user_ids\.cs\./.exec(expr)?.[1]
+    if (login) filters.push((r) => r.user_id === login || !!r.linked_user_ids?.includes(login))
+    return b
+  }
   b.select = (s: string) => { read.select = s; state.reads.push(read); return b }
   b.eq = (col: string, val: unknown) => { read.eqs[col] = val; return when(col, (v) => v === val) }
   b.in = (col: string, vals: unknown[]) => { read.ins[col] = vals; return when(col, (v) => vals.includes(v)) }
@@ -94,9 +104,13 @@ function chain(db: 'session' | 'admin', table: string) {
 }
 
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ from: (table: string) => chain('session', table) }) }))
-// The own-employee lookup (the viewer's own DTR cells) is irrelevant here and would read through the mocked service-role client.
-vi.mock('@/lib/dtr/own-record', () => ({ viewerOwnEmployeeIds: async () => [] }))
-vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ from: (table: string) => chain('admin', table) }) }))
+// The signed-in viewer's own-employee lookup is irrelevant here; a previewed officer's stays real.
+vi.mock('@/lib/dtr/own-record', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/dtr/own-record')>(), viewerOwnEmployeeIds: async () => [],
+}))
+vi.mock('@/lib/supabase/admin', () => ({
+  hasAdminClient: () => true, createAdminClient: () => ({ from: (table: string) => chain('admin', table) }),
+}))
 
 import SupervisorDmcPage from '../page'
 
@@ -130,6 +144,7 @@ beforeEach(() => {
   state.suggestions = {}
   state.anchorRows = []
   state.pivot = null
+  state.amendArgs = null
   state.onRead = null
 })
 
@@ -243,6 +258,31 @@ describe('supervisor DMC page — an admin previewing a supervisor', () => {
     expect(state.pivot!.periodLocked).toBe(true)
     expect(state.pivot!.isAdmin).toBe(false)
     expect(state.pivot!.viewer).toMatchObject({ isAdmin: false, saDetachmentIds: ['det-1', 'det-2'], ownEmployeeIds: [OFFICER] })
+  })
+
+  const LINKED = '22222222-2222-4333-8444-555555555555'
+  const EARLIER = '33333333-2222-4333-8444-555555555555'
+  const officerRows = () => [
+    { id: OFFICER, user_id: 'u-officer', linked_user_ids: ['u-earlier'] },
+    { id: LINKED, user_id: null, linked_user_ids: ['u-officer'] },
+    { id: EARLIER, user_id: 'u-earlier', linked_user_ids: null },
+    { id: '44444444-2222-4333-8444-555555555555', user_id: 'u-other', linked_user_ids: [] },
+  ]
+
+  // Failure: write and confirm buttons, or missing DAR dates, on the officer's second record in the preview.
+  it('counts every employee record of the officer\'s account as their own', async () => {
+    state.admin.employees = officerRows()
+    await render({ view: OFFICER, det: 'det-1', ...period })
+    expect(state.pivot!.viewer.ownEmployeeIds).toEqual([OFFICER, LINKED, EARLIER])
+    expect(state.amendArgs!.previewAs.employeeIds).toEqual([OFFICER, LINKED, EARLIER])
+  })
+
+  // Failure: a failed lookup leaving the preview with no own record at all.
+  it('keeps the picked record as the officer\'s own when their records cannot be read', async () => {
+    state.admin.employees = officerRows()
+    state.errors = ['admin:employees']
+    await render({ view: OFFICER, det: 'det-1', ...period })
+    expect(state.pivot!.viewer.ownEmployeeIds).toEqual([OFFICER])
   })
 
   it('keeps the admin\'s own controls when the admin only picks the supervisor', async () => {

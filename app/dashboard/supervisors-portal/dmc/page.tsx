@@ -5,7 +5,7 @@ import DtrPivotTable from '@/components/reports/dmc/DtrPivotTable'
 import { Skeleton } from '@/components/ui/skeleton'
 import { loadDmcGuardPool, type DmcPoolGuard } from '@/lib/dmc/guard-pool'
 import { dtrEntryHours } from '@/lib/dtr/hours'
-import { viewerOwnEmployeeIds } from '@/lib/dtr/own-record'
+import { officerOwnEmployeeIds, viewerOwnEmployeeIds } from '@/lib/dtr/own-record'
 import { canonicalUuid } from '@/lib/dtr/own-record-text'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { selectInChunks } from '@/lib/supabase/chunked-in'
@@ -156,6 +156,11 @@ async function DmcContent({
   // DAR-owned sites: sources, conflicts, suggestions and the no-DAR-entry warning. Started now so it
   // runs alongside the reads below; never throws (a failure comes back as darCtx.error).
   const darCtxPromise = loadDarContext({ detachmentIds: targetDetIds, periodStart, periodEnd })
+
+  // In an officer preview, every employee record of the officer's account: judges their own cells and their DAR
+  // coverage. Started now, alongside the reads below.
+  const previewOwnId = canonicalUuid(previewOfficerId)
+  const previewOwnIdsPromise = previewOwnId && realViewerIsAdmin ? officerOwnEmployeeIds(previewOwnId) : null
 
   // Fetch the guard_soundoffs that produced these dtr_entries so the new
   // DMC cell card can show the actual submissions side-by-side. Joined by
@@ -412,11 +417,12 @@ async function DmcContent({
     })
   }
 
+  const previewOwnIds = await previewOwnIdsPromise
   const [amendable, blankDayFacts] = await Promise.all([
     darAmendableDates(supabase, {
       detachmentIds: [...darCtx.ownedByDet.keys()], dates,
       // In a preview, the DAR dates the officer would get, not the admin's every date.
-      previewAs: realViewerIsAdmin && !isAdmin ? { detachmentIds: viewerSaDetachmentIds, employeeId: previewOfficerId } : undefined,
+      previewAs: realViewerIsAdmin && !isAdmin ? { detachmentIds: viewerSaDetachmentIds, employeeIds: previewOwnIds ?? [] } : undefined,
     }),
     loadBlankDayFacts(supabase, {
       lines: await darLinesPromise,
@@ -468,14 +474,13 @@ async function DmcContent({
   // Create buttons. saDetachmentIds comes from the parent (where access is
   // in scope); for an admin we leave it empty since `isAdmin` already grants
   // everything.
-  const previewOwnId = canonicalUuid(previewOfficerId)
   const viewer = {
     userId: viewerUserId,
     isAdmin,
     saDetachmentIds: viewerSaDetachmentIds,
     // The viewer's own employee ids: their own DTR cells get no write buttons (the server refuses them, #3259).
     // In an officer preview, the officer's.
-    ownEmployeeIds: previewOwnId ? [previewOwnId] : await viewerOwnEmployeeIds(viewerUserId, realViewerIsAdmin),
+    ownEmployeeIds: previewOwnIds ?? await viewerOwnEmployeeIds(viewerUserId, realViewerIsAdmin),
   }
 
   // The signed chip, per site, only for sites the portal's own access check admits.

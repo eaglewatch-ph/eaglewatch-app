@@ -143,7 +143,7 @@ describe('darAmendableDates', () => {
 
   // An admin's "See it as they do" preview (#614): the admin's every-date shortcut showed buttons the officer never gets.
   describe('an admin previewing a supervisor', () => {
-    const previewAs = { detachmentIds: ['d1'], employeeId: 'officer' }
+    const previewAs = { detachmentIds: ['d1'], employeeIds: ['officer', 'officer-linked'] }
     const cover = (id: string, detachment_id: string, covering_employee_id: string, user_id: string) => ({
       id, detachment_id, covering_employee_id, covering_from: '2026-06-03', covering_until: '2026-06-05', revoked_at: null,
       employees: { user_id, linked_user_ids: [] },
@@ -162,6 +162,13 @@ describe('darAmendableDates', () => {
       expect([...(r.get('d2') ?? [])]).toEqual(range('2026-06-03', '2026-06-05'))
     })
 
+    // Failure: a window held by the officer's linked record missing from the preview, though they get it signed in.
+    it('counts a window held by the officer\'s linked record', async () => {
+      tables.dar_supervisor_coverage = [cover('c1', 'd2', 'officer-linked', 'u-officer')]
+      const r = await preview(['d2'])
+      expect([...(r.get('d2') ?? [])]).toEqual(range('2026-06-03', '2026-06-05'))
+    })
+
     it('gets nothing at a site the officer neither owns nor covers, even one the admin covers', async () => {
       tables.dar_supervisor_coverage = [cover('c1', 'd3', 'admin-emp', 'a')]
       const r = await preview(['d2', 'd3'])
@@ -176,7 +183,7 @@ describe('darAmendableDates', () => {
       revoked_at: null, employees: { user_id: 'someone', linked_user_ids: [] },
     }]
     const { byDetachment } = await darAmendableDates(fakeSupabase(), {
-      detachmentIds: ['d1', 'd2', 'd3'], dates: DATES, previewAs: { detachmentIds: ['d2'], employeeId: 'officer' },
+      detachmentIds: ['d1', 'd2', 'd3'], dates: DATES, previewAs: { detachmentIds: ['d2'], employeeIds: ['officer'] },
     })
     expect([...byDetachment.keys()]).toEqual(['d1'])
   })

@@ -215,7 +215,7 @@ export type DarAmendableResult = {
 
 export async function darAmendableDates(
   supabase: SupabaseClient,
-  args: { detachmentIds: string[]; dates: string[]; previewAs?: { detachmentIds: string[]; employeeId: string | null } },
+  args: { detachmentIds: string[]; dates: string[]; previewAs?: { detachmentIds: string[]; employeeIds: string[] } },
 ): Promise<DarAmendableResult> {
   const result = new Map<string, Set<string>>()
   if (args.detachmentIds.length === 0 || args.dates.length === 0) return { byDetachment: result, error: null }
@@ -240,7 +240,7 @@ export async function darAmendableDates(
     for (const row of rows) {
       const e = row.employees
       const mine = previewAs
-        ? row.covering_employee_id === previewAs.employeeId
+        ? previewAs.employeeIds.includes(row.covering_employee_id)
         : !!e && (e.user_id === access.userId || (Array.isArray(e.linked_user_ids) && e.linked_user_ids.includes(access.userId)))
       if (!mine) continue
       const set = result.get(row.detachment_id) ?? new Set<string>()

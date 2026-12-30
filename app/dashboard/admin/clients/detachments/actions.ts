@@ -231,12 +231,13 @@ function _parseFormDataInner(fd: FormData) {
     height_req: (fd.get('height_req') as string)?.trim() || null,
     education_req: (fd.get('education_req') as string)?.trim() || null,
     uniform_type: (fd.get('uniform_type') as string)?.trim() || null,
-    iot_required: fd.get('iot_required') === 'on',
+    // An unticked box says "same as client" (NULL), never a deliberate No: the form cannot say one yet. updateDetachment keeps a stored No.
+    iot_required: fd.get('iot_required') === 'on' ? true : null,
     additional_req: (fd.get('additional_req') as string)?.trim() || null,
     // master sheet check fields: unset stays null (a checkbox cannot say "unknown"), LG height rides along hidden while the flag is off
     ppe_exposed: fd.get('ppe_exposed') === 'true' ? true : fd.get('ppe_exposed') === 'false' ? false : null,
     ojt_allowance: fd.get('ojt_allowance') === 'true' ? true : fd.get('ojt_allowance') === 'false' ? false : null,
-    lady_guard_required: fd.get('lady_guard_required') === 'on',
+    lady_guard_required: fd.get('lady_guard_required') === 'on' ? true : null,
     lg_height_req: (fd.get('lg_height_req') as string)?.trim() || null,
     final_interview_by: (fd.get('final_interview_by') as string)?.trim() || null,
     primary_contact: (fd.get('primary_contact') as string)?.trim() || null,
@@ -632,6 +633,13 @@ export async function updateDetachment(
   const phoneError = validateDetachmentPhones(parsed, currentLoc)
   if (phoneError) return { error: phoneError }
 
+  // An unticked requirement box clears only a stored Yes. A stored No (or "same as client") stays: the column is left out of the write and,
+  // because diffFields reads a missing key as null, out of the audit diff too.
+  const unsaid: string[] = (['iot_required', 'lady_guard_required'] as const).filter(
+    (k) => !parsed[k] && (currentData as Record<string, unknown> | null)?.[k] !== true,
+  )
+  for (const k of unsaid) delete (payload as Record<string, unknown>)[k]
+
   // Only guard a rename (or a re-parent onto another client). A row that already
   // collides with a sibling must stay editable — otherwise the two existing
   // Cabanatuan rows could never be touched again, including to fix them.
@@ -782,7 +790,7 @@ export async function updateDetachment(
       const changes = diffFields(
         currentData as Record<string, unknown>,
         { ...(payload as Record<string, unknown>), ...lifecycleAfter },
-        FIELD_DIFF_KEYS,
+        FIELD_DIFF_KEYS.filter((k) => !unsaid.includes(k)),
       )
       if (changes.length > 0) {
         await logAuditEvent({

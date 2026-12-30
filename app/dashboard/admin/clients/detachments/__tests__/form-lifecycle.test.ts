@@ -157,6 +157,22 @@ describe('updateDetachment lifecycle (P5)', () => {
     })
   })
 
+  // Failure caught: an unrelated save from the checkbox form turning a stored No into "same as client" (or logging a change nobody made).
+  it('unticked requirement boxes leave a stored No out of the write and the audit, and clear only a stored Yes', async () => {
+    mocks.current.value = row({ iot_required: false, lady_guard_required: false })
+    await updateDetachment(ID, {}, fdOf({ name: 'Alpha 2', initial_status: 'operational' }))
+    const kept = mocks.update.mock.calls[0][0] as Record<string, unknown>
+    const fields = () => mocks.audit.mock.calls.flatMap((c) => (c[0] as { metadata: { fields: string[] } }).metadata.fields)
+    for (const k of ['iot_required', 'lady_guard_required']) {
+      expect(k in kept).toBe(false)
+      expect(fields()).not.toContain(k)
+    }
+    mocks.current.value = row({ iot_required: true, lady_guard_required: true })
+    await updateDetachment(ID, {}, fdOf({ name: 'Alpha 2', initial_status: 'operational' }))
+    expect(mocks.update.mock.calls[1][0]).toMatchObject({ iot_required: null, lady_guard_required: null })
+    expect(fields()).toEqual(expect.arrayContaining(['iot_required', 'lady_guard_required']))
+  })
+
   it('terminating without a date asks for one and writes nothing', async () => {
     const r = await updateDetachment(ID, {}, fdOf({ status: 'terminated', initial_status: 'operational' }))
     expect(r).toEqual({ error: C.needDate })

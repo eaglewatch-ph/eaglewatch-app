@@ -7,6 +7,8 @@ import { PageHeading } from '@/components/ui/page-heading'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { createClient } from '@/lib/supabase/server'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
+import { loadClientRequirements } from '@/lib/client-requirements/load'
+import { effectiveUniform } from '@/lib/client-requirements/resolve'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { requireAdmin } from '@/lib/auth'
 import { requireAdminSection } from '@/lib/admin-rbac/require'
@@ -76,20 +78,23 @@ async function loadRoster(supabase: Awaited<ReturnType<typeof createClient>>, pa
   // can build the "Copy Detachment Details" clipboard string without an
   // extra round-trip per row.
   type DetInfo = {
-    id: string; name: string; city: string | null; area: string | null;
+    id: string; name: string; client_id: string | null; city: string | null; area: string | null;
     contact_number: string | null; address_1: string | null; address_2: string | null;
     uniform_type: string | null; duty_ds_start: string | null;
     parent_detachment_id: string | null; status: string | null; end_date: string | null; reliever_ratio: number | null;
   }
   // Paged + error-checked (fetchAllRows throws): the pool and the cluster grouping below must never be built from a short read (E-R2).
-  const detOptionsTyped = await fetchAllRows<DetInfo>(() =>
-    (supabase as any)
-      .from('detachments')
-      .select('id, name, city, area, contact_number, address_1, address_2, uniform_type, duty_ds_start, parent_detachment_id, status, end_date, reliever_ratio')
-      .neq('status', 'terminated')
-      .order('name'))
+  const [detOptionsTyped, clientReqs] = await Promise.all([
+    fetchAllRows<DetInfo>(() =>
+      (supabase as any)
+        .from('detachments')
+        .select('id, name, client_id, city, area, contact_number, address_1, address_2, uniform_type, duty_ds_start, parent_detachment_id, status, end_date, reliever_ratio')
+        .neq('status', 'terminated')
+        .order('name')),
+    loadClientRequirements(supabase),
+  ])
   const detachmentMap = new Map<string, DetInfo>()
-  for (const d of detOptionsTyped) detachmentMap.set(d.id, d)
+  for (const d of detOptionsTyped) detachmentMap.set(d.id, { ...d, uniform_type: effectiveUniform(clientReqs.get(d.client_id ?? '')?.values, d.uniform_type) })
   const today = getRequestTodayPHT()
   // Chunked + paged + throws on any failed read: a short pool would silently change the roster's Standard (E-R2).
   // stored: 'all' keeps this page's LEGACY allowance-row selection (no effective-date filter) for every row, pooled too (E-R6).

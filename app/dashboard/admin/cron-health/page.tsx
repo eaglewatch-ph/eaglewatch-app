@@ -178,6 +178,7 @@ export default async function CronHealthPage({
     label: c.label,
     mode: c.mode,
     staleHours: parseStaleHours(smap.get(c.staleHoursKey), c.defaultStaleHours),
+    defaultStaleHours: c.defaultStaleHours,
     failStreak: parseFailStreak(smap.get(c.failStreakKey), c.defaultFailStreak),
     enabled: (smap.get(c.enabledKey) ?? 'true') === 'true',
     channels: smap.get(c.channelsKey) ?? '',

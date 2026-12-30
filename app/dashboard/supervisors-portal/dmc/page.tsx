@@ -187,7 +187,7 @@ async function DmcContent({
   // DMC cell card can show the actual submissions side-by-side. Joined by
   // (detachment_id, work_date range); we group by (guard_id, work_date) on
   // the client. Period range converted to timestamptz bounds in PHT.
-  // Sound-offs are read a day wider than the period: a last-night End lands after the final second and its Start can
+  // Sound-offs are read wider than the period: a last-night End lands after the final second and its Start can
   // precede the first (lib/dmc/soundoffs-by-guard-date.ts). Cells outside the period are never looked up.
   const soundoffWindow = soundoffFetchWindow(periodStart, periodEnd)
 

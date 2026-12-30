@@ -57,10 +57,10 @@ describe('groupSoundoffsByGuardDate', () => {
 })
 
 describe('soundoffFetchWindow', () => {
-  it('widens the period by a day each side so a last-night End and its Start are both loaded', () => {
+  it('reaches a day before and two days past the period, so an End filed up to 48 h after a last-day Start is loaded', () => {
     expect(soundoffFetchWindow('2026-09-01', '2026-09-15')).toEqual({
       fromTs: '2026-08-31T00:00:00+08:00',
-      toTs: '2026-09-16T23:59:59+08:00',
+      toTs: '2026-09-17T23:59:59+08:00',
     })
   })
 })

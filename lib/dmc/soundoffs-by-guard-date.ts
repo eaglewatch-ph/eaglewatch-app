@@ -6,8 +6,9 @@
 // already closed, else its own date). guard_soundoffs carries no work_date column, so we reuse the existing TS mirror
 // (`anchorAt`, pinned against the SQL by supabase/tests/soundoff_work_date_ties.test.sql) rather than re-derive it.
 //
-// The rows must include the Start an End closes: load them with `soundoffFetchWindow`, which reaches a day past each
-// end of the period (a last-night End lands after the period's final second; its Start can precede the first).
+// The rows must include the Start an End closes: load them with `soundoffFetchWindow`, which reaches a day before the
+// period (a first-day End's Start can precede it) and two days after it (an End, filed up to 48 h after a last-day Start,
+// lands that late).
 // The pages show only some detachments, but a guard's Start / End pairing runs across ALL of their detachments (the SQL
 // rule has no detachment term). So the work date is resolved over `anchorRows` - the guard's sound-offs at every
 // detachment in the window, from `loadSoundoffAnchorRows` - and only the DISPLAYED `rows` are placed in cells. Anchor
@@ -29,11 +30,12 @@ export type DmcAnchorRow = Omit<DmcSoundoffLike, 'detachment_id'>
 
 export type SoundoffSlot<T> = { start: T | null; end: T | null; day_off: T | null }
 
-/** submitted_at bounds for a period's sound-off read: a day wider each side than the period. */
+/** submitted_at bounds for a period's sound-off read: a day before the period to two days after it (a Start late on
+ *  the last day + up to 48 h). */
 export function soundoffFetchWindow(periodStart: string, periodEnd: string): { fromTs: string; toTs: string } {
   return {
     fromTs: `${addDaysPHT(periodStart, -1)}T00:00:00+08:00`,
-    toTs: `${addDaysPHT(periodEnd, 1)}T23:59:59+08:00`,
+    toTs: `${addDaysPHT(periodEnd, 2)}T23:59:59+08:00`,
   }
 }
 

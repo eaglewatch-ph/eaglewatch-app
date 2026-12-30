@@ -12,7 +12,8 @@ import { AUDIT_ACTIONS, logAuditEvent } from '@/lib/audit-log'
 import { getAdminAccess, canEditSection } from '@/lib/admin-rbac/access'
 import { loadOneEmployeePii } from '@/lib/employees/pii-lookup'
 import { selfSignupRefusalText, type LoginFacts } from './self-signup-refusal-text'
-import { contactNumberUpdate, type ContactUpdate } from './match-compare'
+import { comparePhones, compareNames, contactNumberUpdate, type Comparison, type ContactUpdate, type NameComparison } from './match-compare'
+import { todayPHT } from '@/lib/datetime/pht'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 import { countSuperAdmins } from '@/app/dashboard/admin/settings/admin-classifications/queries'
 import {
@@ -148,6 +149,10 @@ type LinkEmployeeRow = LinkEmployeeFields & {
   middle_name: string | null
   last_name: string | null
   suffix: string | null
+  start_date: string | null
+  /** Moves whenever the employee's logins or addresses change: the confirmation is bound to it. */
+  links_version: number
+  detachments?: { name: string | null } | { name: string | null }[] | null
 }
 
 type LinkProfileRow = {
@@ -176,7 +181,7 @@ async function findEmployeeByGuardCode(
 ): Promise<{ emp: LinkEmployeeRow } | { error: string }> {
   const { data, error } = await supabase
     .from('employees')
-    .select('id, guard_code, user_id, linked_user_ids, full_name, employee_type, status, position, employment_type, first_name, middle_name, last_name, suffix')
+    .select('id, guard_code, user_id, linked_user_ids, full_name, employee_type, status, position, employment_type, first_name, middle_name, last_name, suffix, start_date, links_version, detachments:detachment_id(name)')
     .ilike('guard_code', code.replace(/[\\%_]/g, '\\$&'))
     .limit(50)
   if (error) return { error: "Couldn't look up that guard code — try again." }
@@ -310,6 +315,8 @@ export type LinkConfirmation = {
   removedRoles: UserRole[]
   /** Ids of the employees the preview said the login is taken off. */
   movedFromIds: string[]
+  /** employees.links_version the preview read: a login or address change since then refuses the link. */
+  linksVersion: number
   /** The blank fields the preview said the link fills in ("Also sets"). */
   sets: { position?: string; employment_type?: string }
   /**
@@ -375,7 +382,8 @@ export async function linkEmployeeByGuardCode(
   }
   if (
     expected &&
-    (expected.slot !== outcome.slot ||
+    (expected.linksVersion !== emp.links_version ||
+      expected.slot !== outcome.slot ||
       !sameSet(expected.newRoles, outcome.newRoles) ||
       !sameSet(expected.removedRoles, outcome.removedRoles) ||
       !sameSet(expected.movedFromIds, outcome.movedFrom.map((m) => m.id)) ||
@@ -600,7 +608,39 @@ function inactiveText(fullName: string | null, status: string): string {
   return `Cannot link — ${fullName ?? 'this employee'} is ${status.replace(/_/g, ' ')}. Reinstate the employee before linking an account.`
 }
 
+/** A login the employee already has (never the account being linked). */
+export type ExistingLogin = { id: string; email: string | null; accountStatus: string | null; lastSeenAt: string | null }
+
+/** What the confirmation shows about the employee a link would go to. No number from the employee record is in here. */
+export type LinkDetails = {
+  guardCode: string | null
+  status: string | null
+  detachmentName: string | null
+  startDate: string | null
+  name: NameComparison
+  contact: Comparison
+  /** null = the logins could not be read (never shown as "none"). `missing` = ids with no account behind them. */
+  logins: { rows: ExistingLogin[]; missing: number } | null
+}
+
+async function readExistingLogins(emp: LinkEmployeeRow, userId: string): Promise<LinkDetails['logins']> {
+  const ids = [...new Set([emp.user_id, ...(emp.linked_user_ids ?? [])])].filter((id): id is string => !!id && id !== userId)
+  if (ids.length === 0) return { rows: [], missing: 0 }
+  const supabase = await createClient()
+  const { data, error } = await supabase.from('profiles').select('id, email, status, last_seen_at').in('id', ids)
+  if (error || !data) return null
+  const rows = (data as Array<{ id: string; email: string | null; status: string | null; last_seen_at: string | null }>)
+    .map((p) => ({ id: p.id, email: p.email, accountStatus: p.status, lastSeenAt: p.last_seen_at }))
+  return { rows, missing: ids.length - rows.length }
+}
+
 export type LinkPreview = {
+  /** employees.links_version as read for this preview; the confirm sends it back. */
+  linksVersion: number
+  /** The Manila date on the server, for tenure. */
+  today: string
+  /** null when there is nothing to link (already linked, or the employee has left). */
+  details: LinkDetails | null
   /** The profile_form_submitted_at this preview read; the confirm sends this one. */
   submittedAt: string | null
   employee: { id: string; full_name: string | null }
@@ -622,17 +662,32 @@ export async function previewLinkByGuardCode(
   const decision = await readLinkDecision(userId, guardCode.trim(), expectedEmployeeId, matchedByName)
   if ('error' in decision) return decision
   const { emp, prof, outcome, canReplaceContact } = decision
-  // Only a link that would proceed, by an admin who may edit contact numbers, offers the replace; the employee's number is read only then.
-  // contact_number is closed to `authenticated` by the column grant: the same gate as the link's read.
-  const empContactNumber = outcome.kind === 'link' && prof.contact_number && canReplaceContact
+  // The employee's number is read only for a link that would proceed and an account that typed one. Every admin gets the verdict; only one who
+  // may edit contact numbers gets the two numbers (contactUpdate). contact_number is closed to `authenticated`: the same gate as the link's read.
+  const empContactNumber = outcome.kind === 'link' && prof.contact_number
     ? (await loadOneEmployeePii(emp.id, ['contact_number'], 'authorizeUserEdit(userId) in readLinkDecision for previewLinkByGuardCode'))?.contact_number ?? null
     : null
   const contactUpdate = outcome.kind === 'link' && canReplaceContact ? contactNumberUpdate(prof.contact_number, empContactNumber) : null
+  const detachment = Array.isArray(emp.detachments) ? emp.detachments[0] : emp.detachments
+  const details: LinkDetails | null = outcome.kind === 'link'
+    ? {
+        guardCode: emp.guard_code,
+        status: emp.status,
+        detachmentName: detachment?.name ?? null,
+        startDate: emp.start_date ?? null,
+        name: compareNames(prof, emp),
+        contact: comparePhones(prof.contact_number, empContactNumber),
+        logins: await readExistingLogins(emp, userId),
+      }
+    : null
   const selfReportedName = [prof.first_name, prof.middle_name, prof.last_name, prof.suffix]
     .map((p) => (p ?? '').trim()).filter(Boolean).join(' ') || null
   return {
     ok: true,
-    data: { employee: { id: emp.id, full_name: emp.full_name }, selfReportedName, outcome, contactUpdate, submittedAt: prof.profile_form_submitted_at ?? null },
+    data: {
+      employee: { id: emp.id, full_name: emp.full_name }, selfReportedName, outcome, contactUpdate, submittedAt: prof.profile_form_submitted_at ?? null,
+      linksVersion: emp.links_version, today: todayPHT(), details,
+    },
   }
 }
 

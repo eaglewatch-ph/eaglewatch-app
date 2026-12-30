@@ -9,6 +9,12 @@ export type MatchEmployeeRow = {
   user_id?: string | null
   linked_user_ids?: string[] | null
   detachments?: { name: string | null } | { name: string | null }[] | null
+  first_name?: string | null
+  middle_name?: string | null
+  last_name?: string | null
+  suffix?: string | null
+  employee_type?: string | null
+  start_date?: string | null
 }
 
 // An `ilike` term costs ~20 characters more than a bare `.in()` value, so chunks are smaller than IN_CHUNK_SIZE to keep the URL short.
@@ -39,7 +45,7 @@ export async function findEmployeesByClaimedCodes(
   const wanted = new Set(claimedCodes.map((c) => c.toLowerCase()))
   const codes = [...wanted].filter((c) => c.length <= MAX_CLAIMED_CODE_LENGTH)
   // Same disambiguated detachment embed as the linked-employees query on the page.
-  const run = (chunk: string[]) => supabase.from('employees').select('id, guard_code, full_name, status, user_id, linked_user_ids, detachments:detachment_id(name)').or(chunk.map(ilikeTerm).join(','))
+  const run = (chunk: string[]) => supabase.from('employees').select('id, guard_code, full_name, first_name, middle_name, last_name, suffix, employee_type, start_date, status, user_id, linked_user_ids, detachments:detachment_id(name)').or(chunk.map(ilikeTerm).join(','))
   const rows = [
     ...(await selectInChunksStrict<MatchEmployeeRow>(codes.filter((c) => !c.includes('*')), run, CODE_CHUNK_SIZE)),
     ...(await selectInChunksStrict<MatchEmployeeRow>(codes.filter((c) => c.includes('*')), run, 1)),

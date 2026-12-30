@@ -73,6 +73,7 @@ function table(name: string) {
     eq: (c: string, v: unknown) => { filters.push((r) => r[c] === v); return q },
     is: (c: string, v: null) => { filters.push((r) => (r[c] ?? null) === v); return q },
     ilike: (c: string, p: string) => { filters.push((r) => typeof r[c] === 'string' && likeToRegExp(p).test(r[c] as string)); return q },
+    in: (c: string, v: unknown[]) => { filters.push((r) => v.includes(r[c])); return q },
     contains: (c: string, v: unknown[]) => { filters.push((r) => v.every((x) => ((r[c] as unknown[]) ?? []).includes(x))); return q },
     limit: (n: number) => { max = n; return q },
     order: () => q,
@@ -95,15 +96,15 @@ import { linkEmployeeByGuardCode, previewLinkByGuardCode, type LinkConfirmation 
 const employee = (extra: Row = {}): Row => ({
   id: 'e1', user_id: null, linked_user_ids: [], full_name: 'Test Guard', employee_type: 'guard', status: 'active',
   position: 'Security Guard', employment_type: 'field_employee', guard_code: 'GC-001',
-  first_name: 'Test', middle_name: null, last_name: 'Guard', suffix: null, ...extra,
+  first_name: 'Test', middle_name: null, last_name: 'Guard', suffix: null, links_version: 3, start_date: '2024-09-14', ...extra,
 })
 const profile = (extra: Row = {}): Row => ({
   id: 'u1', first_name: 'Tess', middle_name: null, last_name: 'Guardian', suffix: null, contact_number: null,
   email: 'tess+synthetic@example.com', roles: ['guard'], status: 'pending', ...extra,
 })
 const confirmed = (extra: Partial<LinkConfirmation> = {}): LinkConfirmation => ({
-  slot: 'primary', newRoles: ['guard'], removedRoles: [], movedFromIds: [], sets: {}, ...extra,
-})
+  slot: 'primary', newRoles: ['guard'], removedRoles: [], movedFromIds: [], sets: {}, linksVersion: 3, ...extra,
+} as LinkConfirmation)
 // The offer the dialog showed: the number on file and the number the account typed (the profile's, '0900 002 0002'); replace = box ticked.
 const offer = (onFile: string, replace = true) => ({ onFile, typed: '0900 002 0002', replace })
 const CONFIRM_AGAIN = { error: 'What this link does changed — close and confirm again.' }
@@ -521,5 +522,36 @@ describe('replacing the contact number on link', () => {
     db.rpc.mockResolvedValue({ data: { status: 'changed', detail: 'profile_contact_number' }, error: null })
     expect(await linkEmployeeByGuardCode('u1', 'GC-001', 'e1', confirmed({ contactOffer: offer('09000010001') })))
       .toEqual({ error: "The contact number this account typed changed — close and confirm again." })
+  })
+})
+
+describe('the confirmation is bound to the logins it showed', () => {
+  // Failure caught: a login is added or removed after the admin read the pop-up, and the link goes ahead on the old picture.
+  it('refuses when links_version moved, or the confirmation carries none', async () => {
+    db.employees = [employee({ links_version: 4 })]
+    expect(await linkEmployeeByGuardCode('u1', 'GC-001', 'e1', confirmed())).toEqual(CONFIRM_AGAIN)
+    const without = { ...confirmed(), linksVersion: undefined } as unknown as LinkConfirmation
+    expect(await linkEmployeeByGuardCode('u1', 'GC-001', 'e1', without)).toEqual(CONFIRM_AGAIN)
+    expect(db.rpc).not.toHaveBeenCalled()
+  })
+})
+
+describe('previewLinkByGuardCode details', () => {
+  // Failure caught: the record's contact number reaching the browser of an admin who may not edit it.
+  it('gives an admin without HR edit rights the contact verdict and no number', async () => {
+    db.hrEdit = false
+    db.empContact = '0900 001 0001'
+    db.profiles = [profile({ contact_number: '0900 002 0002' })]
+    const res = await previewLinkByGuardCode('u1', 'GC-001')
+    expect(res).toMatchObject({ ok: true, data: { contactUpdate: null, linksVersion: 3, details: { contact: 'differs' } } })
+    expect(JSON.stringify(res)).not.toContain('0900 001 0001')
+  })
+
+  // Failure caught: another employee's logins shown, a deleted login silently dropped, or a failed read shown as "no logins".
+  it('lists the logins of the employee the link would use, counts missing ones, and says when the read failed', async () => {
+    db.employees = [employee({ user_id: 'u9', linked_user_ids: ['u9', 'gone'] })]
+    db.profiles = [profile(), profile({ id: 'u9', email: 'other+synthetic@example.com', status: 'active', last_seen_at: null })]
+    const res = await previewLinkByGuardCode('u1', 'GC-001')
+    expect(res).toMatchObject({ ok: true, data: { details: { logins: { rows: [{ id: 'u9', email: 'other+synthetic@example.com', accountStatus: 'active' }], missing: 1 } } } })
   })
 })

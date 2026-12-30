@@ -215,7 +215,7 @@ export async function submitProfileSetup(
   if (outcome === 'stale_details') redirect('/pending')
 
   // 3b. Pending: notify admins (high priority if a guard_code matched an
-  //     employee whose name didn't auto-confirm), redirect to /pending.
+  //     employee who could not be linked automatically), redirect to /pending.
   const holderConflict = outcome === 'already_linked_elsewhere'
   const needsAdminLink = outcome === 'needs_admin_link'
   const linkFailed = outcome === 'link_failed'
@@ -251,7 +251,7 @@ export async function submitProfileSetup(
       : holderConflict
       ? `Guard code ${guardCode} matches an employee, but this login is already linked to another employee; review in Manage Users.`
       : matchedId
-        ? `Guard code ${guardCode} matches an employee, but the name didn't auto-confirm. Review and link in Manage Users.`
+        ? `Guard code ${guardCode} matches an employee, but it could not be linked automatically (the employee already has a login, or the name differs). Review and link in Manage Users.`
         : `Guard code ${guardCode} not found among active employees.`,
     resourceType: 'profiles',
     resourceId: user.id,

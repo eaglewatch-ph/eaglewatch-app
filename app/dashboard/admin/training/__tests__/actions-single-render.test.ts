@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { requireAdminSectionEdit, requireSectionEdit } from '@/lib/admin-rbac/require'
 import { createAdminClient } from '@/lib/supabase/admin'
@@ -45,6 +46,8 @@ const h = vi.hoisted(() => ({
   cadenceRows: [] as Record<string, unknown>[],
   // The other tables a refresher clear reads, by name; training_cadence_overrides is read from cadenceRows.
   cadenceReads: {} as Record<string, unknown[]>,
+  // Runs when the clear call reaches the database: after the action's re-read, before anything is compared or deleted.
+  beforeClear: null as null | (() => void),
   lessonUpdateResult: { data: { id: 'l-1' }, error: null } as { data: { id: string } | null; error: { message: string; code?: string } | null },
 }))
 vi.mock('next/cache', () => ({ revalidatePath: h.revalidatePath }))
@@ -80,23 +83,25 @@ vi.mock('@/lib/supabase/admin', () => ({
         }
       },
       insert: (row: Record<string, unknown>) => { h.inserts.push(row); return { select: () => ({ single: async () => ({ data: { id: 'c-1' }, error: null }) }) } },
-      // training_cadence_overrides: a delete removes the rows every filter matches, and `select` answers with them.
-      delete: () => {
-        const filters: [string, unknown][] = []
-        let asked = false
-        const d: any = {
-          eq: (col: string, v: unknown) => { filters.push([col, v]); return d },
-          is: (col: string, v: unknown) => { filters.push([col, v]); return d },
-          select: () => { asked = true; return d },
-          then: (ok: (v: unknown) => unknown) => {
-            const gone = h.cadenceRows.filter((r) => filters.every(([col, v]) => r[col] === v))
-            h.cadenceRows = h.cadenceRows.filter((r) => !gone.includes(r))
-            return Promise.resolve({ data: asked ? gone.map((r) => ({ id: r.id })) : null, error: null }).then(ok)
-          },
-        }
-        return d
-      },
     }),
+    // clear_training_cadence_override: deletes the row by id only while the rules sent are still the stored ones.
+    rpc: async (_fn: string, args: { p_override_id: string; p_rules: unknown }) => {
+      h.beforeClear?.()
+      const row = h.cadenceRows.find((r) => r.id === args.p_override_id)
+      if (!row) return { data: 'changed', error: null }
+      const byId = (list: any[]) => [...list].sort((a, b) => String(a.id).localeCompare(String(b.id)))
+      const sent = args.p_rules as { client_id: unknown; modules: unknown[]; overrides: unknown[] }
+      const site = (h.cadenceReads.detachments as any[] | undefined)?.find((d) => d.id === row.detachment_id)
+      const live = {
+        client_id: row.detachment_id ? site?.client_id ?? null : row.client_id,
+        modules: byId((h.cadenceReads.training_modules as any[]).map((m) => ({ id: m.id, value: m.refresher_interval_value, unit: m.refresher_interval_unit }))),
+        overrides: byId(h.cadenceRows.map((o) => ({ id: o.id, module_id: o.module_id, detachment_id: o.detachment_id, client_id: o.client_id,
+          mode: o.mode, value: o.refresher_interval_value, unit: o.refresher_interval_unit }))),
+      }
+      if (!isDeepStrictEqual(live, { client_id: sent.client_id, modules: byId(sent.modules), overrides: byId(sent.overrides) })) return { data: 'changed', error: null }
+      h.cadenceRows = h.cadenceRows.filter((r) => r !== row)
+      return { data: 'cleared', error: null }
+    },
   })),
 }))
 vi.mock('@/lib/audit-log', () => ({ logAuditEvent: vi.fn(async () => undefined) }))
@@ -252,7 +257,24 @@ describe('clearing a refresher setting that may have changed since its preview',
       app_settings: [],
     }
   })
-  afterEach(() => { h.cadenceReads = {} })
+  afterEach(() => { h.cadenceReads = {}; h.beforeClear = null })
+
+  // Catches a rule saved between the re-read and the clear: the box said no guard is affected, clearing makes one overdue.
+  it('a client rule changed after the re-read, before the clear: refused, row kept, no audit event', async () => {
+    const never = { mode: 'never', refresher_interval_value: null, refresher_interval_unit: null }
+    const site = { ...stored, ...never, id: 'o-site', module_id: null, detachment_id: 'd-1', client_id: null }
+    const client = { ...stored, ...never, module_id: null }
+    h.cadenceRows = [site, client]
+    h.cadenceReads.detachments = [{ id: 'd-1', client_id: 'cl-1' }]
+    const actions = await import('../actions')
+    const shown = await actions.previewCadenceClear({ curriculumId: 'c-1', detachmentId: 'd-1' })
+    if (!shown.ok) throw new Error(shown.error)
+    const saved = { ...client, mode: 'interval', refresher_interval_value: 1, refresher_interval_unit: 'months' }
+    h.beforeClear = () => { h.cadenceRows = h.cadenceRows.map((r) => (r.id === client.id ? saved : r)) }
+    await expect(actions.clearAssignmentCadence({ curriculumId: 'c-1', detachmentId: 'd-1', expected: shown.data!.expected })).resolves.toEqual(changed)
+    expect(h.cadenceRows).toEqual([site, saved])
+    expect(logAuditEvent).not.toHaveBeenCalled()
+  })
 
   describe.each(clears)('%s', (_name, moduleId, clear) => {
     it.each([

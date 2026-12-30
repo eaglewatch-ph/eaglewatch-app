@@ -758,11 +758,12 @@ async function writeCadenceRow(admin: any, row: CadenceRow): Promise<{ ok: true 
 }
 
 /** What clearing one target's override (track-level when moduleId is null) would change right now, with the row it
- *  would remove. null: that row is gone. THROWS when a read does not load. */
+ *  would remove, and the refresher rules that was computed from (server only: never returned to the browser).
+ *  null: that row is gone. THROWS when a read does not load. */
 async function readCadenceClear(
   admin: any,
   key: { curriculumId: string; moduleId: string | null; detachmentId: string | null; clientId: string | null },
-): Promise<CadenceExpected | null> {
+): Promise<{ expected: CadenceExpected; rules: unknown } | null> {
   const { loadCadenceClearCohort } = await import('@/lib/training/recert-admin')
   const { summarizeCadenceClear } = await import('@/lib/training/cadence-preview')
   const { buildCadenceContext } = await import('@/lib/training/cadence-context')
@@ -778,7 +779,16 @@ async function readCadenceClear(
   const impact = summarizeCadenceClear({
     ...cohort, curriculumId, moduleId, detachmentId, buildContext: buildCadenceContext, now: Date.now(), dueSoonDays,
   })
-  return { id: row.id, mode: row.mode, value: row.refresher_interval_value, unit: row.refresher_interval_unit, impact }
+  return {
+    expected: { id: row.id, mode: row.mode, value: row.refresher_interval_value, unit: row.refresher_interval_unit, impact },
+    // The shape clear_training_cadence_override compares with the live rows.
+    rules: {
+      client_id: cohort.clientId,
+      modules: cohort.modules,
+      overrides: cohort.overrides.map((o) => ({ id: o.id, module_id: o.module_id, detachment_id: o.detachment_id, client_id: o.client_id,
+        mode: o.mode, value: o.refresher_interval_value, unit: o.refresher_interval_unit })),
+    },
+  }
 }
 
 /** Do two boxes say the same thing? The order of the resumed rules does not matter. */
@@ -804,33 +814,31 @@ async function deleteCadenceRow(
     return { ok: false, error: 'The setting to clear was not sent. Reload the page and try again.' }
   }
   const changed = { ok: false as const, error: 'This refresher setting, or what clearing it would do, changed after you opened the box. Nothing was cleared. Check it and try again.' }
-  // The fallback rules live in other rows, so this is a re-read just before the DELETE, not one transaction with it.
+  // The fallback rules live in other rows. They are re-read here to judge the box again; the database function then
+  // compares them once more under locks and deletes in the same step.
+  let rules: unknown
   try {
     const now = await readCadenceClear(admin, {
       curriculumId: key.curriculumId, moduleId: key.moduleId, detachmentId: key.detachmentId ?? null, clientId: key.clientId ?? null,
     })
-    if (!now || now.id !== expected.id || !sameClearImpact(now.impact, expected.impact)) return changed
+    if (!now || now.expected.id !== expected.id || now.expected.mode !== expected.mode || now.expected.value !== expected.value
+      || now.expected.unit !== expected.unit || !sameClearImpact(now.expected.impact, expected.impact)) return changed
+    rules = now.rules
   } catch (e) {
     unstable_rethrow(e)
     console.error('[training] clear cadence re-read failed', { curriculumId: logId(key.curriculumId) }, e)
     return { ok: false, error: 'The setting could not be checked again. Nothing was cleared. Try again.' }
   }
-  let q = admin.from('training_cadence_overrides').delete().eq('curriculum_id', key.curriculumId)
-  q = key.moduleId ? q.eq('module_id', key.moduleId) : q.is('module_id', null)
-  q = key.detachmentId
-    ? q.eq('detachment_id', key.detachmentId).is('client_id', null)
-    : q.eq('client_id', key.clientId).is('detachment_id', null)
-  // The previewed row and values are filters of the DELETE itself: that check and the delete are one statement.
-  q = q.eq('id', expected.id).eq('mode', expected.mode)
-  q = expected.value === null ? q.is('refresher_interval_value', null) : q.eq('refresher_interval_value', expected.value)
-  q = expected.unit === null ? q.is('refresher_interval_unit', null) : q.eq('refresher_interval_unit', expected.unit)
-  const { data, error } = await q.select('id')
-  // No row list and no error is a lost reply: it cannot say whether the row went.
-  if (error || !Array.isArray(data)) {
+  // The locks cover the refresher rules only: a guard finishing a module or changing site at that moment can still shift a count.
+  const { data, error } = await admin.rpc('clear_training_cadence_override', {
+    p_override_id: expected.id, p_curriculum_id: key.curriculumId, p_rules: rules,
+  })
+  if (!error && data === 'changed') return changed
+  // Any other reply without an error is a lost one: it cannot say whether the row went.
+  if (error || data !== 'cleared') {
     console.error('[training] clear cadence override failed', { curriculumId: logId(key.curriculumId), code: error?.code })
     return { ok: false, error: userFacingDbError(error, 'Could not clear the cadence override. Please try again.') }
   }
-  if (data.length === 0) return changed
   return { ok: true }
 }
 
@@ -991,14 +999,14 @@ export async function previewCadenceClear(input: {
   if (hasDet === hasClient) return { ok: false, error: 'Pick exactly one target — a detachment or a client.' }
 
   try {
-    const expected = await readCadenceClear(g.admin, {
+    const now = await readCadenceClear(g.admin, {
       curriculumId: input.curriculumId, moduleId: input.moduleId ?? null,
       detachmentId: input.detachmentId ?? null, clientId: input.clientId ?? null,
     })
-    if (!expected) {
+    if (!now) {
       return { ok: false, error: 'That refresher setting was already removed. Nothing was changed. Reload the page to see the current settings.' }
     }
-    return { ok: true, data: { ...expected.impact, expected } }
+    return { ok: true, data: { ...now.expected.impact, expected: now.expected } }
   } catch (e) {
     unstable_rethrow(e)
     console.error('[training] cadence clear preview read failed', { curriculumId: logId(input.curriculumId) }, e)

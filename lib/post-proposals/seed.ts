@@ -319,7 +319,8 @@ export function nextPostCode(code: string, taken: string[]): string {
   const used = new Set(taken.map(c => c.trim().toLowerCase()))
   const m = /^(.*?)(\d+)$/.exec(base)
   const stem = m ? m[1] : `${base}-`
-  let n = m ? Number(m[2]) : 1
+  // BigInt: as a Number a long suffix is rounded, and from 2^53 "+ 1" stops moving, so the loop below would never end.
+  let n = BigInt(m ? m[2] : 1)
   let next: string
   do { next = `${stem}${String(++n).padStart(m ? m[2].length : 0, '0')}` } while (used.has(next.toLowerCase()))
   return next

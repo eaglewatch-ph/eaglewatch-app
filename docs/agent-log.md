@@ -397,3 +397,4 @@ full record.
 - 2026-12-30 · #672 · SA Sound-off shows true shift statuses; the guard box works on a phone · risk high · rounds 6 · arbiter 6 (fix-verify 1, opus 2) · substitute 2 · merged — prod smoke pending · Codex 7d: 655 runs (258 high)
 - 2026-12-30 · #712 · 7th-Day Duty: the form asks "Did you ask for a reliever?" (#638) · risk high · rounds 3 · arbiter 3 (fix-verify 2, opus 2) · merged · Codex 7d: 658 runs (260 high)
 - 2026-12-30 · #693 · Supervisors: position history and one-person saves (database part) · risk high · rounds 5 · arbiter 5 (opus 1) · substitute 1 · awaiting-owner-merge · Codex 7d: 659 runs (261 high)
+- 2026-12-30 · #720 · Applicants line: database part (nothing uses it yet) · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 660 runs (261 high)

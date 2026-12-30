@@ -6,6 +6,7 @@ import type { DetachmentCheckRow } from './diff'
 import { loadAllLinks } from './links'
 import { makeOptionCanon } from './import-plan'
 import { withPoolSubs } from './headcount'
+import { loadClientRequirements } from '@/lib/client-requirements/load'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Client = any
@@ -13,7 +14,7 @@ type Client = any
 const DOW = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const
 // Only what the headcount math reads from an IDOF row (the permanent coverage test, the validity window and the 14 per-day counts).
 const IDOF_COLS = ['id', 'detachment_id', 'post_type', 'request_type', 'start_date', 'end_date', ...DOW.flatMap((d) => [`${d}_ds_count`, `${d}_ns_count`])].join(', ')
-const DET_COLS = 'id, name, status, batch_id, reliever_ratio, min_years_experience, height_req, lady_guard_required, lg_height_req, education_req, uniform_type, ppe_exposed, ojt_allowance, additional_req, final_interview_by, ojt_days, duty_ds_start, duty_ns_end, supervisor_day_off, ds_count, ns_count, start_date, parent_detachment_id, end_date'
+const DET_COLS = 'id, name, status, client_id, batch_id, reliever_ratio, min_years_experience, height_req, lady_guard_required, lg_height_req, education_req, uniform_type, ppe_exposed, ojt_allowance, additional_req, final_interview_by, ojt_days, duty_ds_start, duty_ns_end, supervisor_day_off, ds_count, ns_count, start_date, parent_detachment_id, end_date'
 
 /** The uniform option list (labels + old spellings): the database stores a sheet value as its canonical label, so a comparison uses that. */
 export async function loadUniformCanon(sb: Client) {
@@ -41,5 +42,5 @@ export async function loadCheckInputs(sb: Client, todayPht: string) {
   const linked = [...new Set(links.flatMap((l) => (l.detachment_id ? [l.detachment_id] : [])))]
   // A linked site's pooled subs (live, linked to no sheet row) count with it, so their IDOF rows are read too.
   const idofsByDetachment = await loadIdofsByDetachment(sb, withPoolSubs(linked, { all: dets, linkedIds: new Set(linked) }, todayPht))
-  return { links, dets, batches, idofsByDetachment, uniformCanon: await loadUniformCanon(sb) }
+  return { links, dets, batches, idofsByDetachment, uniformCanon: await loadUniformCanon(sb), clientReqs: await loadClientRequirements(sb) }
 }

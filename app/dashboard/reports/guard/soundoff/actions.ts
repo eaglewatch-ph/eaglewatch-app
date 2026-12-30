@@ -525,10 +525,17 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
     : 'active'
   if (terminatedState === 'unreadable') return { error: STORE_CHECK_UNAVAILABLE, retryAfter: 30 }
   const candidateIsTerminated = terminatedState === 'terminated'
+  // An End at a closed store is judged against the guard's own open Start, so that read comes first for this case only (reused below, never repeated).
+  let earlyRead: Awaited<ReturnType<typeof readOpenStart>> | undefined
+  if (type === 'end' && candidateIsTerminated) {
+    earlyRead = await readOpenStart(supabase, guard.id)
+    if (earlyRead === OPEN_START_UNREADABLE) return { error: SOUNDOFF_BUSY_RETRY, retryAfter: 30 }
+  }
   const decision = decideSoundoffDetachment({
     type: type as SoundoffType,
     candidateDetachmentId,
     candidateIsTerminated,
+    startDetachmentId: earlyRead && typeof earlyRead === 'object' ? earlyRead.detachment_id : null,
   })
   if (decision.kind === 'missing') {
     return { error: 'Please pick a detachment before submitting.' }
@@ -555,7 +562,7 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
   // 'end-id[,start-id]@version' as the database issued it; anything else is "not confirmed"
   const replaceDayToken = parseReplaceDayToken(replaceDayRaw)?.token ?? null
   if (type === 'start' || type === 'end') {
-    const firstRead = await readOpenStart(supabase, guard.id)
+    const firstRead = earlyRead !== undefined ? earlyRead : await readOpenStart(supabase, guard.id)
     if (firstRead === OPEN_START_UNREADABLE) return { error: SOUNDOFF_BUSY_RETRY, retryAfter: 30 }
     openStart = firstRead
     if (type === 'start' && openStart) return await openSessionResult(supabase, openStart)
@@ -1046,10 +1053,18 @@ export async function updateGuardSoundoff(
       : 'served'
     if (served === 'unreadable') return { status: 'error', error: SERVED_CHECK_UNAVAILABLE }
     const candidateIsTerminated = served === 'not-served'
+    // A saved End that keeps its store may stay at the store of the Start it closes, even closed. The End's own store is blanked in the
+    // copy judged here, so an End that closes no Start answers null instead of its own store.
+    let startDetachmentId: string | null = null
+    if (candidateIsTerminated && record.type === 'end' && type === 'end' && candidateDetachmentId === record.detachment_id) {
+      const blanked = { ...record, detachment_id: null }
+      startDetachmentId = anchorFromSnapshot(simulateRows(rows, record, blanked), blanked)?.anchorDetachmentId ?? null
+    }
     const decision = decideSoundoffDetachment({
       type: type as SoundoffType,
       candidateDetachmentId,
       candidateIsTerminated,
+      startDetachmentId,
     })
     // The edit form doesn't force a detachment, so 'missing' (Start/End with none)
     // is tolerated as null here; only a terminated Start/End target is blocked.

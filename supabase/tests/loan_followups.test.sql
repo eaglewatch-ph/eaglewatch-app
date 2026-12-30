@@ -440,7 +440,7 @@ select pg_temp.loan(61, 38, '2026-10-04 16:00:00+00', '2026-09-25');
 select is((select count(*)::int || '|' || sum(value)::int from public._deployment_stat_loan_day_counts('2026-10-04') where metric_key = 'loans_returned' and dim = 'det:f1f1f1f1-0000-4000-8000-0000000000b2'), '1|1', 'E4 returned 23:59:59 Manila counts on the 4th');
 select is((select count(*)::int || '|' || sum(value)::int from public._deployment_stat_loan_day_counts('2026-10-05') where metric_key = 'loans_returned' and dim = 'det:f1f1f1f1-0000-4000-8000-0000000000b2'), '1|1', 'E4 returned 00:00:00 Manila counts on the 5th');
 -- E5 the zero floor: a quiet day after it carries the two zero totals and no detachment row; before it a quiet day carries nothing
-select is((select string_agg(metric_key || ':' || dim || ':' || value::int, ',' order by metric_key) from public._deployment_stat_loan_day_counts('2026-12-30')), 'loans_returned:total:0,loans_started:total:0', 'E5 a quiet day after the floor: two zero totals, no detachment rows');
+select is((select string_agg(metric_key || ':' || dim || ':' || value::int, ',' order by metric_key) from public._deployment_stat_loan_day_counts('2026-10-20')), 'loans_returned:total:0,loans_started:total:0', 'E5 a quiet day after the floor: two zero totals, no detachment rows');
 select is((select count(*)::int from public._deployment_stat_loan_day_counts('2001-01-01')), 0, 'E5 a quiet day before the floor: no rows');
 
 -- ============================================================================================================

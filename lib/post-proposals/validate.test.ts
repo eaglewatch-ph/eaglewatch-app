@@ -195,8 +195,7 @@ describe('validateProposal', () => {
   })
 
   // A TEMPORARY post created or updated by a proposal must carry every
-  // scheduling field explicitly — same rule the Add-post forms and
-  // createDetachmentPost enforce (lib/detachment-posts/validate-fields.ts).
+  // scheduling field explicitly (lib/detachment-posts/validate-fields.ts).
   // The approve RPC (apply_post_proposal) writes ds_start/ds_end/ns_start/
   // ns_end straight from the item with no server-side default, so a proposal
   // item creating a temporary post with both hour fields null approves

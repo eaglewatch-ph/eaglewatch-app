@@ -1686,10 +1686,6 @@ export async function createGuardSoundoffAsSA(input: {
       .limit(2)
     if (laterError || !Array.isArray(later)) return { error: SOUNDOFF_BUSY_RETRY }
     submittedAt = backfillEndStamp([...rows, ...(later as StartEndRow[])], input.workDate, input.hoursRendered as number)
-    // An End in the future (the noon stamp too) would leave the guard unable to Start or End until that time passes.
-    if (Date.parse(submittedAt) > Date.now()) {
-      return { error: `This End would be saved at ${formatPhtDateTime(submittedAt, 'medium')}, which is still in the future. Check the hours, or save it again after that time.` }
-    }
   }
 
   // Fail CLOSED: an unreadable lock is "try again", never "open". The same lock model
@@ -1741,6 +1737,11 @@ export async function createGuardSoundoffAsSA(input: {
     visibleDetachmentIds: allowed,
   })
   if (oneStore) return oneStore
+  // An End in the future (the noon stamp too) would leave the guard unable to Start or End until that time passes. Judged after
+  // the one-store check: the time comes from the guard's Start, which an SA may not learn when it is at another store.
+  if (input.type === 'end' && Date.parse(submittedAt) > Date.now()) {
+    return { error: `This End would be saved at ${formatPhtDateTime(submittedAt, 'medium')}, which is still in the future. Check the hours, or save it again after that time.` }
+  }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   // One request: a deadlock (40P01) rolls the insert back whole, so repeating it cannot double-file.

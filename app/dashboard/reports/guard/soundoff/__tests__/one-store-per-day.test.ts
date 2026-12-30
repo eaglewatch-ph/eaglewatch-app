@@ -201,6 +201,16 @@ describe('createGuardSoundoffAsSA — one store per day', () => {
     expect(inserts()).toHaveLength(0)
   })
 
+  it('an End still in the future does not show the time of a Start at a store outside the SA\'s scope', async () => {
+    vi.setSystemTime(new Date('2026-10-12T12:00:00.000Z')) // two hours after the Start at Store A
+    useBackfill([START_A], 'end')
+    getOwnSiteDetachmentIds.mockResolvedValue(['dB'])
+    const res = await createGuardSoundoffAsSA({ ...input, type: 'end', shift: 'NS', hoursRendered: 12 as never }, '/x')
+    expect(res.error).toContain('already has a sound-off at another store on October 12, 2026')
+    expect(res.error).not.toMatch(/\d:\d\d/)
+    expect(inserts()).toHaveLength(0)
+  })
+
   it('does not name a store outside the SA\'s scope', async () => {
     useBackfill([START_A])
     getOwnSiteDetachmentIds.mockResolvedValue(['dB']) // scope: Store B only

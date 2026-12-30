@@ -6,7 +6,15 @@ import type { TrainingCurriculum } from '@/types/training'
 import { createCurriculum, updateCurriculum } from './actions'
 import { normalizeTitle } from '@/lib/training/normalize-title'
 import { cn } from '@/lib/utils'
-import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
+import { TAP_MD, TAP_SELECT_MD, TAP_SLOP_FIXED_MD } from '@/lib/ui/tap-target'
+import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Panel } from '@/components/ui/panel'
+import { StatusChip } from '@/components/ui/status-chip'
+import { Textarea } from '@/components/ui/textarea'
 import { UNSAVED_EDITS_TOAST_TEXT, noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
@@ -32,7 +40,17 @@ export function CurriculumSelector({ curricula, selectedId, canEdit }: {
   const [renameForm, setRenameForm] = useState({ name: '', description: '' })
   const [renameErr, setRenameErr] = useState<string | null>(null)
 
-  function select(id: string) { router.push(`/dashboard/admin/training?curriculum=${id}`) }
+  // Picking another curriculum: until its page arrives the picker names the picked one and Rename (which would
+  // still rename the old one) is off.
+  const [loading, startLoading] = useTransition()
+  const [picked, setPicked] = useState(selectedId)
+  const shownId = loading ? picked : selectedId
+  const shown = curricula.find((c) => c.id === shownId)
+
+  function select(id: string) {
+    setPicked(id)
+    startLoading(() => router.push(`/dashboard/admin/training?curriculum=${id}`))
+  }
   function submit() {
     setErr(null)
     if (lastRejected && curricula.some((c) => normalizeTitle(c.name) === normalizeTitle(form.name))) {
@@ -89,61 +107,98 @@ export function CurriculumSelector({ curricula, selectedId, canEdit }: {
       }
     })
   }
+  const newButton = canEdit && (
+    <Button type="button" variant="outline" className={TAP_MD} onClick={() => setOpen(true)}>New curriculum</Button>
+  )
   return (
-    // flex-wrap + max-w-full: on a phone the long curriculum names plus both buttons ran
-    // 150px past the screen and put the whole Training page into horizontal scroll.
-    <div className="flex flex-wrap items-center gap-2">
-      <select value={selectedId} onChange={(e) => select(e.target.value)} className={cn('max-w-full min-w-0 rounded-md border px-2 py-1.5 text-base md:text-sm', TAP_SELECT_MD)}>
-        {curricula.map((c) => <option key={c.id} value={c.id}>{c.name}{c.is_default ? ' (default)' : ''}{c.show_to_all ? ' — shown to all' : ''}{c.active ? '' : ' — inactive'}</option>)}
-      </select>
-      {canEdit && <button onClick={openRename} disabled={!selected} className={cn('rounded-md border px-3 py-1.5 text-sm font-medium hover:bg-slate-50 disabled:opacity-50', TAP_MD)}>Rename</button>}
-      {canEdit && <button onClick={() => setOpen(true)} className={cn('rounded-md border px-3 py-1.5 text-sm font-medium hover:bg-slate-50', TAP_MD)}>New curriculum</button>}
-      {open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4" role="dialog" aria-modal="true" aria-label="New curriculum"
-             onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false) }}>
-          <div className="w-full max-w-md space-y-3 rounded-xl bg-white p-5 shadow-lg">
-            <h2 className="text-base font-semibold">New curriculum</h2>
-            {err && <p className="text-sm text-red-600">{err}</p>}
-            <label className="block text-sm">Name<input className={cn('mt-1 w-full rounded-md border px-2 py-1.5', TAP_MD)} value={form.name} onChange={(e) => { setForm({ ...form, name: e.target.value }); setLastRejected(false) }} /></label>
-            <label className="block text-sm">Key<input className={cn('mt-1 w-full rounded-md border px-2 py-1.5 font-mono', TAP_MD)} value={form.key} onChange={(e) => setForm({ ...form, key: e.target.value })} placeholder="foot_locker" /></label>
-            <label className="block text-sm">Applies to
-              <select className={cn('mt-1 w-full rounded-md border px-2 py-1.5', TAP_SELECT_MD)} value={form.appliesTo} onChange={(e) => setForm({ ...form, appliesTo: e.target.value })}>
+    <>
+      {/* With no curriculum at all there is nothing to pick: only the button (the page's empty state holds it). */}
+      {curricula.length === 0 ? newButton : (
+        <Panel>
+          <div className="space-y-2">
+            <Label htmlFor="curriculum-picker">Curriculum</Label>
+            {/* flex-wrap + max-w-full: on a phone the long curriculum names plus both buttons ran
+                150px past the screen and put the whole Training page into horizontal scroll. */}
+            <div className="flex flex-wrap items-center gap-2">
+              <select id="curriculum-picker" value={shownId} onChange={(e) => select(e.target.value)}
+                className={cn('max-w-full min-w-0 rounded-md border border-input bg-background px-2 text-base md:text-sm', TAP_SELECT_MD)}>
+                {curricula.map((c) => <option key={c.id} value={c.id}>{c.name}{c.is_default ? ' (default)' : ''}{c.show_to_all ? ' — shown to all' : ''}{c.active ? '' : ' — inactive'}</option>)}
+              </select>
+              {canEdit && <Button type="button" variant="outline" className={TAP_MD} onClick={openRename} disabled={!selected || loading}>Rename</Button>}
+              {newButton}
+              {loading && <span role="status" className="text-sm text-muted-foreground">Loading…</span>}
+            </div>
+            {shown && (shown.show_to_all || !shown.active) && (
+              <div className="flex flex-wrap items-center gap-2">
+                {shown.show_to_all && <StatusChip tone="info">Shown to all guards</StatusChip>}
+                {!shown.active && <StatusChip tone="neutral">Inactive</StatusChip>}
+              </div>
+            )}
+            {shown?.description && <p className="break-words text-sm text-muted-foreground">{shown.description}</p>}
+          </div>
+        </Panel>
+      )}
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md" aria-describedby={undefined}>
+          <DialogHeader><DialogTitle>New curriculum</DialogTitle></DialogHeader>
+          <div className="space-y-3">
+            {err && <p role="alert" className="text-sm text-danger-fg">{err}</p>}
+            <div className="space-y-1">
+              <Label htmlFor="c-name">Name</Label>
+              <Input id="c-name" className={TAP_MD} value={form.name} onChange={(e) => { setForm({ ...form, name: e.target.value }); setLastRejected(false) }} />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="c-key">Short code</Label>
+              <Input id="c-key" aria-describedby="c-key-hint" className={cn('font-mono', TAP_MD)} value={form.key} onChange={(e) => setForm({ ...form, key: e.target.value })} placeholder="foot_locker" />
+              <p id="c-key-hint" className="text-xs text-muted-foreground">Letters, numbers and _ only. It can&apos;t be changed later.</p>
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="c-applies">Applies to</Label>
+              <select id="c-applies" className={cn('w-full rounded-md border border-input bg-background px-2 text-base md:text-sm', TAP_SELECT_MD)} value={form.appliesTo} onChange={(e) => setForm({ ...form, appliesTo: e.target.value })}>
                 <option value="client">Client track</option>
                 <option value="detachment">Detachment / post track</option>
                 <option value="new_guard">General onboarding</option>
               </select>
-            </label>
+            </div>
             <div>
-              <label className={cn('flex items-center gap-2 text-sm', TAP_MD)}>
-                {/* tap-ok: native checkbox — the wrapping <label> carries TAP_MD and forwards the tap */}
-                <input type="checkbox" checked={form.showToAll} onChange={(e) => setForm({ ...form, showToAll: e.target.checked })} />
-                Show to all guards (optional track)
-              </label>
-              <p className="mt-0.5 text-xs text-slate-500">Renders in every guard&apos;s portal as an optional track — not assigned per detachment, not a completion requirement.</p>
+              <div className="flex items-center gap-2">
+                <Checkbox id="c-show-all" aria-describedby="c-show-all-hint" className={TAP_SLOP_FIXED_MD} checked={form.showToAll}
+                  onCheckedChange={(c) => setForm({ ...form, showToAll: c === true })} />
+                <Label htmlFor="c-show-all" className={TAP_MD}>Show to all guards (optional track)</Label>
+              </div>
+              <p id="c-show-all-hint" className="text-xs text-muted-foreground">Renders in every guard&apos;s portal as an optional track — not assigned per detachment, not a completion requirement.</p>
             </div>
-            <label className="block text-sm">Description<textarea className={cn('mt-1 w-full rounded-md border px-2 py-1.5', TAP_MD)} rows={2} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
-            <div className="flex justify-end gap-2 pt-1">
-              <button onClick={() => setOpen(false)} className={cn('rounded-md border px-3 py-1.5 text-sm', TAP_MD)}>Cancel</button>
-              <button onClick={submit} disabled={pending} className={cn('rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50', TAP_MD)}>{pending ? 'Creating…' : 'Create'}</button>
-            </div>
-          </div>
-        </div>
-      )}
-      {renameOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4" role="dialog" aria-modal="true" aria-label="Rename curriculum"
-             onKeyDown={(e) => { if (e.key === 'Escape') setRenameOpen(false) }}>
-          <div className="w-full max-w-md space-y-3 rounded-xl bg-white p-5 shadow-lg">
-            <h2 className="text-base font-semibold">Rename curriculum</h2>
-            {renameErr && <p className="text-sm text-red-600">{renameErr}</p>}
-            <label className="block text-sm">Name<input autoFocus className={cn('mt-1 w-full rounded-md border px-2 py-1.5', TAP_MD)} value={renameForm.name} onChange={(e) => setRenameForm({ ...renameForm, name: e.target.value })} /></label>
-            <label className="block text-sm">Description<textarea className={cn('mt-1 w-full rounded-md border px-2 py-1.5', TAP_MD)} rows={2} value={renameForm.description} onChange={(e) => setRenameForm({ ...renameForm, description: e.target.value })} /></label>
-            <div className="flex justify-end gap-2 pt-1">
-              <button onClick={() => setRenameOpen(false)} className={cn('rounded-md border px-3 py-1.5 text-sm', TAP_MD)}>Cancel</button>
-              <button onClick={submitRename} disabled={pending || !renameForm.name.trim()} className={cn('rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50', TAP_MD)}>{pending ? 'Saving…' : 'Save'}</button>
+            <div className="space-y-1">
+              <Label htmlFor="c-description">Description</Label>
+              <Textarea id="c-description" className={TAP_MD} rows={2} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
             </div>
           </div>
-        </div>
-      )}
-    </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" className={TAP_MD} onClick={() => setOpen(false)}>Cancel</Button>
+            <Button type="button" className={TAP_MD} onClick={submit} disabled={pending}>{pending ? 'Creating…' : 'Create'}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={renameOpen} onOpenChange={setRenameOpen}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md" aria-describedby={undefined}>
+          <DialogHeader><DialogTitle>Rename curriculum</DialogTitle></DialogHeader>
+          <div className="space-y-3">
+            {renameErr && <p role="alert" className="text-sm text-danger-fg">{renameErr}</p>}
+            <div className="space-y-1">
+              <Label htmlFor="c-rename-name">Name</Label>
+              <Input id="c-rename-name" autoFocus className={TAP_MD} value={renameForm.name} onChange={(e) => setRenameForm({ ...renameForm, name: e.target.value })} />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="c-rename-description">Description</Label>
+              <Textarea id="c-rename-description" className={TAP_MD} rows={2} value={renameForm.description} onChange={(e) => setRenameForm({ ...renameForm, description: e.target.value })} />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" className={TAP_MD} onClick={() => setRenameOpen(false)}>Cancel</Button>
+            <Button type="button" className={TAP_MD} onClick={submitRename} disabled={pending || !renameForm.name.trim()}>{pending ? 'Saving…' : 'Save'}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   )
 }

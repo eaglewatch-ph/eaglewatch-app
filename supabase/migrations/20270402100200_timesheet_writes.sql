@@ -518,11 +518,15 @@ begin
                                    and t.version = (l.new ->> 'version')::int)) then
     return jsonb_build_object('status', 'refused', 'why', 'moved_on');
   end if;
-  if exists (select 1 from public.timesheet_days t
+  -- a question about a shift counts for the shift the day has now, the one it would get back, and the record's (it returns when the day goes), as a save
+  if exists (select 1 from public.timesheet_log l
+               join public.timesheet_days t on t.id = (l.new ->> 'id')::uuid
                join jsonb_array_elements(v_facts -> 'requests') q
                  on q ->> 'status' <> 'answered' and q ->> 'kind' in ('two_stores', 'sent_up') and q ->> 'work_date' = to_char(t.work_date, 'YYYY-MM-DD')
-                and (q ->> 'guard_id' = t.guard_id::text or (q ->> 'guard_id' is null and q ->> 'shift' = t.shift))
-              where t.id = any (v_ids)) then
+                and (q ->> 'guard_id' = t.guard_id::text
+                     or (q ->> 'guard_id' is null
+                         and q ->> 'shift' in (t.shift, l.old ->> 'shift', public.timesheet__entry(v_facts -> 'records', t.guard_id, t.work_date) ->> 'shift')))
+              where l.batch_id = p_batch and l.action = 'save') then
     return jsonb_build_object('status', 'refused', 'why', 'waiting');
   end if;
 

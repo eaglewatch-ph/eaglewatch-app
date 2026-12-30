@@ -285,6 +285,19 @@ select is(pg_temp.req('over_order', '2026-11-26'), 'answered/gone/days', 'and no
 select is(pg_temp.undo(906, 502), 'ok +', 'head office undoes its 12.5');
 select is(pg_temp.req('over_order', '2026-11-21'), 'answered/withdrawn/1/12.50', 'its approval no longer counts');
 
+-- catches: undo puts hours back into a shift somebody asked about, because the day it takes back has no shift of its own
+select is(pg_temp.sv(901, 1, jsonb_build_array(pg_temp.d(14, '2026-11-27', hw => 'filled'))), 'ok +', 'a worked day');
+select is(pg_temp.sv(901, 1, jsonb_build_array(pg_temp.d(14, '2026-11-27', 'day_off', hw => 'changed')), batch => 508), 'ok +', 'changed into a day off');
+select is(pg_temp.sv(901, 1, jsonb_build_array(pg_temp.d(2, '2026-11-17', 'day_off', hw => 'changed')), batch => 509), 'ok +', 'a day off over a day-shift record');
+insert into public.timesheet_requests (id, detachment_id, half_start, kind, work_date, shift, asked_by)
+values (pg_temp.u(706), pg_temp.u(1), '2026-11-16', 'sent_up', '2026-11-27', 'DS', pg_temp.u(901)),
+       (pg_temp.u(707), pg_temp.u(1), '2026-11-16', 'sent_up', '2026-11-17', 'DS', pg_temp.u(901));
+select is(pg_temp.undo(901, 508), 'refused:waiting', 'the hours that would come back are in the shift asked about');
+select is(pg_temp.undo(901, 509), 'refused:waiting', 'so are the record''s, which return when the saved day goes');
+update public.timesheet_requests set shift = 'NS' where id in (pg_temp.u(706), pg_temp.u(707));
+select is(pg_temp.undo(901, 508) || ',' || pg_temp.undo(901, 509), 'ok +,ok +', 'a question about the night does not stop them');
+delete from public.timesheet_requests where id in (pg_temp.u(706), pg_temp.u(707));
+
 -- worked at A, turned into a day off, then worked at B: undo would pay the day twice
 select is(pg_temp.sv(901, 1, jsonb_build_array(pg_temp.d(13, '2026-11-17', hw => 'filled'))), 'ok +', 'a worked day');
 select is(pg_temp.sv(901, 1, jsonb_build_array(pg_temp.d(13, '2026-11-17', 'day_off', hw => 'changed')), batch => 507), 'ok +', 'changed into a day off');

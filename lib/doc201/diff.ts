@@ -214,15 +214,13 @@ export function diffDoc201(input: Doc201DiffInput): Doc201DiffResult {
         perType[key].created++
         continue
       }
-      const pending = pendingByKey?.get(mapKey)
 
       // An old-system file never quietly undoes a date corrected from HR's tracker sheet, in either direction: nothing is
-      // written or confirmed. Let through when the person accepted it, or when the guard's own pending renewal scan, itself
-      // later than the kept date, corroborates a later date. An approved-renewal conflict stays the conflict below (accepting could not write it).
+      // written or confirmed unless the person accepted it, not even when a pending renewal agrees (Finish replays the staged write without
+      // re-checking the renewal, which may have been rejected since). An approved-renewal conflict stays the conflict below (accepting could not write it).
       const mark = input.source === 'tracker_sheet' ? undefined : input.trackerByKey?.get(mapKey)
       if (existing !== null && incoming !== existing && mark?.expiry === existing
-        && !(incoming < existing && approvedExpiryByKey?.get(mapKey) === existing)
-        && !(pending && pending.proposedExpiry > existing && incoming >= pending.proposedExpiry)) {
+        && !(incoming < existing && approvedExpiryByKey?.get(mapKey) === existing)) {
         if (accepted.has(`${mapKey}:${existing}:${incoming}`)) {
           trackerDatesAccepted++
         } else {
@@ -239,6 +237,7 @@ export function diffDoc201(input: Doc201DiffInput): Doc201DiffResult {
       // (same-or-later expiry) closes as confirmed — regardless of whether
       // this cell's date is changing (a guard whose file already carried the
       // renewed date must still confirm, not linger pending forever).
+      const pending = pendingByKey?.get(mapKey)
       if (pending && incoming >= pending.proposedExpiry) {
         confirm(pending)
       }

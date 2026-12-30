@@ -582,29 +582,19 @@ describe('dates corrected from HR’s tracker sheet', () => {
     expect(out.trackerDatesKept).toEqual([])
   })
 
-  // Failure caught: a real renewal the guard already scanned is held, and the submission stays pending.
-  it('lets a later date through when the guard’s pending renewal scan agrees, and confirms it', () => {
-    const out = run('2028-03-01', { pendingByKey: new Map([[KEY, { submissionId: 's1', proposedExpiry: '2028-03-01' }]]) })
-    expect(out.recordWrites).toEqual([expect.objectContaining({ expiry: '2028-03-01' })])
-    expect(out.confirmedSubmissionIds).toEqual(['s1'])
-    expect(out.trackerDatesKept).toEqual([])
-  })
+  // Failure caught: a pending renewal lets a write be staged without a tick, and Finish replays it after HR rejected that renewal.
+  it('holds a later date the guard’s pending renewal scan agrees with, and confirms it only once accepted', () => {
+    const pendingByKey = new Map([[KEY, { submissionId: 's1', proposedExpiry: '2028-03-01' }]])
+    const held = run('2028-03-01', { pendingByKey })
+    expect(held.recordWrites).toEqual([])
+    expect(held.events).toEqual([])
+    expect(held.confirmedSubmissionIds).toEqual([])
+    expect(held.trackerDatesKept).toEqual([expect.objectContaining({ incoming: '2028-03-01', kind: 'new_date' })])
 
-  it('holds a later date the pending scan does not reach', () => {
-    const out = run('2028-03-01', { pendingByKey: new Map([[KEY, { submissionId: 's1', proposedExpiry: '2028-04-01' }]]) })
-    expect(out.recordWrites).toEqual([])
-    expect(out.confirmedSubmissionIds).toEqual([])
-  })
-
-  // Failure caught: a scan proposing no later than the kept date lets any later old-system date through and is confirmed.
-  it('holds a later date when the pending scan does not go past the kept date', () => {
-    const out = run('2028-06-01', {
-      trackerByKey: new Map([[KEY, { expiry: '2027-06-01', replacedExpiry: '2026-09-01' }]]),
-      pendingByKey: new Map([[KEY, { submissionId: 's1', proposedExpiry: '2027-03-01' }]]),
-    }, '2027-06-01')
-    expect(out.recordWrites).toEqual([])
-    expect(out.confirmedSubmissionIds).toEqual([])
-    expect(out.trackerDatesKept).toHaveLength(1)
+    const accepted = run('2028-03-01', { pendingByKey, acceptedHeld: [{ key: KEY, existing: '2027-03-01', incoming: '2028-03-01' }] })
+    expect(accepted.recordWrites).toEqual([expect.objectContaining({ expiry: '2028-03-01', prevExpiry: '2027-03-01' })])
+    expect(accepted.confirmedSubmissionIds).toEqual(['s1'])
+    expect(accepted.trackerDatesKept).toEqual([])
   })
 
   // Failure caught: a newer tracker upload is blocked by the dates of the one before it.

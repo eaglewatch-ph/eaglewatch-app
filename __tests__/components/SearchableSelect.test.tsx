@@ -224,6 +224,17 @@ describe('SearchableSelect panel placement', () => {
     expect(removed.mock.calls).toEqual(added.mock.calls)
   })
 
+  // The failure caught: in a box nothing scrolls, the list holds a side with no room left and vanishes.
+  it('inside a fixed box, leaves a side with no room left for the larger one, even a short one', async () => {
+    const view = stubVisualViewport(667)
+    openAt(667, 148, fixedBox)
+    expect(opensUp()).toBe(false)
+    view.height = 196 // nothing below, 140px above
+    await act(async () => { view.dispatchEvent(new Event('resize')) })
+    expect(opensUp()).toBe(true)
+    expect(panel().style.maxHeight).toBe('140px')
+  })
+
   it('inside a fixed box, which nothing scrolls, never runs past the room on the side it opens', () => {
     openAt(320, 130, fixedBox)
     expect(opensUp()).toBe(false)

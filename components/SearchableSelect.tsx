@@ -102,9 +102,10 @@ function placePanel(trigger: HTMLElement, openedUp?: boolean) {
   // Nothing past the top of a box can be scrolled to, so upward never exceeds the room there.
   let up = below < USEFUL_BELOW && above > below && (above >= MIN_PANEL || reachable === false)
   if (openedUp !== undefined) {
-    // Stays on its side, or it would jump across the search box being typed in; moves only off an unusable side.
+    // Stays on its side, or it would jump across the search box being typed in; moves only off an unusable side:
+    // to a usable other one or, in a box nothing scrolls, to where it would open now.
     const [side, other] = openedUp ? [above, below] : [below, above]
-    up = side < MIN_PANEL && other >= MIN_PANEL ? !openedUp : openedUp
+    if (side >= MIN_PANEL || (other < MIN_PANEL && reachable !== false)) up = openedUp
   }
   const room = up ? above : reachable === false ? below : Math.max(MIN_PANEL, below)
   return { up, maxHeight: Math.max(0, room) }

@@ -43,7 +43,7 @@ export default async function Page({
       ? 'No sites out of place — every pin agrees with where its guards actually stand.'
       : `${result.count} site${result.count === 1 ? '' : 's'} whose guards all file from one spot ` +
         `more than ${THRESHOLDS.pinErrorMinKm} km from the pin, over the last ` +
-        `${THRESHOLDS.pinErrorWindowDays} days. Fix the site's coordinates on its profile — ` +
+        `${THRESHOLDS.pinErrorWindowDays} days. Open a site from this list and set its pin there — ` +
         `never the sound-offs, which would move real duty to a store the guards were never at. ` +
         `Sites marked "needs a second guard to confirm" have only one guard filing, ` +
         `which cannot tell a bad pin from a guard filing at the wrong store; those are ` +

@@ -144,13 +144,14 @@ describe('RetroLockPreviewPanel', () => {
     // The server caps the named roster at 200 while the headline count is the
     // true total. An admin sizing up a lock decision must see the gap.
     await openPanel(ROSTER, 540)
-    const warning = screen.getByText(/Showing the first/).textContent?.replace(/\s+/g, ' ') ?? ''
-    expect(warning).toContain('Showing the first 3 of 540 guards who would lock')
+    const warning = screen.getByText(/hold the first/).textContent?.replace(/\s+/g, ' ') ?? ''
+    expect(warning).toContain('The list and its CSV hold the first 3 of 540 guards who would lock')
+    expect(warning).not.toContain('full named list')
   })
 
   it('does not show the truncation warning when the roster is complete', async () => {
     await openPanel(ROSTER, 3)
-    expect(screen.queryByText(/Showing the first/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/hold the first/)).not.toBeInTheDocument()
   })
 
   it('advertises the truncated total on the collapsed toggle too', () => {

@@ -2,9 +2,9 @@
 
 // One streak (a guard + streak start) in ONE status: its days of that status, and the buttons the matrix allows. An approver selects the
 // for-approval days and decides, or reopens approved / rejected ones; days the viewer justified themselves cannot be selected for a decision (the
-// database refuses with P0403 anyway). Open days (shown from a link) offer the reason form, only at sites the viewer may file for. Used by the
-// Filed tab and the linked case; CaseRow draws it, this file holds the rules. The ticks and the day list's open state belong to the queue, so
-// they outlive a change of layout.
+// database refuses with P0403 anyway). Open days (shown from a link) offer the reason form, and waiting ones offer to change the reason, both
+// only at sites the viewer may file for. Used by the Filed tab and the linked case; CaseRow draws it, this file holds the rules. The ticks and
+// the day list's open state belong to the queue, so they outlive a change of layout.
 import { useId } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
@@ -23,6 +23,7 @@ import { MAX_DAYS_PER_WRITE, SECTION_TITLES, STATUS_TONE, guardLabel, isOwnDecis
 import { CaseRow } from './case-list/CaseRow'
 import type { DecideOutcome } from './DecideDialog'
 import { SiteDays } from './duty/CaseDays'
+import { newestReason, sameReason } from './duty/model'
 import { startUncertain } from '@/lib/seven-day/format-copy'
 
 export type RowActions = {
@@ -105,10 +106,18 @@ export function StreakGroupRow({ layout, group, status, rights, viewerId, highli
   const multiSite = new Set(group.days.map((d) => d.detachment_id)).size > 1 || new Set(days.map((d) => d.detachment_name ?? '—')).size > 1
   const fileable = days.filter((d) => !fileSites || fileSites.includes(d.detachment_id))
   const canJustify = rights.canSubmit && (status === 'pending_sa' || status === 'returned') && fileable.length > 0
+  // A reason that still waits can be changed. A day painted from the viewer's own send has none until the page is re-read: left out.
+  const changeable = status === 'for_approval' ? fileable.filter((d) => d.current_submission) : []
+  const canChange = rights.canSubmit && changeable.length > 0
   // Decide / reopen are not offered when every day here is the viewer's own justification (or, for a reopen, their own decision).
   const canDecideNow = rights.canDecide && status === 'for_approval' && eligible.length > 0
   const canReopen = rights.canDecide && (status === 'approved' || status === 'rejected') && eligible.length > 0
-  const refused = tooMany && (canJustify || canDecideNow || canReopen)
+  const refused = tooMany && (canJustify || canChange || canDecideNow || canReopen)
+  // A row can hold several reasons, and one tap must not overwrite a right one: only the days carrying the newest start ticked.
+  const change = () => {
+    const newest = newestReason(changeable)
+    actions.onJustify(group, changeable, changeable.filter((d) => !inFilter(d) || !sameReason(d.current_submission, newest)).map((d) => d.id))
+  }
   const decide = (outcome: DecideOutcome) => () => actions.onDecide(group, picked, outcome)
   // Why days are left out: a waiting day only as the viewer's own reason, a decided one also as their own decision.
   const left = days.length - eligible.length
@@ -143,6 +152,8 @@ export function StreakGroupRow({ layout, group, status, rights, viewerId, highli
     <Button type="button" variant="success" className={tap} disabled={picked.length === 0} onClick={decide('approved')}>Approve</Button>
   ) : canJustify ? (
     <Button type="button" className={tap} disabled={busy} onClick={() => actions.onJustify(group, fileable, fileable.filter((d) => !inFilter(d)).map((d) => d.id))}>{status === 'returned' ? 'Fix the reason' : 'Give a reason'}</Button>
+  ) : canChange ? (
+    <Button type="button" className={tap} disabled={busy} onClick={change}>Change the reason</Button>
   ) : undefined
   const decides = canDecideNow && !refused
   const reject = { key: 'reject', label: 'Reject', disabled: picked.length === 0, onSelect: decide('rejected') }
@@ -151,6 +162,8 @@ export function StreakGroupRow({ layout, group, status, rights, viewerId, highli
     ...(canReopen && !refused ? [{ key: 'reopen', label: 'Reopen', disabled: picked.length === 0, onSelect: decide('reopen') }] : []),
     // The table has Reject beside Approve.
     ...(decides && layout === 'phone' ? [reject] : []),
+    // Approve holds the main button, so the change sits here.
+    ...(decides && canChange ? [{ key: 'change', label: 'Change the reason', disabled: busy, onSelect: change }] : []),
     { key: 'copy', label: 'Copy', onSelect: () => void copy() },
     { key: 'history', label: 'History', onSelect: () => actions.onHistory(group) },
     ...(listable ? [{ key: 'days', label: listLabel, onSelect: () => setOpen(!open) }] : []),

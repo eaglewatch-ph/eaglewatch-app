@@ -9,7 +9,7 @@ import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
-import { selectInChunks } from '@/lib/supabase/chunked-in'
+import { selectAllInChunks, selectInChunks } from '@/lib/supabase/chunked-in'
 import { classifyRecertRow } from '@/lib/training/recert-classify'
 import {
   summarizeRecert, summarizeCertifications, summarizeRecertDue, recertBadgesFor,
@@ -316,7 +316,8 @@ export async function getEmployeeCurriculumCertifications(
 }
 
 /** Live, completed completions for the cohort of guards a (curriculum, target[, module]) reaches.
- *  Active-workforce only (excludes EMPLOYEE_INACTIVE_STATUSES). Used by the cadence preview. */
+ *  Active-workforce only (excludes EMPLOYEE_INACTIVE_STATUSES). Used by the cadence preview.
+ *  THROWS when a read does not load: a lost one would be counted as zero guards affected. */
 export async function loadCohortCompletions(
   admin: any,
   opts: { curriculumId: string; moduleId?: string | null; detachmentId?: string | null; clientId?: string | null },
@@ -325,12 +326,12 @@ export async function loadCohortCompletions(
   if (opts.detachmentId) {
     detIds.push(opts.detachmentId)
   } else if (opts.clientId) {
-    const { data: dets } = await admin.from('detachments').select('id').eq('client_id', opts.clientId)
-    for (const d of (dets ?? []) as any[]) detIds.push(d.id)
+    const dets = await fetchAllRows<any>(() => admin.from('detachments').select('id').eq('client_id', opts.clientId))
+    for (const d of dets) detIds.push(d.id)
   }
   if (detIds.length === 0) return []
 
-  const rows = await selectInChunks<any>(detIds, (chunk) => {
+  const rows = await selectAllInChunks<any>(detIds, (chunk) => {
     let q = admin.from('training_module_completions')
       .select('employee_id, completed_at, employees!inner(detachment_id, status)')
       .eq('curriculum_id', opts.curriculumId)
@@ -341,7 +342,7 @@ export async function loadCohortCompletions(
     if (opts.moduleId) q = q.eq('module_id', opts.moduleId)
     return q
   })
-  return (rows ?? [])
+  return rows
     .filter((r: any) => r.employee_id && r.completed_at)
     .map((r: any) => ({ employeeId: r.employee_id, completedAt: r.completed_at }))
 }

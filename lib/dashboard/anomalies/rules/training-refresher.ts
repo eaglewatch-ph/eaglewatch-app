@@ -82,7 +82,7 @@ export const trainingRefresherRule: AnomalyRule = {
 
     // Retro-enforcement impact is only used on the overdue-guards path, but it is the slowest read of the
     // rule, so start it now and await it later. The no-op catch is on a DERIVED promise: it only keeps an unused
-    // speculative rejection from being unhandled; awaiting `impactP` itself still throws as before.
+    // speculative rejection from being unhandled; the await below handles its own.
     const impactP = getRetroEnforcementImpact()
     impactP.catch(() => {})
 
@@ -203,8 +203,18 @@ export const trainingRefresherRule: AnomalyRule = {
     if (count === 0) {
       return { key: KEY, label: LABEL, classification: 'deployment', count: 0, severity: 'ok', items, drillHref: DRILL }
     }
-    // Retro lens: which of these overdue guards WOULD be locked under current enforcement.
-    const impact = await impactP
+    // Retro lens: which of these overdue guards WOULD be locked under current enforcement. A lost lock check keeps
+    // the overdue list (it is complete without it) and says so, rather than reading as "nobody would be locked".
+    const impact = await impactP.catch((error: unknown) => {
+      console.error('[anomaly-training-refresher] the lock check did not load', { error })
+      return null
+    })
+    if (!impact) {
+      return {
+        key: KEY, label: LABEL, classification: 'deployment',
+        count, severity: 'danger', items, drillHref: DRILL, subtitle: 'could not check who would be locked',
+      }
+    }
     const lockedIds = new Set<string>(impact.lockedGuards.map((g) => g.employeeId))
     const withLock: AnomalyItem[] = items.map((it) => ({ ...it, wouldLock: lockedIds.has(it.id) }))
     const lockedCount = withLock.filter((it) => it.wouldLock).length

@@ -5,7 +5,7 @@
 // The SAs of a case are those of the sites of its days IN THAT STATUS; two SAs each count it, a page total counts it once.
 // Waiting cases come from the approval list (waitingCases), every other status from the overview read (buildOverview): no number mixes the two.
 import { guardLabel } from '@/components/seven-day/helpers'
-import type { ApprovalRow } from './approvals'
+import { dayFiledAt, type ApprovalRow } from './approvals'
 import type { ReasonPreset } from './presets'
 import { NO_SA, type SummaryDuty, type SummaryRef } from './summary'
 import type { SevenDayAdvance, SevenDayClientKind, SevenDayStatus } from './types'
@@ -23,7 +23,7 @@ export type CaseDay = {
   /** The current SAs of this day's site; NO_SA alone when it has none. */
   sas: SummaryRef[]
   reason: ReasonPreset | null
-  /** When the day's current reason was filed. Waiting cases only; null otherwise, or when it is not readable. */
+  /** When the day's waiting reason was FIRST filed. Waiting cases only; null otherwise, or when it is not readable. */
   waitingSince: string | null
 }
 
@@ -154,7 +154,7 @@ export function waitingCases(rows: readonly ApprovalRow[], sasBySite: ReadonlyMa
         // The list reader's names are best effort.
         siteName: d.detachment_name ?? '—',
         reason: d.current_submission?.reason_preset ?? null,
-        waitingSince: d.current_submission?.created_at ?? null,
+        waitingSince: dayFiledAt(d),
       })),
   )
   return toCases(inputs, sasBySite)

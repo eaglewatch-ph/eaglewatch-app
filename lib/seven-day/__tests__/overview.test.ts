@@ -17,7 +17,7 @@ const duty = (id: string, status: SevenDayStatus, over: Partial<OverviewDuty> = 
 })
 
 const day = (id: string, work_date: string, detachment_id: string, filed: string, status: SevenDayStatus = 'for_approval') =>
-  ({ id, work_date, detachment_id, detachment_name: 'Site', status, current_submission: { reason_preset: 'emergency', created_at: filed } }) as unknown as SevenDayDay
+  ({ id, work_date, detachment_id, detachment_name: 'Site', status, current_submission: { reason_preset: 'emergency', created_at: filed }, links: [] }) as unknown as SevenDayDay
 
 const row = (days: SevenDayDay[], client: SevenDayClientKind = 'mcdonalds'): ApprovalRow => ({
   key: `${client}:g1:2027-01-04`,
@@ -83,6 +83,20 @@ describe('waitingCases', () => {
       day('d2', '2027-01-11', 'site-b', '2027-01-13T00:00:00Z'),
     ])], SAS)
     expect(countBySa(waiting, []).map((r) => r.oldestWaitingSince)).toEqual(['2027-01-11T00:00:00Z', '2027-01-13T00:00:00Z'])
+  })
+
+  // The walk back must stop at a decision: a returned or reopened day's earlier filings are not this wait, a change after them still is.
+  it('dates a resent day from the resend, and a day changed after a reopen from before the change', () => {
+    const link = (id: number, filed: string, supersededAs: string | null, decision: string | null = null) =>
+      ({ id: String(id), superseded_at: supersededAs && '2027-01-20T00:00:00Z', superseded_reason: supersededAs, decision_id: decision, submission: { created_at: filed } })
+    const withLinks = (d: SevenDayDay, links: ReturnType<typeof link>[]) => ({ ...d, links }) as unknown as SevenDayDay
+    const waiting = waitingCases([row([
+      withLinks(day('d1', '2027-01-10', 'site-a', '2027-01-13T00:00:00Z'), [link(1, '2027-01-11T00:00:00Z', 'resubmitted', 'returned-1'), link(2, '2027-01-13T00:00:00Z', null)]),
+      withLinks(day('d2', '2027-01-11', 'site-a', '2027-01-18T00:00:00Z'), [
+        link(3, '2027-01-12T00:00:00Z', 'reopened', 'approved-1'), link(4, '2027-01-12T00:00:00Z', 'resubmitted'), link(5, '2027-01-18T00:00:00Z', null),
+      ]),
+    ])], SAS)
+    expect(waiting[0].days.map((d) => d.waitingSince)).toEqual(['2027-01-13T00:00:00Z', '2027-01-12T00:00:00Z'])
   })
 
   it('keeps one guard’s same streak at two clients apart', () => {

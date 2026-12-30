@@ -74,6 +74,7 @@ export function evaluateGate(input: {
   // ds_start/ns_start", which a clear cannot satisfy, so the RPC applied it without an IDOF while
   // this function demanded one. Clearing a window is a duty-hour change, so both sides now use
   // the precise per-op rule below and the SQL's v_windows pre-filter is gone.
+  // A reactivate follows the update rule: compared with the window the deactivated post still stores.
   const hoursChanged = input.items.some(i => {
     if (i.op === 'deactivate') return false
     // A create is hours-affecting only if it actually carries a window — otherwise Eton's 134

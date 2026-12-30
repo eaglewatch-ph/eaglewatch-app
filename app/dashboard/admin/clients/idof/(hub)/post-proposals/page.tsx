@@ -155,10 +155,12 @@ export default async function PostProposalsQueuePage({ searchParams }: { searchP
 
   function cheapSummary(items: ProposalItem[]): string {
     const creates = items.filter((i) => i.op === 'create').length
+    const reactivations = items.filter((i) => i.op === 'reactivate').length
     const updates = items.filter((i) => i.op === 'update').length
     const deactivations = items.filter((i) => i.op === 'deactivate').length
     const parts: string[] = []
     if (creates > 0) parts.push(`+${creates} post${creates === 1 ? '' : 's'}`)
+    if (reactivations > 0) parts.push(`${reactivations} brought back`)
     if (updates > 0) parts.push(`${updates} updated`)
     if (deactivations > 0) parts.push(`${deactivations} deactivated`)
     return parts.length ? parts.join(' · ') : 'No changes.'

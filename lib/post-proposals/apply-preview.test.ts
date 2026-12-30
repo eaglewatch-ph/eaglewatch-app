@@ -77,3 +77,11 @@ describe('applyItemsToPosts', () => {
     expect(out[0].ds_end).toBeNull()
   })
 })
+
+describe('applyItemsToPosts: reactivate', () => {
+  // Catches: the post missing from the preview (and the headcount), counted twice, given a new id or code, or keeping its old role.
+  it('brings the post back once under its own id and code, without its command role', () => {
+    const out = applyItemsToPosts([live({ id: 'old', is_active: false, command_role: 'dc' })], [item({ op: 'reactivate', post_id: 'old', post_code: 'OTHER', post_name: 'Back' })])
+    expect(out.map(p => [p.id, p.post_code, p.post_name, p.is_active, p.command_role])).toEqual([['old', 'P1', 'Back', true, null]])
+  })
+})

@@ -20,7 +20,7 @@ import type { ProposalItem } from '@/lib/post-proposals/types'
 
 /** "3 new · 2 changed · 1 deactivated" */
 function changeCountText(items: ProposalItem[]): string {
-  const counts = [['create', 'new'], ['update', 'changed'], ['deactivate', 'deactivated']] as const
+  const counts = [['create', 'new'], ['update', 'changed'], ['reactivate', 'brought back'], ['deactivate', 'deactivated']] as const
   return counts.map(([op, word]) => [items.filter(i => i.op === op).length, word] as const)
     .filter(([n]) => n > 0).map(([n, word]) => `${n} ${word}`).join(' · ')
 }

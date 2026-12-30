@@ -318,3 +318,28 @@ describe('requestClosed', () => {
     expect(dispatch({ items: [...closed], dirty: true }, after, editorActions.requestClosed(closed, false))).toEqual(initialEditorState)
   })
 })
+
+describe('editorReducer: a post brought back', () => {
+  const posts = [live({ id: 'old', is_active: false, command_role: 'dc', updated_at: 'v1' }), live({ id: 'p2', post_code: 'P2' })]
+  const back = dispatch(initialEditorState, posts, editorActions.reactivate('old'))
+
+  // Catches: the old command role or another code being sent (refused by the database), or removing the row leaving an item behind.
+  it('files the stored post without a role, keeps its code, and Remove returns to nothing', () => {
+    const edited = dispatch(back, posts, editorActions.editRow('old', { post_name: 'Gate', post_code: 'NEW', command_role: 'dc' }))
+    expect(edited.items).toMatchObject([{ op: 'reactivate', post_id: 'old', expected_updated_at: 'v1', post_code: 'P1', post_name: 'Gate', command_role: null }])
+    expect(dispatch(edited, posts, editorActions.removeRow('old')).items).toEqual([])
+  })
+
+  // Catches: the bulk action filing a deactivation of a post that is already deactivated.
+  it('bulk deactivate leaves it as a reactivation', () => {
+    const state = dispatch(back, posts, editorActions.bulkDeactivate(['old', 'p2'], 'Closed'))
+    expect(state.items.map(i => [i.post_id, i.op])).toEqual([['old', 'reactivate'], ['p2', 'deactivate']])
+  })
+
+  // Catches: an unsaved reactivation thrown away because its post is not active, or kept after the post is already back.
+  it('survives a closed request only while the post is still deactivated', () => {
+    const closed = editorActions.requestClosed([], false)
+    expect(dispatch(back, posts, closed).items).toHaveLength(1)
+    expect(dispatch(back, posts.map(p => ({ ...p, is_active: true })), closed)).toEqual(initialEditorState)
+  })
+})

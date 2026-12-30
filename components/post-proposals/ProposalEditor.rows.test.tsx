@@ -247,3 +247,26 @@ describe('ProposalEditor — posts on each day', () => {
     expect(dayShift()).toBe('DS3333333')
   })
 })
+
+describe('ProposalEditor — deactivated posts', () => {
+  const withGone = [...live, livePost({ post_code: 'DS-9', post_name: 'Back gate', shift_filter: 'DS', display_order: 30, is_active: false })]
+
+  // Catches: no way to bring a post back, the row not appearing, or a code field the database would ignore.
+  it('lists them folded, and Reactivate moves the post into the grid with its code fixed', () => {
+    renderEditor({ live: withGone })
+    const summary = screen.getByText('Deactivated posts (1)')
+    expect(summary.closest('details')).not.toHaveAttribute('open')
+    fireEvent.click(summary)
+    fireEvent.click(button('Reactivate DS-9'))
+    expect(screen.getByDisplayValue('DS-9')).toBeDisabled()
+    expect(screen.getAllByText('Coming back').length).toBeGreaterThan(0)
+    expect(screen.queryByText('Deactivated posts (1)')).not.toBeInTheDocument()
+  })
+
+  // Catches: a change offered on a request that is waiting for approval, which the save would refuse.
+  it('has no Reactivate button while the grid is read-only', () => {
+    renderEditor({ live: withGone, proposal: { id: 'draft', status: 'submitted', updated_at: 'v1', items: [], idof_entry_id: null } as unknown as Proposal })
+    expect(screen.getByText('Deactivated posts (1)')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Reactivate/ })).not.toBeInTheDocument()
+  })
+})

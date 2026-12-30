@@ -271,7 +271,7 @@ export const TL_SECTIONS: GuideSection[] = [
 
         <h3 className="mt-4 font-medium text-gray-900">Pagpuno ng isang row</h3>
         <ul className="list-inside list-disc space-y-1 pl-2">
-          <li><strong>Code</strong> at <strong>Name</strong> — ang maikling label at ang tawag sa post sa site. Kailangan pareho, at hindi pwedeng magkapareho ang code. Ginagamit pa rin ang code ng post na na-deactivate sa site na ito, kaya gumamit ng iba.</li>
+          <li><strong>Code</strong> at <strong>Name</strong> — ang maikling label at ang tawag sa post sa site. Kailangan pareho, at hindi pwedeng magkapareho ang code. Ginagamit pa rin ang code ng post na na-deactivate sa site na ito, kaya gumamit ng iba. Kung ang post na iyon mismo ang gustong ibalik, buksan ang &ldquo;Deactivated posts&rdquo; sa ilalim ng table at pindutin ang Reactivate.</li>
           <li><strong>Shift</strong> — <strong>DS</strong> (araw), <strong>NS</strong> (gabi), o <strong>BOTH</strong> kung may tao ang post buong maghapon at magdamag. Isang beses binibilang ang BOTH na post sa bawat shift.</li>
           <li><strong>Type</strong> — <strong>Permanent</strong> para sa nakatayong post; <strong>Temporary</strong> para sa pansamantala. Ang permanente lang ang sinusukat laban sa awtorisadong bilang.</li>
           <li><strong>Days</strong> — kung anong araw ng linggo umiiral ang post. Isang tap lang ang <strong>Daily</strong>, <strong>Weekdays</strong> at <strong>Weekends</strong>; kung hindi, i-tsek ang mga araw. Ang post na walang araw ay hindi lumalabas sa DAR, kaya kailangan ng kahit isa.</li>

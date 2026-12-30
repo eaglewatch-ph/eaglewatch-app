@@ -90,7 +90,8 @@ function fieldsFromLive(live: LivePost): ItemFields {
 function fieldsFromItem(item: ProposalItem, live: LivePost | null): ItemFields {
   if (live) {
     return {
-      post_code: item.post_code ?? live.post_code,
+      // A post coming back keeps its own code.
+      post_code: item.op === 'reactivate' ? live.post_code : item.post_code ?? live.post_code,
       post_name: item.post_name ?? live.post_name,
       shift_filter: item.shift_filter ?? live.shift_filter,
       days_active: item.days_active ?? live.days_active,
@@ -131,24 +132,24 @@ function fieldText(key: (typeof SIMPLE_FIELDS)[number]['key'], fields: ItemField
 
 type FieldRow = { label: string; before: string; after: string }
 
-/** For a `create` item every field is shown; for an `update` item only the
- *  fields that actually changed vs. the live post are shown. */
+/** For a `create` or `reactivate` item every field is shown; for an `update`
+ *  item only the fields that actually changed vs. the live post are shown. */
 function changedRowsForItem(item: ProposalItem, live: LivePost | null): FieldRow[] {
-  const isCreate = item.op === 'create'
+  const showAll = item.op === 'create' || item.op === 'reactivate'
   const before = live ? fieldsFromLive(live) : null
   const after = fieldsFromItem(item, live)
   const rows: FieldRow[] = []
   for (const { key, label } of SIMPLE_FIELDS) {
     const beforeVal = before ? fieldText(key, before) : '—'
     const afterVal = fieldText(key, after)
-    if (isCreate || beforeVal !== afterVal) rows.push({ label, before: beforeVal, after: afterVal })
+    if (showAll || beforeVal !== afterVal) rows.push({ label, before: beforeVal, after: afterVal })
   }
   const beforeDs = before ? windowLabel(before.ds_start, before.ds_end) : '—'
   const afterDs = windowLabel(after.ds_start, after.ds_end)
-  if (isCreate || beforeDs !== afterDs) rows.push({ label: 'Day-shift window', before: beforeDs, after: afterDs })
+  if (showAll || beforeDs !== afterDs) rows.push({ label: 'Day-shift window', before: beforeDs, after: afterDs })
   const beforeNs = before ? windowLabel(before.ns_start, before.ns_end) : '—'
   const afterNs = windowLabel(after.ns_start, after.ns_end)
-  if (isCreate || beforeNs !== afterNs) rows.push({ label: 'Night-shift window', before: beforeNs, after: afterNs })
+  if (showAll || beforeNs !== afterNs) rows.push({ label: 'Night-shift window', before: beforeNs, after: afterNs })
   return rows
 }
 
@@ -181,6 +182,8 @@ function ItemDiffCard({ item, live }: { item: ProposalItem; live: LivePost | nul
           ) : rows.length === 0 ? (
             <p className="text-xs text-zinc-500">No field changes (rename/no-op).</p>
           ) : (
+            <>
+            {item.op === 'reactivate' && <p className="pb-1 text-xs text-muted-foreground">This deactivated post comes back with these details.</p>}
             <table className="w-full text-xs">
               <thead className="text-zinc-500">
                 <tr>
@@ -199,6 +202,7 @@ function ItemDiffCard({ item, live }: { item: ProposalItem; live: LivePost | nul
                 ))}
               </tbody>
             </table>
+            </>
           )}
         </div>
       )}

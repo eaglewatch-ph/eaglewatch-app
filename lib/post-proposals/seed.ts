@@ -360,9 +360,10 @@ export function refreshReopenedItems(items: ProposalItem[], live: LivePost[]): {
   for (const [idx, item] of items.entries()) {
     if (item.op !== 'create') {
       const post = item.post_id ? liveById.get(item.post_id) : undefined
-      // An inactive post is hidden in the editor, so a change to it could be approved unseen.
-      if (!post || !post.is_active) {
-        changes.push(`${item.post_code || post?.post_code || 'A post'}: post no longer at this site — change dropped`)
+      const back = item.op === 'reactivate'
+      // An inactive post is hidden in the editor, so a change to it could be approved unseen. A reactivate is the opposite: it needs the post still inactive.
+      if (!post || post.is_active === back) {
+        changes.push(`${item.post_code || post?.post_code || 'A post'}: ${post && back ? 'post is already active' : 'post no longer at this site'} — change dropped`)
         continue
       }
       if (item.expected_updated_at !== post.updated_at) {
@@ -371,6 +372,8 @@ export function refreshReopenedItems(items: ProposalItem[], live: LivePost[]): {
       if (item.op === 'update') {
         state.set(post.id, { code: (item.post_code ?? post.post_code).trim().toLowerCase(), role: item.command_role ?? null })
       }
+      // It comes back without a role, which frees the one its row still held.
+      if (back) state.set(post.id, { code: post.post_code.trim().toLowerCase(), role: null })
       out.push({ ...item, expected_updated_at: post.updated_at, sort_order: out.length })
       continue
     }

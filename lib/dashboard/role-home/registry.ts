@@ -15,15 +15,9 @@ import ManpowerCard from '@/components/guard-home/cards/ManpowerCard'
 import NextDayOffCard from '@/components/guard-home/cards/NextDayOffCard'
 import DocExpiryCard from '@/components/guard-home/cards/DocExpiryCard'
 import GuardInboxCard from '@/components/guard-home/cards/GuardInboxCard'
-import CoverageHealthCard from '@/components/supervisors-portal/cards/CoverageHealthCard'
 import OutGuardsCard from '@/components/supervisors-portal/cards/OutGuardsCard'
-import PendingRequestsCard from '@/components/supervisors-portal/cards/PendingRequestsCard'
-import DarDetailCard from '@/components/supervisors-portal/cards/DarDetailCard'
 import SoundoffComplianceCard from '@/components/supervisors-portal/cards/SoundoffComplianceCard'
-import AuditsSlaCard from '@/components/supervisors-portal/cards/AuditsSlaCard'
-import FatigueCard from '@/components/supervisors-portal/cards/FatigueCard'
 import AllowanceCard from '@/components/supervisors-portal/cards/AllowanceCard'
-import ExpiringDocsCard from '@/components/supervisors-portal/cards/ExpiringDocsCard'
 import OnboardingCard from '@/components/supervisors-portal/cards/OnboardingCard'
 import DayOffsCard from '@/components/supervisors-portal/cards/DayOffsCard'
 import BirthdaysCard from '@/components/supervisors-portal/cards/BirthdaysCard'
@@ -63,15 +57,9 @@ import DoRecentlyVoidedCard from '@/components/disciplineofficer/cards/RecentlyV
 /** All role-home cards across roles, in spec display order. (Guard/SA/DO cards land in later phases.) */
 export const ROLE_HOME_CARDS: RoleHomeCardDef[] = [
   { key: 'sup-sites-board', title: 'My Sites', roles: ['supervisor'], span: 2, Component: SitesBoardCard },
-  { key: 'sup-coverage-health', title: 'Coverage', roles: ['supervisor'], Component: CoverageHealthCard },
   { key: 'sup-out-guards', title: 'Out Guards', roles: ['supervisor'], Component: OutGuardsCard },
-  { key: 'sup-pending-requests', title: 'Requests', roles: ['supervisor'], span: 2, Component: PendingRequestsCard },
-  { key: 'sup-dar-detail', title: "Today's DAR", roles: ['supervisor'], span: 2, Component: DarDetailCard },
   { key: 'sup-soundoff-compliance', title: 'Sound-off (7-day)', roles: ['supervisor'], Component: SoundoffComplianceCard },
-  { key: 'sup-audits-sla', title: 'Audits to Justify', roles: ['supervisor'], Component: AuditsSlaCard },
-  { key: 'sup-fatigue', title: 'Fatigue Watch', roles: ['supervisor'], Component: FatigueCard },
   { key: 'sup-allowance', title: 'My Allowance', roles: ['supervisor'], Component: AllowanceCard },
-  { key: 'sup-expiring-docs', title: 'Expiring Docs', roles: ['supervisor'], Component: ExpiringDocsCard },
   { key: 'sup-onboarding', title: 'Onboarding', roles: ['supervisor'], Component: OnboardingCard },
   { key: 'sup-day-offs', title: 'Off Today', roles: ['supervisor'], Component: DayOffsCard },
   { key: 'sup-birthdays', title: 'Birthdays', roles: ['supervisor'], Component: BirthdaysCard },

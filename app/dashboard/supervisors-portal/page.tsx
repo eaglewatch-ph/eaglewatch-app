@@ -3,8 +3,9 @@ import Link from 'next/link'
 import { requireSupervisorOrAdminPage } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
 import { resolveRosterScope } from '@/lib/supervisors-portal/scope'
-import { getHomeCards } from '@/lib/supervisors-portal/home-cards'
-import HomeSummaryCard from '@/components/supervisors-portal/HomeSummaryCard'
+import { getTodoRows } from '@/lib/supervisors-portal/home-cards'
+import TodoList from '@/components/supervisors-portal/TodoList'
+import { Skeleton } from '@/components/ui/skeleton'
 import { RoleHomeHeader } from '@/components/dashboard/role-home/RoleHomeHeader'
 import { RoleHomeGrid } from '@/components/dashboard/role-home/RoleHomeGrid'
 import type { RoleHomeContext } from '@/lib/dashboard/role-home/types'
@@ -26,6 +27,10 @@ function Panel({ title, body }: { title: string; body: string }) {
   )
 }
 
+async function TodoSection({ scopeIds, options }: { scopeIds: string[]; options: Parameters<typeof getTodoRows>[1] }) {
+  return <TodoList rows={await getTodoRows(scopeIds, options)} />
+}
+
 export default async function SupervisorsPortalHome({
   searchParams,
 }: {
@@ -43,10 +48,10 @@ export default async function SupervisorsPortalHome({
   if (mustPick) {
     return (
       <div className="mx-auto w-full max-w-2xl p-4 sm:p-6 space-y-4">
-        <h1 className="text-lg font-bold text-gray-900">At a glance</h1>
+        <h1 className="text-lg font-bold text-gray-900">Dashboard</h1>
         <Panel
           title="Pick a detachment or supervisor"
-          body="Use the filters above to see a supervisor's pending requests, DAR coverage, AWOL cases, and manpower deviation at a glance."
+          body="Use the filters above to see what a supervisor has to do and what is good to know."
         />
       </div>
     )
@@ -62,7 +67,7 @@ export default async function SupervisorsPortalHome({
   if (scopeIds.length === 0) {
     return (
       <div className="mx-auto w-full max-w-2xl p-4 sm:p-6 space-y-4">
-        <h1 className="text-lg font-bold text-gray-900">At a glance</h1>
+        <h1 className="text-lg font-bold text-gray-900">Dashboard</h1>
         {reasonsToFile}
         {/* A pick that matches nothing says why; a viewer with no site at all keeps the plain message. */}
         <Panel
@@ -97,12 +102,13 @@ export default async function SupervisorsPortalHome({
     viewerUserId: access.userId,
     detachmentIds: scopeIds,
     employeeId: access.employeeId,
+    portalScope: params,
   }
 
-  // The Addresses card counts for the signed-in supervisor, or for the supervisor an admin is previewing (an admin with nobody picked gets no card)
+  // The Addresses row counts for the signed-in supervisor, or for the supervisor an admin is previewing (an admin with nobody picked gets no row)
   const asked = sup || view
   const previewId = access.isAdmin && asked && access.supervisors.some((s) => s.id === asked) ? asked : null
-  const homeCards = await getHomeCards(scopeIds, access.isAdmin && !previewId ? null : { userId: access.userId, previewEmployeeId: previewId, selectedDetId: det || null }, params)
+  const addressActor = access.isAdmin && !previewId ? null : { userId: access.userId, previewEmployeeId: previewId }
 
   return (
     <div className="mx-auto w-full max-w-2xl p-4 sm:p-6 space-y-4">
@@ -118,15 +124,16 @@ export default async function SupervisorsPortalHome({
       </Link>
 
       <section className="space-y-2">
-        <h2 className="text-sm font-semibold text-gray-700">At a glance</h2>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {homeCards.map((card) => (
-            <HomeSummaryCard key={card.key} card={card} />
-          ))}
-        </div>
+        <h2 className="text-sm font-semibold text-foreground">To do</h2>
+        <Suspense fallback={<Skeleton className="h-24 w-full" />}>
+          <TodoSection scopeIds={scopeIds} options={{ access, addressActor, headerScope: params }} />
+        </Suspense>
       </section>
 
-      <RoleHomeGrid ctx={ctx} />
+      <section className="space-y-2">
+        <h2 className="text-sm font-semibold text-foreground">Good to know</h2>
+        <RoleHomeGrid ctx={ctx} />
+      </section>
     </div>
   )
 }

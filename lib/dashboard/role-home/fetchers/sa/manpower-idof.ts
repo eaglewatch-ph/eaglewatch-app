@@ -2,7 +2,7 @@ import { getSitesBoard } from '@/lib/dashboard/role-home/fetchers/sites-board'
 
 /**
  * Thin wrapper over getSitesBoard (which wraps getCoverageForDetachments) —
- * the same function CoverageHealthCard uses. Returns { understaffed, total }
+ * the same function the supervisor's My Sites card uses. Returns { understaffed, total }
  * matching the supervisor card's semantics exactly.
  *
  * Invariant #3: headcount = IDOF (never ds_count/ns_count). The underlying

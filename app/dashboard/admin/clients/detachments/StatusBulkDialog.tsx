@@ -18,6 +18,7 @@ import type { BulkSelection, BulkResult } from '@/components/admin/queue-page/bu
 import { DEFAULT_BULK_CONFIRM_THRESHOLD } from '@/components/admin/queue-page/bulk-selection'
 import { TERMINATION_COPY, validateReopen, validateTerminationDate, type ReopenChoice } from '@/lib/detachments/termination'
 import type { DetachmentStatus } from '@/types/master-lists'
+import CloseStoreWarning from '@/components/admin/clients/CloseStoreWarning'
 import { RadioRow, REOPEN_MISTAKE_LABEL, REOPEN_REOPENED_LABEL } from './reopen-radio'
 import { actionFailureText, failedText } from '@/lib/ui/failure-text'
 
@@ -151,6 +152,7 @@ export default function StatusBulkDialog(props: Props) {
                 aria-describedby={dateProblem ? 'bulk-termination-problem' : undefined}
               />
               {dateProblem && <p id="bulk-termination-problem" role="alert" className="text-xs text-red-600">{dateProblem}</p>}
+              {props.open && <CloseStoreWarning stores={props.selection} endDate={endDate} today={props.today} />}
             </div>
           )}
 

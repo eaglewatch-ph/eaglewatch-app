@@ -19,6 +19,7 @@ import { loadFailedText } from '@/lib/ui/failure-text'
 import { whenStreamSettled } from '@/lib/ui/stream-settled'
 import { cn } from '@/lib/utils'
 import { useToday } from '@/lib/datetime/today-context'
+import CloseStoreWarning from '@/components/admin/clients/CloseStoreWarning'
 import { useUrlParams } from '@/lib/use-url-params'
 import { useDetachmentFocusFieldListener, focusFormFieldByName } from '@/lib/detachments/focus-field'
 import { useDetachmentFormDirtyListener, announceDetachmentFormSaved } from '@/lib/detachments/form-dirty'
@@ -332,6 +333,8 @@ export default function DetachmentForm({
   const [storeTypeBase, setStoreTypeBase] = useState<ReconClassification | null>(mcdoStoreType?.classification ?? null)
   useEffect(() => { if (state.storeType) setStoreTypeBase(state.storeType.classification) }, [state.storeType])
   const [reopenKind, setReopenKind] = useState<'mistake' | 'reopened' | null>(null)
+  // What is typed in Termination date, for the warning about a store being closed now. The field itself stays uncontrolled.
+  const [typedEndDate, setTypedEndDate] = useState('')
   const dominantSet = new Set(singlePostDominantClientIds)
   const [clientId, setClientId] = useState(dv.client_id ?? '')
   // A Company-picker "Add client" in flight: Save waits, or the old client_id is submitted.
@@ -403,6 +406,7 @@ export default function DetachmentForm({
   function handleStatusChange(next: string) {
     setStatus(next)
     setStatusTouched(true)
+    setTypedEndDate('') // the date field remounts empty
   }
 
   // ── Near-duplicate name guard ──────────────────────────────────────────────
@@ -643,8 +647,14 @@ export default function DetachmentForm({
                   {/* A legacy stored date after today (never edited here) must not trip the browser's own max check on an unrelated save; the server judges "after today" only when the date changes. */}
                   <input id="end_date" type="date" name="end_date" defaultValue={base.endDate ?? ''} max={base.endDate && base.endDate > today ? undefined : today}
                     required={!isEditing || base.status !== 'terminated' || !!base.endDate}
+                    onChange={(e) => setTypedEndDate(e.target.value)}
                     className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')} />
                   <p className="text-xs text-gray-400 mt-1">The store&apos;s last day served.</p>
+                  {dv.id && base.status !== 'terminated' && (
+                    <div className="mt-1.5">
+                      <CloseStoreWarning stores={{ mode: 'ids', ids: [dv.id] }} endDate={typedEndDate} today={today} />
+                    </div>
+                  )}
                   {isEditing && base.status === 'terminated' && !base.endDate && (
                     <p className="mt-1.5 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-1.5">
                       No termination date recorded — add the store&apos;s last day served if you know it.

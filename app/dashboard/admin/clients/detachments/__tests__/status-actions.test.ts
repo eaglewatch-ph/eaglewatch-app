@@ -25,6 +25,7 @@ vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-1
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(async () => ({ rpc: mocks.rpc, from: mocks.from })) }))
 
 import { updateDetachmentStatus } from '../actions'
+import { getCloseStoreActivity } from '../close-warning-actions'
 import { bulkUpdateDetachmentStatus, undoDetachmentStatusChange, countDatedTerminated } from '../bulk-actions'
 import { TERMINATION_COPY as C, parseStatusUndoToken } from '@/lib/detachments/termination'
 
@@ -223,5 +224,40 @@ describe('countDatedTerminated', () => {
     mocks.gate.mockResolvedValue({ ok: false, error: 'Read-only' })
     await expect(countDatedTerminated({ mode: 'ids', ids: ['a'] })).rejects.toThrow('Read-only')
     expect(mocks.from).not.toHaveBeenCalled()
+  })
+})
+
+// The read behind the pre-termination warning: it counts guards, so it is gated like the termination itself.
+describe('getCloseStoreActivity', () => {
+  const STORE = '1b4e28ba-2fa1-11d2-883f-0016d3cca427'
+  const ask = (endDate = '2026-10-05') => getCloseStoreActivity({ stores: { mode: 'ids', ids: [STORE] }, endDate })
+  const chain = (result: unknown) => {
+    const q: unknown = new Proxy({}, { get: (_, prop) => (prop === 'then' ? (res: (v: unknown) => unknown) => res(result) : () => q) })
+    return q
+  }
+
+  it('allows a clients-section editor: distinct guards on duty, the count after the date and its latest day', async () => {
+    const results = {
+      employees: [{ data: [{ id: 'g1' }, { id: 'g2' }], error: null }],
+      // first the open entries (one guard twice: yesterday and today), then the duty after the date
+      dtr_entries: [{ data: [{ id: 'a', guard_id: 'g1' }, { id: 'b', guard_id: 'g1' }], error: null }, { data: [{ work_date: '2026-10-07' }], count: 4, error: null }],
+    }
+    mocks.from.mockImplementation((table: keyof typeof results) => chain(results[table].shift()))
+    expect(await ask()).toEqual({ ok: true, storeCount: 1, data: { assigned: 2, onDutyNow: 1, dutyAfter: 4, latestDutyAfter: '2026-10-07' } })
+    expect(mocks.gate).toHaveBeenCalledWith('clients')
+  })
+
+  it('denies an admin without clients edit, reading nothing', async () => {
+    mocks.gate.mockResolvedValue({ ok: false, error: 'read-only' })
+    expect(await ask()).toEqual({ ok: false })
+    expect(mocks.from).not.toHaveBeenCalled()
+  })
+
+  // Fails if a failed count reads as "nobody there", which would show no warning at all.
+  it('answers not-ok when any read fails', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mocks.from.mockImplementation((table: string) => chain(table === 'employees' ? { data: null, error: { message: 'boom' } } : { data: [], count: 0, error: null }))
+    expect(await ask()).toEqual({ ok: false })
+    log.mockRestore()
   })
 })

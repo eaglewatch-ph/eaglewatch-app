@@ -14,6 +14,7 @@ import { storeNameForTitle } from '@/lib/page-titles'
 import { BreadcrumbName } from '@/components/nav/breadcrumbs/BreadcrumbContext'
 import { loadFailedText } from '@/lib/ui/failure-text'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
+import { isUuid } from '@/lib/uuid'
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
@@ -35,10 +36,10 @@ export default async function EditStorePage({
   const supabase = await createClient()
 
   // store_types(name): the type's own name, for the picker when its list did not load (a pending account, an outage).
-  const storeRead = Promise.resolve(supabase.from('stores').select('*, store_types(name)').eq('id', id).single())
+  const storeRead = Promise.resolve(supabase.from('stores').select('*, store_types(name)').eq('id', id).maybeSingle())
 
   const [
-    { data: store },
+    { data: store, error: storeError, status: storeStatus },
     { data: clients, error: clientsError },
     { options: storeTypes, degraded: storeTypesDegraded },
     { data: batches, error: batchesError },
@@ -65,6 +66,18 @@ export default async function EditStorePage({
     }),
   ])
 
+  // A lost read is not "not found": say it did not load. A malformed id also errors (22P02), and no such store exists.
+  if ((storeError || storeStatus === 0) && isUuid(id)) {
+    console.error('[stores] could not read the store for the store form', { storeId: id, storeError })
+    return (
+      <div className="p-6 max-w-4xl">
+        <h1 className="text-xl font-bold text-foreground mb-6">Edit Store</h1>
+        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
+          {loadFailedText('the store')} Nothing was changed.
+        </div>
+      </div>
+    )
+  }
   if (!store) notFound()
 
   // updateStore writes client_id and batch_id from the form: with either list unread the pickers would show "— None —" and Save would blank

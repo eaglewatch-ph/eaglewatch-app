@@ -110,7 +110,7 @@ export function buildSummaries(recipients: Recipient[], counts: SiteCounts, site
           label += ` \u2014 ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`
         }
         // Names come from the counted sites only, so never from outside the section's own scope.
-        const people = group.flatMap((s) => (bySite!.get(s)!.people ?? []).map((name) => ({ name, site: nameOf(s) })))
+        const people = group.flatMap((s) => (bySite!.get(s)!.people ?? []).map((name: string) => ({ name, site: nameOf(s) })))
           .sort((a, b) => a.name.localeCompare(b.name) || a.site.localeCompare(b.site))
           .map((p) => (mine.length > 1 ? `${p.name} (${p.site})` : p.name))
         sections.push({ key, label, count, href: hrefFor(key, group, r.ownSites, dates[dates.length - 1] ?? null, today), ...(people.length > 0 ? { people } : {}) })

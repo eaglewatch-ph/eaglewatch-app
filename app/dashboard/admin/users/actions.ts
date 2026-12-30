@@ -162,6 +162,8 @@ type LinkProfileRow = {
   suffix: string | null
   contact_number: string | null
   email: string | null
+  /** The name on the account (not typed on /profile-setup). */
+  full_name: string | null
   /** When the person last submitted /profile-setup (a correction restamps it). */
   profile_form_submitted_at: string | null
 }
@@ -208,7 +210,7 @@ async function readLinkTargetProfile(
 ): Promise<{ prof: LinkProfileRow } | { error: string }> {
   const { data, error } = await supabase
     .from('profiles')
-    .select('first_name, middle_name, last_name, suffix, contact_number, email, profile_form_submitted_at')
+    .select('first_name, middle_name, last_name, suffix, contact_number, email, full_name, profile_form_submitted_at')
     .eq('id', userId)
     .maybeSingle<LinkProfileRow>()
   if (error) return { error: "Couldn't read this account — try again." }
@@ -646,6 +648,8 @@ export type LinkPreview = {
   employee: { id: string; full_name: string | null }
   /** The account's self-reported name from /profile-setup (not verified). */
   selfReportedName: string | null
+  /** The name on the account, set only when the sign-up typed no name: the one the name comparison then used. */
+  accountName?: string
   outcome: LinkOutcome
   /** Set when the account's typed number differs from the one on the employee's record (a link would then offer to replace it); else null. */
   contactUpdate: ContactUpdate | null
@@ -669,23 +673,25 @@ export async function previewLinkByGuardCode(
     : null
   const contactUpdate = outcome.kind === 'link' && canReplaceContact ? contactNumberUpdate(prof.contact_number, empContactNumber) : null
   const detachment = Array.isArray(emp.detachments) ? emp.detachments[0] : emp.detachments
+  const selfReportedName = [prof.first_name, prof.middle_name, prof.last_name, prof.suffix]
+    .map((p) => (p ?? '').trim()).filter(Boolean).join(' ') || null
+  // A sign-up that typed no name is compared by the name on the account, as the suggestion on the list was.
+  const accountName = !selfReportedName && !prof.profile_form_submitted_at ? prof.full_name?.trim() || undefined : undefined
   const details: LinkDetails | null = outcome.kind === 'link'
     ? {
         guardCode: emp.guard_code,
         status: emp.status,
         detachmentName: detachment?.name ?? null,
         startDate: emp.start_date ?? null,
-        name: compareNames(prof, emp),
+        name: compareNames(accountName ?? { ...prof, full_name: null }, emp),
         contact: comparePhones(prof.contact_number, empContactNumber),
         logins: await readExistingLogins(emp, userId),
       }
     : null
-  const selfReportedName = [prof.first_name, prof.middle_name, prof.last_name, prof.suffix]
-    .map((p) => (p ?? '').trim()).filter(Boolean).join(' ') || null
   return {
     ok: true,
     data: {
-      employee: { id: emp.id, full_name: emp.full_name }, selfReportedName, outcome, contactUpdate, submittedAt: prof.profile_form_submitted_at ?? null,
+      employee: { id: emp.id, full_name: emp.full_name }, selfReportedName, ...(accountName ? { accountName } : {}), outcome, contactUpdate, submittedAt: prof.profile_form_submitted_at ?? null,
       linksVersion: emp.links_version, today: todayPHT(), details,
     },
   }

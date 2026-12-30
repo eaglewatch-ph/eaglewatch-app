@@ -85,6 +85,16 @@ describe('LinkAccountConfirmDialog', () => {
     expect(screen.queryByText('Signed up with code')).toBeNull()
   })
 
+  // Failure caught: a match by name alone presented as something the person typed, and "not on record" printed under the employee's real code.
+  it('labels the name on the account as such, and says no code was typed', async () => {
+    actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome(), { selfReportedName: null, accountName: 'Test Guard' }))
+    mount({ claimedCode: null, matchedByName: true })
+    const name = await screen.findByText('Name on the account')
+    expect(name.nextElementSibling?.textContent).toBe('Test Guardmatches')
+    expect(screen.getByText('Guard code').nextElementSibling?.textContent).toBe('GC-001no code typed at sign-up')
+    expect(screen.queryByText(/self-reported/i)).toBeNull()
+  })
+
   it('says plainly that an office link grants no guard role', async () => {
     actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome({ effectiveType: 'office', newRoles: [], addedRoles: [] })))
     mount()

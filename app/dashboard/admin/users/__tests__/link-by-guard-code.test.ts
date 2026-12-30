@@ -62,13 +62,16 @@ function table(name: string) {
   const source = (): Row[] => (name === 'employees' ? db.employees : name === 'profiles' ? db.profiles : name === 'detachment_supervisors' ? db.roster : [])
   const filters: Array<(r: Row) => boolean> = []
   let max = Infinity
-  const rows = () => source().filter((r) => filters.every((f) => f(r))).slice(0, max)
+  // profiles reads return only the selected columns, as PostgREST does: a column the action forgets to select must read as missing
+  let cols: string[] | null = null
+  const pick = (r: Row): Row => (cols ? Object.fromEntries(cols.filter((c) => c in r).map((c) => [c, r[c]])) : r)
+  const rows = () => source().filter((r) => filters.every((f) => f(r))).slice(0, max).map(pick)
   const resolve = (): { data: unknown; error: { message: string } | null } => {
     if (name === 'profiles' && db.profileReadError) return { data: null, error: { message: db.profileReadError } }
     return { data: rows(), error: null }
   }
   const q: Record<string, unknown> = {
-    select: () => q,
+    select: (s?: string) => { if (name === 'profiles' && s) cols = s.split(',').map((c) => c.trim()); return q },
     update: (p: Row) => { db.writes.push({ table: name, patch: p }); return q },
     eq: (c: string, v: unknown) => { filters.push((r) => r[c] === v); return q },
     is: (c: string, v: null) => { filters.push((r) => (r[c] ?? null) === v); return q },
@@ -545,6 +548,16 @@ describe('previewLinkByGuardCode details', () => {
     const res = await previewLinkByGuardCode('u1', 'GC-001')
     expect(res).toMatchObject({ ok: true, data: { contactUpdate: null, linksVersion: 3, details: { contact: 'differs' } } })
     expect(JSON.stringify(res)).not.toContain('0900 001 0001')
+  })
+
+  // Failure caught: a match by name alone, confirmed against "not on record", although the account has the name the suggestion was made from.
+  it('compares the name on the account only when the sign-up typed none', async () => {
+    db.profiles = [profile({ first_name: null, last_name: null, full_name: 'Test Guard' })]
+    expect(await previewLinkByGuardCode('u1', 'GC-001')).toMatchObject({ ok: true, data: { selfReportedName: null, accountName: 'Test Guard', details: { name: 'same' } } })
+    db.profiles = [profile({ first_name: 'Tess', last_name: null, full_name: 'Test Guard' })]
+    const typed = await previewLinkByGuardCode('u1', 'GC-001')
+    expect(typed).toMatchObject({ ok: true, data: { selfReportedName: 'Tess', details: { name: 'differs' } } })
+    expect(typed).not.toHaveProperty('data.accountName')
   })
 
   // Failure caught: another employee's logins shown, a deleted login silently dropped, or a failed read shown as "no logins".

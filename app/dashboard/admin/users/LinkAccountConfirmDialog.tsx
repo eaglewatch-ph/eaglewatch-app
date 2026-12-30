@@ -240,13 +240,13 @@ const COMPARE_TEXT: Record<NameComparison, string> = {
   unknown: 'not on record',
 }
 
-function CompareLine({ label, value, verdict }: { label: string; value: React.ReactNode; verdict: NameComparison }) {
+function CompareLine({ label, value, verdict, unknownText = COMPARE_TEXT.unknown }: { label: string; value: React.ReactNode; verdict: NameComparison; unknownText?: string }) {
   return (
     <>
       <dt className="text-muted-foreground">{label}</dt>
       <dd className="text-foreground break-words">
         {value}
-        <span className={cn('block text-xs', verdict === 'differs' ? 'font-medium text-warning-fg' : 'text-muted-foreground')}>{COMPARE_TEXT[verdict]}</span>
+        <span className={cn('block text-xs', verdict === 'differs' ? 'font-medium text-warning-fg' : 'text-muted-foreground')}>{verdict === 'unknown' ? unknownText : COMPARE_TEXT[verdict]}</span>
       </dd>
     </>
   )
@@ -283,7 +283,7 @@ function PreviewDetails({ email, code, claimedCode, matchedByName, data, warning
   const isClaim = claim !== '' && claim.toLowerCase() === code.toLowerCase()
   // A code the admin typed that is not the person's own claim (claimedCode omitted = the caller does not know it).
   const notTheirCode = !matchedByName && claimedCode !== undefined && !isClaim
-  const { employee, selfReportedName, outcome, details, today } = data
+  const { employee, selfReportedName, accountName, outcome, details, today } = data
   const name = employee.full_name ?? '(unnamed)'
   const profileHref = employeeProfileHref(employee.id)
   const profileLink = (
@@ -320,14 +320,16 @@ function PreviewDetails({ email, code, claimedCode, matchedByName, data, warning
         <dt className="text-muted-foreground">Links to</dt>
         <dd>{profileLink}</dd>
         <CompareLine
-          label="Signed up as"
-          value={<>{selfReportedName ?? '—'} <span className="text-xs text-muted-foreground">(self-reported)</span></>}
+          label={accountName ? 'Name on the account' : 'Signed up as'}
+          value={accountName ?? <>{selfReportedName ?? '—'} <span className="text-xs text-muted-foreground">(self-reported)</span></>}
           verdict={details?.name ?? 'unknown'}
         />
         <CompareLine
           label={isClaim ? 'Claimed code' : 'Guard code'}
           value={<span className="font-mono">{code}</span>}
-          verdict={!details?.guardCode || !(claim || isClaim) ? 'unknown' : claim.toLowerCase() === details.guardCode.toLowerCase() ? 'same' : 'differs'}
+          verdict={!details?.guardCode || !claim ? 'unknown' : claim.toLowerCase() === details.guardCode.toLowerCase() ? 'same' : 'differs'}
+          // The code is the employee's own, so "not on record" would read backwards: what is missing is a typed one.
+          unknownText={claimedCode === undefined ? '' : 'no code typed at sign-up'}
         />
         {claim && !isClaim ? (
           <>
@@ -410,7 +412,7 @@ function PreviewDetails({ email, code, claimedCode, matchedByName, data, warning
       </p>
 
       <p className="rounded-md border bg-muted px-3 py-2 text-xs text-muted-foreground">
-        Self-reported — confirm this is the same person before linking.
+        {accountName ? 'Not verified' : 'Self-reported'} — confirm this is the same person before linking.
       </p>
     </div>
   )

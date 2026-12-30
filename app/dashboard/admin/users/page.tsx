@@ -260,7 +260,10 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
       const det = Array.isArray(m.detachments) ? m.detachments[0] : m.detachments
       const logins = new Set([m.user_id, ...(m.linked_user_ids ?? [])].filter((x): x is string => !!x))
       if (m.guard_code) {
-        matchByGuardCode.set(m.guard_code.trim().toLowerCase(), {
+        const key = m.guard_code.trim().toLowerCase()
+        const earlier = matchByGuardCode.get(key)
+        matchByGuardCode.set(key, {
+          ...(earlier && (earlier.code_shared || earlier.id !== m.id) ? { code_shared: true } : {}),
           ...matchExtras(m),
           id: m.id,
           full_name: m.full_name ?? '(unnamed)',

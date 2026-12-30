@@ -187,6 +187,13 @@ describe('buildSoundoffPageData — statuses follow the shift window', () => {
     expect(store.onDutyGuards).toEqual([{ name: 'Guard A', startTime: `${D}T18:55:00+08:00`, shift: 'NS' }])
   })
 
+  it('a guard who started before the shift begins is already named on the phone card', async () => {
+    nowIs(`${D}T18:57`)
+    const sb = fake(tables([so('s1', 'start', 'NS', `${D}T18:50:00+08:00`)]))
+    const [store] = stores(await run(sb, D))
+    expect(store.onDutyGuards).toEqual([{ name: 'Guard A', startTime: `${D}T18:50:00+08:00`, shift: 'NS' }])
+  })
+
   it('a guard who started and ended today is no longer named as on duty', async () => {
     nowIs(`${D}T15:00`)
     const sb = fake(tables([

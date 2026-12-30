@@ -26,12 +26,13 @@ export function storeCoverage(store: StoreShifts, viewing: Viewing): { state: Co
   return { state, have, required }
 }
 
-/** Who the phone card names under that count. Today: the guards with a duty still open on the running shifts, and on a shift that
- *  asks for no guard and is not over. On a past date: everyone who reported, day then night. One line per guard and shift. */
+/** Who the phone card names under that count. Today: the guards with a duty still open on a shift that is running or not over yet, so
+ *  a guard who started early is named (with the shift) before the count takes that shift. On a past date: everyone who reported, day
+ *  then night. One line per guard and shift. */
 export function cardDuties(store: StoreShifts, viewing: Viewing): { shift: ShiftCode; duty: Duty }[] {
   if (viewing === 'future') return []
   const shifts = viewing === 'today'
-    ? shiftsOf(store).filter((s) => s.running || (s.required === 0 && !s.over))
+    ? shiftsOf(store).filter((s) => s.running || !s.over)
     : [store.dsShift, store.nsShift]
   return shifts.flatMap((view) => {
     const shift: ShiftCode = view === store.dsShift ? 'DS' : 'NS'

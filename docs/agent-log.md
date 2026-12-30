@@ -365,3 +365,4 @@ full record.
 - 2026-12-30 · #669 · Manage Users: link waiting sign-ups one after another, and a lighter first load · risk high · rounds 2 · arbiter 2 (fix-verify 1) · awaiting-owner-merge · Codex 7d: 659 runs (259 high)
 - 2026-12-30 · #663 · Add Detachment: Authorized Manhours and Supervisors must be filled in before saving · risk high · rounds 4 · arbiter 4 (fix-verify 2, opus 3) · merged · Codex 7d: 659 runs (259 high)
 - 2026-12-30 · #653 · Supervisors get one daily summary instead of many notices (#537) · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 653 runs (257 high)
+- 2026-12-30 · #668 · Non-Compliance page reads only the chosen period, DAR areas panel fits a phone · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · merged · Codex 7d: 654 runs (257 high)

@@ -1,6 +1,6 @@
 // replay-ok: Disposable SQL test fixture with synthetic rows, not a migration generator.
 // Arms for the 7th-Day Duty double submit (migrations 20270221100000_seven_day_duty_tables.sql + 20270221100100_seven_day_duty_rpcs.sql + 20270330100000_seven_day_change_waiting_reason.sql,
-// which replaces seven_day_submit). The functional proof (matrix, identity, states, errors)
+// and 20270402100000_seven_day_reliever_asked.sql, which each replace seven_day_submit). The functional proof (matrix, identity, states, errors)
 // is supabase/tests/seven_day_duty_*.test.sql, one session each; this spec holds what one session cannot show: two submits of the SAME day overlapping.
 //
 // WORLD. Minimal profiles / employees / clients / detachments and stand-ins for auth.uid() and the role helpers (the SA below is in scope, the admin helpers are false). The migrations are the
@@ -17,18 +17,19 @@ import fs from 'node:fs'
 const MIG1 = fs.readFileSync('supabase/migrations/20270221100000_seven_day_duty_tables.sql', 'utf8')
 const MIG2 = fs.readFileSync('supabase/migrations/20270221100100_seven_day_duty_rpcs.sql', 'utf8')
 const MIG3 = fs.readFileSync('supabase/migrations/20270330100000_seven_day_change_waiting_reason.sql', 'utf8')
-const MIG = `${MIG1}\n${MIG2}\n${MIG3}`
+const MIG4 = fs.readFileSync('supabase/migrations/20270402100000_seven_day_reliever_asked.sql', 'utf8')
+const MIG = `${MIG1}\n${MIG2}\n${MIG3}\n${MIG4}`
 
 // the control edits the LAST definition of seven_day_submit, the one that runs
 const LOCK = 'order by d.id for update loop'
-if (MIG3.split(LOCK).length !== 2) {
+if (MIG4.split(LOCK).length !== 2) {
   throw new Error('control: the submit lock was not found exactly once, the control would be vacuous')
 }
 // the live-link unique index is the SECOND line of defence: without the lock the loser would die on a duplicate key instead of writing twice. The control drops it too, so the
 // only thing left between the two submits is the row lock under test.
 const LIVE_UQ = 'create unique index seven_day_duty_links_live_uq on public.seven_day_duty_links (duty_id) where superseded_at is null;'
 if (MIG1.indexOf(LIVE_UQ) < 0) throw new Error('control: the live-link unique index was not found, the control would be vacuous')
-const MIG_NO_LOCK = `${MIG1.replace(LIVE_UQ, () => '')}\n${MIG2}\n${MIG3.replace(LOCK, () => 'order by d.id loop')}`
+const MIG_NO_LOCK = `${MIG1.replace(LIVE_UQ, () => '')}\n${MIG2}\n${MIG3}\n${MIG4.replace(LOCK, () => 'order by d.id loop')}`
 if (MIG_NO_LOCK === MIG) throw new Error('control: the lock was not removed, the control would be vacuous')
 
 const SA = 'a9a9a9a9-0000-4000-8000-0000000000a1'
@@ -53,6 +54,8 @@ CREATE FUNCTION public.viewer_scope_detachment_ids() RETURNS uuid[] LANGUAGE sql
 CREATE FUNCTION public.viewer_coverage_window_detachments() RETURNS uuid[] LANGUAGE sql STABLE AS $f$ SELECT '{}'::uuid[] $f$;
 CREATE FUNCTION public.viewer_coverage_window_froms() RETURNS date[] LANGUAGE sql STABLE AS $f$ SELECT '{}'::date[] $f$;
 CREATE FUNCTION public.viewer_coverage_window_untils() RETURNS date[] LANGUAGE sql STABLE AS $f$ SELECT '{}'::date[] $f$;
+-- 20270402100000 recreates seven_day_submissions_json, a SQL function that must resolve this at creation
+CREATE FUNCTION public.seven_day_viewer_is(uuid, uuid[]) RETURNS boolean LANGUAGE sql STABLE AS $f$ SELECT false $f$;
 CREATE TABLE public.race_results (session text, outcome text);
 GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
 ALTER ROLE service_role BYPASSRLS;

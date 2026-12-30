@@ -91,7 +91,7 @@ export function ToDoList({ layout, lists, canFile, running, isOn, confirmCapped,
           {confirmCapped && <p className="text-sm text-muted-foreground">Up to {SEVEN_DAY_MAX_BULK_CASES} at a time: the first {SEVEN_DAY_MAX_BULK_CASES} are ticked.</p>}
           {rows('Confirm today', lists.confirm, (c) => (
             <ToDoRow key={c.key} layout={layout} item={c} canFile={canFile} busy={busy} tick={tickOf(c)} button="Change" overdueChip extra actions={actions}>
-              {c.last && <p>{reasonWords(c.last.reason_preset, c.last.reason_text)}</p>}
+              {c.last && <p>{reasonWords(c.last)}</p>}
             </ToDoRow>
           ), { ticks: true, extra: 'Last reason' })}
           {canFile && <BlockButton ticked={lists.confirm.filter(isOn)} label="Same reason for" sending={running === 'confirm'} busy={busy} onClick={() => onConfirm(lists.confirm.filter(isOn))} />}

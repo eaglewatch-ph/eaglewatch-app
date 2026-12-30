@@ -6,7 +6,7 @@
 // Waiting cases come from the approval list (waitingCases), every other status from the overview read (buildOverview): no number mixes the two.
 import { guardLabel } from '@/components/seven-day/helpers'
 import { dayFiledAt, type ApprovalRow } from './approvals'
-import type { ReasonPreset } from './presets'
+import { reasonLabel, type ReasonPreset } from './presets'
 import { NO_SA, type SummaryDuty, type SummaryRef } from './summary'
 import type { SevenDayAdvance, SevenDayClientKind, SevenDayStatus } from './types'
 
@@ -23,6 +23,7 @@ export type CaseDay = {
   /** The current SAs of this day's site; NO_SA alone when it has none. */
   sas: SummaryRef[]
   reason: ReasonPreset | null
+  relieverAsked: boolean | null
   /** When the day's waiting reason was FIRST filed. Waiting cases only; null otherwise, or when it is not readable. */
   waitingSince: string | null
 }
@@ -42,8 +43,8 @@ export type OverviewCase = {
   days: CaseDay[]
   sites: SummaryRef[]
   sas: SummaryRef[]
-  /** Distinct, in day order. */
-  reasons: ReasonPreset[]
+  /** The reasons' names (with the reliever answer), distinct, in day order. */
+  reasons: string[]
   /** The first day of this case: what "Open case" points at. */
   dutyId: string
 }
@@ -67,6 +68,7 @@ type CaseInput = Omit<OverviewCase, 'key' | 'days' | 'sites' | 'sas' | 'reasons'
   siteId: string
   siteName: string
   reason: ReasonPreset | null
+  relieverAsked: boolean | null
   waitingSince: string | null
 }
 
@@ -92,7 +94,7 @@ export function waitingSinceOf(days: readonly CaseDay[]): string | null {
 }
 
 /** Distinct, in the days' order. */
-export const reasonsOf = (days: readonly CaseDay[]): ReasonPreset[] => [...new Set(days.flatMap((d) => (d.reason ? [d.reason] : [])))]
+export const reasonsOf = (days: readonly CaseDay[]): string[] => [...new Set(days.flatMap((d) => (d.reason ? [reasonLabel(d.reason, d.relieverAsked)] : [])))]
 
 /** Cases in the order their first day was given. */
 function toCases(inputs: readonly CaseInput[], sasBySite: ReadonlyMap<string, readonly SummaryRef[]>): OverviewCase[] {
@@ -106,7 +108,7 @@ function toCases(inputs: readonly CaseInput[], sasBySite: ReadonlyMap<string, re
   return [...groups].map(([key, list]): OverviewCase => {
     const sorted = [...list].sort((a, b) => a.workDate.localeCompare(b.workDate))
     const first = sorted[0]
-    const days = sorted.map((d) => ({ id: d.id, workDate: d.workDate, siteId: d.siteId, sas: sasOfSite(sasBySite, d.siteId), reason: d.reason, waitingSince: d.waitingSince }))
+    const days = sorted.map((d) => ({ id: d.id, workDate: d.workDate, siteId: d.siteId, sas: sasOfSite(sasBySite, d.siteId), reason: d.reason, relieverAsked: d.relieverAsked, waitingSince: d.waitingSince }))
     return {
       key,
       client: first.client,
@@ -154,6 +156,7 @@ export function waitingCases(rows: readonly ApprovalRow[], sasBySite: ReadonlyMa
         // The list reader's names are best effort.
         siteName: d.detachment_name ?? '—',
         reason: d.current_submission?.reason_preset ?? null,
+        relieverAsked: d.current_submission?.reliever_asked ?? null,
         waitingSince: dayFiledAt(d),
       })),
   )

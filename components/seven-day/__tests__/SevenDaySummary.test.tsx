@@ -16,7 +16,7 @@ afterEach(cleanup)
 
 const caseOf = (id: string, over: Partial<SummaryCase> = {}): SummaryCase => ({
   key: `sub:${id}`, dutyId: `duty-${id}`, guardId: `g-${id}`, guardName: `Sample, Guard ${id}`, guardCode: null, dates: ['2027-01-10'],
-  sites: [{ id: 's1', name: 'Store One', open: true }], sas: [{ id: 'sa1', name: 'Sample SA' }], reason: 'emergency', outcome: 'approved', ...over,
+  sites: [{ id: 's1', name: 'Store One', open: true }], sas: [{ id: 'sa1', name: 'Sample SA' }], reason: 'emergency', relieverAsked: null, outcome: 'approved', ...over,
 })
 const view = (cases: SummaryCase[] | null, canBorrow = false, { previous = { state: 'none' }, currentMonth = '2027-02' }: { previous?: PreviousMonth; currentMonth?: string } = {}) =>
   render(
@@ -62,6 +62,21 @@ describe('SevenDaySummary', () => {
     fireEvent.click(within(rows[0]).getByRole('button', { name: '2 cases, show them: Store One' }))
     expect(within(screen.getByRole('dialog')).getAllByRole('link', { name: 'Open case' }).map((a) => a.getAttribute('href')!.split('=')[1]))
       .toEqual(['duty-A', 'duty-B'])
+  })
+
+  // A card of zeros for a month with no such case; a drawer titled "No"; a site's answers lost or shown with empty parts.
+  it('shows the reliever answers only when there is a "no reliever" case, as a share of those cases', () => {
+    view([caseOf('A')])
+    expect(screen.queryByRole('table', { name: 'Asked for a reliever?' })).toBeNull()
+    cleanup()
+    view([short('A', { relieverAsked: false }), short('B'), caseOf('C')])
+    const row = within(screen.getByRole('table', { name: 'Asked for a reliever?' })).getByRole('row', { name: /^No 1/ })
+    expect(row).toHaveTextContent('50%')
+    expect(screen.getByRole('list', { name: SHORT })).toHaveTextContent('did not ask in 1, no answer in 1')
+    expect(screen.getByRole('list', { name: SHORT })).not.toHaveTextContent('asked in')
+    fireEvent.click(within(row).getByRole('button', { name: '1, show the cases: Asked for a reliever: No' }))
+    const drawer = screen.getByRole('dialog', { name: 'Asked for a reliever: No' })
+    expect(drawer).toHaveTextContent('No reliever available (did not ask for one)')
   })
 
   it('opens the Borrowed form for that row’s site, and offers it only to someone who may file and only for an open site', () => {

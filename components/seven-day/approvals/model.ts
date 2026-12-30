@@ -112,7 +112,7 @@ export function reasonLines(days: readonly SevenDayDay[]): ReasonLine[] {
     if (!s) continue
     const hit = found.get(s.id)
     if (hit) hit.numbers.push(d.day_number)
-    else found.set(s.id, { text: reasonWords(s.reason_preset, s.reason_text), numbers: [d.day_number] })
+    else found.set(s.id, { text: reasonWords(s), numbers: [d.day_number] })
   }
   return [...found].map(([id, r]) => ({ id, text: r.text, dayLabel: `${r.numbers.length === 1 ? 'day' : 'days'} ${r.numbers.join(', ')}` }))
 }

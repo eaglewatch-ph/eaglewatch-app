@@ -9,7 +9,6 @@ import { Button } from '@/components/ui/button'
 import { ListCard } from '@/components/ui/list-card'
 import { StatusChip } from '@/components/ui/status-chip'
 import type { OverviewCase, OverviewStatus } from '@/lib/seven-day/overview'
-import { REASON_PRESET_LABELS } from '@/lib/seven-day/presets'
 import type { PageLayout } from '@/lib/ui/page-layout'
 import { TAP_ALWAYS, TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
@@ -21,7 +20,7 @@ const PER_SA = 25
 const STATUS_WORDS: Record<OverviewStatus, string> = { pending_sa: 'No reason yet', returned: 'Returned', approved: 'Approved', rejected: 'Rejected' }
 
 const caseHref = (c: OverviewCase) => `/dashboard/reports/securityassistant/${c.client}/seven-day-duty?case=${c.dutyId}`
-const reasonText = (c: OverviewCase) => c.reasons.map((r) => REASON_PRESET_LABELS[r]).join(', ') || 'No reason yet'
+const reasonText = (c: OverviewCase) => c.reasons.join(', ') || 'No reason yet'
 const sitesOf = (c: OverviewCase) => c.sites.filter((s) => c.days.some((d) => d.siteId === s.id)).map((s) => s.name).join(', ')
 const Dates = ({ c }: { c: OverviewCase }) => <span className="flex flex-wrap gap-x-2">{c.days.map((d) => <PhtDate key={d.id} ymd={d.workDate} />)}</span>
 

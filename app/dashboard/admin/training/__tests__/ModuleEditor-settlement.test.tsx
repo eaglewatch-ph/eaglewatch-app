@@ -89,7 +89,7 @@ const reopenTrigger = () => screen.getByRole('button', { name: REOPEN })
 const openReopen = () => fireEvent.click(reopenTrigger())
 const runReopen = async () => fireEvent.click(await dialogBtn('Reopen module'))
 const fillLesson = (file = audio()) => {
-  fireEvent.change(screen.getByPlaceholderText('Lesson title'), { target: { value: 'New lesson' } })
+  fireEvent.change(screen.getByLabelText('Lesson title'), { target: { value: 'New lesson' } })
   fireEvent.change(screen.getByLabelText('Audio file'), { target: { files: [file] } })
 }
 const clickAdd = () => fireEvent.click(screen.getByRole('button', { name: 'Add lesson' }))
@@ -520,7 +520,7 @@ describe('addLessonHandler', () => {
     await waitFor(() => expect(h.addLesson).toHaveBeenCalledWith(addArgs))
     await waitFor(() => expect(h.setLessonAudio).toHaveBeenCalledWith({ lessonId: 'new', audioPath: 'm1/new.mp3' }))
     expect(h.createAudioUploadUrl).toHaveBeenCalledWith({ moduleId: 'm1', lessonId: 'new', fileName: 'a.mp3' })
-    await waitFor(() => expect((screen.getByPlaceholderText('Lesson title') as HTMLInputElement).value).toBe(''))
+    await waitFor(() => expect((screen.getByLabelText('Lesson title') as HTMLInputElement).value).toBe(''))
     await settled()
     expect(h.refresh).toHaveBeenCalledTimes(1)
   })
@@ -674,7 +674,7 @@ describe('ForceRetakeControl.run — total failure (count 0, failures > 0)', () 
 // reset on every exit (so a second click cannot create a duplicate); before that, it is kept.
 describe('addLessonHandler — add form after the create', () => {
   const user = userEvent.setup({ applyAccept: false })
-  const titleInput = () => screen.getByPlaceholderText('Lesson title') as HTMLInputElement
+  const titleInput = () => screen.getByLabelText('Lesson title') as HTMLInputElement
   const fileInput = () => screen.getByLabelText('Audio file') as HTMLInputElement
   const fillReal = async () => {
     fireEvent.change(titleInput(), { target: { value: 'New lesson' } })
@@ -902,7 +902,7 @@ describe('recovery refresh with the server unreachable', () => {
     await msg(RECHECK_LESSONS); await settled()
     expect(h.addLesson).toHaveBeenCalledTimes(1)
     expect(h.refresh).toHaveBeenCalledTimes(2)
-    expect(screen.getByPlaceholderText('Lesson title')).toHaveValue('New lesson')
+    expect(screen.getByLabelText('Lesson title')).toHaveValue('New lesson')
     // the refreshed module arrives (new lessons array): the next click adds
     view.rerender(<ModuleCard module={makeModule()} open onToggle={() => {}} canEdit />)
     clickAdd()
@@ -918,7 +918,7 @@ describe('recovery refresh with the server unreachable', () => {
     await connectionToast(OFFLINE_TOAST_TEXT)
     await settleProbes()
     expect(h.refresh).not.toHaveBeenCalled()
-    expect(screen.getByPlaceholderText('Lesson title')).toHaveValue('')
+    expect(screen.getByLabelText('Lesson title')).toHaveValue('')
   })
 
   it('LessonRow.remove rejects: no refresh, the connection toast, the failure text stays', async () => {

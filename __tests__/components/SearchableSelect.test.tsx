@@ -202,13 +202,13 @@ describe('SearchableSelect panel placement', () => {
 
   // The failures caught: the list runs on behind the keyboard (only the visual viewport shrinks), or jumps above the
   // search box being typed in.
-  it('caps the list to what the keyboard leaves and keeps the side it opened on', () => {
+  it('caps the list to what the keyboard leaves and keeps the side it opened on', async () => {
     const view = stubVisualViewport(667)
     openAt(667, 250)
     expect(opensUp()).toBe(false)
     expect(panel().style.maxHeight).toBe('369px')
     view.height = 480 // 182px below, 242px above: a fresh opening would go up
-    act(() => { view.dispatchEvent(new Event('resize')) })
+    await act(async () => { view.dispatchEvent(new Event('resize')) })
     expect(opensUp()).toBe(false)
     expect(panel().style.maxHeight).toBe('182px')
   })

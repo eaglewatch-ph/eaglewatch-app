@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   isInquiryConverted, markInquiryConverted,
   isApplicationHired, markApplicationHired,
-  buildBaselineIdofPayload, buildImportedWorkExperienceRow,
+  buildImportedWorkExperienceRow,
 } from '@/lib/website-leads/conversion'
 
 describe('inquiry converted breadcrumb', () => {
@@ -30,29 +30,6 @@ describe('application hired breadcrumb', () => {
     expect((next as any).x).toBe(1)
     const again = markApplicationHired(next, { employeeId: 'e2', at: 'T2', by: 'u2' })
     expect((again as any).hired_employee_id).toBe('e1')
-  })
-})
-
-describe('buildBaselineIdofPayload', () => {
-  it('builds a day-shift, every-DOW baseline with legacy columns in sync', () => {
-    const p = buildBaselineIdofPayload({ detachmentId: 'd1', numGuards: 6, today: '2026-06-17', createdBy: 'u1' })
-    expect(p.detachment_id).toBe('d1')
-    expect(p.request_type).toBe('increase')
-    expect(p.shift).toBe('day')
-    expect(p.post_type).toBe('permanent')
-    expect(p.start_date).toBe('2026-06-17')
-    expect(p.end_date).toBeNull()
-    expect(p.mon_ds_count).toBe(6)
-    expect(p.sun_ds_count).toBe(6)
-    expect(p.mon_count).toBe(6)        // legacy mirror
-    expect(p.mon_ns_count).toBe(0)
-    expect(p.photo_urls).toEqual([])
-    expect(p.created_by).toBe('u1')
-  })
-  it('rounds/floors fractional and never goes negative', () => {
-    expect(buildBaselineIdofPayload({ detachmentId: 'd', numGuards: 5.6, today: 't', createdBy: null }).mon_ds_count).toBe(6)
-    expect(buildBaselineIdofPayload({ detachmentId: 'd', numGuards: 5.4, today: 't', createdBy: null }).mon_ds_count).toBe(5)
-    expect(buildBaselineIdofPayload({ detachmentId: 'd', numGuards: -3, today: 't', createdBy: null }).mon_ds_count).toBe(0)
   })
 })
 

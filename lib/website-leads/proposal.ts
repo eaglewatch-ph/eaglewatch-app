@@ -22,7 +22,7 @@ export type ProposalPricing = {
  * - the resulting `guards` count (after rounding + clamp) is <= 0
  *   (a quotation for zero guards is meaningless)
  *
- * Rounding follows the same precedent as `buildBaselineIdofPayload`:
+ * Guard counts are rounded the same way as the first manhours line on Add Detachment:
  * Math.round + Math.max(0, …) for guards.
  * Monthly and annual totals are rounded to 2 decimal places to avoid
  * float drift (e.g. `Math.round(x * 100) / 100`).

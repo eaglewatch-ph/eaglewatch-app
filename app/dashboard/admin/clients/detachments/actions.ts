@@ -6,7 +6,12 @@ import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { requireAdmin } from '@/lib/auth'
-import { requireSectionEdit } from '@/lib/admin-rbac/require'
+import { requireSectionEdit, requireAdminSectionEdit } from '@/lib/admin-rbac/require'
+import { snapshotStandards, notifyAfterIDOFWrite } from '@/lib/allowance/tier-crossing-orchestrator'
+import { notifyAccountingAfterIdofWrite } from '@/lib/idof/accounting-notify'
+import { saveIdofViaRpc, afterIdofWrite } from './[id]/idofs/save-idof'
+import { checkFirstLine, rosterProblem, requiresInitialSetup } from './new/initial-setup'
+import { failedStepsQuery, type CreateStep } from './new/create-nudge'
 import { logAuditEvent, AUDIT_ACTIONS } from '@/lib/audit-log'
 import { locationFieldsChanged } from '@/lib/detachments/geocode-report'
 import { resolveLocation } from '@/lib/detachments/resolve-location'
@@ -17,7 +22,7 @@ import { parseLifecycleForm, lifecycleChanged, type DetachmentFormState } from '
 import { upsertScreeningCriteriaFromForm } from '@/lib/screening/data'
 import { SUPERVISOR_DAY_OFF_VALUES } from '@/types/master-lists'
 import { matchClientByName } from '@/lib/website-leads/client-match'
-import { markInquiryConverted, buildBaselineIdofPayload, isInquiryConverted } from '@/lib/website-leads/conversion'
+import { markInquiryConverted, isInquiryConverted } from '@/lib/website-leads/conversion'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { isValidPhPhone, normalizePhPhone } from '@/lib/detachments/phone'
 import { shouldNudgeMissingRecipients, MISSING_RECIPIENTS_NUDGE, detachmentEmailCollidesWithClient, EMAIL_COLLISION_WARNING, DEPARTED_SUPERVISOR_WARNING_TAIL } from '@/lib/detachments/remediation'
@@ -29,7 +34,7 @@ import { selectInChunksStrict } from '@/lib/supabase/chunked-in'
 import { parseEmailDayInput } from '@/lib/ddo/cadence'
 import { MCDO_CLIENT_ID } from '@/lib/mcdo-stores/constants'
 import { changeClassificationCore } from '@/lib/mcdo-stores/classify-detachment'
-import { loadLinkedStoreCode, MCDO_STORE_TYPE_NUDGE } from '@/lib/mcdo-stores/post-store-type'
+import { loadLinkedStoreCode } from '@/lib/mcdo-stores/post-store-type'
 import { RECON_CLASSIFICATIONS, type ReconClassification } from '@/app/dashboard/reports/securityassistant/mcdonalds/stores/reconcile/types'
 
 // All form-writable detachment fields that we track in the per-field audit
@@ -286,7 +291,7 @@ function _parseFormDataInner(fd: FormData) {
 async function syncSupervisors(
   detachmentId: string,
   assigned: { employee_id: string; position: string | null; shift: string | null; promotion_order_label: string | null }[]
-): Promise<{ ok: true } | { error: string }> {
+): Promise<{ ok: true } | { error: string; cause: unknown }> {
   const { createClient: cc } = await import('@/lib/supabase/server')
   const supabase = await cc()
   const valid = assigned.filter((a) => a.employee_id)
@@ -308,7 +313,7 @@ async function syncSupervisors(
       promotion_order_label: a.promotion_order_label,
     })),
   })
-  if (error) return { error: `Could not save supervisor assignments: ${error.message}` }
+  if (error) return { error: `Could not save supervisor assignments: ${error.message}`, cause: error }
   return { ok: true }
 }
 
@@ -320,7 +325,7 @@ async function syncSupervisors(
 // upsert (employee_id + start_date) preserves the profile's other columns.
 async function syncSupervisorStartDates(
   pairs: { employee_id: string; start_date: string | null }[],
-): Promise<void> {
+): Promise<boolean> {
   const { createClient: cc } = await import('@/lib/supabase/server')
   const supabase = await cc()
 
@@ -328,20 +333,25 @@ async function syncSupervisorStartDates(
   const byEmp = new Map<string, string | null>()
   for (const p of pairs) if (p.employee_id) byEmp.set(p.employee_id, p.start_date)
   const empIds = Array.from(byEmp.keys())
-  if (empIds.length === 0) return
+  if (empIds.length === 0) return true
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data: existing } = await (supabase as any)
+  const { data: existing, error: readError } = await (supabase as any)
     .from('supervisor_profiles')
     .select('employee_id, start_date')
     .in('employee_id', empIds)
+  // Without the stored dates a cleared one would look unchanged and be reported as saved.
+  if (readError) {
+    console.error('[detachments] supervisor start dates were not saved', { error: readError })
+    return false
+  }
   const existingMap = new Map<string, string | null>(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     ((existing ?? []) as any[]).map((r) => [r.employee_id as string, (r.start_date as string | null) ?? null]),
   )
 
   const changed = empIds.filter((id) => (existingMap.get(id) ?? null) !== (byEmp.get(id) ?? null))
-  if (changed.length === 0) return
+  if (changed.length === 0) return true
 
   const { data: { user } } = await supabase.auth.getUser()
   const payload = changed.map((id) => ({
@@ -351,9 +361,85 @@ async function syncSupervisorStartDates(
     updated_by: user?.id ?? null,
   }))
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  await (supabase as any)
+  const { error } = await (supabase as any)
     .from('supervisor_profiles')
     .upsert(payload, { onConflict: 'employee_id' })
+  if (error) console.error('[detachments] supervisor start dates were not saved', { error })
+  return !error
+}
+
+/** The Supervisors table's posted rows. */
+function rosterFromForm(fd: FormData) {
+  const [ids, positions, shifts, labels, startDates] = ['ids', 'positions', 'shifts', 'labels', 'start_dates']
+    .map((k) => fd.getAll(`supervisor_${k}`).map(String))
+  return ids
+    .map((employee_id, i) => ({
+      employee_id,
+      position: positions[i] || null,
+      shift: shifts[i] || null,
+      promotion_order_label: labels[i]?.trim() || null,
+      start_date: startDates[i]?.trim() || null,
+    }))
+    .filter((r) => r.employee_id)
+}
+
+/** Why a new detachment's roster must be refused before anything is written, or null. */
+async function checkNewRoster(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabase: any,
+  roster: ReturnType<typeof rosterFromForm>,
+  required: boolean,
+): Promise<string | null> {
+  const ids = [...new Set(roster.map((r) => r.employee_id))]
+  let people: { id: string; full_name: string | null; employee_type: string; status: string }[]
+  try {
+    people = await selectInChunksStrict(ids, (chunk) =>
+      supabase.from('employees').select('id, full_name, employee_type, status').in('id', chunk))
+    // Every id must come back: an error-less null or short reply would read as "nobody is out".
+    const found = new Set(people.map((p) => p.id))
+    if (ids.some((id) => !found.has(id))) throw new Error('Employee rows missing from the reply')
+  } catch (e) {
+    console.error('[createDetachment] could not check the picked supervisors', { error: e })
+    return 'Supervisors tab: could not check the people you picked. Please try again.'
+  }
+  // #452, as on update: someone marked permanently out while the form was open must not be assigned.
+  const departed = people.filter((p) => isPermanentOutStatus(p.status)).map((p) => p.full_name || 'One person')
+  if (departed.length > 0) {
+    return `Supervisors tab: ${departed.join(', ')} ${departed.length === 1 ? 'is' : 'are'} marked permanently out. Remove them from the list and save again.`
+  }
+  // The database allows one Security Assistant EMPLOYEE per detachment, whatever position they are given here.
+  const types = new Map(people.map((p) => [p.id, p.employee_type]))
+  return rosterProblem(roster.map((r) => ({ ...r, employee_type: types.get(r.employee_id) })), required)
+}
+
+/** The same write and hooks as createIdof. False = not saved: the detachment exists, so the caller must not return an error. */
+async function saveFirstLine(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabase: any,
+  args: {
+    detachmentId: string
+    detachmentName: string
+    actorId: string
+    line: { payload: Record<string, unknown>; answer: 'yes' | 'no' | null }
+  },
+): Promise<boolean> {
+  const { detachmentId, detachmentName, actorId, line } = args
+  try {
+    const before = await snapshotStandards(supabase, detachmentId)
+    const saved = await saveIdofViaRpc({ op: 'insert', detachmentId, idofId: null, actorId, payload: line.payload, answer: line.answer, expectSynthetic: null })
+    if (!('id' in saved)) {
+      console.error('[createDetachment] the first manhours line was not saved', { detachmentId })
+      return false
+    }
+    afterIdofWrite(async () => {
+      await notifyAfterIDOFWrite(supabase, detachmentId, before, { op: 'create', detachmentName })
+      await notifyAccountingAfterIdofWrite(supabase, { idofId: saved.id, detachmentId, detachmentName, op: 'create' })
+    })
+    return true
+  } catch (e) {
+    console.error('[createDetachment] the first manhours line was not saved', { detachmentId, error: e })
+    return false
+  }
 }
 
 /**
@@ -396,7 +482,8 @@ export async function createDetachment(
   formData: FormData
 ): Promise<DetachmentFormState> {
   await requireAdmin()
-  const gate = await requireSectionEdit('clients')
+  // Active admin with Clients edit: the first manhours line below is written as service_role.
+  const gate = await requireAdminSectionEdit('clients', 'add detachments')
   if (!gate.ok) return { error: gate.error }
   const supabase = await createClient()
 
@@ -446,6 +533,13 @@ export async function createDetachment(
     payload.end_date = null
   }
 
+  // The first manhours line and the supervisors: refused here, before the geocode and before any write.
+  const first = checkFirstLine(formData, { detachmentId: '', today: getRequestTodayPHT(), status: payload.status })
+  if ('error' in first) return { error: first.error }
+  const roster = rosterFromForm(formData)
+  const rosterError = await checkNewRoster(supabase, roster, requiresInitialSetup(payload.status))
+  if (rosterError) return { error: rosterError }
+
   // Auto-geocode on create — parity with updateDetachment (and the guard-home
   // geocode-on-create, #355). A fresh row is never manual, so no
   // locationFieldsChanged / non-manual guard is needed: always resolve. On
@@ -479,43 +573,29 @@ export async function createDetachment(
     return { error: mapped === TERMINATION_COPY.generic ? error.message : mapped }
   }
 
+  const detachmentId = (inserted as { id: string }).id
+
   // The McDo store type goes in right after the post exists, before any best-effort step that can return early. Never an error on the New
   // form from here on (a resubmit would create a second post): a failure rides the redirect to the new post as a nudge.
-  const storeTypeFailed = storeType.change ? (await applyStoreTypeChange((inserted as { id: string }).id, { change: storeType.change, reviewerId: storeType.reviewerId })) !== null : false
+  const storeTypeFailed = storeType.change ? (await applyStoreTypeChange(detachmentId, { change: storeType.change, reviewerId: storeType.reviewerId })) !== null : false
 
   // --- PR6d-1: website-inquiry conversion side-effects (best-effort) ---
   // Stamped here, immediately after the detachment row exists, so that a later
-  // non-fatal step (supervisor sync / screening upsert) failing can never lose
-  // the conversion breadcrumb. The meta stamp is idempotent (guarded by
-  // isInquiryConverted); the IDOF seed is NOT guarded and would double-insert on
-  // a re-submit — unreachable in practice because the success redirect() below
-  // (thrown NEXT_REDIRECT, outside any try) prevents re-submission of this form.
+  // non-fatal step failing can never lose the conversion breadcrumb. The meta
+  // stamp is idempotent (guarded by isInquiryConverted).
   const fromInquiry = (formData.get('from_inquiry') as string)?.trim() || null
   if (fromInquiry) {
     try {
       const { data: inq } = await (supabase as any)
         .from('website_inquiries')
-        .select('id, num_guards, meta')
+        .select('id, meta')
         .eq('id', fromInquiry)
         .maybeSingle()
       if (inq) {
-        const seedIdof = formData.get('seed_idof') === 'on'
-        if (seedIdof && inq.num_guards && inq.num_guards > 0) {
-          const idofPayload = buildBaselineIdofPayload({
-            detachmentId: (inserted as { id: string }).id,
-            numGuards: inq.num_guards as number,
-            today: getRequestTodayPHT(),
-            createdBy: null, // service/admin context; created_by optional
-          })
-          const idofRes = await supabase.from('idof_entries').insert(idofPayload as never)
-          if (idofRes.error) {
-            console.warn('[createDetachment] baseline IDOF seed failed (non-fatal)', { error: idofRes.error })
-          }
-        }
         if (!isInquiryConverted(inq.meta)) {
           const nextMeta = markInquiryConverted(inq.meta, {
             client_id: (formData.get('client_id') as string) || null,
-            detachment_id: (inserted as { id: string }).id,
+            detachment_id: detachmentId,
             at: new Date().toISOString(),
             by: null,
           })
@@ -527,39 +607,49 @@ export async function createDetachment(
     }
   }
 
-  const ids = formData.getAll('supervisor_ids').map(String)
-  const positions = formData.getAll('supervisor_positions').map(String)
-  const shifts = formData.getAll('supervisor_shifts').map(String)
-  const labels = formData.getAll('supervisor_labels').map(String)
-  const startDates = formData.getAll('supervisor_start_dates').map(String)
-  const assigned = ids
-    .map((employee_id, i) => ({
-      employee_id,
-      position: positions[i] || null,
-      shift: shifts[i] || null,
-      promotion_order_label: labels[i]?.trim() || null,
-    }))
-    .filter((a) => a.employee_id)
-  const supSync = await syncSupervisors((inserted as { id: string }).id, assigned)
-  if ('error' in supSync) return { error: supSync.error }
-  await syncSupervisorStartDates(
-    ids.map((employee_id, i) => ({ employee_id, start_date: startDates[i]?.trim() || null }))
-      .filter((p) => p.employee_id),
-  )
+  // From here on nothing returns an error: the detachment exists, and a resubmit would create a second one. Each step is
+  // tried, and what did not save is said on the new detachment's page.
+  const failed: CreateStep[] = []
+  if (first.line && !(await saveFirstLine(supabase, { detachmentId, detachmentName: payload.name, actorId: gate.access.userId, line: first.line }))) {
+    failed.push('idof_line')
+  }
+  if (roster.length > 0) {
+    let assigned = false
+    try {
+      const supSync = await syncSupervisors(detachmentId, roster)
+      if ('error' in supSync) console.error('[createDetachment] supervisors were not saved', { detachmentId, error: supSync.cause })
+      else assigned = true
+    } catch (e) {
+      console.error('[createDetachment] supervisors were not saved', { detachmentId, error: e })
+    }
+    // A Start Date is the person's own, across every store: written only for people who were assigned.
+    // Named even when every posted date is blank: a blank one is a cleared date.
+    if (!assigned) {
+      failed.push('supervisors', 'start_dates')
+    } else {
+      try {
+        if (!(await syncSupervisorStartDates(roster))) failed.push('start_dates')
+      } catch (e) {
+        console.error('[createDetachment] supervisor start dates were not saved', { detachmentId, error: e })
+        failed.push('start_dates')
+      }
+    }
+  }
   try {
-    await upsertScreeningCriteriaFromForm(formData, { detachmentId: (inserted as { id: string }).id })
+    await upsertScreeningCriteriaFromForm(formData, { detachmentId })
   } catch (e) {
-    return { error: `Detachment created, but screening criteria could not be saved: ${e instanceof Error ? e.message : 'unknown error'}` }
+    console.error('[createDetachment] screening criteria were not saved', { detachmentId, error: e })
+    failed.push('screening')
   }
 
-  const nudge = storeTypeFailed
-    ? MCDO_STORE_TYPE_NUDGE
+  const failedQuery = failedStepsQuery(failed, storeTypeFailed)
+  const nudge = failedQuery ? null
     : shouldNudgeMissingRecipients({ status: parsed.status, client_email_recipients: parsed.client_email_recipients })
     ? 'no_recipients'
     : detachmentEmailCollidesWithClient({ email: parsed.email, client_email_recipients: parsed.client_email_recipients })
       ? 'email_collision'
       : null
-  redirect(`/dashboard/admin/clients/detachments/${(inserted as { id: string }).id}?created=1${nudge ? `&nudge=${nudge}` : ''}`)
+  redirect(`/dashboard/admin/clients/detachments/${detachmentId}?created=1${failedQuery || (nudge ? `&nudge=${nudge}` : '')}`)
 }
 
 export async function updateDetachment(
@@ -802,6 +892,7 @@ export async function updateDetachment(
   // opened the tab (or whose load failed) carries no roster. The table also posts `supervisors_loaded` — even
   // with zero rows, so removing everyone still saves. Without the marker the roster is left untouched:
   // syncSupervisors is a wipe-and-replace and would delete every supervisor and SA of the post.
+  let startDatesSaved = true
   if (formData.get('supervisors_loaded') === '1') {
     const ids = formData.getAll('supervisor_ids').map(String)
     const positions = formData.getAll('supervisor_positions').map(String)
@@ -875,7 +966,7 @@ export async function updateDetachment(
     const supSync = await syncSupervisors(id, assigned.filter((a) => !departed.has(a.employee_id)))
     if ('error' in supSync) return done({ error: supSync.error })
     // A stale form must not overwrite a departed person's profile start date either.
-    await syncSupervisorStartDates(
+    startDatesSaved = await syncSupervisorStartDates(
       ids.map((employee_id, i) => ({ employee_id, start_date: startDates[i]?.trim() || null }))
         .filter((p) => p.employee_id && !departed.has(p.employee_id)),
     )
@@ -895,6 +986,8 @@ export async function updateDetachment(
   // client form already reflects the user's edits, so staying put + the banner
   // is the desired "saved, stay on page" UX.
   revalidatePath(LIST_PATH)
+  // Told after the other steps have run. An error, not a warning: the form's warning banner points at the email fields.
+  if (!startDatesSaved) return done({ error: "Detachment saved, but the supervisors' Start Dates could not be saved. Please save again." })
   if (shouldNudgeMissingRecipients({ status: parsed.status, client_email_recipients: parsed.client_email_recipients }))
     return done({ ok: true, warning: MISSING_RECIPIENTS_NUDGE })
   if (detachmentEmailCollidesWithClient({ email: parsed.email, client_email_recipients: parsed.client_email_recipients }))

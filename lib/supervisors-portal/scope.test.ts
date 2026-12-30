@@ -147,6 +147,31 @@ describe('resolveRosterScope ?client= narrows, never widens', () => {
   })
 })
 
+describe('resolveRosterScope ids and picker', () => {
+  // Failure caught: a repeated site id read by two chunks, listing the same training records twice.
+  it('never repeats a site id, and keeps the order', () => {
+    const admin = {
+      ...baseAccess, isAdmin: true, isSupervisor: false,
+      supervisors: [{ id: 's1', fullName: 'Sup One', employeeType: 'supervisor', detachmentIds: ['d2', 'd1', 'd2'] }],
+    }
+    expect(resolveRosterScope({ sup: 's1' }, admin)).toMatchObject({ ok: true, scopeIds: ['d2', 'd1'] })
+    expect(resolveRosterScope({ view: 's1' }, admin)).toMatchObject({ ok: true, scopeIds: ['d2', 'd1'] })
+    expect(resolveRosterScope({ dets: 'd2,d2' }, admin)).toMatchObject({ ok: true, scopeIds: ['d2'], combinedMode: false })
+    expect(resolveRosterScope({ dets: 'd2,d2' }, baseAccess)).toMatchObject({ ok: true, scopeIds: ['d2'], combinedMode: false })
+  })
+
+  // Failure caught: the Roster's site bubbles offering a site the picked client hides, so ticking it does nothing.
+  it('the bubble picker offers only the picked client’s own sites', () => {
+    const access = {
+      ...baseAccess,
+      detachmentIds: ['d1', 'd2', 'd3'],
+      detachments: [...baseAccess.detachments, { id: 'd3', name: 'Det 3', status: 'operational', clientId: 'c1', clientName: 'C1' }],
+    }
+    const r = resolveRosterScope({ client: 'c1' }, access)
+    expect(r.ok && r.pickerDetachments.map((d) => d.id)).toEqual(['d1', 'd3'])
+  })
+})
+
 describe('singleDetachmentDefault', () => {
   it('a supervisor with one detachment goes straight to it', () => {
     expect(singleDetachmentDefault({ isAdmin: false, isSupervisor: true, detachmentIds: ['d1'] }))

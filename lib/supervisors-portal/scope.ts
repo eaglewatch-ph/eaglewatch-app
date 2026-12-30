@@ -91,8 +91,9 @@ export function resolveRosterScope(
     : null
 
   // ?client= narrows every branch except an explicit ?det= (which wins over everything). It can only remove ids.
+  // The ids also come out unique: a repeated one, split across two chunked reads, would list its rows twice.
   const clientSet = client ? new Set(access.detachments.filter((d) => d.clientId === client).map((d) => d.id)) : null
-  const ofClient = (ids: string[]) => (clientSet ? ids.filter((id) => clientSet.has(id)) : ids)
+  const ofClient = (ids: string[]) => [...new Set(ids)].filter((id) => !clientSet || clientSet.has(id))
   const noneForClient = (who: string): RosterScope => ({ ok: false, title: 'No detachments found', body: `${who} no detachments under the selected client.` })
 
   // Determine mode & scope
@@ -164,10 +165,11 @@ export function resolveRosterScope(
 
   // Show the bubble picker only when the supervisor has >1 detachment to
   // choose from. We pass the raw `access.detachments` for that supervisor
-  // (filtered to ones they own) plus their current selection.
+  // (filtered to ones they own, under the picked client) plus their current selection.
   const showBubblePicker = !access.isAdmin && access.isSupervisor && access.detachmentIds.length > 1
+  const offeredIds = ofClient(access.detachmentIds)
   const pickerDetachments = showBubblePicker
-    ? access.detachments.filter((d) => access.detachmentIds.includes(d.id))
+    ? access.detachments.filter((d) => offeredIds.includes(d.id))
     : []
   const pickerSelectedIds = showBubblePicker ? scopeIds : []
 

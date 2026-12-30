@@ -134,7 +134,7 @@ insert into fns values
   ('save_interview', format($q$select public.applicant_save_interview(%L, 0, 't', null, 'i', null, null)::text$q$, pg_temp.id(2))),
   ('update_details', format($q$select public.applicant_update_details(%L, 1, 'Ana', 'Synthetic', null, 'office')::text$q$, pg_temp.id(1))),
   ('settings_read', 'select public.applicant_line_settings_read()::text'),
-  ('settings_save', 'select public.applicant_line_settings_save(9, false, false)::text'),
+  ('settings_save', 'select public.applicant_line_settings_save(1, 9, false, false)::text'),
   ('line_version', 'select public.applicant_line_version()::text'),
   ('employee_matches', format('select public.applicant_employee_matches(%L)::text', pg_temp.id(1))),
   ('find', 'select public.applicant_find(null, null, null, 10, 0)::text'),

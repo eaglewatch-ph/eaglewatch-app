@@ -16,6 +16,7 @@
 //   APPLICANTS_RACE_DB_URL=postgresql://postgres:postgres@127.0.0.1:<dbport>/postgres node scripts/race/applicants-line-race.mjs
 //   PSQL_BIN  psql binary (default /opt/homebrew/opt/libpq/bin/psql)
 // It replaces public._applicant_clock() with a fixed instant for the run and puts the real one back at the end, also after a failure.
+// It refuses to start from 23:45 to midnight Manila: the nightly close (23:55) must not run on the race clock.
 // Synthetic data only: every name carries a random per-run tag and the cleanup removes only what this run built.
 import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -66,7 +67,7 @@ const asServer = (call) => `begin; set local role service_role; set local reques
 const signUp = (first, n, token, code = CODE) =>
   asServer(`public.applicant_register('${first}', '${LAST}', '0900${String(n).padStart(7, '0')}', 'security_guard', 'synthetic-v1', '${code}', '${RUN}-${token}')`)
 const callNext = (table) => asHr(`public.applicant_call_next(${table})`)
-const newCode = () => asHr('public.applicant_line_settings_save(9, false, true)')
+const newCode = (rev) => asHr(`public.applicant_line_settings_save(${rev}, 9, false, true)`)
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const waiting = () => Number(psql("select count(*) from pg_locks where locktype = 'advisory' and not granted and database = (select oid from pg_database where datname = current_database());"))
@@ -135,6 +136,7 @@ async function arm(name, body) {
 }
 
 async function main() {
+  if (psql("select (clock_timestamp() at time zone 'Asia/Manila')::time >= '23:45';") === 't') die('it is past 23:45 in Manila and the nightly close runs at 23:55: run this after midnight')
   if (psql("select to_regprocedure('public.applicant_call_next(integer)') is not null;") !== 't') die('this stack has no applicants line: reset it with this branch first')
   if (psql("select to_regclass('public._applicants_race_clock') is not null;") === 't') die('public._applicants_race_clock exists: an earlier run did not clean up; reset the stack')
   const realClock = psql("select pg_get_functiondef('public._applicant_clock()'::regprocedure);")
@@ -190,7 +192,7 @@ async function main() {
       const control = await session(signUp('Old', 1, 'c'))
       report('4 sign-up with the current code (control)', control.result === 'ok', control.result)
       fresh()
-      const [saved, got] = await overlapped([newCode(), signUp('Old', 1, 'o')])
+      const [saved, got] = await overlapped([newCode(count('select rev from public.applicant_line_settings;')), signUp('Old', 1, 'o')])
       report('4 new code, then a sign-up with the old one -> refused (overlap)', saved.result === 'ok' && saved.code !== CODE && got.result === 'wrong_code' && visitsToday() === 0,
         `save ${saved.result} (code changed: ${saved.code !== CODE}), sign-up ${got.result}, visits ${visitsToday()}`)
     } catch (e) { report('4', false, `threw ${e instanceof Error ? e.message : e}`) }

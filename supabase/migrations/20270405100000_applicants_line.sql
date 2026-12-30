@@ -376,6 +376,8 @@ DECLARE
   v_prior     public.applicant_hr_requests;
   v_first     text := btrim(p_first);
   v_last      text := btrim(p_last);
+  -- every kind of white space counts as blank, the no-break space too
+  v_consent   text := regexp_replace(p_consent_version, '^[[:space:]' || chr(160) || ']+|[[:space:]' || chr(160) || ']+$', '', 'g');
   v_cell      text := NULLIF(btrim(p_cell), '');
   v_cell_key  text := public._applicant_cell_key(p_cell);
   v_name_key  text;
@@ -409,7 +411,7 @@ BEGIN
   IF (SELECT s.paused FROM public.applicant_line_settings s WHERE s.id) OR v_now >= public._applicant_cutoff(public._applicant_day(v_now)) THEN
     RETURN jsonb_build_object('result', 'closed');
   END IF;
-  IF p_adult IS NOT TRUE OR COALESCE(btrim(p_consent_version), '') = ''
+  IF p_adult IS NOT TRUE OR COALESCE(v_consent, '') = ''
      OR COALESCE(p_position, '') NOT IN ('security_guard', 'supervisor', 'security_assistant', 'office')
      OR (p_existing IS NOT NULL AND v_force) THEN
     RETURN jsonb_build_object('result', 'invalid');
@@ -451,7 +453,7 @@ BEGIN
 
   SELECT t.o_visit_id, t.o_number INTO v_visit, v_number FROM public._applicant_take_number(v_applicant, v_now) t;
   INSERT INTO public.applicant_events (applicant_id, visit_id, kind, consent_version, actor_id, at)
-  VALUES (v_applicant, v_visit, 'signed_up', btrim(p_consent_version), v_uid, v_now);
+  VALUES (v_applicant, v_visit, 'signed_up', v_consent, v_uid, v_now);
   SELECT a.rev INTO v_rev FROM public.applicants a WHERE a.id = v_applicant;
   INSERT INTO public.applicant_hr_requests (request_id, actor_id, args_hash, applicant_id, visit_id, rev, at)
   VALUES (p_request_id, v_uid, v_hash, v_applicant, v_visit, v_rev, v_now);
@@ -627,7 +629,8 @@ DECLARE
   v_now         timestamptz;
   v_day         date;
   v_a           public.applicants;
-  v_reason      text := NULLIF(btrim(p_reason), '');
+  -- every kind of white space counts as blank, the no-break space too
+  v_reason      text := NULLIF(regexp_replace(p_reason, '^[[:space:]' || chr(160) || ']+|[[:space:]' || chr(160) || ']+$', '', 'g'), '');
   v_lacking     text[] := '{}';
   v_post        text;
   v_post_status text;
@@ -737,6 +740,10 @@ DECLARE
 BEGIN
   PERFORM public._applicant_require_edit();
   v_now := public._applicant_begin();
+  -- on its own and first: array_position below raises on a nested array
+  IF array_ndims(p_top_subjects) > 1 THEN
+    RETURN jsonb_build_object('result', 'invalid');
+  END IF;
   IF p_rev IS NULL OR NOT EXISTS (SELECT 1 FROM public.applicant_visits v WHERE v.id = p_visit)
      OR char_length(p_training) > 2000 OR char_length(p_impression) > 2000
      OR cardinality(p_top_subjects) > 3 OR array_position(p_top_subjects, NULL) IS NOT NULL
@@ -811,7 +818,7 @@ $fn$;
 REVOKE ALL ON FUNCTION public.applicant_update_details(uuid, int, text, text, text, text) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.applicant_update_details(uuid, int, text, text, text, text) TO authenticated;
 
--- Table count, screen key and today's code. Takes the lock only when today has no code yet.
+-- Table count, screen key, today's code and the row's rev. Takes the lock only when today has no code yet.
 CREATE OR REPLACE FUNCTION public.applicant_line_settings_read()
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
 AS $fn$
@@ -824,14 +831,15 @@ BEGIN
     v_now := public._applicant_begin();
     PERFORM public._applicant_room_code(v_now);
   END IF;
-  RETURN (SELECT jsonb_build_object('result', 'ok', 'table_count', s.table_count, 'screen_key', s.screen_key, 'code', s.code)
+  RETURN (SELECT jsonb_build_object('result', 'ok', 'table_count', s.table_count, 'screen_key', s.screen_key, 'code', s.code, 'rev', s.rev)
             FROM public.applicant_line_settings s WHERE s.id);
 END
 $fn$;
 REVOKE ALL ON FUNCTION public.applicant_line_settings_read() FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.applicant_line_settings_read() TO authenticated;
 
-CREATE OR REPLACE FUNCTION public.applicant_line_settings_save(p_table_count int, p_new_screen_key boolean, p_new_code boolean)
+-- p_rev is the rev the dialog loaded: a save made from older settings answers changed and writes nothing.
+CREATE OR REPLACE FUNCTION public.applicant_line_settings_save(p_rev int, p_table_count int, p_new_screen_key boolean, p_new_code boolean)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
 AS $fn$
 DECLARE
@@ -840,8 +848,11 @@ DECLARE
 BEGIN
   PERFORM public._applicant_require_edit();
   v_now := public._applicant_begin();
-  IF p_table_count IS NULL OR p_table_count NOT BETWEEN 1 AND 20 OR p_new_screen_key IS NULL OR p_new_code IS NULL THEN
+  IF p_rev IS NULL OR p_table_count IS NULL OR p_table_count NOT BETWEEN 1 AND 20 OR p_new_screen_key IS NULL OR p_new_code IS NULL THEN
     RETURN jsonb_build_object('result', 'invalid');
+  END IF;
+  IF p_rev <> (SELECT s.rev FROM public.applicant_line_settings s WHERE s.id) THEN
+    RETURN jsonb_build_object('result', 'changed');
   END IF;
   SELECT v.number INTO v_busy FROM public.applicant_visits v
    WHERE v.visit_date = public._applicant_day(v_now) AND v.line_state IN ('called', 'with_interviewer') AND v.table_no > p_table_count
@@ -858,12 +869,12 @@ BEGIN
          rev = s.rev + 1
    WHERE s.id;
   PERFORM public._applicant_room_code(v_now);
-  RETURN (SELECT jsonb_build_object('result', 'ok', 'table_count', s.table_count, 'screen_key', s.screen_key, 'code', s.code)
+  RETURN (SELECT jsonb_build_object('result', 'ok', 'table_count', s.table_count, 'screen_key', s.screen_key, 'code', s.code, 'rev', s.rev)
             FROM public.applicant_line_settings s WHERE s.id);
 END
 $fn$;
-REVOKE ALL ON FUNCTION public.applicant_line_settings_save(int, boolean, boolean) FROM PUBLIC, anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.applicant_line_settings_save(int, boolean, boolean) TO authenticated;
+REVOKE ALL ON FUNCTION public.applicant_line_settings_save(int, int, boolean, boolean) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.applicant_line_settings_save(int, int, boolean, boolean) TO authenticated;
 
 -- "Has anything changed": today's visits and their people (rev), their interview notes, and the settings.
 CREATE OR REPLACE FUNCTION public.applicant_line_version()
@@ -983,6 +994,8 @@ DECLARE
   v_now       timestamptz;
   v_first     text := btrim(p_first);
   v_last      text := btrim(p_last);
+  -- every kind of white space counts as blank, the no-break space too
+  v_consent   text := regexp_replace(p_consent_version, '^[[:space:]' || chr(160) || ']+|[[:space:]' || chr(160) || ']+$', '', 'g');
   v_cell_key  text := public._applicant_cell_key(p_cell);
   v_name_key  text;
   v_applicant uuid;
@@ -999,7 +1012,7 @@ BEGIN
   IF p_code IS DISTINCT FROM public._applicant_room_code(v_now) THEN
     RETURN jsonb_build_object('result', 'wrong_code');
   END IF;
-  IF p_position NOT IN ('security_guard', 'supervisor', 'security_assistant', 'office') OR btrim(p_consent_version) = '' OR btrim(p_token_hash) = '' THEN
+  IF p_position NOT IN ('security_guard', 'supervisor', 'security_assistant', 'office') OR v_consent = '' OR btrim(p_token_hash) = '' THEN
     RETURN jsonb_build_object('result', 'invalid');
   END IF;
   IF char_length(v_first) NOT BETWEEN 1 AND 60 OR char_length(v_last) NOT BETWEEN 1 AND 60
@@ -1021,7 +1034,7 @@ BEGIN
   END IF;
   SELECT t.o_visit_id, t.o_number INTO v_visit, v_number FROM public._applicant_take_number(v_applicant, v_now) t;
   INSERT INTO public.applicant_events (applicant_id, visit_id, kind, consent_version, at)
-  VALUES (v_applicant, v_visit, 'signed_up', btrim(p_consent_version), v_now);
+  VALUES (v_applicant, v_visit, 'signed_up', v_consent, v_now);
   INSERT INTO public.applicant_sessions AS s (applicant_id, visit_id, token_hash, typed_first_name, created_at, last_used_at)
   VALUES (v_applicant, v_visit, p_token_hash, v_first, v_now, v_now)
   ON CONFLICT (token_hash) DO UPDATE

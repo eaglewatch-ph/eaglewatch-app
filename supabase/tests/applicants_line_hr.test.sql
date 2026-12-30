@@ -10,7 +10,7 @@
 -- Users: 1 HR admin · 2 second HR admin · 3 admin barred from reading Human Resources.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(68);
+select plan(72);
 
 -- the clock: a fixed midday instant, moved by the `applicants.now` setting
 create or replace function public._applicant_clock() returns timestamptz language sql volatile security definer set search_path = ''
@@ -103,7 +103,8 @@ select is(pg_temp.code(pg_temp.next(1)) || ':' || (pg_temp.next(1) ->> 'skipped_
 select pg_temp.move('Carla', 'done');
 select is(pg_temp.next(2) ->> 'number', '1', 'another table gets the second-interview person');
 select is(pg_temp.code(pg_temp.next(10)), 'bad_table', 'a table above the table count is refused');
-select is((select pg_temp.code(j) || ':' || (j ->> 'number') from pg_temp.hr('select public.applicant_line_settings_save(1, false, false)') j),
+select is((select pg_temp.code(j) || ':' || (j ->> 'number')
+             from pg_temp.hr(format('select public.applicant_line_settings_save(%s, 1, false, false)', (select rev from public.applicant_line_settings))) j),
   'table_in_use:1', 'the table count cannot drop below a busy table');
 
 select pg_temp.at('2027-04-05 23:55:00+08');
@@ -154,6 +155,8 @@ select is(pg_temp.matrix(), '', 'of the 49 stage pairs exactly the listed 22 are
 update public.applicants set stage = 'new', lacking = '{}', proposed_post = null where id = pg_temp.app('Stat');
 select is(pg_temp.code(pg_temp.set('Stat', 'failed')), 'reason_required', 'failing someone needs a reason');
 select is(pg_temp.code(pg_temp.set('Stat', 'backout', '   ')), 'reason_required', 'backing someone out needs a reason, blanks are none');
+select is(pg_temp.code(pg_temp.set('Stat', 'backout', E' \t\n' || chr(160))), 'reason_required',
+  'a reason of only tabs, line breaks and no-break spaces would be saved as a blank reason');
 update public.applicants set stage = 'failed' where id = pg_temp.app('Stat');
 select is(pg_temp.code(pg_temp.set('Stat', 'passed')), 'reason_required', 'undoing Failed needs a reason');
 update public.applicants set stage = 'backout' where id = pg_temp.app('Stat');
@@ -299,9 +302,15 @@ select is(pg_temp.code(pg_temp.call(3, $q$select public.applicant_find(null, nul
 
 create temp table st as select pg_temp.hr('select public.applicant_line_settings_read()') as j;
 select is((select (j ->> 'table_count') || ':' || length(j ->> 'screen_key') || ':' || length(j ->> 'code') from st), '9:8:4', 'HR reads the table count, the screen key and today''s code');
+create temp table saved as select pg_temp.hr(format('select public.applicant_line_settings_save(%s, 12, true, true)', (select j ->> 'rev' from st))) as j;
 select is((select (j ->> 'table_count') || ':' || ((j ->> 'screen_key') <> (select j ->> 'screen_key' from st))::text || ':' || ((j ->> 'code') <> (select j ->> 'code' from st))::text
-             from pg_temp.hr('select public.applicant_line_settings_save(12, true, true)') j),
+             from saved),
   '12:true:true', 'saving can set the table count and make a new screen key and a new code');
+create temp table stale_save as select pg_temp.hr(format('select public.applicant_line_settings_save(%s, 9, false, true)', (select j ->> 'rev' from st))) as j;
+select is((select pg_temp.code(j) from stale_save)
+  || (select ':' || s.table_count || ':' || (s.code = (select j ->> 'code' from saved))::text || ':' || (s.rev::text = (select j ->> 'rev' from saved))::text
+        from public.applicant_line_settings s),
+  'changed:12:true:true', 'a dialog loaded before another save must not put the old table count back, and a save returns the rev it left');
 
 -- ---- DIRECT CALLS -------------------------------------------------------------------------------------------------------------
 select is(
@@ -313,16 +322,21 @@ select is(
     pg_temp.code(pg_temp.hr($q$select public.applicant_set_stage(null, 1, 'passed', null, null, null)$q$)),
     pg_temp.code(pg_temp.hr($q$select public.applicant_save_interview(null, 0, null, null, null, null, null)$q$)),
     pg_temp.code(pg_temp.hr($q$select public.applicant_update_details(null, 1, 'A', 'B', null, 'office')$q$)),
-    pg_temp.code(pg_temp.hr($q$select public.applicant_line_settings_save(null, false, false)$q$)),
+    pg_temp.code(pg_temp.hr($q$select public.applicant_line_settings_save(1, null, false, false)$q$)),
+    pg_temp.code(pg_temp.hr($q$select public.applicant_line_settings_save(null, 9, false, false)$q$)),
     pg_temp.code(pg_temp.hr($q$select public.applicant_employee_matches(null)$q$)),
     pg_temp.code(pg_temp.hr($q$select public.applicant_same_person(null)$q$)),
     pg_temp.code(pg_temp.hr($q$select public.applicant_call_one(gen_random_uuid(), 1, 1)$q$))),
-  'invalid,invalid,invalid,invalid,invalid,invalid,invalid,invalid,invalid,invalid,invalid',
+  'invalid,invalid,invalid,invalid,invalid,invalid,invalid,invalid,invalid,invalid,invalid,invalid',
   'a missing row or argument answers invalid from every function');
 select is(pg_temp.code(pg_temp.set('Rosa', 'requirement_completion', null, '{drivers_license}')), 'invalid', 'an unknown lacking key answers invalid');
 select is(pg_temp.code(pg_temp.next(0)), 'bad_table', 'table 0 answers bad_table');
 select is(pg_temp.code(pg_temp.hr($q$select public.applicant_add_by_hr(gen_random_uuid(), null, 'No', 'Consent', null, 'office', true, ' ', false)$q$)), 'invalid',
   'an empty consent version answers invalid');
+select is(pg_temp.code(pg_temp.hr($q$select public.applicant_add_by_hr(gen_random_uuid(), null, 'No', 'Consent', null, 'office', true, E'\t', false)$q$)), 'invalid',
+  'a consent version of only a tab would be recorded as consent');
+select is(pg_temp.code(pg_temp.hr(format($q$select public.applicant_save_interview(%L, 0, null, '{{x}}'::text[], null, null, null)$q$, pg_temp.vis('Rosa')))), 'invalid',
+  'a nested subject list answers a code, never a database error');
 select is(pg_temp.code(pg_temp.add('No', 'Cellshape', '12345')) || ',' || pg_temp.code(pg_temp.add('---', 'Nokey')), 'bad_cell,bad_name', 'a wrong cell number and an empty name are named');
 
 select * from finish();

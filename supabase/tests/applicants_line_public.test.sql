@@ -8,7 +8,7 @@
 -- before the call.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(46);
+select plan(47);
 
 create or replace function public._applicant_clock() returns timestamptz language sql volatile security definer set search_path = ''
 as $$ select coalesce(nullif(current_setting('applicants.now', true), ''), '2027-04-05 12:00:00+08')::timestamptz $$;
@@ -120,6 +120,8 @@ select is(concat_ws(',',
     pg_temp.code(pg_temp.reg('Cara', 'Synthetic', null, 'tok-bad')),
     pg_temp.code(pg_temp.call(-1, $q$select public.applicant_line_state(null)$q$))),
   'bad_cell,bad_name,invalid,invalid', 'bad input answers a code, never a database error');
+select is(pg_temp.code(pg_temp.call(-1, format($q$select public.applicant_register('Cara', 'Synthetic', '09000000003', 'security_guard', E'\t', %L, 'tok-bad')$q$, pg_temp.today_code()))),
+  'invalid', 'a phone sending only a tab as its consent version would be recorded as consenting');
 
 select is((select concat_ws(':', j ->> 'kind', j ->> 'number', j ->> 'line_state', j ->> 'ahead') from pg_temp.state('tok-ben') j), 'in_line:2:waiting:1',
   'the phone shows its number and how many wait ahead');

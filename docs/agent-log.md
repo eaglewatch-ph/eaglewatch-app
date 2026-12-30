@@ -377,3 +377,4 @@ full record.
 - 2026-12-30 · #687 · 7th-Day Duty: change a reason that still waits for approval (#637) · risk high · rounds 2 · arbiter 2 · awaiting-owner-merge · Codex 7d: 628 runs (245 high)
 - 2026-12-30 · #686 · Training compliance and assignment: ask before locking or removing, and say when numbers did not load (EWDS H18) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 623 runs (244 high)
 - 2026-12-30 · #684 · Import 201 list: ask where the file is from instead of assuming the old system (#618) · risk low · rounds 1 · arbiter 0 · merged — prod smoke pending · Codex 7d: 622 runs (244 high)
+- 2026-12-30 · #681 · Allowance tables: read rules name who uses them · risk high · rounds 3 · arbiter 3 (opus 1) · merged · Codex 7d: 622 runs (244 high)

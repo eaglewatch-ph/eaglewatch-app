@@ -323,3 +323,4 @@ full record.
 - 2026-12-30 · #578 · Four misleading messages fixed: false red short on the supervisors DMC, sign-in evidence, DAR post, nudge result (#565, #566, #560, #573) · risk high · rounds 2 · arbiter 2 (fix-verify 1) · merged · Codex 7d: 607 runs (237 high)
 - 2026-12-30 · #561 · Cron Health: remind daily while a job stays broken; monthly jobs no longer look overdue (#558) · risk medium · rounds 3 · arbiter 3 · awaiting-owner-merge · Codex 7d: 607 runs (237 high)
 - 2026-12-30 · #577 · Allowance tiers: a scheduled start date can be moved earlier; critical incident rule matches the app · risk high · rounds 1 · arbiter 0 · blocked · Codex 7d: 612 runs (240 high)
+- 2026-12-30 · #568 · Roster import: HR's report shows same-name rows the import held back (#527) · risk high · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 614 runs (241 high)

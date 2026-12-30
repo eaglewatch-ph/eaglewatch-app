@@ -4,7 +4,7 @@
 
 import { useEffect, useRef } from 'react'
 
-export function useActiveTabInView(activeHref: string | null) {
+export function useActiveTabInView(activeHref: string | undefined) {
   const ref = useRef<HTMLDivElement>(null)
 
   useEffect(() => {

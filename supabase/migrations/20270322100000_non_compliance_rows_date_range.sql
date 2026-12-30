@@ -21,6 +21,15 @@
 -- admin 30 days 570-770 -> 115-160, 245 days 3,900 -> 920-1,040; uir_shortfall_by_day similar. Taken on a busy machine: ranges, not exact
 -- figures. Old and new results had identical fingerprints, as admin and as a Security Assistant, over 30 and 245 days.
 --
+-- CUSTOM AND GENERIC PLANS (same stack; 8 calls on one connection with plan_cache_mode = auto, then 2 forced generic and 2 forced custom; two
+-- interleaved runs, 30 days; ms old -> new). No sixth-call cliff, so no plan_cache_mode pin:
+--   non_compliance_view, admin, 232 sites: calls 1-5 470-525 -> 187-244, calls 6-8 499-590 -> 188-228, forced generic 529-590 -> 190-241
+--   non_compliance_view, SA, 16 sites:     calls 1-5 104-144 -> 63-87,   calls 6-8 92-139 -> 56-66,    forced generic 95-133 -> 60-75
+--   non_compliance_rows, one guard, admin: calls 1-8 25-35 -> 22-42,     forced generic 32-42 -> 25-40
+--   non_compliance_rows, one guard, SA:    calls 1-8 27-44 -> 22-34,     forced generic 26-51 -> 19-20
+-- With one guard the generic plan reads more than the custom one (buffers: admin 7,847 against 2,717, SA 5,532 against 4,478; the old body
+-- 13,570 against 7,337 and 15,605 against 9,889), and there Postgres kept the custom plan after call 6.
+--
 -- ROLLBACK: re-run the `create or replace view public.v_uir_guard_attendance` statement of 20261125130100_uir_shortfall_by_guard_bounded.sql,
 -- plus its revoke / grant / comment lines, and the `CREATE OR REPLACE FUNCTION public.non_compliance_rows` statement of
 -- 20270312100100_non_compliance_uir_any_site.sql.

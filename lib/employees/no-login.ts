@@ -64,7 +64,8 @@ export const isDisciplineStatus = (status: string): boolean =>
   (INVITE_DISCIPLINE_STATUSES as readonly string[]).includes(status)
 
 export interface InvitePlan {
-  send: { employeeId: string; email: string; guardName: string }[]
+  /** `expectedEmail` is the address on file this list showed: the server refuses one changed since. */
+  send: { employeeId: string; email: string; guardName: string; expectedEmail: string | null }[]
   leftOut: { noEmail: number; alreadyInvited: number; discipline: number; notByInvite: number }
 }
 
@@ -81,7 +82,7 @@ export function planNoLoginInvites(
     else if (r.invite === 'waiting') plan.leftOut.alreadyInvited++
     else if (!opts.includeDiscipline && isDisciplineStatus(r.status)) plan.leftOut.discipline++
     else if (!emailUsable(email)) plan.leftOut.noEmail++
-    else plan.send.push({ employeeId: r.id, email, guardName: r.name })
+    else plan.send.push({ employeeId: r.id, email, guardName: r.name, expectedEmail: r.email })
   }
   return plan
 }

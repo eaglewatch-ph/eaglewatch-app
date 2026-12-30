@@ -35,6 +35,16 @@ describe('who a "Send invites" click e-mails', () => {
   })
 })
 
+describe('what a "Send invites" click tells the server', () => {
+  // The failure caught: without the address the list showed, the server cannot tell a corrected address from a typed one.
+  it('states the address on file beside the one to send to', () => {
+    const plan = planNoLoginInvites([row({ id: 'a' }), row({ id: 'none', email: null })], {
+      includeDiscipline: false, typedEmail: { id: 'none', email: 'typed@example.test' },
+    })
+    expect(plan.send.map((t) => [t.email, t.expectedEmail])).toEqual([['one@example.test', 'one@example.test'], ['typed@example.test', null]])
+  })
+})
+
 describe('the list and its summary', () => {
   // The failure caught: the CSV or the page shows people the chosen filters should have removed.
   it('filters by detachment (including none), usable e-mail and accent-free name or code search', () => {

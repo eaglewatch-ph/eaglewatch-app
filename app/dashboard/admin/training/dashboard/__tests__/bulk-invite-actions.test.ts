@@ -44,6 +44,31 @@ describe('sendBulkTrainingInvites: the profile address', () => {
   })
 })
 
+describe('sendBulkTrainingInvites: an address changed since the list loaded', () => {
+  // The failure caught: HR corrects an address, and the stale list e-mails the old one and writes it back.
+  it.each([
+    ['the address the list showed', 'old@example.test', 'old@example.test'],
+    ['a typed address', 'typed@example.test', null],
+  ])('sends and saves nothing for %s', async (_what, email, expectedEmail) => {
+    onFile.mockResolvedValue({ data: [{ id: 'g1', email: 'corrected@example.test' }], error: null })
+    const r = await sendBulkTrainingInvites([{ employeeId: 'g1', email, expectedEmail, guardName: 'Sample Guard' }])
+    expect(r).toMatchObject({ ok: true, results: [{ employeeId: 'g1', ok: false }] })
+    expect(send).not.toHaveBeenCalled()
+    expect(saved).not.toHaveBeenCalled()
+  })
+
+  // The failure caught: a correction made while the batch is sending is overwritten by the typed address.
+  it('saves a typed address only over the address it replaced', async () => {
+    const select = vi.fn(async () => ({ data: [], error: null }))
+    const is = vi.fn(() => ({ select }))
+    saved.mockReturnValue({ is })
+    onFile.mockResolvedValue({ data: [{ id: 'g1', email: null }], error: null })
+    const r = await sendBulkTrainingInvites([{ employeeId: 'g1', email: 'typed@example.test', expectedEmail: null, guardName: 'Sample Guard' }])
+    expect(is).toHaveBeenCalledWith('email', null)
+    expect(r).toMatchObject({ ok: true, results: [{ ok: true, note: 'The new address was not saved on the profile.' }] })
+  })
+})
+
 describe('sendBulkTrainingInvites: a record that could not be checked', () => {
   const target = [{ employeeId: 'g1', email: 'new@example.test', guardName: 'Sample Guard' }]
 

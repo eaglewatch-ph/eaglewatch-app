@@ -25,7 +25,8 @@ export interface BulkInviteResultRow {
 }
 
 export async function sendBulkTrainingInvites(
-  targets: { employeeId: string; email: string; guardName: string }[],
+  /** `expectedEmail`, when a caller states it, is the address on file its list showed. */
+  targets: { employeeId: string; email: string; guardName: string; expectedEmail?: string | null }[],
 ): Promise<{ ok: true; results: BulkInviteResultRow[] } | { ok: false; error: string }> {
   // Enforced SERVER-side. The dialog also batches under this cap, but a client
   // cap is a hint, not a control — and this action is reachable by anyone who
@@ -69,6 +70,10 @@ export async function sendBulkTrainingInvites(
   const currentEmail = new Map<string, string>(
     currentRows.map((r: any) => [r.id as string, ((r.email as string | null) ?? '').trim().toLowerCase()]),
   )
+  // As stored, for the profile write's condition.
+  const storedEmail = new Map<string, string | null>(
+    currentRows.map((r: any) => [r.id as string, (r.email as string | null) ?? null]),
+  )
   const hasLogin = new Set<string>(
     currentRows
       .filter((r: any) => !hasNoLogin(r.user_id, r.linked_user_ids))
@@ -83,6 +88,12 @@ export async function sendBulkTrainingInvites(
     }
     if (hasLogin.has(t.employeeId)) {
       results.push({ employeeId: t.employeeId, email: t.email, ok: false, error: 'This person already has a login now.' })
+      continue
+    }
+    // Corrected since the list loaded: neither the old address nor one typed against it is used.
+    const listed = t.expectedEmail
+    if (listed !== undefined && (listed ?? '').trim().toLowerCase() !== currentEmail.get(t.employeeId)) {
+      results.push({ employeeId: t.employeeId, email: t.email, ok: false, error: 'Their e-mail on file changed after this list loaded, so nothing was sent. Check it and send again.' })
       continue
     }
     let row: BulkInviteResultRow
@@ -104,8 +115,15 @@ export async function sendBulkTrainingInvites(
       // Apart from the send: a lost profile write must not turn a sent invite into a failed one.
       try {
         // As the operator (x-ew-actor): the employee edit history names them (#2746).
-        const { error } = await (createAdminClientAs(user.id) as any).from('employees').update({ email: sentTo }).eq('id', t.employeeId)
+        let write = (createAdminClientAs(user.id) as any).from('employees').update({ email: sentTo }).eq('id', t.employeeId)
+        // A batch takes a while: an address corrected since the read above stays.
+        if (listed !== undefined) {
+          const was = storedEmail.get(t.employeeId) ?? null
+          write = (was === null ? write.is('email', null) : write.eq('email', was)).select('id')
+        }
+        const { data, error } = await write
         if (error) throw error
+        if (listed !== undefined && !data?.length) throw new Error('the address on file changed')
       } catch {
         // Ids only: a database error here can quote the address.
         console.error('[training] bulk invite: the new address was not saved on the profile', { employeeId: logId(t.employeeId) })

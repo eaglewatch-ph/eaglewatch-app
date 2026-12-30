@@ -21,7 +21,7 @@ import ResponsiveTable from '@/components/cards/responsive-table'
 import MobileSort from '@/components/tables/MobileSortSelect'
 import { ListExportMenu } from '@/components/dashboard/ListExportMenu'
 import { BackToTop } from '@/components/ui/BackToTop'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { PageHeading } from '@/components/ui/page-heading'
@@ -257,7 +257,7 @@ export default function RefresherLensClient(props: Props) {
         ) : undefined}
         secondary={listShown ? (
           <>
-            <Button asChild variant="outline" className="md:h-9"><Link href={expiringFilesHref} className={cn(TAP_MD, 'inline-flex items-center')}>Expiring files</Link></Button>
+            <Link href={expiringFilesHref} className={cn(buttonVariants({ variant: 'outline' }), TAP_MD, 'inline-flex items-center md:h-9')}>Expiring files</Link>
             <ListExportMenu<RefresherDueRow>
               label="Training Refreshers"
               triggerLabel="Export"

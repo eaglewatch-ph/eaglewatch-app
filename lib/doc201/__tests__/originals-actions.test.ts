@@ -164,7 +164,7 @@ describe('finishOriginalsImport', () => {
       args: {
         p_import_id: IMPORT, p_actor: 'u1',
         p_rows: [{ ...paperOf('police_clearance'), reason: 'expiry_differs', sheet_expiry: '2027-03-01', sheet_original_date: '2026-03-10', app_expiry: '2027-02-01' }],
-        // Every paper of the covered guard, each with the app date the plan saw: the database closes a line only while it still holds it.
+        // Every paper of the covered guard, each with the app date the plan saw: the database writes nothing if one it would close moved.
         p_scope: [
           { ...paperOf('police_clearance'), app_expiry: '2027-02-01' }, { ...paperOf('drug_test'), app_expiry: null },
           { ...paperOf('nbi_clearance'), app_expiry: '2027-03-01' }, { ...paperOf('barangay_clearance'), app_expiry: null },
@@ -173,6 +173,33 @@ describe('finishOriginalsImport', () => {
       },
     }])
     expect(h.audit.mock.calls.map((c) => c[0].metadata)).toEqual([{ import_id: IMPORT, listed: 1, opened: 1, updated: 0, agreed: 2, gone: 1 }])
+  })
+
+  // A paper the plan saw agree can be edited before the sync runs: the database then writes nothing.
+  it('plans again from the app when the sync answers moved', async () => {
+    let police = '2027-03-01'
+    let calls = 0
+    const f = fake(
+      (table, ...rest) => (table === 'employee_document_records'
+        ? { data: [{ employee_id: emp(1), document_type_id: 't-pol', expiry_date: police, issue_date: null, generation: GEN }] }
+        : afterRun(table, ...rest)),
+      () => {
+        if (++calls > 1) return { data: { status: 'ok', opened: 1, updated: 0, agreed: 0, gone: 0 } }
+        police = '2027-02-15'
+        return { data: { status: 'moved' } }
+      },
+    )
+    expect(await finish()).toEqual({ ok: true, data: { listed: 1, opened: 1, closed: 0 } })
+    expect(f.rpcCalls).toHaveLength(2)
+    expect(f.rpcCalls[0].args.p_rows).not.toContainEqual(expect.objectContaining(paperOf('police_clearance')))
+    expect(f.rpcCalls[1].args.p_rows).toContainEqual(expect.objectContaining({ ...paperOf('police_clearance'), app_expiry: '2027-02-15' }))
+  })
+
+  it('gives up with the retry message when the sync still answers moved after 3 calls', async () => {
+    const f = fake(afterRun, () => ({ data: { status: 'moved' } }))
+    expect(await finish()).toEqual({ error: expect.stringContaining('To check'), repainted: true })
+    expect(f.rpcCalls).toHaveLength(3)
+    expect(h.audit).not.toHaveBeenCalled()
   })
 
   it('an upload overtaken by a newer one is told so, and nothing is audited as synced', async () => {

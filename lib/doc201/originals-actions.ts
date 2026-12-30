@@ -36,6 +36,7 @@ import {
 import { toSheetCheckSync } from '@/lib/doc201/sheet-checks'
 
 const MAX_ROWS = 5000
+const SYNC_CALLS = 3
 const MAX_CHUNK = 200
 const IN_FLIGHT = 8
 const MAX_PAPERS = 30
@@ -216,6 +217,7 @@ export async function recordOriginalsChunk(input: {
  * The end of an upload, after the last chunk or when the run stops early (also an upload with nothing to mark): the To check list
  * (#596) is brought up to date from a fresh plan, so a paper just marked counts as agreed. Then one repaint for the whole run
  * (h21), also when the list could not be updated: originals may already be saved. `repainted` tells the card not to refresh again.
+ * A sync answering 'moved' wrote nothing (a paper it would close was edited after the plan): plan again, SYNC_CALLS calls in all.
  */
 export async function finishOriginalsImport(input: { importId: string; rows: OriginalsRow[]; seenSync: number | null }): Promise<
   { ok: true; data: { listed: number; opened: number; closed: number } } | { error: string; repainted?: true; superseded?: true }
@@ -231,12 +233,19 @@ export async function finishOriginalsImport(input: { importId: string; rows: Ori
   let data: { listed: number; opened: number; closed: number } | null = null
   let superseded = false
   try {
-    const sync = toSheetCheckSync(await planFromApp(rows))
-    const res = await (createAdminClient() as any).rpc('doc201_sheet_checks_sync', {
-      p_import_id: importId, p_rows: sync.rows, p_scope: sync.scope, p_actor: gateRes.userId, p_seen_sync: seenSync,
-    })
-    if (res.error) throw res.error
-    const { status, opened, updated, agreed, gone } = res.data as { status: 'ok' | 'superseded'; opened: number; updated: number; agreed: number; gone: number }
+    let sync: ReturnType<typeof toSheetCheckSync>
+    let answer: { status: 'ok' | 'superseded' | 'moved'; opened: number; updated: number; agreed: number; gone: number }
+    let calls = 0
+    do {
+      sync = toSheetCheckSync(await planFromApp(rows))
+      const res = await (createAdminClient() as any).rpc('doc201_sheet_checks_sync', {
+        p_import_id: importId, p_rows: sync.rows, p_scope: sync.scope, p_actor: gateRes.userId, p_seen_sync: seenSync,
+      })
+      if (res.error) throw res.error
+      answer = res.data
+    } while (answer.status === 'moved' && ++calls < SYNC_CALLS)
+    const { status, opened, updated, agreed, gone } = answer
+    if (status === 'moved') throw new Error('doc201_sheet_checks_sync: the records kept moving')
     if (status === 'superseded') {
       superseded = true
     } else {

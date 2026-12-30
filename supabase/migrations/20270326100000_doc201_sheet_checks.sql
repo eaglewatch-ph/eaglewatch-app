@@ -1,10 +1,11 @@
 -- 201 files audit, "To check" list (#596): a paper where HR's tracker sheet and the app disagree stays listed until settled.
 --
 -- WHAT. (1) doc201_sheet_checks: one OPEN line per guard x document, closed rows kept. (2) doc201_sheet_checks_sync: one upload of the
--- sheet = one sync in one transaction; lines that no longer disagree close (only while the app still holds the date the upload read),
--- papers the sheet did not cover are left alone. An upload older than one already synced writes nothing: (3) doc201_sheet_check_syncs,
--- one row per sync, append-only. (4) doc201_sheet_check_accept ("the sheet is right", expiry_differs only): the record write
--- (doc201_manual_record_write_as: version check + history), the doc201_tracker_dates mark (#593) and the close, together.
+-- sheet = one sync in one transaction; lines that no longer disagree close, papers the sheet did not cover are left alone. Nothing is
+-- written when such a line's record moved since the upload read it (plan again), or for an upload older than one already synced:
+-- (3) doc201_sheet_check_syncs, one row per sync, append-only. (4) doc201_sheet_check_accept ("the sheet is right", expiry_differs only): the record write
+-- (doc201_manual_record_write_as: version check + history), the doc201_tracker_dates mark (#593) and the close, together; a current
+-- 'received' receipt of the original is carried to the new record version.
 -- (5) doc201_sheet_check_keep_app ("the app is right", about the two dates the person was shown): the line stays open until a later
 -- upload agrees.
 --
@@ -67,7 +68,8 @@ GRANT SELECT ON public.doc201_sheet_check_syncs TO service_role;
 -- p_rows: the papers that disagree [{employee_id, doc_key, reason, sheet_expiry, sheet_original_date, app_expiry}]; p_scope: every
 -- {employee_id, doc_key, app_expiry} the sheet covered, app_expiry = the record's date the upload read (null = none); p_seen_sync:
 -- the highest doc201_sheet_check_syncs.id when this file was previewed (null = not read).
--- status: 'ok' | 'superseded' (another upload synced since that preview; nothing is written).
+-- status: 'ok' | 'superseded' (another upload synced since that preview) | 'moved' (a paper about to close as agreed no longer holds
+-- the date the upload read: plan again). Only 'ok' writes.
 CREATE OR REPLACE FUNCTION public.doc201_sheet_checks_sync(p_import_id uuid, p_rows jsonb, p_scope jsonb, p_actor uuid, p_seen_sync bigint)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -78,6 +80,7 @@ SET lock_timeout = '10s'
 SET statement_timeout = '60s'
 AS $$
 DECLARE
+  v_closing bigint[];
   v_opened  integer;
   v_updated integer;
   v_agreed  integer;
@@ -95,6 +98,31 @@ BEGIN
   -- a retry of an older upload must not undo a newer one; a retry of this same upload is allowed
   IF EXISTS (SELECT 1 FROM public.doc201_sheet_check_syncs s WHERE s.import_id <> p_import_id AND s.id > COALESCE(p_seen_sync, 0)) THEN
     RETURN jsonb_build_object('status', 'superseded');
+  END IF;
+
+  -- The lines about to close as agreed: they, then their records, stay locked until commit (the accept's order: line, record).
+  SELECT array_agg(l.id) INTO v_closing
+    FROM (SELECT c.id FROM public.doc201_sheet_checks c
+           WHERE c.closed_at IS NULL
+             AND EXISTS (SELECT 1 FROM jsonb_to_recordset(p_scope) AS s(employee_id uuid, doc_key text)
+                          WHERE s.employee_id = c.employee_id AND s.doc_key = c.doc_key)
+             AND NOT EXISTS (SELECT 1 FROM jsonb_to_recordset(p_rows) AS r(employee_id uuid, doc_key text)
+                              WHERE r.employee_id = c.employee_id AND r.doc_key = c.doc_key)
+           ORDER BY c.id
+             FOR UPDATE) l;
+  PERFORM 1 FROM public.employee_document_records r
+     JOIN public.doc201_sheet_checks c ON c.employee_id = r.employee_id AND c.document_type_id = r.document_type_id
+    WHERE c.id = ANY (v_closing)
+    ORDER BY r.id
+      FOR SHARE OF r;
+  -- the upload compared the sheet with this date: a record edited since then has not been compared
+  IF EXISTS (SELECT 1 FROM public.doc201_sheet_checks c
+               JOIN jsonb_to_recordset(p_scope) AS s(employee_id uuid, doc_key text, app_expiry date)
+                 ON s.employee_id = c.employee_id AND s.doc_key = c.doc_key
+               LEFT JOIN public.employee_document_records r
+                 ON r.employee_id = c.employee_id AND r.document_type_id = c.document_type_id
+              WHERE c.id = ANY (v_closing) AND r.expiry_date IS DISTINCT FROM s.app_expiry) THEN
+    RETURN jsonb_build_object('status', 'moved');
   END IF;
 
   -- two sheet rows for one paper: the first listed wins
@@ -127,14 +155,7 @@ BEGIN
 
   UPDATE public.doc201_sheet_checks c
      SET closed_at = now(), closed_reason = 'agreed'
-    FROM (SELECT DISTINCT s.employee_id, s.doc_key, s.app_expiry
-            FROM jsonb_to_recordset(p_scope) AS s(employee_id uuid, doc_key text, app_expiry date)) scope
-   WHERE c.closed_at IS NULL AND c.employee_id = scope.employee_id AND c.doc_key = scope.doc_key
-     AND NOT EXISTS (SELECT 1 FROM jsonb_to_recordset(p_rows) AS r(employee_id uuid, doc_key text)
-                      WHERE r.employee_id = c.employee_id AND r.doc_key = c.doc_key)
-     -- the upload compared the sheet with this date: a record edited since then has not been compared
-     AND (SELECT r.expiry_date FROM public.employee_document_records r
-           WHERE r.employee_id = c.employee_id AND r.document_type_id = c.document_type_id) IS NOT DISTINCT FROM scope.app_expiry;
+   WHERE c.id = ANY (v_closing);
   GET DIAGNOSTICS v_agreed = ROW_COUNT;
 
   UPDATE public.doc201_sheet_checks c
@@ -160,9 +181,10 @@ SET lock_timeout = '10s'
 SET statement_timeout = '30s'
 AS $$
 DECLARE
-  v_line   public.doc201_sheet_checks%ROWTYPE;
-  v_record record;
-  v_result jsonb;
+  v_line    public.doc201_sheet_checks%ROWTYPE;
+  v_record  record;
+  v_receipt record;
+  v_result  jsonb;
 BEGIN
   -- a null generation would switch the writer's version check off
   IF p_check_id IS NULL OR p_expected_generation IS NULL OR p_expected_sheet_expiry IS NULL OR p_actor IS NULL THEN
@@ -195,6 +217,10 @@ BEGIN
     RETURN jsonb_build_object('status', 'not_allowed');
   END IF;
 
+  -- the ledger's lock comes after the row locks; the receipt is read before the write moves the record version
+  PERFORM public.doc201_hard_copy_lock(v_line.employee_id, v_line.doc_key);
+  SELECT l.id, l.action, l.for_generation INTO v_receipt FROM public.doc201_hard_copy_latest(v_line.employee_id, v_line.doc_key) l;
+
   -- the payload of the app's own edit (upsertDocumentRecord): only the expiry changes; no file keys, so the scan is kept
   v_result := public.doc201_manual_record_write_as(jsonb_build_object(
     'op', 'update',
@@ -209,6 +235,17 @@ BEGIN
   ), p_actor);
   IF jsonb_typeof(v_result->'row') IS DISTINCT FROM 'object' THEN
     RETURN jsonb_build_object('status', 'stale');
+  END IF;
+
+  -- a received original stays received: one new row bound to the new version (as doc201_carry_rows)
+  IF v_receipt.action = 'received' AND v_receipt.for_generation = p_expected_generation THEN
+    INSERT INTO public.doc201_hard_copy_receipts
+      (employee_id, document_type_id, doc_key, for_record_id, for_generation, action, received_on, note, carried_from_id, recorded_by)
+    SELECT h.employee_id, h.document_type_id, h.doc_key, d.id, d.generation, h.action, h.received_on, h.note, h.id, h.recorded_by
+      FROM public.doc201_hard_copy_receipts h
+      JOIN public.employee_document_records d ON d.id = v_record.id
+     WHERE h.id = v_receipt.id AND d.generation IS DISTINCT FROM p_expected_generation
+    ON CONFLICT (carried_from_id) DO NOTHING;
   END IF;
 
   INSERT INTO public.doc201_tracker_dates (employee_id, document_type_id, expiry, replaced_expiry, batch_id, marked_at)
@@ -266,9 +303,9 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.doc201_sheet_checks_sync(uuid, jsonb, jsonb, uuid, bigint) IS
-  'One upload of HR''s tracker sheet against doc201_sheet_checks (#596): upserts the disagreeing papers, closes as agreed the open lines in scope that no longer disagree, leaves the rest; writes nothing when another upload synced since this one was previewed. Repeating the latest upload changes no line. Service role only.';
+  'One upload of HR''s tracker sheet against doc201_sheet_checks (#596): upserts the disagreeing papers, closes as agreed the open lines in scope that no longer disagree, leaves the rest; writes nothing when another upload synced since this one was previewed, or when a record it would close against moved since the upload read it. Repeating the latest upload changes no line. Service role only.';
 COMMENT ON FUNCTION public.doc201_sheet_check_accept(bigint, uuid, date, uuid) IS
-  '"The sheet is right" for one expiry_differs line (#596): record write with version check, tracker-date mark and close in one transaction. Service role only.';
+  '"The sheet is right" for one expiry_differs line (#596): record write with version check, carried received receipt, tracker-date mark and close in one transaction. Service role only.';
 COMMENT ON FUNCTION public.doc201_sheet_check_keep_app(bigint, date, date, uuid) IS
   '"The app is right" for one open line (#596), about the two dates shown: records the decision and that app date; the line stays open. Service role only.';
 

@@ -4,22 +4,27 @@
 // 201 "To check" list (migration 20270326100000_doc201_sheet_checks.sql, #596): the sync, the two decisions and the grants.
 //
 // THE REAL CODE. The payload is the whole migration. The accept goes through the REAL wrapper (20270108100300) and the REAL writer
-// (20270227100200), and doc201_doc_keys() is the real one (20270228090000), all sliced from their files. The fixture holds the tables
+// (20270227100200), and doc201_doc_keys() is the real one (20270228090000), all sliced from their files, as are the receipt ledger
+// table (20261109150000) and its lock and latest-row functions (20261109150100). The fixture holds the other tables
 // with the columns that update path touches, a resignation_letter_type_id() that finds no letter, and a stub of doc201_tracker_dates
 // (20270322100100, #593: same columns and primary key).
 import fs from 'node:fs'
 
 const MIG = 'supabase/migrations/20270326100000_doc201_sheet_checks.sql'
-const slice = (file, head) => {
+const slice = (file, head, close = '\n$$;') => {
   const sql = fs.readFileSync(file, 'utf8')
   const start = sql.indexOf(head)
-  const end = sql.indexOf('\n$$;', start) + '\n$$;'.length
+  const end = sql.indexOf(close, start) + close.length
   if (start < 0 || end < start) throw new Error(`${head} was not found in ${file}`)
   return sql.slice(start, end)
 }
 const WRITER = slice('supabase/migrations/20270227100200_doc201_marker_leftovers.sql', 'CREATE OR REPLACE FUNCTION public.doc201_manual_record_write(p jsonb)')
 const WRAPPER = slice('supabase/migrations/20270108100300_resignation_filing.sql', 'CREATE OR REPLACE FUNCTION public.doc201_manual_record_write_as(p jsonb, p_actor uuid)')
 const DOC_KEYS = slice('supabase/migrations/20270228090000_doc201_training_certificate.sql', 'CREATE OR REPLACE FUNCTION public.doc201_doc_keys()')
+const LEDGER = slice('supabase/migrations/20261109150000_doc201_copy_tables.sql', 'CREATE TABLE public.doc201_hard_copy_receipts (', '\n);')
+const WRITERS = 'supabase/migrations/20261109150100_doc201_copy_writers.sql'
+const HC_LOCK = slice(WRITERS, 'CREATE OR REPLACE FUNCTION public.doc201_hard_copy_lock(')
+const HC_LATEST = slice(WRITERS, 'CREATE OR REPLACE FUNCTION public.doc201_hard_copy_latest(')
 
 const E = (n) => `e5960000-0000-4000-8000-00000000000${n}`
 const GEN = '96000000-0000-4000-8000-000000000001'
@@ -50,6 +55,9 @@ CREATE FUNCTION public.resignation_letter_type_id() RETURNS uuid LANGUAGE sql ST
 ${DOC_KEYS}
 ${WRITER}
 ${WRAPPER}
+${LEDGER}
+${HC_LOCK}
+${HC_LATEST}
 `
 
 const setup = `
@@ -85,6 +93,12 @@ const lineOf = (n, col) => `(SELECT ${col} FROM public.doc201_sheet_checks WHERE
 const record = (col) => `(SELECT ${col} FROM public.employee_document_records WHERE employee_id = '${E(1)}')`
 const marks = `(SELECT count(*) FROM public.doc201_tracker_dates)`
 const seed = `${sync(UP1, [line(1, '2027-03-01', '2027-01-10')], [paper(1)])};`
+// the original of guard 1's NBI, marked received for the record version `gen`
+const received = (gen) => `INSERT INTO public.doc201_hard_copy_receipts
+  (employee_id, document_type_id, doc_key, for_record_id, for_generation, action, received_on, note, recorded_by)
+  SELECT employee_id, document_type_id, 'nbi_clearance', id, '${gen}', 'received', '2026-03-02', 'synthetic note', '${OTHER}'
+    FROM public.employee_document_records WHERE employee_id = '${E(1)}';`
+const receipts = '(SELECT count(*) FROM public.doc201_hard_copy_receipts)'
 const nothingWritten = `
 ${assert(`${record('expiry_date')} = '2027-01-10' AND ${record('generation')} = '${GEN}'`, 'the record must be unchanged')}
 ${assert(`${marks} = 0`, 'no date may be marked')}
@@ -160,16 +174,19 @@ export default {
         ${assert(`${syncs} = 3`, 'a superseded upload is not recorded')}`,
       expect: 'pass' },
 
-    { name: 'sync: closes a line as agreed only while the record still holds the date the upload read',
+    { name: 'sync: a paper it would close was edited after the upload read it: nothing is written, and a fresh plan updates or closes its line',
       setup,
       check: `
         ${sync(UP1, [line(1, '2027-03-01', '2027-01-10'), line(2, '2027-03-01', null)], [paper(1), paper(2)])};
-        -- the upload read an agreeing date for guard 1, and the record was edited before the sync; guard 2 has no record either way
-        ${editApp('2027-02-02')}
-        ${counts(sync(UP2, [], [paper(1, 'nbi_clearance', '2027-03-01'), paper(2)]), { opened: 0, updated: 0, agreed: 1, gone: 0 }, 'only the unmoved paper closes')}
-        ${assert(`${lineOf(1, 'closed_at')} IS NULL AND ${lineOf(2, 'closed_reason')} = 'agreed'`, 'the edited paper stays listed')}
-        ${editApp('2027-03-01')}
-        ${counts(sync(UP2, [], [paper(1, 'nbi_clearance', '2027-03-01')]), { opened: 0, updated: 0, agreed: 1, gone: 0 }, 'it closes once the date holds')}`,
+        -- the upload read 04-01 for guard 1 (agreeing with its sheet), then the record was edited; guard 2 has no record either way
+        ${editApp('2027-05-01')}
+        CREATE TABLE public.before AS SELECT * FROM public.doc201_sheet_checks;
+        ${status(sync(UP2, [line(3, '2027-06-01', null)], [paper(1, 'nbi_clearance', '2027-04-01'), paper(2), paper(3)]), 'moved', 'the edited record must answer moved')}
+        ${assert(`NOT EXISTS (SELECT * FROM public.doc201_sheet_checks EXCEPT SELECT * FROM public.before) AND (SELECT count(*) FROM public.doc201_sheet_checks) = 2 AND ${syncs} = 1`, 'a moved sync writes nothing')}
+        ${counts(sync(UP2, [line(1, '2027-04-01', '2027-05-01')], [paper(1, 'nbi_clearance', '2027-05-01'), paper(2)]), { opened: 0, updated: 1, agreed: 1, gone: 0 }, 'planned again: one updated, one agreed')}
+        ${assert(`${lineOf(1, 'closed_at')} IS NULL AND ${lineOf(1, 'sheet_expiry')} = '2027-04-01' AND ${lineOf(2, 'closed_reason')} = 'agreed'`, 'the line takes the latest sheet date')}
+        ${editApp('2027-04-01')}
+        ${counts(sync(UP2, [], [paper(1, 'nbi_clearance', '2027-04-01')]), { opened: 0, updated: 0, agreed: 1, gone: 0 }, 'it closes once the dates agree')}`,
       expect: 'pass' },
 
     { name: '"the app is right": only about the two dates shown, and it records that app date, so the next upload keeps it',
@@ -223,6 +240,42 @@ export default {
         ${seed}
         ${status(accept('96000000-0000-4000-8000-000000000009'), 'stale', 'a moved version must answer stale')}
         ${nothingWritten}`,
+      expect: 'pass' },
+
+    { name: 'accept: a current received receipt is kept for the new record version',
+      setup: setup + received(GEN),
+      check: `
+        ${seed}
+        ${status(accept(GEN), 'ok', 'accept must succeed')}
+        ${assert(`(SELECT (l.action, l.received_on, l.note, l.recorded_by) = ('received', '2026-03-02'::date, 'synthetic note', '${OTHER}'::uuid) AND l.for_generation = ${record('generation')} AND l.for_generation <> '${GEN}' FROM public.doc201_hard_copy_latest('${E(1)}', 'nbi_clearance') l)`, 'the receipt counts for the new version')}
+        ${assert(`(SELECT n.for_record_id = ${record('id')} FROM public.doc201_hard_copy_receipts n JOIN public.doc201_hard_copy_receipts o ON o.id = n.carried_from_id WHERE o.for_generation = '${GEN}') AND ${receipts} = 2`, 'one new row, carried from the old one')}`,
+      expect: 'pass' },
+
+    { name: 'accept: a cleared receipt is not carried',
+      setup: setup + received(GEN) + `
+        INSERT INTO public.doc201_hard_copy_receipts (employee_id, document_type_id, doc_key, for_generation, action, clears_id, recorded_by)
+          SELECT employee_id, document_type_id, doc_key, for_generation, 'cleared', id, '${ACTOR}' FROM public.doc201_hard_copy_receipts;`,
+      check: `
+        ${seed}
+        ${status(accept(GEN), 'ok', 'accept must succeed')}
+        ${assert(`${receipts} = 2`, 'no new row')}`,
+      expect: 'pass' },
+
+    { name: 'accept: a receipt of an older record version is not carried',
+      setup: setup + received('96000000-0000-4000-8000-000000000008'),
+      check: `
+        ${seed}
+        ${status(accept(GEN), 'ok', 'accept must succeed')}
+        ${assert(`${receipts} = 1`, 'no new row')}`,
+      expect: 'pass' },
+
+    { name: 'accept: a stale accept adds no receipt',
+      setup: setup + received(GEN),
+      check: `
+        ${seed}
+        UPDATE public.employee_document_records SET generation = '96000000-0000-4000-8000-000000000007';
+        ${status(accept(GEN), 'stale', 'a moved version must answer stale')}
+        ${assert(`${receipts} = 1`, 'no new row')}`,
       expect: 'pass' },
 
     { name: 'accept: a sheet date replaced by a newer upload since the list was shown is not written',

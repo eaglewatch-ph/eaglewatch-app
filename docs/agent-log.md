@@ -358,3 +358,4 @@ full record.
 - 2026-12-30 · #655 · DMC: an admin's "See it as they do" preview shows the supervisor's own controls (#614) · risk high · rounds 2 · arbiter 2 · awaiting-owner-merge · Codex 7d: 652 runs (261 high)
 - 2026-12-30 · #659 · Supervisors portal: one site picker, preview shows the supervisor's own counts, shorter phone Roster buttons (#647) · risk high · rounds 2 · arbiter 2 · awaiting-owner-merge · Codex 7d: 653 runs (261 high)
 - 2026-12-30 · #660 · 7th-Day Duty monthly summary: compare with the month before, and an Excel download · risk medium · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 655 runs (262 high)
+- 2026-12-30 · #664 · 7th-Day Duty and Approvals: phone or laptop layout, and quicker lists (#636) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 657 runs (262 high)

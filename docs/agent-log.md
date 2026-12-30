@@ -389,3 +389,4 @@ full record.
 - 2026-12-30 · #697 · Geocoding: find any active site and move its map pin · risk medium · rounds 3 · arbiter 1 · merged · Codex 7d: 637 runs (251 high)
 - 2026-12-30 · #705 · Supervisors portal: the Dashboard opens with a to-do list (#536) · risk high · rounds 2 · arbiter 2 (opus 1) · awaiting-owner-merge · Codex 7d: 637 runs (251 high)
 - 2026-12-30 · #709 · Manage Users hears a late link answer; Geocoding Scope box fits a phone · risk medium · rounds 2 · arbiter 2 (fix-verify 1) · awaiting-owner-merge · Codex 7d: 646 runs (254 high)
+- 2026-12-30 · #713 · Master lists, Store types and the store form: standard look, two dead links and the IDOF note repaired (EWDS H19) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 648 runs (254 high)

@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, render, screen } from '@testing-library/react'
 
 const nav = vi.hoisted(() => ({ pathname: '/' }))
 vi.mock('next/navigation', () => ({ usePathname: () => nav.pathname }))
@@ -125,5 +125,60 @@ describe("McDonald's Territories tab", () => {
     const tab = screen.getByRole('link', { name: 'Territories' })
     expect(tab.getAttribute('href')).toBe(`${SA}/mcdonalds/territories`)
     expect(tab.getAttribute('title')).toBe("Who covers which McDonald's stores, with each SA's territory on a map")
+  })
+})
+
+// On a phone the strip scrolls sideways and a far tab (7th-Day Duty) was off screen on arrival. jsdom lays nothing out, so each link is given a
+// place: tab n starts at n * 100 px and is 100 px wide in a 360 px strip.
+describe.each(BARS)('$name tab bar on a narrow screen', ({ Bar, cases }) => {
+  let widened = 0
+  let resized: () => void = () => {}
+  const DUTY = 8
+
+  beforeEach(() => {
+    widened = 0
+    const places = new WeakMap<Element, number>()
+    const index = (el: HTMLElement) => Array.from(el.parentElement?.children ?? []).indexOf(el)
+    vi.spyOn(HTMLElement.prototype, 'offsetLeft', 'get').mockImplementation(function (this: HTMLElement) { return index(this) * 100 + widened })
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(100)
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(360)
+    vi.spyOn(Element.prototype, 'scrollLeft', 'get').mockImplementation(function (this: Element) { return places.get(this) ?? 0 })
+    vi.spyOn(Element.prototype, 'scrollLeft', 'set').mockImplementation(function (this: Element, v: number) { places.set(this, v) })
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(cb: () => void) { resized = cb }
+      observe() {}
+      disconnect() {}
+    })
+  })
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+  const dutyPath = cases[0].path.replace(/[^/]+$/, 'seven-day-duty')
+  const strip = () => screen.getByRole('navigation').parentElement!
+  /** Where the strip must be for tab n to sit in its middle. */
+  const centred = (n: number) => n * 100 - 130
+
+  it('centres the current tab on arrival and when the page changes', () => {
+    nav.pathname = dutyPath
+    const view = render(<Bar />)
+    expect(strip().scrollLeft).toBe(centred(DUTY))
+    nav.pathname = cases[0].path
+    view.rerender(<Bar />)
+    expect(strip().scrollLeft).toBe(centred(2))
+  })
+
+  it('keeps it centred when a count badge widens the strip after the first paint', () => {
+    nav.pathname = dutyPath
+    render(<Bar />)
+    widened = 30
+    act(() => resized())
+    expect(strip().scrollLeft).toBe(centred(DUTY) + 30)
+  })
+
+  it('leaves a strip the person has scrolled where it is', () => {
+    nav.pathname = dutyPath
+    render(<Bar />)
+    strip().scrollLeft = 0
+    act(() => resized())
+    expect(strip().scrollLeft).toBe(0)
   })
 })

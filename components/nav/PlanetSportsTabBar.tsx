@@ -6,6 +6,7 @@ import { activeTabHref } from '@/lib/nav/active-tab'
 import { TAP_ALWAYS } from '@/lib/ui/tap-target'
 import TabPendingIndicator from './TabPendingIndicator'
 import { LiveCountBadge } from './LiveCountBadge'
+import { useActiveTabInView } from './useActiveTabInView'
 import { INSPECTION_LIST_PATH } from '@/lib/soundoff/soundoff-inspection-routes'
 
 const TABS: { label: string; href: string; title?: string; sevenDayBadge?: boolean }[] = [
@@ -25,9 +26,10 @@ const TABS: { label: string; href: string; title?: string; sevenDayBadge?: boole
 export default function PlanetSportsTabBar() {
   const pathname = usePathname()
   const activeHref = activeTabHref(pathname, TABS.map((t) => t.href))
+  const stripRef = useActiveTabInView(activeHref)
 
   return (
-    <div className="border-b border-gray-200 bg-white px-4 md:px-6 overflow-x-auto">
+    <div ref={stripRef} className="relative border-b border-gray-200 bg-white px-4 md:px-6 overflow-x-auto">
       <nav aria-label="Planet Sports sections" className="flex items-center gap-0.5 -mb-px">
         {TABS.map((tab) => {
           const active = tab.href === activeHref

@@ -1,7 +1,9 @@
 'use client'
 
-import { useState, useTransition } from 'react'
-import type { GeocodingPageData, GeocodingRow } from './geocoding-data'
+import { useId, useState, useTransition } from 'react'
+import Link from 'next/link'
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
+import type { GeocodingPageData, GeocodingRow, GeocodingSiteResult } from './geocoding-data'
 import {
   runBatchGeocode, runSingleGeocode, confirmPlacesSuggestion, setDetachmentLocationFromMapsLink,
 } from '../geocode-actions'
@@ -11,6 +13,14 @@ import { buildPlacesQuery } from '@/lib/detachments/geocode-query'
 import { cn } from '@/lib/utils'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
+import DetachmentPicker from '@/components/pickers/DetachmentPicker'
+import { Panel } from '@/components/ui/panel'
+import { formatCoords } from '@/lib/dashboard/wrongly-pinned'
+import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
+import { isNextRedirect } from '@/lib/offline/queue-handlers'
+import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import { actionFailureText, loadFailedText, maybeDoneText } from '@/lib/ui/failure-text'
+import { noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
 
 // "X via Places · Y via address · Z manual" — only the non-zero parts.
 function sourceBreakdown(s: { places: number; google: number; manual: number }): string {
@@ -51,7 +61,13 @@ const SCOPE_OPTIONS: Array<{ value: GeocodeScope; label: string }> = [
   { value: 'all', label: 'Everything active (except manual pins)' },
 ]
 
-export function GeocodingClient({ data, initialScope }: { data: GeocodingPageData; initialScope?: GeocodeScope }) {
+export function GeocodingClient({ data, initialScope, siteId = null, siteResult = null }: {
+  data: GeocodingPageData
+  initialScope?: GeocodeScope
+  /** `?site=` as the server read it, and what that read found. */
+  siteId?: string | null
+  siteResult?: GeocodingSiteResult | null
+}) {
   const [pending, start] = useTransition()
   const [report, setReport] = useState<string | null>(null)
   const [scope, setScope] = useState<GeocodeScope>(initialScope ?? 'imprecise')
@@ -122,6 +138,8 @@ export function GeocodingClient({ data, initialScope }: { data: GeocodingPageDat
         />
       )}
 
+      <FindSite siteId={siteId} result={siteResult} />
+
       <ul className="divide-y divide-gray-200 rounded-lg border border-gray-200">
         {data.needsAttention.map((row) => <GeocodingRowItem key={row.id} row={row} />)}
         {data.needsAttention.length === 0 && (
@@ -129,6 +147,61 @@ export function GeocodingClient({ data, initialScope }: { data: GeocodingPageDat
         )}
       </ul>
     </div>
+  )
+}
+
+// Any active site, including one whose pin is exact but wrong (never in the list below). The picked site lives
+// in `?site=` because the server reads it, so picking navigates.
+function FindSite({ siteId, result }: { siteId: string | null; result: GeocodingSiteResult | null }) {
+  const router = useRouter()
+  const pathname = usePathname()
+  const searchParams = useSearchParams()
+  const [navigating, startNavigation] = useTransition()
+  const labelId = useId()
+  // The picker holds its own selection, so it is remounted only when the URL names a site it is not already
+  // holding (Back/Forward). Remounting on our own pick or clear would wipe what is being typed.
+  const [picker, setPicker] = useState({ held: siteId, seen: siteId, key: 0 })
+  if (picker.seen !== siteId) {
+    setPicker({ held: siteId, seen: siteId, key: picker.held === siteId ? picker.key : picker.key + 1 })
+  }
+  const found = result?.kind === 'found' ? result : null
+
+  function open(id: string | null) {
+    setPicker((p) => ({ ...p, held: id }))
+    const params = new URLSearchParams(searchParams.toString())
+    if (id) params.set('site', id)
+    else params.delete('site')
+    const query = params.toString()
+    startNavigation(() => router.push(query ? `${pathname}?${query}` : pathname, { scroll: false }))
+  }
+
+  return (
+    <Panel title="Find any site">
+      <div role="group" aria-labelledby={labelId}>
+        <p id={labelId} className="text-sm font-medium text-foreground">Site</p>
+        <p className="mb-2 text-xs text-muted-foreground">Search any active site to see its pin and move it.</p>
+        <DetachmentPicker
+          key={picker.key}
+          name="site"
+          defaultValue={found?.row.id}
+          defaultLabel={found?.row.name}
+          defaultSubLabel={found ? [found.row.city, found.row.area].filter(Boolean).join(' · ') : undefined}
+          placeholder="Search site by name…"
+          onChange={(d) => open(d?.id ?? null)}
+        />
+      </div>
+      {navigating ? (
+        <p role="status" className="mt-3 text-sm text-muted-foreground">Loading…</p>
+      ) : found ? (
+        <ul className="mt-3 rounded-lg border">
+          <GeocodingRowItem key={found.row.id} row={found.row} found={{ precise: found.precise }} />
+        </ul>
+      ) : result ? (
+        <p role="alert" className="mt-3 text-sm text-danger-fg">
+          {result.kind === 'read-failed' ? loadFailedText('that site') : 'That site is not active or no longer exists.'}
+        </p>
+      ) : null}
+    </Panel>
   )
 }
 
@@ -182,15 +255,30 @@ function LowConfidenceItem({
   )
 }
 
-function GeocodingRowItem({ row }: { row: GeocodingRow }) {
+// `found` = the site picked in "Find any site": it also shows its current pin and profile link.
+function GeocodingRowItem({ row, found }: { row: GeocodingRow; found?: { precise: boolean } }) {
   const [pending, start] = useTransition()
   const [link, setLink] = useState('')
   const [msg, setMsg] = useState<string | null>(null)
+  const safeRefresh = useSafeRefresh()
 
   function save() {
+    setMsg(null)
     start(async () => {
-      const r = await setDetachmentLocationFromMapsLink(row.id, link)
-      setMsg('error' in r ? r.error : 'Saved — pin locked to your link.')
+      try {
+        const r = await setDetachmentLocationFromMapsLink(row.id, link)
+        // An ok result revalidates the page (no client refresh); a returned error does not, so it runs a refresh
+        // that an earlier rejected call left owed.
+        const owed = noteServerReached()
+        if ('error' in r) { setMsg(r.error); if (owed) void safeRefresh(); return }
+        setMsg('Saved — pin locked to your link.')
+      } catch (e) {
+        // The pin may have been written with only the response lost: fixed text, one breadcrumb, one probed refresh.
+        if (isNextRedirect(e)) return
+        addBreadcrumbLazy('action.rejected', 'detachments:set-pin')
+        setMsg(actionFailureText(e, maybeDoneText('Set pin', 'saved')))
+        if (!isSignedOutRejection(e)) void safeRefresh()
+      }
     })
   }
 
@@ -207,20 +295,39 @@ function GeocodingRowItem({ row }: { row: GeocodingRow }) {
     : row.geocode_stale ? 'address changed (stale)'
     : `${row.geocode_precision ?? 'unknown'}`
 
+  const currentPin = formatCoords(row.latitude, row.longitude)
+
   return (
     <li className="px-3 py-2 text-sm">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-medium text-gray-900">{row.name}</span>
+        <span className="min-w-0 break-words font-medium text-gray-900">{row.name}</span>
         <span className="text-gray-500">· {row.city ?? '—'} · {status}</span>
         <a href={mapsSearchUrl(row)} target="_blank" rel="noopener noreferrer"
           className={cn(TAP_MD, 'inline-flex items-center text-xs text-blue-600 underline hover:text-blue-800')}>
           Find on Google Maps ↗
         </a>
-        <button onClick={reGeocode} disabled={pending}
-          className={cn(TAP_MD, 'rounded border border-gray-300 px-2 py-0.5 text-xs text-gray-700 disabled:opacity-50')}>
-          {pending ? '…' : 'Re-geocode'}
-        </button>
+        {/* A lookup would replace an exact pin, so the found site offers it only when the pin is not exact. */}
+        {!found?.precise && (
+          <button onClick={reGeocode} disabled={pending}
+            className={cn(TAP_MD, 'rounded border border-gray-300 px-2 py-0.5 text-xs text-gray-700 disabled:opacity-50')}>
+            {pending ? '…' : 'Re-geocode'}
+          </button>
+        )}
       </div>
+      {found && (
+        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+          <span className="text-foreground">Current pin: {currentPin ?? 'none yet'}</span>
+          {currentPin && (
+            <a href={`https://www.google.com/maps/search/?api=1&query=${row.latitude},${row.longitude}`} target="_blank" rel="noopener noreferrer"
+              className={cn(TAP_MD, 'inline-flex items-center text-link underline')}>
+              Open current pin ↗
+            </a>
+          )}
+          <Link href={`/dashboard/admin/clients/detachments/${row.id}`} className={cn(TAP_MD, 'inline-flex items-center text-link underline')}>
+            Site profile
+          </Link>
+        </div>
+      )}
       <p className="mt-0.5 text-xs text-gray-400">Searches: {placesQueryFor(row)}</p>
       <div className="mt-1 flex flex-wrap items-center gap-2">
         <input value={link} onChange={(e) => setLink(e.target.value)}

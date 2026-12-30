@@ -2,6 +2,10 @@
 // in the rate-limit glob (it's a read loader, not a 'use server' action).
 
 import { createClient } from '@/lib/supabase/server'
+import { isUuid } from '@/lib/uuid'
+
+const GEOCODING_COLUMNS = 'id, name, city, area, address_1, latitude, longitude, geocode_precision, geocode_source, geocode_stale, geocoded_at'
+const ACTIVE_STATUSES = ['operational', 'single_post']
 
 export interface GeocodingRow {
   id: string
@@ -29,18 +33,44 @@ export interface GeocodingPageData {
   needsAttention: GeocodingRow[] // no coords, failed, approximate, or stale
 }
 
+function isPrecise(r: GeocodingRow): boolean {
+  return r.latitude != null && !r.geocode_stale &&
+    (r.geocode_precision === 'rooftop' || r.geocode_precision === 'range' || r.geocode_precision === 'manual')
+}
+
+// One active site picked by id (`?site=`), whatever the state of its pin: the needs-attention list below
+// never holds a site whose pin is exact but wrong.
+export type GeocodingSiteResult =
+  | { kind: 'found'; row: GeocodingRow; precise: boolean }
+  | { kind: 'not-found' }
+  | { kind: 'read-failed' }
+
+export async function getGeocodingSite(id: string): Promise<GeocodingSiteResult> {
+  if (!isUuid(id)) return { kind: 'not-found' }
+  const supabase = await createClient()
+  const { data, error } = await supabase
+    .from('detachments')
+    .select(GEOCODING_COLUMNS)
+    .eq('id', id)
+    .in('status', ACTIVE_STATUSES)
+    .maybeSingle()
+  if (error) {
+    console.error('[geocoding] site read failed', { id, error })
+    return { kind: 'read-failed' }
+  }
+  if (!data) return { kind: 'not-found' }
+  const row = data as unknown as GeocodingRow
+  return { kind: 'found', row, precise: isPrecise(row) }
+}
+
 export async function getGeocodingPageData(): Promise<GeocodingPageData> {
   const supabase = await createClient()
   const { data } = await supabase
     .from('detachments')
-    .select('id, name, city, area, address_1, latitude, longitude, geocode_precision, geocode_source, geocode_stale, geocoded_at')
-    .in('status', ['operational', 'single_post'])
+    .select(GEOCODING_COLUMNS)
+    .in('status', ACTIVE_STATUSES)
     .order('name')
   const rows = (data ?? []) as unknown as GeocodingRow[]
-
-  const isPrecise = (r: GeocodingRow) =>
-    r.latitude != null && !r.geocode_stale &&
-    (r.geocode_precision === 'rooftop' || r.geocode_precision === 'range' || r.geocode_precision === 'manual')
 
   const precise = rows.filter(isPrecise)
   const preciseBySource = { places: 0, google: 0, manual: 0 }

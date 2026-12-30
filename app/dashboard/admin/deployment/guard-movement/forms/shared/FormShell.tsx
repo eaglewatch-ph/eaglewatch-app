@@ -237,11 +237,13 @@ export default function FormShell({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-4 border-t border-gray-100 flex items-center justify-between gap-3 shrink-0">
-          <p className="text-xs text-gray-400 flex-1 leading-snug">
-            {audienceFootnote}
-          </p>
-          <div className="flex items-center gap-2 shrink-0">
+        <div className="px-5 py-4 border-t border-gray-100 flex flex-col sm:flex-row sm:items-center sm:justify-end gap-3 shrink-0">
+          {audienceFootnote && (
+            <p className="text-xs text-gray-400 sm:flex-1 leading-snug">
+              {audienceFootnote}
+            </p>
+          )}
+          <div className="flex items-stretch sm:items-center gap-2 sm:shrink-0">
             <button
               type="button"
               onClick={onClose}
@@ -257,7 +259,7 @@ export default function FormShell({
               aria-disabled={submitLocked || undefined}
               className={cn(
                 TAP_MD,
-                'px-4 py-1.5 rounded text-sm font-medium disabled:opacity-50',
+                'flex-1 sm:flex-none px-4 py-1.5 rounded text-sm font-medium disabled:opacity-50',
                 onSecondarySubmit
                   ? 'text-blue-700 bg-white border border-blue-600 hover:bg-blue-50'
                   : 'text-white bg-blue-600 hover:bg-blue-700',
@@ -271,7 +273,7 @@ export default function FormShell({
                 onClick={guardedSubmit(onSecondarySubmit)}
                 disabled={pending || !canSubmit || submitLocked}
                 aria-disabled={submitLocked || undefined}
-                className={cn(TAP_MD, 'px-4 py-1.5 rounded text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50')}
+                className={cn(TAP_MD, 'flex-1 sm:flex-none px-4 py-1.5 rounded text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50')}
               >
                 {pending ? 'Saving…' : (secondaryLabel ?? 'Save & Print')}
               </button>

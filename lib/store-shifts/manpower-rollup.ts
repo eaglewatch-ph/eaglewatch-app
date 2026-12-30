@@ -4,6 +4,7 @@ import {
   authorizedGdsForDate,
   authorizedHoursForDate,
   shiftHasPost,
+  shiftHasPostInWeekFrom,
   countLedgerForStore,
   requiredGuardsForDate,
   idofCoversStore,
@@ -297,12 +298,16 @@ export function computeManpowerRollup(
     })
 
     // ---- data-quality items ----
+    // Day-only client: hasNightPostIdof reads the whole Sunday-Saturday week, so a reduction filed mid-week would keep the
+    // night post listed (with its Fix button) until Sunday. Gone = no night post on any of the seven days from refDate on;
+    // seven, not the rest of the week, so a Monday-Friday post does not drop off the list on a Saturday.
+    const nightPostGone = config.dayOnly && !shiftHasPostInWeekFrom(countIdofs, 'ns', refDate)
     // window present but IDOF says no post (phantom window / schedule drift)
     if (hasDayWindow && !hasDayPostIdof) dq.push({ detId: d.id, store: d.name, region, shift: 'day', kind: 'window_no_idof', detail: `Day shift times of ${dayHours}h saved but no authorized IDOF day post`, saRefs })
     if (hasNightWindow && !hasNightPostIdof) dq.push({ detId: d.id, store: d.name, region, shift: 'night', kind: 'window_no_idof', detail: `Night shift times of ${nightHours}h saved but no authorized IDOF night post`, saRefs })
     // IDOF says post but no window recorded (can't schedule hours)
     if (!hasDayWindow && hasDayPostIdof) dq.push({ detId: d.id, store: d.name, region, shift: 'day', kind: 'idof_no_window', detail: hasStandIn ? 'Authorized day post (saved guard count, no IDOF) but no day shift times saved' : `Authorized IDOF day post but no day shift times saved`, saRefs })
-    if (!hasNightWindow && hasNightPostIdof) dq.push({ detId: d.id, store: d.name, region, shift: 'night', kind: 'idof_no_window', detail: hasStandIn ? 'Authorized night post (saved guard count, no IDOF) but no night shift times saved' : `Authorized IDOF night post but no night shift times saved`, saRefs })
+    if (!hasNightWindow && hasNightPostIdof && !nightPostGone) dq.push({ detId: d.id, store: d.name, region, shift: 'night', kind: 'idof_no_window', detail: hasStandIn ? 'Authorized night post (saved guard count, no IDOF) but no night shift times saved' : `Authorized IDOF night post but no night shift times saved`, saRefs })
     // window hours drift vs IDOF rate
     if (dayDrift) dq.push({ detId: d.id, store: d.name, region, shift: 'day', kind: 'hours_drift', detail: `Day shift times ${dayHours}h ≠ authorized IDOF ${dsRates.map((r) => `${r}h`).join(', ')}`, saRefs })
     if (nightDrift) dq.push({ detId: d.id, store: d.name, region, shift: 'night', kind: 'hours_drift', detail: `Night shift times ${nightHours}h ≠ authorized IDOF ${nsRates.map((r) => `${r}h`).join(', ')}`, saRefs })
@@ -311,7 +316,7 @@ export function computeManpowerRollup(
     // (pure cry-wolf noise). Window↔IDOF drift above is the real signal.
 
     // ---- config-driven DQ additions (spec §4.5) ----
-    if (config.dayOnly && hasNightPostIdof) {
+    if (config.dayOnly && hasNightPostIdof && !nightPostGone) {
       dq.push({ detId: d.id, store: d.name, region, shift: 'night', kind: 'night_idof_dayonly', detail: 'Night-shift IDOF post on a day-only client', saRefs })
     }
     // Tests the REAL rows, so the nudge to file a guard order stays for a saved-count store (its copy says where the counts come from).

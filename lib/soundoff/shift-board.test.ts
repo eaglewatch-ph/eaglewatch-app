@@ -322,3 +322,13 @@ describe('shift board: late in whole minutes, as the DMC', () => {
     expect(finding(startedAt('07:16:00'), 'started_late')).toMatchObject({ minutes: 16 })
   })
 })
+
+describe('shift board: a day off after last night', () => {
+  it("this morning's End of last night's duty does not cancel today's day off", () => {
+    const { night } = look(D, iso(D, '19:20'), [
+      start('A', 'NS', iso(PREV, '19:00')), end('A', 'NS', iso(D, '07:00')), dayOff('A', iso(D, '08:00')),
+    ], { ds: 0 })
+    expect(night.status).toBe('reliever_needed')
+    expect(finding(night, 'day_off')).toMatchObject({ names: ['Guard A'] })
+  })
+})

@@ -717,18 +717,11 @@ export async function buildSoundoffPageData(
   const guardLatest = pickGuardDutyStates(dayRows)
 
   const onDutyByDet = new Map<string, OnDutyGuard[]>()
-  const dayOffByDet = new Map<string, string[]>()
   for (const [, latest] of guardLatest) {
-    const guardName = latest.employees?.full_name ?? 'Unknown'
-    if (latest.type === 'start') {
-      const list = onDutyByDet.get(latest.detachment_id) ?? []
-      list.push({ name: guardName, startTime: latest.submitted_at, shift: latest.shift })
-      onDutyByDet.set(latest.detachment_id, list)
-    } else if (latest.type === 'day_off') {
-      const list = dayOffByDet.get(latest.detachment_id) ?? []
-      list.push(guardName)
-      dayOffByDet.set(latest.detachment_id, list)
-    }
+    if (latest.type !== 'start') continue
+    const list = onDutyByDet.get(latest.detachment_id) ?? []
+    list.push({ name: latest.employees?.full_name ?? 'Unknown', startTime: latest.submitted_at, shift: latest.shift })
+    onDutyByDet.set(latest.detachment_id, list)
   }
 
   const rowById = new Map(allSoundoffs.map((r) => [r.id, r]))
@@ -858,7 +851,7 @@ export async function buildSoundoffPageData(
       dsHoursPerDay, nsHoursPerDay,
       dsDriftTip, nsDriftTip,
       onDutyGuards: onDutyHere,
-      dayOffGuards: dayOffByDet.get(d.id) ?? [],
+      dayOffGuards: shifts.day.dayOffNames,
       dsStartList: startsOf(shifts.day), dsEndList: endsOf(shifts.day),
       nsStartList: startsOf(shifts.night), nsEndList: endsOf(shifts.night),
       dsStatus: shifts.day.status, nsStatus: shifts.night.status,
@@ -916,7 +909,10 @@ export async function buildSoundoffPageData(
   })
 
   const saGroupMap = new Map<string, SAGroup>()
-  for (const detId of [...dayOffByDet.keys()]) {
+  // The panel lists the board's day-offs, so it agrees with the grid (a morning End of last night's duty cancels none).
+  for (const [detId, { day }] of board.stores) {
+    if (day.dayOffNames.length === 0) continue
+    const off = new Set(day.dayOffNames)
     // detStatusMap only holds rendered (active + IDOF) detachments, so a
     // day-off filed at a terminated / no-IDOF store falls through to the
     // full-list metadata before the raw UUID.
@@ -928,28 +924,26 @@ export async function buildSoundoffPageData(
     const saName  = saLabelFor(key, groupSnapshot.rawLabelBySaKey, saNameById, 'No SA Assigned')
 
     if (!saGroupMap.has(key)) saGroupMap.set(key, { saKey: key, saName, guards: [] })
-    const detSOs = (soundoffsByDet.get(detId) ?? []).filter((so) => so.type === 'day_off')
+    const detSOs = (soundoffsByDet.get(detId) ?? []).filter((so) => so.type === 'day_off' && off.has(so.employees?.full_name ?? 'Unknown'))
     for (const so of detSOs) {
-      if (guardLatest.get(so.guard_id)?.type === 'day_off') {
-        const guardSOs = soundoffsByGuard.get(so.guard_id) ?? []
-        const startSOs = guardSOs.filter((s) => s.type === 'start')
-        const endSOs   = guardSOs.filter((s) => s.type === 'end')
-        const lastStartSO = startSOs.length ? startSOs[startSOs.length - 1] : null
-        const lastEndSO   = endSOs.length   ? endSOs[endSOs.length - 1]     : null
-        saGroupMap.get(key)!.guards.push({
-          guardName: so.employees?.full_name ?? 'Unknown',
-          detachmentName: detName,
-          submittedAt: so.submitted_at,
-          lastStart: lastStartSO ? {
-            time: lastStartSO.submitted_at,
-            branchName: detStatusMap.get(lastStartSO.detachment_id)?.name ?? detMetaById.get(lastStartSO.detachment_id)?.name ?? detName,
-          } : null,
-          lastEnd: lastEndSO ? {
-            time: lastEndSO.submitted_at,
-            branchName: detStatusMap.get(lastEndSO.detachment_id)?.name ?? detMetaById.get(lastEndSO.detachment_id)?.name ?? detName,
-          } : null,
-        })
-      }
+      const guardSOs = soundoffsByGuard.get(so.guard_id) ?? []
+      const startSOs = guardSOs.filter((s) => s.type === 'start')
+      const endSOs   = guardSOs.filter((s) => s.type === 'end')
+      const lastStartSO = startSOs.length ? startSOs[startSOs.length - 1] : null
+      const lastEndSO   = endSOs.length   ? endSOs[endSOs.length - 1]     : null
+      saGroupMap.get(key)!.guards.push({
+        guardName: so.employees?.full_name ?? 'Unknown',
+        detachmentName: detName,
+        submittedAt: so.submitted_at,
+        lastStart: lastStartSO ? {
+          time: lastStartSO.submitted_at,
+          branchName: detStatusMap.get(lastStartSO.detachment_id)?.name ?? detMetaById.get(lastStartSO.detachment_id)?.name ?? detName,
+        } : null,
+        lastEnd: lastEndSO ? {
+          time: lastEndSO.submitted_at,
+          branchName: detStatusMap.get(lastEndSO.detachment_id)?.name ?? detMetaById.get(lastEndSO.detachment_id)?.name ?? detName,
+        } : null,
+      })
     }
   }
 

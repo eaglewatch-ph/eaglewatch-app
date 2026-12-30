@@ -164,6 +164,19 @@ describe('buildSoundoffPageData — statuses follow the shift window', () => {
     expect(data.stats.fullCount).toBe(1)
   })
 
+  it("lists a day off filed after this morning's End of last night's duty", async () => {
+    nowIs(`${NEXT}T15:20`)
+    const sb = fake(tables([
+      so('s1', 'start', 'NS', `${D}T18:55:00+08:00`),
+      so('e1', 'end', 'NS', `${NEXT}T07:05:00+08:00`),
+      so('o1', 'day_off', 'NS', `${NEXT}T08:00:00+08:00`),
+    ]))
+    const data = await run(sb, NEXT)
+    const [store] = stores(data)
+    expect(store.dayOffGuards).toEqual(['Guard A'])
+    expect(data.saGroups.flatMap((g) => g.guards.map((guard) => guard.guardName))).toEqual(['Guard A'])
+  })
+
   it('a morning End whose Start is older than the window is not a missing Start', async () => {
     nowIs(`${NEXT}T15:20`)
     // Filed the morning of the viewed date's eve: it closes a night that began before the read window.

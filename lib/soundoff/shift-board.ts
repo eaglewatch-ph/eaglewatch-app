@@ -6,8 +6,7 @@
 //     store's SAVED hours count, and only for today and yesterday: an older date makes no time claim.
 //   • A night Start filed after midnight, before the previous night's window ends, shows under that previous night.
 
-import { closedStartAt, parseMicros, type StartEndRow } from '@/lib/soundoff/edit-lock'
-import { pickGuardDutyStates } from '@/lib/soundoff/duty-state'
+import { anchorAt, closedStartAt, parseMicros, type StartEndRow } from '@/lib/soundoff/edit-lock'
 import { LATE_GRACE_MINUTES } from '@/lib/dmc/cell-compliance'
 import { addDaysPHT, isNoonPhtAnchor, phtDateOf, phtLocalToIso } from '@/lib/datetime/pht'
 
@@ -180,7 +179,8 @@ function boardDate(row: BoardRow, shift: ShiftCode, store: BoardStore | undefine
   return night && msOf(row) < night.e ? prev : own
 }
 
-function pairDuties(rows: BoardRow[], stores: Map<string, BoardStore>): PairedDuty[] {
+/** The duties of the rows, and "guard|date" for every work date a Start or End belongs to (an End: that of the Start it closes). */
+function pairDuties(rows: BoardRow[], stores: Map<string, BoardStore>): { duties: PairedDuty[]; worked: Set<string> } {
   const byGuard = new Map<string, BoardRow[]>()
   for (const row of rows) {
     if (row.type === 'day_off') continue
@@ -190,10 +190,12 @@ function pairDuties(rows: BoardRow[], stores: Map<string, BoardStore>): PairedDu
   }
 
   const duties: PairedDuty[] = []
-  for (const list of byGuard.values()) {
+  const worked = new Set<string>()
+  for (const [guardId, list] of byGuard) {
     list.sort((a, b) => ((parseMicros(a.submittedAt) ?? 0) - (parseMicros(b.submittedAt) ?? 0)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     const pairRows: StartEndRow[] = list.map((r) => ({ id: r.id, type: r.type, submitted_at: r.submittedAt, detachment_id: r.storeId }))
     const byId = new Map(list.map((r) => [r.id, r]))
+    pairRows.forEach((_, i) => worked.add(`${guardId}|${anchorAt(pairRows, i).workDate}`))
 
     const started = new Map<string, PairedDuty>()
     for (const row of list) {
@@ -245,7 +247,7 @@ function pairDuties(rows: BoardRow[], stores: Map<string, BoardStore>): PairedDu
     })
     duties.push(...started.values(), ...extra, ...left)
   }
-  return duties.sort((a, b) => msOf(a.start ?? a.end!) - msOf(b.start ?? b.end!))
+  return { duties: duties.sort((a, b) => msOf(a.start ?? a.end!) - msOf(b.start ?? b.end!)), worked }
 }
 
 /** The guards whose kept duties the read window alone cannot settle: an End with no Start in it (the loader reads their latest
@@ -256,7 +258,7 @@ export function unsettledGuards(input: Omit<ShiftBoardInput, 'unchecked'>): { un
   const prev = addDaysPHT(input.date, -1)
   const unmatchedEnd = new Set<string>()
   const openStart = new Set<string>()
-  for (const duty of pairDuties(input.rows, stores)) {
+  for (const duty of pairDuties(input.rows, stores).duties) {
     const kept = stores.has(duty.storeId)
       && (duty.date === input.date || (input.date === today && duty.date === prev && duty.shift === 'NS'))
     if (!kept) continue
@@ -506,22 +508,24 @@ export function buildShiftBoard(input: ShiftBoardInput): ShiftBoard {
   const stores = new Map(input.stores.map((s) => [s.id, s]))
 
   const dutiesAt = new Map<string, PairedDuty[]>()
-  for (const duty of pairDuties(input.rows, stores)) {
+  const { duties: paired, worked } = pairDuties(input.rows, stores)
+  for (const duty of paired) {
     const key = `${duty.storeId}|${duty.date}|${duty.shift}`
     const list = dutiesAt.get(key)
     if (list) list.push(duty)
     else dutiesAt.set(key, [duty])
   }
 
-  // A day-off counts only for a guard with no Start or End on that date.
+  // A day-off counts only for a guard with no Start or End whose work date is that date: this morning's End of last night's
+  // duty belongs to yesterday. A guard's latest day-off of the date says at which store.
   const dayOffAt = new Map<string, string[]>()
   for (const day of [date, prev]) {
-    const onDay = input.rows
-      .filter((r) => phtDateOf(r.submittedAt) === day)
-      .sort((a, b) => msOf(a) - msOf(b))
-      .map((r) => ({ guard_id: r.guardId, type: r.type, row: r }))
-    for (const { type, row } of pickGuardDutyStates(onDay).values()) {
-      if (type !== 'day_off') continue
+    const latest = new Map<string, BoardRow>()
+    for (const row of input.rows.filter((r) => r.type === 'day_off' && phtDateOf(r.submittedAt) === day).sort((a, b) => msOf(a) - msOf(b))) {
+      latest.set(row.guardId, row)
+    }
+    for (const row of latest.values()) {
+      if (worked.has(`${row.guardId}|${day}`)) continue
       const key = `${row.storeId}|${day}`
       dayOffAt.set(key, [...(dayOffAt.get(key) ?? []), row.guardName])
     }

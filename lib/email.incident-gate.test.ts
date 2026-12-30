@@ -100,3 +100,15 @@ describe('sendIncidentEmail delivery gate', () => {
     expect(fetchMock.mock.calls[1][1].headers).not.toHaveProperty('Idempotency-Key')
   })
 })
+
+describe('sendIncidentEmail attachments', () => {
+  // Failure caught: the body shows `cid:` images but the request carries no files, so the reader sees broken pictures.
+  it('posts the attachments with the message', async () => {
+    vi.stubEnv('EMAIL_NOTIFICATIONS_ENABLED', 'true'); vi.stubEnv('RESEND_API_KEY', 'k')
+    fetchMock.mockResolvedValue(new Response('{"id":"m1"}', { status: 200 }))
+    const attachments = [{ filename: 'incident-photo-1.jpg', content: 'AAAA', content_type: 'image/jpeg', content_id: 'incident-photo-1' }]
+    await sendIncidentEmail({ ...payload, attachments })
+    expect(JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string).attachments).toEqual(attachments)
+  })
+})
+

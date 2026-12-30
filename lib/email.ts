@@ -6,11 +6,12 @@ import { logEmailSend } from '@/lib/notifications/email-log'
 import { isStaging } from '@/lib/staging/flag'
 import { noteEmailsAccepted } from '@/lib/notifications/email-daily-usage'
 import { fetchResendWithRetry } from '@/lib/notifications/resend-limiter'
-import { buildIncidentEmailHtml, buildIncidentEmailSubject } from '@/lib/critical-incidents/incident-email-template'
+import { buildIncidentEmailHtml, buildIncidentEmailSubject, type IncidentEmailMedia } from '@/lib/critical-incidents/incident-email-template'
+import type { IncidentEmailAttachment } from '@/lib/critical-incidents/incident-email-media'
 import type { IncidentNarrative } from '@/lib/reports/incident-summary'
 import { CI_EMAIL_SEND_FETCH_TIMEOUT_MS, CI_EMAIL_SEND_INDETERMINATE } from '@/lib/critical-incidents/status-transition'
 
-export interface IncidentEmailPayload {
+export interface IncidentEmailPayload extends Partial<IncidentEmailMedia> {
   recipientEmails: string[]
   /** Resend Idempotency-Key — the same key within 24h is delivered once. Live
    *  incident sends pass `<path>/<incidentId>/<claim timestamp>`. */
@@ -48,12 +49,10 @@ export interface IncidentEmailPayload {
   reportedAt?: string | null
   /** When the incident was marked resolved (`resolved_at`). Null renders as an em dash. */
   resolvedAt?: string | null
-  /** Public photo URLs embedded inline in the email body. Omitted/empty hides the section. */
-  photoUrls?: string[]
-  /** Public video URLs — listed as links under "Attached files" (never embedded). */
-  videoUrls?: string[]
-  /** Public URL of the uploaded CCTV request form, if one is on file (photo inline, PDF linked). */
-  cctvFormUrl?: string | null
+  /** The files themselves; the body shows the inline ones by their `content_id`. */
+  attachments?: IncidentEmailAttachment[]
+  /** No client address is on this email (see IncidentEmailTemplateArgs). */
+  staffOnly?: boolean
   /** CCTV toggles — rendered as Yes/No rows in the CCTV section. */
   cctvRequested?: boolean | null
   cctvGivenToPolice?: boolean | null
@@ -145,6 +144,7 @@ export async function sendIncidentEmail(payload: IncidentEmailPayload): Promise<
         ...(bccEmails.length > 0 ? { bcc: bccEmails } : {}),
         subject,
         html,
+        ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
       }),
     }, payload.notAfter === undefined ? undefined : { notAfter: payload.notAfter, attemptTimeoutMs: CI_EMAIL_SEND_FETCH_TIMEOUT_MS })
 

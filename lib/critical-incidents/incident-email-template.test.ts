@@ -289,20 +289,24 @@ describe('buildIncidentEmailHtml — CCTV', () => {
   })
 
   test('shows a photographed request form inline under its own label', () => {
-    const html = buildIncidentEmailHtml({ ...base, cctvRequested: true, cctvFormUrl: 'https://cdn.test/incidents/cctv/form.JPG?x=1' })
-    expect(html).toContain('CCTV request form')
-    expect(html).toContain('<img src="https://cdn.test/incidents/cctv/form.JPG?x=1" alt="CCTV request form"')
-    expect(html).toContain('href="https://cdn.test/incidents/cctv/form.JPG?x=1"')
-    expect(html).not.toContain('Attached files')
+    const html = buildIncidentEmailHtml({ ...base, cctvRequested: true, cctvForm: { src: 'cid:cctv-form' } })
+    expect(html).toContain('<img src="cid:cctv-form" alt="CCTV request form"')
+    expect(html).toContain('The CCTV request form is attached to this email.')
+    expect(html).not.toContain('>Videos<')
   })
 
-  test('links a PDF request form with a label instead of embedding it', () => {
-    const html = buildIncidentEmailHtml({ ...base, cctvFormUrl: 'https://cdn.test/cctv.pdf' })
+  test('names a PDF request form as attached, with no image and no link to it', () => {
+    const html = buildIncidentEmailHtml({ ...base, cctvForm: { src: null } })
     expect(html).toContain('>CCTV<')
-    expect(html).toContain('CCTV request form')
-    expect(html).toContain('href="https://cdn.test/cctv.pdf"')
-    expect(html).toContain('Open the CCTV request form (PDF)')
-    expect(html).not.toContain('<img src="https://cdn.test/cctv.pdf"')
+    expect(html).toContain('The CCTV request form is attached to this email.')
+    expect(html).not.toContain('alt="CCTV request form"')
+  })
+
+  // Failure caught: a form that could not be attached goes unmentioned, or is "linked" to a page that does not show it.
+  test('says a missing request form must be asked for, and never links it', () => {
+    const html = buildIncidentEmailHtml({ ...base, cctvForm: 'missing', shareUrl: 'https://app.test/ci/share/t' })
+    expect(html).toContain('The CCTV request form could not be attached. Please ask your Eagle Watch contact for it.')
+    expect(html).not.toContain('CCTV request form is attached')
   })
 
   test('isImageUrl keys on the path extension only', () => {
@@ -313,25 +317,46 @@ describe('buildIncidentEmailHtml — CCTV', () => {
   })
 })
 
-describe('buildIncidentEmailHtml — attached files', () => {
+describe('buildIncidentEmailHtml — videos', () => {
+  const shareUrl = 'https://app.test/ci/share/t'
+
   test('omits the section when there are no videos', () => {
-    expect(buildIncidentEmailHtml({ ...base, cctvFormUrl: 'https://cdn.test/cctv.pdf' })).not.toContain('Attached files')
+    expect(buildIncidentEmailHtml({ ...base, cctvForm: { src: null } })).not.toContain('>Videos<')
   })
 
   test('numbers multiple videos but leaves a lone video unnumbered', () => {
-    const many = buildIncidentEmailHtml({ ...base, videoUrls: ['https://cdn.test/a.mp4', 'https://cdn.test/b.mp4'] })
+    const many = buildIncidentEmailHtml({ ...base, videoCount: 2, shareUrl })
     expect(many).toContain('Video 1')
     expect(many).toContain('Video 2')
 
-    const one = buildIncidentEmailHtml({ ...base, videoUrls: ['https://cdn.test/a.mp4'] })
+    const one = buildIncidentEmailHtml({ ...base, videoCount: 1, shareUrl })
     expect(one).toContain('>Video &rarr;<')
     expect(one).not.toContain('Video 1')
   })
 
-  test('links videos rather than embedding a player', () => {
-    const html = buildIncidentEmailHtml({ ...base, videoUrls: ['https://cdn.test/a.mp4'] })
-    expect(html).toContain('href="https://cdn.test/a.mp4"')
+  test('links videos to the share page rather than embedding a player', () => {
+    const html = buildIncidentEmailHtml({ ...base, videoCount: 1, shareUrl })
+    expect(html).toContain(`<a href="${shareUrl}" style="color:#0b2545;font-size:13px">Video &rarr;</a>`)
     expect(html).not.toContain('<video')
+  })
+
+  // Failure caught: a staff-only email (no share link) lists videos nobody can reach.
+  test('links a staff-only email to the app report for videos and for photos left out', () => {
+    const html = buildIncidentEmailHtml({ ...base, staffOnly: true, videoCount: 1, photoUrls: ['cid:p1'], photosMissing: 1 })
+    expect(html).toContain(`<a href="${base.reportUrl}" style="color:#0b2545;font-size:13px">Video &rarr;</a>`)
+    expect(html).toContain('1 photo(s) could not be attached. <a href=')
+    expect(html).toContain(`<a href="${base.reportUrl}"><img src="cid:p1"`)
+  })
+
+  // Failure caught: with sharing off, a client is sent to a sign-in page as the way to the photos or videos.
+  test('a client email without a share link says whom to ask, and links no file to the app', () => {
+    const html = buildIncidentEmailHtml({ ...base, videoCount: 2, photoUrls: ['cid:p1'], photosMore: 2, photosMissing: 1 })
+    expect(html).toContain('+2 more photo(s) — please ask your Eagle Watch contact.')
+    expect(html).toContain('1 photo(s) could not be attached — please ask your Eagle Watch contact.')
+    expect(html).toContain('2 video(s) on file — please ask your Eagle Watch contact.')
+    expect(html).not.toContain('"><img src="cid:p1"')
+    // the one link to the app left is the staff "full report" line at the foot
+    expect(html.split(`href="${base.reportUrl}"`)).toHaveLength(2)
   })
 })
 

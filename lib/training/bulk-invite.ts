@@ -82,6 +82,12 @@ export interface BulkPlan {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
+/** Why this address cannot be invited, or null when it can. */
+export function inviteEmailProblem(email: string): 'invalid_email' | 'placeholder_email' | null {
+  if (isPlaceholderEmail(email)) return 'placeholder_email'
+  return EMAIL_RE.test(email) ? null : 'invalid_email'
+}
+
 export function planBulkInvite(
   candidates: BulkCandidate[],
   selections: Record<string, BulkSelection>,
@@ -92,9 +98,9 @@ export function planBulkInvite(
     const sel = selections[c.employeeId]
     if (!sel?.selected) continue
     const email = (sel.emailOverride ?? c.email ?? '').trim()
-    if (isPlaceholderEmail(email)) invalid.push({ employeeId: c.employeeId, reason: 'placeholder_email' })
-    else if (EMAIL_RE.test(email)) valid.push({ employeeId: c.employeeId, email })
-    else invalid.push({ employeeId: c.employeeId, reason: 'invalid_email' })
+    const reason = inviteEmailProblem(email)
+    if (reason) invalid.push({ employeeId: c.employeeId, reason })
+    else valid.push({ employeeId: c.employeeId, email })
   }
   return { valid, invalid }
 }

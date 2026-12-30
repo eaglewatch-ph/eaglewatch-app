@@ -1,15 +1,15 @@
 // The bulk invite send writes a typed-in address to the profile after the invite has gone out.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
-const { saved, onFile } = vi.hoisted(() => ({ saved: vi.fn(), onFile: vi.fn() }))
-vi.mock('@/lib/admin-rbac/require', () => ({ requireSectionEdit: async () => ({ ok: true, access: { isAdmin: true } }) }))
+const { saved, onFile, send, gateResult } = vi.hoisted(() => ({ saved: vi.fn(), onFile: vi.fn(), send: vi.fn(), gateResult: vi.fn() }))
+vi.mock('@/lib/admin-rbac/require', () => ({ requireSectionEdit: gateResult }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ auth: { getUser: async () => ({ data: { user: { id: 'u1' } } }) } }) }))
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: () => ({ from: () => ({ select: () => ({ in: onFile }) }) }),
   createAdminClientAs: () => ({ from: () => ({ update: () => ({ eq: saved }) }) }),
 }))
 vi.mock('@/lib/rate-limit/wrap', () => ({ gate: async () => ({ allowed: true }), rateLimitError: vi.fn() }))
-vi.mock('@/lib/training/invite-send', () => ({ sendTrainingInviteEmail: async () => ({ ok: true }) }))
+vi.mock('@/lib/training/invite-send', () => ({ sendTrainingInviteEmail: send }))
 vi.mock('@/lib/training/bulk-invite-candidates', () => ({ getBulkInviteCandidates: vi.fn() }))
 
 import { sendBulkTrainingInvites } from '../bulk-invite-actions'
@@ -17,6 +17,8 @@ import { sendBulkTrainingInvites } from '../bulk-invite-actions'
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
   saved.mockReset()
+  send.mockReset().mockResolvedValue({ ok: true })
+  gateResult.mockReset().mockResolvedValue({ ok: true, access: { isAdmin: true } })
   onFile.mockResolvedValue({ data: [{ id: 'g1', email: 'old@example.test' }], error: null })
 })
 afterEach(() => { vi.restoreAllMocks() })
@@ -32,14 +34,57 @@ describe('sendBulkTrainingInvites: the profile address', () => {
     })
   })
 
-  // The failure caught: the on-file read fails, no profile is written, and the row still reads as a clean "sent".
-  it('says a typed address was not saved when the on-file addresses did not load', async () => {
+  // The failure caught: the who-already-has-a-login read fails and the batch is e-mailed blind, to people who may have a login.
+  it('sends nothing and writes no profile when the employee read did not load', async () => {
     onFile.mockResolvedValue({ data: null, error: { message: 'timeout' } })
     const r = await sendBulkTrainingInvites([{ employeeId: 'g1', email: 'new@example.test', guardName: 'Sample Guard' }])
+    expect(r).toEqual({ ok: false, error: 'Could not check who already has a login, so nothing was sent. Please try again.' })
+    expect(send).not.toHaveBeenCalled()
+    expect(saved).not.toHaveBeenCalled()
+  })
+})
+
+describe('sendBulkTrainingInvites: a target that already has a login', () => {
+  // The failure caught: someone who got a login after the page loaded is still e-mailed (and can end up with a second account).
+  it('refuses that target only and sends the rest', async () => {
+    onFile.mockResolvedValue({
+      data: [
+        { id: 'g1', email: 'one@example.test', user_id: 'login-1', linked_user_ids: null },
+        { id: 'g2', email: 'two@example.test', user_id: null, linked_user_ids: ['login-2'] },
+        { id: 'g3', email: 'three@example.test', user_id: null, linked_user_ids: [null] },
+      ],
+      error: null,
+    })
+    const r = await sendBulkTrainingInvites([
+      { employeeId: 'g1', email: 'one@example.test', guardName: 'Sample One' },
+      { employeeId: 'g2', email: 'two@example.test', guardName: 'Sample Two' },
+      { employeeId: 'g3', email: 'three@example.test', guardName: 'Sample Three' },
+    ])
     expect(r).toEqual({
       ok: true,
-      results: [{ employeeId: 'g1', email: 'new@example.test', ok: true, note: 'If you typed a new address, it was not saved on the profile.' }],
+      results: [
+        { employeeId: 'g1', email: 'one@example.test', ok: false, error: 'This person already has a login now.' },
+        { employeeId: 'g2', email: 'two@example.test', ok: false, error: 'This person already has a login now.' },
+        { employeeId: 'g3', email: 'three@example.test', ok: true },
+      ],
     })
+    expect(send.mock.calls.map(([a]) => a.employeeId)).toEqual(['g3'])
     expect(saved).not.toHaveBeenCalled()
+  })
+})
+
+describe('sendBulkTrainingInvites: who may send', () => {
+  const target = [{ employeeId: 'g1', email: 'old@example.test', guardName: 'Sample Guard' }]
+
+  // The failure caught: the action is called directly by someone without Training edit (or a non-admin) and e-mails go out.
+  it.each([
+    ['without training edit', { ok: false, error: 'Read-only access for your classification' }],
+    ['who is not an admin', { ok: true, access: { isAdmin: false } }],
+  ])('refuses a caller %s', async (_who, answer) => {
+    gateResult.mockResolvedValue(answer)
+    const r = await sendBulkTrainingInvites(target)
+    expect(r.ok).toBe(false)
+    expect(send).not.toHaveBeenCalled()
+    expect(gateResult).toHaveBeenCalledWith('training')
   })
 })

@@ -355,3 +355,4 @@ full record.
 - 2026-12-30 · #645 · DAR day panel lists posts read-only and links to the posts page · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 644 runs (254 high)
 - 2026-12-30 · #627 · Staff-filed End closes a night shift, never lands in the future; DMC unfinished count fixed (#621, #629, #630, #643) · risk high · rounds 3 · arbiter 3 (fix-verify 1) · awaiting-owner-merge · Codex 7d: 645 runs (258 high)
 - 2026-12-30 · #654 · Training module editor: asks before deleting or replacing, keeps exam settings, standard look (EWDS H17) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 650 runs (261 high)
+- 2026-12-30 · #655 · DMC: an admin's "See it as they do" preview shows the supervisor's own controls (#614) · risk high · rounds 2 · arbiter 2 · awaiting-owner-merge · Codex 7d: 652 runs (261 high)

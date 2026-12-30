@@ -10,7 +10,7 @@ import { BEYOND_12_LIST_PATH } from '@/lib/beyond-12/paths'
 import { getBeyond12ForView, type DarHoursNote } from '@/lib/beyond-12/read'
 import { beyond12Recipients } from '@/lib/beyond-12/recipients'
 import { buildReportText } from '@/lib/beyond-12/text'
-import { noGuardRecalled } from '@/lib/beyond-12/validate'
+import { saysNoGuardRecalled } from '@/lib/beyond-12/validate'
 import { TAP_ALWAYS } from '@/lib/ui/tap-target'
 
 export const metadata = { title: 'Beyond 12 Hours Report' }
@@ -57,7 +57,7 @@ export default async function Beyond12HoursDetailPage({
       ? { label: 'Final', cls: 'bg-green-100 text-green-800' }
       : { label: 'Initial', cls: 'bg-amber-100 text-amber-800' }
   const r = view.report
-  const noRecall = row.stage === 'final' && noGuardRecalled(r)
+  const noRecall = saysNoGuardRecalled(r)
   // The recalled guard's own fields; a Beyond 12 report with no recall has none to show.
   const showRecall = !unmanned && !noRecall
   const hours = view.darHours

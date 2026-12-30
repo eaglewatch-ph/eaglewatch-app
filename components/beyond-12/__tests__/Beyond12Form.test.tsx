@@ -299,7 +299,7 @@ describe('Beyond12Form — no replacement guard called (#524)', () => {
     const saved: Beyond12EditValues = {
       id: 'x', updated_at: 'v', stage: 'final', report_type: 'beyond_12_hours', guard_id: GUARD, guard_name: 'Synthetic Mendoza', incident_date: '2026-11-14',
       shift: 'night', post_assigned: 'Gate 1', reason: 'Client asked the guard to stay', regular_end_at: null, time_out_at: null, recalled_guard_id: null,
-      recalled_guard_name: null, recalled_at: null, recalled_time_in_at: null, recalled_duty_end_at: null, unmanned_from_at: null, hazard_pay: false, reported_by_name: null,
+      recalled_guard_name: null, recalled_at: null, recalled_time_in_at: null, recalled_duty_end_at: null, unmanned_from_at: null, hazard_pay: false, reported_by_name: null, no_guard_recalled: false,
     }
     renderForm({ mode: 'edit', initial: saved })
     expect((screen.getByLabelText(NONE) as HTMLInputElement).checked).toBe(true)
@@ -310,6 +310,25 @@ describe('Beyond12Form — no replacement guard called (#524)', () => {
     expect((screen.getByLabelText('Reason') as HTMLTextAreaElement).value).toBe('Client asked the guard to stay')
   })
 
+  // FAILS IF the "No" saved on an Initial is forgotten: Complete as Final would open as "Yes" and ask for the recalled guard again
+  it('an Initial saved as "No" opens as "No" with its reason, and Save as Final does not ask for the recalled fields (#564)', async () => {
+    mocks.updateBeyond12.mockResolvedValue({})
+    renderForm({ mode: 'edit', initial: {
+      id: 'x', updated_at: 'v', stage: 'initial', report_type: 'beyond_12_hours', guard_id: GUARD, guard_name: 'Synthetic Mendoza', incident_date: '2026-11-14',
+      shift: 'night', post_assigned: 'Gate 1', reason: 'Client asked the guard to stay', regular_end_at: '2026-11-14T23:00:00.000Z', time_out_at: '2026-11-14T23:34:00.000Z',
+      recalled_guard_id: null, recalled_guard_name: null, recalled_at: null, recalled_time_in_at: null, recalled_duty_end_at: null, unmanned_from_at: null,
+      hazard_pay: false, reported_by_name: null, no_guard_recalled: true,
+    } })
+    expect((screen.getByLabelText(NONE) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByLabelText(WHY) as HTMLTextAreaElement).value).toBe('Client asked the guard to stay')
+    click('Save as Final')
+    await waitFor(() => expect(mocks.updateBeyond12).toHaveBeenCalledTimes(1))
+    const fd = mocks.updateBeyond12.mock.calls[0][1] as FormData
+    expect(fd.get('guard_recalled')).toBe('no')
+    expect(fd.get('reason')).toBe('Client asked the guard to stay')
+    expect(fd.get('finalize')).toBe('1')
+  })
+
   it('switching a saved no-recall Final to Yes does not carry its explanation into Reason (R1-B2)', async () => {
     mocks.updateBeyond12.mockResolvedValue({})
     mocks.searchBeyond12Guards.mockResolvedValue([
@@ -318,7 +337,7 @@ describe('Beyond12Form — no replacement guard called (#524)', () => {
     renderForm({ mode: 'edit', initial: {
       id: 'x', updated_at: 'v', stage: 'final', report_type: 'beyond_12_hours', guard_id: GUARD, guard_name: 'Synthetic Mendoza', incident_date: '2026-11-14',
       shift: 'night', post_assigned: 'Gate 1', reason: 'Client asked the guard to stay', regular_end_at: '2026-11-14T23:00:00.000Z', time_out_at: '2026-11-14T23:34:00.000Z',
-      recalled_guard_id: null, recalled_guard_name: null, recalled_at: null, recalled_time_in_at: null, recalled_duty_end_at: null, unmanned_from_at: null, hazard_pay: false, reported_by_name: null,
+      recalled_guard_id: null, recalled_guard_name: null, recalled_at: null, recalled_time_in_at: null, recalled_duty_end_at: null, unmanned_from_at: null, hazard_pay: false, reported_by_name: null, no_guard_recalled: false,
     } })
     fireEvent.click(screen.getByLabelText('Yes, a guard was recalled'))
     expect((screen.getByLabelText('Reason') as HTMLTextAreaElement).value).toBe('')
@@ -355,7 +374,7 @@ describe('Beyond12Form — edit mode', () => {
     regular_end_at: '2026-11-14T23:00:00.000Z', time_out_at: '2026-11-14T23:34:00.000Z',
     recalled_guard_id: '33333333-3333-4333-8333-333333333333', recalled_guard_name: 'Synthetic Garcia',
     recalled_at: '2026-11-14T23:16:00.000Z', recalled_time_in_at: '2026-11-14T23:34:00.000Z', recalled_duty_end_at: '2026-11-15T11:00:00.000Z',
-    unmanned_from_at: null, hazard_pay: true, reported_by_name: 'Synthetic Supervisor',
+    unmanned_from_at: null, hazard_pay: true, reported_by_name: 'Synthetic Supervisor', no_guard_recalled: false,
   }
 
   it('a Final report hides Save as Initial; a new report and an Initial one show it', () => {

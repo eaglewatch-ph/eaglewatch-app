@@ -44,6 +44,7 @@ export function toReportPayload(fd: FormData): ReportPayload {
   const hazard = read(fd, 'hazard_pay')
   out.hazard_pay = hazard === 'yes' ? true : hazard === 'no' ? false : null
   // "No guard was recalled" (Beyond 12 only): whatever a recalled field holds is not sent.
-  if (read(fd, 'guard_recalled') === 'no' && out.report_type !== 'unmanned_post') for (const f of RECALL_FIELDS) out[f] = null
+  out.no_guard_recalled = read(fd, 'guard_recalled') === 'no' && out.report_type !== 'unmanned_post'
+  if (out.no_guard_recalled) for (const f of RECALL_FIELDS) out[f] = null
   return out
 }

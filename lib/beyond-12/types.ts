@@ -33,4 +33,6 @@ export type Beyond12Report = {
   unmanned_from_at: string | null
   hazard_pay: boolean | null
   reported_by_name: string | null
+  /** The supervisor answered "No guard was recalled". What a Final says follows from the report itself: read it through saysNoGuardRecalled. */
+  no_guard_recalled: boolean
 }

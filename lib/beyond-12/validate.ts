@@ -42,6 +42,17 @@ export function noGuardRecalled(r: Pick<Beyond12Report, 'report_type' | 'reason'
   return r.report_type === 'beyond_12_hours' && RECALL_FIELDS.every((f) => !r[f]) && !blank(r.reason)
 }
 
+/**
+ * Does the report SAY nobody was recalled (its text, its page, the form's opening answer)? A Final says it by its blanks and reason. An
+ * Initial's blanks may simply be still to follow, so it says it only when the supervisor answered No.
+ */
+export function saysNoGuardRecalled(
+  r: Pick<Beyond12Report, 'stage' | 'no_guard_recalled' | 'report_type' | 'reason' | (typeof RECALL_FIELDS)[number]>,
+): boolean {
+  if (r.stage === 'final') return noGuardRecalled(r)
+  return r.report_type === 'beyond_12_hours' && r.no_guard_recalled && RECALL_FIELDS.every((f) => !r[f])
+}
+
 function requiredAtFinal(r: Beyond12Report): string[] {
   const v: string[] = []
   if (!r.guard_id) v.push('guard_id')

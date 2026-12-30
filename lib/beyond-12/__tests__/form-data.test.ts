@@ -97,6 +97,13 @@ describe('toReportPayload', () => {
     expect(toReportPayload(form({ ...NIGHT, guard_recalled: 'yes' })).recalled_guard_id).toBe('guard-2')
   })
 
+  // FAILS IF the "No" answer is not sent (lost on Save as Initial), or an Unmanned Post carries it
+  it('sends the "No" answer itself, only for a Beyond 12 report (#564)', () => {
+    expect(toReportPayload(form({ ...NIGHT, guard_recalled: 'no' })).no_guard_recalled).toBe(true)
+    expect(toReportPayload(form({ ...NIGHT, guard_recalled: 'yes' })).no_guard_recalled).toBe(false)
+    expect(toReportPayload(form({ ...NIGHT, report_type: 'unmanned_post', guard_recalled: 'no' })).no_guard_recalled).toBe(false)
+  })
+
   it('never carries keys the database owns', () => {
     const p = toReportPayload(form({ ...NIGHT, stage: 'final', deployment_ack_at: '2026-11-15T00:00:00Z', submitted_by: 'x', review_status: 'acknowledged' }))
     for (const k of ['stage', 'deployment_ack_at', 'submitted_by', 'review_status', 'filed_via']) expect(p).not.toHaveProperty(k)

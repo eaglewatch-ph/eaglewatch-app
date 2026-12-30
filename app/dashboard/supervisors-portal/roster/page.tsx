@@ -70,10 +70,6 @@ export default async function RosterPage({
   // Suspense boundary) so the skeleton flushes without awaiting getAdminAccess. Keyed on the real viewer
   // (access.isAdmin), not effectiveIsAdmin: an admin previewing a supervisor's roster is still gated as an admin on the
   // server. Supervisors are unaffected.
-  const showBubblePicker = scope.showBubblePicker
-  const pickerDetachments = scope.pickerDetachments
-  const pickerSelectedIds = scope.pickerSelectedIds
-
   return (
     <Suspense fallback={<RosterSkeleton />}>
       <RosterContent
@@ -85,8 +81,6 @@ export default async function RosterPage({
         userId={access.userId}
         viewerAccessibleIds={viewerAccessibleIds}
         det={det ?? null}
-        bubblePickerDetachments={pickerDetachments}
-        bubblePickerSelected={pickerSelectedIds}
       />
     </Suspense>
   )
@@ -94,7 +88,6 @@ export default async function RosterPage({
 
 async function RosterContent({
   scopeIds, combinedMode, supervisorName, effectiveIsAdmin, viewerIsAdmin, userId, viewerAccessibleIds, det,
-  bubblePickerDetachments, bubblePickerSelected,
 }: {
   scopeIds: string[]
   combinedMode: boolean
@@ -107,8 +100,6 @@ async function RosterContent({
   /** Spec §8: everything the viewer reaches (null = admin). Plain strings across the RSC boundary. */
   viewerAccessibleIds: string[] | null
   det: string | null
-  bubblePickerDetachments: { id: string; name: string }[]
-  bubblePickerSelected: string[]
 }) {
   const supabase = await createClient()
 
@@ -985,8 +976,6 @@ async function RosterContent({
       reportDate={today}
       combinedMode={combinedMode}
       combinedDetNames={combinedMode ? detNames : null}
-      bubblePickerDetachments={bubblePickerDetachments}
-      bubblePickerSelected={bubblePickerSelected}
       // Task 8: only a single detachment in scope has one well-defined chase
       // list to print. combinedMode is not a reliable proxy — the ?sup=
       // branch in resolveRosterScope forces combinedMode=true even when the

@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useUrlParams } from '@/lib/use-url-params'
 import SearchableSelect from '@/components/SearchableSelect'
+import PortalSitePicker from '@/components/nav/PortalSitePicker'
 import { SupervisorNotificationsBell } from '@/components/supervisors-portal/SupervisorNotificationsBell'
 import { useSessionOwnerState } from '@/lib/offline/use-session-owner'
 import { TAP_MD } from '@/lib/ui/tap-target'
@@ -73,7 +74,7 @@ export default function SupervisorsPortalHeader({
   const clientIds = new Set(supervisorSites.map((d) => d.clientId))
   const visibleClients = chosen ? clients.filter((c) => clientIds.has(c.id)) : clients
 
-  // The Roster's several-sites selection applies on every tab, so the picker says so instead of looking empty.
+  // A several-sites selection (?dets=) applies on every tab, so the admin's single picker says so instead of looking empty.
   const dets = current.get('dets') ?? ''
   const selectedIds = new Set(dets.split(','))
   const selectedCount = visibleDetachments.filter((d) => selectedIds.has(d.id)).length
@@ -205,15 +206,28 @@ export default function SupervisorsPortalHeader({
 
         <div data-portal-field className={fieldCls}>
           <label htmlFor="portal-detachment" className={labelCls}>Detachment</label>
-          <SearchableSelect
-            id="portal-detachment"
-            value={detId}
-            onChange={(v) => pick({ det: v || null })}
-            options={visibleDetachments.map((d) => ({ value: d.id, label: d.name }))}
-            placeholder={!detId && selectedCount > 0
-              ? `${selectedCount} ${selectedCount === 1 ? 'site' : 'sites'} selected`
-              : isAdmin ? '— pick a detachment —' : '— pick one —'}
-          />
+          {!isAdmin && detachments.length > 1 ? (
+            <PortalSitePicker
+              id="portal-detachment"
+              sites={visibleDetachments}
+              detId={detId}
+              detName={detachments.find((d) => d.id === detId)?.name}
+              dets={dets}
+              url={live}
+              onPick={pick}
+              alignRight={show.client}
+            />
+          ) : (
+            <SearchableSelect
+              id="portal-detachment"
+              value={detId}
+              onChange={(v) => pick({ det: v || null })}
+              options={visibleDetachments.map((d) => ({ value: d.id, label: d.name }))}
+              placeholder={!detId && selectedCount > 0
+                ? `${selectedCount} ${selectedCount === 1 ? 'site' : 'sites'} selected`
+                : isAdmin ? '— pick a detachment —' : '— pick one —'}
+            />
+          )}
         </div>
 
         {show.supervisor && (

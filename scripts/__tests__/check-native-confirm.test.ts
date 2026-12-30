@@ -353,7 +353,7 @@ describe('the real tree', () => {
     'GeocodingClient.tsx',
     'AllStreamsDashboard.tsx',
     'CellBulkBar.tsx',
-    'DetachmentBubblePicker.tsx',
+    'ImportClientIdsClient.tsx',
     'FixDqDialog.tsx', // also defines a local confirm(); same rule
   ]
   const tree = scanTree() as { scanned: number; hits: Array<{ file: string }> }

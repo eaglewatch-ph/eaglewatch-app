@@ -290,7 +290,92 @@ describe('SupervisorsPortalHeader picks', () => {
   // Failure caught: the header counting a selected site that the picked client removes from the page.
   it('counts only the selected sites the picked client shows', () => {
     search.current = 'dets=d1,d2&client=c1'
+    const admin = render(<SupervisorsPortalHeader {...props} detachments={twoSites} />)
+    expect(admin.container.querySelector('#portal-detachment')?.getAttribute('data-placeholder')).toBe('1 site selected')
+    cleanup()
     const { container } = render(<SupervisorsPortalHeader {...oneSite} detachments={twoSites} />)
-    expect(container.querySelector('#portal-detachment')?.getAttribute('data-placeholder')).toBe('1 site selected')
+    expect(container.querySelector('#portal-detachment')?.textContent).toBe('Alpha Detachment')
+  })
+})
+
+describe('SupervisorsPortalHeader site picker (a supervisor with several sites)', () => {
+  const site = (id: string, name: string) => ({ id, name, status: 'active', clientId: null, clientName: null })
+  const several = {
+    ...props, isAdmin: false, isSupervisor: true, clients: [], supervisors: [],
+    detachments: [site('d1', 'Alpha Detachment'), site('d2', 'Bravo Detachment'), site('d3', 'Charlie Detachment')],
+  }
+  const written = () => {
+    const sp = new URLSearchParams(search.current)
+    ;(nav.write.mock.calls.at(-1)![0] as (p: URLSearchParams) => void)(sp)
+    return sp
+  }
+  const open = () => fireEvent.click(screen.getByRole('button', { name: 'Detachment' }))
+  const tick = (name: string) => fireEvent.click(screen.getByRole('checkbox', { name: `Include ${name} Detachment` }))
+  const ticked = () => screen.getAllByRole('checkbox').map((c) => c.getAttribute('aria-checked'))
+
+  // Failure caught: the several-sites pick writing the wrong sites, or ?det= left beside ?dets= (det wins on every page).
+  it('ticked sites are written as dets without det; a tapped name is written as det only', () => {
+    search.current = 'det=d3'
+    render(<SupervisorsPortalHeader {...several} />)
+    open()
+    expect(screen.getByRole('button', { name: 'Show 1 site' })).toHaveProperty('disabled', true)
+    tick('Charlie')
+    tick('Alpha')
+    tick('Bravo')
+    fireEvent.click(screen.getByRole('button', { name: 'Show 2 sites' }))
+    expect(written().toString()).toBe('dets=d1%2Cd2')
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Detachment' }).textContent).toBe('2 of 3 sites')
+    open()
+    expect(ticked()).toEqual(['true', 'true', 'false'])
+    fireEvent.click(screen.getByRole('button', { name: 'Bravo Detachment' }))
+    expect(written().toString()).toBe('det=d2')
+  })
+
+  // Failure caught: an "all" pick frozen into the URL misses a site assigned later.
+  it('ticking every site clears both det and dets', () => {
+    search.current = 'dets=d1,d2'
+    render(<SupervisorsPortalHeader {...several} />)
+    open()
+    tick('Charlie')
+    fireEvent.click(screen.getByRole('button', { name: 'Show 3 sites' }))
+    expect(written().toString()).toBe('')
+    expect(screen.getByRole('button', { name: 'Detachment' }).textContent).toBe('All my sites (3)')
+  })
+
+  // Failure caught: ticks left from before a tab change (or Escape) applied later over the pick now on screen.
+  it('unapplied ticks do not survive Escape or a URL change', () => {
+    const view = render(<SupervisorsPortalHeader {...several} />)
+    open()
+    tick('Alpha')
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Detachment' }))
+    open()
+    expect(ticked()).toEqual(['false', 'false', 'false'])
+    tick('Alpha')
+    search.current = 'det=d2'
+    view.rerender(<SupervisorsPortalHeader {...several} />)
+    expect(ticked()).toEqual(['false', 'true', 'false'])
+  })
+
+  // Failure caught: site names left on a shared phone after another account signs in, e.g. in a menu drawn outside
+  // the header.
+  it('another user in the session cookie hides the open menu at once, then takes every site name out of the page', async () => {
+    vi.useFakeTimers()
+    const { container } = render(<SupervisorsPortalHeader {...several} />)
+    open()
+    const named = () => screen.queryAllByText(/(Alpha|Bravo|Charlie) Detachment/)
+    expect(named().length).toBeGreaterThan(0)
+    session.current = { kind: 'user', id: 'u2' }
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    for (const el of named()) expect(el.closest('[data-portal-filters][hidden]')).not.toBeNull()
+    await act(async () => {
+      vi.advanceTimersByTime(CONFIRM_DELAY_MS)
+    })
+    expect(slot(container)).toBeNull()
+    expect(document.body.innerHTML).not.toMatch(/Alpha|Bravo|Charlie/)
   })
 })

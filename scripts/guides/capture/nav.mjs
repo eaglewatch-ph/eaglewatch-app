@@ -1,8 +1,8 @@
 // scripts/guides/capture/nav.mjs — the three "Getting around" figures, on a phone, signed in as the guide supervisor.
 //   nav-home-bottom.png  the portal home from the top with the bottom bar (Dashboard, Roster, Daily Reports, Notifications, More)
 //   nav-more-sheet.png   the More sheet open over the home (Movements, Inspections, DMC, … Guide)
-//   nav-header.png       the header's Detachment picker open, listing the three guide sites with its search box; nothing else open
-// Home is opened with no ?det, so the picker still reads "— pick one —" and every site is in scope (the cards add up across all three).
+//   nav-header.png       the header's Detachment picker open, listing the three guide sites with their tick boxes; nothing else open
+// Home is opened with no ?det, so the picker still reads "All my sites (3)" and every site is in scope (the cards add up across all three).
 
 import { GUIDE_SUPERVISOR } from '../guide-world.mjs'
 
@@ -41,9 +41,8 @@ export async function capture(h) {
   // 3 · detachment picker
   page = await openHome(h)
   try {
-    await page.locator('label', { hasText: 'Detachment' }).getByRole('button').click()
-    await page.getByRole('combobox').first().waitFor()
-    await page.getByRole('option', { name: /Harborview Exchange/ }).waitFor()
+    await page.getByRole('button', { name: 'Detachment' }).click()
+    await page.getByRole('checkbox', { name: /Include Harborview Exchange/ }).waitFor()
     await page.waitForTimeout(300)
     await h.shot(page, h.OUT.portal, 'nav-header')
   } finally { await page.context().close() }

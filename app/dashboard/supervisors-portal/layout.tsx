@@ -24,7 +24,9 @@ export default async function SupervisorsPortalLayout({
   const access = await requireSupervisorOrAdminPage()
   // Admins poll the badge count in NULL-scope mode (RLS already shows them
   // everything), so their ~638-detachment scope never needs to serialize
-  // into the RSC payload just to restate a filter RLS enforces anyway.
+  // into the RSC payload just to restate a filter RLS enforces anyway. While
+  // previewing a supervisor (?view=) the provider counts that supervisor's
+  // sites, from the same `supervisors` array the header gets.
   const detachmentIds = access.isAdmin ? [] : access.detachments.map((d) => d.id)
   // The guide rule is NOT part of hiddenPortalTabs: its early returns (admin, no detachments, failed read)
   // fail visible for the inspections tab, and must not decide a link to a page this viewer may not open.
@@ -32,7 +34,12 @@ export default async function SupervisorsPortalLayout({
   const hiddenTabPaths = [...inspectionHidden, ...guideHiddenPaths(canShowGuideLink(access.roles, adminAccess))]
 
   return (
-    <PortalBadgeProvider userId={access.userId} detachmentIds={detachmentIds} isAdmin={access.isAdmin}>
+    <PortalBadgeProvider
+      userId={access.userId}
+      detachmentIds={detachmentIds}
+      isAdmin={access.isAdmin}
+      supervisors={access.isAdmin ? access.supervisors : undefined}
+    >
       <RecentsTracker />
       <LayoutOverflowWatch surface="supervisors-portal" />
       {/* Nothing in the portal may make the WHOLE page wider than the window:

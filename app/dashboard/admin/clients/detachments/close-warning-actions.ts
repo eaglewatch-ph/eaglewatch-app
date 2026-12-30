@@ -10,12 +10,14 @@ import { chunkIds, selectAllInChunks } from '@/lib/supabase/chunked-in'
 import { EMPLOYEE_ON_DUTY_COUNTED_STATUSES } from '@/lib/employee-statuses'
 import { validateTerminationDate } from '@/lib/detachments/termination'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
-import { addDaysPHT } from '@/lib/datetime/pht'
+import { addDaysPHT, phtDayBoundsUtc } from '@/lib/datetime/pht'
 import { isUuid } from '@/lib/uuid'
 import { parseDetachmentFilter } from '@/lib/detachments/filter'
 import type { BulkSelection } from '@/components/admin/queue-page/bulk-selection'
 import { resolveDetachmentRows } from './bulk-resolve'
 import type { CloseStoreActivity } from '@/lib/detachments/close-warning'
+
+type Filing = { id: string; guard_id: string; submitted_at: string }
 
 // Gated like the terminate actions themselves (updateDetachmentStatus): admin tier plus edit on the clients section.
 // `stores` is the dialog's own selection: picked ids, or (bulk "select all matching") the filter minus exclusions, resolved like
@@ -40,7 +42,8 @@ export const getCloseStoreActivity = withRateLimit(null, async (
       ? [...new Set(stores.ids)]
       : (await resolveDetachmentRows(client, parseDetachmentFilter(stores.filter))).map((r) => r.id).filter((id) => !excluded.has(id))
     if (!ids.every(isUuid)) return { ok: false }
-    const [assigned, open, after] = await Promise.all([
+    const since = phtDayBoundsUtc(addDaysPHT(today, -1)).gteUtc
+    const [assigned, open, starts, after] = await Promise.all([
       selectAllInChunks<{ id: string }>(ids, (chunk) => supabase
         .from('employees')
         .select('id')
@@ -53,6 +56,14 @@ export const getCloseStoreActivity = withRateLimit(null, async (
         .not('time_in', 'is', null)
         .is('time_out', null)
         .in('work_date', [addDaysPHT(today, -1), today])),
+      // Where DAR owns a store's hours a sound-off writes no DTR row, so that duty shows only as a Start with no later End.
+      selectAllInChunks<Filing>(ids, (chunk) => supabase
+        .from('guard_soundoffs')
+        .select('id, guard_id, submitted_at')
+        .in('detachment_id', chunk)
+        .eq('type', 'start')
+        .is('deleted_at', null)
+        .gte('submitted_at', since)),
       // Months of DTR can sit after an old date: an exact count plus the newest row, never the rows themselves.
       Promise.all(chunkIds(ids).map(async (chunk) => {
         const { data, count, error } = await supabase
@@ -67,12 +78,21 @@ export const getCloseStoreActivity = withRateLimit(null, async (
         return { count: (count ?? 0) as number, latest: ((data ?? []) as { work_date: string }[])[0]?.work_date ?? null }
       })),
     ])
+    // The End may name any store, so these are read by guard, not by store.
+    const ends = await selectAllInChunks<Filing>([...new Set(starts.map((r) => r.guard_id))], (chunk) => supabase
+      .from('guard_soundoffs')
+      .select('id, guard_id, submitted_at')
+      .in('guard_id', chunk)
+      .eq('type', 'end')
+      .is('deleted_at', null)
+      .gte('submitted_at', since))
+    const stillOpen = starts.filter((s) => !ends.some((e) => e.guard_id === s.guard_id && Date.parse(e.submitted_at) > Date.parse(s.submitted_at)))
     return {
       ok: true,
       storeCount: ids.length,
       data: {
         assigned: assigned.length,
-        onDutyNow: new Set(open.map((r) => r.guard_id)).size,
+        onDutyNow: new Set([...open, ...stillOpen].map((r) => r.guard_id)).size,
         dutyAfter: after.reduce((sum, c) => sum + c.count, 0),
         latestDutyAfter: after.map((c) => c.latest).filter((d): d is string => d !== null).sort().at(-1) ?? null,
       },

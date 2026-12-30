@@ -7,7 +7,7 @@ import { formatShortDatePHT } from '@/lib/datetime/pht'
 export type CloseStoreActivity = {
   /** Guards on duty / borrowed whose detachment is one of the stores. */
   assigned: number
-  /** Guards with an open DTR entry there for today or yesterday (PHT). */
+  /** Guards with an open DTR entry, or a sound-off Start with no later End, there for today or yesterday (PHT). */
   onDutyNow: number
   /** Present DTR entries dated after the chosen last day, and the latest such date. */
   dutyAfter: number

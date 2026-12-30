@@ -244,10 +244,27 @@ describe('getCloseStoreActivity', () => {
       employees: [{ data: [{ id: 'g1' }, { id: 'g2' }], error: null }],
       // first the open entries (one guard twice: yesterday and today), then the duty after the date
       dtr_entries: [{ data: [{ id: 'a', guard_id: 'g1' }, { id: 'b', guard_id: 'g1' }], error: null }, { data: [{ work_date: '2026-10-07' }], count: 4, error: null }],
+      guard_soundoffs: [{ data: [], error: null }],
     }
     mocks.from.mockImplementation((table: keyof typeof results) => chain(results[table].shift()))
     expect(await ask()).toEqual({ ok: true, storeCount: 1, data: { assigned: 2, onDutyNow: 1, dutyAfter: 4, latestDutyAfter: '2026-10-07' } })
     expect(mocks.gate).toHaveBeenCalledWith('clients')
+  })
+
+  // Where DAR owns a store's hours a sound-off writes no DTR row: the guard is visible only as a Start with no later End.
+  it('counts a guard on duty by an open Start alone, once, and not one whose duty has ended', async () => {
+    const start = (id: string, guard_id: string) => ({ id, guard_id, submitted_at: '2026-10-07T00:00:00+00:00' })
+    const results = {
+      employees: [{ data: [], error: null }],
+      dtr_entries: [{ data: [{ id: 'a', guard_id: 'g1' }], error: null }, { data: [], count: 0, error: null }],
+      // the Starts at the store, then those guards' Ends anywhere: g3's End is the one of the duty before its Start
+      guard_soundoffs: [
+        { data: [start('s1', 'g1'), start('s3', 'g3'), start('s4', 'g4')], error: null },
+        { data: [{ id: 'e3', guard_id: 'g3', submitted_at: '2026-10-06T10:00:00+00:00' }, { id: 'e4', guard_id: 'g4', submitted_at: '2026-10-07T03:00:00+00:00' }], error: null },
+      ],
+    }
+    mocks.from.mockImplementation((table: keyof typeof results) => chain(results[table].shift()))
+    expect(await ask()).toMatchObject({ ok: true, data: { onDutyNow: 2 } })
   })
 
   it('denies an admin without clients edit, reading nothing', async () => {
@@ -259,8 +276,10 @@ describe('getCloseStoreActivity', () => {
   // Fails if a failed count reads as "nobody there", which would show no warning at all.
   it('answers not-ok when any read fails', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
-    mocks.from.mockImplementation((table: string) => chain(table === 'employees' ? { data: null, error: { message: 'boom' } } : { data: [], count: 0, error: null }))
-    expect(await ask()).toEqual({ ok: false })
+    for (const failing of ['employees', 'guard_soundoffs']) {
+      mocks.from.mockImplementation((table: string) => chain(table === failing ? { data: null, error: { message: 'boom' } } : { data: [], count: 0, error: null }))
+      expect(await ask(), failing).toEqual({ ok: false })
+    }
     log.mockRestore()
   })
 })

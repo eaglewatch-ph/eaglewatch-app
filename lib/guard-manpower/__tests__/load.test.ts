@@ -1,5 +1,9 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { loadGuardManpower } from '../load'
+
+// temp_out_guards is served by the service-role client only; every other table by the session client only.
+const h = vi.hoisted(() => ({ admin: null as unknown }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => h.admin }))
 
 // Synthetic fixtures only. A chainable fake that applies eq / in filters in memory and records every
 // select() column list, so the test can prove which columns the guard path asks for.
@@ -88,12 +92,18 @@ function makeFixture() {
 function fakeSupabase(fx: ReturnType<typeof makeFixture>) {
   const selects: Array<{ table: string; cols: string }> = []
   const rpcs: string[] = []
-  const from = (table: string) => {
+  const adminIns: unknown[][] = []
+  const clientFrom = (admin: boolean) => (table: string) => {
+    if (admin !== (table === 'temp_out_guards')) throw new Error(`${table} read on the ${admin ? 'service-role' : 'session'} client`)
     let rows: Row[] = [...(fx.tables[table] ?? [])]
     const q: Record<string, unknown> = {
       select(cols: string) { selects.push({ table, cols }); return q },
       eq(col: string, v: unknown) { rows = rows.filter((r) => r[col] === v); return q },
-      in(col: string, vals: unknown[]) { rows = rows.filter((r) => vals.includes(r[col])); return q },
+      in(col: string, vals: unknown[]) {
+        if (admin) adminIns.push([col, [...vals].sort()])
+        rows = rows.filter((r) => vals.includes(r[col]))
+        return q
+      },
       order() { return q },
       range(a: number, b: number) { return Promise.resolve({ data: rows.slice(a, b + 1), error: null, status: 200 }) },
       then(res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) {
@@ -106,7 +116,8 @@ function fakeSupabase(fx: ReturnType<typeof makeFixture>) {
     rpcs.push(`${fn}:${args.p_client_id}`)
     return Promise.resolve({ data: fx.groups[args.p_client_id], error: null })
   }
-  return { client: { from, rpc }, selects, rpcs }
+  h.admin = { from: clientFrom(true) }
+  return { client: { from: clientFrom(false), rpc }, selects, rpcs, adminIns }
 }
 
 const run = async (guardSlotDetachments: string[], mutate?: (fx: ReturnType<typeof makeFixture>) => void) => {
@@ -177,6 +188,12 @@ describe('loadGuardManpower', () => {
     // the reason (free text: medical, leave...) is not read and not in the payload a guard receives
     for (const s of selects.filter((x) => x.table === 'temp_out_guards')) expect(s.cols).not.toMatch(/reason/)
     expect(JSON.stringify(data)).not.toMatch(/Medical|Leave|reason/)
+  })
+
+  // Catches: the temp-out lines going empty for a guard, or the service-role read reaching stores outside the guard's area.
+  it('reads temp-out lines with the service role, for the stores in the guard\'s area only', async () => {
+    const { adminIns } = await run(['m1'])
+    expect(adminIns).toEqual([['detachment_id', ['m1', 'm2']]])
   })
 
   it('marks the guard\'s own slot and counts filled vs required', async () => {

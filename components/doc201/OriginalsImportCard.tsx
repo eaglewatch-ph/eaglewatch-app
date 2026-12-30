@@ -2,7 +2,8 @@
 
 // "Originals received" (second card of the 201 import page): HR's tracker sheet says which original 201 papers it holds. The
 // workbook is read IN THIS BROWSER (lib/doc201/originals-sheet.ts); the server compares it with the app's documents, the
-// admin confirms, and the receipts are saved in chunks.
+// admin confirms, and the receipts are saved in chunks. Each run ends by updating the "To check" list of the 201 Files Audit
+// (#596); a sheet with nothing to mark can update that list on its own.
 
 import { useRef, useState } from 'react'
 import Link from 'next/link'
@@ -10,6 +11,7 @@ import { ExternalLink } from 'lucide-react'
 import { finishOriginalsImport, previewOriginals, recordOriginalsChunk, type OriginalsOutcome } from '@/lib/doc201/originals-actions'
 import { ORIGINALS_DOC_KEYS, OriginalsSheetError, readOriginalsWorkbook, type OriginalsRow, type OriginalsSheet } from '@/lib/doc201/originals-sheet'
 import { ORIGINALS_SKIP_LABELS, ORIGINALS_SKIP_REASONS, sameName, type OriginalsPlan, type OriginalsSkipped, type OriginalsToMark } from '@/lib/doc201/originals-plan'
+import { toSheetCheckSync } from '@/lib/doc201/sheet-checks'
 import type { OriginalsLastUpload } from '@/lib/doc201/originals-last-upload'
 import { DOC201_DOC_SHORT_LABELS } from '@/lib/doc201/expiry'
 import { downloadCSV, type ColumnDef } from '@/lib/dashboard/csv-export'
@@ -31,13 +33,18 @@ import { cn } from '@/lib/utils'
 const CHUNK = 200
 const SHOWN_PER_REASON = 200
 const AUDIT_PATH = '/dashboard/admin/deployment/expiring-files'
+const TO_CHECK_PATH = `${AUDIT_PATH}?tab=to-check`
 const READ_FAILED = "Could not read that file. In Google Sheets use File, Download, Microsoft Excel (.xlsx)."
 const PREVIEW_REJECTED = failedText('Preview')
 const SAVE_REJECTED = maybeDoneText('Saving', 'saved')
 const CHUNK_FAILED = 'Saving failed — check your connection and try again.'
+const FINISH_REJECTED = failedText('Updating the To check list')
 
-type Loaded = { importId: string; fileName: string; rows: OriginalsRow[]; plan: OriginalsPlan; toCheckTabFound: boolean }
+/** `seenSync` is from the FIRST preview of the file: a To check update made since then is newer than the file. */
+type Loaded = { importId: string; fileName: string; rows: OriginalsRow[]; plan: OriginalsPlan; toCheckTabFound: boolean; seenSync: number | null }
 type Phase = 'idle' | 'reading' | 'preview' | 'saving' | 'stopped' | 'done'
+/** How the To check update of one loaded file ended; `importId` keeps it off any other file. */
+type ToCheck = { importId: string } & ({ listed: number; opened: number; closed: number } | { error: string; superseded?: true })
 
 /** An item the server has answered for good; 'failed' is sent again. */
 const isFinal = (o: OriginalsOutcome | undefined) => !!o && o !== 'failed'
@@ -90,6 +97,8 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
   const [outcomes, setOutcomes] = useState<OriginalsOutcome[]>([])
   const [error, setError] = useState<string | null>(null)
   const [confirming, setConfirming] = useState(false)
+  const [finishing, setFinishing] = useState(false)
+  const [toCheck, setToCheck] = useState<ToCheck | null>(null)
   const running = useRef(false)
 
   async function onPick(e: React.ChangeEvent<HTMLInputElement>) {
@@ -119,7 +128,7 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
         setError(res.error)
         setPhase('idle')
       } else {
-        setLoaded({ importId: crypto.randomUUID(), fileName: file.name, rows: sheet.rows, plan: res.data, toCheckTabFound: sheet.toCheckTabFound })
+        setLoaded({ importId: crypto.randomUUID(), fileName: file.name, rows: sheet.rows, plan: res.data, toCheckTabFound: sheet.toCheckTabFound, seenSync: res.data.seenSync })
         setPhase('preview')
       }
       if (owed) await safeRefresh()
@@ -132,15 +141,23 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
     }
   }
 
-  /** The one repaint of a run (h21): the server revalidates; only when that does not happen is the page refreshed here. */
-  async function finish(importId: string) {
+  /**
+   * The end of a run: the server updates the To check list (#596) and repaints once (h21); only when that does not happen is the
+   * page refreshed here.
+   */
+  async function finish({ importId, rows, seenSync }: Loaded) {
+    setFinishing(true)
+    const settle = (result: ToCheck) => { setToCheck(result); setFinishing(false) }
     try {
-      const res = await finishOriginalsImport({ importId })
-      noteServerReached()
-      if ('error' in res) await safeRefresh()
+      const res = await finishOriginalsImport({ importId, rows, seenSync })
+      const owed = noteServerReached()
+      settle('error' in res ? { importId, error: res.error, superseded: res.superseded } : { importId, ...res.data })
+      // A refusal repaints nothing; a failed update already has.
+      if ('error' in res && (owed || !res.repainted)) await safeRefresh()
     } catch (err) {
       if (isNextRedirect(err)) return
       addBreadcrumbLazy('action.rejected', 'doc201-originals:finish')
+      settle({ importId, error: actionFailureText(err, FINISH_REJECTED) })
       if (!isSignedOutRejection(err)) await safeRefresh()
     }
   }
@@ -216,15 +233,17 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
     }
     setPhase(plan.toMark.every((_, i) => isFinal(results[i])) ? 'done' : 'stopped')
     // Also after a run that stopped early: part of it is saved. Signed out, the call would only be refused again.
-    if (!signedOut) await finish(importId)
+    if (!signedOut) await finish(loaded)
   }
 
-  const busy = phase === 'reading' || phase === 'saving'
+  const busy = phase === 'reading' || phase === 'saving' || finishing
   const plan = loaded?.plan
   const total = plan?.toMark.length ?? 0
   const guards = new Set(plan?.toMark.map((i) => i.employeeId)).size
   const count = (o: OriginalsOutcome) => outcomes.filter((x) => x === o).length
   const checked = outcomes.filter(isFinal).length
+  const sync = phase === 'preview' && plan ? toSheetCheckSync(plan) : null
+  const result = toCheck && toCheck.importId === loaded?.importId ? toCheck : null
 
   return (
     <Panel title="Originals received">
@@ -271,6 +290,9 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
                   : 'Nothing to mark: no original in this sheet is new and fits the app.'}
               </p>
             )}
+            {!!sync?.rows.length && !result && (
+              <p>{plural(sync.rows.length, 'paper')} will be listed under To check once {total > 0 ? 'confirmed' : 'you update the list'}.</p>
+            )}
             <p className="text-muted-foreground">Neuro-Psych is not loaded: the sheet uses a different validity for it.</p>
             {!loaded.toCheckTabFound && (
               <p className="text-muted-foreground">
@@ -302,12 +324,37 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
               </div>
             )}
             {phase === 'stopped' && (
-              <Button type="button" className={TAP_MD} onClick={save}>Try the rest again</Button>
+              <Button type="button" className={TAP_MD} disabled={finishing} onClick={save}>Try the rest again</Button>
             )}
             {phase === 'preview' && total > 0 && (
               <Button type="button" className={TAP_MD} onClick={() => setConfirming(true)}>
                 Mark {plural(total, 'original')} received
               </Button>
+            )}
+            {finishing && <p role="status">Updating the To check list…</p>}
+            {result && phase !== 'saving' && ('error' in result ? (
+              <div className="space-y-2">
+                <Alert variant="destructive">
+                  <AlertDescription>
+                    {total > 0 ? 'The originals result stands, but the' : 'The'} To check list was not updated. {result.error}
+                  </AlertDescription>
+                </Alert>
+                {/* A newer upload won: sending this file again would only be refused again. */}
+                {!result.superseded && (
+                  <Button type="button" className={TAP_MD} disabled={finishing} onClick={() => void finish(loaded)}>Update the To check list</Button>
+                )}
+              </div>
+            ) : (
+              <div role="status">
+                <p>To check: {plural(result.listed, 'paper')} ({result.opened} new, {result.closed} settled)</p>
+                <Link href={TO_CHECK_PATH} className={cn(TAP_MD, 'inline-flex items-center text-link underline')}>
+                  Open the To check list
+                </Link>
+              </div>
+            ))}
+            {/* Nothing to mark has no confirm step: the list alone is updated, no original is written. */}
+            {!result && total === 0 && !!sync?.scope.length && (
+              <Button type="button" className={TAP_MD} disabled={finishing} onClick={() => void finish(loaded)}>Update the To check list</Button>
             )}
           </div>
         )}

@@ -4,7 +4,7 @@
 
 import { EMPLOYEE_INACTIVE_STATUSES } from '@/lib/employee-statuses'
 import { nameTokens, sameWord } from './code-name-mismatch'
-import type { OriginalsDoc, OriginalsDocKey, OriginalsRow } from './originals-sheet'
+import { ORIGINALS_DOC_KEYS, type OriginalsDoc, type OriginalsDocKey, type OriginalsRow } from './originals-sheet'
 
 export interface OriginalsEmployee {
   id: string
@@ -34,7 +34,7 @@ export interface OriginalsReceipt {
 
 /** In the order they are tested: the first that matches is the one reported. */
 export const ORIGINALS_SKIP_REASONS = [
-  'left_in_sheet', 'not_found', 'left_in_app', 'name_differs', 'unreadable_date', 'passed_future', 'expiry_misfit',
+  'left_in_sheet', 'not_found', 'left_in_app', 'name_differs', 'unreadable_date', 'original_in_future', 'expiry_misfit',
   'verify_expiry', 'doubted', 'no_document', 'expiry_differs', 'expired', 'before_issue', 'undone',
 ] as const
 export type OriginalsSkipReason = (typeof ORIGINALS_SKIP_REASONS)[number]
@@ -45,7 +45,7 @@ export const ORIGINALS_SKIP_LABELS: Record<OriginalsSkipReason, string> = {
   left_in_app: 'The guard has left, according to the app',
   name_differs: 'The code belongs to a different name in the app',
   unreadable_date: 'A date in the sheet could not be read',
-  passed_future: 'The ORIGINAL Passed date is in the future',
+  original_in_future: 'The ORIGINAL Passed date is in the future',
   expiry_misfit: 'The sheet expiry is blank, or does not fit the ORIGINAL Passed date',
   verify_expiry: 'The sheet note says to verify the expiry',
   doubted: 'The re-audit did not find the original',
@@ -67,7 +67,19 @@ export interface OriginalsToMark {
   guardName: string
 }
 
-export type OriginalsAlready = Pick<OriginalsToMark, 'employeeId' | 'docKey' | 'guardCode' | 'guardName'>
+/** A paper already received. The receipt does not say the two dates match, so both go to the To check list (#596). */
+export type OriginalsAlready = Pick<OriginalsToMark, 'employeeId' | 'docKey' | 'guardCode' | 'guardName'> & {
+  sheetExpiry: string
+  passed: string
+  appExpiry: string | null
+}
+
+/** A guard the sheet lists under their own name, with or without papers: what it does not say about them is settled too (#596). */
+export interface OriginalsCovered {
+  employeeId: string
+  /** The record's expiry per tracked document, for those that have one. */
+  appExpiry: Partial<Record<OriginalsDocKey, string>>
+}
 
 export interface OriginalsSkipped {
   reason: OriginalsSkipReason
@@ -89,6 +101,7 @@ export interface OriginalsPlan {
   toMark: OriginalsToMark[]
   already: OriginalsAlready[]
   skipped: OriginalsSkipped[]
+  covered: OriginalsCovered[]
 }
 
 const LEFT = new Set<string>(EMPLOYEE_INACTIVE_STATUSES)
@@ -188,7 +201,7 @@ export function planOriginals(input: {
     if (!sameName(row.name, guard.fullName)) return skip('name_differs')
     const { passed, expiry } = doc
     if (!passed || doc.flags.includes('unreadable_date')) return skip('unreadable_date')
-    if (passed > today) return skip('passed_future')
+    if (passed > today) return skip('original_in_future')
     if (!expiry || expiry <= passed || expiry > twelveMonthsAfter(passed)) return skip('expiry_misfit')
     const key = `${guard.id}|${doc.key}`
     if (verifyHeld.has(key)) return skip('verify_expiry')
@@ -198,7 +211,11 @@ export function planOriginals(input: {
     const current = !!record?.generation && receipt?.forGeneration === record.generation
     const who = { employeeId: guard.id, docKey: doc.key, guardCode: guard.guardCode ?? row.guardCode, guardName: guard.fullName ?? row.name }
     if (current && receipt.action === 'received') {
-      already.set(key, who)
+      // Two rows for one paper: the first listed, unless only a later one agrees with the app.
+      const held = already.get(key)
+      if (!held || (held.sheetExpiry !== held.appExpiry && expiry === record.expiryDate)) {
+        already.set(key, { ...who, sheetExpiry: expiry, passed, appExpiry: record.expiryDate })
+      }
       return
     }
     if (!record?.generation || !record.expiryDate) return skip('no_document')
@@ -212,6 +229,18 @@ export function planOriginals(input: {
     if (!chosen || passed > chosen.receivedOn) toMark.set(key, { ...who, generation: record.generation, receivedOn: passed, expiry })
   }
 
-  for (const row of input.rows) for (const doc of row.docs) judge(row, doc)
-  return { toMark: [...toMark.values()], already: [...already.values()], skipped }
+  const covered = new Map<string, OriginalsCovered>()
+  for (const row of input.rows) {
+    for (const doc of row.docs) judge(row, doc)
+    // The same three tests judge() makes before it reads a paper.
+    const guard = row.active ? findGuard(row.guardCode) : null
+    if (!guard || (guard.status && LEFT.has(guard.status)) || !sameName(row.name, guard.fullName)) continue
+    const appExpiry: OriginalsCovered['appExpiry'] = {}
+    for (const key of ORIGINALS_DOC_KEYS) {
+      const expiry = records.get(`${guard.id}|${key}`)?.expiryDate
+      if (expiry) appExpiry[key] = expiry
+    }
+    covered.set(guard.id, { employeeId: guard.id, appExpiry })
+  }
+  return { toMark: [...toMark.values()], already: [...already.values()], skipped, covered: [...covered.values()] }
 }

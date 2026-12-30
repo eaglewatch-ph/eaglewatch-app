@@ -67,6 +67,8 @@ describe('readOriginalsWorkbook', () => {
     { nbi: pair('2027-03-01', '2026-03-01'), police: [serial('2027-04-01'), serial('2026-04-01') + 0.75] },
     { name: 'Lima, Bravo', code: 'G-2', active: 0 },
     { name: 'Mike, Charlie', code: 'G-3', drug: ['', 'see HR'] },
+    // Employed, but HR cleared every ORIGINAL date: still covered by the sheet.
+    { name: 'November, Delta', code: 'G-4' },
   ]
   const expected = [
     {
@@ -78,10 +80,11 @@ describe('readOriginalsWorkbook', () => {
       verify: [],
     },
     { rowNo: 5, guardCode: 'G-3', name: 'Mike, Charlie', active: true, docs: [{ key: 'drug_test', expiry: null, passed: null, flags: ['unreadable_date'] }], verify: [] },
+    { rowNo: 6, guardCode: 'G-4', name: 'November, Delta', active: true, docs: [], verify: [] },
   ]
 
-  it('reads only rows holding an original or a verify note, and never takes the COPY ON FILE group for NBI', async () => {
-    expect(await readOriginalsWorkbook(workbook(guards))).toEqual({ rows: expected, toCheckTabFound: false, guardRows: 3 })
+  it('reads employed guards and rows holding an original or a verify note, and never takes the COPY ON FILE group for NBI', async () => {
+    expect(await readOriginalsWorkbook(workbook(guards))).toEqual({ rows: expected, toCheckTabFound: false, guardRows: 4 })
   })
 
   it('finds the columns by header when they have moved two to the right', async () => {

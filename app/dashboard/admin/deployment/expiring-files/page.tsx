@@ -16,6 +16,9 @@ import OverviewTab from './overview/OverviewTab'
 import RenewalsTab from './renewals/RenewalsTab'
 import OldScansPanel from '@/components/doc201/OldScansPanel'
 import HandedInPapersForm from '@/components/doc201/HandedInPapersForm'
+import SheetChecksPanel from '@/components/doc201/SheetChecksPanel'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { loadSheetChecks } from '@/lib/doc201/sheet-checks-actions'
 import { countPendingSubmissions } from './renewals/queries'
 import { resolveExpiringFilesTab } from './tabs'
 import { exportColumns, exportFilename } from './export-loader'
@@ -90,6 +93,11 @@ export default async function Page({
   const isRenewalsTab = tab === 'renewals'
   const isOldScansTab = tab === 'old-scans'
   const isReceiveTab = tab === 'receive'
+  const isToCheckTab = tab === 'to-check'
+  // The To check list (#596), read once per request: its tab awaits it; the tab label's count streams from it on every tab, so it never
+  // delays the first paint. A failed read is no badge (null), never a 0 or a failed page.
+  const sheetChecksPromise = loadSheetChecks()
+  const toCheckCount: Promise<number | null> = sheetChecksPromise.then((r) => ('ok' in r ? r.data.items.length : null), () => null)
   // ?copy= (hard / soft copy status) is not a column of the records view: the cohort comes from the projection RPC and the matching view
   // rows are paged in memory (records-copy.ts); without it the DB pages as before.
   const copyFilter = resolveCopyParam(sp)
@@ -248,6 +256,9 @@ export default async function Page({
     }
   }
 
+  // Awaited only on its own tab, where a sign-in redirect must still go through.
+  const sheetChecks = isToCheckTab ? await sheetChecksPromise : null
+
   const detachmentLabel: string = detRes?.data?.name ?? ''
   const guardLabel: string = guardRes?.data?.full_name ?? ''
 
@@ -299,6 +310,15 @@ export default async function Page({
           </div>
         ) : undefined}
         canReceive={canReceive}
+        toCheckSlot={sheetChecks ? (
+          <div className="space-y-3">
+            <p className="text-sm text-muted-foreground">Papers where HR&apos;s tracker sheet and the app disagree stay here until they are settled.</p>
+            {'ok' in sheetChecks
+              ? <SheetChecksPanel items={sheetChecks.data.items} canEdit={sheetChecks.data.canEdit} />
+              : <LoadFailedAlert what="the list of papers to check" />}
+          </div>
+        ) : undefined}
+        toCheckCount={toCheckCount}
       />
     </div>
   )

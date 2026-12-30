@@ -273,8 +273,10 @@ function leftOf(duty: PairedDuty, window: Window | null): { left: Left; filedLat
   const at = msOf(end)
   if (window && !isStaff(end) && at > window.e + LATE_END_MS) {
     const hours = end.hoursRendered
-    const left = duty.start && timeKnown(duty.start) && hours !== null ? { at: msOf(duty.start) + hours * HOUR, about: true } : null
-    return { left, filedLate: true }
+    const claimedEnd = duty.start && timeKnown(duty.start) && hours !== null ? msOf(duty.start) + hours * HOUR : null
+    // A long duty (a true 24 hours) ends well after its shift: filed close to the claimed end, the End is on time.
+    if (claimedEnd !== null && at <= claimedEnd + LATE_END_MS) return { left: { at, about: false }, filedLate: false }
+    return { left: claimedEnd === null ? null : { at: claimedEnd, about: true }, filedLate: true }
   }
   return { left: { at, about: isStaff(end) }, filedLate: false }
 }

@@ -42,6 +42,22 @@ const det: Det = {
   dsUirCount: 0, nsUirCount: 0, dsRequired: required, nsRequired: { ...required, total: 0, base: 0, actual: 0 },
 }
 
+describe('DutyMonitorClient last night', () => {
+  it('a finished last night still shows this morning\'s End on today\'s page', () => {
+    const filing = (at: string) => ({ at, about: false, byStaff: false, filedLate: false, claimedHours: null })
+    const lastNight: Det['dsShift'] = {
+      ...view,
+      duties: [{ ...duty('n1', 'n2'), start: filing('2026-10-05T18:45:00+08:00'), end: filing('2026-10-06T06:05:00+08:00') }],
+    }
+    render(<DutyMonitorClient
+      saSections={[{ saKey: 'k', saName: 'Sa One', targets: [], groups: [{ group: null, detachments: [{ ...det, lastNight }] }] }]}
+      saGroups={[]} dayOffTotal={0} today="Tuesday" dateValue="2026-10-06" isAdmin userIsAdminTier canEditMasterLists userId="u1"
+      canEditGroups={false} viewing="today" nowMs={0} nextChangeAt={null} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Expand all' }))
+    expect(screen.getAllByText('Last night: Completed, Guard A, 6:45 PM to 6:05 AM').length).toBeGreaterThan(0)
+  })
+})
+
 describe('DutyMonitorClient review card', () => {
   it('opens the clicked duty, not the same guard\'s first one', () => {
     render(<DutyMonitorClient

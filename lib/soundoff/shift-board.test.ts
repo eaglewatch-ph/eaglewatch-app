@@ -131,11 +131,15 @@ describe('shift board', () => {
   })
 
   it('row 11: a 24-hour duty covers the night', () => {
-    const { day, night } = look(D, iso(D2, '12:00'), [
-      start('A', 'DS', iso(D, '07:00')), end('A', 'DS', iso(D1, '07:05'), 24),
-    ])
+    const rows = [start('A', 'DS', iso(D, '07:00')), end('A', 'DS', iso(D1, '07:05'), 24)]
+    const { day, night } = look(D, iso(D2, '12:00'), rows)
     expect(day.status).toBe('completed')
     expect(night).toMatchObject({ status: 'covered_by_day', needsAction: false })
+    // Seen the next day, while the hours are still judged: the End came on time for 24 hours, so it is not "filed late".
+    const nextDay = look(D, iso(D1, '12:00'), rows)
+    expect(nextDay.day.status).toBe('completed')
+    expect(kinds(nextDay.day)).not.toContain('end_filed_late')
+    expect(nextDay.night.status).toBe('covered_by_day')
   })
 
   it('row 12: the same guard\'s day and night duties are two duties', () => {

@@ -96,14 +96,25 @@ export function ShiftStatusBlock({ view, isToday }: { view: ShiftView; isToday: 
   )
 }
 
-/** "Last night: No End, Guard A" under the store name, while last night is still running or needs action. */
+/** One duty of last night: "Guard A, 6:45 PM to 6:05 AM"; a duty still open is the name alone. */
+function lastNightDuty(d: ShiftView['duties'][number]): string {
+  const time = (f: NonNullable<typeof d.end>) => (f.at ? filingText(f.at, f.byStaff) : 'filed by staff, time not known')
+  if (!d.end) return d.guardName
+  if (d.start && !d.start.at && !d.end.at) return `${d.guardName}, ${time(d.end)}`
+  const ended = d.end.filedLate ? `End filed late, ${time(d.end)}` : null
+  if (!d.start) return `${d.guardName}, ${ended ?? `End ${time(d.end)}`}`
+  return `${d.guardName}, ${time(d.start)}${ended ? `, ${ended}` : ` to ${time(d.end)}`}`
+}
+
+/** "Last night: No End, Guard A" or "Last night: Completed, Guard A, 6:45 PM to 6:05 AM" under the store name on today's page:
+ *  this morning's End belongs to last night, so this line is the only place it shows. */
 export function LastNightLine({ view }: { view: ShiftView | null }) {
-  if (!view || !(view.running || view.needsAction)) return null
-  const open = view.duties.filter((d) => d.startId && !d.endId)
-  const names = [...new Set((open.length ? open : view.duties).map((d) => d.guardName))]
+  if (!view || view.status === 'na' || view.status === 'closed') return null
+  const open = view.duties.filter((d) => !d.end)
+  const duties = [...open, ...view.duties.filter((d) => d.end)].map(lastNightDuty)
   return (
     <span className="block text-xs font-normal text-muted-foreground">
-      Last night: {[shiftLabel(view.status, view), ...names].join(', ')}
+      Last night: {[shiftLabel(view.status, view), ...(duties.length ? [duties.join('; ')] : [])].join(', ')}
     </span>
   )
 }

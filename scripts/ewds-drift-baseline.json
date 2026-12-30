@@ -336,7 +336,7 @@
   "app/dashboard/admin/manhour/dar/[detachment_id]/[date]/DateSelector.tsx": 8,
   "app/dashboard/admin/manhour/dar/[detachment_id]/[date]/GuardViewLayout.tsx": 10,
   "app/dashboard/admin/manhour/dar/[detachment_id]/[date]/HandoverNotesPanel.tsx": 1,
-  "app/dashboard/admin/manhour/dar/[detachment_id]/[date]/ManageAreasDrawer.tsx": 115,
+  "app/dashboard/admin/manhour/dar/[detachment_id]/[date]/ManageAreasDrawer.tsx": 55,
   "app/dashboard/admin/manhour/dar/[detachment_id]/[date]/MatrixLayout.tsx": 17,
   "app/dashboard/admin/manhour/dar/[detachment_id]/[date]/PhotoEvidenceCell.tsx": 1,
   "app/dashboard/admin/manhour/dar/[detachment_id]/[date]/ReliefCoverageDialog.tsx": 3,

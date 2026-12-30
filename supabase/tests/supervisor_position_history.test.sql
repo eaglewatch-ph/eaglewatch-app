@@ -41,7 +41,8 @@ create function pg_temp.save(p_user int, p_site int, p_emp int, p_exp jsonb, p_n
 create function pg_temp.pos(p_site int, p_emp int, p_from text, p_to text) returns text language sql as $$
   select pg_temp.save(1, p_site, p_emp, jsonb_build_object('position', p_from), jsonb_build_object('position', p_to, 'reason', 'pgTAP change')) $$;
 create function pg_temp.remove(p_site int, p_emp int) returns text language sql as $$
-  select pg_temp.run(1, format('select public.remove_supervisor_assignment(%L, %L, %L, %L) ->> ''result''', pg_temp.u(p_site), pg_temp.u(p_emp), '{}', 'pgTAP removal')) $$;
+  select pg_temp.run(1, format('select public.remove_supervisor_assignment(%L, %L, %L, %L) ->> ''result''', pg_temp.u(p_site), pg_temp.u(p_emp),
+    (select jsonb_build_object('position', ds.position) from public.detachment_supervisors ds where ds.detachment_id = pg_temp.u(p_site) and ds.employee_id = pg_temp.u(p_emp)), 'pgTAP removal')) $$;
 create function pg_temp.has_sa_lock() returns boolean language sql as $$
   select exists (select 1 from pg_locks where locktype = 'advisory' and pid = pg_backend_pid()
                   and ((classid::bigint << 32) | objid::bigint) = hashtext('sa_territory_write')::bigint) $$;
@@ -78,6 +79,11 @@ insert into public.detachments (id, name, area, city, client_id)
 select pg_temp.u(n), 'pgTAP history site ' || n, 'NCR', 'Pgtap City', pg_temp.u(900) from generate_series(201, 240) n;
 insert into public.employees (id, employee_type, full_name, guard_code, start_date)
 select pg_temp.u(n), case when n in (132) then 'sa' else 'supervisor' end, 'PH Person ' || n, 'PH-' || n, pg_temp.d(2000) from generate_series(101, 160) n;
+-- guard-typed people: by job title, 161 and 163 cannot be a supervisor, 162 can; 164 to 166 are supervisors for the removal and amount cases
+insert into public.employees (id, employee_type, full_name, guard_code, start_date, position)
+select pg_temp.u(n), case when n < 164 then 'guard' else 'supervisor' end, 'PH Person ' || n, 'PH-' || n, pg_temp.d(2000),
+       case n when 161 then 'Security Guard' when 162 then 'Safety Marshal' when 163 then 'Security Guard' end
+  from generate_series(161, 166) n;
 
 -- one assignment with its open period: (person, site, position, days since it started; NULL = not known)
 create function pg_temp.assign(p_emp int, p_site int, p_position text, p_since int) returns void language sql as $$
@@ -110,7 +116,26 @@ select pg_temp.assign(120, 220, 'Supervisor', 50);              -- allowance ste
 select pg_temp.assign(121, 221, 'Supervisor', 50);              -- corrections
 select pg_temp.past(121, 221, 'Assistant Detachment Commander', 200, 50);
 select pg_temp.assign(122, 222, 'Supervisor', 50);              -- departed, still listed
-update public.employees set status = 'resigned' where id in (pg_temp.u(110), pg_temp.u(112), pg_temp.u(122));
+select pg_temp.assign(163, 223, 'Supervisor', 50);              -- already listed, job title says guard
+select pg_temp.assign(164, 224, 'Detachment Commander', 90), pg_temp.assign(164, 225, 'Supervisor', 90);   -- departed, still listed on two sites
+insert into public.detachment_supervisor_allowance (detachment_id, employee_id, client_subsidized, effective_from)
+values (pg_temp.u(224), pg_temp.u(164), 'pgTAP last rate', pg_temp.d(60));
+insert into public.employees_status_audit (employee_id, old_status, new_status, changed_at) values (pg_temp.u(164), 'deployed', 'resigned', now() - interval '20 days');
+select pg_temp.assign(165, 219, 'Supervisor', 50);              -- amounts, a second person on the site
+select pg_temp.assign(130, 230, 'Supervisor', 50);              -- start date cleared
+select pg_temp.assign(134, 235, 'Assistant Detachment Commander', 50), pg_temp.assign(134, 236, 'Detachment Commander', 50);   -- promotion without a date
+-- periods of deleted sites (no id left, told apart by name)
+insert into public.supervisor_position_history (employee_id, detachment_name, position, started_on, ended_on, source) values
+  (pg_temp.u(126), 'pgTAP gone A', 'Supervisor', pg_temp.d(100), pg_temp.d(50), 'manual'),
+  (pg_temp.u(126), 'pgTAP gone B', 'CCTV', pg_temp.d(50), pg_temp.d(20), 'manual'),
+  (pg_temp.u(126), 'pgTAP gone C', 'Supervisor', pg_temp.d(20), pg_temp.d(10), 'manual'),
+  (pg_temp.u(127), 'pgTAP gone B', 'Supervisor', pg_temp.d(50), pg_temp.d(40), 'manual'),
+  (pg_temp.u(127), 'pgTAP gone A', 'Supervisor', pg_temp.d(100), pg_temp.d(50), 'manual'),
+  (pg_temp.u(127), 'pgTAP gone A', 'Supervisor', pg_temp.d(50), pg_temp.d(30), 'manual');
+-- two separate periods of one position, to be joined by a correction
+select pg_temp.past(128, 228, 'CCTV', 300, 200), pg_temp.past(128, 228, 'CCTV', 100, 50), pg_temp.past(129, 229, 'CCTV', 300, 200), pg_temp.past(129, 229, 'CCTV', 100, 50);
+update public.supervisor_position_history set evidence_order_id = pg_temp.u(901) where employee_id = pg_temp.u(129) and ended_on = pg_temp.d(200);
+update public.employees set status = 'resigned' where id in (pg_temp.u(110), pg_temp.u(112), pg_temp.u(122), pg_temp.u(164));
 insert into public.employees_status_audit (employee_id, old_status, new_status, changed_at) values (pg_temp.u(110), 'deployed', 'resigned', now() - interval '20 days');
 insert into public.employee_employment_episodes (employee_id, start_date, end_date, exit_reason, source) values (pg_temp.u(112), pg_temp.d(500), pg_temp.d(-10), 'resigned', 'manual');
 insert into public.employee_classification_changes (id, employee_id, from_type, to_type, direction, reason) values
@@ -190,6 +215,13 @@ select is(pg_temp.pos(209, 109, 'Assistant Detachment Commander', null), 'saved'
 set constraints public.zz_supervisor_position_history immediate;
 select is(pg_temp.hist(109, 209), 'ADC 365>0', 'position to none closes the period');
 set constraints public.zz_supervisor_position_history deferred;
+-- catches: an emptied "In this position since" answered as saved while the old date stays
+select is(pg_temp.save(1, 230, 130, jsonb_build_object('position_since', pg_temp.d(50)), '{"position_since":null}') || ' ' || pg_temp.hist(130, 230), 'saved SUP ?>now',
+          'an emptied start date on an unchanged position is cleared');
+-- catches: a promotion saved without a date wiping the known start date of a ticked site already in that position
+select is(pg_temp.save(1, 235, 134, jsonb_build_object('position', 'Assistant Detachment Commander', 'position_since', pg_temp.d(50)), '{"position":"Detachment Commander","position_since":null,"reason":"x"}',
+            jsonb_build_array(jsonb_build_object('detachment_id', pg_temp.u(236), 'position', 'Detachment Commander', 'position_since', pg_temp.d(50))))
+          || ' ' || pg_temp.hist(134, 236), 'saved DC 50>now', 'a ticked site keeps its start date when the edited position changes without a date');
 
 -- ===== people who left =================================================================================================================================================
 -- catches: the clean-up of a leftover assignment dating the end of the position at the day of the click
@@ -198,6 +230,13 @@ select is(pg_temp.run(1, format('select public.clear_permanent_out_assignments(%
 set constraints public.zz_supervisor_position_history immediate;
 select is(pg_temp.hist(110, 210), 'DC 100>20', 'the period ends on the day the person left');
 set constraints public.zz_supervisor_position_history deferred;
+-- catches: removing someone who left losing their last post, position and rate
+create function pg_temp.snaps(p_emp int) returns text language sql as $$
+  select coalesce(string_agg(s.exit_status || ' ' || s.position || ' ' || coalesce(s.client_subsidized, '-'), ' | ' order by s.detachment_id), '')
+    from public.supervisor_exit_snapshots s where s.employee_id = pg_temp.u(p_emp) $$;
+select is(pg_temp.remove(224, 164) || ' ' || pg_temp.snaps(164), 'saved resigned Detachment Commander pgTAP last rate | resigned Supervisor -', 'every post is saved before the removal');
+select is(pg_temp.remove(225, 164) || ' ' || (select count(*) from public.supervisor_exit_snapshots where employee_id = pg_temp.u(164)), 'saved 2', 'what is saved stays as it is');
+select is(pg_temp.snaps(108), '', 'removing someone who has not left saves no last post');
 -- catches: a resignation leaving the person in position, or being rolled back by the history
 select lives_ok(format('update public.employees set status = ''resigned'' where id = %L', pg_temp.u(111)), 'a resignation commits');
 set constraints public.zz_supervisor_position_history immediate;
@@ -233,6 +272,17 @@ select is(pg_temp.save(1, 217, 117, '{"position":"Supervisor"}', '{"position":"D
 select is(pg_temp.save(1, 217, 117, '{"position":"Supervisor"}', '{"position":"Janitor","reason":"x"}'), 'invalid_position', 'only the listed positions');
 select is(pg_temp.save(1, 217, 117, '{"supervisor_since":null}', jsonb_build_object('supervisor_since', pg_temp.d(3000))), 'before_joining', '"Supervisor since" cannot be before joining');
 select is(pg_temp.save(1, 222, 122, '{"shift":null}', '{"shift":"DS"}'), 'departed', 'someone who left cannot be edited');
+-- catches: a dialog opened before a demotion putting a guard back on the list, or the support roles being locked out
+select is(pg_temp.save(1, 223, 161, '{"assigned":false}', '{"position":"Supervisor"}') || ' ' || (select count(*) from public.detachment_supervisors where employee_id = pg_temp.u(161)),
+          'not_assignable 0', 'someone who cannot be a supervisor is not added');
+select is(pg_temp.save(1, 223, 162, '{"assigned":false}', '{"position":"Safety Marshal"}'), 'saved', 'a support role is added by job title');
+select is(pg_temp.save(1, 223, 163, '{"shift":null}', '{"shift":"DS"}'), 'saved', 'someone already listed can still be edited');
+-- catches: a removal that says nothing about what was on screen deleting another editor's change
+create function pg_temp.remove_with(p_site int, p_emp int, p_exp jsonb) returns text language sql as $$
+  select pg_temp.run(1, format('select public.remove_supervisor_assignment(%L, %L, %L, %L) ->> ''result''', pg_temp.u(p_site), pg_temp.u(p_emp), p_exp, 'pgTAP removal')) $$;
+select is(pg_temp.remove_with(217, 118, '{}') || ' ' || pg_temp.remove_with(217, 118, '{"assigned":false}') || ' '
+          || (select count(*) from public.detachment_supervisors where detachment_id = pg_temp.u(217) and employee_id = pg_temp.u(118)),
+          'SQLSTATE 22023 SQLSTATE 22023 1', 'a removal must say which position was on screen');
 select is(pg_temp.save(1, 217, 117, '{"position":"Supervisor"}', '{"position":"Detachment Commander","reason":"x"}',
             jsonb_build_array(jsonb_build_object('detachment_id', pg_temp.u(219), 'position', 'Supervisor', 'position_since', pg_temp.d(50)))), 'not_assigned', 'a ticked site the person is not on');
 -- catches: a stale screen overwriting someone else's change (the edited site, a ticked site, "Supervisor since")
@@ -256,9 +306,24 @@ set constraints public.zz_supervisor_position_history deferred;
 -- ===== allowance ======================================================================================================================================================
 -- catches: "Paste many" wiping a count or standard override that was set a moment before
 select is(pg_temp.run(1, format('select public.save_supervisor_amounts(%L, %L)::text', pg_temp.u(219),
-            jsonb_build_array(jsonb_build_object('employee_id', pg_temp.u(119), 'client_subsidized', 'pgTAP after', 'agency_subsidized', null)))), '{"result": "saved", "changed": 1}', 'amounts save');
+            jsonb_build_array(jsonb_build_object('employee_id', pg_temp.u(119), 'client_subsidized', 'pgTAP after', 'agency_subsidized', null,
+              'expected_client_subsidized', 'pgTAP before', 'expected_agency_subsidized', null)))), '{"result": "saved", "changed": 1}', 'amounts save');
 select is((select client_subsidized || '/' || count_override from public.detachment_supervisor_allowance where employee_id = pg_temp.u(119) and effective_to is null), 'pgTAP after/2',
           'the override kept');
+create function pg_temp.amt(p_emp int, p_amount text, p_seen text) returns jsonb language sql as $$
+  select jsonb_build_object('employee_id', pg_temp.u(p_emp), 'client_subsidized', p_amount, 'agency_subsidized', null, 'expected_client_subsidized', p_seen, 'expected_agency_subsidized', '') $$;
+create function pg_temp.amounts(p_rows jsonb) returns text language sql as $$
+  select pg_temp.run(1, format('select public.save_supervisor_amounts(%L, %L) ->> ''result''', pg_temp.u(219), p_rows)) $$;
+create function pg_temp.rates() returns text language sql as $$
+  select string_agg(right(employee_id::text, 3) || ' ' || client_subsidized, ', ' order by employee_id) from public.detachment_supervisor_allowance
+   where detachment_id = pg_temp.u(219) and effective_to is null $$;
+-- catches: a batch prepared from old amounts overwriting a newer one, or the rows before the old one staying written
+select is(pg_temp.amounts(jsonb_build_array(pg_temp.amt(119, 'pgTAP third', 'pgTAP after') - 'expected_client_subsidized')), 'SQLSTATE 22023', 'every row says which amounts were on screen');
+select is(pg_temp.amounts(jsonb_build_array(pg_temp.amt(119, 'pgTAP third', 'pgTAP after'), pg_temp.amt(165, 'pgTAP third', 'pgTAP never seen'))) || ' ' || pg_temp.rates(),
+          'stale 119 pgTAP after', 'one old amount refuses the whole batch');
+-- catches: an amount written for someone who was taken off the site, and inherited when they come back
+select is(pg_temp.amounts(jsonb_build_array(pg_temp.amt(119, 'pgTAP third', 'pgTAP after'), pg_temp.amt(166, 'pgTAP third', null))) || ' ' || pg_temp.rates(),
+          'stale 119 pgTAP after', 'someone no longer on the site refuses the whole batch');
 -- catches: a save that fails at the allowance leaving the position, shift and history half written
 create function pg_temp.boom() returns trigger language plpgsql as $$ begin raise exception 'pgTAP allowance failure'; end $$;
 create trigger zzz_pgtap_boom before insert on public.detachment_supervisor_allowance for each row execute function pg_temp.boom();
@@ -291,6 +356,30 @@ select is(pg_temp.correct((select sup from pid), pg_temp.d(50), null, pg_temp.d(
 select is(pg_temp.hist(121, 221), 'ADC 200>50, SUP 50>now', 'refused corrections write nothing');
 select is(pg_temp.correct((select sup from pid), pg_temp.d(50), null, pg_temp.d(60), null), 'saved', 'a start moves');
 select is(pg_temp.hist(121, 221), 'ADC 200>60, SUP 60>now', 'the shared boundary moves both periods');
+
+-- the periods of one person at deleted sites as "<site letter> <started days ago>><ended days ago>"
+create function pg_temp.gone(p_emp int) returns text language sql as $$
+  select string_agg(right(detachment_name, 1) || ' ' || (pg_temp.d(0) - started_on) || '>' || (pg_temp.d(0) - ended_on), ', ' order by detachment_name, started_on)
+    from public.supervisor_position_history where employee_id = pg_temp.u(p_emp) and detachment_id is null $$;
+create function pg_temp.gid(p_emp int, p_site text, p_start int) returns bigint language sql as $$
+  select id from public.supervisor_position_history where employee_id = pg_temp.u(p_emp) and detachment_name = 'pgTAP gone ' || p_site and started_on = pg_temp.d(p_start) $$;
+-- catches: a date correction at one deleted site moving or removing the periods of another
+select is(pg_temp.correct(pg_temp.gid(126, 'B', 50), pg_temp.d(50), pg_temp.d(20), pg_temp.d(60), pg_temp.d(15)) || ' ' || pg_temp.gone(126),
+          'saved A 100>50, B 60>15, C 20>10', 'the neighbouring periods of other deleted sites stay');
+select is(pg_temp.correct(pg_temp.gid(127, 'A', 100), pg_temp.d(100), pg_temp.d(50), pg_temp.d(110), pg_temp.d(50)) || ' ' || pg_temp.gone(127),
+          'saved A 110>30, B 50>40', 'periods are joined within one deleted site only');
+
+create function pg_temp.evidence(p_emp int, p_start int, p_end int, p_new_start int, p_new_end int) returns text language sql as $$
+  select pg_temp.run(6, format('select public.correct_position_periods(%L) -> 0 ->> ''result''', jsonb_build_array(jsonb_build_object(
+    'id', (select id from public.supervisor_position_history where employee_id = pg_temp.u(p_emp) and started_on = pg_temp.d(p_start)),
+    'expected', jsonb_build_object('started_on', pg_temp.d(p_start), 'ended_on', pg_temp.d(p_end)),
+    'started_on', pg_temp.d(p_new_start), 'ended_on', pg_temp.d(p_new_end), 'evidence_order_id', pg_temp.u(902))))) $$;
+create function pg_temp.kept(p_emp int) returns text language sql as $$
+  select string_agg((pg_temp.d(0) - started_on) || '>' || (pg_temp.d(0) - ended_on) || ' ' || coalesce(right(evidence_order_id::text, 3), '-'), ', ')
+    from public.supervisor_position_history where employee_id = pg_temp.u(p_emp) $$;
+-- catches: the evidence picked in a correction that joins two periods being dropped while the answer says saved
+select is(pg_temp.evidence(128, 300, 200, 300, 100) || ' ' || pg_temp.kept(128), 'saved 300>50 902', 'the joined period keeps the evidence (the earlier one corrected)');
+select is(pg_temp.evidence(129, 100, 50, 200, 50) || ' ' || pg_temp.kept(129), 'saved 300>50 902', 'the joined period keeps the evidence (the later one corrected)');
 
 create function pg_temp.addp(p_from date, p_to date, p_position text default 'CCTV') returns text language sql as $$
   select pg_temp.run(6, format('select public.add_position_period(%L, %L, %L, %L, %L, %L, %L) ->> ''result''', pg_temp.u(121), pg_temp.u(221), p_position, p_from, p_to, 'pgTAP paper', 'paper')) $$;
@@ -383,6 +472,18 @@ select is(pg_temp.run(2, 'with x as (update public.detachment_supervisors set sh
           || pg_temp.run(1, 'with x as (delete from public.promotion_order_signatories returning 1) select count(*)::text from x'), '0 0 0 0', 'no update or delete either');
 select is(pg_temp.run(1, pg_temp.ins('roster')) || ' ' || pg_temp.run(1, pg_temp.ins('allowance')) || ' ' || pg_temp.run(7, pg_temp.ins('signatories')), '1 1 1',
           'a Clients editor writes the roster and allowances, a super admin the signatories');
+
+-- ===== "Supervisor since" and the rest of the profile ==================================================================================================================
+create function pg_temp.prof(p_user int, p_op text, p_emp int) returns text language sql as $$
+  select pg_temp.run(p_user, format('with x as (%s returning 1) select count(*)::text from x', case p_op
+    when 'insert' then format('insert into public.supervisor_profiles (employee_id) values (%L)', pg_temp.u(p_emp))
+    when 'update' then format('update public.supervisor_profiles set start_date = %L where employee_id = %L', pg_temp.d(5), pg_temp.u(p_emp))
+    else format('delete from public.supervisor_profiles where employee_id = %L', pg_temp.u(p_emp)) end)) $$;
+-- catches: the profile table asking for less than the screens that edit it, or an editor of either section losing the write
+select is(pg_temp.prof(2, 'insert', 151), 'SQLSTATE 42501', 'view of the sections only: no insert');
+select is(pg_temp.prof(1, 'insert', 151) || ' ' || pg_temp.prof(2, 'update', 151) || ' ' || pg_temp.prof(2, 'delete', 151), '1 0 0', 'view of the sections only: no update, no delete');
+select is(pg_temp.prof(1, 'update', 151) || ' ' || pg_temp.prof(1, 'delete', 151), '1 1', 'Clients edit alone writes the profile');
+select is(pg_temp.prof(6, 'insert', 152) || ' ' || pg_temp.prof(6, 'update', 152) || ' ' || pg_temp.prof(6, 'delete', 152), '1 1 1', 'HR edit alone writes the profile');
 
 select * from finish();
 rollback;

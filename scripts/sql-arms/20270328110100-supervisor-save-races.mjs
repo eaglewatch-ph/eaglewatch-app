@@ -287,7 +287,7 @@ SELECT fx.finish('file');
 ${must(`fx.reply('file') ->> 'status' = 'committed' AND fx.reply('save') ->> 'result' = 'saved' AND ${batchSaved}`, 'circle: the filing must commit and the save and the batch must both save')}
 ${assert('fx.status(2) = \'resigned\' AND fx.roster(2) = 0 AND fx.open_periods(2) = 0', 'circle: the resignation must have cleared the roster')}`
 const checkCircleAmounts = circle(
-  `format('SELECT public.save_supervisor_amounts(%L, %L::jsonb)::text', '${D1}', (SELECT jsonb_agg(jsonb_build_object('employee_id', fx.e(n), 'client_subsidized', '100', 'agency_subsidized', '50') ORDER BY n) FROM generate_series(1, 2) n))`,
+  `format('SELECT public.save_supervisor_amounts(%L, %L::jsonb)::text', '${D1}', (SELECT jsonb_agg(jsonb_build_object('employee_id', fx.e(n), 'client_subsidized', '100', 'agency_subsidized', '50', 'expected_client_subsidized', NULL, 'expected_agency_subsidized', NULL) ORDER BY n) FROM generate_series(1, 2) n))`,
   `fx.save_sql(1, '${D1}', '{"shift": "DS"}', '{"shift": "NS"}')`,
   `fx.reply('parked') ->> 'result' = 'saved' AND fx.reply('parked') ->> 'changed' = '2'`)
 // X has a date on file (the batch writes it again, which holds the profile row), Y has none (the batch inserts: that needs Y's row)

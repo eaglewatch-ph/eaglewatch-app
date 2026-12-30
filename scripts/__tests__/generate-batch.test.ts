@@ -656,6 +656,13 @@ describe('b2 stage dumps are consistent', () => {
     'changed public.clients.clients: admin_insert',
     'changed public.clients.clients: admin_update',
   ]
+  const CLIENTS_EDIT_CHANGES = [
+    // 20270328110200_supervisor_write_policies.sql: the admin-tier arm also requires (SELECT can_edit_admin_section('clients'))
+    'changed public.detachment_supervisor_allowance.dsa: admin write',
+    'changed public.detachment_supervisors.detachment_supervisors: admin_delete',
+    'changed public.detachment_supervisors.detachment_supervisors: admin_insert',
+    'changed public.detachment_supervisors.detachment_supervisors: admin_update',
+  ]
   // Policies a LATER migration ADDED on B2's tables (restrictive back-to-duty gates), each pinned to the cmd it creates below.
   // 20270115100300_gm_one_open_rbtd_per_guard.sql (#2609 PR 3a)
   const LATER_ADDED_POLICIES = [
@@ -672,7 +679,7 @@ describe('b2 stage dumps are consistent', () => {
   const LATER_ADDED = LATER_ADDED_POLICIES.map((p) => `only in second: public.guard_movement_reports.${p.name}`)
   // 20270131100000_gmta_session_insert_lockdown.sql (#3148): the session INSERT policy is dropped
   const LATER_REMOVED = ['only in first: public.guard_movement_transition_audit.gmta_admin_supervisor_insert']
-  const LATER_CHANGES = [...ACTIVE_WRAP_CHANGES, ...LINKED_READ_CHANGES, ...EDIT_RIGHT_CHANGES, ...LATER_ADDED, ...LATER_REMOVED].sort()
+  const LATER_CHANGES = [...ACTIVE_WRAP_CHANGES, ...LINKED_READ_CHANGES, ...EDIT_RIGHT_CHANGES, ...CLIENTS_EDIT_CHANGES, ...LATER_ADDED, ...LATER_REMOVED].sort()
   it('stage-a equals the committed policy snapshot on the 35 tables (the snapshot is the after-B2 replay), apart from the listed later changes', () => {
     const snap = JSON.parse(readFileSync('docs/rls/policies.snapshot.json', 'utf8'))
     expect(snap.policies.filter((p: { table: string }) => tables.includes(p.table))).toHaveLength(stageA.policies.filter((p: { table: string }) => tables.includes(p.table)).length + LATER_ADDED.length - LATER_REMOVED.length)
@@ -725,6 +732,21 @@ describe('b2 stage dumps are consistent', () => {
       expect({ cmd: s.cmd, permissive: s.permissive, roles: s.roles }).toEqual({ cmd: a.cmd, permissive: a.permissive, roles: a.roles })
       expect(s.using).toBe(addEditRight(a.using))
       expect(s.check).toBe(addEditRight(a.check))
+    }
+    // and each Clients-edit change is EXACTLY the stage-a text with the Clients edit arm added after the admin-tier arm
+    const clientsArm = `${adminArm} AND ( SELECT can_edit_admin_section('clients'::text) AS can_edit_admin_section)`
+    const addClientsEdit = (e: string | null) => {
+      if (e === null) return null
+      expect(e.split(adminArm)).toHaveLength(2) // exactly one admin-tier arm in the stage-a text
+      return e.replace(adminArm, clientsArm)
+    }
+    for (const id of CLIENTS_EDIT_CHANGES) {
+      const [, table, name] = parse(id)
+      const pick = (rows: Pol[]) => rows.find((x) => x.table === table && x.name === name)!
+      const a = pick(stageA.policies), s = pick(snap.policies)
+      expect({ cmd: s.cmd, permissive: s.permissive, roles: s.roles }).toEqual({ cmd: a.cmd, permissive: a.permissive, roles: a.roles })
+      expect(s.using).toBe(addClientsEdit(a.using))
+      expect(s.check).toBe(addClientsEdit(a.check))
     }
     // not vacuous: a one-policy edit to the snapshot is seen
     const edited = JSON.parse(JSON.stringify(snap))

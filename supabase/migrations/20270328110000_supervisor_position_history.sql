@@ -292,6 +292,7 @@ BEGIN
       FROM public.supervisor_position_history y
      WHERE y.employee_id = a.employee_id AND y.detachment_id IS NOT DISTINCT FROM a.detachment_id AND y.id <> a.id
        AND y.started_on = a.ended_on AND y.position = a.position AND NOT y.merged_away
+       AND (a.detachment_id IS NOT NULL OR y.detachment_name = a.detachment_name)
      ORDER BY y.id LIMIT 1;
     DELETE FROM public.supervisor_position_history x WHERE x.id = a.id;
     UPDATE public.supervisor_position_history y
@@ -311,6 +312,7 @@ REVOKE ALL ON FUNCTION public.supervisor_periods_normalize(uuid, uuid) FROM PUBL
 
 -- A correction of one period's dates. A boundary shared with the neighbouring period moves both. false = the move would turn a neighbour inside out (the caller
 -- rolls back). The caller has checked that an open period stays open and runs supervisor_periods_ok afterwards.
+-- For a deleted site (NULL key) a neighbour is one with the same stored site name.
 CREATE OR REPLACE FUNCTION public.supervisor_period_correct(p_id bigint, p_started_on date, p_ended_on date)
 RETURNS boolean
 LANGUAGE plpgsql
@@ -327,15 +329,18 @@ BEGIN
   IF r.started_on IS NOT NULL AND p_started_on IS NOT NULL AND p_started_on <> r.started_on THEN
     IF EXISTS (SELECT 1 FROM public.supervisor_position_history n
                 WHERE n.employee_id = r.employee_id AND n.detachment_id IS NOT DISTINCT FROM r.detachment_id AND n.id <> r.id
+                  AND (r.detachment_id IS NOT NULL OR n.detachment_name = r.detachment_name)
                   AND n.ended_on = r.started_on AND NOT n.merged_away AND n.started_on > p_started_on) THEN
       RETURN false;
     END IF;
     DELETE FROM public.supervisor_position_history n
      WHERE n.employee_id = r.employee_id AND n.detachment_id IS NOT DISTINCT FROM r.detachment_id AND n.id <> r.id
+       AND (r.detachment_id IS NOT NULL OR n.detachment_name = r.detachment_name)
        AND n.ended_on = r.started_on AND NOT n.merged_away AND n.started_on = p_started_on;
     UPDATE public.supervisor_position_history n
        SET ended_on = p_started_on, corrected_by = auth.uid(), corrected_at = now()
      WHERE n.employee_id = r.employee_id AND n.detachment_id IS NOT DISTINCT FROM r.detachment_id AND n.id <> r.id
+       AND (r.detachment_id IS NOT NULL OR n.detachment_name = r.detachment_name)
        AND n.ended_on = r.started_on AND NOT n.merged_away;
   END IF;
 
@@ -343,15 +348,18 @@ BEGIN
   IF r.ended_on IS NOT NULL AND p_ended_on IS NOT NULL AND p_ended_on <> r.ended_on THEN
     IF EXISTS (SELECT 1 FROM public.supervisor_position_history n
                 WHERE n.employee_id = r.employee_id AND n.detachment_id IS NOT DISTINCT FROM r.detachment_id AND n.id <> r.id
+                  AND (r.detachment_id IS NOT NULL OR n.detachment_name = r.detachment_name)
                   AND n.started_on = r.ended_on AND NOT r.merged_away AND n.ended_on < p_ended_on) THEN
       RETURN false;
     END IF;
     DELETE FROM public.supervisor_position_history n
      WHERE n.employee_id = r.employee_id AND n.detachment_id IS NOT DISTINCT FROM r.detachment_id AND n.id <> r.id
+       AND (r.detachment_id IS NOT NULL OR n.detachment_name = r.detachment_name)
        AND n.started_on = r.ended_on AND NOT r.merged_away AND n.ended_on = p_ended_on;
     UPDATE public.supervisor_position_history n
        SET started_on = p_ended_on, corrected_by = auth.uid(), corrected_at = now()
      WHERE n.employee_id = r.employee_id AND n.detachment_id IS NOT DISTINCT FROM r.detachment_id AND n.id <> r.id
+       AND (r.detachment_id IS NOT NULL OR n.detachment_name = r.detachment_name)
        AND n.started_on = r.ended_on AND NOT r.merged_away;
   END IF;
 

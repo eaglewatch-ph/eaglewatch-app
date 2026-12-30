@@ -47,7 +47,9 @@ $patch$;
 --        standard_override. A key that is not sent is not touched.
 -- p_also: [{"detachment_id", "position", "position_since"}], the person's other sites the user ticked, with the values the user saw there; only position and
 --        position_since are copied to them.
--- result: saved | stale | departed | not_assigned | invalid_position | sa_taken | reason_needed | future | before_joining | before_previous | overlap | busy
+-- An emptied position_since on a position that stays clears the start date. Only someone who can be a supervisor is added.
+-- result: saved | stale | departed | not_assignable | not_assigned | invalid_position | sa_taken | reason_needed | future | before_joining | before_previous |
+--         overlap | busy (also: the locks were given only after Manila midnight)
 CREATE OR REPLACE FUNCTION public.save_supervisor_assignment(p_detachment_id uuid, p_employee_id uuid, p_expected jsonb, p_new jsonb, p_also jsonb)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -65,9 +67,11 @@ DECLARE
   v_reason   text := nullif(btrim(p_new ->> 'reason'), '');
   v_type     text;
   v_status   text;
+  v_title    text;
   v_joined   date;
   v_since    date;
   v_newsince date;
+  v_clear    boolean;
   v_sites    uuid[];
   v_site     uuid;
   v_on       boolean;
@@ -116,11 +120,10 @@ BEGIN
   BEGIN
     PERFORM pg_advisory_xact_lock(hashtext('store_group_renumber'));
     DELETE FROM public.detachment_supervisors WHERE false;   -- the table's statement locks, the territory lock among them
-    v_today := (clock_timestamp() AT TIME ZONE 'Asia/Manila')::date;
 
     PERFORM 1 FROM public.employees e WHERE e.id = p_employee_id FOR KEY SHARE NOWAIT;
     IF NOT FOUND THEN RETURN jsonb_build_object('result', 'stale'); END IF;
-    SELECT e.employee_type, e.status, e.start_date INTO v_type, v_status, v_joined FROM public.employees e WHERE e.id = p_employee_id;
+    SELECT e.employee_type, e.status, e.start_date, e.position INTO v_type, v_status, v_joined, v_title FROM public.employees e WHERE e.id = p_employee_id;
 
     SELECT array_agg(s ORDER BY s) INTO v_sites
       FROM (SELECT p_detachment_id AS s UNION ALL SELECT (e ->> 'detachment_id')::uuid FROM jsonb_array_elements(v_also) e) x;
@@ -140,6 +143,9 @@ BEGIN
     FOREACH v_site IN ARRAY v_sites LOOP
       PERFORM pg_advisory_xact_lock(hashtextextended('supervisor_allowance:' || v_site::text || ':' || p_employee_id::text, 0));
     END LOOP;
+    -- the day of every date below. apply_supervisor_allowance dates by now(), so a save that waited past Manila midnight writes nothing and is sent again.
+    v_today := (clock_timestamp() AT TIME ZONE 'Asia/Manila')::date;
+    IF v_today <> (now() AT TIME ZONE 'Asia/Manila')::date THEN RETURN jsonb_build_object('result', 'busy'); END IF;
 
     -- read again under the locks and compare with what the user saw, before the first write
     SELECT sp.start_date INTO v_since FROM public.supervisor_profiles sp WHERE sp.employee_id = p_employee_id;
@@ -172,6 +178,10 @@ BEGIN
 
     -- refusals
     IF public.is_permanent_out_status(v_status) THEN RETURN jsonb_build_object('result', 'departed'); END IF;
+    -- who can be added, as lib/detachments/assignable-employees.ts: a supervisor or SA by type, or a support role by job title. Someone listed stays editable.
+    IF v_add AND NOT (coalesce(v_type IN ('supervisor', 'sa'), false) OR coalesce(v_title IN ('Safety Marshal', 'CCTV'), false)) THEN
+      RETURN jsonb_build_object('result', 'not_assignable');
+    END IF;
     IF p_new ? 'position' AND nullif(p_new ->> 'position', '') <> ALL (c_positions) THEN RETURN jsonb_build_object('result', 'invalid_position'); END IF;
 
     v_possince := (nullif(p_new ->> 'position_since', ''))::date;
@@ -197,6 +207,10 @@ BEGIN
 
     -- writes. The history moves BEFORE the roster row, so the roster trigger finds nothing left to do whenever it runs.
     v_gapless := EXISTS (SELECT 1 FROM public.clients WHERE gapless_store_groups);
+    -- an emptied "in this position since" while the edited site keeps its position. With a position change, no date means today.
+    v_clear := p_new ? 'position_since' AND v_possince IS NULL AND EXISTS (
+      SELECT 1 FROM public.detachment_supervisors ds WHERE ds.detachment_id = p_detachment_id AND ds.employee_id = p_employee_id
+         AND (NOT p_new ? 'position' OR nullif(ds.position, '') IS NOT DISTINCT FROM nullif(p_new ->> 'position', '')));
     FOREACH v_site IN ARRAY v_sites LOOP
       SELECT * INTO v_cur FROM public.detachment_supervisors ds WHERE ds.detachment_id = v_site AND ds.employee_id = p_employee_id;
       v_on := FOUND;
@@ -210,9 +224,11 @@ BEGIN
 
       IF NOT v_on OR v_target IS DISTINCT FROM nullif(v_cur.position, '') THEN
         PERFORM public.supervisor_history_move(p_employee_id, v_site, v_target, coalesce(v_possince, v_today), v_reason, NULL);
-      ELSIF v_possince IS NOT NULL AND v_target IS NOT NULL THEN
+      ELSIF v_target IS NOT NULL AND (v_possince IS NOT NULL OR v_clear) THEN
         IF v_open.id IS NULL THEN
-          PERFORM public.supervisor_history_move(p_employee_id, v_site, v_target, v_possince, v_reason, NULL);
+          IF v_possince IS NOT NULL THEN
+            PERFORM public.supervisor_history_move(p_employee_id, v_site, v_target, v_possince, v_reason, NULL);
+          END IF;
         ELSIF v_open.started_on IS DISTINCT FROM v_possince THEN
           -- same position, another date: a correction of the open period
           IF NOT public.supervisor_period_correct(v_open.id, v_possince, NULL) THEN
@@ -270,7 +286,8 @@ REVOKE ALL ON FUNCTION public.save_supervisor_assignment(uuid, uuid, jsonb, json
 GRANT EXECUTE ON FUNCTION public.save_supervisor_assignment(uuid, uuid, jsonb, jsonb, jsonb) TO authenticated;
 
 -- ---- 2. one person: remove -----------------------------------------------------------------------------------------------------------------------------------
--- Allowance rows stay, as before. result: saved | stale | reason_needed | busy
+-- p_expected: what the user saw, "position" at least; every key sent is compared. Allowance rows stay, as before. For someone who left permanently and has no
+-- saved last post, every assignment is saved first. result: saved | stale | reason_needed | busy
 CREATE OR REPLACE FUNCTION public.remove_supervisor_assignment(p_detachment_id uuid, p_employee_id uuid, p_expected jsonb, p_reason text)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -286,11 +303,12 @@ DECLARE
   v_allow public.detachment_supervisor_allowance%ROWTYPE;
   v_now   jsonb;
   v_key   text;
+  v_exited_at timestamptz;
 BEGIN
   IF NOT coalesce(public.can_edit_admin_section('clients'), false) THEN
     RAISE EXCEPTION 'Not authorized to change supervisor assignments' USING ERRCODE = '42501';
   END IF;
-  IF p_detachment_id IS NULL OR p_employee_id IS NULL OR jsonb_typeof(p_expected) IS DISTINCT FROM 'object' THEN
+  IF p_detachment_id IS NULL OR p_employee_id IS NULL OR jsonb_typeof(p_expected) IS DISTINCT FROM 'object' OR NOT (p_expected ? 'position') THEN
     RAISE EXCEPTION 'remove_supervisor_assignment: invalid input' USING ERRCODE = '22023';
   END IF;
   IF nullif(btrim(p_reason), '') IS NULL THEN RETURN jsonb_build_object('result', 'reason_needed'); END IF;
@@ -319,6 +337,26 @@ BEGIN
       IF nullif(p_expected ->> v_key, '') IS DISTINCT FROM nullif(v_now ->> v_key, '') THEN RETURN jsonb_build_object('result', 'stale'); END IF;
     END LOOP;
 
+    -- SAVE BEFORE DELETE, under the rule of clear_permanent_out_assignments(): someone permanently out with no saved row gets every assignment they hold
+    -- saved, with the allowance rate of the day they left; someone with any saved row gets nothing new.
+    v_exited_at := clock_timestamp();
+    INSERT INTO public.supervisor_exit_snapshots
+      (employee_id, exited_at, exit_status, detachment_id, detachment_name, position, shift, client_subsidized, agency_subsidized, allowance_effective_from)
+    SELECT e.id, v_exited_at, e.status, g.detachment_id, d.name, g.position, g.shift, a.client_subsidized, a.agency_subsidized, a.effective_from
+      FROM public.employees e
+      JOIN public.detachment_supervisors g ON g.employee_id = e.id
+      LEFT JOIN public.detachments d ON d.id = g.detachment_id
+      CROSS JOIN LATERAL (SELECT public.supervisor_change_day(e.id, v_today) AS day) out_on
+      LEFT JOIN LATERAL (
+        SELECT x.client_subsidized, x.agency_subsidized, x.effective_from
+          FROM public.detachment_supervisor_allowance x
+         WHERE x.detachment_id = g.detachment_id AND x.employee_id = e.id AND x.effective_from <= out_on.day AND (x.effective_to IS NULL OR x.effective_to >= out_on.day)
+         ORDER BY x.effective_from DESC, x.updated_at DESC NULLS LAST, x.id DESC
+         LIMIT 1
+      ) a ON true
+     WHERE e.id = p_employee_id AND public.is_permanent_out_status(e.status)
+       AND NOT EXISTS (SELECT 1 FROM public.supervisor_exit_snapshots s WHERE s.employee_id = e.id);
+
     -- the day the person left, for someone who is permanently out
     PERFORM public.supervisor_history_move(p_employee_id, p_detachment_id, NULL, least(public.supervisor_change_day(p_employee_id, v_today), v_today), NULL, btrim(p_reason));
     DELETE FROM public.detachment_supervisors WHERE id = v_cur.id;
@@ -332,8 +370,9 @@ REVOKE ALL ON FUNCTION public.remove_supervisor_assignment(uuid, uuid, jsonb, te
 GRANT EXECUTE ON FUNCTION public.remove_supervisor_assignment(uuid, uuid, jsonb, text) TO authenticated;
 
 -- ---- 3. Paste many / Copy: the two amounts, all or nothing ----------------------------------------------------------------------------------------------------
--- p_rows: [{"employee_id", "client_subsidized", "agency_subsidized"}]. The overrides in force today are read under the person's lock and kept as they are, so an
--- override changed a moment before is kept. result: saved (with "changed") | stale | busy
+-- p_rows: [{"employee_id", "client_subsidized", "agency_subsidized", "expected_client_subsidized", "expected_agency_subsidized"}]; expected_* are the amounts
+-- the user saw (null or "" = none). A person no longer on the site, or amounts that differ from those seen, make the whole batch stale. The overrides in force
+-- today are read under the person's lock and kept as they are, so an override changed a moment before is kept. result: saved (with "changed") | stale | busy
 CREATE OR REPLACE FUNCTION public.save_supervisor_amounts(p_detachment_id uuid, p_rows jsonb)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -354,7 +393,8 @@ BEGIN
   END IF;
   IF p_detachment_id IS NULL OR jsonb_typeof(p_rows) IS DISTINCT FROM 'array'
      OR EXISTS (SELECT 1 FROM jsonb_array_elements(p_rows) e
-                 WHERE jsonb_typeof(e) <> 'object' OR e ->> 'employee_id' IS NULL OR NOT (e ? 'client_subsidized' AND e ? 'agency_subsidized'))
+                 WHERE jsonb_typeof(e) <> 'object' OR e ->> 'employee_id' IS NULL
+                    OR NOT (e ? 'client_subsidized' AND e ? 'agency_subsidized' AND e ? 'expected_client_subsidized' AND e ? 'expected_agency_subsidized'))
      OR (SELECT count(*) <> count(DISTINCT (e ->> 'employee_id')::uuid) FROM jsonb_array_elements(p_rows) e) THEN
     RAISE EXCEPTION 'save_supervisor_amounts: invalid input' USING ERRCODE = '22023';
   END IF;
@@ -367,14 +407,26 @@ BEGIN
     END LOOP;
     PERFORM 1 FROM public.detachments d WHERE d.id = p_detachment_id FOR KEY SHARE NOWAIT;
     IF NOT FOUND THEN RETURN jsonb_build_object('result', 'stale'); END IF;
-    v_today := (clock_timestamp() AT TIME ZONE 'Asia/Manila')::date;
-
-    FOR r IN SELECT (e ->> 'employee_id')::uuid AS id, nullif(e ->> 'client_subsidized', '') AS client, nullif(e ->> 'agency_subsidized', '') AS agency
-               FROM jsonb_array_elements(p_rows) e ORDER BY 1 LOOP
+    FOR r IN SELECT (e ->> 'employee_id')::uuid AS id FROM jsonb_array_elements(p_rows) e ORDER BY 1 LOOP
       PERFORM pg_advisory_xact_lock(hashtextextended('supervisor_allowance:' || p_detachment_id::text || ':' || r.id::text, 0));
+    END LOOP;
+    -- as in the one-person save: apply_supervisor_allowance dates by now()
+    v_today := (clock_timestamp() AT TIME ZONE 'Asia/Manila')::date;
+    IF v_today <> (now() AT TIME ZONE 'Asia/Manila')::date THEN RETURN jsonb_build_object('result', 'busy'); END IF;
+
+    -- a refusal at any row raises, so the rows before it are undone too
+    FOR r IN SELECT (e ->> 'employee_id')::uuid AS id, nullif(e ->> 'client_subsidized', '') AS client, nullif(e ->> 'agency_subsidized', '') AS agency,
+                    nullif(e ->> 'expected_client_subsidized', '') AS seen_client, nullif(e ->> 'expected_agency_subsidized', '') AS seen_agency
+               FROM jsonb_array_elements(p_rows) e ORDER BY 1 LOOP
+      IF NOT EXISTS (SELECT 1 FROM public.detachment_supervisors ds WHERE ds.detachment_id = p_detachment_id AND ds.employee_id = r.id) THEN
+        RAISE EXCEPTION USING ERRCODE = 'EWH01', MESSAGE = 'stale';
+      END IF;
       SELECT * INTO v_allow FROM public.detachment_supervisor_allowance a
        WHERE a.detachment_id = p_detachment_id AND a.employee_id = r.id AND a.effective_from <= v_today AND (a.effective_to IS NULL OR a.effective_to >= v_today)
        ORDER BY a.effective_from DESC, a.updated_at DESC NULLS LAST, a.id DESC LIMIT 1;
+      IF (r.seen_client, r.seen_agency) IS DISTINCT FROM (nullif(v_allow.client_subsidized, ''), nullif(v_allow.agency_subsidized, '')) THEN
+        RAISE EXCEPTION USING ERRCODE = 'EWH01', MESSAGE = 'stale';
+      END IF;
       v_client := r.client;
       v_agency := r.agency;
       IF (v_client, v_agency) IS DISTINCT FROM (v_allow.client_subsidized, v_allow.agency_subsidized) THEN
@@ -385,6 +437,7 @@ BEGIN
     RETURN jsonb_build_object('result', 'saved', 'changed', v_changed);
   EXCEPTION
     WHEN lock_not_available OR deadlock_detected THEN RETURN jsonb_build_object('result', 'busy');
+    WHEN SQLSTATE 'EWH01' THEN RETURN jsonb_build_object('result', SQLERRM);
   END;
 END
 $fn$;
@@ -529,9 +582,15 @@ BEGIN
           IF NOT public.supervisor_periods_ok(h.employee_id, h.detachment_id, v_before) THEN
             RAISE EXCEPTION USING ERRCODE = 'EWH01', MESSAGE = 'overlap';
           END IF;
-          IF r.doc ? 'evidence_order_id' THEN
+          IF r.doc ? 'evidence_order_id' AND NOT coalesce(v_start = v_end, false) THEN
+            -- onto the row that holds the corrected days now: the correction may have joined this period into another of the same position
             UPDATE public.supervisor_position_history x SET evidence_order_id = (nullif(r.doc ->> 'evidence_order_id', ''))::uuid, corrected_by = auth.uid(), corrected_at = now()
-             WHERE x.id = h.id;
+             WHERE x.id = (SELECT n.id FROM public.supervisor_position_history n
+                            WHERE n.id = h.id
+                               OR (n.employee_id = h.employee_id AND n.detachment_id IS NOT DISTINCT FROM h.detachment_id
+                                   AND (h.detachment_id IS NOT NULL OR n.detachment_name = h.detachment_name) AND n.position = h.position AND NOT n.merged_away
+                                   AND (n.started_on IS NULL OR n.started_on <= v_start) AND (n.ended_on IS NULL OR n.ended_on >= v_end))
+                            ORDER BY (n.id = h.id) DESC, n.corrected_at DESC NULLS LAST, n.id LIMIT 1);
           END IF;
           v_result := 'saved';
         EXCEPTION WHEN SQLSTATE 'EWH01' THEN

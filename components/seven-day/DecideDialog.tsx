@@ -33,7 +33,7 @@ const VERB: Record<DecideOutcome, { title: string; button: string; busy: string;
   reopen: { title: 'Reopen', button: 'Reopen', busy: 'Reopening…', done: 'reopened' },
 }
 
-function NoteField({ note, setNote, busy, label }: { note: string; setNote: (v: string) => void; busy: boolean; label: string }) {
+export function NoteField({ note, setNote, busy, label }: { note: string; setNote: (v: string) => void; busy: boolean; label: string }) {
   const len = note.trim().length
   const bad = len > 0 && !isValidReasonText(note)
   return (

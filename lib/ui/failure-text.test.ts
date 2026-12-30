@@ -34,6 +34,13 @@ describe('actionFailureText', () => {
     expect(actionFailureText(Object.assign(new Error('x'), { digest: SIGNED_OUT_DIGEST }), failedText('Save'))).toBe(SIGNED_OUT_NOTE)
   })
 
+  it('an account-gate rejection says why, not "check your connection" (#716)', async () => {
+    const { actionFailureText } = await import('@/lib/ui/failure-text')
+    const { TRAINING_LOCK_BODY } = await import('@/lib/auth/account-gate')
+    expect(actionFailureText(new Error(TRAINING_LOCK_BODY), failedText('Save')))
+      .toBe('Finish your required training first, then try again.')
+  })
+
   it('any other error keeps the fixed fallback (never the error text)', async () => {
     const { actionFailureText } = await import('@/lib/ui/failure-text')
     expect(actionFailureText(new Error('boom'), failedText('Save'))).toBe('Save failed — check your connection and try again.')

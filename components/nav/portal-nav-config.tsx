@@ -286,7 +286,8 @@ export function attentionCount(
  * Small count pill used on both bars. Returns null when count is 0.
  *
  * `tone` mirrors the roster's Doc201PillGroup: rose = already expired (a
- * debt), amber = expiring inside the window (a deadline). `label` supplies
+ * debt), amber = expiring inside the window (a deadline). Both are the 700
+ * shade so the white 10px number reaches 4.5:1. `label` supplies
  * the screen-reader wording — two adjacent bare numbers on the 201 Files tab
  * are meaningless without it.
  */
@@ -311,7 +312,7 @@ export function TabBadge({
     // to the badge keeps it inside whatever box the badge is in.
     <span
       className={`relative min-w-[18px] h-[18px] px-1 rounded-full text-white text-[10px] font-semibold leading-[18px] text-center ${
-        tone === 'amber' ? 'bg-amber-500' : 'bg-rose-500'
+        tone === 'amber' ? 'bg-amber-700' : 'bg-rose-700'
       }`}
       title={label}
     >

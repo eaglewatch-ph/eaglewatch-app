@@ -103,7 +103,7 @@ test.describe.serial('Supervisors Portal width with unread notifications', () =>
           // The desktop tab strip's Inbox badge — the element that
           // escaped. It may sit scrolled out of the strip, so attached, not visible.
           await expect(
-            page.locator('div.overflow-x-auto a', { hasText: 'Inbox' }).locator('span.bg-rose-500'),
+            page.locator('div.overflow-x-auto a', { hasText: 'Inbox' }).locator('span.bg-rose-700'),
           ).toBeAttached()
         } else {
           // The phone's badge, in the fixed bottom bar. Visible (not just
@@ -111,7 +111,7 @@ test.describe.serial('Supervisors Portal width with unread notifications', () =>
           // asserting on it would pass without the badge being rendered at all.
           const bar = page.locator('nav[aria-label="Portal navigation"]')
           await expect(bar).toBeVisible()
-          await expect(bar.locator('a', { hasText: 'Inbox' }).locator('span.bg-rose-500')).toBeVisible()
+          await expect(bar.locator('a', { hasText: 'Inbox' }).locator('span.bg-rose-700')).toBeVisible()
         }
         const o = await overflow(page)
         expect(o.wrapper, 'portal wrapper (div.overflow-x-clip around the header) not found').not.toBeNull()
@@ -139,7 +139,7 @@ test.describe.serial('Supervisors Portal width with unread notifications', () =>
       await expect(bell).toHaveAttribute('aria-label', before - 1 > 0 ? `Notifications (${before - 1} unread)` : 'Notifications')
       // The tab-strip badge polls on its own 60s clock; the bell nudges it, so
       // it must agree within seconds, not on the next poll.
-      const tabBadge = page.locator('div.overflow-x-auto a', { hasText: 'Inbox' }).locator('span.bg-rose-500 [aria-hidden="true"]')
+      const tabBadge = page.locator('div.overflow-x-auto a', { hasText: 'Inbox' }).locator('span.bg-rose-700 [aria-hidden="true"]')
       if (before - 1 > 0) await expect(tabBadge).toHaveText(String(before - 1), { timeout: 10_000 })
       else await expect(tabBadge).toHaveCount(0, { timeout: 10_000 })
       await expect.poll(async () => {

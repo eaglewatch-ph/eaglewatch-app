@@ -5,6 +5,7 @@ import {
   describePinError,
   type WronglyPinnedDetachment,
 } from '@/lib/dashboard/wrongly-pinned'
+import { wronglyPinnedDetachmentsRule } from '@/lib/dashboard/anomalies/rules/wrongly-pinned-detachments'
 
 function row(over: Partial<WronglyPinnedDetachment> = {}): WronglyPinnedDetachment {
   return {
@@ -104,5 +105,15 @@ describe('describePinError', () => {
     const s = describePinError(row({ suggested_lat: null }))
     expect(s).not.toContain('suggested pin')
     expect(s).toContain('30 sound-offs')
+  })
+})
+
+describe('wronglyPinnedDetachmentsRule', () => {
+  it('links each site to the geocoding page, where its pin can be moved', async () => {
+    // The profile has no pin field, so a link there leaves the office with nowhere to fix it.
+    const supabase = { rpc: async () => ({ data: [row()], error: null }) }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const result = await wronglyPinnedDetachmentsRule.compute({ supabase: supabase as any, today: '2026-10-07' })
+    expect(result.items[0].href).toBe('/dashboard/admin/clients/detachments/geocoding?site=det-1')
   })
 })

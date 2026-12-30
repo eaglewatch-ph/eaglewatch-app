@@ -1,12 +1,14 @@
 // replay-ok: Disposable SQL test fixture with synthetic rows, not a migration generator.
-// Arms for the 7th-Day Duty double submit (migrations 20270221100000_seven_day_duty_tables.sql + 20270221100100_seven_day_duty_rpcs.sql). The functional proof (matrix, identity, states, errors)
+// Arms for the 7th-Day Duty double submit (migrations 20270221100000_seven_day_duty_tables.sql + 20270221100100_seven_day_duty_rpcs.sql + 20270330100000_seven_day_change_waiting_reason.sql,
+// which replaces seven_day_submit). The functional proof (matrix, identity, states, errors)
 // is supabase/tests/seven_day_duty_*.test.sql, one session each; this spec holds what one session cannot show: two submits of the SAME day overlapping.
 //
-// WORLD. Minimal profiles / employees / clients / detachments and stand-ins for auth.uid() and the role helpers (the SA below is in scope, the admin helpers are false). Both migrations are the
+// WORLD. Minimal profiles / employees / clients / detachments and stand-ins for auth.uid() and the role helpers (the SA below is in scope, the admin helpers are false). The migrations are the
 // REAL files, loaded as the payload. The duty row and the activation are injected after the payload.
 //
 // RACE (double submit). s1 submits day D (version 1) and holds its transaction open; s2 submits the same day with the same version once it is seen waiting on s1. After s1 commits, s2 must be
-// refused with P0409 (the re-check after the lock sees for_approval, version 2): exactly one submission, one live link, the day at version 2.
+// refused with P0409: exactly one submission, one live link, the day at version 2. Since 20270330100000 a for_approval day may be changed, so the VERSION check of the re-check after the
+// lock is the only thing that refuses s2.
 //   CONTROL: the FOR UPDATE removed from seven_day_submit. s2 no longer waits at the read, but its own UPDATE of the day still queues behind s1; once s1 commits, s2 writes AGAIN (a second submission
 //   and a second link replace the first, version 3). The control ALSO drops the live-link unique index (seven_day_duty_links_live_uq): with it in place the loser would die on a duplicate key,
 //   which would show the index, not the lock. The check must fail on the P0409 assertion, proving the arm bites for the right reason.
@@ -14,18 +16,19 @@ import fs from 'node:fs'
 
 const MIG1 = fs.readFileSync('supabase/migrations/20270221100000_seven_day_duty_tables.sql', 'utf8')
 const MIG2 = fs.readFileSync('supabase/migrations/20270221100100_seven_day_duty_rpcs.sql', 'utf8')
-const MIG = `${MIG1}\n${MIG2}`
+const MIG3 = fs.readFileSync('supabase/migrations/20270330100000_seven_day_change_waiting_reason.sql', 'utf8')
+const MIG = `${MIG1}\n${MIG2}\n${MIG3}`
 
-// the first `for update loop` of the file is the one in seven_day_submit (seven_day_decide has its own, later)
+// the control edits the LAST definition of seven_day_submit, the one that runs
 const LOCK = 'order by d.id for update loop'
-if (MIG2.indexOf(LOCK) < 0 || MIG2.indexOf(LOCK) > MIG2.indexOf('create or replace function public.seven_day_decide')) {
-  throw new Error('control: the submit lock was not found before seven_day_decide, the control would be vacuous')
+if (MIG3.split(LOCK).length !== 2) {
+  throw new Error('control: the submit lock was not found exactly once, the control would be vacuous')
 }
 // the live-link unique index is the SECOND line of defence: without the lock the loser would die on a duplicate key instead of writing twice. The control drops it too, so the
 // only thing left between the two submits is the row lock under test.
 const LIVE_UQ = 'create unique index seven_day_duty_links_live_uq on public.seven_day_duty_links (duty_id) where superseded_at is null;'
 if (MIG1.indexOf(LIVE_UQ) < 0) throw new Error('control: the live-link unique index was not found, the control would be vacuous')
-const MIG_NO_LOCK = `${MIG1.replace(LIVE_UQ, () => '')}\n${MIG2.replace(LOCK, () => 'order by d.id loop')}`
+const MIG_NO_LOCK = `${MIG1.replace(LIVE_UQ, () => '')}\n${MIG2}\n${MIG3.replace(LOCK, () => 'order by d.id loop')}`
 if (MIG_NO_LOCK === MIG) throw new Error('control: the lock was not removed, the control would be vacuous')
 
 const SA = 'a9a9a9a9-0000-4000-8000-0000000000a1'
@@ -116,7 +119,7 @@ export default {
   fixture,
   payload: MIG,
   arms: [
-    { name: 'SMOKE: both migrations load in the minimal world and a submit works',
+    { name: 'SMOKE: the migrations load in the minimal world and a submit works',
       inject,
       check: `SELECT set_config('race.sub', '${SA}', false);
 SELECT * FROM public.seven_day_submit(ARRAY['${DUTY}']::uuid[], ARRAY[1], 'emergency', 'a valid justification');

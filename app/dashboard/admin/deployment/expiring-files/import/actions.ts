@@ -22,6 +22,7 @@ import {
   type Doc201EventWrite,
   type Doc201RenewalConflict,
   type Doc201EarlierDate,
+  type Doc201TrackerDateKept,
 } from '@/lib/doc201/diff'
 import {
   DOC201_DOC_KEYS,
@@ -34,6 +35,8 @@ import {
   type Doc201SharedCodes,
   type Doc201ParsedRow,
   type Doc201OptionalColumnKey,
+  type Doc201ImportSource,
+  type Doc201TrackerDateKeptRow,
 } from '@/lib/doc201/types'
 import {
   DOC201_DOC_SHORT_LABELS,
@@ -63,6 +66,8 @@ import {
 import { fileDateLabel } from '@/lib/doc201/pdf/format'
 import { todayPHT } from '@/lib/datetime/pht'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
+import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
+import { isUuid } from '@/lib/uuid'
 import {
   unfinishedImportBlock,
   classifyUnfinished,
@@ -72,6 +77,10 @@ import {
 } from './unfinished'
 
 const EXPIRING_FILES_PATH = '/dashboard/admin/deployment/expiring-files'
+/** Most kept (and so tickable) rows sent to the page; the true total travels in the stats. */
+const TRACKER_ROW_CAP = 2000
+const TRACKER_CHECK_FAILED = 'Could not check the dates from HR\u2019s tracker sheet. Nothing has been saved \u2014 please try again.'
+const sourceOf = (v: unknown): Doc201ImportSource => (v === 'tracker_sheet' ? 'tracker_sheet' : 'old_system')
 
 /** A renewal conflict resolved to display-ready fields (spec §5 — the owner
  *  needs to see WHICH guard/document to reconcile with HR, not just a count). */
@@ -106,6 +115,10 @@ export interface Doc201PreviewResult {
   /** Expiries this file moves earlier than the one on record (first 200; the
    *  true total is `stats.datesMovedEarlier`). */
   datesMovedEarlier: Doc201EarlierDateRow[]
+  source: Doc201ImportSource
+  /** Dates this old-system file disagrees with that are kept from HR's tracker sheet (first 2000; the true total is
+   *  `stats.trackerDatesKept`). Each can be accepted on Confirm. */
+  trackerDatesKept: Doc201TrackerDateKeptRow[]
   /** Optional columns this file did not carry (APE / Chest PA / LESC). The
    *  preview names them so a header renamed at source shows up as a visible
    *  choice rather than a silent column of nulls. */
@@ -138,7 +151,7 @@ type Admin = ReturnType<typeof createAdminClient>
 type DiffStats = Pick<
   Doc201BatchStats,
   | 'recordsCreated' | 'recordsUpdated' | 'licensesCreated' | 'licensesUpdated'
-  | 'renewed' | 'newlyExpired' | 'wentBlank' | 'renewalConflicts' | 'perType' | 'datesMovedEarlier'
+  | 'renewed' | 'newlyExpired' | 'wentBlank' | 'renewalConflicts' | 'perType' | 'datesMovedEarlier' | 'trackerDatesKept'
 >
 
 interface CommitPlan {
@@ -156,8 +169,8 @@ interface CommitPlan {
   /** Licence counters and the per-type breakdown are optional for the same
    *  reason as licenseWrites above: a plan staged by an earlier deploy folded
    *  licences into recordsCreated and carries no per-type map at all. */
-  diffStats: Omit<DiffStats, 'licensesCreated' | 'licensesUpdated' | 'perType' | 'datesMovedEarlier'>
-    & Partial<Pick<DiffStats, 'licensesCreated' | 'licensesUpdated' | 'perType' | 'datesMovedEarlier'>>
+  diffStats: Omit<DiffStats, 'licensesCreated' | 'licensesUpdated' | 'perType' | 'datesMovedEarlier' | 'trackerDatesKept'>
+    & Partial<Pick<DiffStats, 'licensesCreated' | 'licensesUpdated' | 'perType' | 'datesMovedEarlier' | 'trackerDatesKept'>>
   confirmedSubmissionIds: string[]
   /** The staging fence of each confirmed submission (its `updated_at` text as read at staging). Absent on a plan staged by an older deploy: it is
    *  then confirmed unfenced, as before. The commit sends each chunk's fences with its ids, a restarted Finish included. */
@@ -166,6 +179,11 @@ interface CommitPlan {
   /** Optional: a plan staged by an older deploy has no earlier-date list (it
    *  replays without one, and its stats count falls back to 0). */
   datesMovedEarlier?: Doc201EarlierDate[]
+  /** Old-system dates held back by the tracker sheet, how many accepted rows were let through, and the ticks the plan was
+   *  computed with. All optional: a plan staged by an older deploy held nothing. */
+  trackerDatesKept?: Doc201TrackerDateKept[]
+  trackerDatesAccepted?: number
+  acceptedHeld?: AcceptedHeld[]
   /** The shared-code warning as it stood when the plan was staged. A retry writes
    *  from THIS plan, so its stats must describe the same resolution — today's
    *  employee statuses, names and codes can differ by then. Absent on a plan
@@ -255,6 +273,55 @@ function buildDocLabelByTypeId(
   return labels
 }
 
+// The dates HR's tracker sheet corrected, for an old-system file only (a tracker file is never held). Null when the read
+// failed: the caller must stop, never import unprotected.
+async function loadTrackerDates(admin: Admin, source: Doc201ImportSource): Promise<Map<string, { expiry: string; replacedExpiry: string | null }> | null> {
+  if (source === 'tracker_sheet') return new Map()
+  try {
+    const rows = await fetchAllRows<{ employee_id: string; document_type_id: string; expiry: string; replaced_expiry: string | null }>(
+      () => (admin as any).from('doc201_tracker_dates').select('employee_id, document_type_id, expiry, replaced_expiry'),
+      1000,
+      { tiebreak: ['employee_id', 'document_type_id'] },
+    )
+    return new Map(rows.map((r) => [`${r.employee_id}:${r.document_type_id}`, { expiry: r.expiry, replacedExpiry: r.replaced_expiry }]))
+  } catch (e) {
+    console.error('[doc201 import] tracker dates read failed', e instanceof Error ? e : undefined)
+    return null
+  }
+}
+
+function resolveTrackerRows(
+  items: Doc201TrackerDateKept[],
+  employeesById: Map<string, Doc201EmployeeLite>,
+  docLabelByTypeId: Map<string, string>,
+): Doc201TrackerDateKeptRow[] {
+  return items.slice(0, TRACKER_ROW_CAP).map((c) => {
+    const emp = employeesById.get(c.employeeId)
+    return {
+      ...c,
+      guardName: emp?.fullName ?? 'Unknown guard',
+      guardCode: emp?.guardCode ?? null,
+      docLabel: docLabelByTypeId.get(c.documentTypeId) ?? 'Unknown document',
+    }
+  })
+}
+
+type AcceptedHeld = { employeeId: string; documentTypeId: string; existing: string }
+
+/** The ticks as the client sent them, validated (a server action is its own endpoint). Null = not usable. */
+function parseAcceptHeld(input: unknown): AcceptedHeld[] | null {
+  if (input === undefined) return []
+  if (!Array.isArray(input) || input.length > TRACKER_ROW_CAP) return null
+  const out: AcceptedHeld[] = []
+  for (const a of input as Array<Partial<AcceptedHeld> | null>) {
+    if (!a || !isUuid(a.employeeId) || !isUuid(a.documentTypeId) || typeof a.existing !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(a.existing)) return null
+    out.push({ employeeId: a.employeeId, documentTypeId: a.documentTypeId, existing: a.existing })
+  }
+  return out
+}
+
+const acceptedKeys = (list: AcceptedHeld[]) => list.map((a) => `${a.employeeId}:${a.documentTypeId}:${a.existing}`).sort().join('|')
+
 // Result of the deterministic match phase (stable across commit retries).
 interface MatchPhase {
   matched: Doc201MatchedRow[]
@@ -336,11 +403,14 @@ async function buildPreviewStats(
     fileDate: string | null
     /** Exclude this preview row from the history checks (it is already staged). */
     excludeBatchId?: string
+    source: Doc201ImportSource
+    trackerByKey: Map<string, { expiry: string; replacedExpiry: string | null }>
   },
 ): Promise<{
   stats: Doc201BatchStats
   renewalConflictRows: Doc201RenewalConflictRow[]
   datesMovedEarlierRows: Doc201EarlierDateRow[]
+  trackerDatesKeptRows: Doc201TrackerDateKeptRow[]
   fileDateConflict: FileDateConflict | null
 }> {
   const { typeIdByKey, reminderDaysByType } = await resolveTypes(admin)
@@ -355,13 +425,14 @@ async function buildPreviewStats(
   const fileDateConflict = checkFileDate(input.fileDate, committedBatches)
   const previousImportDate = await loadPreviousImportDate(admin, input.excludeBatchId)
   const { pendingByKey, approvedExpiryByKey } = await loadRenewalMaps(admin)
-  const diff = diffDoc201({ matched: mp.matched, currentByKey, typeIdByKey, reminderDaysByType, today: input.fileDate ?? todayPHT(), previousImportDate, pendingByKey, approvedExpiryByKey, lescTypeId: lescTypeId ?? undefined, currentLicenseByEmployee: licenseByEmployee, absentOptionalColumns: input.absentOptionalColumns })
+  const diff = diffDoc201({ matched: mp.matched, currentByKey, typeIdByKey, reminderDaysByType, today: input.fileDate ?? todayPHT(), previousImportDate, pendingByKey, approvedExpiryByKey, lescTypeId: lescTypeId ?? undefined, currentLicenseByEmployee: licenseByEmployee, absentOptionalColumns: input.absentOptionalColumns, source: input.source, trackerByKey: input.trackerByKey })
 
   const docLabelByTypeId = buildDocLabelByTypeId(typeIdByKey, lescTypeId)
 
   return {
     renewalConflictRows: resolveDocRows(diff.renewalConflicts, employeesById, docLabelByTypeId),
     datesMovedEarlierRows: resolveDocRows(diff.datesMovedEarlier, employeesById, docLabelByTypeId),
+    trackerDatesKeptRows: resolveTrackerRows(diff.trackerDatesKept, employeesById, docLabelByTypeId),
     fileDateConflict,
     stats: {
       rowsRead: input.totalRows,
@@ -384,6 +455,7 @@ async function buildPreviewStats(
       totalExpiredActiveScope: 0, // computed at commit
       renewalConflicts: diff.stats.renewalConflicts,
       datesMovedEarlier: diff.stats.datesMovedEarlier,
+      trackerDatesKept: diff.stats.trackerDatesKept,
     },
   }
 }
@@ -400,6 +472,7 @@ export const parseDoc201Import = withRateLimit(null, async (
 
   const file = fd.get('file') as File | null
   if (!file) return { error: 'No file uploaded.' }
+  const source = sourceOf(fd.get('source'))
   const admin = createAdminClient()
 
   // A fresh diff against a half-written register would mis-count, so an import
@@ -425,7 +498,12 @@ export const parseDoc201Import = withRateLimit(null, async (
   const inferredAsOf = inferAsOfDate(parsed.rows, todayPHT())
   const staleness = asOfStaleness(fileDate, inferredAsOf)
 
-  const { stats, renewalConflictRows, datesMovedEarlierRows, fileDateConflict } = await buildPreviewStats(admin, {
+  const trackerByKey = await loadTrackerDates(admin, source)
+  if (!trackerByKey) return { error: TRACKER_CHECK_FAILED }
+
+  const { stats, renewalConflictRows, datesMovedEarlierRows, trackerDatesKeptRows, fileDateConflict } = await buildPreviewStats(admin, {
+    source,
+    trackerByKey,
     rows: parsed.rows,
     totalRows: parsed.totalRows,
     absentOptionalColumns: parsed.absentOptionalColumns,
@@ -439,17 +517,17 @@ export const parseDoc201Import = withRateLimit(null, async (
   const payload = { rows: parsed.rows as Doc201ParsedRow[], fileDate, absentOptionalColumns: parsed.absentOptionalColumns, ignoredDateColumns: parsed.ignoredDateColumns, fileDateConflict, inferredAsOf }
   const { data, error } = await (admin as any)
     .from('doc201_import_batches')
-    .insert({ status: 'preview', source_filename: file.name, file_date: fileDate, parsed_payload: payload, stats })
+    .insert({ status: 'preview', source, source_filename: file.name, file_date: fileDate, parsed_payload: payload, stats })
     .select('id')
     .single()
   if (error || !data) return { error: 'Failed to stage the import.' }
 
-  await logAuditEvent({ action: 'doc201_import.preview', resourceType: 'doc201_import', resourceId: data.id, metadata: { rowsRead: stats.rowsRead, fileDateConflict: fileDateConflict?.kind ?? null, asOfStaleByDays: staleness?.staleByDays ?? null, ignoredFutureFileDate: ignoredFutureDate, invalidFileDate } }).catch(() => {})
+  await logAuditEvent({ action: 'doc201_import.preview', resourceType: 'doc201_import', resourceId: data.id, metadata: { rowsRead: stats.rowsRead, source, fileDateConflict: fileDateConflict?.kind ?? null, asOfStaleByDays: staleness?.staleByDays ?? null, ignoredFutureFileDate: ignoredFutureDate, invalidFileDate } }).catch(() => {})
   // Housekeeping, never fatal — this upload is already staged and valid.
   await pruneAbandonedPreviews(admin, data.id).catch((e) => {
     console.error('[doc201 import] preview prune threw:', e)
   })
-  return { ok: true, preview: { importId: data.id, stats, fileDate, sourceFilename: file.name, renewalConflicts: renewalConflictRows, datesMovedEarlier: datesMovedEarlierRows, absentOptionalColumns: parsed.absentOptionalColumns, ignoredDateColumns: parsed.ignoredDateColumns, fileDateConflict, ignoredFutureFileDate: ignoredFutureDate, invalidFileDate, inferredAsOf, asOfStaleness: staleness } }
+  return { ok: true, preview: { importId: data.id, stats, fileDate, sourceFilename: file.name, renewalConflicts: renewalConflictRows, datesMovedEarlier: datesMovedEarlierRows, source, trackerDatesKept: trackerDatesKeptRows, absentOptionalColumns: parsed.absentOptionalColumns, ignoredDateColumns: parsed.ignoredDateColumns, fileDateConflict, ignoredFutureFileDate: ignoredFutureDate, invalidFileDate, inferredAsOf, asOfStaleness: staleness } }
 })
 
 // ---- setDoc201PreviewAsOfDate: correct a staged preview's as-of date ----
@@ -476,7 +554,7 @@ export const setDoc201PreviewAsOfDate = withRateLimit(null, async (
 
   const { data: batch } = await (admin as any)
     .from('doc201_import_batches')
-    .select('id, status, source_filename, parsed_payload, stats, commit_plan')
+    .select('id, status, source, source_filename, parsed_payload, stats, commit_plan')
     .eq('id', input.importId)
     .maybeSingle()
   if (!batch) return { error: 'Import not found.' }
@@ -494,8 +572,13 @@ export const setDoc201PreviewAsOfDate = withRateLimit(null, async (
   const absentOptionalColumns = payload.absentOptionalColumns ?? []
   const ignoredDateColumns = payload.ignoredDateColumns ?? []
   const inferredAsOf = payload.inferredAsOf ?? null
+  const source = sourceOf(batch.source)
+  const trackerByKey = await loadTrackerDates(admin, source)
+  if (!trackerByKey) return { error: TRACKER_CHECK_FAILED }
 
-  const { stats, renewalConflictRows, datesMovedEarlierRows, fileDateConflict } = await buildPreviewStats(admin, {
+  const { stats, renewalConflictRows, datesMovedEarlierRows, trackerDatesKeptRows, fileDateConflict } = await buildPreviewStats(admin, {
+    source,
+    trackerByKey,
     rows: payload.rows,
     // `rowsRead` counts every data row the workbook had, which is not
     // necessarily `rows.length`. Carrying the staged figure forward keeps a
@@ -526,6 +609,8 @@ export const setDoc201PreviewAsOfDate = withRateLimit(null, async (
       sourceFilename: batch.source_filename ?? '',
       renewalConflicts: renewalConflictRows,
       datesMovedEarlier: datesMovedEarlierRows,
+      source,
+      trackerDatesKept: trackerDatesKeptRows,
       absentOptionalColumns,
       ignoredDateColumns,
       fileDateConflict,
@@ -548,10 +633,13 @@ export const setDoc201PreviewAsOfDate = withRateLimit(null, async (
 // to the correct state.
 export const commitDoc201Import = withRateLimit(null, async (
   _user,
-  input: { importId: string },
+  input: { importId: string; acceptHeld?: AcceptedHeld[] },
 ): Promise<CommitResult> => {
   const gate = await requireAdminSectionEdit('deployment', 'commit 201 file imports')
   if (!gate.ok) return { error: gate.error }
+  // Used only when the plan is staged; Finish sends none and replays the plan.
+  const acceptHeld = parseAcceptHeld(input.acceptHeld)
+  if (!acceptHeld) return { error: 'Could not read the ticked dates. Nothing has been saved \u2014 upload the file again.' }
   const admin = createAdminClient()
   const userId = gate.access.userId
 
@@ -581,7 +669,7 @@ export const commitDoc201Import = withRateLimit(null, async (
     .eq('id', input.importId)
     .eq('status', 'preview')
     .or(`commit_started_at.is.null,commit_started_at.lt.${staleBefore}`)
-    .select('id, status, file_date, created_at, source_filename, parsed_payload, commit_plan, stats')
+    .select('id, status, source, file_date, created_at, source_filename, parsed_payload, commit_plan, stats')
     .maybeSingle()
   if (claimError) {
     console.error('[doc201 import] commit claim failed', { error: claimError })
@@ -609,7 +697,7 @@ export const commitDoc201Import = withRateLimit(null, async (
   // once instead of after the lease; a success keeps the stamp as history.
   let result: CommitResult
   try {
-    result = await commitClaimedBatch(admin, userId, input.importId, claim, claimedAt)
+    result = await commitClaimedBatch(admin, userId, input.importId, claim, claimedAt, input.acceptHeld === undefined ? null : acceptHeld)
   } catch (e) {
     await releaseCommitClaim(admin, input.importId, claimedAt)
     throw e
@@ -619,7 +707,7 @@ export const commitDoc201Import = withRateLimit(null, async (
 })
 
 type CommitResult =
-  | { ok: true; stats: Doc201BatchStats; renewalConflicts: Doc201RenewalConflictRow[]; datesMovedEarlier: Doc201EarlierDateRow[]; datesMovedEarlierUnverified?: true }
+  | { ok: true; stats: Doc201BatchStats; renewalConflicts: Doc201RenewalConflictRow[]; datesMovedEarlier: Doc201EarlierDateRow[]; datesMovedEarlierUnverified?: true; source: Doc201ImportSource; sourceFilename: string; trackerDatesKept: Doc201TrackerDateKeptRow[] }
   | { error: string; unfinishedBlock?: true }
 
 // Only the attempt that stamped the claim may clear it (a takeover after the
@@ -654,8 +742,11 @@ async function commitClaimedBatch(
   importId: string,
   batch: any,
   claimedAt: string,
+  /** The ticks of this request; null when it sent none (Finish). */
+  acceptHeld: AcceptedHeld[] | null,
 ): Promise<CommitResult> {
   const input = { importId }
+  const source = sourceOf(batch.source)
 
   // A replay (Finish) of a batch a newer import has since overtaken would write
   // its older expiries back over the newer ones. The page hides Finish for such
@@ -729,6 +820,13 @@ async function commitClaimedBatch(
   let plan: CommitPlan
   if (batch.commit_plan) {
     plan = batch.commit_plan as CommitPlan
+    // A second Confirm with other ticks must not quietly save the first ones.
+    if (acceptHeld && acceptedKeys(acceptHeld) !== acceptedKeys(plan.acceptedHeld ?? [])) {
+      return {
+        error: 'This import had already started saving with the dates ticked the first time. Use Finish import to complete it that way.',
+        unfinishedBlock: true,
+      }
+    }
   } else {
     // First attempt: a code match whose file name is a different person that the
     // preview did not show (a code reassigned since, or a new guard) would first
@@ -743,7 +841,10 @@ async function commitClaimedBatch(
     const currentByKey = await loadCurrentRecords(admin, mp.matched.map((m) => m.employeeId), Object.values(typeIdByKey))
     const previousImportDate = await loadPreviousImportDate(admin, input.importId)
     const { pendingByKey, approvedExpiryByKey } = await loadRenewalMaps(admin)
-    const diff = diffDoc201({ matched: mp.matched, currentByKey, typeIdByKey, reminderDaysByType, today: fileDate ?? todayPHT(), previousImportDate, pendingByKey, approvedExpiryByKey, lescTypeId: lescTypeId ?? undefined, currentLicenseByEmployee: licenseByEmployee, absentOptionalColumns: payload.absentOptionalColumns ?? [] })
+    const trackerByKey = await loadTrackerDates(admin, source)
+    if (!trackerByKey) return { error: TRACKER_CHECK_FAILED }
+    const accepted = (acceptHeld ?? []).map((a) => ({ key: `${a.employeeId}:${a.documentTypeId}`, existing: a.existing }))
+    const diff = diffDoc201({ source, trackerByKey, acceptedHeld: accepted, matched: mp.matched, currentByKey, typeIdByKey, reminderDaysByType, today: fileDate ?? todayPHT(), previousImportDate, pendingByKey, approvedExpiryByKey, lescTypeId: lescTypeId ?? undefined, currentLicenseByEmployee: licenseByEmployee, absentOptionalColumns: payload.absentOptionalColumns ?? [] })
     plan = {
       recordWrites: diff.recordWrites,
       licenseWrites: diff.licenseWrites,
@@ -754,6 +855,9 @@ async function commitClaimedBatch(
       confirmedSubmissionFences: diff.confirmedSubmissionFences,
       renewalConflicts: diff.renewalConflicts,
       datesMovedEarlier: diff.datesMovedEarlier,
+      trackerDatesKept: diff.trackerDatesKept,
+      trackerDatesAccepted: diff.trackerDatesAccepted,
+      acceptedHeld: acceptHeld ?? [],
       sharedCodes: mp.sharedCodes,
       matchStats: stagedMatchStats(mp),
     }
@@ -852,6 +956,19 @@ async function commitClaimedBatch(
 
   if (writeError) return { error: `${writeError} The import was not committed; you can retry.` }
 
+  // A tracker-sheet import records what it corrected, BEFORE the flip: a committed batch is never finished again, so a
+  // mark missed here would leave those dates unprotected. Replay-safe.
+  if (source === 'tracker_sheet') {
+    const { error } = await (admin as any).rpc('doc201_mark_tracker_dates', { p_batch: input.importId, p_claimed_at: claimedAt })
+    if (error) {
+      const text = typeof error.message === 'string' ? error.message : ''
+      if (text.includes('doc201_batch_committed')) return { error: 'This import was already committed.' }
+      if (text.includes('doc201_claim_lost')) return CLAIM_LOST_RESULT
+      console.error('[doc201 import] marking the tracker dates failed', { code: error.code })
+      return { error: 'Failed to protect the dates from the tracker sheet. The import was not committed; you can retry.' }
+    }
+  }
+
   // The staged earlier-date list says what the plan meant to write. When the
   // write phase skipped anything (a record changed after staging), only rows
   // whose stored value now equals the file's date were really saved.
@@ -907,6 +1024,8 @@ async function commitClaimedBatch(
     // ?? 0: a plan staged by an earlier deploy never counted these.
     datesMovedEarlier: earlierCount,
     skippedChangedSinceStaged: skippedChanged,
+    // ?? 0: a plan staged by an earlier deploy held nothing back.
+    trackerDatesKept: plan.diffStats.trackerDatesKept ?? 0,
   }
 
   // Stats + status flip written LAST, in one guarded UPDATE. Clears commit_plan.
@@ -926,9 +1045,10 @@ async function commitClaimedBatch(
   const docLabelByTypeId = buildDocLabelByTypeId(typeIdByKey, plan.lescTypeId ?? lescTypeId)
   const renewalConflictRows = resolveDocRows(plan.renewalConflicts, employeesById, docLabelByTypeId)
   const datesMovedEarlierRows = resolveDocRows(earlierDates, employeesById, docLabelByTypeId)
+  const trackerDatesKeptRows = resolveTrackerRows(plan.trackerDatesKept ?? [], employeesById, docLabelByTypeId)
 
   // Names stay out of the audit trail: the shared-code groups, code-name mismatches, status disagreements and unmatched rows list them (the unmatched count stays).
-  await logAuditEvent({ action: 'doc201_import.commit', resourceType: 'doc201_import', resourceId: input.importId, metadata: { stats: { ...stats, sharedCodes: undefined, codeNameMismatches: undefined, statusDisagreements: undefined, unmatchedRows: undefined } } }).catch(() => {})
+  await logAuditEvent({ action: 'doc201_import.commit', resourceType: 'doc201_import', resourceId: input.importId, metadata: { source, trackerDatesKept: stats.trackerDatesKept, trackerDatesAccepted: plan.trackerDatesAccepted ?? 0, stats: { ...stats, sharedCodes: undefined, codeNameMismatches: undefined, statusDisagreements: undefined, unmatchedRows: undefined } } }).catch(() => {})
   await notifyDroppedColumns(admin, {
     importId: input.importId,
     absent: stats.absentOptionalColumns ?? [],
@@ -936,7 +1056,7 @@ async function commitClaimedBatch(
     sourceFilename: (batch as { source_filename?: string | null }).source_filename ?? 'the 201 list',
   })
   revalidatePath(EXPIRING_FILES_PATH)
-  return { ok: true, stats, renewalConflicts: renewalConflictRows, datesMovedEarlier: datesMovedEarlierRows, ...(earlierUnverified ? { datesMovedEarlierUnverified: true as const } : {}) }
+  return { ok: true, stats, renewalConflicts: renewalConflictRows, datesMovedEarlier: datesMovedEarlierRows, source, sourceFilename: (batch as { source_filename?: string | null }).source_filename ?? '', trackerDatesKept: trackerDatesKeptRows, ...(earlierUnverified ? { datesMovedEarlierUnverified: true as const } : {}) }
 }
 
 /** Of the staged earlier dates, the ones whose stored expiry NOW equals the

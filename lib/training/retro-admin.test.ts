@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import {
   aggregateRetroImpact, getAssignmentTrainingWarnings, getRetroCurricula, getRetroEnforcementImpact,
-  getRetroExemptions, type RetroGuardEval,
+  getRetroExemptions, getRetroLockPreview, type RetroGuardEval,
 } from './retro-admin'
 import { countGatedIncomplete } from './gate-server'
 
@@ -76,6 +76,17 @@ describe('a read that does not load', () => {
     },
   )
 
+  // The confirm box would have said "nobody more is restricted" over a read that never arrived.
+  it.each(['app_settings', 'training_retro_exemptions', 'training_enrollments', 'training_module_completions'])(
+    'the lock preview throws when %s is lost',
+    async (table) => {
+      for (const [, reply] of LOST) {
+        db.replies = { app_settings: HARD, training_enrollments: enrolled(1), [table]: reply }
+        await expect(getRetroLockPreview({ graceDays: 0 })).rejects.toThrow()
+      }
+    },
+  )
+
   // A filing was stamped with no training warning because a lost completions read looked like "nothing overdue".
   it('the filing-time warnings throw when the completions are lost', async () => {
     db.replies.training_module_completions = LOST[0][1]
@@ -102,5 +113,46 @@ describe('getRetroEnforcementImpact named roster', () => {
     const impact = await getRetroEnforcementImpact(new Date('2026-12-30T00:00:00Z'))
     expect(impact.locked).toBe(250)
     expect(impact.lockedGuards).toHaveLength(250)
+  })
+})
+
+describe('getRetroLockPreview', () => {
+  const NOW = new Date('2026-12-30T00:00:00Z')
+  const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000).toISOString()
+  // One incomplete enrolment: who, on which curriculum, assigned how long ago, at which site.
+  const row = (guard: string, curriculum: 'c1' | 'c2', days: number, over: { enforced?: boolean; site?: string } = {}) => ({
+    employee_id: guard, status: 'in_progress', assigned_at: daysAgo(days), curriculum_id: curriculum,
+    training_curricula: { id: curriculum, name: curriculum, retro_enforced: over.enforced ?? curriculum === 'c1', active: true },
+    employees: { full_name: guard, guard_code: null, employee_type: 'guard', status: 'on_duty', detachment_id: over.site ?? 'd1', detachments: null },
+  })
+
+  // The box before ticking a curriculum overstated (a guard already locked counted as one more) or counted exempt sites.
+  it('a curriculum not enforced yet: newly locked are only the guards nothing else locks, exempt sites left out', async () => {
+    db.replies = {
+      app_settings: HARD,
+      training_enrollments: ok([
+        row('locked-already', 'c1', 60), row('locked-already', 'c2', 60),
+        row('new-1', 'c2', 60), row('new-2', 'c2', 60),
+        row('in-grace', 'c2', 3),
+        row('exempt', 'c2', 60, { site: 'd2' }),
+      ]),
+      training_retro_exemptions: ok([{ curriculum_id: 'c2', detachment_id: 'd2' }]),
+    }
+    await expect(getRetroLockPreview({ enforceCurriculumId: 'c2' }, NOW)).resolves.toEqual({ locked: 3, newlyLocked: 2 })
+  })
+
+  // A card left open after someone else enforced the curriculum promised new restrictions that were already in force.
+  it('a curriculum already enforced locks nobody more', async () => {
+    db.replies = { app_settings: HARD, training_enrollments: ok([row('g', 'c2', 60, { enforced: true })]) }
+    await expect(getRetroLockPreview({ enforceCurriculumId: 'c2' }, NOW)).resolves.toEqual({ locked: 1, newlyLocked: 0 })
+  })
+
+  // The box before shortening the grace period counted every locked guard as a new restriction.
+  it('a smaller grace period: newly locked are only the guards the saved period still spares', async () => {
+    db.replies = {
+      app_settings: HARD, // saved grace: 14 days
+      training_enrollments: ok([row('locked-already', 'c1', 30), row('newly', 'c1', 10), row('in-grace', 'c1', 3)]),
+    }
+    await expect(getRetroLockPreview({ graceDays: 7 }, NOW)).resolves.toEqual({ locked: 2, newlyLocked: 1 })
   })
 })

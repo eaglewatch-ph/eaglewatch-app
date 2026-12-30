@@ -630,6 +630,30 @@ export async function setRetroGraceDays(days: number): Promise<Result> {
   return { ok: true }
 }
 
+/** What a change on the enforcement card would lock, for its confirm box. A read (no write, no audit) behind the same
+ *  gate as the two writes it previews. */
+export async function previewRetroLock(
+  change: { enforceCurriculumId: string } | { graceDays: number },
+): Promise<{ ok: true; locked: number; newlyLocked: number } | { ok: false; error: string }> {
+  const g = await requireSectionEdit('training'); if (!g.ok) return g
+  if (!g.access.isAdmin) return { ok: false, error: 'Admin access required.' }
+  // The id goes into a filter string, so only a real uuid is read with.
+  if ('enforceCurriculumId' in change) {
+    if (!isUuid(change.enforceCurriculumId)) return { ok: false, error: 'Missing curriculum.' }
+  } else if (!Number.isInteger(change.graceDays) || change.graceDays < 0 || change.graceDays > 365) {
+    return { ok: false, error: 'Grace must be a whole number of days (0–365).' }
+  }
+
+  const { getRetroLockPreview } = await import('@/lib/training/retro-admin')
+  try {
+    return { ok: true, ...(await getRetroLockPreview(change)) }
+  } catch (e) {
+    unstable_rethrow(e)
+    console.error('[training] retro lock preview did not load', { error: e })
+    return { ok: false, error: 'The number of guards could not be checked, so nothing was changed. Please try again.' }
+  }
+}
+
 /** Owner-tunable "due soon" window: how many days before a refresher's due date it starts
  *  showing/nudging as due_soon. Drives BOTH the recert sweep (guard + supervisor nudges) and
  *  the portal badge + admin lenses, so they always agree (app-setting

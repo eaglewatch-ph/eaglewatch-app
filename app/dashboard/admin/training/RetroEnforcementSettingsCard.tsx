@@ -8,7 +8,7 @@ import { Info } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Panel } from '@/components/ui/panel'
 import { SegmentedToggle } from '@/components/ui/segmented-toggle'
-import { setRetroEnforcementMode, setCurriculumRetroEnforced, setRetroGraceDays, setRetroScheduledHardAt } from './actions'
+import { setRetroEnforcementMode, setCurriculumRetroEnforced, setRetroGraceDays, setRetroScheduledHardAt, previewRetroLock } from './actions'
 import { RetroExemptionsPanel, type ExemptionRow, type EnforcedCurriculumOption } from './RetroExemptionsPanel'
 import { RetroLockPreviewPanel } from './RetroLockPreviewPanel'
 import { cn } from '@/lib/utils'
@@ -28,6 +28,18 @@ const MODES: { value: Mode; label: string; hint: string }[] = [
   { value: 'hard', label: 'Hard', hint: 'After the grace period, restricts dashboard access (duty surfaces always reachable) until they comply.' },
 ]
 
+// A change waiting on its confirm box, with what the server says it would lock.
+type LockChange = { kind: 'curriculum'; id: string; name: string } | { kind: 'grace'; days: number }
+type PendingLock = LockChange & { locked: number; newlyLocked: number }
+
+const PREVIEW_MSG = 'The number of guards could not be checked, so nothing was changed. Please try again.'
+const dayCount = (n: number) => `${n} day${n === 1 ? '' : 's'}`
+
+function lockSummary({ locked, newlyLocked }: PendingLock) {
+  if (newlyLocked === 0) return `Nobody more is restricted today (${locked} guard${locked === 1 ? '' : 's'} restricted in total).`
+  return `${newlyLocked} more guard${newlyLocked === 1 ? '' : 's'} will be restricted at once, ${locked} in total.`
+}
+
 export interface RetroCurriculumRow { id: string; name: string; isDefault: boolean; retroEnforced: boolean }
 export interface RetroImpactView {
   locked: number; withinGrace: number; compliant: number
@@ -44,7 +56,10 @@ export function RetroEnforcementSettingsCard({
   const savedSchedDate = scheduledHardAt ? scheduledHardAt.slice(0, 10) : ''
   const [pendingHard, setPendingHard] = useState(false)
   const [pendingSchedule, setPendingSchedule] = useState(false)
+  const [pendingLock, setPendingLock] = useState<PendingLock | null>(null)
+  const [isChecking, setIsChecking] = useState(false)
   const [isSaving, startTransition] = useTransition()
+  const busy = isSaving || isChecking
   // A refresh after a rejected-but-landed write hands the card the server's mode; follow it
   // (adjust state when a prop changes — render-time, no effect) and close the confirm panel.
   const [seenMode, setSeenMode] = useState<Mode>(mode)
@@ -53,6 +68,7 @@ export function RetroEnforcementSettingsCard({
     setCurrent(mode)
     setPendingHard(false)
     setPendingSchedule(false)
+    setPendingLock(null)
   }
   const enforcedCount = curricula.filter((c) => c.retroEnforced).length
 
@@ -75,7 +91,7 @@ export function RetroEnforcementSettingsCard({
       } finally {
         if (repaint) await safeRefresh({ ...(typed ? { message: UNSAVED_EDITS_TOAST_TEXT } : {}), startTransition })
         // Closed inside the transition: the box stays up, locked, until the new values land.
-        startTransition(() => { setPendingHard(false); setPendingSchedule(false) })
+        startTransition(() => { setPendingHard(false); setPendingSchedule(false); setPendingLock(null) })
       }
     })
   }
@@ -89,15 +105,38 @@ export function RetroEnforcementSettingsCard({
     if (next === 'hard') { setPendingHard(true); return }
     setPendingHard(false); applyMode(next)
   }
-  function toggleCurriculum(id: string, enabled: boolean) {
+  // In hard mode, one more enforced curriculum or a shorter grace period can lock guards on their next request: count
+  // them first. A count that does not load writes nothing.
+  async function askFirst(change: LockChange) {
+    setIsChecking(true)
+    try {
+      const res = await previewRetroLock(change.kind === 'curriculum' ? { enforceCurriculumId: change.id } : { graceDays: change.days })
+      if (res.ok) setPendingLock({ ...change, locked: res.locked, newlyLocked: res.newlyLocked })
+      else toast.error(res.error)
+    } catch (e) {
+      addBreadcrumbLazy('action.rejected', 'training:retro-preview')
+      toast.error(actionFailureText(e, PREVIEW_MSG))
+    } finally {
+      setIsChecking(false)
+    }
+  }
+  function writeCurriculum(id: string, enabled: boolean) {
     save('retro-curriculum', () => setCurriculumRetroEnforced(id, enabled), () => {
       toast.success(enabled ? 'Curriculum enforced.' : 'Curriculum no longer enforced.')
     })
   }
-  function saveGrace() {
-    save('retro-grace', () => setRetroGraceDays(grace), () => {
-      toast.success(`Grace set to ${grace} day${grace === 1 ? '' : 's'}.`)
+  function toggleCurriculum({ id, name }: RetroCurriculumRow, enabled: boolean) {
+    if (enabled && current === 'hard') void askFirst({ kind: 'curriculum', id, name })
+    else writeCurriculum(id, enabled)
+  }
+  function writeGrace(days: number) {
+    save('retro-grace', () => setRetroGraceDays(days), () => {
+      toast.success(`Grace set to ${dayCount(days)}.`)
     }, true)
+  }
+  function saveGrace() {
+    if (current === 'hard' && grace < graceDays) void askFirst({ kind: 'grace', days: grace })
+    else writeGrace(grace)
   }
   function saveSchedule() {
     const iso = schedDate ? new Date(`${schedDate}T00:00:00.000Z`).toISOString() : null
@@ -132,7 +171,7 @@ export function RetroEnforcementSettingsCard({
       )}
 
       {/* Mode */}
-      <fieldset disabled={isSaving} className="min-w-0 border-0 p-0">
+      <fieldset disabled={busy} className="min-w-0 border-0 p-0">
         <SegmentedToggle label="Re-certification enforcement mode" options={MODES} value={current} onChange={onSelect} />
       </fieldset>
       <p className="text-xs text-muted-foreground">{MODES.find((m) => m.value === current)?.hint}</p>
@@ -143,8 +182,8 @@ export function RetroEnforcementSettingsCard({
         {curricula.map((c) => (
           <label key={c.id} className={cn('flex items-center gap-2 text-sm', TAP_MD)}>
             {/* tap-ok: native checkbox — the wrapping <label> carries TAP_MD and forwards the tap */}
-            <input type="checkbox" checked={c.retroEnforced} disabled={isSaving}
-              onChange={(e) => toggleCurriculum(c.id, e.target.checked)} className="h-4 w-4" />
+            <input type="checkbox" checked={c.retroEnforced} disabled={busy}
+              onChange={(e) => toggleCurriculum(c, e.target.checked)} className="h-4 w-4" />
             <span className="min-w-0 break-words">{c.name}{c.isDefault && <span className="ml-1 text-xs text-muted-foreground">(default)</span>}</span>
           </label>
         ))}
@@ -154,22 +193,22 @@ export function RetroEnforcementSettingsCard({
       <div className="flex flex-wrap items-end gap-2">
         <label className="text-xs font-medium">
           Grace period (days)
-          <input type="number" min={0} max={365} value={grace} disabled={isSaving}
+          <input type="number" min={0} max={365} value={grace} disabled={busy}
             onChange={(e) => setGrace(Math.max(0, Math.min(365, Number.parseInt(e.target.value || '0', 10))))}
             className={cn('mt-1 block w-24 rounded-md border border-input bg-background px-2 py-1.5 text-base font-normal md:text-sm', TAP_MD)} />
         </label>
-        <Button type="button" variant="outline" disabled={isSaving || grace === graceDays} onClick={saveGrace} className={TAP_MD}>Save</Button>
+        <Button type="button" variant="outline" disabled={busy || grace === graceDays} onClick={saveGrace} className={TAP_MD}>Save</Button>
       </div>
 
       {/* Scheduled automatic switch */}
       <div className="flex flex-wrap items-end gap-2">
         <label className="text-xs font-medium">
           Automatic switch to hard on
-          <input type="date" value={schedDate} disabled={isSaving} onChange={(e) => setSchedDate(e.target.value)} className={cn('mt-1 block rounded-md border border-input bg-background px-2 py-1.5 text-base font-normal md:text-sm', TAP_MD)} />
+          <input type="date" value={schedDate} disabled={busy} onChange={(e) => setSchedDate(e.target.value)} className={cn('mt-1 block rounded-md border border-input bg-background px-2 py-1.5 text-base font-normal md:text-sm', TAP_MD)} />
         </label>
-        <Button type="button" variant="outline" disabled={isSaving || schedDate === savedSchedDate} onClick={onSaveSchedule} className={TAP_MD}>Save</Button>
+        <Button type="button" variant="outline" disabled={busy || schedDate === savedSchedDate} onClick={onSaveSchedule} className={TAP_MD}>Save</Button>
         {scheduledHardAt && (
-          <Button type="button" variant="ghost" disabled={isSaving} onClick={clearSchedule} className={TAP_MD}>Clear</Button>
+          <Button type="button" variant="ghost" disabled={busy} onClick={clearSchedule} className={TAP_MD}>Clear</Button>
         )}
       </div>
 
@@ -216,6 +255,20 @@ export function RetroEnforcementSettingsCard({
           </>}
           confirmLabel="Schedule the switch" confirmVariant="destructive" pending={isSaving} pendingLabel="Scheduling…"
           onConfirm={saveSchedule}
+        />
+      )}
+      {pendingLock && (
+        <ConfirmActionDialog
+          open onOpenChange={() => setPendingLock(null)}
+          title={pendingLock.kind === 'curriculum' ? `Enforce “${pendingLock.name}”?` : 'Shorten the grace period?'}
+          description={<>
+            {pendingLock.kind === 'grace' && `The grace period goes from ${dayCount(graceDays)} to ${dayCount(pendingLock.days)}. `}
+            {lockSummary(pendingLock)}{' '}
+            Restricted means everything except sound-off, DTR, settings, notifications, and training is blocked until they comply.
+          </>}
+          confirmLabel={pendingLock.kind === 'curriculum' ? 'Enforce curriculum' : 'Shorten grace period'}
+          confirmVariant="destructive" pending={isSaving} pendingLabel="Applying…"
+          onConfirm={() => pendingLock.kind === 'curriculum' ? writeCurriculum(pendingLock.id, true) : writeGrace(pendingLock.days)}
         />
       )}
     </div>

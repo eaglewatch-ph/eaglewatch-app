@@ -17,7 +17,7 @@ const h = vi.hoisted(() => ({
   refresh: vi.fn(), push: vi.fn(), breadcrumb: vi.fn(), toastError: vi.fn(), toastSuccess: vi.fn(), toastDismiss: vi.fn(),
   setTrainingGateMode: vi.fn(), setRetroEnforcementMode: vi.fn(), setCurriculumRetroEnforced: vi.fn(),
   setRetroGraceDays: vi.fn(), setRetroScheduledHardAt: vi.fn(), setRefresherDueSoonDays: vi.fn(),
-  addRetroExemption: vi.fn(), removeRetroExemption: vi.fn(),
+  addRetroExemption: vi.fn(), removeRetroExemption: vi.fn(), previewRetroLock: vi.fn(),
 }))
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: h.refresh, push: h.push }) }))
@@ -27,7 +27,7 @@ vi.mock('../actions', () => ({
   setTrainingGateMode: h.setTrainingGateMode, setRetroEnforcementMode: h.setRetroEnforcementMode,
   setCurriculumRetroEnforced: h.setCurriculumRetroEnforced, setRetroGraceDays: h.setRetroGraceDays,
   setRetroScheduledHardAt: h.setRetroScheduledHardAt, setRefresherDueSoonDays: h.setRefresherDueSoonDays,
-  addRetroExemption: h.addRetroExemption, removeRetroExemption: h.removeRetroExemption,
+  addRetroExemption: h.addRetroExemption, removeRetroExemption: h.removeRetroExemption, previewRetroLock: h.previewRetroLock,
 }))
 // The real picker queries Supabase; a button that picks detachment d9 is enough here.
 vi.mock('@/components/pickers/DetachmentPicker', () => ({
@@ -447,5 +447,104 @@ describe('confirm boxes', () => {
     rerender(<TrainingGateSettingsCard mode="soft" {...props} />)
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(h.setTrainingGateMode).not.toHaveBeenCalled()
+  })
+})
+
+// ---- Hard mode: a write that can lock guards out asks first ----------------------------------
+describe('hard mode: ticking a curriculum or shortening the grace period', () => {
+  const card = (mode: 'soft' | 'hard' = 'hard') => render(
+    <RetroEnforcementSettingsCard
+      mode={mode} graceDays={7}
+      curricula={[
+        { id: 'c1', name: 'Default track', isDefault: true, retroEnforced: false },
+        { id: 'c2', name: 'Fire safety', isDefault: false, retroEnforced: true },
+      ]}
+      impact={{ locked: 4, withinGrace: 0, compliant: 0, lockedGuards: [] }}
+      exemptions={[]} enforcedCurricula={[]} scheduledHardAt={null}
+    />,
+  )
+  const box = (name: RegExp) => screen.getByRole('checkbox', { name })
+  const graceInput = () => screen.getByLabelText('Grace period (days)')
+  const tick = () => fireEvent.click(box(/Default track/))
+  const saveGraceOf = (days: string) => {
+    fireEvent.change(graceInput(), { target: { value: days } })
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[0])
+  }
+  const RESTRICTED = 'Restricted means everything except sound-off, DTR, settings, notifications, and training is blocked until they comply.'
+
+  beforeEach(() => {
+    h.setCurriculumRetroEnforced.mockResolvedValue({ ok: true })
+    h.setRetroGraceDays.mockResolvedValue({ ok: true })
+  })
+
+  // One tick locked guards out on their next request, with no warning and no number.
+  it('ticking writes nothing until confirmed, and the box shows the counts', async () => {
+    h.previewRetroLock.mockResolvedValue({ ok: true, locked: 5, newlyLocked: 1 })
+    card(); tick()
+    const open = await dialog()
+    expect(h.previewRetroLock).toHaveBeenCalledWith({ enforceCurriculumId: 'c1' })
+    expect(open).toHaveTextContent('1 more guard will be restricted at once, 5 in total.')
+    expect(open).toHaveTextContent(RESTRICTED)
+    expect(h.setCurriculumRetroEnforced).not.toHaveBeenCalled()
+    await confirmWith('Enforce curriculum')
+    await waitFor(() => expect(h.setCurriculumRetroEnforced).toHaveBeenCalledWith('c1', true))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  })
+
+  // A shorter grace period did the same to everyone between the old and the new number of days.
+  it('a shorter grace period writes nothing until confirmed, and the box shows both periods and the counts', async () => {
+    h.previewRetroLock.mockResolvedValue({ ok: true, locked: 4, newlyLocked: 4 })
+    card(); saveGraceOf('1')
+    const open = await dialog()
+    expect(h.previewRetroLock).toHaveBeenCalledWith({ graceDays: 1 })
+    expect(open).toHaveTextContent('The grace period goes from 7 days to 1 day. 4 more guards will be restricted at once, 4 in total.')
+    expect(h.setRetroGraceDays).not.toHaveBeenCalled()
+    await confirmWith('Shorten grace period')
+    await waitFor(() => expect(h.setRetroGraceDays).toHaveBeenCalledWith(1))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  })
+
+  // Cancel wrote anyway, or threw away what the admin had typed.
+  it.each([
+    ['ticking', tick, () => expect(box(/Default track/)).not.toBeChecked()],
+    ['a shorter grace period', () => saveGraceOf('1'), () => expect(graceInput()).toHaveValue(1)],
+  ] as const)('Cancel after %s writes nothing', async (_name, open, kept) => {
+    h.previewRetroLock.mockResolvedValue({ ok: true, locked: 3, newlyLocked: 0 })
+    card(); open()
+    expect(await dialog()).toHaveTextContent('Nobody more is restricted today (3 guards restricted in total).')
+    fireEvent.click(await dialogBtn('Cancel'))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(h.setCurriculumRetroEnforced).not.toHaveBeenCalled()
+    expect(h.setRetroGraceDays).not.toHaveBeenCalled()
+    kept()
+  })
+
+  // With no number to show, the write went through unasked, or the raw error reached the screen.
+  const UNCHECKED = 'The number of guards could not be checked, so nothing was changed. Please try again.'
+  it.each([
+    ['returns an error', () => h.previewRetroLock.mockResolvedValue({ ok: false, error: UNCHECKED }), false],
+    ['rejects', () => h.previewRetroLock.mockRejectedValue(new Error(RAW)), true],
+  ] as const)('a preview that %s writes nothing and says so', async (_name, arrange, rejected) => {
+    arrange()
+    card(); tick()
+    await waitFor(() => expect(h.toastError).toHaveBeenCalledWith(UNCHECKED))
+    await waitFor(() => expect(box(/Default track/)).toBeEnabled())
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(h.setCurriculumRetroEnforced).not.toHaveBeenCalled()
+    expect(h.refresh).not.toHaveBeenCalled()
+    if (rejected) crumb('retro-preview')
+    rawAbsent()
+  })
+
+  // A question in front of a change that restricts nobody new is noise the admin learns to click through.
+  it.each([
+    ['ticking in Soft', 'soft', tick, () => expect(h.setCurriculumRetroEnforced).toHaveBeenCalledWith('c1', true)],
+    ['unticking in Hard', 'hard', () => fireEvent.click(box(/Fire safety/)), () => expect(h.setCurriculumRetroEnforced).toHaveBeenCalledWith('c2', false)],
+    ['a longer grace period in Hard', 'hard', () => saveGraceOf('21'), () => expect(h.setRetroGraceDays).toHaveBeenCalledWith(21)],
+  ] as const)('%s saves at once', async (_name, mode, act, wrote) => {
+    card(mode); act()
+    await waitFor(wrote)
+    expect(h.previewRetroLock).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 })

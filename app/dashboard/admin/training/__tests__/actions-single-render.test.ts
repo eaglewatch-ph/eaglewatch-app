@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { requireAdminSectionEdit } from '@/lib/admin-rbac/require'
+import { requireAdminSectionEdit, requireSectionEdit } from '@/lib/admin-rbac/require'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { logAuditEvent, resolveAuditContext } from '@/lib/audit-log'
 import { analyzeFile } from '@/__tests__/helpers/action-calls'
@@ -12,7 +12,7 @@ import { analyzeFile } from '@/__tests__/helpers/action-calls'
 // push-only caller leaves Back/Forward stale unless the action revalidated).
 
 const FILE = 'app/dashboard/admin/training/actions.ts'
-const NO_REVALIDATE_EVER = ['createAudioUploadUrl', 'getLessonAudioSignedUrl', 'getExamQuestions', 'previewCadenceImpact']
+const NO_REVALIDATE_EVER = ['createAudioUploadUrl', 'getLessonAudioSignedUrl', 'getExamQuestions', 'previewCadenceImpact', 'previewRetroLock']
 const KEEP = ['forceRetakeModule', 'createCurriculum']
 const DROP = ['createModule', 'updateModule', 'addLesson', 'deleteLesson', 'setLessonAudio', 'setLessonVideoUrl', 'importExam', 'setModuleStatus',
   'addCurriculumAssignment', 'removeCurriculumAssignment', 'updateCurriculum',
@@ -37,6 +37,7 @@ describe('admin training actions — single render per click', () => {
 // (the AST guard above proves the shape; this proves the value path end to end).
 const h = vi.hoisted(() => ({
   revalidatePath: vi.fn(),
+  getRetroLockPreview: vi.fn(async () => ({ locked: 5, newlyLocked: 2 })),
   lessonUpdates: [] as unknown[],
   lessonFilters: [] as unknown[][],
   inserts: [] as Record<string, unknown>[],
@@ -76,6 +77,7 @@ vi.mock('@/lib/audit-log', () => ({
   logAuditEvent: vi.fn(async () => undefined),
   resolveAuditContext: vi.fn(async () => ({ actor: { id: 'u-1', email: 'admin@example.test', role: 'admin' }, ip: '203.0.113.7', userAgent: 'vitest' })),
 }))
+vi.mock('@/lib/training/retro-admin', () => ({ getRetroLockPreview: h.getRetroLockPreview }))
 
 describe('admin training actions — behaviour', () => {
   beforeEach(() => h.revalidatePath.mockClear())
@@ -329,5 +331,35 @@ describe('forceRetakeModule', () => {
     expect(logAuditEvent).not.toHaveBeenCalled()
     expect(h.revalidatePath).not.toHaveBeenCalled()
     spy.mockRestore()
+  })
+})
+
+// The preview counts every guard's training with the service-role client, so the action holds the gate of the two writes.
+describe('previewRetroLock', () => {
+  beforeEach(() => h.getRetroLockPreview.mockClear())
+
+  it('answers an admin with training edit with the counts', async () => {
+    const { previewRetroLock } = await import('../actions')
+    await expect(previewRetroLock({ graceDays: 3 })).resolves.toEqual({ ok: true, locked: 5, newlyLocked: 2 })
+    expect(h.getRetroLockPreview).toHaveBeenCalledWith({ graceDays: 3 })
+  })
+
+  it.each([
+    ['without training edit', { ok: false, error: 'No edit access.' }],
+    ['with training edit but not an admin', { ok: true, access: { isAdmin: false } }],
+  ])('refuses a caller %s: nothing is read', async (_name, gateReply) => {
+    vi.mocked(requireSectionEdit).mockResolvedValueOnce(gateReply as never)
+    const { previewRetroLock } = await import('../actions')
+    const res = await previewRetroLock({ graceDays: 3 })
+    expect(res.ok).toBe(false)
+    expect(h.getRetroLockPreview).not.toHaveBeenCalled()
+  })
+
+  // The id is written into a filter string: anything but a uuid could rewrite which enrolments are read.
+  it('refuses a curriculum id that is not a uuid: nothing is read', async () => {
+    const { previewRetroLock } = await import('../actions')
+    const res = await previewRetroLock({ enforceCurriculumId: 'x),retro_enforced.eq.false' })
+    expect(res).toEqual({ ok: false, error: 'Missing curriculum.' })
+    expect(h.getRetroLockPreview).not.toHaveBeenCalled()
   })
 })

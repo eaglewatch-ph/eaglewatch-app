@@ -32,6 +32,7 @@ export type EditorAction =
   | { type: 'bulkEdit'; keys: string[]; patch: Partial<EditableProposalFields> }
   | { type: 'bulkDeactivate'; keys: string[]; note: string }
   | { type: 'markDeactivate'; clientKey: string; note: string }
+  | { type: 'reactivate'; postId: string }
   | { type: 'seed'; items: ProposalItem[] }
   | { type: 'pasteAccept'; items: ProposalItem[] }
   | { type: 'setArea'; clientKey: string; areaId: string | null; areaName: string | null }
@@ -48,6 +49,7 @@ export const editorActions = {
   /** The new rows' keys are minted here, so the caller can find the rows afterwards and the reducer stays pure. */
   duplicate: (keys: string[]): Extract<EditorAction, { type: 'duplicate' }> => ({ type: 'duplicate', keys, newKeys: keys.map(() => `new:${genClientKey()}`) }),
   markDeactivate: (clientKey: string, note: string): EditorAction => ({ type: 'markDeactivate', clientKey, note }),
+  reactivate: (postId: string): EditorAction => ({ type: 'reactivate', postId }),
   seed: (items: ProposalItem[]): EditorAction => ({ type: 'seed', items }),
   pasteAccept: (items: ProposalItem[]): EditorAction => ({ type: 'pasteAccept', items }),
   setArea: (clientKey: string, areaId: string | null, areaName: string | null): EditorAction => ({ type: 'setArea', clientKey, areaId, areaName }),
@@ -199,6 +201,8 @@ function clearOtherShiftHours<T extends Partial<EditableProposalFields>>(patch: 
  *   already-full snapshot keeps it full). An `update` item that lands back
  *   on the live values is dropped (edit-then-revert); a `deactivate` item
  *   never auto-reverts this way — only removeRow cancels a deactivation.
+ * - A `reactivate` item never drops out either, and keeps the post's code and
+ *   no command role whatever the patch says.
  */
 function handleEditRow(
   state: EditorState, live: LivePost[], clientKey: string, rawPatch: Partial<EditableProposalFields>,
@@ -213,12 +217,14 @@ function handleEditRow(
       return removeItemByKey(state, clientKey)
     }
     const merged: ProposalItem = { ...existing, ...mergedFields }
-    return replaceItem(state, merged)
+    return replaceItem(state, existing.op === 'reactivate' ? { ...merged, post_code: existing.post_code, command_role: null } : merged)
   }
 
   if (!liveP) {
     throw new Error(`editRow: unknown clientKey "${clientKey}" — no live post and no existing item for it.`)
   }
+  // A deactivated post has no row unless it is coming back: a late commit from a removed row must not file an update of it.
+  if (!liveP.is_active) return state
   const base = liveFieldSnapshot(liveP)
   const mergedFields = { ...base, ...patch }
   if (fieldsEqual(mergedFields, base)) return state // patch didn't actually change anything vs. live
@@ -253,12 +259,12 @@ function handleBulkEdit(state: EditorState, live: LivePost[], keys: string[], pa
   return keys.reduce((next, key) => (next.items.find(i => i.clientKey === key)?.op === 'deactivate' ? next : handleEditRow(next, live, key, patch)), state)
 }
 
-/** New rows are removed; existing posts are marked for deactivation with the one reason. */
+/** New rows are removed; existing posts are marked for deactivation with the one reason. A post coming back is left as it is. */
 function handleBulkDeactivate(state: EditorState, live: LivePost[], keys: string[], note: string): EditorState {
   return keys.reduce((next, key) => {
     const item = next.items.find(i => i.clientKey === key)
     if (item?.op === 'create') return removeItemByKey(next, key)
-    if (item?.op === 'deactivate' || !live.some(p => p.id === key)) return next
+    if (item?.op === 'deactivate' || item?.op === 'reactivate' || !live.some(p => p.id === key)) return next
     return handleMarkDeactivate(next, live, key, note)
   }, state)
 }
@@ -290,6 +296,20 @@ function handleMarkDeactivate(state: EditorState, live: LivePost[], clientKey: s
   return existing ? replaceItem(state, item) : addItem(state, item)
 }
 
+/** The only path that produces an `op:'reactivate'` item: a deactivated post, with its own stored fields and no command role.
+ *  It replaces a change filed before the post was deactivated (it has no row). Removing the row puts the post back with the
+ *  deactivated posts. */
+function handleReactivate(state: EditorState, live: LivePost[], postId: string): EditorState {
+  const post = live.find(p => p.id === postId)
+  const existing = state.items.find(i => i.post_id === postId)
+  if (!post || post.is_active || existing?.op === 'reactivate') return state
+  const item: ProposalItem = {
+    clientKey: post.id, op: 'reactivate', post_id: post.id, expected_updated_at: post.updated_at,
+    sort_order: existing?.sort_order ?? post.display_order, ...liveFieldSnapshot(post), command_role: null,
+  }
+  return existing ? replaceItem(state, item) : addItem(state, item)
+}
+
 /** Shared by `seed` and `pasteAccept`: both append at the end of the current
  *  items list — which, since existing `create` items are already in that
  *  list, always lands the new rows after them — renumbering `sort_order` to
@@ -317,10 +337,10 @@ function contentKey(item: ProposalItem): string {
   return JSON.stringify([op, postId, ...fields])
 }
 
-/** True while the live post still shows what the approved update wrote (mirrors apply_post_proposal's trims, "null = unchanged" and area rules).
+/** True while the live post still shows what the approved update or reactivation wrote (mirrors apply_post_proposal's trims, "null = unchanged" and area rules).
  *  Anything else means the post was changed after the approval. */
 function stillAsWritten(written: ProposalItem, post: LivePost): boolean {
-  if (written.op !== 'update') return false // an approved deactivation leaves no active post
+  if (written.op === 'deactivate') return false // an approved deactivation leaves no active post
   const wrote = itemFieldSnapshot(written)
   const now = liveFieldSnapshot(post)
   // An area typed by name got its id from the approval, so only the name can be compared.
@@ -338,12 +358,32 @@ function stillAsWritten(written: ProposalItem, post: LivePost): boolean {
   }), tidy(now))
 }
 
+/** Unsaved work on a returning post, as a change to the post now that it is back: only the edited fields, over the post's current
+ *  ones (a reactivation carries no command role, so the post keeps its own). `written` is the approved version of the row; without
+ *  one, every difference from the post counts as an edit and the row keeps its old version. Nothing to change means no row. */
+function editsAsUpdate(item: ProposalItem, written: ProposalItem | undefined, post: LivePost): ProposalItem[] {
+  const mine = itemFieldSnapshot(item), now = liveFieldSnapshot(post)
+  const wrote = written ? itemFieldSnapshot(written) : { ...now, command_role: mine.command_role }
+  const edited = new Set(EDITABLE_KEYS.filter(k => {
+    if (k === 'days_active') return !arraysEqual(mine.days_active, wrote.days_active)
+    if (k === 'ds_start' || k === 'ds_end' || k === 'ns_start' || k === 'ns_end') return normTime(mine[k]) !== normTime(wrote[k])
+    return mine[k] !== wrote[k]
+  }))
+  // An area is its id and its name together.
+  if (edited.has('area_id') || edited.has('area_name')) edited.add('area_id').add('area_name')
+  const fields: EditableProposalFields = { ...now, ...Object.fromEntries([...edited].map(k => [k, mine[k]])) }
+  if (fieldsEqual(fields, now)) return []
+  return [{ ...item, ...fields, op: 'update', expected_updated_at: written && stillAsWritten(written, post) ? post.updated_at : item.expected_updated_at }]
+}
+
 /**
  * The open request was approved or rejected while the editor held it. Nothing unsaved: start clean. Unsaved rows are
  * kept as the start of a new request. After a rejection the live posts did not move, so every row stands. After an
  * approval, a row still equal to what the request held is live now and goes; a change to a post that is no longer
- * active goes; and a row on a post the approval itself wrote takes that post's new version, unless the post has been
- * changed since (then it keeps the old one, so a later approval is refused instead of overwriting that change).
+ * active goes; a reactivation of a post that is active now keeps only what was edited since (without an approved version of
+ * the row: what differs from the post), as a change to that post; and a row on a post the approval itself wrote takes that
+ * post's new version, unless the post has been changed since (then it keeps the old one, so a later approval is refused
+ * instead of overwriting that change).
  * `closedItems` = the request's rows as last saved or loaded.
  */
 function handleRequestClosed(
@@ -354,13 +394,15 @@ function handleRequestClosed(
   if (!rejected) {
     const applied = new Set(closedItems.map(contentKey))
     const writtenByPost = new Map(closedItems.map(i => [i.post_id, i]))
-    const activeById = new Map(live.filter(p => p.is_active).map(p => [p.id, p]))
+    const liveById = new Map(live.map(p => [p.id, p]))
     items = items.flatMap(item => {
       if (applied.has(contentKey(item))) return []
       if (!item.post_id) return [item]
-      const post = activeById.get(item.post_id)
-      if (!post) return []
+      const post = liveById.get(item.post_id)
       const written = writtenByPost.get(item.post_id)
+      if (item.op === 'reactivate' && post?.is_active) return editsAsUpdate(item, written?.op === 'reactivate' ? written : undefined, post)
+      // A reactivation needs its post still inactive; every other change needs it active.
+      if (!post || post.is_active === (item.op === 'reactivate')) return []
       return [written && stillAsWritten(written, post) ? { ...item, expected_updated_at: post.updated_at } : item]
     })
   }
@@ -395,6 +437,8 @@ export function editorReducer(state: EditorState, action: EditorAction, live: Li
       return { ...handleBulkDeactivate(state, live, action.keys, action.note), dirty: true }
     case 'markDeactivate':
       return { ...handleMarkDeactivate(state, live, action.clientKey, action.note), dirty: true }
+    case 'reactivate':
+      return { ...handleReactivate(state, live, action.postId), dirty: true }
     case 'seed':
       return { ...appendItems(state, action.items), dirty: true }
     case 'pasteAccept':

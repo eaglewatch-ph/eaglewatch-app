@@ -260,7 +260,7 @@ export const EN_SECTIONS: GuideSection[] = [
 
         <h3 className="mt-4 font-medium text-gray-900">Filling in a row</h3>
         <ul className="list-inside list-disc space-y-1 pl-2">
-          <li><strong>Code</strong> and <strong>Name</strong> — the short label and what the post is called on site. Both are required, and codes must be unique. The code of a post that was deactivated at this site is still taken, so use another one.</li>
+          <li><strong>Code</strong> and <strong>Name</strong> — the short label and what the post is called on site. Both are required, and codes must be unique. The code of a post that was deactivated at this site is still taken, so use another one. To bring that post back instead, open &ldquo;Deactivated posts&rdquo; under the table and press Reactivate.</li>
           <li><strong>Shift</strong> — <strong>DS</strong> (day), <strong>NS</strong> (night), or <strong>BOTH</strong> if the post is manned around the clock. A BOTH post counts once on each shift.</li>
           <li><strong>Type</strong> — <strong>Permanent</strong> for the standing post; <strong>Temporary</strong> for a short-term one. Only permanent posts are checked against the authorised numbers.</li>
           <li><strong>Days</strong> — which days of the week the post exists. <strong>Daily</strong>, <strong>Weekdays</strong> and <strong>Weekends</strong> are one tap; otherwise tick the days. A post with no days is hidden from the DAR entirely, so at least one is required.</li>

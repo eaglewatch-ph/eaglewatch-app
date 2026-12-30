@@ -15,10 +15,10 @@ import { AreaField } from './ProposalRow'
 const rowsText = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
 
 export function PostBulkBar({
-  count, newCount, liveCount, siteHoursCount, areas, disabled, onDeactivate, onDuplicate, onSetDays, onSetArea, onUseSiteHours, onClear,
+  count, newCount, liveCount, backCount, siteHoursCount, areas, disabled, onDeactivate, onDuplicate, onSetDays, onSetArea, onUseSiteHours, onClear,
 }: {
-  /** Ticked rows; `newCount` of them are new rows and `liveCount` existing posts not already being deactivated. */
-  count: number; newCount: number; liveCount: number
+  /** Ticked rows; `newCount` of them are new rows, `liveCount` existing posts not already being deactivated and `backCount` posts coming back. */
+  count: number; newCount: number; liveCount: number; backCount: number
   /** Ticked rows with hours of their own that may go back to the site's. */
   siteHoursCount: number
   areas: DetachmentArea[]
@@ -35,7 +35,7 @@ export function PostBulkBar({
   const [area, setArea] = useState<{ id: string | null; name: string | null }>({ id: null, name: null })
   const [confirming, setConfirming] = useState(false)
   const [note, setNote] = useState('')
-  const editable = newCount + liveCount
+  const editable = newCount + liveCount + backCount
   const off = disabled || editable === 0
   const button = (label: string, onClick: () => void, none = false) => (
     <Button type="button" variant="outline" size="sm" className={TAP_MD} disabled={off || none} onClick={onClick}>{label}</Button>
@@ -45,7 +45,7 @@ export function PostBulkBar({
     <div role="group" aria-label="Selected posts" className="space-y-2 px-3 py-2">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm font-medium text-foreground">{count} selected</span>
-        {button('Deactivate', () => { setNote(''); setConfirming(true) })}
+        {button('Deactivate', () => { setNote(''); setConfirming(true) }, newCount + liveCount === 0)}
         {button('Duplicate', onDuplicate)}
         {button('Set days', () => setPanel(p => (p === 'days' ? null : 'days')))}
         {button('Set area', () => setPanel(p => (p === 'area' ? null : 'area')))}
@@ -71,6 +71,7 @@ export function PostBulkBar({
         description={[
           liveCount ? `${rowsText(liveCount, 'post')} will be deactivated.` : '',
           newCount ? `${rowsText(newCount, 'new row')} will be removed, not deactivated.` : '',
+          backCount ? `${rowsText(backCount, 'post')} coming back will be left as ${backCount === 1 ? 'it is' : 'they are'}.` : '',
         ].filter(Boolean).join(' ')}
         confirmLabel={liveCount ? 'Deactivate' : 'Remove'} confirmVariant="destructive"
         confirmDisabled={liveCount > 0 && note.trim() === ''}

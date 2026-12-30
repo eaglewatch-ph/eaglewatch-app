@@ -14,7 +14,7 @@ import type { EditableProposalFields } from '@/lib/post-proposals/fields'
 import type { EditorAction } from './editor-state'
 import { editorActions } from './editor-state'
 import type { EditorRow } from './ProposalEditor'
-import { AreaField, CommittedTextField, DeactivateAction, KindChip, MoveButtons, ROW_ACTION, type MoveProps } from './ProposalRow'
+import { AreaField, BACK_ROLE_HINT, CommittedTextField, DeactivateAction, KindChip, MoveButtons, ROW_ACTION, type MoveProps } from './ProposalRow'
 import { SelectBox } from './PostSelectBox'
 import { PostHoursField } from './PostHoursField'
 
@@ -35,6 +35,7 @@ function ProposalCardImpl({ row, areas, dutyWindows, readOnly, busy, dispatch, o
   const f = row.fields
   const locked = readOnly || busy || row.kind === 'deactivate'
   const cmdRoleLocked = f.command_role !== null
+  const comingBack = row.kind === 'reactivate'
 
   const commit = (patch: Partial<EditableProposalFields>) => dispatch(editorActions.editRow(row.clientKey, patch))
   const commitArea = (areaId: string | null, areaName: string | null) => dispatch(editorActions.setArea(row.clientKey, areaId, areaName))
@@ -83,7 +84,7 @@ function ProposalCardImpl({ row, areas, dutyWindows, readOnly, busy, dispatch, o
           <div className="grid grid-cols-2 gap-2">
             <label className="text-xs text-zinc-500">
               Code
-              <CommittedTextField value={f.post_code} disabled={locked} onCommit={v => commit({ post_code: v })} className="mt-1" />
+              <CommittedTextField value={f.post_code} disabled={locked || comingBack} onCommit={v => commit({ post_code: v })} className="mt-1" />
             </label>
             <label className="text-xs text-zinc-500">
               Name
@@ -129,7 +130,7 @@ function ProposalCardImpl({ row, areas, dutyWindows, readOnly, busy, dispatch, o
             <label className="text-xs text-zinc-500">
               Command role
               <select
-                value={f.command_role ?? ''} disabled={locked}
+                value={f.command_role ?? ''} disabled={locked || comingBack}
                 onChange={e => {
                   const v = (e.target.value || null) as CommandRole
                   const patch: Partial<EditableProposalFields> = { command_role: v }
@@ -143,6 +144,7 @@ function ProposalCardImpl({ row, areas, dutyWindows, readOnly, busy, dispatch, o
                 <option value="dc">DC</option>
                 <option value="adc">ADC</option>
               </select>
+              {comingBack && !readOnly && <span className="mt-1 block text-muted-foreground">{BACK_ROLE_HINT}</span>}
             </label>
           </div>
 
@@ -177,6 +179,11 @@ function ProposalCardImpl({ row, areas, dutyWindows, readOnly, busy, dispatch, o
               {row.kind === 'create' && (
                 <button type="button" disabled={busy} onClick={onRemove} className={cn(TAP_MD, ROW_ACTION, 'text-zinc-600 hover:bg-zinc-100')}>
                   Remove row
+                </button>
+              )}
+              {comingBack && (
+                <button type="button" disabled={busy} onClick={onRemove} className={cn(TAP_MD, ROW_ACTION, 'text-muted-foreground hover:bg-muted')}>
+                  Undo reactivation
                 </button>
               )}
               {row.kind === 'deactivate' && (

@@ -52,6 +52,9 @@ export default function GuardSlotCell({
   slotExists = false, mark = false, canEdit, canMoveToReliever,
 }: Props) {
   const [open, setOpen] = useState(false)
+  // Latched by the first open: a page holds hundreds of closed cells, so one never opened builds no editor, and one that
+  // was keeps it through the sheet's close animation.
+  const [opened, setOpened] = useState(false)
   const [isPending, startTransition] = useTransition()
   const [search, setSearch] = useState('')
   const [manualMode, setManualMode] = useState(false)
@@ -117,6 +120,7 @@ export default function GuardSlotCell({
     setClearPhone(false)
     setManualMode(!employeeId && (!!guardName || !!guardPhone))
     anchorRef.current = trigger
+    setOpened(true)
     setOpen(true)
   }
 
@@ -287,7 +291,7 @@ export default function GuardSlotCell({
   const heading = mark ? 'Saved as reliever here' : `Slot ${slotNumber}${isReliever ? ' — Group Reliever' : ''}`
 
   // The sheet and the popover share the scrolling fields and the Save / Clear footer, which stays in view.
-  const fields = (
+  const fields = opened && (
     <div className="min-h-24 overflow-y-auto overscroll-contain">
       {!manualMode ? (
         <div className="p-2">
@@ -409,7 +413,7 @@ export default function GuardSlotCell({
     </div>
   )
 
-  const actions = (
+  const actions = opened && (
     <div className="flex gap-2 border-t p-3">
       <button type="button" disabled={isPending} onClick={save}
         className={cn(TAP_MD, 'flex-1 text-xs bg-blue-600 text-white rounded-lg px-2 py-1.5 hover:bg-blue-700 disabled:opacity-50 font-medium transition-colors')}>
@@ -430,8 +434,8 @@ export default function GuardSlotCell({
     target.focus()
   }
 
-  // The popover is mounted only while open: a page holds hundreds of closed cells.
-  const editor = mode === 'tile' ? (
+  // The popover is mounted only while open, the phone sheet only once the cell has been opened.
+  const editor = !opened ? null : mode === 'tile' ? (
     <Sheet open={open && canEdit} onOpenChange={setOpen}>
       <SheetContent side="bottom" aria-describedby={undefined} onOpenAutoFocus={focusEditor}
         className="max-h-[90dvh] gap-0 overflow-y-auto rounded-t-2xl text-left">

@@ -13,6 +13,8 @@ import { parseMapsLink } from '@/lib/detachments/maps-link'
 import { type GeocodeScope } from './geocode-scope'
 import { DATA_COMPLETENESS_HREF } from '@/lib/detachments/data-completeness-href'
 import { runGeocodeBatch, type LowConfidenceSuggestion, type ActiveRow } from '@/lib/detachments/geocode-batch'
+import { logAuditEvent, AUDIT_ACTIONS } from '@/lib/audit-log'
+import { diffFields } from '@/lib/detachments/diff-fields'
 
 const GEOCODING_PATH = '/dashboard/admin/clients/detachments/geocoding'
 
@@ -127,19 +129,46 @@ export type SetLocationResult = { ok: true; precision: 'manual' } | { error: str
 // Write a manual pin from explicit coords (used to confirm a low-confidence
 // Places suggestion). Locks the pin from batch overwrite.
 // Validates coordinate sanity so every caller is protected at a single chokepoint.
+// It may overwrite an exact pin, so the old one goes to the site's field history.
+const PIN_FIELDS = ['latitude', 'longitude', 'geocode_source', 'geocode_precision'] as const
+const PIN_SAVE_FAILED = "Couldn't save the pin — try again."
+
 async function writeManualPin(
   admin: ReturnType<typeof createAdminClient>, id: string, lat: number, lng: number,
 ): Promise<{ error?: string }> {
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return { error: 'Invalid coordinates.' }
   if (lat < -90 || lat > 90) return { error: 'Latitude must be between -90 and 90.' }
   if (lng < -180 || lng > 180) return { error: 'Longitude must be between -180 and 180.' }
-  const { error } = await admin.from('detachments').update({
-    latitude: lat, longitude: lng,
-    geocode_precision: 'manual', geocode_source: 'manual',
+  const { data: before, error: readError } = await admin.from('detachments')
+    .select(PIN_FIELDS.join(', ')).eq('id', id).maybeSingle()
+  if (readError) {
+    console.error('[geocode] current pin read failed', { id, error: readError })
+    return { error: PIN_SAVE_FAILED }
+  }
+  if (!before) return { error: 'Detachment not found.' }
+
+  const pin = { latitude: lat, longitude: lng, geocode_source: 'manual', geocode_precision: 'manual' }
+  const { data: written, error } = await admin.from('detachments').update({
+    ...pin,
     geocoded_at: new Date().toISOString(), geocode_stale: false,
     geocode_query: null,
-  } as never).eq('id', id)
-  return error ? { error: error.message } : {}
+  } as never).eq('id', id).select('id')
+  if (error) {
+    console.error('[geocode] pin write failed', { id, error })
+    return { error: PIN_SAVE_FAILED }
+  }
+  if (!written?.length) return { error: 'Detachment not found.' }
+
+  const changes = diffFields(before as unknown as Record<string, unknown>, pin, PIN_FIELDS)
+  if (changes.length > 0) {
+    await logAuditEvent({
+      action: AUDIT_ACTIONS.detachment.data_remediation,
+      resourceType: 'detachment',
+      resourceId: id,
+      metadata: { fields: changes.map((c) => c.field), changes },
+    })
+  }
+  return {}
 }
 
 // Confirm a low-confidence Places suggestion: accept its coords as a manual pin.

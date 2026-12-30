@@ -9,7 +9,8 @@
 --   'confirmed'  confirmed_by = p_actor, confirmed_at = now(). The confirmation audit trigger records p_actor (it reads NEW.confirmed_by).
 --   'closed'     the actor is outside the admin tier and the payroll period covering the date is closed; nothing written.
 --   'changed'    anything else that stops it (gone, moved, flagged, an extension, hand-edited, already confirmed, the cell is held by another writer, the
---                sound-off differs from the one the app compared, the row is outside the actor's scope); nothing written.
+--                sound-off differs from the one the app compared, the row is outside the actor's scope, a flag recompute of the site and date is still queued);
+--                nothing written.
 --   42501 dtr_own_record_refused: the actor is outside the admin tier and owns the record (the row trigger's own message).
 --
 -- WHICH RIGHTS ARE CHECKED WHERE. The function is SECURITY DEFINER and service_role only, so neither row security nor the session-role triggers on dtr_entries
@@ -31,6 +32,11 @@
 --   Left as it is for resolve_dtr_conflict too: a payroll period write or a site merge at the same moment as a multi-guard writer can still end in 40P01, which
 --   aborts one whole transaction and changes no data (the app retries the call).
 --
+-- WHY AN EMPTY flag_type IS NOT ENOUGH. When the site's cells are contended the flag recompute is deferred: the writer commits with a dtr_flags_dirty ticket and
+-- the other cells keep their old flag until the drain runs (a minute or more later). A ticket for the cell's site and date therefore means "not judged yet". The
+-- drain deletes the ticket and writes the flags in one transaction that holds the site's cells, so once this cell is locked the function sees the ticket or the
+-- final flag, never neither.
+--
 -- WHY THE SOUND-OFF RE-READ CANNOT BE OVERTAKEN. It is a later statement of a VOLATILE function under READ COMMITTED (a fresh snapshot), after both locks. An
 -- edit, trash, restore or delete of a sound-off takes the guard-day lock (rederive_dtr_cell), and so does a new sound-off that writes a cell
 -- (dtr_entries_hand_insert_lock_trg). A new sound-off at a DAR-owned site and date writes no cell, but it locks the existing cell FOR UPDATE
@@ -51,7 +57,8 @@ begin
   if to_regprocedure('public.dar_claim_lock(uuid, date)') is null or to_regprocedure('public.dar__closed_sites(uuid[], date, boolean)') is null
      or to_regprocedure('public.dar_owns_hours(uuid, date)') is null or to_regprocedure('public.soundoff_sessions_for(uuid[], date, date)') is null
      or to_regprocedure('public.has_admin_tier_role(text[])') is null or to_regprocedure('public.actor_scope_detachment_ids(uuid)') is null
-     or to_regclass('public.dar_supervisor_coverage') is null or to_regclass('public.dtr_entries') is null then
+     or to_regclass('public.dar_supervisor_coverage') is null or to_regclass('public.dtr_entries') is null
+     or to_regclass('public.dtr_flags_dirty') is null then
     raise exception 'confirm_clean_dtr_entry: a function or table it needs is missing; nothing changed';
   end if;
 end
@@ -125,6 +132,11 @@ BEGIN
      OR v_cell.flag_type IS NOT NULL
      OR v_cell.is_extension IS DISTINCT FROM false
      OR v_cell.manually_edited_at IS NOT NULL THEN
+    RETURN 'changed';
+  END IF;
+
+  -- A deferred recompute: the empty flag above is not the final one yet. Its own statement, after the cell lock (a fresh snapshot).
+  IF EXISTS (SELECT 1 FROM public.dtr_flags_dirty q WHERE q.detachment_id = v_det AND q.work_date = v_date) THEN
     RETURN 'changed';
   END IF;
 

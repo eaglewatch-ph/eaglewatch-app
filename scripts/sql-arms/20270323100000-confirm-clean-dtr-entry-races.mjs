@@ -183,6 +183,7 @@ const without = (from, to, label) => {
   return MIGRATION.replace(from, () => to)
 }
 const NO_FLAG = without('     OR v_cell.flag_type IS NOT NULL\n', '', 'no flag check')
+const NO_TICKET = without('  IF EXISTS (SELECT 1 FROM public.dtr_flags_dirty q WHERE', '  IF false AND EXISTS (SELECT 1 FROM public.dtr_flags_dirty q WHERE', 'no queued-recompute check')
 const NO_PERIOD = without('  IF NOT v_admin THEN\n    IF cardinality(public.dar__closed_sites(ARRAY[v_det], v_date, true)) > 0 THEN', '  IF false THEN\n    IF true THEN', 'no period check')
 const NO_REREAD = without('  IF public.dar_owns_hours(v_det, v_date) THEN', '  IF false THEN', 'no sound-off re-read')
 const NO_NOWAIT = without('FOR UPDATE NOWAIT;', 'FOR UPDATE;', 'no NOWAIT')
@@ -193,6 +194,14 @@ const multiGuardSave = race({
   then: `SELECT public.dar_claim_lock('${GB}', DATE '${D}');`,
   other: record('s2', call(CB, SUP)),
 })
+
+// The fourth guard's insert while somebody holds one cell of the site: its recompute times out, so it commits with a ticket and CB keeps an empty flag.
+const deferredOverFill = race({
+  hold: `SELECT 1 FROM public.dtr_entries WHERE id = '${CA}' FOR UPDATE;`,
+  other: `${overFill}\nINSERT INTO public.race_results VALUES ('s2', 'filed');`,
+  doneOnly: true,
+})
+const flagQueued = assert(`(SELECT flag_type IS NULL FROM public.dtr_entries WHERE id = '${CB}') AND (SELECT count(*) FROM public.dtr_flags_dirty WHERE detachment_id = '${PLAIN}' AND work_date = '${D}') = 1`, 'deferred flag: the recompute was not queued')
 
 const resolveF = `public.resolve_dtr_conflict('${GF}', DATE '${D}', '${OWNED}', '${LINE}', 'use_soundoff', '${ADMIN}',
   jsonb_build_object('cell_updated_at', (SELECT updated_at FROM public.dtr_entries WHERE id = '${CF}'), 'start_at', ${at('09:00')}, 'end_at', ${at('17:00')}, 'is_day_off', false, 'hours', 8), NULL)`
@@ -344,6 +353,32 @@ export default {
       race: race({ hold: overFill, other: record('s2', call(CB, SUP)), doneOnly: true }),
       check: raceIs('done', 'changed', `${answers(call(CB, SUP), 'changed', 'after the flag')}
         ${assert(`NOT ${confirmed(CB)}`, 'flag race: written')}`),
+      expect: 'pass',
+    },
+    {
+      name: 'FLAG QUEUED: an over-filled day whose recompute was deferred answers changed while the ticket waits; the recompute then flags the cell and the call still refuses',
+      race: deferredOverFill,
+      check: raceIs('done', 'filed', `${flagQueued}
+        ${answers(call(CB, SUP), 'changed', 'ticket waiting')}
+        ${assert(`NOT ${confirmed(CB)}`, 'flag queued: written')}
+        SELECT public.recompute_dtr_flags_try('${PLAIN}', DATE '${D}');
+        DELETE FROM public.dtr_flags_dirty;
+        ${assert(`(SELECT flag_type = 'duplicate_soundoff' FROM public.dtr_entries WHERE id = '${CB}')`, 'flag queued: the recompute did not flag the cell')}
+        ${answers(call(CB, SUP), 'changed', 'after the recompute')}`),
+      expect: 'pass',
+    },
+    {
+      name: 'FLAG QUEUED CONTROL (the ticket check cut out): the cell is confirmed before its flag is worked out (the bug)',
+      payload: NO_TICKET,
+      race: deferredOverFill,
+      check: raceIs('done', 'filed', `${flagQueued}
+        ${answers(call(CB, SUP), 'confirmed', 'ticket waiting')}`),
+      expect: 'pass',
+    },
+    {
+      name: 'FLAG QUEUED ELSEWHERE: a ticket for another date or another site does not stop the call',
+      setup: `INSERT INTO public.dtr_flags_dirty (detachment_id, work_date) VALUES ('${PLAIN}', DATE '${D}' - 1), ('${OWNED}', DATE '${D}');`,
+      check: answers(call(CA, SUP), 'confirmed', 'ticket elsewhere'),
       expect: 'pass',
     },
 

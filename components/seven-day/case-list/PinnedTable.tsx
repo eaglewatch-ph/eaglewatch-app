@@ -1,5 +1,6 @@
 // The laptop layout's table: every column, one min-width, in its own sideways-scrolling box, so the page itself never scrolls sideways. The name
 // (left) and the buttons (right) stay put at every width. `isolate`: a pinned cell never draws over a bar that sticks to the screen.
+// `relative`: hidden screen-reader text in a scrolled-off cell stays in the box; without it a phone draws the whole page wider.
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 
@@ -20,7 +21,7 @@ export function PinnedTable({ label, head, children, className }: {
   className?: string
 }) {
   return (
-    <div role="region" aria-label={label} tabIndex={0} className="@container isolate overflow-x-auto rounded-lg border bg-card outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
+    <div role="region" aria-label={label} tabIndex={0} className="@container relative isolate overflow-x-auto rounded-lg border bg-card outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
       <table aria-label={label} className={cn('w-full min-w-[56rem] table-fixed text-sm', className)}>
         <thead><tr className="border-b bg-card text-left text-xs text-muted-foreground">{head}</tr></thead>
         {children}

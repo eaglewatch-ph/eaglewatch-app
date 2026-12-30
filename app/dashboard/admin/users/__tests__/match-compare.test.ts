@@ -25,6 +25,13 @@ describe('name rule on separate fields', () => {
     expect(compareNames('Juan Carlos Cruz', rec)).toBe('same-first-last')
     expect(compareNames({ first_name: '', last_name: '' }, rec)).toBe('unknown')
   })
+
+  // Failure caught: two people whose words are the same but sit in different boxes getting a "matches" tick on an identity check.
+  it('does not tie the same words when the surname or first name differs', () => {
+    const typed = { first_name: 'Ana', middle_name: 'Cruz', last_name: 'Santos' }
+    expect(compareNames(typed, { first_name: 'Ana', middle_name: 'Santos', last_name: 'Cruz' })).toBe('differs')
+    expect(compareNames(typed, { first_name: 'Cruz', middle_name: 'Ana', last_name: 'Santos' })).toBe('differs')
+  })
 })
 
 describe('row reason and tenure', () => {

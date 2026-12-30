@@ -60,7 +60,9 @@ export function compareNames(typed: string | NameParts | null | undefined, recor
   const a = splitName(typed)
   const b = splitName(record)
   if (a.all.length === 0 || b.all.length === 0) return 'unknown'
-  if (sameTokens(a.all, b.all)) return 'same'
+  // The same words in other boxes is not a match: with separate fields on both sides, the surname and given-name rules hold first.
+  const fieldsAgree = !(a.hasParts && b.hasParts) || (sameTokens(a.last, b.last) && firstNamesMatch(a, b))
+  if (sameTokens(a.all, b.all) && fieldsAgree) return 'same'
   if (a.hasParts && b.hasParts) {
     // A middle INITIAL stands for the whole middle name ("S" = "Santos").
     const initial = (x: string[], y: string[]) => x.length === 1 && x[0].length === 1 && y.join(' ').startsWith(x[0])

@@ -488,7 +488,13 @@ export function ModuleCard({ module, open, onToggle, cadenceNotes = [], canEdit 
   // While it is set the next Add lesson click re-reads first instead of inserting again (addLesson is an unconditional insert).
   const addUnreadRef = useRef(false)
   const addRefreshedRef = useRef(false)
+  // Set by any import attempt (saved, or maybe saved) to the lessons then on screen: until a refreshed module arrives
+  // (a new array) `module.questionCount` may be stale, so the next import asks first.
+  const lessonsRef = useRef(module.lessons)
+  const [importedOver, setImportedOver] = useState<ModuleWithDetail['lessons'] | null>(null)
+  const bankUnread = importedOver === module.lessons
   useEffect(() => {
+    lessonsRef.current = module.lessons
     if (addRefreshedRef.current) { addRefreshedRef.current = false; addUnreadRef.current = false }
   }, [module.lessons])
 
@@ -598,18 +604,18 @@ export function ModuleCard({ module, open, onToggle, cadenceNotes = [], canEdit 
 
   function runImport() {
     act(async () => {
-      let refused = false
       try {
         const res = await importExam({
           moduleId: module.id, passPct: examSettings.pass_pct, drawCount, attemptsBeforeAlert: examSettings.attempts_before_alert,
           timeLimitSeconds: examSettings.time_limit_seconds, showAnswersPolicy: examSettings.show_answers_policy, rawQuestions: raw,
         })
-        refused = !res.ok
         if (res.ok) { setRaw(''); setDrawImported({ value: drawCount, over: module.exam }); setDrawTyped(null) }
         return res
       } finally {
-        // Imported, or the answer was lost: the bank may be replaced, so the one on screen is no longer current.
-        if (!refused) dropBank()
+        // Whatever came back (a returned error can follow a save whose reply was lost), the bank may be replaced:
+        // neither the questions nor the count on screen is known to be current.
+        dropBank()
+        setImportedOver(lessonsRef.current)
       }
     }, { verb: 'Import', label: 'import-exam', partial: 'The question bank may already be replaced.', mayHaveWritten: true })
   }
@@ -871,7 +877,7 @@ export function ModuleCard({ module, open, onToggle, cadenceNotes = [], canEdit 
             <Input id={`draw-count-${module.id}`} type="number" min={1} className={cn('w-20', TAP_MD)} value={drawCount}
                    onChange={(e) => setDrawTyped(Math.max(1, Number(e.target.value) || 1))} />
             <Button size="sm" variant="outline" className={TAP_MD} disabled={pending || !raw.trim()}
-              onClick={() => (module.questionCount > 0 ? setConfirming('import') : runImport())}>Import exam</Button>
+              onClick={() => (module.questionCount > 0 || bankUnread ? setConfirming('import') : runImport())}>Import exam</Button>
           </div>
         </div>
         <p className="text-xs text-muted-foreground">
@@ -943,7 +949,7 @@ export function ModuleCard({ module, open, onToggle, cadenceNotes = [], canEdit 
       {canEdit && (<>
         <ConfirmActionDialog
           open={confirming === 'import'} onOpenChange={(o) => { if (!o) setConfirming(null) }}
-          title={`Replace ${module.questionCount} question${module.questionCount === 1 ? '' : 's'}?`}
+          title={bankUnread ? 'Replace the questions?' : `Replace ${plural(module.questionCount, 'question')}?`}
           description="The pasted questions take the place of the ones in this module. The old ones are retired, not deleted: past attempts still show their answers. Hints and explanations you did not paste again are dropped."
           confirmLabel="Replace questions" confirmVariant="destructive" pending={pending} pendingLabel="Importing…"
           onConfirm={runImport}

@@ -446,9 +446,11 @@ describe('Review questions after an import', () => {
   const toggleBank = (opts?: { hidden: boolean }) => fireEvent.click(screen.getByRole('button', { name: /^(Review|Hide) questions/, ...opts }))
 
   // Catches the admin checking the answer key of questions that were just retired, as if they were the current ones.
-  it.each(['succeeds', 'rejects'])('an import that %s drops the old bank: the review reads the bank again', async (kind) => {
+  // A returned error counts too: the save can commit and its reply be lost on the way back.
+  it.each(['succeeds', 'returns an error', 'rejects'])('an import that %s drops the old bank: the review reads the bank again', async (kind) => {
     h.getExamQuestions.mockResolvedValueOnce(bank('Old question?')).mockResolvedValue(bank('New question?'))
     if (kind === 'succeeds') h.importExam.mockResolvedValue({ ok: true })
+    else if (kind === 'returns an error') h.importExam.mockResolvedValue({ ok: false, error: 'Import did not save.' })
     else h.importExam.mockRejectedValue(new Error(RAW)) // the bank may already be replaced
     renderCard(); toggleBank(); await screen.findByText(/Old question\?/); await settled()
     typeRaw(); await confirmImport()
@@ -473,6 +475,32 @@ describe('Review questions after an import', () => {
     expect(screen.queryByText(/Old question\?/)).toBeNull()
     toggleBank()
     await screen.findByText(/New question\?/)
+  })
+})
+
+// The card still shows the old question count until the refreshed module arrives; an import in that window retires the bank just saved.
+describe('Import again before the refreshed module arrives', () => {
+  const card = (m: ModuleWithDetail) => <RefreshGate><ModuleCard module={m} open onToggle={() => {}} canEdit /></RefreshGate>
+  const empty = () => makeModule({ exam: null, questionCount: 0 })
+
+  it.each(['saved', 'returned an error', 'lost its answer'])('after an import that %s, the next one asks first, without a stale count', async (kind) => {
+    ping.setReachable(false) // the refresh after the import does not run
+    if (kind === 'saved') h.importExam.mockResolvedValue({ ok: true })
+    else if (kind === 'returned an error') h.importExam.mockResolvedValue({ ok: false, error: 'Import did not save.' })
+    else h.importExam.mockRejectedValue(new Error(RAW))
+    const view = render(card(empty()))
+    typeRaw(); clickImport() // no bank yet: no box
+    await waitFor(() => expect(h.importExam).toHaveBeenCalledTimes(1))
+    await settled(); await settleProbes()
+    typeRaw(); clickImport()
+    expect(await dialog()).toHaveTextContent('Replace the questions?')
+    expect(h.importExam).toHaveBeenCalledTimes(1)
+    fireEvent.click(await dialogBtn('Cancel'))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    // the refreshed module arrives: its count is current again
+    view.rerender(card(makeModule({ questionCount: 3 })))
+    clickImport()
+    expect(await dialog()).toHaveTextContent('Replace 3 questions?')
   })
 })
 

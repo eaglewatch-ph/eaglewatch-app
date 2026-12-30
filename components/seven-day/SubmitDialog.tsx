@@ -14,7 +14,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { PhtDate } from '@/components/datetime/PhtDate'
 import { resubmitAdvance, submitAdvance } from '@/lib/seven-day/actions'
-import { REASON_PRESETS, REASON_PRESET_LABELS, REASON_TEXT_MAX, needsTypedReason, reasonTextToStore } from '@/lib/seven-day/presets'
+import { REASON_PRESETS, REASON_PRESET_LABELS, REASON_TEXT_MAX, needsTypedReason, reasonTextLength, reasonTextToStore } from '@/lib/seven-day/presets'
 import type { SevenDayAdvance, SevenDaySubmission } from '@/lib/seven-day/types'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
@@ -73,7 +73,7 @@ export function SubmitDialog({ target, sending, onFile, onClose, onDone }: {
   }, [preset])
 
   const notes = only ? returnNotes(only.days.filter((d) => !dropped.has(d.id))).map((n) => n.note) :target.kind === 'resubmit' && target.request.current_decision?.note ? [target.request.current_decision.note] : []
-  const len = text.trim().length
+  const len = reasonTextLength(text)
   const required = !!preset && needsTypedReason(preset)
   const badText = len > 0 && (len < 10 || len > REASON_TEXT_MAX)
   const noDay = !!only && only.days.every((d) => dropped.has(d.id))

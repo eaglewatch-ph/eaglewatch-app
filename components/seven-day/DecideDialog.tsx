@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { decideAdvance, decideSevenDay } from '@/lib/seven-day/actions'
-import { REASON_TEXT_MAX, REASON_TEXT_MIN, isValidReasonText } from '@/lib/seven-day/presets'
+import { REASON_TEXT_MAX, REASON_TEXT_MIN, isValidReasonText, reasonTextLength } from '@/lib/seven-day/presets'
 import type { SevenDayAdvance, SevenDayDay } from '@/lib/seven-day/types'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
@@ -34,7 +34,7 @@ const VERB: Record<DecideOutcome, { title: string; button: string; busy: string;
 }
 
 export function NoteField({ note, setNote, busy, label }: { note: string; setNote: (v: string) => void; busy: boolean; label: string }) {
-  const len = note.trim().length
+  const len = reasonTextLength(note)
   const bad = len > 0 && !isValidReasonText(note)
   return (
     <div className="grid gap-1.5">

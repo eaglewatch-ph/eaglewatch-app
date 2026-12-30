@@ -30,7 +30,7 @@ const props = {
   clientId: null, curriculumId: null, curriculumLabel: null,
   initialCohort: 'client' as const, initialPage: 1, kpiDeltas: null,
   trendPoints: [], throughputRows: [], lineScope: { scope: 'global' as const, scopeId: null },
-  lineScopeLabel: 'Global', launchNote: 'history begins at launch',
+  lineScopeLabel: 'Global', launchNote: 'history begins at launch', dueSoonDays: 14,
 }
 
 // Every /dashboard route mounts <TodayProvider> (app/dashboard/layout.tsx).

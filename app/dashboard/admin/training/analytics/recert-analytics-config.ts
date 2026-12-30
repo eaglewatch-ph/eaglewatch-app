@@ -5,6 +5,7 @@
 import type { MetricCardSpec } from '@/components/admin/queue-page/types'
 import type { ColumnDef } from '@/lib/dashboard/csv-export'
 import { RECERT_SLA_TARGET } from '@/lib/training/recert'
+import { REFRESHER_DUE_SOON_DAYS_DEFAULT } from '@/lib/training/settings'
 import type { RecertAnalytics, CohortStat, CohortDimension } from '@/lib/training/recert-analytics'
 import type { TrainingAudience } from '@/lib/training/dashboard-state'
 import type { KpiDeltas } from '@/lib/training/recert-trend'
@@ -38,23 +39,34 @@ export function cohortRowsFor(a: RecertAnalytics, dim: CohortDimension): CohortS
   }
 }
 
+/** The picks of the Analytics view that a list opened from it must carry, so it matches what was on screen. */
+export type ScopeFilters = { clientId?: string | null; curriculumId?: string | null }
+
+/** The Refreshers list with one pick of its own (`det`, `module` or `age`) plus this view's client, curriculum and audience. */
+export function refreshersHref(pick: Record<string, string>, audience: TrainingAudience, filters: ScopeFilters = {}): string {
+  const p = new URLSearchParams(pick)
+  if (filters.clientId) p.set('client', filters.clientId)
+  if (filters.curriculumId) p.set('track', filters.curriculumId)
+  if (audience === 'office') p.set('audience', 'office')
+  return `/dashboard/admin/training/refreshers?${p}`
+}
+
 /** Where a cohort row links.
- *  - detachment → the Refreshers lens scoped (it natively supports ?det=)
- *  - client / curriculum → the Analytics view re-scoped (header filter params)
- *  - module → the Refreshers lens (a module-level lens filter is the 7c §F follow-up) */
-export function cohortHref(dim: CohortDimension, key: string, audience: TrainingAudience = 'guards'): string {
+ *  - detachment / module → the Refreshers list, filtered (?det= / ?module=)
+ *  - client / curriculum → the Analytics view re-scoped (header filter params) */
+export function cohortHref(dim: CohortDimension, key: string, audience: TrainingAudience = 'guards', filters: ScopeFilters = {}): string {
   const suffix = audience === 'office' ? '&audience=office' : ''
   switch (dim) {
     case 'position':
       return `/dashboard/admin/training/analytics?audience=office&cohort=position&scope=position&scopeId=${encodeURIComponent(key)}`
     case 'detachment':
-      return `/dashboard/admin/training/refreshers?det=${key}${suffix}`
+      return refreshersHref({ det: key }, audience, filters)
     case 'client':
       return `/dashboard/admin/training/analytics?client=${key}${suffix}`
     case 'curriculum':
       return `/dashboard/admin/training/analytics?curriculum=${key}${suffix}`
     case 'module':
-      return `/dashboard/admin/training/refreshers${audience === 'office' ? '?audience=office' : ''}`
+      return refreshersHref({ module: key }, audience, filters)
   }
 }
 
@@ -79,8 +91,8 @@ function dirOf(n: number): 'up' | 'down' | 'flat' {
 /** KPI strip specs (MetricCardSpec pattern, rendered by SLAMetricStrip). When a
  *  `comparison` (vs ~4 weeks ago, from §B1 snapshots) is supplied, the rate +
  *  count cards light up a delta chip. Counts where "down is good" (due-soon,
- *  overdue) pass invert so a rise renders red. */
-export function buildAnalyticsMetrics(a: RecertAnalytics, comparison?: KpiDeltas | null, audience: TrainingAudience = 'guards'): MetricCardSpec[] {
+ *  overdue) pass invert so a rise renders red. `dueSoonDays` is the window set in the training settings. */
+export function buildAnalyticsMetrics(a: RecertAnalytics, comparison?: KpiDeltas | null, audience: TrainingAudience = 'guards', dueSoonDays = REFRESHER_DUE_SOON_DAYS_DEFAULT): MetricCardSpec[] {
   const people = audience === 'office' ? 'office staff' : 'guards'
   const band = rateBand(a.kpis.rate)
   const cap = comparison ? 'vs 4 wks ago' : undefined
@@ -97,7 +109,7 @@ export function buildAnalyticsMetrics(a: RecertAnalytics, comparison?: KpiDeltas
       label: `Compliant ${people}`,
       value: a.kpis.compliant,
       tone: 'neutral',
-      hint: `of ${a.kpis.totalGuards} with a recurring cert`,
+      hint: `of ${a.kpis.totalGuards} with a repeating certification`,
       delta: comparison
         ? { text: fmtDelta(comparison.compliantDelta, ''), dir: dirOf(comparison.compliantDelta), caption: cap }
         : undefined,
@@ -106,7 +118,7 @@ export function buildAnalyticsMetrics(a: RecertAnalytics, comparison?: KpiDeltas
       label: 'Due soon',
       value: a.kpis.dueSoon,
       tone: 'yellow',
-      hint: 'within 14 days',
+      hint: `within ${dueSoonDays} days`,
       delta: comparison
         ? { text: fmtDelta(comparison.dueSoonDelta, ''), dir: dirOf(comparison.dueSoonDelta), invert: true, caption: cap }
         : undefined,
@@ -120,7 +132,7 @@ export function buildAnalyticsMetrics(a: RecertAnalytics, comparison?: KpiDeltas
         ? { text: fmtDelta(comparison.overdueDelta, ''), dir: dirOf(comparison.overdueDelta), invert: true, caption: cap }
         : undefined,
     },
-    { label: 'Modules tracked', value: a.kpis.modulesTracked, tone: 'neutral', hint: 'recurring certifications' },
+    { label: 'Certifications tracked', value: a.kpis.modulesTracked, tone: 'neutral', hint: 'one per person for each repeating module' },
   ]
   return metrics
 }

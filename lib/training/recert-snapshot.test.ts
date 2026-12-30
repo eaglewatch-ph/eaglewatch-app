@@ -66,7 +66,7 @@ describe('loadComplianceTrend', () => {
     const points = await loadComplianceTrend({ audience, scope: 'global', fromDay: '2026-09-01', toDay: '2026-09-30' })
     expect(db.filters).toContainEqual(['audience', audience ?? 'guards'])
     expect(points).toHaveLength(1)
-    expect(points[0].compliant).toBe(audience === 'office' ? 3 : 8)
+    expect(points?.[0].compliant).toBe(audience === 'office' ? 3 : 8)
   })
   it('returns a genuine empty series before the first office snapshot', async () => {
     await snapshotRecertCompliance(now)

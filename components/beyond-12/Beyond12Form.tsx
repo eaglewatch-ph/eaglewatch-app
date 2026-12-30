@@ -20,7 +20,7 @@ import { defaultRecalledDutyEnd, durationLabel, suggestDate, type ClockField as 
 import { toReportPayload } from '@/lib/beyond-12/form-data'
 import { beyond12FieldLabel, beyond12InputName } from '@/lib/beyond-12/labels'
 import { BEYOND_12_LIST_PATH } from '@/lib/beyond-12/paths'
-import { inconsistentFields, missingFinal, noGuardRecalled, problemsAtInitial, RECALL_FIELDS } from '@/lib/beyond-12/validate'
+import { inconsistentFields, missingFinal, problemsAtInitial, RECALL_FIELDS, saysNoGuardRecalled } from '@/lib/beyond-12/validate'
 import type { Beyond12Report, Beyond12ReportType, Beyond12Shift, Beyond12Stage } from '@/lib/beyond-12/types'
 import { isoToPhtLocal, phtLocalToIso } from '@/lib/datetime/pht'
 import { shellFreshNote, useShellFreshToday } from '@/lib/datetime/use-shell-fresh-today'
@@ -64,6 +64,7 @@ export type Beyond12EditValues = {
   unmanned_from_at: string | null
   hazard_pay: boolean | null
   reported_by_name: string | null
+  no_guard_recalled: boolean
 }
 
 const CLOCKS = ['regular_end', 'time_out', 'recalled_at', 'recalled_time_in', 'recalled_duty_end', 'unmanned_from'] as const
@@ -136,8 +137,7 @@ function initialState(args: { initial?: Beyond12EditValues; todayPht: string; de
       // A saved report keeps exactly the dates it was saved with.
       if (local) times[k] = { date: local.slice(0, 10), time: local.slice(11, 16), dateEdited: true, timeEdited: true }
     }
-    // Only a Final says nobody was recalled: an Initial with a reason may simply have its recall details still to follow.
-    const noRecall = initial.stage === 'final' && noGuardRecalled(initial)
+    const noRecall = saysNoGuardRecalled(initial)
     return {
       reportType: initial.report_type, incidentDate: initial.incident_date, guardId: initial.guard_id ?? '', shift: initial.shift ?? '',
       post: initial.post_assigned ?? '', reason: noRecall ? '' : (initial.reason ?? ''), noRecall, stayReason: noRecall ? (initial.reason ?? '') : '', hazard: initial.hazard_pay === null ? '' : initial.hazard_pay ? 'yes' : 'no',
@@ -210,6 +210,7 @@ function reportFromForm(fd: FormData, stage: Beyond12Stage): Beyond12Report {
     unmanned_from_at: text('unmanned_from_at'),
     hazard_pay: typeof p.hazard_pay === 'boolean' ? p.hazard_pay : null,
     reported_by_name: text('reported_by_name'),
+    no_guard_recalled: p.no_guard_recalled === true,
   }
 }
 

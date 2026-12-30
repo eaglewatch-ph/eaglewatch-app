@@ -53,7 +53,7 @@ export default async function EditBeyond12Page({ params }: { params: Promise<{ i
     post_assigned: row.post_assigned, reason: row.reason, regular_end_at: row.regular_end_at, time_out_at: row.time_out_at,
     recalled_guard_id: row.recalled_guard_id, recalled_guard_name: view.recalledGuardName, recalled_at: row.recalled_at,
     recalled_time_in_at: row.recalled_time_in_at, recalled_duty_end_at: row.recalled_duty_end_at, unmanned_from_at: row.unmanned_from_at,
-    hazard_pay: row.hazard_pay, reported_by_name: row.reported_by_name,
+    hazard_pay: row.hazard_pay, reported_by_name: row.reported_by_name, no_guard_recalled: row.no_guard_recalled === true,
   }
   return (
     <ShellOwnerGate userId={user!.id}>

@@ -51,6 +51,7 @@ const BLANK: Beyond12Report = {
   unmanned_from_at: null,
   hazard_pay: null,
   reported_by_name: null,
+  no_guard_recalled: false,
 }
 
 // Night-shift guide example, PHT: regular end 0700H 11-15 = 2026-11-14T23:00Z.

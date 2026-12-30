@@ -235,6 +235,8 @@ export async function getBeyond12ForView(id: string): Promise<Beyond12View | nul
       unmanned_from_at: row.unmanned_from_at,
       hazard_pay: row.hazard_pay,
       reported_by_name: row.reported_by_name,
+      // `=== true`: the column may not be there yet (the code is deployed before the migration is applied).
+      no_guard_recalled: row.no_guard_recalled === true,
     },
     updatedAt: row.updated_at,
     darHours,

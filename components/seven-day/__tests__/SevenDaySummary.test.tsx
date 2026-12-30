@@ -1,10 +1,12 @@
 // The monthly summary screen. Failures caught: a count that opens other cases than the ones it counted, a case link that points elsewhere, a site
-// past the tenth that cannot be reached, and a failed read shown as a month with no duties.
+// past the tenth that cannot be reached, a failed read shown as a month with no duties, and "Borrow a guard" opening the wrong form or site.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }), usePathname: () => '/x/seven-day-duty/summary' }))
 vi.mock('@/lib/ui/safe-refresh', () => ({ useSafeRefresh: () => vi.fn() }))
+const quickFile = vi.hoisted(() => ({ open: vi.fn() }))
+vi.mock('@/components/quick-file/use-quick-file', () => ({ useQuickFile: () => quickFile }))
 
 import { SevenDaySummary } from '../SevenDaySummary'
 import type { SummaryCase } from '@/lib/seven-day/summary'
@@ -12,11 +14,13 @@ import type { SummaryCase } from '@/lib/seven-day/summary'
 afterEach(cleanup)
 
 const caseOf = (id: string, over: Partial<SummaryCase> = {}): SummaryCase => ({
-  key: `sub:${id}`, dutyId: `duty-${id}`, guardName: `Sample, Guard ${id}`, guardCode: null, dates: ['2027-01-10'],
+  key: `sub:${id}`, dutyId: `duty-${id}`, guardId: `g-${id}`, guardName: `Sample, Guard ${id}`, guardCode: null, dates: ['2027-01-10'],
   sites: [{ id: 's1', name: 'Store One' }], sas: [{ id: 'sa1', name: 'Sample SA' }], reason: 'emergency', outcome: 'approved', ...over,
 })
-const view = (cases: SummaryCase[] | null) =>
-  render(<SevenDaySummary clientKind="mcdonalds" month="2027-01" months={['2027-01', '2026-12']} cases={cases} />)
+const view = (cases: SummaryCase[] | null, canBorrow = false) =>
+  render(<SevenDaySummary clientKind="mcdonalds" month="2027-01" months={['2027-01', '2026-12']} cases={cases} canBorrow={canBorrow} />)
+const SHORT = 'Sites that keep running out of relievers'
+const short = (id: string, over: Partial<SummaryCase> = {}) => caseOf(id, { reason: 'no_reliever', ...over })
 
 describe('SevenDaySummary', () => {
   it('a count opens exactly the cases it counted, each linking to its case', () => {
@@ -37,6 +41,38 @@ describe('SevenDaySummary', () => {
     expect(screen.queryByText('Store 10')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Show all 11' }))
     expect(screen.getByText('Store 10')).toBeTruthy()
+  })
+
+  it('lists a site with two "no reliever" cases, counting same-named guards apart, and opens exactly those cases', () => {
+    const storeTwo = [{ id: 's2', name: 'Store Two' }]
+    view([
+      short('A', { guardName: 'Sample, Same' }), short('B', { guardName: 'Sample, Same' }), caseOf('C'),
+      short('D', { sites: storeTwo }), caseOf('E', { sites: storeTwo }),
+    ])
+    const rows = within(screen.getByRole('list', { name: SHORT })).getAllByRole('listitem')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toHaveTextContent('Store One')
+    expect(rows[0]).toHaveTextContent('2 guards')
+    fireEvent.click(within(rows[0]).getByRole('button', { name: '2 cases, show them: Store One' }))
+    expect(within(screen.getByRole('dialog')).getAllByRole('link', { name: 'Open case' }).map((a) => a.getAttribute('href')!.split('=')[1]))
+      .toEqual(['duty-A', 'duty-B'])
+  })
+
+  it('opens the Borrowed form for that row’s site, and offers it only to someone who may file and only for a site that exists', () => {
+    const cases = [
+      short('A'), short('B'),
+      short('C', { sites: [{ id: 's9', name: '(removed site)' }] }), short('D', { sites: [{ id: 's9', name: '(removed site)' }] }),
+    ]
+    view(cases)
+    expect(screen.queryByRole('button', { name: /^Borrow a guard/ })).toBeNull()
+    cleanup()
+    view(cases, true)
+    expect(screen.getAllByRole('button', { name: /^Borrow a guard/ })).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Borrow a guard for Store One' }))
+    expect(quickFile.open).toHaveBeenCalledWith({
+      kind: 'movement', lockKind: true, audience: 'admin', scope: { mode: 'admin' },
+      prefillType: 'on_duty_borrowed', prefillInitial: { borrowed_to_detachment_id: 's1' },
+    })
   })
 
   it('a failed read is an error, not a month with no duties', () => {

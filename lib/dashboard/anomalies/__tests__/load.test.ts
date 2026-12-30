@@ -22,6 +22,8 @@ vi.mock('@/lib/admin-rbac/access', () => ({
   // is mocked because visibility.ts -> admin-access.ts imports it.
   getAdminAccess: vi.fn().mockResolvedValue({ roles: ['super_admin'], classifications: [] }),
   canViewSection: vi.fn().mockReturnValue(true),
+  // The 7th-day decisions card asks for edit too; false keeps it hidden here like the SA rule.
+  canEditSection: vi.fn().mockReturnValue(false),
 }))
 
 vi.mock('@/lib/dashboard/rbac-visibility', () => ({

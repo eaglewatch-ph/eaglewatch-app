@@ -41,6 +41,8 @@ export type SummaryCase = {
   key: string
   /** The case's first day in the month: what the "open case" link points at. */
   dutyId: string
+  /** Tells guards with the same name apart. */
+  guardId: string
   guardName: string
   guardCode: string | null
   dates: string[]
@@ -52,6 +54,10 @@ export type SummaryCase = {
 }
 
 export const NO_SA: SummaryRef = { id: 'none', name: 'No SA assigned' }
+/** The name of a day's site that has no row any more (merged away). */
+export const REMOVED_SITE = '(removed site)'
+/** A site is listed as short of relievers from this many such cases in the month. */
+const SHORT_SITE_CASES = 2
 
 export function buildSummaryCases(duties: readonly SummaryDuty[], sasBySite: ReadonlyMap<string, readonly SummaryRef[]>): SummaryCase[] {
   const groups = new Map<string, SummaryDuty[]>()
@@ -74,6 +80,7 @@ export function buildSummaryCases(duties: readonly SummaryDuty[], sasBySite: Rea
     return {
       key,
       dutyId: first.id,
+      guardId: first.guardId,
       guardName: first.guardName,
       guardCode: first.guardCode,
       dates: days.map((d) => d.workDate),
@@ -97,6 +104,8 @@ export type SevenDaySummaryCounts = {
   /** Most cases first. A case at two sites is in both, so these can sum to more than `total`. */
   site: SummaryBucket[]
   sa: SummaryBucket[]
+  /** Sites with repeated "no reliever available" cases, most first; `guards` = distinct guards in them. */
+  relievers: (SummaryBucket & { guards: number })[]
 }
 
 function byRef(cases: readonly SummaryCase[], refs: (c: SummaryCase) => SummaryRef[]): SummaryBucket[] {
@@ -121,6 +130,9 @@ export function summarizeSevenDay(cases: readonly SummaryCase[]): SevenDaySummar
     ],
     site: byRef(cases, (c) => c.sites),
     sa: byRef(cases, (c) => c.sas),
+    relievers: byRef(cases.filter((c) => c.reason === 'no_reliever'), (c) => c.sites)
+      .filter((b) => b.cases.length >= SHORT_SITE_CASES)
+      .map((b) => ({ ...b, guards: new Set(b.cases.map((c) => c.guardId)).size })),
   }
 }
 

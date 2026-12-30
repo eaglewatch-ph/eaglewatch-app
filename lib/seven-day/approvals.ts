@@ -36,7 +36,7 @@ function earliest(values: string[]): string | null {
 }
 
 /** One client's row of one streak. */
-export const approvalKey = (g: SevenDayGroup) => `${g.client_kind}:${g.guard_id}:${g.streak_start}`
+export const approvalKey = (g: Pick<SevenDayGroup, 'client_kind' | 'guard_id' | 'streak_start'>) => `${g.client_kind}:${g.guard_id}:${g.streak_start}`
 
 export function mergeApprovals(reads: readonly ApprovalClientRead[]): SevenDayApprovalList {
   // Keyed by client, guard and streak: the row's identity on screen.

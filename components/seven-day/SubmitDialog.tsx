@@ -5,7 +5,7 @@
 //   advance  – "Request ahead": file the guard's expected day 7 on day 5 or 6                -> submitAdvance
 //   resubmit – send a returned advance request back for approval                             -> resubmitAdvance
 // One case starts with its last reason filled in; the person still confirms it.
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -64,6 +64,13 @@ export function SubmitDialog({ target, sending, onFile, onClose, onDone }: {
   const only = target.kind === 'cases' && target.items.length === 1 ? target.items[0] : null
   const unticked = target.kind === 'cases' ? target.unticked ?? [] : []
   const [dropped, setDropped] = useState<ReadonlySet<string>>(() => new Set(unticked))
+
+  // A reason that needs words was just picked: on a phone the box and Send are below the fold. Focus stays put, so no keyboard pops up.
+  const picked = useRef(false)
+  const wordsBox = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (picked.current && preset && needsTypedReason(preset)) wordsBox.current?.scrollIntoView?.({ block: 'start' })
+  }, [preset])
 
   const notes = only ? returnNotes(only.days.filter((d) => !dropped.has(d.id))).map((n) => n.note) :target.kind === 'resubmit' && target.request.current_decision?.note ? [target.request.current_decision.note] : []
   const len = text.trim().length
@@ -161,7 +168,7 @@ export function SubmitDialog({ target, sending, onFile, onClose, onDone }: {
 
         <fieldset className="grid gap-2" disabled={off}>
           <legend className="mb-1 text-sm font-medium">Why was this duty needed?</legend>
-          <RadioGroup value={preset} onValueChange={(v) => setPreset(v as ReasonDraft['preset'])} aria-label="Reason preset">
+          <RadioGroup value={preset} onValueChange={(v) => { picked.current = true; setPreset(v as ReasonDraft['preset']) }} aria-label="Reason preset">
             {REASON_PRESETS.map((p) => (
               <Label key={p} htmlFor={`seven-day-preset-${p}`} className={`${TAP_MD} cursor-pointer gap-3 font-normal`}>
                 <RadioGroupItem value={p} id={`seven-day-preset-${p}`} />
@@ -171,7 +178,7 @@ export function SubmitDialog({ target, sending, onFile, onClose, onDone }: {
           </RadioGroup>
         </fieldset>
 
-        <div className="grid gap-1.5">
+        <div ref={wordsBox} className="grid gap-1.5">
           <Label htmlFor="seven-day-reason" className="text-sm">{required ? 'What happened? (required, at least 10 letters)' : 'Details (optional)'}</Label>
           <Textarea
             id="seven-day-reason"

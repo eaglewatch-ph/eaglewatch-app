@@ -828,6 +828,25 @@ describe('what an approver sees before deciding, and paging and search after a w
     expect(screen.getByRole('searchbox', { name: 'Search guard' })).toHaveValue('')
   })
 
+  // Show void counts in "Filters (N)": Clear must be offered for it alone and must switch it off with the rest.
+  it('clears Show void together with a search on Filed, and offers Clear for Show void alone', () => {
+    const cleared = () => {
+      const url = new URLSearchParams('tab=filed&void=1&q=Cruz')
+      m.writeParams.mock.calls.at(-1)![0](url)
+      return url.toString()
+    }
+    const view = renderQueue({ filters: { ...FILTERS, showVoid: true, q: 'Cruz' } })
+    toFiled()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Clear filters' })[0])
+    expect(cleared()).toBe('tab=filed')
+    m.writeParams.mockClear()
+    view.again({ filters: { ...FILTERS, showVoid: true } })
+    click('Clear filters')
+    expect(cleared()).toBe('tab=filed')
+    // Nothing was filtered out: an empty list is not "no match".
+    expect(screen.queryByText('Nothing matches these filters.')).toBeNull()
+  })
+
   it('shows a failed linked read as a load failure, not as a missing case', () => {
     renderQueue({ caseRequested: true, linkedGroup: null, linkedLoadFailed: true })
     expect(screen.queryByText(/not available to you/)).toBeNull()
@@ -930,6 +949,75 @@ describe('the approvals list (both clients)', () => {
     renderList(null)
     expect(screen.getByRole('alert')).toHaveTextContent("Couldn't load the 7th-day approvals list")
     expect(screen.queryByText('Nothing is waiting for a decision.')).not.toBeInTheDocument()
+  })
+})
+
+// jsdom applies no CSS, so these read the state the phone layout hangs on: what is folded, what stays outside the fold, and what gets sent.
+describe('on a phone', () => {
+  const controlled = (b: HTMLElement) => b.getAttribute('aria-controls')!.split(' ').map((id) => document.getElementById(id)!)
+
+  it('counts the filters that are on for the tab shown, and keeps Clear and Copy outside the fold', () => {
+    renderQueue({ filters: { ...FILTERS, sa: 'sa1', q: 'Cruz', overdueOnly: true, status: 'approved', showVoid: true } })
+    const toggle = button('Filters (3)')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    const fold = controlled(toggle)
+    expect(fold.some((el) => el.contains(screen.getByRole('searchbox', { name: 'Search guard' })))).toBe(true)
+    expect(fold.some((el) => el.contains(screen.getByRole('checkbox', { name: 'Overdue only' })))).toBe(true)
+    for (const name of ['Clear filters', 'Copy all on this page']) expect(fold.some((el) => el.contains(screen.getAllByRole('button', { name })[0]))).toBe(false)
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    toFiled()
+    expect(button('Filters (4)')).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  const three = () => group([
+    day('a', 'for_approval', { current_submission: SUB, overdue: true }),
+    day('b', 'for_approval', { work_date: '2026-10-08', day_number: 8, current_submission: SUB }),
+    day('c', 'for_approval', { work_date: '2026-10-09', day_number: 9, current_submission: SUB }),
+  ])
+
+  it('says what a folded case hides, and after opening it approves only the days still ticked', async () => {
+    m.decideSevenDay.mockResolvedValue({ ok: true, data: [] })
+    renderQueue({ rights: ADMIN, page: pageOf([three()]) })
+    toFiled()
+    const show = button('Show days')
+    expect(show).toHaveAttribute('aria-expanded', 'false')
+    const line = show.parentElement!
+    expect(line).toHaveTextContent('Days 7 to 9, Oct 7 to 9, 3 days')
+    expect(line).toHaveTextContent('Overdue 1')
+    expect(line).not.toHaveTextContent('ticked')
+    fireEvent.click(show)
+    expect(button('Hide days')).toHaveAttribute('aria-controls', screen.getByRole('list', { name: 'Days' }).id)
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select 2026-10-08' }))
+    expect(line).toHaveTextContent('2 of 3 days ticked')
+    click('Approve')
+    fireEvent.click(await dialogBtn('Approve'))
+    await waitFor(() => expect(m.decideSevenDay).toHaveBeenCalledWith(['a', 'c'], [3, 3], 'approved', null))
+  })
+
+  it('has nothing to fold in a one-day case', () => {
+    renderQueue({ page: pageOf([group([day('a', 'for_approval', { current_submission: SUB })])]) })
+    toFiled()
+    expect(screen.queryByRole('button', { name: 'Show days' })).toBeNull()
+  })
+
+  it('brings the text box into view when a reason that needs words is picked, not when the form opens with one', async () => {
+    const scroll = vi.fn()
+    Element.prototype.scrollIntoView = scroll
+    try {
+      const last = { ...SUB, reason_preset: 'emergency' as const }
+      renderQueue({ open: openOf([group([day('a', 'returned', { current_submission: last, current_decision: DEC })])]) })
+      click('Fix the reason')
+      const dlg = await form()
+      expect(scroll).not.toHaveBeenCalled()
+      pick(dlg, 'Client request')
+      expect(scroll).not.toHaveBeenCalled()
+      pick(dlg, 'Emergency')
+      expect(scroll).toHaveBeenCalledTimes(1)
+      expect(scroll.mock.contexts[0]).toContainElement(within(dlg).getByRole('textbox'))
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView
+    }
   })
 })
 

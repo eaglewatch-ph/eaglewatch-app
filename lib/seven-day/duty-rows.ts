@@ -5,7 +5,7 @@ import type { createClient } from '@/lib/supabase/server'
 import { selectAllInChunks, selectInChunksStrict } from '@/lib/supabase/chunked-in'
 import { SA_POSITION } from '@/lib/deviations/sa-label'
 import { guardLabel } from '@/components/seven-day/helpers'
-import type { SummaryDuty, SummaryRef } from './summary'
+import { REMOVED_SITE, type SummaryDuty, type SummaryRef } from './summary'
 import type { ReasonPreset } from './presets'
 import type { SevenDayStatus } from './types'
 
@@ -62,6 +62,6 @@ export function toSummaryDuties(rows: readonly DutyRow[], siteName: ReadonlyMap<
     reason: r.seven_day_submissions?.reason_preset ?? null,
     siteId: r.detachment_id,
     // No FK on the day's site: a merged-away site can leave no row.
-    siteName: siteName.get(r.detachment_id) ?? '(removed site)',
+    siteName: siteName.get(r.detachment_id) ?? REMOVED_SITE,
   }))
 }

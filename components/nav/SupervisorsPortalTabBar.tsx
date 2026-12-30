@@ -3,6 +3,8 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import { usePathname, useSearchParams } from 'next/navigation'
+import { ChevronDown } from 'lucide-react'
+import { ScrollHintRow } from '@/components/ui/ScrollHintRow'
 import {
   TOP_STRIP_TABS, GUIDE_TAB, PORTAL_GROUPS, isTabActive, TabBadge, portalTabHref,
   DOC201_EXPIRED_BADGE_LABEL, DOC201_EXPIRING_BADGE_LABEL, attentionCount, ATTENTION_BADGE_LABEL, type PortalTab,
@@ -84,6 +86,7 @@ export default function SupervisorsPortalTabBar({ hiddenTabPaths = [] }: { hidde
               >
                 {label}
                 {!expanded && <TabBadge count={sum} label={ATTENTION_BADGE_LABEL} />}
+                <ChevronDown aria-hidden="true" className={`h-4 w-4 shrink-0 transition-transform ${expanded ? 'rotate-180' : ''}`} />
               </button>
             )
           })}
@@ -92,8 +95,12 @@ export default function SupervisorsPortalTabBar({ hiddenTabPaths = [] }: { hidde
         {/* Pinned outside the scroller: the guide is help, and help must not scroll out of sight. */}
         <span className="ml-2 -mb-px flex shrink-0">{link(GUIDE_TAB)}</span>
       </div>
-      <div id="portal-subnav" hidden={row2.length === 0} className="relative flex items-center gap-0.5 overflow-x-auto border-t border-border">
-        {row2.map(link)}
+      {/* Same background as the open group's button, so the two read as one piece. */}
+      <div id="portal-subnav" hidden={row2.length === 0} className="bg-muted">
+        {/* Keyed by group: each opens at its left edge and is measured afresh. relative: as in row 1 (see TabBadge). */}
+        <ScrollHintRow key={open} className="relative flex items-center gap-0.5">
+          {row2.map(link)}
+        </ScrollHintRow>
       </div>
     </nav>
   )

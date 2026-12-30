@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useUrlParams } from '@/lib/use-url-params'
 import SearchableSelect from '@/components/SearchableSelect'
@@ -44,11 +44,13 @@ export default function SupervisorsPortalHeader({
   const params = useSearchParams()
   const { writeParams } = useUrlParams()
 
-  // A pick shows at once: the URL only moves when the new page arrives. Dropped as soon as the URL changes.
-  const live = params.toString()
+  // A pick shows at once: the URL only moves when the new page arrives. Dropped as soon as the page or query changes
+  // (a tab pressed meanwhile carries the old query to another page).
+  const query = params.toString()
+  const live = `${pathname}?${query}`
   const [picked, setPicked] = useState<{ from: string; to: string } | null>(null)
   if (picked && picked.from !== live) setPicked(null)
-  const current = new URLSearchParams(picked?.from === live ? picked.to : live)
+  const current = new URLSearchParams(picked?.from === live ? picked.to : query)
 
   const detId = current.get('det') ?? ''
   const clientId = current.get('client') ?? ''
@@ -73,10 +75,17 @@ export default function SupervisorsPortalHeader({
 
   // The Roster's several-sites selection applies on every tab, so the picker says so instead of looking empty.
   const dets = current.get('dets') ?? ''
-  const selectedCount = useMemo(() => {
-    const ids = new Set(dets.split(','))
-    return detachments.filter((d) => ids.has(d.id)).length
-  }, [dets, detachments])
+  const selectedIds = new Set(dets.split(','))
+  const selectedCount = visibleDetachments.filter((d) => selectedIds.has(d.id)).length
+
+  // A one-site supervisor has no pickers, so a link naming another site or client (an old notification, a changed
+  // assignment) needs its own way out.
+  const staleLink = oneSite && (
+    (!!detId && detId !== detachments[0].id) ||
+    (!!clientId && clientId !== detachments[0].clientId) ||
+    (!!dets && !selectedIds.has(detachments[0].id))
+  )
+  const hasFilters = !oneSite || staleLink
 
   function pick(change: Record<string, string | null>) {
     const next = new URLSearchParams(current.toString())
@@ -120,13 +129,14 @@ export default function SupervisorsPortalHeader({
   // Which cells and buttons exist. The real controls and the pending placeholder both read this one list,
   // so the placeholder can never reserve a different number of grid rows than the header that replaces it.
   const show = {
-    client: visibleClients.length > 0,
+    detachment: !oneSite,
+    client: !oneSite && visibleClients.length > 0,
     supervisor: isAdmin && supervisors.length > 0,
     asTheySee: !!chosen && isAdmin,
     // Nothing picked = nothing to clear, so the button (a whole row on a phone) is not there.
-    clear: hasAnyFilter,
+    clear: oneSite ? staleLink : hasAnyFilter,
   }
-  const placeholderCells = 1 + [show.client, show.supervisor].filter(Boolean).length
+  const placeholderCells = [show.detachment, show.client, show.supervisor].filter(Boolean).length
 
   // Style: dark navy bar; inputs use white background with dark text for high contrast.
   // Desktop: pickers, switch and Clear share one row. Phone: pickers two-up, the buttons on a row of their own.
@@ -153,10 +163,11 @@ export default function SupervisorsPortalHeader({
         <SupervisorNotificationsBell userId={userId} />
       </div>
 
-      {!oneSite && owner === 'pending' && (
+      {hasFilters && owner === 'pending' && (
         // Data-free placeholder, same grid and button row, sized only from `show` (the flags the real controls use).
         // Fields carry the real trigger's TAP_MD floor and the label the real label's line box (nbsp), so heights match.
         <div data-portal-filters="pending" aria-hidden="true" className={barCls}>
+          {placeholderCells > 0 && (
           <div className={gridCls}>
             {Array.from({ length: placeholderCells }, (_, i) => (
               <div key={i} data-portal-cell className={fieldCls}>
@@ -165,6 +176,7 @@ export default function SupervisorsPortalHeader({
               </div>
             ))}
           </div>
+          )}
           {(show.asTheySee || show.clear) && (
           <div className={buttonsCls}>
             {show.asTheySee && <span data-portal-button className={`h-10 w-44 animate-pulse rounded-md bg-white/10 ${TAP_MD}`} />}
@@ -174,8 +186,9 @@ export default function SupervisorsPortalHeader({
         </div>
       )}
 
-      {!oneSite && shown && (
+      {hasFilters && shown && (
       <div data-portal-filters={owner} hidden={covered} inert={covered} className={covered ? undefined : barCls}>
+      {!oneSite && (
       <div className={gridCls}>
         {show.client && (
           <div data-portal-field className={fieldCls}>
@@ -221,6 +234,7 @@ export default function SupervisorsPortalHeader({
           </div>
         )}
       </div>
+      )}
 
       {(show.asTheySee || show.clear) && (
       <div className={buttonsCls}>

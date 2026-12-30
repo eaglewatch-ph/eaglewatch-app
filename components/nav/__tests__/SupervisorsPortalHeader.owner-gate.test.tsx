@@ -25,12 +25,12 @@ vi.mock('@/components/supervisors-portal/SupervisorNotificationsBell', () => ({
 }))
 const mounts = vi.hoisted(() => ({ count: 0 }))
 vi.mock('@/components/SearchableSelect', () => ({
-  default: function Picker({ options, id, onChange }: { options: { value: string; label: string }[]; id: string; onChange: (v: string) => void }) {
+  default: function Picker({ options, id, onChange, placeholder }: { options: { value: string; label: string }[]; id: string; onChange: (v: string) => void; placeholder?: string }) {
     useEffect(() => {
       mounts.count += 1
     }, [])
     return (
-      <ul data-testid="picker" id={id}>
+      <ul data-testid="picker" id={id} data-placeholder={placeholder}>
         {options.map((o) => (
           <li key={o.label}><button type="button" onClick={() => onChange(o.value)}>{o.label}</button></li>
         ))}
@@ -257,5 +257,40 @@ describe('SupervisorsPortalHeader picks', () => {
     render(<SupervisorsPortalHeader {...props} />)
     fireEvent.click(screen.getByRole('button', { name: 'Alpha Detachment' }))
     expect(nav.push).toHaveBeenCalledWith('/dashboard/supervisors-portal/daily-reports?det=d1')
+  })
+
+  // Failure caught: a tab pressed while a pick is still loading leaves the header naming the picked site over the old data.
+  it('a pick still pending is dropped when the tab changes and the query does not', () => {
+    const view = render(<SupervisorsPortalHeader {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Alpha Detachment' }))
+    expect(screen.getByRole('button', { name: 'Clear' })).toBeTruthy()
+    nav.pathname = '/dashboard/supervisors-portal/roster'
+    view.rerender(<SupervisorsPortalHeader {...props} />)
+    expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull()
+  })
+
+  // Failure caught: a one-site supervisor opening an old link for another site or client, refused on every tab with no way out.
+  it.each(['det=d9', 'client=c9', 'dets=d8,d9'])('a one-site supervisor on a link for somewhere else (%s) gets Clear and nothing else', (query) => {
+    search.current = query
+    const html = renderToString(<SupervisorsPortalHeader {...oneSite} />)
+    expect(html.match(/data-portal-button/g)).toHaveLength(1)
+    expect(html).not.toContain('data-portal-cell')
+    const { container } = render(<SupervisorsPortalHeader {...oneSite} />)
+    expect(container.querySelectorAll('button, input, [data-testid="picker"]')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(written()).toBe('')
+  })
+
+  it('a one-site supervisor on a link for their own site and client stays control-free', () => {
+    search.current = 'det=d1&client=c1&dets=d1'
+    const { container } = render(<SupervisorsPortalHeader {...oneSite} />)
+    expect(container.querySelectorAll('button, input, [data-testid="picker"]')).toHaveLength(0)
+  })
+
+  // Failure caught: the header counting a selected site that the picked client removes from the page.
+  it('counts only the selected sites the picked client shows', () => {
+    search.current = 'dets=d1,d2&client=c1'
+    const { container } = render(<SupervisorsPortalHeader {...oneSite} detachments={twoSites} />)
+    expect(container.querySelector('#portal-detachment')?.getAttribute('data-placeholder')).toBe('1 site selected')
   })
 })

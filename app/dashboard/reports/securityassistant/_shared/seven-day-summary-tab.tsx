@@ -6,6 +6,7 @@ import { getAuthUser } from '@/lib/auth'
 import { getCurrentUserRoles } from '@/lib/settings/get-display-prefs'
 import { canEditSection, canViewSection, getAdminAccess } from '@/lib/admin-rbac/access'
 import { requireSectionViewPage } from '@/lib/admin-rbac/require'
+import { isAdminRole } from '@/lib/roles'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { sevenDayRights } from '@/lib/seven-day/rights'
 import { loadSevenDayStatus } from '@/lib/seven-day/load'
@@ -32,6 +33,8 @@ export async function SevenDaySummaryTab({ clientKind, searchParams }: { clientK
   // Viewing does not depend on the feature switch, so the write side of the matrix is left closed.
   const rights = sevenDayRights({ roles, viewSA: canViewSection(access, 'reports-sa'), editSA: canEditSection(access, 'reports-sa'), active: false })
   if (!rights.canView) redirect('/dashboard')
+  // "Borrow a guard" opens the movement form, which only an admin who may edit Deployment can send.
+  const canBorrow = isAdminRole(roles) && canEditSection(access, 'deployment')
 
   const today = getRequestTodayPHT()
   // The months on offer start at the feature's floor date. If it cannot be read, the month asked for cannot be checked: show the failure.
@@ -50,7 +53,7 @@ export async function SevenDaySummaryTab({ clientKind, searchParams }: { clientK
           caption="Which sites, SAs and reasons lead to 7th-day duties."
           secondary={<Button asChild variant="outline"><Link href={`/dashboard/reports/securityassistant/${clientKind}/seven-day-duty`}>Back to the list</Link></Button>}
         />
-        <SevenDaySummary clientKind={clientKind} month={month} months={months} cases={'error' in summary ? null : summary.data} />
+        <SevenDaySummary clientKind={clientKind} month={month} months={months} cases={'error' in summary ? null : summary.data} canBorrow={canBorrow} />
       </div>
     </div>
   )

@@ -1,7 +1,7 @@
 'use client'
 
-// The 7th-Day Duty monthly summary: the month picker, four breakdowns of the month's cases and the list a count opens. Every count and its list come
-// from the same bucket of summarizeSevenDay, so they cannot disagree.
+// The 7th-Day Duty monthly summary: the month picker, the sites that keep running out of relievers, four breakdowns of the month's cases and the list
+// a count opens. Every count and its list come from the same bucket of summarizeSevenDay, so they cannot disagree.
 import { useMemo, useOptimistic, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
@@ -11,24 +11,27 @@ import { Panel } from '@/components/ui/panel'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { StatusChip } from '@/components/ui/status-chip'
 import { PhtDate } from '@/components/datetime/PhtDate'
+import { useQuickFile } from '@/components/quick-file/use-quick-file'
 import { monthLabel } from '@/lib/ai-grammar/coaching-view'
 import { REASON_PRESET_LABELS } from '@/lib/seven-day/presets'
-import { shareText, summarizeSevenDay, type SummaryBucket, type SummaryCase, type SummaryOutcome } from '@/lib/seven-day/summary'
+import { REMOVED_SITE, shareText, summarizeSevenDay, type SevenDaySummaryCounts, type SummaryBucket, type SummaryCase, type SummaryOutcome } from '@/lib/seven-day/summary'
 import { SEVEN_DAY_STATUS_LABELS, type SevenDayClientKind } from '@/lib/seven-day/types'
 import { TAP_ICON_MD, TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { STATUS_TONE } from './helpers'
 
-type Dimension = 'decision' | 'reason' | 'site' | 'sa'
+type Dimension = 'decision' | 'reason' | 'site' | 'sa' | 'relievers'
 const TOP = 10
 
 const outcomeLabel = (o: SummaryOutcome) => (o === 'mixed' ? 'Mixed' : SEVEN_DAY_STATUS_LABELS[o])
 
-export function SevenDaySummary({ clientKind, month, months, cases }: {
+export function SevenDaySummary({ clientKind, month, months, cases, canBorrow }: {
   clientKind: SevenDayClientKind
   month: string
   months: string[]
   /** Null = the read failed. */
   cases: SummaryCase[] | null
+  /** May file a movement (an admin who may edit Deployment): decided on the server. */
+  canBorrow: boolean
 }) {
   const router = useRouter()
   const pathname = usePathname()
@@ -65,6 +68,7 @@ export function SevenDaySummary({ clientKind, month, months, cases }: {
           : (
             <>
               <p className="text-sm font-semibold">{counts.total === 1 ? '1 case' : `${counts.total} cases`} in {monthLabel(month)}</p>
+              {counts.relievers.length > 0 && <ShortSites sites={counts.relievers} canBorrow={canBorrow} onOpen={(key) => setOpen({ dimension: 'relievers', key })} />}
               <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
                 {card('decision', 'Decision')}
                 {card('reason', 'Reason')}
@@ -127,6 +131,50 @@ function Breakdown({ title, note, top, buckets, total, onOpen }: {
         </Button>
       )}
     </Panel>
+  )
+}
+
+// A list, not a table: on a phone the count, the guards and the button wrap under a long site name.
+function ShortSites({ sites, canBorrow, onOpen }: { sites: SevenDaySummaryCounts['relievers']; canBorrow: boolean; onOpen: (key: string) => void }) {
+  const [all, setAll] = useState(false)
+  const title = 'Sites that keep running out of relievers'
+  return (
+    <Panel title={title}>
+      <p className="mb-2 text-xs text-muted-foreground">Two or more cases this month with “{REASON_PRESET_LABELS.no_reliever}”. A case with days at two sites counts at each.</p>
+      <ul aria-label={title} className="text-sm">
+        {(all ? sites : sites.slice(0, TOP)).map((s) => (
+          <li key={s.key} className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b py-2 last:border-0">
+            <span className="min-w-0 flex-1 basis-48 break-words">{s.label}</span>
+            <Button type="button" variant="outline" size="sm" className={TAP_ICON_MD} aria-label={`${s.cases.length} cases, show them: ${s.label}`} onClick={() => onOpen(s.key)}>
+              {s.cases.length} cases
+            </Button>
+            <span className="tabular-nums text-muted-foreground">{s.guards === 1 ? '1 guard' : `${s.guards} guards`}</span>
+            {canBorrow && s.label !== REMOVED_SITE && <BorrowButton siteId={s.key} siteName={s.label} />}
+          </li>
+        ))}
+      </ul>
+      {sites.length > TOP && (
+        <Button type="button" variant="outline" className={`mt-2 ${TAP_MD}`} aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? `Show top ${TOP}` : `Show all ${sites.length}`}
+        </Button>
+      )}
+    </Panel>
+  )
+}
+
+// Opens the quick-file Borrowed form with the site filled in; the person picks the guard and sends it. Nothing is filed from here.
+function BorrowButton({ siteId, siteName }: { siteId: string; siteName: string }) {
+  const quickFile = useQuickFile()
+  return (
+    <Button
+      type="button" size="sm" variant="outline" className={TAP_MD} aria-label={`Borrow a guard for ${siteName}`}
+      onClick={() => quickFile.open({
+        kind: 'movement', lockKind: true, audience: 'admin', scope: { mode: 'admin' },
+        prefillType: 'on_duty_borrowed', prefillInitial: { borrowed_to_detachment_id: siteId },
+      })}
+    >
+      Borrow a guard
+    </Button>
   )
 }
 

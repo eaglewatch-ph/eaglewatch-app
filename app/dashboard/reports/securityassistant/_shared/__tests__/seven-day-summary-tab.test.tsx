@@ -1,14 +1,15 @@
 // The monthly summary's page gate. Failures caught: a viewer the 7th-Day Duty tab turns away (no SA / supervisor role, or an admin whose SA reports
-// are view-restricted, even holding the SA role) reading the summary; an allowed SA turned away; a made-up ?month= reaching the database.
+// are view-restricted, even holding the SA role) reading the summary; an allowed SA turned away; a made-up ?month= reaching the database;
+// "Borrow a guard" offered to someone who may not file a movement.
 // Last, the duty tab's own wiring: whose list starts with "Confirm today" ticked.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const m = vi.hoisted(() => ({ roles: [] as string[], canView: true, load: vi.fn(async () => ({ ok: true as const, data: [] })), rpc: vi.fn() }))
+const m = vi.hoisted(() => ({ roles: [] as string[], canView: true, editDeployment: true, load: vi.fn(async () => ({ ok: true as const, data: [] })), rpc: vi.fn() }))
 
 vi.mock('next/navigation', () => ({ redirect: (to: string) => { throw new Error(`redirect ${to}`) } }))
 vi.mock('@/lib/auth', () => ({ getAuthUser: async () => ({ id: 'u-viewer' }) }))
 vi.mock('@/lib/settings/get-display-prefs', () => ({ getCurrentUserRoles: async () => m.roles }))
-vi.mock('@/lib/admin-rbac/access', () => ({ getAdminAccess: async () => null, canViewSection: () => m.canView, canEditSection: () => true }))
+vi.mock('@/lib/admin-rbac/access', () => ({ getAdminAccess: async () => null, canViewSection: () => m.canView, canEditSection: (_a: unknown, s: string) => s !== 'deployment' || m.editDeployment }))
 vi.mock('@/lib/admin-rbac/require', () => ({ requireSectionViewPage: async () => ({}) }))
 vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2027-02-15' }))
 vi.mock('@/lib/seven-day/load', () => ({
@@ -35,6 +36,7 @@ vi.mock('@/components/nav/PlanetSportsTabBar', () => ({ default: () => null }))
 vi.mock('@/components/seven-day/SevenDaySummary', () => ({ SevenDaySummary: () => null }))
 
 import SevenDayQueue from '@/components/seven-day/SevenDayQueue'
+import { SevenDaySummary } from '@/components/seven-day/SevenDaySummary'
 import { SevenDaySummaryTab } from '../seven-day-summary-tab'
 import { SevenDayTab } from '../seven-day-tab'
 
@@ -43,6 +45,7 @@ const open = (month?: string) => SevenDaySummaryTab({ clientKind: 'mcdonalds', s
 beforeEach(() => {
   m.roles = ['sa']
   m.canView = true
+  m.editDeployment = true
   m.load.mockClear()
 })
 
@@ -65,15 +68,25 @@ describe('7th-day monthly summary gate', () => {
     await expect(open()).rejects.toThrow('redirect /dashboard')
     expect(m.load).not.toHaveBeenCalled()
   })
+
+  it.each([
+    ['an SA', ['sa'], true, false],
+    ['an admin without Deployment edit', ['admin'], false, false],
+    ['an admin with Deployment edit', ['admin'], true, true],
+  ])('offers "Borrow a guard" rightly to %s', async (_who, roles, editDeployment, canBorrow) => {
+    m.roles = roles
+    m.editDeployment = editDeployment
+    expect(find(await open(), SevenDaySummary)?.props?.canBorrow).toBe(canBorrow)
+  })
 })
 
-// The page returns a React element tree; find the queue element in it (nothing is rendered).
-type El = { type?: unknown; props?: { children?: unknown; ownList?: boolean } }
-function queueIn(node: unknown): El | null {
+// The page returns a React element tree; find an element of one component in it (nothing is rendered).
+type El = { type?: unknown; props?: { children?: unknown; ownList?: boolean; canBorrow?: boolean } }
+function find(node: unknown, type: unknown): El | null {
   if (!node || typeof node !== 'object') return null
-  if (Array.isArray(node)) { for (const c of node) { const f = queueIn(c); if (f) return f } return null }
+  if (Array.isArray(node)) { for (const c of node) { const f = find(c, type); if (f) return f } return null }
   const el = node as El
-  return el.type === SevenDayQueue ? el : queueIn(el.props?.children)
+  return el.type === type ? el : find(el.props?.children, type)
 }
 
 // A head SA's unfiltered list is the whole client. A head lookup that FAILED must not read as "not a head": the viewer's sites still cover the
@@ -87,6 +100,6 @@ describe('7th-day duty tab: whose list starts ticked', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     m.rpc.mockResolvedValue(head)
     const tree = await SevenDayTab({ clientKind: 'mcdonalds', searchParams: Promise.resolve({}) })
-    expect(queueIn(tree)?.props?.ownList).toBe(ownList)
+    expect(find(tree, SevenDayQueue)?.props?.ownList).toBe(ownList)
   })
 })

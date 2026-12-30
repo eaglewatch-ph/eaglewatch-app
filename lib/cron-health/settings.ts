@@ -9,6 +9,13 @@ export const MAX_STALE_HOURS = 800
 /** The upper bound was 400h before the monthly jobs got their 774h default. */
 const OLD_MAX_STALE_HOURS = 400
 
+/** The lowest stale window parseStaleHours keeps for a job with this registry
+ *  default. Shared with the settings form so it warns about exactly what the
+ *  server replaces. */
+export function minStaleHours(fallback: number): number {
+  return fallback > OLD_MAX_STALE_HOURS ? OLD_MAX_STALE_HOURS + 1 : 1
+}
+
 /** Coerce a raw app_settings value to a stale window in hours (1–800). The
  *  fallback is the cron's registry default (cadence-aware), not the global.
  *  A job whose default is above 400h also gets the fallback for any value
@@ -18,8 +25,7 @@ export function parseStaleHours(raw: string | null | undefined, fallback: number
   const n = Number(raw)
   if (!Number.isFinite(n)) return fallback
   const r = Math.round(n)
-  if (fallback > OLD_MAX_STALE_HOURS && r <= OLD_MAX_STALE_HOURS) return fallback
-  return r >= 1 && r <= MAX_STALE_HOURS ? r : fallback
+  return r >= minStaleHours(fallback) && r <= MAX_STALE_HOURS ? r : fallback
 }
 
 /** Coerce a raw app_settings value to a consecutive-failure threshold (1–10). */

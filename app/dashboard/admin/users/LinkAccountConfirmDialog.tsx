@@ -79,7 +79,7 @@ export default function LinkAccountConfirmDialog(props: LinkAccountConfirmDialog
   const safeRefresh = useSafeRefresh()
   return (
     <AlertDialog open={open} onOpenChange={(o) => { if (!busy) onOpenChange(o) }}>
-      <AlertDialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+      <AlertDialogContent>
         {/* Mounted only while open, so every opening starts at "loading" and fetches a fresh preview. */}
         <DialogBody {...props} busy={busy} setBusy={setBusy} safeRefresh={safeRefresh} />
       </AlertDialogContent>

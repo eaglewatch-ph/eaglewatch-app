@@ -46,13 +46,15 @@ export type ConfirmActionDialogProps = {
   cancelLabel?: string
   /** No dismiss button: the confirm is the only button (an acknowledge-only notice). Escape and an outside click still dismiss. Default off. */
   hideCancel?: boolean
+  /** `children` holds a store picker, whose list drops past the dialog's edge: the dialog does not scroll, so the list is not cut off. Default off. */
+  hasDropdown?: boolean
   onConfirm: () => void
 }
 
 type InnerProps = ConfirmActionDialogProps & { onCloseAutoFocus: (e: Event) => void }
 
 export default function ConfirmActionDialog({
-  open, onOpenChange, title, description, confirmLabel, confirmVariant, pendingLabel, pending = false, softDisabled = false, confirmDisabled = false, ignoreKeyRepeat = false, secondary, children, cancelLabel, hideCancel, onConfirm,
+  open, onOpenChange, title, description, confirmLabel, confirmVariant, pendingLabel, pending = false, softDisabled = false, confirmDisabled = false, ignoreKeyRepeat = false, secondary, children, cancelLabel, hideCancel, hasDropdown, onConfirm,
 }: ConfirmActionDialogProps) {
   return (
     <LazyDialog<InnerProps>
@@ -64,7 +66,7 @@ export default function ConfirmActionDialog({
       dismissDisabled={pending || softDisabled}
       ignoreKeyRepeat={ignoreKeyRepeat}
       renderProps={({ restoreFocus }) => ({
-        open, onOpenChange, title, description, confirmLabel, confirmVariant, pendingLabel, pending, softDisabled, confirmDisabled, ignoreKeyRepeat, secondary, children, cancelLabel, hideCancel, onConfirm,
+        open, onOpenChange, title, description, confirmLabel, confirmVariant, pendingLabel, pending, softDisabled, confirmDisabled, ignoreKeyRepeat, secondary, children, cancelLabel, hideCancel, hasDropdown, onConfirm,
         // Radix restores focus only to a registered DialogTrigger and there is
         // none here, so without this every close left focus on <body>.
         onCloseAutoFocus: (e) => { e.preventDefault(); restoreFocus() },

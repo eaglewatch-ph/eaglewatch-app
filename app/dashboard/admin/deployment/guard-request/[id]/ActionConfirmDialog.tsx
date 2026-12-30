@@ -297,7 +297,8 @@ export default function ActionConfirmDialog({
       }}
     >
       {/* Radix’s Escape listener skips a default-prevented event, so a held Escape neither dismisses nor leaks to an outer layer. */}
-      <AlertDialogContent onEscapeKeyDown={(e) => { if (e.repeat) e.preventDefault() }}>
+      {/* With a store picker inside, the dialog does not scroll: its list drops past the dialog's edge and would be cut off. */}
+      <AlertDialogContent className={reassignStep || (action === 'approve' && isTransfer) ? 'max-h-none overflow-visible' : undefined} onEscapeKeyDown={(e) => { if (e.repeat) e.preventDefault() }}>
         <AlertDialogHeader>
           <AlertDialogTitle>{reassignStep ? REASSIGN_TITLE : confirming ? STORE_CLOSED_TITLE : licencePrompt !== null ? LICENCE_REASON_TITLE : titles[action]}</AlertDialogTitle>
           <AlertDialogDescription>{reassignStep ? REASSIGN_DESCRIPTION : confirming ? restorePrompt : licencePrompt !== null ? licencePrompt : descriptions[action]}</AlertDialogDescription>

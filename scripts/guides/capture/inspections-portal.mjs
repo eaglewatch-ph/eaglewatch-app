@@ -21,6 +21,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import { createClient } from '@supabase/supabase-js'
 import { DETACHMENTS, GUIDE_SUPERVISOR, HARBORVIEW_POSTS } from '../guide-world.mjs'
 import { env } from '../lib-guide-auth.mjs'
 import { PHOTO_PATH } from '../world/dmc.mjs'
@@ -78,7 +79,11 @@ export async function capture(h) {
 
   // The seeded gate photo (a drawn lobby, no real person) as the attached picture. The URL comes from the same
   // local-only env() the seed uses (NEXT_PUBLIC_SUPABASE_URL, which e2e/fixtures/test-env.sh exports).
-  const res = await fetch(`${env().url}/storage/v1/object/public/photos/${PHOTO_PATH}`)
+  const { url, service } = env()
+  const signed = await createClient(url, service, { auth: { persistSession: false, autoRefreshToken: false } })
+    .storage.from('photos').createSignedUrl(PHOTO_PATH, 60)
+  if (signed.error) throw new Error(`[guides] inspections-portal: the guide photo is missing (${signed.error.message}) — seed the inspections section first`)
+  const res = await fetch(signed.data.signedUrl)
   if (!res.ok) throw new Error(`[guides] inspections-portal: the guide photo is missing (${res.status}) — seed the inspections section first`)
   await page.locator('input[type="file"]').first().setInputFiles({
     name: 'main-lobby-check.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(await res.arrayBuffer()),

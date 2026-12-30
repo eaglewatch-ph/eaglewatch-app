@@ -195,7 +195,7 @@ export async function ensurePhoto({ sb }) {
   const body = await renderPhoto()
   const { error } = await sb.storage.from(PHOTOS_BUCKET).upload(PHOTO_PATH, body, { contentType: 'image/jpeg', upsert: true })
   if (error) throw new Error(`[guides] upload sound-off photo: ${error.message}`)
-  return sb.storage.from(PHOTOS_BUCKET).getPublicUrl(PHOTO_PATH).data.publicUrl
+  return `/media/${PHOTOS_BUCKET}/${PHOTO_PATH}`
 }
 
 // ── Schedules ───────────────────────────────────────────────────────────────

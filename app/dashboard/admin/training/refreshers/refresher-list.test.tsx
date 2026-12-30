@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-// The Refreshers list: a dropped nudge, a junk address, a pick made while the detachment loads, and a view-only admin.
+// The Refreshers list: a dropped nudge, a junk address, the overdue age bands, a detachment that is still loading, and a view-only admin.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, cleanup, fireEvent, screen } from '@testing-library/react'
+import { Suspense, use, useState } from 'react'
 import { __resetUrlParamsOptimistic } from '@/lib/use-url-params'
 import { TodayProvider } from '@/lib/datetime/today-context'
 
@@ -38,11 +39,11 @@ const ROWS = [
   row('e2', 'Dora DueSoon', 'due_soon', '2026-10-12T00:00:00Z', 'c2'),
 ]
 
-function mount(over: { canEdit?: boolean } = {}) {
+function mount(over: { canEdit?: boolean; rows?: RefresherDueRow[]; holdNavigation?: boolean } = {}) {
   return render(
     <TodayProvider today="2026-10-07" nowMs={Date.parse('2026-10-07T00:00:00Z')}>
       <RefresherLensClient
-        rows={ROWS}
+        rows={over.rows ?? ROWS}
         initialDetachment={null}
         exportParams={{ detachmentId: null, audience: 'guards' }}
         today="2026-10-07"
@@ -51,8 +52,18 @@ function mount(over: { canEdit?: boolean } = {}) {
         canEdit={over.canEdit ?? true}
         links={{ employees: true, detachments: true }}
       />
+      {over.holdNavigation && <Suspense fallback={null}><HeldNavigation /></Suspense>}
     </TodayProvider>,
   )
+}
+
+/** A detachment navigation that never lands: the push suspends inside its transition, so the list stays pending. */
+const never = new Promise<never>(() => {})
+function HeldNavigation() {
+  const [away, setAway] = useState(false)
+  nav.push.mockImplementation(() => setAway(true))
+  if (away) use(never)
+  return null
 }
 
 afterEach(cleanup)
@@ -86,6 +97,39 @@ describe('Refreshers list', () => {
     mount()
     expect(screen.getAllByText('Olivia Overdue').length).toBeGreaterThan(0)
     expect(screen.getAllByText('Dora DueSoon').length).toBeGreaterThan(0)
+  })
+
+  // Catches a person Analytics counts once, as 61-90 days, also being listed (and bulk-nudged) under 0-30 for a newer item.
+  it('an overdue age band holds people by their longest overdue item', () => {
+    const rows = [
+      ROWS[0], // 10 days
+      row('e3', 'Tomas Twice', 'overdue', '2026-09-27T00:00:00Z'), // 10 days
+      { ...row('e3', 'Tomas Twice', 'overdue', '2026-07-29T00:00:00Z', 'c2'), completionId: 'cert-e3b' }, // 70 days
+    ]
+    const show = (age: string) => {
+      cleanup()
+      nav.search = `age=${age}`
+      window.history.replaceState(null, '', `/dashboard/admin/training/refreshers?age=${age}`)
+      mount({ rows })
+    }
+    show('0_30')
+    expect(screen.getAllByText('Olivia Overdue').length).toBeGreaterThan(0)
+    expect(screen.queryByText('Tomas Twice')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Nudge all overdue (1)' })).toBeInTheDocument()
+    show('61_90')
+    expect(screen.queryByText('Olivia Overdue')).toBeNull()
+    expect(screen.getAllByText(/^Module c1/).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/^Module c2/).length).toBeGreaterThan(0)
+  })
+
+  // Catches "Nudge all" sending the previous detachment's people while the picked one is still loading.
+  it('no bulk nudge can be sent while the detachment is loading', async () => {
+    mount({ holdNavigation: true })
+    fireEvent.click(screen.getByRole('button', { name: 'Nudge all overdue (1)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Pick Det Two' }))
+    expect(screen.getByRole('button', { name: 'Confirm' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(await screen.findByRole('button', { name: 'Nudge all overdue (1)' })).toBeDisabled()
   })
 
   // Catches a pick made while the detachment is still loading dropping the detachment (or itself).

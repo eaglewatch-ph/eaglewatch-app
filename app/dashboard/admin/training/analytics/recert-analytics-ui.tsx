@@ -194,7 +194,7 @@ export function ThroughputCard({ rows }: { rows: ThroughputBarRow[] | null }) {
               stacked
               series={[
                 { dataKey: 'initial', label: 'First time', color: 'hsl(var(--chart-1))' },
-                { dataKey: 'retake', label: 'Exam retake', color: 'hsl(var(--chart-2))' },
+                { dataKey: 'retake', label: 'Retake', color: 'hsl(var(--chart-2))' },
                 { dataKey: 'recert', label: 'Refresher', color: 'hsl(var(--chart-3))' },
               ]}
             />

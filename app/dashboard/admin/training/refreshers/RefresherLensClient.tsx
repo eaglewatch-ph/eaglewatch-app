@@ -39,7 +39,8 @@ import BulkNudgeButton from '../BulkNudgeButton'
 import { buildRefresherMetrics, daysOverdue, refresherColumnsFor, refresherSections, refresherSortOptions } from './refresher-lens-config'
 import { exportRefresherRows } from './refresher-export-actions'
 
-// Overdue-age buckets, as recert-analytics.ts AgingBuckets. Picking one implies overdue-only. An unknown `?age=` is no filter.
+// Overdue-age buckets, as recert-analytics.ts AgingBuckets, which counts each person once by their longest overdue item. Picking one implies
+// overdue-only. An unknown `?age=` is no filter.
 const AGE_BUCKETS = [
   { id: '0_30', label: '0–30 days', has: (d: number) => d <= 30 },
   { id: '31_60', label: '31–60 days', has: (d: number) => d >= 31 && d <= 60 },
@@ -49,15 +50,25 @@ const AGE_BUCKETS = [
 
 type Picks = { trackId: string | null; clientId: string | null; moduleId: string | null; age: (typeof AGE_BUCKETS)[number] | null }
 
-/** The track / client / module / overdue-age filters. Used for the screen AND the CSV rows, so the file mirrors the view. */
+/** The track / client / module / overdue-age filters. Used for the screen AND the CSV rows, so the file mirrors the view.
+ *  Age is per person: their longest overdue item among the rows the other filters leave picks the band, and all their overdue rows go with it. */
 function applyRefresherFilters(rows: RefresherDueRow[], { trackId, clientId, moduleId, age }: Picks, today: string): RefresherDueRow[] {
-  return rows.filter((r) => {
+  const inScope = rows.filter((r) => {
     if (trackId && r.curriculumId !== trackId) return false
     if (clientId && r.clientId !== clientId) return false
     if (moduleId && r.moduleId !== moduleId) return false
-    if (!age) return true
-    const days = r.recertState === 'overdue' ? daysOverdue(r.dueAt, today) : null
-    return days !== null && age.has(days)
+    return true
+  })
+  if (!age) return inScope
+  const overdue = inScope.filter((r) => r.recertState === 'overdue')
+  const longest = new Map<string, number>()
+  for (const r of overdue) {
+    const days = daysOverdue(r.dueAt, today)
+    if (days !== null) longest.set(r.employeeId, Math.max(days, longest.get(r.employeeId) ?? 0))
+  }
+  return overdue.filter((r) => {
+    const days = longest.get(r.employeeId)
+    return days !== undefined && age.has(days)
   })
 }
 
@@ -218,7 +229,7 @@ export default function RefresherLensClient(props: Props) {
   if (trackId) chip('track', `Track: ${tracks.find((t) => t.id === trackId)?.name ?? 'Track'}`, () => setTrack(null))
   if (clientId) chip('client', clients.find((c) => c.id === clientId)?.name ?? 'Client', () => setParam('client', null))
   if (moduleId) chip('module', `Module: ${props.rows.find((r) => r.moduleId === moduleId)?.moduleTitle ?? 'Module'}`, () => setParam('module', null))
-  if (age) chip('age', `Overdue ${age.label}`, () => setParam('age', null))
+  if (age) chip('age', `Longest overdue: ${age.label}`, () => setParam('age', null))
   const filtersActive = activeFilters.length > 0
 
   const columns = refresherColumnsFor({
@@ -250,6 +261,8 @@ export default function RefresherLensClient(props: Props) {
           // The heading resets its actions' height, so the button's own is set here.
           <div className="[&>button]:w-full md:[&>button]:min-h-9 md:[&>button]:w-auto">
             <BulkNudgeButton
+              // The ids are still the previous detachment's until the picked one lands.
+              disabled={pending}
               guardCount={overdueIds.length}
               scopeKey={`${overdueModule ?? ''}|${[...overdueIds].sort().join(',')}`}
               label={`Nudge all overdue (${overdueIds.length})`}
@@ -328,7 +341,7 @@ export default function RefresherLensClient(props: Props) {
             )}
             <select value={age?.id ?? ''} onChange={(e) => setParam('age', e.currentTarget.value || null)} aria-label="Filter by overdue age" className={selectClass}>
               <option value="">All overdue ages</option>
-              {AGE_BUCKETS.map((b) => <option key={b.id} value={b.id}>Overdue {b.label}</option>)}
+              {AGE_BUCKETS.map((b) => <option key={b.id} value={b.id}>Longest overdue: {b.label}</option>)}
             </select>
           </FilterRow>
           {/* Three tiles: one row from `lg`, set from here so the shared strip stays as other pages have it. */}

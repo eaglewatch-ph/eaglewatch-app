@@ -1,5 +1,5 @@
 'use client'
-import { useCallback, useMemo, useTransition, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, useTransition, type ReactNode } from 'react'
 import { useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { Loader2, X } from 'lucide-react'
@@ -67,6 +67,13 @@ export default function RecertAnalyticsClient(props: Props) {
   const { writeParams } = useUrlParams()
   const sp = useSearchParams()
   const [pending, startTransition] = useTransition()
+  /** The address the pager's last page turn produced. Only that turn may move the window; Back/Forward forgets it. */
+  const [turned, setTurned] = useState<string | null>(null)
+  useEffect(() => {
+    const forget = () => setTurned(null)
+    window.addEventListener('popstate', forget)
+    return () => window.removeEventListener('popstate', forget)
+  }, [])
 
   // ── URL-backed view state ────────────────────────────────────────────────
   // useSearchParams is the single source of truth for the two client-applied
@@ -98,7 +105,10 @@ export default function RecertAnalyticsClient(props: Props) {
     writeParams((p) => { p.set('cohort', c); p.delete('page') }, { push: true, shallow: true })
   }
   function gotoPage(n: number) {
-    writeParams((p) => { if (n > 1) p.set('page', String(n)); else p.delete('page') }, { push: true, shallow: true })
+    writeParams((p) => {
+      if (n > 1) p.set('page', String(n)); else p.delete('page')
+      setTurned(p.toString())
+    }, { push: true, shallow: true })
   }
 
   // Data-scope filters DO refetch (they change the loaded dataset), so these navigate; only the page cursor is dropped, because the row set
@@ -269,11 +279,15 @@ export default function RecertAnalyticsClient(props: Props) {
 
           <div role="tabpanel" id="analytics-cohort-panel" aria-labelledby={`analytics-tab-${cohort}`}>
             <ResponsiveTable
+              // Another cohort is another list: it starts at its own top.
+              key={cohort}
               columns={columns}
               rows={pageRows}
               rowKey={(r) => r.key}
               cardVariant="list"
               rowPadClass="py-3"
+              page={clamped}
+              holdScreen={turned !== sp.toString()}
               emptyState={<EmptyState kind="nothing-yet" message="No repeating certifications in this view." />}
             />
           </div>

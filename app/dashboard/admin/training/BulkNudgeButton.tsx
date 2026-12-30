@@ -25,9 +25,11 @@ import { actionFailureText, maybeDoneText } from '@/lib/ui/failure-text'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 
 export default function BulkNudgeButton({
-  guardCount, run, label, title, scopeKey,
+  guardCount, run, label, title, scopeKey, disabled,
 }: {
   guardCount: number
+  /** Nothing can be sent while set; Cancel still works. */
+  disabled?: boolean
   /** Names who is picked (module / track / guards). A change drops a confirm or a finished result. */
   scopeKey?: string
   run: () => Promise<{ ok: true; data: BulkNudgeResult } | { ok: false; error: string }>
@@ -100,7 +102,7 @@ export default function BulkNudgeButton({
         <span className="font-medium text-foreground">
           Nudge supervisors for {guardCount} {guardCount === 1 ? 'guard' : 'guards'}?
         </span>
-        <Button type="button" size="sm" className={cn(TAP_MD, 'md:min-h-8')} onClick={go}>
+        <Button type="button" size="sm" className={cn(TAP_MD, 'md:min-h-8')} disabled={disabled} onClick={go}>
           Confirm
         </Button>
         <Button type="button" size="sm" variant="ghost" className={cn(TAP_MD, 'md:min-h-8')} onClick={reset}>
@@ -115,7 +117,7 @@ export default function BulkNudgeButton({
       type="button"
       size="sm"
       variant="outline"
-      disabled={phase === 'sending'}
+      disabled={disabled || phase === 'sending'}
       onClick={() => setPhase('confirm')}
       title={title ?? 'Send one notification per detachment covering every guard currently matching these filters'}
       className={cn(TAP_MD, 'h-auto whitespace-normal md:min-h-8')}

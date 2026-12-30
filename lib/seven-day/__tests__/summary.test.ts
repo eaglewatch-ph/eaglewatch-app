@@ -3,6 +3,7 @@
 // counted with the other month's days.
 import { describe, expect, it } from 'vitest'
 import { buildSummaryCases, compareSevenDay, shareText, summarizeSevenDay, summaryMonths, type SummaryDuty, type SummaryRef } from '../summary'
+import { buildSevenDaySummaryWorkbook } from '../summary-xlsx'
 
 let n = 0
 const duty = (over: Partial<SummaryDuty> = {}): SummaryDuty => ({
@@ -78,6 +79,22 @@ describe('7th-day monthly summary counting', () => {
     const c = compareSevenDay(now, before)
     expect(c.site.map((b) => [b.label, b.cases.length, b.previous])).toEqual([['Store One', 2, 2], ['Store Two', 0, 1]])
     expect(c.relievers.map((b) => [b.key, b.previous])).toEqual([['s1', 1]])
+  })
+
+  // Failure caught: a site name that Excel runs as a formula when the download is opened.
+  it('writes a site name starting with "=" into the Excel file as text, on both sheets', () => {
+    const name = '=HYPERLINK("http://example.invalid","Store")'
+    const book = buildSevenDaySummaryWorkbook({
+      clientKind: 'mcdonalds', month: '2027-01', currentMonth: '2027-02', floor: null, previous: { state: 'none' },
+      cases: buildSummaryCases([duty({ siteName: name })], sas),
+    })
+    const texts = (sheet: string) => {
+      const out: string[] = []
+      book.getWorksheet(sheet)!.eachRow((row) => row.eachCell((cell) => { if (String(cell.value).includes('HYPERLINK')) out.push(String(cell.value)) }))
+      return out
+    }
+    expect(texts('Summary')).toEqual([`'${name}`])
+    expect(texts('Cases')).toEqual([`'${name}`])
   })
 
   it('never shows a real share as 0%', () => {

@@ -1,12 +1,13 @@
 'use client'
 
-// The 7th-Day Duty monthly summary: the month picker, the sites that keep running out of relievers, four breakdowns of the month's cases (each row
-// beside the month before) and the list a count opens. Every count and its list come from the same bucket of summarizeSevenDay, so they cannot
-// disagree.
+// The 7th-Day Duty monthly summary: the month picker and Excel download, the sites that keep running out of relievers, four breakdowns of the month's
+// cases (each row beside the month before) and the list a count opens. Every count and its list come from the same bucket of summarizeSevenDay, so
+// they cannot disagree.
 import { useMemo, useOptimistic, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
-import { Button } from '@/components/ui/button'
+import ChasePackButton from '@/app/dashboard/admin/deployment/expiring-files/ChasePackButton'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { Panel } from '@/components/ui/panel'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
@@ -67,12 +68,23 @@ export function SevenDaySummary({ clientKind, month, months, cases, previous, cu
 
   return (
     <div className="space-y-4" aria-busy={pending}>
-      <label className="flex flex-wrap items-center gap-2 text-sm font-medium">
-        Month
-        <select value={picked} onChange={(e) => pick(e.target.value)} className={`${TAP_SELECT_MD} rounded-lg border bg-background px-3 py-2 text-base md:text-sm`}>
-          {months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
-        </select>
-      </label>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex flex-wrap items-center gap-2 text-sm font-medium">
+          Month
+          <select value={picked} onChange={(e) => pick(e.target.value)} className={`${TAP_SELECT_MD} rounded-lg border bg-background px-3 py-2 text-base md:text-sm`}>
+            {months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
+          </select>
+        </label>
+        {/* Off while another month is on its way, and remounted per month (which drops a download in flight): the file is the month on screen. */}
+        {cases !== null && (
+          <ChasePackButton
+            key={month} kind="xlsx" disabled={pending} className={buttonVariants({ variant: 'outline' })}
+            href={`/dashboard/reports/securityassistant/${clientKind}/seven-day-duty/summary/xlsx?month=${month}`}
+            label="Download Excel" title={`Download ${longMonth(month)} as an Excel file`}
+            fallbackFilename={`7th-day-duty-summary-${clientKind}-${month}.xlsx`} busyHint="Building the Excel file. Keep this tab open."
+          />
+        )}
+      </div>
       <p className="text-sm text-muted-foreground">Counts cases, not days: one reason from the SA counts once, even when it covers several days. Voided days are left out.</p>
 
       {cases === null ? <LoadFailedAlert what="the 7th-day duty summary" /> : (

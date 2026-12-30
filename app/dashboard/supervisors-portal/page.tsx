@@ -76,9 +76,9 @@ export default async function SupervisorsPortalHome({
       if (auditSites === null || auditSites.length > 0) {
         return (
           <div className="mx-auto w-full max-w-2xl p-4 sm:p-6 space-y-4">
-            <h1 className="text-lg font-bold text-gray-900">Dashboard</h1>
+            <h1 className="text-lg font-bold text-foreground">Dashboard</h1>
             {reasonsToFile}
-            <p className="text-sm text-gray-500">These are sites you are covering, so only manhour audits show here for them.</p>
+            <p className="text-sm text-muted-foreground">These are sites you are covering, so only manhour audits show here for them.</p>
             <section className="space-y-2">
               <h2 className="text-sm font-semibold text-foreground">To do</h2>
               <Suspense fallback={<Skeleton className="h-24 w-full" />}>

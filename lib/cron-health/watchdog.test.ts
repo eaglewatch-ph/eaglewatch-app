@@ -37,6 +37,8 @@ const sb = {
     }
     const q: Record<string, unknown> = { maybeSingle: async () => ({ data: { value: '24' } }), upsert: async () => ({ error: null }) }
     for (const m of ['select', 'eq', 'in']) q[m] = () => q
+    // the pass claim's conditional update: always lands here
+    q.update = () => ({ eq() { return this }, select: async () => ({ data: [{ key: 'claim' }], error: null }) })
     return q
   },
 } as never
@@ -137,6 +139,7 @@ describe('runCronHealthWatchdog: an unreadable cause holds the episode (#82)', (
   // An in-memory app_settings so the episode state really persists between passes.
   const store = new Map<string, string>()
   let upsertError: { code: string } | null = null
+  let updateError: { code: string } | null = null
   const statefulSb = {
     rpc: (...a: unknown[]) => rpc(...a),
     from: (t: string) => {
@@ -149,10 +152,24 @@ describe('runCronHealthWatchdog: an unreadable cause holds the episode (#82)', (
         eq: (_c: string, k: string) => { eqKey = k; return q },
         maybeSingle: async () => ({ data: eqKey && store.has(eqKey) ? { value: store.get(eqKey) } : null }),
         then: (res: (v: unknown) => unknown) => res({ data: keys.filter((k) => store.has(k)).map((k) => ({ key: k, value: store.get(k) })), error: null }),
-        upsert: async (rows: { key: string; value: string } | { key: string; value: string }[]) => {
+        // the conditional update: compare and write with no await between them, so it is atomic
+        update: (patch: { value: string }) => {
+          const where: Record<string, string> = {}
+          const u = {
+            eq: (c: string, v: string) => { where[c] = v; return u },
+            select: async () => {
+              if (updateError) return { data: null, error: updateError }
+              if (store.get(where.key) !== where.value) return { data: [], error: null }
+              store.set(where.key, patch.value)
+              return { data: [{ key: where.key }], error: null }
+            },
+          }
+          return u
+        },
+        upsert: async (rows: { key: string; value: string } | { key: string; value: string }[], opts?: { ignoreDuplicates?: boolean }) => {
           // first_seen_at is seeded with ignoreDuplicates; only the watchdog's own stamps are made to fail.
           if (upsertError && JSON.stringify(rows).includes('k.lastAlertAt')) return { error: upsertError }
-          for (const r of Array.isArray(rows) ? rows : [rows]) store.set(r.key, r.value)
+          for (const r of Array.isArray(rows) ? rows : [rows]) if (!(opts?.ignoreDuplicates && store.has(r.key))) store.set(r.key, r.value)
           return { error: null }
         },
       }
@@ -161,7 +178,7 @@ describe('runCronHealthWatchdog: an unreadable cause holds the episode (#82)', (
   } as never
   const alertCalls = (kind: string) => notifyAdmins.mock.calls.filter((c) => (c[0] as { type: string }).type === kind).map((c) => c[0] as { title: string })
 
-  beforeEach(() => { store.clear(); upsertError = null; snooze.on = false; MONITORED.length = 0; MONITORED.push(cron) })
+  beforeEach(() => { store.clear(); upsertError = null; updateError = null; snooze.on = false; MONITORED.length = 0; MONITORED.push(cron) })
 
   it('fire, then an unreadable read, then a readable stuck read: one alert, no false "recovered", no second fire', async () => {
     readCronHealth.mockResolvedValueOnce([stuck])
@@ -273,6 +290,59 @@ describe('runCronHealthWatchdog: an unreadable cause holds the episode (#82)', (
       vi.spyOn(console, 'error').mockImplementationOnce(() => {})
       expect(await passAt(T0, failing(T0 - HOUR))).toMatchObject({ reminded: 0, errors: ['job1'] })
       expect(alertCalls('cron.health_alert')).toHaveLength(0)
+    })
+  })
+
+  // Issue #576: two passes at once (the hourly route started twice) both decided to send.
+  describe('one pass at a time', () => {
+    const CLAIM = 'cron.health.pass_claim'
+    const claimedAgo = (minutes: number) => `${new Date(Date.now() - minutes * 60_000).toISOString()} other-pass`
+    const twoAtOnce = () => Promise.all([runCronHealthWatchdog(statefulSb), runCronHealthWatchdog(statefulSb)])
+
+    beforeEach(() => { readCronHealth.mockResolvedValue([stuck]) })
+
+    it('two overlapping passes with a due reminder send ONE reminder', async () => {
+      store.set('k.state', 'failing')
+      store.set('k.lastAlertAt', new Date(Date.now() - 48 * 3600_000).toISOString())
+      const out = await twoAtOnce()
+      expect(alertCalls('cron.health_alert')).toHaveLength(1)
+      expect(out[0].reminded + out[1].reminded).toBe(1)
+    })
+
+    it('two overlapping passes on a new failure send ONE alert', async () => {
+      const out = await twoAtOnce()
+      expect(alertCalls('cron.health_alert')).toHaveLength(1)
+      expect(out[0].fired + out[1].fired).toBe(1)
+    })
+
+    it('a fresh claim: nothing is sent or changed, and the pass reports skipped', async () => {
+      const held = claimedAgo(9)
+      store.set(CLAIM, held)
+      expect(await runCronHealthWatchdog(statefulSb)).toEqual({ checked: 0, fired: 0, cleared: 0, reminded: 0, escalated: 0, errors: [], skipped: true })
+      expect(notifyAdmins).not.toHaveBeenCalled()
+      expect([...store]).toEqual([[CLAIM, held]])
+    })
+
+    it('a claim older than 10 minutes (a killed pass) is taken over', async () => {
+      store.set(CLAIM, claimedAgo(11))
+      expect(await runCronHealthWatchdog(statefulSb)).toMatchObject({ fired: 1 })
+      expect(store.get(CLAIM)).toBe('')
+    })
+
+    it('the claim cannot be written: the pass still runs (a duplicate beats a missed alert)', async () => {
+      updateError = { code: '57014' }
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        expect(await runCronHealthWatchdog(statefulSb)).toMatchObject({ fired: 1 })
+      } finally {
+        log.mockRestore()
+      }
+    })
+
+    it('a pass that throws releases its claim', async () => {
+      readCronHealth.mockRejectedValueOnce(new Error('read failed'))
+      await expect(runCronHealthWatchdog(statefulSb)).rejects.toThrow('read failed')
+      expect(store.get(CLAIM)).toBe('')
     })
   })
 })

@@ -11,6 +11,7 @@ import { partialFailureTextFor } from './run-result'
 import { planEscalations, buildEscalationMessage, type EscalationRow } from './escalation'
 import { parseEscalationHours, ESCALATION_HOURS_KEY, isSnoozedUntil } from './settings'
 import { adminNoticeDelivered } from '@/lib/notifications/notice-delivered'
+import { claimWatchdogPass } from './pass-claim'
 
 const KIND = 'cron.health_alert'
 const ESCALATION_KIND = 'cron.health_escalation'
@@ -67,6 +68,20 @@ function fireNotice(r: CronHealthReport): { title: string; body: string; payload
   return { title, body, payload }
 }
 
+type WatchdogSummary = { checked: number; fired: number; cleared: number; reminded: number; escalated: number; errors: string[]; skipped?: boolean }
+
+/** One pass at a time (pass-claim.ts). The claim is taken BEFORE the health read, so the pass that runs reads fresh state.
+ *  While another pass holds it, this one sends nothing, changes nothing and returns `skipped`. */
+export async function runCronHealthWatchdog(supabase: SupabaseClient): Promise<WatchdogSummary> {
+  const release = await claimWatchdogPass(supabase)
+  if (!release) return { checked: 0, fired: 0, cleared: 0, reminded: 0, escalated: 0, errors: [], skipped: true }
+  try {
+    return await runPass(supabase)
+  } finally {
+    await release()
+  }
+}
+
 /** Check every monitored cron and fire/clear `cron.health_alert`: one alert when an
  *  episode starts, then a daily reminder while it stays open (not muted or snoozed).
  *  Then run an escalation pass: unread `cron.health_alert` rows older than
@@ -74,9 +89,7 @@ function fireNotice(r: CronHealthReport): { title: string; body: string; payload
  *  and the original rows are stamped `escalated_at` so they never re-escalate.
  *  notifyAdmins self-gates on the registry `enabled` flag (master off ⇒ no-op)
  *  and emails the resolved audience service-role (works headless). Reminder rows never escalate. */
-export async function runCronHealthWatchdog(
-  supabase: SupabaseClient,
-): Promise<{ checked: number; fired: number; cleared: number; reminded: number; escalated: number; errors: string[] }> {
+async function runPass(supabase: SupabaseClient): Promise<WatchdogSummary> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const sb = supabase as any
   const reports = await readCronHealth(supabase)

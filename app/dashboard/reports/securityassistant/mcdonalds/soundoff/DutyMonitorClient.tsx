@@ -492,7 +492,7 @@ export default function DutyMonitorClient({ saSections, saGroups, dayOffTotal, t
                           (44 + 36 band-row height). Sticky is applied to each
                           <th> directly because Safari ignores it on <tr>. */}
                       <tr style={{ backgroundColor: '#0F172A' }} className="text-white">
-                        <th rowSpan={2} style={{ position: 'sticky', top: 44, left: 240, zIndex: 25, backgroundColor: '#0F172A' }} className="text-center px-4 py-3 text-xs font-bold uppercase tracking-widest border border-white/10 align-middle">BRANCH</th>
+                        <th rowSpan={2} style={{ position: 'sticky', top: 44, left: 240, zIndex: 25, backgroundColor: '#0F172A' }} className="min-w-44 text-center px-4 py-3 text-xs font-bold uppercase tracking-widest border border-white/10 align-middle">BRANCH</th>
                         <th colSpan={5} style={{ position: 'sticky', top: 44, zIndex: 21, backgroundColor: '#0F172A' }} className="text-center px-4 py-2 text-xs font-bold uppercase tracking-widest border border-white/10">DAY SHIFT</th>
                         <th colSpan={5} style={{ position: 'sticky', top: 44, zIndex: 21, backgroundColor: '#0F172A' }} className="text-center px-4 py-2 text-xs font-bold uppercase tracking-widest border border-white/10">NIGHT SHIFT</th>
                       </tr>

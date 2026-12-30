@@ -81,13 +81,16 @@ export function findingText(f: Finding, view: ShiftView, isToday: boolean): stri
 /** The status chip with the findings lines under it. */
 export function ShiftStatusBlock({ view, isToday }: { view: ShiftView; isToday: boolean }) {
   if (view.status === 'na') return <span className="text-xs text-muted-foreground">—</span>
+  const label = shiftLabel(view.status, view)
   return (
     <div className="flex flex-col items-center gap-1">
       <StatusChip
         tone={view.status === 'partial_on_duty' && !view.needsAction ? 'neutral' : TONE[view.status]}
         icon={view.needsAction ? 'attention' : 'waiting'}
+        // A short status stays on one line; the few long ones may wrap instead of widening the table.
+        className={label.length <= 16 ? 'whitespace-nowrap' : undefined}
       >
-        {shiftLabel(view.status, view)}
+        {label}
       </StatusChip>
       {view.findings.map((f, i) => (
         <span key={i} className="max-w-44 text-xs leading-tight text-muted-foreground">{findingText(f, view, isToday)}</span>
@@ -98,12 +101,16 @@ export function ShiftStatusBlock({ view, isToday }: { view: ShiftView; isToday: 
 
 /** One duty of last night: "Guard A, 6:45 PM to 6:05 AM"; a duty still open is the name alone. */
 function lastNightDuty(d: ShiftView['duties'][number]): string {
-  const time = (f: NonNullable<typeof d.end>) => (f.at ? filingText(f.at, f.byStaff) : 'filed by staff, time not known')
-  if (!d.end) return d.guardName
-  if (d.start && !d.start.at && !d.end.at) return `${d.guardName}, ${time(d.end)}`
-  const ended = d.end.filedLate ? `End filed late, ${time(d.end)}` : null
-  if (!d.start) return `${d.guardName}, ${ended ?? `End ${time(d.end)}`}`
-  return `${d.guardName}, ${time(d.start)}${ended ? `, ${ended}` : ` to ${time(d.end)}`}`
+  const unknown = 'filed by staff, time not known'
+  const time = (f: NonNullable<typeof d.end>) => (f.at ? filingText(f.at, f.byStaff) : unknown)
+  const { start, end } = d
+  if (!end) return d.guardName
+  if (start && !start.at && !end.at) return `${d.guardName}, ${unknown}`
+  const ended = end.filedLate ? `End filed late, ${time(end)}` : null
+  if (!start) return `${d.guardName}, ${ended ?? `End ${time(end)}`}`
+  // Both filed by staff: say it once.
+  if (start.at && start.byStaff && end.at && end.byStaff) return `${d.guardName}, about ${clock(start.at)} to ${clock(end.at)}, filed by staff`
+  return `${d.guardName}, ${time(start)}${ended ? `, ${ended}` : ` to ${time(end)}`}`
 }
 
 /** "Last night: No End, Guard A" or "Last night: Completed, Guard A, 6:45 PM to 6:05 AM" under the store name on today's page:

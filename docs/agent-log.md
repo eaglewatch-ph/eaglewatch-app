@@ -352,3 +352,4 @@ full record.
 - 2026-12-30 · #619 · Manage Users: a fuller link confirmation, quicker on a phone; Check again on the waiting page · risk high · rounds 3 · arbiter 3 (fix-verify 1) · awaiting-owner-merge · Codex 7d: 650 runs (257 high)
 - 2026-12-30 · #623 · Employees with no login: a list by detachment, with group invites (#602, #616) · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 650 runs (257 high)
 - 2026-12-30 · #642 · Supervisor site choices follow the picked client; long drop-down lists stay on screen (#632, #633) · risk medium · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 646 runs (253 high)
+- 2026-12-30 · #645 · DAR day panel lists posts read-only and links to the posts page · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 644 runs (254 high)

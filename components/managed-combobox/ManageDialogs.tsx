@@ -133,7 +133,8 @@ export function ManageDialog({
         if (!o && !pending) onCancel()
       }}
     >
-      <AlertDialogContent size="sm" onCloseAutoFocus={onCloseAutoFocus}>
+      {/* With the Merge-into list inside, the dialog does not scroll: the list drops past the dialog's edge and would be cut off. */}
+      <AlertDialogContent size="sm" className={state?.kind === 'blocked' && canMerge ? 'max-h-none overflow-visible' : undefined} onCloseAutoFocus={onCloseAutoFocus}>
         {state && (state.kind === 'rename' || state.kind === 'merge') && (
           <>
             <AlertDialogHeader>

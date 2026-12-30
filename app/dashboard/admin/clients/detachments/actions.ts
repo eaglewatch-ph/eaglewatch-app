@@ -623,9 +623,9 @@ export async function createDetachment(
       console.error('[createDetachment] supervisors were not saved', { detachmentId, error: e })
     }
     // A Start Date is the person's own, across every store: written only for people who were assigned.
+    // Named even when every posted date is blank: a blank one is a cleared date.
     if (!assigned) {
-      failed.push('supervisors')
-      if (roster.some((r) => r.start_date)) failed.push('start_dates')
+      failed.push('supervisors', 'start_dates')
     } else {
       try {
         if (!(await syncSupervisorStartDates(roster))) failed.push('start_dates')

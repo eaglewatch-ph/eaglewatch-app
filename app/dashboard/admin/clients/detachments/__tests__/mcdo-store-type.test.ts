@@ -331,9 +331,10 @@ describe('createDetachment — first manhours line and supervisors', () => {
     m.adminRpc.mockResolvedValue({ data: null, error: { code: 'XX000', message: 'boom' } })
     m.rpc.mockResolvedValue({ error: { message: 'boom' } })
     m.screening.mockRejectedValue(new Error('boom'))
-    await expect(create()).rejects.toThrow(`${PAGE}&nudge=idof_line,supervisors,screening&tab=manhours`)
+    // A blank posted Start Date is a cleared one, so it is named too.
+    await expect(create()).rejects.toThrow(`${PAGE}&nudge=idof_line,supervisors,start_dates,screening&tab=manhours`)
     m.adminRpc.mockResolvedValue({ data: [{ outcome: 'saved', id: 'idof-1' }], error: null })
-    await expect(create()).rejects.toThrow(`${PAGE}&nudge=supervisors,screening&tab=supervisors`)
+    await expect(create()).rejects.toThrow(`${PAGE}&nudge=supervisors,start_dates,screening&tab=supervisors`)
   })
 })
 

@@ -94,21 +94,18 @@ export async function getCurriculumAssignments(curriculumId: string): Promise<Cu
   const { countGuardsReached } = await import('@/lib/training/assignment')
   const admin: any = createAdminClient()
 
-  const [rowRes, covRes, modRes] = await Promise.all([
-    admin.from('training_curriculum_assignments')
+  // Targets and overrides are paged: a response holds at most 1,000 rows. Ordered so they list in the order added.
+  const [rows, covRows, modRes] = await Promise.all([
+    fetchAllRows<any>(() => admin.from('training_curriculum_assignments')
       .select('detachment_id, client_id, position, detachments(name), clients(name)')
-      .eq('curriculum_id', curriculumId),
-    admin.from('training_cadence_overrides')
+      .eq('curriculum_id', curriculumId).order('created_at', { ascending: true })),
+    fetchAllRows<any>(() => admin.from('training_cadence_overrides')
       .select('module_id, detachment_id, client_id, mode, refresher_interval_value, refresher_interval_unit')
-      .eq('curriculum_id', curriculumId),
+      .eq('curriculum_id', curriculumId).order('created_at', { ascending: true })),
     admin.from('training_modules')
       .select('id, title').eq('curriculum_id', curriculumId).order('position', { ascending: true }),
   ])
-  assertArrived(rowRes, 'training_curriculum_assignments')
-  assertArrived(covRes, 'training_cadence_overrides')
   assertArrived(modRes, 'training_modules')
-  const { data: rows } = rowRes
-  const { data: covRows } = covRes
   const { data: modRows } = modRes
 
   const modules: CurriculumModuleLite[] = (modRows ?? []).map((m: any) => ({ id: m.id, title: m.title }))
@@ -118,7 +115,7 @@ export async function getCurriculumAssignments(curriculumId: string): Promise<Cu
   const trackByClient = new Map<string, AssignmentTargetView['cadence']>()
   const modByDet = new Map<string, ModuleCadenceOverride[]>()
   const modByClient = new Map<string, ModuleCadenceOverride[]>()
-  for (const c of (covRows ?? []) as any[]) {
+  for (const c of covRows) {
     const cad = { mode: c.mode as 'interval' | 'never', value: c.refresher_interval_value ?? null, unit: c.refresher_interval_unit ?? null }
     const key = c.detachment_id ?? c.client_id
     if (!key) continue
@@ -133,19 +130,19 @@ export async function getCurriculumAssignments(curriculumId: string): Promise<Cu
     }
   }
 
-  const detachments: AssignmentTargetView[] = (rows ?? []).filter((r: any) => r.detachment_id).map((r: any) => ({
+  const detachments: AssignmentTargetView[] = rows.filter((r: any) => r.detachment_id).map((r: any) => ({
     id: r.detachment_id, name: r.detachments?.name ?? '—',
     cadence: trackByDet.get(r.detachment_id) ?? null,
     moduleOverrides: modByDet.get(r.detachment_id) ?? [],
   }))
-  const clients: AssignmentTargetView[] = (rows ?? []).filter((r: any) => r.client_id).map((r: any) => ({
+  const clients: AssignmentTargetView[] = rows.filter((r: any) => r.client_id).map((r: any) => ({
     id: r.client_id, name: r.clients?.name ?? '—',
     cadence: trackByClient.get(r.client_id) ?? null,
     moduleOverrides: modByClient.get(r.client_id) ?? [],
   }))
 
   // Position targets: per-position distinct active-workforce holder counts.
-  const positionKeys: string[] = (rows ?? []).filter((r: any) => r.position).map((r: any) => r.position as string)
+  const positionKeys: string[] = rows.filter((r: any) => r.position).map((r: any) => r.position as string)
   let positions: PositionTargetView[] = []
   if (positionKeys.length) {
     const { positionRank } = await import('@/lib/allowance/types')

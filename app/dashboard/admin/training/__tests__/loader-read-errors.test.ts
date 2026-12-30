@@ -32,17 +32,19 @@ function fakeClient() {
   return {
     from: (table: string) => {
       const q: Query = { table, select: '', head: false, in: null }
+      let from = 0 // like PostgREST: at most 1,000 rows a response, .range() picks which
       const chain: any = new Proxy({}, {
         get: (_t, prop) => {
           if (prop === 'then') {
             return (res: (v: Reply) => unknown, rej: (e: unknown) => unknown) => {
-              const reply: Reply = h.fail?.when(q) ? h.fail.reply : { data: ROWS[table] ?? [], error: null, status: 200, count: 1 }
+              const reply: Reply = h.fail?.when(q) ? h.fail.reply : { data: (ROWS[table] ?? []).slice(from, from + 1000), error: null, status: 200, count: 1 }
               return Promise.resolve(reply).then(res, rej)
             }
           }
           return (...args: unknown[]) => {
             if (prop === 'select') { q.select = String(args[0]); q.head = !!(args[1] as { head?: boolean } | undefined)?.head }
             if (prop === 'in') q.in = String(args[0])
+            if (prop === 'range') from = args[0] as number
             return chain
           }
         },
@@ -98,6 +100,18 @@ describe('curricula page loaders reject on a lost read', () => {
       h.fail = { when, reply }
       await expect(load()).rejects.toThrow()
     })
+
+  // Catches a curriculum with many targets showing, and counting the reach of, only the first 1,000.
+  it('returns every assignment target when there are more than 1,000', async () => {
+    const before = ROWS.training_curriculum_assignments
+    ROWS.training_curriculum_assignments = Array.from({ length: 1001 }, (_, i) => (
+      { id: `a-${i}`, detachment_id: `d-${i}`, client_id: null, position: null, detachments: { name: `Post ${i}` } }))
+    try {
+      expect((await getCurriculumAssignments('c-1')).detachments).toHaveLength(1001)
+    } finally {
+      ROWS.training_curriculum_assignments = before
+    }
+  })
 
   it('the same data without an error loads', async () => {
     await expect(curricula()).resolves.toHaveLength(1)

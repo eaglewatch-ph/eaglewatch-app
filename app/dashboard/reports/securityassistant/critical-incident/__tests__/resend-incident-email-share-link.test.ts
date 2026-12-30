@@ -91,7 +91,7 @@ describe('resendIncidentEmail: the files and the deadline of the send', () => {
     }
     await resendIncidentEmail('i1', {}, fd({ notification_emails: 'ops@eaglewatch.ph' }))
     expect(h.send).toHaveBeenCalledWith(expect.objectContaining({
-      photoUrls: [], attachments: [], photosMissing: 3, videoCount: 0, cctvForm: 'missing', staffOnly: false,
+      photoUrls: [], attachments: [], photosRefused: 3, photosMissing: 0, videoCount: 0, cctvForm: 'missing', staffOnly: false,
     }))
     expect(JSON.stringify(h.send.mock.calls[0][0])).not.toMatch(/example\.test|icons|intent:|javascript:|data:image/)
   })

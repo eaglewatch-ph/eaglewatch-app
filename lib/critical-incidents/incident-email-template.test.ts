@@ -270,6 +270,18 @@ describe('buildIncidentEmailHtml — photos', () => {
     expect(html).not.toContain(`https://cdn.test/p${MAX_INLINE_PHOTOS}.jpg`)
     expect(html).toContain('+3 more photo(s)')
   })
+
+  // Failure caught: the email sends a reader to the shared report page for photos that page does not show.
+  test('never points to the share page for photos that could not be included', () => {
+    const shareUrl = 'https://app.test/ci/share/t'
+    const html = buildIncidentEmailHtml({ ...base, shareUrl, photosRefused: 2 })
+    expect(html).toContain('Photos (2)')
+    expect(html).toContain('2 photo(s) could not be included — please ask your Eagle Watch contact.')
+    expect(html).not.toContain('View them on the shared report page')
+
+    const staff = buildIncidentEmailHtml({ ...base, shareUrl, staffOnly: true, photosRefused: 1 })
+    expect(staff).toContain(`1 photo(s) could not be included. <a href="${base.reportUrl}"`)
+  })
 })
 
 describe('buildIncidentEmailHtml — CCTV', () => {

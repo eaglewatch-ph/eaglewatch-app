@@ -40,7 +40,7 @@ async function incidentFiles(row: IncidentEmailMediaRow, staffLookupDeadline?: n
   ])
   const admitted = photos.filter((ref): ref is MediaRef => ref !== null)
   return {
-    photosOnFile: photoValues.length,
+    photosRefused: photoValues.length - admitted.length,
     inline: admitted.slice(0, MAX_INLINE_PHOTOS),
     photosMore: Math.max(0, admitted.length - MAX_INLINE_PHOTOS),
     videoCount: videos.filter(Boolean).length,
@@ -100,7 +100,9 @@ async function loadBy<T>(loads: (() => Promise<T>)[], stopAt: number): Promise<(
 export async function incidentEmailMediaForSend(
   row: IncidentEmailMediaRow, { notAfter }: { notAfter?: number } = {},
 ): Promise<{ media: IncidentEmailMedia; attachments: IncidentEmailAttachment[] }> {
-  if (isStaging()) return { media: { photoUrls: [], photosMore: 0, photosMissing: 0, videoCount: 0, cctvForm: null }, attachments: [] }
+  if (isStaging()) {
+    return { media: { photoUrls: [], photosMore: 0, photosMissing: 0, photosRefused: 0, videoCount: 0, cctvForm: null }, attachments: [] }
+  }
   const now = Date.now()
   const stopAt = Math.min(now + CI_EMAIL_MEDIA_TIMEOUT_MS, notAfter ?? Infinity)
   // The lookup of who uploaded a file gets a quarter of that time, so the files it does not decide can still be read.
@@ -141,11 +143,13 @@ export async function incidentEmailMediaForSend(
     if (attach(photo?.image, `${id}.jpg`, 'image/jpeg', id)) photoUrls.push(`cid:${id}`)
   })
 
-  const photosMissing = files.photosOnFile - files.photosMore - photoUrls.length
-  if (photosMissing > 0 || cctvForm === 'missing') {
-    console.warn('[ci-email] left files out of an incident email', { photos: photosMissing, form: cctvForm === 'missing' })
+  const { photosMore, photosRefused, videoCount } = files
+  const photosMissing = files.inline.length - photoUrls.length
+  const photosLeftOut = photosMissing + photosRefused
+  if (photosLeftOut > 0 || cctvForm === 'missing') {
+    console.warn('[ci-email] left files out of an incident email', { photos: photosLeftOut, form: cctvForm === 'missing' })
   }
-  return { media: { photoUrls, photosMore: files.photosMore, photosMissing, videoCount: files.videoCount, cctvForm }, attachments }
+  return { media: { photoUrls, photosMore, photosMissing, photosRefused, videoCount, cctvForm }, attachments }
 }
 
 /** What a PREVIEW shows: the same files as short-lived links, with no bytes read. */
@@ -160,7 +164,8 @@ export async function incidentEmailMediaForPreview(row: IncidentEmailMediaRow): 
   return {
     photoUrls,
     photosMore: files.photosMore,
-    photosMissing: files.photosOnFile - files.photosMore - photoUrls.length,
+    photosMissing: files.inline.length - photoUrls.length,
+    photosRefused: files.photosRefused,
     videoCount: files.videoCount,
     cctvForm: !files.formOnFile ? null : form && files.form ? { src: isImageUrl(files.form.key) ? form : null } : 'missing',
   }

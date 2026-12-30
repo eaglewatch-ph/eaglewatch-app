@@ -86,7 +86,7 @@ describe('incidentEmailMediaForSend', () => {
       cctv_form_url: `incidents/${SA}/public.png`,
     }))
     expect(fetched.sort()).toEqual([`photos/incidents/${SA}/bare.png`, `photos/incidents/${SA}/public.png`, `photos/incidents/${ADMIN}/staff.png`])
-    expect(media).toMatchObject({ photosMissing: 3, videoCount: 1, cctvForm: 'missing' })
+    expect(media).toMatchObject({ photosRefused: 3, photosMissing: 0, videoCount: 1, cctvForm: 'missing' })
     expect(media.photoUrls).toEqual(['cid:incident-photo-1', 'cid:incident-photo-2', 'cid:incident-photo-3'])
     expect(attachments.map((a) => a.content_id)).toEqual(['incident-photo-1', 'incident-photo-2', 'incident-photo-3'])
     // no storage address in the body that is sent, whichever form the value was stored in
@@ -176,7 +176,7 @@ describe('incidentEmailMediaForSend', () => {
     const { media, attachments } = await sending
     expect(fetched).toEqual([`photos/incidents/${SA}/own.png`])
     expect(attachments).toHaveLength(1)
-    expect(media).toMatchObject({ photoUrls: ['cid:incident-photo-1'], photosMissing: 1 })
+    expect(media).toMatchObject({ photoUrls: ['cid:incident-photo-1'], photosRefused: 1, photosMissing: 0 })
   })
 
   // Failure caught: a staging deploy, which sends nothing, still reads stored files.
@@ -197,7 +197,7 @@ describe('incidentEmailMediaForPreview', () => {
     }))
     expect(media).toEqual({
       photoUrls: [`https://signed.example.test/photos/incidents/${SA}/a.jpg`],
-      photosMore: 0, photosMissing: 1, videoCount: 0, cctvForm: { src: null },
+      photosMore: 0, photosMissing: 0, photosRefused: 1, videoCount: 0, cctvForm: { src: null },
     })
     expect(fetched).toEqual([])
   })

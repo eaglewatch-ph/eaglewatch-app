@@ -84,8 +84,10 @@ export interface IncidentEmailMedia {
   photoUrls: string[]
   /** Photos beyond the inline limit. */
   photosMore: number
-  /** Photos on file that could not be put in the email. */
+  /** Photos of the report that could not be put in this email; the shared report page shows them. */
   photosMissing: number
+  /** Stored photo values that are not taken as this report's photos: the email never points to the shared page for them. */
+  photosRefused: number
   videoCount: number
   /** The CCTV request form: `src` is its image when one is shown inline; 'missing' when it could not be attached. */
   cctvForm: { src: string | null } | 'missing' | null
@@ -331,10 +333,10 @@ export function buildIncidentEmailHtml(args: IncidentEmailTemplateArgs): string 
   const filesPageLabel = args.shareUrl ? 'on the shared report page' : 'in the full report'
   const textLink = (href: string, label: string) =>
     `<a href="${escapeHtml(href)}" style="color:${BRAND_NAVY};font-size:13px">${escapeHtml(label)} &rarr;</a>`
-  /** A muted line about files that are not in this email, with the way to them. */
-  const elsewhere = (text: string) =>
+  /** A muted line about files that are not in this email, with the way to them: `page`, else whom to ask. */
+  const elsewhere = (text: string, page = filesPage, pageLabel = filesPageLabel) =>
     `<p style="margin:4px 0 0;font-size:13px;color:#6b7280">${escapeHtml(text)}` +
-    (filesPage ? `. ${textLink(filesPage, `View them ${filesPageLabel}`)}` : ' — please ask your Eagle Watch contact.') +
+    (page ? `. ${textLink(page, `View them ${pageLabel}`)}` : ' — please ask your Eagle Watch contact.') +
     `</p>`
   /** An inline image, opening the files page when the reader has one. */
   const image = (src: string, alt: string, style: string) => {
@@ -379,12 +381,16 @@ export function buildIncidentEmailHtml(args: IncidentEmailTemplateArgs): string 
   const inlinePhotos = photoUrls.slice(0, MAX_INLINE_PHOTOS)
   const morePhotos = photoUrls.length - inlinePhotos.length + (args.photosMore ?? 0)
   const missingPhotos = args.photosMissing ?? 0
-  const photoTotal = inlinePhotos.length + morePhotos + missingPhotos
+  const refusedPhotos = args.photosRefused ?? 0
+  const photoTotal = inlinePhotos.length + morePhotos + missingPhotos + refusedPhotos
   const photosHtml = photoTotal === 0 ? '' :
     sectionHeading(`Photos (${photoTotal})`) +
     (inlinePhotos.length === 0 ? '' : `<div>${inlinePhotos.map((u) => image(u, 'Incident photo', 'margin:0 8px 8px 0')).join('')}</div>`) +
     (morePhotos > 0 ? elsewhere(`+${morePhotos} more photo(s)`) : '') +
-    (missingPhotos > 0 ? elsewhere(`${missingPhotos} photo(s) could not be attached`) : '')
+    (missingPhotos > 0 ? elsewhere(`${missingPhotos} photo(s) could not be attached`) : '') +
+    (refusedPhotos > 0
+      ? elsewhere(`${refusedPhotos} photo(s) could not be included`, args.staffOnly ? args.reportUrl : null, 'in the full report')
+      : '')
 
   const shareHtml = !args.shareUrl ? '' :
     button(args.shareUrl, 'View the incident report →', bandColor) +

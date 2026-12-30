@@ -1,7 +1,7 @@
 // The `?nudge=` a new detachment's page is opened with. Once the detachment row exists, createDetachment never returns an
 // error (a resubmit would create a second detachment): what did not save is said on the new page instead.
 import { EMAIL_COLLISION_WARNING, MISSING_RECIPIENTS_NUDGE } from '@/lib/detachments/remediation'
-import { MCDO_STORE_TYPE_NUDGE, MCDO_STORE_TYPE_NUDGE_TEXT } from '@/lib/mcdo-stores/post-store-type'
+import { MCDO_STORE_TYPE_NUDGE, MCDO_STORE_TYPE_NUDGE_TEXT } from '@/lib/mcdo-stores/constants'
 
 // "may": a lost reply can leave a write saved, and adding it again blindly would count the guards twice.
 export const NOT_SAVED_PREFIX = 'The detachment was created, but not everything may have saved. Check:'

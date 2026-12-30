@@ -241,14 +241,34 @@ describe('getCloseStoreActivity', () => {
 
   it('allows a clients-section editor: distinct guards on duty, the count after the date and its latest day', async () => {
     const results = {
-      employees: [{ data: [{ id: 'g1' }, { id: 'g2' }], error: null }],
+      employees: [{ data: ['g1', 'g2'].map((id) => ({ id, detachment_id: STORE, employee_type: 'guard', status: 'on_duty' })), error: null }],
       // first the open entries (one guard twice: yesterday and today), then the duty after the date
       dtr_entries: [{ data: [{ id: 'a', guard_id: 'g1' }, { id: 'b', guard_id: 'g1' }], error: null }, { data: [{ work_date: '2026-10-07' }], count: 4, error: null }],
       guard_soundoffs: [{ data: [], error: null }],
     }
     mocks.from.mockImplementation((table: keyof typeof results) => chain(results[table].shift()))
-    expect(await ask()).toEqual({ ok: true, storeCount: 1, data: { assigned: 2, onDutyNow: 1, dutyAfter: 4, latestDutyAfter: '2026-10-07' } })
+    expect(await ask()).toEqual({ ok: true, storeCount: 1, data: { assigned: 2, incoming: 0, onDutyNow: 1, dutyAfter: 4, latestDutyAfter: '2026-10-07' } })
     expect(mocks.gate).toHaveBeenCalledWith('clients')
+  })
+
+  // Fails if a guard who has not started is called assigned or is not read at all, or office staff are called guards.
+  it('counts guards and supervisors only, those still waiting to start apart from the assigned', async () => {
+    const rows = [
+      ['guard', 'on_duty'], ['guard', 'borrowed'], ['supervisor', 'on_duty'],
+      ['guard', 'issued_assignment_order'], ['supervisor', 'issued_assignment_order'],
+      ['office', 'on_duty'], ['office', 'issued_assignment_order'], ['sa', 'on_duty'],
+      ['guard', 'on_leave'], ['guard', 'suspended'], ['guard', 'awol'],
+    ].map(([employee_type, status], i) => ({ id: `e${i}`, detachment_id: STORE, employee_type, status }))
+    // Unlike `chain`, this one applies the .in() filters, so a status the read never asks for stays unread.
+    const filtered = (data: Record<string, string>[]) => {
+      const q: Record<string, unknown> = {}
+      for (const m of ['select', 'order', 'range']) q[m] = () => q
+      q.in = (column: string, values: string[]) => filtered(data.filter((r) => values.includes(r[column])))
+      q.then = (res: (v: unknown) => unknown) => res({ data, error: null })
+      return q
+    }
+    mocks.from.mockImplementation((table: string) => (table === 'employees' ? filtered(rows) : chain({ data: [], count: 0, error: null })))
+    expect(await ask()).toMatchObject({ ok: true, data: { assigned: 3, incoming: 2 } })
   })
 
   // Where DAR owns a store's hours a sound-off writes no DTR row: the guard is visible only as a Start with no later End.

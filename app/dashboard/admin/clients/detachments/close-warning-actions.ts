@@ -7,7 +7,7 @@ import { requireAdmin } from '@/lib/auth'
 import { requireSectionEdit } from '@/lib/admin-rbac/require'
 import { withRateLimit } from '@/lib/rate-limit/wrap'
 import { chunkIds, selectAllInChunks } from '@/lib/supabase/chunked-in'
-import { EMPLOYEE_ON_DUTY_COUNTED_STATUSES } from '@/lib/employee-statuses'
+import { D3_ON_DUTY_STATUSES, INCOMING_STATUS, staffCounts, type StaffRow } from '@/lib/staffing/on-duty'
 import { validateTerminationDate } from '@/lib/detachments/termination'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { addDaysPHT, phtDayBoundsUtc } from '@/lib/datetime/pht'
@@ -43,12 +43,13 @@ export const getCloseStoreActivity = withRateLimit(null, async (
       : (await resolveDetachmentRows(client, parseDetachmentFilter(stores.filter))).map((r) => r.id).filter((id) => !excluded.has(id))
     if (!ids.every(isUuid)) return { ok: false }
     const since = phtDayBoundsUtc(addDaysPHT(today, -1)).gteUtc
-    const [assigned, open, starts, after] = await Promise.all([
-      selectAllInChunks<{ id: string }>(ids, (chunk) => supabase
+    const [staffRows, open, starts, after] = await Promise.all([
+      selectAllInChunks<StaffRow>(ids, (chunk) => supabase
         .from('employees')
-        .select('id')
+        .select('id, detachment_id, employee_type, status')
         .in('detachment_id', chunk)
-        .in('status', [...EMPLOYEE_ON_DUTY_COUNTED_STATUSES])),
+        .in('employee_type', ['guard', 'supervisor'])
+        .in('status', [...D3_ON_DUTY_STATUSES, INCOMING_STATUS])),
       selectAllInChunks<{ id: string; guard_id: string }>(ids, (chunk) => supabase
         .from('dtr_entries')
         .select('id, guard_id')
@@ -87,11 +88,14 @@ export const getCloseStoreActivity = withRateLimit(null, async (
       .is('deleted_at', null)
       .gte('submitted_at', since))
     const stillOpen = starts.filter((s) => !ends.some((e) => e.guard_id === s.guard_id && Date.parse(e.submitted_at) > Date.parse(s.submitted_at)))
+    // No overdue ids: a guard with an overdue movement still belongs to the store here.
+    const staff = staffCounts(staffRows, { overdueIds: new Set(), mainOfficeId: null })
     return {
       ok: true,
       storeCount: ids.length,
       data: {
-        assigned: assigned.length,
+        assigned: staff.onDuty,
+        incoming: staff.incoming,
         onDutyNow: new Set([...open, ...stillOpen].map((r) => r.guard_id)).size,
         dutyAfter: after.reduce((sum, c) => sum + c.count, 0),
         latestDutyAfter: after.map((c) => c.latest).filter((d): d is string => d !== null).sort().at(-1) ?? null,

@@ -66,6 +66,14 @@ function withParams(
   return qs ? `${EXPERIENCE_PATH}?${qs}` : EXPERIENCE_PATH
 }
 
+/** Clears one Lost-table filter. The Gained rows do not change, so their page stays. */
+function clearLostHref(params: Record<string, string | undefined>, key: 'reason' | 'subreason' | 'tenure' | 'returned'): string {
+  return withParams(params, sp => {
+    sp.delete(key)
+    if (params.gained_page) sp.set('gained_page', params.gained_page)
+  })
+}
+
 /** Toggle href for the "Compare to 6 months ago" pill. */
 function buildCompareHref(params: Record<string, string | undefined>, on: boolean): string {
   return withParams(params, sp => { if (on) sp.set('compare', '6m'); else sp.delete('compare') })
@@ -418,14 +426,14 @@ export default async function ExperiencePage({
   const reasonHrefs = Object.fromEntries(
     reasons.map(r => [exitReasonLabel(r.reason), withParams(params, sp => sp.set('reason', r.reason))]),
   )
-  const clearReasonHref = withParams(params, sp => sp.delete('reason'))
+  const clearReasonHref = clearLostHref(params, 'reason')
   // Sub-reason drill: same composition posture as `?reason=` (preserves the
   // sibling filters; the chart note + table chips name every active one).
   // Keyed by the CANONICAL sub-reason value — the panel renders its own labels.
   const subReasonHrefs = Object.fromEntries(
     subReasons.map(r => [r.subReason, withParams(params, sp => sp.set('subreason', r.subReason))]),
   )
-  const clearSubReasonHref = withParams(params, sp => sp.delete('subreason'))
+  const clearSubReasonHref = clearLostHref(params, 'subreason')
   const subReasonLabel = subReasonFilter ? exitSubReasonLabel(subReasonFilter) : null
   // Window-scoped like its host panel — carry only the params that shape the
   // table (scope/unit/window), not the Lost-table drills.
@@ -502,7 +510,7 @@ export default async function ExperiencePage({
     early.early > 0 ? { label: TENURE_FILTER_LABELS.lt90, href: tenureHref('lt90', sp => sp.delete('reason')) } : null,
     early.midEarly > 0 ? { label: TENURE_FILTER_LABELS.d90_180, href: tenureHref('d90_180', sp => sp.delete('reason')) } : null,
   ].filter((l): l is { label: string; href: string } => l !== null)
-  const clearTenureHref = withParams(params, sp => sp.delete('tenure'))
+  const clearTenureHref = clearLostHref(params, 'tenure')
   const tenureLabel = tenureFilter ? TENURE_FILTER_LABELS[tenureFilter] : null
 
   // Boomerang drill: same trailing-12 window widening as the early-exits drill
@@ -528,7 +536,7 @@ export default async function ExperiencePage({
     boomerang.matured - boomerang.returned > 0
       ? { label: RETURNED_FILTER_LABELS.no, href: returnedHref('no') } : null,
   ].filter((l): l is { label: string; href: string } => l !== null)
-  const clearReturnedHref = withParams(params, sp => sp.delete('returned'))
+  const clearReturnedHref = clearLostHref(params, 'returned')
   const returnedLabel = returnedFilter ? RETURNED_FILTER_LABELS[returnedFilter] : null
 
   // "Who comes back" panel rows: a reason with an observed return links to

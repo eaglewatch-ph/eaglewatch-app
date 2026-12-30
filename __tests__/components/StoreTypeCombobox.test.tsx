@@ -166,7 +166,7 @@ describe('StoreForm Store Type field (R-LABEL, rev2-C)', () => {
 
   it('a SIBLING label is associated with the picker trigger: htmlFor = trigger id, label.control is the trigger', () => {
     render(<StoreForm {...base} canEditTypes />)
-    const label = screen.getByText('Store Type', { selector: 'label' }) as HTMLLabelElement
+    const label = screen.getByText('Store type', { selector: 'label' }) as HTMLLabelElement
     const trigger = screen.getByRole('button', { name: NAME })
     expect(label.htmlFor).not.toBe('')
     expect(label.htmlFor).toBe(trigger.id)

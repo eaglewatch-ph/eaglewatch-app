@@ -51,6 +51,20 @@ describe('StoreTypesTable — Client picker', () => {
     expect(fd.get('client_id')).toBe('jfc')
   })
 
+  // Without a per-row key the form keeps row A's typed name and picked client, and Save writes them to row B.
+  it('Edit on a second row shows that row’s name and client, and Save writes them to it', async () => {
+    const two = [...(data as unknown as object[]), { id: 't2', name: 'Food Court', client_id: 'jfc' }] as never
+    render(<StoreTypesTable initialData={two} clients={clients} />)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0])
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[1])
+    expect(screen.getByRole('textbox', { name: 'Store type name' })).toHaveValue('Food Court')
+    expect(screen.getByRole('button', { name: 'Client' })).toHaveTextContent('Jollibee Foods')
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(updateStoreType).toHaveBeenCalled())
+    const [id, fd] = updateStoreType.mock.calls[0] as [string, FormData]
+    expect([id, fd.get('name'), fd.get('client_id')]).toEqual(['t2', 'Food Court', 'jfc'])
+  })
+
   it('no Add-client row without canAddClient', () => {
     openEdit()
     search('Acme')

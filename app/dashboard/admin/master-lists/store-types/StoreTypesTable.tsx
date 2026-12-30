@@ -210,7 +210,7 @@ export default function StoreTypesTable({ initialData, clients, usage = {}, clie
           for a state already unreachable from the UI. */}
       <fieldset disabled={!canEdit} className="contents">
       {showAddForm && <InlineForm {...formProps} />}
-      {editingRow && <InlineForm {...formProps} defaultRow={editingRow} />}
+      {editingRow && <InlineForm key={editingRow.id} {...formProps} defaultRow={editingRow} />}
       <Panel as="div" className="p-0">
         {data.length === 0 ? (
           <EmptyState kind="nothing-yet" message="No store types yet." />

@@ -463,13 +463,16 @@ export async function buildSoundoffPageData(
       const everywhere = await loadSoundoffWindowRows(guardIds, { fromTs: windowStart, toTs: windowEnd })
       // A row the first read did not return is not proof of another store: it may have been filed here since. Those ids
       // are read again with the viewer's own client; one at a store in this list is left to the next load, with its details.
+      // Its guard's other new rows cannot be paired without it, so that guard reads unchecked until then.
       const firstRead = new Set(rows.map((r) => r.id))
       const missing = everywhere.filter((r) => r.type !== 'day_off' && !firstRead.has(r.id)).map((r) => r.id)
       const again = await selectAllInChunks<{ id: string; detachment_id: string }>(missing, (chunk) =>
         supabase.from('guard_soundoffs').select('id, detachment_id').in('id', chunk))
       const listed = new Set(allDetachmentIds)
       const filedHere = new Set(again.filter((r) => listed.has(r.detachment_id)).map((r) => r.id))
-      return { rows: everywhere.filter((r) => !filedHere.has(r.id)), unchecked: [] as string[] }
+      const dropped = new Set(everywhere.filter((r) => filedHere.has(r.id)).map((r) => r.guard_id))
+      const mixed = new Set(everywhere.filter((r) => dropped.has(r.guard_id) && r.type !== 'day_off' && !firstRead.has(r.id) && !filedHere.has(r.id)).map((r) => r.guard_id))
+      return { rows: everywhere.filter((r) => !filedHere.has(r.id) && !mixed.has(r.guard_id)), unchecked: [...mixed] }
     } catch (e) {
       console.error('[soundoff] could not check sound-offs at other stores', e)
       return { rows: [], unchecked: guardIds }

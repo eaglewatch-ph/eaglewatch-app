@@ -327,3 +327,4 @@ full record.
 - 2026-12-30 · #586 · Unmanned Post report: a test keeps a blank-looking reason from being accepted (#570) · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 617 runs (243 high)
 - 2026-12-30 · #583 · Training Refreshers and Analytics: standard look, phone cards, and a chart that did not load says so (EWDS H15) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 620 runs (243 high)
 - 2026-12-30 · #584 · Beyond 12: the answer that no guard was recalled is kept on an Initial report (#564) · risk high · rounds 2 · arbiter 2 · awaiting-owner-merge · Codex 7d: 620 runs (243 high)
+- 2026-12-30 · #561 · Cron Health: remind daily while a job stays broken; monthly jobs no longer look overdue (#558) · risk medium · rounds 3 · arbiter 3 · merged · Codex 7d: 624 runs (245 high)

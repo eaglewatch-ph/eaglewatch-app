@@ -24,6 +24,8 @@ vi.mock('@/lib/seven-day/load', () => ({
 }))
 // The real head lookup runs; only the database answer is made up.
 vi.mock('server-only', () => ({}))
+// The duty tab reads the layout to draw from the request.
+vi.mock('next/headers', () => ({ cookies: async () => ({ get: () => undefined }), headers: async () => new Headers() }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ rpc: m.rpc }) }))
 vi.mock('@/lib/seven-day/payroll-options', () => ({ loadPayrollPickerOptions: async () => ({ ok: true, data: [] }) }))
 vi.mock('../noncompliance-loader', () => ({

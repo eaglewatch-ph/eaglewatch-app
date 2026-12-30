@@ -6,6 +6,7 @@ import type { AdminAccess } from '@/lib/admin-rbac/access'
 
 const m = vi.hoisted(() => ({ access: null as unknown, status: vi.fn(), load: vi.fn(), overview: vi.fn(), sas: vi.fn(), view: () => null }))
 vi.mock('next/navigation', () => ({ redirect: (to: string) => { throw new Error(`redirect ${to}`) } }))
+vi.mock('next/headers', () => ({ cookies: async () => ({ get: () => undefined }), headers: async () => new Headers() }))
 vi.mock('@/lib/admin-rbac/access', async (orig) => ({ ...(await orig<object>()), getAdminAccess: async () => m.access }))
 vi.mock('@/lib/auth', () => ({ getAuthUser: async () => ({ id: 'u1' }) }))
 vi.mock('@/lib/settings/get-display-prefs', () => ({ getCurrentUserRoles: async () => (m.access as AdminAccess).roles }))

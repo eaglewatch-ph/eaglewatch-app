@@ -9,6 +9,7 @@ import { createClient } from '@/lib/supabase/server'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { fetchNonComplianceActions } from '@/lib/deviations/noncompliance-view'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
+import { getRequestLayout } from '@/lib/ui/request-layout'
 import { sevenDayRights } from '@/lib/seven-day/rights'
 import { canOpenSevenDayApprovals } from '@/lib/seven-day/can-open-approvals'
 import { loadSevenDayApprovals, loadSevenDayStatus } from '@/lib/seven-day/load'
@@ -64,7 +65,7 @@ export default async function SevenDayApprovalsPage({ searchParams }: { searchPa
 
   const params = await searchParams
   const today = getRequestTodayPHT()
-  const [{ switchRead, months, month, overview: overviewRead }, list] = await Promise.all([loadTotals(params.month, today), loadSevenDayApprovals()])
+  const [{ switchRead, months, month, overview: overviewRead }, list, layout] = await Promise.all([loadTotals(params.month, today), loadSevenDayApprovals(), getRequestLayout()])
   const switchUnread = 'error' in switchRead
   const switchOn = !switchUnread && switchRead.data.active
   const rows = 'error' in list ? [] : list.data.rows
@@ -76,14 +77,15 @@ export default async function SevenDayApprovalsPage({ searchParams }: { searchPa
 
   return (
     <div className={cn(WIDE_PAGE, 'py-6 space-y-4')}>
-      <PageHeading title="7th-Day Approvals" caption="7th-day duty cases of McDonald's and Planet Sports together. Waiting cases are grouped by Security Assistant, longest wait first." />
+      {/* The caption goes on a narrow screen, so the first case comes sooner. */}
+      <PageHeading title="7th-Day Approvals" caption={<span className="hidden md:inline">7th-day duty cases of McDonald&apos;s and Planet Sports together. Waiting cases are grouped by Security Assistant, longest wait first.</span>} />
       <SevenDaySwitchAlerts unread={switchUnread} on={switchOn} />
       <SevenDayApprovals
         viewerId={user.id} rights={rightsWhen(switchOn)}
         list={'error' in list ? null : list.data} loadError={'error' in list ? list.error : null}
         legacy={legacy} legacyLoadFailed={failed}
         overview={overview} sasBySite={'error' in sas ? null : [...sas.data]}
-        month={month} months={months} today={today}
+        month={month} months={months} today={today} initialLayout={layout}
       />
     </div>
   )

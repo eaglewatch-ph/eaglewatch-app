@@ -351,3 +351,4 @@ full record.
 - 2026-12-30 · #607 · Supervisors DMC: confirm the clean entries of a day or site in one step, and print a draft (#535, 2 of 2) · risk high · rounds 3 · arbiter 3 · merged · Codex 7d: 651 runs (257 high)
 - 2026-12-30 · #619 · Manage Users: a fuller link confirmation, quicker on a phone; Check again on the waiting page · risk high · rounds 3 · arbiter 3 (fix-verify 1) · awaiting-owner-merge · Codex 7d: 650 runs (257 high)
 - 2026-12-30 · #623 · Employees with no login: a list by detachment, with group invites (#602, #616) · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 650 runs (257 high)
+- 2026-12-30 · #642 · Supervisor site choices follow the picked client; long drop-down lists stay on screen (#632, #633) · risk medium · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 646 runs (253 high)

@@ -27,7 +27,7 @@
 -- Synthetic fixtures only (.invalid addresses, fixed UUIDs).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(172);
+select plan(173);
 
 set local timezone = 'UTC';
 
@@ -951,6 +951,11 @@ select is((select string_agg(guard_code || ' ' || row_date, '; ' order by guard_
             where kind = 'lacking'),
           'NC-R1 2025-08-10; NC-R4 2025-08-15; NC-R6 2025-08-10',
           'UIR rule: an OFF switch, a day before the since date and an OFF store client list nothing; the store''s client decides over the detachment''s');
+select is((select string_agg(guard_code || ' ' || row_date, '; ' order by guard_code)
+             from public.non_compliance_rows(array['a9c00003-0000-4000-8000-0000000000b1']::uuid[], '2025-08-01', '2025-08-31', 'mcdonalds')
+            where kind = 'lacking'),
+          'NC-R1 2025-08-10',
+          'UIR rule: with B1 alone selected, R7 still lists nothing: its store sits under B2, and that OFF client decides');
 select is((select string_agg(row_uid, ',' order by row_uid)
              from public.non_compliance_rows(array['a9c00003-0000-4000-8000-0000000000b1', 'a9c00003-0000-4000-8000-0000000000b2', 'a9c00003-0000-4000-8000-0000000000b3']::uuid[],
                                              '2025-08-01', '2025-08-31', 'mcdonalds')

@@ -933,6 +933,75 @@ describe('the approvals list (both clients)', () => {
   })
 })
 
+// jsdom applies no CSS, so these read the state the phone layout hangs on: what is folded, what stays outside the fold, and what gets sent.
+describe('on a phone', () => {
+  const controlled = (b: HTMLElement) => b.getAttribute('aria-controls')!.split(' ').map((id) => document.getElementById(id)!)
+
+  it('counts the filters that are on for the tab shown, and keeps Clear and Copy outside the fold', () => {
+    renderQueue({ filters: { ...FILTERS, sa: 'sa1', q: 'Cruz', overdueOnly: true, status: 'approved', showVoid: true } })
+    const toggle = button('Filters (3)')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    const fold = controlled(toggle)
+    expect(fold.some((el) => el.contains(screen.getByRole('searchbox', { name: 'Search guard' })))).toBe(true)
+    expect(fold.some((el) => el.contains(screen.getByRole('checkbox', { name: 'Overdue only' })))).toBe(true)
+    for (const name of ['Clear filters', 'Copy all on this page']) expect(fold.some((el) => el.contains(screen.getAllByRole('button', { name })[0]))).toBe(false)
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    toFiled()
+    expect(button('Filters (4)')).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  const three = () => group([
+    day('a', 'for_approval', { current_submission: SUB, overdue: true }),
+    day('b', 'for_approval', { work_date: '2026-10-08', day_number: 8, current_submission: SUB }),
+    day('c', 'for_approval', { work_date: '2026-10-09', day_number: 9, current_submission: SUB }),
+  ])
+
+  it('says what a folded case hides, and after opening it approves only the days still ticked', async () => {
+    m.decideSevenDay.mockResolvedValue({ ok: true, data: [] })
+    renderQueue({ rights: ADMIN, page: pageOf([three()]) })
+    toFiled()
+    const show = button('Show days')
+    expect(show).toHaveAttribute('aria-expanded', 'false')
+    const line = show.parentElement!
+    expect(line).toHaveTextContent('Days 7 to 9, Oct 7 to 9, 3 days')
+    expect(line).toHaveTextContent('Overdue 1')
+    expect(line).not.toHaveTextContent('ticked')
+    fireEvent.click(show)
+    expect(button('Hide days')).toHaveAttribute('aria-controls', screen.getByRole('list', { name: 'Days' }).id)
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select 2026-10-08' }))
+    expect(line).toHaveTextContent('2 of 3 days ticked')
+    click('Approve')
+    fireEvent.click(await dialogBtn('Approve'))
+    await waitFor(() => expect(m.decideSevenDay).toHaveBeenCalledWith(['a', 'c'], [3, 3], 'approved', null))
+  })
+
+  it('has nothing to fold in a one-day case', () => {
+    renderQueue({ page: pageOf([group([day('a', 'for_approval', { current_submission: SUB })])]) })
+    toFiled()
+    expect(screen.queryByRole('button', { name: 'Show days' })).toBeNull()
+  })
+
+  it('brings the text box into view when a reason that needs words is picked, not when the form opens with one', async () => {
+    const scroll = vi.fn()
+    Element.prototype.scrollIntoView = scroll
+    try {
+      const last = { ...SUB, reason_preset: 'emergency' as const }
+      renderQueue({ open: openOf([group([day('a', 'returned', { current_submission: last, current_decision: DEC })])]) })
+      click('Fix the reason')
+      const dlg = await form()
+      expect(scroll).not.toHaveBeenCalled()
+      pick(dlg, 'Client request')
+      expect(scroll).not.toHaveBeenCalled()
+      pick(dlg, 'Emergency')
+      expect(scroll).toHaveBeenCalledTimes(1)
+      expect(scroll.mock.contexts[0]).toContainElement(within(dlg).getByRole('textbox'))
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView
+    }
+  })
+})
+
 describe('sevenDayRights', () => {
   // A read-restricted admin holding the SA role must not slip in through the operational role (matrix: the admin row alone judges an admin).
   it('turns a read-restricted admin away even with the sa role, and gives a write-restricted admin no buttons', () => {

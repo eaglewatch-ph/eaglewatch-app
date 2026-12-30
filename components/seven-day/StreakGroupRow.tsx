@@ -4,7 +4,7 @@
 // for-approval days and decides, or reopens approved / rejected ones; days the viewer justified themselves cannot be selected for a decision (the
 // database refuses with P0403 anyway). Open days (shown from a link) offer the reason form, only at sites the viewer may file for. Used by the
 // Filed tab and the linked case.
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -19,6 +19,7 @@ import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 import { MAX_DAYS_PER_WRITE, SECTION_TITLES, STATUS_TONE, guardLabel, isOwnDecision, isOwnSubmission } from './helpers'
 import type { DecideOutcome } from './DecideDialog'
+import { CaseDays } from './duty/CaseDays'
 import { startUncertain } from '@/lib/seven-day/format-copy'
 
 export type RowActions = {
@@ -69,6 +70,12 @@ export function StreakGroupRow({ group, status, rights, viewerId, highlighted, s
   const picked = ticks ? days.filter((d) => selected.has(d.id) && !blocked(d)) : []
   const toggle = (id: string) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
   const tooMany = days.length > MAX_DAYS_PER_WRITE
+  // Phones: a case of several days is one line until "Show days"; from md up the day list is always shown.
+  const [daysOpen, setDaysOpen] = useState(false)
+  const daysId = useId()
+  const foldable = days.length > 1
+  // A chip for the folded line, with the count unless every day has it.
+  const dayFlag = (label: string, count: number) => count > 0 && <StatusChip tone="danger">{count === days.length ? label : `${label} ${count}`}</StatusChip>
   const siteNames = [...new Set(days.map((d) => d.detachment_name ?? '—'))]
   const sites = siteNames.join(', ')
   const multiSite = new Set(group.days.map((d) => d.detachment_id)).size > 1 || siteNames.length > 1
@@ -99,7 +106,7 @@ export function StreakGroupRow({ group, status, rights, viewerId, highlighted, s
     <li id={`seven-day-${group.guard_id}-${group.streak_start}-${status}${clientLabel ? `-${group.client_kind}` : ''}`} data-highlighted={highlighted || undefined}
       className={cn('rounded-lg border bg-card p-3 space-y-2', highlighted && 'ring-2 ring-ring')}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <Link href={`/dashboard/employees/${group.guard_id}/deviations`} className={cn(TAP_MD, 'font-medium break-words hover:underline')}>{guardLabel(group)}</Link>
+        <Link href={`/dashboard/employees/${group.guard_id}/deviations`} className={cn(TAP_MD, 'inline-flex items-center font-medium break-words hover:underline')}>{guardLabel(group)}</Link>
         {group.guard_code && <span className="text-xs text-muted-foreground">{group.guard_code}</span>}
         <StatusChip tone={STATUS_TONE[status]}>{SECTION_TITLES[status]}</StatusChip>
         {clientLabel && <StatusChip tone="neutral">{clientLabel}</StatusChip>}
@@ -109,7 +116,18 @@ export function StreakGroupRow({ group, status, rights, viewerId, highlighted, s
         {group.repeat_this_month >= 3 && <StatusChip tone="danger">3+ streaks this month</StatusChip>}
         {waitingSince && <span className="text-sm text-muted-foreground">Waiting since <PhtDate instant={waitingSince} /></span>}
       </div>
-      <ul className="flex flex-wrap gap-2" aria-label="Days">
+      {foldable && (
+        <div className="flex flex-wrap items-center gap-2 text-sm md:hidden">
+          <span><CaseDays days={days} />, {days.length} days</span>
+          {ticks && picked.length < days.length && <span className="text-muted-foreground">{picked.length} of {days.length} days ticked</span>}
+          {dayFlag('Overdue', days.filter((d) => d.overdue).length)}
+          {dayFlag('For discipline', days.filter((d) => d.rejected).length)}
+          <Button type="button" variant="outline" className={TAP_MD} aria-expanded={daysOpen} aria-controls={daysId} onClick={() => setDaysOpen((v) => !v)}>
+            {daysOpen ? 'Hide days' : 'Show days'}
+          </Button>
+        </div>
+      )}
+      <ul id={daysId} className={cn('flex flex-wrap gap-2', foldable && !daysOpen && 'hidden md:flex')} aria-label="Days">
         {days.map((d) => (
           <li key={d.id} className="flex items-center gap-2 rounded-md border px-2 py-1 text-sm">
             {ticks && <Checkbox checked={selected.has(d.id) && !blocked(d)} disabled={blocked(d)} onCheckedChange={() => toggle(d.id)} aria-label={`Select ${d.work_date}`} />}

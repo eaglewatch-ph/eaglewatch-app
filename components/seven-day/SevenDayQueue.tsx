@@ -4,8 +4,9 @@
 // read by the server), the deep-link banner, the forms and the history drawer. Everything it receives is plain data. All the page's state lives
 // here, so ticks and the words about the last send survive a look at the other tab. A finished write is painted here first
 // (use-painted-writes.ts); no refresh runs on success.
-import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useTransition } from 'react'
 import { useSearchParams } from 'next/navigation'
+import { ChevronDown, ChevronUp } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -161,6 +162,11 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
     writeParams((p) => p.set('tab', next), { shallow: true })
   }
 
+  // Phones: the filters sit behind a "Filters (N)" button; from md up they are always shown. Hidden, not unmounted: a typed search stays.
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const fieldsId = useId()
+  const toggleId = useId()
+
   // Search: typed text is a draft; the debounce writes it to the URL (the server reads it), only when it differs from the last value written.
   const [draft, setDraft] = useState(filters.q)
   const lastQ = useRef(filters.q.trim())
@@ -201,6 +207,8 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
   const showVoid = filters.showVoid || filters.status === 'void'
   const shownStatuses: readonly SevenDayStatus[] = filters.status ? [filters.status as SevenDayStatus] : showVoid ? [...FILED_STATUSES, 'void'] : FILED_STATUSES
   const filtered = !!(filters.sa || filters.detachment || filters.q || (tab === 'todo' ? filters.overdueOnly : filters.status))
+  // The N of "Filters (N)": what `filtered` looks at on this tab, plus Show void on Filed.
+  const filterCount = [filters.sa, filters.detachment, filters.q, ...(tab === 'todo' ? [filters.overdueOnly] : [filters.status, filters.showVoid])].filter(Boolean).length
   const clearFilters = () => {
     setDraft('')
     lastQ.current = ''
@@ -254,26 +262,32 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
 
       {outcome && <FileOutcomeNotice outcome={outcome} onDismiss={dismiss} />}
 
-      <div className={`grid gap-3 sm:grid-cols-2 lg:grid-cols-4 ${pending ? 'opacity-60' : ''}`}>
-        {tab === 'filed' && (
-          <select aria-label="Status" value={filters.status} onChange={(e) => navigate({ status: e.target.value || null, offset: null })} className={`${TAP_SELECT_MD} rounded-lg border px-3 py-2 text-base md:text-sm`}>
-            <option value="">All statuses</option>
-            {FILED_STATUSES.map((s) => <option key={s} value={s}>{SECTION_TITLES[s]}</option>)}
-          </select>
-        )}
-        {props.canFilterBySa && (
-          <select aria-label="Security Assistant" value={filters.sa} onChange={(e) => navigate({ sa: e.target.value || null, offset: null })} className={`${TAP_SELECT_MD} rounded-lg border px-3 py-2 text-base md:text-sm`}>
-            <option value="">All Security Assistants</option>
-            {props.saOptions.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </select>
-        )}
-        <DetachmentPicker name="detachment" defaultValue={filters.detachment} defaultLabel={filters.detachmentName} placeholder="Filter by detachment…" onChange={(d) => navigate({ detachment: d?.id ?? null, offset: null })} />
-        <input type="search" aria-label="Search guard" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Search guard name or code…" className={`${TAP_MD} rounded-lg border px-3 py-2 text-base md:text-sm`} />
-      </div>
-      <div className="flex flex-wrap items-center gap-3 text-sm">
-        {tab === 'todo'
-          ? <label className={`${TAP_MD} inline-flex items-center gap-2`}><input type="checkbox" checked={filters.overdueOnly} onChange={(e) => navigate({ overdue: e.target.checked ? '1' : null, offset: null })} /> Overdue only</label>
-          : <label className={`${TAP_MD} inline-flex items-center gap-2`}><input type="checkbox" checked={showVoid} onChange={(e) => navigate({ void: e.target.checked ? '1' : null, offset: null })} /> Show void</label>}
+      {/* Below md the button, Clear and Copy share the first row and the unfolded filters follow (`order-last`); from md the fields are a row of their own. */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-4 text-sm">
+        <Button type="button" variant="outline" className={`${TAP_MD} md:hidden`} aria-expanded={filtersOpen} aria-controls={`${fieldsId} ${toggleId}`} onClick={() => setFiltersOpen((v) => !v)}>
+          Filters ({filterCount}) {filtersOpen ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
+        </Button>
+        <div id={fieldsId} className={`${filtersOpen ? 'grid' : 'hidden md:grid'} order-last w-full gap-3 sm:grid-cols-2 md:order-none lg:grid-cols-4 ${pending ? 'opacity-60' : ''}`}>
+          {tab === 'filed' && (
+            <select aria-label="Status" value={filters.status} onChange={(e) => navigate({ status: e.target.value || null, offset: null })} className={`${TAP_SELECT_MD} rounded-lg border px-3 py-2 text-base md:text-sm`}>
+              <option value="">All statuses</option>
+              {FILED_STATUSES.map((s) => <option key={s} value={s}>{SECTION_TITLES[s]}</option>)}
+            </select>
+          )}
+          {props.canFilterBySa && (
+            <select aria-label="Security Assistant" value={filters.sa} onChange={(e) => navigate({ sa: e.target.value || null, offset: null })} className={`${TAP_SELECT_MD} rounded-lg border px-3 py-2 text-base md:text-sm`}>
+              <option value="">All Security Assistants</option>
+              {props.saOptions.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          )}
+          <DetachmentPicker name="detachment" defaultValue={filters.detachment} defaultLabel={filters.detachmentName} placeholder="Filter by detachment…" onChange={(d) => navigate({ detachment: d?.id ?? null, offset: null })} />
+          <input type="search" aria-label="Search guard" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Search guard name or code…" className={`${TAP_MD} rounded-lg border px-3 py-2 text-base md:text-sm`} />
+        </div>
+        <label id={toggleId} className={`${TAP_MD} ${filtersOpen ? 'inline-flex' : 'hidden md:inline-flex'} order-last items-center gap-2 md:order-none`}>
+          {tab === 'todo'
+            ? <><input type="checkbox" checked={filters.overdueOnly} onChange={(e) => navigate({ overdue: e.target.checked ? '1' : null, offset: null })} /> Overdue only</>
+            : <><input type="checkbox" checked={showVoid} onChange={(e) => navigate({ void: e.target.checked ? '1' : null, offset: null })} /> Show void</>}
+        </label>
         {filtered && <Button type="button" variant="ghost" className={TAP_MD} onClick={clearFilters}>Clear filters</Button>}
         <Button type="button" variant="outline" className={`${TAP_MD} ml-auto`} disabled={copyItems.length === 0} onClick={bulkCopy}>Copy all on this page</Button>
       </div>

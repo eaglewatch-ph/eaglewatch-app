@@ -341,3 +341,4 @@ full record.
 - 2026-12-30 · #628 · Payroll Periods page lists every cut-off once a third year is loaded (#624) · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 655 runs (261 high)
 - 2026-12-30 · #620 · Training Curricula page: standard look, and a list that did not load says so (EWDS H16) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 658 runs (263 high)
 - 2026-12-30 · #609 · 201 originals: receive several papers from a guard in one step; clearer skipped list and last upload (#594, #597) · risk high · rounds 3 · arbiter 3 (fix-verify 2, opus 2) · awaiting-owner-merge · Codex 7d: 660 runs (263 high)
+- 2026-12-30 · #574 · Supervisors guide shows the current DMC and Roster pages, with a Night shift picture; printable copies updated (#510) · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 659 runs (263 high)

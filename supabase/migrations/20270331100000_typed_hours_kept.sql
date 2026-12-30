@@ -7,8 +7,8 @@
 --
 -- WHAT CHANGES: (1) apply_soundoff_to_dtr(): the Start and End upserts refuse such a cell (judged on the locked row); completing a hand-edited cell is logged `overwritten` whatever its
 -- source; a Day-Off refused by a hand-edited cell is logged. The Start and End branches read the prior record under the guard-day and row locks, so a hand edit committing at the same moment is logged.
--- (2) dtr_log_soundoff_refusal(): for a hand-edited, non-DAR cell the log's prior hours are the typed ones. A hand edit does not move updated_at, so for ANY hand-edited cell the log's
--- prior_updated_at is the HAND-EDIT time (manually_edited_at), and a refusal is a repeat (not logged again) only if that time and the kept hours and status match.
+-- (2) dtr_log_soundoff_refusal(): for a hand-edited, non-DAR cell the log's prior hours are the typed ones. A hand edit does not move updated_at, so the log's prior_updated_at is the LATER
+-- of updated_at and manually_edited_at, and a refusal is a repeat (not logged again) only if that time and the kept hours and status match.
 -- Both are otherwise the bodies of 20270117100700 and 20261008190000, with the same SECURITY DEFINER, search_path and service_role-only grant.
 --
 -- PRE-CHECK on production before applying:
@@ -283,11 +283,9 @@ BEGIN
   IF v_cur.manually_edited_at IS NOT NULL AND v_cur.source IS DISTINCT FROM 'dar' THEN
     v_cur.hours_worked := COALESCE(v_cur.hours_rendered, v_cur.hours_worked);
   END IF;
-  -- #676: a hand edit does not move updated_at, so a hand-edited record's version is the hand-edit time: the log's prior_updated_at holds it (local copy only), and typed hours put back to
-  -- an earlier value (8 -> 10 -> 8) are a new version
-  IF v_cur.manually_edited_at IS NOT NULL THEN
-    v_cur.updated_at := v_cur.manually_edited_at;
-  END IF;
+  -- #676: a hand edit moves manually_edited_at but not updated_at, so the record's version is the later of the two (GREATEST skips a NULL), stored as the log's prior_updated_at (local copy
+  -- only). A new hand edit (8 -> 10 -> 8) and a later write of the record (an accepted Start) each make a new version
+  v_cur.updated_at := GREATEST(v_cur.updated_at, v_cur.manually_edited_at);
   -- A repeat only if the record's version and what was kept are both the same
   IF EXISTS (
     SELECT 1 FROM public.dtr_source_conflicts c

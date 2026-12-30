@@ -1,4 +1,4 @@
--- Proof for the 7th-Day Duty notice delivery (migrations 20270227100000_seven_day_duty_delivery.sql, 20270309100000_seven_day_upcoming_notice.sql, 20270315100000_seven_day_grouped_approver_notices.sql). Run by `supabase test db`. Everything rolls back; synthetic fixtures only.
+-- Proof for the 7th-Day Duty notice delivery (migrations 20270227100000_seven_day_duty_delivery.sql, 20270309100000_seven_day_upcoming_notice.sql, 20270315100000_seven_day_grouped_approver_notices.sql, and 20270330100000_seven_day_change_waiting_reason.sql's events). Run by `supabase test db`. Everything rolls back; synthetic fixtures only.
 --
 -- What each block catches (the production failure):
 --   BACKLOG     the first run flooding people with days-old events instead of skipping them.
@@ -11,6 +11,7 @@
 --   DISABLED    a disabled notice sending, or leaving the cursor behind so a backlog builds.
 --   RETRY       a group that always errors blocking delivery forever instead of being given up after 5 attempts; two erroring groups resetting each other's count so neither is ever given up;
 --               one erroring reason taking the same sender's other reasons down with it when the group is given up.
+--   CHANGE      a waiting reason changed by its sender leaving the approvers with no notice (changed before delivery) or never told of the new words (changed after it).
 --   REPLAY      a cursor put back by hand, with a newer reason of the same sender, having that newer guard's notice swallowed as a repeat of the older one; a reason that was given up never
 --               reaching the approvers because a later one of the same sender did; a reason already told (by this or the previous version's notice) being told a second time.
 --   CASES       one guard with two waiting streaks counted as one case, so the notice opens only the first of them.
@@ -28,7 +29,7 @@
 --        8 SA of B only (a former SA of A) · 7 discipline admin · 11 discipline manager · DAY 6: 2 SA of C · 9 supervisor of C
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(96);
+select plan(98);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -599,6 +600,32 @@ select is((select count(*)::int from public.notifications where kind = 'seven_da
 select ok(not has_function_privilege('anon', 'public.seven_day_notify_upcoming()', 'execute') and not has_function_privilege('authenticated', 'public.seven_day_notify_upcoming()', 'execute'),
           'grants: anon and authenticated cannot run the day-6 notices');
 select ok(has_function_privilege('service_role', 'public.seven_day_notify_upcoming()', 'execute'), 'grants: service_role can run the day-6 notices');
+
+-- ===== CHANGE: a waiting reason changed by its sender (20270330100000), through the real submit ==========================================
+delete from public.notifications where kind like 'seven_day.%';
+set local session_replication_role = replica;
+insert into public.employees (id, employee_type, status, linked_user_ids, full_name) values (pg_temp.e(68), 'guard', 'on_duty', '{}'::uuid[], 'Sample, Guard 68');
+set local session_replication_role = origin;
+insert into public.seven_day_duties (id, guard_id, work_date, detachment_id, client_kind, shift, streak_start, streak_bounded, day_number, status, pending_since)
+values (pg_temp.dut(41), pg_temp.e(68), '2027-08-07', pg_temp.d(1), 'mcdonalds', 'DS', '2027-08-01', true, 7, 'pending_sa', now());
+select pg_temp.cur((select max(id) from public.seven_day_events));
+-- the SA 1 sends a reason (the delivery itself refuses a signed-in caller, so the login is cleared again)
+create function pg_temp.file(p_v int, p_text text) returns void language plpgsql as $$
+begin
+  perform set_config('request.jwt.claims', json_build_object('sub', pg_temp.u(1), 'role', 'authenticated')::text, true);
+  perform * from public.seven_day_submit(array[pg_temp.dut(41)], array[p_v], 'emergency', p_text);
+  perform set_config('request.jwt.claims', '{}', true);
+end $$;
+select pg_temp.mk('chg1');
+select pg_temp.file(1, 'the reason first sent');
+select pg_temp.file(2, 'the reason changed before delivery');
+select pg_temp.run();
+select is((select string_agg(concat_ws('|', n.kind, n.payload ->> 'day_count', (n.payload -> 'event_ids')::text), ' + ') from public.notifications n where n.kind like 'seven_day.%' and n.recipient_id = pg_temp.u(4)),
+          'seven_day.submitted|1|[' || (select v.id::text from public.seven_day_events v join public.seven_day_duties d on d.id = v.duty_id and d.current_submission_id = v.submission_id where d.id = pg_temp.dut(41)) || ']',
+          'change before delivery: the approver gets one notice, about the new reason');
+select pg_temp.file(3, 'the reason changed after delivery');
+select pg_temp.run();
+select is((select count(*)::int from public.notifications where kind = 'seven_day.submitted' and recipient_id = pg_temp.u(4)), 2, 'change after delivery: the approver is told again');
 
 -- ===== GRANTS ================================================================================================================================
 select ok(not has_function_privilege('anon', 'public.seven_day_deliver(int)', 'execute') and not has_function_privilege('authenticated', 'public.seven_day_deliver(int)', 'execute'),

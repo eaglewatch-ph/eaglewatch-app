@@ -13,12 +13,14 @@
 --   ADVANCE    day-5/6 requests derived from the real streak data: wrong streak, stale latest day, old day, duplicate; resubmit of a returned request; the same identity rules on decide.
 --   ADVANCE-LEAK  a caller with no scope over the guard learning from the error code whether that guard has a current streak, its latest work date or its length: every refusal
 --              for an out-of-scope caller is the one identical 42501 'Not allowed', whatever the guard's streak state.
+--   CHANGE     (20270330100000) a reason that still waits cannot be corrected, or changing it loses the old one; someone who may not file there, or a decided day, gets rewritten; an
+--              approver approves words they never read (an old version), or approves the reason they wrote themself.
 -- Users: 1 SA of A (primary on e1) · 2 SA of B · 3 supervisor-only of A · 4 admin linked to no employee · 5 admin (e5) · 6 admin whose login is an ALIAS of e1 (the SA's second login) ·
 --        7 view-only admin · 8 SA with an AMBIGUOUS login (alias of two employees) · 9 SA (primary e9, alias of e9b) · 10 admin, primary login of e9b · 11 inactive SA ·
 --        12 admin with an AMBIGUOUS login · 13 SA with an employee row but NO detachment assignment (no submit scope anywhere). The two-session race is a sql-arms spec.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(160);
+select plan(202);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27200000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('27200000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -136,7 +138,7 @@ select is(pg_temp.cnt($$select count(*) from public.seven_day_submissions s join
     and s.submitted_by_employee_set = array['27200000-0000-4000-8000-0000000b0001']::uuid[] and not s.on_behalf$$), 1::bigint, 'the submission stores the login, the employee and the employee set');
 select is(pg_temp.cnt($$select count(*) from public.seven_day_events where duty_id = '27200000-0000-4000-8000-000000dd0010' and event = 'submitted' and to_status = 'for_approval'$$), 1::bigint, 'a submitted event');
 select is(pg_temp.sub(array[10], array[1]), 'P0409', 'a second submit with the old version is stale (P0409)');
-select is(pg_temp.sub(array[10], array[2]), 'P0409', 'a submit of a day already for_approval is P0409');
+select is(pg_temp.sub(array[10], array[3]), 'P0409', 'a change of a waiting reason with a version that is not the day''s own is P0409');
 select is(pg_temp.sub(array[11], array[5]), 'P0409', 'a wrong version is P0409');
 select is(pg_temp.sta(11), 'pending_sa:1', 'a refused submit changes nothing');
 select is(pg_temp.sub(array[6], array[1]), '42501', 'SA of A: a day at site B is refused (42501)');
@@ -361,6 +363,84 @@ select pg_temp.act(6);
 select is(pg_temp.adec(66, 3, 'approved'), 'P0403', 'the second login still cannot approve after the resubmit');
 select pg_temp.act(5);
 select is(pg_temp.adec(66, 3, 'approved'), 'ok', 'return, resubmit, approve');
+
+-- ===== CHANGE: a reason that still waits (days 30..38) =========================================================================
+-- state | live links | earlier reasons kept without a decision, each still on its own submission | `submitted` events from for_approval
+create function pg_temp.chg(n int) returns text language sql stable security definer as $$
+  select d.status || ':' || d.version
+      || '|' || (select count(*) from public.seven_day_duty_links l where l.duty_id = d.id and l.superseded_at is null and l.decision_id is null and l.submission_id = d.current_submission_id)
+      || '|' || (select count(*) from public.seven_day_duty_links l where l.duty_id = d.id and l.superseded_reason = 'resubmitted' and l.decision_id is null and l.submission_id <> d.current_submission_id)
+      || '|' || (select count(*) from public.seven_day_events v where v.duty_id = d.id and v.event = 'submitted' and v.from_status = 'for_approval' and v.to_status = 'for_approval')
+    from public.seven_day_duties d where d.id = pg_temp.dut(n) $$;
+grant execute on function pg_temp.chg(int) to public;
+-- allow: the SA who filed
+select pg_temp.act(1);
+select is(pg_temp.sub(array[30], array[1]), 'ok', 'setup: u1 files day 30');
+select is(pg_temp.sub(array[30], array[2], 'client_request', 'the corrected reason of day 30'), 'ok', 'change: the SA who filed changes the waiting reason');
+select is(pg_temp.chg(30), 'for_approval:3|1|1|1', 'change: version +1, one live link, the old link kept, a submitted event from for_approval');
+select is(pg_temp.cnt($$select count(*) from public.seven_day_duty_links l join public.seven_day_submissions s on s.id = l.submission_id
+  where l.duty_id = '27200000-0000-4000-8000-000000dd0030'
+    and ((l.superseded_at is not null and s.reason_preset = 'emergency' and s.reason_text = 'a valid justification')
+      or (l.superseded_at is null and s.reason_preset = 'client_request' and s.reason_text = 'the corrected reason of day 30'))$$), 2::bigint, 'change: the old link keeps the old reason, the live link carries the new one');
+-- allow: another SA in scope, and an admin on behalf
+select is(pg_temp.sub(array[31], array[1]), 'ok', 'setup: u1 files day 31');
+select is(pg_temp.sub(array[32], array[1]), 'ok', 'setup: u1 files day 32');
+select pg_temp.act(9);
+select is(pg_temp.sub(array[31], array[2], 'other', 'another assistant corrects it'), 'ok', 'change: another SA in scope changes it');
+select is(pg_temp.chg(31), 'for_approval:3|1|1|1', 'change by another SA: version +1, one live link, old link kept, event');
+select pg_temp.act(4);
+select is(pg_temp.sub(array[32], array[2], 'other', 'the office corrects it on behalf'), 'ok', 'change: an admin with edit rights changes it on behalf');
+select is(pg_temp.chg(32), 'for_approval:3|1|1|1', 'change on behalf: version +1, one live link, old link kept, event');
+select is(pg_temp.dec(array[32], array[3], 'approved'), 'P0403', 'change: the admin who changed the reason cannot approve it');
+-- allow: a returned day that was sent again, and a reopened day
+select pg_temp.act(1);
+select is(pg_temp.sub(array[33], array[1]), 'ok', 'setup: u1 files day 33');
+select is(pg_temp.sub(array[34], array[1]), 'ok', 'setup: u1 files day 34');
+select pg_temp.act(5);
+select is(pg_temp.dec(array[33], array[2], 'returned', 'needs the post details first'), 'ok', 'setup: day 33 returned');
+select is(pg_temp.dec(array[34], array[2], 'approved'), 'ok', 'setup: day 34 approved');
+select pg_temp.act(4);
+select is(pg_temp.dec(array[34], array[3], 'reopen', 'the client withdrew the request'), 'ok', 'setup: day 34 reopened');
+select pg_temp.act(1);
+select is(pg_temp.sub(array[33], array[3], 'other', 'sent again after the return'), 'ok', 'setup: day 33 sent again');
+select is(pg_temp.sub(array[33], array[4], 'other', 'and corrected while it waits'), 'ok', 'change: a returned-then-resent day can be changed');
+select is(pg_temp.chg(33), 'for_approval:5|1|1|1', 'change after a return: one live link, the resent reason kept without a decision, event');
+select is(pg_temp.cnt($$select count(*) from public.seven_day_duty_links l join public.seven_day_decisions c on c.id = l.decision_id
+  where l.duty_id = '27200000-0000-4000-8000-000000dd0033' and l.superseded_reason = 'resubmitted' and c.outcome = 'returned'$$), 1::bigint, 'change after a return: the returned link still has its return');
+select is(pg_temp.sub(array[34], array[4], 'other', 'corrected after the reopen'), 'ok', 'change: a reopened day can be changed');
+select is(pg_temp.chg(34), 'for_approval:5|1|1|1', 'change after a reopen: one live link, the reopened reason kept, event');
+select is(pg_temp.cnt($$select count(*) from public.seven_day_duty_links l join public.seven_day_decisions c on c.id = l.decision_id
+  where l.duty_id = '27200000-0000-4000-8000-000000dd0034' and l.superseded_reason = 'reopened' and c.outcome = 'approved'$$), 1::bigint, 'change after a reopen: the old approval stays in the history');
+-- deny: day 35 waits, day 36 is approved, day 37 is rejected
+select is(pg_temp.sub(array[35], array[1]), 'ok', 'setup: u1 files day 35');
+select is(pg_temp.sub(array[36], array[1]), 'ok', 'setup: u1 files day 36');
+select is(pg_temp.sub(array[37], array[1]), 'ok', 'setup: u1 files day 37');
+select pg_temp.act(5);
+select is(pg_temp.dec(array[36], array[2], 'approved'), 'ok', 'setup: day 36 approved');
+select is(pg_temp.dec(array[37], array[2], 'rejected', 'this reason does not hold up'), 'ok', 'setup: day 37 rejected');
+select pg_temp.act(2);
+select is(pg_temp.sub(array[35], array[2], 'other', 'a change that must be refused'), '42501', 'change: an SA of another site is refused');
+select pg_temp.act(3);
+select is(pg_temp.sub(array[35], array[2], 'other', 'a change that must be refused'), '42501', 'change: supervisor-only is refused');
+select pg_temp.act(7);
+select is(pg_temp.sub(array[35], array[2], 'other', 'a change that must be refused'), '42501', 'change: a view-only admin is refused');
+select pg_temp.act(11);
+select is(pg_temp.sub(array[35], array[2], 'other', 'a change that must be refused'), '42501', 'change: an inactive SA is refused');
+select pg_temp.act(1);
+select is(pg_temp.sub(array[35], array[1], 'other', 'a change that must be refused'), 'P0409', 'change: a stale version is P0409');
+select is(pg_temp.sub(array[36], array[3], 'other', 'a change that must be refused'), 'P0409', 'change: an approved day is P0409');
+select is(pg_temp.sub(array[37], array[3], 'other', 'a change that must be refused'), 'P0409', 'change: a rejected day is P0409');
+select is(pg_temp.chg(35) || ' ' || pg_temp.chg(36) || ' ' || pg_temp.chg(37), 'for_approval:2|1|0|0 approved:3|0|0|0 rejected:3|0|0|0', 'change: a refusal leaves every day and link as it was');
+select is(pg_temp.cnt($$select count(*) from public.seven_day_submissions where reason_text = 'a change that must be refused'$$), 0::bigint, 'change: no refused change wrote a submission');
+-- the approver who still has the old version open
+select is(pg_temp.sub(array[38], array[1]), 'ok', 'setup: u1 files day 38');
+select is(pg_temp.sub(array[38], array[2], 'other', 'changed while the approver reads'), 'ok', 'setup: u1 changes day 38');
+select pg_temp.act(5);
+select is(pg_temp.dec(array[38], array[2], 'approved'), 'P0409', 'change: a decision with the old version is P0409');
+select is(pg_temp.sta(38), 'for_approval:3', 'change: the day still waits for a decision');
+-- a hand-made versions array that does not start at 1 looks up NULL, which must not pass as a match
+select pg_temp.act(1);
+select is(pg_temp.sub(array[38], '[0:0]={2}'::int[], 'other', 'a change that must be refused'), 'P0409', 'change: a stale version in an array that does not start at 1 is P0409');
 
 select * from finish();
 rollback;

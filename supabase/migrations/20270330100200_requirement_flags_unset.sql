@@ -21,9 +21,10 @@ BEGIN
            d.iot_required IS FALSE AS iot
       FROM public.detachments d
   ), u AS (
+    -- The row's own value is checked again: a Yes saved while this update waited for the row must survive.
     UPDATE public.detachments d SET
-           lady_guard_required = CASE WHEN x.lady THEN NULL ELSE d.lady_guard_required END,
-           iot_required        = CASE WHEN x.iot THEN NULL ELSE d.iot_required END
+           lady_guard_required = CASE WHEN x.lady AND d.lady_guard_required IS FALSE THEN NULL ELSE d.lady_guard_required END,
+           iot_required        = CASE WHEN x.iot AND d.iot_required IS FALSE THEN NULL ELSE d.iot_required END
       FROM x
      WHERE d.id = x.id AND (x.lady OR x.iot)
     RETURNING x.lady, x.iot

@@ -110,6 +110,18 @@ describe('buildImportPreview', () => {
     expect(pickUnits(changed[0])[0].kind).toBe('change')
   })
 
+  // Failure caught: a height saved under an unset flag read as blank, so the unit came pre-ticked and replaced it unseen.
+  it('an unset flag over a stored height is a change that shows that height, also when the flag stands alone', () => {
+    const stored = det({ lady_guard_required: null, lg_height_req: "5'1" })
+    const p = preview(row({ specs: { ladyGuardRequired: true, heightLg: "5'3" } }), stored)
+    expect(pickUnits(p[0])[0].kind).toBe('change')
+    expect(p[0].changes.find((c) => c.field === 'lg_height_req')).toMatchObject({ app: "5'1" })
+    expect(p[0].changes.find((c) => c.field === 'lg_height_req')?.appShown).toBeUndefined()
+    const lone = preview(row({ specs: { ladyGuardRequired: true, heightLg: "5'1" } }), stored)
+    expect(fields(lone)).toEqual(['lady_guard_required'])
+    expect(pickUnits(lone[0])[0].kind).toBe('change')
+  })
+
   // Failure caught: a lone flag pick enabling the requirement at a height the sheet does not name (the saved one changed after preview).
   it('a flag-only item carries the saved height it was planned against; a pair of items does not', () => {
     const lone = preview(row({ specs: { ladyGuardRequired: true, heightLg: "5'3" } }), det({ lg_height_req: "5'3" }))
@@ -148,6 +160,14 @@ describe('buildImportPreview with client requirements', () => {
     const p = followed(row({ specs: { ladyGuardRequired: false } }), { lady_guard_required: true, lg_height_req: "5'3" })
     expect(p[0].changes).toHaveLength(1)
     expect(p[0].changes[0]).toMatchObject({ field: 'lady_guard_required', value: false, app: null, appShown: true, kind: 'change' })
+  })
+
+  // Failure caught: items saved without what they were compared with, so Apply writes over a client default set after the preview.
+  it('preview items of fields with a client default carry the client and version seen; batch and reliever items do not', () => {
+    const items = toPreviewItems(followed(row({ batch: 16, relieverRatio: '6:1', specs: { ojtDays: 5 } }), { ojt_days: 3 }))
+    const seen = Object.fromEntries(items.map((i) => [i.field, 'client_version' in i ? [i.client_id, i.client_version] : null]))
+    expect(seen).toEqual({ batch_id: null, reliever_ratio: null, ojt_days: ['c1', 1] })
+    expect(toPreviewItems(preview(row({ specs: { ojtDays: 5 } })))[0]).toMatchObject({ client_id: null, client_version: 0 })
   })
 
   it('inherited flag, sheet height differs: flag and height are offered together', () => {

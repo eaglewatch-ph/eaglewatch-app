@@ -218,6 +218,8 @@ SECURITY DEFINER
 SET search_path = ''
 AS $fn$
 BEGIN
+  -- Lock the sites first, terminated ones too: a reopening still in flight is waited for, and the check below then sees it.
+  PERFORM 1 FROM public.detachments d WHERE d.client_id = OLD.id ORDER BY d.id FOR NO KEY UPDATE;
   IF EXISTS (SELECT 1 FROM public.client_requirements r WHERE r.client_id = OLD.id)
      AND EXISTS (SELECT 1 FROM public.detachments d WHERE d.client_id = OLD.id AND d.status IN ('operational', 'single_post')) THEN
     RAISE EXCEPTION 'client_has_requirements' USING ERRCODE = 'P0001';

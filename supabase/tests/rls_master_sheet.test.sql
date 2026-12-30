@@ -13,7 +13,7 @@
 -- Synthetic fixtures only; everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(402);
+select plan(408);
 
 -- ---- fixtures: users
 insert into auth.users (id, email, aud, role) values
@@ -475,6 +475,41 @@ select set_config('request.jwt.claims', '{"sub":"f5000000-0000-4000-8000-0000000
 select lives_ok($q$ select public.apply_master_sheet_import('f5000000-0000-4000-8000-0000000009e1', 'f5000000-0000-4000-8000-0000000000a1', '[{"sheet_row_id":"RID-D","fields":["lady_guard_required","lg_height_req"]}]'::jsonb) $q$, 'an import over a NULL lady-guard flag applies');
 select is((select lady_guard_required from public.detachments where id = 'd5000000-0000-4000-8000-000000000004'), true, 'and the flag is now stored');
 select is((select old_value from public.master_sheet_import_log where preview_id = 'f5000000-0000-4000-8000-0000000009e1' and field = 'lady_guard_required'), 'null'::jsonb, 'and the log keeps the NULL it replaced');
+
+-- the preview also pins the client and its requirements version: a move, a new default or a changed one makes it stale
+reset role;
+insert into public.master_sheet_import_previews (id, run_id, created_by, items) values ('f5000000-0000-4000-8000-0000000009f1', 'f5000000-0000-4000-8000-0000000000a0', 'f5000000-0000-4000-8000-000000000001', jsonb_build_array(
+  public._pgtap_ms_item('RID-D', 'd5000000-0000-4000-8000-000000000004', 'ojt_days', 'null'::jsonb, '5'::jsonb) || jsonb_build_object('client_id', 'c5000000-0000-4000-8000-000000000001', 'client_version', 0)));
+insert into public.clients (id, name) values ('c5000000-0000-4000-8000-000000000002', 'pgTAP MS other client');
+update public.detachments set client_id = 'c5000000-0000-4000-8000-000000000002' where id = 'd5000000-0000-4000-8000-000000000004';
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"f5000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+select throws_ok($q$ select public.apply_master_sheet_import('f5000000-0000-4000-8000-0000000009f1', 'f5000000-0000-4000-8000-0000000000a1', '[{"sheet_row_id":"RID-D","fields":["ojt_days"]}]'::jsonb) $q$, 'P0001', 'master_sheet_import_stale', 'a site moved to another client after the preview is stale');
+reset role;
+update public.detachments set client_id = 'c5000000-0000-4000-8000-000000000001' where id = 'd5000000-0000-4000-8000-000000000004';
+insert into public.client_requirements (client_id, ojt_days) values ('c5000000-0000-4000-8000-000000000001', 3);
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"f5000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+select throws_ok($q$ select public.apply_master_sheet_import('f5000000-0000-4000-8000-0000000009f1', 'f5000000-0000-4000-8000-0000000000a1', '[{"sheet_row_id":"RID-D","fields":["ojt_days"]}]'::jsonb) $q$, 'P0001', 'master_sheet_import_stale', 'a client default created after the preview is stale');
+reset role;
+insert into public.master_sheet_import_previews (id, run_id, created_by, items) values ('f5000000-0000-4000-8000-0000000009f2', 'f5000000-0000-4000-8000-0000000000a0', 'f5000000-0000-4000-8000-000000000001', jsonb_build_array(
+  public._pgtap_ms_item('RID-D', 'd5000000-0000-4000-8000-000000000004', 'ojt_days', 'null'::jsonb, '5'::jsonb) || jsonb_build_object('client_id', 'c5000000-0000-4000-8000-000000000001', 'client_version', 1)));
+update public.client_requirements set ojt_days = 4 where client_id = 'c5000000-0000-4000-8000-000000000001';
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"f5000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+select throws_ok($q$ select public.apply_master_sheet_import('f5000000-0000-4000-8000-0000000009f2', 'f5000000-0000-4000-8000-0000000000a1', '[{"sheet_row_id":"RID-D","fields":["ojt_days"]}]'::jsonb) $q$, 'P0001', 'master_sheet_import_stale', 'a client default changed after the preview is stale');
+reset role;
+select is((select ojt_days from public.detachments where id = 'd5000000-0000-4000-8000-000000000004'), null, 'and none of the three wrote anything');
+insert into public.master_sheet_import_previews (id, run_id, created_by, items) values ('f5000000-0000-4000-8000-0000000009f3', 'f5000000-0000-4000-8000-0000000000a0', 'f5000000-0000-4000-8000-000000000001', jsonb_build_array(
+  public._pgtap_ms_item('RID-D', 'd5000000-0000-4000-8000-000000000004', 'ojt_days', 'null'::jsonb, '5'::jsonb) || jsonb_build_object('client_id', 'c5000000-0000-4000-8000-000000000001', 'client_version', 2)));
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"f5000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+select lives_ok($q$ select public.apply_master_sheet_import('f5000000-0000-4000-8000-0000000009f3', 'f5000000-0000-4000-8000-0000000000a1', '[{"sheet_row_id":"RID-D","fields":["ojt_days"]}]'::jsonb) $q$, 'the import applies while the client and the version are still the ones the preview saw');
+reset role;
+select is((select ojt_days from public.detachments where id = 'd5000000-0000-4000-8000-000000000004'), 5, 'and writes the value');
+update public.detachments set ojt_days = null where id = 'd5000000-0000-4000-8000-000000000004';
+delete from public.client_requirements where client_id = 'c5000000-0000-4000-8000-000000000001';
+delete from public.clients where id = 'c5000000-0000-4000-8000-000000000002';
 
 -- the preview stored the alias-resolved uniform label; an option-list merge undone since means the sheet's own label resolves elsewhere
 reset role;

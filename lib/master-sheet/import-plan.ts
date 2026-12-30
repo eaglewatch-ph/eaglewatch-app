@@ -44,6 +44,8 @@ export type ImportChange = {
   app: unknown
   /** What the page shows for the app side when it differs from `app` (the batch NUMBER, not its id; the client's value on a site that follows it). */
   appShown?: unknown
+  /** On a field with a client default: the client and requirements version (0 = no row) compared with, which Apply must still find. */
+  client?: { client_id: string | null; client_version: number }
   /** fill = the app is empty (ticked by default); change = the app differs (unticked by default). */
   kind: 'fill' | 'change'
   /** Members of one lady-guard unit share a group, a kind and one tick. */
@@ -123,14 +125,17 @@ export function buildImportPreview(
       const errors = [...r.errors]
 
       const raw = det as Record<string, unknown>
-      const client = det.client_id ? clientReqs.get(det.client_id)?.values ?? null : null
-      const effective = resolveRequirements(client, toRequirementValues(raw)).values
+      const req = det.client_id ? clientReqs.get(det.client_id) : undefined
+      const effective = resolveRequirements(req?.values ?? null, toRequirementValues(raw)).values
+      const seenClient = { client_id: det.client_id ?? null, client_version: req?.version ?? 0 }
       // batch_id and reliever_ratio have no client default: what applies is the site's own column.
       const applies = (field: ImportField): unknown => (field in effective ? effective[field as RequirementColumn] : raw[field])
       const offer = (field: ImportField, sheet: FieldValue, group: 'lg' | null = null) => {
         const app = raw[field]
-        const shown = applies(field)
-        changes.push({ field, sheet, value: sheet, app, ...(shown !== (app ?? null) ? { appShown: shown } : {}), kind: empty(shown) ? 'fill' : 'change', group })
+        // A height stored under an unset flag does not apply, but a tick overwrites it: show it rather than a blank.
+        const overwritten = field === 'lg_height_req' && empty(applies(field)) && !empty(app) && !fieldDef(field).equals(sheet, app)
+        const shown = overwritten ? app : applies(field)
+        changes.push({ field, sheet, value: sheet, app, ...(shown !== (app ?? null) ? { appShown: shown } : {}), kind: empty(shown) ? 'fill' : 'change', group, ...(field in effective ? { client: seenClient } : {}) })
       }
       const consider = (field: ImportField, sheet: FieldValue | undefined) => {
         if (sheet !== undefined && !fieldDef(field).equals(sheet, applies(field))) offer(field, sheet)
@@ -170,8 +175,8 @@ export function buildImportPreview(
       const flagOn = lgMembers.find((m) => m.field === 'lady_guard_required' && m.value === true)
       if (flagOn && !lgMembers.some((m) => m.field === 'lg_height_req')) flagOn.lgHeightApp = det.lg_height_req ?? null
       if (lgMembers.length) {
-        // one unit, one kind: fill only when nothing is set (and so no height applies either). A No is a decision, never pre-ticked over.
-        const unitKind = effective.lady_guard_required === null ? 'fill' : 'change'
+        // one unit, one kind: fill only when nothing is set and the site stores no height. A No is a decision, never pre-ticked over.
+        const unitKind = effective.lady_guard_required === null && empty(det.lg_height_req) ? 'fill' : 'change'
         for (const m of lgMembers) m.kind = unitKind
       }
 
@@ -192,6 +197,7 @@ export function toPreviewItems(rows: ImportPreviewRow[]) {
       new: c.value,
       group: c.group,
       ...(c.lgHeightApp !== undefined ? { lg_height_app: c.lgHeightApp } : {}),
+      ...c.client,
     })),
   )
 }

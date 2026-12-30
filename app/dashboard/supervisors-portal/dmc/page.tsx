@@ -6,6 +6,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { loadDmcGuardPool, type DmcPoolGuard } from '@/lib/dmc/guard-pool'
 import { dtrEntryHours } from '@/lib/dtr/hours'
 import { viewerOwnEmployeeIds } from '@/lib/dtr/own-record'
+import { canonicalUuid } from '@/lib/dtr/own-record-text'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { selectInChunks } from '@/lib/supabase/chunked-in'
 import EmptyState from '@/components/supervisors-portal/EmptyState'
@@ -66,9 +67,12 @@ export default async function SupervisorDmcPage({
       <DmcContent
         targetDetIds={targetDetIds}
         params={params}
-        isAdmin={access.isAdmin}
+        // False in an admin's "See it as they do" preview, which shows the supervisor's controls.
+        isAdmin={scope.effectiveIsAdmin}
+        realViewerIsAdmin={access.isAdmin}
         viewerUserId={access.userId}
-        viewerSaDetachmentIds={access.isAdmin ? [] : access.detachmentIds}
+        viewerSaDetachmentIds={scope.effectiveIsAdmin ? [] : scope.viewerAccessibleIds ?? scope.scopeIds}
+        previewOfficerId={scope.viewingAsOfficerId}
         accessDetachmentIds={access.detachmentIds}
       />
     </Suspense>
@@ -76,13 +80,15 @@ export default async function SupervisorDmcPage({
 }
 
 async function DmcContent({
-  targetDetIds, params, isAdmin, viewerUserId, viewerSaDetachmentIds, accessDetachmentIds,
+  targetDetIds, params, isAdmin, realViewerIsAdmin, viewerUserId, viewerSaDetachmentIds, previewOfficerId, accessDetachmentIds,
 }: {
   targetDetIds: string[]
   params: SP
   isAdmin: boolean
+  realViewerIsAdmin: boolean
   viewerUserId: string
   viewerSaDetachmentIds: string[]
+  previewOfficerId: string | null
   accessDetachmentIds: string[]
 }) {
   const supabase = await createClient()
@@ -440,7 +446,8 @@ async function DmcContent({
   }
   // Resolving a conflict can rewrite the DAR: an admin needs Manhour edit (resolveDarConflict gates on it).
   // A supervisor is admitted by per-date coverage, which `dar.canAmendDates` already carries.
-  const canResolveConflicts = canResolveDmcConflicts(isAdmin, isAdmin ? await getAdminAccess() : null)
+  // The REAL viewer, preview or not: the server judges the signed-in admin's right.
+  const canResolveConflicts = canResolveDmcConflicts(realViewerIsAdmin, realViewerIsAdmin ? await getAdminAccess() : null)
 
   const totalGuards         = new Set(detachmentBlocks.flatMap((b) => b.guards.map((g) => g.guardId))).size
   const totalConfirmed      = entries.filter((e) => e.confirmed_at).length
@@ -457,12 +464,14 @@ async function DmcContent({
   // Create buttons. saDetachmentIds comes from the parent (where access is
   // in scope); for an admin we leave it empty since `isAdmin` already grants
   // everything.
+  const previewOwnId = canonicalUuid(previewOfficerId)
   const viewer = {
     userId: viewerUserId,
     isAdmin,
     saDetachmentIds: viewerSaDetachmentIds,
     // The viewer's own employee ids: their own DTR cells get no write buttons (the server refuses them, #3259).
-    ownEmployeeIds: await viewerOwnEmployeeIds(viewerUserId, isAdmin),
+    // In an officer preview, the officer's.
+    ownEmployeeIds: previewOwnId ? [previewOwnId] : await viewerOwnEmployeeIds(viewerUserId, realViewerIsAdmin),
   }
 
   // The signed chip, per site, only for sites the portal's own access check admits.

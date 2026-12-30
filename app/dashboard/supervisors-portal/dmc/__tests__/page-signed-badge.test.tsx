@@ -31,7 +31,10 @@ const state = vi.hoisted(() => ({
 }))
 
 vi.mock('@/lib/auth', () => ({ requireSupervisorOrAdminPage: async () => state.access }))
-vi.mock('@/lib/admin-rbac/access', () => ({ getAdminAccess: async () => null }))
+// No admin access rights (null); the pure checks stay real.
+vi.mock('@/lib/admin-rbac/access', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/admin-rbac/access')>(), getAdminAccess: async () => null,
+}))
 // Saturday 2026-12-05, noon in Manila.
 vi.mock('@/lib/datetime/request-now', () => ({
   getRequestTodayPHT: () => '2026-12-05',
@@ -220,6 +223,37 @@ describe('supervisor DMC page — signed badge', () => {
     const html = await render({ det: 'det-other' })
     expect(html).toContain('Access denied')
     expect(serviceReads()).toEqual([])
+  })
+})
+
+// The header's "See it as they do" (?view=<employee id>) kept the admin's own controls, closed period included (#614).
+describe('supervisor DMC page — an admin previewing a supervisor', () => {
+  const OFFICER = '11111111-2222-4333-8444-555555555555'
+  const period = { periodStart: '2026-12-01', periodEnd: '2026-12-15' }
+  beforeEach(() => {
+    state.access = {
+      ...state.access, isAdmin: true, isSupervisor: false, detachmentIds: ['det-1', 'det-2', 'det-3'],
+      supervisors: [{ id: OFFICER, fullName: 'Officer One', employeeType: 'sa', detachmentIds: ['det-1', 'det-2'] }],
+    }
+    state.session.payroll_periods = [{ ...PERIOD, status: 'closed' }]
+  })
+
+  it('locks the closed period and judges the buttons as the officer', async () => {
+    await render({ view: OFFICER, det: 'det-1', ...period })
+    expect(state.pivot!.periodLocked).toBe(true)
+    expect(state.pivot!.isAdmin).toBe(false)
+    expect(state.pivot!.viewer).toMatchObject({ isAdmin: false, saDetachmentIds: ['det-1', 'det-2'], ownEmployeeIds: [OFFICER] })
+  })
+
+  it('keeps the admin\'s own controls when the admin only picks the supervisor', async () => {
+    await render({ sup: OFFICER, ...period })
+    expect(state.pivot!.isAdmin).toBe(true)
+  })
+
+  // resolveDarConflict judges the real admin: a Resolve button without Manhour edit would only be refused.
+  it('offers no Resolve in a preview to an admin without Manhour edit', async () => {
+    await render({ view: OFFICER, ...period })
+    expect(state.pivot!.canResolveConflicts).toBe(false)
   })
 })
 

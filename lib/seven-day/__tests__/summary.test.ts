@@ -8,7 +8,7 @@ import { buildSevenDaySummaryWorkbook } from '../summary-xlsx'
 let n = 0
 const duty = (over: Partial<SummaryDuty> = {}): SummaryDuty => ({
   id: `d${++n}`, guardId: 'g1', guardName: 'Sample, Guard', guardCode: 'G-0001', workDate: '2027-01-10', streakStart: '2027-01-04',
-  status: 'pending_sa', submissionId: null, reason: null, siteId: 's1', siteName: 'Store One', siteOpen: true, ...over,
+  status: 'pending_sa', submissionId: null, reason: null, relieverAsked: null, siteId: 's1', siteName: 'Store One', siteOpen: true, ...over,
 })
 const sas = new Map<string, SummaryRef[]>([['s1', [{ id: 'sa1', name: 'Sample SA' }]]])
 const counts = (buckets: { key: string; cases: unknown[] }[]) => Object.fromEntries(buckets.filter((b) => b.cases.length).map((b) => [b.key, b.cases.length]))
@@ -102,6 +102,26 @@ describe('7th-day monthly summary counting', () => {
     }
     expect(texts('Summary')).toEqual([`'${name}`])
     expect(texts('Cases')).toEqual([`'${name}`])
+  })
+
+  // Failures caught: a case nobody was asked about counted as No; the shares taken of all cases; a site's three counts not adding up.
+  it('counts the reliever answers over the "no reliever" cases only, none never as No', () => {
+    const short = (guardId: string, relieverAsked: boolean | null) => duty({ guardId, reason: 'no_reliever', relieverAsked })
+    const cases = buildSummaryCases([short('g1', true), short('g2', false), short('g3', null), short('g4', null), duty({ guardId: 'g5', reason: 'emergency' })], sas)
+    const s = summarizeSevenDay(cases)
+    expect(s.asked.map((b) => [b.label, b.cases.length])).toEqual([['Yes', 1], ['No', 1], ['No answer recorded', 2]])
+    expect(s.relievers.map((b) => [b.asked, b.notAsked, b.noAnswer])).toEqual([[1, 1, 2]])
+
+    const book = buildSevenDaySummaryWorkbook({ clientKind: 'mcdonalds', month: '2027-01', currentMonth: '2027-02', floor: null, previous: { state: 'none' }, cases })
+    const rows: unknown[][] = []
+    book.getWorksheet('Summary')!.eachRow((row) => rows.push((row.values as unknown[]).slice(1)))
+    const from = rows.findIndex((r) => r[0] === 'Asked for a reliever? (No reliever cases)')
+    expect(rows.slice(from + 1, from + 4).map((r) => [r[0], r[1], r[4]])).toEqual([['Yes', 1, '25%'], ['No', 1, '25%'], ['No answer recorded', 2, '50%']])
+    const list = book.getWorksheet('Cases')!
+    const column = (list.getRow(1).values as unknown[]).indexOf('Reliever asked')
+    const answers: string[] = []
+    list.eachRow((row, n) => { if (n > 1) answers.push(String(row.getCell(column).value ?? '')) })
+    expect(answers.sort()).toEqual(['', 'No', 'No answer recorded', 'No answer recorded', 'Yes'])
   })
 
   it('never shows a real share as 0%', () => {

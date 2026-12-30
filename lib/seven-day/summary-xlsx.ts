@@ -4,14 +4,14 @@
 import ExcelJS from 'exceljs'
 import { formatShortDatePHT } from '@/lib/datetime/pht'
 import { hardenWorksheet } from '@/lib/spreadsheet-injection'
-import { REASON_PRESET_LABELS } from './presets'
+import { REASON_PRESET_LABELS, asksForReliever } from './presets'
 import { compareSevenDay, comparisonNotes, longMonth, shareText, summarizeSevenDay, type PreviousMonth, type SummaryCase } from './summary'
 import { SEVEN_DAY_STATUS_LABELS, type SevenDayClientKind } from './types'
 
 const CLIENT_NAMES: Record<SevenDayClientKind, string> = { mcdonalds: 'McDonald’s', 'planet-sports': 'Planet Sports' }
 
 const CASE_COLUMNS: [header: string, width: number][] = [
-  ['Guard', 30], ['Code', 12], ['Dates', 40], ['Sites', 36], ['Security Assistants', 28], ['Reason', 30], ['Decision', 24],
+  ['Guard', 30], ['Code', 12], ['Dates', 40], ['Sites', 36], ['Security Assistants', 28], ['Reason', 30], ['Reliever asked', 20], ['Decision', 24],
 ]
 
 export function buildSevenDaySummaryWorkbook(input: {
@@ -43,11 +43,12 @@ export function buildSevenDaySummaryWorkbook(input: {
     // With nothing to compare with, the two comparison cells stay blank.
     for (const [label, now, before, share] of rows) summary.addRow([label, now, before, before === null ? null : now - before, share])
   }
-  const rows = (list: typeof counts.site) =>
-    list.map((b): [string, number, number | null, string] => [b.label, b.cases.length, b.previous, shareText(b.cases.length, counts.total)])
+  const rows = (list: typeof counts.site, total = counts.total) =>
+    list.map((b): [string, number, number | null, string] => [b.label, b.cases.length, b.previous, shareText(b.cases.length, total)])
   table('Total', [['All cases', counts.total, counts.previousTotal, '']])
   table('Decision', rows(counts.decision))
   table('Reason', rows(counts.reason))
+  table('Asked for a reliever? (No reliever cases)', rows(counts.asked, counts.asked.reduce((n, b) => n + b.cases.length, 0)))
   table('Site', rows(counts.site))
   table('Security Assistant', rows(counts.sa))
   table('Sites that keep running out of relievers', rows(counts.relievers))
@@ -63,6 +64,7 @@ export function buildSevenDaySummaryWorkbook(input: {
       c.sites.map((s) => s.name).join('; '),
       c.sas.map((s) => s.name).join('; '),
       c.reason ? REASON_PRESET_LABELS[c.reason] : 'No reason yet',
+      !c.reason || !asksForReliever(c.reason) ? '' : c.relieverAsked === null ? 'No answer recorded' : c.relieverAsked ? 'Yes' : 'No',
       c.outcome === 'mixed' ? 'Mixed' : SEVEN_DAY_STATUS_LABELS[c.outcome],
     ])
   }

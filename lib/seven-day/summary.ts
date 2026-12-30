@@ -5,7 +5,7 @@
 // streak start). Void days are never counted. A case is counted in the month of its days: a streak across a month end shows in both months,
 // each with only that month's days (the loader reads one month of days).
 import { addMonthsPHT, formatDatePHT } from '@/lib/datetime/pht'
-import { REASON_PRESETS, REASON_PRESET_LABELS, type ReasonPreset } from './presets'
+import { REASON_PRESETS, REASON_PRESET_LABELS, asksForReliever, type ReasonPreset } from './presets'
 import type { SevenDayStatus } from './types'
 
 export type SummaryOutcome = Exclude<SevenDayStatus, 'void'> | 'mixed'
@@ -31,6 +31,8 @@ export type SummaryDuty = {
   status: SevenDayStatus
   submissionId: string | null
   reason: ReasonPreset | null
+  /** "Did you ask for a reliever?"; null = no answer recorded. */
+  relieverAsked: boolean | null
   siteId: string
   siteName: string
   /** False when the site is closed or has no row. */
@@ -53,6 +55,7 @@ export type SummaryCase = {
   /** The current SAs of the case's sites; holds NO_SA when one of the sites has none. */
   sas: SummaryRef[]
   reason: ReasonPreset | null
+  relieverAsked: boolean | null
   outcome: SummaryOutcome
 }
 
@@ -90,6 +93,7 @@ export function buildSummaryCases(duties: readonly SummaryDuty[], sasBySite: Rea
       sites: [...sites.values()],
       sas: [...sas.values()],
       reason: first.reason,
+      relieverAsked: first.relieverAsked,
       outcome: days.every((d) => d.status === first.status) ? (first.status as SummaryOutcome) : 'mixed',
     }
   })
@@ -104,12 +108,20 @@ export type SevenDaySummaryCounts = {
   decision: SummaryBucket[]
   /** Every reason preset plus "No reason yet", zeros included. */
   reason: SummaryBucket[]
+  /** Only the cases whose reason asks "Did you ask for a reliever?": yes, no, no answer recorded, zeros included. */
+  asked: SummaryBucket[]
   /** Most cases first. A case at two sites is in both, so these can sum to more than `total`. */
   site: SummaryBucket[]
   sa: SummaryBucket[]
   /** Sites with repeated "no reliever available" cases, most first; `guards` = distinct guards in them. */
-  relievers: (SummaryBucket & { guards: number; open: boolean })[]
+  relievers: (SummaryBucket & { guards: number; open: boolean; asked: number; notAsked: number; noAnswer: number })[]
 }
+
+const ASKED_BUCKETS = [
+  { key: 'yes', label: 'Yes', answer: true },
+  { key: 'no', label: 'No', answer: false },
+  { key: 'none', label: 'No answer recorded', answer: null },
+] as const
 
 function byRef(cases: readonly SummaryCase[], refs: (c: SummaryCase) => SummaryRef[]): SummaryBucket[] {
   const buckets = new Map<string, SummaryBucket>()
@@ -125,6 +137,8 @@ function byRef(cases: readonly SummaryCase[], refs: (c: SummaryCase) => SummaryR
 
 export function summarizeSevenDay(cases: readonly SummaryCase[]): SevenDaySummaryCounts {
   const openSites = new Set(cases.flatMap((c) => c.sites.filter((s) => s.open).map((s) => s.id)))
+  const asking = cases.filter((c) => c.reason !== null && asksForReliever(c.reason))
+  const answered = (list: readonly SummaryCase[], answer: boolean | null) => list.filter((c) => c.relieverAsked === answer)
   return {
     total: cases.length,
     decision: OUTCOME_ORDER.map((o) => ({ key: o, label: SUMMARY_OUTCOME_LABELS[o], cases: cases.filter((c) => c.outcome === o) })),
@@ -132,11 +146,19 @@ export function summarizeSevenDay(cases: readonly SummaryCase[]): SevenDaySummar
       ...REASON_PRESETS.map((p) => ({ key: p, label: REASON_PRESET_LABELS[p], cases: cases.filter((c) => c.reason === p) })),
       { key: 'none', label: 'No reason yet', cases: cases.filter((c) => c.reason === null) },
     ],
+    asked: ASKED_BUCKETS.map(({ key, label, answer }) => ({ key, label, cases: answered(asking, answer) })),
     site: byRef(cases, (c) => c.sites),
     sa: byRef(cases, (c) => c.sas),
     relievers: byRef(cases.filter((c) => c.reason === 'no_reliever'), (c) => c.sites)
       .filter((b) => b.cases.length >= SHORT_SITE_CASES)
-      .map((b) => ({ ...b, guards: new Set(b.cases.map((c) => c.guardId)).size, open: openSites.has(b.key) })),
+      .map((b) => ({
+        ...b,
+        guards: new Set(b.cases.map((c) => c.guardId)).size,
+        open: openSites.has(b.key),
+        asked: answered(b.cases, true).length,
+        notAsked: answered(b.cases, false).length,
+        noAnswer: answered(b.cases, null).length,
+      })),
   }
 }
 
@@ -154,6 +176,7 @@ export type SevenDayComparison = {
   previousTotal: number | null
   decision: ComparedBucket[]
   reason: ComparedBucket[]
+  asked: ComparedBucket[]
   /** After the rows with cases: those that had cases the month before and none now, most first. */
   site: ComparedBucket[]
   sa: ComparedBucket[]
@@ -180,6 +203,7 @@ export function compareSevenDay(now: SevenDaySummaryCounts, before: SevenDaySumm
     previousTotal: before?.total ?? null,
     decision: compare(now.decision, before?.decision),
     reason: compare(now.reason, before?.reason),
+    asked: compare(now.asked, before?.asked),
     site: compare(now.site, before?.site),
     sa: compare(now.sa, before?.sa),
     relievers: now.relievers.map((b) => ({ ...b, previous: before ? shortBefore(b.key) : null })),

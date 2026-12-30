@@ -5,7 +5,7 @@ import { fetchOwnStorageImage } from '@/lib/ddo/pdf/images'
 import { isStaging } from '@/lib/staging/flag'
 import { admitReportMedia, getHourlySignedUrl } from '@/lib/storage/media-signed'
 import type { MediaRef } from '@/lib/storage/media-ref'
-import { contentTypeFor, PHOTOS_MAX_BYTES } from '@/lib/storage/photo-bucket-limits'
+import { contentTypeFor, PHOTOS_ALLOWED_MIME, PHOTOS_MAX_BYTES } from '@/lib/storage/photo-bucket-limits'
 import { isImageUrl, MAX_INLINE_PHOTOS, type IncidentEmailMedia } from './incident-email-template'
 
 /** Raw bytes all attachments of one email may hold together, the CCTV form included. */
@@ -45,7 +45,8 @@ async function incidentFiles(row: IncidentEmailMediaRow) {
     photosMore: Math.max(0, admitted.length - MAX_INLINE_PHOTOS),
     videoCount: videos.filter(Boolean).length,
     formOnFile: formValue !== null,
-    form,
+    // Only an image or a PDF goes out: the attachment takes its type from the name.
+    form: form && (PHOTOS_ALLOWED_MIME as readonly string[]).includes(contentTypeFor({ name: form.key })) ? form : null,
   }
 }
 

@@ -121,6 +121,17 @@ describe('incidentEmailMediaForSend', () => {
     expect(attachments.map((a) => [a.content_type, a.content_id])).toEqual([['image/jpeg', undefined], ['image/jpeg', 'cctv-form']])
   })
 
+  // Failure caught: a form that is neither an image nor a PDF goes to the client as an attachment of whatever type its name says.
+  it('reports a form that is not an image or a PDF as missing, in the email and the preview, and reads no bytes', async () => {
+    store = { [`photos/incidents/cctv/${SA}/form.html`]: Buffer.from('<p>form</p>') }
+    const stored = row({ cctv_form_url: `incidents/cctv/${SA}/form.html` })
+    const { media, attachments } = await incidentEmailMediaForSend(stored)
+    expect(media.cctvForm).toBe('missing')
+    expect(attachments).toEqual([])
+    expect((await incidentEmailMediaForPreview(stored)).cctvForm).toBe('missing')
+    expect(fetched).toEqual([])
+  })
+
   // Failure caught: one missing, broken or huge image throws and the client gets no email at all.
   it('leaves out a missing, unreadable or oversized image and keeps the others', async () => {
     store = {

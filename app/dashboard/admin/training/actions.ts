@@ -11,6 +11,7 @@ import { audioExt, buildAudioPath, ALLOWED_AUDIO_EXTS } from '@/lib/training/aud
 import { reopenModule } from '@/lib/training/reopen'
 import { userFacingDbError } from '@/lib/supabase/user-facing-error'
 import { buildCadenceRowPayload, type CadenceRow } from '@/lib/training/cadence-write'
+import { fetchAllRows, type FetchAllRowsError } from '@/lib/dashboard/fetch-all-rows'
 import { POSITION_ORDER, type Position } from '@/lib/allowance/types'
 import type { LessonType, ModuleStatus, TrainingExamQuestion } from '@/types/training'
 import { isUuid, logId } from '@/lib/uuid'
@@ -147,16 +148,21 @@ export async function forceRetakeModule(moduleId: string, opts: {
   //     Done BEFORE the version bump so an enumeration error can't leave acks invalidated with
   //     zero reopens (the bump is app-wide and irreversible-by-this-action). The target set is
   //     unaffected by version, so order is otherwise immaterial.
-  let q = admin.from('training_module_completions')
-    .select('employee_id, employees!inner(detachment_id)')
-    .eq('module_id', moduleId).is('superseded_at', null).not('completed_at', 'is', null)
-  if (opts.detachmentId) q = q.eq('employees.detachment_id', opts.detachmentId)
-  const { data: targets, error: tErr } = await q
-  if (tErr) {
+  // Paged: one response holds at most 1,000 rows. fetchAllRows orders the pages by `id` and throws on a failed page.
+  let targets: { employee_id: string }[]
+  try {
+    targets = await fetchAllRows<{ employee_id: string }>(() => {
+      const q = admin.from('training_module_completions')
+        .select('employee_id, employees!inner(detachment_id)')
+        .eq('module_id', moduleId).is('superseded_at', null).not('completed_at', 'is', null)
+      return opts.detachmentId ? q.eq('employees.detachment_id', opts.detachmentId) : q
+    })
+  } catch (e) {
+    const tErr = e as FetchAllRowsError
     console.error('[training] force retake list failed', { moduleId: logId(moduleId), code: tErr.code })
     return { ok: false, error: userFacingDbError(tErr, 'Could not look up who to re-open the module for. Please try again.') }
   }
-  const employeeIds = [...new Set(((targets ?? []) as any[]).map((r) => r.employee_id))]
+  const employeeIds = [...new Set(targets.map((r) => r.employee_id))]
 
   // (2) content-update → bump version (invalidates acks app-wide for this module).
   if (opts.contentUpdate) {
@@ -357,24 +363,33 @@ export async function setModuleStatus(id: string, status: ModuleStatus): Promise
       return { ok: false, error: userFacingDbError(mErr, 'Could not check the module before publishing. Please try again.') }
     }
     if (!m) return { ok: false, error: 'Module not found.' }
-    const { count: lessonCount } = await admin.from('training_lessons')
+    // A read that failed is not "none": it would refuse a good module, or publish one past the exam checks.
+    const notChecked = (error: { code?: string; message?: string } | null) => {
+      console.error('[training] check module for publish failed', { moduleId: logId(id), code: error?.code })
+      return { ok: false as const, error: userFacingDbError(error, 'Could not check the module before publishing. Please try again.') }
+    }
+    const lessons = await admin.from('training_lessons')
       .select('id', { count: 'exact', head: true }).eq('module_id', id)
+    if (lessons.error) return notChecked(lessons.error)
     // "required acknowledgement" means a lesson that actually requires a signature
-    const { count: ackCount } = await admin.from('training_lessons')
+    const acks = await admin.from('training_lessons')
       .select('id', { count: 'exact', head: true })
       .eq('module_id', id).eq('type', 'acknowledgement').eq('ack_requires_signature', true)
-    const { data: exam } = await admin.from('training_exams')
+    if (acks.error) return notChecked(acks.error)
+    const { data: exam, error: examErr } = await admin.from('training_exams')
       .select('id, draw_count, pass_pct').eq('module_id', id).maybeSingle()
+    if (examErr) return notChecked(examErr)
     let questionCount = 0
     if (exam) {
-      const { count } = await admin.from('training_exam_questions')
+      const questions = await admin.from('training_exam_questions')
         .select('id', { count: 'exact', head: true }).eq('exam_id', exam.id).eq('active', true)
-      questionCount = count ?? 0
+      if (questions.error) return notChecked(questions.error)
+      questionCount = questions.count ?? 0
     }
     const v = validateModuleForPublish({
-      lessonCount: lessonCount ?? 0, hasExam: Boolean(exam), questionCount,
+      lessonCount: lessons.count ?? 0, hasExam: Boolean(exam), questionCount,
       drawCount: exam?.draw_count ?? 10, passPct: exam?.pass_pct ?? 80,
-      isRequired: Boolean(m?.is_required), hasRequiredAck: (ackCount ?? 0) > 0,
+      isRequired: Boolean(m?.is_required), hasRequiredAck: (acks.count ?? 0) > 0,
     })
     if (!v.ok) return { ok: false, error: v.reasons.join(' ') }
   }

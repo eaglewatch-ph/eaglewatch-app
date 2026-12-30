@@ -78,6 +78,9 @@ const FULL_UNMANNED: Beyond12Report = {
   unmanned_from_at: '2026-11-14T15:00:00Z', // 2300H 11-14
 }
 
+/** The SQL test for "the reason holds a character JavaScript's trim() keeps": both report types must use it. */
+const REASON_HAS_TEXT = String.raw`coalesce(r.reason ~ '[^ \t\n\r\f\v\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]', false)`
+
 describe('parity with beyond12__missing_final in the migration', () => {
   const sql = readFileSync(MIGRATION, 'utf8')
   const body = functionBody(readFileSync(MISSING_FINAL_MIGRATION, 'utf8'), 'beyond12__missing_final')
@@ -99,8 +102,14 @@ describe('parity with beyond12__missing_final in the migration', () => {
   it('the SQL exemption tests exactly RECALL_FIELDS and the reason, and waives only those fields', () => {
     const [, condition, waived] = b12.match(/IF NOT \(([\s\S]*?)\) THEN\n([\s\S]*?)\n    END IF;/)!
     expect([...condition.matchAll(/r\.([a-z_]+) IS NULL/g)].map((m) => m[1])).toEqual([...RECALL_FIELDS])
-    expect(condition).toContain(String.raw`AND coalesce(r.reason ~ '[^ \t\n\r\f\v\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]', false)`)
+    expect(condition).toContain(`AND ${REASON_HAS_TEXT}`)
     expect(appended(waived)).toEqual([...RECALL_FIELDS])
+  })
+
+  // Failure: the Unmanned Post branch alone goes back to btrim(), so a reason of only non-breaking spaces is accepted at Final.
+  it('an Unmanned Post reason of only invisible characters is missing in the SQL and in the form', () => {
+    expect(unmanned).toContain(`IF NOT ${REASON_HAS_TEXT} THEN v := array_append(v, 'reason'); END IF;`)
+    expect(missingFinal({ ...FULL_UNMANNED, reason: '\u00a0\u2003\ufeff' })).toEqual(['reason'])
   })
 
   it('the span caps equal the SQL caps', () => {

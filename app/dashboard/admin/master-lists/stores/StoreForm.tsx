@@ -25,7 +25,7 @@ const COUNT_FIELDS = [
 const SELECT_CLASS = cn(TAP_SELECT_MD, 'w-full rounded-md border border-input bg-background px-3 text-base md:text-sm')
 
 interface StoreFormProps {
-  action: (prevState: { error?: string }, formData: FormData) => Promise<{ error?: string }>
+  action: (prevState: { error?: string }, formData: FormData) => Promise<{ error?: string; conflict?: boolean }>
   clients: (Pick<Client, 'id' | 'name'> & { client_number?: number | null })[]
   /** Every store type with its store count (loadStoreTypeOptions). */
   storeTypes: ManagedOption[]
@@ -75,6 +75,9 @@ export default function StoreForm({
   idofToday,
 }: StoreFormProps) {
   const [state, formAction, isPending] = useActionState(action, {})
+  // The values the boxes were filled with, posted so updateStore can tell another person's change from this one. Mount
+  // state: the boxes are uncontrolled, so newer defaultValues (a picker action re-renders the page) are not on screen.
+  const [opened] = useState(() => JSON.stringify(defaultValues))
   // A Client-picker "Add client" in flight: Save waits, or the old client_id is submitted.
   const [clientAdding, setClientAdding] = useState(false)
   // A Store-type picker write (add / rename / merge / undo) in flight: Save waits, or the old store_type_id is submitted.
@@ -95,6 +98,7 @@ export default function StoreForm({
         startTransition(() => formAction(formData))
       }}
     >
+      {storeId && <input type="hidden" name="opened" value={opened} />}
       <fieldset disabled={!canEdit} className="min-w-0 space-y-6 md:space-y-8">
       <Panel title="Basic info">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -204,6 +208,12 @@ export default function StoreForm({
 
       {state?.error && (
         <p role="alert" className="text-sm text-danger-fg">{state.error}</p>
+      )}
+      {state?.conflict && storeId && (
+        <Link href={`/dashboard/admin/master-lists/stores/${storeId}`} target="_blank" rel="noopener noreferrer"
+          className={cn(TAP_MD, 'inline-flex items-center text-sm font-medium text-link underline')}>
+          Open the store in a new tab
+        </Link>
       )}
       <div className="flex gap-3">
         <Button type="submit" disabled={isPending || clientAdding || typeBusy} className={TAP_MD}>

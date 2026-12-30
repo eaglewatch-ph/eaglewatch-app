@@ -46,15 +46,15 @@ export async function snapshotRecertCompliance(now: Date = new Date()): Promise<
   return { day, rows: rows.length }
 }
 
-/** Trend series for ONE scope, ascending by day. Returns [] on query error (the
- *  chart renders its own empty state). */
+/** Trend series for ONE scope, ascending by day. `null` when the read does not
+ *  load; [] only when there are no snapshots. */
 export async function loadComplianceTrend(args: {
   audience?: TrainingAudience
   scope: SnapshotScope
   scopeId?: string | null
   fromDay: string
   toDay: string
-}): Promise<TrendPoint[]> {
+}): Promise<TrendPoint[] | null> {
   const admin = createAdminClient() as any
   let q = admin
     .from('training_recert_compliance_snapshots')
@@ -66,27 +66,28 @@ export async function loadComplianceTrend(args: {
     .order('day', { ascending: true })
   // scope_id is null for global; for client/curriculum it equals the cohort key.
   q = args.scope === 'global' ? q.is('scope_id', null) : q.eq('scope_id', args.scopeId ?? '')
-  const { data, error } = await q
-  if (error) {
-    console.error('[loadComplianceTrend] query failed:', error)
-    return []
+  const { data, error, status } = await q
+  // An error-less status 0 reply is a network failure, not an empty history.
+  if (error || status === 0) {
+    console.error('[loadComplianceTrend] query failed', { code: error?.code })
+    return null
   }
   return toTrendPoints((data ?? []) as any[])
 }
 
 /** Monthly recert-activity throughput (initial/retake/recert) for the bar chart.
  *  Calls the SECURITY DEFINER RPC via the service-role client (execute granted to
- *  service_role only). Works day 1 over existing completed_at timestamps. */
-export async function loadRecertThroughput(args: { fromDay: string; toDay: string }): Promise<ThroughputBarRow[]> {
+ *  service_role only). Works day 1 over existing completed_at timestamps. `null` when the read does not load. */
+export async function loadRecertThroughput(args: { fromDay: string; toDay: string }): Promise<ThroughputBarRow[] | null> {
   const admin = createAdminClient() as any
-  const { data, error } = await admin.rpc('training_recert_throughput_trend', {
+  const { data, error, status } = await admin.rpc('training_recert_throughput_trend', {
     p_from: args.fromDay,
     p_to: args.toDay,
     p_group_by: 'source',
   })
-  if (error) {
-    console.error('[loadRecertThroughput] rpc failed:', error)
-    return []
+  if (error || status === 0) {
+    console.error('[loadRecertThroughput] rpc failed', { code: error?.code })
+    return null
   }
   return shapeThroughputRows((data ?? []) as ThroughputRpcRow[])
 }

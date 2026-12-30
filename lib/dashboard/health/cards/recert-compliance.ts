@@ -27,8 +27,10 @@ export async function computeRecertCompliance(_ctx: {
     loadRecertKpis({ audience: 'guards' }),
     loadComplianceTrend({ audience: 'guards', scope: 'global', fromDay: daysBefore(today, 35), toDay: today }),
   ])
-  const sparkline = trend.slice(-14).map((p) => p.rate)
-  const deltaPts = computeKpiDeltas(trend, 28)?.rateDeltaPts ?? null
+  // A trend that does not load only loses the sparkline and the delta: the headline figures still show.
+  const points = trend ?? []
+  const sparkline = points.slice(-14).map((p) => p.rate)
+  const deltaPts = computeKpiDeltas(points, 28)?.rateDeltaPts ?? null
   return {
     asOfMs: Date.now(),
     rate: kpis.totalGuards === 0 ? null : kpis.rate,

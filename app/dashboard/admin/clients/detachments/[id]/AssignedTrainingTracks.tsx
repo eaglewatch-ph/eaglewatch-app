@@ -3,6 +3,8 @@ import { Suspense } from 'react'
 import Link from 'next/link'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { Skeleton } from '@/components/ui/skeleton'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { getTracksForDetachment } from '@/lib/training/assignment'
 import { loadRecertAnalytics } from '@/lib/training/recert-admin'
 import { RECERT_SLA_TARGET } from '@/lib/training/recert'
@@ -37,12 +39,18 @@ async function TracksBody({ detachmentId }: { detachmentId: string }) {
   const admin: any = createAdminClient()
   const [tracks, analytics] = await Promise.all([
     getTracksForDetachment(admin, detachmentId),
-    loadRecertAnalytics({ detachmentId }),
+    // A failed read loses only the figures, not the tracks or the rest of the detachment page.
+    loadRecertAnalytics({ detachmentId }).catch((error: unknown) => {
+      if (isNextRedirect(error)) throw error
+      console.error('[detachment-training] the compliance figures did not load', { error })
+      return null
+    }),
   ])
-  const { rate, overdue, dueSoon, totalGuards } = analytics.kpis
+  const { rate, overdue, dueSoon, totalGuards } = analytics?.kpis ?? { rate: 0, overdue: 0, dueSoon: 0, totalGuards: 0 }
   const rateTone = rate >= RECERT_SLA_TARGET ? 'text-emerald-700' : rate >= RECERT_SLA_TARGET - 10 ? 'text-amber-700' : 'text-red-700'
   return (
     <>
+      {!analytics && <LoadFailedAlert what="the compliance figures" />}
       {totalGuards > 0 && (
         <div className="mb-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
           <span className={`font-semibold tabular-nums ${rateTone}`}>{rate.toFixed(1)}% compliant</span>

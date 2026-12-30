@@ -34,7 +34,7 @@ let ping: ReturnType<typeof stubPing>
 beforeEach(() => { vi.clearAllMocks(); ping = stubPing() })
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); resetSafeRefresh() })
 
-const conf = (): ShiftConfidence => ({ starts: 20, startShare: 0.9, ends: 0, endShare: null, lastDate: '2026-10-04', endBasis: 'rate', tier: 'strong' })
+const conf = (): ShiftConfidence => ({ starts: 20, startShare: 0.9, ends: 0, endShare: null, lastDate: '2026-10-04', endBasis: 'rate', tier: 'strong', lateShare: 0, weekendStartHour: null })
 
 const SITES = [
   {
@@ -251,7 +251,7 @@ function mk(
   const night = o.night === undefined ? (missing.night ? { start: '21:00', end: '09:00' } : null) : o.night
   const c = (): ShiftConfidence => ({
     starts: o.starts ?? 20, startShare: o.share === undefined ? 0.9 : o.share, ends: 0, endShare: null,
-    lastDate: o.starts === 0 ? null : '2026-10-04', endBasis: 'rate', tier: strength,
+    lastDate: o.starts === 0 ? null : '2026-10-04', endBasis: 'rate', tier: strength, lateShare: null, weekendStartHour: null,
   })
   return {
     detId, store, region: 'Region 3',
@@ -288,7 +288,7 @@ describe('BackfillWindowsDialog — evidence ranking', () => {
     render(<BackfillWindowsDialog dayOnly={false} sites={RANKED} />)
     await open()
     expect(rowOf('strong').textContent).toContain('Strong')
-    expect(rowOf('strong').textContent).toContain('48 sound-offs · 81% start 09:00 · ends start + 12 h (authorized)')
+    expect(rowOf('strong').textContent).toContain('48 sound-offs · 81% fit a 09:00 start · ends start + 12 h (authorized)')
     expect(rowOf('strong').querySelector('time')?.getAttribute('datetime')).toBe('2026-10-04')
     expect(rowOf('some').textContent).toContain('Some')
     expect(rowOf('few').textContent).toContain('Few')

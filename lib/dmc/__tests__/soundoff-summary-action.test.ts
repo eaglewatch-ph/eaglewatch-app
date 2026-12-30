@@ -15,6 +15,8 @@ const h = vi.hoisted(() => ({
   requireSupervisorOrAdmin: vi.fn(),
   getSaActionableDetachmentIds: vi.fn(),
   fromTables: [] as string[],
+  darRows: [] as Row[],
+  darFilters: [] as unknown[][],
 }))
 
 vi.mock('@/lib/supabase/server', () => ({
@@ -23,8 +25,12 @@ vi.mock('@/lib/supabase/server', () => ({
       h.fromTables.push(table)
       let ids: string[] = []
       const q: Record<string, unknown> = {}
-      for (const m of ['select', 'eq', 'is', 'not', 'gte', 'lte', 'order', 'range', 'limit']) q[m] = () => q
-      q.in = (_col: string, v: string[]) => { ids = v; return q }
+      for (const m of ['select', 'is', 'not', 'gte', 'lte', 'order', 'range', 'limit']) q[m] = () => q
+      for (const m of ['eq', 'in']) q[m] = (col: string, v: unknown) => {
+        if (table === 'dar_entries') h.darFilters.push([m, col, v])
+        if (m === 'in') ids = v as string[]
+        return q
+      }
       q.then = (res: (v: { data: unknown[] | null; error: unknown }) => unknown) => {
         if (table === 'detachments') {
           return res({ data: h.detachmentsError ? null : ids.map((i) => h.detachments[i]).filter(Boolean), error: h.detachmentsError })
@@ -35,6 +41,7 @@ vi.mock('@/lib/supabase/server', () => ({
           return res({ data, error: h.soundoffsError })
         }
         if (table === 'detachment_closures') return res({ data: h.closures, error: null })
+        if (table === 'dar_entries') return res({ data: h.darRows, error: null })
         if (table === 'duty_extensions') return res({ data: h.extensions, error: null })
         return res({ data: [], error: null })
       }
@@ -48,7 +55,7 @@ vi.mock('@/lib/dtr-scope', () => ({ getSaActionableDetachmentIds: h.getSaActiona
 const loadWindows = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/coverage-windows', () => ({ loadViewerCoverageWindows: loadWindows }))
 
-import { loadDtrCellSoundoffs, type DtrCellSoundoffsInput } from '@/lib/dmc/soundoff-summary-action'
+import { loadDtrCellDarPost, loadDtrCellSoundoffs, type DtrCellSoundoffsInput } from '@/lib/dmc/soundoff-summary-action'
 
 const DET = '11111111-1111-4111-8111-111111111111'
 const OTHER_DET = '22222222-2222-4222-8222-222222222222'
@@ -77,6 +84,8 @@ let errorSpy: ReturnType<typeof vi.spyOn>
 beforeEach(() => {
   vi.clearAllMocks()
   h.fromTables.length = 0
+  h.darFilters.length = 0
+  h.darRows = [{ post_name_at_submit: null, detachment_posts: { post_name: 'Main Gate' } }]
   h.detachments = { [DET]: detRow(DET), [OTHER_DET]: detRow(OTHER_DET, { duty_ds_end: '16:00' }) }
   h.detachmentsError = null
   h.soundoffs = [soundoff(S1, DET)]
@@ -323,5 +332,48 @@ describe('loadDtrCellSoundoffs — what comes back', () => {
     const r = await loadDtrCellSoundoffs(input())
     expect(r).toEqual({ error: "Couldn't load the sound-off details. Try again." })
     expect(h.fromTables).not.toContain('guard_soundoffs')
+  })
+})
+
+describe('loadDtrCellDarPost — the DAR card post, behind the same gate', () => {
+  const ask = (detachmentId: string) =>
+    loadDtrCellDarPost({ surface: 'reports-sa', detachmentId, workDate: '2026-10-01', guardId: S1 })
+
+  it('returns the post for a site the SA covers', async () => {
+    expect(await ask(DET)).toEqual({ ok: true, data: { post: 'Main Gate', filed: true } })
+  })
+
+  // Failure caught: a post renamed after filing showing its new name on a past day's card.
+  it('shows the post name as filed, and the current name only for a row with no snapshot', async () => {
+    h.darRows = [
+      { post_name_at_submit: 'Main Gate', detachment_posts: { post_name: 'West Gate' } },
+      { post_name_at_submit: null, detachment_posts: { post_name: 'North Post' } },
+    ]
+    expect(await ask(DET)).toEqual({ ok: true, data: { post: 'Main Gate, North Post', filed: true } })
+  })
+
+  // Failure caught: a line row security hides (no rows, no error) read as a filed line with no post.
+  it('tells no readable line apart from a filed line with no post name', async () => {
+    h.darRows = []
+    expect(await ask(DET)).toEqual({ ok: true, data: { post: null, filed: false } })
+    h.darRows = [{ post_name_at_submit: null, detachment_posts: null }]
+    expect(await ask(DET)).toEqual({ ok: true, data: { post: null, filed: true } })
+  })
+
+  // Failure caught: the card listing another guard's, day's or site's post, or an unfiled draft, beside the filed hours.
+  it('reads only this guard, day and site, and only filed rows', async () => {
+    await ask(DET)
+    expect(h.darFilters).toEqual(expect.arrayContaining([
+      ['eq', 'detachment_id', DET],
+      ['eq', 'guard_id', S1],
+      ['eq', 'work_date', '2026-10-01'],
+      ['in', 'draft_or_submitted', ['submitted', 'amended']],
+    ]))
+  })
+
+  // Failure caught: the new action naming another site's post to a caller who cannot open that cell.
+  it('denies a site outside the SA scope without reading the DAR', async () => {
+    expect(await ask(OTHER_DET)).toEqual({ error: expect.stringContaining("don't have access") })
+    expect(h.fromTables).not.toContain('dar_entries')
   })
 })

@@ -130,7 +130,7 @@ function detachmentHref(detId: string): string {
 function evidenceLines(shift: EvShift, ev: StoreEvidence): string[] {
   const s = ev.shifts[shift]
   const lines = [`${s.soundoffs45d} ${shift} sound-off${s.soundoffs45d === 1 ? '' : 's'} in ${EVIDENCE_LOOKBACK_DAYS} days`]
-  if (s.modalStartHour != null) lines.push(`clock-in usually ${hhmm(s.modalStartHour)}`)
+  if (s.modalStartHour != null) lines.push(`start time that fits best: ${hhmm(s.modalStartHour)}`)
   if (s.modalEndHour != null) lines.push(`clock-out usually ${hhmm(s.modalEndHour)}`)
   const rates = ev.authorizedHours[shift]
   if (rates.length > 0) lines.push(`authorized ${rates.map((r) => `${r}h`).join(', ')}`)
@@ -178,9 +178,9 @@ export function suggestDqFix(item: DqItem, ev: StoreEvidence, ctx: SuggestCtx): 
       return removeNightPost()
     case 'idof_no_window': {
       if (shift === 'night' && ctx.dayOnly) return removeNightPost()
-      // No sound-offs: offer no times at all (never the conventional 06:00 / 18:00), as the bulk fill dialog does.
+      // No start with a clock-in time: offer no times at all (never the conventional 06:00 / 18:00), as the bulk fill dialog does.
       const noStarts = ev.shifts[shift].soundoffs45d === 0
-      const window = noStarts ? undefined : suggestWindow(shift, ev)
+      const window = ev.shifts[shift].modalStartHour == null ? undefined : suggestWindow(shift, ev)
       // Exactly one of start/end set: the backfill only fills fully-blank shifts,
       // so fill_window would be a dead end — send the user to fix it by hand.
       const w = ev.window[shift]

@@ -111,9 +111,9 @@ export default function MultipleLoginsSection({
     `/dashboard/admin/human-resources/employees/${employeeId}/edit`
 
   return (
-    // Same scroll-margin + header treatment as UsersSection so the three
-    // sections in the Active tab read as one consistent set.
-    <section id={anchorId} className="scroll-mt-28 md:scroll-mt-20">
+    // Same header treatment as UsersSection so the three sections in the
+    // Active tab read as one consistent set.
+    <section id={anchorId}>
       <TableToolbar
         title="Multiple logins"
         shown={filtered.length}

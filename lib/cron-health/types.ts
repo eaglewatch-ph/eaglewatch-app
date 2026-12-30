@@ -64,9 +64,9 @@ type BaseCron = {
   /** Per-cron snooze: ISO until-timestamp. Blank/absent/past = not snoozed.
    *  While snoozed the watchdog skips FIRES without consuming the episode. */
   snoozeUntilKey: string
-  /** Stamped ONLY when a fire notification was actually attempted (not muted /
-   *  snoozed) — the page's "Last alert" column. last_alert_at, by contrast,
-   *  bumps on clears too. */
+  /** Stamped ONLY when a fire notification or its daily reminder was actually
+   *  attempted (not muted / snoozed) — the page's "Last alert" column.
+   *  last_alert_at, by contrast, bumps on clears too. */
   lastFiredAtKey: string
   /** Optional drill link the page/anomaly show for a `degraded` verdict —
    *  points at where the partial failures are visible (e.g. the email log

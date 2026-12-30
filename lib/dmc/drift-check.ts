@@ -12,6 +12,7 @@
 // like a permanently unverifiable chart.
 import { buildDmcProps } from './render'
 import { buildDriftReport } from './drift'
+import { fromDmcSnapshot } from './snapshot'
 import type { DriftReport, DriftSnapshotRow } from './drift'
 
 export type DmcDriftCheck = {
@@ -32,7 +33,7 @@ export type DriftCheckOutcome =
 export async function runDmcDriftCheck(sb: any, documentId: string): Promise<DriftCheckOutcome> {
   const { data: doc, error: docErr } = await sb
     .from('dmc_documents')
-    .select('detachment_id, period_code, period_type, period_start, period_end, prepared_by_name, reviewed_by_name, signed_at, clients(name)')
+    .select('detachment_id, period_code, period_type, period_start, period_end, prepared_by_name, reviewed_by_name, signed_at, render_props, clients(name)')
     .eq('id', documentId)
     .maybeSingle()
   if (docErr) throw new Error(docErr.message)
@@ -79,10 +80,14 @@ export async function runDmcDriftCheck(sb: any, documentId: string): Promise<Dri
     approvedBy: '',
   })
 
+  // The line items hold no per-date shift; the frozen chart does (older ones saved none).
+  const frozenShifts = new Map(fromDmcSnapshot(doc.render_props)?.guards.map((g) => [g.guardId, g.shiftByDate]))
+  const snapshot = (snapRows as DriftSnapshotRow[]).map((r) => ({ ...r, shift_by_date: frozenShifts.get(r.guard_id) }))
+
   return {
     kind: 'checked',
     check: {
-      report: buildDriftReport(snapRows as DriftSnapshotRow[], aggregate),
+      report: buildDriftReport(snapshot, aggregate),
       snapshotAt: (snapRows as Array<{ created_at: string | null }>)[0]?.created_at ?? null,
       signedAt: doc.signed_at ?? null,
     },

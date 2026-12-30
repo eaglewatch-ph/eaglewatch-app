@@ -1,6 +1,6 @@
 // #2208: the escalation pass stamps escalated_at on the original alert rows only AFTER the escalation was actually delivered.
 // notifyAdmins swallows a failed admin_notifications insert, so its result is checked; an undelivered one retries next hour.
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 vi.mock('server-only', () => ({}))
 const readCronHealth = vi.fn()
@@ -8,7 +8,8 @@ vi.mock('./read', () => ({ readCronHealth: (...a: unknown[]) => readCronHealth(.
 // Mutable: empty for the escalation tests below, holds one job in the episode-hold tests.
 const MONITORED = vi.hoisted((): unknown[] => [])
 vi.mock('./registry', () => ({ MONITORED_CRONS: MONITORED }))
-vi.mock('./settings', () => ({ parseEscalationHours: () => 24, ESCALATION_HOURS_KEY: 'k', isSnoozedUntil: () => false }))
+const snooze = vi.hoisted(() => ({ on: false }))
+vi.mock('./settings', () => ({ parseEscalationHours: () => 24, ESCALATION_HOURS_KEY: 'k', isSnoozedUntil: () => snooze.on }))
 vi.mock('./escalation', async (orig) => ({
   ...(await orig<typeof import('./escalation')>()),
   planEscalations: () => [{ job: 'job1', ageHours: 30, rowIds: ['n1'], oldestCreatedAt: '2026-10-01T00:00:00Z' }],
@@ -31,7 +32,7 @@ const sb = {
         then: (res: (v: unknown) => unknown) => res({ data: [{ id: 'n1', created_at: '2026-10-01T00:00:00Z', payload: {} }], error: updating ? stampError : null }),
         update: (...a: unknown[]) => { stamp(...a); updating = true; return q },
       }
-      for (const m of ['select', 'eq', 'lt', 'order', 'limit']) q[m] = () => q
+      for (const m of ['select', 'eq', 'is', 'lt', 'order', 'limit']) q[m] = () => q
       return q
     }
     const q: Record<string, unknown> = { maybeSingle: async () => ({ data: { value: '24' } }), upsert: async () => ({ error: null }) }
@@ -128,13 +129,14 @@ describe('runCronHealthWatchdog: an unreadable cause holds the episode (#82)', (
     snoozeUntilKey: 'k.snooze', lastAlertAtKey: 'k.lastAlertAt', lastFiredAtKey: 'k.lastFiredAt', firstSeenAtKey: 'k.firstSeen',
   }
   const report = (over: Record<string, unknown>) => ({
-    cron, verdict: 'ok', consecutiveFailures: 0, failStreak: 3, lastError: null, detail: '', partialFailure: null, causeUnreadable: false, ...over,
+    cron, verdict: 'ok', consecutiveFailures: 0, failStreak: 3, lastError: null, detail: '', partialFailure: null, causeUnreadable: false, staleHours: 30, ...over,
   })
   const stuck = report({ verdict: 'failing', partialFailure: { errors: 1, firstSqlstate: 'P0001' } })
   const unreadable = report({ verdict: 'ok', causeUnreadable: true })
 
   // An in-memory app_settings so the episode state really persists between passes.
   const store = new Map<string, string>()
+  let upsertError: { code: string } | null = null
   const statefulSb = {
     rpc: (...a: unknown[]) => rpc(...a),
     from: (t: string) => {
@@ -148,6 +150,8 @@ describe('runCronHealthWatchdog: an unreadable cause holds the episode (#82)', (
         maybeSingle: async () => ({ data: eqKey && store.has(eqKey) ? { value: store.get(eqKey) } : null }),
         then: (res: (v: unknown) => unknown) => res({ data: keys.filter((k) => store.has(k)).map((k) => ({ key: k, value: store.get(k) })), error: null }),
         upsert: async (rows: { key: string; value: string } | { key: string; value: string }[]) => {
+          // first_seen_at is seeded with ignoreDuplicates; only the watchdog's own stamps are made to fail.
+          if (upsertError && JSON.stringify(rows).includes('k.lastAlertAt')) return { error: upsertError }
           for (const r of Array.isArray(rows) ? rows : [rows]) store.set(r.key, r.value)
           return { error: null }
         },
@@ -157,7 +161,7 @@ describe('runCronHealthWatchdog: an unreadable cause holds the episode (#82)', (
   } as never
   const alertCalls = (kind: string) => notifyAdmins.mock.calls.filter((c) => (c[0] as { type: string }).type === kind).map((c) => c[0] as { title: string })
 
-  beforeEach(() => { store.clear(); MONITORED.length = 0; MONITORED.push(cron) })
+  beforeEach(() => { store.clear(); upsertError = null; snooze.on = false; MONITORED.length = 0; MONITORED.push(cron) })
 
   it('fire, then an unreadable read, then a readable stuck read: one alert, no false "recovered", no second fire', async () => {
     readCronHealth.mockResolvedValueOnce([stuck])
@@ -188,5 +192,87 @@ describe('runCronHealthWatchdog: an unreadable cause holds the episode (#82)', (
     readCronHealth.mockResolvedValueOnce([report({ verdict: 'ok' })])
     expect(await runCronHealthWatchdog(statefulSb)).toMatchObject({ fired: 0, cleared: 1 })
     expect(store.get('k.state')).toBe('ok')
+  })
+
+  // Issue #558: a job that kept failing sent nothing after day one.
+  describe('daily reminder of an open episode', () => {
+    const HOUR = 3600_000
+    const T0 = Date.parse('2026-10-01T17:00:00Z')
+    const iso = (ms: number) => new Date(ms).toISOString()
+    const failing = (lastRunMs: number) => report({ verdict: 'failing', consecutiveFailures: 3, lastCronAt: iso(lastRunMs) })
+    const passAt = (ms: number, r: unknown) => {
+      vi.setSystemTime(ms)
+      readCronHealth.mockResolvedValueOnce([r])
+      return runCronHealthWatchdog(statefulSb)
+    }
+    /** An episode already open, last alerted two days before T0. */
+    const openEpisode = (state: string) => {
+      store.set('k.state', state)
+      store.set('k.lastAlertAt', iso(T0 - 48 * HOUR))
+    }
+
+    beforeEach(() => { vi.useFakeTimers() })
+    afterEach(() => { vi.useRealTimers() })
+
+    it('one alert, silence for the next hours, one reminder a day later (same clock hour), none an hour after it', async () => {
+      await passAt(T0, failing(T0 - HOUR))
+      expect(await passAt(T0 + HOUR, failing(T0 - HOUR))).toMatchObject({ fired: 0, reminded: 0 })
+      expect(await passAt(T0 + 23 * HOUR, failing(T0 + 22 * HOUR))).toMatchObject({ reminded: 0 })
+      // the hourly pass can arrive a little under 24 h after the last one
+      expect(await passAt(T0 + 24 * HOUR - 60_000, failing(T0 + 23 * HOUR))).toMatchObject({ fired: 0, reminded: 1 })
+      expect(await passAt(T0 + 25 * HOUR, failing(T0 + 24.5 * HOUR))).toMatchObject({ reminded: 0 })
+
+      const sent = alertCalls('cron.health_alert') as unknown as { title: string; body: string; payload: Record<string, unknown>; episode: { lastAlertAt: string } }[]
+      expect(sent).toHaveLength(2)
+      expect(sent[1].title).toBe(`Still not fixed: ${sent[0].title}`)
+      expect(sent[1].body.startsWith(sent[0].body)).toBe(true)
+      expect(sent[1].payload).toMatchObject({ job: 'job1', reminder: true })
+      // the queued email copy stays wanted only when its stamp matches the persisted one
+      expect(sent[1].episode.lastAlertAt).toBe(store.get('k.lastAlertAt'))
+      expect(store.get('k.lastFiredAt')).toBe(store.get('k.lastAlertAt'))
+    })
+
+    it('a muted job is not reminded', async () => {
+      openEpisode('failing')
+      store.set('k.enabled', 'false')
+      expect(await passAt(T0, failing(T0 - HOUR))).toMatchObject({ reminded: 0 })
+      expect(alertCalls('cron.health_alert')).toHaveLength(0)
+    })
+
+    it('a snoozed job is not reminded', async () => {
+      openEpisode('failing')
+      snooze.on = true
+      expect(await passAt(T0, failing(T0 - HOUR))).toMatchObject({ reminded: 0 })
+      expect(alertCalls('cron.health_alert')).toHaveLength(0)
+    })
+
+    it('an episode only held because its cause is unreadable is not reminded', async () => {
+      openEpisode('failing')
+      expect(await passAt(T0, unreadable)).toMatchObject({ reminded: 0 })
+      expect(alertCalls('cron.health_alert')).toHaveLength(0)
+    })
+
+    it('a failing job that has not run since the last alert is not reminded; a stalled one is', async () => {
+      openEpisode('failing')
+      // a weekly job (8-day window) waiting for its next run
+      const waiting = report({ verdict: 'failing', consecutiveFailures: 3, lastCronAt: iso(T0 - 72 * HOUR), staleHours: 192 })
+      expect(await passAt(T0, waiting)).toMatchObject({ reminded: 0 })
+      openEpisode('stale')
+      expect(await passAt(T0, report({ verdict: 'stale', lastCronAt: iso(T0 - 72 * HOUR) }))).toMatchObject({ reminded: 1 })
+    })
+
+    // `failing` outranks `stale`, so a dead job never changes verdict: its silence past its own window must still remind.
+    it('a failing job that has stopped running (last run older than its stale window) is reminded', async () => {
+      openEpisode('failing')
+      expect(await passAt(T0, failing(T0 - 72 * HOUR))).toMatchObject({ reminded: 1 })
+    })
+
+    it('the stamp cannot be written: nothing is sent (no hourly resend) and the job is reported', async () => {
+      openEpisode('failing')
+      upsertError = { code: '42501' }
+      vi.spyOn(console, 'error').mockImplementationOnce(() => {})
+      expect(await passAt(T0, failing(T0 - HOUR))).toMatchObject({ reminded: 0, errors: ['job1'] })
+      expect(alertCalls('cron.health_alert')).toHaveLength(0)
+    })
   })
 })

@@ -6,7 +6,7 @@
 // rows only. IDOFs carry hours only, no clock times,
 // so derived rows have window: null — times are never invented.
 import type { IdofEntry } from '@/types/master-lists'
-import { isSavedCountStandIn, shiftHasPost } from '@/app/dashboard/admin/master-lists/stores/duty-utils'
+import { idofRatesForShift, shiftHasPost } from '@/app/dashboard/admin/master-lists/stores/duty-utils'
 
 export type IdofShiftKey = 'day' | 'night'
 
@@ -23,28 +23,15 @@ export interface IdofShiftRow {
   basis: 'idof'
 }
 
-/** Distinct authorized IDOF hours_per_day rates contributing to a shift today.
- *  (Relocated verbatim from manpower-rollup.ts, where it was private — it is
- *  shared by the rollup drift check and the IDOF-basis derivation.) */
+/** Distinct authorized IDOF hours_per_day rates contributing to a shift on `refDate`
+ *  (idofRatesForShift, the one rule: cancelled rates are netted out). */
 export function distinctIdofHours(idofs: IdofEntry[], shift: IdofShiftKey, refDate: string): number[] {
-  const dsKeys = ['sun_ds_count', 'mon_ds_count', 'tue_ds_count', 'wed_ds_count', 'thu_ds_count', 'fri_ds_count', 'sat_ds_count']
-  const nsKeys = ['sun_ns_count', 'mon_ns_count', 'tue_ns_count', 'wed_ns_count', 'thu_ns_count', 'fri_ns_count', 'sat_ns_count']
-  const keys = shift === 'day' ? dsKeys : nsKeys
-  const set = new Set<number>()
-  for (const e of idofs) {
-    if (isSavedCountStandIn(e)) continue // count-only stand-in: no hours of its own (would read as a fake 12h rate)
-    if (e.request_type !== 'increase' || e.post_type !== 'permanent') continue
-    if (e.start_date && refDate < e.start_date) continue
-    if (e.end_date && refDate > e.end_date) continue
-    const r = e as unknown as Record<string, number | null>
-    if (keys.some((k) => Number(r[k] ?? 0) > 0)) set.add(Number(e.hours_per_day) || 12)
-  }
-  return [...set].sort((a, b) => a - b)
+  return idofRatesForShift(idofs, shift === 'day' ? 'ds' : 'ns', refDate)
 }
 
 /** Derive per-shift rows for a detachment with NO explicit duty windows.
  *  shiftHasPost nets increase−decrease across the whole week (incl. temporary
- *  posts); hours come from the permanent-increase rates. */
+ *  posts); hours come from the live permanent rates. */
 export function deriveIdofShiftRows(
   det: { id: string; name: string; city: string | null },
   region: string,
@@ -63,9 +50,9 @@ export function deriveIdofShiftRows(
       city: det.city,
       region,
       shift,
-      // lowest distinct permanent rate; 12 only when a live post has no
-      // permanent-increase rate at all (temporary-only) — mirrors the
-      // `|| 12` default inside distinctIdofHours.
+      // lowest live permanent rate; 12 only when a live post has no
+      // permanent rate at all (temporary-only) — mirrors the
+      // `|| 12` default of idofRatesForShift.
       hours: rates[0] ?? 12,
       window: null,
       basis: 'idof',

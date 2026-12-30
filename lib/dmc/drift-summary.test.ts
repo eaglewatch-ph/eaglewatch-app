@@ -8,7 +8,7 @@ const NOW = '2026-08-28T20:20:00.000Z'
 function report(over: Partial<DriftReport> = {}): DriftReport {
   return {
     inSync: true, changedGuardDays: 0, addedGuards: [], removedGuards: [],
-    hasDrift: false, snapshotTotal: 100, currentTotal: 100, totalDelta: 0, rows: [],
+    hasDrift: false, snapshotTotal: 100, currentTotal: 100, totalDelta: 0, shiftsCompared: true, rows: [],
     ...over,
   }
 }

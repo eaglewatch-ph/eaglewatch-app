@@ -23,8 +23,6 @@ export type DeviationComputation = {
   periodEnd: string
   /** The last finished day the figures cover (periodEnd or yesterday, whichever is earlier); null = no day has finished. */
   countedThrough: string | null
-  /** Listed stores with a shift of a counted day that has not finished yet, so it is not counted. */
-  shiftsStillOpen: number
   /** Closed stores whose IDOF authorizes hours on a counted day they were not served; those hours are left out. */
   closedStoresWithIdofHours: { id: string; name: string }[]
   allDetachments: { id: string; name: string }[]
@@ -137,12 +135,11 @@ export async function computeDeviationBlocks(
   const blocks: DetDevBlock[] = []
   const closedStoresWithIdofHours: { id: string; name: string }[] = []
   const datesWithDow = countedDates(periodStart, through)
-  let shiftsStillOpen = 0
   for (const tDetId of detIds) {
     const det = detMap.get(tDetId)
     if (!det) continue
     const ofStore = <T extends { detachment_id?: unknown }>(rows: T[]) => rows.filter((r) => r.detachment_id === tDetId)
-    const { hasUnservedAuth, hasOpenShift, ...hours } = storeShiftHours(
+    const { hasUnservedAuth, ...hours } = storeShiftHours(
       ofStore(idofRows), ofStore(tempIdofRows), datesWithDow, (date) => isServedOn(det, date, closures),
       (date, shift) => shiftFinished(det, date, shift, now), shiftCells.get(tDetId) ?? [],
     )
@@ -150,14 +147,13 @@ export async function computeDeviationBlocks(
       if (hasUnservedAuth) closedStoresWithIdofHours.push({ id: det.id, name: det.name })
       // A closed store with nothing authorized and nothing worked in the counted days, and no shift still to count,
       // is not listed at all.
-      if (!hasAuthorization(hours) && !hours.dsActualHrs && !hours.nsActualHrs && !hasOpenShift) continue
+      if (!hasAuthorization(hours) && !hours.dsActualHrs && !hours.nsActualHrs && !hours.dsPending && !hours.nsPending) continue
     }
-    if (hasOpenShift) shiftsStillOpen++
     blocks.push({
       id: det.id, name: det.name, ...hours,
       ...dcHeadingFor(saBuckets.get(det.id) ?? UNASSIGNED, dcByDet.get(det.id), dcNameById),
     })
   }
 
-  return { blocks, periods, periodStart, periodEnd, countedThrough: through, shiftsStillOpen, closedStoresWithIdofHours, allDetachments, saBucketsError }
+  return { blocks, periods, periodStart, periodEnd, countedThrough: through, closedStoresWithIdofHours, allDetachments, saBucketsError }
 }

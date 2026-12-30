@@ -321,6 +321,40 @@ describe('personalNotifHref / renderPersonalNotif — seven_day.* notices', () =
     expect(renderPersonalNotif('seven_day.voided', { guard_name: 'Sample, Guard', was: 'rejected' }, NO_JOINS).body).toContain('was rejected')
     expect(renderPersonalNotif('seven_day.voided', { guard_name: 'Sample, Guard', was: 'pending_sa' }, NO_JOINS).body).toContain('was decided')
   })
+  // failure caught: one notice about several guards reading as the first guard alone, or opening that guard's case instead of the approvals page filtered to their SA
+  it('a waiting notice about several guards names the submitter and guards and opens the approvals page, filtered to the SA when there is one', () => {
+    const SA = '99999999-9999-4999-8999-999999999999'
+    const guards = [{ name: 'Sample, Guard A' }, { name: 'Sample, Guard B' }, { name: 'Sample, Guard C' }]
+    const p = { client_kind: 'mcdonalds', duty_id: DUTY, guard_name: 'Sample, Guard A', day_count: 4, guard_count: 3, guards, submitted_by_name: 'Sample, SA', sa_id: SA }
+    expect(renderPersonalNotif('seven_day.submitted', p, NO_JOINS)).toEqual({
+      title: '3 guards waiting for 7th-day duty approval',
+      body: 'Sent by Sample, SA. Guards: Sample, Guard A; Sample, Guard B; and 1 more. 4 days in all.',
+    })
+    expect(renderPersonalNotif('seven_day.resubmitted', { ...p, guard_count: 2, guards: guards.slice(0, 2), submitted_by_name: null, day_count: 2 }, NO_JOINS)).toEqual({
+      title: 'Returned 7th-day duty reasons sent again for 2 guards',
+      body: 'Guards: Sample, Guard A; Sample, Guard B. 2 days in all.',
+    })
+    const approvals = '/dashboard/reports/securityassistant/seven-day-approvals'
+    expect(personalNotifHref('seven_day.submitted', p, null, null, true)).toBe(`${approvals}?sa=${SA}`)
+    expect(personalNotifHref('seven_day.resubmitted', { ...p, sa_id: null }, null, null, true)).toBe(approvals)
+    expect(personalNotifHref('seven_day.submitted', { ...p, sa_id: '../x' }, null, null, true)).toBe(approvals)
+  })
+  // failure caught: one guard with two waiting streaks opening only the first case, or the title counting that guard as several reasons or "1 guards"
+  it('one guard with two waiting cases reads as one guard and opens the approvals page', () => {
+    const p = { client_kind: 'mcdonalds', duty_id: DUTY, guard_name: 'Sample, Guard', day_count: 3, guard_count: 1, case_count: 2, guards: [{ name: 'Sample, Guard' }], sa_id: null }
+    const body = 'Guard: Sample, Guard. 3 days in all.'
+    expect(renderPersonalNotif('seven_day.submitted', p, NO_JOINS)).toEqual({ title: '1 guard waiting for 7th-day duty approval', body })
+    expect(renderPersonalNotif('seven_day.resubmitted', p, NO_JOINS)).toEqual({ title: 'Returned 7th-day duty reasons sent again for 1 guard', body })
+    expect(personalNotifHref('seven_day.submitted', p, null, null, true)).toBe('/dashboard/reports/securityassistant/seven-day-approvals')
+  })
+  // failure caught: a one-case notice, or one stored before the payload counted guards, losing its own words and case link
+  it('a waiting notice about one case, or without a guard count, still reads and opens as its case', () => {
+    const p = { client_kind: 'mcdonalds', duty_id: DUTY, guard_name: 'Sample, Guard', day_count: 1 }
+    for (const payload of [p, { ...p, guard_count: 1, case_count: 1, sa_id: '99999999-9999-4999-8999-999999999999' }, { ...p, guard_count: 1 }]) {
+      expect(renderPersonalNotif('seven_day.submitted', payload, NO_JOINS)).toEqual({ title: '7th-day duty reason waiting for approval', body: 'Sample, Guard: 1 day waiting for an approver.' })
+      expect(personalNotifHref('seven_day.submitted', payload, null, null, true)).toBe(`/dashboard/reports/securityassistant/mcdonalds/seven-day-duty?case=${DUTY}`)
+    }
+  })
   // failure caught: a stored id or client put into the URL unchecked
   it('a malformed id or client never reaches the URL', () => {
     expect(personalNotifHref('seven_day.approved', { client_kind: 'mcdonalds', duty_id: '../x' }, null, null, false)).toBe('/dashboard/reports/securityassistant/mcdonalds/seven-day-duty')

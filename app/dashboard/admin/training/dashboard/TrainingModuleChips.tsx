@@ -62,6 +62,8 @@ type Props = {
     /** Guards currently matching the filters — unique count, for the label. */
     guardCount: number
     run: () => Promise<{ ok: true; data: BulkNudgeResult } | { ok: false; error: string }>
+    /** Names the pick the run covers, see BulkNudgeButton. */
+    scopeKey?: string
   }
 }
 
@@ -113,7 +115,7 @@ export default function TrainingModuleChips({
                 module beats track when both are active (the parent computes the
                 covered guard set from the SAME filtered rows the table shows). */}
             {bulkNudge && bulkNudge.guardCount > 0 && (
-              <BulkNudgeButton guardCount={bulkNudge.guardCount} run={bulkNudge.run} />
+              <BulkNudgeButton guardCount={bulkNudge.guardCount} run={bulkNudge.run} scopeKey={bulkNudge.scopeKey} />
             )}
             {activeModuleId && (
               <button

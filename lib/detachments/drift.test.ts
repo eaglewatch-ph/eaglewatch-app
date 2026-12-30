@@ -136,3 +136,21 @@ describe('driftingIdsForRows', () => {
     expect(result).toEqual([])
   })
 })
+
+// #544: the column must be fed the cancellations, or a cancelled rate keeps a correct store on the mismatch list.
+describe('loadDetachmentDrift reads cancelled guard orders', () => {
+  it('does not flag a 10h window whose old 12h order was cancelled', async () => {
+    const rows = [
+      idof('a', 12), { ...idof('a', 12), id: 'cut', request_type: 'decrease' }, idof('a', 10),
+    ] as IdofEntry[]
+    const filters: [string, unknown][] = []
+    const chain: Record<string, unknown> = {}
+    chain.eq = (col: string, value: unknown) => { filters.push([col, value]); return chain }
+    chain.or = async () => ({
+      data: rows.filter((r) => filters.every(([col, value]) => (r as unknown as Record<string, unknown>)[col] === value)),
+      error: null,
+    })
+    chain.from = chain.select = chain.in = chain.lte = () => chain
+    expect(await driftingIdsForRows(chain, [det('a', 10)], TODAY)).toEqual([])
+  })
+})

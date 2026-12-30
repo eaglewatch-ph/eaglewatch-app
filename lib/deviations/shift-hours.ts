@@ -72,8 +72,9 @@ export type StoreShiftHours = {
   nsGap: ShiftGap
   /** The IDOF authorizes hours on a counted date the store was not served; they are left out. */
   hasUnservedAuth: boolean
-  /** A shift with authorized or worked hours is not counted yet (it has not finished). */
-  hasOpenShift: boolean
+  /** A day / night shift with authorized or worked hours is not counted yet (it has not finished). */
+  dsPending: boolean
+  nsPending: boolean
 }
 
 /** The last finished day of the period: its end or yesterday, whichever is earlier. null = nothing has finished yet. */
@@ -116,7 +117,7 @@ export function storeShiftHours(
   const totals = () => ({ auth: 0, temp: 0, actual: 0, gap: { noRecordHrs: 0, shortHrs: 0, noEndReportHrs: 0, extraHrs: 0 } })
   const shifts = [totals(), totals()] as const // [DS, NS]
   let hasUnservedAuth = false
-  let hasOpenShift = false
+  const pending: [boolean, boolean] = [false, false] // [DS, NS]
 
   for (const day of dates) {
     const served = isServed(day.date)
@@ -132,7 +133,7 @@ export function storeShiftHours(
       let billed = Math.max(0, perm[i])
       let eff = Math.max(0, perm[i] + temp[i])
       if (!isCounted(day.date, shift)) {
-        if ((served && (billed > 0 || eff > 0)) || (cell && (cell.hrs > 0 || cell.open))) hasOpenShift = true
+        if ((served && (billed > 0 || eff > 0)) || (cell && (cell.hrs > 0 || cell.open))) pending[i] = true
         continue
       }
       if (!served) {
@@ -168,6 +169,7 @@ export function storeShiftHours(
     dsGap: ds.gap,
     nsGap: ns.gap,
     hasUnservedAuth,
-    hasOpenShift,
+    dsPending: pending[0],
+    nsPending: pending[1],
   }
 }

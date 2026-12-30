@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { deriveDeviationFlag, effectiveAuthHrs, hasAuthorization } from './home-summary'
+import { deriveDeviationFlag, effectiveAuthHrs, hasAuthorization, pendingShiftNotice } from './home-summary'
 
 describe('deriveDeviationFlag', () => {
   it('no blocks → no deviation', () => {
@@ -79,5 +79,22 @@ describe('hasAuthorization', () => {
     const b = { ...zero, dsTempHrs: 24 }
     expect(hasAuthorization(b, false, true)).toBe(false)
     expect(hasAuthorization(b, true, false)).toBe(true)
+  })
+})
+
+describe('pendingShiftNotice', () => {
+  const day = { dsPending: true }
+  const night = { nsPending: true }
+  const both = { dsPending: true, nsPending: true }
+
+  // Catches the notice calling a waiting day shift "last night's", or counting a shift the filter hides.
+  it.each([
+    ['nothing waiting', [{}], true, true, null],
+    ['night only', [night, night, {}], true, true, "Last night's shift at 2 stores is not counted yet: it is added 2 hours after the shift ends."],
+    ['day only', [day], true, true, "Yesterday's day shift at 1 store is not counted yet: it is added 2 hours after the shift ends."],
+    ['both', [both, night], true, true, "Yesterday's day shift at 1 store and last night's shift at 2 stores are not counted yet: each is added 2 hours after it ends."],
+    ['night hidden', [both, night], true, false, "Yesterday's day shift at 1 store is not counted yet: it is added 2 hours after the shift ends."],
+  ] as const)('%s', (_name, blocks, showDS, showNS, expected) => {
+    expect(pendingShiftNotice(blocks, showDS, showNS)).toBe(expected)
   })
 })

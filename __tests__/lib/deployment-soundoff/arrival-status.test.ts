@@ -132,3 +132,25 @@ describe('deriveArrivalState', () => {
     expect(s.state).toBe('confirmed'); expect(s.late).toBe(true)
   })
 })
+
+// Failure caught: a site that started filing weeks later making every earlier deployment read ~1,500 hours late.
+describe('deriveArrivalState — a passive signal long after the due time', () => {
+  // Due 2026-06-10 06:00 PHT = 2026-06-09T22:00:00Z.
+  const at = (signals: Parameters<typeof deriveArrivalState>[0]['signals']) => deriveArrivalState({
+    effectiveDate: '2026-06-10', shift: 'DS', shiftTimes: SHIFT_TIMES, acknowledgedAt: ACK_EARLY, signals, now: '2026-09-01T00:00:00Z',
+  })
+
+  it('a first DAR entry 60 days later is not an arrival time: confirmed, not late, unrecorded', () => {
+    expect(at({ darTimeIn: '2026-08-08T22:00:00Z' }))
+      .toMatchObject({ state: 'confirmed', late: false, minutesLate: null, arrivalUnrecorded: true })
+  })
+
+  it('a DAR entry 3 h after the due time is still 180 minutes late', () => {
+    expect(at({ darTimeIn: '2026-06-10T01:00:00Z' })).toMatchObject({ late: true, minutesLate: 180, arrivalUnrecorded: false })
+  })
+
+  it('an explicit sound-off 3 days late is still late', () => {
+    expect(at({ explicit: { soundedOffAt: '2026-06-12T22:00:00Z', method: 'relayed' } }))
+      .toMatchObject({ late: true, minutesLate: 4320, arrivalUnrecorded: false })
+  })
+})

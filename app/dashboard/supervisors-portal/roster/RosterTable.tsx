@@ -4,7 +4,8 @@ import { useState, useTransition, useEffect, useMemo, useRef, useCallback } from
 import {
   submit3rdDayUpdate, list3rdDayLogs, delete3rdDayLog,
 } from './actions'
-import ManpowerMatrix, { type ManpowerMatrixData } from './ManpowerMatrix'
+import type { ManpowerMatrixData } from './ManpowerMatrix'
+import ManpowerSummaryStrip from './ManpowerSummaryStrip'
 import type { GuardRow } from './types'
 import {
   STATUS_TO_LEAVE_TYPE,
@@ -452,7 +453,7 @@ export default function RosterTable({
           />
         )}
 
-        <ManpowerMatrix matrix={matrix} detachmentId={detachmentId} reportDate={reportDate} combinedMode={combinedMode} incomingApplies />
+        <ManpowerSummaryStrip matrix={matrix} detachmentId={detachmentId} reportDate={reportDate} combinedMode={combinedMode} />
 
         {message && (
           <div className="rounded-md bg-blue-50 border border-blue-200 text-blue-800 text-sm px-4 py-2">

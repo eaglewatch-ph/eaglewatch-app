@@ -2,6 +2,7 @@
 'use client'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
+import { useEffect, useState } from 'react'
 import { Download } from 'lucide-react'
 import ResponsiveTable, { type RTColumn } from '@/components/cards/responsive-table'
 import { PhtDate } from '@/components/datetime/PhtDate'
@@ -23,10 +24,17 @@ const PER_PAGE = 25
 const EXPORT_BASE = '/dashboard/admin/human-resources/experience/export'
 const profileHref = (id: string) => `/dashboard/admin/human-resources/employees/${id}`
 
-function usePager(pageKey: string) {
+type PageKey = 'gained_page' | 'lost_page'
+/** A page turn made with a table's own pager, and the query it wrote. */
+type Turn = { key: PageKey; at: string }
+
+function usePager(pageKey: PageKey, onTurn: (turn: Turn) => void) {
   const { writeParams } = useUrlParams()
   // `writeParams` replaces with no scroll: the table's own `page` prop takes the reader back to the top of THAT list.
-  return (page: number) => writeParams(sp => sp.set(pageKey, String(page)))
+  return (page: number) => writeParams(sp => {
+    sp.set(pageKey, String(page))
+    onTurn({ key: pageKey, at: sp.toString() })
+  })
 }
 
 /**
@@ -166,9 +174,9 @@ function FilterChip({ label, clearHref, param }: {
   // latest ones instead; modifier clicks never reach `onNavigate`, so open-in-new-tab still follows the href.
   function clearFromLatest(e: { preventDefault: () => void }) {
     e.preventDefault()
+    // `gained_page` stays: a Lost filter does not change the Gained rows.
     writeParams(sp => {
       sp.delete(param)
-      sp.delete('gained_page')
       sp.delete('lost_page')
     }, { push: true })
   }
@@ -214,8 +222,17 @@ export function ExperienceTables({
   lostSubReasonLabel: string | null
   clearSubReasonHref: string
 }) {
-  const setGainedPage = usePager('gained_page')
-  const setLostPage = usePager('lost_page')
+  const query = useSearchParams()?.toString() ?? ''
+  /** Only the last pager turn may move the window; Back/Forward forgets it. */
+  const [turned, setTurned] = useState<Turn | null>(null)
+  useEffect(() => {
+    const forget = () => setTurned(null)
+    window.addEventListener('popstate', forget)
+    return () => window.removeEventListener('popstate', forget)
+  }, [])
+  const holdScreen = (key: PageKey) => !(turned?.key === key && turned.at === query)
+  const setGainedPage = usePager('gained_page', setTurned)
+  const setLostPage = usePager('lost_page', setTurned)
   const gainedView = pageOf(gained, gainedPage)
   const lostView = pageOf(lost, lostPage)
   // Names the active drill-downs rather than the generic "no guards lost" —
@@ -225,7 +242,7 @@ export function ExperienceTables({
   return (
     <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
       <Panel className="min-w-0" title={`Gained (${gained.length})`} actions={<ExportLink type="gained" label="Export gained" />}>
-        <ResponsiveTable columns={gainedColumns} rows={gainedView.slice} page={gainedView.page} rowKey={(r) => r.id} cardVariant="list" tableMinWidth="900px"
+        <ResponsiveTable columns={gainedColumns} rows={gainedView.slice} page={gainedView.page} holdScreen={holdScreen('gained_page')} rowKey={(r) => r.id} cardVariant="list" tableMinWidth="900px"
           emptyState={<EmptyState kind="nothing-yet" message="No guards gained in this window." />} />
         <PagerFooter page={gainedView.page} pages={gainedView.pages} total={gained.length} onPage={setGainedPage} />
       </Panel>
@@ -241,7 +258,7 @@ export function ExperienceTables({
         </>}
         actions={<ExportLink type="lost" label="Export lost" />}
       >
-        <ResponsiveTable columns={lostColumns} rows={lostView.slice} page={lostView.page} rowKey={(r) => r.id} cardVariant="list" tableMinWidth="1100px"
+        <ResponsiveTable columns={lostColumns} rows={lostView.slice} page={lostView.page} holdScreen={holdScreen('lost_page')} rowKey={(r) => r.id} cardVariant="list" tableMinWidth="1100px"
           emptyState={<EmptyState kind="nothing-yet" message={lostFilters.length
             ? `No exits in this window match ${lostFilters.join(' + ')}.`
             : 'No guards lost in this window.'} />} />

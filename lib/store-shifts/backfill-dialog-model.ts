@@ -6,7 +6,7 @@
 // output the dialog sends, so the confirm copy can never disagree with the write.
 
 import { hoursBetween, dutyWindowError } from '@/app/dashboard/admin/master-lists/stores/duty-utils'
-import { EVIDENCE_LOOKBACK_DAYS } from './dq-evidence'
+import { EVIDENCE_LOOKBACK_DAYS, hhmm } from './dq-evidence'
 import {
   TIER_ORDER, MIN_SHARE, SOME_MIN_STARTS, isPreticked,
   type ShiftConfidence,
@@ -89,20 +89,42 @@ export function matchesChip(s: ModelSite, chip: Chip): boolean {
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many)
 
+/** What the suggested start alone would hide. Shared by the To fix row and the fill dialog. */
+export function startNotes(c: ShiftConfidence): string[] {
+  const latePct = Math.round((c.lateShare ?? 0) * 100)
+  return [
+    ...(latePct >= 1 ? [`would mark ${latePct}% of recent starts late`] : []),
+    ...(c.weekendStartHour != null ? [`weekends usually start ${hhmm(c.weekendStartHour)}`] : []),
+  ]
+}
+
 /** One shift's evidence sentence. No date — the row renders `<PhtDate ymd={c.lastDate} />` beside it. */
 export function evidenceText(
+  c: ShiftConfidence,
+  shift: 'day' | 'night',
+  window: { start: string; end: string } | null,
+): string {
+  return [timesText(c, shift, window), ...startNotes(c)].join(' · ')
+}
+
+function timesText(
   c: ShiftConfidence,
   _shift: 'day' | 'night',
   window: { start: string; end: string } | null,
 ): string {
   if (c.starts === 0) return `No sound-offs in ${EVIDENCE_LOOKBACK_DAYS} days — enter hours`
-  const start = window?.start ?? ''
   const count = `${c.starts} ${plural(c.starts, 'sound-off', 'sound-offs')}`
-  if (c.starts < SOME_MIN_STARTS) return `${count} · start ${start}`
+  // No window despite sound-offs: they are all SA-entered date stamps, so there is no time to suggest.
+  if (!window) return `${count} without a sign-in time — enter hours`
+  const { start } = window
+  if ((c.timedStarts ?? c.starts) < SOME_MIN_STARTS) {
+    const timed = c.timedStarts == null ? '' : ` · ${c.timedStarts} ${plural(c.timedStarts, 'sign-in time', 'sign-in times')}`
+    return `${count}${timed} · start ${start}`
+  }
   const pct = Math.round((c.startShare ?? 0) * 100)
-  if ((c.startShare ?? 0) < MIN_SHARE) return `Start times vary (${pct}% at ${start})`
-  const head = `${count} · ${pct}% start ${start}`
-  if (!window) return head
+  const fit = `${pct}%${c.timedStarts == null ? '' : ` of ${c.timedStarts} sign-in times`} fit a ${start} start`
+  if ((c.startShare ?? 0) < MIN_SHARE) return `Start times vary (${fit})`
+  const head = `${count} · ${fit}`
   if (c.endBasis === 'clock_out') {
     const modal = Math.round((c.endShare ?? 0) * c.ends)
     return `${head} · ends ${window.end} (usual clock-out, ${modal} of ${c.ends})`

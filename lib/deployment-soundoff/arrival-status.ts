@@ -34,6 +34,8 @@ export type ArrivalStatus = {
   /** When the guard was due on post (shift start, or end-of-day if shift unknown). */
   expectedArrival: string
   deadline: string
+  /** Confirmed only by a DAR / daily sound-off filed far too late to say when the guard arrived. */
+  arrivalUnrecorded?: boolean
 }
 
 export type ArrivalSignals = {
@@ -47,6 +49,8 @@ export type ArrivalSignals = {
 
 const FALLBACK_START: Record<ArrivalShift, string> = { DS: '06:00', NS: '18:00' }
 const DEFAULT_GRACE_MINUTES = 120
+/** A DAR / daily sound-off later than this after the due time means the site started filing later, not that the guard arrived then. */
+export const PASSIVE_ARRIVAL_MAX_MS = 48 * 60 * 60_000
 
 /** Build a UTC Date for an HH:MM PHT clock time on a PHT calendar date.
  *  Mirrors lib/biometrics/violations/dar-coupled.ts:phtAt — inlined to keep this
@@ -113,12 +117,18 @@ export function deriveArrivalState(args: {
   candidates.sort(
     (a, b) => parseInstant('signal.at', a.at) - parseInstant('signal.at', b.at),
   )
-  const satisfier = candidates[0] ?? null
+  const isStale = (c: { at: string; by: ArrivalSatisfier }) =>
+    (c.by === 'dar' || c.by === 'soundoff') && parseInstant('signal.at', c.at) - expectedArrival.getTime() > PASSIVE_ARRIVAL_MAX_MS
+  // A stale passive signal still confirms the guard is on duty, but any other signal outranks it as the arrival time.
+  const timed = candidates.find((c) => !isStale(c))
+  const satisfier = timed ?? candidates[0] ?? null
 
   if (satisfier) {
     const lateMs = parseInstant('signal.at', satisfier.at) - expectedArrival.getTime()
-    const late = lateMs > 0
+    const arrivalUnrecorded = !timed
+    const late = !arrivalUnrecorded && lateMs > 0
     return {
+      arrivalUnrecorded,
       state: 'confirmed',
       late,
       // Rounds to the nearest minute (matches biometrics dar-coupled.ts): a

@@ -1,0 +1,373 @@
+'use client'
+
+// "Originals received" (second card of the 201 import page): HR's tracker sheet says which original 201 papers it holds. The
+// workbook is read IN THIS BROWSER (lib/doc201/originals-sheet.ts); the server compares it with the app's documents, the
+// admin confirms, and the receipts are saved in chunks.
+
+import { useRef, useState } from 'react'
+import Link from 'next/link'
+import { finishOriginalsImport, previewOriginals, recordOriginalsChunk, type OriginalsOutcome } from '@/lib/doc201/originals-actions'
+import { ORIGINALS_DOC_KEYS, OriginalsSheetError, readOriginalsWorkbook, type OriginalsRow, type OriginalsSheet } from '@/lib/doc201/originals-sheet'
+import { ORIGINALS_SKIP_LABELS, ORIGINALS_SKIP_REASONS, type OriginalsPlan, type OriginalsSkipped, type OriginalsToMark } from '@/lib/doc201/originals-plan'
+import { DOC201_DOC_SHORT_LABELS } from '@/lib/doc201/expiry'
+import { downloadCSV, type ColumnDef } from '@/lib/dashboard/csv-export'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { Panel } from '@/components/ui/panel'
+import ConfirmActionDialog from '@/components/ConfirmActionDialog'
+import { PhtDate } from '@/components/datetime/PhtDate'
+import { isNextRedirect } from '@/lib/offline/queue-handlers'
+import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
+import { noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
+import { actionFailureText, failedText, maybeDoneText } from '@/lib/ui/failure-text'
+import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import { TABLE_NUM, TABLE_TD, TABLE_TH } from '@/lib/ui/table-styles'
+import { TAP_MD } from '@/lib/ui/tap-target'
+import { cn } from '@/lib/utils'
+
+const CHUNK = 200
+const SHOWN_PER_REASON = 200
+const AUDIT_PATH = '/dashboard/admin/deployment/expiring-files'
+const READ_FAILED = "Could not read that file. In Google Sheets use File, Download, Microsoft Excel (.xlsx)."
+const PREVIEW_REJECTED = failedText('Preview')
+const SAVE_REJECTED = maybeDoneText('Saving', 'saved')
+const CHUNK_FAILED = 'Saving failed — check your connection and try again.'
+
+type Loaded = { importId: string; fileName: string; rows: OriginalsRow[]; plan: OriginalsPlan; toCheckTabFound: boolean }
+type Phase = 'idle' | 'reading' | 'preview' | 'saving' | 'stopped' | 'done'
+
+/** An item the server has answered for good; 'failed' is sent again. */
+const isFinal = (o: OriginalsOutcome | undefined) => !!o && o !== 'failed'
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+
+const CSV_COLUMNS: ColumnDef<OriginalsSkipped>[] = [
+  { label: 'Reason', field: (r) => ORIGINALS_SKIP_LABELS[r.reason] },
+  { label: 'Guard code', field: 'guardCode' },
+  { label: 'Name', field: 'name' },
+  { label: 'Document', field: (r) => DOC201_DOC_SHORT_LABELS[r.docKey] },
+  { label: 'Sheet expiry', field: 'sheetExpiry' },
+  { label: 'App expiry', field: 'appExpiry' },
+  { label: 'ORIGINAL passed', field: 'passed' },
+]
+
+const OUTCOME_LABELS: Record<OriginalsOutcome, string> = {
+  marked: 'Marked received',
+  already_or_changed: 'Already marked or changed',
+  refused: 'Refused',
+  failed: 'Not confirmed yet',
+}
+
+/** One paper as the preview offered it: a retry sends it only while the app still offers exactly this. */
+const paperKey = (i: OriginalsToMark) => `${i.employeeId}|${i.docKey}|${i.generation}|${i.receivedOn}`
+
+function downloadToMark(items: OriginalsToMark[], outcomes: OriginalsOutcome[], unsent: string) {
+  const rows = items.map((item, i) => ({ ...item, result: outcomes[i] ? OUTCOME_LABELS[outcomes[i]] : unsent }))
+  downloadCSV('originals-to-mark.csv', rows, [
+    { label: 'Guard code', field: 'guardCode' },
+    { label: 'Name', field: 'guardName' },
+    { label: 'Document', field: (r) => DOC201_DOC_SHORT_LABELS[r.docKey] },
+    { label: 'Expiry', field: 'expiry' },
+    { label: 'Received date', field: 'receivedOn' },
+    { label: 'Result', field: 'result' },
+  ])
+}
+
+const Day = ({ ymd }: { ymd: string | null }) => (ymd ? <PhtDate ymd={ymd} /> : <>—</>)
+
+export default function OriginalsImportCard() {
+  const safeRefresh = useSafeRefresh()
+  const [phase, setPhase] = useState<Phase>('idle')
+  const [loaded, setLoaded] = useState<Loaded | null>(null)
+  /** Aligned with loaded.plan.toMark. */
+  const [outcomes, setOutcomes] = useState<OriginalsOutcome[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const [confirming, setConfirming] = useState(false)
+  const running = useRef(false)
+
+  async function onPick(e: React.ChangeEvent<HTMLInputElement>) {
+    const input = e.currentTarget
+    const file = input.files?.[0]
+    if (!file) return
+    setPhase('reading')
+    setLoaded(null)
+    setOutcomes([])
+    setError(null)
+    let sheet: OriginalsSheet
+    try {
+      sheet = await readOriginalsWorkbook(await file.arrayBuffer())
+    } catch (err) {
+      // raw-error-ok: only the reader's own fixed sentence (tab / column names) is shown; anything else gets READ_FAILED
+      setError(err instanceof OriginalsSheetError ? err.message : READ_FAILED) // signed-out-ok: a browser-side workbook read, no server action is called here
+      setPhase('idle')
+      return
+    } finally {
+      input.value = '' // the same file can be picked again after a fix
+    }
+    try {
+      const res = await previewOriginals({ rows: sheet.rows })
+      // The preview writes nothing the page shows, so a refresh an earlier rejected attempt owed still runs.
+      const owed = noteServerReached()
+      if ('error' in res) {
+        setError(res.error)
+        setPhase('idle')
+      } else {
+        setLoaded({ importId: crypto.randomUUID(), fileName: file.name, rows: sheet.rows, plan: res.data, toCheckTabFound: sheet.toCheckTabFound })
+        setPhase('preview')
+      }
+      if (owed) await safeRefresh()
+    } catch (err) {
+      if (isNextRedirect(err)) return
+      addBreadcrumbLazy('action.rejected', 'doc201-originals:preview')
+      setError(actionFailureText(err, PREVIEW_REJECTED))
+      setPhase('idle')
+      if (!isSignedOutRejection(err)) await safeRefresh()
+    }
+  }
+
+  /** The one repaint of a run (h21): the server revalidates; only when that does not happen is the page refreshed here. */
+  async function finish(importId: string) {
+    try {
+      const res = await finishOriginalsImport({ importId })
+      noteServerReached()
+      if ('error' in res) await safeRefresh()
+    } catch (err) {
+      if (isNextRedirect(err)) return
+      addBreadcrumbLazy('action.rejected', 'doc201-originals:finish')
+      if (!isSignedOutRejection(err)) await safeRefresh()
+    }
+  }
+
+  /**
+   * Before a retry: what the app would offer NOW. A receipt that landed on a lost response, or that HR has since undone,
+   * is no longer offered and must not be sent again. Null = could not check, so nothing may be sent.
+   */
+  async function stillOffered(rows: OriginalsRow[]): Promise<Set<string> | null> {
+    try {
+      const res = await previewOriginals({ rows })
+      const owed = noteServerReached()
+      if (!('error' in res)) return new Set(res.data.toMark.map(paperKey))
+      setError(res.error)
+      if (owed) await safeRefresh()
+    } catch (err) {
+      if (isNextRedirect(err)) return null
+      addBreadcrumbLazy('action.rejected', 'doc201-originals:retry-preview')
+      setError(actionFailureText(err, PREVIEW_REJECTED))
+      if (!isSignedOutRejection(err)) await safeRefresh()
+    }
+    return null
+  }
+
+  async function save() {
+    if (!loaded || running.current) return
+    running.current = true
+    const { importId, plan, rows } = loaded
+    const retry = phase === 'stopped'
+    const results = [...outcomes]
+    let remaining = plan.toMark.map((_, i) => i).filter((i) => !isFinal(results[i]))
+    let signedOut = false
+    setError(null)
+    setPhase('saving')
+    if (retry) {
+      const offered = await stillOffered(rows)
+      if (!offered) {
+        running.current = false
+        setPhase('stopped')
+        return
+      }
+      for (const i of remaining) if (!offered.has(paperKey(plan.toMark[i]))) results[i] = 'already_or_changed'
+      remaining = remaining.filter((i) => !isFinal(results[i]))
+      setOutcomes([...results])
+    }
+    try {
+      for (let at = 0; at < remaining.length; at += CHUNK) {
+        const indexes = remaining.slice(at, at + CHUNK)
+        const items = indexes.map((i) => {
+          const { employeeId, docKey, generation, receivedOn, expiry } = plan.toMark[i]
+          return { employeeId, docKey, generation, receivedOn, expiry }
+        })
+        const res = await recordOriginalsChunk({ importId, items })
+        if ('error' in res) {
+          setError(res.error)
+          break
+        }
+        indexes.forEach((i, k) => { results[i] = res.data.outcomes[k] })
+        setOutcomes([...results])
+        // Nothing in the chunk got through: the next one would not either.
+        if (res.data.outcomes.every((o) => o === 'failed')) {
+          setError(CHUNK_FAILED)
+          break
+        }
+      }
+    } catch (err) {
+      if (isNextRedirect(err)) return
+      addBreadcrumbLazy('action.rejected', 'doc201-originals:save')
+      signedOut = isSignedOutRejection(err)
+      setError(actionFailureText(err, SAVE_REJECTED))
+    } finally {
+      running.current = false
+    }
+    setPhase(plan.toMark.every((_, i) => isFinal(results[i])) ? 'done' : 'stopped')
+    // Also after a run that stopped early: part of it is saved. Signed out, the call would only be refused again.
+    if (!signedOut) await finish(importId)
+  }
+
+  const busy = phase === 'reading' || phase === 'saving'
+  const plan = loaded?.plan
+  const total = plan?.toMark.length ?? 0
+  const guards = new Set(plan?.toMark.map((i) => i.employeeId)).size
+  const count = (o: OriginalsOutcome) => outcomes.filter((x) => x === o).length
+  const checked = outcomes.filter(isFinal).length
+
+  return (
+    <Panel title="Originals received">
+      <div className="space-y-4 text-sm">
+        <p className="text-muted-foreground">
+          Upload HR&apos;s 201 tracker sheet to mark which original papers HR already holds. In Google Sheets: File → Download →
+          Microsoft Excel (.xlsx). Nothing is saved until you confirm.
+        </p>
+        <p className="text-muted-foreground">
+          The received date is the &quot;ORIGINAL Passed&quot; date in the sheet. HR filled some of those in by counting back from
+          the expiry date, so it is not always the exact day the paper arrived.
+        </p>
+        <label className="block font-medium">
+          Tracker sheet (.xlsx)
+          <input
+            type="file"
+            accept=".xlsx"
+            disabled={busy}
+            onChange={onPick}
+            className={cn(TAP_MD, 'mt-1 block w-full text-base file:mr-3 file:rounded-md file:border file:bg-muted file:px-3 file:py-2 md:text-sm')}
+          />
+        </label>
+        {phase === 'reading' && <p role="status">Reading the sheet…</p>}
+        {error && (
+          <Alert variant="destructive">
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
+
+        {loaded && plan && (
+          <div className="space-y-4">
+            <p className="break-words text-muted-foreground">File: {loaded.fileName}</p>
+            {phase === 'preview' && (
+              <p className="text-base font-semibold">
+                {total > 0
+                  ? `${plural(total, 'original')} for ${plural(guards, 'guard')} will be marked received`
+                  : 'Nothing to mark: no original in this sheet is new and fits the app.'}
+              </p>
+            )}
+            <p className="text-muted-foreground">Neuro-Psych is not loaded: the sheet uses a different validity for it.</p>
+            {!loaded.toCheckTabFound && (
+              <p className="text-muted-foreground">
+                The &quot;K. To Check&quot; list was not found in this file, so originals the re-audit could not find were not checked.
+              </p>
+            )}
+            <PlanTable plan={plan} />
+            {total > 0 && phase !== 'saving' && (
+              <Button type="button" variant="outline" className={TAP_MD} onClick={() => downloadToMark(plan.toMark, outcomes, phase === 'preview' ? 'To mark' : 'Not confirmed yet')}>
+                Download list
+              </Button>
+            )}
+            <SkippedList skipped={plan.skipped} />
+
+            <p role="status" aria-live="polite" className={cn(phase === 'preview' && 'sr-only')}>
+              {phase !== 'preview' && `Checked ${checked} of ${total}`}
+            </p>
+            {(phase === 'stopped' || phase === 'done') && (
+              <div className="space-y-2">
+                <ul className="list-disc pl-5">
+                  <li>Marked received: {count('marked')}</li>
+                  <li>Already marked or changed since the preview: {count('already_or_changed')}</li>
+                  <li>Refused: {count('refused')}</li>
+                  <li>Not confirmed yet: {total - checked}</li>
+                </ul>
+                <Link href={AUDIT_PATH} className={cn(TAP_MD, 'inline-flex items-center text-link underline')}>
+                  Open the 201 Files Audit
+                </Link>
+              </div>
+            )}
+            {phase === 'stopped' && (
+              <Button type="button" className={TAP_MD} onClick={save}>Try the rest again</Button>
+            )}
+            {phase === 'preview' && total > 0 && (
+              <Button type="button" className={TAP_MD} onClick={() => setConfirming(true)}>
+                Mark {plural(total, 'original')} received
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+      <ConfirmActionDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title="Mark these originals received?"
+        description={`${plural(total, 'original')} for ${plural(guards, 'guard')} will be marked received. A wrong one can only be undone one at a time, on the guard's documents.`}
+        confirmLabel="Mark received"
+        onConfirm={() => { setConfirming(false); void save() }}
+      />
+    </Panel>
+  )
+}
+
+function PlanTable({ plan }: { plan: OriginalsPlan }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full border-collapse">
+        <thead>
+          <tr className="border-b">
+            <th scope="col" className={cn(TABLE_TH, 'text-left')}>Document</th>
+            <th scope="col" className={cn(TABLE_TH, TABLE_NUM)}>To mark</th>
+            <th scope="col" className={cn(TABLE_TH, TABLE_NUM)}>Already marked</th>
+            <th scope="col" className={cn(TABLE_TH, TABLE_NUM)}>Skipped</th>
+          </tr>
+        </thead>
+        <tbody>
+          {ORIGINALS_DOC_KEYS.map((key) => (
+            <tr key={key} className="border-b">
+              <th scope="row" className={cn(TABLE_TD, 'text-left font-medium')}>{DOC201_DOC_SHORT_LABELS[key]}</th>
+              {[plan.toMark, plan.already, plan.skipped].map((list, i) => (
+                <td key={i} className={cn(TABLE_TD, TABLE_NUM)}>{list.filter((item) => item.docKey === key).length}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function SkippedList({ skipped }: { skipped: OriginalsSkipped[] }) {
+  if (skipped.length === 0) return null
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
+        <h3 className="font-semibold">Skipped: {skipped.length}</h3>
+        <Button type="button" variant="outline" className={TAP_MD} onClick={() => downloadCSV('originals-skipped.csv', skipped, CSV_COLUMNS)}>
+          Download skipped list
+        </Button>
+      </div>
+      {ORIGINALS_SKIP_REASONS.map((reason) => {
+        const rows = skipped.filter((s) => s.reason === reason)
+        if (rows.length === 0) return null
+        return (
+          <details key={reason} className="rounded-md border px-3">
+            <summary className={cn(TAP_MD, 'cursor-pointer py-2 font-medium')}>
+              {ORIGINALS_SKIP_LABELS[reason]} ({rows.length})
+            </summary>
+            <ul className="space-y-1 pb-3">
+              {rows.slice(0, SHOWN_PER_REASON).map((s, i) => (
+                <li key={i} className="break-words">
+                  <span className="font-medium">{s.guardCode || 'No code'} {s.name}</span> · {DOC201_DOC_SHORT_LABELS[s.docKey]} · sheet expiry{' '}
+                  <Day ymd={s.sheetExpiry} /> · app expiry <Day ymd={s.appExpiry} /> · passed <Day ymd={s.passed} />
+                </li>
+              ))}
+            </ul>
+            {rows.length > SHOWN_PER_REASON && (
+              <p className="pb-3 text-muted-foreground">Showing the first {SHOWN_PER_REASON} of {rows.length}</p>
+            )}
+          </details>
+        )
+      })}
+    </div>
+  )
+}

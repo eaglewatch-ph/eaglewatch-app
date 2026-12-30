@@ -13,6 +13,9 @@ import type { AuditViolation, AuditBatch, Audit } from '@/lib/manhour/audits'
 import { AuditsClient } from './AuditsClient'
 import { TAP_ALWAYS } from '@/lib/ui/tap-target'
 import { getRequestNow } from '@/lib/datetime/request-now'
+import EmptyState from '@/components/supervisors-portal/EmptyState'
+import { PORTAL_BASE, PORTAL_SCOPE_KEYS, portalScopeHref } from '@/components/nav/portal-nav-config'
+import { resolveRosterScope, type RosterScopeParams } from '@/lib/supervisors-portal/scope'
 
 export const metadata = { title: 'Manhour Audits' }
 
@@ -92,8 +95,15 @@ export type AuditWithExtra = Omit<Audit, 'violations'> & {
   payrollPeriodEnd: string | null
 }
 
-export default async function ManhourAuditsPage() {
+export default async function ManhourAuditsPage({
+  searchParams,
+}: {
+  searchParams: Promise<RosterScopeParams>
+}) {
+  const params = await searchParams
   const access = await requireSupervisorOrAdminPage()
+  // An admin's client-only or legacy ?view=supervisor pick names no sites, so it counts as nothing picked.
+  const picked = PORTAL_SCOPE_KEYS.some((k) => params[k] && !(access.isAdmin && (k === 'client' || (k === 'view' && params[k] === 'supervisor'))))
   const supabase = await createClient()
 
   // Read the SLA via the admin client (service-role) because app_settings has
@@ -115,16 +125,25 @@ export default async function ManhourAuditsPage() {
   let detachmentIds = access.detachmentIds
   if (!access.isAdmin && access.employeeId) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { data: cov } = await (supabase as any)
+    const { data: cov, error } = await (supabase as any)
       .from('dar_supervisor_coverage')
       .select('detachment_id')
       .eq('covering_employee_id', access.employeeId)
       .is('revoked_at', null)
+    // With a site picked, a silently dropped coverage list would deny a site the caller does cover.
+    if (error && picked) throw new Error('Coverage read failed')
     const coverageDetIds: string[] = (cov ?? []).map((r: { detachment_id: string }) => r.detachment_id)
     if (coverageDetIds.length) {
       const merged = new Set([...detachmentIds, ...coverageDetIds])
       detachmentIds = Array.from(merged)
     }
+  }
+
+  // The header pick narrows the list, the same way as Roster and 201 Files.
+  if (picked) {
+    const scope = resolveRosterScope(params, { ...access, detachmentIds })
+    if (!scope.ok) return <EmptyState title={scope.title} body={scope.body} />
+    detachmentIds = scope.scopeIds
   }
 
   if (!detachmentIds.length) {
@@ -427,7 +446,7 @@ export default async function ManhourAuditsPage() {
       nav={
         <nav className="flex w-fit overflow-hidden rounded-md border border-gray-200 text-sm">
           <span aria-current="page" className={`inline-flex items-center bg-indigo-600 px-3 py-1 text-white ${TAP_ALWAYS}`}>Audits</span>
-          <Link href="/dashboard/supervisors-portal/manhour-audits/trends" className={`inline-flex items-center px-3 py-1 text-gray-700 hover:bg-gray-50 ${TAP_ALWAYS}`}>Trends</Link>
+          <Link href={portalScopeHref(`${PORTAL_BASE}/manhour-audits/trends`, params)} className={`inline-flex items-center px-3 py-1 text-gray-700 hover:bg-gray-50 ${TAP_ALWAYS}`}>Trends</Link>
         </nav>
       }
     />

@@ -19,7 +19,7 @@ const cov = (over: Partial<Record<'fillable' | 'manual' | 'unauthorized', string
   const fillable = new Set(over.fillable ?? []); const manual = new Set(over.manual ?? []); const unauthorized = new Set(over.unauthorized ?? [])
   return { total, fullyCovered, fillable, manual, unauthorized, problem: new Set([...fillable, ...manual, ...unauthorized]) }
 }
-const conf = (tier: Tier): ShiftConfidence => ({ starts: 20, startShare: 0.9, ends: 0, endShare: null, lastDate: '2026-10-04', endBasis: 'rate', tier })
+const conf = (tier: Tier): ShiftConfidence => ({ starts: 20, startShare: 0.9, ends: 0, endShare: null, lastDate: '2026-10-04', endBasis: 'rate', tier, lateShare: 0, weekendStartHour: null })
 const site = (id: string, strength: Tier) => ({
   detId: id, store: `Store ${id}`, region: 'NCR',
   suggestion: { detId: id, missing: { day: true, night: false }, day: { start: '10:00', end: '22:00' }, night: null, evidence: { day: conf(strength) }, strength },

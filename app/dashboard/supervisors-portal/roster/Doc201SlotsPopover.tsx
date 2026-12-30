@@ -7,9 +7,12 @@
 // The latter matters: ~304 of 2,002 active guards have a gap, and a clean "—"
 // in this column is today indistinguishable from "nothing on file".
 
+import Link from 'next/link'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { fileDateLabel } from '@/lib/doc201/pdf/format'
 import { DOC201_DOC_KEYS, DOC201_GRID_SHORT_LABELS, type Doc201DocKey } from '@/lib/doc201/expiry'
+import { TAP_MD } from '@/lib/ui/tap-target'
+import { doc201TabHref } from './TableCells'
 import type { GuardRow } from './types'
 
 type Slot =
@@ -61,7 +64,11 @@ const SLOT_TONE = {
   pending: 'text-gray-400',
 } as const
 
-export default function Doc201SlotsPopover({ g }: { g: GuardRow }) {
+export default function Doc201SlotsPopover({ g, triggerLabel }: {
+  g: GuardRow
+  /** Replaces "all N docs" (the roster table's "+N more"). */
+  triggerLabel?: string
+}) {
   const slots = slotsFor(g)
   if (slots.length === 0) return null
 
@@ -82,7 +89,7 @@ export default function Doc201SlotsPopover({ g }: { g: GuardRow }) {
           // touch-target gap a reviewer flagged on the un-padded original.
           className="relative inline-flex text-[10px] text-gray-400 hover:text-gray-700 underline decoration-dotted underline-offset-2 rounded outline-none focus-visible:ring-2 focus-visible:ring-blue-500 after:absolute after:-inset-3.5 after:content-['']"
         >
-          all {DOC201_DOC_KEYS.length} docs
+          {triggerLabel ?? `all ${DOC201_DOC_KEYS.length} docs`}
         </button>
       </PopoverTrigger>
       {/* This is a Disclosure (ARIA APG), not a Dialog. role="group" (rather
@@ -91,15 +98,24 @@ export default function Doc201SlotsPopover({ g }: { g: GuardRow }) {
           rows, without role="dialog"'s promise that focus moves into the
           panel on open.
           IMPORTANT: role alone doesn't stop that promise — Radix's
-          FocusScope moves focus to the panel's first tabbable element on
-          every open REGARDLESS of role or the Popover's (default-false)
-          `modal` prop; only `onOpenAutoFocus`'s preventDefault() stops it.
-          Without it we'd have silently reintroduced the exact focus-moving
-          behaviour role="group" was chosen to avoid. */}
+          FocusScope moves focus into the panel on every open REGARDLESS of
+          role or the Popover's (default-false) `modal` prop; only
+          `onOpenAutoFocus`'s preventDefault() stops it, so a panel with no
+          link leaves focus on the trigger.
+          The exception is a panel with expired / expiring links: it is
+          portalled to the end of the body, so Tab from the trigger never
+          reaches them. Focus the first one ourselves (FocusScope's own
+          auto-focus skips <a> elements); Escape returns focus to the
+          trigger. */}
       <PopoverContent
         role="group"
         aria-label={`201 documents for ${g.fullName}`}
-        onOpenAutoFocus={(e) => e.preventDefault()}
+        onOpenAutoFocus={(e) => {
+          e.preventDefault()
+          // preventScroll: the panel may not be positioned yet.
+          const panel = e.currentTarget as HTMLElement
+          panel.querySelector('a')?.focus({ preventScroll: true })
+        }}
         align="start"
         collisionPadding={8}
         className="w-64 p-2"
@@ -115,8 +131,19 @@ export default function Doc201SlotsPopover({ g }: { g: GuardRow }) {
             <div key={s.key} className="flex items-baseline justify-between gap-2 py-1 px-1">
               <dt className="text-[11px] text-gray-500">{s.label}</dt>
               <dd className={`text-[11px] text-right ${SLOT_TONE[s.state]}`}>
-                {s.state === 'missing' ? 'no record on file' : s.expiryLabel}
-                {s.detail && <span className="block text-[10px]">{s.detail}</span>}
+                {s.state === 'expired' || s.state === 'expiring' ? (
+                  <Link
+                    href={doc201TabHref(g, s.state)}
+                    onClick={(e) => e.stopPropagation()}
+                    title={`${s.label} — open the 201 Files tab`}
+                    className={`inline-flex flex-col items-end justify-center underline underline-offset-2 ${TAP_MD}`}
+                  >
+                    {s.expiryLabel}
+                    <span className="block text-[10px]">{s.detail}</span>
+                  </Link>
+                ) : (
+                  s.state === 'missing' ? 'no record on file' : s.expiryLabel
+                )}
               </dd>
             </div>
           ))}

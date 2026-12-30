@@ -14,9 +14,11 @@
 // Lives in its own component so its `useState` sits above no early return
 // (the Onboarding parent bails out when there are no modules).
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Bell, Check } from 'lucide-react'
+import { toast } from 'sonner'
 import type { BulkNudgeResult } from './dashboard/nudge-actions'
+import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
@@ -24,9 +26,11 @@ import { actionFailureText, maybeDoneText } from '@/lib/ui/failure-text'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 
 export default function BulkNudgeButton({
-  guardCount, run, label, title,
+  guardCount, run, label, title, scopeKey,
 }: {
   guardCount: number
+  /** Names who is picked (module / track / guards). A change drops a confirm or a finished result. */
+  scopeKey?: string
   run: () => Promise<{ ok: true; data: BulkNudgeResult } | { ok: false; error: string }>
   /** Idle-state label. Defaults to the Onboarding wording. */
   label?: string
@@ -35,81 +39,107 @@ export default function BulkNudgeButton({
 }) {
   const [phase, setPhase] = useState<'idle' | 'confirm' | 'sending' | 'done' | 'error'>('idle')
   const [message, setMessage] = useState<string | null>(null)
+  const [seenScope, setSeenScope] = useState(scopeKey)
+  // The pick changed while a nudge was being sent: its result still shows, with the button for the new pick beside it.
+  const [movedMidSend, setMovedMidSend] = useState(false)
+  // Set in the effect body, not only at init: StrictMode mounts, unmounts and mounts again.
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+
+  const reset = () => { setPhase('idle'); setMessage(null); setMovedMidSend(false) }
+
+  if (seenScope !== scopeKey) {
+    setSeenScope(scopeKey)
+    if (phase === 'sending') setMovedMidSend(true)
+    else reset()
+  }
+
+  // The parents drop this button when the filter is cleared or the count reaches 0: a send still in flight then reports as a toast.
+  const report = (outcome: 'done' | 'error', text: string) => {
+    if (!mounted.current) {
+      if (outcome === 'done') toast.success(text)
+      else toast.error(text)
+      return
+    }
+    setPhase(outcome)
+    setMessage(text)
+  }
 
   const go = async () => {
     setPhase('sending')
+    setMovedMidSend(false)
     let r: Awaited<ReturnType<typeof run>>
     try {
       r = await run()
     } catch (e) {
       if (isNextRedirect(e)) return
       addBreadcrumbLazy('action.rejected', 'training:bulk-nudge')
-      setPhase('error')
-      setMessage(actionFailureText(e, maybeDoneText('Nudge', 'sent')))
+      report('error', actionFailureText(e, maybeDoneText('Nudge', 'sent')))
       return
     }
     if (!r.ok) {
-      setPhase('error')
-      setMessage(r.error)
+      report('error', r.error)
       return
     }
-    setPhase('done')
     // Report what actually happened, including partial failures — "Nudged" with
     // a silent skip count would overstate the result.
     const { guards, detachments, skipped } = r.data
-    setMessage(
+    report(
+      'done',
       `Nudged ${detachments} ${detachments === 1 ? 'detachment' : 'detachments'} for ${guards} ${guards === 1 ? 'guard' : 'guards'}`
       + (skipped > 0 ? ` · ${skipped} skipped` : ''),
     )
   }
 
-  if (phase === 'done' || phase === 'error') {
-    return (
-      <span
-        className={phase === 'done' ? 'inline-flex items-center gap-1 text-xs font-medium text-emerald-700' : 'inline-flex items-center gap-1 text-xs font-medium text-red-700'}
-        role="status"
-      >
-        {phase === 'done' && <Check className="h-3.5 w-3.5" />}
-        {message}
-        {phase === 'error' && (
-          <button type="button" onClick={() => { setPhase('idle'); setMessage(null) }} className={cn('underline', TAP_MD)}>
-            Retry
-          </button>
-        )}
-      </span>
-    )
-  }
+  const result = phase === 'done' || phase === 'error' ? (
+    <span
+      className={cn('inline-flex flex-wrap items-center gap-1 text-xs font-medium', phase === 'done' ? 'text-success-fg' : 'text-danger-fg')}
+      role="status"
+    >
+      {phase === 'done' && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
+      {message}
+      {phase === 'error' && (
+        <button type="button" onClick={reset} className={cn('underline', TAP_MD)}>
+          Retry
+        </button>
+      )}
+    </span>
+  ) : null
+  if (result && !movedMidSend) return result
 
   if (phase === 'confirm') {
     return (
-      <span className="inline-flex items-center gap-2 text-xs">
-        <span className="font-medium text-gray-700">
+      <span className="inline-flex flex-wrap items-center gap-2 text-xs">
+        <span className="font-medium text-foreground">
           Nudge supervisors for {guardCount} {guardCount === 1 ? 'guard' : 'guards'}?
         </span>
-        <button
-          type="button"
-          onClick={go}
-          className={cn('rounded-md bg-amber-600 px-2 py-1 font-medium text-white hover:bg-amber-700', TAP_MD)}
-        >
+        <Button type="button" size="sm" className={cn(TAP_MD, 'md:min-h-8')} onClick={go}>
           Confirm
-        </button>
-        <button type="button" onClick={() => setPhase('idle')} className={cn('text-gray-500 underline', TAP_MD)}>
+        </Button>
+        <Button type="button" size="sm" variant="ghost" className={cn(TAP_MD, 'md:min-h-8')} onClick={reset}>
           Cancel
-        </button>
+        </Button>
       </span>
     )
   }
 
-  return (
-    <button
+  const button = (
+    <Button
       type="button"
+      size="sm"
+      variant="outline"
       disabled={phase === 'sending'}
       onClick={() => setPhase('confirm')}
       title={title ?? 'Send one notification per detachment covering every guard currently matching these filters'}
-      className={cn('inline-flex min-h-[32px] items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-60', TAP_MD, 'md:min-h-[32px]')}
+      className={cn(TAP_MD, 'h-auto whitespace-normal md:min-h-8')}
     >
-      <Bell className="h-3.5 w-3.5" />
+      <Bell aria-hidden="true" />
       {phase === 'sending' ? 'Nudging…' : (label ?? `Nudge all ${guardCount}`)}
-    </button>
+    </Button>
   )
+  if (!result) return button
+  return <span className="inline-flex flex-wrap items-center gap-2">{result}{button}</span>
 }

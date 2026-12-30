@@ -106,6 +106,8 @@ describe('dmcShiftSections — Day and Night on the printed chart (#508)', () =>
       entry({ guard_id: 'g', work_date: '2026-01-01', shift, hours_rendered: shift === 'NS' ? 2 : 8, is_extension: shift === 'NS', employees }),
     ), dates)
 
+    // Catches the recorded row overwriting the unrecorded one, which would split the date's hours into a shift.
+    expect(a.guards[0].shiftByDate?.['2026-01-01']).toBeNull()
     const sections = dmcShiftSections(a.guards, dates)
     expect(sections.map((x) => x.shift)).toEqual([null])
     expect(sections[0].rows[0]).toMatchObject({ shift: 'NS', total: 10 })

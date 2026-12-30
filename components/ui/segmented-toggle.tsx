@@ -19,7 +19,8 @@ export function SegmentedToggle<T extends string>({ label, options, value, onCha
       {options.map(({ value: option, label: words, icon: Icon }) => (
         <Button key={option} type="button" size="sm" variant={value === option ? 'default' : 'outline'} aria-pressed={value === option}
           onClick={() => onChange(option)} className={cn(TAP_MD, 'gap-1 rounded-none px-2 first:rounded-l-md last:rounded-r-md focus-visible:z-10 has-[>svg]:px-2')}>
-          {Icon && <Icon aria-hidden="true" />}
+          {/* No icon on a phone: the words fit beside one more button. */}
+          {Icon && <Icon aria-hidden="true" className="max-sm:hidden" />}
           {words}
         </Button>
       ))}

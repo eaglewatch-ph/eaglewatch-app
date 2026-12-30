@@ -32,6 +32,9 @@ function BlockButton({ ticked, label, sending, busy, onClick }: { ticked: readon
 /** The sticky button must not hide the control the keyboard is on. */
 const CLEAR_OF_BUTTON = '[&_a]:scroll-mb-20 [&_button]:scroll-mb-20'
 
+/** Below md the laptop table runs to the block's edges: more of it shows between the pinned cells. */
+const EDGE_TO_EDGE = 'mt-2 max-md:-mx-4 max-md:[&>div]:rounded-none max-md:[&>div]:border-x-0'
+
 export function ToDoList({ layout, lists, canFile, running, isOn, confirmCapped, onTick, onConfirm, onGiveMany, actions }: {
   layout: PageLayout
   lists: ToDoLists
@@ -58,7 +61,7 @@ export function ToDoList({ layout, lists, canFile, running, isOn, confirmCapped,
 
   /** `extra` = the heading of the block's own column in the laptop table. */
   const rows = (label: string, cases: readonly ToDoCase[], render: (c: ToDoCase) => ReactNode, { ticks, extra }: { ticks: boolean; extra?: string }) => (
-    <div className={CLEAR_OF_BUTTON}>
+    <div className={cn(CLEAR_OF_BUTTON, layout === 'laptop' && EDGE_TO_EDGE)}>
       {layout === 'phone' ? <ul>{cases.map(render)}</ul> : (
         <PinnedTable
           label={label}

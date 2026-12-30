@@ -1,7 +1,7 @@
 'use client'
 
-// "Print draft DMC" in a site's header row (supervisors portal). The draft is opened in a new tab, with an "Open PDF" link
-// for a phone that blocks the pop-up. Key it by site and period, so another period never keeps this one's link.
+// "Print draft DMC" in a site's header row (supervisors portal). The draft is opened in a new tab, and an "Open PDF" link
+// stays for a phone that blocks the pop-up. Key it by site and period, so another period never keeps this one's link.
 import { useEffect, useRef, useState } from 'react'
 import { previewSupervisorDmc } from '@/app/dashboard/supervisors-portal/dmc/actions'
 import { Button } from '@/components/ui/button'
@@ -32,8 +32,9 @@ export default function DraftDmcButton({ detachmentId, periodStart, periodEnd }:
       if (urlRef.current) URL.revokeObjectURL(urlRef.current)
       const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }))
       urlRef.current = url
-      const win = window.open(url, '_blank', 'noopener')
-      setState({ busy: false, link: win ? undefined : url })
+      // `noopener` makes window.open return null even when the tab opened, so a blocked pop-up can't be told apart: always leave the link.
+      window.open(url, '_blank', 'noopener')
+      setState({ busy: false, link: url })
     } catch (e) {
       if (isNextRedirect(e)) return
       addBreadcrumbLazy('action.rejected', 'dmc:draft-print')

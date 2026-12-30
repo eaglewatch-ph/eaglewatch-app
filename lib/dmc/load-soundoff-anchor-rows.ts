@@ -28,15 +28,16 @@ import { soundoffFetchWindow, type DmcAnchorRow, type DmcSoundoffLike } from './
 
 export const ANCHOR_COLUMNS = 'id, guard_id, type, submitted_at'
 
-/** The guards a DTR grid looks up: those of its displayed sound-offs, plus those of its DTR entries that hold a time. A duty
- *  closed days late (#682) may leave only the DTR entry on screen (the Start was filed at another site, the End after the
- *  window). An entry with neither time (day-off, absence) holds no End and is left out. Both lists MUST be what the page read
- *  through the viewer's own row-secured client for the sites on screen: the lookup below is a service-role read. */
+/** The guards a DTR grid looks up: those of its displayed sound-offs, plus those of every DTR entry it shows. A duty closed
+ *  days late (#682) may leave only the DTR entry on screen (the Start was filed at another site, the End after the window),
+ *  and that entry may hold no time: at a DAR-owned site an absence or day-off stays without one and the sound-off is not
+ *  written into it. Both lists MUST be what the page read through the viewer's own row-secured client for the sites on
+ *  screen: the lookup below is a service-role read. */
 export function anchorGuardIds(
   soundoffs: readonly { guard_id: string }[],
-  entries: readonly { guard_id: string; time_in: string | null; time_out: string | null }[],
+  entries: readonly { guard_id: string }[],
 ): string[] {
-  return [...new Set([...soundoffs, ...entries.filter((e) => e.time_in || e.time_out)].map((r) => r.guard_id))]
+  return [...new Set([...soundoffs, ...entries].map((r) => r.guard_id))]
 }
 
 /** Live sound-offs of `guardIds` at every detachment with submitted_at inside `window`

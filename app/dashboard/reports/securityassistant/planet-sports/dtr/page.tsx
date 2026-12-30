@@ -321,7 +321,7 @@ export default async function DtrPage({
   // Sports DTR grids and the supervisors-portal DMC. The work date (a night End sounded off next morning lands on the
   // shift's day) is resolved over the guards' sound-offs at ALL detachments (a Start / closing End may sit outside the
   // detachments shown); those extra rows only feed the date rule and are never rendered or sent to the client.
-  const anchorRows = await loadSoundoffAnchorRows(anchorGuardIds(soundoffs, entries), soundoffWindow)
+  const anchorRows = await loadSoundoffAnchorRows(anchorGuardIds(soundoffs, [...entries, ...dtrRead.placed.map((p) => p.entry)]), soundoffWindow)
   // A duty closed days late has its End past the window: it dates like the rest, and shows only if the viewer can read it here.
   const lateEnds = await loadLateClosingEnds(anchorRows, periodStart, periodEnd, getRequestNow())
   const shownLateEnds = await loadShownLateEnds(supabase, lateEnds, visibleIds)

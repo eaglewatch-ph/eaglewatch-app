@@ -114,8 +114,9 @@ describe('loadSoundoffAnchorRows', () => {
     expect(calls).toHaveLength(0)
   })
 
-  // Failure: the service-role read widened to a guard the viewer was not shown, or a DTR-only guard left out (#682).
-  it('looks up the guards of the displayed sound-offs and timed DTR entries, and no other guard', async () => {
+  // Failure: the service-role read widened to a guard the viewer was not shown, or a DTR-only guard left out (#682), also one
+  // whose entry holds no time (a DAR-owned absence or day-off keeps the cell empty while a late End is still unlinked).
+  it('looks up the guards of the displayed sound-offs and DTR entries, timed or not, and no other guard', async () => {
     const at = '2026-09-02T18:00:00+08:00'
     const ids = anchorGuardIds(
       [{ guard_id: 'g-soundoff' }],
@@ -123,13 +124,13 @@ describe('loadSoundoffAnchorRows', () => {
         { guard_id: 'g-soundoff', time_in: at, time_out: null },
         { guard_id: 'g-in', time_in: at, time_out: null },
         { guard_id: 'g-out', time_in: null, time_out: at },
-        { guard_id: 'g-off', time_in: null, time_out: null }, // a day-off / absence holds no End
+        { guard_id: 'g-off', time_in: null, time_out: null },
       ],
     )
     const all = ['g-soundoff', 'g-in', 'g-out', 'g-off', 'g-unlisted']
     const { client, calls } = fakeSupabase(all.map((g) => row(`r-${g}`, g, 'start', at)))
     await loadSoundoffAnchorRows(client, ids, win)
-    expect([...new Set(calls.flatMap((c) => c.guardIds))].sort()).toEqual(['g-in', 'g-out', 'g-soundoff'])
+    expect([...new Set(calls.flatMap((c) => c.guardIds))].sort()).toEqual(['g-in', 'g-off', 'g-out', 'g-soundoff'])
   })
 
   it('a guard whose earliest start/end row is a Start gets no extra per-guard query', async () => {

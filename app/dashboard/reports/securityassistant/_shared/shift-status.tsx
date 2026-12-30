@@ -30,7 +30,11 @@ export function shiftLabel(status: ShiftStatus, view: ShiftView): string {
     case 'no_start': return 'No Start'
     case 'no_reliever': return 'No reliever'
     case 'start_missing': return 'Start missing'
-    case 'short_reported': return `${view.reported} of ${view.required} reported`
+    case 'short_reported':
+      // Nobody reported for that night: the count is of day guards who stayed.
+      return view.coveredByDay > 0
+        ? `${view.coveredByDay} of ${view.required} covered by the day guard`
+        : `${view.reported} of ${view.required} reported`
     case 'short_at_end': return `${view.atEnd} of ${view.required} at the end`
     case 'end_pending': return 'End pending'
     case 'no_end': return 'No End'

@@ -293,3 +293,23 @@ describe('shift board: a side read that failed', () => {
     expect(night.status).toBe('end_unchecked')
   })
 })
+
+describe('shift board: a night covered by the day guard', () => {
+  const allDay = (guard: string) => [start(guard, 'DS', iso(D, '07:00')), end(guard, 'DS', iso(D1, '07:05'), 24)]
+
+  it('one 24-hour guard does not cover two night posts', () => {
+    const one = look(D, iso(D1, '12:00'), allDay('A'), { ns: 2 }).night
+    expect(one).toMatchObject({ status: 'short_reported', needsAction: true, reported: 0, coveredByDay: 1, required: 2 })
+    expect(kinds(one)).toContain('day_guard_until')
+    const two = look(D, iso(D1, '12:00'), [...allDay('A'), ...allDay('B')], { ds: 2, ns: 2 }).night
+    expect(two).toMatchObject({ status: 'covered_by_day', needsAction: false, coveredByDay: 2 })
+  })
+
+  it('with no day hours saved, an End filed the next evening is not cover', () => {
+    const { night } = look(D, iso(D1, '20:00'), [start('A', 'DS', iso(D, '07:00')), end('A', 'DS', iso(D1, '19:02'), 12)], {
+      hours: { DS: null, NS: { start: '19:00', end: '07:00' } },
+    })
+    expect(night.status).toBe('no_start')
+    expect(kinds(night)).not.toContain('day_guard_until')
+  })
+})

@@ -94,6 +94,8 @@ export type ShiftView = {
   reported: number
   /** Distinct guards still there 60 minutes before the shift's end. */
   atEnd: number
+  /** Distinct day guards who covered a night nobody reported for; else 0. */
+  coveredByDay: number
   over: boolean
   running: boolean
   needsAction: boolean
@@ -294,6 +296,13 @@ function filingOf(row: BoardRow | null, filedLate = false): Filing | null {
   }
 }
 
+/** A day guard's leaving time when no day hours are saved. With no shift end to judge a late filing against, the filing time alone
+ *  says nothing: the earlier of it and Start + claimed hours; null when either is missing. */
+function leftByClaim({ start, end }: PairedDuty): number | null {
+  if (!start || !end || !timeKnown(start) || !timeKnown(end) || end.hoursRendered === null) return null
+  return Math.min(msOf(end), msOf(start) + end.hoursRendered * HOUR)
+}
+
 type ShiftArgs = {
   date: string
   shift: ShiftCode
@@ -344,7 +353,7 @@ function shiftView(a: ShiftArgs): ShiftView {
 
   const findings: Finding[] = []
   const base = {
-    required, have, reported, atEnd, duties, dayOffNames: a.dayOffNames,
+    required, have, reported, atEnd, coveredByDay: 0, duties, dayOffNames: a.dayOffNames,
     over: window ? nowMs >= window.e : a.date < a.today,
   }
   const view = (status: ShiftStatus, extra: Partial<ShiftView> = {}): ShiftView => ({
@@ -414,15 +423,18 @@ function shiftView(a: ShiftArgs): ShiftView {
   const dayOff = a.dayOffNames.length > 0
   const nightNobody = a.shift === 'NS' && reported === 0
   const dayWindow = recent ? windowOf(a.date, a.dayHours) : null
-  const dayLeft = a.dayDuties.filter((d) => d.end).map((d) => ({ duty: d, left: leftOf(d, dayWindow).left }))
-  const dayCovers = nightNobody && (claims
-    ? dayLeft.some((d) => d.left !== null && d.left.at >= claims.e - NEAR_END_MS)
-    : a.dayDuties.some((d) => (d.end?.hoursRendered ?? 0) >= COVER_CLAIM_HOURS))
+  const dayLeft = a.dayDuties.filter((d) => d.end).map((d) => ({
+    guardId: d.guardId, at: (dayWindow ? leftOf(d, dayWindow).left?.at : leftByClaim(d)) ?? null,
+  }))
+  // Each day guard who stayed the night covers one post.
+  const coveredByDay = !nightNobody ? 0 : new Set((claims
+    ? dayLeft.filter((d) => d.at !== null && d.at >= claims.e - NEAR_END_MS)
+    : a.dayDuties.filter((d) => (d.end?.hoursRendered ?? 0) >= COVER_CLAIM_HOURS)).map((d) => d.guardId)).size
 
   // The lines that explain a shift with guards missing.
   const explain = (status: ShiftStatus) => {
     if (nightNobody && claims && nowMs >= claims.s && status !== 'covered_by_day') {
-      const stayed = dayLeft.flatMap((d) => (d.left && d.left.at > claims.s ? [d.left.at] : []))
+      const stayed = dayLeft.flatMap((d) => (d.at !== null && d.at > claims.s ? [d.at] : []))
       if (stayed.length > 0) findings.push({ kind: 'day_guard_until', at: isoOf(Math.max(...stayed)) })
       else if (nowMs < claims.e && a.dayDuties.some((d) => d.start && !d.end)) findings.push({ kind: 'day_guard_on' })
     }
@@ -466,7 +478,7 @@ function shiftView(a: ShiftArgs): ShiftView {
 
   // The shift is over, or no time claim is made: the first match is the status, the others stay as lines under it.
   const status: ShiftStatus = orphans.length > 0 ? (orphans.some(uncheckedEnd) ? 'end_unchecked' : 'start_missing')
-    : reported === 0 ? (dayCovers ? 'covered_by_day' : dayOff ? 'no_reliever' : 'no_start')
+    : reported === 0 ? (coveredByDay >= required ? 'covered_by_day' : coveredByDay > 0 ? 'short_reported' : dayOff ? 'no_reliever' : 'no_start')
     : reported < required ? 'short_reported'
     : claims && atEnd < required ? (required > 1 ? 'short_at_end' : 'ended_early')
     : open.length > 0 ? openStatus()
@@ -480,7 +492,7 @@ function shiftView(a: ShiftArgs): ShiftView {
     flagOpen(state)
   }
   if (status !== 'covered_by_day' && (reported < required || NEEDS_ACTION.has(status))) explain(status)
-  return view(status, { needsAction: NEEDS_ACTION.has(status) || short })
+  return view(status, { needsAction: NEEDS_ACTION.has(status) || short, coveredByDay })
 }
 
 /** Statuses that a still-open duty of the previous night explains. */

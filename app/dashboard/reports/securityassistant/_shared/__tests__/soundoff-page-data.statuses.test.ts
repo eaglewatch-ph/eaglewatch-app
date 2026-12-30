@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { buildSoundoffPageData } from '../soundoff-page-data'
+import { storeCoverage } from '../shift-coverage'
 
 vi.mock('@/lib/employees/pii-lookup', () => ({ loadEmployeePii: async () => new Map() }))
 
@@ -148,6 +149,19 @@ describe('buildSoundoffPageData — statuses follow the shift window', () => {
     const [store] = stores(await run(sb, D))
     expect(store.dsStatus).toBe('end_unchecked')
     vi.restoreAllMocks()
+  })
+
+  it('a past night the day guard covered counts as full in the tiles', async () => {
+    nowIs('2026-10-12T12:00')
+    const sb = fake(tables([
+      so('s1', 'start', 'DS', `${D}T06:55:00+08:00`),
+      so('e1', 'end', 'DS', `${NEXT}T07:05:00+08:00`, { hours_rendered: 24 }),
+    ], 1, 1))
+    const data = await run(sb, D)
+    const [store] = stores(data)
+    expect(store.nsStatus).toBe('covered_by_day')
+    expect(storeCoverage(store, 'past')).toEqual({ state: 'full', have: 2, required: 2 })
+    expect(data.stats.fullCount).toBe(1)
   })
 
   it('a morning End whose Start is older than the window is not a missing Start', async () => {

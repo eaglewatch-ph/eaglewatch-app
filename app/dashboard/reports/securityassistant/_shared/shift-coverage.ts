@@ -1,5 +1,6 @@
 // The one count behind the Branches / Full / Partial / No Guard tiles, the SA line counts, the phone card's pill and the SA home
-// Stores card. Today it counts the shift running now (guards on duty); on a past date, guards reported against required.
+// Stores card. Today it counts the shift running now (guards on duty); on a past date, guards reported (and day guards who covered
+// a night) against required.
 import type { ShiftView } from '@/lib/soundoff/shift-board'
 
 export type Viewing = 'today' | 'past' | 'future'
@@ -16,7 +17,7 @@ export function storeCoverage(store: StoreShifts, viewing: Viewing): { state: Co
   let required = 0
   for (const s of shifts) {
     required += s.required
-    have += Math.min(viewing === 'today' ? s.have : s.reported, s.required)
+    have += Math.min(viewing === 'today' ? s.have : s.reported + s.coveredByDay, s.required)
   }
   const state = required === 0 ? 'idle' : have >= required ? 'full' : have === 0 ? 'none' : 'partial'
   return { state, have, required }

@@ -144,6 +144,24 @@ describe('buttons follow the matrix', () => {
     expect(names().filter((n) => n?.startsWith('Same reason'))).toEqual([])
   })
 
+  // A reason sent wrong stays wrong if its author has no way to it; a supervisor or a day not yet re-read must not offer a write that is refused.
+  it('offers "Change the reason" on a waiting case to who may file it: the main button for an SA, the menu beside Approve for an approver', () => {
+    const waiting = pageOf([group([day('b', 'for_approval', { current_submission: SUB })])])
+    const offered = (over: Partial<SevenDayQueueProps>) => {
+      cleanup()
+      renderQueue({ page: waiting, ...over })
+      toFiled()
+      return names().filter((n) => n === 'Change the reason').length
+    }
+    expect(offered({})).toBe(1)
+    expect(offered({ rights: sevenDayRights({ roles: ['supervisor'], viewSA: false, editSA: false, active: true }) })).toBe(0)
+    expect(offered({ fileSites: ['elsewhere'] })).toBe(0)
+    expect(offered({ page: pageOf([group([day('b', 'for_approval')])]) })).toBe(0)
+    expect(offered({ page: pageOf([group([day('c', 'approved', { current_submission: SUB })])]) })).toBe(0)
+    expect(offered({ rights: ADMIN })).toBe(1)
+    expect(names()).toContain('Approve')
+  })
+
   it('hides the decide buttons on a day whose justification is the viewer\'s own', () => {
     renderQueue({ rights: ADMIN, page: pageOf([group([day('b', 'for_approval', { current_submission: { ...SUB, submitted_by_login: ME } })])]) })
     toFiled()
@@ -1268,5 +1286,51 @@ describe('sevenDayRights', () => {
     expect(sevenDayRights({ roles: ['admin', 'sa'], viewSA: false, editSA: true, active: true })).toEqual({ canView: false, canSubmit: false, canDecide: false })
     expect(sevenDayRights({ roles: ['admin'], viewSA: true, editSA: false, active: true })).toEqual({ canView: true, canSubmit: false, canDecide: false })
     expect(sevenDayRights({ roles: ['supervisor'], viewSA: false, editSA: false, active: true })).toEqual({ canView: true, canSubmit: false, canDecide: false })
+  })
+})
+
+describe('changing a waiting reason', () => {
+  const OLD = { ...SUB, id: 's-old', reason_preset: 'client_request' as const, reason_text: 'The store asked for one more day.', created_at: '2026-10-07T01:00:00Z' }
+  const waiting = (id: string, date: string, n: number, sub: typeof SUB | typeof OLD, over: Partial<SevenDayDay> = {}) =>
+    day(id, 'for_approval', { work_date: date, day_number: n, version: n, current_submission: sub, ...over })
+  const openChange = async (days: SevenDayDay[], over: Partial<SevenDayQueueProps> = {}) => {
+    renderQueue({ page: pageOf([group(days)]), ...over })
+    toFiled()
+    click('Change the reason')
+    return form()
+  }
+  const sendButton = (dlg: HTMLElement) => within(dlg).getByRole('button', { name: 'Send' })
+  const ticked = (dlg: HTMLElement) => within(dlg).getAllByRole('checkbox').map((c) => c.getAttribute('aria-checked') === 'true')
+
+  // Send left on over the same words files them again and tells the approvers twice; a wrong version would be refused.
+  it('starts from the reason sent, keeps Send off until it differs, and sends the days with their versions', async () => {
+    answer(filedRow('a', 8))
+    const dlg = await openChange([waiting('a', '2026-10-07', 7, SUB), waiting('b', '2026-10-08', 8, SUB)])
+    expect(within(dlg).getByText('This replaces the reason already sent. The old one stays in History.')).toBeInTheDocument()
+    expect(within(dlg).getByRole('radio', { name: 'No reliever available' })).toBeChecked()
+    expect(within(dlg).getByRole('textbox')).toHaveValue('Reliever did not report for duty.')
+    expect(sendButton(dlg)).toBeDisabled()
+    typed(dlg, 'Reliever called in sick at the last minute.')
+    send(dlg)
+    await waitFor(() => expect(m.submitSevenDayCases).toHaveBeenCalled())
+    expect(sent()).toEqual([{ ids: ['a', 'b'], versions: [7, 8], preset: 'no_reliever', text: 'Reliever called in sick at the last minute.' }])
+  })
+
+  // Every day ticked, one tap would write the new words over a day whose own reason was right.
+  it('starts ticked only the days with the newest reason, inside the filter, each box naming its reason', async () => {
+    const days = [waiting('a', '2026-10-07', 7, OLD), waiting('b', '2026-10-08', 8, SUB), waiting('c', '2026-10-09', 9, SUB, { detachment_id: 'det2' })]
+    answer(filedRow('a', 8))
+    const dlg = await openChange(days, { filters: { ...FILTERS, detachment: 'det1' } })
+    expect(ticked(dlg)).toEqual([false, true, false])
+    expect(within(dlg).getByText('The store asked for one more day.', { exact: false })).toBeInTheDocument()
+    expect(within(dlg).getByRole('radio', { name: 'No reliever available' })).toBeChecked()
+    // The old day ticked by hand now differs from the words in the form, so there is something to send.
+    expect(sendButton(dlg)).toBeDisabled()
+    fireEvent.click(within(dlg).getAllByRole('checkbox')[0])
+    expect(sendButton(dlg)).toBeEnabled()
+    // 'b' already says this: filed again it would carry this sender's name, who then could not approve it.
+    send(dlg)
+    await waitFor(() => expect(m.submitSevenDayCases).toHaveBeenCalled())
+    expect(sent()).toEqual([{ ids: ['a'], versions: [7], preset: 'no_reliever', text: 'Reliever did not report for duty.' }])
   })
 })

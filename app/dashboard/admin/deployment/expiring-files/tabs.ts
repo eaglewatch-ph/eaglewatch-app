@@ -5,7 +5,7 @@
 // pre-revamp name for the record table — kept as an alias.
 // '?tab=licences' is the security licence list the Overview calendar's License counts open; it carries ?month= / ?window= like the record
 // links do, so an explicit tab must win over the legacy-filter fallback.
-export type ExpiringFilesTab = 'overview' | 'records' | 'missing' | 'training' | 'renewals' | 'old-scans' | 'licences' | 'receive'
+export type ExpiringFilesTab = 'overview' | 'records' | 'missing' | 'training' | 'renewals' | 'old-scans' | 'licences' | 'receive' | 'to-check'
 
 // `opts.canViewOldScans === false` (the Old Scans tab needs Human Resources view): a ?tab=old-scans link resolves as if no ?tab= were given.
 // Server and client pass the same flag so both pick the same default tab.
@@ -24,6 +24,7 @@ export function resolveExpiringFilesTab(sp: {
   if (sp.tab === 'training' && opts?.canViewTraining === false) return resolveExpiringFilesTab({ ...sp, tab: undefined })
   if (sp.tab === 'receive' && opts?.canReceive === false) return resolveExpiringFilesTab({ ...sp, tab: undefined })
   if (sp.tab === 'receive') return 'receive'
+  if (sp.tab === 'to-check') return 'to-check'
   if (sp.tab === 'licences') return 'licences'
   if (sp.tab === 'missing') return 'missing'
   if (sp.tab === 'training') return 'training'

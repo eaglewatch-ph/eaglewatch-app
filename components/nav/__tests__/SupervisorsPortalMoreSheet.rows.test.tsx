@@ -46,10 +46,10 @@ describe('More sheet headings', () => {
     const headings = () => screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
     const site = MORE_TABS.filter((t) => t.nav === 'site').map((t) => t.basePath)
     render(<SupervisorsPortalMoreSheet open onOpenChange={() => {}} hiddenTabPaths={[]} />)
-    expect(headings()).toEqual(['Guards', 'Time', 'Site', 'Help'])
+    expect(headings()).toEqual(['Guards', 'Duty Hours', 'Site Records', 'Help'])
     cleanup()
     render(<SupervisorsPortalMoreSheet open onOpenChange={() => {}} hiddenTabPaths={site} />)
-    expect(headings()).toEqual(['Guards', 'Time', 'Help'])
+    expect(headings()).toEqual(['Guards', 'Duty Hours', 'Help'])
   })
 })
 

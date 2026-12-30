@@ -20,7 +20,7 @@ import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { summarizeDarHistory, type DarHistoryDay, type DarHistoryEntry } from '@/lib/dar/history'
 import type { DarStatus } from '@/lib/dar/list-dar-rows'
 
-export const metadata = { title: 'Daily Reports' }
+export const metadata = { title: 'Daily Reports (DAR)' }
 
 
 export const dynamic = 'force-dynamic'
@@ -89,7 +89,7 @@ export default async function DailyReportsIndex({
   return (
     <div className={cn(WIDE_PAGE, 'py-6 space-y-6')}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold text-gray-900">Daily Reports</h2>
+        <h2 className="text-lg font-semibold text-gray-900">Daily Reports (DAR)</h2>
         <div className="flex flex-wrap gap-2">
           {/* DAR (Daily Activity Report) is the primary daily report — surface
               it here alongside the others. Opens today's DAR for this

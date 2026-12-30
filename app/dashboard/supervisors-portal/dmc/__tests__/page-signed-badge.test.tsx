@@ -58,7 +58,9 @@ vi.mock('@/components/reports/dmc/DtrPivotTable', async () => {
 })
 vi.mock('@/lib/dmc/guard-pool', () => ({ loadDmcGuardPool: async () => state.pool }))
 vi.mock('@/lib/dmc/dar-context', () => ({ loadDarContext: async () => ({ error: state.darError, ownedByDet: state.darOwned }) }))
-vi.mock('@/lib/dmc/load-soundoff-anchor-rows', () => ({
+vi.mock('@/lib/dmc/load-soundoff-anchor-rows', async (importOriginal) => ({
+  // The late-End reads stay real, over the clients below.
+  ...await importOriginal<typeof import('@/lib/dmc/load-soundoff-anchor-rows')>(),
   loadSoundoffAnchorRows: async (guardIds: string[]) => {
     if (guardIds.length && state.errors.includes('admin:guard_soundoffs')) throw new Error('boom')
     return state.anchorRows.filter((r) => guardIds.includes(r.guard_id))
@@ -92,6 +94,7 @@ function chain(db: 'session' | 'admin', table: string) {
   b.eq = (col: string, val: unknown) => { read.eqs[col] = val; return when(col, (v) => v === val) }
   b.in = (col: string, vals: unknown[]) => { read.ins[col] = vals; return when(col, (v) => vals.includes(v)) }
   b.is = (col: string, val: unknown) => when(col, (v) => v === val)
+  b.gt = (col: string, val: string) => when(col, (v) => v > val)
   b.gte = (col: string, val: string) => when(col, (v) => v >= val)
   b.lte = (col: string, val: string) => when(col, (v) => v <= val)
   const result = () => state.errors.includes(`${db}:${table}`)
@@ -388,6 +391,18 @@ describe('supervisor DMC page — rostered guards and "Off"', () => {
 
     await render({ det: 'det-1', periodStart: '2026-11-16', periodEnd: '2026-11-30' })
     expect(guards()).toEqual([])
+  })
+
+  // Failure: the page finding a late End but not slotting it, so the cell shows a Start with no End (#651).
+  it('carries the End of a duty closed after the read window in the Start\'s cell', async () => {
+    const start = { id: 's-1', guard_id: 'g-1', type: 'start', submitted_at: '2026-11-30T19:00:00+08:00' }
+    const end = { id: 'e-1', guard_id: 'g-1', type: 'end', submitted_at: '2026-12-03T08:00:00+08:00' }
+    state.session.dtr_entries = [{ id: 'd-1', guard_id: 'g-1', detachment_id: 'det-1', work_date: '2026-11-30', status: 'present', employees: { full_name: 'Guard One' } }]
+    state.session.guard_soundoffs = [start, end].map((r) => ({ ...r, detachment_id: 'det-1' }))
+    state.admin.guard_soundoffs = [end]
+    state.anchorRows = [start]
+    await render({ det: 'det-1', periodStart: '2026-11-16', periodEnd: '2026-11-30' })
+    expect(guards()[0].days['2026-11-30'].soundoffIds).toEqual({ start: 's-1', end: 'e-1', dayOff: null })
   })
 
   const seed = () => {

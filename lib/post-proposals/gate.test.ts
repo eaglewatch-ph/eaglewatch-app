@@ -265,3 +265,22 @@ describe('suggestIdofEntryId', () => {
     expect(suggestIdofEntryId([], today)).toBeNull()
   })
 })
+
+describe('evaluateGate: a post brought back', () => {
+  const gone = live({ id: 'old', is_active: false, shift_filter: 'NS', ns_start: '19:00:00', ns_end: '07:00:00' })
+  const back = (o: Partial<ProposalItem>) => item({ op: 'reactivate', post_id: 'old', shift_filter: 'NS', ns_start: '19:00:00', ns_end: '07:00:00', ...o })
+  const gate = (i: ProposalItem) => evaluateGate({ live: [gone], items: [i], idofs: [], todayStr: '2026-09-16', idofLinked: false })
+
+  // Catches: a reactivation slipping past the headcount check, or asking for an IDOF although the stored hours do not change.
+  it('counts as a raised cell and needs no IDOF while its stored hours stay', () => {
+    const r = gate(back({}))
+    expect(r.blocking).toHaveLength(7)
+    expect(r.needsIdofLink).toBe(false)
+  })
+
+  // Catches: the panel passing what apply_post_proposal refuses.
+  it('needs an IDOF when the hours are changed or cleared', () => {
+    expect(gate(back({ ns_start: '18:00:00' })).needsIdofLink).toBe(true)
+    expect(gate(back({ ns_start: null, ns_end: null })).needsIdofLink).toBe(true)
+  })
+})

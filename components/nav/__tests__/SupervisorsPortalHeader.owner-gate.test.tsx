@@ -166,7 +166,7 @@ describe('SupervisorsPortalHeader owner gate', () => {
       expect(html.match(/data-portal-cell/g)).toHaveLength(2)
       expect(html.match(/data-portal-button/g)).toHaveLength(2)
       render(<SupervisorsPortalHeader {...officerProps} />)
-      expect((screen.getByRole('switch') as HTMLInputElement).checked).toBe(true)
+      expect(screen.getByRole('switch', { name: 'See it as they do' }).getAttribute('aria-checked')).toBe('true')
     })
   })
 
@@ -239,7 +239,8 @@ describe('SupervisorsPortalHeader picks', () => {
     cleanup()
     search.current = 'view=s1&det=d1&client=c1'
     render(<SupervisorsPortalHeader {...props} />)
-    fireEvent.click(screen.getByRole('switch'))
+    // Pressing the words works too: they are the switch's label.
+    fireEvent.click(screen.getByText('See it as they do'))
     expect(written()).toBe('det=d1&client=c1&sup=s1')
   })
 

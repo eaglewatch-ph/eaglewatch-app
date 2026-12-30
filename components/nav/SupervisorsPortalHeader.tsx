@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useUrlParams } from '@/lib/use-url-params'
 import SearchableSelect from '@/components/SearchableSelect'
+import { Switch } from '@/components/ui/switch'
 import PortalSitePicker from '@/components/nav/PortalSitePicker'
 import { SupervisorNotificationsBell } from '@/components/supervisors-portal/SupervisorNotificationsBell'
 import { useSessionOwnerState } from '@/lib/offline/use-session-owner'
@@ -254,7 +255,12 @@ export default function SupervisorsPortalHeader({
       <div className={buttonsCls}>
         {show.asTheySee && (
           <label className={`inline-flex items-center gap-2 text-sm cursor-pointer ${TAP_MD}`}>
-            <input type="checkbox" role="switch" className="h-5 w-5" checked={asTheySee} onChange={(e) => setAsTheySee(e.target.checked)} />
+            {/* On the navy bar: the switch's own navy "on" track and navy focus ring would not show. */}
+            <Switch
+              checked={asTheySee}
+              onCheckedChange={setAsTheySee}
+              className="data-[state=checked]:bg-blue-500 focus-visible:border-white focus-visible:ring-white"
+            />
             See it as they do
           </label>
         )}

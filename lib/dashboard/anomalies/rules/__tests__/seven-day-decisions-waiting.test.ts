@@ -7,11 +7,16 @@ import { isAnomalyRuleVisible } from '../../visibility'
 
 const DRILL = '/dashboard/reports/securityassistant/seven-day-approvals'
 
-type Day = { id: string; status: string; client_kind: string; guard_id: string; streak_start: string; seven_day_submissions: { created_at: string } | null }
+type Filing = { created_at: string } | null
+type Link = { id: number; superseded_at: string | null; superseded_reason: string | null; decision_id: string | null; submission: Filing }
+type Day = { id: string; status: string; client_kind: string; guard_id: string; streak_start: string; seven_day_submissions: Filing; seven_day_duty_links: Link[] }
+const link = (id: number, at: string | null, supersededAs: string | null = null): Link => ({
+  id, superseded_at: supersededAs && '2026-10-13T00:00:00Z', superseded_reason: supersededAs, decision_id: null, submission: at === null ? null : { created_at: at },
+})
 /** `at` = when the day's reason was filed; null = the filing cannot be read. */
 const day = (id: string, at: string | null, over: Partial<Day> = {}): Day => ({
   id, status: 'for_approval', client_kind: 'mcdonalds', guard_id: 'g1', streak_start: '2026-10-01',
-  seven_day_submissions: at === null ? null : { created_at: at }, ...over,
+  seven_day_submissions: at === null ? null : { created_at: at }, seven_day_duty_links: [link(1, at)], ...over,
 })
 
 /** Serves the rows in id order, by offset (`range`) or after an id cursor (`or` + `limit`). `afterFirstPage` changes them between two requests. */
@@ -83,6 +88,12 @@ describe('sevenDayDecisionsWaitingRule', () => {
     const r = await rule.compute(ctxOf([day('a', '2026-10-13T01:00:00Z'), day('b', '2026-10-09T01:00:00Z'), day('c', '2026-10-12T01:00:00Z')]))
     expect(r.count).toBe(1)
     expect(r.items[0].subText).toContain('Oldest: 5 days.')
+  })
+
+  it('counts a changed reason from its first filing, and is unavailable when that filing cannot be read', async () => {
+    const changed = (first: string | null) => day('a', '2026-10-13T01:00:00Z', { seven_day_duty_links: [link(1, first, 'resubmitted'), link(2, '2026-10-13T01:00:00Z')] })
+    expect(await rule.compute(ctxOf([changed('2026-10-09T01:00:00Z')]))).toMatchObject({ count: 1, subtitle: 'Oldest: 5 days' })
+    expect(await rule.compute(ctxOf([changed(null)]))).toMatchObject({ unavailable: true, count: 0 })
   })
 
   it('counts the same guard at both clients, and a second streak, as cases of their own; a decided day is not waiting', async () => {

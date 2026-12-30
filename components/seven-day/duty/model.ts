@@ -29,6 +29,11 @@ export function newestReason(days: readonly SevenDayDay[]): SevenDaySubmission |
   return best
 }
 
+/** The same reason in the same words, whichever filing carries it. */
+export function sameReason(a: Pick<SevenDaySubmission, 'reason_preset' | 'reason_text'> | null, b: Pick<SevenDaySubmission, 'reason_preset' | 'reason_text'> | null): boolean {
+  return !!a && !!b && a.reason_preset === b.reason_preset && a.reason_text === b.reason_text
+}
+
 /** "Still on duty. Is the reason the same?": may `last` be filed again for the open days, with one tap? */
 function sameReasonStands(
   listed: readonly SevenDayDay[], offSite: readonly SevenDayDay[], open: readonly SevenDayDay[], last: SevenDaySubmission, today: string,
@@ -45,6 +50,8 @@ function sameReasonStands(
     && !listed.some((d) => (d.status === 'returned' || d.status === 'rejected') && !(d.current_decision && d.current_decision.created_at <= last.created_at))
     // A day just filed and not re-read yet: the newest reason is not known.
     && !listed.some((d) => isFiled(d) && !d.current_submission)
+    // An older day's waiting reason was changed, so the newest filing is not the latest day's: its words must not pass over a later day's.
+    && ![...listed, ...offSite].some((d) => isFiled(d) && d.current_submission && d.work_date > carrying[carrying.length - 1].work_date && !sameReason(d.current_submission, last))
     // Someone gave a newer reason at a site that is not on this list.
     && !offSite.some((d) => d.current_submission && d.current_submission.created_at > last.created_at)
 }

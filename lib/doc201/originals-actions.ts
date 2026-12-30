@@ -33,8 +33,10 @@ import {
   type OriginalsDocKey,
   type OriginalsRow,
 } from '@/lib/doc201/originals-sheet'
+import { toSheetCheckSync } from '@/lib/doc201/sheet-checks'
 
 const MAX_ROWS = 5000
+const SYNC_CALLS = 3
 const MAX_CHUNK = 200
 const IN_FLIGHT = 8
 const MAX_PAPERS = 30
@@ -42,6 +44,8 @@ const NOTE = "From HR's 201 tracker sheet"
 
 const PREVIEW_FAILED = 'Could not check the sheet against the app — try again. Nothing was saved.'
 const PAPERS_FAILED = "Could not load this guard's papers — try again."
+const TO_CHECK_FAILED = 'The To check list could not be updated — try again.'
+const TO_CHECK_SUPERSEDED = 'A newer upload already updated the To check list. To use this file instead, upload it again.'
 
 export type OriginalsItem = Pick<OriginalsToMark, 'employeeId' | 'docKey' | 'generation' | 'receivedOn' | 'expiry'>
 export type OriginalsOutcome = 'marked' | 'already_or_changed' | 'refused' | 'failed'
@@ -85,41 +89,59 @@ function readRows(input: unknown): OriginalsRow[] | null {
   return rows
 }
 
-export async function previewOriginals(input: { rows: OriginalsRow[] }): Promise<{ ok: true; data: OriginalsPlan } | { error: string }> {
+/** The rows against the app as it is now: the preview, and again after a run for the To check list. Any failed read throws. */
+async function planFromApp(rows: OriginalsRow[]): Promise<OriginalsPlan> {
+  const admin = createAdminClient() as any
+  // Whole tables filtered by document (no guard id list), paged to the end; any failed page throws.
+  const types = await fetchAllRows<any>(() => admin.from('document_types').select('id, key').in('key', [...ORIGINALS_DOC_KEYS]))
+  const keyOfType = new Map<string, OriginalsDocKey>(types.map((t) => [t.id, t.key]))
+  const [employees, records, receipts] = await Promise.all([
+    fetchAllRows<any>(() => admin.from('employees').select('id, guard_code, previous_guard_codes, full_name, status')),
+    fetchAllRows<any>(() => admin.from('employee_document_records')
+      .select('id, employee_id, document_type_id, expiry_date, issue_date, generation')
+      .in('document_type_id', [...keyOfType.keys()])),
+    fetchAllRows<any>(() => admin.from('doc201_hard_copy_receipts')
+      .select('id, employee_id, doc_key, action, clears_id, for_generation')
+      .in('doc_key', [...ORIGINALS_DOC_KEYS])
+      .in('action', ['received', 'cleared'])
+      .not('for_generation', 'is', null)),
+  ])
+  return planOriginals({
+    rows,
+    employees: employees.map((e) => ({ id: e.id, guardCode: e.guard_code, previousGuardCodes: e.previous_guard_codes, fullName: e.full_name, status: e.status })),
+    records: records.map((r) => ({
+      employeeId: r.employee_id, docKey: keyOfType.get(r.document_type_id)!, expiryDate: r.expiry_date, issueDate: r.issue_date, generation: r.generation,
+    })),
+    receipts: receipts.map((r) => ({
+      id: Number(r.id), employeeId: r.employee_id, docKey: r.doc_key, action: r.action,
+      clearsId: r.clears_id === null ? null : Number(r.clears_id), forGeneration: r.for_generation,
+    })),
+    today: getRequestTodayPHT(),
+  })
+}
+
+/**
+ * The latest To check sync so far (0 = none), so the database can refuse a retry of this upload after a newer one. Null when it
+ * cannot be read (also before migration 20270326100000 is live): the preview still works.
+ */
+async function latestSync(): Promise<number | null> {
+  const { data, error } = await (createAdminClient() as any).from('doc201_sheet_check_syncs')
+    .select('id').order('id', { ascending: false }).limit(1).maybeSingle()
+  return error ? null : Number(data?.id ?? 0)
+}
+
+export async function previewOriginals(input: { rows: OriginalsRow[] }): Promise<
+  { ok: true; data: OriginalsPlan & { seenSync: number | null } } | { error: string }
+> {
   const gateRes = await gateOriginals()
   if (!gateRes.ok) return { error: gateRes.error }
   const rows = readRows(input?.rows)
-  if (!rows) return { error: `The sheet could not be checked: it must hold at most ${MAX_ROWS} guard rows with originals or expiry notes, in the expected layout.` }
+  if (!rows) return { error: `The sheet could not be checked: it must hold at most ${MAX_ROWS} guard rows, in the expected layout.` }
 
   try {
-    const admin = createAdminClient() as any
-    // Whole tables filtered by document (no guard id list), paged to the end; any failed page throws.
-    const types = await fetchAllRows<any>(() => admin.from('document_types').select('id, key').in('key', [...ORIGINALS_DOC_KEYS]))
-    const keyOfType = new Map<string, OriginalsDocKey>(types.map((t) => [t.id, t.key]))
-    const [employees, records, receipts] = await Promise.all([
-      fetchAllRows<any>(() => admin.from('employees').select('id, guard_code, previous_guard_codes, full_name, status')),
-      fetchAllRows<any>(() => admin.from('employee_document_records')
-        .select('id, employee_id, document_type_id, expiry_date, issue_date, generation')
-        .in('document_type_id', [...keyOfType.keys()])),
-      fetchAllRows<any>(() => admin.from('doc201_hard_copy_receipts')
-        .select('id, employee_id, doc_key, action, clears_id, for_generation')
-        .in('doc_key', [...ORIGINALS_DOC_KEYS])
-        .in('action', ['received', 'cleared'])
-        .not('for_generation', 'is', null)),
-    ])
-    const data = planOriginals({
-      rows,
-      employees: employees.map((e) => ({ id: e.id, guardCode: e.guard_code, previousGuardCodes: e.previous_guard_codes, fullName: e.full_name, status: e.status })),
-      records: records.map((r) => ({
-        employeeId: r.employee_id, docKey: keyOfType.get(r.document_type_id)!, expiryDate: r.expiry_date, issueDate: r.issue_date, generation: r.generation,
-      })),
-      receipts: receipts.map((r) => ({
-        id: Number(r.id), employeeId: r.employee_id, docKey: r.doc_key, action: r.action,
-        clearsId: r.clears_id === null ? null : Number(r.clears_id), forGeneration: r.for_generation,
-      })),
-      today: getRequestTodayPHT(),
-    })
-    return { ok: true, data }
+    // Read before the plan: a sync that lands while the plan is read counts as newer than this file.
+    const seenSync = await latestSync()
+    return { ok: true, data: { ...(await planFromApp(rows)), seenSync } }
   } catch (err) {
     console.error('[doc201 originals] preview read failed', err instanceof Error ? err : undefined)
     Sentry.addBreadcrumb({ category: 'action.rejected', message: 'doc201-originals:preview', level: 'error' })
@@ -191,15 +213,60 @@ export async function recordOriginalsChunk(input: {
   return { ok: true, data: { outcomes } }
 }
 
-/** One repaint for the whole run (h21), after the last chunk or when the run stops early. */
-export async function finishOriginalsImport(input: { importId: string }): Promise<{ ok: true; data: null } | { error: string }> {
+/**
+ * The end of an upload, after the last chunk or when the run stops early (also an upload with nothing to mark): the To check list
+ * (#596) is brought up to date from a fresh plan, so a paper just marked counts as agreed. Then one repaint for the whole run
+ * (h21), also when the list could not be updated: originals may already be saved. `repainted` tells the card not to refresh again.
+ * A sync answering 'moved' wrote nothing (a paper not listed as differing, open line or not, was edited after the plan): plan
+ * again, SYNC_CALLS calls in all.
+ */
+export async function finishOriginalsImport(input: { importId: string; rows: OriginalsRow[]; seenSync: number | null }): Promise<
+  { ok: true; data: { listed: number; opened: number; closed: number } } | { error: string; repainted?: true; superseded?: true }
+> {
   const gateRes = await gateOriginals()
   if (!gateRes.ok) return { error: gateRes.error }
-  if (!isUuid(input?.importId)) return { error: 'The upload is not valid — upload the sheet again.' }
+  const importId = input?.importId
+  const rows = readRows(input?.rows)
+  const seenSync = input?.seenSync
+  const seenValid = seenSync === null || (Number.isSafeInteger(seenSync) && seenSync >= 0)
+  if (!isUuid(importId) || !rows || !seenValid) return { error: 'The upload is not valid — upload the sheet again.' }
+
+  let data: { listed: number; opened: number; closed: number } | null = null
+  let superseded = false
+  try {
+    let sync: ReturnType<typeof toSheetCheckSync>
+    let answer: { status: 'ok' | 'superseded' | 'moved'; opened: number; updated: number; agreed: number; gone: number }
+    let calls = 0
+    do {
+      sync = toSheetCheckSync(await planFromApp(rows))
+      const res = await (createAdminClient() as any).rpc('doc201_sheet_checks_sync', {
+        p_import_id: importId, p_rows: sync.rows, p_scope: sync.scope, p_actor: gateRes.userId, p_seen_sync: seenSync,
+      })
+      if (res.error) throw res.error
+      answer = res.data
+    } while (answer.status === 'moved' && ++calls < SYNC_CALLS)
+    const { status, opened, updated, agreed, gone } = answer
+    if (status === 'moved') throw new Error('doc201_sheet_checks_sync: the records kept moving')
+    if (status === 'superseded') {
+      superseded = true
+    } else {
+      data = { listed: sync.rows.length, opened, closed: agreed + gone }
+      await logAuditEvent({
+        action: 'doc201.sheet_checks.sync',
+        resourceType: 'doc201_sheet_checks',
+        resourceId: importId,
+        metadata: { import_id: importId, listed: data.listed, opened, updated, agreed, gone },
+      }).catch(() => {})
+    }
+  } catch (err) {
+    console.error('[doc201 originals] to-check sync failed', err instanceof Error ? err : undefined)
+    Sentry.addBreadcrumb({ category: 'action.rejected', message: 'doc201-originals:to-check', level: 'error' })
+  }
   revalidateDoc201CopyPagesBulk()
   // The card's own page too: its "Last upload" line, in the same repaint.
   revalidatePath('/dashboard/admin/deployment/expiring-files/import')
-  return { ok: true, data: null }
+  if (superseded) return { error: TO_CHECK_SUPERSEDED, repainted: true, superseded: true }
+  return data ? { ok: true, data } : { error: TO_CHECK_FAILED, repainted: true }
 }
 
 /** One guard's papers for the "Receive originals" screen. Read as the caller (RLS), like the profile's copy card. */

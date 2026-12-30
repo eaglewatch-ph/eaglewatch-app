@@ -10,6 +10,9 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
+vi.mock('@/lib/rate-limit/wrap', () => ({
+  withRateLimit: (_name: unknown, handler: (user: { id: string }, input: unknown) => unknown) => (input: unknown) => handler({ id: 'admin' }, input),
+}))
 vi.mock('next/navigation', () => ({ redirect: vi.fn() }))
 vi.mock('@/lib/auth', () => ({ requireAdmin: vi.fn(async () => ({ id: 'admin' })) }))
 vi.mock('@/lib/admin-rbac/require', () => ({ requireSectionEdit: mocks.gate }))

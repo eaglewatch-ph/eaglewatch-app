@@ -5,6 +5,7 @@
 import { createClient } from '@/lib/supabase/server'
 import { requireAdmin } from '@/lib/auth'
 import { requireSectionEdit } from '@/lib/admin-rbac/require'
+import { withRateLimit } from '@/lib/rate-limit/wrap'
 import { chunkIds, selectAllInChunks } from '@/lib/supabase/chunked-in'
 import { EMPLOYEE_ON_DUTY_COUNTED_STATUSES } from '@/lib/employee-statuses'
 import { validateTerminationDate } from '@/lib/detachments/termination'
@@ -19,10 +20,10 @@ import type { CloseStoreActivity } from '@/lib/detachments/close-warning'
 // Gated like the terminate actions themselves (updateDetachmentStatus): admin tier plus edit on the clients section.
 // `stores` is the dialog's own selection: picked ids, or (bulk "select all matching") the filter minus exclusions, resolved like
 // the bulk write does.
-export async function getCloseStoreActivity(input: {
-  stores: BulkSelection
-  endDate: string
-}): Promise<{ ok: true; data: CloseStoreActivity; storeCount: number } | { ok: false }> {
+export const getCloseStoreActivity = withRateLimit(null, async (
+  _user: { id: string },
+  input: { stores: BulkSelection; endDate: string },
+): Promise<{ ok: true; data: CloseStoreActivity; storeCount: number } | { ok: false }> => {
   await requireAdmin()
   const gate = await requireSectionEdit('clients')
   if (!gate.ok) return { ok: false }
@@ -80,4 +81,4 @@ export async function getCloseStoreActivity(input: {
     console.error('[close-store-warning] read failed', e)
     return { ok: false }
   }
-}
+})

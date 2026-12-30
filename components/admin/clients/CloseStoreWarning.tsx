@@ -35,7 +35,8 @@ export default function CloseStoreWarning({ stores, endDate, today }: Props) {
       let lines: string[]
       try {
         const res = await getCloseStoreActivity({ stores: asked, endDate: date })
-        lines = res.ok ? closeStoreWarningLines(res.data, date, res.storeCount) : [CLOSE_STORE_CHECK_FAILED]
+        // a rate-limited answer has no `ok`
+        lines = 'ok' in res && res.ok ? closeStoreWarningLines(res.data, date, res.storeCount) : [CLOSE_STORE_CHECK_FAILED]
       } catch (e) {
         addBreadcrumbLazy('action.rejected', 'detachment:close-warning')
         lines = [actionFailureText(e, CLOSE_STORE_CHECK_FAILED)]

@@ -24,11 +24,13 @@ export async function getMyAuditsCount(
   let scopeIds = detIds
   if (employeeId) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { data: cov } = await (supabase as any)
+    const { data: cov, error: covError } = await (supabase as any)
       .from('dar_supervisor_coverage')
       .select('detachment_id')
       .eq('covering_employee_id', employeeId)
       .is('revoked_at', null)
+    // Every failed read here is thrown: the to-do list must never read it as nothing to justify.
+    if (covError) throw new Error(`audit coverage read failed: ${covError.message}`)
     const coverageIds: string[] = (cov ?? []).map((r: { detachment_id: string }) => r.detachment_id)
     if (coverageIds.length) scopeIds = Array.from(new Set([...detIds, ...coverageIds]))
   }
@@ -37,9 +39,10 @@ export async function getMyAuditsCount(
   // SLA via service-role (app_settings is admin-only RLS; supervisors get null otherwise).
   const adminClient = createAdminClient()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data: slaRow } = await (adminClient as any)
+  const { data: slaRow, error: slaError } = await (adminClient as any)
     .from('app_settings').select('value')
     .eq('key', 'crosscheck_supervisor_response_sla_hours').maybeSingle()
+  if (slaError) throw new Error(`audit SLA read failed: ${slaError.message}`)
   const slaHours = slaRow?.value ? parseInt(slaRow.value, 10) : 72
 
   // Violations (RLS auto-scopes for supervisors; explicit det filter covers admins too). Chunk .in() at 50.
@@ -63,10 +66,11 @@ export async function getMyAuditsCount(
   const batches: AuditBatch[] = []
   for (const ids of chunk(batchIds)) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { data } = await (supabase as any)
+    const { data, error } = await (supabase as any)
       .from('biometric_import_batches')
       .select('id, detachment_id, period_start, period_end, dar_reconciled_at')
       .in('id', ids)
+    if (error) throw new Error(`audit batches read failed: ${error.message}`)
     for (const b of (data ?? [])) batches.push(b as AuditBatch)
   }
 

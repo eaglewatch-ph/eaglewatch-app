@@ -22,13 +22,15 @@ export async function getExpiringDocsForDetachments(detIds: string[], withinDays
   const out: ExpiringDoc[] = []
   for (const ids of chunk(detIds)) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { data } = await (supabase as any)
+    const { data, error } = await (supabase as any)
       .from('employee_document_records')
       .select('id, expiry_date, document_types!document_type_id(label, key), employees!employee_id!inner(full_name, status, detachment_id)')
       .not('expiry_date', 'is', null)
       .gte('expiry_date', today)
       .lte('expiry_date', horizon)
       .in('employees.detachment_id', ids)
+    // Thrown, never read as no document expiring.
+    if (error) throw new Error(`expiring documents read failed: ${error.message}`)
     for (const r of (data ?? [])) {
       const emp = r.employees
       if (!emp || inactive.has(emp.status)) continue

@@ -30,9 +30,9 @@ type PairProps = {
 
 function HoursPair({ tag, label, start, end, siteStart, siteEnd, required, readOnly, disabled, onCommit }: PairProps) {
   const own = !!(start || end)
-  // Where the inputs start from: the post's own hours, else (after "Set own hours") the site's.
-  const baseStart = toInputTime(own || required ? start : siteStart)
-  const baseEnd = toInputTime(own || required ? end : siteEnd)
+  // The boxes hold what the proposal holds, never the site's hours: "Set own hours" writes those into it first.
+  const baseStart = toInputTime(start)
+  const baseEnd = toInputTime(end)
   const [open, setOpen] = useState(false)
   const [localStart, setLocalStart] = useState(baseStart)
   const [localEnd, setLocalEnd] = useState(baseEnd)
@@ -43,8 +43,12 @@ function HoursPair({ tag, label, start, end, siteStart, siteEnd, required, readO
 
   const commit = () => {
     if (localStart === baseStart && localEnd === baseEnd) return
-    if (!own && !(localStart && localEnd)) return // nothing is set until both are filled
-    onCommit(fromInputTime(localStart), fromInputTime(localEnd))
+    onCommit(fromInputTime(localStart), fromInputTime(localEnd)) // a half-filled pair too: the pair rule then blocks sending
+  }
+  // Own hours start as the site's pair, in the proposal at once; a site without both leaves the boxes empty.
+  const setOwnHours = () => {
+    if (siteStart && siteEnd) onCommit(fromInputTime(toInputTime(siteStart)), fromInputTime(toInputTime(siteEnd)))
+    else setOpen(true)
   }
 
   const site = siteStart && siteEnd ? `${toInputTime(siteStart)}–${toInputTime(siteEnd)}` : null
@@ -80,7 +84,7 @@ function HoursPair({ tag, label, start, end, siteStart, siteEnd, required, readO
             : site ? <span className="text-xs text-muted-foreground">Site hours {site}</span>
               : <span className="text-xs text-amber-700">No site hours set</span>}
           {!readOnly && (
-            <button type="button" disabled={disabled} onClick={() => setOpen(true)} className={cn(TAP_MD, LINK)}>Set own hours</button>
+            <button type="button" disabled={disabled} onClick={setOwnHours} className={cn(TAP_MD, LINK)}>Set own hours</button>
           )}
         </>
       )}

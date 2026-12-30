@@ -179,6 +179,49 @@ describe('ProposalEditor — duty hours', () => {
     expect(start).toHaveValue('06:00')
     expect(end).toHaveValue('18:00')
   })
+
+  // DS-2 has no hours of its own; its desktop row is the first one offering to set them, and its inputs follow DS-1's.
+  const setOwnHours = () => fireEvent.click(screen.getAllByRole('button', { name: 'Set own hours' })[0])
+  const savedItems = async () => {
+    actions.saveProposalDraft.mockResolvedValue({ ok: true, data: { proposalId: 'draft', updatedAt: 'v1' } })
+    fireEvent.click(button('Save draft'))
+    await waitFor(() => expect(actions.saveProposalDraft).toHaveBeenCalled())
+    return actions.saveProposalDraft.mock.calls[0][0].items
+  }
+
+  // Catches: a start time typed without an end staying on screen only, so Save and Submit drop it without a word.
+  it('keeps a half-filled pair in the proposal, which then cannot be sent', async () => {
+    renderEditor()
+    setOwnHours()
+    const start = screen.getAllByLabelText('Day-shift start')[1]
+    fireEvent.change(start, { target: { value: '06:00' } })
+    fireEvent.blur(start)
+    expect(button('Submit for approval')).toBeDisabled()
+    expect(await savedItems()).toEqual([expect.objectContaining({ post_id: live[1].id, ds_start: '06:00:00', ds_end: null })])
+  })
+
+  // Catches: "Set own hours" showing the site's hours as the post's own while the post keeps none, and follows the site when it changes.
+  it("sets the site's hours as the post's own as soon as it shows them", async () => {
+    renderEditor({ dutyWindows: { ...dutyWindows, duty_ds_start: '07:00:00', duty_ds_end: '19:00:00' } })
+    setOwnHours()
+    expect(screen.getAllByLabelText('Day-shift start')[1]).toHaveValue('07:00')
+    expect(await savedItems()).toEqual([expect.objectContaining({ post_id: live[1].id, ds_start: '07:00:00', ds_end: '19:00:00' })])
+  })
+})
+
+describe('ProposalEditor — Use site hours', () => {
+  // Catches: the button running with nothing to change (only temporary posts, or posts already on site hours), which marks the editor unsaved.
+  it('is off unless a ticked post has its own hours to drop and may follow the site', () => {
+    const temporary = livePost({ post_code: 'T-1', shift_filter: 'DS', display_order: 30, post_type: 'temporary', ds_start: '07:00:00', ds_end: '19:00:00' })
+    renderEditor({ live: [...live, temporary] })
+    const tick = (code: string) => fireEvent.click(screen.getAllByRole('checkbox', { name: `Select ${code}` })[0])
+    tick('T-1')
+    tick('DS-2')
+    const bulk = () => within(screen.getByRole('group', { name: 'Selected posts' })).getByRole('button', { name: 'Use site hours' })
+    expect(bulk()).toBeDisabled()
+    tick('DS-1')
+    expect(bulk()).toBeEnabled()
+  })
 })
 
 describe('ProposalEditor — a submitted request', () => {

@@ -15,10 +15,12 @@ import { AreaField } from './ProposalRow'
 const rowsText = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
 
 export function PostBulkBar({
-  count, newCount, liveCount, areas, disabled, onDeactivate, onDuplicate, onSetDays, onSetArea, onUseSiteHours, onClear,
+  count, newCount, liveCount, siteHoursCount, areas, disabled, onDeactivate, onDuplicate, onSetDays, onSetArea, onUseSiteHours, onClear,
 }: {
   /** Ticked rows; `newCount` of them are new rows and `liveCount` existing posts not already being deactivated. */
   count: number; newCount: number; liveCount: number
+  /** Ticked rows with hours of their own that may go back to the site's. */
+  siteHoursCount: number
   areas: DetachmentArea[]
   disabled: boolean
   onDeactivate: (note: string) => void
@@ -35,8 +37,8 @@ export function PostBulkBar({
   const [note, setNote] = useState('')
   const editable = newCount + liveCount
   const off = disabled || editable === 0
-  const button = (label: string, onClick: () => void) => (
-    <Button type="button" variant="outline" size="sm" className={TAP_MD} disabled={off} onClick={onClick}>{label}</Button>
+  const button = (label: string, onClick: () => void, none = false) => (
+    <Button type="button" variant="outline" size="sm" className={TAP_MD} disabled={off || none} onClick={onClick}>{label}</Button>
   )
 
   return (
@@ -47,7 +49,7 @@ export function PostBulkBar({
         {button('Duplicate', onDuplicate)}
         {button('Set days', () => setPanel(p => (p === 'days' ? null : 'days')))}
         {button('Set area', () => setPanel(p => (p === 'area' ? null : 'area')))}
-        {button('Use site hours', onUseSiteHours)}
+        {button('Use site hours', onUseSiteHours, siteHoursCount === 0)}
         <Button type="button" variant="ghost" size="sm" className={TAP_MD} onClick={onClear}>Clear</Button>
       </div>
       {panel && !off && (

@@ -386,6 +386,9 @@ export function ProposalEditor(props: ProposalEditorProps) {
   // Read through the rows on screen, so a key whose row is gone drops out of the selection.
   const selectedRows = useMemo(() => rows.filter(r => selected.has(r.clientKey)), [rows, selected])
   const selectedKeys = selectedRows.map(r => r.clientKey)
+  // Who "Use site hours" changes: a temporary post keeps its own, a deactivation is left alone, and no hours of its own means nothing to drop.
+  const siteHoursKeys = selectedRows.filter(r => r.kind !== 'deactivate' && r.fields.post_type !== 'temporary'
+    && !!(r.fields.ds_start || r.fields.ds_end || r.fields.ns_start || r.fields.ns_end)).map(r => r.clientKey)
   const allSelected = rows.length > 0 && selectedRows.length === rows.length
   const toggleAll = () => setSelected(new Set(allSelected ? [] : rows.map(r => r.clientKey)))
   const clearSelection = () => setSelected(new Set())
@@ -859,8 +862,8 @@ export function ProposalEditor(props: ProposalEditorProps) {
               onDuplicate={() => { duplicateRows(selectedKeys); clearSelection() }}
               onSetDays={days => dispatch(editorActions.bulkEdit(selectedKeys, { days_active: days }))}
               onSetArea={(area_id, area_name) => dispatch(editorActions.bulkEdit(selectedKeys, { area_id, area_name }))}
-              // A temporary post must keep its own hours.
-              onUseSiteHours={() => dispatch(editorActions.bulkEdit(selectedRows.filter(r => r.fields.post_type !== 'temporary').map(r => r.clientKey), { ds_start: null, ds_end: null, ns_start: null, ns_end: null }))}
+              siteHoursCount={siteHoursKeys.length}
+              onUseSiteHours={() => dispatch(editorActions.bulkEdit(siteHoursKeys, { ds_start: null, ds_end: null, ns_start: null, ns_end: null }))}
               onClear={clearSelection}
             />
           )}

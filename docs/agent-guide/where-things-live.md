@@ -44,4 +44,4 @@
 | Client ID (`clients.client_number`) + Client Groups — parsing, DB error mapping, import core/reader, Companies view helpers | `lib/clients/` (`client-identity.ts`, `client-id-import.ts`, `client-id-import-read.ts`, `companies-view.ts`) |
 | Cmd-K company/site search incl. by Client ID | companies: `lib/client-search.ts`; sites (incl. Client ID number match): `lib/detachment-search.ts` |
 | HTML brainstorms, design reviews, ship reports, mockups | not in this tree: the private archive or `~/claude-notes` (`docs/` is an allowlist enforced by `npm run lint:pii`) |
-
+- Supervisors' morning summary and the DAR getting-started notice (builder, loader, runner): `lib/supervisor-summary/`; a cron notice the summary carries passes `inboxVia: 'daily-summary'` to `notifySupervisors`.

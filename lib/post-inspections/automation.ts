@@ -389,7 +389,9 @@ export async function runShiftDigestForDetachment(
               emailSent = res.emailSent
               delivered = adminNoticeDelivered(res)
             } else {
-              const res = await notifySupervisors({ allFailed: 'queue', type: 'post_inspections.shift_digest', priority: 'medium',
+              // The morning summary lists missed rounds only: a digest holding anything else stays in the inbox.
+              const inboxVia = below.length === 0 && (subFindings ?? 0) === 0 ? ('daily-summary' as const) : undefined
+              const res = await notifySupervisors({ allFailed: 'queue', inboxVia, type: 'post_inspections.shift_digest', priority: 'medium',
                 detachmentId: det.id, title, body, payload, restrictChannels, idempotencyBase })
               emailSent = res.emailSent
               delivered = supervisorNoticeDelivered(res)

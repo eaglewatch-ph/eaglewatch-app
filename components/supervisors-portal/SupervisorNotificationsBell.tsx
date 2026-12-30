@@ -22,6 +22,8 @@ import { Bell } from 'lucide-react'
 import { toast } from 'sonner'
 import { createClient } from '@/lib/supabase/client'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { SummarySections } from '@/components/notifications/SummarySections'
+import { DAILY_SUMMARY_KIND, summarySections } from '@/lib/supervisor-summary/sections'
 import { supervisorNotificationHref } from '@/lib/notifications/supervisor-notification-href'
 import {
   emitSupervisorBellChange,
@@ -271,6 +273,7 @@ export function SupervisorNotificationsBell({ userId }: { userId: string }) {
           <ul role="list">
             {items.map((n) => {
               const isUnread = !n.read_at
+              const sections = n.kind === DAILY_SUMMARY_KIND ? summarySections(n.payload) : []
               const row = (
                 <div className="flex gap-2.5">
                   <span
@@ -279,7 +282,7 @@ export function SupervisorNotificationsBell({ userId }: { userId: string }) {
                   />
                   <div className="min-w-0 flex-1">
                     <p className={`truncate text-sm ${isUnread ? 'font-semibold text-gray-900' : 'text-gray-600'}`}>{n.title}</p>
-                    {n.body && <p className="mt-0.5 line-clamp-2 text-xs text-gray-500">{n.body}</p>}
+                    {n.body && sections.length === 0 && <p className="mt-0.5 line-clamp-2 text-xs text-gray-500">{n.body}</p>}
                     <p className="mt-1 text-[11px] text-gray-400">
                       {timeAgo(n.created_at, loadedAt)}
                       {n.detachment_name && <> · {n.detachment_name}</>}
@@ -298,6 +301,11 @@ export function SupervisorNotificationsBell({ userId }: { userId: string }) {
                     <button type="button" className={`${cls} w-full text-left`} onClick={() => markOneRead(n.id)}>
                       {row}
                     </button>
+                  )}
+                  {sections.length > 0 && (
+                    <div className="border-b px-3 pb-2 pl-7">
+                      <SummarySections sections={sections} onFollow={(navigating) => { markOneRead(n.id, navigating); if (navigating) setOpen(false) }} />
+                    </div>
                   )}
                 </li>
               )

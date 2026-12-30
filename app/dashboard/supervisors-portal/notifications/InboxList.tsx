@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { Check, X } from 'lucide-react'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { markNotificationRead, markNotificationDismissed } from './actions'
+import { SummarySections } from '@/components/notifications/SummarySections'
+import { DAILY_SUMMARY_KIND, summarySections } from '@/lib/supervisor-summary/sections'
 import { ExpandableBody } from '@/components/notifications/ExpandableBody'
 import { DigestBody } from '@/components/notifications/DigestBody'
 import { useUnreadNotifications } from '@/components/notifications/UnreadNotificationsProvider'
@@ -251,6 +253,7 @@ export function InboxList({ items, nowMs }: { items: InboxNotification[]; nowMs:
         const unread = !n.read_at
         const tone = PRIORITY_TONE[n.priority] ?? PRIORITY_TONE.medium
         const link = supervisorNotificationHref(n.kind, n.topic, n.payload, n.detachment_id)
+        const sections = n.kind === DAILY_SUMMARY_KIND ? summarySections(n.payload) : []
         const body = (
           <>
             <div className="flex items-start justify-between gap-2">
@@ -259,7 +262,7 @@ export function InboxList({ items, nowMs }: { items: InboxNotification[]; nowMs:
                   {unread && <span className="h-1.5 w-1.5 rounded-full bg-blue-500 flex-shrink-0" />}
                   <span className="text-sm font-medium truncate">{n.title}</span>
                 </div>
-                {n.body && (
+                {n.body && sections.length === 0 && (
                   isDigestKind(n.kind)
                     ? <DigestBody body={n.body} noun={digestNoun(n.kind)} skipLicences />
                     : <ExpandableBody text={n.body} className="text-xs text-zinc-600 mt-1" />
@@ -308,6 +311,9 @@ export function InboxList({ items, nowMs }: { items: InboxNotification[]; nowMs:
                 {body}
               </Link>
             ) : body}
+            {sections.length > 0 && (
+              <SummarySections sections={sections} onFollow={(navigating) => { if (unread) onMarkRead(n.id, navigating) }} />
+            )}
             {licenceLine && (
               <Link
                 href={LICENCE_COUNT_HREF}

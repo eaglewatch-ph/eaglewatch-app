@@ -172,11 +172,12 @@ describe('createGuardSoundoffAsSA — one store per day', () => {
     guardId: 'g1', detachmentId: 'dB', workDate: '2026-10-12', type: 'start' as 'start' | 'end',
     shift: 'DS' as const, hoursRendered: null, reasonCode: 'forgot' as never, reasonDetail: null,
   }
-  function useBackfill(window: unknown[]) {
+  function useBackfill(window: unknown[], type: 'start' | 'end' = 'start') {
     fake = fakeSupabase({
       tables: {
         detachments: { select: [ACTIVE, NAMES] },
-        guard_soundoffs: { select: loader(window) as never, insert: { data: { id: 'n1' } } },
+        // an End first reads the window + the two rows before it to pick its time
+        guard_soundoffs: { select: [...(type === 'end' ? loader(window).slice(0, 3) : []), ...loader(window)] as never, insert: { data: { id: 'n1' } } },
         // the caller's own-record read (#170: asked of an admin too) is an .or(user_id / linked_user_ids) filter: the caller owns no record here; the name lookup is the other read
         employees: { select: (filters) => (filters.some((f) => f[0] === 'or') ? { data: [], error: null } : { data: [{ id: 'g1', full_name: 'Juan Dela Cruz' }] }) },
       },
@@ -192,7 +193,7 @@ describe('createGuardSoundoffAsSA — one store per day', () => {
   })
 
   it('refuses a night-shift End backfilled on D+1 at another store (anchored to D)', async () => {
-    useBackfill([START_A])
+    useBackfill([START_A], 'end')
     const res = await createGuardSoundoffAsSA(
       { ...input, type: 'end', shift: 'NS', workDate: '2026-10-13', hoursRendered: 12 }, '/x',
     )

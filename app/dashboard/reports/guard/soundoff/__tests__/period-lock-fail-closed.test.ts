@@ -205,7 +205,8 @@ describe('createGuardSoundoffAsSA — period lock fails closed', () => {
     guardId: 'g1', detachmentId: 'd1', workDate: '2026-09-30', type: 'start' as const,
     shift: 'DS' as const, hoursRendered: null, reasonCode: 'forgot' as never, reasonDetail: null,
   }
-  // The backfill's lock reads (service role, in call order, same as an edit's): (End) the
+  // An End first reads the guard's window (+ the two rows before it) to pick its time. Then
+  // the backfill's lock reads (service role, in call order, same as an edit's): (End) the
   // anchor lookup = the guard's latest earlier start/end row, the guard's window, the row
   // before it, then the existing DTR cell(s). `anchor` { data: 'YYYY-MM-DD' } is the PHT date
   // of the open Start the End closes (at `startDet`); anything else is an unreadable anchor.
@@ -213,18 +214,22 @@ describe('createGuardSoundoffAsSA — period lock fails closed', () => {
   // the ±2-day re-derive, so no neighbourhood is locked.
   function setup(
     anchor: { data: unknown; error: unknown } = { data: '2026-09-29', error: null },
-    o: { end?: boolean; startDet?: string; dtrCells?: unknown[]; windowError?: unknown } = {},
+    o: { end?: boolean; startDet?: string; startAt?: string; dtrCells?: unknown[]; windowError?: unknown; stampError?: unknown } = {},
   ) {
     session = fakeSupabase({ tables: {
       detachments: { select: { data: { status: 'active' } } },
       guard_soundoffs: { insert: { data: { id: 'n1' } } },
     } })
     const prevStart = typeof anchor.data === 'string'
-      ? [{ id: 'st-prev', type: 'start', submitted_at: `${anchor.data}T04:00:00.000Z`, detachment_id: o.startDet ?? 'd1' }]
+      ? [{ id: 'st-prev', type: 'start', submitted_at: o.startAt ?? `${anchor.data}T04:00:00.000Z`, detachment_id: o.startDet ?? 'd1' }]
       : []
     const prev = typeof anchor.data === 'string' ? { data: prevStart, error: null } : anchor
     adminFake = fakeSupabase({ tables: {
       guard_soundoffs: { select: [
+        ...(o.end ? [
+          o.stampError ? { data: null, error: o.stampError } : { data: prevStart, error: null },
+          ...(o.stampError ? [] : [{ data: [], error: null }, { data: [], error: null }]),
+        ] : []),
         ...(o.end ? [prev, ...(prevStart.length ? [{ data: [], error: null }] : [])] : []),
         o.windowError ? { data: null, error: o.windowError } : { data: o.end ? prevStart : [], error: null },
         { data: [], error: null },
@@ -264,6 +269,23 @@ describe('createGuardSoundoffAsSA — period lock fails closed', () => {
     setup(undefined, { end: true })
     expect(await createGuardSoundoffAsSA(endInput, '/p')).toEqual({ ok: true })
     expect(sessionInserts()).toHaveLength(1)
+  })
+
+  it('an End for a night Start is filed at Start + hours (not noon, which is before the Start and leaves the duty open), judged on the Start\'s date', async () => {
+    // Start 19:00 PHT 09-30; 12 h => 07:00 PHT 10-01
+    setup({ data: '2026-09-30', error: null }, { end: true, startAt: '2026-09-30T11:00:00.000Z' })
+    expect(await createGuardSoundoffAsSA({ ...endInput, hoursRendered: 12 }, '/p')).toEqual({ ok: true })
+    expect(sessionInserts()[0].payload).toMatchObject({ submitted_at: '2026-09-30T23:00:00.000000Z' })
+    expect(periodLockState).toHaveBeenCalledWith(adminFake.client, 'd1', '2026-09-30')
+  })
+
+  it('an End whose time cannot be picked (unreadable rows) is refused, never stamped at noon, even for an admin', async () => {
+    requireSAScope.mockImplementation(async () => ({
+      error: null, supabase: session.client, user: { id: 'admin-1' }, isAdmin: true, roles: ['admin'],
+    }))
+    setup(undefined, { end: true, stampError: { message: 'down' } })
+    expect(await createGuardSoundoffAsSA(endInput, '/p')).toEqual({ error: 'The system was busy and your sound-off was not saved. Please try again.' })
+    expect(sessionInserts()).toHaveLength(0)
   })
 
   // Per-cell lock script: "detachment|date" -> state.

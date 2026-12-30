@@ -23,6 +23,7 @@ import { addDaysPHT, phtDateOf, phtDayBoundsUtc, isNoonPhtAnchor, formatPhtTimeI
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import {
   anyAnchoredOn, resolveAnchor, editCellsToLock, lockStateForOperation, loadGuardStartEndRows, anchorFromSnapshot, simulateRows,
+  backfillEndStamp,
 } from '@/lib/soundoff/edit-lock'
 import { classifyDivergence } from '@/lib/soundoff/prescribed'
 import { parseEndReportForm } from '@/lib/soundoff/end-report-form'
@@ -1662,14 +1663,21 @@ export async function createGuardSoundoffAsSA(input: {
   }
   // Stable PHT noon — same approach the rest of the codebase uses for
   // date-keyed timestamps that need to survive timezone math (see CLAUDE.md
-  // invariant #5).
-  const submittedAt = `${input.workDate}T12:00:00+08:00`
+  // invariant #5). Except an End for a shift that started at or after noon (a
+  // night shift): backfillEndStamp puts it after that Start so it closes it.
+  let submittedAt = `${input.workDate}T12:00:00+08:00`
+  if (input.type === 'end') {
+    const rows = await loadGuardStartEndRows(createAdminClient(), input.guardId, `${addDaysPHT(input.workDate, 1)}T12:00:00+08:00`)
+    // Fail CLOSED: an unreadable window must not fall back to noon.
+    if (!rows) return { error: SOUNDOFF_BUSY_RETRY }
+    submittedAt = backfillEndStamp(rows, input.workDate, input.hoursRendered as number)
+  }
 
   // Fail CLOSED: an unreadable lock is "try again", never "open". The same lock model
   // as an edit (lib/soundoff/edit-lock): the would-be row's anchor is resolved from the
   // guard's rows (an End anchors to the PHT date of the latest Start strictly before it
   // that no End closes — possibly another detachment's or in a closed period; a Start
-  // stamped at this same noon does not count), then its own cell, the
+  // stamped at this same instant does not count), then its own cell, the
   // anchored cell under the new row's, the anchoring Start's and every other anchored
   // row's detachment, and the existing DTR cell's are all judged. INSERT fires only
   // trg_upsert_dtr (the new row's own cell), never the ±2-day re-derive, so no

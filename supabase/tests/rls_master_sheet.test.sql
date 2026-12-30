@@ -13,7 +13,7 @@
 -- Synthetic fixtures only; everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(408);
+select plan(409);
 
 -- ---- fixtures: users
 insert into auth.users (id, email, aud, role) values
@@ -500,6 +500,12 @@ select set_config('request.jwt.claims', '{"sub":"f5000000-0000-4000-8000-0000000
 select throws_ok($q$ select public.apply_master_sheet_import('f5000000-0000-4000-8000-0000000009f2', 'f5000000-0000-4000-8000-0000000000a1', '[{"sheet_row_id":"RID-D","fields":["ojt_days"]}]'::jsonb) $q$, 'P0001', 'master_sheet_import_stale', 'a client default changed after the preview is stale');
 reset role;
 select is((select ojt_days from public.detachments where id = 'd5000000-0000-4000-8000-000000000004'), null, 'and none of the three wrote anything');
+insert into public.master_sheet_import_previews (id, run_id, created_by, items) values ('f5000000-0000-4000-8000-0000000009f4', 'f5000000-0000-4000-8000-0000000000a0', 'f5000000-0000-4000-8000-000000000001', jsonb_build_array(
+  public._pgtap_ms_item('RID-D', 'd5000000-0000-4000-8000-000000000004', 'ojt_days', 'null'::jsonb, '5'::jsonb)));
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"f5000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+select throws_ok($q$ select public.apply_master_sheet_import('f5000000-0000-4000-8000-0000000009f4', 'f5000000-0000-4000-8000-0000000000a1', '[{"sheet_row_id":"RID-D","fields":["ojt_days"]}]'::jsonb) $q$, 'P0001', 'master_sheet_import_stale', 'a preview saved without the client keys is stale once the client has a default');
+reset role;
 insert into public.master_sheet_import_previews (id, run_id, created_by, items) values ('f5000000-0000-4000-8000-0000000009f3', 'f5000000-0000-4000-8000-0000000000a0', 'f5000000-0000-4000-8000-000000000001', jsonb_build_array(
   public._pgtap_ms_item('RID-D', 'd5000000-0000-4000-8000-000000000004', 'ojt_days', 'null'::jsonb, '5'::jsonb) || jsonb_build_object('client_id', 'c5000000-0000-4000-8000-000000000001', 'client_version', 2)));
 set local role authenticated;

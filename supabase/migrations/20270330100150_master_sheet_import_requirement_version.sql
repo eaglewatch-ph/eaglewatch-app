@@ -1,6 +1,7 @@
 -- Client requirements: an import preview also pins the client and the requirements version it was compared with, so a client default saved
 -- (or a site moved to another client) after the preview makes the import stale instead of writing over it. Items without the two keys (a
--- preview open during the deploy) skip the check. The function restates 20270121143700_master_sheet_view_gate.sql, changed only for that.
+-- preview saved by the old code) are checked as version 0, with no client to compare: no client row can exist before the 20270330100200 grant.
+-- The function restates 20270121143700_master_sheet_view_gate.sql, changed only for that.
 -- Goes live BEFORE the code, after 20270330100050 (it reads client_requirements).
 
 CREATE OR REPLACE FUNCTION public.apply_master_sheet_import(
@@ -308,14 +309,18 @@ BEGIN
         v_old := v_old || jsonb_build_object('lg_height_req', v_item -> 'lg_height_app');
       END IF;
     END IF;
-    -- Items compared with the client's requirements: the site must still be that client's, at the same requirements version (0 = no row). The
-    -- version is only read, never locked: locking the client here, after the site, would invert save_client_requirements' order.
+    -- Fields that have a client default: the site must still be that client's, at the same requirements version (0 = no row). An item without
+    -- the keys (saved by the old code, before any client row could exist) counts as version 0 and has no client to compare. The version is
+    -- only read, never locked: locking the client here, after the site, would invert save_client_requirements' order.
     SELECT c.value INTO v_item FROM jsonb_array_elements(v_chosen) AS c(value)
-     WHERE (c.value ->> 'detachment_id')::uuid = v_det AND c.value ? 'client_version' LIMIT 1;
+     WHERE (c.value ->> 'detachment_id')::uuid = v_det AND c.value ->> 'field' NOT IN ('batch_id', 'reliever_ratio') LIMIT 1;
     IF FOUND THEN
-      v_sql := v_sql || ' AND d.client_id IS NOT DISTINCT FROM ($2 ->> ''client_id'')::uuid'
-                     || ' AND coalesce((SELECT r.version FROM public.client_requirements r WHERE r.client_id = d.client_id), 0) = ($2 ->> ''client_version'')::integer';
-      v_old := v_old || jsonb_build_object('client_id', v_item -> 'client_id', 'client_version', v_item -> 'client_version');
+      IF v_item ? 'client_id' THEN
+        v_sql := v_sql || ' AND d.client_id IS NOT DISTINCT FROM ($2 ->> ''client_id'')::uuid';
+        v_old := v_old || jsonb_build_object('client_id', v_item -> 'client_id');
+      END IF;
+      v_sql := v_sql || ' AND coalesce((SELECT r.version FROM public.client_requirements r WHERE r.client_id = d.client_id), 0) = coalesce(($2 ->> ''client_version'')::integer, 0)';
+      v_old := v_old || jsonb_build_object('client_version', v_item -> 'client_version');
     END IF;
     EXECUTE v_sql USING v_new, v_old, v_det;
     GET DIAGNOSTICS v_rows = ROW_COUNT;

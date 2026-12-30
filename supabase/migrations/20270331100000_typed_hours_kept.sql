@@ -7,7 +7,8 @@
 --
 -- WHAT CHANGES: (1) apply_soundoff_to_dtr(): the Start and End upserts refuse such a cell (judged on the locked row); completing a hand-edited cell is logged `overwritten` whatever its
 -- source; a Day-Off refused by a hand-edited cell is logged. The Start and End branches read the prior record under the guard-day and row locks, so a hand edit committing at the same moment is logged.
--- (2) dtr_log_soundoff_refusal(): for a hand-edited, non-DAR cell the log's prior hours are the typed ones, and a refusal is a repeat (not logged again) only if the kept hours and status match too.
+-- (2) dtr_log_soundoff_refusal(): for a hand-edited, non-DAR cell the log's prior hours are the typed ones, and a refusal is a repeat (not logged again) only if the kept hours and status match too,
+-- and, on a hand-edited cell, the earlier row was logged since the last hand edit.
 -- Both are otherwise the bodies of 20270117100700 and 20261008190000, with the same SECURITY DEFINER, search_path and service_role-only grant.
 --
 -- PRE-CHECK on production before applying:
@@ -282,7 +283,8 @@ BEGIN
   IF v_cur.manually_edited_at IS NOT NULL AND v_cur.source IS DISTINCT FROM 'dar' THEN
     v_cur.hours_worked := COALESCE(v_cur.hours_rendered, v_cur.hours_worked);
   END IF;
-  -- A repeat only if what was kept is also the same: a hand edit changes the hours or status without moving updated_at
+  -- A repeat only if what was kept is also the same: a hand edit changes the hours or status without moving updated_at. On a hand-edited record it must also be logged since that edit,
+  -- or typed hours put back to an earlier value (8 -> 10 -> 8) match the old row and the latest disagreement is lost
   IF EXISTS (
     SELECT 1 FROM public.dtr_source_conflicts c
      WHERE c.guard_id = v_cur.guard_id AND c.work_date = v_cur.work_date
@@ -293,7 +295,8 @@ BEGIN
        AND c.new_time_in      IS NOT DISTINCT FROM p_new_time_in
        AND c.new_time_out     IS NOT DISTINCT FROM p_new_time_out
        AND c.new_hours_worked IS NOT DISTINCT FROM p_new_hours
-       AND c.new_status       IS NOT DISTINCT FROM p_new_status) THEN
+       AND c.new_status       IS NOT DISTINCT FROM p_new_status
+       AND (v_cur.manually_edited_at IS NULL OR c.created_at >= v_cur.manually_edited_at)) THEN
     RETURN;
   END IF;
   PERFORM public.dtr_record_source_conflict(

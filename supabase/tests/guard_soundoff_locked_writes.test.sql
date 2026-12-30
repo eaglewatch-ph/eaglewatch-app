@@ -2407,20 +2407,29 @@ select ok((select time_out = '2026-08-12 19:00+08' and hours_rendered = 12 and c
 select ok((select count(*) = 1 and bool_and(resolution = 'kept_prior' and new_status = 'day_off' and prior_hours_worked = 8)
              from public.dtr_source_conflicts where guard_id = pg_temp.g(676) and work_date = '2026-08-12'), 'deny (#676): a Day-Off over a hand-added record is logged kept_prior');
 
--- 677: a hand-added record with 8 typed hours; a Day-Off, that Day-Off trashed, the typed hours changed to 10 (as Edit Cell writes them: updated_at does not move), a second Day-Off
+-- 677: a hand-added record with 8 typed hours. A Day-Off, trashed and filed again with no new edit; then the typed hours changed to 10 and back to 8 (as Edit Cell writes them: updated_at does not
+-- move), a new Day-Off after each. This file is one transaction, so every history row is stamped now(): each later hand edit is stamped after it
 insert into public.employees (id, employee_type, full_name, guard_code) select pg_temp.g(n), 'guard', 'LW Guard ' || n, 'LW-' || n from generate_series(677, 677) n;
 insert into public.dtr_entries (guard_id, detachment_id, work_date, status, hours_worked, hours_rendered, manually_edited_at, manually_edited_by)
   values (pg_temp.g(677), pg_temp.d(1), '2026-08-12', 'present', 8, 8, now(), pg_temp.u(1));
 insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at) values
   (pg_temp.so(6770), pg_temp.g(677), pg_temp.u(3), pg_temp.d(1), null, 'day_off', '2026-08-12 09:00+08');
 update public.guard_soundoffs set deleted_at = now(), deleted_by = pg_temp.u(1) where id = pg_temp.so(6770);
-update public.dtr_entries set hours_rendered = 10, manually_edited_at = now(), manually_edited_by = pg_temp.u(1) where guard_id = pg_temp.g(677) and work_date = '2026-08-12';
+insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at) values
+  (pg_temp.so(6772), pg_temp.g(677), pg_temp.u(3), pg_temp.d(1), null, 'day_off', '2026-08-12 09:30+08');
+update public.guard_soundoffs set deleted_at = now(), deleted_by = pg_temp.u(1) where id = pg_temp.so(6772);
+update public.dtr_entries set hours_rendered = 10, manually_edited_at = now() + interval '1 minute', manually_edited_by = pg_temp.u(1) where guard_id = pg_temp.g(677) and work_date = '2026-08-12';
 insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at) values
   (pg_temp.so(6771), pg_temp.g(677), pg_temp.u(3), pg_temp.d(1), null, 'day_off', '2026-08-12 10:00+08');
--- FAILS IF the second refused Day-Off counts as a repeat of the first although the typed hours changed, so the 10 hours that were kept are never logged
+update public.guard_soundoffs set deleted_at = now(), deleted_by = pg_temp.u(1) where id = pg_temp.so(6771);
+update public.dtr_entries set hours_rendered = 8, manually_edited_at = now() + interval '2 minutes', manually_edited_by = pg_temp.u(1) where guard_id = pg_temp.g(677) and work_date = '2026-08-12';
+insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at) values
+  (pg_temp.so(6773), pg_temp.g(677), pg_temp.u(3), pg_temp.d(1), null, 'day_off', '2026-08-12 11:00+08');
+-- FAILS IF a refused Day-Off after a new hand edit counts as a repeat of an earlier one (10 hours after 8, or 8 again after 10), so the hours last kept are never logged; or if a Day-Off filed
+-- again with no new edit is logged twice
 select is((select array_agg(prior_hours_worked::int order by prior_hours_worked) from public.dtr_source_conflicts
              where guard_id = pg_temp.g(677) and work_date = '2026-08-12' and resolution = 'kept_prior' and new_status = 'day_off'),
-          array[8, 10], 'deny (#676): a second refused Day-Off after the typed hours changed is logged with the new hours');
+          array[8, 8, 10], 'deny (#676): a refused Day-Off is logged once for each hand edit, also when the typed hours go back to an earlier value');
 
 select * from finish();
 rollback;

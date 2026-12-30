@@ -778,7 +778,7 @@ export async function applyProposalChanges(input: ApplyProposalChangesInput): Pr
       : read.data.updated_at !== saved.data.updatedAt ? { ok: false as const, error: 'Someone else changed this draft while you were applying it. Reload the page to see their changes, then apply again.' }
         : await submitDraft(supabase, read.data, { notify: false })
     if (sent.ok) ours = sent.data.updatedAt
-    const res = sent.ok
+    const res: ApproveOutcome = sent.ok
       ? await approveSubmitted(proposalId, {
           expectedUpdatedAt: sent.data.updatedAt,
           reviewerId: gateRes.access.userId,
@@ -793,7 +793,7 @@ export async function applyProposalChanges(input: ApplyProposalChangesInput): Pr
       return { ok: true, data: { postIds: res.data.postIds } }
     }
     refusal = res.error
-    if ('linkedVersion' in res && res.linkedVersion) ours = res.linkedVersion
+    ours = res.linkedVersion ?? ours
   } catch (err) {
     if (isNextRedirect(err)) throw err
     console.error('[applyProposalChanges] unexpected error', { proposalId, error: err })

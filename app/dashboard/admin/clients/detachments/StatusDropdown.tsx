@@ -111,7 +111,7 @@ export default function StatusDropdown({ id, name, value, startDate, endDate, di
       >
         {STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
       </select>
-      <TerminationDateDialog open={dialog?.kind === 'terminate'} storeLabel={name} startDate={startDate} today={today}
+      <TerminationDateDialog open={dialog?.kind === 'terminate'} storeLabel={name} storeId={id} startDate={startDate} today={today}
         busy={pending} error={dialogError} onCancel={cancel} onConfirm={(d) => void run('terminated', { endDate: d })} />
       <ReactivateDialog open={dialog?.kind === 'reactivate'} storeLabel={name} endDate={endDate} today={today}
         busy={pending} error={dialogError} onCancel={cancel}

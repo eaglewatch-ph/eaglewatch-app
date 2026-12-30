@@ -345,6 +345,7 @@ export default function DetachmentRowActions({ detachment: d, clientName, dcName
       <TerminationDateDialog
         open={terminateOpen}
         storeLabel={d.name}
+        storeId={d.id}
         startDate={d.start_date}
         today={today}
         busy={terminateBusy}

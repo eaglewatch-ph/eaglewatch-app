@@ -2,7 +2,7 @@
 // reopened store. The SA / admin correction writers (createGuardSoundoffAsSA, updateGuardSoundoff) judge the target store on the
 // work date (detachmentNotServedOn); the guard self-file path (today) keeps the hard block on any terminated store.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { fakeSupabase } from '@/lib/soundoff/__tests__/fake-supabase'
+import { fakeSupabase, type Result } from '@/lib/soundoff/__tests__/fake-supabase'
 
 type Fake = ReturnType<typeof fakeSupabase>
 let session: Fake
@@ -268,5 +268,112 @@ describe('submitGuardSoundoff — the guard self-file keeps the hard block', () 
     expect(await submitGuardSoundoff({}, fd)).toEqual(TERMINATED)
     expect(sessionInserts()).toHaveLength(0)
     expect(session.calls.some((c) => c.table === 'detachment_closures')).toBe(false)
+  })
+})
+
+// A store can be closed (with a back-dated last day) while a guard is on duty there. The End of THAT duty must still go through at that store:
+// an End elsewhere is refused by the one-store-per-day rule and a new Start by the open one, so a refusal here leaves the guard stuck.
+describe('submitGuardSoundoff — ending the duty started at a store that has since closed', () => {
+  const openStart = { id: 's1', submitted_at: '2026-10-06T05:00:00Z', shift: 'DS', detachment_id: 'd1' }
+  const setup = (opts: { store?: unknown; open?: Result } = {}) => {
+    session = fakeSupabase({
+      tables: {
+        employees: { select: { data: [{ id: 'g1', store_id: 's1', detachment_id: 'd1' }] } },
+        detachments: { select: opts.store ?? { data: closedStore } },
+        guard_soundoffs: { select: { data: null }, insert: { data: { id: 'n1' } } },
+      },
+      rpc: { my_open_start: (opts.open ?? { data: [openStart], error: null }) as Result },
+    })
+  }
+  const form = (type: 'start' | 'end', detachmentId: string) => {
+    const fd = new FormData()
+    fd.set('type', type); fd.set('shift', 'DS'); fd.set('detachment_id', detachmentId); fd.set('photo_url', 'https://x/p.jpg')
+    if (type === 'end') { fd.set('hours_rendered', '8'); fd.set('expected_start_id', 's1') }
+    return fd
+  }
+
+  it('accepts the End at the store of the open Start, with one open-Start read', async () => {
+    setup()
+    expect(await submitGuardSoundoff({}, form('end', 'd1'))).toEqual({ ok: true })
+    expect(sessionInserts().map((c) => (c.payload as { detachment_id: string }).detachment_id)).toEqual(['d1'])
+    expect(session.rpcCalls.filter((c) => c.fn === 'my_open_start')).toHaveLength(1)
+  })
+
+  it('still refuses an End at a DIFFERENT closed store', async () => {
+    setup()
+    expect(await submitGuardSoundoff({}, form('end', 'd2'))).toEqual(TERMINATED)
+    expect(sessionInserts()).toHaveLength(0)
+  })
+
+  it('still refuses an End at a closed store when there is no open Start', async () => {
+    setup({ open: { data: [], error: null } })
+    expect(await submitGuardSoundoff({}, form('end', 'd1'))).toEqual(TERMINATED)
+    expect(sessionInserts()).toHaveLength(0)
+  })
+
+  it('answers "try again" when the open Start cannot be read, never a permanent refusal', async () => {
+    setup({ open: { data: null, error: { message: 'boom' } } })
+    expect(await submitGuardSoundoff({}, form('end', 'd1'))).toMatchObject({ retryAfter: 30 })
+    expect(sessionInserts()).toHaveLength(0)
+  })
+
+  it('answers "try again" when the store cannot be read', async () => {
+    setup({ store: { data: null, error: { message: 'boom' } } })
+    expect(await submitGuardSoundoff({}, form('end', 'd1'))).toMatchObject({ retryAfter: 30 })
+    expect(sessionInserts()).toHaveLength(0)
+  })
+})
+
+// The guard fixing their own End inside its 30 minutes, at a store closed with a last day before the duty.
+describe('updateGuardSoundoff — correcting the End of a duty at a store that has since closed', () => {
+  const startRow = { id: 's1', type: 'start', submitted_at: '2026-10-06T01:00:00Z', detachment_id: 'd1' }
+  const endRecord = {
+    id: 'r1', submitted_by: 'u1', filed_on_behalf: false, type: 'end', guard_id: 'g1', detachment_id: 'd1',
+    submitted_at: '2026-10-06T09:00:00Z', shift: 'DS', hours_rendered: 8,
+  }
+  const form = (detachmentId: string) => {
+    const fd = new FormData()
+    fd.set('id', 'r1'); fd.set('type', 'end'); fd.set('shift', 'DS'); fd.set('hours_rendered', '8'); fd.set('detachment_id', detachmentId)
+    fd.set('expected_shift', 'DS'); fd.set('expected_hours', '8'); fd.set('expected_detachment_id', 'd1'); fd.set('expected_type', 'end')
+    return fd
+  }
+  const setup = (rows: unknown[]) => {
+    session = fakeSupabase({ tables: {
+      guard_soundoffs: { select: { data: endRecord }, update: { data: [{ id: 'r1' }], error: null } },
+      profiles: { select: { data: { roles: ['guard'], status: 'active' } } },
+      detachments: { select: { data: closedStore } },
+      detachment_closures: { select: { data: [], error: null } },
+    } })
+    adminFake = fakeSupabase({ tables: {
+      guard_soundoffs: { select: [{ data: rows }, { data: [] }], update: { data: [{ id: 'r1' }], error: null } },
+      dtr_entries: { select: { data: [], error: null } },
+    } })
+  }
+  const redirected = async (fd: FormData) => {
+    try { return await updateGuardSoundoff({}, fd) } catch (e) { return (e as { digest?: string }).digest }
+  }
+
+  it('a save that keeps the store of the Start it closes goes through', async () => {
+    setup([startRow, endRecord])
+    expect(await redirected(form('d1'))).toMatch(/^NEXT_REDIRECT/)
+    expect(sessionUpdates()).toHaveLength(1)
+  })
+
+  it('moving it to another closed store is refused', async () => {
+    setup([startRow, endRecord])
+    expect(await redirected(form('d2'))).toEqual(TERMINATED)
+    expect(sessionUpdates()).toHaveLength(0)
+  })
+
+  it('an End whose Start was at another store is still refused there', async () => {
+    setup([{ ...startRow, detachment_id: 'd2' }, endRecord])
+    expect(await redirected(form('d1'))).toEqual(TERMINATED)
+    expect(sessionUpdates()).toHaveLength(0)
+  })
+
+  it('an End that closes no Start is still refused', async () => {
+    setup([endRecord])
+    expect(await redirected(form('d1'))).toEqual(TERMINATED)
+    expect(sessionUpdates()).toHaveLength(0)
   })
 })

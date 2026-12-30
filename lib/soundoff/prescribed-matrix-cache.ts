@@ -48,3 +48,21 @@ export async function getPrescribedHoursMatrix(
   }
   return rows
 }
+
+/** One CLOSED store's baselines: the matrix leaves terminated stores out, but an End there (of a duty started before it closed) is
+ *  still judged on prescribed_hours_for_shift by the action and the database. A failed read is null: no hint, like an empty matrix. */
+export async function getStorePrescribedHours(
+  supabase: unknown,
+  detachmentId: string,
+  workDate: string,
+): Promise<{ prescribed_ds: number | null; prescribed_ns: number | null }> {
+  const read = async (shift: 'DS' | 'NS') => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { data, error } = await (supabase as any).rpc('prescribed_hours_for_shift', {
+      p_detachment_id: detachmentId, p_work_date: workDate, p_shift: shift,
+    })
+    return error || data === null || data === undefined ? null : Number(data)
+  }
+  const [prescribed_ds, prescribed_ns] = await Promise.all([read('DS'), read('NS')])
+  return { prescribed_ds, prescribed_ns }
+}

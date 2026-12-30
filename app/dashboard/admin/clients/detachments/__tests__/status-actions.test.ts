@@ -10,6 +10,9 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
+vi.mock('@/lib/rate-limit/wrap', () => ({
+  withRateLimit: (_name: unknown, handler: (user: { id: string }, input: unknown) => unknown) => (input: unknown) => handler({ id: 'admin' }, input),
+}))
 vi.mock('next/navigation', () => ({ redirect: vi.fn() }))
 vi.mock('@/lib/auth', () => ({ requireAdmin: vi.fn(async () => ({ id: 'admin' })) }))
 vi.mock('@/lib/admin-rbac/require', () => ({ requireSectionEdit: mocks.gate }))
@@ -25,6 +28,7 @@ vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-1
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(async () => ({ rpc: mocks.rpc, from: mocks.from })) }))
 
 import { updateDetachmentStatus } from '../actions'
+import { getCloseStoreActivity } from '../close-warning-actions'
 import { bulkUpdateDetachmentStatus, undoDetachmentStatusChange, countDatedTerminated } from '../bulk-actions'
 import { TERMINATION_COPY as C, parseStatusUndoToken } from '@/lib/detachments/termination'
 
@@ -223,5 +227,79 @@ describe('countDatedTerminated', () => {
     mocks.gate.mockResolvedValue({ ok: false, error: 'Read-only' })
     await expect(countDatedTerminated({ mode: 'ids', ids: ['a'] })).rejects.toThrow('Read-only')
     expect(mocks.from).not.toHaveBeenCalled()
+  })
+})
+
+// The read behind the pre-termination warning: it counts guards, so it is gated like the termination itself.
+describe('getCloseStoreActivity', () => {
+  const STORE = '1b4e28ba-2fa1-11d2-883f-0016d3cca427'
+  const ask = (endDate = '2026-10-05') => getCloseStoreActivity({ stores: { mode: 'ids', ids: [STORE] }, endDate })
+  const chain = (result: unknown) => {
+    const q: unknown = new Proxy({}, { get: (_, prop) => (prop === 'then' ? (res: (v: unknown) => unknown) => res(result) : () => q) })
+    return q
+  }
+
+  it('allows a clients-section editor: distinct guards on duty, the count after the date and its latest day', async () => {
+    const results = {
+      employees: [{ data: ['g1', 'g2'].map((id) => ({ id, detachment_id: STORE, employee_type: 'guard', status: 'on_duty' })), error: null }],
+      // first the open entries (one guard twice: yesterday and today), then the duty after the date
+      dtr_entries: [{ data: [{ id: 'a', guard_id: 'g1' }, { id: 'b', guard_id: 'g1' }], error: null }, { data: [{ work_date: '2026-10-07' }], count: 4, error: null }],
+      guard_soundoffs: [{ data: [], error: null }],
+    }
+    mocks.from.mockImplementation((table: keyof typeof results) => chain(results[table].shift()))
+    expect(await ask()).toEqual({ ok: true, storeCount: 1, data: { assigned: 2, incoming: 0, onDutyNow: 1, dutyAfter: 4, latestDutyAfter: '2026-10-07' } })
+    expect(mocks.gate).toHaveBeenCalledWith('clients')
+  })
+
+  // Fails if a guard who has not started is called assigned or is not read at all, or office staff are called guards.
+  it('counts guards and supervisors only, those still waiting to start apart from the assigned', async () => {
+    const rows = [
+      ['guard', 'on_duty'], ['guard', 'borrowed'], ['supervisor', 'on_duty'],
+      ['guard', 'issued_assignment_order'], ['supervisor', 'issued_assignment_order'],
+      ['office', 'on_duty'], ['office', 'issued_assignment_order'], ['sa', 'on_duty'],
+      ['guard', 'on_leave'], ['guard', 'suspended'], ['guard', 'awol'],
+    ].map(([employee_type, status], i) => ({ id: `e${i}`, detachment_id: STORE, employee_type, status }))
+    // Unlike `chain`, this one applies the .in() filters, so a status the read never asks for stays unread.
+    const filtered = (data: Record<string, string>[]) => {
+      const q: Record<string, unknown> = {}
+      for (const m of ['select', 'order', 'range']) q[m] = () => q
+      q.in = (column: string, values: string[]) => filtered(data.filter((r) => values.includes(r[column])))
+      q.then = (res: (v: unknown) => unknown) => res({ data, error: null })
+      return q
+    }
+    mocks.from.mockImplementation((table: string) => (table === 'employees' ? filtered(rows) : chain({ data: [], count: 0, error: null })))
+    expect(await ask()).toMatchObject({ ok: true, data: { assigned: 3, incoming: 2 } })
+  })
+
+  // Where DAR owns a store's hours a sound-off writes no DTR row: the guard is visible only as a Start with no later End.
+  it('counts a guard on duty by an open Start alone, once, and not one whose duty has ended', async () => {
+    const start = (id: string, guard_id: string) => ({ id, guard_id, submitted_at: '2026-10-07T00:00:00+00:00' })
+    const results = {
+      employees: [{ data: [], error: null }],
+      dtr_entries: [{ data: [{ id: 'a', guard_id: 'g1' }], error: null }, { data: [], count: 0, error: null }],
+      // the Starts at the store, then those guards' Ends anywhere: g3's End is the one of the duty before its Start
+      guard_soundoffs: [
+        { data: [start('s1', 'g1'), start('s3', 'g3'), start('s4', 'g4')], error: null },
+        { data: [{ id: 'e3', guard_id: 'g3', submitted_at: '2026-10-06T10:00:00+00:00' }, { id: 'e4', guard_id: 'g4', submitted_at: '2026-10-07T03:00:00+00:00' }], error: null },
+      ],
+    }
+    mocks.from.mockImplementation((table: keyof typeof results) => chain(results[table].shift()))
+    expect(await ask()).toMatchObject({ ok: true, data: { onDutyNow: 2 } })
+  })
+
+  it('denies an admin without clients edit, reading nothing', async () => {
+    mocks.gate.mockResolvedValue({ ok: false, error: 'read-only' })
+    expect(await ask()).toEqual({ ok: false })
+    expect(mocks.from).not.toHaveBeenCalled()
+  })
+
+  // Fails if a failed count reads as "nobody there", which would show no warning at all.
+  it('answers not-ok when any read fails', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    for (const failing of ['employees', 'guard_soundoffs']) {
+      mocks.from.mockImplementation((table: string) => chain(table === failing ? { data: null, error: { message: 'boom' } } : { data: [], count: 0, error: null }))
+      expect(await ask(), failing).toEqual({ ok: false })
+    }
+    log.mockRestore()
   })
 })

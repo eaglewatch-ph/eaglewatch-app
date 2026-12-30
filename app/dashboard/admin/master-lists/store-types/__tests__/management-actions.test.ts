@@ -9,6 +9,7 @@ const writeResult = vi.fn()
 const ops: Array<[string, ...unknown[]]> = []
 let storeCount = 2
 let currentName: string | null = 'Mall Branch'
+let updatedRows: { id: string }[] = []
 let preReadError: { message: string } | null = null
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
@@ -30,7 +31,7 @@ vi.mock('@/lib/supabase/server', () => ({
         ops.push(['insert', table, v])
         return Object.assign(Promise.resolve(writeResult()), { select: () => ({ single: () => Promise.resolve(writeResult()) }) })
       },
-      update: (v: unknown) => ({ eq: (_c: string, id: string) => { ops.push(['update', table, v, id]); return Promise.resolve(writeResult()) } }),
+      update: (v: unknown) => ({ eq: (_c: string, id: string) => { ops.push(['update', table, v, id]); return { select: () => Promise.resolve({ data: updatedRows, error: writeResult().error }) } } }),
       delete: () => ({ eq: (_c: string, id: string) => { ops.push(['delete', table, id]); return Promise.resolve(writeResult()) } }),
       select: (_cols: string, opts?: { count?: string; head?: boolean }) => ({
         eq: () => (opts?.head
@@ -54,6 +55,7 @@ beforeEach(() => {
   ops.length = 0
   storeCount = 2
   currentName = 'Mall Branch'
+  updatedRows = [{ id: 't1' }]
   preReadError = null
   requireAdmin.mockResolvedValue(undefined)
   requireSectionEdit.mockResolvedValue({ ok: true })
@@ -115,6 +117,13 @@ describe('store-type management actions', () => {
     expect(audit).toHaveBeenCalledWith(expect.objectContaining({ action: 'store_type.rename', metadata: expect.objectContaining({ from: 'Mall Branch', to: 'Mall Kiosk' }) }))
     audit.mockClear()
     expect(await updateStoreType('t1', fd({ name: 'Mall Branch', client_id: 'c2' }))).toEqual({ ok: true })
+    expect(audit).not.toHaveBeenCalled()
+  })
+
+  // A type removed in another tab: the update matched no row, returned no error, and was reported (and logged) as saved.
+  it('updateStoreType that changed no row is an error sentence and writes no audit row', async () => {
+    updatedRows = []
+    expect(await updateStoreType('t1', fd({ name: 'Mall Kiosk' }))).toEqual({ error: 'That store type was already changed or removed — reload the page.' })
     expect(audit).not.toHaveBeenCalled()
   })
 

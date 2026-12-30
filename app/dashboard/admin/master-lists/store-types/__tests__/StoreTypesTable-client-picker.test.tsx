@@ -11,21 +11,23 @@ vi.mock('../actions', () => ({
 }))
 const { quickAddClient } = vi.hoisted(() => ({ quickAddClient: vi.fn() }))
 vi.mock('@/app/dashboard/admin/clients/companies/actions', () => ({ quickAddClient }))
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
 
 import StoreTypesTable from '../StoreTypesTable'
+import { stubPing, resetSafeRefresh } from '@/__tests__/helpers/safe-refresh'
 
 const data = [{ id: 't1', name: 'Drive-Thru', client_id: 'mcd' }] as never
 const clients = [{ id: 'mcd', name: "McDonald's" }, { id: 'jfc', name: 'Jollibee Foods' }] as never
-const realLocation = window.location
 
 beforeEach(() => {
   vi.clearAllMocks()
-  Object.defineProperty(window, 'location', { configurable: true, value: { ...realLocation, reload: vi.fn() } })
+  stubPing()
 })
 afterEach(() => {
   cleanup()
-  Object.defineProperty(window, 'location', { configurable: true, value: realLocation })
+  resetSafeRefresh()
+  vi.unstubAllGlobals()
 })
 
 function openEdit(canAddClient = false) {

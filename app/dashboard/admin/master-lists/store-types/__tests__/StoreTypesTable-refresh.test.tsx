@@ -3,6 +3,8 @@ import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 
 vi.mock('../actions', () => ({ addStoreType: vi.fn(), updateStoreType: vi.fn(), deleteStoreType: vi.fn() }))
 
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
+
 import StoreTypesTable from '../StoreTypesTable'
 import type { StoreType } from '@/types/master-lists'
 
@@ -32,13 +34,13 @@ describe('StoreTypesTable follows its initialData prop', () => {
     const { rerender } = render(<StoreTypesTable initialData={[mall, mallBranch]} clients={[]} />)
     fireEvent.click(screen.getAllByRole('button', { name: /edit/i })[0])
     expect(screen.getByText('Editing:')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: '+ Add Store Type' })).toBeNull()       // hidden while an edit is open
+    expect(screen.queryByRole('button', { name: 'Add store type' })).toBeNull()       // hidden while an edit is open
 
     rerender(<StoreTypesTable initialData={[mallBranch]} clients={[]} />)
 
     expect(screen.queryByText('Editing:')).toBeNull()
     expect(screen.queryByPlaceholderText(/Store type e\.g\./)).toBeNull()
-    expect(screen.getByRole('button', { name: '+ Add Store Type' })).toBeTruthy()       // gated on the derived row, not the stale id
+    expect(screen.getByRole('button', { name: 'Add store type' })).toBeTruthy()       // gated on the derived row, not the stale id
   })
 
   it('a stale edit id is cleared: when the edited row returns after a refresh without it, its edit form does NOT reopen', () => {
@@ -53,12 +55,12 @@ describe('StoreTypesTable follows its initialData prop', () => {
     expect(screen.getByText('Mall')).toBeTruthy()
     expect(screen.queryByText('Editing:')).toBeNull()
     expect(screen.queryByPlaceholderText(/Store type e\.g\./)).toBeNull()
-    expect(screen.getByRole('button', { name: '+ Add Store Type' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Add store type' })).toBeTruthy()
   })
 
   it('an open Add form survives a refresh', () => {
     const { rerender } = render(<StoreTypesTable initialData={[mall]} clients={[]} />)
-    fireEvent.click(screen.getByRole('button', { name: '+ Add Store Type' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add store type' }))
     const input = screen.getByPlaceholderText(/Store type e\.g\./) as HTMLInputElement
     fireEvent.change(input, { target: { value: 'Typed' } })
     rerender(<StoreTypesTable initialData={[mall, mallBranch]} clients={[]} />)

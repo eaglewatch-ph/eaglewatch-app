@@ -15,8 +15,9 @@
 // USAGE (refuses a non-loopback URL or the shared stack's ports):
 //   APPLICANTS_RACE_DB_URL=postgresql://postgres:postgres@127.0.0.1:<dbport>/postgres node scripts/race/applicants-line-race.mjs
 //   PSQL_BIN  psql binary (default /opt/homebrew/opt/libpq/bin/psql)
-// It replaces public._applicant_clock() with a fixed instant for the run and puts the real one back at the end, also after a failure.
-// It refuses to start from 23:45 to midnight Manila: the nightly close (23:55) must not run on the race clock.
+// It replaces public._applicant_clock() for the run: only this run's own connections (by application_name) see the fixed instant, everyone
+// else gets the real time. The real function is put back at the end, also after a failure.
+// It refuses to start from 23:45 to midnight Manila: a nightly close (23:55) waiting on the same lock would disturb the overlap arms.
 // Synthetic data only: every name carries a random per-run tag and the cleanup removes only what this run built.
 import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -37,7 +38,8 @@ const DAY = '2031-03-03' // far from any real row, so numbers start at 1
 const MIDDAY = `${DAY} 12:00:00+08`
 const CODE = '4321'
 const PSQL_ARGS = [DB_URL, '-X', '-v', 'ON_ERROR_STOP=1', '-q', '-At']
-const ENV = { PATH: process.env.PATH ?? '' }
+const APP = `race-${RUN}` // the replaced clock gives the fixed instant to this application_name only
+const ENV = { PATH: process.env.PATH ?? '', PGAPPNAME: APP }
 
 function psql(sql) {
   const r = spawnSync(PSQL, [...PSQL_ARGS, '-f', '-'], { input: sql, encoding: 'utf8', env: ENV })
@@ -146,9 +148,14 @@ async function main() {
       alter table public._applicants_race_clock enable row level security;
       insert into public._applicants_race_clock values ('${MIDDAY}');
       create or replace function public._applicant_clock() returns timestamptz language sql volatile security definer set search_path = ''
-      as $f$ select at from public._applicants_race_clock $f$;
+      as $f$ select case when current_setting('application_name', true) = '${APP}' then (select at from public._applicants_race_clock) else clock_timestamp() end $f$;
       insert into auth.users (id, email, aud, role) values ('${HR}', 'race-${RUN}@race.invalid', 'authenticated', 'authenticated');
       update public.profiles set roles = array['admin'], status = 'active', admin_classifications = array['hr'] where id = '${HR}';`)
+    if (psql(`select public._applicant_clock() = '${MIDDAY}'::timestamptz;`) !== 't') {
+      console.error('applicants-line-race: this run does not see its own fixed clock (is application_name overridden?)')
+      results.push(false)
+      return
+    }
 
     await arm('1a call next at tables 1 and 2 -> two numbers', async (run) => {
       await inTurn([signUp('Uno', 1, 'a'), signUp('Dos', 2, 'b')])

@@ -18,6 +18,8 @@
 // and `anchorRows` from `loadSoundoffAnchorRows`: the same guards' sound-offs at EVERY detachment, because the
 // Start an End closes may sit at another store. The work date comes from the one resolver,
 // `soundoffWorkDates` (lib/dmc/soundoffs-by-guard-date.ts); anchor rows only feed it and never land in a cell.
+// A closing End filed after the window comes from `loadLateClosingEnds`; to show it, the grid adds it to the rows it
+// loaded through `loadShownLateEnds` (the viewer's own read).
 // Pure, no I/O; server-side only (anchorAt lives in edit-lock, which imports server code).
 
 import { soundoffWorkDates, type WorkDateAnchor } from '@/lib/dmc/soundoffs-by-guard-date'

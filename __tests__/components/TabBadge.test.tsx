@@ -17,14 +17,14 @@ describe('TabBadge', () => {
 
   it('defaults to the rose tone', () => {
     const { container } = render(<TabBadge count={4} />)
-    expect(container.firstElementChild!.className).toContain('bg-rose-500')
+    expect(container.firstElementChild!.className).toContain('bg-rose-700')
   })
 
   it('renders the amber tone for the expiring count', () => {
     const { container } = render(<TabBadge count={4} tone="amber" />)
     const cls = container.firstElementChild!.className
-    expect(cls).toContain('bg-amber-500')
-    expect(cls).not.toContain('bg-rose-500')
+    expect(cls).toContain('bg-amber-700')
+    expect(cls).not.toContain('bg-rose-700')
   })
 
   it('caps the displayed number but keeps it announced once', () => {

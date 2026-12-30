@@ -306,7 +306,7 @@ function resolveTrackerRows(
   })
 }
 
-type AcceptedHeld = { employeeId: string; documentTypeId: string; existing: string }
+type AcceptedHeld = { employeeId: string; documentTypeId: string; existing: string; incoming: string }
 
 /** The ticks as the client sent them, validated (a server action is its own endpoint). Null = not usable. */
 function parseAcceptHeld(input: unknown): AcceptedHeld[] | null {
@@ -314,13 +314,14 @@ function parseAcceptHeld(input: unknown): AcceptedHeld[] | null {
   if (!Array.isArray(input) || input.length > TRACKER_ROW_CAP) return null
   const out: AcceptedHeld[] = []
   for (const a of input as Array<Partial<AcceptedHeld> | null>) {
-    if (!a || !isUuid(a.employeeId) || !isUuid(a.documentTypeId) || typeof a.existing !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(a.existing)) return null
-    out.push({ employeeId: a.employeeId, documentTypeId: a.documentTypeId, existing: a.existing })
+    if (!a || !isUuid(a.employeeId) || !isUuid(a.documentTypeId) || typeof a.existing !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(a.existing)
+      || typeof a.incoming !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(a.incoming)) return null
+    out.push({ employeeId: a.employeeId, documentTypeId: a.documentTypeId, existing: a.existing, incoming: a.incoming })
   }
   return out
 }
 
-const acceptedKeys = (list: AcceptedHeld[]) => list.map((a) => `${a.employeeId}:${a.documentTypeId}:${a.existing}`).sort().join('|')
+const acceptedKeys = (list: AcceptedHeld[]) => list.map((a) => `${a.employeeId}:${a.documentTypeId}:${a.existing}:${a.incoming}`).sort().join('|')
 
 // Result of the deterministic match phase (stable across commit retries).
 interface MatchPhase {
@@ -827,6 +828,18 @@ async function commitClaimedBatch(
         unfinishedBlock: true,
       }
     }
+    // A plan staged before the tracker dates were protected (it records no ticks) was never checked against them.
+    if (plan.acceptedHeld === undefined) {
+      const marks = await loadTrackerDates(admin, source)
+      if (!marks) return { error: 'Could not check the dates from HR\u2019s tracker sheet. Nothing more has been saved \u2014 please try again.' }
+      const undoes = plan.recordWrites.some((w) => {
+        const mark = marks.get(`${w.employeeId}:${w.documentTypeId}`)
+        return mark !== undefined && w.prevExpiry === mark.expiry && w.expiry !== mark.expiry
+      })
+      if (undoes) {
+        return { error: 'This import was started before the dates from HR\u2019s tracker sheet were protected, and finishing it would put old dates back. Nothing more has been saved. Ask the app administrator to clear this stopped import, then upload the file again.' }
+      }
+    }
   } else {
     // First attempt: a code match whose file name is a different person that the
     // preview did not show (a code reassigned since, or a new guard) would first
@@ -843,7 +856,7 @@ async function commitClaimedBatch(
     const { pendingByKey, approvedExpiryByKey } = await loadRenewalMaps(admin)
     const trackerByKey = await loadTrackerDates(admin, source)
     if (!trackerByKey) return { error: TRACKER_CHECK_FAILED }
-    const accepted = (acceptHeld ?? []).map((a) => ({ key: `${a.employeeId}:${a.documentTypeId}`, existing: a.existing }))
+    const accepted = (acceptHeld ?? []).map((a) => ({ key: `${a.employeeId}:${a.documentTypeId}`, existing: a.existing, incoming: a.incoming }))
     const diff = diffDoc201({ source, trackerByKey, acceptedHeld: accepted, matched: mp.matched, currentByKey, typeIdByKey, reminderDaysByType, today: fileDate ?? todayPHT(), previousImportDate, pendingByKey, approvedExpiryByKey, lescTypeId: lescTypeId ?? undefined, currentLicenseByEmployee: licenseByEmployee, absentOptionalColumns: payload.absentOptionalColumns ?? [] })
     plan = {
       recordWrites: diff.recordWrites,

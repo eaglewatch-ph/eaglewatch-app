@@ -555,7 +555,7 @@ describe('dates corrected from HR’s tracker sheet', () => {
 
   // Failure caught: the tick does nothing, so the person cannot use the file's date.
   it('writes the file date the person accepted', () => {
-    const out = run('2026-09-01', { acceptedHeld: [{ key: KEY, existing: '2027-03-01' }] })
+    const out = run('2026-09-01', { acceptedHeld: [{ key: KEY, existing: '2027-03-01', incoming: '2026-09-01' }] })
     expect(out.recordWrites).toEqual([expect.objectContaining({ expiry: '2026-09-01', prevExpiry: '2027-03-01' })])
     expect(out.trackerDatesKept).toEqual([])
     expect(out.trackerDatesAccepted).toBe(1)
@@ -563,13 +563,20 @@ describe('dates corrected from HR’s tracker sheet', () => {
 
   // Failure caught: a tick made against one date is applied to a record that has since changed.
   it('ignores a tick made against a date the record no longer has', () => {
-    const out = run('2026-09-01', { acceptedHeld: [{ key: KEY, existing: '2027-01-15' }] })
+    const out = run('2026-09-01', { acceptedHeld: [{ key: KEY, existing: '2027-01-15', incoming: '2026-09-01' }] })
+    expect(out.recordWrites).toEqual([])
+    expect(out.trackerDatesKept).toHaveLength(1)
+  })
+
+  // Failure caught: matching changed between preview and Confirm, and a file date the person never saw is written.
+  it('ignores a tick made against a file date the row no longer has', () => {
+    const out = run('2027-06-01', { acceptedHeld: [{ key: KEY, existing: '2027-03-01', incoming: '2026-09-01' }] })
     expect(out.recordWrites).toEqual([])
     expect(out.trackerDatesKept).toHaveLength(1)
   })
 
   it('an accepted date still cannot undo an approved renewal', () => {
-    const out = run('2026-09-01', { acceptedHeld: [{ key: KEY, existing: '2027-03-01' }], approvedExpiryByKey: new Map([[KEY, '2027-03-01']]) })
+    const out = run('2026-09-01', { acceptedHeld: [{ key: KEY, existing: '2027-03-01', incoming: '2026-09-01' }], approvedExpiryByKey: new Map([[KEY, '2027-03-01']]) })
     expect(out.recordWrites).toEqual([])
     expect(out.renewalConflicts).toHaveLength(1)
     expect(out.trackerDatesKept).toEqual([])
@@ -587,6 +594,17 @@ describe('dates corrected from HR’s tracker sheet', () => {
     const out = run('2028-03-01', { pendingByKey: new Map([[KEY, { submissionId: 's1', proposedExpiry: '2028-04-01' }]]) })
     expect(out.recordWrites).toEqual([])
     expect(out.confirmedSubmissionIds).toEqual([])
+  })
+
+  // Failure caught: a scan proposing no later than the kept date lets any later old-system date through and is confirmed.
+  it('holds a later date when the pending scan does not go past the kept date', () => {
+    const out = run('2028-06-01', {
+      trackerByKey: new Map([[KEY, { expiry: '2027-06-01', replacedExpiry: '2026-09-01' }]]),
+      pendingByKey: new Map([[KEY, { submissionId: 's1', proposedExpiry: '2027-03-01' }]]),
+    }, '2027-06-01')
+    expect(out.recordWrites).toEqual([])
+    expect(out.confirmedSubmissionIds).toEqual([])
+    expect(out.trackerDatesKept).toHaveLength(1)
   })
 
   // Failure caught: a newer tracker upload is blocked by the dates of the one before it.

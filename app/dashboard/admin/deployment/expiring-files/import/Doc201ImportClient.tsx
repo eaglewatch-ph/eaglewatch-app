@@ -131,7 +131,7 @@ export default function Doc201ImportClient({ unfinished }: { unfinished: Doc201U
       try {
         const acceptHeld = (preview.trackerDatesKept ?? [])
           .filter((r) => ticked.has(trackerRowKey(r)))
-          .map((r) => ({ employeeId: r.employeeId, documentTypeId: r.documentTypeId, existing: r.existing }))
+          .map((r) => ({ employeeId: r.employeeId, documentTypeId: r.documentTypeId, existing: r.existing, incoming: r.incoming }))
         const res = await commitDoc201Import({ importId: preview.importId, acceptHeld })
         // commitDoc201Import revalidates the expiring-files pages on its ok path: that is the one repaint owner (and it covers a refresh an earlier
         // rejection left owed), so an ok needs no client refresh. A returned error needs the owed refresh (or the unfinishedBlock re-read) itself.

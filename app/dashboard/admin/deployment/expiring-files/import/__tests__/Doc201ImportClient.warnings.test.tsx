@@ -368,7 +368,7 @@ describe('Doc201ImportClient — dates from the tracker sheet', () => {
     expect(screen.getByText('1 ticked to use the file\'s date')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Confirm import' }))
     await screen.findByText('no')
-    expect(commitDoc201Import).toHaveBeenCalledWith({ importId: 'new-1', acceptHeld: [{ employeeId: 'e2', documentTypeId: 't-nbi', existing: '2027-03-01' }] })
+    expect(commitDoc201Import).toHaveBeenCalledWith({ importId: 'new-1', acceptHeld: [{ employeeId: 'e2', documentTypeId: 't-nbi', existing: '2027-03-01', incoming: '2026-09-01' }] })
   })
 
   // Failure caught: a tick survives onto a preview whose figures were recomputed, and applies to it unseen.

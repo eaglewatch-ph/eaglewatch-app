@@ -50,8 +50,9 @@ export interface Doc201DiffInput {
   /** Dates HR's tracker sheet corrected, keyed `${employeeId}:${documentTypeId}` (record types only: the tracker load does
    *  not write the licence). A record is protected only while it still holds `expiry`. */
   trackerByKey?: Map<string, { expiry: string; replacedExpiry: string | null }>
-  /** Held rows the person ticked "use the file's date" on. Void when the record no longer holds `existing`. */
-  acceptedHeld?: ReadonlyArray<{ key: string; existing: string }>
+  /** Held rows the person ticked "use the file's date" on. Void when the record no longer holds `existing` or the file row
+   *  now carries a date other than `incoming`. */
+  acceptedHeld?: ReadonlyArray<{ key: string; existing: string; incoming: string }>
 }
 /** A protected date the file disagrees with: nothing is written. */
 export type Doc201TrackerDateKept = Pick<Doc201TrackerDateKeptRow, 'employeeId' | 'documentTypeId' | 'existing' | 'incoming' | 'kind'>
@@ -164,7 +165,7 @@ export function diffDoc201(input: Doc201DiffInput): Doc201DiffResult {
   const datesMovedEarlier: Doc201EarlierDate[] = []
   const trackerDatesKept: Doc201TrackerDateKept[] = []
   let trackerDatesAccepted = 0
-  const accepted = new Set((input.acceptedHeld ?? []).map((a) => `${a.key}:${a.existing}`))
+  const accepted = new Set((input.acceptedHeld ?? []).map((a) => `${a.key}:${a.existing}:${a.incoming}`))
   let recordsCreated = 0, recordsUpdated = 0, renewed = 0, newlyExpired = 0, wentBlank = 0
   // Counted apart from recordsCreated/Updated: licences write to a COLUMN on
   // `employees`, not a row in employee_document_records. The lifecycle counters
@@ -216,13 +217,13 @@ export function diffDoc201(input: Doc201DiffInput): Doc201DiffResult {
       const pending = pendingByKey?.get(mapKey)
 
       // An old-system file never quietly undoes a date corrected from HR's tracker sheet, in either direction: nothing is
-      // written or confirmed. Let through when the person accepted it, or when the guard's own pending renewal scan
-      // corroborates a later date. An approved-renewal conflict stays the conflict below (accepting could not write it).
+      // written or confirmed. Let through when the person accepted it, or when the guard's own pending renewal scan, itself
+      // later than the kept date, corroborates a later date. An approved-renewal conflict stays the conflict below (accepting could not write it).
       const mark = input.source === 'tracker_sheet' ? undefined : input.trackerByKey?.get(mapKey)
       if (existing !== null && incoming !== existing && mark?.expiry === existing
         && !(incoming < existing && approvedExpiryByKey?.get(mapKey) === existing)
-        && !(pending && incoming > existing && incoming >= pending.proposedExpiry)) {
-        if (accepted.has(`${mapKey}:${existing}`)) {
+        && !(pending && pending.proposedExpiry > existing && incoming >= pending.proposedExpiry)) {
+        if (accepted.has(`${mapKey}:${existing}:${incoming}`)) {
           trackerDatesAccepted++
         } else {
           trackerDatesKept.push({ employeeId, documentTypeId, existing, incoming, kind: incoming === mark.replacedExpiry ? 'old_date' : 'new_date' })

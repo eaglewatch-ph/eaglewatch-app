@@ -1139,7 +1139,7 @@ describe('an old-system import keeps the tracker sheet dates', () => {
   const EMP = '00000000-0000-4000-8000-000000000001'
   const typeIds = Object.fromEntries(DOC201_DOC_KEYS.map((k, i) => [k, `00000000-0000-4000-8000-0000000001${String(i).padStart(2, '0')}`]))
   const NBI = typeIds.nbi_clearance
-  const tick = { employeeId: EMP, documentTypeId: NBI, existing: '2027-03-01' }
+  const tick = { employeeId: EMP, documentTypeId: NBI, existing: '2027-03-01', incoming: '2026-12-01' }
   const row = {
     rowIndex: 1, guardCode: '100', name: 'Alpha, Ana A.', fileStatus: 'Active', detachmentName: null, licenseExpiry: null,
     expiries: { ...Object.fromEntries(DOC201_DOC_KEYS.map((k) => [k, null])), nbi_clearance: '2026-12-01' },
@@ -1182,6 +1182,15 @@ describe('an old-system import keeps the tracker sheet dates', () => {
     const { chains } = world(held())
     expect(await commitDoc201Import({ importId: 'b1', acceptHeld: [{ ...tick, existing: 'soon' }] })).toEqual({ error: expect.stringContaining('ticked dates') })
     expect(chains).toEqual([])
+  })
+
+  // Failure caught: Finish replays a plan staged before the protection existed and writes the replaced date back.
+  it('refuses to finish an older plan that would put a replaced date back', async () => {
+    const write = { employeeId: EMP, documentTypeId: NBI, expiry: '2026-12-01', op: 'update', remindedThresholds: [], prevExpiry: '2027-03-01' }
+    const { rpcCalls, chains } = world(held({ batch: { ...stuckBatch(basePlan({ recordWrites: [write] })), source: 'old_system' } }))
+    expect(await commitDoc201Import({ importId: 'b1' })).toEqual({ error: expect.stringContaining('put old dates back') })
+    expect(rpcCalls).toEqual([])
+    expect(chains.some((c) => isRelease(c.table, c.calls))).toBe(true)
   })
 
   // Failure caught: the person unticks after a failed save, confirms again, and the first ticks are saved silently.

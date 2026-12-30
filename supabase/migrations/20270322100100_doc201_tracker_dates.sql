@@ -13,6 +13,7 @@
 -- PRE-CHECK (read-only). Table and function absent; column absent; the backfill's batch is committed:
 --   select to_regclass('public.doc201_tracker_dates'), to_regprocedure('public.doc201_mark_tracker_dates(uuid, timestamptz)');
 --   select status, commit_started_at, imported_at from public.doc201_import_batches where id = '74ffbc04-64a8-4d61-be38-e46f0f9e210f';
+--   select count(*) from public.doc201_import_batches where status = 'preview' and commit_plan is not null;  -- expect 0: no save stopped halfway
 -- EFFECT (read-only). That batch's source = 'tracker_sheet'; count(*) of doc201_tracker_dates for it = 497; RLS on, no
 --   policy, no anon / authenticated privilege on the table; the function is SECURITY DEFINER, search_path=public, EXECUTE
 --   for service_role only.

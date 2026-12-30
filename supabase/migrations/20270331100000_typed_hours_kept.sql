@@ -8,7 +8,7 @@
 -- WHAT CHANGES: (1) apply_soundoff_to_dtr(): the Start and End upserts refuse such a cell (judged on the locked row); completing a hand-edited cell is logged `overwritten` whatever its
 -- source; a Day-Off refused by a hand-edited cell is logged. The Start and End branches read the prior record under the guard-day and row locks, so a hand edit committing at the same moment is logged.
 -- (2) dtr_log_soundoff_refusal(): for a hand-edited, non-DAR cell the log's prior hours are the typed ones. A hand edit does not move updated_at, so the log's prior_updated_at is the LATER
--- of updated_at and manually_edited_at, and a refusal is a repeat (not logged again) only if that time and the kept hours and status match.
+-- of updated_at and manually_edited_at, and a refusal is a repeat (not logged again) only if that time and the kept hours and status match (rows in the old logger's format still count).
 -- Both are otherwise the bodies of 20270117100700 and 20261008190000, with the same SECURITY DEFINER, search_path and service_role-only grant.
 --
 -- PRE-CHECK on production before applying:
@@ -272,13 +272,17 @@ SECURITY DEFINER
 SET search_path = public, extensions, pg_temp
 AS $function$
 DECLARE
-  v_cur public.dtr_entries;
+  v_cur         public.dtr_entries;
+  v_raw_updated timestamptz;
+  v_raw_hours   numeric;
 BEGIN
   IF p_guard_id IS NULL OR p_work_date IS NULL THEN RETURN; END IF;
   SELECT * INTO v_cur FROM public.dtr_entries
    WHERE guard_id = p_guard_id AND work_date = p_work_date
    FOR UPDATE;
   IF NOT FOUND THEN RETURN; END IF;
+  v_raw_updated := v_cur.updated_at;
+  v_raw_hours   := v_cur.hours_worked;
   -- #676: on a hand-edited record the log's prior hours are the TYPED ones (local copy only, the record is not written)
   IF v_cur.manually_edited_at IS NOT NULL AND v_cur.source IS DISTINCT FROM 'dar' THEN
     v_cur.hours_worked := COALESCE(v_cur.hours_rendered, v_cur.hours_worked);
@@ -286,13 +290,19 @@ BEGIN
   -- #676: a hand edit moves manually_edited_at but not updated_at, so the record's version is the later of the two (GREATEST skips a NULL), stored as the log's prior_updated_at (local copy
   -- only). A new hand edit (8 -> 10 -> 8) and a later write of the record (an accepted Start) each make a new version
   v_cur.updated_at := GREATEST(v_cur.updated_at, v_cur.manually_edited_at);
-  -- A repeat only if the record's version and what was kept are both the same
+  -- A repeat only if the record's version and what was kept are both the same. A row the logger before this migration wrote on a hand-edited record holds the raw updated_at and raw hours: it
+  -- counts when it was logged after the last hand edit (only such a row has a prior_updated_at earlier than that edit)
   IF EXISTS (
     SELECT 1 FROM public.dtr_source_conflicts c
      WHERE c.guard_id = v_cur.guard_id AND c.work_date = v_cur.work_date
        AND c.to_source = 'soundoff' AND c.resolution = 'kept_prior'
-       AND c.prior_updated_at IS NOT DISTINCT FROM v_cur.updated_at
-       AND c.prior_hours_worked IS NOT DISTINCT FROM v_cur.hours_worked
+       AND ((c.prior_updated_at IS NOT DISTINCT FROM v_cur.updated_at
+             AND c.prior_hours_worked IS NOT DISTINCT FROM v_cur.hours_worked)
+         OR (c.was_manually_edited
+             AND c.prior_updated_at = v_raw_updated
+             AND c.prior_updated_at < v_cur.manually_edited_at
+             AND c.created_at >= v_cur.manually_edited_at
+             AND c.prior_hours_worked IS NOT DISTINCT FROM v_raw_hours))
        AND c.prior_status     IS NOT DISTINCT FROM v_cur.status
        AND c.new_time_in      IS NOT DISTINCT FROM p_new_time_in
        AND c.new_time_out     IS NOT DISTINCT FROM p_new_time_out

@@ -22,10 +22,11 @@ import { GET } from '../export/route'
 import { loadNoLogin } from '../data'
 
 /** A query that records its filters, applying the two status exclusions and returning one page. */
-function query(rows: { status: string }[]) {
-  const out: { status: string }[][] = [rows]
+function query(rows: { status: string; employee_type?: string }[]) {
+  const out: { status: string; employee_type?: string }[][] = [rows]
   const q: any = {
     select: () => q, in: () => q, order: () => q,
+    neq: (c: 'employee_type', v: string) => { out[0] = out[0].filter((r) => r[c] !== v); return q },
     not: (_c: string, _op: string, list: string) => {
       const banned = list.slice(1, -1).split(',')
       out[0] = out[0].filter((r) => !banned.includes(r.status))
@@ -57,6 +58,23 @@ describe('Employees with no login: who is listed', () => {
     const { rows, currentTotal } = await loadNoLogin()
     expect(rows.map((r) => r.id)).toEqual(['empty', 'holes', 'null'])
     expect(currentTotal).toBe(5)
+  })
+
+  // The failure caught: head office hired through the HR form (type office, status New) is counted, exported and invited as a guard.
+  it('leaves out office employees whatever their status says', async () => {
+    employees.mockImplementation(() => query([person('field'), person('hq', { employee_type: 'office', status: 'new_guard' })]))
+    const { rows, currentTotal } = await loadNoLogin()
+    expect(rows.map((r) => r.id)).toEqual(['field'])
+    expect(currentTotal).toBe(1)
+  })
+})
+
+describe('Employees with no login: a hand-edited address', () => {
+  // The failure caught: a repeated filter (?status=a&status=b) arrives as a list and the whole page errors.
+  it('takes the first value of a repeated filter, as the export does', async () => {
+    render(await NoLoginPage({ searchParams: Promise.resolve({ q: ['empty', 'holes'] }) }))
+    expect(screen.getAllByText('Sample empty').length).toBeGreaterThan(0)
+    expect(screen.queryByText('Sample holes')).toBeNull()
   })
 })
 

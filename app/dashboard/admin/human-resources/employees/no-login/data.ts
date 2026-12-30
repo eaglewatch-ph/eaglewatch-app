@@ -8,6 +8,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 import { loadEmployeePii } from '@/lib/employees/pii-lookup'
+import { applyCohortFilter } from '@/lib/employees/list-filter'
 import { getRequestNow } from '@/lib/datetime/request-now'
 import { EMPLOYEE_TRAINING_ONLY_STATUS_IN_LIST, PERMANENT_OUT_STATUS_IN_LIST } from '@/lib/employee-statuses'
 import {
@@ -50,11 +51,12 @@ export async function loadNoLogin(): Promise<NoLoginData> {
 
   // Who is listed is read as the signed-in viewer, so RLS decides which employees they may see.
   const supabase = await createClient()
-  const current = await fetchAllRows<EmployeeRead>(() => (supabase as any)
+  // Office staff are outside the field cohort by type, whatever their status says (as on the Employees list).
+  const current = await fetchAllRows<EmployeeRead>(() => applyCohortFilter((supabase as any)
     .from('employees')
     .select('id, full_name, guard_code, status, employee_type, position, is_placeholder, detachment_id, user_id, linked_user_ids, detachments!detachment_id(name)')
     .not('status', 'in', PERMANENT_OUT_STATUS_IN_LIST)
-    .not('status', 'in', EMPLOYEE_TRAINING_ONLY_STATUS_IN_LIST))
+    .not('status', 'in', EMPLOYEE_TRAINING_ONLY_STATUS_IN_LIST), 'field'))
   const missing = current.filter((e) => hasNoLogin(e.user_id, e.linked_user_ids))
   const ids = missing.map((e) => e.id)
 

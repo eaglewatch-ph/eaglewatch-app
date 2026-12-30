@@ -22,9 +22,10 @@ export const dynamic = 'force-dynamic'
 const PER_PAGE = 25
 const BASE = '/dashboard/admin/human-resources/employees'
 
-export default async function NoLoginPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
+export default async function NoLoginPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const params = await searchParams
-  const filters: NoLoginFilters = parseNoLoginFilters((key) => params[key])
+  // A repeated key arrives as a list: the first value wins, as in the export route.
+  const filters: NoLoginFilters = parseNoLoginFilters((key) => [params[key]].flat()[0])
   const data = await loadNoLogin().catch((e: unknown) => {
     // Only a failed read becomes the "Couldn't load" panel; a redirect or a bug keeps propagating.
     if (!(e instanceof FetchAllRowsError)) throw e

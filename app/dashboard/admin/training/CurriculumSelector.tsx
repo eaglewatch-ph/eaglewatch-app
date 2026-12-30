@@ -40,12 +40,10 @@ export function CurriculumSelector({ curricula, selectedId, canEdit }: {
   const [renameForm, setRenameForm] = useState({ name: '', description: '' })
   const [renameErr, setRenameErr] = useState<string | null>(null)
 
-  // Picking another curriculum: until its page arrives the picker names the picked one and Rename (which would
-  // still rename the old one) is off.
+  // Picking another curriculum: until its page arrives the controls below still write to the loaded one, so the picker
+  // keeps naming it. The status says which one is loading, and Rename is off.
   const [loading, startLoading] = useTransition()
   const [picked, setPicked] = useState(selectedId)
-  const shownId = loading ? picked : selectedId
-  const shown = curricula.find((c) => c.id === shownId)
 
   function select(id: string) {
     setPicked(id)
@@ -120,21 +118,25 @@ export function CurriculumSelector({ curricula, selectedId, canEdit }: {
             {/* flex-wrap + max-w-full: on a phone the long curriculum names plus both buttons ran
                 150px past the screen and put the whole Training page into horizontal scroll. */}
             <div className="flex flex-wrap items-center gap-2">
-              <select id="curriculum-picker" value={shownId} onChange={(e) => select(e.target.value)}
+              <select id="curriculum-picker" value={selectedId} onChange={(e) => select(e.target.value)}
                 className={cn('max-w-full min-w-0 rounded-md border border-input bg-background px-2 text-base md:text-sm', TAP_SELECT_MD)}>
                 {curricula.map((c) => <option key={c.id} value={c.id}>{c.name}{c.is_default ? ' (default)' : ''}{c.show_to_all ? ' — shown to all' : ''}{c.active ? '' : ' — inactive'}</option>)}
               </select>
               {canEdit && <Button type="button" variant="outline" className={TAP_MD} onClick={openRename} disabled={!selected || loading}>Rename</Button>}
               {newButton}
-              {loading && <span role="status" className="text-sm text-muted-foreground">Loading…</span>}
+              {loading && (
+                <span role="status" className="min-w-0 break-words text-sm text-muted-foreground">
+                  Loading {curricula.find((c) => c.id === picked)?.name}…
+                </span>
+              )}
             </div>
-            {shown && (shown.show_to_all || !shown.active) && (
+            {selected && (selected.show_to_all || !selected.active) && (
               <div className="flex flex-wrap items-center gap-2">
-                {shown.show_to_all && <StatusChip tone="info">Shown to all guards</StatusChip>}
-                {!shown.active && <StatusChip tone="neutral">Inactive</StatusChip>}
+                {selected.show_to_all && <StatusChip tone="info">Shown to all guards</StatusChip>}
+                {!selected.active && <StatusChip tone="neutral">Inactive</StatusChip>}
               </div>
             )}
-            {shown?.description && <p className="break-words text-sm text-muted-foreground">{shown.description}</p>}
+            {selected?.description && <p className="break-words text-sm text-muted-foreground">{selected.description}</p>}
           </div>
         </Panel>
       )}

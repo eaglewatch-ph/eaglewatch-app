@@ -156,7 +156,8 @@ describe('CurriculumSelector.submit (create, push-only)', () => {
 
 // Rename acts on the loaded curriculum: while another one is still loading it must not be offered.
 describe('CurriculumSelector while the picked curriculum loads', () => {
-  it('shows the picked name and a loading status, and Rename is disabled until the page lands', async () => {
+  // Catches a write on the loaded curriculum made while the picker already names another one.
+  it('keeps naming the loaded curriculum, says which one is loading, and disables Rename until the page lands', async () => {
     const gate = holdNextRefresh(h.push)
     const two = [...curricula, { ...curricula[0], id: 'c2', key: 'two', name: 'Second track', is_default: false }]
     render(<RefreshGate><CurriculumSelector curricula={two} selectedId="c1" canEdit /></RefreshGate>)
@@ -164,8 +165,8 @@ describe('CurriculumSelector while the picked curriculum loads', () => {
     await act(async () => { fireEvent.change(screen.getByRole('combobox'), { target: { value: 'c2' } }) })
     await gate.started()
     expect(screen.getByRole('button', { name: 'Rename' })).toBeDisabled()
-    expect(screen.getByRole('combobox')).toHaveValue('c2')
-    expect(screen.getByRole('status')).toHaveTextContent('Loading…')
+    expect(screen.getByRole('combobox')).toHaveValue('c1')
+    expect(screen.getByRole('status')).toHaveTextContent('Loading Second track…')
     await gate.release()
     await waitFor(() => expect(screen.getByRole('button', { name: 'Rename' })).toBeEnabled())
   })

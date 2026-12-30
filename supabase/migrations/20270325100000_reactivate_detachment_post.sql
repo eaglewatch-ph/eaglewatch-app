@@ -6,6 +6,7 @@
 --   * Hours follow the update rule: a window different from the stored one (clearing included) needs a linked IDOF. Twin of lib/post-proposals/gate.ts.
 --   * Headcount: post_proposal_after_table counts the post with the item's fields, so the IDOF gate treats it like a create.
 --   * A post already active is refused (P0001), after the optimistic lock.
+--   * An item naming an area of another site is refused (P0001), for create, update and reactivate alike.
 -- #635: a deactivated post kept its DC / ADC role, and detachment_posts_one_dc_per_det / _one_adc_per_det count inactive rows, so the role could not go to another post.
 --   * apply_post_proposal frees every role the request gives up (a deactivated post, an update that clears or changes it) BEFORE it writes any item, so one request
 --     can hand the role over whatever the order of its rows.
@@ -160,6 +161,13 @@ BEGIN
     END IF;
     IF it.op IN ('create', 'reactivate') AND COALESCE(array_length(it.days_active, 1), 0) = 0 THEN
       RAISE EXCEPTION 'post % has no active days', it.post_code;
+    END IF;
+    -- The item's area is written as sent, and the area sync trigger then lists the post under it: only an area of this site may be named.
+    IF it.op <> 'deactivate' AND it.area_id IS NOT NULL AND NOT EXISTS (
+         SELECT 1 FROM public.inspection_quadrants q WHERE q.id = it.area_id AND q.detachment_id = p.detachment_id) THEN
+      RAISE EXCEPTION 'The area chosen for post % is not at this site. Choose another area and send the request again.',
+        CASE WHEN it.op = 'create' THEN it.post_code ELSE v_live.post_code END
+        USING ERRCODE = 'P0001';
     END IF;
   END LOOP;
 

@@ -30,6 +30,11 @@ insert into public.detachment_posts (id, detachment_id, post_code, post_name, di
   (pg_temp.u(11), pg_temp.u(10), 'R-1', 'Old post', 20, 'DS', 'dc', 'permanent', false, null, null),
   (pg_temp.u(12), pg_temp.u(10), 'R-2', 'Old night post', 30, 'NS', null, 'permanent', false, '19:00', '07:00'),
   (pg_temp.u(13), pg_temp.u(10), 'R-3', 'Open post', 10, 'DS', null, 'permanent', true, null, null);
+-- an area at the site, and one at another site
+insert into public.detachments (id, name, area, city, client_id, start_date, status, is_dar_enabled)
+values (pg_temp.u(30), 'pgTAP RDP other site', 'NCR', 'Pgtap City', pg_temp.u(2), '2025-01-01', 'operational', false);
+insert into public.inspection_quadrants (id, detachment_id, name, sort_order) values
+  (pg_temp.u(31), pg_temp.u(10), 'Own area', 10), (pg_temp.u(32), pg_temp.u(30), 'Other area', 10);
 -- two day guards authorised, no night guard
 insert into public.idof_entries (detachment_id, request_type, shift, post_type, start_date,
   sun_ds_count, mon_ds_count, tue_ds_count, wed_ds_count, thu_ds_count, fri_ds_count, sat_ds_count)
@@ -64,6 +69,15 @@ select throws_ok(pg_temp.apply(901), 'P0001', 'post ITEM-CODE has no active days
 select pg_temp.ask(13);
 -- catches: a request made before somebody else brought the post back rewriting the working post
 select throws_ok(pg_temp.apply(901), 'P0001', 'Post R-3 is already active. Remove it from this request and send it again.', 'deny: already active');
+-- catches: a request putting a post under another site's area, which would then list this site's post
+select pg_temp.ask(11);
+update public.detachment_post_proposal_items set area_id = pg_temp.u(32) where proposal_id = pg_temp.u(901);
+select throws_ok(pg_temp.apply(901), 'P0001', 'The area chosen for post R-1 is not at this site. Choose another area and send the request again.', 'deny: reactivate with another site''s area');
+update public.detachment_post_proposal_items set op = 'update' where proposal_id = pg_temp.u(901);
+select throws_ok(pg_temp.apply(901), 'P0001', 'The area chosen for post R-1 is not at this site. Choose another area and send the request again.', 'deny: update with another site''s area');
+update public.detachment_post_proposal_items set op = 'create', post_id = null, post_code = 'R-9' where proposal_id = pg_temp.u(901);
+select throws_ok(pg_temp.apply(901), 'P0001', 'The area chosen for post R-9 is not at this site. Choose another area and send the request again.', 'deny: create with another site''s area');
+select pg_temp.ask(13);
 -- catches: the headcount counting an already active post twice
 select is((select count(*)::int from public.post_proposal_after_table(pg_temp.u(901)) where post_id = pg_temp.u(13)), 1, 'an already active post is counted once');
 select is((select status from public.detachment_post_proposals where id = pg_temp.u(901)) || ' ' || pg_temp.post(11) || ' ' || pg_temp.post(12),
@@ -77,11 +91,14 @@ select ok(not has_function_privilege(r, 'public.apply_post_proposal(uuid, uuid, 
 
 -- ===== allowed ===============================================================================================================
 select pg_temp.ask(11);
+update public.detachment_post_proposal_items set area_id = pg_temp.u(31) where proposal_id = pg_temp.u(901);
 -- catches: a reactivation within the IDOF being refused, or returning another row than the post's own
 select is(public.apply_post_proposal(pg_temp.u(901), pg_temp.u(1), false), array[pg_temp.u(11)], 'allow: within the IDOF, applied to the post''s own row');
 -- catches: the code or place in the list being rewritten from the item, or the old command role coming back with the post
 select is(pg_temp.post(11), 't|R-1|Back post|20|-|-', 'allow: active again with its code and order, the new name and no command role');
 select is((select status from public.detachment_post_proposals where id = pg_temp.u(901)), 'approved', 'allow: the request is approved');
+-- catches: the area check refusing or dropping an area of the site itself
+select is((select area_id from public.detachment_posts where id = pg_temp.u(11)), pg_temp.u(31), 'allow: the site''s own area is written');
 
 -- catches: a post with stored hours needing an IDOF although they do not change
 insert into public.idof_entries (detachment_id, request_type, shift, post_type, start_date,

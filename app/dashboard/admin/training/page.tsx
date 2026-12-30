@@ -1,7 +1,15 @@
 import Link from 'next/link'
-import { getAllCurricula, getCurriculum, getModulesWithDetail, getCurriculumAssignments, getAllClients } from './loader'
+import { Info } from 'lucide-react'
+import { getAllCurricula, getModulesWithDetail, getCurriculumAssignments, getAllClients } from './loader'
 import { cn } from '@/lib/utils'
-import { TAP_MD } from '@/lib/ui/tap-target'
+import { DOCUMENT_PAGE } from '@/lib/ui/page-width'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { EmptyState } from '@/components/ui/empty-state'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { PageHeading } from '@/components/ui/page-heading'
+import { Panel } from '@/components/ui/panel'
+import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { NewModuleButton, ModuleList } from './ModuleEditor'
 import { PreviewAsGuard } from './PreviewAsGuard'
 import { CurriculumSelector } from './CurriculumSelector'
@@ -11,56 +19,118 @@ import ReadOnlyNotice from '@/components/master-lists/ReadOnlyNotice'
 
 export const metadata = { title: 'Training Curricula' }
 
+const FRAME = cn(DOCUMENT_PAGE, 'py-6 space-y-6')
+const HEADING = { title: 'Training curricula', caption: 'The modules, lessons and exams guards learn from' }
+
 
 export default async function TrainingAdminPage({ searchParams }: { searchParams: Promise<{ curriculum?: string }> }) {
   const { curriculum: curriculumParam } = await searchParams
   // Every training write needs Training edit (requireSectionEdit / requireAdminSectionEdit); the layout only
   // guarantees VIEW, so a view-only admin reads the curricula without the editing controls.
   const canEdit = canEditSection(await getAdminAccess(), 'training')
-  const curricula = await getAllCurricula()
-  if (curricula.length === 0) return <div className="p-6 text-sm text-muted-foreground">No curriculum found. Run the Plan 1 migration.</div>
-  const selected = (curriculumParam ? await getCurriculum(curriculumParam) : null) || curricula.find((c) => c.is_default) || curricula[0]
+  // Each read fails on its own: a lost one is said in its own place and the rest of the page still shows.
+  const curricula = await getAllCurricula().catch((error: unknown) => {
+    if (isNextRedirect(error)) throw error
+    console.error('[training-curricula] the curricula did not load', { error })
+    return null
+  })
+  if (!curricula) {
+    return (
+      <div className={FRAME}>
+        <PageHeading {...HEADING} />
+        <LoadFailedAlert what="the curricula" />
+      </div>
+    )
+  }
+  const dashboardLink = (
+    <Button asChild variant="outline">
+      <Link href="/dashboard/admin/training/dashboard">Onboarding dashboard</Link>
+    </Button>
+  )
+  const readOnlyNotice = !canEdit && (
+    <ReadOnlyNotice>
+      Read-only — your classification can view training but not add, edit or publish curricula and modules.
+    </ReadOnlyNotice>
+  )
+  if (curricula.length === 0) {
+    return (
+      <div className={FRAME}>
+        <PageHeading {...HEADING} secondary={dashboardLink} />
+        {readOnlyNotice}
+        <Panel>
+          <EmptyState kind="nothing-yet" message="No curriculum yet."
+            action={canEdit ? <CurriculumSelector curricula={curricula} selectedId="" canEdit /> : undefined} />
+        </Panel>
+      </div>
+    )
+  }
+  const picked = curricula.find((c) => c.id === curriculumParam)
+  const selected = picked ?? curricula.find((c) => c.is_default) ?? curricula[0]
   const [modules, assignmentView, clients] = await Promise.all([
-    getModulesWithDetail(selected.id),
-    selected.is_default ? Promise.resolve(null) : getCurriculumAssignments(selected.id),
-    selected.is_default ? Promise.resolve([]) : getAllClients(),
+    getModulesWithDetail(selected.id).catch((error: unknown) => {
+      if (isNextRedirect(error)) throw error
+      console.error('[training-curricula] the modules did not load', { error })
+      return null
+    }),
+    selected.is_default ? Promise.resolve(null) : getCurriculumAssignments(selected.id).catch((error: unknown) => {
+      if (isNextRedirect(error)) throw error
+      console.error('[training-curricula] the assignments did not load', { error })
+      return null
+    }),
+    selected.is_default ? Promise.resolve([]) : getAllClients().catch((error: unknown) => {
+      if (isNextRedirect(error)) throw error
+      console.error('[training-curricula] the client list did not load', { error })
+      return null
+    }),
   ])
 
   return (
-    <div className="p-6 space-y-4 max-w-3xl">
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        <h1 className="text-lg font-semibold flex items-center gap-2">
-          <span>Curricula — {selected.name}</span>
-          {selected.show_to_all && (
-            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-700">Shown to all</span>
-          )}
-        </h1>
-        <div className="flex items-center gap-2">
-          <Link href="/dashboard/admin/training/dashboard" className={cn('inline-flex items-center gap-1.5 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-sm font-medium text-indigo-700 hover:bg-indigo-100', TAP_MD)}>HR Dashboard</Link>
-          {canEdit && <NewModuleButton curriculumId={selected.id} existingTitles={modules.map((m) => m.title)} />}
-        </div>
-      </div>
-      {!canEdit && (
-        <ReadOnlyNotice>
-          Read-only — your classification can view training but not add, edit or publish curricula and modules.
-        </ReadOnlyNotice>
+    <div className={FRAME}>
+      <PageHeading
+        {...HEADING}
+        // Not offered without the module list: the duplicate check reads it. Keyed: a half-typed module belongs to one curriculum.
+        action={canEdit && modules
+          ? <NewModuleButton key={selected.id} curriculumId={selected.id} existingTitles={modules.map((m) => m.title)} />
+          : undefined}
+        secondary={dashboardLink}
+      />
+      {readOnlyNotice}
+      {curriculumParam && !picked && (
+        <Alert role="status" className="flex items-center gap-3 border-info-fg/30 bg-info-bg text-info-fg">
+          <Info aria-hidden="true" />
+          <AlertDescription className="min-w-0 flex-1 break-words text-info-fg">
+            That curriculum was not found. Showing {selected.name} instead.
+          </AlertDescription>
+        </Alert>
       )}
       <CurriculumSelector curricula={curricula} selectedId={selected.id} canEdit={canEdit} />
-      {!selected.is_default && assignmentView && (
+      {!selected.is_default && (assignmentView ? (
         <div className="space-y-2">
           {selected.show_to_all && (
-            <p className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+            <p className="rounded-md bg-info-bg px-3 py-2 text-sm text-info-fg">
               This track is shown to all guards regardless of assignment. Detachment / client targets below are optional and only add it to enrollment for those guards.
             </p>
           )}
+          {!clients && <LoadFailedAlert what="the client list" />}
           {/* disabled fieldset: a view-only admin sees the assignments but cannot change them */}
           <fieldset disabled={!canEdit} className="contents">
-            <CurriculumAssignmentPanel curriculumId={selected.id} view={assignmentView} clients={clients} />
+            {/* Keyed: a waiting confirm writes to the curriculum it was opened for. */}
+            <CurriculumAssignmentPanel key={selected.id} curriculumId={selected.id} view={assignmentView} clients={clients ?? []} />
           </fieldset>
         </div>
-      )}
+      ) : (
+        <LoadFailedAlert what="who this curriculum is assigned to" />
+      ))}
       <PreviewAsGuard />
-      {modules.length === 0 ? <p className="text-sm text-muted-foreground">No modules yet. Add your first one.</p> : <ModuleList modules={modules} assignmentView={assignmentView} canEdit={canEdit} />}
+      {!modules ? (
+        <LoadFailedAlert what="the modules" />
+      ) : modules.length === 0 ? (
+        <Panel>
+          <EmptyState kind="nothing-yet" message={canEdit ? 'No modules yet. Add the first one with Add module.' : 'No modules yet.'} />
+        </Panel>
+      ) : (
+        <ModuleList modules={modules} assignmentView={assignmentView} canEdit={canEdit} />
+      )}
     </div>
   )
 }

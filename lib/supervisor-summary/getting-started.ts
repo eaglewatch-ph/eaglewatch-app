@@ -4,7 +4,7 @@ import 'server-only'
 import { addDaysPHT, phtDateOf, phtDayBoundsUtc } from '@/lib/datetime/pht'
 import { releaseEmailThrottle } from '@/lib/notifications/email-throttle'
 import { notifySupervisors } from '@/lib/notifications/supervisor-notify'
-import { loadDarSites } from './load'
+import { loadDarSites } from './dar-sites'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 

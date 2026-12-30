@@ -4,7 +4,7 @@ import { canViewSection, getAdminAccess } from '@/lib/admin-rbac/access'
 import { PhtDate } from '@/components/datetime/PhtDate'
 import { isPermanentOutStatus } from '@/lib/employee-statuses'
 import { selectInChunksStrict } from '@/lib/supabase/chunked-in'
-import { loadDarSites } from '@/lib/supervisor-summary/load'
+import { loadDarSites } from '@/lib/supervisor-summary/dar-sites'
 import { phtDateOf } from '@/lib/datetime/pht'
 import { getRequestNow } from '@/lib/datetime/request-now'
 

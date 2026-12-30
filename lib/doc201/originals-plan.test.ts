@@ -57,7 +57,7 @@ const CASES: Case[] = [
   { name: 'the repeated surname is the only given-name match', row: { name: 'Kilo, K.' }, employees: [employee({ fullName: 'Kilo, Alpha Kilo' })], expected: 'name_differs' },
   { name: 'an app name without a comma', employees: [employee({ fullName: 'Alpha Kilo' })], expected: 'name_differs' },
   { name: 'unreadable date', doc: { passed: null, flags: ['unreadable_date'] }, expected: 'unreadable_date' },
-  { name: 'passed tomorrow', doc: { passed: '2026-12-30', expiry: '2027-03-01' }, expected: 'passed_future' },
+  { name: 'passed tomorrow', doc: { passed: '2026-12-30', expiry: '2027-03-01' }, expected: 'original_in_future' },
   { name: 'passed today', doc: { passed: TODAY }, expected: 'toMark' },
   { name: 'no expiry in the sheet', doc: { expiry: null }, expected: 'expiry_misfit' },
   { name: 'expiry on the passed day', doc: { passed: '2026-03-10', expiry: '2026-03-10' }, record: { expiryDate: '2026-03-10' }, expected: 'expiry_misfit' },
@@ -129,6 +129,32 @@ describe('planOriginals', () => {
       employees: [employee()], records: [record()], receipts: [], today: TODAY,
     })
     expect(plan.toMark).toEqual([])
+  })
+
+  it('a received paper listed on two rows keeps the row that agrees with the app, whichever comes first', () => {
+    const input = { employees: [employee()], records: [record()], receipts: [receipt(1)], today: TODAY }
+    const agreeing = row()
+    const outdated = row({ rowNo: 4 }, { expiry: '2027-02-01' })
+    for (const rows of [[agreeing, outdated], [outdated, agreeing]]) {
+      expect(planOriginals({ ...input, rows }).already).toMatchObject([{ sheetExpiry: '2027-03-01', appExpiry: '2027-03-01', passed: '2026-03-10' }])
+    }
+  })
+
+  // A guard left out keeps a line whose ORIGINAL date HR cleared open for good; one wrongly counted loses their lines.
+  it('covers the guards the sheet lists under their own name, with or without papers, and nobody else', () => {
+    const employees = [
+      employee(), employee({ id: 'e2', guardCode: 'G-2', fullName: 'Lima, Bravo' }),
+      employee({ id: 'e3', guardCode: 'G-3', fullName: 'Mike, Charlie' }), employee({ id: 'e4', guardCode: 'G-4', fullName: 'November, Delta', status: 'resigned' }),
+    ]
+    const rows = [
+      row({ docs: [] }),
+      row({ guardCode: 'G-2', name: 'Lima, Bravo', active: false }),
+      row({ guardCode: 'G-3', name: 'Oscar, Echo' }),
+      row({ guardCode: 'G-4', name: 'November, Delta', docs: [] }),
+      row({ guardCode: 'G-9', docs: [] }),
+    ]
+    expect(planOriginals({ rows, employees, records: [record()], receipts: [], today: TODAY }).covered)
+      .toEqual([{ employeeId: 'e1', appExpiry: { nbi_clearance: '2027-03-01' } }])
   })
 
   it('marks a paper listed on two rows once, with the later passed date', () => {

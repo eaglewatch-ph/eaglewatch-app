@@ -441,12 +441,12 @@ function UploadView({
           <legend className="text-sm font-medium text-foreground">Where is this file from?</legend>
           <label className={cn(TAP_MD, 'flex items-center gap-2 text-sm text-foreground')}>
             {/* tap-ok: the wrapping label is the 44px target */}
-            <input type="radio" name="source" value="old_system" defaultChecked className="h-4 w-4 shrink-0" />
+            <input type="radio" name="source" value="old_system" required className="h-4 w-4 shrink-0" />
             {DOC201_SOURCE_LABELS.old_system} (201 expiration list)
           </label>
           <label className={cn(TAP_MD, 'flex items-center gap-2 text-sm text-foreground')}>
             {/* tap-ok: the wrapping label is the 44px target */}
-            <input type="radio" name="source" value="tracker_sheet" className="h-4 w-4 shrink-0" aria-describedby="doc201-tracker-hint" />
+            <input type="radio" name="source" value="tracker_sheet" required className="h-4 w-4 shrink-0" aria-describedby="doc201-tracker-hint" />
             {DOC201_SOURCE_LABELS.tracker_sheet}
           </label>
           <p id="doc201-tracker-hint" className="pl-6 text-xs text-muted-foreground">

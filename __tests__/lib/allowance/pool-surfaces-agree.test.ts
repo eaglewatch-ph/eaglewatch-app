@@ -173,4 +173,25 @@ describe('E-U3 portal viewer is not an admin', () => {
     const mine = cross.rows.reduce((n, r) => n + (r.own_total_actual ?? 0), 0)
     expect(mine).toBe(2700)                                   // the card sums own_total_actual only, so pool visibility cannot change it
   })
+  // A non-admin viewer reads only their own stored rows. Bites if the pool calculation starts using a colleague's stored row: the
+  // supervisor's own card would then differ from what the admin sees for them.
+  it('a colleague\'s stored allowance rows in the same pool change nothing for the viewer', async () => {
+    const t = baseTables()
+    for (const d of ['omega', 's36']) {
+      t.detachment_supervisors.push({ id: `sx-${d}`, detachment_id: d, employee_id: 'sx', position: 'Detachment Commander', shift: null,
+        employees: { full_name: 'Es Ex', guard_code: 'G-3', status: 'active' }, detachments: { id: d, name: NAMES[d] } })
+      t.detachment_supervisor_allowance.push({ id: `x-${d}`, detachment_id: d, employee_id: 'sx', client_subsidized: '5000', agency_subsidized: null,
+        count_override: null, standard_override: null, effective_from: '2026-10-01', effective_to: null })
+    }
+    const owners = async () => {
+      const { data } = await (h.client as ReturnType<typeof fakeSupabase>).from('detachment_supervisor_allowance').select('*')
+      return (data as Record<string, unknown>[]).map((r) => String(r.employee_id)).sort()
+    }
+    use(t)
+    expect(await owners()).toEqual(['dc', 'dc', 'sx', 'sx'])
+    const everything = await getCrossDetachmentAllowance('dc')
+    use(t, [], { hide: (table: string, row: Record<string, unknown>) => table === 'detachment_supervisor_allowance' && row.employee_id !== 'dc' })
+    expect(await owners()).toEqual(['dc', 'dc'])              // the simulation really hid the colleague's rows and kept the viewer's
+    expect(await getCrossDetachmentAllowance('dc')).toEqual(everything)
+  })
 })

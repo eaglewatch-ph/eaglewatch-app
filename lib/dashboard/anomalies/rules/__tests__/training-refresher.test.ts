@@ -72,4 +72,32 @@ describe('trainingRefresherRule.compute', () => {
     expect(out.unavailable).toBe(true)
     expect(tables).not.toContain('training_module_completions')
   })
+
+  // The lock check now throws on a lost read: that must not take the overdue list down with it, or claim nobody locks.
+  it('keeps the overdue guards and says the lock check is missing when the impact does not load', async () => {
+    const { hasCadenceOverrides, loadCadenceContext } = await import('@/lib/training/cadence-context')
+    const { getRetroEnforcementImpact } = await import('@/lib/training/retro-admin')
+    vi.mocked(getRetroEnforcementImpact).mockRejectedValue(new Error('down'))
+    vi.mocked(hasCadenceOverrides).mockResolvedValue(false)
+    vi.mocked(loadCadenceContext).mockResolvedValue({ cadenceFor: () => ({ value: 6, unit: 'months' }) } as any)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const rows: Record<string, unknown[]> = {
+      detachments: [{ id: 'd1', name: 'D1', status: 'operational' }],
+      training_modules: [{ id: 'm1', refresher_interval_value: 6, refresher_interval_unit: 'months' }],
+      employees: [{ id: 'e1', full_name: 'Guard One', status: 'on_duty', detachment_id: 'd1' }],
+      training_module_completions: [{ id: 'k1', employee_id: 'e1', curriculum_id: 'c1', module_id: 'm1', completed_at: '2020-01-01T00:00:00Z' }],
+    }
+    const supabase = {
+      from: (t: string) => {
+        const b: any = {}
+        for (const m of ['select', 'in', 'not', 'is', 'lt', 'order', 'range']) b[m] = () => b
+        b.then = (res: any) => Promise.resolve({ data: rows[t] ?? [], error: null, status: 200 }).then(res)
+        return b
+      },
+    }
+    const { trainingRefresherRule } = await import('../training-refresher')
+    const out = await trainingRefresherRule.compute({ supabase, today: '2026-11-17', nowMs: 0 } as any)
+    expect(out.items.map((i) => i.id)).toEqual(['e1'])
+    expect(out.subtitle).toBe('could not check who would be locked')
+  })
 })

@@ -47,7 +47,7 @@ export const TL_SECTIONS: GuideSection[] = [
           alt="Ang header filter row na bukas ang detachment picker"
           caption="Ang detachment picker. Pagpili mo, diretso nang lilipat at dala-dala sa lahat ng tabs." />
         <ul className="list-inside list-disc space-y-1 pl-2">
-          <li><strong>Isa lang ang site mo?</strong> Automatic nang naka-set lahat doon — pati ang Home cards, bukas agad sa site mo, at solo agad bubukas ang DAR.</li>
+          <li><strong>Isa lang ang site mo?</strong> Automatic nang naka-set lahat doon — pati ang mga link sa Dashboard, bukas agad sa site mo, at solo agad bubukas ang DAR.</li>
           <li><strong>Maraming sites?</strong> Gumagana sa lahat ng tabs ang <strong>Detachment</strong> picker — i-tap ang pangalan para iyon lang ang makita, o i-check ang mga gusto mo, tapos <strong>Show … sites</strong>. <strong>All my sites</strong> para ibalik lahat.</li>
           <li><strong>Mga admin:</strong> pwedeng makita ang eksaktong view ng isang supervisor: piliin siya sa <strong>Supervisor</strong>, tapos i-on ang <strong>See it as they do</strong> — ang maliit na &ldquo;(preview) view&rdquo; sa ilalim ng title ang tanging palatandaan na naka-preview ka.</li>
         </ul>
@@ -58,41 +58,57 @@ export const TL_SECTIONS: GuideSection[] = [
   // ── 2 ─────────────────────────────────────────────────────────────
   {
     id: 'home',
-    label: 'Ang Home screen',
+    label: 'Dashboard: ang to-do list mo',
     body: (
       <>
         <p>
-          Babatiin ka ng Home sa pangalan mo, at sasagutin nito ang apat na
-          tanong sa isang tingin. Tandaan ang kulay — ganito rin sa buong
-          portal: <strong>gray = OK</strong>,{' '}
-          <strong>amber = kailangan ng pansin</strong>,{' '}
-          <strong>pula = urgent o overdue na</strong>.
+          Ang Dashboard ang <strong>to-do list</strong> mo. Babatiin ka nito sa
+          pangalan mo, tapos may dalawang bahagi: <strong>To do</strong> at{' '}
+          <strong>Good to know</strong>.
+        </p>
+        <p>
+          Sa <strong>To do</strong>, may isang row bawat bagay na kailangan ng
+          aksyon, at lalabas lang kapag may dapat gawin. Sinasabi ng row kung
+          ano at ilan, may hanggang tatlong linya ng detalye at &ldquo;and N
+          more&rdquo; para sa iba pa. I-tap ang row para buksan ang tab kung
+          saan mo ito aayusin, sa mga site pa rin na pinili mo. Nauuna ang
+          urgent (pula), sunod ang mga babala (amber). Ang mga row na puwedeng
+          lumabas:
         </p>
         <ul className="list-inside list-disc space-y-1 pl-2">
-          <li><strong>Guard Requests</strong> — mga pending at flagged na requests na naghihintay ng desisyon. Amber kapag mayroon.</li>
-          <li><strong>Today&rsquo;s DAR</strong> — submitted/total ng mga DAR-enrolled sites mo (hal. 4/6). Amber habang may kulang, pula kapag may lampas na sa deadline. &ldquo;—&rdquo; kung wala pang site sa DAR.</li>
-          <li><strong>Open AWOL</strong> — mga bukas na AWOL case ng mga guards mo. Pula kapag may laman.</li>
-          <li><strong>Manpower Deviation</strong> — mga site na kulang sa authorized hours ngayong period, o &ldquo;OK&rdquo;.</li>
+          <li><strong>Hindi pa na-file ang DAR ngayong araw</strong> — ang mga site na kulang pa at ang status nila, pati ang site na kailangan ng covering supervisor. Pula kapag may lampas na sa deadline.</li>
+          <li><strong>Guard requests</strong> na pending o flagged — ang guard, ang type at ang petsa.</li>
+          <li><strong>Open AWOL</strong> at <strong>overdue na pagbalik</strong> — parehong pula.</li>
+          <li><strong>Manhour audits</strong> na naghihintay ng justification mo. Pula kapag may overdue.</li>
+          <li><strong>Mga dokumentong mag-e-expire sa loob ng 30 araw</strong> — ang guard, ang dokumento at ilang araw pa. Pula kapag 7 araw o mas kaunti na lang. Bubukas ito sa <strong>201 Files</strong>.</li>
+          <li><strong>Mga address na iko-confirm</strong>.</li>
+          <li><strong>Mga site na kulang sa guard</strong>.</li>
+          <li><strong>Mga site na kulang sa authorized hours</strong> ngayong period. Hindi binibilang ang site na wala pang natapos na shift, o walang anumang naitalang duty hours.</li>
+          <li><strong>Mga guard na 7 araw o higit pang tuloy-tuloy ang duty</strong>.</li>
         </ul>
-        <Fig src="home-cards.png" narrow
-          alt="Ang apat na status cards"
-          caption="Ang apat na status cards. Bawat isa, diretso sa tab kung saan mo &rsquo;yon aayusin." />
         <p>
-          Sa ibaba, mga mas detalyadong cards: <strong>My Sites</strong> (may
-          health dot bawat site — green kumpleto, amber kulang, pula kritikal),{' '}
-          <strong>Coverage</strong>, <strong>Out Guards</strong>,{' '}
-          <strong>Requests</strong>, <strong>Today&rsquo;s DAR</strong>,{' '}
-          <strong>Sound-off (7-day)</strong>, <strong>Audits to Justify</strong>,{' '}
-          <strong>Fatigue Watch</strong>, <strong>My Allowance</strong>,{' '}
-          <strong>Expiring Docs</strong>, <strong>Onboarding</strong>,{' '}
+          Lalabas lang ang <strong>&ldquo;Nothing needs you right
+          now.&rdquo;</strong> kapag na-check ang lahat ng ito at malinis. Kapag
+          may hindi na-check, may <strong>&ldquo;Could not check …&rdquo;</strong>{' '}
+          na row para doon: buksan ang link at ikaw na mismo ang tumingin.
+        </p>
+        <Fig src="home-cards.png" narrow
+          alt="Lumang larawan ng mga card sa itaas ng Dashboard"
+          caption="Lumang larawan: ang binibilang ng apat na card na ito ay mga row na ngayon sa To do." />
+        <p>
+          Ang <strong>Good to know</strong> ay mga card sa ibaba ng listahan.
+          Laging nandoon ang <strong>My Sites</strong> (may health dot bawat
+          site — green kumpleto, amber kulang, pula kritikal). Ang iba ay
+          lalabas lang kapag may laman: <strong>Out Guards</strong>,{' '}
+          <strong>Sound-off (7-day)</strong> (para sa mga site na kasali),{' '}
+          <strong>My Allowance</strong>, <strong>Onboarding</strong>,{' '}
           <strong>Off Today</strong>, <strong>Birthdays</strong>,{' '}
-          <strong>Recent Incidents</strong>, at ang <strong>Inbox</strong> mo.
-          Kapag 0 ang card, kusa itong nagdi-dim; ang{' '}
-          <strong>View all →</strong> ang buong listahan.
+          <strong>Recent Incidents</strong> at ang <strong>Inbox</strong> mo
+          (kusa itong babalik kapag may bagong notice).
         </p>
         <Fig src="home-deep-cards.png" narrow
-          alt="Ang mas detalyadong home cards"
-          caption="Ang deeper cards — kalagayan ng bawat site, out guards, allowance, expiring documents, birthdays, at iba pa." />
+          alt="Lumang larawan ng mga home card"
+          caption="Lumang larawan ng mga card. Ang mga humihingi ng aksyon ay mga row na ngayon sa To do." />
       </>
     ),
   },
@@ -696,6 +712,14 @@ export const TL_SECTIONS: GuideSection[] = [
         <Fig src="deviation.png" narrow
           alt="Ang Manhour Deviation page"
           caption="Authorized kontra Actual kontra Deviation bawat site. Pulang ▼ kulang, green na ▲ sobra." />
+        <p>
+          Ang site na may authorized hours pero <strong>walang kahit anong
+          naitalang duty hours</strong> sa period ay hindi ipinapakitang kulang.
+          Hiwalay itong nakalista sa <strong>No hours recorded</strong> at hindi
+          kasama sa table at sa mga total, dahil walang maihahambing. Kapag
+          walang ibang site na may authorized hours, hindi lalabas ang mga
+          number card.
+        </p>
       </>
     ),
   },
@@ -814,6 +838,23 @@ export const TL_SECTIONS: GuideSection[] = [
           <li>I-tap ang <strong>File renewed licence photo</strong> sa row ng guard, punan ang form at i-attach ang litrato ng bagong licence. Gray ang button habang may renewal nang in review.</li>
           <li>Ipabigay sa guard ang <strong>hard copy</strong> ng mga LESP document sa office — ang office ang magtatabi nito.</li>
           <li>Kung kailangan ng tulong sa renewal, tawagan ang <strong>Training Officer</strong>.</li>
+        </ul>
+        <h3 className="mt-4 font-medium text-foreground">201 Files: mga petsa at kopya</h3>
+        <p>
+          Sa <strong>Expiring (30 days)</strong> at <strong>Expired</strong>,
+          bawat dokumento ay may expiry date, status at{' '}
+          <strong>Submit renewal</strong> (<strong>Renew</strong> sa phone). Ang
+          soft copy (ang naka-file na scan) at hard copy (ang original na papel)
+          ay nasa ilalim ng pangalan ng guard: i-tap ang <strong>Copies</strong>.
+          Sinasabi rin ng button kung ilang original pa ang{' '}
+          <strong>to collect</strong> sa guard at ilan ang{' '}
+          <strong>overdue</strong>.
+        </p>
+        <ul className="list-inside list-disc space-y-1 pl-2">
+          <li>May isang linya bawat dokumento na may <strong>Soft</strong> at <strong>Hard</strong> na badge, pati ang mga dokumentong na-filter mo sa mga column.</li>
+          <li>Kapag nakuha mo na ang original sa guard, i-tap ang <strong>Mark original collected</strong>.</li>
+          <li>Nagkamali ng mark? Lalabas ang <strong>Undo collected</strong> sa mga ikaw mismo ang nag-record.</li>
+          <li>Ang <strong>Newly Renewed</strong> at <strong>Pending verification</strong> ay may badge pa rin sa bawat hilera.</li>
         </ul>
       </>
     ),

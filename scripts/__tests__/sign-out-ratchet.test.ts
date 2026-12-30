@@ -77,6 +77,13 @@ describe('sign-out ratchet', () => {
     expect(code.search(/\bsignOutAction\b/)).toBeGreaterThanOrEqual(0)
   })
 
+  // POST /auth/signout ends the session too (#716). A second client caller would skip beforeSignOut, so only the helper
+  // that runs after a refused signOutAction (every use of which is checked above) may name it.
+  it('only signOutIfGated calls /auth/signout from the client', () => {
+    const route = /\/auth\/signout\b/
+    expect(usesOf(route, []).map((u) => u.file)).toEqual(['lib/auth/already-signed-out.ts'])
+  })
+
   // An impersonation start/stop changes the readable cookie's user with no sign-out and no reload.
   const REASON = 'account swap without reload; handled by the identity-keyed mounts (Task 12)'
   const IMPERSONATION_CALLERS: Record<string, string> = {

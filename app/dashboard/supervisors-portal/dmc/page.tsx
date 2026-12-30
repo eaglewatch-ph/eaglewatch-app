@@ -33,7 +33,7 @@ import { buildSoundoffSlots, slotSoundoffIds } from '@/lib/dmc/soundoff-slots'
 import { loadBlankDayFacts, loadDarLines, loadRosteredGuards, loadSiteDmcStatuses } from '@/lib/dmc/load-supervisor-view'
 import { blankDays, darHolds } from '@/lib/dmc/supervisor-view'
 
-export const metadata = { title: 'DMC' }
+export const metadata = { title: 'Manhour Chart (DMC)' }
 
 
 export const dynamic = 'force-dynamic'

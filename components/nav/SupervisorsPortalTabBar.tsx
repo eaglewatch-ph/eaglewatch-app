@@ -3,14 +3,14 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import { usePathname, useSearchParams } from 'next/navigation'
+import { ChevronDown } from 'lucide-react'
+import { ScrollHintRow } from '@/components/ui/ScrollHintRow'
 import {
-  TOP_STRIP_TABS, GUIDE_TAB, isTabActive, TabBadge, portalTabHref,
-  DOC201_EXPIRED_BADGE_LABEL, DOC201_EXPIRING_BADGE_LABEL, type PortalTab,
+  TOP_STRIP_TABS, GUIDE_TAB, PORTAL_GROUPS, isTabActive, TabBadge, portalTabHref,
+  DOC201_EXPIRED_BADGE_LABEL, DOC201_EXPIRING_BADGE_LABEL, attentionCount, ATTENTION_BADGE_LABEL, type PortalTab,
 } from './portal-nav-config'
 import { usePortalBadges } from './PortalBadgeProvider'
 import TabPendingIndicator from './TabPendingIndicator'
-
-const GROUPS = [['guards', 'Guards'], ['time', 'Time'], ['site', 'Site']] as const
 
 const itemClass = (on: boolean) =>
   `px-4 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap inline-flex items-center gap-1.5 ${
@@ -18,8 +18,8 @@ const itemClass = (on: boolean) =>
   }`
 
 /**
- * Desktop / tablet navigation (hidden on mobile: the bottom bar takes over <md). Row 1 is the groups; Guards, Time and
- * Site are buttons that list their tabs in row 2 without navigating. Row 2 opens on the current page's group and falls
+ * Desktop / tablet navigation (hidden on mobile: the bottom bar takes over <md). Row 1 is the groups (PORTAL_GROUPS),
+ * buttons that list their tabs in row 2 without navigating. Row 2 opens on the current page's group and falls
  * back to it after a navigation. Counts come from PortalBadgeProvider so we poll once for both bars.
  */
 export default function SupervisorsPortalTabBar({ hiddenTabPaths = [] }: { hiddenTabPaths?: string[] }) {
@@ -33,7 +33,7 @@ export default function SupervisorsPortalTabBar({ hiddenTabPaths = [] }: { hidde
 
   const tabs = TOP_STRIP_TABS.filter((t) => !hiddenTabPaths.includes(t.basePath))
   const current = tabs.find((t) => isTabActive(t, pathname))?.nav
-  const open = (pressed?.path === pathname ? pressed.group : null) ?? GROUPS.find(([key]) => key === current)?.[0] ?? null
+  const open = (pressed?.path === pathname ? pressed.group : null) ?? PORTAL_GROUPS.find(([key]) => key === current)?.[0] ?? null
   const row2 = tabs.filter((t) => t.nav === open)
 
   const badges = (tab: PortalTab) => (
@@ -69,11 +69,11 @@ export default function SupervisorsPortalTabBar({ hiddenTabPaths = [] }: { hidde
             inside a tab, so its overflow-x actually clips it (see TabBadge). */}
         <div className="relative flex min-w-0 flex-1 items-center gap-0.5 -mb-px overflow-x-auto">
           {tabs.filter((t) => t.nav === 'today').map(link)}
-          {GROUPS.map(([key, label]) => {
+          {PORTAL_GROUPS.map(([key, label]) => {
             const members = tabs.filter((t) => t.nav === key)
             if (members.length === 0) return null
             const expanded = open === key
-            const sum = (members.some((t) => t.isRequests) ? pendingRequests : 0) + (members.some((t) => t.isDoc201) ? expiredDocs : 0)
+            const sum = attentionCount(members, { pendingRequests, expiredDocs })
             return (
               <button
                 key={key}
@@ -85,22 +85,22 @@ export default function SupervisorsPortalTabBar({ hiddenTabPaths = [] }: { hidde
                 className={`${itemClass(current === key)} ${expanded ? 'bg-muted' : ''}`}
               >
                 {label}
-                {!expanded && <TabBadge count={sum} label="pending requests and guards with an expired 201 document" />}
+                {!expanded && <TabBadge count={sum} label={ATTENTION_BADGE_LABEL} />}
+                <ChevronDown aria-hidden="true" className={`h-4 w-4 shrink-0 transition-transform ${expanded ? 'rotate-180' : ''}`} />
               </button>
             )
           })}
-          {tabs.filter((t) => t.nav === 'inbox').map((tab) => (
-            <Link key={tab.basePath} href={portalTabHref(tab, params)} aria-current={isTabActive(tab, pathname) ? 'page' : undefined} className={itemClass(isTabActive(tab, pathname))}>
-              Inbox
-              <TabBadge count={unreadNotifications} label="unread" />
-            </Link>
-          ))}
+          {tabs.filter((t) => t.nav === 'inbox').map(link)}
         </div>
         {/* Pinned outside the scroller: the guide is help, and help must not scroll out of sight. */}
         <span className="ml-2 -mb-px flex shrink-0">{link(GUIDE_TAB)}</span>
       </div>
-      <div id="portal-subnav" hidden={row2.length === 0} className="relative flex items-center gap-0.5 overflow-x-auto border-t border-border">
-        {row2.map(link)}
+      {/* Same background as the open group's button, so the two read as one piece. */}
+      <div id="portal-subnav" hidden={row2.length === 0} className="bg-muted">
+        {/* Keyed by group: each opens at its left edge and is measured afresh. relative: as in row 1 (see TabBadge). */}
+        <ScrollHintRow key={open} className="relative flex items-center gap-0.5">
+          {row2.map(link)}
+        </ScrollHintRow>
       </div>
     </nav>
   )

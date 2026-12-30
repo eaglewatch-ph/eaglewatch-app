@@ -338,14 +338,14 @@ export function buildIncidentEmailHtml(args: IncidentEmailTemplateArgs): string 
     `<p style="margin:4px 0 0;font-size:13px;color:#6b7280">${escapeHtml(text)}` +
     (page ? `. ${textLink(page, `View them ${pageLabel}`)}` : ' — please ask your Eagle Watch contact.') +
     `</p>`
-  /** An inline image, opening the files page when the reader has one. */
-  const image = (src: string, alt: string, style: string) => {
+  /** An inline image, opening `page` when there is one (by default the files page). */
+  const image = (src: string, alt: string, style: string, page = filesPage) => {
     const img = `<img src="${escapeHtml(src)}" alt="${alt}" width="280" style="max-width:100%;height:auto;border-radius:6px;border:1px solid #e5e7eb;${style}" />`
-    return filesPage ? `<a href="${escapeHtml(filesPage)}">${img}</a>` : img
+    return page ? `<a href="${escapeHtml(page)}">${img}</a>` : img
   }
 
   // CCTV — the two toggles as status rows plus the request form itself, which travels as an attachment (an image form is also
-  // shown under its own label). The share page does not show the form, so a missing one is never linked.
+  // shown under its own label). The share page does not show the form, so neither its picture nor a missing one is linked to it.
   const cctvForm = args.cctvForm ?? null
   const showCctv = cctvForm !== null || args.cctvRequested === true
   const yesNo = (v: boolean | null | undefined) => (v ? 'Yes' : 'No')
@@ -355,7 +355,7 @@ export function buildIncidentEmailHtml(args: IncidentEmailTemplateArgs): string 
       `<div style="font-size:12px;font-weight:700;letter-spacing:0.4px;text-transform:uppercase;color:${BRAND_NAVY};margin:0 0 6px">CCTV request form</div>` +
       (cctvForm === 'missing'
         ? formNote('The CCTV request form could not be attached. Please ask your Eagle Watch contact for it.')
-        : (cctvForm.src ? image(cctvForm.src, 'CCTV request form', 'display:block') : '') +
+        : (cctvForm.src ? image(cctvForm.src, 'CCTV request form', 'display:block', args.shareUrl ? null : filesPage) : '') +
           formNote('The CCTV request form is attached to this email.')) +
     `</div>`
   const cctvHtml = !showCctv ? '' :

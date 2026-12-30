@@ -307,6 +307,19 @@ describe('buildIncidentEmailHtml — CCTV', () => {
     expect(html).not.toContain('>Videos<')
   })
 
+  // Failure caught: pressing the form's picture opens the shared report page, which does not show the form.
+  test('never links the form picture to the share page', () => {
+    const shareUrl = 'https://app.test/ci/share/t'
+    const args = { ...base, cctvForm: { src: 'cid:cctv-form' }, photoUrls: ['cid:p1'] }
+    const shared = buildIncidentEmailHtml({ ...args, shareUrl })
+    expect(shared).toContain('<img src="cid:cctv-form"')
+    expect(shared).not.toContain(`<a href="${shareUrl}"><img src="cid:cctv-form"`)
+    expect(shared).toContain(`<a href="${shareUrl}"><img src="cid:p1"`)
+
+    const staff = buildIncidentEmailHtml({ ...args, staffOnly: true })
+    expect(staff).toContain(`<a href="${base.reportUrl}"><img src="cid:cctv-form"`)
+  })
+
   test('names a PDF request form as attached, with no image and no link to it', () => {
     const html = buildIncidentEmailHtml({ ...base, cctvForm: { src: null } })
     expect(html).toContain('>CCTV<')

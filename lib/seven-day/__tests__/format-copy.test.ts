@@ -93,6 +93,14 @@ describe('formatSevenDayCopy', () => {
     expect(out[6]).toBe('Status: Returned: Add the reliever name')
   })
 
+  // Failure caught: one day's reliever answer copied to management as the answer of every selected day.
+  it('says the reliever answers differ by day instead of printing the first day’s, and prints a shared answer once', () => {
+    const filed = (n: number, reliever_asked: boolean) => day(n, { status: 'for_approval', current_submission: { ...SUB, id: `sub-${n}`, reliever_asked } })
+    const reason = (second: boolean) => lines(formatSevenDayCopy(group([filed(7, true), filed(8, second)]), ['day-7', 'day-8'], ORIGIN))[5]
+    expect(reason(false)).toBe('Reason: No reliever available (reliever answers differ by day) — Reliever called in sick, no one else free.')
+    expect(reason(true)).toBe('Reason: No reliever available (asked for one) — Reliever called in sick, no one else free.')
+  })
+
   it('approved: names the approver and the PHT date and time', () => {
     const g = group([day(7, { status: 'approved', current_submission: SUB, current_decision: dec('approved', null) })])
     expect(lines(formatSevenDayCopy(g, ['day-7'], ORIGIN))[6]).toBe('Status: Approved by Santos, Ben Mar 8, 2027, 10:30 AM')

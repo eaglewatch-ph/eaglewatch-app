@@ -117,6 +117,9 @@ describe('7th-day monthly summary counting', () => {
     book.getWorksheet('Summary')!.eachRow((row) => rows.push((row.values as unknown[]).slice(1)))
     const from = rows.findIndex((r) => r[0] === 'Asked for a reliever? (No reliever cases)')
     expect(rows.slice(from + 1, from + 4).map((r) => [r[0], r[1], r[4]])).toEqual([['Yes', 1, '25%'], ['No', 1, '25%'], ['No answer recorded', 2, '50%']])
+    // Failure caught: the download's short-site row loses the three counts the screen shows beside that site.
+    const shortFrom = rows.findIndex((r) => r[0] === 'Sites that keep running out of relievers')
+    expect(rows.slice(shortFrom, shortFrom + 2).map((r) => r.slice(5))).toEqual([['Asked', 'Did not ask', 'No answer recorded'], [1, 1, 2]])
     const list = book.getWorksheet('Cases')!
     const column = (list.getRow(1).values as unknown[]).indexOf('Reliever asked')
     const answers: string[] = []

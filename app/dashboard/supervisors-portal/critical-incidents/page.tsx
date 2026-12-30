@@ -1,5 +1,5 @@
 import CriticalIncidentList from '@/app/dashboard/reports/securityassistant/critical-incident/CriticalIncidentList'
-import { PORTAL_BASE, PORTAL_SCOPE_KEYS } from '@/components/nav/portal-nav-config'
+import { PORTAL_BASE, PORTAL_SCOPE_KEYS, portalScopeHref } from '@/components/nav/portal-nav-config'
 import { requireSupervisorOrAdminPage } from '@/lib/auth'
 
 export const metadata = { title: 'My Critical Incidents' }
@@ -18,7 +18,7 @@ export default async function SupervisorCriticalIncidentsPage({
   const scoped = (access.isAdmin || access.detachments.length > 1) && PORTAL_SCOPE_KEYS.some((k) => params[k])
   return (
     <CriticalIncidentList
-      incidentsHref={`${PORTAL_BASE}/critical-incidents`}
+      incidentsHref={portalScopeHref(`${PORTAL_BASE}/critical-incidents`, params)}
       sheetParam="case"
       note={scoped ? 'The site and supervisor picked above do not filter this list.' : undefined}
     />

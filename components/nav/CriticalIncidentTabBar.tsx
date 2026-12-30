@@ -28,7 +28,7 @@ export default function CriticalIncidentTabBar({ isAdmin = false, canSeeStats = 
       <div className="-mb-px flex items-center gap-0.5 overflow-x-auto">
         {TABS.filter((tab) => canSeeStats || !tab.needsStats).map((tab) => {
           const href = tab.exact ? incidentsHref : tab.href
-          const active = tab.exact ? pathname === href || (pathname.startsWith(tab.href + '/') && !pathname.startsWith(`${BASE}/stats`)) : pathname.startsWith(tab.href)
+          const active = tab.exact ? pathname === href.split('?')[0] || (pathname.startsWith(tab.href + '/') && !pathname.startsWith(`${BASE}/stats`)) : pathname.startsWith(tab.href)
           return (
             <Link key={tab.href} href={href} aria-current={active ? 'page' : undefined}
               className={`${TAP_MD} inline-flex items-center whitespace-nowrap border-b-2 px-4 py-3 text-sm font-medium transition-colors ${active ? 'border-blue-600 text-blue-700' : 'border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-800'}`}>

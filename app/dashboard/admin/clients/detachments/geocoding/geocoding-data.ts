@@ -3,9 +3,10 @@
 
 import { createClient } from '@/lib/supabase/server'
 import { isUuid } from '@/lib/uuid'
+import type { DetachmentStatus } from '@/types/master-lists'
 
 const GEOCODING_COLUMNS = 'id, name, city, area, address_1, latitude, longitude, geocode_precision, geocode_source, geocode_stale, geocoded_at'
-const ACTIVE_STATUSES = ['operational', 'single_post']
+const ACTIVE_STATUSES: DetachmentStatus[] = ['operational', 'single_post']
 
 export interface GeocodingRow {
   id: string

@@ -1,6 +1,7 @@
 import { createClient } from '@/lib/supabase/server'
 import { requireAdmin } from '@/lib/auth'
 import { getAdminAccess, canEditSection } from '@/lib/admin-rbac/access'
+import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import MasterListShell from '@/components/master-lists/MasterListShell'
 import ReadOnlyNotice from '@/components/master-lists/ReadOnlyNotice'
 import PayrollPeriodsTable from './PayrollPeriodsTable'
@@ -14,8 +15,9 @@ export default async function PayrollPeriodsPage() {
   await requireAdmin()
   const canEdit = canEditSection(await getAdminAccess(), 'clients')
   const supabase = await createClient()
-  const [{ data: periods }, { data: batches }, { data: graceRow, error: graceError }] = await Promise.all([
-    supabase.from('payroll_periods').select('*').order('start_date', { ascending: true }),
+  const [periods, { data: batches }, { data: graceRow, error: graceError }] = await Promise.all([
+    // 360 rows a year: paged (h18), a plain select stops at 1,000 rows and drops the newest cut-offs. A failed read throws (error page).
+    fetchAllRows<PayrollPeriod>(() => supabase.from('payroll_periods').select('*').order('start_date', { ascending: true })),
     supabase.from('payroll_batches').select('*').eq('active', true).order('batch_number'),
     supabase.from('app_settings').select('value').eq('key', PAYROLL_PERIOD_GRACE_DAYS_KEY).maybeSingle(),
   ])
@@ -35,7 +37,7 @@ export default async function PayrollPeriodsPage() {
       }
     >
       <PayrollPeriodsTable
-        initialData={(periods ?? []) as PayrollPeriod[]}
+        initialData={periods}
         batches={(batches ?? []) as PayrollBatch[]}
         canEdit={canEdit}
         autoCloseGraceDays={autoCloseGraceDays}

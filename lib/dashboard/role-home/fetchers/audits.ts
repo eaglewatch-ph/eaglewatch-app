@@ -3,36 +3,52 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { groupIntoAudits, isOverdueSLA } from '@/lib/manhour/audits'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import type { AuditViolation, AuditBatch } from '@/lib/manhour/audits'
+import { resolveRosterScope, scopeNamesSites, type RosterScopeAccess, type RosterScopeParams } from '@/lib/supervisors-portal/scope'
 
 export type AuditsSummary = { awaiting: number; overdue: number }
 
 const chunk = <T,>(a: T[], n = 50): T[][] =>
   Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n))
 
+/** Who is looking and what the header picks, to resolve the same sites as the manhour-audits page. */
+export type AuditsViewer = { access: RosterScopeAccess & { employeeId: string | null }; params: RosterScopeParams }
+
 /** Count of audits (detachment×period) awaiting this supervisor's justification +
- *  those past SLA. Mirrors the supervisor manhour-audits page (audit-grain): unions
- *  in detachments the supervisor is actively COVERING (dar_supervisor_coverage) so a
- *  coverage-only supervisor isn't under-counted. Pass employeeId=null for admins. */
+ *  those past SLA. Mirrors the supervisor manhour-audits page (audit-grain): with a `viewer`, detachments the
+ *  supervisor is actively COVERING (dar_supervisor_coverage) are unioned into their access BEFORE the header pick
+ *  narrows it, so a coverage-only supervisor isn't under-counted and a picked view counts only what the page lists.
+ *  Without one, `detIds` are counted as given. */
 export async function getMyAuditsCount(
   detIds: string[],
-  employeeId: string | null = null,
+  viewer: AuditsViewer | null = null,
   now = new Date(),
 ): Promise<AuditsSummary> {
   const supabase = await createClient()
 
-  // Union active-coverage detachments (mirrors manhour-audits/page.tsx).
+  // Same resolution as manhour-audits/page.tsx.
   let scopeIds = detIds
-  if (employeeId) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { data: cov, error: covError } = await (supabase as any)
-      .from('dar_supervisor_coverage')
-      .select('detachment_id')
-      .eq('covering_employee_id', employeeId)
-      .is('revoked_at', null)
-    // Every failed read here is thrown: the to-do list must never read it as nothing to justify.
-    if (covError) throw new Error(`audit coverage read failed: ${covError.message}`)
-    const coverageIds: string[] = (cov ?? []).map((r: { detachment_id: string }) => r.detachment_id)
-    if (coverageIds.length) scopeIds = Array.from(new Set([...detIds, ...coverageIds]))
+  if (viewer) {
+    const { access, params } = viewer
+    let { detachmentIds, detachments } = access
+    if (!access.isAdmin && access.employeeId) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data: cov, error: covError } = await (supabase as any)
+        .from('dar_supervisor_coverage')
+        .select('detachment_id, detachments(client_id)')
+        .eq('covering_employee_id', access.employeeId)
+        .is('revoked_at', null)
+      // Every failed read here is thrown: the to-do list must never read it as nothing to justify.
+      if (covError) throw new Error(`audit coverage read failed: ${covError.message}`)
+      const covered = (cov ?? []) as { detachment_id: string; detachments: { client_id: string | null } | null }[]
+      detachmentIds = [...new Set([...detachmentIds, ...covered.map((r) => r.detachment_id)])]
+      detachments = [...detachments, ...covered.map((r) => (
+        { id: r.detachment_id, name: '', status: '', clientId: r.detachments?.client_id ?? null, clientName: null }))]
+    }
+    scopeIds = detachmentIds
+    if (scopeNamesSites(params, access.isAdmin)) {
+      const scope = resolveRosterScope(params, { ...access, detachmentIds, detachments })
+      scopeIds = scope.ok ? scope.scopeIds : []
+    }
   }
   if (scopeIds.length === 0) return { awaiting: 0, overdue: 0 }
 

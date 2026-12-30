@@ -7,13 +7,13 @@ import { formatShortDatePHT } from '@/lib/datetime/pht'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { computeDeviationBlocks } from '@/lib/deviations/compute-blocks'
 import { deriveDeviationFlag } from '@/lib/deviations/home-summary'
-import { getRequestsForSupervisor } from '@/lib/guard-requests/queries'
 import { REQUEST_TYPE_LABEL, type RequestType } from '@/lib/guard-requests/types'
 import { getMyAuditsCount } from '@/lib/dashboard/role-home/fetchers/audits'
 import { countGuardsByDocExpiry } from '@/lib/doc201/guard-expiry-counts'
 import { getExpiringDocsForDetachments } from '@/lib/dashboard/role-home/fetchers/expiring-docs'
 import { getFatigueForDetachments } from '@/lib/dashboard/role-home/fetchers/fatigue'
 import { getOutGuardsForDetachments } from '@/lib/dashboard/role-home/fetchers/out-guards'
+import type { RosterScopeAccess } from '@/lib/supervisors-portal/scope'
 import { getSupervisorSitesBoard } from '@/lib/supervisors-portal/sites-board'
 import { portalScopeHref } from '@/components/nav/portal-nav-config'
 
@@ -39,16 +39,11 @@ type Finding = { severity: TodoRow['severity']; text: string; details?: string[]
 export type AddressCardActor = {
   userId: string
   previewEmployeeId: string | null
-  /** The detachment the Home page was opened with (?det=): the count narrows to the guards currently in it and the row's link keeps it. null = the whole supervisor. */
-  selectedDetId?: string | null
 }
 
-/** The row's link keeps the Home selection: the picked detachment, and for an admin's preview the previewed supervisor. */
-export function addressesHref(actor: AddressCardActor): string {
-  const qs: string[] = []
-  if (actor.selectedDetId) qs.push(`det=${encodeURIComponent(actor.selectedDetId)}`)
-  if (actor.previewEmployeeId) qs.push(`sup=${encodeURIComponent(actor.previewEmployeeId)}`)
-  return `${BASE}/addresses${qs.length > 0 ? `?${qs.join('&')}` : ''}`
+/** The row's link keeps the whole header pick and, for an admin's preview, names the previewed supervisor as ?sup=. */
+export function addressesHref(actor: AddressCardActor, headerScope: Record<string, string | undefined> = {}): string {
+  return portalScopeHref(`${BASE}/addresses`, headerScope, actor.previewEmployeeId ? { sup: actor.previewEmployeeId } : {})
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
@@ -70,8 +65,9 @@ const DAR_STATUS_LABEL: Record<DarStatus, string> = {
  */
 export async function getTodoRows(
   scopeIds: string[],
-  { employeeId = null, addressActor = null, headerScope = {} }: {
-    employeeId?: string | null
+  { access = null, addressActor = null, headerScope = {} }: {
+    /** The signed-in viewer's portal access: what the audit and address rows resolve the header pick against. */
+    access?: (RosterScopeAccess & { employeeId: string | null }) | null
     addressActor?: AddressCardActor | null
     headerScope?: Record<string, string | undefined>
   } = {},
@@ -95,8 +91,16 @@ export async function getTodoRows(
     }
   }
 
+  // The Addresses page's rule: narrow only on an explicit pick that leaves out one of the supervisor's sites.
+  const whole = (addressActor?.previewEmployeeId
+    ? access?.supervisors.find((s) => s.id === addressActor.previewEmployeeId)?.detachmentIds
+    : access?.detachmentIds) ?? []
+  const addressIds = (headerScope.det || headerScope.dets || headerScope.client) && whole.some((id) => !scopeIds.includes(id))
+    ? scopeIds
+    : null
+
   /** A HEAD count of this scope's rows in the given statuses; a failed one is thrown, never read as 0. */
-  const countByStatus = async (table: 'guard_requests' | 'employees', statuses: string[]): Promise<number> => {
+  const countByStatus = async (table: 'employees', statuses: string[]): Promise<number> => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { count, error } = await (supabase as any)
       .from(table)
@@ -124,11 +128,21 @@ export async function getTodoRows(
     }),
 
     check('requests', 'guard requests', link('movements-requests'), async () => {
-      const count = await countByStatus('guard_requests', ['pending', 'flagged'])
+      // One read for the number and the lines, so the two cannot disagree. Names and types only.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data, count, error } = await (supabase as any)
+        .from('guard_requests')
+        .select('request_type, start_date, status, employees!subject_guard_id(full_name)', { count: 'exact' })
+        // wide-scope-ok: supervisor-portal scope, max 26 detachments
+        .in('detachment_id', scopeIds)
+        .in('status', ['pending', 'flagged'])
+        .order('start_date', { ascending: true })
+        .order('id')
+        .limit(DETAIL_LINES)
+      if (error || typeof count !== 'number') throw error ?? new Error('count returned nothing')
       if (count === 0) return null
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const open = ((await getRequestsForSupervisor(scopeIds, { sinceDays: 365 })) as any[])
-        .filter((r) => r.status === 'pending' || r.status === 'flagged')
+      const open = (data ?? []) as any[]
       return {
         severity: 'warning',
         text: `${plural(count, 'guard request is', 'guard requests are')} pending or flagged`,
@@ -155,8 +169,9 @@ export async function getTodoRows(
       }
     }),
 
-    check('audits', 'audits to justify', link('manhour-audits'), async () => {
-      const { awaiting, overdue } = await getMyAuditsCount(scopeIds, employeeId)
+    // No automatic ?det here: with no pick, covered sites are counted too, and a one-site ?det would hide them on the page.
+    check('audits', 'audits to justify', portalScopeHref(`${BASE}/manhour-audits`, headerScope), async () => {
+      const { awaiting, overdue } = await getMyAuditsCount(scopeIds, access && { access, params: headerScope })
       if (awaiting === 0) return null
       return {
         severity: overdue > 0 ? 'danger' : 'warning',
@@ -165,7 +180,7 @@ export async function getTodoRows(
       }
     }),
 
-    // The 201 Files tab's red badge, same count: without this row, expired papers and "Nothing needs you" could show together.
+    // The 201 Files tab's red badge rule (equal for the same detachments): without this row, expired papers and "Nothing needs you" could show together.
     check('expired', 'expired documents', link('expiring-files', { tab: 'expired' }), async () => {
       const { expired } = await countGuardsByDocExpiry(supabase, scopeIds, getRequestTodayPHT())
       return expired === 0 ? null : {
@@ -186,10 +201,10 @@ export async function getTodoRows(
     }),
 
     // The list function's own count (its scope and eligibility rules, one definition). Not live or not allowed: no row.
-    check('addresses', 'addresses to confirm', addressActor ? addressesHref(addressActor) : link('addresses'), async () => {
+    check('addresses', 'addresses to confirm', addressActor ? addressesHref(addressActor, headerScope) : link('addresses'), async () => {
       if (!addressActor) return null
       const r = await loadSupervisorAddressList(createAdminClient(), addressActor.userId, 'count', addressActor.previewEmployeeId, {
-        detachmentIds: addressActor.selectedDetId ? [addressActor.selectedDetId] : null,
+        detachmentIds: addressIds,
       })
       if ('error' in r && r.error === SUPERVISOR_LIST_UNAVAILABLE) throw new Error('address list unavailable')
       if (!('ok' in r) || r.waitingCount === 0) return null

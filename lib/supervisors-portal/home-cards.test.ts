@@ -9,16 +9,22 @@ const m = vi.hoisted(() => ({
   world: {} as Record<string, unknown>,
   loadList: vi.fn(),
   listDar: vi.fn(),
-  requests: vi.fn(),
   board: vi.fn(),
   blocks: vi.fn(),
 }))
 const read = (name: string) => (m.world[name] ?? { data: [], count: 0, error: null }) as Result
+// .in() filters the rows that carry the column, so a reader that asks for the wrong sites or statuses shows it.
 function query(name: string) {
+  const filters: [string, unknown[]][] = []
+  const answer = () => {
+    const r = read(name)
+    if (!Array.isArray(r.data)) return r
+    return { ...r, data: r.data.filter((row) => filters.every(([col, vals]) => row[col] === undefined || vals.includes(row[col]))) }
+  }
   const q: unknown = new Proxy({}, {
     get: (_t, p) => p === 'then'
-      ? (res: (r: Result) => unknown, rej: (e: unknown) => unknown) => Promise.resolve(read(name)).then(res, rej)
-      : () => q,
+      ? (res: (r: Result) => unknown, rej: (e: unknown) => unknown) => Promise.resolve(answer()).then(res, rej)
+      : (...a: unknown[]) => { if (p === 'in') filters.push([a[0] as string, a[1] as unknown[]]); return q },
   })
   return q
 }
@@ -33,7 +39,6 @@ vi.mock('@/lib/dar/list-dar-rows', async (orig) => {
   const real = await orig<typeof import('@/lib/dar/list-dar-rows')>()
   return { ...real, listDarRows: (f: Parameters<typeof real.listDarRows>[0]) => m.listDar(f, real.listDarRows) }
 })
-vi.mock('@/lib/guard-requests/queries', () => ({ getRequestsForSupervisor: (...a: unknown[]) => m.requests(...a) }))
 vi.mock('@/lib/supervisors-portal/sites-board', () => ({ getSupervisorSitesBoard: (...a: unknown[]) => m.board(...a) }))
 vi.mock('@/lib/deviations/compute-blocks', () => ({ computeDeviationBlocks: (...a: unknown[]) => m.blocks(...a) }))
 vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2027-01-24' }))
@@ -42,6 +47,11 @@ import { addressesHref, getTodoRows, type TodoKey } from './home-cards'
 
 const ALL: TodoKey[] = ['dar', 'requests', 'awol', 'returns', 'audits', 'expired', 'documents', 'addresses', 'sites', 'hours', 'streaks']
 const actor = { userId: 'u1', previewEmployeeId: null }
+/** A signed-in supervisor of these detachments. */
+const supervisorOf = (...ids: string[]) => ({
+  isAdmin: false, isSupervisor: true, employeeId: 'e1', supervisors: [], detachmentIds: ids,
+  detachments: ids.map((id) => ({ id, name: id, status: 'operational', clientId: null, clientName: null })),
+})
 const waiting = (waitingCount: number) => ({ ok: true, rows: [], liveSince: null, waitingCount })
 const failed = { data: null, count: null, error: { message: 'read failed' } }
 
@@ -59,7 +69,6 @@ beforeEach(() => {
   m.world = {}
   m.loadList.mockReset().mockResolvedValue(waiting(0))
   m.listDar.mockReset().mockResolvedValue([])
-  m.requests.mockReset().mockResolvedValue([])
   m.board.mockReset().mockResolvedValue({ sites: [], understaffedCount: 0, total: 0 })
   m.blocks.mockReset().mockResolvedValue({ blocks: [] })
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -70,12 +79,12 @@ const byKey = async (...args: Parameters<typeof getTodoRows>) =>
 
 describe('Dashboard to-do rows', () => {
   it('has no row for a check that found nothing', async () => {
-    expect(await getTodoRows(['dA'], { employeeId: 'e1', addressActor: actor })).toEqual([])
+    expect(await getTodoRows(['dA'], { access: supervisorOf('dA'), addressActor: actor })).toEqual([])
   })
 
   it('a failed read gets its own "Could not check" row, never an empty list that says nothing needs you', async () => {
     breakEverything()
-    const rows = await getTodoRows(['dA'], { employeeId: 'e1', addressActor: actor })
+    const rows = await getTodoRows(['dA'], { access: supervisorOf('dA'), addressActor: actor })
     expect(rows.map((r) => r.key).sort()).toEqual([...ALL].sort())
     for (const r of rows) expect(r.text).toMatch(/^Could not check /)
   })
@@ -118,11 +127,14 @@ describe('Dashboard to-do rows', () => {
       })),
       { detachment_name: 'Echo', dar_status: 'submitted', dmc_overdue: true, supervisor_warning: false },
     ])
-    m.world.guard_requests = { count: 5, error: null }
-    m.requests.mockResolvedValue([
-      { status: 'flagged', request_type: 'transfer', start_date: '2027-02-03', employees: { full_name: 'Juan Cruz' } },
-      { status: 'approved', request_type: 'transfer', start_date: '2027-02-04', employees: { full_name: 'Ana Reyes' } },
-    ])
+    // The number and the lines come from one read, filtered to pending and flagged: closed requests cannot use up its limit.
+    m.world.guard_requests = {
+      count: 5, error: null,
+      data: [
+        { status: 'flagged', request_type: 'transfer', start_date: '2027-02-03', employees: { full_name: 'Juan Cruz' } },
+        { status: 'approved', request_type: 'transfer', start_date: '2027-02-04', employees: { full_name: 'Ana Reyes' } },
+      ],
+    }
     m.world.employees = { count: 1, error: null }
     const rows = await getTodoRows(['dA', 'dB'])
     expect(rows.map((r) => [r.key, r.severity])).toEqual([['awol', 'danger'], ['dar', 'warning'], ['requests', 'warning']])
@@ -141,7 +153,7 @@ describe('Dashboard to-do rows', () => {
   it('every link keeps the whole header scope, and a one-site scope is pre-picked', async () => {
     breakEverything()
     const headerScope = { dets: 'dA,dB', client: 'c1', sup: 'sup-1', view: 'officer-1' }
-    const links = await byKey(['dA', 'dB'], { employeeId: 'e1', headerScope })
+    const links = await byKey(['dA', 'dB'], { access: supervisorOf('dA', 'dB'), headerScope })
     const scope = '?dets=dA%2CdB&sup=sup-1&client=c1&view=officer-1'
     const tabs: Partial<Record<TodoKey, string>> = {
       dar: 'daily-reports', requests: 'movements-requests', awol: 'roster', returns: 'roster', audits: 'manhour-audits',
@@ -155,24 +167,65 @@ describe('Dashboard to-do rows', () => {
   })
 })
 
+// Failure caught: the row counts an audit the linked Manhour Audits page does not list.
+describe('"Audits to justify" row, with a site covered for someone else', () => {
+  const coveredB = () => {
+    m.world.dar_supervisor_coverage = { data: [{ detachment_id: 'dB', detachments: { client_id: null } }], error: null }
+    m.world.biometric_violations = {
+      data: [{ id: 'v1', detachment_id: 'dB', import_batch_id: 'i1', status: 'open', supervisor_response: null }], error: null,
+    }
+    m.world.biometric_import_batches = {
+      data: [{ id: 'i1', detachment_id: 'dB', period_start: '2027-01-01', period_end: '2027-01-15', dar_reconciled_at: null }], error: null,
+    }
+    m.world.app_settings = { data: null, error: null }
+  }
+
+  it('with a detachment picked, leaves out the covered site the pick excludes', async () => {
+    coveredB()
+    const rows = await byKey(['dA'], { access: supervisorOf('dA'), headerScope: { det: 'dA' } })
+    expect(rows.audits).toBeUndefined()
+  })
+
+  it('with no pick, counts the covered site and does not pre-pick the one assigned site over it', async () => {
+    coveredB()
+    const rows = await byKey(['dA'], { access: supervisorOf('dA') })
+    expect(rows.audits).toMatchObject({
+      text: '1 audit needs your justification', href: '/dashboard/supervisors-portal/manhour-audits',
+    })
+  })
+})
+
 describe('"Addresses to confirm" row', () => {
   beforeEach(() => { m.loadList.mockResolvedValue(waiting(1)) })
+  const countedFor = () => m.loadList.mock.calls[0][4]
 
-  it('with a detachment picked, counts only that detachment and the link keeps the pick (supervisor of A and B picks A)', async () => {
-    const rows = await byKey(['dA'], { addressActor: { ...actor, selectedDetId: 'dA' } })
-    expect(m.loadList).toHaveBeenCalledWith(expect.anything(), 'u1', 'count', null, { detachmentIds: ['dA'] })
-    expect(rows.addresses.href).toBe('/dashboard/supervisors-portal/addresses?det=dA')
+  // Failure caught: an address waiting at a site left out of the pick is counted, and the link opens a wider list.
+  it.each([
+    ['one detachment', { det: 'dA' }, ['dA'], '?det=dA'],
+    ['several detachments', { dets: 'dA,dB' }, ['dA', 'dB'], '?dets=dA%2CdB'],
+    ['a client', { client: 'c1' }, ['dA'], '?client=c1'],
+  ])('with %s picked, counts only the pick and the link keeps it', async (_name, headerScope, scopeIds, query) => {
+    const rows = await byKey(scopeIds, { access: supervisorOf('dA', 'dB', 'dC'), addressActor: actor, headerScope })
+    expect(countedFor()).toEqual({ detachmentIds: scopeIds })
+    expect(rows.addresses.href).toBe(`/dashboard/supervisors-portal/addresses${query}`)
   })
 
-  it('with no pick the count is the whole supervisor (null) and the link has no det, exactly as before', async () => {
-    const rows = await byKey(['dA', 'dB'], { addressActor: actor })
-    expect(m.loadList).toHaveBeenCalledWith(expect.anything(), 'u1', 'count', null, { detachmentIds: null })
-    expect(rows.addresses.href).toBe('/dashboard/supervisors-portal/addresses')
+  it('with no pick, or a pick covering every site, the count is the whole supervisor (null)', async () => {
+    const access = supervisorOf('dA', 'dB')
+    expect((await byKey(['dA', 'dB'], { access, addressActor: actor })).addresses.href).toBe('/dashboard/supervisors-portal/addresses')
+    expect(countedFor()).toEqual({ detachmentIds: null })
+    m.loadList.mockClear()
+    await byKey(['dA', 'dB'], { access, addressActor: actor, headerScope: { dets: 'dA,dB' } })
+    expect(countedFor()).toEqual({ detachmentIds: null })
   })
 
-  it('an admin previewing a supervisor keeps both the pick and the supervisor in the link, URL-encoded', () => {
-    expect(addressesHref({ userId: 'u1', previewEmployeeId: 'sup 1&x', selectedDetId: 'd/1' }))
-      .toBe('/dashboard/supervisors-portal/addresses?det=d%2F1&sup=sup%201%26x')
-    expect(addressesHref({ userId: 'u1', previewEmployeeId: 'sup-1' })).toBe('/dashboard/supervisors-portal/addresses?sup=sup-1')
+  it('an admin previewing a supervisor counts the pick within that supervisor, and the link keeps both', async () => {
+    const access = { ...supervisorOf('dA', 'dB', 'dC'), isAdmin: true, supervisors: [{ id: 'sup 1&x', fullName: 'Preview', employeeType: 'sa', detachmentIds: ['dA', 'dB'] }] }
+    const preview = { userId: 'u1', previewEmployeeId: 'sup 1&x' }
+    const rows = await byKey(['dA'], { access, addressActor: preview, headerScope: { det: 'dA', sup: 'sup 1&x' } })
+    expect(countedFor()).toEqual({ detachmentIds: ['dA'] })
+    expect(rows.addresses.href).toBe('/dashboard/supervisors-portal/addresses?det=dA&sup=sup+1%26x')
+    // A supervisor named only by ?view= reaches the addresses page as ?sup=.
+    expect(addressesHref(preview, { view: 'sup 1&x' })).toBe('/dashboard/supervisors-portal/addresses?view=sup+1%26x&sup=sup+1%26x')
   })
 })

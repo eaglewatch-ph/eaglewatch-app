@@ -108,7 +108,7 @@ export default async function SupervisorsPortalHome({
   // The Addresses row counts for the signed-in supervisor, or for the supervisor an admin is previewing (an admin with nobody picked gets no row)
   const asked = sup || view
   const previewId = access.isAdmin && asked && access.supervisors.some((s) => s.id === asked) ? asked : null
-  const addressActor = access.isAdmin && !previewId ? null : { userId: access.userId, previewEmployeeId: previewId, selectedDetId: det || null }
+  const addressActor = access.isAdmin && !previewId ? null : { userId: access.userId, previewEmployeeId: previewId }
 
   return (
     <div className="mx-auto w-full max-w-2xl p-4 sm:p-6 space-y-4">
@@ -126,7 +126,7 @@ export default async function SupervisorsPortalHome({
       <section className="space-y-2">
         <h2 className="text-sm font-semibold text-foreground">To do</h2>
         <Suspense fallback={<Skeleton className="h-24 w-full" />}>
-          <TodoSection scopeIds={scopeIds} options={{ employeeId: access.employeeId, addressActor, headerScope: params }} />
+          <TodoSection scopeIds={scopeIds} options={{ access, addressActor, headerScope: params }} />
         </Suspense>
       </section>
 

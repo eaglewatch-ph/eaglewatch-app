@@ -34,12 +34,17 @@ export interface BulkInviteRules {
   includeDiscipline: boolean
 }
 
+const ADDRESS_CHANGED = 'Their e-mail on file changed after this list loaded, so nothing was sent. Check it and send again.'
+
 /** Why the no-login list would leave this person out if it were read now, or null. Throws when a read did not load. */
-async function noLoginRefusal(admin: unknown, employeeId: string, email: string, includeDiscipline: boolean): Promise<string | null> {
+async function noLoginRefusal(
+  admin: unknown, employeeId: string, email: string, expectedEmail: string | null | undefined, includeDiscipline: boolean,
+): Promise<string | null> {
   const db = admin as any
   const [person, invites] = await Promise.all([
+    // pii-read: service-role — only called by sendBulkTrainingInvites, after its section-edit and isAdmin checks
     onNoLoginList(db.from('employees')
-      .select('status, employee_type, is_placeholder, user_id, linked_user_ids')
+      .select('status, employee_type, is_placeholder, user_id, linked_user_ids, email')
       .eq('id', employeeId)).maybeSingle(),
     db.from('training_invites').select('consumed_at, expires_at').eq('employee_id', employeeId),
   ])
@@ -49,6 +54,8 @@ async function noLoginRefusal(admin: unknown, employeeId: string, email: string,
   const row = person.data
   if (!row) return 'This person is no longer on the no-login list, so nothing was sent.'
   if (!hasNoLogin(row.user_id, row.linked_user_ids)) return 'This person already has a login now.'
+  // The batch read is old by now for a later recipient.
+  if (expectedEmail !== undefined && (expectedEmail ?? '').trim().toLowerCase() !== (row.email ?? '').trim().toLowerCase()) return ADDRESS_CHANGED
   return inviteRefusal({
     id: employeeId, name: '', email, status: row.status, type: row.employee_type, isPlaceholder: !!row.is_placeholder,
     invite: inviteStateFor(invites.data, Date.now()).state,
@@ -125,13 +132,13 @@ export async function sendBulkTrainingInvites(
     // Corrected since the list loaded: neither the old address nor one typed against it is used.
     const listed = t.expectedEmail
     if (listed !== undefined && (listed ?? '').trim().toLowerCase() !== currentEmail.get(t.employeeId)) {
-      results.push({ employeeId: t.employeeId, email: t.email, ok: false, error: 'Their e-mail on file changed after this list loaded, so nothing was sent. Check it and send again.' })
+      results.push({ employeeId: t.employeeId, email: t.email, ok: false, error: ADDRESS_CHANGED })
       continue
     }
     if (list?.rules === 'no-login') {
       let refusal: string | null
       try {
-        refusal = await noLoginRefusal(admin, t.employeeId, t.email, list.includeDiscipline === true)
+        refusal = await noLoginRefusal(admin, t.employeeId, t.email, listed, list.includeDiscipline === true)
       } catch {
         console.error('[training] bulk invite: a person could not be checked before sending', { employeeId: logId(t.employeeId) })
         refusal = 'Could not check this person, so nothing was sent. Please try again.'

@@ -187,6 +187,26 @@ describe('sendBulkTrainingInvites: sent from the no-login list, each person is c
     expect(send).not.toHaveBeenCalled()
   })
 
+  // The failure caught: an address corrected while the batch is sending, and the invite goes to the old one anyway.
+  it.each([
+    ['the address the list showed', 'old@example.test'],
+    ['a typed address', 'typed@example.test'],
+  ])('does not send to %s when the address on file changed since the batch read', async (_what, email) => {
+    fresh.mockReturnValue(found({ email: 'corrected@example.test' }))
+    const r = await sendBulkTrainingInvites([{ ...target[0], email, expectedEmail: 'old@example.test' }], { rules: 'no-login', includeDiscipline: false })
+    expect(r).toMatchObject({ ok: true, results: [{ ok: false, error: 'Their e-mail on file changed after this list loaded, so nothing was sent. Check it and send again.' }] })
+    expect(send).not.toHaveBeenCalled()
+    expect(saved).not.toHaveBeenCalled()
+  })
+
+  // The failure caught: the second check compares with the address being sent to, so every typed address is refused.
+  it('sends to a typed address while the address on file is still the one the list showed', async () => {
+    saved.mockReturnValue({ eq: () => ({ select: async () => ({ data: [{ id: 'g1' }], error: null }) }) })
+    fresh.mockReturnValue(found({ email: ' Old@Example.test ' }))
+    const r = await sendBulkTrainingInvites([{ ...target[0], email: 'typed@example.test', expectedEmail: 'old@example.test' }], { rules: 'no-login', includeDiscipline: false })
+    expect(r).toEqual({ ok: true, results: [{ employeeId: 'g1', email: 'typed@example.test', ok: true }] })
+  })
+
   // The failure caught: a person the admin deliberately included is refused by the second check.
   it('sends to a suspended person the admin chose to include', async () => {
     fresh.mockReturnValue(found({ status: 'suspended' }))

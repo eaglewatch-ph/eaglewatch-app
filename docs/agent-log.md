@@ -325,3 +325,4 @@ full record.
 - 2026-12-30 · #577 · Allowance tiers: a scheduled start date can be moved earlier; critical incident rule matches the app · risk high · rounds 1 · arbiter 0 · blocked · Codex 7d: 612 runs (240 high)
 - 2026-12-30 · #568 · Roster import: HR's report shows same-name rows the import held back (#527) · risk high · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 614 runs (241 high)
 - 2026-12-30 · #586 · Unmanned Post report: a test keeps a blank-looking reason from being accepted (#570) · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 617 runs (243 high)
+- 2026-12-30 · #583 · Training Refreshers and Analytics: standard look, phone cards, and a chart that did not load says so (EWDS H15) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 620 runs (243 high)

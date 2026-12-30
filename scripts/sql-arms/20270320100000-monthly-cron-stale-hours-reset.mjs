@@ -1,4 +1,4 @@
-// Proofs for 20270317130000_monthly_cron_stale_hours_reset.sql: the saved 30 h stale windows of the two monthly cron jobs are removed, so
+// Proofs for 20270320100000_monthly_cron_stale_hours_reset.sql: the saved 30 h stale windows of the two monthly cron jobs are removed, so
 // their 774 h default applies.
 //
 // The failure each arm catches (production): a legacy value left in place keeps the monthly job reading as stale (and reminding daily); a delete
@@ -7,7 +7,7 @@
 // replay-ok: Disposable SQL test fixture with synthetic rows, not a migration generator.
 import fs from 'node:fs'
 
-const payload = fs.readFileSync('supabase/migrations/20270317130000_monthly_cron_stale_hours_reset.sql', 'utf8')
+const payload = fs.readFileSync('supabase/migrations/20270320100000_monthly_cron_stale_hours_reset.sql', 'utf8')
 
 const fixture = `
 CREATE TABLE public.app_settings (key text PRIMARY KEY, value text NOT NULL DEFAULT '', updated_at timestamptz NOT NULL DEFAULT now());

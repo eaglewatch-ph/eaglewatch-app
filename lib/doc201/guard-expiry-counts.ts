@@ -6,7 +6,8 @@ import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 
 /**
  * How many guards of these detachments have a 201 document already expired, and how many have one about to expire. The
- * portal's tab badge and the Dashboard's to-do row both read this, so they never disagree. Throws when a read fails.
+ * portal's tab badge and the Dashboard's to-do row both read this: the same rule, so equal for the same detachments (the
+ * badge counts all of a supervisor's sites, the row the header's pick). Throws when a read fails.
  *
  * Guards, not documents: a head count would count records. The two sets are read at once and split on `today`, so they
  * cannot disagree across midnight. LESC is left out on purpose (licence dates live on employees.license_expiry_date).

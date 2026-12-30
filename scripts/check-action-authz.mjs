@@ -22,9 +22,8 @@
 //      session; the null case is "not signed in". The notification preview
 //      action read real recipient names on the SERVICE-ROLE client behind that
 //      check, so RLS did not backstop it either.
-//   4. a reader with no gate beside gated writers — `getSlotHistory` returned
-//      guard names AND phone numbers from a table with a blanket GRANT and no
-//      RLS, while all three of its write siblings were gated.
+//   4. a reader with no gate beside gated writers — `getSlotHistory` had no
+//      check of its own while all three of its write siblings were gated.
 //
 // WHY PER-EXPORT, NOT PER-FILE. Four of those seven are files where SOME exports
 // were correctly gated and the neighbour was not — that is the whole shape of

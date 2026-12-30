@@ -34,15 +34,15 @@
 //   sa_soundoffs            "sa_soundoffs: read own or admin": is_active_user() AND (submitter OR SA link OR is_admin_tier() OR supervisor)
 //   dar_entries             dar_entries_select_scoped:         is_active_user() AND (is_admin_tier() OR detachment supervisor OR covering supervisor)
 //   dar_supervisor_coverage dar_cov_read:                      is_active_user() AND (is_admin_tier() OR detachment supervisor OR the covering employee)
-//   non_conforming_tags     (SELECT is 'authenticated read', untouched; the WRITE policy nct: admin_insert is rewritten): the tier user
-//                           INSERTS through its own authed client, so the rewritten WITH CHECK is exercised, and every subscriber must still receive it.
+//   non_conforming_tags     (SELECT 'nct: authenticated read' names the admin tier; the WRITE policy nct: admin_insert too): the tier user
+//                           INSERTS through its own authed client, so the WITH CHECK is exercised, and only the tier user receives it.
 // Setup: one detachment D (no clients/detachments rows needed: the policies read only detachment_supervisors / dar_supervisor_coverage),
 // a supervisor 'sup' linked to D (employees.user_id + detachment_supervisors), a covering supervisor 'cov' (a dar_supervisor_coverage row for D,
 // not assigned to D), an SA linked by employees.user_id. A FOURTH account (a guard, not subscribed) submits the sound-off.
 // Subscribers: tier, sup, guard, sa, cov. Expected deliveries (INSERT and UPDATE each):
 //   sa_soundoffs: tier, sa (linked), sup and cov (the supervisor role arm), NOT guard
 //   dar_entries and dar_supervisor_coverage: tier, sup, cov, NOT guard, NOT sa
-//   non_conforming_tags INSERT: all five
+//   non_conforming_tags INSERT: tier only (read rule: 20270406100000_staff_table_read_rules.sql)
 // Run it against the pre-batch policies and the branch's: the delivery table must be identical. The first run is also the baseline for
 // whether a supervisor-only subscriber receives a sound-off on main at all.
 //
@@ -173,7 +173,7 @@ SET session_replication_role = origin;`)
       sa_soundoffs: ['tier', 'sa', 'sup', 'cov'],
       dar_entries: ['tier', 'sup', 'cov'],
       dar_supervisor_coverage: ['tier', 'sup', 'cov'],
-      non_conforming_tags: ['tier', 'sup', 'guard', 'sa', 'cov'],
+      non_conforming_tags: ['tier'],
     }
     const expectFor = (k) => { const [u, t] = k.split(':'); return receivers[t].includes(u) }
     const rowIds = { sa_soundoffs: sfId, dar_entries: darId, dar_supervisor_coverage: covId, non_conforming_tags: nctId }

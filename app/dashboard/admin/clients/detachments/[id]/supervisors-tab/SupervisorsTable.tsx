@@ -41,7 +41,7 @@ interface AssignedSupervisor {
 // Internal row carries a stable client-only uid so React keys survive the
 // live position-sort below — without it, index keys would scramble the
 // EmployeeCombo's internal state (and focus) when rows reorder.
-type Row = AssignedSupervisor & { _uid: string; _autoSa?: boolean }
+type Row = AssignedSupervisor & { _uid: string; _autoSa?: boolean; _personDate?: boolean }
 
 // Sort by the canonical position order (DC → ADC → Supervisor → Supervisor
 // Reliever → Safety Marshal → Security Assistant → unknown). JS sort is
@@ -154,7 +154,7 @@ export default function SupervisorsTable({ detachmentId, options, defaultAssigne
     const base = defaultAssigned.length > 0
       ? defaultAssigned
       : [{ employee_id: '', position: '', shift: '', promotion_order_label: '', start_date: today }]
-    return sortByPosition(base.map((r) => ({ ...r, _uid: mkUid() })))
+    return sortByPosition(base.map((r) => ({ ...r, _personDate: !!(r.employee_id && r.start_date), _uid: mkUid() })))
   })
   const [showPromote, setShowPromote] = useState(false)
   const [extraOptions, setExtraOptions] = useState<SupervisorOption[]>([])
@@ -176,14 +176,20 @@ export default function SupervisorsTable({ detachmentId, options, defaultAssigne
   function updateRow(i: number, patch: Partial<AssignedSupervisor>) {
     setRows((prev) => {
       // A position chosen by hand is the user's own, no longer the Security Assistant auto-fill.
-      const next = prev.map((row, idx) => (idx === i ? { ...row, ...patch, ...('position' in patch ? { _autoSa: false } : {}) } : row))
+      // Likewise a typed Start Date no longer belongs to the person it was prefilled from.
+      const next = prev.map((row, idx) => (idx !== i ? row : {
+        ...row, ...patch,
+        ...('position' in patch ? { _autoSa: false } : {}),
+        ...('start_date' in patch ? { _personDate: false } : {}),
+      }))
       return 'position' in patch ? sortByPosition(next) : next
     })
   }
 
   // Picking a person prefills their existing Start Date (per-person value on
-  // their Supervisor Profile). If they have none on file yet, keep whatever the
-  // row already holds (a freshly-added row defaults to today).
+  // their Supervisor Profile). If they have none on file yet, a date prefilled
+  // from the previous person goes back to today (else saving would write it to
+  // this one's profile); a typed date, or a new row's today, stays.
   function selectPerson(i: number, id: string) {
     const picked = allOptions.find((o) => o.id === id)
     setRows((prev) => {
@@ -191,7 +197,9 @@ export default function SupervisorsTable({ detachmentId, options, defaultAssigne
       // An auto-filled position leaves with the Security Assistant it came from.
       const clearSa = !!prev[i]?._autoSa && picked?.employee_type !== 'sa'
       const next = prev.map((row, idx) => (idx !== i ? row : {
-        ...row, employee_id: id, start_date: picked?.start_date ?? row.start_date,
+        ...row, employee_id: id,
+        start_date: picked?.start_date ?? (row._personDate ? today : row.start_date),
+        _personDate: !!picked?.start_date,
         ...(fillSa ? { position: 'Security Assistant', _autoSa: true } : {}),
         ...(clearSa ? { position: '', _autoSa: false } : {}),
       }))
@@ -225,6 +233,7 @@ export default function SupervisorsTable({ detachmentId, options, defaultAssigne
         shift: '',
         promotion_order_label: '',
         start_date: p.start_date ?? today,
+        _personDate: !!p.start_date,
         _uid: blankIdx >= 0 ? prev[blankIdx]._uid : mkUid(),
       }
       const merged = blankIdx >= 0

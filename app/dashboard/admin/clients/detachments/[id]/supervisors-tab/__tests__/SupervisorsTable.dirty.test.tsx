@@ -92,6 +92,15 @@ describe('SupervisorsTable — marks the detachment form unsaved', () => {
   })
 })
 
+describe('SupervisorsTable — Start Date of a replaced person', () => {
+  it("replacing a saved row's person does not hand their Start Date to the next one", () => {
+    // Failure caught: on the edit page too, the first person's date saved on the second person's profile.
+    const { form } = renderBoth()
+    fireEvent.click(screen.getByTestId('pick-e2'))
+    expect(new FormData(form).get('supervisor_start_dates')).toBe('2026-10-14')
+  })
+})
+
 describe('DetachmentForm — tells its slots a save succeeded', () => {
   it('a successful save dispatches the saved event (the Supervisors tab reloads its SA group hint on it)', async () => {
     const saved = vi.fn()

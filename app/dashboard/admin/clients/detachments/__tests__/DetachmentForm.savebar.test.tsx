@@ -233,6 +233,31 @@ describe('Add Detachment — the two required tabs', () => {
     expect(position()).toBe('Supervisor')
   })
 
+  it("does not carry one person's Start Date to the next, but keeps a typed one", async () => {
+    // Failure caught: A's Start Date saved on B's profile, which every store shares.
+    loadPeople.mockResolvedValue({ today: '2026-10-14', supervisors: [
+      { id: 'sup-a', full_name: 'Synthetic Alpha', employee_type: 'supervisor', start_date: '2019-03-01' },
+      { id: 'sup-b', full_name: 'Synthetic Bravo', employee_type: 'supervisor', start_date: null },
+      { id: 'sup-c', full_name: 'Synthetic Charlie', employee_type: 'supervisor', start_date: null },
+    ] })
+    const { form } = renderForm()
+    fireEvent.click(screen.getByRole('tab', { name: /Supervisors/ }))
+    const pick = async (from: string, to: string) => {
+      fireEvent.click(await screen.findByRole('button', { name: from }))
+      fireEvent.click(screen.getAllByRole('button', { name: to }).at(-1)!)
+    }
+    const posted = () => box(form, 'supervisor_start_dates').value
+
+    await pick('— Select —', 'Synthetic Alpha')
+    expect(posted()).toBe('2019-03-01')
+    await pick('Synthetic Alpha', 'Synthetic Bravo')
+    expect(posted()).toBe('2026-10-14')
+
+    fireEvent.change(form.querySelector('tbody input[type="date"]')!, { target: { value: '2025-05-05' } })
+    await pick('Synthetic Bravo', 'Synthetic Charlie')
+    expect(posted()).toBe('2025-05-05')
+  })
+
   it("the line's start date follows Basic Info until it is edited, and an inquiry prefills the day counts", () => {
     const { form } = renderForm(undefined, { idofSeedNumGuards: 6 })
     expect([box(form, 'first_line_sun_ds_count').value, box(form, 'first_line_sun_ns_count').value]).toEqual(['6', '0'])

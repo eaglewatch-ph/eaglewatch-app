@@ -1541,14 +1541,17 @@ export default function DtrPivotTable({
                           </td>
                           {dates.map((d) => {
                             const clean = siteClean?.clean.filter((e) => e.date === d) ?? []
-                            if (clean.length === 0) return <td key={d} className="bg-slate-100" />
                             return (
-                              <td key={d} className="bg-slate-100 text-center">
-                                <ConfirmCleanDayButton
-                                  date={d}
-                                  count={clean.length}
-                                  onClick={() => setCleanRequest({ open: true, site: block.detachmentName, when: formatShortDatePHT(d), entries: clean, others: siteClean!.otherDates.filter((x) => x === d).length })}
-                                />
+                              <td key={d} className="bg-slate-100">
+                                {clean.length > 0 && (
+                                  <span className="flex justify-center">
+                                    <ConfirmCleanDayButton
+                                      date={d}
+                                      count={clean.length}
+                                      onClick={() => setCleanRequest({ open: true, site: block.detachmentName, when: formatShortDatePHT(d), entries: clean, others: siteClean!.otherDates.filter((x) => x === d).length })}
+                                    />
+                                  </span>
+                                )}
                               </td>
                             )
                           })}

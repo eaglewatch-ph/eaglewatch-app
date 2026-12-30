@@ -118,7 +118,8 @@ export default function MoveToGroupButton({ detachmentId, currentGroup, targets,
     `${TAP_MD} rounded-full border px-2.5 text-xs font-semibold ${isCurrent ? 'border-blue-600 bg-blue-600 text-white' : 'border-gray-300 text-gray-700 hover:border-blue-400'} disabled:opacity-60`
 
   return (
-    <span className="inline-block">
+    // `relative` holds the sr-only status below: without it the label is placed against the page and stretches the document.
+    <span className="relative inline-block">
       <button
         ref={triggerRef}
         type="button"

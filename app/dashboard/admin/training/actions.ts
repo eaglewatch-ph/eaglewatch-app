@@ -125,13 +125,13 @@ export async function updateModule(id: string, patch: {
  *
  * The whole reopen is one database transaction (reopen_training_module): everyone targeted is reopened, the
  * version bumped and the audit row written, or nothing changes. `operationId` names one intended reopen: sending
- * it again (a retry after a lost reply) answers the recorded count and changes nothing.
+ * it again (a retry after a lost reply) changes nothing and answers the recorded count with `replayed: true`.
  * Soft: reopen flips the curriculum enrollment back to in_progress but never gates duty.
  * Rate-limited (training_force_retake) because one call reaches many guards.
  */
 export async function forceRetakeModule(moduleId: string, opts: {
   contentUpdate: boolean; operationId: string; detachmentId?: string | null
-}): Promise<Result<{ count: number }>> {
+}): Promise<Result<{ count: number; replayed: boolean }>> {
   const g = await requireSectionEdit('training'); if (!g.ok) return g
   if (!g.access.isAdmin) return { ok: false, error: 'Admin access required.' }
   if (!isUuid(opts.operationId)) return { ok: false, error: 'Nothing was changed. Please reload the page and try again.' }
@@ -150,7 +150,7 @@ export async function forceRetakeModule(moduleId: string, opts: {
   }
 
   const admin: any = createAdminClient()
-  const { data: count, error } = await admin.rpc('reopen_training_module', {
+  const { data, error } = await admin.rpc('reopen_training_module', {
     p_module_id: moduleId, p_source: 'recert', p_bump_version: opts.contentUpdate, p_detachment_id: opts.detachmentId || null,
     p_audit: {
       actor_id: user.id, actor_email: actor.email ?? null, actor_role: actor.role, ip, user_agent: userAgent,
@@ -165,10 +165,10 @@ export async function forceRetakeModule(moduleId: string, opts: {
     return { ok: false, error: userFacingDbError(error, 'Could not re-open the module, so nobody was re-opened. Please try again.') }
   }
   // NULL: the module is missing or not published.
-  if (count === null) return { ok: false, error: 'Only a published module can be force-retaken.' }
+  if (data === null) return { ok: false, error: 'Only a published module can be force-retaken.' }
 
   revalidatePath(ROUTE)
-  return { ok: true, data: { count } }
+  return { ok: true, data: { count: data.reopened, replayed: data.replayed } }
 }
 
 export async function addLesson(input: {

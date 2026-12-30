@@ -4,19 +4,19 @@
 --   * The app did this one guard at a time, several calls each: a large group outran the page's time limit, and a cut
 --     between retiring a cycle and creating the next one left a guard with no live cycle that a retry never picked up.
 --   * Targets are live, completed cycles of the module, optionally one employee and/or one detachment.
---   * Returns the number of guards reopened; NULL when the module is missing or not published.
+--   * Returns { "reopened": <guards reopened>, "replayed": false }; NULL when the module is missing or not published.
 --   * p_bump_version raises the module version (voids signed acknowledgements) even when nobody is targeted.
 --   * p_audit is an admin's force retake: { actor_id, actor_email, actor_role, ip, user_agent, operation_id }. Its audit
 --     row commits with the reopen (also when nobody is targeted), so a lost reply cannot lose it. An operation_id that is
---     already recorded for the module answers the recorded count and changes nothing, so a retry runs once. NULL (a
---     guard's own retake) writes no audit row.
+--     already recorded for the module changes nothing and returns { "reopened": <recorded count>, "replayed": true }, so
+--     a retry runs once and the caller can tell it from a new run. NULL (a guard's own retake) writes no audit row.
 --
 -- SECURITY INVOKER, search_path pinned to ''. statement_timeout stays below the page's 60 s limit. Only the service role
 -- calls it (retakeModule and forceRetakeModule, after their own checks); no session role may execute it.
 CREATE OR REPLACE FUNCTION public.reopen_training_module(
   p_module_id uuid, p_source text, p_employee_id uuid DEFAULT NULL, p_detachment_id uuid DEFAULT NULL,
   p_bump_version boolean DEFAULT false, p_audit jsonb DEFAULT NULL
-) RETURNS integer
+) RETURNS jsonb
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = '' SET statement_timeout = '45s'
 AS $$
 DECLARE
@@ -44,7 +44,7 @@ BEGIN
        AND a.action = 'training.module.force_retake' AND a.metadata ->> 'operation_id' = p_audit ->> 'operation_id'
      LIMIT 1;
     IF FOUND THEN
-      RETURN v_count;
+      RETURN jsonb_build_object('reopened', v_count, 'replayed', true);
     END IF;
   END IF;
 
@@ -106,7 +106,7 @@ BEGIN
                                'operation_id', p_audit ->> 'operation_id'));
   END IF;
 
-  RETURN v_count;
+  RETURN jsonb_build_object('reopened', v_count, 'replayed', false);
 END
 $$;
 

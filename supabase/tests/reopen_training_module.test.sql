@@ -13,13 +13,15 @@ create function pg_temp.u(n int) returns uuid language sql immutable as $$ selec
 -- curriculum 1 · modules 11 full, 12 exam_only with an exam, 13 exam_only without one, 14 draft · lessons = module*10 + 1 video, 2 guide,
 -- 3 acknowledgement · detachments 21, 22 · guards 31..34 · admin 41 · operation ids 50..
 create function pg_temp.reopen(p_module int, p_employee int default null, p_detachment int default null, p_bump boolean default false, p_source text default 'recert')
-returns integer language sql as $$
+returns jsonb language sql as $$
   select public.reopen_training_module(pg_temp.u(p_module), p_source,
     case when p_employee is not null then pg_temp.u(p_employee) end,
     case when p_detachment is not null then pg_temp.u(p_detachment) end, p_bump) $$;
+create function pg_temp.answer(p_reopened int, p_replayed boolean default false) returns jsonb language sql immutable as $$
+  select jsonb_build_object('reopened', p_reopened, 'replayed', p_replayed) $$;
 -- an admin's force retake: the same call with the audit context the app resolves
 create function pg_temp.force(p_module int, p_op int, p_detachment int default null, p_bump boolean default false, p_source text default 'recert')
-returns integer language sql as $$
+returns jsonb language sql as $$
   select public.reopen_training_module(pg_temp.u(p_module), p_source, null,
     case when p_detachment is not null then pg_temp.u(p_detachment) end, p_bump,
     jsonb_build_object('actor_id', pg_temp.u(41), 'actor_email', 'PGTAP-Reopen-Admin@pgtap.invalid', 'actor_role', 'admin',
@@ -82,7 +84,7 @@ select is(pg_temp.audits(11), 0, 'atomic: a call that errors writes no audit row
 
 -- ===== a guard's own retake, of an exam-only refresher with no exam =============================================================
 set local role service_role;
-select is(pg_temp.reopen(13, p_employee => 33, p_source => 'retake'), 1, 'exam only without an exam');
+select is(pg_temp.reopen(13, p_employee => 33, p_source => 'retake'), pg_temp.answer(1), 'exam only without an exam');
 reset role;
 -- catches: an exam-only refresher with no exam to redo resetting nothing, so it re-completes at once
 select is(pg_temp.progress(33, 13), 'acknowledgement', 'exam only without an exam resets the lessons');
@@ -97,7 +99,7 @@ select is(pg_temp.audits(13), 0, 'a guard''s own retake writes no audit row');
 
 -- ===== allow: one detachment, with a version bump ===============================================================================
 set local role service_role;
-select is(pg_temp.force(11, 51, p_detachment => 21, p_bump => true), 2, 'allow: service_role reopens the two finished guards of the detachment');
+select is(pg_temp.force(11, 51, p_detachment => 21, p_bump => true), pg_temp.answer(2), 'allow: service_role reopens the two finished guards of the detachment');
 reset role;
 -- catches: a mass reset of certifications with no record of who did it or how many it reached
 select is((select jsonb_agg(jsonb_build_object('actor', actor_id, 'email', actor_email, 'role', actor_role, 'type', resource_type,
@@ -128,24 +130,24 @@ select is(pg_temp.version(11), 2, 'the version is bumped');
 -- ===== nobody to reopen, one guard, and the exam-only case with an exam =========================================================
 set local role service_role;
 -- catches: a content update that does not void signatures because nobody is certified at this moment
-select is(pg_temp.reopen(11, p_employee => 33, p_bump => true), 0, 'an unfinished module reopens nobody');
+select is(pg_temp.reopen(11, p_employee => 33, p_bump => true), pg_temp.answer(0), 'an unfinished module reopens nobody');
 select is(pg_temp.version(11), 3, 'the version is bumped even when nobody is targeted');
 -- catches: a force retake that reaches nobody (it can still void signatures) leaving no record
-select is(pg_temp.force(11, 52, p_detachment => 21), 0, 'a force retake can reach nobody');
+select is(pg_temp.force(11, 52, p_detachment => 21), pg_temp.answer(0), 'a force retake can reach nobody');
 reset role;
 select is((select metadata ->> 'reopened' from public.audit_log where metadata ->> 'operation_id' = pg_temp.u(52)::text), '0', 'and is still audited');
 set local role service_role;
 -- catches: a guard's own retake reopening the whole cohort
-select is(pg_temp.reopen(11, p_employee => 34, p_source => 'retake'), 1, 'one guard can be reopened');
+select is(pg_temp.reopen(11, p_employee => 34, p_source => 'retake'), pg_temp.answer(1), 'one guard can be reopened');
 select is(pg_temp.cycles(34, 11) || ' / ' || pg_temp.cycles(31, 11), '1 retired done, 2 live open / 1 retired done, 2 live open', 'only that guard moved on');
 select is(pg_temp.version(11), 3, 'no version bump unless asked');
 -- catches: an exam-only refresher wiping lessons
-select is(pg_temp.reopen(12), 1, 'exam only with an exam');
+select is(pg_temp.reopen(12), pg_temp.answer(1), 'exam only with an exam');
 select is(pg_temp.progress(31, 12), 'acknowledgement,guide,video', 'exam only with an exam keeps lesson progress');
 -- catches: a draft or unknown module being reopened or version-bumped
-select is(pg_temp.reopen(14, p_bump => true), null::integer, 'a module that is not published answers NULL');
+select is(pg_temp.reopen(14, p_bump => true), null::jsonb, 'a module that is not published answers NULL');
 select is(pg_temp.version(14), 1, 'and is not bumped');
-select is(pg_temp.reopen(99), null::integer, 'an unknown module answers NULL');
+select is(pg_temp.reopen(99), null::jsonb, 'an unknown module answers NULL');
 
 -- ===== the same operation sent again ============================================================================================
 reset role;
@@ -153,14 +155,14 @@ update public.training_module_completions set completed_at = now() where employe
 set local role service_role;
 -- catches: a retry after a lost reply bumping the version again (voiding signatures collected since) or reopening a guard who
 -- has finished again in the meantime
-select is(pg_temp.force(11, 51, p_detachment => 21, p_bump => true), 2, 'the same operation id answers the recorded count');
+select is(pg_temp.force(11, 51, p_detachment => 21, p_bump => true), pg_temp.answer(2, true), 'the same operation id answers the recorded count, marked as a replay');
 reset role;
 select is(pg_temp.cycles(31, 11), '1 retired done, 2 live done', 'and reopens nobody again');
 select is(pg_temp.version(11), 3, 'and does not bump the version again');
 select is(pg_temp.audits(11), 2, 'and writes no second audit row');
 set local role service_role;
 -- catches: the replay check swallowing a later, separate force retake
-select is(pg_temp.force(11, 53, p_detachment => 21), 1, 'a different operation id runs');
+select is(pg_temp.force(11, 53, p_detachment => 21), pg_temp.answer(1), 'a different operation id runs');
 reset role;
 select is(pg_temp.cycles(31, 11), '1 retired done, 2 retired done, 3 live open', 'and reopens the guard who finished again');
 

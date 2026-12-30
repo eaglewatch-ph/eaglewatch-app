@@ -61,7 +61,7 @@ function makeModule(over: Partial<ModuleWithDetail> = {}): ModuleWithDetail {
   }
 }
 const draft = () => makeModule()
-const published = () => makeModule({ status: 'published', refresher_interval_value: 6, refresher_interval_unit: 'months' })
+const published = (over: Partial<ModuleWithDetail> = {}) => makeModule({ status: 'published', refresher_interval_value: 6, refresher_interval_unit: 'months', ...over })
 
 const renderCard = (m = draft()) => render(<RefreshGate><ModuleCard module={m} open onToggle={() => {}} canEdit /></RefreshGate>)
 const audio = (name = 'a.mp3') => new File(['x'], name, { type: 'audio/mpeg' })
@@ -671,7 +671,7 @@ describe('ForceRetakeControl.run (action keeps its revalidate)', () => {
   const boxClosed = () => waitFor(() => expect(reopenTrigger()).toBeEnabled())
 
   it('ok → summary shown, refresh ×0', async () => {
-    h.forceRetakeModule.mockResolvedValue({ ok: true, data: { count: 2 } })
+    h.forceRetakeModule.mockResolvedValue({ ok: true, data: { count: 2, replayed: false } })
     renderCard(published()); openReopen(); await runReopen()
     await waitFor(() => expect(h.forceRetakeModule).toHaveBeenCalledWith('m1', { contentUpdate: false, operationId: expect.any(String) }))
     await msg('Reopened for 2 guards.')
@@ -697,25 +697,66 @@ describe('ForceRetakeControl.run (action keeps its revalidate)', () => {
     expect(h.refresh).toHaveBeenCalledTimes(1)
   })
 
+  // Unresolved operation ids outlive the component (a module-scope map), so each test below takes its own module id:
+  // an id left over from another test could stand in for one this test never stored.
+  const sentIds = () => h.forceRetakeModule.mock.calls.map((c) => c[1].operationId as string)
+  const reopen = async (tick = false) => {
+    openReopen()
+    if (tick) fireEvent.click(within(await dialog()).getByRole('checkbox'))
+    await runReopen()
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    await boxClosed()
+  }
+
   // Catches a retry of a reopen that did commit (its answer lost) going out under a new id and running twice, or a later
   // reopen reusing a finished one's id and doing nothing.
-  it('keeps the operation id until an ok answer or a changed tick', async () => {
-    const failed = { ok: false, error: 'No rights' }
+  it('keeps the operation id until an ok answer; each tick keeps its own', async () => {
+    const refused = { ok: false, error: 'No rights' }
     h.forceRetakeModule.mockReset()
-      .mockRejectedValueOnce(new Error(RAW)).mockResolvedValueOnce(failed).mockResolvedValueOnce({ ok: true, data: { count: 2 } })
-      .mockResolvedValue(failed)
-    renderCard(published())
-    for (const tick of [false, false, false, false, true]) {
-      openReopen()
-      if (tick) fireEvent.click(within(await dialog()).getByRole('checkbox'))
-      await runReopen()
-      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-      await boxClosed()
-    }
-    const [lost, retry, confirmed, next, changed] = h.forceRetakeModule.mock.calls.map((c) => c[1].operationId as string)
+      .mockRejectedValueOnce(new Error(RAW)).mockResolvedValueOnce(refused)
+      .mockResolvedValueOnce({ ok: true, data: { count: 2, replayed: false } })
+      .mockResolvedValue(refused)
+    renderCard(published({ id: 'm-ids' }))
+    for (const tick of [false, false, false, false, true, false]) await reopen(tick)
+    const [lost, retry, confirmed, next, changed, back] = sentIds()
     expect([retry, confirmed]).toEqual([lost, lost])
     expect(next).not.toBe(lost)
     expect(changed).not.toBe(next)
+    // the unticked reopen is still unanswered: trying another tick in between must not drop its id
+    expect(back).toBe(next)
+  })
+
+  // Catches the id being lost with the control when the card is collapsed, so a retry runs the reopen a second time.
+  it('a retry after the card was collapsed and expanded again sends the same id', async () => {
+    h.forceRetakeModule.mockRejectedValue(new Error(RAW))
+    const card = (open: boolean) => <RefreshGate><ModuleCard module={published({ id: 'm-remount' })} open={open} onToggle={() => {}} canEdit /></RefreshGate>
+    const view = render(card(true))
+    await reopen()
+    view.rerender(card(false))
+    expect(screen.queryByRole('button', { name: REOPEN })).toBeNull()
+    view.rerender(card(true))
+    await reopen()
+    const [lost, retry] = sentIds()
+    expect(retry).toBe(lost)
+  })
+
+  // Catches "Reopened for N guards" shown when the database only recognised an earlier operation and reopened nobody, or
+  // that finished id being sent again on the next confirm.
+  it('a replayed answer says the earlier reopen had gone through, and the next confirm is a new operation', async () => {
+    h.forceRetakeModule
+      .mockRejectedValueOnce(new Error(RAW))
+      .mockResolvedValueOnce({ ok: true, data: { count: 2, replayed: true } })
+      .mockResolvedValueOnce({ ok: true, data: { count: 1, replayed: false } })
+    renderCard(published({ id: 'm-replay' }))
+    await reopen()
+    await reopen()
+    await msg('Your earlier reopen had already gone through (for 2 guards). Nothing was changed now. To reopen the module once more, confirm again.')
+    expect(screen.queryByText(/Reopened for/)).toBeNull()
+    await reopen()
+    await msg('Reopened for 1 guard.')
+    const [lost, retry, fresh] = sentIds()
+    expect(retry).toBe(lost)
+    expect(fresh).not.toBe(lost)
   })
 })
 

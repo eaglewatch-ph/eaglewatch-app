@@ -268,7 +268,7 @@ describe('setModuleStatus publish check', () => {
 
 describe('forceRetakeModule', () => {
   const OP = '32800000-0000-4000-8000-000000000051'
-  async function retake(reply: { data: number | null; error: { code: string; message: string } | null }, operationId = OP) {
+  async function retake(reply: { data: { reopened: number; replayed: boolean } | null; error: { code: string; message: string } | null }, operationId = OP) {
     const rpc = vi.fn(async () => reply)
     // No `from`: the action reads nothing itself, the function answers for an unpublished module.
     vi.mocked(createAdminClient).mockReturnValue({ rpc } as never)
@@ -282,13 +282,20 @@ describe('forceRetakeModule', () => {
   // Catches a per-guard loop outrunning the page's time limit, a dropped detachment filter reopening everyone, or a
   // dropped version bump leaving old signatures valid.
   it('reopens the group with one database call', async () => {
-    const { res, rpc } = await retake({ data: 1500, error: null })
-    expect(res).toEqual({ ok: true, data: { count: 1500 } })
+    const { res, rpc } = await retake({ data: { reopened: 1500, replayed: false }, error: null })
+    expect(res).toEqual({ ok: true, data: { count: 1500, replayed: false } })
     // p_audit: without it the function writes no audit row, and without its operation id a retry runs the reopen twice.
     expect(rpc.mock.calls).toEqual([['reopen_training_module', { p_module_id: 'm-1', p_source: 'recert', p_bump_version: true, p_detachment_id: 'd-1',
       p_audit: { actor_id: 'u-1', actor_email: 'admin@example.test', actor_role: 'admin', ip: '203.0.113.7', user_agent: 'vitest', operation_id: OP } }]])
     // the function wrote the row; a second one from here would count the reopen twice
     expect(logAuditEvent).not.toHaveBeenCalled()
+  })
+
+  // Catches a replay reported as a fresh reopen, or one that skips the repaint although the lost first reply never made it.
+  it('a replay is told apart and still revalidates', async () => {
+    const { res } = await retake({ data: { reopened: 2, replayed: true }, error: null })
+    expect(res).toEqual({ ok: true, data: { count: 2, replayed: true } })
+    expect(h.revalidatePath).toHaveBeenCalledTimes(1)
   })
 
   // Catches a reopen committed with nobody on record, or under an id no retry can be matched to.
@@ -298,7 +305,7 @@ describe('forceRetakeModule', () => {
     ['an operation id that is not a uuid', null, 'not-an-id'],
   ])('%s is refused before anything changes', async (_name, actor, operationId) => {
     if (actor) vi.mocked(resolveAuditContext).mockResolvedValueOnce({ actor, ip: null, userAgent: null })
-    const { res, rpc } = await retake({ data: 1, error: null }, operationId)
+    const { res, rpc } = await retake({ data: { reopened: 1, replayed: false }, error: null }, operationId)
     expect(res).toEqual({ ok: false, error: expect.stringMatching(/nothing was changed/i) })
     expect(rpc).not.toHaveBeenCalled()
   })

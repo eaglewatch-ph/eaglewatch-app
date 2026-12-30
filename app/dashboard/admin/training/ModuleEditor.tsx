@@ -391,6 +391,11 @@ function LessonRow({ lesson, moduleId, canEdit }: { lesson: TrainingLesson; modu
   )
 }
 
+/** The id of each force retake still without an ok answer, by module and "Content changed" tick. Kept outside the control,
+ *  which unmounts when its card is collapsed: a retry of a call that did commit must send the same id. In memory only, so
+ *  a full reload forgets it. Written only by the confirm handler. */
+const unansweredRetakes = new Map<string, string>()
+
 /** Admin force-retake: reopens the module for every currently-certified guard. A confirm
  *  box prevents an accidental cohort-wide reset; the content-update toggle additionally
  *  bumps the module version so prior signatures are invalidated. Only shown for published
@@ -403,13 +408,13 @@ function ForceRetakeControl({ module }: { module: ModuleWithDetail }) {
   const [pending, start] = useTransition()
   const [msg, setMsg] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  // One id per intended reopen, kept across a failed or unanswered attempt: a retry of a call that did commit changes nothing.
-  const operationRef = useRef<{ id: string; contentUpdate: boolean } | null>(null)
 
   function run() {
     setErr(null); setMsg(null)
-    const operation = operationRef.current?.contentUpdate === contentUpdate ? operationRef.current : { id: makeUuid(), contentUpdate }
-    operationRef.current = operation
+    // One id per intended reopen, kept across an errored or unanswered attempt: a retry of a call that did commit changes nothing.
+    const key = `${module.id}:${contentUpdate}`
+    const operationId = unansweredRetakes.get(key) ?? makeUuid()
+    unansweredRetakes.set(key, operationId)
     // forceRetakeModule KEEPS its revalidatePath, so a response that arrives already carries
     // the repaint: success and a returned failure never refresh here. A REJECTED call lost
     // its response — and with it that revalidate — after possibly reopening the guards,
@@ -417,14 +422,16 @@ function ForceRetakeControl({ module }: { module: ModuleWithDetail }) {
     start(async () => {
       let repaint = false
       try {
-        const res = await forceRetakeModule(module.id, { contentUpdate, operationId: operation.id })
+        const res = await forceRetakeModule(module.id, { contentUpdate, operationId })
         // The server answered. Every ok revalidates (the action keeps its revalidatePath), so only a returned error can owe
         // a refresh here (an earlier rejected retake may have reopened guards).
         const refreshOwed = noteServerReached()
         if (!res.ok) { setErr(res.error); repaint = refreshOwed; return }
-        operationRef.current = null
-        const count = res.data?.count ?? 0
-        setMsg(`Reopened for ${count} guard${count === 1 ? '' : 's'}.`)
+        unansweredRetakes.delete(key)
+        const guards = plural(res.data?.count ?? 0, 'guard')
+        setMsg(res.data?.replayed
+          ? `Your earlier reopen had already gone through (for ${guards}). Nothing was changed now. To reopen the module once more, confirm again.`
+          : `Reopened for ${guards}.`)
       } catch (e) {
         addBreadcrumbLazy('action.rejected', 'training:force-retake')
         setErr(actionFailureText(e, 'No answer came back, so the module may or may not have been reopened. Please check before trying again.'))

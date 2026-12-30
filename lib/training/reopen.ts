@@ -13,7 +13,7 @@ export async function reopenModule(
   admin: any, employeeId: string, moduleId: string,
   opts: { source: 'retake' | 'recert' },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  // The function answers NULL for a missing or unpublished module, else the number of guards reopened.
+  // The function answers NULL for a missing or unpublished module, else { reopened: <guards reopened>, replayed }.
   const { data, error } = await admin.rpc('reopen_training_module', {
     p_module_id: moduleId, p_source: opts.source, p_employee_id: employeeId,
   })
@@ -22,6 +22,6 @@ export async function reopenModule(
     return { ok: false, error: 'Could not reopen the module. Please try again.' }
   }
   if (data === null) return { ok: false, error: 'Module not available.' }
-  if (data === 0) return { ok: false, error: 'This module is not completed yet.' }
+  if (data.reopened === 0) return { ok: false, error: 'This module is not completed yet.' }
   return { ok: true }
 }

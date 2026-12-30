@@ -39,9 +39,9 @@ describe('reopenModule', () => {
   // Catches the two "nothing to do" answers being shown as success, or as each other.
   it.each([
     [null, { ok: false, error: 'Module not available.' }],
-    [0, { ok: false, error: 'This module is not completed yet.' }],
-    [1, { ok: true }],
-  ])('the function answering %s gives the matching result', async (data, expected) => {
+    [{ reopened: 0, replayed: false }, { ok: false, error: 'This module is not completed yet.' }],
+    [{ reopened: 1, replayed: false }, { ok: true }],
+  ])('the function answering %j gives the matching result', async (data, expected) => {
     const rpc = vi.fn(async () => ({ data, error: null }))
     expect(await reopenModule({ rpc }, 'e-1', 'm-1', { source: 'retake' })).toEqual(expected)
   })

@@ -17,6 +17,7 @@ import { LinkedRowsProvider, useLinkedRows } from '../LinkedRows'
 import InlineLinkMatch from '../InlineLinkMatch'
 import LinkQueue from '../LinkQueue'
 import ClaimedAccountLink from '@/app/dashboard/admin/human-resources/employees/[id]/ClaimedAccountLink'
+import { SafeRefreshSettler } from '@/components/offline/SafeRefreshSettler'
 
 type Outcome = Record<string, unknown>
 const details = (extra: Record<string, unknown> = {}) => ({
@@ -538,6 +539,41 @@ describe('Link one by one', () => {
     await act(async () => { answer(settle()) })
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
     expect(screen.getByTestId('hidden').textContent).toBe(hidden)
+    await settleProbes()
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  // Failure caught: that late answer re-reads the heavy page twice in the app, where the dashboard's settler also picks up what the gone page asks for.
+  it.each([
+    ['a single link', async () => {
+      actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome()))
+      snapshot += 1
+      const view = render(
+        <LinkedRowsProvider snapshot={snapshot}>
+          <LinkAccountConfirmDialog open onOpenChange={() => {}} userId="u1" email="tess+synthetic@example.com" code="GC-001" submittedAt={null} />
+        </LinkedRowsProvider>,
+      )
+      await ready('Link account')
+      fireEvent.click(button('Link account'))
+      return view
+    }],
+    ['the last person of a queue', async () => {
+      const view = start([person(1), person(2)])
+      await ready()
+      fireEvent.click(button('Skip'))
+      await ready('Link and finish')
+      fireEvent.click(button('Link and finish'))
+      return view
+    }],
+  ])('re-reads a reopened page only once when %s answers late', async (_name, send) => {
+    let answer: (v: unknown) => void = () => {}
+    actions.linkEmployeeByGuardCode.mockImplementation(() => new Promise((resolve) => { answer = resolve }))
+    render(<SafeRefreshSettler />) // mounted by the dashboard layout: it outlives the page
+    const view = await send()
+    view.unmount()
+    render(<LinkedRowsProvider snapshot={snapshot}><LinkQueue items={[]} /></LinkedRowsProvider>)
+    await act(async () => { answer(linked) })
+    await waitFor(() => expect(refresh).toHaveBeenCalled())
     await settleProbes()
     expect(refresh).toHaveBeenCalledTimes(1)
   })

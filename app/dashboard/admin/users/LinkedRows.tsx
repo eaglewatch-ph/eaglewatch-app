@@ -57,6 +57,7 @@ export function LinkedRowsProvider({ snapshot, children }: { snapshot: number; c
   const restored = useRef(state.ids.length > 0 || markedFor(snapshot).owed)
   useEffect(() => { if (restored.current) void safeRefresh() }, [safeRefresh])
   const hidden = useMemo(() => new Set(state.ids), [state.ids])
-  const value = useMemo<LinkedRows>(() => ({ hidden, markLinked, markOwed, refresh: () => safeRefresh() }), [hidden, markLinked, markOwed, safeRefresh])
+  // Gone and reopened: join the re-read the page on screen already started. Asking from here would hand a second one to the dashboard's settler.
+  const value = useMemo<LinkedRows>(() => ({ hidden, markLinked, markOwed, refresh: () => (!mounted.current && onScreen ? onScreen.refresh() : safeRefresh()) }), [hidden, markLinked, markOwed, safeRefresh])
   return <Context.Provider value={value}>{children}</Context.Provider>
 }

@@ -118,7 +118,7 @@ export default async function TrainingAdminPage({ searchParams }: { searchParams
           {/* disabled fieldset: a view-only admin sees the assignments but cannot change them */}
           <fieldset disabled={!canEdit} className="contents">
             {/* Keyed: a waiting confirm writes to the curriculum it was opened for. */}
-            <CurriculumAssignmentPanel key={selected.id} curriculumId={selected.id} view={assignmentView} clients={clients ?? []} />
+            <CurriculumAssignmentPanel key={selected.id} curriculumId={selected.id} view={assignmentView} clients={clients ?? []} shownToAll={selected.show_to_all} />
           </fieldset>
         </div>
       ) : (

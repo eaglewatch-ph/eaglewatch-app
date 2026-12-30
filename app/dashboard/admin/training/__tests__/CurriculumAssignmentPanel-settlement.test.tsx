@@ -4,6 +4,7 @@ import { stubPing, resetSafeRefresh, settleProbes } from '@/__tests__/helpers/sa
 import { SAFE_REFRESH_TOAST_ID, UNSAVED_EDITS_TOAST_TEXT } from '@/lib/ui/safe-refresh'
 import { toast } from '@/__tests__/helpers/sonner-mock'
 import { RefreshGate, holdNextRefresh } from '@/__tests__/helpers/refresh-gate'
+import { dialog, dialogBtn } from '@/__tests__/helpers/confirm-dialog'
 import type { CurriculumAssignmentsView } from '../loader'
 
 // Full-suite load can starve a 1s default wait; the awaited states are deterministic.
@@ -55,9 +56,10 @@ const view: CurriculumAssignmentsView = {
   reachCount: 5, hasPublishedRequiredModule: true,
 }
 
-const renderPanel = () => render(
-  <RefreshGate><CurriculumAssignmentPanel curriculumId="c1" view={view} clients={[{ id: 'cl2', name: 'Beta' }]} /></RefreshGate>,
+const renderPanel = (shownToAll = false) => render(
+  <RefreshGate><CurriculumAssignmentPanel curriculumId="c1" view={view} clients={[{ id: 'cl2', name: 'Beta' }]} shownToAll={shownToAll} /></RefreshGate>,
 )
+const removeAcme = async () => { click('Remove Acme'); fireEvent.click(await dialogBtn('Remove target')) }
 
 // Every write control is `disabled={pending}` → "Remove Acme" re-enabling means the
 // transition (and so the handler's `finally`) has finished.
@@ -75,6 +77,8 @@ type Case = {
   mayHaveWritten?: boolean
   preview?: { args: unknown; confirm: string }
   drive: () => void
+  /** A write that waits behind a confirm box without a preview: the box's button. */
+  confirm?: string
 }
 
 const previewImpact = { ok: true, data: { affectedGuards: 2, dueNow: 1, overdueNow: 0 } }
@@ -109,7 +113,7 @@ const cases: Case[] = [
   {
     name: 'remove assignment', fn: h.removeCurriculumAssignment, label: 'assignment',
     args: { curriculumId: 'c1', clientId: 'cl1' },
-    drive: () => click('Remove Acme'),
+    drive: () => click('Remove Acme'), confirm: 'Remove target',
   },
   {
     name: 'set assignment cadence', fn: h.setAssignmentCadence, label: 'assignment',
@@ -136,7 +140,7 @@ const cases: Case[] = [
   {
     name: 'clear module cadence', fn: h.clearModuleCadence, label: 'assignment',
     args: { curriculumId: 'c1', moduleId: 'm1', clientId: 'cl1' },
-    drive: () => click('remove'),
+    drive: () => click('Remove'),
   },
   {
     name: 'bulk cadence', fn: h.bulkSetCadence, label: 'bulk-cadence', mayHaveWritten: true,
@@ -161,15 +165,17 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); resetSafeRefresh(); vi.unstubAllGlobals() })
 
-// Drives a case through its preview (if any) up to and including the confirm click.
+// Drives a case through its preview or confirm box (if any) up to and including the confirm click.
 async function run(c: Case) {
   c.drive()
+  if (c.confirm) fireEvent.click(await dialogBtn(c.confirm))
   if (c.preview) {
     await waitFor(() => expect(h.previewCadenceImpact).toHaveBeenCalledWith(c.preview!.args))
     // The confirm shows while the preview transition is still pending (button disabled):
     // clicking before it re-enables is a no-op, so wait for it.
-    await waitFor(() => expect(screen.getByRole('button', { name: c.preview!.confirm })).toBeEnabled())
-    fireEvent.click(screen.getByRole('button', { name: c.preview.confirm }))
+    await dialog()
+    await waitFor(async () => expect(await dialogBtn(c.preview!.confirm)).toBeEnabled())
+    fireEvent.click(await dialogBtn(c.preview.confirm))
   }
   await waitFor(() => expect(c.fn).toHaveBeenCalledWith(c.args))
 }
@@ -205,7 +211,7 @@ describe.each(cases)('$name', (c) => {
     else c.fn.mockRejectedValue(new Error(RAW))
     const gate = holdNextRefresh(h.refresh)
     renderPanel(); await run(c); await gate.started()
-    expect(screen.getByRole('button', { name: 'Remove Acme' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Remove Acme', hidden: true })).toBeDisabled()
     await gate.release(); await settled()
   })
 })
@@ -235,8 +241,10 @@ describe.each(cases.filter((c) => c.preview))('$name — preview', (c) => {
 
   it('Cancel on the confirm → write never called, refresh ×0', async () => {
     renderPanel(); c.drive()
-    await screen.findByRole('button', { name: c.preview!.confirm })
-    click('Cancel')
+    await dialogBtn(c.preview!.confirm)
+    // Cancel is off until the preview transition ends.
+    await waitFor(async () => expect(await dialogBtn('Cancel')).toBeEnabled())
+    fireEvent.click(await dialogBtn('Cancel'))
     await waitFor(() => expect(screen.queryByRole('button', { name: c.preview!.confirm })).toBeNull())
     await settled()
     expect(c.fn).not.toHaveBeenCalled()
@@ -253,7 +261,7 @@ describe('recovery refresh with the server unreachable', () => {
   it('a rejected write: no refresh, the unsaved-edits toast, the failure text stays', async () => {
     ping.setReachable(false)
     h.removeCurriculumAssignment.mockRejectedValue(new Error(RAW))
-    renderPanel(); click('Remove Acme')
+    renderPanel(); await removeAcme()
     await msg(SAVE_MSG); await settled()
     await connectionToast(UNSAVED_EDITS_TOAST_TEXT)
     await settleProbes()
@@ -264,13 +272,13 @@ describe('recovery refresh with the server unreachable', () => {
   it('a returned failure after an unreachable rejection still re-reads (the earlier write may have landed)', async () => {
     ping.setReachable(false)
     h.removeCurriculumAssignment.mockRejectedValueOnce(new Error(RAW))
-    renderPanel(); click('Remove Acme')
+    renderPanel(); await removeAcme()
     await msg(SAVE_MSG); await settled()
     await settleProbes()
     expect(h.refresh).not.toHaveBeenCalled()
     ping.setReachable(true)
     h.removeCurriculumAssignment.mockResolvedValueOnce({ ok: false, error: 'Not allowed' })
-    click('Remove Acme')
+    await removeAcme()
     await msg('Not allowed'); await settled()
     await waitFor(() => expect(h.refresh).toHaveBeenCalledTimes(1))
   })
@@ -278,12 +286,40 @@ describe('recovery refresh with the server unreachable', () => {
   it('a cadence preview that comes back after an unreachable rejection re-reads once (the preview itself writes nothing)', async () => {
     ping.setReachable(false)
     h.removeCurriculumAssignment.mockRejectedValueOnce(new Error(RAW))
-    renderPanel(); click('Remove Acme')
+    renderPanel(); await removeAcme()
     await msg(SAVE_MSG); await settled()
     ping.setReachable(true)
     h.previewCadenceImpact.mockResolvedValue({ ok: false, error: 'Too many targets' })
     click('Save', 0)
     await msg('Too many targets'); await settled()
     await waitFor(() => expect(h.refresh).toHaveBeenCalledTimes(1))
+  })
+})
+
+describe('confirm boxes', () => {
+  // A stray tap on the X removed a target.
+  it.each(['Remove Acme', 'Remove Det One', 'Remove Supervisor'])('%s → Cancel calls no action', async (name) => {
+    renderPanel(); click(name)
+    fireEvent.click(await dialogBtn('Cancel'))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(h.removeCurriculumAssignment).not.toHaveBeenCalled()
+  })
+
+  // The box would claim the track leaves My training when "shown to all" keeps it there, or the reverse.
+  it.each([
+    [false, 'leaves their My training unless another target covers them'],
+    [true, 'It stays in their My training, because the track is shown to all guards'],
+  ])('shownToAll=%s: the remove box says what happens to My training', async (shownToAll, words) => {
+    renderPanel(shownToAll); click('Remove Acme')
+    expect(await dialog()).toHaveTextContent(words)
+  })
+
+  // The bulk numbers come from the first target alone and read as the total for all of them.
+  it('the bulk box names the one target its numbers come from', async () => {
+    renderPanel()
+    click(/Set one cadence on all 2 targets/)
+    fireEvent.change(screen.getByLabelText('Bulk cadence value'), { target: { value: '3' } })
+    click('Apply to all')
+    expect(await dialog()).toHaveTextContent('Checked on Acme only')
   })
 })

@@ -4,6 +4,7 @@ import type { ReactElement } from 'react'
 import { RefreshGate, holdNextRefresh } from '@/__tests__/helpers/refresh-gate'
 import { stubPing, resetSafeRefresh, settleProbes } from '@/__tests__/helpers/safe-refresh'
 import { SAFE_REFRESH_TOAST_ID, UNSAVED_EDITS_TOAST_TEXT } from '@/lib/ui/safe-refresh'
+import { dialog, dialogBtn } from '@/__tests__/helpers/confirm-dialog'
 
 // Full-suite load can starve a 1s default wait; the awaited states are deterministic.
 configure({ asyncUtilTimeout: 5000 })
@@ -67,8 +68,8 @@ const rawAbsent = () => {
 
 interface Cells {
   action: ReturnType<typeof vi.fn>
-  /** render + click through to the write; resolves once the action has been called */
-  run: () => void
+  /** render + click through to the write, confirm box included */
+  run: () => void | Promise<void>
   called: () => void
   /** a control that is `disabled={isSaving}` and re-enables when the transition ends */
   settled: () => Promise<void>
@@ -76,12 +77,15 @@ interface Cells {
   message: string
 }
 
+const lockedOnCard = () => [...document.querySelectorAll(':disabled')].filter((el) => !el.closest('[role="alertdialog"]')).length
+const confirmWith = async (name: string) => fireEvent.click(await dialogBtn(name))
+
 // One describe per handler: cells (a) ok (b) returned failure (c) rejection.
 function cells(name: string, c: Cells) {
   describe(name, () => {
     it('ok → refresh ×1', async () => {
       c.action.mockResolvedValue({ ok: true })
-      c.run(); await waitFor(c.called); await c.settled()
+      await c.run(); await waitFor(c.called); await c.settled()
       expect(h.refresh).toHaveBeenCalledTimes(1)
       expect(h.toastSuccess).toHaveBeenCalledTimes(1)
       expect(h.toastError).not.toHaveBeenCalled()
@@ -90,7 +94,7 @@ function cells(name: string, c: Cells) {
 
     it('returned failure → server error toast, refresh ×0', async () => {
       c.action.mockResolvedValue({ ok: false, error: 'Admins only' })
-      c.run(); await waitFor(c.called); await c.settled()
+      await c.run(); await waitFor(c.called); await c.settled()
       expect(h.toastError).toHaveBeenCalledWith('Admins only')
       expect(h.refresh).not.toHaveBeenCalled()
       expect(h.toastSuccess).not.toHaveBeenCalled()
@@ -98,7 +102,7 @@ function cells(name: string, c: Cells) {
 
     it('rejects → message, breadcrumb, refresh ×1', async () => {
       c.action.mockRejectedValue(new Error(RAW))
-      c.run(); await waitFor(c.called); await c.settled()
+      await c.run(); await waitFor(c.called); await c.settled()
       expect(h.toastError).toHaveBeenCalledWith(c.message)
       rawAbsent(); crumb(c.label)
       expect(h.refresh).toHaveBeenCalledTimes(1)
@@ -110,10 +114,10 @@ function cells(name: string, c: Cells) {
     // refreshed rows land, which holds only when the refresh runs inside the card's own transition (ok and rejected both repaint).
     const lockHolds = async () => {
       const gate = holdNextRefresh(h.refresh)
-      c.run(); await waitFor(c.called); await gate.started()
-      const during = document.querySelectorAll(':disabled').length
+      await c.run(); await waitFor(c.called); await gate.started()
+      const during = lockedOnCard()
       await gate.release(); await c.settled()
-      expect(during).toBeGreaterThan(document.querySelectorAll(':disabled').length)
+      expect(during).toBeGreaterThan(lockedOnCard())
     }
 
     it('ok → the controls stay locked until the refreshed rows land', async () => {
@@ -129,7 +133,7 @@ function cells(name: string, c: Cells) {
     it('rejects with the server unreachable → no refresh, the connection toast is shown, the failure text stays', async () => {
       ping.setReachable(false)
       c.action.mockRejectedValue(new Error(RAW))
-      c.run(); await waitFor(c.called); await c.settled()
+      await c.run(); await waitFor(c.called); await c.settled()
       await waitFor(() => expect(h.toastError).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ id: SAFE_REFRESH_TOAST_ID })))
       await settleProbes()
       expect(h.toastError).toHaveBeenCalledWith(c.message)
@@ -152,11 +156,11 @@ cells('TrainingGateSettingsCard.apply (soft)', {
 })
 cells('TrainingGateSettingsCard.apply (hard, via the confirm panel)', {
   action: h.setTrainingGateMode,
-  run: () => {
+  run: async () => {
     gate()
     fireEvent.click(screen.getByRole('button', { name: 'Hard' }))
     expect(h.setTrainingGateMode).not.toHaveBeenCalled() // confirmation first
-    fireEvent.click(screen.getByRole('button', { name: 'Turn on hard gate' }))
+    await confirmWith('Turn on hard gate')
   },
   called: () => expect(h.setTrainingGateMode).toHaveBeenCalledWith('hard'),
   settled: gateSettled, label: 'gate-mode', message: SAVE_MSG,
@@ -183,11 +187,11 @@ cells('RetroEnforcementSettingsCard.applyMode (soft)', {
 })
 cells('RetroEnforcementSettingsCard.applyMode (hard, via the confirm panel)', {
   action: h.setRetroEnforcementMode,
-  run: () => {
+  run: async () => {
     retro()
     fireEvent.click(screen.getByRole('button', { name: 'Hard' }))
     expect(h.setRetroEnforcementMode).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Turn on hard enforcement' }))
+    await confirmWith('Turn on hard enforcement')
   },
   called: () => expect(h.setRetroEnforcementMode).toHaveBeenCalledWith('hard'),
   settled: retroSettled, label: 'retro-mode', message: SAVE_MSG,
@@ -212,10 +216,11 @@ cells('RetroEnforcementSettingsCard.saveGrace', {
 })
 cells('RetroEnforcementSettingsCard.saveSchedule (00:00 UTC ISO preserved)', {
   action: h.setRetroScheduledHardAt,
-  run: () => {
+  run: async () => {
     retro()
     fireEvent.change(screen.getByLabelText(/Auto-switch to hard on/), { target: { value: '2026-11-01' } })
     fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[1])
+    await confirmWith('Schedule the switch')
   },
   called: () => expect(h.setRetroScheduledHardAt).toHaveBeenCalledWith(SCHEDULED),
   settled: () => waitFor(() => expect(screen.getByLabelText(/Auto-switch to hard on/)).toBeEnabled()),
@@ -243,8 +248,9 @@ cells('RefresherReminderSettingsCard.save', {
 })
 
 // ---- RetroExemptionsPanel ----------------------------------------------------------------
-const panel = () => render(
+const panel = (mode: 'off' | 'soft' | 'hard' = 'soft') => render(
   <RetroExemptionsPanel
+    mode={mode}
     enforcedCurricula={[{ id: 'c1', name: 'Default track' }]}
     exemptions={[{ id: 'x1', curriculumId: 'c1', curriculumName: 'Default track', detachmentId: 'd1', detachmentName: 'Det One', reason: null }]}
   />,
@@ -264,7 +270,7 @@ cells('RetroExemptionsPanel.add', {
 })
 cells('RetroExemptionsPanel.remove', {
   action: h.removeRetroExemption,
-  run: () => { panel(); fireEvent.click(screen.getByRole('button', { name: 'Remove exemption' })) },
+  run: async () => { panel(); fireEvent.click(screen.getByRole('button', { name: 'Remove exemption' })); await confirmWith('Remove exemption') },
   called: () => expect(h.removeRetroExemption).toHaveBeenCalledWith('x1'),
   settled: panelSettled, label: 'exemption-remove', message: REMOVE_MSG,
 })
@@ -279,7 +285,7 @@ describe('mode toggles follow the refreshed mode prop', () => {
     const props = { inProcessIncomplete: 4, deployedIncomplete: 2, hasPublishedRequired: true }
     const { rerender } = render(<TrainingGateSettingsCard mode="off" {...props} />)
     fireEvent.click(screen.getByRole('button', { name: 'Hard' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Turn on hard gate' }))
+    await confirmWith('Turn on hard gate')
     await waitFor(() => expect(h.setTrainingGateMode).toHaveBeenCalledWith('hard'))
     await gateSettled()
     expect(h.refresh).toHaveBeenCalledTimes(1)
@@ -288,7 +294,7 @@ describe('mode toggles follow the refreshed mode prop', () => {
     rerender(<TrainingGateSettingsCard mode="hard" {...props} />)
     expect(screen.getByRole('button', { name: 'Hard' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('button', { name: 'Off' })).toHaveAttribute('aria-pressed', 'false')
-    expect(screen.queryByRole('button', { name: 'Turn on hard gate' })).toBeNull()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 
   it('RetroEnforcementSettingsCard: reject → new mode prop → toggle follows, confirm panel closes', async () => {
@@ -303,7 +309,7 @@ describe('mode toggles follow the refreshed mode prop', () => {
     )
     const { rerender } = render(view('off'))
     fireEvent.click(screen.getByRole('button', { name: 'Hard' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Turn on hard enforcement' }))
+    await confirmWith('Turn on hard enforcement')
     await waitFor(() => expect(h.setRetroEnforcementMode).toHaveBeenCalledWith('hard'))
     await retroSettled()
     expect(h.refresh).toHaveBeenCalledTimes(1)
@@ -311,7 +317,7 @@ describe('mode toggles follow the refreshed mode prop', () => {
     rerender(view('hard'))
     expect(screen.getByRole('button', { name: 'Hard' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('button', { name: 'Off' })).toHaveAttribute('aria-pressed', 'false')
-    expect(screen.queryByRole('button', { name: 'Turn on hard enforcement' })).toBeNull()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 })
 
@@ -385,6 +391,7 @@ describe('owed refresh after a returned error', () => {
     ping.setReachable(true)
     h.removeRetroExemption.mockResolvedValueOnce({ ok: false, error: 'Not allowed' })
     fireEvent.click(screen.getByRole('button', { name: 'Remove exemption' }))
+    await confirmWith('Remove exemption')
     await waitFor(() => expect(h.toastError).toHaveBeenCalledWith('Not allowed'))
     await waitFor(() => expect(h.refresh).toHaveBeenCalledTimes(1))
   })
@@ -399,5 +406,46 @@ describe('owed refresh after a returned error', () => {
     await waitFor(() => expect(screen.getByLabelText('Grace period (days)')).toBeEnabled())
     expect(screen.getByLabelText('Grace period (days)')).toHaveValue(14)
     expect(h.refresh).not.toHaveBeenCalled()
+  })
+})
+
+// ---- Confirm boxes ---------------------------------------------------------------------------
+describe('confirm boxes', () => {
+  // Cancel wrote anyway: guards were locked out, or a switch to hard was scheduled, by a box the admin closed.
+  it.each([
+    ['the hard completion gate', () => { gate(); fireEvent.click(screen.getByRole('button', { name: 'Hard' })) }, h.setTrainingGateMode],
+    ['hard enforcement', () => { retro(); fireEvent.click(screen.getByRole('button', { name: 'Hard' })) }, h.setRetroEnforcementMode],
+    ['a scheduled switch', () => {
+      retro()
+      fireEvent.change(screen.getByLabelText(/Auto-switch to hard on/), { target: { value: '2026-11-01' } })
+      fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[1])
+    }, h.setRetroScheduledHardAt],
+    ['removing an exemption', () => { panel(); fireEvent.click(screen.getByRole('button', { name: 'Remove exemption' })) }, h.removeRetroExemption],
+  ] as const)('Cancel on %s calls no action', async (_name, open, action) => {
+    open()
+    fireEvent.click(await dialogBtn('Cancel'))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(action).not.toHaveBeenCalled()
+  })
+
+  // The schedule box named no date, or a time the sweep does not run at.
+  it('the schedule box names the picked date and the sweep hour', async () => {
+    retro()
+    fireEvent.change(screen.getByLabelText(/Auto-switch to hard on/), { target: { value: '2026-11-01' } })
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[1])
+    const box = await dialog()
+    expect(box).toHaveTextContent('around 11:00 AM (Manila time) on November 1, 2026')
+    expect(box).toHaveTextContent('It only switches from Soft, and the mode is Off now.')
+  })
+
+  // A box left open over a mode that changed underneath it would write against the old screen.
+  it('a new mode prop closes a box still waiting', async () => {
+    const props = { inProcessIncomplete: 4, deployedIncomplete: 2, hasPublishedRequired: true }
+    const { rerender } = render(<TrainingGateSettingsCard mode="off" {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Hard' }))
+    await dialog()
+    rerender(<TrainingGateSettingsCard mode="soft" {...props} />)
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(h.setTrainingGateMode).not.toHaveBeenCalled()
   })
 })

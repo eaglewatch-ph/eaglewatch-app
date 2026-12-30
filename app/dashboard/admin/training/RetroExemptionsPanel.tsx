@@ -11,16 +11,28 @@ import { TAP_ICON_MD, TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { UNSAVED_EDITS_TOAST_TEXT, noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import ConfirmActionDialog from '@/components/ConfirmActionDialog'
 
 export interface ExemptionRow { id: string; curriculumId: string; curriculumName: string; detachmentId: string; detachmentName: string | null; reason: string | null }
 export interface EnforcedCurriculumOption { id: string; name: string }
 
-export function RetroExemptionsPanel({ exemptions, enforcedCurricula }: { exemptions: ExemptionRow[]; enforcedCurricula: EnforcedCurriculumOption[] }) {
+const AFTER_REMOVAL = {
+  off: 'Nothing changes for guards while enforcement is off.',
+  soft: 'Guards there who have not complied see the reminder banner again.',
+  hard: 'Guards there who are past the grace period are locked until they comply.',
+}
+
+export function RetroExemptionsPanel({ exemptions, enforcedCurricula, mode }: {
+  exemptions: ExemptionRow[]; enforcedCurricula: EnforcedCurriculumOption[]
+  /** Removing an exemption can only lock anybody in hard mode. */
+  mode: keyof typeof AFTER_REMOVAL
+}) {
   const safeRefresh = useSafeRefresh()
   const [isSaving, start] = useTransition()
   const [curriculumId, setCurriculumId] = useState(enforcedCurricula[0]?.id ?? '')
   const [det, setDet] = useState<{ id: string; name: string } | null>(null)
   const [reason, setReason] = useState('')
+  const [removing, setRemoving] = useState<ExemptionRow | null>(null)
 
   function add() {
     if (!curriculumId || !det) { toast.error('Pick a curriculum and a detachment.'); return }
@@ -55,6 +67,8 @@ export function RetroExemptionsPanel({ exemptions, enforcedCurricula }: { exempt
         if (!isSignedOutRejection(e)) repaint = true
       } finally {
         if (repaint) await safeRefresh({ startTransition: start })
+        // The confirm box stays up, locked, until here: closed inside the transition, it goes when the new rows land.
+        start(() => setRemoving(null))
       }
     })
   }
@@ -69,7 +83,7 @@ export function RetroExemptionsPanel({ exemptions, enforcedCurricula }: { exempt
           {exemptions.map((x) => (
             <li key={x.id} className="flex items-center justify-between gap-2 text-xs">
               <span className="text-slate-700">{x.curriculumName} · {x.detachmentName ?? x.detachmentId}{x.reason ? ` — ${x.reason}` : ''}</span>
-              <button type="button" disabled={isSaving} onClick={() => remove(x.id)} className={cn('rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-red-600 disabled:opacity-50', TAP_ICON_MD)} aria-label="Remove exemption"><X className="h-3.5 w-3.5" /></button>
+              <button type="button" disabled={isSaving} onClick={() => setRemoving(x)} className={cn('rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-red-600 disabled:opacity-50', TAP_ICON_MD)} aria-label="Remove exemption"><X className="h-3.5 w-3.5" /></button>
             </li>
           ))}
         </ul>
@@ -87,6 +101,19 @@ export function RetroExemptionsPanel({ exemptions, enforcedCurricula }: { exempt
         <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason (optional)" disabled={isSaving} className={cn('rounded-md border px-2 py-1.5 text-base md:text-sm', TAP_MD)} />
         <button type="button" disabled={isSaving} onClick={add} className={cn('min-h-[36px] rounded-md border px-3 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50', TAP_MD, 'md:min-h-[36px]')}>Add exemption</button>
       </div>
+      {removing && (
+        <ConfirmActionDialog
+          open onOpenChange={(o) => { if (!o) setRemoving(null) }}
+          title="Remove this exemption?"
+          description={<>
+            <span className="break-words font-medium">{removing.curriculumName}</span> is enforced at{' '}
+            <span className="break-words font-medium">{removing.detachmentName ?? 'this site'}</span> again. {AFTER_REMOVAL[mode]}
+          </>}
+          confirmLabel="Remove exemption" confirmVariant={mode === 'hard' ? 'destructive' : 'default'}
+          pending={isSaving} pendingLabel="Removing…"
+          onConfirm={() => remove(removing.id)}
+        />
+      )}
     </div>
   )
 }

@@ -13,6 +13,8 @@ import { TAP_MD } from '@/lib/ui/tap-target'
 import { UNSAVED_EDITS_TOAST_TEXT, noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import ConfirmActionDialog from '@/components/ConfirmActionDialog'
+import { PhtDate } from '@/components/datetime/PhtDate'
 
 type Mode = 'off' | 'soft' | 'hard'
 type Result = { ok: true } | { ok: false; error: string }
@@ -38,6 +40,7 @@ export function RetroEnforcementSettingsCard({
   const [schedDate, setSchedDate] = useState(scheduledHardAt ? scheduledHardAt.slice(0, 10) : '')
   const savedSchedDate = scheduledHardAt ? scheduledHardAt.slice(0, 10) : ''
   const [pendingHard, setPendingHard] = useState(false)
+  const [pendingSchedule, setPendingSchedule] = useState(false)
   const [isSaving, startTransition] = useTransition()
   // A refresh after a rejected-but-landed write hands the card the server's mode; follow it
   // (adjust state when a prop changes — render-time, no effect) and close the confirm panel.
@@ -46,6 +49,7 @@ export function RetroEnforcementSettingsCard({
     setSeenMode(mode)
     setCurrent(mode)
     setPendingHard(false)
+    setPendingSchedule(false)
   }
   const enforcedCount = curricula.filter((c) => c.retroEnforced).length
 
@@ -53,7 +57,7 @@ export function RetroEnforcementSettingsCard({
   // returned failure → the server's error, no refresh (unless an earlier rejected save left one owed);
   // rejection → breadcrumb + message + one refresh through useSafeRefresh, awaited inside the transition
   // (`isSaving` locks the card until the probe is decided). `typed`: the grace / schedule field keeps what
-  // the admin typed, so an unreachable server says "your changes are still here".
+  // the admin typed, so an unreachable server says "your changes are still here". A confirm box closes once the write has settled.
   function save(label: string, call: () => Promise<Result>, onOk: () => void, typed = false) {
     startTransition(async () => {
       let repaint = false
@@ -67,12 +71,14 @@ export function RetroEnforcementSettingsCard({
         if (!isSignedOutRejection(e)) repaint = true
       } finally {
         if (repaint) await safeRefresh({ ...(typed ? { message: UNSAVED_EDITS_TOAST_TEXT } : {}), startTransition })
+        // Closed inside the transition: the box stays up, locked, until the new values land.
+        startTransition(() => { setPendingHard(false); setPendingSchedule(false) })
       }
     })
   }
   function applyMode(next: Mode) {
     save('retro-mode', () => setRetroEnforcementMode(next), () => {
-      setCurrent(next); setPendingHard(false); toast.success(`Retro enforcement set to ${next}.`)
+      setCurrent(next); toast.success(`Retro enforcement set to ${next}.`)
     })
   }
   function onSelect(next: Mode) {
@@ -93,8 +99,13 @@ export function RetroEnforcementSettingsCard({
   function saveSchedule() {
     const iso = schedDate ? new Date(`${schedDate}T00:00:00.000Z`).toISOString() : null
     save('retro-schedule', () => setRetroScheduledHardAt(iso), () => {
-      toast.success(iso ? 'Auto-flip scheduled.' : 'Schedule cleared.')
+      toast.success(iso ? 'Automatic switch scheduled.' : 'Schedule cleared.')
     }, true)
+  }
+  // A date leads to hard mode, so it is confirmed; saving an emptied field only clears the schedule.
+  function onSaveSchedule() {
+    if (schedDate) setPendingSchedule(true)
+    else saveSchedule()
   }
   function clearSchedule() {
     setSchedDate('')
@@ -160,17 +171,23 @@ export function RetroEnforcementSettingsCard({
       {/* Scheduled auto-flip */}
       <div className="flex flex-wrap items-end gap-2">
         <label className="text-xs text-slate-700">
-          Auto-switch to hard on <span className="text-slate-400">(00:00 UTC / ~08:00 PHT)</span>
+          Auto-switch to hard on
           <input type="date" value={schedDate} disabled={isSaving} onChange={(e) => setSchedDate(e.target.value)} className={cn('mt-1 block rounded-md border px-2 py-1.5 text-base md:text-sm', TAP_MD)} />
         </label>
-        <button type="button" disabled={isSaving || schedDate === savedSchedDate} onClick={saveSchedule} className={cn('min-h-[36px] rounded-md border px-3 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50', TAP_MD, 'md:min-h-[36px]')}>Save</button>
+        <button type="button" disabled={isSaving || schedDate === savedSchedDate} onClick={onSaveSchedule} className={cn('min-h-[36px] rounded-md border px-3 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50', TAP_MD, 'md:min-h-[36px]')}>Save</button>
         {scheduledHardAt && (
           <button type="button" disabled={isSaving} onClick={clearSchedule} className={cn('min-h-[36px] rounded-md border px-3 text-sm font-medium text-slate-500 hover:bg-slate-100 disabled:opacity-50', TAP_MD, 'md:min-h-[36px]')}>Clear</button>
         )}
       </div>
 
+      {/* The saved value is 8:00 AM Manila of the day; the sweep that acts on it runs daily at 11:00 AM (vercel.json). */}
+      <p className="text-xs text-slate-500">
+        Switches to hard around 11:00 AM (Manila time) on that date. It only switches from Soft.
+        {current === 'off' && ' The mode is Off now, so nothing will switch until you choose Soft.'}
+      </p>
+
       {/* Exemptions */}
-      <RetroExemptionsPanel exemptions={exemptions} enforcedCurricula={enforcedCurricula} />
+      <RetroExemptionsPanel exemptions={exemptions} enforcedCurricula={enforcedCurricula} mode={current} />
 
       {/* Impact counts */}
       <div className="grid grid-cols-3 gap-3 text-sm">
@@ -184,18 +201,29 @@ export function RetroEnforcementSettingsCard({
           panel, which also surfaces the server-side roster cap honestly. */}
       <RetroLockPreviewPanel lockedGuards={impact.lockedGuards} lockedTotal={impact.locked} />
 
-      {/* Confirm before hard */}
-      {pendingHard && (
-        <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900 space-y-2">
-          <p className="font-medium">
-            Turning on hard enforcement will, after the {grace}-day grace period, restrict {impact.locked} guard{impact.locked === 1 ? '' : 's'} out
-            of everything except sound-off, DTR, settings, and notifications until they comply.
-          </p>
-          <div className="flex gap-2">
-            <button type="button" disabled={isSaving} onClick={() => applyMode('hard')} className="min-h-[44px] rounded-md bg-red-600 px-4 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50">{isSaving ? 'Applying…' : 'Turn on hard enforcement'}</button>
-            <button type="button" disabled={isSaving} onClick={() => setPendingHard(false)} className="min-h-[44px] rounded-md border px-4 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50">Cancel</button>
-          </div>
-        </div>
+      <ConfirmActionDialog
+        open={pendingHard} onOpenChange={setPendingHard}
+        title="Turn on hard enforcement?"
+        description={<>
+          Turning on hard enforcement will, after the {graceDays}-day grace period, restrict {impact.locked} guard{impact.locked === 1 ? '' : 's'} out
+          of everything except sound-off, DTR, settings, and notifications until they comply.
+        </>}
+        confirmLabel="Turn on hard enforcement" confirmVariant="destructive" pending={isSaving} pendingLabel="Applying…"
+        onConfirm={() => applyMode('hard')}
+      />
+      {pendingSchedule && (
+        <ConfirmActionDialog
+          open onOpenChange={setPendingSchedule}
+          title="Schedule the switch to hard?"
+          description={<>
+            Enforcement switches to hard around 11:00 AM (Manila time) on <PhtDate ymd={schedDate} className="font-semibold" />, or at
+            the next daily run if that time has passed. From then, guards past the {graceDays}-day grace period are restricted
+            ({impact.locked} today).
+            {current === 'off' && ' It only switches from Soft, and the mode is Off now.'}
+          </>}
+          confirmLabel="Schedule the switch" confirmVariant="destructive" pending={isSaving} pendingLabel="Scheduling…"
+          onConfirm={saveSchedule}
+        />
       )}
     </section>
   )

@@ -8,6 +8,7 @@ import { setTrainingGateMode } from './actions'
 import { noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import ConfirmActionDialog from '@/components/ConfirmActionDialog'
 
 type Mode = 'off' | 'soft' | 'hard'
 
@@ -51,7 +52,6 @@ export function TrainingGateSettingsCard({
         const refreshOwed = noteServerReached()
         if (res.ok) {
           setCurrent(next)
-          setPendingHard(false)
           toast.success(`Completion gate set to ${next}.`)
           await safeRefresh({ startTransition })
         } else {
@@ -65,6 +65,8 @@ export function TrainingGateSettingsCard({
       } finally {
         // Awaited inside the transition (`isSaving` locks the mode buttons until the probe is decided).
         if (repaint) await safeRefresh({ startTransition })
+        // The confirm box stays up, locked, until here: closed inside the transition, it goes when the new values land.
+        startTransition(() => setPendingHard(false))
       }
     })
   }
@@ -130,33 +132,17 @@ export function TrainingGateSettingsCard({
         </div>
       </div>
 
-      {pendingHard && (
-        <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900 space-y-2">
-          <p className="font-medium">
-            This will lock {inProcessIncomplete} in-process guard{inProcessIncomplete === 1 ? '' : 's'}{' '}
-            out of everything except sound-off, DTR, settings, and notifications until they finish.
-            Deployed guards are not locked.
-          </p>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              disabled={isSaving}
-              onClick={() => apply('hard')}
-              className="min-h-[44px] rounded-md bg-red-600 px-4 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
-            >
-              {isSaving ? 'Applying…' : 'Turn on hard gate'}
-            </button>
-            <button
-              type="button"
-              disabled={isSaving}
-              onClick={() => setPendingHard(false)}
-              className="min-h-[44px] rounded-md border px-4 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
-      )}
+      <ConfirmActionDialog
+        open={pendingHard} onOpenChange={setPendingHard}
+        title="Turn on the hard completion gate?"
+        description={<>
+          This will lock {inProcessIncomplete} in-process guard{inProcessIncomplete === 1 ? '' : 's'}{' '}
+          out of everything except sound-off, DTR, settings, and notifications until they finish.
+          Deployed guards are not locked.
+        </>}
+        confirmLabel="Turn on hard gate" confirmVariant="destructive" pending={isSaving} pendingLabel="Applying…"
+        onConfirm={() => apply('hard')}
+      />
     </section>
   )
 }

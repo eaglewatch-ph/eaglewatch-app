@@ -16,23 +16,29 @@ import {
 import type { CurriculumAssignmentsView, AssignmentTargetView, CurriculumModuleLite } from './loader'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import ConfirmActionDialog from '@/components/ConfirmActionDialog'
 
 type Result = { ok: boolean; error?: string }
 type PreviewArgs = {
   moduleId?: string | null; detachmentId?: string | null; clientId?: string | null
   mode: 'interval' | 'never'; value?: number | null; unit?: 'months' | 'days' | null
 }
-type RunOpts = { label?: string; mayHaveWritten?: boolean }
-type Confirm = { impact: { affectedGuards: number; dueNow: number; overdueNow: number }; run: () => void; label: string }
+type RunOpts = { label?: string; mayHaveWritten?: boolean; onSettled?: () => void }
+/** `checkedOn`: a bulk change is counted on its first target only, and the box says which. */
+type Confirm = { impact: { affectedGuards: number; dueNow: number; overdueNow: number }; run: () => void; label: string; checkedOn?: string }
+type Removal = { name: string; kind: 'client' | 'detachment' | 'position'; action: () => Promise<Result> }
 
-export function CurriculumAssignmentPanel({ curriculumId, view, clients }: {
+export function CurriculumAssignmentPanel({ curriculumId, view, clients, shownToAll }: {
   curriculumId: string; view: CurriculumAssignmentsView; clients: { id: string; name: string }[]
+  /** A track shown to all guards stays in My training when a target is removed. */
+  shownToAll: boolean
 }) {
   const safeRefresh = useSafeRefresh()
   const [pending, start] = useTransition()
   const [err, setErr] = useState<string | null>(null)
   const [clientId, setClientId] = useState('')
   const [confirmState, setConfirmState] = useState<Confirm | null>(null)
+  const [removal, setRemoval] = useState<Removal | null>(null)
 
   /** Every assignment / cadence write goes through here. The actions no longer revalidatePath(),
    *  so the refresh is the ONLY repaint: once on success; on a returned failure only when the
@@ -42,7 +48,7 @@ export function CurriculumAssignmentPanel({ curriculumId, view, clients }: {
    *  a refresh owed by an earlier rejected call) go through useSafeRefresh, awaited inside the locking
    *  transition: `pending` disables every control until the probe is decided, and the cadence the
    *  admin typed stays on screen, so an unreachable server says so. */
-  function doRun(action: () => Promise<Result>, { label = 'assignment', mayHaveWritten = false }: RunOpts = {}) {
+  function doRun(action: () => Promise<Result>, { label = 'assignment', mayHaveWritten = false, onSettled }: RunOpts = {}) {
     setErr(null)
     start(async () => {
       let repaint = false
@@ -59,11 +65,13 @@ export function CurriculumAssignmentPanel({ curriculumId, view, clients }: {
         if (!isSignedOutRejection(e)) repaint = true
       } finally {
         if (repaint) await safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT, startTransition: start })
+        // A confirm box stays up, locked, until here: closed inside the transition, it goes when the new rows land.
+        if (onSettled) start(onSettled)
       }
     })
   }
 
-  function commit(action: () => Promise<Result>, preview?: PreviewArgs, opts?: RunOpts) {
+  function commit(action: () => Promise<Result>, preview?: PreviewArgs, opts?: RunOpts, checkedOn?: string) {
     if (!preview) { doRun(action, opts); return }
     setErr(null)
     // The preview is a read: a returned failure or a rejection writes nothing, so neither
@@ -77,8 +85,9 @@ export function CurriculumAssignmentPanel({ curriculumId, view, clients }: {
         const i = p.data!
         setConfirmState({
           impact: i,
+          checkedOn,
           label: preview.mode === 'never' ? 'Stop requiring re-certification' : `Apply every ${preview.value} ${preview.unit}`,
-          run: () => { setConfirmState(null); doRun(action, opts) },
+          run: () => doRun(action, { ...opts, onSettled: () => setConfirmState(null) }),
         })
       } catch (e) {
         addBreadcrumbLazy('action.rejected', 'training:preview-cadence')
@@ -98,20 +107,6 @@ export function CurriculumAssignmentPanel({ curriculumId, view, clients }: {
       )}
       {err && <p className="text-sm text-red-600">{err}</p>}
 
-      {confirmState && (
-        <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 space-y-2">
-          <p>
-            This affects <span className="font-semibold tabular-nums">{confirmState.impact.affectedGuards}</span> guard{confirmState.impact.affectedGuards === 1 ? '' : 's'}
-            {confirmState.impact.overdueNow > 0 && <> — <span className="font-semibold tabular-nums">{confirmState.impact.overdueNow}</span> become overdue immediately</>}
-            {confirmState.impact.dueNow > 0 && <>{confirmState.impact.overdueNow > 0 ? ', ' : ' — '}<span className="font-semibold tabular-nums">{confirmState.impact.dueNow}</span> become due soon</>}.
-          </p>
-          <div className="flex gap-2">
-            <button disabled={pending} onClick={confirmState.run} className={cn('rounded bg-amber-600 px-2.5 py-1 font-medium text-white disabled:opacity-50', TAP_MD)}>{confirmState.label}</button>
-            <button onClick={() => setConfirmState(null)} className={cn('text-amber-700 underline', TAP_MD)}>Cancel</button>
-          </div>
-        </div>
-      )}
-
       <div className="space-y-2">
         {view.positions.map((p) => (
           <div key={`p-${p.position}`} className="rounded-md border bg-amber-50/60 px-2.5 py-1.5">
@@ -120,7 +115,7 @@ export function CurriculumAssignmentPanel({ curriculumId, view, clients }: {
               <span className="text-amber-600">— reaches {p.count} {p.count === 1 ? 'person' : 'people'}</span>
               <button aria-label={`Remove ${p.position}`} disabled={pending}
                 className={cn('inline-flex items-center justify-center', TAP_ICON_MD)}
-                onClick={() => commit(() => removeCurriculumAssignment({ curriculumId, position: p.position }))}><X className="size-3.5" /></button>
+                onClick={() => setRemoval({ name: p.position, kind: 'position', action: () => removeCurriculumAssignment({ curriculumId, position: p.position }) })}><X className="size-3.5" /></button>
             </span>
           </div>
         ))}
@@ -130,12 +125,12 @@ export function CurriculumAssignmentPanel({ curriculumId, view, clients }: {
         {view.clients.map((c) => (
           <TargetRow key={`c-${c.id}`} curriculumId={curriculumId} target={c} kind="client" modules={view.modules}
             pending={pending} commit={commit}
-            onRemove={() => commit(() => removeCurriculumAssignment({ curriculumId, clientId: c.id }))} />
+            onRemove={() => setRemoval({ name: c.name, kind: 'client', action: () => removeCurriculumAssignment({ curriculumId, clientId: c.id }) })} />
         ))}
         {view.detachments.map((d) => (
           <TargetRow key={`d-${d.id}`} curriculumId={curriculumId} target={d} kind="detachment" modules={view.modules}
             pending={pending} commit={commit}
-            onRemove={() => commit(() => removeCurriculumAssignment({ curriculumId, detachmentId: d.id }))} />
+            onRemove={() => setRemoval({ name: d.name, kind: 'detachment', action: () => removeCurriculumAssignment({ curriculumId, detachmentId: d.id }) })} />
         ))}
         {view.clients.length === 0 && view.detachments.length === 0 && view.positions.length === 0 && <span className="text-xs text-slate-400">No targets yet.</span>}
       </div>
@@ -156,6 +151,7 @@ export function CurriculumAssignmentPanel({ curriculumId, view, clients }: {
                             : { detachmentId: view.detachments[0].id, mode, value, unit, moduleId: null },
             // bulkSetCadence can write some targets before failing: a returned failure must repaint too.
             { label: 'bulk-cadence', mayHaveWritten: true },
+            view.clients[0]?.name ?? view.detachments[0].name,
           )}
         />
       )}
@@ -187,6 +183,37 @@ export function CurriculumAssignmentPanel({ curriculumId, view, clients }: {
           </div>
         </div>
       </div>
+
+      {confirmState && (
+        <ConfirmActionDialog
+          open onOpenChange={(o) => { if (!o) setConfirmState(null) }}
+          title="Change the refresher?"
+          description={<>
+            This affects <span className="font-semibold tabular-nums">{confirmState.impact.affectedGuards}</span> guard{confirmState.impact.affectedGuards === 1 ? '' : 's'}
+            {confirmState.impact.overdueNow > 0 && <> — <span className="font-semibold tabular-nums">{confirmState.impact.overdueNow}</span> become overdue immediately</>}
+            {confirmState.impact.dueNow > 0 && <>{confirmState.impact.overdueNow > 0 ? ', ' : ' — '}<span className="font-semibold tabular-nums">{confirmState.impact.dueNow}</span> become due soon</>}.
+            {confirmState.checkedOn && <> Checked on <span className="break-words font-semibold">{confirmState.checkedOn}</span> only; the other targets are not counted.</>}
+          </>}
+          confirmLabel={confirmState.label} pending={pending} pendingLabel="Applying…"
+          onConfirm={confirmState.run}
+        />
+      )}
+      {removal && (
+        <ConfirmActionDialog
+          open onOpenChange={(o) => { if (!o) setRemoval(null) }}
+          title={`Remove ${removal.name} from this track?`}
+          description={<>
+            Guards reached by this target are no longer added to the track
+            {shownToAll
+              ? '. It stays in their My training, because the track is shown to all guards. '
+              : ', and it leaves their My training unless another target covers them. '}
+            Anyone already enrolled stays enrolled and keeps their progress.
+            {removal.kind !== 'position' && ' Refresher settings saved for this target stay on file and still apply.'}
+          </>}
+          confirmLabel="Remove target" confirmVariant="destructive" pending={pending} pendingLabel="Removing…"
+          onConfirm={() => doRun(removal.action, { onSettled: () => setRemoval(null) })}
+        />
+      )}
     </div>
   )
 }
@@ -372,7 +399,7 @@ function ModuleCadenceList({ curriculumId, ids, modules, overrides, pending, com
               <span className="font-medium text-slate-600">{o.moduleTitle}:</span>
               <span>{o.mode === 'never' ? 'Never re-certify' : `every ${o.value} ${o.unit}`}</span>
               <button disabled={pending} className={cn('text-slate-400 underline', TAP_MD)}
-                onClick={() => commit(() => clearModuleCadence({ curriculumId, moduleId: o.moduleId, ...ids }))}>remove</button>
+                onClick={() => commit(() => clearModuleCadence({ curriculumId, moduleId: o.moduleId, ...ids }))}>Remove</button>
             </li>
           ))}
         </ul>

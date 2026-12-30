@@ -4,9 +4,10 @@
 // the TypeScript test reads it on one side, the parity arm here on the other. A value the two read differently would be stored as one object
 // and shown, or cleaned up, as another.
 import fs from 'node:fs'
-import { asService, asAuth, asPostgres, assert } from './lib/kit.mjs'
+import { asService, asAuth, asPostgres, assert, slice } from './lib/kit.mjs'
 
-const MIG = fs.readFileSync('supabase/migrations/20270401100000_media_link_canonical.sql', 'utf8')
+const FILE = 'supabase/migrations/20270401100000_media_link_canonical.sql'
+const MIG = fs.readFileSync(FILE, 'utf8')
 const ROWS = JSON.parse(fs.readFileSync('lib/storage/media-ref.fixture.json', 'utf8'))
 if (ROWS.length < 50) throw new Error(`fixture: expected the full shared fixture, got ${ROWS.length} rows`)
 
@@ -46,7 +47,7 @@ DO $x$ BEGIN PERFORM public.media_link_canonical('a/b.jpg', 'photos'); RAISE EXC
 ${asPostgres}
 `
 
-const noPost = MIG.slice(0, MIG.indexOf('-- ---- 2. postcondition'))
+const noPost = slice(FILE, MIG.split('\n')[0], '-- ---- 2. postcondition')
 const mutate = (from, to, label) => {
   const parts = noPost.split(from)
   if (parts.length !== 2) throw new Error(`control ${label}: expected exactly one occurrence of: ${from.slice(0, 80)}, found ${parts.length - 1}`)

@@ -3,16 +3,13 @@
 // 20270401100200_cctv_form_date_follows_file: ci_stamp_cctv_steps restamps the CCTV form date only when the form is ANOTHER FILE. Comparing
 // link text, the same file written another way would move the date (or invent one where it is empty).
 import fs from 'node:fs'
-import { asService, asAuth, asPostgres, assert } from './lib/kit.mjs'
+import { asService, asAuth, asPostgres, assert, slice } from './lib/kit.mjs'
 
 const CANON = fs.readFileSync('supabase/migrations/20270401100000_media_link_canonical.sql', 'utf8')
 const MIG = fs.readFileSync('supabase/migrations/20270401100200_cctv_form_date_follows_file.sql', 'utf8')
 const SRC = 'supabase/migrations/20260904100000_ci_case_hygiene.sql'
-const src = fs.readFileSync(SRC, 'utf8')
-const tFrom = src.indexOf('drop trigger if exists trg_ci_stamp_cctv_steps')
-const before = src.slice(src.indexOf('create or replace function public.ci_stamp_cctv_steps()'), tFrom)
-const tEnd = 'execute function public.ci_stamp_cctv_steps();'
-const trigger = src.slice(tFrom, src.indexOf(tEnd, tFrom) + tEnd.length)
+const before = slice(SRC, 'create or replace function public.ci_stamp_cctv_steps()', '$fn$;')
+const trigger = slice(SRC, 'drop trigger if exists trg_ci_stamp_cctv_steps', 'execute function public.ci_stamp_cctv_steps();')
 const COMMENT = '    -- url appeared or changed: restamp unless the user typed a date in this save\n'
 if (!before.includes(COMMENT)) throw new Error('fixture: the predecessor comment line moved')
 

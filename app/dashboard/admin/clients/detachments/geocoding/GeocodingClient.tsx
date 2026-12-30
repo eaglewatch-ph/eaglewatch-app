@@ -110,10 +110,10 @@ export function GeocodingClient({ data, initialScope, siteId = null, siteResult 
             <span className="text-gray-500"> · {sourceBreakdown(data.preciseBySource)}</span>
           )}
         </div>
-        <label className="ml-auto flex items-center gap-1.5 text-sm text-gray-600">
+        <label className="ml-auto flex min-w-0 max-w-full items-center gap-1.5 text-sm text-gray-600">
           <span className="sr-only sm:not-sr-only">Scope</span>
           <select value={scope} onChange={(e) => setScope(e.target.value as GeocodeScope)} disabled={pending}
-            className={cn(TAP_SELECT_MD, 'rounded-lg border border-gray-300 px-2 py-1.5 text-base md:text-sm disabled:opacity-50')}>
+            className={cn(TAP_SELECT_MD, 'min-w-0 rounded-lg border border-gray-300 px-2 py-1.5 text-base md:text-sm disabled:opacity-50')}>
             {SCOPE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
         </label>

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import {
   buildCandidatesSql, parseReferencedPairs, parseInventory, compareInventory, censusProblems, countArms,
   encodedObjectFindings, ENCODE_URI_SAFE_NAME, NAME_PATTERN, CANDIDATE_FLOOR, REFERENCED_FLOOR, REQUIRED_REFS,
-  parseReferencedArms, registryFindings, registryCensusProblems, REGISTRY_FLOOR, BARRIER_TRIGGER, APP_LINK_BRANCH,
+  parseReferencedArms, registryFindings, registryCensusProblems, REGISTRY_FLOOR, BARRIER_TRIGGER, APP_LINK_BRANCH, APP_LINK_UNION,
 } from '../lib/orphan-photo-ref-invariant.mjs'
 
 const p = (rel: string) => fileURLToPath(new URL(rel, import.meta.url))
@@ -34,7 +34,7 @@ describe('parseReferencedPairs', () => {
     expect(has('inspection_answers', 'photo_url')).toBe(true)
     expect(has('dar_entries', 'photo_urls')).toBe(true)
   })
-  it('reads the first arm (SELECT ... AS path FROM), the padded arms and every unnest arm', () => {
+  it('reads the first arm (SELECT <col> AS ref FROM), the later scalar arms and every unnest arm', () => {
     expect(has('guard_soundoffs', 'photo_url')).toBe(true)
     expect(has('guard_movement_reports', 'ml_birth_cert_url')).toBe(true)
     expect(has('guard_movement_reports', 'scr_called_attachment_url')).toBe(true)
@@ -53,9 +53,11 @@ describe('parseReferencedPairs', () => {
           '^x',  ''  )   AS   path
         FROM    public.t1  WHERE a_url IS NOT NULL
       UNION SELECT regexp_replace(b_url, '^x')  FROM public.t2
+      UNION ALL SELECT   d_url   AS
+        ref FROM    public.t4  WHERE d_url IS NOT NULL
       UNION SELECT regexp_replace(u, '^x', '') FROM (SELECT   unnest( c_urls )   AS   u
         FROM   public.t3 WHERE c_urls IS NOT NULL) t WHERE u IS NOT NULL`
-    expect(parseReferencedPairs(body)).toEqual(cols('t1.a_url', 't2.b_url', 't3.c_urls'))
+    expect(parseReferencedPairs(body)).toEqual(cols('t1.a_url', 't2.b_url', 't4.d_url', 't3.c_urls'))
   })
   it('a pattern containing a doubled quote does not end the string early', () => {
     expect(parseReferencedPairs(`SELECT regexp_replace(a_url, 'it''s ''x''', '') FROM public.t1`)).toEqual(cols('t1.a_url'))
@@ -136,10 +138,12 @@ describe('compareInventory', () => {
 
 describe('censusProblems', () => {
   it('the newest body reads the app link form; a restatement that drops it is reported', () => {
-    expect(FN_DEF).toContain(APP_LINK_BRANCH)
-    const without = FN_DEF.split(APP_LINK_BRANCH).join('FROM referenced_raw WHERE false')
     const candidates = Array.from({ length: CANDIDATE_FLOOR }, (_, i) => ({ table: 't', column: `photo_${i}` }))
-    expect(censusProblems(candidates, parseReferencedPairs(without), without)).toEqual([expect.stringContaining('/media/photos/')])
+    for (const piece of [APP_LINK_BRANCH, APP_LINK_UNION]) {
+      expect(FN_DEF).toContain(piece)
+      const without = FN_DEF.split(piece).join('')
+      expect(censusProblems(candidates, parseReferencedPairs(without), without)).toEqual([expect.stringContaining('/media/photos/')])
+    }
   })
   const manyCands = cols(...Array.from({ length: CANDIDATE_FLOOR }, (_, i) => `t${i}.photo_url`))
   const manyRefs = [...cols(...Array.from({ length: REFERENCED_FLOOR }, (_, i) => `r${i}.photo_url`)), ...REQUIRED_REFS.map(([table, column]) => ({ table, column }))]

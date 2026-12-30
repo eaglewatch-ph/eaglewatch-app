@@ -21,9 +21,11 @@ export const REFERENCED_FLOOR = 40
 // whose omission deleted four arrival photos on 2026-10-09.
 export const REQUIRED_REFS = [['guard_soundoffs', 'photo_url'], ['deployment_soundoffs', 'photo_url']]
 export const FUNCTION_SIGNATURE = 'public.get_orphan_storage_paths(integer)'
-// 20270314100000: a stored reference may also be the app link /media/photos/<key>. The arms keep their one public-URL pattern; the function
-// unions the app-link paths on top (that union reads no table, so it is not an arm). A restatement that loses it lists photos in use as orphans.
-export const APP_LINK_BRANCH = "FROM referenced_raw WHERE path ~ '^(https?://[^/]+)?/media/photos/'"
+// 20270314100000: a stored reference may also be the app link /media/photos/<key>. The arms do not take that prefix off; the function adds the
+// app-link paths on top (that union reads no table, so it is not an arm). A restatement that loses it lists photos in use as orphans.
+// Since 20270320100100 it is two pieces of text: the strip of the prefix with its row filter, and the union of what was stripped.
+export const APP_LINK_BRANCH = "regexp_replace(path, '^(https?://[^/]+)?/media/photos/', '') AS bare FROM paths WHERE strpos(path, '/media/photos/') > 0"
+export const APP_LINK_UNION = 'UNION ALL SELECT bare FROM odd'
 // 20261019121900 (part R of #1533, the storage retirement protocol): storage_reference_arms() is THE registry of every column that
 // can hold a storage reference, and every registry table carries one BEFORE INSERT OR UPDATE OF <its columns> row trigger that
 // refuses (or, on sound-offs, degrades) a NEW reference to a retired object. The registry must equal the arms of
@@ -94,13 +96,15 @@ SELECT 'encoded-object', 'objects', e.n::text,
  ORDER BY 1, 2, 3`
 }
 
-// An arm reads one column one of two ways:
-//   regexp_replace(<col>, '<pattern>', '<repl>') [AS path] FROM public.<table>
-//   (SELECT unnest(<col>) AS u FROM public.<table> ...)
+// An arm reads one column one of three ways:
+//   SELECT <col> AS ref FROM public.<table>                                      (20270320100100 and later)
+//   regexp_replace(<col>, '<pattern>', '<repl>') [AS path] FROM public.<table>   (earlier bodies)
+//   SELECT unnest(<col>) AS <alias> FROM public.<table>                          (arrays, both)
 // Alignment padding and the optional AS alias are tolerated. The outer `regexp_replace(u, ...) FROM (SELECT unnest ...` of
 // an array arm is followed by `(`, not `public.`, so it cannot match as the scalar shape and is read through its unnest.
 const QUOTED = `'(?:[^']|'')*'`
 const SCALAR_ARM = new RegExp(`regexp_replace\\(\\s*([a-z_][a-z0-9_]*)\\s*,\\s*${QUOTED}\\s*(?:,\\s*${QUOTED}\\s*)?\\)\\s*(?:AS\\s+[a-z_][a-z0-9_]*\\s+)?FROM\\s+public\\.([a-z_][a-z0-9_]*)`, 'gi')
+const RAW_SCALAR_ARM = /\bSELECT\s+([a-z_][a-z0-9_]*)\s+AS\s+ref\s+FROM\s+public\.([a-z_][a-z0-9_]*)/gi
 const ARRAY_ARM = /unnest\(\s*([a-z_][a-z0-9_]*)\s*\)\s+AS\s+[a-z_][a-z0-9_]*\s+FROM\s+public\.([a-z_][a-z0-9_]*)/gi
 const ANY_ARM = /\bFROM\s+public\.[a-z_][a-z0-9_]*/gi
 
@@ -109,6 +113,7 @@ export function parseReferencedPairs(fnDef) {
   const seen = new Map()
   const add = (table, column) => { const k = key(table.toLowerCase(), column.toLowerCase()); if (!seen.has(k)) seen.set(k, split(k)) }
   for (const m of fnDef.matchAll(SCALAR_ARM)) add(m[2], m[1])
+  for (const m of fnDef.matchAll(RAW_SCALAR_ARM)) add(m[2], m[1])
   for (const m of fnDef.matchAll(ARRAY_ARM)) add(m[2], m[1])
   return [...seen.values()]
 }
@@ -117,7 +122,7 @@ export function parseReferencedPairs(fnDef) {
 export function countArms(fnDef) {
   return {
     seen: [...fnDef.matchAll(ANY_ARM)].length,
-    parsed: [...fnDef.matchAll(SCALAR_ARM)].length + [...fnDef.matchAll(ARRAY_ARM)].length,
+    parsed: [SCALAR_ARM, RAW_SCALAR_ARM, ARRAY_ARM].reduce((n, arm) => n + [...fnDef.matchAll(arm)].length, 0),
   }
 }
 
@@ -187,7 +192,7 @@ export function censusProblems(candidates, referenced, fnDef) {
   if (fnDef !== undefined) {
     const { seen, parsed } = countArms(fnDef)
     if (seen > parsed) out.push(`census: the function body has ${seen} "FROM public.<table>" arms but only ${parsed} were understood — a new arm has a shape parseReferencedPairs does not read (scripts/lib/orphan-photo-ref-invariant.mjs)`)
-    if (!fnDef.includes(APP_LINK_BRANCH)) out.push('census: get_orphan_storage_paths does not read the /media/photos/ app link form — a photo named only that way would be listed as an orphan')
+    if (!fnDef.includes(APP_LINK_BRANCH) || !fnDef.includes(APP_LINK_UNION)) out.push('census: get_orphan_storage_paths does not read the /media/photos/ app link form — a photo named only that way would be listed as an orphan')
   }
   return out
 }
@@ -196,6 +201,7 @@ export function censusProblems(candidates, referenced, fnDef) {
 export function parseReferencedArms(fnDef) {
   const seen = new Map()
   for (const m of fnDef.matchAll(SCALAR_ARM)) seen.set(key(m[2].toLowerCase(), m[1].toLowerCase()), 'scalar')
+  for (const m of fnDef.matchAll(RAW_SCALAR_ARM)) seen.set(key(m[2].toLowerCase(), m[1].toLowerCase()), 'scalar')
   for (const m of fnDef.matchAll(ARRAY_ARM)) seen.set(key(m[2].toLowerCase(), m[1].toLowerCase()), 'array')
   return [...seen].map(([k, kind]) => ({ ...split(k), kind }))
 }

@@ -132,7 +132,7 @@ export function RetroEnforcementSettingsCard({
       )}
 
       {/* Mode */}
-      <fieldset disabled={isSaving} className="m-0 min-w-0 border-0 p-0">
+      <fieldset disabled={isSaving} className="min-w-0 border-0 p-0">
         <SegmentedToggle label="Re-certification enforcement mode" options={MODES} value={current} onChange={onSelect} />
       </fieldset>
       <p className="text-xs text-muted-foreground">{MODES.find((m) => m.value === current)?.hint}</p>

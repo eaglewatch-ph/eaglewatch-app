@@ -113,7 +113,7 @@ export function CurriculumAssignmentPanel({ curriculumId, view, clients, shownTo
 
       <div className="space-y-2">
         {view.positions.map((p) => (
-          <div key={`p-${p.position}`} className="flex flex-wrap items-center gap-2 rounded-md border bg-muted px-2.5 py-1.5 text-xs">
+          <div key={`p-${p.position}`} className="flex items-center gap-2 rounded-md border bg-muted px-2.5 py-1.5 text-xs">
             <span className="min-w-0 break-words">
               Position: {p.position} ({POSITION_SHORT[p.position as keyof typeof POSITION_SHORT] ?? p.position})
               <span className="text-muted-foreground"> — reaches {p.count} {p.count === 1 ? 'person' : 'people'}</span>
@@ -255,7 +255,7 @@ function TargetRow({ curriculumId, target, kind, modules, pending, commit, onRem
   const ids = targetIds(kind, target.id)
   return (
     <div className="rounded-md border bg-muted px-2.5 py-1.5">
-      <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
+      <div className="flex items-center gap-2 text-xs font-medium">
         <span className="min-w-0 break-words">{kind === 'client' ? `Client: ${target.name}` : target.name}</span>
         <Button type="button" variant="ghost" size="icon" aria-label={`Remove ${target.name}`} disabled={pending} onClick={onRemove}
           className={cn('size-7', TAP_ICON_MD)}><X aria-hidden="true" className="size-3.5" /></Button>

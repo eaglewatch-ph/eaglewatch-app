@@ -1594,7 +1594,7 @@
       "roles": [
         "authenticated"
       ],
-      "using": "(( SELECT is_active_user() AS is_active_user) AND true)",
+      "using": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT is_admin_tier() AS is_admin_tier) OR is_my_employee(employee_id)))",
       "check": null
     },
     {
@@ -2374,7 +2374,7 @@
       "roles": [
         "authenticated"
       ],
-      "using": "(( SELECT is_active_user() AS is_active_user) AND true)",
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier))",
       "check": null
     },
     {
@@ -4690,7 +4690,7 @@
       "roles": [
         "authenticated"
       ],
-      "using": "(( SELECT is_active_user() AS is_active_user) AND true)",
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier))",
       "check": null
     },
     {
@@ -5722,7 +5722,7 @@
       "roles": [
         "authenticated"
       ],
-      "using": "(( SELECT is_active_user() AS is_active_user) AND true)",
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier))",
       "check": null
     },
     {

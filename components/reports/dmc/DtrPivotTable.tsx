@@ -40,6 +40,8 @@ import SupervisorDmcLegend from './SupervisorDmcLegend'
 import { formatTotal } from '@/lib/dmc/supervisor-view'
 import FilledShiftRow from './FilledShiftRow'
 import DmcSiteChip from './DmcSiteChip'
+import { ConfirmCleanDayButton, ConfirmCleanDialog, ConfirmCleanSiteButton, type CleanRequest } from './ConfirmClean'
+import { siteCleanEntries } from '@/lib/dmc/clean-cell'
 
 type PayrollPeriod = { id: string; start: string; end: string }
 
@@ -149,6 +151,10 @@ interface Props {
    * legend behind a button, and totals per day in the Grand Total row.
    */
   supervisorView?: boolean
+  /** Supervisors portal only: today (PHT) as the server saw it. With `supervisorView`, turns on the "Confirm N clean" buttons. */
+  today?: string
+  /** Supervisors portal only: the DAR comparison could not be read, so no entry can be called clean. */
+  darCompareFailed?: boolean
 }
 
 const STATUS_CHIPS: { id: string; label: string }[] = [
@@ -330,6 +336,8 @@ export default function DtrPivotTable({
   dtrCompliance = false,
   splitByShift = false,
   supervisorView = false,
+  today,
+  darCompareFailed = false,
 }: Props) {
   // Non-admins lose write access on closed periods; admins keep access but
   // see a warning chip so they know they're acting on a billed period.
@@ -387,6 +395,17 @@ export default function DtrPivotTable({
     darOwned?: boolean
   } | null>(null)
   const [conflictTarget, setConflictTarget] = useState<DarConflictTarget | null>(null)
+  // Stays set after close so the dialog's text never blanks mid-animation.
+  const [cleanRequest, setCleanRequest] = useState<CleanRequest | null>(null)
+  // Counted over ALL of a site's guards, never the ones the search or filter kept, and only for sites the viewer may edit.
+  const cleanBySite = useMemo(() => {
+    const bySite = new Map<string, ReturnType<typeof siteCleanEntries>>()
+    if (!supervisorView || !today || writesLocked || darCompareFailed) return bySite
+    for (const b of detachmentBlocks) {
+      if (rosterEditable.has(b.detachmentId)) bySite.set(b.detachmentId, siteCleanEntries(b.guards, dates, today, (id) => isOwnDtrCell(viewer, id)))
+    }
+    return bySite
+  }, [supervisorView, today, writesLocked, darCompareFailed, detachmentBlocks, rosterEditable, dates, viewer])
   const [addGuardFor, setAddGuardFor] = useState<
     | { detachmentId: string; detachmentName: string; clientGuardPool: DmcPoolGuard[]; existingGuardIds: string[] }
     | null
@@ -1282,9 +1301,9 @@ export default function DtrPivotTable({
               {visibleScope.unconfirmed > 0 && (
                 <span
                   className="text-xs text-gray-600 bg-gray-100 px-3 py-1.5 rounded-lg"
-                  title="Confirmation is per cell — open each cell and click Confirm."
+                  title={supervisorView ? 'Use "Confirm clean" on a site or a day, or open a cell and click Confirm.' : 'Confirmation is per cell — open each cell and click Confirm.'}
                 >
-                  {visibleScope.unconfirmed} unconfirmed (per-cell only)
+                  {visibleScope.unconfirmed} unconfirmed{supervisorView ? '' : ' (per-cell only)'}
                 </span>
               )}
             </div>
@@ -1450,6 +1469,7 @@ export default function DtrPivotTable({
                         }
                       }
                       const allConfirmed = branchTotal > 0 && branchConfirmed === branchTotal
+                      const siteClean = cleanBySite.get(block.detachmentId)
                       const chipClass = branchTotal === 0
                         ? 'bg-slate-200 text-slate-500'
                         : allConfirmed
@@ -1495,6 +1515,12 @@ export default function DtrPivotTable({
                               // The site's own status and controls, on their own wrapping line.
                               <span className="mt-1 flex flex-wrap items-center gap-2 font-normal empty:hidden">
                                 <DmcSiteChip status={block.dmcStatus} />
+                                {siteClean && siteClean.clean.length > 0 && (
+                                  <ConfirmCleanSiteButton
+                                    count={siteClean.clean.length}
+                                    onClick={() => setCleanRequest({ open: true, site: block.detachmentName, when: fmtPeriod(periodStart, periodEnd), entries: siteClean.clean, others: siteClean.otherDates.length })}
+                                  />
+                                )}
                               </span>
                             )}
                             {dmcPrintUrl && (
@@ -1509,9 +1535,19 @@ export default function DtrPivotTable({
                               </a>
                             )}
                           </td>
-                          {dates.map((d) => (
-                            <td key={d} className="bg-slate-100" />
-                          ))}
+                          {dates.map((d) => {
+                            const clean = siteClean?.clean.filter((e) => e.date === d) ?? []
+                            if (clean.length === 0) return <td key={d} className="bg-slate-100" />
+                            return (
+                              <td key={d} className="bg-slate-100 text-center">
+                                <ConfirmCleanDayButton
+                                  date={d}
+                                  count={clean.length}
+                                  onClick={() => setCleanRequest({ open: true, site: block.detachmentName, when: formatShortDatePHT(d), entries: clean, others: siteClean!.otherDates.filter((x) => x === d).length })}
+                                />
+                              </td>
+                            )
+                          })}
                           <td className="px-3 py-2 text-right font-semibold text-slate-800 tabular-nums">
                             {total(Math.round(block.totalHours * 100) / 100)}
                           </td>
@@ -1597,6 +1633,9 @@ export default function DtrPivotTable({
         </div>
 
       </div>
+      {supervisorView && (
+        <ConfirmCleanDialog request={cleanRequest} path={revalidatePath} onClose={() => setCleanRequest((r) => r && { ...r, open: false })} />
+      )}
     </div>
   )
 }

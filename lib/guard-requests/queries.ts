@@ -2,22 +2,18 @@
 //
 // Server-side reads for the Guard Requests feature. These are NOT server
 // actions (no `'use server'`) — they're plain async functions called from
-// async server components (e.g. the supervisors-portal Dashboard's to-do list,
-// the Movements & Requests tab's records reader).
+// async server components (e.g. the Movements & Requests tab's records reader,
+// the admin Guard Requests page).
 //
 // Notes on deviations from the plan code (lines 2013-2076):
 //   - getLatestStatusChange uses `.maybeSingle()` instead of `.single()`.
 //     A freshly-created request always has a seeded audit row, but defensive
 //     handling avoids the PGRST116 "no rows" error if the audit row hasn't
 //     committed yet under a race.
-//   - PostgREST embed syntax: the `!subject_guard_id` / `!detachment_id`
-//     hint names the FK column so the join is unambiguous (the table has
-//     multiple FKs that could resolve to employees/detachments).
 
 import { createClient } from '@/lib/supabase/server'
 import { selectInChunks } from '@/lib/supabase/chunked-in'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
-import { loadEmployeePii } from '@/lib/employees/pii-lookup'
 import type { CoguardVote } from './types'
 
 export type CoguardVoteCounts = {
@@ -25,48 +21,6 @@ export type CoguardVoteCounts = {
   disagree: number
   no_response: number
   total: number
-}
-
-export async function getRequestsForSupervisor(
-  detachmentIds: string[],
-  options: { sinceDays?: number } = {}
-) {
-  const supabase = await createClient()
-  const since = new Date()
-  since.setDate(since.getDate() - (options.sinceDays ?? 30))
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data, error } = await (supabase as any)
-    .from('guard_requests')
-    .select(`
-      *,
-      employees!subject_guard_id ( id, full_name, guard_code ),
-      detachments!detachment_id  ( name, area )
-    `)
-    // wide-scope-ok: the requesting supervisor's detachments, max 26
-    .in('detachment_id', detachmentIds)
-    .gte('created_at', since.toISOString())
-    .order('start_date', { ascending: true })
-    .limit(200)
-  if (error) throw new Error(error.message)
-  const rows = data ?? []
-
-  // contact_number is closed to `authenticated` by the employees column
-  // grant. `guard_requests` is supervisor-row-scoped via `detachmentIds`
-  // above, so that query must stay on the session client — read the phone
-  // number separately with the service-role client and splice it back in.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const guardIds = rows.map((r: any) => r.employees?.id as string | null | undefined)
-  const piiByGuard = await loadEmployeePii(
-    guardIds,
-    ['contact_number'],
-    'requireSupervisorOrAdminPage() in supervisors-portal/layout.tsx (Dashboard to-do list)',
-  )
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  for (const r of rows as any[]) {
-    if (r.employees) r.employees.contact_number = piiByGuard.get(r.employees.id)?.contact_number ?? null
-  }
-  return rows
 }
 
 export async function getCoguardVoteSummary(requestId: string): Promise<CoguardVoteCounts> {

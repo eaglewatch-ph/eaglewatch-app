@@ -19,6 +19,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { Button } from '@/components/ui/button'
 import { getRoleLabel, isAdminRole } from '@/lib/roles'
 import { operationalRolesLabel } from '@/lib/employees/link-outcome'
 import type { UserRole } from '@/types/auth'
@@ -35,11 +36,25 @@ const DETAILS_CHANGED = 'This person just updated their details — reload the p
 const EMPLOYEE_CHANGED = 'The employee for this code changed — close and confirm again.'
 // Long enough to read the result and reach for the next step (same length as the other toasts that carry an action).
 const NEXT_STEP_TOAST_MS = 10_000
+// How long a queue's next person is on screen before their buttons answer: a link and preview can both return between the two taps of a double tap.
+const QUEUE_SETTLE_MS = 500
 const ADMIN_CLASSIFICATIONS_HREF = '/dashboard/admin/settings/admin-classifications'
 
 /** The employee profile page, shared by every link to it from the Manage Users screens. */
 export function employeeProfileHref(employeeId: string): string {
   return `/dashboard/admin/human-resources/employees/${employeeId}`
+}
+
+/** Set by "Link one by one": the dialog shows one account of a fixed list and the list's owner moves it on. Closing (`onOpenChange`) is Stop. */
+export type LinkQueueControls = {
+  position: number
+  total: number
+  /** This account is linked: its row leaves and it is counted once. */
+  onLinked: (accountId: string) => void
+  /** The page needs a repaint when the queue ends (a link that may have landed, or a refresh already owed). */
+  onOwed: () => void
+  onNext: () => void
+  onSkip: () => void
 }
 
 interface LinkAccountConfirmDialogProps {
@@ -69,6 +84,7 @@ interface LinkAccountConfirmDialogProps {
   isSuperAdmin?: boolean
   /** False on the employee's own profile, where "Open employee" would point at the page already open. Default true. */
   showOpenEmployee?: boolean
+  queue?: LinkQueueControls
 }
 
 // One confirmation for every "link this account to the employee behind this
@@ -81,11 +97,19 @@ export default function LinkAccountConfirmDialog(props: LinkAccountConfirmDialog
   const [busy, setBusy] = useState(false)
   // Owned here, not in the body: the body unmounts the moment the dialog closes, and a refresh that outlives its hook instance is dropped.
   const safeRefresh = useSafeRefresh()
+  // Also owned here, as the body restarts with each account. The account the dialog opened on counts as settled.
+  const [settledUserId, setSettledUserId] = useState(props.userId)
+  const settling = !!props.queue && settledUserId !== props.userId
+  useEffect(() => {
+    const timer = setTimeout(() => setSettledUserId(props.userId), QUEUE_SETTLE_MS)
+    return () => clearTimeout(timer)
+  }, [props.userId])
   return (
     <AlertDialog open={open} onOpenChange={(o) => { if (!busy) onOpenChange(o) }}>
       <AlertDialogContent>
-        {/* Mounted only while open, so every opening starts at "loading" and fetches a fresh preview. */}
-        <DialogBody {...props} busy={busy} setBusy={setBusy} safeRefresh={safeRefresh} />
+        {/* Mounted only while open, so every opening starts at "loading" and fetches a fresh preview. Keyed by account: in a queue
+            nothing (preview, contact tick, error, a late answer) carries over from one person to the next. */}
+        <DialogBody key={props.userId} {...props} busy={busy} setBusy={setBusy} safeRefresh={safeRefresh} settling={settling} />
       </AlertDialogContent>
     </AlertDialog>
   )
@@ -101,20 +125,26 @@ function labels(roles: readonly UserRole[]): string {
 }
 
 function DialogBody({
-  userId, email, code, claimedCode, expectedEmployeeId, matchedByName, bindPreviewToEmployee, submittedAt, warning, onError, onLinked, isSuperAdmin = false, showOpenEmployee = true, onOpenChange, busy, setBusy, safeRefresh,
-}: LinkAccountConfirmDialogProps & { busy: boolean; setBusy: (b: boolean) => void; safeRefresh: () => Promise<SafeRefreshResult> }) {
+  userId, email, code, claimedCode, expectedEmployeeId, matchedByName, bindPreviewToEmployee, submittedAt, warning, onError, onLinked, isSuperAdmin = false, showOpenEmployee = true, queue, onOpenChange, busy, setBusy, safeRefresh, settling,
+}: LinkAccountConfirmDialogProps & { busy: boolean; setBusy: (b: boolean) => void; safeRefresh: () => Promise<SafeRefreshResult>; settling: boolean }) {
   const [isPending, startTransition] = useTransition()
   const [preview, setPreview] = useState<PreviewState>({ status: 'loading' })
   // "Update contact number": pre-ticked whenever the preview offers it (the dialog body remounts on every opening).
   const [updateContact, setUpdateContact] = useState(true)
   const router = useRouter()
   const linkedRows = useLinkedRows()
+  const queueMode = !!queue
+  // Bumped to read the preview again; `notice` is what stays on screen while it does (a link whose answer never arrived).
+  const [attempt, setAttempt] = useState(0)
+  const [notice, setNotice] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
     const boundTo = bindPreviewToEmployee ? expectedEmployeeId : undefined
     // The fourth argument is sent only for a name-matched suggestion.
-    const request = matchedByName ? previewLinkByGuardCode(userId, code, boundTo, true) : previewLinkByGuardCode(userId, code, boundTo)
+    const request = queueMode
+      ? previewLinkByGuardCode(userId, code, boundTo, false, true)
+      : matchedByName ? previewLinkByGuardCode(userId, code, boundTo, true) : previewLinkByGuardCode(userId, code, boundTo)
     request.then((res) => {
       if (cancelled) return
       if ('error' in res) { setPreview({ status: 'error', text: res.error }); return }
@@ -129,7 +159,17 @@ function DialogBody({
       setPreview({ status: 'error', text: actionFailureText(e, loadFailedText('the link preview')) })
     })
     return () => { cancelled = true }
-  }, [userId, code, expectedEmployeeId, bindPreviewToEmployee, matchedByName])
+  }, [userId, code, expectedEmployeeId, bindPreviewToEmployee, matchedByName, queueMode, attempt])
+
+  // In a queue "already linked" is as good as done: the row leaves and the admin goes on.
+  const alreadyLinked = queueMode && preview.status === 'ready' && preview.data.outcome.kind === 'already_linked'
+  const onQueueLinked = queue?.onLinked
+  useEffect(() => { if (alreadyLinked) onQueueLinked?.(userId) }, [alreadyLinked, onQueueLinked, userId])
+
+  function recheck() {
+    setPreview({ status: 'loading' })
+    setAttempt((n) => n + 1)
+  }
 
   function report(message: string) {
     if (onError) { onError(message); onOpenChange(false) } else toast.error(message)
@@ -142,10 +182,20 @@ function DialogBody({
     setBusy(true)
     startTransition(async () => {
       try {
-        const res = matchedByName
+        const res = queueMode
+          ? await linkEmployeeByGuardCode(userId, code, employeeId, outcome, reviewed, false, true)
+          : matchedByName
           ? await linkEmployeeByGuardCode(userId, code, employeeId, outcome, reviewed, true)
           : await linkEmployeeByGuardCode(userId, code, employeeId, outcome, reviewed)
         const owed = noteServerReached() // the server answered: drop a stale connection toast (h34)
+        if (queue) {
+          // No toast and no repaint per person: the queue does both once, at its end. A refusal stays on this person.
+          if (owed) queue.onOwed()
+          if ('error' in res) { setNotice(null); setPreview({ status: 'error', text: res.error }); return }
+          queue.onLinked(userId)
+          queue.onNext()
+          return
+        }
         if ('error' in res) {
           report(res.error)
           if (owed) await safeRefresh() // a returned error revalidated nothing: run the owed recovery refresh
@@ -169,7 +219,16 @@ function DialogBody({
         if (isNextRedirect(e)) return
         addBreadcrumbLazy('action.rejected', 'admin-users:link-employee')
         // The link may have landed with only the response lost: fixed sentence, one probed repaint inside the transition.
-        report(actionFailureText(e, maybeDoneText('Link', 'linked')))
+        const text = actionFailureText(e, maybeDoneText('Link', 'linked'))
+        if (queue) {
+          // Stay on this person. Nothing can be confirmed again until a fresh preview answers ("already linked" if it did land).
+          if (isSignedOutRejection(e)) { setPreview({ status: 'error', text }); return }
+          queue.onOwed()
+          setNotice(text)
+          recheck()
+          return
+        }
+        report(text)
         if (!isSignedOutRejection(e)) await safeRefresh()
       } finally {
         setBusy(false)
@@ -178,7 +237,9 @@ function DialogBody({
   }
 
   const ready = preview.status === 'ready' ? preview.data : null
-  const linkable = ready && ready.outcome.kind === 'link'
+  // A queue shows the mismatch before anything can be tapped: that person is left for an individual look.
+  const stale = queueMode && ready?.outcome.kind === 'link' && (ready.submittedAt ?? null) !== submittedAt
+  const linkable = ready && !stale && ready.outcome.kind === 'link'
     ? {
         employeeId: ready.employee.id,
         confirmation: {
@@ -198,34 +259,57 @@ function DialogBody({
   return (
     <>
       <AlertDialogHeader>
-        <AlertDialogTitle>Link this account?</AlertDialogTitle>
+        <AlertDialogTitle>
+          Link this account?
+          {queue ? <span className="ml-2 text-sm font-normal text-muted-foreground">{queue.position} of {queue.total}</span> : null}
+        </AlertDialogTitle>
         <AlertDialogDescription>
           Confirm the identity below, and what the account will be able to do, before linking.
         </AlertDialogDescription>
       </AlertDialogHeader>
 
+      {notice ? <p className="text-sm text-danger-fg" role="alert">{notice}</p> : null}
+
+      {/* A refusal or changed details replace the preview, and "3 of 12" does not say whose account to look up in the list. */}
+      {queue && (preview.status === 'error' || stale) ? (
+        <p className="text-xs text-muted-foreground">
+          <span className="break-all">{email ?? '—'}</span> · claimed code <span className="font-mono">{code}</span>
+        </p>
+      ) : null}
+
       {preview.status === 'loading' ? (
         <p className="text-sm text-gray-500" role="status">Checking what this link will do…</p>
       ) : preview.status === 'error' ? (
         <p className="text-sm text-red-700" role="alert">{preview.text}</p>
+      ) : stale ? (
+        <p className="text-sm text-danger-fg" role="alert">{DETAILS_CHANGED}</p>
       ) : (
         <PreviewDetails
           email={email} code={code} claimedCode={claimedCode} matchedByName={matchedByName} data={preview.data} warning={warning}
-          updateContact={updateContact} onUpdateContact={setUpdateContact} disabled={isPending || busy}
+          updateContact={updateContact} onUpdateContact={setUpdateContact} disabled={isPending || busy} newTab={queueMode}
         />
       )}
 
       <AlertDialogFooter>
-        <AlertDialogCancel className={TAP_MD} disabled={isPending}>
-          {canLink ? 'Cancel' : 'Close'}
+        <AlertDialogCancel className={TAP_MD} disabled={isPending || busy}>
+          {queue ? 'Stop' : canLink ? 'Cancel' : 'Close'}
         </AlertDialogCancel>
-        {linkable ? (
+        {queue && !alreadyLinked ? (
+          // Off until this person is on screen: the second tap of a double tap must not skip someone nobody saw.
+          <Button type="button" variant="outline" className={TAP_MD} disabled={preview.status === 'loading' || isPending || busy || settling} onClick={queue.onSkip}>Skip</Button>
+        ) : null}
+        {queue && alreadyLinked ? (
+          <Button type="button" className={TAP_MD} disabled={settling} onClick={queue.onNext}>{queue.position === queue.total ? 'Finish' : 'Next'}</Button>
+        ) : queue && preview.status === 'error' ? (
+          <Button type="button" className={TAP_MD} disabled={settling} onClick={recheck}>Check again</Button>
+        ) : linkable || (queue && preview.status === 'loading') ? (
+          // A queue keeps the button in place, off until THIS person's preview has answered.
           <AlertDialogAction
             className={TAP_MD}
-            disabled={isPending || busy}
-            onClick={(e) => { e.preventDefault(); handleConfirm(linkable.employeeId, linkable.confirmation) }}
+            disabled={!linkable || isPending || busy || settling}
+            onClick={(e) => { e.preventDefault(); if (linkable) handleConfirm(linkable.employeeId, linkable.confirmation) }}
           >
-            {isPending ? 'Linking…' : 'Link account'}
+            {isPending ? 'Linking…' : !queue ? 'Link account' : queue.position === queue.total ? 'Link and finish' : 'Link and next'}
           </AlertDialogAction>
         ) : null}
       </AlertDialogFooter>
@@ -275,9 +359,11 @@ function ExistingLogins({ logins }: { logins: NonNullable<LinkPreview['details']
   )
 }
 
-function PreviewDetails({ email, code, claimedCode, matchedByName, data, warning, updateContact, onUpdateContact, disabled }: {
+function PreviewDetails({ email, code, claimedCode, matchedByName, data, warning, updateContact, onUpdateContact, disabled, newTab }: {
   email: string | null; code: string; claimedCode?: string | null; matchedByName?: boolean; data: LinkPreview; warning?: string
   updateContact: boolean; onUpdateContact: (v: boolean) => void; disabled: boolean
+  /** In a queue a profile link must not leave the page. */
+  newTab: boolean
 }) {
   const claim = (claimedCode ?? '').trim()
   const isClaim = claim !== '' && claim.toLowerCase() === code.toLowerCase()
@@ -286,8 +372,9 @@ function PreviewDetails({ email, code, claimedCode, matchedByName, data, warning
   const { employee, selfReportedName, accountName, outcome, details, today } = data
   const name = employee.full_name ?? '(unnamed)'
   const profileHref = employeeProfileHref(employee.id)
+  const target = newTab ? { target: '_blank', rel: 'noopener' } : {}
   const profileLink = (
-    <Link href={profileHref} className={cn(TAP_MD, 'inline-flex items-center font-medium text-blue-700 hover:underline')}>{name}</Link>
+    <Link href={profileHref} {...target} className={cn(TAP_MD, 'inline-flex items-center font-medium text-blue-700 hover:underline')}>{name}</Link>
   )
 
   if (outcome.kind === 'already_linked') {
@@ -408,7 +495,7 @@ function PreviewDetails({ email, code, claimedCode, matchedByName, data, warning
       <p className="text-xs text-muted-foreground">
         Need a different role? Use <span className="font-medium">Change role</span> on the{' '}
         {/* tap-ok: inline link inside a sentence; the same destination is the full-size name link in the table above */}
-        <Link href={profileHref} className="text-blue-700 hover:underline">employee profile</Link> first.
+        <Link href={profileHref} {...target} className="text-blue-700 hover:underline">employee profile</Link> first.
       </p>
 
       <p className="rounded-md border bg-muted px-3 py-2 text-xs text-muted-foreground">

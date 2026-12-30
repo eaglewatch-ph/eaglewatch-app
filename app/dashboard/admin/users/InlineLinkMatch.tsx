@@ -21,6 +21,8 @@ export type LinkMatch = {
   /** The employee's own code (the typed one may differ in case). */
   guard_code?: string | null
   contact_number?: string | null
+  /** Another employee has this guard code too: the page shows one of them, and "Link one by one" leaves the account out. */
+  code_shared?: boolean
   /** Distinct logins already attached to this employee (employees.user_id + linked_user_ids). */
   linked_login_count?: number
   /** Office-staff hint only: how many OTHER employees have a similar name (same first given name, matching surname). */

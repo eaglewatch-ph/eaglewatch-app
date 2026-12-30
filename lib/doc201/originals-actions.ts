@@ -6,6 +6,7 @@
 // compare-and-swap and date checks all apply.
 
 import * as Sentry from '@sentry/nextjs'
+import { revalidatePath } from 'next/cache'
 import { requireDocumentEdit } from '@/lib/admin-rbac/document-edit'
 import { requireAdminSectionEdit } from '@/lib/admin-rbac/require'
 import { gate, rateLimitError } from '@/lib/rate-limit/wrap'
@@ -188,5 +189,7 @@ export async function finishOriginalsImport(input: { importId: string }): Promis
   if (!gateRes.ok) return { error: gateRes.error }
   if (!isUuid(input?.importId)) return { error: 'The upload is not valid — upload the sheet again.' }
   revalidateDoc201CopyPagesBulk()
+  // The card's own page too: its "Last upload" line, in the same repaint.
+  revalidatePath('/dashboard/admin/deployment/expiring-files/import')
   return { ok: true, data: null }
 }

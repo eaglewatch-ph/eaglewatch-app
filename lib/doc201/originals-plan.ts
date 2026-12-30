@@ -75,6 +75,11 @@ export interface OriginalsSkipped {
   /** Code and name as the sheet has them: what HR would look for. */
   guardCode: string
   name: string
+  /** The app's guard under that code (also for a row the sheet marks as left); null when none, or more than one. */
+  employeeId: string | null
+  appName: string | null
+  /** The row of the sheet. */
+  rowNo: number
   sheetExpiry: string | null
   appExpiry: string | null
   passed: string | null
@@ -166,11 +171,13 @@ export function planOriginals(input: {
   const skipped: OriginalsSkipped[] = []
 
   function judge(row: OriginalsRow, doc: OriginalsDoc) {
-    const guard = row.active ? findGuard(row.guardCode) : null
+    const matched = findGuard(row.guardCode)
+    const guard = row.active ? matched : null
     const record = guard ? records.get(`${guard.id}|${doc.key}`) : undefined
     const skip = (reason: OriginalsSkipReason) => {
       skipped.push({
         reason, docKey: doc.key, guardCode: row.guardCode, name: row.name,
+        employeeId: matched?.id ?? null, appName: matched?.fullName ?? null, rowNo: row.rowNo,
         sheetExpiry: doc.expiry, appExpiry: record?.expiryDate ?? null, passed: doc.passed,
       })
     }

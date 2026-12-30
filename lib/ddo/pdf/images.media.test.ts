@@ -29,3 +29,21 @@ describe("ddoImageDataUrl on the app's own photo link", () => {
     expect(fetched).toHaveBeenCalledWith('https://signed.example.test/a.jpg', expect.anything())
   })
 })
+
+describe('ddoImageDataUrl on a stored public link', () => {
+  // Failure caught: a row still holding the public link prints another person's file, or keeps a printed photo in memory.
+  it("takes the signed path with the owner check, and reads the photo again on the next export", async () => {
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://demo.supabase.co')
+    sign.mockClear()
+    const link = (id: string) => `https://demo.supabase.co/storage/v1/object/public/photos/daily-reports/${id}/b.jpg`
+    const sharp = (await import('sharp')).default
+    const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: '#fff' } }).png().toBuffer()
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array(png))))
+    await expect(ddoImageDataUrl(link(OTHER), OWNER)).resolves.toBeNull()
+    expect(sign).not.toHaveBeenCalled()
+    await ddoImageDataUrl(link(OWNER), OWNER)
+    await expect(ddoImageDataUrl(link(OWNER), OWNER)).resolves.toMatch(/^data:image\/jpeg;base64,/)
+    expect(sign).toHaveBeenCalledTimes(2)
+    vi.unstubAllEnvs()
+  })
+})

@@ -51,20 +51,20 @@ describe('SA other-activity detail page — photo link', () => {
     ACTIVITY.createSignedUrl.mockResolvedValue({ data: { signedUrl: 'https://signed.example/photo?token=t' } })
   })
 
-  it('links a stored full public URL as-is, without re-signing it', async () => {
+  it('links a stored full public URL through the app link, without signing', async () => {
     const url = 'https://project.supabase.co/storage/v1/object/public/photos/sa-other-activities/u1/1.jpg'
     ACTIVITY.row = baseRow(url)
     render(await Page({ params }))
     const link = screen.getByRole('link', { name: /View photo/ })
-    expect(link.getAttribute('href')).toBe(url)
+    expect(link.getAttribute('href')).toBe('/media/photos/sa-other-activities/u1/1.jpg')
     expect(ACTIVITY.createSignedUrl).not.toHaveBeenCalled()
   })
 
-  it('links a bare storage path to its public address, without signing', async () => {
+  it('links a bare storage path through the app link, without signing', async () => {
     vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://project.supabase.co')
     ACTIVITY.row = baseRow('sa-other-activities/u1/1.jpg')
     render(await Page({ params }))
-    expect(screen.getByRole('link', { name: /View photo/ }).getAttribute('href')).toBe('https://project.supabase.co/storage/v1/object/public/photos/sa-other-activities/u1/1.jpg')
+    expect(screen.getByRole('link', { name: /View photo/ }).getAttribute('href')).toBe('/media/photos/sa-other-activities/u1/1.jpg')
     expect(ACTIVITY.createSignedUrl).not.toHaveBeenCalled()
     vi.unstubAllEnvs()
   })

@@ -1,6 +1,5 @@
 import 'server-only'
 import path from 'path'
-import { isAppMediaRef } from '@/lib/storage/media-href'
 import { mediaOwnerId, parseMediaRef } from '@/lib/storage/media-ref'
 import { isOwnStorageUrl } from '@/lib/storage/own-storage-url'
 
@@ -94,11 +93,11 @@ export async function flattenToJpegDataUrl(input: Buffer, opts: FlattenOptions =
   return `data:image/jpeg;base64,${out.toString('base64')}`
 }
 
-// Memoize by ref across a process: a batch/bundle repeats the same 2–4
-// signatures + one banner on every page, so flatten each at most once.
+// Memoize by ref across a process: a batch/bundle repeats the same bundled
+// banner on every page, so flatten it at most once. Only bundled files are kept.
 const cache = new Map<string, string | null>()
 
-/** The app's own photo link needs a freshly signed one, and only the report submitter's own file is embedded. The bytes
+/** A stored photo is read through a freshly signed link, and only the report submitter's own file is embedded. The bytes
  *  still come through the bounded download. The caller has already authorised the report row. */
 async function ownMediaDataUrl(ref: string, ownerId: string | null): Promise<string | null> {
   const media = parseMediaRef(ref)!
@@ -114,16 +113,17 @@ async function ownMediaDataUrl(ref: string, ownerId: string | null): Promise<str
 
 /**
  * Resolve a DDO image ref to a white-flattened JPEG **data URL** safe for
- * `@react-pdf` `<Image>`. Bundled (`/ddo/x.png`) → read `public/` (never
- * outside it); remote → fetch, but ONLY from this project's Supabase Storage
+ * `@react-pdf` `<Image>`. A stored photo (any form parseMediaRef reads) → signed
+ * link, the submitter's own file only, never cached; bundled (`/ddo/x.png`) →
+ * read `public/` (never outside it); other remote → fetch, but ONLY from this project's Supabase Storage
  * (`isOwnStorageUrl`; anything else is SSRF and resolves to `null`); `data:` →
  * passthrough; empty/unreadable/refused → `null` (caller renders no image).
  * Alpha is flattened onto white and re-encoded as JPEG (RGB, no alpha) per the
  * react-pdf transparency gotcha.
  */
 export async function ddoImageDataUrl(ref: string, ownerId: string | null = null): Promise<string | null> {
-  const appLink: boolean = isAppMediaRef(ref)
-  if (appLink) return ownMediaDataUrl(ref, ownerId)
+  const stored = (ref ?? '').trim()
+  if (parseMediaRef(stored)) return ownMediaDataUrl(stored, ownerId)
   const kind = classifyDdoImageRef(ref)
   if (kind === 'empty') return null
   if (kind === 'data') return ref
@@ -139,10 +139,10 @@ export async function ddoImageDataUrl(ref: string, ownerId: string | null = null
       input = await import('fs/promises').then((fs) => fs.readFile(file))
     }
     const url = await flattenToJpegDataUrl(input)
-    cache.set(ref, url)
+    if (kind === 'bundled') cache.set(ref, url)
     return url
   } catch {
-    cache.set(ref, null)
+    if (kind === 'bundled') cache.set(ref, null)
     return null
   }
 }

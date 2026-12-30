@@ -515,6 +515,31 @@ describe('Link one by one', () => {
     await settleProbes()
     expect(refresh).toHaveBeenCalledTimes(1)
   })
+
+  // Failure caught: the admin leaves AND comes back before the link answers; the reopened page then never hears of it, and an account that
+  // was linked stays on the waiting list (#678).
+  it.each([
+    ['a lost response', () => Promise.reject(new TypeError('Failed to fetch')), ''],
+    ['a success', () => Promise.resolve(linked), 'u1'],
+  ])('re-reads a page that was reopened before the link answered with %s', async (_name, settle, hidden) => {
+    let answer: (v: unknown) => void = () => {}
+    actions.linkEmployeeByGuardCode.mockImplementation(() => new Promise((resolve) => { answer = resolve }))
+    const view = start()
+    await ready()
+    fireEvent.click(button('Link and next'))
+    view.unmount()
+    function Hidden() {
+      return <p data-testid="hidden">{[...(useLinkedRows()?.hidden ?? [])].join(',')}</p>
+    }
+    render(<LinkedRowsProvider snapshot={snapshot}><Hidden /></LinkedRowsProvider>)
+    await settleProbes()
+    expect(refresh).not.toHaveBeenCalled()
+    await act(async () => { answer(settle()) })
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+    expect(screen.getByTestId('hidden').textContent).toBe(hidden)
+    await settleProbes()
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('InlineLinkMatch', () => {

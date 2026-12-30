@@ -485,7 +485,8 @@ describe('Link one by one', () => {
     await ready()
     fireEvent.click(button('Link and next'))
     await screen.findByText(/It may already be linked/)
-    expect(button('Link and next').disabled).toBe(true)
+    // The label leaves "Linking…" one render after the message, so wait for the button before checking that it is off.
+    expect((await screen.findByRole('button', { name: 'Link and next' }, { timeout: 5000 }) as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByText('1 of 3')).toBeTruthy()
     await act(async () => { answer(personPreview('e1', { kind: 'already_linked' })) })
     await screen.findByText(/already linked to/)

@@ -1,11 +1,15 @@
 -- 20270325100000_reactivate_detachment_post.sql
 -- #495: a deactivated DAR post can be brought back. A post proposal item gets a fourth op, 'reactivate': the same detachment_posts row (same id, post_code,
 -- display_order, history) becomes active again with the item's name, shift, days, type, area and hours.
---   * No command role on a reactivate (CHECK below): detachment_posts_one_dc_per_det / _one_adc_per_det count inactive rows, and merge_detachment reserves roles
---     from create / update items only. merge_detachment is NOT touched: its post_code clash check already sees the post's own row.
+--   * No command role on a reactivate (CHECK below): the role may have gone to another post since, and merge_detachment reserves roles from create / update
+--     items only. merge_detachment is NOT touched: its post_code clash check already sees the post's own row.
 --   * Hours follow the update rule: a window different from the stored one (clearing included) needs a linked IDOF. Twin of lib/post-proposals/gate.ts.
 --   * Headcount: post_proposal_after_table counts the post with the item's fields, so the IDOF gate treats it like a create.
 --   * A post already active is refused (P0001), after the optimistic lock.
+-- #635: a deactivated post kept its DC / ADC role, and detachment_posts_one_dc_per_det / _one_adc_per_det count inactive rows, so the role could not go to another post.
+--   * apply_post_proposal frees every role the request gives up (a deactivated post, an update that clears or changes it) BEFORE it writes any item, so one request
+--     can hand the role over whatever the order of its rows.
+--   * Posts already inactive lose their role once, at the end of this file.
 -- apply_post_proposal_checked and save_post_proposal_draft are unchanged (the first calls the function below, the second passes op through).
 -- ROLLBACK: delete or reject any request holding a reactivate item, re-run the two function definitions of 20270122100000 (apply_post_proposal) and
 -- 20260915100100 (post_proposal_after_table), then restore the two CHECKs and drop the command-role one.
@@ -202,6 +206,13 @@ BEGIN
   END LOOP;
 
   -- ---- apply ----
+  -- Roles this request gives up are freed first (#635): the one-DC / one-ADC unique indexes are checked row by row and count inactive posts, so a role still held by a post
+  -- written later in this loop, or by one being deactivated, would refuse the post that takes it over.
+  UPDATE public.detachment_posts d SET command_role = NULL
+    FROM public.detachment_post_proposal_items i
+   WHERE i.proposal_id = p.id AND i.post_id = d.id AND d.command_role IS NOT NULL
+     AND (i.op = 'deactivate' OR (i.op = 'update' AND i.command_role IS DISTINCT FROM d.command_role));
+
   SELECT COALESCE(max(display_order), 0) INTO v_next FROM public.detachment_posts WHERE detachment_id = p.detachment_id;
   FOR it IN SELECT * FROM public.detachment_post_proposal_items WHERE proposal_id = p.id ORDER BY sort_order, created_at LOOP
     -- resolve / create the area (areas ARE inspection_quadrants; the sync trigger fills inspection_quadrant_posts)
@@ -239,7 +250,7 @@ BEGIN
       v_ids := v_ids || it.post_id;
     ELSIF it.op = 'reactivate' THEN
       -- The post's own row comes back: post_code and display_order are never assigned, and it returns without a command role
-      -- (the one-DC / one-ADC unique indexes count inactive rows too).
+      -- (another post may hold it now).
       UPDATE public.detachment_posts SET
         is_active    = true,
         post_name    = btrim(it.post_name),
@@ -276,6 +287,9 @@ END $$;
 
 REVOKE EXECUTE ON FUNCTION public.apply_post_proposal(uuid, uuid, boolean) FROM PUBLIC, anon, authenticated;
 GRANT  EXECUTE ON FUNCTION public.apply_post_proposal(uuid, uuid, boolean) TO service_role;
+
+-- Posts deactivated before this file still hold their role (#635). A site without one is untouched; from zero there is no such post.
+UPDATE public.detachment_posts SET command_role = NULL WHERE NOT is_active AND command_role IS NOT NULL;
 
 -- Postconditions: the catalog proves the grants, the security context, the search_path pins and the CHECKs ----------------------------------------------------------
 do $post$
@@ -319,6 +333,9 @@ begin
   if not exists (select 1 from pg_constraint c where c.conrelid = 'public.detachment_post_proposal_items'::regclass
                     and c.conname = 'detachment_post_proposal_items_reactivate_no_role_check' and c.convalidated) then
     v_problems := array_append(v_problems, 'the no-command-role CHECK on reactivate is missing'::text);
+  end if;
+  if exists (select 1 from public.detachment_posts d where not d.is_active and d.command_role is not null) then
+    v_problems := array_append(v_problems, 'a deactivated post still holds a command role'::text);
   end if;
   if cardinality(v_problems) > 0 then
     raise exception 'reactivate_detachment_post postconditions not met: %', array_to_string(v_problems, '; ');

@@ -182,7 +182,7 @@ export async function deactivateDetachmentPost(id: string, expectedUpdatedAt: st
     wrote = true;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { data: after, error, status } = await (supabase as any).from('detachment_posts')
-      .update({ is_active: false })
+      .update({ is_active: false, command_role: null }) // the role goes back to the site (#635)
       .eq('id', id)
       .eq('updated_at', expectedUpdatedAt)
       .select('*').single();

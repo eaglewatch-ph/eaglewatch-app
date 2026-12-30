@@ -93,5 +93,25 @@ select pg_temp.ask(12);
 select lives_ok(pg_temp.apply(901), 'allow: unchanged stored hours, no IDOF linked');
 select is(pg_temp.post(12), 't|R-2|Back post|30|-|19:00:00', 'allow: the night post is back with its hours');
 
+-- ===== a role handed over in one request (#635) ==============================================================================
+-- R-4 holds DC, R-5 holds ADC, R-6 is a day post. The posts taking the roles sort BEFORE the ones giving them up.
+insert into public.detachments (id, name, area, city, client_id, start_date, status, is_dar_enabled)
+values (pg_temp.u(20), 'pgTAP RDP role site', 'NCR', 'Pgtap City', pg_temp.u(2), '2025-01-01', 'operational', false);
+insert into public.detachment_posts (id, detachment_id, post_code, post_name, display_order, shift_filter, command_role, post_type, is_active) values
+  (pg_temp.u(21), pg_temp.u(20), 'R-4', 'Old DC', 30, 'DS', 'dc', 'permanent', true),
+  (pg_temp.u(22), pg_temp.u(20), 'R-5', 'Old ADC', 40, 'NS', 'adc', 'permanent', true),
+  (pg_temp.u(23), pg_temp.u(20), 'R-6', 'Next DC', 10, 'DS', null, 'permanent', true),
+  (pg_temp.u(24), pg_temp.u(20), 'R-7', 'Next ADC', 20, 'NS', null, 'permanent', true);
+insert into public.detachment_post_proposals (id, detachment_id, status, proposed_by, submitted_at)
+values (pg_temp.u(902), pg_temp.u(20), 'submitted', pg_temp.u(1), now());
+insert into public.detachment_post_proposal_items (proposal_id, op, post_id, expected_updated_at, post_code, post_name, shift_filter, days_active, post_type, command_role, note, sort_order)
+select pg_temp.u(902), v.op, p.id, p.updated_at, p.post_code, p.post_name, p.shift_filter, p.days_active, p.post_type, v.role, v.note, p.display_order
+  from (values (23, 'update', 'dc', null), (24, 'update', 'adc', null), (21, 'deactivate', 'dc', 'closed'), (22, 'update', null, null)) v(n, op, role, note)
+  join public.detachment_posts p on p.id = pg_temp.u(v.n);
+-- catches: a role still held by a post being deactivated, or by one written later, refusing the post that takes it over
+select lives_ok(pg_temp.apply(902), 'allow: DC and ADC handed over whatever the row order');
+select is((select string_agg(pg_temp.post(n), ' ' order by n) from generate_series(21, 24) n),
+  'f|R-4|Old DC|30|-|- t|R-5|Old ADC|40|-|- t|R-6|Next DC|10|dc|- t|R-7|Next ADC|20|adc|-', 'allow: a deactivated post keeps no role and the two roles moved');
+
 select * from finish();
 rollback;

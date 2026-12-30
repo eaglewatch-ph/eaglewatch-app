@@ -279,30 +279,29 @@ describe('refreshReopenedItems', () => {
     expect(out.changes).toEqual(['OFF: post no longer at this site — change dropped'])
   })
 
-  // Catches R1-B2: the one-DC/ADC unique indexes cover inactive rows, so an inactive holder still blocks a create.
-  it('strips a create command role that an inactive post, or a post this proposal deactivates, still holds', () => {
+  // Catches #635: a deactivated post holds no role, so a create must not lose its role to one.
+  it('keeps a create command role that only an inactive post, or a post this proposal deactivates, held', () => {
     const inactive = refreshReopenedItems(
       [item({ clientKey: 'a', post_code: 'A', command_role: 'dc' })],
       [live({ id: 'x', post_code: 'X', is_active: false, command_role: 'dc' })],
     )
-    expect(inactive.items[0].command_role).toBeNull()
+    expect(inactive.items[0].command_role).toBe('dc')
     const deactivated = refreshReopenedItems(
-      [upd({ op: 'deactivate', post_id: 'p1', expected_updated_at: 't', note: 'closed' }), item({ clientKey: 'a', post_code: 'A', command_role: 'dc' })],
+      [item({ clientKey: 'a', post_code: 'A', command_role: 'dc' }), upd({ op: 'deactivate', post_id: 'p1', expected_updated_at: 't', note: 'closed' })],
       [live({ id: 'p1', updated_at: 't', command_role: 'dc' })],
     )
-    expect(deactivated.items[1].command_role).toBeNull()
-    expect(deactivated.changes).toEqual(['A: duplicate command role removed'])
+    expect(deactivated.items[0].command_role).toBe('dc')
+    expect(deactivated.changes).toEqual([])
   })
 
-  // Catches R1-B3: approval writes items in sort_order, so a create placed before the update that frees the role
-  // hits the unique index first.
-  it('strips a create command role when it comes before the update that clears the holder', () => {
+  // Catches #635: approval frees every role the request gives up before it writes a row, so the order of the rows must not cost a post its role.
+  it('keeps a create command role that comes before the update that clears the holder', () => {
     const out = refreshReopenedItems(
       [item({ clientKey: 'n', post_code: 'NEW', command_role: 'dc' }), upd({ post_id: 'p1', expected_updated_at: 't', command_role: null })],
       [live({ id: 'p1', updated_at: 't', command_role: 'dc' })],
     )
-    expect(out.items[0].command_role).toBeNull()
-    expect(out.changes).toEqual(['NEW: duplicate command role removed'])
+    expect(out.items[0].command_role).toBe('dc')
+    expect(out.changes).toEqual([])
   })
 
   // Catches R1-B4: renaming A away and then creating a new A is valid in apply order; it must not become A-2.

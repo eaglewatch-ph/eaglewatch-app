@@ -340,9 +340,10 @@ export function nextPostCode(code: string, taken: string[]): string {
  *
  * Items are walked in apply order (`apply_post_proposal` writes them by
  * sort_order) against a running state of every live post's code and command
- * role. Inactive posts stay in that state: the post_code unique constraint and
- * the one-DC / one-ADC unique indexes cover them too, and a deactivate frees
- * neither. So a create keeps its code / role only when it is free at the
+ * role. Inactive posts keep their code in that state: the post_code unique
+ * constraint covers them and a deactivate does not free it. A command role is
+ * different: an inactive post holds none, and the approval frees every role the
+ * request gives up before it writes any row (#635). So a create keeps its code / role only when it is free at the
  * moment it is written, however the proposal rearranged them before. A code
  * or role that a LATER kept update takes is reserved too, so the create never
  * ends up sharing it with that update.
@@ -352,7 +353,8 @@ export function refreshReopenedItems(items: ProposalItem[], live: LivePost[]): {
   const changes: string[] = []
 
   // Running state, keyed by post id (a create gets a synthetic key).
-  const state = new Map(live.map(p => [p.id, { code: p.post_code.trim().toLowerCase(), role: p.command_role }]))
+  const givesUpRole = new Set(items.flatMap(i => (i.post_id && (i.op === 'deactivate' || (i.op === 'update' && i.command_role !== liveById.get(i.post_id)?.command_role)) ? [i.post_id] : [])))
+  const state = new Map(live.map(p => [p.id, { code: p.post_code.trim().toLowerCase(), role: p.is_active && !givesUpRole.has(p.id) ? p.command_role : null }]))
   const usedCodes = () => new Set([...state.values()].map(p => p.code))
   const roleHeld = (role: 'dc' | 'adc') => [...state.values()].some(p => p.role === role)
 
@@ -372,8 +374,6 @@ export function refreshReopenedItems(items: ProposalItem[], live: LivePost[]): {
       if (item.op === 'update') {
         state.set(post.id, { code: (item.post_code ?? post.post_code).trim().toLowerCase(), role: item.command_role ?? null })
       }
-      // It comes back without a role, which frees the one its row still held.
-      if (back) state.set(post.id, { code: post.post_code.trim().toLowerCase(), role: null })
       out.push({ ...item, expected_updated_at: post.updated_at, sort_order: out.length })
       continue
     }

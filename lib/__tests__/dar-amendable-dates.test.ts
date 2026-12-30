@@ -141,6 +141,46 @@ describe('darAmendableDates', () => {
     expect(full.error).toMatch(/DAR buttons are hidden/)
   })
 
+  // An admin's "See it as they do" preview (#614): the admin's every-date shortcut showed buttons the officer never gets.
+  describe('an admin previewing a supervisor', () => {
+    const previewAs = { detachmentIds: ['d1'], employeeId: 'officer' }
+    const cover = (id: string, detachment_id: string, covering_employee_id: string, user_id: string) => ({
+      id, detachment_id, covering_employee_id, covering_from: '2026-06-03', covering_until: '2026-06-05', revoked_at: null,
+      employees: { user_id, linked_user_ids: [] },
+    })
+    const preview = async (detachmentIds: string[]) =>
+      (await darAmendableDates(fakeSupabase(), { detachmentIds, dates: DATES, previewAs })).byDetachment
+    beforeEach(() => {
+      requireSupervisorOrAdmin.mockResolvedValue({ userId: 'a', isAdmin: true, detachmentIds: ['d1', 'd2', 'd3'] })
+    })
+
+    it('gets the officer\'s own site and covered window, without closed-period dates', async () => {
+      tables.payroll_periods = [{ batch_id: 'b1', start_date: '2026-06-10', end_date: '2026-06-20', status: 'closed' }]
+      tables.dar_supervisor_coverage = [cover('c1', 'd2', 'officer', 'u-officer')]
+      const r = await preview(['d1', 'd2'])
+      expect([...(r.get('d1') ?? [])]).toEqual(range('2026-06-01', '2026-06-09'))
+      expect([...(r.get('d2') ?? [])]).toEqual(range('2026-06-03', '2026-06-05'))
+    })
+
+    it('gets nothing at a site the officer neither owns nor covers, even one the admin covers', async () => {
+      tables.dar_supervisor_coverage = [cover('c1', 'd3', 'admin-emp', 'a')]
+      const r = await preview(['d2', 'd3'])
+      expect(r.size).toBe(0)
+    })
+  })
+
+  it('a non-admin passing previewAs gets nothing extra', async () => {
+    requireSupervisorOrAdmin.mockResolvedValue(sup())
+    tables.dar_supervisor_coverage = [{
+      id: 'c1', detachment_id: 'd3', covering_employee_id: 'officer', covering_from: '2026-06-01', covering_until: '2026-06-15',
+      revoked_at: null, employees: { user_id: 'someone', linked_user_ids: [] },
+    }]
+    const { byDetachment } = await darAmendableDates(fakeSupabase(), {
+      detachmentIds: ['d1', 'd2', 'd3'], dates: DATES, previewAs: { detachmentIds: ['d2'], employeeId: 'officer' },
+    })
+    expect([...byDetachment.keys()]).toEqual(['d1'])
+  })
+
   it('no dates or no ids → empty map without reading', async () => {
     requireSupervisorOrAdmin.mockResolvedValue(sup())
     expect((await amend({ detachmentIds: ['d1'], dates: [] })).size).toBe(0)

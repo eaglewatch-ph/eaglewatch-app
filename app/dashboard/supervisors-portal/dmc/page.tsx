@@ -413,7 +413,11 @@ async function DmcContent({
   }
 
   const [amendable, blankDayFacts] = await Promise.all([
-    darAmendableDates(supabase, { detachmentIds: [...darCtx.ownedByDet.keys()], dates }),
+    darAmendableDates(supabase, {
+      detachmentIds: [...darCtx.ownedByDet.keys()], dates,
+      // In a preview, the DAR dates the officer would get, not the admin's every date.
+      previewAs: realViewerIsAdmin && !isAdmin ? { detachmentIds: viewerSaDetachmentIds, employeeId: previewOfficerId } : undefined,
+    }),
     loadBlankDayFacts(supabase, {
       lines: await darLinesPromise,
       guardIds: [...new Set([...rosteredByDet.values()].flatMap((rows) => rows.map((r) => r.id)))],

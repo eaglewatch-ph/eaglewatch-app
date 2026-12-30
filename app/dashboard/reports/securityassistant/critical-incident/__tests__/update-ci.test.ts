@@ -1,5 +1,5 @@
 // app/dashboard/reports/securityassistant/critical-incident/__tests__/update-ci.test.ts
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 const assertCanEditCi = vi.hoisted(() => vi.fn())
 type Call = { patch: Record<string, unknown>; eqs: [string, unknown][]; isNulls: string[] }
@@ -79,12 +79,16 @@ describe('updateSACriticalIncident', () => {
 const ADMIN = '33333333-3333-4333-8333-333333333333'
 const SA = '11111111-1111-4111-8111-111111111111'
 const PUBLIC = 'https://demo.supabase.co/storage/v1/object/public'
-const onIncident = (photo_urls: string[]) => assertCanEditCi.mockResolvedValue({
+const ELSEWHERE = 'https://elsewhere.example.test/storage/v1/object/public'
+const onIncident = (photo_urls: string[], cctv_form_url: string | null = null) => assertCanEditCi.mockResolvedValue({
   ok: true, userId: SA, isAdmin: false,
-  row: { submitted_by: SA, assigned_to: null, photo_urls, video_urls: null, cctv_form_url: null, status: 'resolved', narrative_rev: 5 },
+  row: { submitted_by: SA, assigned_to: null, photo_urls, video_urls: null, cctv_form_url, status: 'resolved', narrative_rev: 5 },
 })
 
 describe('updateSACriticalIncident: the files a save may add', () => {
+  beforeEach(() => { vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://demo.supabase.co') })
+  afterEach(() => { vi.unstubAllEnvs() })
+
   // Failure caught: a staff-uploaded file of one client's incident is named on another client's incident and goes out with its email.
   it.each([
     ['photo_urls', JSON.stringify([`${PUBLIC}/photos/incidents/${ADMIN}/first-incident.jpg`])],
@@ -105,5 +109,25 @@ describe('updateSACriticalIncident: the files a save may add', () => {
     const r = await updateSACriticalIncident('c1', {}, fd({ ...BASE_FORM, photo_urls: JSON.stringify([`/media/photos/incidents/${ADMIN}/already-there.jpg`, added]) }))
     expect(r).toMatchObject({ success: true })
     expect(calls[0].patch.photo_urls).toContain(added)
+  })
+
+  // Failure caught: a new full link outside this project's own storage is saved as one of the report's files.
+  it.each([
+    ['a new file of the saver\'s own', [], `${ELSEWHERE}/photos/incidents/${SA}/new.jpg`],
+    ['a file already on the row', [`${PUBLIC}/photos/incidents/${ADMIN}/already-there.jpg`], `${ELSEWHERE}/photos/incidents/${ADMIN}/already-there.jpg`],
+  ])('refuses a full link on another host naming %s', async (_case, onRow, value) => {
+    onIncident(onRow)
+    const r = await updateSACriticalIncident('c2', {}, fd({ ...BASE_FORM, photo_urls: JSON.stringify([value]) }))
+    expect(r.error).toBe('One of the attached files could not be accepted. Remove it, add the photo or video again, then save.')
+    expect(calls).toEqual([])
+  })
+
+  // Failure caught: a report whose saved value has another host can no longer be edited, or the save rewrites that value.
+  it('saves a value already on the row with another host, its text unchanged', async () => {
+    const stored = `${ELSEWHERE}/photos/incidents/cctv/${ADMIN}/form.pdf`
+    onIncident([], stored)
+    const r = await updateSACriticalIncident('c1', {}, fd({ ...BASE_FORM, cctv_form_url: stored }))
+    expect(r).toMatchObject({ success: true })
+    expect(calls[0].patch.cctv_form_url).toBe(stored)
   })
 })

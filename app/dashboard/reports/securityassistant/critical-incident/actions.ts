@@ -2,6 +2,7 @@
 
 import { mediaFolder, mediaOwnerId, parseMediaRef, sameMediaKey, type MediaBucket } from '@/lib/storage/media-ref'
 import { retiredRefMessage } from '@/lib/storage/retired-ref-error'
+import { isOwnStorageUrl } from '@/lib/storage/own-storage-url'
 import { safeExtension } from '@/lib/storage/safe-extension'
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
@@ -172,13 +173,15 @@ function incidentEmailBodyFields(inc: IncidentEmailFields) {
 const CI_FILE_REFUSED = 'One of the attached files could not be accepted. Remove it, add the photo or video again, then save.'
 
 /** True when a save would add a file reference it may not: a NEW one has to be a stored file of ours, in the column's bucket and
- *  folder, uploaded by the person saving. A reference to a file already on the row stays, whoever uploaded it. */
+ *  folder, uploaded by the person saving, and a full link has to be on this project's own storage. A value already on the row,
+ *  as the same text or as the same file in another stored form, stays, whoever uploaded it. */
 function addsForeignFile(
   values: readonly (string | null)[], bucket: MediaBucket, folder: string, userId: string, onRow: readonly (string | null)[] = [],
 ): boolean {
   const kept = new Set(onRow.filter((v): v is string => !!v).map((v) => sameMediaKey(v, bucket)))
   return values.some((value) => {
-    if (!value) return false
+    if (!value || onRow.includes(value)) return false
+    if (/^https?:\/\//i.test(value) && !isOwnStorageUrl(value)) return true
     const ref = parseMediaRef(value, bucket)
     if (ref && kept.has(`${ref.bucket}/${ref.key}`)) return false
     if (!ref) return !kept.has(value)

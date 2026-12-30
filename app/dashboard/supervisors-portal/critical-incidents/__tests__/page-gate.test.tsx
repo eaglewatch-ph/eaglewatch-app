@@ -1,7 +1,7 @@
 // The portal's copy of the incident list must refuse whoever the SA page refuses.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const gate = vi.hoisted(() => ({ section: vi.fn(), portal: vi.fn(), roles: [] as string[], read: vi.fn() }))
+const gate = vi.hoisted(() => ({ section: vi.fn(), portal: vi.fn(async () => ({ isAdmin: false, detachments: [] })), roles: [] as string[], read: vi.fn() }))
 vi.mock('@/lib/auth', () => ({
   requireSupervisorOrAdminPage: gate.portal,
   getAuthUser: async () => ({ id: 'u1' }),

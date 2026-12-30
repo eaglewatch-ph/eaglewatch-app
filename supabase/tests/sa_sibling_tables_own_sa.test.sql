@@ -17,12 +17,14 @@
 --   * inspections only: the "owner update" WITH CHECK keeps the row on the filer's own record (and rejects a filer whose
 --     employee link was removed), the admin tier is exempt
 --   * sa_critical_incidents only: trg_ci_guard_sa_id freezes sa_id for a non-admin session (filer AND assignee); an admin reassigns
+--   * sa_critical_incidents only (20270319100100): the filer must hold 'sa' or be in the admin tier; a guard and a supervisor-only
+--     account are refused even into their OWN record
 -- Read-backs run as the privileged connection (the INSERTs run without RETURNING), so a row counts only if it really landed.
 --
 -- Synthetic fixtures only (.invalid addresses, fixed UUIDs); everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(83);
+select plan(88);
 
 -- ---- fixtures, created as the privileged connection ------------------------------------------------------------------
 -- handle_new_user() creates each profile; the roles / status below are set by hand.
@@ -30,17 +32,25 @@ insert into auth.users (id, email, aud, role) values
   ('f10a0000-0000-4000-8000-0000000000a1', 'pgtap-fu10-sa@pgtap.invalid',     'authenticated', 'authenticated'),
   ('f10a0000-0000-4000-8000-0000000000a2', 'pgtap-fu10-linked@pgtap.invalid', 'authenticated', 'authenticated'),
   ('f10a0000-0000-4000-8000-0000000000a3', 'pgtap-fu10-other@pgtap.invalid',  'authenticated', 'authenticated'),
-  ('f10a0000-0000-4000-8000-0000000000a4', 'pgtap-fu10-admin@pgtap.invalid',  'authenticated', 'authenticated');
+  ('f10a0000-0000-4000-8000-0000000000a4', 'pgtap-fu10-admin@pgtap.invalid',  'authenticated', 'authenticated'),
+  ('f10a0000-0000-4000-8000-0000000000a5', 'pgtap-fu10-guard@pgtap.invalid',  'authenticated', 'authenticated'),
+  ('f10a0000-0000-4000-8000-0000000000a6', 'pgtap-fu10-super@pgtap.invalid',  'authenticated', 'authenticated');
 update public.profiles set roles = array['sa'], status = 'active'
  where id in ('f10a0000-0000-4000-8000-0000000000a1', 'f10a0000-0000-4000-8000-0000000000a2', 'f10a0000-0000-4000-8000-0000000000a3');
 -- profiles_elevated_implies_admin: super_admin must carry admin
 update public.profiles set roles = array['super_admin', 'admin'], status = 'active' where id = 'f10a0000-0000-4000-8000-0000000000a4';
+update public.profiles set roles = array['guard'], status = 'active' where id = 'f10a0000-0000-4000-8000-0000000000a5';
+update public.profiles set roles = array['supervisor'], status = 'active' where id = 'f10a0000-0000-4000-8000-0000000000a6';
 
 -- E1: SA with a primary login (a1).  E2: SA reachable only through a linked login (a2).  E3: another SA (a3).
 insert into public.employees (id, employee_type, user_id, linked_user_ids) values
   ('f10e0000-0000-4000-8000-0000000000e1', 'sa', 'f10a0000-0000-4000-8000-0000000000a1', '{}'),
   ('f10e0000-0000-4000-8000-0000000000e2', 'sa', null, array['f10a0000-0000-4000-8000-0000000000a2']::uuid[]),
-  ('f10e0000-0000-4000-8000-0000000000e3', 'sa', 'f10a0000-0000-4000-8000-0000000000a3', '{}');
+  ('f10e0000-0000-4000-8000-0000000000e3', 'sa', 'f10a0000-0000-4000-8000-0000000000a3', '{}'),
+  -- the admin's, the guard's and the supervisor's own records, for the critical-incident role condition
+  ('f10e0000-0000-4000-8000-0000000000e4', 'sa', 'f10a0000-0000-4000-8000-0000000000a4', '{}'),
+  ('f10e0000-0000-4000-8000-0000000000e5', 'guard', 'f10a0000-0000-4000-8000-0000000000a5', '{}'),
+  ('f10e0000-0000-4000-8000-0000000000e6', 'supervisor', 'f10a0000-0000-4000-8000-0000000000a6', '{}');
 
 -- Seeded rows for the UPDATE arms. Inserted with no JWT, so the owner / ownership triggers treat it as a trusted session.
 -- Inspections (group 90): one per table, filed by a1 for E1.  Critical incidents: C1 filed by a1; C2 filed by a1 and assigned to a3
@@ -179,11 +189,30 @@ select results_eq($$ with u as (update public.sa_critical_incidents set what_tex
 select throws_ok($$ update public.sa_critical_incidents set sa_id = 'f10e0000-0000-4000-8000-0000000000e3' where id = 'f10c0000-0000-4000-8000-000000000002' $$,
                  '42501', 'Only an admin can move a critical incident to another SA.', 'a non-admin assignee cannot re-point the case to another SA');
 
+-- ===== critical incidents: who may file, each into its OWN record (the SA and admin-tier logins are the allow arms) ======
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"f10a0000-0000-4000-8000-0000000000a5","role":"authenticated"}', true);
+select throws_ok($$ insert into public.sa_critical_incidents (id, submitted_by, sa_id, incident_date, risk_category)
+                    values ('f10c0000-0000-4000-8000-000000000022', 'f10a0000-0000-4000-8000-0000000000a5', 'f10e0000-0000-4000-8000-0000000000e5', now(), 'blue') $$,
+                 '42501', 'new row violates row-level security policy for table "sa_critical_incidents"',
+                 'an active guard cannot file a critical incident, not even into its own record');
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"f10a0000-0000-4000-8000-0000000000a6","role":"authenticated"}', true);
+select throws_ok($$ insert into public.sa_critical_incidents (id, submitted_by, sa_id, incident_date, risk_category)
+                    values ('f10c0000-0000-4000-8000-000000000023', 'f10a0000-0000-4000-8000-0000000000a6', 'f10e0000-0000-4000-8000-0000000000e6', now(), 'blue') $$,
+                 '42501', 'new row violates row-level security policy for table "sa_critical_incidents"',
+                 'a supervisor-only account cannot file a critical incident, not even into its own record');
+
 -- ===== as the admin tier (a4: super_admin + admin) =========================================================================
 reset role;
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"f10a0000-0000-4000-8000-0000000000a4","role":"authenticated"}', true);
 
+select lives_ok($$ insert into public.sa_critical_incidents (id, submitted_by, sa_id, incident_date, risk_category)
+                   values ('f10c0000-0000-4000-8000-000000000021', 'f10a0000-0000-4000-8000-0000000000a4', 'f10e0000-0000-4000-8000-0000000000e4', now(), 'blue') $$,
+                'an admin-tier login files a critical incident into its own record');
 select lives_ok(format($q$ insert into public.%I (id, submitted_by, sa_id) values (%L, 'f10a0000-0000-4000-8000-0000000000a4', null) $q$, v.tbl, v.id),
                 'an admin-tier login files ' || v.tbl || ' with sa_id NULL')
   from (values ('sa_inspections_sp', 'f10b0000-0000-4000-8000-000000000502'::uuid),
@@ -206,6 +235,9 @@ select results_eq(format($q$ with u as (update public.%I set sa_id = 'f10e0000-0
 
 -- ===== state afterwards, as the privileged connection =======================================================================
 reset role;
+select is(pg_temp.cnt('sa_critical_incidents', 'f10c0000-0000-4000-8000-000000000021'), 1, 'the admin-tier filing landed');
+select is((select count(*)::int from public.sa_critical_incidents where id in ('f10c0000-0000-4000-8000-000000000022', 'f10c0000-0000-4000-8000-000000000023')),
+          0, 'no guard or supervisor-only critical incident landed');
 -- every admitted insert really landed (the inserts ran without RETURNING)
 select is(pg_temp.cnt('sa_critical_incidents', v.id), 1, 'critical incident ' || v.id || ' landed')
   from (values ('f10c0000-0000-4000-8000-000000000011'::uuid), ('f10c0000-0000-4000-8000-000000000012'::uuid)) v(id);

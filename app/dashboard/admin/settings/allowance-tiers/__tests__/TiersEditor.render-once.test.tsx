@@ -17,6 +17,7 @@ vi.mock('@/lib/monitoring/sentry-lazy', () => ({ addBreadcrumbLazy: breadcrumb }
 vi.mock('../actions', () => ({ saveTierVersion: save }))
 
 import TiersEditor from '../TiersEditor'
+import { tierTimeline } from '@/lib/allowance/tier-draft'
 import { dialogBtn } from '@/__tests__/helpers/confirm-dialog'
 import { stubPing, settleProbes, resetSafeRefresh } from '@/__tests__/helpers/safe-refresh'
 import { toast } from '@/__tests__/helpers/sonner-mock'
@@ -27,7 +28,7 @@ const ROWS = [{ version: 2, effective_from: '2026-01-01', effective_to: null, th
 const saveBtn = () => screen.getByRole('button', { name: /Save as new version|Saving/ })
 
 function renderEditor() {
-  render(<TiersEditor current={ROWS} currentVersion={2} today="2026-10-06" />)
+  render(<TiersEditor current={ROWS} currentVersion={2} today="2026-10-06" timeline={tierTimeline(ROWS, '2026-10-06')} />)
 }
 async function clickSave() {
   fireEvent.click(saveBtn())

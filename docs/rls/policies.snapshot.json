@@ -4823,7 +4823,7 @@
         "authenticated"
       ],
       "using": null,
-      "check": "(( SELECT is_active_user() AS is_active_user) AND (submitted_by = ( SELECT auth.uid() AS uid)) AND (sa_id IN ( SELECT e.id\n   FROM employees e\n  WHERE ((e.user_id = ( SELECT auth.uid() AS uid)) OR (( SELECT auth.uid() AS uid) = ANY (e.linked_user_ids))))))"
+      "check": "(( SELECT is_active_user() AS is_active_user) AND (submitted_by = ( SELECT auth.uid() AS uid)) AND (sa_id IN ( SELECT e.id\n   FROM employees e\n  WHERE ((e.user_id = ( SELECT auth.uid() AS uid)) OR (( SELECT auth.uid() AS uid) = ANY (e.linked_user_ids))))) AND (( SELECT is_admin_tier() AS is_admin_tier) OR (( SELECT p.roles\n   FROM profiles p\n  WHERE (p.id = ( SELECT auth.uid() AS uid))) @> ARRAY['sa'::text])))"
     },
     {
       "schema": "public",

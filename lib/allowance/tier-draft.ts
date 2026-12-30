@@ -22,10 +22,11 @@ export interface TierDraftCheck {
   parsed: TierValues[] | null
 }
 
-export function checkTierDraft({ rows, effectiveFrom, currentStart }: {
+export function checkTierDraft({ rows, effectiveFrom, currentStart, previousEnd }: {
   rows: TierDraftRow[]
   effectiveFrom: string
   currentStart: string | null
+  previousEnd?: string
 }): TierDraftCheck {
   const values: TierValues[] = []
   const rowErrors = rows.map((row) => {
@@ -59,7 +60,9 @@ export function checkTierDraft({ rows, effectiveFrom, currentStart }: {
     ? 'Choose the date the new tiers start.'
     : currentStart && effectiveFrom < currentStart
       ? 'The start date cannot be before the date the current tiers start.'
-      : undefined
+      : previousEnd && effectiveFrom < previousEnd
+        ? 'The start date cannot be before the date the previous tiers ended.'
+        : undefined
   const formError = rows.length === 0 ? 'Add at least one tier.' : undefined
   const ok = !dateError && !formError && rowErrors.every((e) => Object.keys(e).length === 0)
   return { rowErrors, dateError, formError, parsed: ok ? values : null }
@@ -106,4 +109,35 @@ export function tierVersionState(
   if (effective_from > today) return 'scheduled'
   if (effective_to && effective_to <= today) return 'past'
   return 'in-use'
+}
+
+export interface TierVersionStart {
+  version: number
+  /** YYYY-MM-DD */
+  start: string
+}
+
+export interface TierTimeline {
+  /** The version in use today: a new version cannot start before it does. null = none is in use. */
+  inForce: TierVersionStart | null
+  /** The versions set to start after today, earliest first. */
+  upcoming: TierVersionStart[]
+  /** Only when none is in use: the latest end of a finished version, before which a new one cannot start. */
+  previousEnd?: string
+}
+
+/** Where the saved versions stand against `today`, from the tier rows (several per version). */
+export function tierTimeline(
+  rows: Array<Pick<TierRow, 'version' | 'effective_from' | 'effective_to'>>,
+  today: string,
+): TierTimeline {
+  const versions = [...new Map(rows.map((r) => [r.version, r])).values()]
+    .sort((a, b) => a.effective_from.localeCompare(b.effective_from))
+  const starts = (state: TierVersionState) => versions
+    .filter((v) => tierVersionState(v, today) === state)
+    .map((v) => ({ version: v.version, start: v.effective_from }))
+  const inForce = starts('in-use').at(-1) ?? null
+  const previousEnd = inForce ? undefined
+    : versions.filter((v) => tierVersionState(v, today) === 'past').map((v) => v.effective_to as string).sort().at(-1)
+  return { inForce, upcoming: starts('scheduled'), previousEnd }
 }

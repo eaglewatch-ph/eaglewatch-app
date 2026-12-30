@@ -12,6 +12,8 @@ import { failureMessage } from '@/lib/option-lists/failure'
 
 // The wording save_allowance_tier_version raises when the open version is no longer the one the page loaded (a stale editor).
 const STALE_TIERS_MESSAGE = 'The tier schedule was changed since this page was opened. Reload the page and try again.'
+// Raised for a start date inside the finished versions, where there may be no current tiers for the general sentence to name.
+const PREVIOUS_END_MESSAGE = 'The start date is before the previous tiers end.'
 
 export interface SaveTierVersionInput {
   effectiveFrom: string
@@ -40,6 +42,7 @@ export async function saveTierVersion(
       console.error('[allowance-tiers] could not save the new tier version', { error })
       // 22023 = the function refused the numbers or the date (its own fixed wording stays in SQL; this is the app's fixed sentence)
       if (error.code === '22023' && error.message === STALE_TIERS_MESSAGE) return { error: STALE_TIERS_MESSAGE }
+      if (error.code === '22023' && error.message === PREVIOUS_END_MESSAGE) return { error: PREVIOUS_END_MESSAGE }
       if (error.code === '22023') return { error: 'The tiers were not saved. Check that every field is a number, no guard count repeats, nothing is negative, and the start date is not before the current tiers start.' }
       return { error: userFacingDbError(error, 'Could not save the new tier version. Please try again.') }
     }

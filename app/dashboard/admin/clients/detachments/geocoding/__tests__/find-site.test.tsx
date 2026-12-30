@@ -5,10 +5,10 @@ import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { resetSafeRefresh, stubPing } from '@/__tests__/helpers/safe-refresh'
 
-const h = vi.hoisted(() => ({ setPin: vi.fn() }))
+const h = vi.hoisted(() => ({ setPin: vi.fn(), precision: 'rooftop' }))
 const SITE = {
   id: '11111111-1111-4111-8111-111111111111', name: 'Alpha Mall', city: 'Makati', area: 'NCR', address_1: null,
-  latitude: 14.5, longitude: 121, geocode_precision: 'rooftop', geocode_source: 'google', geocode_stale: false, geocoded_at: null,
+  latitude: 14.5, longitude: 121, geocode_source: 'google', geocode_stale: false, geocoded_at: null,
 }
 
 vi.mock('next/navigation', () => ({
@@ -22,9 +22,11 @@ vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     from: () => ({
       select: () => ({
-        in: () => ({ order: async () => ({ data: [SITE], error: null }) }),
+        in: () => ({ order: async () => ({ data: [{ ...SITE, geocode_precision: h.precision }], error: null }) }),
         eq: (_column: string, id: string) => ({
-          in: () => ({ maybeSingle: async () => ({ data: id === SITE.id ? SITE : null, error: null }) }),
+          in: () => ({
+            maybeSingle: async () => ({ data: id === SITE.id ? { ...SITE, geocode_precision: h.precision } : null, error: null }),
+          }),
         }),
       }),
     }),
@@ -37,7 +39,7 @@ vi.mock('../../geocode-actions', () => ({
 
 import GeocodingPage from '../page'
 
-beforeEach(() => { h.setPin.mockReset(); stubPing() })
+beforeEach(() => { h.setPin.mockReset(); h.precision = 'rooftop'; stubPing() })
 afterEach(() => { cleanup(); resetSafeRefresh(); vi.unstubAllGlobals() })
 
 async function setPin(link: string) {
@@ -63,5 +65,14 @@ describe('geocoding page: find any site', () => {
     await setPin('14.6, 121.1')
     expect(await screen.findByText('Set pin failed — check your connection and try again. It may already be saved.')).toBeTruthy()
     expect(screen.queryByText(/socket hang up/)).toBeNull()
+  })
+
+  it('gives a site that also needs attention one editor, not a second one in the list below', async () => {
+    h.precision = 'approximate'
+    render(await GeocodingPage({ searchParams: Promise.resolve({ site: SITE.id }) }))
+    expect(screen.getAllByPlaceholderText('Paste Google Maps link or lat,lng')).toHaveLength(1)
+    // The only list left is the found site's: no empty box, and no all-clear while the site still needs attention.
+    expect(screen.getAllByRole('list')).toHaveLength(1)
+    expect(screen.queryByText(/All active sites are precisely mapped/)).toBeNull()
   })
 })

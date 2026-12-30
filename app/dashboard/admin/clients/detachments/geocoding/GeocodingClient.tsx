@@ -73,6 +73,9 @@ export function GeocodingClient({ data, initialScope, siteId = null, siteResult 
   const [scope, setScope] = useState<GeocodeScope>(initialScope ?? 'imprecise')
   const [lowConfidence, setLowConfidence] = useState<LowConfidenceSuggestion[]>([])
 
+  // The site open in "Find any site" has its editor there; a second one below would hold its own state.
+  const listed = data.needsAttention.filter((row) => !(siteResult?.kind === 'found' && row.id === siteResult.row.id))
+
   function dryRun() {
     start(async () => {
       const r = await runBatchGeocode(true, scope)
@@ -140,12 +143,14 @@ export function GeocodingClient({ data, initialScope, siteId = null, siteResult 
 
       <FindSite siteId={siteId} result={siteResult} />
 
-      <ul className="divide-y divide-gray-200 rounded-lg border border-gray-200">
-        {data.needsAttention.map((row) => <GeocodingRowItem key={row.id} row={row} />)}
-        {data.needsAttention.length === 0 && (
-          <li className="px-3 py-6 text-center text-sm text-gray-500">All active sites are precisely mapped 🎉</li>
-        )}
-      </ul>
+      {(listed.length > 0 || data.needsAttention.length === 0) && (
+        <ul className="divide-y divide-gray-200 rounded-lg border border-gray-200">
+          {listed.map((row) => <GeocodingRowItem key={row.id} row={row} />)}
+          {data.needsAttention.length === 0 && (
+            <li className="px-3 py-6 text-center text-sm text-gray-500">All active sites are precisely mapped 🎉</li>
+          )}
+        </ul>
+      )}
     </div>
   )
 }

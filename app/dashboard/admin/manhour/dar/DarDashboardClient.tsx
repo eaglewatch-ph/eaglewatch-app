@@ -258,6 +258,9 @@ export function DarDashboardClient({
   const alreadyNote = (n: number, nextValue: boolean) =>
     (n > 0 ? ` (${n} already ${nextValue ? 'enrolled' : 'un-enrolled'})` : '');
 
+  const noPostsNote = (n: number) =>
+    (n > 0 ? ` ${n} skipped: no active posts. Add their posts first, then turn DAR on.` : '');
+
   const runBulkEnroll = () => {
     const { ids, nextValue, verb } = enrol;
     startEnrol(async () => {
@@ -268,8 +271,10 @@ export function DarDashboardClient({
         if ('error' in res) {
           setToast(`Error: ${res.error}`);
           if (owed) void safeRefresh();
-        } else if (res.count + res.already < ids.length) {
-          setToast(`⚠ Only ${res.count} of ${ids.length} ${verb.toLowerCase()}ed${alreadyNote(res.already, nextValue)} — some rows were skipped (RLS or stale state).`);
+        } else if (res.count + res.already + res.noPosts < ids.length) {
+          setToast(`⚠ Only ${res.count} of ${ids.length} ${verb.toLowerCase()}ed${alreadyNote(res.already, nextValue)} — some rows were skipped (RLS or stale state).${noPostsNote(res.noPosts)}`);
+        } else if (res.noPosts > 0) {
+          setToast(`⚠ ${verb}ed ${res.count} detachment(s)${alreadyNote(res.already, nextValue)}.${noPostsNote(res.noPosts)}`);
         } else {
           setToast(`✓ ${verb}ed ${res.count} detachment(s)${alreadyNote(res.already, nextValue)}`);
           setSelected(new Set());

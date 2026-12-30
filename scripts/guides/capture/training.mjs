@@ -8,7 +8,7 @@
 //
 // NOTE: the portal page renders no Nudge button (the client component only
 // shows it on the admin surface — TrainingDashboardClient `canNudge`), so this
-// figure shows the guide's Overdue / Due soon grouping and progress bars but
+// figure shows the guide's Overdue / Due soon grouping and progress figures but
 // not a Nudge control.
 
 import { serviceClient } from '../lib-guide-auth.mjs'
@@ -22,7 +22,7 @@ export async function capture(h) {
   await page.getByText('Stuck / overdue').first().waitFor()
   await page.getByText('Overdue / stuck').first().waitFor()
   // The Due soon section header, 330px down: the last Overdue rows above it, the Due soon rows below.
-  const dueSoon = page.getByText('Due soon', { exact: true }).first()
+  const dueSoon = page.getByRole('heading', { name: /Due soon/ })
   await dueSoon.waitFor()
   await h.scrollUnderHeader(page, dueSoon, 330)
   await h.blur(page)

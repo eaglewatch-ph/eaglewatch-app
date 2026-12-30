@@ -47,9 +47,17 @@ guard confirmed in ewiapp and saves the old site's raw cells per run, and it ref
 Since #1828 the wrong-person guard knows the sheet is applied in chunks. Before the first chunk the guard SIMULATES the run
 (drop_name_code_conflicts_from_db(..., chunk_size=args.chunk) -> reseed_name_code_guard.drop_chunked_name_code_conflicts): a code an
 earlier chunk of THIS sheet creates or re-codes counts as a holder for the later chunks, in a dry run too (such rows are listed as
-prev_code_sheet). Two or more rows of one chunk reaching one employee by previous code are all held back (prev_code_shared, #487). On --apply the chunk loop also re-reads the employees before every chunk after the first and re-runs the guard on
+prev_code_sheet). Two or more rows of the sheet reaching one employee by one previous code are all held back, wherever they sit (prev_code_shared, #487, #504),
+and so is a row that reaches the employee by the code a held-back row would have given. On --apply the chunk loop also re-reads the employees before every chunk after the first and re-runs the guard on
 that chunk's rows (recheck_batch), which catches another writer and any effect the simulation modelled wrongly (a mismatch is printed
 as a WARNING line naming only the code). KEEP BOTH when editing this runner for a new round.
+
+After the last chunk the rows the run held back are saved as JSON beside the round's report (`--report-dir`, default the sheet's folder;
+`<report>-held-back.json`, `-dryrun` for a dry run; it carries names), and gen_ship_report.py lists them from that file and refuses without
+it (#503). A save that does not work is printed and never stops the import. The list belongs to this run and this sheet: an --apply does not start
+when it could not remove the earlier apply list, and deletes that list once the run is open, before the first chunk (a run that does not open sent
+nothing, so the list stays). No list is saved when the file on disk is no longer the one the rows were read from (`digest`). KEEP the check, the
+deletion, both sheet_digest reads and the write_held_back call when editing this runner for a new round.
 
 Since 20270216100100 an --apply does not start while the previous import run is unfinished or not ok: the database refuses, and the runner
 stops before any chunk with a message naming that run. After checking it, `--accept-run N` (apply only) names that run and the apply goes on.
@@ -70,6 +78,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import re
 import sys
 import urllib.error
@@ -80,7 +89,8 @@ from pathlib import Path
 _HERE_DIR = str(Path(__file__).resolve().parent)
 if _HERE_DIR not in sys.path:
     sys.path.insert(0, _HERE_DIR)
-from reseed_sheet_args import add_sheet_args, require_sheet  # noqa: E402  (--sheet / $RESEED_SHEET; never in the repo)
+from reseed_sheet_args import (SheetChanged, add_sheet_args, held_back_path, report_path, require_sheet,  # noqa: E402
+                               sheet_digest, write_held_back)  # --sheet / --report-dir; never in the repo
 import reseed_import_run as import_run  # noqa: E402  (records the import run for the statistics)
 from reseed_round import live_import_day_problem, sheet_date  # noqa: E402  (the date a sheet's file name starts with; the live-import window check)
 
@@ -94,7 +104,6 @@ r = importlib.util.module_from_spec(spec)
 # sys.argv would silently strip OUR --apply flag (it did, in the first apply attempt).
 spec.loader.exec_module(r)
 
-CHUNK = 1000
 # The day the sheet was exported, from the sheet's file name (YYYY-MM-DD); set in main() once the sheet is resolved.
 # The statistics window of the run ends on it.
 EXPORT_DAY: str | None = None
@@ -444,9 +453,9 @@ def print_would_replace(run_id: int, hits: list[tuple], unchecked: list[tuple]) 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    add_sheet_args(ap, report=False)
+    add_sheet_args(ap)
     ap.add_argument("--apply", action="store_true")
-    ap.add_argument("--chunk", type=int, default=CHUNK)
+    ap.add_argument("--chunk", type=int, default=r.CHUNK)
     ap.add_argument("--accept-run", type=int, metavar="N",
                     help="apply only: accept previous import run N (unfinished or not ok) after checking it, and start anyway. KEEP when editing this runner for a new round.")
     args = ap.parse_args()
@@ -472,6 +481,8 @@ def main() -> int:
         return 2
     if problem:
         print(f"WARNING: {problem} — an --apply of this sheet would be refused", file=sys.stderr)
+    # Where the round's report goes (refused here, before anything is read, if that is inside the worktree): the held-back rows are saved beside it.
+    report_file = report_path(args.report_dir, r.XLSX_PATH, r.report_name())
 
     env = r.load_env()
     url = env.get("NEXT_PUBLIC_SUPABASE_URL", "")
@@ -482,7 +493,12 @@ def main() -> int:
 
     dets = r.http_get_all(url, key, "detachments?select=id,name,status&order=id")
     resolver = r.DetachmentResolver(dets)
+    # Taken before the rows are parsed: the held-back list is saved only while the file on disk is still the one they came from (#503).
+    digest = sheet_digest(r.XLSX_PATH)
     raw_rows = r.load_rows(resolver)
+    if sheet_digest(r.XLSX_PATH) != digest:
+        print("REFUSED: the sheet was replaced or removed while it was being read; nothing was sent, run again", file=sys.stderr)
+        return 2
     # One employees read, taken BEFORE dedupe: the codes each employee holds (current or previous) decide whether a same-name group is
     # a reapplicant (merge) or namesakes (kept apart), and the same read feeds the codeless name preflight below. Paged through
     # http_get_all with a unique order: a short or reordered read would miss a holder and merge two employees' codes.
@@ -640,6 +656,14 @@ def main() -> int:
             print(f"REFUSED: {problem}", file=sys.stderr)
             return 2
 
+    # The earlier apply's list must be gone before anything is sent: one still there after this run would be read as this run's (#503). Until the run
+    # is open it is still the last apply's, so here only its folder's permissions are checked; it is deleted once the run is open.
+    earlier = held_back_path(report_file, True)
+    if args.apply and earlier.exists() and not os.access(earlier.parent, os.W_OK | os.X_OK):
+        print(f"REFUSED: cannot remove the earlier held-back list: {earlier} - nothing was imported; "
+              "make its folder writable, then run again", file=sys.stderr)
+        return 2
+
     # Record the import run around the writes (Deployment Statistics, Rev 3 F2): opened before the
     # first chunk, closed after the stale-leave sweep (so its writes sit inside the run) even when a
     # chunk raises. A dry run never opens one. KEEP THIS WITH-BLOCK when editing this runner for a new round:
@@ -648,6 +672,11 @@ def main() -> int:
     lic_mismatch = False
     code_components = build_code_components(payload)  # #2956: one key per guard in the kept / licence lists below
     with import_run.tracked_import_run(url, key, args.apply, export_day=EXPORT_DAY, accept_run_id=args.accept_run) as run_id:
+        if args.apply:
+            try:
+                earlier.unlink(missing_ok=True)
+            except OSError as e:  # closes the run as not ok, before the first chunk
+                raise import_run.ImportRunError(f"the earlier held-back list could not be deleted ({type(e).__name__}): {earlier}") from None
         match = defaultdict(int)
         changes = defaultdict(int)
         code_supp = 0
@@ -736,6 +765,14 @@ def main() -> int:
                   f"markers={res.get('prior_code_markers','-')} "
                   f"mv={mv.get('filed' if args.apply else 'would_file', '-')}")
 
+        # The ship report is written later, by gen_ship_report.py, and only this run knows what it held back (#503): names in the file, never here.
+        try:
+            saved = write_held_back(report_file, r.XLSX_PATH, digest, args.apply, name_code_conflicts)
+            print(f"\nheld-back rows saved ({len(name_code_conflicts)}): {saved}")
+        except Exception as e:  # noqa: BLE001 - the chunks are already sent: report it, never stop the import; only our own words or the type are printed
+            why = str(e) if isinstance(e, SheetChanged) else type(e).__name__
+            print(f"\n⚠ HELD-BACK LIST NOT SAVED ({why}): gen_ship_report.py will refuse until an --apply of this sheet saves it")
+
         print("\n=== MATCH CASCADE ===")
         for k in ("direct", "prev_code", "name", "inserted"):
             print(f"  {k:10} {match[k]}")
@@ -745,7 +782,10 @@ def main() -> int:
         shared_prev = sum(d.get("matched_by") == "prev_code_shared" for d in name_code_conflicts)
         print(f"  name/code conflicts dropped (code belongs to a different person): "
               f"{len(name_code_conflicts) - shared_prev}")
-        print(f"  rows held back (same previous code as another row of their chunk): {shared_prev}")
+        chained = sum(d.get("matched_by") == "prev_code_shared" and bool(d.get("from_held_row")) for d in name_code_conflicts)
+        print(f"  rows held back (same previous code as another row of the sheet): {shared_prev - chained}")
+        if chained:
+            print(f"  rows held back (previous code given by a held-back row): {chained}")
         print(f"  app reassignments protected (AO newer than the export): "
               f"{len(app_reassigns)}")
         print(f"  moves through UNCONFIRMED aliases (confirm placement before apply; listed above): "

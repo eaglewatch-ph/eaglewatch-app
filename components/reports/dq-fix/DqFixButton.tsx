@@ -21,9 +21,11 @@ type Props = {
   canViewDetachments: boolean
   /** The SA of this store and shift was already asked this week (from DqFixContext.backfill[detId].asked). */
   alreadyAsked?: boolean
+  /** The button's word; the accessible name adds the store and shift. */
+  label?: string
 }
 
-export default function DqFixButton({ fix, drift, dayOnly, today, canEditMasterLists, canEditClients, canViewDetachments, alreadyAsked }: Props) {
+export default function DqFixButton({ fix, drift, dayOnly, today, canEditMasterLists, canEditClients, canViewDetachments, alreadyAsked, label = 'Fix' }: Props) {
   const [open, setOpen] = useState(false)
   if (!fix) return null
   if (fix.primary.action === 'resolve_drift') {
@@ -34,8 +36,8 @@ export default function DqFixButton({ fix, drift, dayOnly, today, canEditMasterL
   return (
     <>
       <Button type="button" variant="outline" size="sm" className={TAP_MD} onClick={() => setOpen(true)}
-        aria-label={`Fix ${fix.store} ${fix.shift} shift`}>
-        Fix
+        aria-label={`${label} ${fix.store} ${fix.shift} shift`}>
+        {label}
       </Button>
       {open && <FixDqDialog fix={fix} options={options} dayOnly={dayOnly} today={today} canNotifySa={canEditMasterLists} alreadyAsked={alreadyAsked} open={open} onOpenChange={setOpen} />}
     </>

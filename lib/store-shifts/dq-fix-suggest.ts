@@ -130,7 +130,7 @@ function detachmentHref(detId: string): string {
 function evidenceLines(shift: EvShift, ev: StoreEvidence): string[] {
   const s = ev.shifts[shift]
   const lines = [`${s.soundoffs45d} ${shift} sound-off${s.soundoffs45d === 1 ? '' : 's'} in ${EVIDENCE_LOOKBACK_DAYS} days`]
-  if (s.modalStartHour != null) lines.push(`clock-in usually ${hhmm(s.modalStartHour)}`)
+  if (s.modalStartHour != null) lines.push(`start time that fits best: ${hhmm(s.modalStartHour)}`)
   if (s.modalEndHour != null) lines.push(`clock-out usually ${hhmm(s.modalEndHour)}`)
   const rates = ev.authorizedHours[shift]
   if (rates.length > 0) lines.push(`authorized ${rates.map((r) => `${r}h`).join(', ')}`)
@@ -155,39 +155,49 @@ export function suggestDqFix(item: DqItem, ev: StoreEvidence, ctx: SuggestCtx): 
     }),
   })
   const clearWindow: FixOption = {
-    action: 'clear_window', label: `Remove the ${shift} window`, shift, section: 'master-lists',
+    action: 'clear_window', label: `Remove the ${shift} shift times`, shift, section: 'master-lists',
     expected: { start: hm(ev.window[shift].start), end: hm(ev.window[shift].end) },
   }
   const openLink: FixOption = { action: 'open_link', label: 'Open the store page', shift, section: 'clients', href: detachmentHref(item.detId) }
 
+  // A night post on a day-only client: the backfill rejects night times there, so a fill primary could never succeed.
+  // The only real fix is to file the reduction. Not on a saved-count store: one permanent row makes the ledger drop the
+  // saved DAY count too (idofCoversStore), so the lone night decrease is never offered there.
+  const removeNightPost = (): DqFix => {
+    if (ev.savedCount) warnings.push('This store runs on its saved guard count, not on a guard order, so a reduction should not be filed on its own. Sort out its guard orders on the store page.')
+    return {
+      ...base,
+      primary: ev.savedCount ? openLink : fileIdof('decrease', 'This client has no night shift — file a reduction'),
+      alternatives: [],
+      evidence: [...evidence, 'day-only client'], warnings, saNote,
+    }
+  }
+
   switch (item.kind) {
+    case 'night_idof_dayonly':
+      return removeNightPost()
     case 'idof_no_window': {
-      // A night item on a day-only client: the backfill rejects night windows there, so a
-      // fill primary could never succeed. The only real fix is to file the reduction.
-      if (shift === 'night' && ctx.dayOnly) {
-        return {
-          ...base,
-          primary: fileIdof('decrease', 'This client has no night shift — file a reduction'),
-          alternatives: [],
-          evidence: [...evidence, 'day-only client'], warnings, saNote,
-        }
-      }
-      const window = suggestWindow(shift, ev)
+      if (shift === 'night' && ctx.dayOnly) return removeNightPost()
+      // No start with a clock-in time: offer no times at all (never the conventional 06:00 / 18:00), as the bulk fill dialog does.
+      const noStarts = ev.shifts[shift].soundoffs45d === 0
+      const window = ev.shifts[shift].modalStartHour == null ? undefined : suggestWindow(shift, ev)
       // Exactly one of start/end set: the backfill only fills fully-blank shifts,
       // so fill_window would be a dead end — send the user to fix it by hand.
       const w = ev.window[shift]
       const halfFilled = !!w.start !== !!w.end
-      if (halfFilled) warnings.push(`The ${shift} window is half-filled (start or end missing) — fix it on the store page.`)
-      if (ev.shifts[shift].soundoffs45d === 0) {
+      if (halfFilled) warnings.push(`The ${shift} shift times are half-filled (start or end missing) — fix them on the store page.`)
+      if (noStarts) {
         warnings.push(`No ${shift} sound-offs in the last ${EVIDENCE_LOOKBACK_DAYS} days — confirm with the SA before scheduling this shift.`)
         saNote = buildSaNote(item.store, shift)
       }
+      // Same ledger rule as removeNightPost: a lone reduction on a saved-count store also drops the other shift's saved guards.
+      const dropsOtherShift = ev.savedCount && ((shift === 'day' ? ev.savedNs : ev.savedDs) ?? 0) > 0
       return {
         ...base,
         primary: halfFilled
           ? openLink
-          : { action: 'fill_window', label: `Add ${shift} window ${window.start}–${window.end}`, shift, section: 'master-lists', window },
-        alternatives: [fileIdof('decrease', `The ${shift} post was cut — file a reduction`)],
+          : { action: 'fill_window', label: window ? `Add ${shift} shift times ${window.start}–${window.end}` : `Add ${shift} shift times`, shift, section: 'master-lists', window },
+        alternatives: !dropsOtherShift ? [fileIdof('decrease', `The ${shift} post was cut — file a reduction`)] : halfFilled ? [] : [openLink],
         evidence, warnings, saNote,
       }
     }

@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
   rpc: vi.fn(),
   calls: [] as { table: string; select?: string; eq: [string, unknown][] }[],
   proposals: {} as Record<string, Record<string, unknown>>,
+  darOnSites: new Set<string>(),
+  live: {} as Record<string, unknown[]>,
 }))
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
@@ -45,12 +47,14 @@ vi.mock('@/lib/supabase/admin', () => ({
         },
         // the proposal read is by id; an unknown id (or a wrong column) finds nothing
         maybeSingle: async () => ({
-          data: table === 'detachment_post_proposals' ? (mocks.proposals[filter('id') as string] ?? null) : null,
+          data: table === 'detachment_post_proposals' ? (mocks.proposals[filter('id') as string] ?? null)
+            : table === 'detachments' ? { is_dar_enabled: mocks.darOnSites.has(filter('id') as string) }
+            : null,
           error: null,
         }),
         // the live posts / IDOF reads are by detachment_id; only the right filter finds rows
         then: (resolve: (v: unknown) => unknown) =>
-          Promise.resolve(resolve({ data: [], error: null })),
+          Promise.resolve(resolve({ data: table === 'detachment_posts' ? (mocks.live[filter('detachment_id') as string] ?? []) : [], error: null })),
       }
       return q
     },
@@ -76,6 +80,8 @@ function proposal(id: string, detachmentId: string, enableDar: boolean) {
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.calls.length = 0
+  mocks.darOnSites.clear()
+  mocks.live = {}
   mocks.rpc.mockResolvedValue({ data: ['post-1'], error: null })
   mocks.proposals = {
     'p-on': proposal('p-on', 'site-on', true),
@@ -114,6 +120,20 @@ describe('bulkApproveProposals — enable_dar reaches apply_post_proposal', () =
     const res = await bulkApproveProposals(['p-empty', 'p-on'])
     expect(res).toEqual({ ok: true, data: { results: [
       { id: 'p-empty', ok: false, error: expect.stringContaining('no post changes') },
+      { id: 'p-on', ok: true },
+    ] } })
+    expect(mocks.rpc).toHaveBeenCalledTimes(1)
+  })
+
+  // Catches: bulk approval sending a request that empties a DAR site, so the admin gets a failure instead of a named skip.
+  it('skips a request that removes the last post where DAR is on, saying why, and approves the rest', async () => {
+    mocks.darOnSites.add('site-dar')
+    mocks.live = { 'site-dar': [{ id: 'old-post', is_active: true, post_type: 'permanent', shift_filter: 'DS', days_active: ['monday'], updated_at: 't0', post_code: 'P1', post_name: 'Gate', command_role: null }] }
+    const base = proposal('p-empties', 'site-dar', false)
+    mocks.proposals['p-empties'] = { ...base, items: [{ ...base.items[0], op: 'deactivate', post_id: 'old-post', expected_updated_at: 't0', note: 'closing' }] }
+    const res = await bulkApproveProposals(['p-empties', 'p-on'])
+    expect(res).toEqual({ ok: true, data: { results: [
+      { id: 'p-empties', ok: false, error: expect.stringMatching(/^Skipped — DAR is on at this site/) },
       { id: 'p-on', ok: true },
     ] } })
     expect(mocks.rpc).toHaveBeenCalledTimes(1)

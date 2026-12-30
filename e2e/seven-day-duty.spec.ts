@@ -3,10 +3,11 @@ import fs from 'fs'
 import path from 'path'
 import { buildStorageState } from './fixtures/global-setup'
 import { formatShortDatePHT } from '@/lib/datetime/pht'
-import { seedSevenDay, SA_EMAIL, ADMIN1_EMAIL, ADMIN2_EMAIL, SA_NAME, ADMIN2_NAME, GUARD_NAME, GUARD_CODE } from './fixtures/seven-day-seed'
+import { seedSevenDay, BULK_GUARDS, SA_EMAIL, ADMIN1_EMAIL, ADMIN2_EMAIL, SA_NAME, ADMIN2_NAME, GUARD_NAME, GUARD_CODE } from './fixtures/seven-day-seed'
 
-// 7th-day duty approval, the whole walk on the McDonald's tab: the SA justifies a pending day-7 -> an admin returns it with a note -> the SA
-// resubmits -> a DIFFERENT admin approves it (a confirm dialog) -> Copy puts the exact report text on the clipboard.
+// 7th-day duty approval, the whole walk on the McDonald's tab: the SA gives the reason of a pending day-7 from its link -> an admin returns it
+// with a note -> the SA fixes it -> a DIFFERENT admin approves it (a confirm dialog) -> Copy puts the exact report text on the clipboard. Then
+// the SA gives one reason for two guards at once from the to-do list.
 // Serial: each step starts from what the previous one left. Synthetic world only (e2e/fixtures/seven-day-seed.ts).
 
 const expect = baseExpect.configure({ timeout: 20_000 })
@@ -38,55 +39,53 @@ async function open(browser: Browser, state: string): Promise<Page> {
   await page.goto(`${TAB}?case=${seed.dutyId}`)
   return page
 }
-const section = (page: Page, name: string) => page.getByRole('region', { name, exact: true })
-const SHOWN = (page: Page) => page.getByText('Shown from a link')
+const banner = (page: Page) => page.getByRole('status').filter({ hasText: 'Shown from a link' })
 
-test('the SA justifies the pending day', async ({ browser }) => {
+test('the SA gives the reason of the pending day', async ({ browser }) => {
   const page = await open(browser, STATE.sa)
-  await SHOWN(page).waitFor()
-  await page.getByRole('button', { name: 'Justify' }).first().click()
+  await banner(page).getByRole('button', { name: 'Give a reason', exact: true }).click()
   const dlg = page.getByRole('dialog')
   await dlg.getByRole('radio', { name: 'Emergency' }).click()
-  await dlg.getByLabel('Reason', { exact: true }).fill(FIRST_REASON)
-  await dlg.getByRole('button', { name: 'Submit' }).click()
+  await dlg.getByRole('textbox').fill(FIRST_REASON)
+  await dlg.getByRole('button', { name: 'Send' }).click()
   await expect(dlg).toBeHidden()
-  await expect(section(page, 'For approval').getByText(GUARD_NAME).first()).toBeVisible()
+  await expect(banner(page).getByText('For approval', { exact: true })).toBeVisible()
   await page.context().close()
 })
 
 test('an admin returns it with a note', async ({ browser }) => {
   const page = await open(browser, STATE.admin1)
-  await page.getByRole('button', { name: 'Return' }).first().click()
+  await banner(page).getByRole('button', { name: 'Return', exact: true }).click()
   const dlg = page.getByRole('dialog')
   await dlg.getByLabel(/Note/).fill(RETURN_NOTE)
   await dlg.getByRole('button', { name: 'Return' }).click()
   await expect(dlg).toBeHidden()
-  await expect(section(page, 'Returned').getByText(`Returned: ${RETURN_NOTE}`).first()).toBeVisible()
+  await expect(banner(page).getByText(`Returned: ${RETURN_NOTE}`)).toBeVisible()
   await page.context().close()
 })
 
-test('the SA sees the note and resubmits', async ({ browser }) => {
+test('the SA sees the note and fixes the reason', async ({ browser }) => {
   const page = await open(browser, STATE.sa)
-  await expect(section(page, 'Returned').getByText(`Returned: ${RETURN_NOTE}`).first()).toBeVisible()
-  await page.getByRole('button', { name: 'Justify' }).first().click()
+  await expect(banner(page).getByText(`Returned: ${RETURN_NOTE}`)).toBeVisible()
+  await banner(page).getByRole('button', { name: 'Fix the reason' }).click()
   const dlg = page.getByRole('dialog')
   await expect(dlg.getByTestId('return-note')).toContainText(RETURN_NOTE)
-  await dlg.getByLabel('Reason', { exact: true }).fill(SECOND_REASON)
-  await dlg.getByRole('button', { name: 'Submit' }).click()
+  await dlg.getByRole('textbox').fill(SECOND_REASON)
+  await dlg.getByRole('button', { name: 'Send' }).click()
   await expect(dlg).toBeHidden()
-  await expect(section(page, 'For approval').getByText(GUARD_NAME).first()).toBeVisible()
+  await expect(banner(page).getByText('For approval', { exact: true })).toBeVisible()
   await page.context().close()
 })
 
 test('a different admin approves, and Copy gives the exact report text', async ({ browser }) => {
   const page = await open(browser, STATE.admin2)
-  await page.getByRole('button', { name: 'Approve' }).first().click()
+  await banner(page).getByRole('button', { name: 'Approve', exact: true }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Approve' }).click()
-  await expect(section(page, 'Approved').getByText(GUARD_NAME).first()).toBeVisible()
+  await expect(banner(page).getByText('Approved', { exact: true })).toBeVisible()
   // The row is painted "Approved" from the action's result before the revalidated page (the one that carries the approver's name) arrives, and a Copy in that window has no
   // decision to read: "Status: Approved by an approver —". Copy again until the text holds the approver, then check every line exactly.
   const copyText = async () => {
-    await section(page, 'Approved').getByRole('button', { name: 'Copy' }).first().click()
+    await banner(page).getByRole('button', { name: 'Copy', exact: true }).click()
     return page.evaluate(() => navigator.clipboard.readText())
   }
   await expect.poll(copyText).toContain(`Status: Approved by ${ADMIN2_NAME} `)
@@ -104,4 +103,25 @@ test('a different admin approves, and Copy gives the exact report text', async (
   expect(lines[6]).toMatch(new RegExp(`^Status: Approved by ${ADMIN2_NAME} `))
   expect(lines[7]).toBe(`Link: ${new URL(page.url()).origin}${TAB}?case=${seed.dutyId}`)
   await page.context().close()
+})
+
+test('the SA gives one reason for two guards at once', async ({ browser }) => {
+  const ctx = await browser.newContext({ storageState: STATE.sa })
+  const page = await ctx.newPage()
+  await page.goto(TAB)
+  for (const g of BULK_GUARDS) await page.getByRole('checkbox', { name: `Tick ${g.name}` }).click()
+  await page.getByRole('button', { name: 'Give a reason for 2 guards' }).click()
+  const dlg = page.getByRole('dialog')
+  await expect(dlg.getByRole('heading', { name: 'Reason for 2 guards' })).toBeVisible()
+  await dlg.getByRole('radio', { name: 'Client request' }).click()
+  await dlg.getByRole('button', { name: 'Send' }).click()
+  await expect(page.getByText('Sent for approval: 2 guards.')).toBeVisible()
+  await page.getByRole('button', { name: /^Filed/ }).click()
+  for (const g of BULK_GUARDS) {
+    // the database keeps earlier runs' rows under the same name, and their dates can overlap: only this run's streak
+    const row = page.locator(`li[id^="seven-day-${g.id}-${seed.streakStart}-"]`)
+    await expect(row.getByText('Reason: Client request')).toBeVisible()
+    await expect(row.getByText('For approval', { exact: true })).toBeVisible()
+  }
+  await ctx.close()
 })

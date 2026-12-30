@@ -3,9 +3,11 @@ import { getRetroEnforcementImpact } from './retro-admin'
 import { loadTargetingUniverse } from './targeting-bulk'
 import { loadTrainingCoverage } from './coverage-queries'
 import { getBulkInviteCandidates } from './bulk-invite-candidates'
+import { fetchBulkInviteCandidates } from '@/app/dashboard/admin/training/dashboard/bulk-invite-actions'
 
 const { from } = vi.hoisted(() => ({ from: vi.fn() }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ from }) }))
+vi.mock('@/lib/admin-rbac/require', () => ({ requireSectionEdit: async () => ({ ok: true, access: { isAdmin: true } }) }))
 vi.mock('@/lib/training/settings', () => ({
   getTrainingDashboardSettings: async () => ({ retroEnforcementMode: 'hard', retroGraceDays: 14, retroScheduledHardAt: null }),
 }))
@@ -90,7 +92,7 @@ describe('training office cohort boundaries', () => {
     seedCoverage()
     const coverage = await loadTrainingCoverage()
     expect(coverage.overall).toEqual({ targeted: 1, reachable: 1, noAccount: 0, fullyEnrolled: 1,
-      partiallyEnrolled: 0, notEnrolled: 0, started: 1, allComplete: 1 })
+      partiallyEnrolled: 0, notEnrolled: 0, reachableNotEnrolled: 0, started: 1, allComplete: 1 })
     expect(coverage.tracks).toEqual([{ curriculumId: 'c1', curriculumName: 'Default', isDefault: true,
       targeted: 1, reachable: 1, noAccount: 0, enrolled: 1, started: 1, complete: 1 }])
   })
@@ -100,5 +102,23 @@ describe('training office cohort boundaries', () => {
     const result = await getBulkInviteCandidates('all_unprovisioned')
     expect(result.candidates.map(e => e.employeeId)).toEqual(['guard'])
     expect(result.counts.all_unprovisioned).toBe(1)
+  })
+
+  // The failure caught: a lost invites read listed people who already hold a live invite, ready to be invited again.
+  it('gives no candidate list when the live invites do not load', async () => {
+    seedCoverage(false)
+    const seeded = from.getMockImplementation()!
+    const lost = { data: null, error: { message: 'boom' } }
+    const query = {
+      select: () => query, in: () => query, order: () => query,
+      range: async () => lost,
+      then: (resolve: (value: unknown) => unknown) => Promise.resolve(lost).then(resolve),
+    }
+    from.mockImplementation((table: string) => (table === 'training_invites' ? query : seeded(table)))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await expect(getBulkInviteCandidates('all_unprovisioned')).rejects.toThrow()
+    expect(await fetchBulkInviteCandidates('all_unprovisioned'))
+      .toEqual({ ok: false, error: 'Could not load the people to invite. Please try again.' })
+    vi.restoreAllMocks()
   })
 })

@@ -42,6 +42,8 @@ export const AUDIT_ACTIONS = {
     employee: { link: 'user.employee.link', unlink: 'user.employee.unlink' },
     profile:  { reset: 'user.profile.reset', set_manager_classifications: 'user.profile.set_manager_classifications' },
     account:  { delete: 'user.account.delete' },
+    // Written inside the database (20270316100000): a rehired guard's login turned on by itself, left off on an error, or turned on by an admin.
+    login:    { restored: 'user.login.restored', restore_skipped: 'user.login.restore_skipped', turned_on: 'user.login.turned_on' },
   },
   admin: {
     impersonation: { start: 'admin.impersonation.start', end: 'admin.impersonation.end' },

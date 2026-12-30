@@ -161,7 +161,7 @@ export default async function PlanetSportsManpowerPage() {
 
   // Bulk "Resolve all drift" — admin-only. Planet Sports has no NS column,
   // so only consider the day shift (matches the rendered DS-only table).
-  const driftingStores = canMatchIdof ? collectDriftingStores(branches, idofsByBranch, { shifts: ['ds'] }) : []
+  const driftingStores = canMatchIdof ? collectDriftingStores(branches, idofsByBranch, { shifts: ['ds'], date: today }) : []
 
   // Resolve the "reconciled by" names once (batched) for the row chips' tooltip.
   const reconciledByIds = Array.from(
@@ -396,9 +396,9 @@ export default async function PlanetSportsManpowerPage() {
                             )}
                             {branchList.map((b) => {
                               const bIdofs = idofsByBranch.get(b.id) ?? []
-                              const win = expectedShiftWindows(b, bIdofs)
+                              const win = expectedShiftWindows(b, bIdofs, { date: today })
                               const dsHasPost = shiftHasPost(countLedgerFor(b), 'ds', today)
-                              const dsRows = idofRowsForShift(bIdofs, 'ds').map((e) => ({ id: e.id, idofNumber: e.idof_number ?? null, currentHours: Number(e.hours_per_day) }))
+                              const dsRows = idofRowsForShift(bIdofs, 'ds', today).map((e) => ({ id: e.id, idofNumber: e.idof_number ?? null, currentHours: Number(e.hours_per_day) }))
                               const canEditWin = canEditWindowFor(b.id)
                               const bSlots = slotsByBranch.get(b.id) ?? new Map()
                               const required = requiredByBranch.get(b.id) ?? 0
@@ -426,7 +426,7 @@ export default async function PlanetSportsManpowerPage() {
                                       {canViewHistory && <HistoryButton detachmentId={b.id} branchName={b.name} />}
                                       {b.drift_reconciled_at
                                         ? <ReconciledChip at={b.drift_reconciled_at} by={reconciledByName.get(b.drift_reconciled_by ?? '') ?? null} />
-                                        : driftSummary(b, bIdofs).inSync ? <InSyncChip /> : null}
+                                        : driftSummary(b, bIdofs, { date: today }).inSync ? <InSyncChip /> : null}
                                       {required > 0 && (
                                         <span className={`text-xs font-bold px-1.5 py-0.5 rounded-full ${vacant > 0 ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'}`}>
                                           {filled}/{required}
@@ -545,9 +545,9 @@ export default async function PlanetSportsManpowerPage() {
                                 </tr>
                                 {branchList.map((b, idx) => {
                                   const bIdofs = idofsByBranch.get(b.id) ?? []
-                                  const win = expectedShiftWindows(b, bIdofs)
+                                  const win = expectedShiftWindows(b, bIdofs, { date: today })
                                   const dsHasPost = shiftHasPost(countLedgerFor(b), 'ds', today)
-                                  const dsRows = idofRowsForShift(bIdofs, 'ds').map((e) => ({ id: e.id, idofNumber: e.idof_number ?? null, currentHours: Number(e.hours_per_day) }))
+                                  const dsRows = idofRowsForShift(bIdofs, 'ds', today).map((e) => ({ id: e.id, idofNumber: e.idof_number ?? null, currentHours: Number(e.hours_per_day) }))
                                   const canEditWin = canEditWindowFor(b.id)
                                   const bSlots = slotsByBranch.get(b.id) ?? new Map()
                                   const renderSlot = (n: number) => {
@@ -585,7 +585,7 @@ export default async function PlanetSportsManpowerPage() {
                                           {canViewHistory && <HistoryButton detachmentId={b.id} branchName={b.name} />}
                                           {b.drift_reconciled_at
                                             ? <ReconciledChip at={b.drift_reconciled_at} by={reconciledByName.get(b.drift_reconciled_by ?? '') ?? null} />
-                                            : driftSummary(b, bIdofs).inSync ? <InSyncChip /> : null}
+                                            : driftSummary(b, bIdofs, { date: today }).inSync ? <InSyncChip /> : null}
                                           {b.status === 'single_post' && (
                                             <SinglePostBadge shift={dsHasPost ? 'DS' : 'NS'} />
                                           )}

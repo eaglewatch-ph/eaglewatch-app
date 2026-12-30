@@ -18,14 +18,17 @@ export type DmcEntry = {
   }
 }
 
+export type DmcShift = 'DS' | 'NS'
+
 export type DmcGuardRow = {
   guardId: string
   guardCode: string
   last: string
   first: string
   mi: string
-  shift: 'DS' | 'NS'
+  shift: DmcShift | 'DS/NS'    // DS/NS = worked both in the period
   byDate: Record<string, number | null>  // null = scheduled day-off
+  shiftByDate?: Record<string, DmcShift | null>  // dates with hours, null = shift not recorded; absent on charts saved before the Day/Night sections
   reg: number
   ot: number
   total: number
@@ -44,4 +47,6 @@ export type DmcAggregate = {
   guards: DmcGuardRow[]
   beyond: BeyondTwelveCase[]
   dailyTotals: Record<string, number>  // work_date -> Σ rendered that day
+  /** guardId -> date -> the shift on the duty rows themselves (no profile fill), null = a row there has none. For the drift check; not printed. */
+  recordedShifts: Record<string, Record<string, DmcShift | null>>
 }

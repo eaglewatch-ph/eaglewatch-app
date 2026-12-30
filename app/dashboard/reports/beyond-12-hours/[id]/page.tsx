@@ -7,14 +7,22 @@ import AckChips from '@/components/beyond-12/AckChips'
 import SendTextCard from '@/components/beyond-12/SendTextCard'
 import { durationLabel } from '@/lib/beyond-12/clock'
 import { BEYOND_12_LIST_PATH } from '@/lib/beyond-12/paths'
-import { getBeyond12ForView } from '@/lib/beyond-12/read'
+import { getBeyond12ForView, type DarHoursNote } from '@/lib/beyond-12/read'
 import { beyond12Recipients } from '@/lib/beyond-12/recipients'
 import { buildReportText } from '@/lib/beyond-12/text'
+import { noGuardRecalled } from '@/lib/beyond-12/validate'
 import { TAP_ALWAYS } from '@/lib/ui/tap-target'
 
 export const metadata = { title: 'Beyond 12 Hours Report' }
 
 export const dynamic = 'force-dynamic'
+
+const DAR_HOURS_NOTE: Record<DarHoursNote, string> = {
+  closed: 'The pay period for this day is closed. Acknowledging or reopening this report no longer changes the counted hours.',
+  counted: 'The approved extra time is counted.',
+  waiting: 'The extra time counts once Post Deployment and Manhour both acknowledge this report.',
+  not_updated: 'These hours have not been updated yet. An admin can press Recalculate deviations on the Manpower Deviation page for this site.',
+}
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return <div><dt className="text-xs text-gray-500">{label}</dt><dd className="text-sm text-gray-900">{children}</dd></div>
@@ -49,6 +57,11 @@ export default async function Beyond12HoursDetailPage({
       ? { label: 'Final', cls: 'bg-green-100 text-green-800' }
       : { label: 'Initial', cls: 'bg-amber-100 text-amber-800' }
   const r = view.report
+  const noRecall = row.stage === 'final' && noGuardRecalled(r)
+  // The recalled guard's own fields; a Beyond 12 report with no recall has none to show.
+  const showRecall = !unmanned && !noRecall
+  const hours = view.darHours
+  const oneDecimal = (n: number) => Math.round(n * 10) / 10
 
   return (
     <div className="p-6 max-w-2xl space-y-6">
@@ -121,13 +134,20 @@ export default async function Beyond12HoursDetailPage({
           {!unmanned && <Field label="End time of regular duty"><At value={row.regular_end_at} /></Field>}
           {!unmanned && <Field label="Time out"><At value={row.time_out_at} /></Field>}
           {!unmanned && <Field label="Time Extended">{durationLabel(row.regular_end_at, row.time_out_at) ?? 'To follow'}</Field>}
-          <Field label={unmanned ? 'Covering guard' : 'Recalled guard'}>{view.recalledGuardName ?? (unmanned && row.stage === 'final' && !row.recalled_guard_id ? 'None' : 'To follow')}</Field>
-          {!unmanned && <Field label="Time recalled by supervisor"><At value={row.recalled_at} /></Field>}
+          <Field label={unmanned ? 'Covering guard' : 'Recalled guard'}>{noRecall ? 'No guard was recalled' : view.recalledGuardName ?? (unmanned && row.stage === 'final' && !row.recalled_guard_id ? 'None' : 'To follow')}</Field>
+          {showRecall && <Field label="Time recalled by supervisor"><At value={row.recalled_at} /></Field>}
           {unmanned && <Field label="Unmanned from"><At value={row.unmanned_from_at} /></Field>}
-          <Field label={unmanned ? 'Covered at' : 'Time in'}><At value={row.recalled_time_in_at} /></Field>
-          {!unmanned && <Field label="Recalled guard duty end"><At value={row.recalled_duty_end_at} /></Field>}
-          {!unmanned && <Field label="No. of Hours Duty">{durationLabel(row.recalled_time_in_at, row.recalled_duty_end_at) ?? 'To follow'}</Field>}
+          {!noRecall && <Field label={unmanned ? 'Covered at' : 'Time in'}><At value={row.recalled_time_in_at} /></Field>}
+          {showRecall && <Field label="Recalled guard duty end"><At value={row.recalled_duty_end_at} /></Field>}
+          {showRecall && <Field label="No. of Hours Duty">{durationLabel(row.recalled_time_in_at, row.recalled_duty_end_at) ?? 'To follow'}</Field>}
           {unmanned && <Field label="Hours Unmanned">{durationLabel(row.unmanned_from_at, row.recalled_time_in_at) ?? 'To follow'}</Field>}
+          {hours && (
+            <div className="col-span-2" data-testid="counted-hours">
+              <dt className="text-xs text-muted-foreground">Hours counted</dt>
+              <dd className="text-sm text-foreground">{oneDecimal(hours.counted)} h of {oneDecimal(hours.onDuty)} h on duty</dd>
+              {hours.note && <dd className="text-xs text-muted-foreground mt-0.5">{DAR_HOURS_NOTE[hours.note]}</dd>}
+            </div>
+          )}
           {!unmanned && <Field label="Eligible for hazard pay">{row.hazard_pay === null ? 'To follow' : row.hazard_pay ? 'Yes' : 'No'}</Field>}
           <Field label="Reported by">{row.reported_by_name ?? 'To follow'}</Field>
           {row.reason && (

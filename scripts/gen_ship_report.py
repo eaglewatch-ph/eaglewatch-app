@@ -10,6 +10,9 @@ The round's narrative note carries prod findings and never lives in the repo: pa
 file outside the repo (a real file, not a symlink):
 
     python3 scripts/gen_ship_report.py --sheet <export.xlsx> [--report-dir DIR] --note-file <note.html>
+
+The rows the apply held back are read from the file the runner saved beside the report (same sheet, same --report-dir); without it
+this script refuses rather than report "None" (#503).
 """
 import hashlib, importlib.util, sys
 from pathlib import Path
@@ -27,7 +30,7 @@ spec.loader.exec_module(m)
 # The sheet and the report (it carries names) both live OUTSIDE the repo: --sheet is the fresh Glide
 # export, --report-dir (default: the sheet's folder) is where the round's report was written.
 import argparse
-from reseed_sheet_args import add_sheet_args, inside_repo, require_sheet, resolve_paths  # noqa: E402
+from reseed_sheet_args import add_sheet_args, inside_repo, read_held_back, require_sheet, resolve_paths  # noqa: E402
 from reseed_round import sheet_date  # noqa: E402  (the date a sheet's file name starts with)
 
 _ap = argparse.ArgumentParser(description="Append this round's captured notes to its ship report.")
@@ -59,6 +62,10 @@ try:
     note = _note_file.read_text(encoding="utf-8")
 except (OSError, UnicodeDecodeError) as e:
     sys.exit(f"REFUSED: cannot read the note file ({_note_file}): {type(e).__name__}.")
+try:
+    held_back = read_held_back(m.REPORT_PATH, m.XLSX_PATH)
+except ValueError as e:
+    sys.exit(f"REFUSED: {e}.")
 
 env = m.load_env()
 url = env["NEXT_PUBLIC_SUPABASE_URL"]
@@ -154,8 +161,9 @@ m.write_report(
     resolver=resolver, match=match, changes=changes, trans=trans,
     samples={}, post=post, applied=True, code_supp=1, markers=1,
     stale_exits=stale_exits,
-    # captured from the CAPTURED_FOR apply: 0 name/code conflicts dropped, 0 app reassignments protected
-    name_code_conflicts=[],
+    # the apply's own list, saved by the runner (not a captured figure)
+    name_code_conflicts=held_back,
+    # captured from the CAPTURED_FOR apply: 0 app reassignments protected
     app_reassigns=[],
     # The pre-apply dry run listed no move through an unconfirmed alias this round.
     unconfirmed_moves=[],

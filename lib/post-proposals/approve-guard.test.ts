@@ -8,6 +8,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   rpc: vi.fn(),
   items: [] as Record<string, unknown>[],
+  live: [] as Record<string, unknown>[],
+  darOn: false,
 }))
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
@@ -33,9 +35,9 @@ vi.mock('@/lib/supabase/admin', () => ({
       const q = {
         select: () => q,
         eq: () => q,
-        maybeSingle: async () => ({ data: { detachment_id: 'site', items: mocks.items }, error: null }),
+        maybeSingle: async () => ({ data: table === 'detachments' ? { is_dar_enabled: mocks.darOn } : { detachment_id: 'site', items: mocks.items }, error: null }),
         then: (resolve: (v: unknown) => unknown) =>
-          Promise.resolve(resolve({ data: table === 'detachment_posts' ? [] : null, error: null })),
+          Promise.resolve(resolve({ data: table === 'detachment_posts' ? mocks.live : null, error: null })),
       }
       return q
     },
@@ -56,6 +58,8 @@ function createItem(overrides: Record<string, unknown>) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.live = []
+  mocks.darOn = false
   mocks.rpc.mockResolvedValue({ data: ['post-1'], error: null })
 })
 
@@ -72,6 +76,25 @@ describe('approveProposal — structural re-validation before the write', () => 
     mocks.items = []
     const res = await approveProposal('p1', { enableDar: false })
     expect(res).toEqual({ ok: false, error: expect.stringContaining('no post changes') })
+    expect(mocks.rpc).not.toHaveBeenCalled()
+  })
+
+  // Catches: DAR switched on by an approval that leaves the site with no active post.
+  it('REFUSES "Enable DAR" when every post is deactivated, and allows the same request without it', async () => {
+    mocks.live = [{ id: 'old-post', is_active: true, post_type: 'permanent', shift_filter: 'DS', days_active: ['monday'], updated_at: 't0', post_code: 'P1', post_name: 'Gate', command_role: null }]
+    mocks.items = [createItem({ op: 'deactivate', post_id: 'old-post', expected_updated_at: 't0', post_code: 'P1', post_name: 'Gate', post_type: 'permanent', note: 'site closed' })]
+    expect(await approveProposal('p1', { enableDar: true })).toEqual({ ok: false, error: expect.stringContaining('no active posts') })
+    expect(mocks.rpc).not.toHaveBeenCalled()
+    expect((await approveProposal('p1', { enableDar: false })).ok).toBe(true)
+    expect(mocks.rpc).toHaveBeenCalledOnce()
+  })
+
+  // Catches: an approval with the tick off emptying a site where DAR is already on, which the database then refuses.
+  it('REFUSES deactivating every post where DAR is already on, with the tick off, without calling the RPC', async () => {
+    mocks.darOn = true
+    mocks.live = [{ id: 'old-post', is_active: true, post_type: 'permanent', shift_filter: 'DS', days_active: ['monday'], updated_at: 't0', post_code: 'P1', post_name: 'Gate', command_role: null }]
+    mocks.items = [createItem({ op: 'deactivate', post_id: 'old-post', expected_updated_at: 't0', post_code: 'P1', post_name: 'Gate', post_type: 'permanent', note: 'site closed' })]
+    expect(await approveProposal('p1', { enableDar: false })).toEqual({ ok: false, error: expect.stringContaining('turn DAR off at the site first') })
     expect(mocks.rpc).not.toHaveBeenCalled()
   })
 

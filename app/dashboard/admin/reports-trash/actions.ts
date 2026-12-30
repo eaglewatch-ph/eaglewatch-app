@@ -11,7 +11,7 @@ import { gate } from '@/lib/rate-limit/wrap'
 import { logAuditEvent, AUDIT_ACTIONS, resolveAuditContext } from '@/lib/audit-log'
 import { softDeletePatch, restorePatch, PURGE_CHUNK, chunk } from '@/lib/reports/soft-delete'
 import { updateUirsOneStatementEach } from '@/lib/uir/bulk'
-import { extractPhotoPaths, PHOTOS_BUCKET } from '@/lib/storage/photo-paths'
+import { retireNow } from '@/lib/storage/retire-orphans'
 import { isAdminRole } from '@/lib/roles'
 import { activeRoles } from '@/lib/auth'
 import { isOneDayOffViolation } from '@/lib/soundoff/day-off-rule'
@@ -266,29 +266,17 @@ async function purge(kind: Kind, ids: string[]): Promise<Result> {
   // One tail for the success path AND a stop part-way: rows an earlier chunk already hard-deleted are gone for good, so their media, the audit
   // row and the Trash revalidate must still happen (#2892).
   const finish = async (partial: boolean) => {
-    // Best-effort storage cleanup (never fail the purge on a storage hiccup).
-    const paths = extractPhotoPaths(
-      deleted.flatMap((r) => cfg.mediaCols.map((col) => r[col] as string | string[] | null)),
-    )
-    // supabase-js resolves { error } instead of throwing, and a throw is unconfirmed too (h19): both count as failed. storage-js answers one entry
-    // per object it actually deleted, so a path missing from `data` was already gone (absent), not a failure.
-    let removed = 0
-    let failed = 0
-    let absent = 0
-    for (const c of chunk(paths, 100)) {
-      try {
-        const { data, error } = await admin.storage.from(PHOTOS_BUCKET).remove(c)
-        if (error) { failed += c.length; continue }
-        const gone = Array.isArray(data) ? Math.min(data.length, c.length) : 0
-        removed += gone
-        absent += c.length - gone
-      } catch { failed += c.length }
-    }
+    // Photos and videos go through the storage retirement claim, so one that another row (live or in Trash) still names stays; whatever is not
+    // removed here is left to the nightly run. Never fails the purge. video_urls is read with the videos bucket as its default.
+    const media = await retireNow(admin, deleted.flatMap((r) => (cfg.mediaCols as readonly string[]).flatMap((col) => {
+      const bucket = col === 'video_urls' ? 'videos' as const : 'photos' as const
+      return [r[col] as string | string[] | null].flat().map((value) => ({ value, bucket }))
+    })))
 
     await logAuditEvent({
       action: cfg.audit.purge,
       resourceType: cfg.resourceType,
-      metadata: { count: deleted.length, ids: deleted.map((r) => r.id as string).slice(0, MAX_BULK), media_removed: removed, media_failed: failed, media_absent: absent, ...(partial ? { partial: true } : {}) },
+      metadata: { count: deleted.length, ids: deleted.map((r) => r.id as string).slice(0, MAX_BULK), media_removed: media.removed, media_failed: media.failed, media_deferred: media.deferred, ...(partial ? { partial: true } : {}) },
     }).catch(() => {})
 
     for (const p of cfg.revalidate) revalidatePath(p)

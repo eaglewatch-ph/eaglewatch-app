@@ -15,6 +15,15 @@ const ACTION_LABELS: Record<string, string> = {
   'user.employee.unlink': 'Unlinked from employee',
   'user.profile.reset': 'Profile reset',
   'user.account.delete': 'Account deleted',
+  'user.login.restored': 'Login turned back on',
+  'user.login.restore_skipped': 'Login left off at rehire',
+  'user.login.turned_on': 'Login turned back on',
+}
+
+// Why the database left a returned guard's login off (the SQLSTATE of the activation guard, 20270127100000).
+const SKIP_REASONS: Record<string, string> = {
+  EWA01: 'unsafe login: someone else may hold it',
+  EWA02: 'the login could not be verified',
 }
 
 // A link made by the sign-up trigger itself (#2932): the system actor with source 'signup_email' (the only source the trigger writes). A null
@@ -27,6 +36,8 @@ function isAutomaticLink(e: UserAuditEntry): boolean {
 // A one-line summary pulled from the entry's metadata, where it helps.
 function summarize(e: UserAuditEntry): string | null {
   const m = e.metadata ?? {}
+  if (e.action === 'user.login.restored') return 'the employee came back'
+  if (e.action === 'user.login.restore_skipped') return SKIP_REASONS[String(m.sqlstate)] ?? 'an error'
   if (e.action === 'user.employee.link' && m.source === 'signup_email') return 'matched by email at sign-up'
   if (e.action === 'user.employee.link' && m.source === 'training_invite') return 'via training invite'
   if (e.action === 'user.role.grant' && Array.isArray(m.added)) return `+ ${(m.added as string[]).join(', ')}`

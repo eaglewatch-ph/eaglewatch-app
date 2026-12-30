@@ -28,7 +28,7 @@ import ArrivalCell from './ArrivalCell'
 import LicenceDutyChip from '@/components/LicenceDutyChip'
 import GuardRowActions from './GuardRowActions'
 import { useCanFileMovements } from './movement-access'
-import { TAP_ALWAYS, TAP_ICON_ALWAYS } from '@/lib/ui/tap-target'
+import { TAP_ALWAYS, TAP_ICON_ALWAYS, TAP_MD } from '@/lib/ui/tap-target'
 import { diffDaysPHT } from '@/lib/datetime/pht'
 
 // How each roster section renders its rows. User-toggleable from the roster
@@ -38,13 +38,13 @@ export type RosterViewMode = 'table' | 'cards'
 // Frozen first two columns (md+ only — below md the card view is the default
 // and freezing 400px of a phone viewport would leave no room to scroll):
 // Status + Guard Name stay visible while the wide tables scroll horizontally.
-// left-40 must equal COL_STAT's w-40 — change them together. Solid backgrounds
+// left-48 must equal COL_STAT's w-48 — change them together. Solid backgrounds
 // are required (floating cells are otherwise transparent) and the z-order is
 // header (30) > body cells (20) > in-cell popovers (10).
 const STICKY_STAT_TH = 'md:sticky md:left-0 md:z-30 bg-gray-50'
-const STICKY_NAME_TH = 'md:sticky md:left-40 md:z-30 bg-gray-50 md:border-r border-gray-200'
+const STICKY_NAME_TH = 'md:sticky md:left-48 md:z-30 bg-gray-50 md:border-r border-gray-200'
 const STICKY_STAT_TD = 'md:sticky md:left-0 md:z-20 bg-white'
-const STICKY_NAME_TD = 'md:sticky md:left-40 md:z-20 bg-white md:border-r border-gray-200'
+const STICKY_NAME_TD = 'md:sticky md:left-48 md:z-20 bg-white md:border-r border-gray-200'
 
 // Status-column body cell shared by every section: the existing StatusBadge
 // (which carries the PR3 ⚑ flag) plus, beneath it:
@@ -68,7 +68,7 @@ function StatusCell({
 }) {
   const canFileMovements = useCanFileMovements()
   return (
-    <td className={`px-4 py-2 ${STICKY_STAT_TD}`}>
+    <td className={`px-4 py-1.5 ${STICKY_STAT_TD}`}>
       <StatusBadge
         status={g.effectiveStatus ?? g.status}
         sourceMovementType={g.effectiveSourceLeaveType}
@@ -76,8 +76,8 @@ function StatusCell({
         flagged={g.hasFlaggedMovement}
         noticeSequence={g.awol_notice_sequence}
       />
-      <StatusExtras g={g} />
-      {showArrival && g.arrival && <ArrivalCell arrival={g.arrival} guardName={g.fullName} />}
+      <StatusExtras g={g} compact />
+      {showArrival && g.arrival && <ArrivalCell arrival={g.arrival} guardName={g.fullName} compact />}
     </td>
   )
 }
@@ -87,7 +87,11 @@ function StatusCell({
 // the mobile cards so the two views never drift. The expiry chip lives here
 // (rather than in the name cell, where it shipped originally) because the
 // Guard Name column is narrow and the chip pushed the name onto its own line.
-function StatusExtras({ g }: { g: GuardRow }) {
+function StatusExtras({ g, compact = false }: {
+  g: GuardRow
+  /** Table rows: the 201 chip sits tight under the pill, so the two fit a 48px row. */
+  compact?: boolean
+}) {
   const isBorrowed = (g.effectiveStatus ?? g.status) === 'borrowed'
   const hasDoc201Chip = !!g.doc201 && (g.doc201.expired > 0 || g.doc201.expiring > 0)
   return (
@@ -119,7 +123,7 @@ function StatusExtras({ g }: { g: GuardRow }) {
           Guarded rather than letting Doc201Chip self-null, so a clean guard
           doesn't leave an empty margin-top row under the pill. */}
       {hasDoc201Chip && (
-        <span className="mt-1 flex">
+        <span className={`flex ${compact ? 'mt-px leading-3' : 'mt-1'}`}>
           <Doc201Chip g={g} />
         </span>
       )}
@@ -487,9 +491,9 @@ function CardsEmpty({ message }: { message: string }) {
 // with no open/derived arrival obligation.
 function ArrivalSoundoffCell({ g }: { g: GuardRow }) {
   return (
-    <td className="px-4 py-2 align-top">
+    <td className="px-4 py-1.5">
       {g.arrival
-        ? <ArrivalCell arrival={g.arrival} guardName={g.fullName} />
+        ? <ArrivalCell arrival={g.arrival} guardName={g.fullName} compact />
         : <span className="text-gray-400">—</span>}
     </td>
   )
@@ -853,7 +857,7 @@ function ServiceRecordBodyCols({ g }: { g: GuardRow }) {
     : null
   return (
     <>
-      <td className={`px-4 py-2 text-gray-600 text-xs ${COL_OFFENSES}`}>
+      <td className={`px-4 py-1.5 text-gray-600 text-xs ${COL_OFFENSES}`}>
         {g.offenseCount > 0 ? (
           <details className="inline-block">
             <summary className="cursor-pointer hover:underline list-none whitespace-nowrap">
@@ -869,10 +873,10 @@ function ServiceRecordBodyCols({ g }: { g: GuardRow }) {
           <span className="whitespace-nowrap">0{warningsSuffix}</span>
         )}
       </td>
-      <td className="px-4 py-2 text-gray-600 whitespace-nowrap text-xs">
+      <td className="px-4 py-1.5 text-gray-600 whitespace-nowrap text-xs">
         {g.ewTenureLabel ?? '—'}
       </td>
-      <td className="px-4 py-2 text-gray-600 whitespace-nowrap text-xs">
+      <td className="px-4 py-1.5 text-gray-600 whitespace-nowrap text-xs">
         {detTenure ? (
           <span
             title={g.detachmentTenureEstimated ? 'Estimated from hire date (no exact arrival record)' : undefined}
@@ -1002,49 +1006,56 @@ function Doc201Line({
   )
 }
 
-/** Red expired lines, then amber expiring-soon lines, then grey
- *  renewal-pending lines. Shared body for the desktop cell and the card field. */
-function Doc201Lines({ g, nowrap = false }: { g: GuardRow; nowrap?: boolean }) {
+/** The table's one doc line: the worst on file (first expired, else first expiring, else pending). */
+function Doc201WorstLine({ g }: { g: GuardRow }) {
+  const expired = g.doc201Expired[0]
+  if (expired) {
+    return (
+      <Doc201Line
+        g={g} tab="expired" nowrap
+        tone={isDoc201SevereOverdue(expired.daysOverdue) ? 'severe' : 'expired'}
+        docLabel={DOC201_GRID_SHORT_LABELS[expired.key]} expiryLabel={expired.expiryLabel} detail={expired.overdueLabel}
+      />
+    )
+  }
+  const expiring = g.doc201Expiring[0]
+  if (expiring) {
+    return (
+      <Doc201Line
+        g={g} tab="expiring" nowrap tone="expiring"
+        docLabel={DOC201_GRID_SHORT_LABELS[expiring.key]} expiryLabel={expiring.expiryLabel} detail={expiring.dueLabel}
+      />
+    )
+  }
   return (
-    <span className="block space-y-0.5">
-      {g.doc201Expired.map((d) => (
-        <Doc201Line
-          key={`x${d.key}`} g={g} tab="expired" nowrap={nowrap}
-          tone={isDoc201SevereOverdue(d.daysOverdue) ? 'severe' : 'expired'}
-          docLabel={DOC201_GRID_SHORT_LABELS[d.key]} expiryLabel={d.expiryLabel} detail={d.overdueLabel}
-        />
-      ))}
-      {g.doc201Expiring.map((d) => (
-        <Doc201Line
-          key={`s${d.key}`} g={g} tab="expiring" nowrap={nowrap} tone="expiring"
-          docLabel={DOC201_GRID_SHORT_LABELS[d.key]} expiryLabel={d.expiryLabel} detail={d.dueLabel}
-        />
-      ))}
-      {g.doc201Pending.map((key) => (
-        <div key={key} className={`text-[11px] text-gray-400 ${nowrap ? 'whitespace-nowrap' : ''}`}>
-          {DOC201_GRID_SHORT_LABELS[key]} — renewal pending
-        </div>
-      ))}
+    <span className="block text-[11px] text-gray-400 whitespace-nowrap">
+      {DOC201_GRID_SHORT_LABELS[g.doc201Pending[0]]} — renewal pending
     </span>
   )
 }
 
+/** At most two lines, so the row stays short: the worst doc, then "+N more" (or "all N docs") opening
+ *  the full list. The card view lists every doc. */
 function Doc201ExpiredBodyCol({ g }: { g: GuardRow }) {
-  const any = g.doc201Expired.length > 0 || g.doc201Expiring.length > 0 || g.doc201Pending.length > 0
+  const listed = g.doc201Expired.length + g.doc201Expiring.length + g.doc201Pending.length
   return (
-    <td className={`px-4 py-2 text-xs ${COL_DOC201_EXPIRED}`}>
-      {any ? <Doc201Lines g={g} nowrap /> : <span className="text-gray-400">—</span>}
-      {/* Always offered, including on the "—" cell: a clean dash today means
-          either "all fine" or "nothing on file", and the popover is the
-          only place on the roster that tells them apart. This is the
-          rightmost real column of an overflow-x-auto table — the old
-          hand-rolled panel needed an explicit anchor="right" prop to grow
-          leftward here instead of off the end of the scrollable area; the
-          Radix Popover this was rewritten onto (see Doc201SlotsPopover.tsx)
-          collision-detects and flips/shifts on its own, portalled outside
-          the scroller entirely, so no per-mount-point prop is needed here
-          or at the card mount point below. */}
-      <span className="block mt-0.5"><Doc201SlotsPopover g={g} /></span>
+    <td className={`px-4 py-1.5 text-xs ${COL_DOC201_EXPIRED}`}>
+      {/* The popover is offered even on the "—" cell: a clean dash means either "all fine" or "nothing on
+          file", and it is the only place on the roster that tells them apart. It collision-detects and is
+          portalled outside the scroller, so no anchor is needed here or at the card mount point below. */}
+      {listed === 0 ? (
+        <span className="flex items-center gap-2">
+          <span className="text-gray-400">—</span>
+          <Doc201SlotsPopover g={g} />
+        </span>
+      ) : (
+        <>
+          <Doc201WorstLine g={g} />
+          <span className="block">
+            <Doc201SlotsPopover g={g} triggerLabel={listed > 1 ? `+${listed - 1} more` : undefined} />
+          </span>
+        </>
+      )}
     </td>
   )
 }
@@ -1218,22 +1229,23 @@ function DetailsHeaderCols({ state, toggle }: { state: SortState; toggle: (k: st
 function DetailsBodyCols({ g, openContacts }: { g: GuardRow; openContacts: (g: GuardRow) => void }) {
   return (
     <>
-      <td className="px-4 py-2 text-gray-600 whitespace-nowrap"><ContactCell g={g} openContacts={openContacts} /></td>
-      <td className="px-4 py-2 text-gray-600 whitespace-nowrap">
+      <td className="px-4 py-1.5 text-gray-600 whitespace-nowrap"><ContactCell g={g} openContacts={openContacts} compact /></td>
+      <td className="px-4 py-1.5 text-gray-600 whitespace-nowrap">
         {g.residence && g.city ? (
-          <details className="inline-block">
-            <summary className="cursor-pointer hover:underline list-none" title={g.residence}>
-              {g.city} <span className="text-xs text-gray-400">▾</span>
+          <details className="block">
+            {/* A long city is cut at the column edge; the tooltip keeps the full city and address. */}
+            <summary className="flex cursor-pointer items-center gap-1 hover:underline list-none" title={g.residence.includes(g.city) ? g.residence : `${g.city} — ${g.residence}`}>
+              <span className="truncate">{g.city}</span> <span className="text-xs text-gray-400">▾</span>
             </summary>
             <div className="relative z-10 mt-1 bg-white border border-gray-200 rounded px-2 py-1.5 shadow-sm text-xs text-gray-800 max-w-xs whitespace-normal">
               {g.residence}
             </div>
           </details>
-        ) : (g.city ?? '—')}
+        ) : <span className="block truncate" title={g.city ?? undefined}>{g.city ?? '—'}</span>}
       </td>
-      <td className="px-4 py-2 text-gray-600 whitespace-nowrap">{g.height ?? '—'}</td>
-      <td className="px-4 py-2 text-gray-600">{g.age ?? '—'}</td>
-      <td className="px-4 py-2 text-gray-600 max-w-xs truncate" title={g.education ?? ''}>{g.education ?? '—'}</td>
+      <td className="px-4 py-1.5 text-gray-600 whitespace-nowrap">{g.height ?? '—'}</td>
+      <td className="px-4 py-1.5 text-gray-600">{g.age ?? '—'}</td>
+      <td className="px-4 py-1.5 text-gray-600 max-w-xs truncate" title={g.education ?? ''}>{g.education ?? '—'}</td>
     </>
   )
 }
@@ -1274,6 +1286,9 @@ export function OnDutySection({
   const doc201ExpiredTotal = useMemo(() => guards.reduce((n, g) => n + g.doc201Expired.length, 0), [guards])
   const doc201ExpiringTotal = useMemo(() => guards.reduce((n, g) => n + g.doc201Expiring.length, 0), [guards])
   const sorted = sortedRaw
+  // The Sound-off column only earns its width when some guard in the section (not just this page) has
+  // something to show in it.
+  const showSoundoff = arrivalSoundoff && guards.some((g) => g.arrival)
   const filtered = useMemo(() => {
     let out = sorted
     if (needsArrivalOnly) out = out.filter(arrivalNeedsSoundoff)
@@ -1284,7 +1299,7 @@ export function OnDutySection({
   const rows = pagination.slice
   const [cardBulk, setCardBulk] = useState<CardBulkSignal>({ open: false, nonce: 0 })
   const colSpan =
-    1 /* Status */ + 1 /* Name */ + (arrivalSoundoff ? 2 : 0) /* Sound-off + Remarks */
+    1 /* Status */ + 1 /* Name */ + (showSoundoff ? 1 : 0) /* Sound-off */ + (arrivalSoundoff ? 1 : 0) /* Remarks */
     + (showDetachment ? 1 : 0)
     + (showDetails ? 5 : 0)
     + (showServiceRecord ? 3 : 0) /* Offenses + EW Tenure + Det Tenure */
@@ -1364,8 +1379,8 @@ export function OnDutySection({
             <tr>
               <SortableTh sortKey="status" label="Status" state={state} onToggle={toggle} className={`${COL_STAT} ${STICKY_STAT_TH}`} />
               <SortableTh sortKey="name"   label="Guard Name" state={state} onToggle={toggle} className={`${COL_NAME} ${STICKY_NAME_TH}`} />
-              <th className={`px-4 py-2 text-left ${COL_ACTION}`}>Action</th>
-              {arrivalSoundoff && <SortableTh sortKey="soundoff" label="Sound-off" state={state} onToggle={toggle} className={COL_SOUNDOFF} />}
+              <th className={`px-2 py-2 text-left ${COL_ACTION}`}>Action</th>
+              {showSoundoff && <SortableTh sortKey="soundoff" label="Sound-off" state={state} onToggle={toggle} className={COL_SOUNDOFF} />}
               {arrivalSoundoff && <SortableTh sortKey="remarks" label="Remarks" state={state} onToggle={toggle} className={COL_REMARKS} />}
               {showDetachment && <SortableTh sortKey="detachment" label="Detachment" state={state} onToggle={toggle} className={COL_DETACH} />}
               {showDetails && <DetailsHeaderCols state={state} toggle={toggle} />}
@@ -1383,10 +1398,10 @@ export function OnDutySection({
             {rows.map((g) => (
               <tr key={g.id}>
                 <StatusCell g={g} openMovement={openMovement} showArrival={!arrivalSoundoff} />
-                <td className={`px-4 py-2 ${STICKY_NAME_TD}`}>
-                  <NameLink g={g} isAdmin={isAdmin} />
+                <td className={`px-4 py-1.5 ${STICKY_NAME_TD}`}>
+                  <NameLink g={g} isAdmin={isAdmin} compact />
                 </td>
-                <td className="px-4 py-2 whitespace-nowrap">
+                <td className="px-2 py-1.5 whitespace-nowrap">
                   <GuardRowActions
                     g={g}
                     section="on_duty"
@@ -1397,9 +1412,9 @@ export function OnDutySection({
                     onFileRequest={openRequest}
                   />
                 </td>
-                {arrivalSoundoff && <ArrivalSoundoffCell g={g} />}
-                {arrivalSoundoff && <td className="px-4 py-2 align-top"><RemarksCell g={g} /></td>}
-                {showDetachment && <td className="px-4 py-2 text-gray-700 text-xs whitespace-nowrap">{g.detachmentName ?? '—'}</td>}
+                {showSoundoff && <ArrivalSoundoffCell g={g} />}
+                {arrivalSoundoff && <td className="px-4 py-1.5"><RemarksCell g={g} /></td>}
+                {showDetachment && <td className="px-4 py-1.5 text-gray-700 text-xs whitespace-nowrap">{g.detachmentName ?? '—'}</td>}
                 {showDetails && <DetailsBodyCols g={g} openContacts={openContacts} />}
                 {showServiceRecord && <ServiceRecordBodyCols g={g} />}
                 {showDoc201Expired && <Doc201ExpiredBodyCol g={g} />}
@@ -1545,7 +1560,7 @@ export function OnLeaveSection({
             <tr>
               <SortableTh sortKey="status" label="Status"     state={state} onToggle={toggle} className={`${COL_STAT} ${STICKY_STAT_TH}`} />
               <SortableTh sortKey="name"   label="Guard Name" state={state} onToggle={toggle} className={`${COL_NAME} ${STICKY_NAME_TH}`} />
-              <th className={`px-4 py-2 text-left ${COL_ACTION}`}>Action</th>
+              <th className={`px-2 py-2 text-left ${COL_ACTION}`}>Action</th>
               {showDetachment && <SortableTh sortKey="detachment" label="Detachment" state={state} onToggle={toggle} className={COL_DETACH} />}
               {showDetails && <DetailsHeaderCols state={state} toggle={toggle} />}
               {showServiceRecord && <ServiceRecordHeaderCols state={state} toggle={toggle} />}
@@ -1566,10 +1581,10 @@ export function OnLeaveSection({
             {rows.map((g) => (
               <tr key={g.id}>
                 <StatusCell g={g} openMovement={openMovement} />
-                <td className={`px-4 py-2 ${STICKY_NAME_TD}`}>
-                  <NameLink g={g} isAdmin={isAdmin} />
+                <td className={`px-4 py-1.5 ${STICKY_NAME_TD}`}>
+                  <NameLink g={g} isAdmin={isAdmin} compact />
                 </td>
-                <td className="px-4 py-2 whitespace-nowrap">
+                <td className="px-2 py-1.5 whitespace-nowrap">
                   <GuardRowActions
                     g={g}
                     section="on_leave"
@@ -1580,7 +1595,7 @@ export function OnLeaveSection({
                     onFileRequest={openRequest}
                   />
                 </td>
-                {showDetachment && <td className="px-4 py-2 text-gray-700 text-xs whitespace-nowrap">{g.detachmentName ?? '—'}</td>}
+                {showDetachment && <td className="px-4 py-1.5 text-gray-700 text-xs whitespace-nowrap">{g.detachmentName ?? '—'}</td>}
                 {showDetails && <DetailsBodyCols g={g} openContacts={openContacts} />}
                 {showServiceRecord && <ServiceRecordBodyCols g={g} />}
                 {showDoc201Expired && <Doc201ExpiredBodyCol g={g} />}
@@ -1588,20 +1603,20 @@ export function OnLeaveSection({
                     fall back to "Out since · Nd" from employees_status_audit so
                     status-only out guards (e.g. awol_notice_sent, no movement
                     record) still show how long they've been out. */}
-                <td className="px-4 py-2 text-gray-600 whitespace-nowrap">
+                <td className="px-4 py-1.5 text-gray-600 whitespace-nowrap">
                   {g.startDate
                     ? formatPeriod(g.startDate, g.endDate)
                     : g.outSince
                       ? <span className="text-gray-500">{outSinceLabel(g.outSince, today)}</span>
                       : '—'}
                 </td>
-                <td className="px-4 py-2 text-gray-600 max-w-xs truncate" title={g.reason ?? ''}>{g.reason ?? '—'}</td>
-                <td className="px-4 py-2 whitespace-nowrap">
+                <td className="px-4 py-1.5 text-gray-600 max-w-xs truncate" title={g.reason ?? ''}>{g.reason ?? '—'}</td>
+                <td className="px-4 py-1.5 whitespace-nowrap">
                   {THIRD_DAY_UPDATE_STATUSES.has(g.status) ? (
                     <button
                       type="button"
                       onClick={() => open3rdDay(g)}
-                      className={`inline-flex items-center text-xs rounded-md px-2.5 py-1.5 font-medium text-white bg-purple-600 hover:bg-purple-700 ${TAP_ALWAYS}`}
+                      className={`inline-flex items-center text-xs rounded-md px-2.5 py-1.5 md:py-0 md:h-7 font-medium text-white bg-purple-600 hover:bg-purple-700 ${TAP_MD}`}
                     >
                       + Submit Update
                     </button>
@@ -1609,13 +1624,13 @@ export function OnLeaveSection({
                     <span className="text-xs text-gray-400 italic">Not applicable</span>
                   )}
                 </td>
-                <td className="px-4 py-2 whitespace-nowrap">
+                <td className="px-4 py-1.5 whitespace-nowrap">
                   {THIRD_DAY_UPDATE_STATUSES.has(g.status) ? (
                     g.latest3rdDayDate ? (
                       <button
                         type="button"
                         onClick={() => open3rdDay(g)}
-                        className={`inline-flex items-center text-blue-700 hover:underline tabular-nums ${TAP_ALWAYS}`}
+                        className={`inline-flex items-center text-blue-700 hover:underline tabular-nums md:h-7 ${TAP_MD}`}
                         title="Log another call"
                       >
                         {g.latest3rdDayDate}
@@ -1627,8 +1642,8 @@ export function OnLeaveSection({
                     <span className="text-gray-400">—</span>
                   )}
                 </td>
-                <td className="px-4 py-2 text-gray-600 whitespace-nowrap"><DaysDueCell g={g} today={today} /></td>
-                <td className="px-4 py-2"><RemarksCell g={g} /></td>
+                <td className="px-4 py-1.5 text-gray-600 whitespace-nowrap"><DaysDueCell g={g} today={today} /></td>
+                <td className="px-4 py-1.5"><RemarksCell g={g} /></td>
                 <td className="p-0" />
               </tr>
             ))}
@@ -1727,7 +1742,7 @@ export function OutSection({
             <tr>
               <SortableTh sortKey="status" label="Status"     state={state} onToggle={toggle} className={`${COL_STAT} ${STICKY_STAT_TH}`} />
               <SortableTh sortKey="name"   label="Guard Name" state={state} onToggle={toggle} className={`${COL_NAME} ${STICKY_NAME_TH}`} />
-              <th className={`px-4 py-2 text-left ${COL_ACTION}`}>Action</th>
+              <th className={`px-2 py-2 text-left ${COL_ACTION}`}>Action</th>
               {showDetachment && <SortableTh sortKey="detachment" label="Detachment" state={state} onToggle={toggle} className={COL_DETACH} />}
               {showDetails && <DetailsHeaderCols state={state} toggle={toggle} />}
               {showServiceRecord && <ServiceRecordHeaderCols state={state} toggle={toggle} />}
@@ -1745,10 +1760,10 @@ export function OutSection({
             {slice.map((g) => (
               <tr key={g.id}>
                 <StatusCell g={g} openMovement={openMovement} showMovement={showMovement} />
-                <td className={`px-4 py-2 ${STICKY_NAME_TD}`}>
-                  <NameLink g={g} isAdmin={isAdmin} />
+                <td className={`px-4 py-1.5 ${STICKY_NAME_TD}`}>
+                  <NameLink g={g} isAdmin={isAdmin} compact />
                 </td>
-                <td className="px-4 py-2 whitespace-nowrap">
+                <td className="px-2 py-1.5 whitespace-nowrap">
                   <GuardRowActions
                     g={g}
                     section="out"
@@ -1759,13 +1774,13 @@ export function OutSection({
                     onFileRequest={openRequest}
                   />
                 </td>
-                {showDetachment && <td className="px-4 py-2 text-gray-700 text-xs whitespace-nowrap">{g.detachmentName ?? '—'}</td>}
+                {showDetachment && <td className="px-4 py-1.5 text-gray-700 text-xs whitespace-nowrap">{g.detachmentName ?? '—'}</td>}
                 {showDetails && <DetailsBodyCols g={g} openContacts={openContacts} />}
                 {showServiceRecord && <ServiceRecordBodyCols g={g} />}
                 {showDoc201Expired && <Doc201ExpiredBodyCol g={g} />}
-                <td className="px-4 py-2 text-gray-600 whitespace-nowrap">{g.startDate ?? '—'}</td>
-                <td className="px-4 py-2 text-gray-600 max-w-xs truncate" title={g.reason ?? ''}>{g.reason ?? '—'}</td>
-                <td className="px-4 py-2"><RemarksCell g={g} /></td>
+                <td className="px-4 py-1.5 text-gray-600 whitespace-nowrap">{g.startDate ?? '—'}</td>
+                <td className="px-4 py-1.5 text-gray-600 max-w-xs truncate" title={g.reason ?? ''}>{g.reason ?? '—'}</td>
+                <td className="px-4 py-1.5"><RemarksCell g={g} /></td>
                 <td className="p-0" />
               </tr>
             ))}

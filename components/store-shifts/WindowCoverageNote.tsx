@@ -51,7 +51,7 @@ export default function WindowCoverageNote({ coverage, isToday, canEdit, canFill
       ref={ctl.triggerRef} type="button" variant="outline" size="sm" className={TAP_MD} onClick={() => ctl.setOpen(true)}
       onFocus={() => { triggerFocused.current = true }} onBlur={() => { triggerFocused.current = false }}
     >
-      Fill duty windows
+      Fill shift times
     </Button>
   ) : null
   const undo = canEdit ? <BackfillUndoButton controller={ctl} buttonRef={undoRef} /> : null
@@ -72,7 +72,7 @@ export default function WindowCoverageNote({ coverage, isToday, canEdit, canFill
     <>
       {visible ? <div className={cn('mt-2', className)}>{visible}</div> : null}
       {canEdit ? (
-        <BackfillWindowsDialog sites={sites} dayOnly={dayOnly} clientKey={clientKey} triggerLabel="Fill duty windows" controller={ctl} />
+        <BackfillWindowsDialog sites={sites} dayOnly={dayOnly} clientKey={clientKey} triggerLabel="Fill shift times" controller={ctl} />
       ) : null}
     </>
   )

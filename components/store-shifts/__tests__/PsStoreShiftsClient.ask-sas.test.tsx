@@ -55,7 +55,7 @@ const fixContext: DqFixContext = {
   fixes: {}, driftingStores: {}, today: '2026-10-06',
   backfill: {
     zero: sug('zero', { missing: { day: true, night: true }, evidence: { day: conf(0), night: conf(0) } }),
-    some: sug('some', { evidence: { day: conf(7) } }),
+    some: sug('some', { evidence: { day: conf(7) }, strength: 'mixed' }),
     blind: sug('blind', { evidence: {} }),
   },
 }
@@ -78,8 +78,8 @@ beforeEach(() => {
   bulk.mockResolvedValue({ ok: true, sent: [], skipped: [], buckets: { already_sent: [], no_login: [], other: [], not_started: [] } })
 })
 
-describe('PsStoreShiftsClient — Ask SAs in the Data-quality panel', () => {
-  it('the idof_no_window group header offers Ask SAs for known zero sound-offs only, day shift only', async () => {
+describe('PsStoreShiftsClient — Ask SAs in the To fix panel', () => {
+  it('the "Ask the SA" step offers Ask SAs for known zero sound-offs only, day shift only', async () => {
     renderPs()
     const btns = askBtn()
     expect(btns).toHaveLength(1)
@@ -96,7 +96,7 @@ describe('PsStoreShiftsClient — Ask SAs in the Data-quality panel', () => {
     expect(askBtn()).toHaveLength(0)
   })
 
-  it('is absent when there is no idof_no_window group', () => {
+  it('is absent when no store is missing shift times', () => {
     renderPs({ dq: [{ ...item('x'), kind: 'no_idof' }] })
     expect(askBtn()).toHaveLength(0)
   })
@@ -106,9 +106,9 @@ describe('PsStoreShiftsClient — Ask SAs in the Data-quality panel', () => {
     expect(askBtn()).toHaveLength(0)
   })
 
-  it('the DQ-panel Backfill dialog now shows Ask SAs too', async () => {
+  it('the fill dialog opened from the panel shows Ask SAs too', async () => {
     renderPs()
-    fireEvent.click(screen.getByRole('button', { name: 'Backfill windows' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Set several' }))
     const dlg = await screen.findByRole('dialog')
     expect(within(dlg).getByRole('button', { name: 'Ask SAs about 1 store with no sound-offs' })).toBeTruthy()
   })

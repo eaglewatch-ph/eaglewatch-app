@@ -175,4 +175,26 @@ describe('ResponsiveTable page', () => {
     rect.mockRestore()
     delete (Element.prototype as Partial<Element>).scrollIntoView
   })
+
+  // The failure caught (#520): a page reset made by something other than this list's pager dragged the window up to the list.
+  it('holdScreen: a page change still resets the list box but leaves the window where it is', () => {
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => ({ top: -300 }) as DOMRect)
+    try {
+      const table = (page: number) => (
+        <ResponsiveTable columns={columns} rows={rows} rowKey={(r) => r.id} view="table" page={page} holdScreen />
+      )
+      const { container, rerender } = render(table(2))
+      const scroller = container.querySelector('.overflow-x-auto') as HTMLElement
+      Object.defineProperty(scroller, 'scrollTop', { value: 200, writable: true })
+
+      rerender(table(1))
+      expect(scroller.scrollTop).toBe(0)
+      expect(scrollIntoView).not.toHaveBeenCalled()
+    } finally {
+      rect.mockRestore()
+      delete (Element.prototype as Partial<Element>).scrollIntoView
+    }
+  })
 })

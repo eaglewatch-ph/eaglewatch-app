@@ -6,7 +6,8 @@ import { listDarRows } from '@/lib/dar/list-dar-rows'
 import { computeComplianceSummary } from '@/lib/dar/compliance-summary'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { computeDeviationBlocks } from '@/lib/deviations/compute-blocks'
-import { deriveDeviationFlag } from '@/lib/deviations/home-summary'
+import { deriveDeviationFlag, hasAuthorization } from '@/lib/deviations/home-summary'
+import { portalScopeHref } from '@/components/nav/portal-nav-config'
 
 const BASE = '/dashboard/supervisors-portal'
 
@@ -44,16 +45,23 @@ export function addressesHref(actor: AddressCardActor): string {
   return `${BASE}/addresses${qs.length > 0 ? `?${qs.join('&')}` : ''}`
 }
 
-export async function getHomeCards(scopeIds: string[], addressActor: AddressCardActor | null = null): Promise<HomeCard[]> {
+export async function getHomeCards(
+  scopeIds: string[],
+  addressActor: AddressCardActor | null = null,
+  headerScope: Record<string, string | undefined> = {},
+): Promise<HomeCard[]> {
   // `scopeIds` is a single supervisor's detachment set (≤ ~tens). Admins who
   // haven't picked a supervisor/detachment are short-circuited to the "pick"
   // panel upstream (resolvePortalScopeIds → mustPick), so this never receives
   // the full ~600-detachment company list — keeping every .in() well under the
   // PostgREST URL-length limit (CLAUDE.md) without chunking here.
   const supabase = await createClient()
-  // When the supervisor has exactly one detachment, deep-link with ?det so the
-  // target page lands pre-scoped (esp. daily-reports, which requires ?det).
-  const detQs = scopeIds.length === 1 ? `?det=${encodeURIComponent(scopeIds[0])}` : ''
+  // Card links keep the header keys the counts were resolved with (det / sup / view). ?dets= and ?client= are not
+  // forwarded: the counts ignore them, and a page narrowed by them would not show what was counted. A scope of exactly
+  // one detachment also deep-links with ?det so the target page lands pre-scoped (esp. daily-reports, which requires ?det).
+  const { det, sup, view } = headerScope
+  const cardHref = (path: string) =>
+    portalScopeHref(`${BASE}/${path}`, { det, sup, view }, scopeIds.length === 1 ? { det: scopeIds[0] } : undefined)
 
   const [requests, dar, awol, deviation, addressCount] = await Promise.all([
     // 1. Pending + flagged guard requests (HEAD count).
@@ -95,7 +103,10 @@ export async function getHomeCards(scopeIds: string[], addressActor: AddressCard
     // 4. Manhour deviation flag for the current period.
     (async () => {
       const { blocks, countedThrough } = await computeDeviationBlocks(supabase, scopeIds)
-      return { ...deriveDeviationFlag(blocks), nothingCounted: countedThrough === null }
+      // Nothing counted: no day has finished, or all the period has so far is in shifts that have not.
+      const nothingCounted = countedThrough === null ||
+        (blocks.some((b) => b.dsPending || b.nsPending) && !blocks.some((b) => hasAuthorization(b) || b.dsActualHrs || b.nsActualHrs))
+      return { ...deriveDeviationFlag(blocks), nothingCounted }
     })(),
 
     // 5. Addresses waiting for this supervisor: the list function's own count (its scope and eligibility rules, one definition). null = not live, not
@@ -115,7 +126,7 @@ export async function getHomeCards(scopeIds: string[], addressActor: AddressCard
     value: String(requests),
     sub: requests === 0 ? 'No pending requests' : 'pending & flagged',
     severity: requests > 0 ? 'warn' : 'ok',
-    href: `${BASE}/roster${detQs}`,
+    href: cardHref('movements-requests'),
   }
 
   const darCard: HomeCard = {
@@ -138,7 +149,7 @@ export async function getHomeCards(scopeIds: string[], addressActor: AddressCard
           : dar.submittedCount < dar.totalEnrolled
             ? 'warn'
             : 'ok',
-    href: `${BASE}/daily-reports${detQs}`,
+    href: cardHref('daily-reports'),
   }
 
   const awolCard: HomeCard = {
@@ -149,17 +160,17 @@ export async function getHomeCards(scopeIds: string[], addressActor: AddressCard
     // keep the label neutral rather than naming a single status.
     sub: awol === 0 ? 'No open cases' : awol === 1 ? 'open AWOL case' : 'open AWOL cases',
     severity: awol > 0 ? 'danger' : 'ok',
-    href: `${BASE}/roster${detQs}`,
+    href: cardHref('roster'),
   }
 
   const deviationCard: HomeCard = {
     key: 'deviation',
     label: 'Manpower Deviation',
-    // The first day of a period has no finished shift yet: no verdict, not "OK".
+    // Early in a period there is no finished shift yet: no verdict, not "OK".
     value: deviation.nothingCounted ? '—' : deviation.undermannedCount > 0 ? String(deviation.undermannedCount) : 'OK',
     sub: deviation.nothingCounted ? 'no finished shifts yet' : deviation.undermannedCount > 0 ? 'under hours this period' : 'on target this period',
     severity: deviation.hasDeviation ? 'warn' : 'ok',
-    href: `${BASE}/manhour-deviation${detQs}`,
+    href: cardHref('manhour-deviation'),
   }
 
   const cards = [requestsCard, darCard, awolCard, deviationCard]

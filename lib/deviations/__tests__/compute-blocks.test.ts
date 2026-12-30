@@ -4,9 +4,12 @@
 // store the key leaves unassigned. Modelled on manhour-deviation-loader.totals.test.ts.
 import { describe, it, expect, vi } from 'vitest'
 
+// Midday: every shift of the 20th has finished. The cut test moves it.
+const clock = vi.hoisted(() => ({ now: Date.parse('2026-09-21T12:00:00+08:00') }))
 vi.mock('@/lib/datetime/request-now', async (orig) => ({
   ...(await orig<typeof import('@/lib/datetime/request-now')>()),
   getRequestTodayPHT: () => '2026-09-21',
+  getRequestNow: () => clock.now,
 }))
 
 import { computeDeviationBlocks } from '@/lib/deviations/compute-blocks'
@@ -108,6 +111,7 @@ function world(over: Partial<World> = {}): World {
       payroll_periods: [],
     },
     rpc: {
+      manhour_shift_cells: () => ({ data: {}, error: null }),
       store_group_sa_keys: (a) => ({
         data: SA_KEY_ROWS.filter((r) => (a.p_detachment_ids as string[]).includes(r.detachment_id as string)),
         error: null,
@@ -195,6 +199,36 @@ describe('computeDeviationBlocks — SA headings use the one canonical rule', ()
 })
 
 describe('computeDeviationBlocks — only finished days', () => {
+  it('last night is left out until the store window end + 2 h, then counted', async () => {
+    const w = world()
+    w.tables.detachments = DETACHMENTS.map((d) => (d.id === 'd-alpha' ? { ...d, duty_ns_start: '18:00:00', duty_ns_end: '06:00:00' } : d))
+    w.rpc.manhour_shift_cells = () => ({ data: { 'd-alpha': [['2026-09-20', 'NS', 12, false]] }, error: null })
+    const at = async (time: string) => {
+      clock.now = Date.parse(`2026-09-21T${time}:00+08:00`)
+      const r = await compute(w)
+      const alpha = r.blocks.find((b) => b.name === 'Alpha')!
+      return { auth: alpha.nsAuthHrs, actual: alpha.nsActualHrs, open: [r.blocks.filter((b) => b.dsPending).length, r.blocks.filter((b) => b.nsPending).length] }
+    }
+    const before = await at('07:59')
+    const after = await at('08:00')
+    clock.now = Date.parse('2026-09-21T12:00:00+08:00')
+    expect(before).toEqual({ auth: 72, actual: 0, open: [0, 1] })
+    expect(after).toEqual({ auth: 84, actual: 12, open: [0, 0] })
+  })
+
+  it('a just-closed store whose only shift is still running is counted as waiting', async () => {
+    const w = world()
+    w.tables.detachments = [det('d-fox', 'Foxtrot', { status: 'terminated', end_date: '2026-09-20', duty_ns_start: '18:00:00', duty_ns_end: '06:00:00' })]
+    w.tables.idof_entries = [idof('d-fox', 0, 1)]
+    clock.now = Date.parse('2026-09-21T07:00:00+08:00')
+    const r = await computeDeviationBlocks(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      fakeSupabase(w) as any, ['d-fox'], { periodStart: '2026-09-20', periodEnd: '2026-09-20' },
+    )
+    clock.now = Date.parse('2026-09-21T12:00:00+08:00')
+    expect({ listed: r.blocks.map((b) => b.name), open: [r.blocks.filter((b) => b.dsPending).length, r.blocks.filter((b) => b.nsPending).length] }).toEqual({ listed: ['Foxtrot'], open: [0, 1] })
+  })
+
   it('a period with future days counts authorization through yesterday only', async () => {
     const r = await computeDeviationBlocks(
       // eslint-disable-next-line @typescript-eslint/no-explicit-any

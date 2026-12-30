@@ -105,6 +105,16 @@ describe('buildBeyond12Text', () => {
     expect(text).toContain('Time Extended: To follow')
   })
 
+  it('a Final with no recalled guard says so and gives the reason; an Initial still says To follow (#524)', () => {
+    const none = { ...GUIDE_EXAMPLE, recalled_guard_name: null, recalled_at: null, recalled_time_in_at: null, recalled_duty_end_at: null, reason: 'Client asked the guard to stay' }
+    const lines = buildBeyond12Text(none).split('\n')
+    expect(lines.slice(lines.indexOf('B. Recalled Guard'), lines.indexOf('C. Extending (Outgoing) Guard'))).toEqual([
+      'B. Recalled Guard', 'No guard was recalled', 'Eligible for Hazard Pay: Yes',
+    ])
+    expect(lines).toContain('Why: Client asked the guard to stay')
+    expect(buildBeyond12Text({ ...none, stage: 'initial' })).toContain("Recalled Guard's Name: To follow")
+  })
+
   it('treats blank strings as unknown', () => {
     expect(buildBeyond12Text({ ...GUIDE_EXAMPLE, post_assigned: '   ' })).toContain('Post Assigned: To follow')
   })

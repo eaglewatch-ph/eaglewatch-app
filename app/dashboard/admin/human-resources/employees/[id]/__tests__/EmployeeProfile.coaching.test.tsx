@@ -1,6 +1,6 @@
 import React from 'react'
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
-import { render, screen, cleanup } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
 
 vi.mock('next/navigation', () => ({
   usePathname: () => '/dashboard/admin/human-resources/employees/e1',
@@ -15,9 +15,12 @@ vi.mock('@/components/admin/profile/ProfileHeaderCard', () => ({
   default: (p: { coachingHref?: string | null; ciCoachingHref?: string | null }) => <div data-testid="header" data-coaching={p.coachingHref === undefined ? 'undefined' : String(p.coachingHref)} data-ci={p.ciCoachingHref === undefined ? 'undefined' : String(p.ciCoachingHref)} />,
 }))
 vi.mock('../EmployeeSearchBar', () => ({ default: () => null }))
+const turnOn = vi.hoisted(() => vi.fn())
+vi.mock('@/app/dashboard/admin/users/actions', () => ({ turnLoginBackOn: turnOn }))
 
 import EmployeeProfile from '../EmployeeProfile'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { toast } from '@/__tests__/helpers/sonner-mock'
 
 beforeEach(() => {
   window.matchMedia = ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false, onchange: null })) as never
@@ -84,6 +87,55 @@ describe('EmployeeProfile forwards the CI AI coaching href (SA only)', () => {
     cleanup()
     renderCi('sa')
     expect(givenCi()).toBe('null')
+  })
+})
+
+// Catches: a returned guard's login still reading "employee offboarded" with no way to turn it on; the button offered to a viewer the
+// database would refuse; a confirmation naming the old supervisor roles instead of the ones the login will get.
+describe('EmployeeProfile Login Account(s): a login left off', () => {
+  const account = (roles: string[]) => ({ id: 'p1', email: 'login1@example.invalid', status: 'inactive', roles, isPrimary: true, anchor: 'linked-accounts' }) as never
+  const renderCard = (status: string, props: { canEditHr?: boolean; isSuperAdmin?: boolean }, roles = ['guard', 'supervisor']) =>
+    render(
+      <TooltipProvider><EmployeeProfile
+        employee={{ id: 'e1', full_name: 'Manorek Reyes', employee_type: 'guard', status, guard_code: 'G1' } as never}
+        detachmentName="Det 1" dependents={[]} contacts={[]} employmentHistory={[]} lastReport={null as never} today="2026-11-03" nowMs={Date.UTC(2026, 10, 3)}
+        linkedAccounts={[account(roles)]} {...props}
+      /></TooltipProvider>,
+    )
+  const button = () => screen.queryByRole('button', { name: 'Turn login back on' })
+
+  it('a departed employee keeps the offboarded text and no button', () => {
+    renderCard('resigned', { canEditHr: true, isSuperAdmin: true })
+    expect(screen.getByText('Access deactivated (employee offboarded).')).toBeTruthy()
+    expect(button()).toBeNull()
+  })
+
+  it('a returned employee gets the button, and the confirmation names the roles the login will have', async () => {
+    renderCard('on_duty', { canEditHr: true })
+    expect(screen.getByText(/They are back, so an admin can turn it on again/)).toBeTruthy()
+    expect(screen.queryByText('Access deactivated (employee offboarded).')).toBeNull()
+    fireEvent.click(button()!)
+    const dialog = await screen.findByRole('alertdialog', { name: 'Turn this login back on?' })
+    await screen.findByRole('button', { name: 'Turn login on' })
+    expect(dialog.ownerDocument.body.textContent).toContain('Roles: Guard.')
+  })
+
+  // Catches: a refusal shown only inside the button, which the refresh removes, so the admin's confirmed click ends with no explanation.
+  it('a refusal is also a toast, which stays when the refresh removes the button', async () => {
+    turnOn.mockResolvedValue({ error: 'This login is no longer linked to this employee. Refresh the page.' })
+    renderCard('on_duty', { canEditHr: true })
+    fireEvent.click(button()!)
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn login on' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('This login is no longer linked to this employee. Refresh the page.'))
+  })
+
+  it.each([
+    ['without the HR edit right', { canEditHr: false }, ['guard']],
+    ['on an admin-tier login for a plain admin', { canEditHr: true }, ['admin', 'guard']],
+  ])('no button %s', (_name, props, roles) => {
+    renderCard('on_duty', props, roles)
+    expect(screen.getByText(/They are back/)).toBeTruthy()
+    expect(button()).toBeNull()
   })
 })
 

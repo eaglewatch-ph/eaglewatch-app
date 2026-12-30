@@ -21,6 +21,9 @@ export const REFERENCED_FLOOR = 40
 // whose omission deleted four arrival photos on 2026-10-09.
 export const REQUIRED_REFS = [['guard_soundoffs', 'photo_url'], ['deployment_soundoffs', 'photo_url']]
 export const FUNCTION_SIGNATURE = 'public.get_orphan_storage_paths(integer)'
+// 20270314100000: a stored reference may also be the app link /media/photos/<key>. The arms keep their one public-URL pattern; the function
+// unions the app-link paths on top (that union reads no table, so it is not an arm). A restatement that loses it lists photos in use as orphans.
+export const APP_LINK_BRANCH = "FROM referenced_raw WHERE path ~ '^(https?://[^/]+)?/media/photos/'"
 // 20261019121900 (part R of #1533, the storage retirement protocol): storage_reference_arms() is THE registry of every column that
 // can hold a storage reference, and every registry table carries one BEFORE INSERT OR UPDATE OF <its columns> row trigger that
 // refuses (or, on sound-offs, degrades) a NEW reference to a retired object. The registry must equal the arms of
@@ -184,6 +187,7 @@ export function censusProblems(candidates, referenced, fnDef) {
   if (fnDef !== undefined) {
     const { seen, parsed } = countArms(fnDef)
     if (seen > parsed) out.push(`census: the function body has ${seen} "FROM public.<table>" arms but only ${parsed} were understood — a new arm has a shape parseReferencedPairs does not read (scripts/lib/orphan-photo-ref-invariant.mjs)`)
+    if (!fnDef.includes(APP_LINK_BRANCH)) out.push('census: get_orphan_storage_paths does not read the /media/photos/ app link form — a photo named only that way would be listed as an orphan')
   }
   return out
 }

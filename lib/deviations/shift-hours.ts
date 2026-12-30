@@ -1,6 +1,6 @@
 // The per-store hours math shared by the SA / admin Manhour Deviation loader and the supervisor twin (compute-blocks.ts).
-// Pure. Authorized and actual hours are compared per store, DATE and SHIFT, over finished days only.
-import { addDaysPHT, eachDayPHT } from '@/lib/datetime/pht'
+// Pure. Authorized and actual hours are compared per store, DATE and SHIFT, over finished shifts only.
+import { addDaysPHT, eachDayPHT, phtLocalToIso } from '@/lib/datetime/pht'
 
 export const DS_DOW_KEYS = ['sun_ds_count', 'mon_ds_count', 'tue_ds_count', 'wed_ds_count', 'thu_ds_count', 'fri_ds_count', 'sat_ds_count'] as const
 export const NS_DOW_KEYS = ['sun_ns_count', 'mon_ns_count', 'tue_ns_count', 'wed_ns_count', 'thu_ns_count', 'fri_ns_count', 'sat_ns_count'] as const
@@ -29,14 +29,36 @@ export type IdofLine = {
   [column: string]: unknown
 }
 
-/** A dtr_entries row of one store. */
-export type DutyRow = {
-  work_date: string
-  shift: string | null
-  status: string | null
-  time_in: string | null
-  time_out: string | null
-  hours_rendered: number | string | null
+export type Shift = 'DS' | 'NS'
+
+/** One store, date and shift of duty, as manhour_shift_cells returns it: hours = the filed hours (0 when none); open = a
+ *  present guard timed in with no time out and no hours, so an end report is still owed. */
+export type ShiftCell = [date: string, shift: Shift, hours: number, open: boolean]
+
+/** A store's duty window (detachments columns): PHT "HH:MM:SS" or null. */
+export type DutyWindow = {
+  duty_ds_start?: string | null
+  duty_ds_end?: string | null
+  duty_ns_start?: string | null
+  duty_ns_end?: string | null
+}
+
+// How long after a shift ends it is judged: on December 2026 data 88% of night end reports arrive within 2 hours of the
+// window's end.
+const END_REPORT_GRACE_MS = 2 * 60 * 60 * 1000
+
+const phtInstant = (date: string, hhmm: string): number => Date.parse(phtLocalToIso(`${date}T${hhmm}`)!)
+
+/** Whether the shift of a work date has ended (plus the grace) at `nowMs`. */
+export function shiftFinished(window: DutyWindow, date: string, shift: Shift, nowMs: number): boolean {
+  const start = (shift === 'DS' ? window.duty_ds_start : window.duty_ns_start)?.slice(0, 5)
+  const end = (shift === 'DS' ? window.duty_ds_end : window.duty_ns_end)?.slice(0, 5)
+  // A day shift with no end time: finished once its date is over.
+  if (!end && shift === 'DS') return nowMs >= phtInstant(addDaysPHT(date, 1), '00:00')
+  // A night shift with no end time is taken to end at 08:00 the next day. An end at or before the start crosses midnight;
+  // so does a 00:00 end, and a night end with no start.
+  const nextDay = !end || end === '00:00' || (start ? end <= start : shift === 'NS')
+  return nowMs >= phtInstant(nextDay ? addDaysPHT(date, 1) : date, end ?? '08:00') + END_REPORT_GRACE_MS
 }
 
 export type StoreShiftHours = {
@@ -50,6 +72,9 @@ export type StoreShiftHours = {
   nsGap: ShiftGap
   /** The IDOF authorizes hours on a counted date the store was not served; they are left out. */
   hasUnservedAuth: boolean
+  /** A day / night shift with authorized or worked hours is not counted yet (it has not finished). */
+  dsPending: boolean
+  nsPending: boolean
 }
 
 /** The last finished day of the period: its end or yesterday, whichever is earlier. null = nothing has finished yet. */
@@ -78,33 +103,21 @@ function signedHours(lines: readonly IdofLine[], { date, dow }: CountedDate): [n
   return [ds, ns]
 }
 
-type Cell = { hrs: number; open: boolean }
-
-/** Without `dutyRows` only the authorization is computed: actual hours and gaps stay 0. */
+/** A shift `isCounted` rejects is left out entirely: authorization, actual hours and gaps alike. */
 export function storeShiftHours(
   permanent: readonly IdofLine[],
   temporary: readonly IdofLine[],
   dates: readonly CountedDate[],
   isServed: (date: string) => boolean,
-  dutyRows?: readonly DutyRow[],
+  isCounted: (date: string, shift: Shift) => boolean,
+  duty: readonly ShiftCell[],
 ): StoreShiftHours {
-  const cells = new Map<string, Cell>()
-  for (const r of dutyRows ?? []) {
-    const s = (r.shift ?? '').toLowerCase()
-    const shift = s === 'ds' || s === 'day' ? 0 : s === 'ns' || s === 'night' ? 1 : null
-    if (shift === null) continue
-    const key = `${r.work_date}|${shift}`
-    const cell = cells.get(key) ?? { hrs: 0, open: false }
-    // Absence / leave / day-off rows and some ended duties have no hours either: only a present guard who timed in and
-    // has no time out still owes an end report.
-    if (r.hours_rendered != null) cell.hrs += Number(r.hours_rendered)
-    else if (r.status === 'present' && r.time_in && !r.time_out) cell.open = true
-    cells.set(key, cell)
-  }
+  const cells = new Map(duty.map(([date, shift, hrs, open]) => [`${date}|${shift}`, { hrs: Number(hrs), open }]))
 
   const totals = () => ({ auth: 0, temp: 0, actual: 0, gap: { noRecordHrs: 0, shortHrs: 0, noEndReportHrs: 0, extraHrs: 0 } })
   const shifts = [totals(), totals()] as const // [DS, NS]
   let hasUnservedAuth = false
+  const pending: [boolean, boolean] = [false, false] // [DS, NS]
 
   for (const day of dates) {
     const served = isServed(day.date)
@@ -112,11 +125,17 @@ export function storeShiftHours(
     const temp = signedHours(temporary, day)
     for (const i of [0, 1] as const) {
       const t = shifts[i]
+      const shift: Shift = i === 0 ? 'DS' : 'NS'
+      const cell = cells.get(`${day.date}|${shift}`)
       // Permanent (billed) and SIGNED temporary stay separate (owner decision 2026-09-24). Per shift per date:
       // clamp(perm+temp,0) − clamp(perm,0), so a temporary reduction never pushes effective authorization below zero.
       // Mirrors computeTemporaryHoursByShift in lib/manhour/period-snapshot-pure.ts.
       let billed = Math.max(0, perm[i])
       let eff = Math.max(0, perm[i] + temp[i])
+      if (!isCounted(day.date, shift)) {
+        if ((served && (billed > 0 || eff > 0)) || (cell && (cell.hrs > 0 || cell.open))) pending[i] = true
+        continue
+      }
       if (!served) {
         if (billed > 0 || eff > 0) hasUnservedAuth = true
         billed = 0
@@ -124,8 +143,6 @@ export function storeShiftHours(
       }
       t.auth += billed
       t.temp += eff - billed
-      if (!dutyRows) continue
-      const cell = cells.get(`${day.date}|${i}`)
       if (!cell) {
         t.gap.noRecordHrs += eff
         continue
@@ -152,5 +169,7 @@ export function storeShiftHours(
     dsGap: ds.gap,
     nsGap: ns.gap,
     hasUnservedAuth,
+    dsPending: pending[0],
+    nsPending: pending[1],
   }
 }

@@ -56,7 +56,7 @@ export function ManhourDeviationPdf({
   rows: ManhourDeviationRow[]
   generatedAt: string
   periodNote?: string
-  /** Set when the figures stop before the period end. */
+  /** Set when the figures stop before the period end, or a finished day still has a shift left out. */
   countedThroughNote?: string
   /** No day of the period has finished yet: there are no figures to print. */
   nothingCounted?: boolean

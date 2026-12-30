@@ -19,9 +19,10 @@
   `Pipeline guards` workflow turns it into the `Cross-model review` status on that head. A later push
   needs another review round and another marker.
 - **E2E on a PR**: `review` adds `run-e2e` to a high-risk PR (`risk.high_risk_paths`: migrations, auth/RLS,
-  payroll, biometrics, pipeline files …) just before `gh pr ready`. No draft event starts E2E; marking a
-  labelled PR ready starts it, and every later push re-runs it while the label stays on (`e2e.yml`).
-  Anyone may add the label to any other PR that needs a browser proof.
+  payroll, biometrics, pipeline files …) just before `gh pr ready`. No draft event starts E2E. The suite
+  runs once per opt-in: the label added to a ready PR, or a labelled PR marked ready. A later push does not
+  re-run it (it only cancels a run in flight on the stale head); the merge queue runs it again on the tree
+  that lands (`e2e.yml`). Anyone may add the label to any other PR that needs a browser proof.
 - **Never claim something is done without `verify` evidence**: the verify report table, the new
   tests that cover the change, and screenshots for UI changes.
 - **Agents never use production data, keys or URLs and never run prod-writing scripts; a

@@ -6,7 +6,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { StatusChip } from '@/components/ui/status-chip'
 import { PhtDate } from '@/components/datetime/PhtDate'
 import { PhtDateTime } from '@/components/datetime/PhtDateTime'
-import { REASON_PRESET_LABELS } from '@/lib/seven-day/presets'
+import { reasonWords } from '@/lib/seven-day/presets'
 import type { SevenDayGroup, SevenDayLink } from '@/lib/seven-day/types'
 import type { DeviationActionRecord } from '@/components/reports/NonComplianceDashboard'
 import { guardLabel, legacyKeyFor } from './helpers'
@@ -43,7 +43,7 @@ export function HistoryDrawer({ group, legacy, legacyLoadFailed, onClose }: { gr
                       <span className="text-muted-foreground">{l.detachment_name_snapshot}</span>
                     </div>
                     {l.submission && (
-                      <p>{REASON_PRESET_LABELS[l.submission.reason_preset]} — {l.submission.reason_text}
+                      <p>{reasonWords(l.submission.reason_preset, l.submission.reason_text)}
                         <span className="block text-xs text-muted-foreground">{l.submission.submitted_by_name ?? '—'} · <PhtDateTime value={l.submission.created_at} preset="medium" /></span>
                       </p>
                     )}

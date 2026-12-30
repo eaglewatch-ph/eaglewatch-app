@@ -152,11 +152,26 @@ describe('formatSevenDayBulkCopy', () => {
   it('opens with the streak count and the PHT date, then one block per streak (void days left out), blank-line separated', () => {
     const a = group([day(7), day(8, { status: 'void' })])
     const b = group([day(7, { id: 'day-b7' })], { guard_id: 'guard-2', guard_last_name: 'Garcia', guard_first_name: 'Maria', guard_code: 'G-0002' })
-    const out = formatSevenDayBulkCopy([a, b], ORIGIN, '2027-03-10')
+    const out = formatSevenDayBulkCopy([{ group: a, dayIds: ['day-7', 'day-8'] }, { group: b, dayIds: ['day-b7'] }], ORIGIN, '2027-03-10')
     const blocks = out.split('\n\n')
     expect(blocks[0]).toBe('7TH-DAY DUTY REPORT — 2 streak(s) — Mar 10, 2027')
     expect(blocks).toHaveLength(3)
     expect(blocks[1]).toBe(formatSevenDayCopy(a, ['day-7'], ORIGIN))
     expect(blocks[2]).toContain('Guard: Garcia, Maria (G-0002)')
+  })
+
+  // A tab shows only some days of a streak: copying the rest would report days the list does not show (another SA's, another status).
+  it('copies only the days it is given', () => {
+    const a = group([day(7), day(8)])
+    const out = formatSevenDayBulkCopy([{ group: a, dayIds: ['day-7'] }], ORIGIN, '2027-03-10')
+    expect(out.split('\n\n')[1]).toBe(formatSevenDayCopy(a, ['day-7'], ORIGIN))
+  })
+})
+
+describe('a reason picked with nothing typed', () => {
+  // It is stored as the label itself: joined to the label again it would read "Client request — Client request".
+  it('is printed once', () => {
+    const g = group([day(7, { current_submission: { ...SUB, reason_preset: 'client_request', reason_text: 'Client request' } })])
+    expect(lines(formatSevenDayCopy(g, ['day-7'], ORIGIN))).toContain('Reason: Client request')
   })
 })

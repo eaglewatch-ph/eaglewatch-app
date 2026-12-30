@@ -26,7 +26,7 @@ import type { ShiftConfidence } from '@/lib/store-shifts/evidence-strength'
 
 beforeEach(() => vi.clearAllMocks())
 
-const conf = (): ShiftConfidence => ({ starts: 20, startShare: 0.9, ends: 0, endShare: null, lastDate: '2026-10-04', endBasis: 'rate', tier: 'strong' })
+const conf = (): ShiftConfidence => ({ starts: 20, startShare: 0.9, ends: 0, endShare: null, lastDate: '2026-10-04', endBasis: 'rate', tier: 'strong', lateShare: 0, weekendStartHour: null })
 const SITE = (id: string) => ({
   detId: id, store: `Store ${id}`, region: 'NCR',
   suggestion: { detId: id, missing: { day: true, night: false }, day: { start: '10:00', end: '22:00' }, night: null, evidence: { day: conf() }, strength: 'strong' as const },
@@ -38,14 +38,14 @@ const covOf = (ids: string[]): WindowCoverage => {
 const noop = () => {}
 
 async function openReviewApply() {
-  await userEvent.click(screen.getByRole('button', { name: 'Fill duty windows' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Fill shift times' }))
   await userEvent.click(screen.getByRole('button', { name: /Review/ }))
   await userEvent.click(screen.getByRole('button', { name: /Apply/ }))
 }
 
 describe('WindowCoverageNote — Undo lifetime', () => {
-  it('keeps the persistent Undo ("Undo backfill of 2 sites") after a full fill empties coverage + sites, and undoes with its own token', async () => {
-    backfill.mockResolvedValue({ ok: true, applied: 2, skipped: 0, undo: { token: 't1', label: 'Undo backfill of 2 sites' } })
+  it('keeps the persistent Undo ("Undo fill of 2 stores") after a full fill empties coverage + sites, and undoes with its own token', async () => {
+    backfill.mockResolvedValue({ ok: true, applied: 2, skipped: 0, undo: { token: 't1', label: 'Undo fill of 2 stores' } })
     undo.mockResolvedValue({ ok: true, applied: 2, skipped: 0 })
     const props = { isToday: true, canEdit: true, canFill: true, dayOnly: true, clientKey: 'ps' as const, onShowStores: noop }
     const { rerender } = render(<WindowCoverageNote {...props} coverage={covOf(['a'])} sites={[SITE('a')]} />)
@@ -57,32 +57,32 @@ describe('WindowCoverageNote — Undo lifetime', () => {
     rerender(<WindowCoverageNote {...props} coverage={covOf([])} sites={[]} />)
     expect(screen.queryByRole('note')).toBeNull()
     expect(screen.queryByText(/Scheduled fully covers/)).toBeNull()
-    expect(await screen.findByRole('button', { name: 'Undo backfill of 2 sites' })).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: 'Undo backfill of 2 sites' }))
+    expect(await screen.findByRole('button', { name: 'Undo fill of 2 stores' })).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Undo fill of 2 stores' }))
     expect(undo).toHaveBeenCalledWith({ token: 't1' })
   })
 
   it('after a full fill unmounts the Fill trigger, focus moves to the persistent Undo button (not <body>)', async () => {
-    backfill.mockResolvedValue({ ok: true, applied: 2, skipped: 0, undo: { token: 't1', label: 'Undo backfill of 2 sites' } })
+    backfill.mockResolvedValue({ ok: true, applied: 2, skipped: 0, undo: { token: 't1', label: 'Undo fill of 2 stores' } })
     const props = { isToday: true, canEdit: true, canFill: true, dayOnly: true, clientKey: 'ps' as const, onShowStores: noop }
     const { rerender } = render(<WindowCoverageNote {...props} coverage={covOf(['a'])} sites={[SITE('a')]} />)
     await openReviewApply()
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     // the dialog hands focus back to the trigger from a setTimeout(0) queued by Radix's unmount cleanup, i.e. AFTER the dialog is gone
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Fill duty windows' })))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Fill shift times' })))
     rerender(<WindowCoverageNote {...props} coverage={covOf([])} sites={[]} />)
-    expect(screen.queryByRole('button', { name: 'Fill duty windows' })).toBeNull()
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Undo backfill of 2 sites' })))
+    expect(screen.queryByRole('button', { name: 'Fill shift times' })).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Undo fill of 2 stores' })))
   })
 
   it('focus is NOT stolen when it was elsewhere as the trigger unmounts', async () => {
-    backfill.mockResolvedValue({ ok: true, applied: 2, skipped: 0, undo: { token: 't1', label: 'Undo backfill of 2 sites' } })
+    backfill.mockResolvedValue({ ok: true, applied: 2, skipped: 0, undo: { token: 't1', label: 'Undo fill of 2 stores' } })
     const props = { isToday: true, canEdit: true, canFill: true, dayOnly: true, clientKey: 'ps' as const, onShowStores: noop }
     const { rerender } = render(<><input aria-label="elsewhere" /><WindowCoverageNote {...props} coverage={covOf(['a'])} sites={[SITE('a')]} /></>)
     await openReviewApply()
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     // let the dialog's own focus hand-back (a setTimeout(0) after it unmounts) land first, or it would steal focus from 'elsewhere'
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Fill duty windows' })))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Fill shift times' })))
     screen.getByLabelText('elsewhere').focus()
     rerender(<><input aria-label="elsewhere" /><WindowCoverageNote {...props} coverage={covOf([])} sites={[]} /></>)
     expect(document.activeElement).toBe(screen.getByLabelText('elsewhere'))
@@ -105,13 +105,13 @@ describe('WindowCoverageNote — Undo lifetime', () => {
     await userEvent.click(screen.getByRole('button', { name: /Apply/ }))   // instance 2 -> tok-B
     expect(backfill).toHaveBeenCalledTimes(2)
     rerender(<Parent />)
-    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Undo last backfill' })).toHaveLength(2))
-    const undos = screen.getAllByRole('button', { name: 'Undo last backfill' })
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Undo fill of 1 store' })).toHaveLength(2))
+    const undos = screen.getAllByRole('button', { name: 'Undo fill of 1 store' })
     await userEvent.click(undos[0])
     expect(undo).toHaveBeenLastCalledWith({ token: 'tok-A' })
     // instance A's undo clears its own token once its transition settles; only B's button is left
-    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Undo last backfill' })).toHaveLength(1))
-    await userEvent.click(screen.getByRole('button', { name: 'Undo last backfill' }))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Undo fill of 1 store' })).toHaveLength(1))
+    await userEvent.click(screen.getByRole('button', { name: 'Undo fill of 1 store' }))
     expect(undo).toHaveBeenLastCalledWith({ token: 'tok-B' })
   })
 })

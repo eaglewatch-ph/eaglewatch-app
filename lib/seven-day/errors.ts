@@ -32,3 +32,19 @@ const APPROVE_REFUSALS: Readonly<Record<string, string>> = {
 export function sevenDayApproveRefusal(code: unknown): string | null {
   return typeof code === 'string' && Object.hasOwn(APPROVE_REFUSALS, code) ? APPROVE_REFUSALS[code] : null
 }
+
+export const SEVEN_DAY_NOTHING_SENT = 'Nothing was sent.'
+export const SEVEN_DAY_ALREADY_SENT = 'Changed since you opened it, or already sent. Check it in the list.'
+export const SEVEN_DAY_CANT_FILE = "You can't file a reason for this case."
+
+const FILE_REFUSALS: Readonly<Record<string, string>> = {
+  '42501': SEVEN_DAY_CANT_FILE,
+  P0002: ERROR_TEXT.P0002,
+  P0409: SEVEN_DAY_ALREADY_SENT,
+  '22023': SEVEN_DAY_ALREADY_SENT,
+}
+
+/** The same for a case of a bulk filing. */
+export function sevenDayFileRefusal(code: unknown): string | null {
+  return typeof code === 'string' && Object.hasOwn(FILE_REFUSALS, code) ? FILE_REFUSALS[code] : null
+}

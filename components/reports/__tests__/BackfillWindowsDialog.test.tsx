@@ -34,7 +34,7 @@ let ping: ReturnType<typeof stubPing>
 beforeEach(() => { vi.clearAllMocks(); ping = stubPing() })
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); resetSafeRefresh() })
 
-const conf = (): ShiftConfidence => ({ starts: 20, startShare: 0.9, ends: 0, endShare: null, lastDate: '2026-10-04', endBasis: 'rate', tier: 'strong' })
+const conf = (): ShiftConfidence => ({ starts: 20, startShare: 0.9, ends: 0, endShare: null, lastDate: '2026-10-04', endBasis: 'rate', tier: 'strong', lateShare: 0, weekendStartHour: null })
 
 const SITES = [
   {
@@ -48,7 +48,7 @@ const SITES = [
 ]
 
 async function openReviewApply() {
-  await userEvent.click(screen.getByRole('button', { name: 'Backfill windows' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Fill shift times' }))
   await userEvent.click(screen.getByRole('button', { name: /Review/ }))
   await userEvent.click(screen.getByRole('button', { name: /Apply/ }))
 }
@@ -57,7 +57,7 @@ describe('BackfillWindowsDialog — evidence-prefilled', () => {
   it('prefills each site from its suggestion and only shows the missing shift', async () => {
     backfill.mockResolvedValue({ ok: true, applied: 2, skipped: 0, failed: [] })
     render(<BackfillWindowsDialog dayOnly={false} sites={SITES} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Backfill windows' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Fill shift times' }))
     expect((screen.getByLabelText('McDo Shell NLEX T4 day start') as HTMLInputElement).value).toBe('06:00')
     expect(screen.queryByLabelText('McDo Gapan day start')).toBeNull()
     expect((screen.getByLabelText('McDo Gapan night start') as HTMLInputElement).value).toBe('18:00')
@@ -73,7 +73,7 @@ describe('BackfillWindowsDialog — evidence-prefilled', () => {
 
   it('every site time input is fluid (w-full min-w-0) so "10:00 AM" never clips in a narrow grid cell', async () => {
     render(<BackfillWindowsDialog dayOnly={false} sites={SITES} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Backfill windows' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Fill shift times' }))
     const names = ['McDo Shell NLEX T4 day start', 'McDo Shell NLEX T4 day end', 'McDo Shell NLEX T4 night start', 'McDo Shell NLEX T4 night end']
     for (const n of names) {
       const el = screen.getByLabelText(n)
@@ -91,14 +91,14 @@ describe('BackfillWindowsDialog — evidence-prefilled', () => {
 
   it('without a suggestion keeps the legacy 10:00–22:00 day default', async () => {
     render(<BackfillWindowsDialog dayOnly sites={[{ detId: 'p', store: 'PS Store', region: 'NCR' }]} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Backfill windows' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Fill shift times' }))
     expect((screen.getByLabelText('PS Store day start') as HTMLInputElement).value).toBe('10:00')
   })
 
   it('"Apply to all selected" only seeds the shifts each site is missing', async () => {
     backfill.mockResolvedValue({ ok: true, applied: 2, skipped: 0, failed: [] })
     render(<BackfillWindowsDialog dayOnly={false} sites={SITES} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Backfill windows' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Fill shift times' }))
     fireEvent.change(screen.getByLabelText('Day start'), { target: { value: '07:00' } })
     fireEvent.change(screen.getByLabelText('Day end'), { target: { value: '19:00' } })
     fireEvent.change(screen.getByLabelText('Night start (optional)'), { target: { value: '19:00' } })
@@ -115,7 +115,7 @@ describe('BackfillWindowsDialog — evidence-prefilled', () => {
   it('"Apply to all selected" with a blank bulk night pair keeps each site\'s evidence-prefilled night window', async () => {
     backfill.mockResolvedValue({ ok: true, applied: 2, skipped: 0, failed: [] })
     render(<BackfillWindowsDialog dayOnly={false} sites={SITES} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Backfill windows' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Fill shift times' }))
     fireEvent.change(screen.getByLabelText('Day start'), { target: { value: '07:00' } })
     fireEvent.change(screen.getByLabelText('Day end'), { target: { value: '19:00' } })
     await userEvent.click(screen.getByRole('button', { name: 'Apply to all selected' }))
@@ -136,9 +136,9 @@ describe('BackfillWindowsDialog — evidence-prefilled', () => {
       SITES[1],
     ]
     render(<BackfillWindowsDialog dayOnly sites={dayOnlySites} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Backfill windows' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Fill shift times' }))
     expect(screen.queryByText(/McDo Gapan/)).toBeNull()
-    expect(screen.getByText('Sites (1)')).toBeTruthy()
+    expect(screen.getByText('Stores (1)')).toBeTruthy()
     expect((screen.getByRole('button', { name: /Review/ }) as HTMLButtonElement).disabled).toBe(false)
     await userEvent.click(screen.getByRole('button', { name: /Review/ }))
     await userEvent.click(screen.getByRole('button', { name: /Apply/ }))
@@ -148,14 +148,14 @@ describe('BackfillWindowsDialog — evidence-prefilled', () => {
   it('drops a half-filled site (nothing missing)', async () => {
     const half = { detId: 'h', store: 'Half Store', region: 'NCR', suggestion: { detId: 'h', missing: { day: false, night: false }, day: null, night: null, evidence: {}, strength: 'none' as const } }
     render(<BackfillWindowsDialog dayOnly={false} sites={[half, SITES[0]]} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Backfill windows' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Fill shift times' }))
     expect(screen.queryByText(/Half Store/)).toBeNull()
-    expect(screen.getByText('Sites (1)')).toBeTruthy()
+    expect(screen.getByText('Stores (1)')).toBeTruthy()
   })
 
   it('renders no trigger when every site is unfillable', () => {
     const { container } = render(<BackfillWindowsDialog dayOnly sites={[SITES[1]]} />)
-    expect(screen.queryByRole('button', { name: 'Backfill windows' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Fill shift times' })).toBeNull()
     expect(container.firstChild).toBeNull()
   })
 })
@@ -169,7 +169,7 @@ describe('BackfillWindowsDialog — result handling (R12)', () => {
     expect(toastApi.warning).not.toHaveBeenCalled()
     expect(toastApi.error).toHaveBeenCalledTimes(1)
     const [msg, opts] = toastApi.error.mock.calls[0]
-    expect(msg).toBe('Nothing filled — 2 site(s) already had a window or changed since, 1 failed. Reload to see the current list.')
+    expect(msg).toBe('Nothing filled — 2 store(s) already had shift times or changed since, 1 failed. Reload to see the current list.')
     expect(opts).toBeUndefined()
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
   })
@@ -196,7 +196,7 @@ describe('BackfillWindowsDialog — result handling (R12)', () => {
     render(<BackfillWindowsDialog dayOnly={false} sites={SITES} />)
     await openReviewApply()
     toastApi.success.mock.calls[0][1].action.onClick()
-    await vi.waitFor(() => expect(toastApi.warning).toHaveBeenCalledWith('Undone 1 site(s); 1 skipped — changed since'))
+    await vi.waitFor(() => expect(toastApi.warning).toHaveBeenCalledWith('Undone 1 store(s); 1 skipped — changed since'))
   })
 
   it('a failed backfill shows the error and does not refresh', async () => {
@@ -209,32 +209,32 @@ describe('BackfillWindowsDialog — result handling (R12)', () => {
   })
 
   it('a later apply that fills nothing keeps the earlier Undo token', async () => {
-    backfill.mockResolvedValueOnce({ ok: true, applied: 1, skipped: 0, failed: [], undo: { token: 'tokA', label: 'Undo backfill of 1 site' } })
+    backfill.mockResolvedValueOnce({ ok: true, applied: 1, skipped: 0, failed: [], undo: { token: 'tokA', label: 'Undo fill of 1 store' } })
     backfill.mockResolvedValueOnce({ ok: true, applied: 0, skipped: 2, failed: [] })
     undo.mockResolvedValue({ ok: true, applied: 1, skipped: 0, failed: [] })
     render(<BackfillWindowsDialog dayOnly={false} sites={SITES} />)
     await openReviewApply()
-    expect(await screen.findByRole('button', { name: 'Undo backfill of 1 site' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Undo fill of 1 store' })).toBeTruthy()
     await openReviewApply() // apply #2 fills 0
     await vi.waitFor(() => expect(toastApi.error).toHaveBeenCalledTimes(1))
     expect(backfill).toHaveBeenCalledTimes(2)
-    await userEvent.click(await screen.findByRole('button', { name: 'Undo backfill of 1 site' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Undo fill of 1 store' }))
     await vi.waitFor(() => expect(undo).toHaveBeenCalledWith({ token: 'tokA' }))
   })
 
   it('a later apply that errors keeps the earlier Undo token', async () => {
-    backfill.mockResolvedValueOnce({ ok: true, applied: 1, skipped: 0, failed: [], undo: { token: 'tokA', label: 'Undo backfill of 1 site' } })
+    backfill.mockResolvedValueOnce({ ok: true, applied: 1, skipped: 0, failed: [], undo: { token: 'tokA', label: 'Undo fill of 1 store' } })
     backfill.mockResolvedValueOnce({ ok: false, error: 'Not allowed' })
     undo.mockResolvedValue({ ok: true, applied: 1, skipped: 0, failed: [] })
     render(<BackfillWindowsDialog dayOnly={false} sites={SITES} />)
     await openReviewApply()
-    expect(await screen.findByRole('button', { name: 'Undo backfill of 1 site' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Undo fill of 1 store' })).toBeTruthy()
     await openReviewApply()
     await vi.waitFor(() => expect(toastApi.error).toHaveBeenCalledWith('Not allowed'))
     // the toast lands inside the transition; Escape is ignored while it is pending (the dialog refuses to close mid-apply), so wait for Apply to re-enable
     await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled())
     await userEvent.keyboard('{Escape}') // a failed apply leaves the dialog open; close it to reach the Undo button
-    await userEvent.click(await screen.findByRole('button', { name: 'Undo backfill of 1 site' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Undo fill of 1 store' }))
     await vi.waitFor(() => expect(undo).toHaveBeenCalledWith({ token: 'tokA' }))
   })
 })
@@ -251,7 +251,7 @@ function mk(
   const night = o.night === undefined ? (missing.night ? { start: '21:00', end: '09:00' } : null) : o.night
   const c = (): ShiftConfidence => ({
     starts: o.starts ?? 20, startShare: o.share === undefined ? 0.9 : o.share, ends: 0, endShare: null,
-    lastDate: o.starts === 0 ? null : '2026-10-04', endBasis: 'rate', tier: strength,
+    lastDate: o.starts === 0 ? null : '2026-10-04', endBasis: 'rate', tier: strength, lateShare: null, weekendStartHour: null,
   })
   return {
     detId, store, region: 'Region 3',
@@ -270,7 +270,7 @@ const RANKED = [
   mk('strong', 'Alpha Strong', 'strong', { starts: 48, share: 0.81 }),
 ]
 
-const open = () => userEvent.click(screen.getByRole('button', { name: 'Backfill windows' }))
+const open = () => userEvent.click(screen.getByRole('button', { name: 'Fill shift times' }))
 const checkbox = (id: string) => document.getElementById(`bf-site-${id}`) as HTMLInputElement
 const rowOf = (id: string) => checkbox(id).closest('li') as HTMLElement
 const sitesText = () => screen.getByText(/^(Will fill .*\.|\d+ selected \(.*\))$/).textContent
@@ -288,7 +288,7 @@ describe('BackfillWindowsDialog — evidence ranking', () => {
     render(<BackfillWindowsDialog dayOnly={false} sites={RANKED} />)
     await open()
     expect(rowOf('strong').textContent).toContain('Strong')
-    expect(rowOf('strong').textContent).toContain('48 sound-offs · 81% start 09:00 · ends start + 12 h (authorized)')
+    expect(rowOf('strong').textContent).toContain('48 sound-offs · 81% fit a 09:00 start · ends start + 12 h (authorized)')
     expect(rowOf('strong').querySelector('time')?.getAttribute('datetime')).toBe('2026-10-04')
     expect(rowOf('some').textContent).toContain('Some')
     expect(rowOf('few').textContent).toContain('Few')
@@ -319,7 +319,7 @@ describe('BackfillWindowsDialog — evidence ranking', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Select all' }))
     await userEvent.click(screen.getByRole('button', { name: /^All/ }))
     expect([checkbox('strong').checked, checkbox('some').checked, checkbox('few').checked, checkbox('none').checked]).toEqual([true, true, true, true])
-    expect(sitesText()).toBe('Will fill 4 selected sites.')
+    expect(sitesText()).toBe('Will fill 4 selected stores.')
   })
 
   it('Select all under a chip never ticks a hidden row', async () => {
@@ -342,7 +342,7 @@ describe('BackfillWindowsDialog — evidence ranking', () => {
     expect(sitesText()).toBe('1 selected (1 hidden by filter)')
     await userEvent.click(screen.getByRole('button', { name: /^All/ }))
     expect([checkbox('strong').checked, checkbox('some').checked, checkbox('few').checked]).toEqual([false, false, true])
-    expect(sitesText()).toBe('Will fill 1 selected site.')
+    expect(sitesText()).toBe('Will fill 1 selected store.')
   })
 
   it('chip labels carry the counts', async () => {
@@ -443,8 +443,8 @@ describe('BackfillWindowsDialog — partial fills (McDo)', () => {
   it('day-only fill: copy and items carry the day pair and no night pair', async () => {
     backfill.mockResolvedValue({ ok: true, applied: 1, skipped: 0, failed: [] })
     await toConfirm([dayOnlyFill])
-    expect(screen.getByText('1 store gets the day window only — night stays blank')).toBeTruthy()
-    expect(screen.queryByText(/gets the night window only/)).toBeNull()
+    expect(screen.getByText('1 store gets the day times only — night stays blank')).toBeTruthy()
+    expect(screen.queryByText(/gets the night times only/)).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: /Apply/ }))
     expect(backfill).toHaveBeenCalledWith({ dayOnly: false, items: [{ detId: 'd', dsStart: '09:00', dsEnd: '21:00' }] })
     expect(backfill.mock.calls[0][0].items[0]).not.toHaveProperty('nsStart')
@@ -453,8 +453,8 @@ describe('BackfillWindowsDialog — partial fills (McDo)', () => {
   it('night-only fill: copy and items carry the night pair and no day pair', async () => {
     backfill.mockResolvedValue({ ok: true, applied: 1, skipped: 0, failed: [] })
     await toConfirm([nightOnlyFill])
-    expect(screen.getByText('1 store gets the night window only — day stays blank')).toBeTruthy()
-    expect(screen.queryByText(/gets the day window only/)).toBeNull()
+    expect(screen.getByText('1 store gets the night times only — day stays blank')).toBeTruthy()
+    expect(screen.queryByText(/gets the day times only/)).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: /Apply/ }))
     expect(backfill).toHaveBeenCalledWith({ dayOnly: false, items: [{ detId: 'n', nsStart: '21:00', nsEnd: '09:00' }] })
     expect(backfill.mock.calls[0][0].items[0]).not.toHaveProperty('dsStart')
@@ -463,8 +463,8 @@ describe('BackfillWindowsDialog — partial fills (McDo)', () => {
   it('mixed batch: both partial lines, both items', async () => {
     backfill.mockResolvedValue({ ok: true, applied: 2, skipped: 0, failed: [] })
     await toConfirm([dayOnlyFill, nightOnlyFill])
-    expect(screen.getByText('1 store gets the day window only — night stays blank')).toBeTruthy()
-    expect(screen.getByText('1 store gets the night window only — day stays blank')).toBeTruthy()
+    expect(screen.getByText('1 store gets the day times only — night stays blank')).toBeTruthy()
+    expect(screen.getByText('1 store gets the night times only — day stays blank')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: /Apply/ }))
     expect(backfill).toHaveBeenCalledWith({ dayOnly: false, items: [
       { detId: 'd', dsStart: '09:00', dsEnd: '21:00' },
@@ -475,20 +475,41 @@ describe('BackfillWindowsDialog — partial fills (McDo)', () => {
   it('a fully filled both-shift site is no partial', async () => {
     const full = mk('f', 'McDo Full', 'mixed', { missing: { day: true, night: true }, starts: 8, share: 0.5 })
     await toConfirm([full])
-    expect(screen.queryByText(/window only/)).toBeNull()
+    expect(screen.queryByText(/times only/)).toBeNull()
+  })
+})
+
+describe('BackfillWindowsDialog — opening', () => {
+  it('"Set all selected to" starts empty, so one click can never overwrite the suggestions', async () => {
+    render(<BackfillWindowsDialog dayOnly={false} sites={SITES} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Fill shift times' }))
+    for (const label of ['Day start', 'Day end', 'Night start (optional)', 'Night end (optional)']) {
+      expect((screen.getByLabelText(label) as HTMLInputElement).value).toBe('')
+    }
+    expect((screen.getByRole('button', { name: 'Apply to all selected' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByText('Replaces the suggested times of the 2 ticked stores.')).toBeTruthy()
+  })
+
+  it('a preset ticks only the given stores, not every pre-ticked one', async () => {
+    render(<BackfillWindowsDialog dayOnly={false} sites={SITES} preset={{ chip: 'strong', ticked: ['gap', 'gone'] }} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Fill shift times' }))
+    expect(screen.getByRole('button', { name: 'Strong evidence (2)' }).getAttribute('aria-pressed')).toBe('true')
+    expect((screen.getByRole('checkbox', { name: /McDo Gapan/ }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole('checkbox', { name: /NLEX/ }) as HTMLInputElement).checked).toBe(false)
+    expect(screen.getByText('Will fill 1 selected store.')).toBeTruthy()
   })
 })
 
 describe('BackfillWindowsDialog — triggerLabel', () => {
   it('uses the label for the trigger and the "from sound-offs" title', async () => {
-    render(<BackfillWindowsDialog dayOnly={false} sites={RANKED} triggerLabel="Fill duty windows" />)
-    await userEvent.click(screen.getByRole('button', { name: 'Fill duty windows' }))
-    expect(screen.getByText('Fill duty windows from sound-offs')).toBeTruthy()
+    render(<BackfillWindowsDialog dayOnly={false} sites={RANKED} triggerLabel="Fill shift times" />)
+    await userEvent.click(screen.getByRole('button', { name: 'Fill shift times' }))
+    expect(screen.getByText('Fill shift times from sound-offs')).toBeTruthy()
   })
-  it('without it the title stays "Backfill duty windows"', async () => {
+  it('without it the title stays "Fill shift times"', async () => {
     render(<BackfillWindowsDialog dayOnly={false} sites={RANKED} />)
     await open()
-    expect(screen.getByText('Backfill duty windows')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Fill shift times' })).toBeTruthy()
   })
 })
 
@@ -508,7 +529,7 @@ describe('BackfillWindowsDialog — Ask SAs', () => {
     expect(checkbox('none').checked).toBe(false)
     expect(checkbox('none2').checked).toBe(false)
     expect(screen.getByRole('button', { name: 'Ask SAs about 2 stores with no sound-offs' })).toBeTruthy()
-    expect(screen.getByRole('group', { name: 'Filter sites' }).parentElement).toContainElement(askBtn())
+    expect(screen.getByRole('group', { name: 'Filter stores' }).parentElement).toContainElement(askBtn())
   })
 
   it('ticking, unticking or filtering by chip does not change who is asked', async () => {
@@ -794,7 +815,7 @@ describe('BackfillWindowsDialog — owed refreshes never run under the open dial
     backfill.mockRejectedValue(new Error('secret db detail'))
     render(<BackfillWindowsDialog dayOnly={false} sites={SITES} />)
     await openReviewApply()
-    await vi.waitFor(() => expect(toastApi.error).toHaveBeenCalledWith('Backfill failed — check your connection and try again.'))
+    await vi.waitFor(() => expect(toastApi.error).toHaveBeenCalledWith('Filling shift times failed — check your connection and try again.'))
     expect(JSON.stringify(toastApi.error.mock.calls)).not.toContain('secret db detail')
     expect(breadcrumb).toHaveBeenCalledWith('action.rejected', 'backfill-windows:apply')
     await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled())
@@ -812,16 +833,16 @@ describe('BackfillWindowsDialog — the dialog stays locked until the refreshed 
   it('after a settled apply, the dialog cannot reopen until the refresh lands', async () => {
     backfill.mockResolvedValue({ ok: true, applied: 2, skipped: 0, failed: [] })
     render(<RefreshGate><BackfillWindowsDialog dayOnly={false} sites={SITES} /></RefreshGate>)
-    await userEvent.click(screen.getByRole('button', { name: 'Backfill windows' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Fill shift times' }))
     await userEvent.click(screen.getByRole('button', { name: /Review/ }))
     const gate = holdNextRefresh(refresh)
     await userEvent.click(screen.getByRole('button', { name: /Apply/ }))
     await gate.started()
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    await userEvent.click(screen.getByRole('button', { name: 'Backfill windows' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Fill shift times' }))
     expect(screen.queryByRole('button', { name: /Review/ })).toBeNull() // while busy the dialog refuses to open
     await gate.release()
-    await userEvent.click(screen.getByRole('button', { name: 'Backfill windows' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Fill shift times' }))
     await waitFor(() => expect(screen.getByRole('button', { name: /Review/ })).toBeEnabled())
   })
 })

@@ -378,7 +378,7 @@ describe('computeManpowerRollup — saved-count stores', () => {
   // Catches: the idof_no_window item telling the owner to fix an "IDOF post" that does not exist.
   it("a windowless saved-count store's idof_no_window copy does not claim an IDOF post", () => {
     const item = runMcdo().dq.find((i) => i.kind === 'idof_no_window' && i.shift === 'day')
-    expect(item?.detail).toBe('Authorized day post (saved guard count, no IDOF) but no scheduled day window')
+    expect(item?.detail).toBe('Authorized day post (saved guard count, no IDOF) but no day shift times saved')
   })
 
   // Catches: the nudge widening to every windows-only store with no IDOF (today's behaviour must not change).

@@ -1,4 +1,4 @@
-// The McDonald's coverage note's "Undo last backfill" must survive the refresh after a FULL fill: the server
+// The McDonald's coverage note's "Undo" of a fill must survive the refresh after a FULL fill: the server
 // then sends dq=[] and fixContext=null (it loads the context only while the DQ list is non-empty), and the
 // note's dialog — which owns the Undo token — must stay mounted for an editor.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -69,7 +69,7 @@ const trend: DashboardTrend = {
   clampedToEarliest: false, points: [], live: [],
 }
 
-const conf = (): ShiftConfidence => ({ starts: 20, startShare: 0.9, ends: 0, endShare: null, lastDate: '2026-10-04', endBasis: 'rate', tier: 'strong' })
+const conf = (): ShiftConfidence => ({ starts: 20, startShare: 0.9, ends: 0, endShare: null, lastDate: '2026-10-04', endBasis: 'rate', tier: 'strong', lateShare: 0, weekendStartHour: null })
 const fixContext: DqFixContext = {
   fixes: {}, driftingStores: {}, today: '2026-10-06',
   backfill: { f: { detId: 'f', missing: { day: true, night: false }, day: { start: '06:00', end: '18:00' }, night: null, evidence: { day: conf() }, strength: 'strong' } },
@@ -86,17 +86,17 @@ function ui(dq: DqItem[], ctx: DqFixContext | null) {
 }
 
 describe('StoreShiftsClient — Undo after a full fill', () => {
-  it('keeps the note\'s "Undo last backfill" when the refresh arrives with dq=[] and fixContext=null', async () => {
+  it('keeps the note\'s "Undo" of a fill when the refresh arrives with dq=[] and fixContext=null', async () => {
     backfill.mockResolvedValue({ ok: true, applied: 1, skipped: 0, undo: { token: 'tok-A' } })
     undo.mockResolvedValue({ ok: true, applied: 1, skipped: 0 })
     const { rerender } = render(ui(DQ, fixContext))
-    await userEvent.click(within(screen.getByRole('note')).getByRole('button', { name: 'Fill duty windows' }))
+    await userEvent.click(within(screen.getByRole('note')).getByRole('button', { name: 'Fill shift times' }))
     await userEvent.click(screen.getByRole('button', { name: /Review/ }))
     await userEvent.click(screen.getByRole('button', { name: /Apply/ }))
     expect(backfill).toHaveBeenCalledTimes(1)
 
     rerender(ui([], null))   // what router.refresh() produces once the fill emptied the DQ list
-    await userEvent.click(screen.getByRole('button', { name: 'Undo last backfill' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Undo fill of 1 store' }))
     expect(undo).toHaveBeenCalledWith({ token: 'tok-A' })
   })
 })

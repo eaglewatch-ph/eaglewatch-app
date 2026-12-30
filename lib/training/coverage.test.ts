@@ -34,7 +34,7 @@ describe('summarizeOverallCoverage', () => {
     ])
     expect(o).toEqual({
       targeted: 1, reachable: 1, noAccount: 0,
-      fullyEnrolled: 0, partiallyEnrolled: 1, notEnrolled: 0,
+      fullyEnrolled: 0, partiallyEnrolled: 1, notEnrolled: 0, reachableNotEnrolled: 0,
       started: 1, allComplete: 0,
     })
   })
@@ -47,6 +47,17 @@ describe('summarizeOverallCoverage', () => {
     expect(o.partiallyEnrolled).toBe(0)
   })
 
+  // The failure caught: the panel calls people with no account "reachable" (more of them than are reachable at all).
+  it('leaves a person with no account out of the reachable-but-not-enrolled count', () => {
+    const none = { targetedCount: 1, enrolledCount: 0, startedCount: 0, completeCount: 0 }
+    const o = summarizeOverallCoverage([
+      { employeeId: 'a', hasAccount: true, ...none },
+      { employeeId: 'b', hasAccount: false, ...none },
+    ])
+    expect(o.reachableNotEnrolled).toBe(1)
+    expect(o.notEnrolled).toBe(2)
+  })
+
   it('ignores employees targeted by nothing — they are not part of the programme', () => {
     const o = summarizeOverallCoverage([
       { employeeId: 'a', hasAccount: true, targetedCount: 0, enrolledCount: 0, startedCount: 0, completeCount: 0 },
@@ -56,7 +67,7 @@ describe('summarizeOverallCoverage', () => {
 })
 
 describe('decideTrainingCoverageVerdict', () => {
-  const base = { targeted: 100, reachable: 100, noAccount: 0, fullyEnrolled: 100, partiallyEnrolled: 0, notEnrolled: 0, started: 100, allComplete: 50 }
+  const base = { targeted: 100, reachable: 100, noAccount: 0, fullyEnrolled: 100, partiallyEnrolled: 0, notEnrolled: 0, reachableNotEnrolled: 0, started: 100, allComplete: 50 }
 
   it('reports provisioning first — it is the ceiling on everything below it', () => {
     const v = decideTrainingCoverageVerdict({ ...base, reachable: 40, noAccount: 60, fullyEnrolled: 40, started: 40 })
@@ -80,7 +91,7 @@ describe('decideTrainingCoverageVerdict', () => {
   it('calls an empty programme healthy rather than dividing by zero', () => {
     const v = decideTrainingCoverageVerdict({
       targeted: 0, reachable: 0, noAccount: 0, fullyEnrolled: 0,
-      partiallyEnrolled: 0, notEnrolled: 0, started: 0, allComplete: 0,
+      partiallyEnrolled: 0, notEnrolled: 0, reachableNotEnrolled: 0, started: 0, allComplete: 0,
     })
     expect(v.kind).toBe('healthy')
   })

@@ -20,7 +20,7 @@ import { defaultRecalledDutyEnd, durationLabel, suggestDate, type ClockField as 
 import { toReportPayload } from '@/lib/beyond-12/form-data'
 import { beyond12FieldLabel, beyond12InputName } from '@/lib/beyond-12/labels'
 import { BEYOND_12_LIST_PATH } from '@/lib/beyond-12/paths'
-import { inconsistentFields, missingFinal, problemsAtInitial } from '@/lib/beyond-12/validate'
+import { inconsistentFields, missingFinal, noGuardRecalled, problemsAtInitial, RECALL_FIELDS } from '@/lib/beyond-12/validate'
 import type { Beyond12Report, Beyond12ReportType, Beyond12Shift, Beyond12Stage } from '@/lib/beyond-12/types'
 import { isoToPhtLocal, phtLocalToIso } from '@/lib/datetime/pht'
 import { shellFreshNote, useShellFreshToday } from '@/lib/datetime/use-shell-fresh-today'
@@ -32,7 +32,7 @@ import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { submitWithOfflineFallback } from '@/lib/offline/submit-with-offline-fallback'
 import { useSubmitTelemetry } from '@/lib/monitoring/use-submit-telemetry'
 import type { QueueItem } from '@/lib/offline/queue'
-import { TAP_SELECT_ALWAYS } from '@/lib/ui/tap-target'
+import { TAP_ALWAYS, TAP_SELECT_ALWAYS } from '@/lib/ui/tap-target'
 
 const FORM_ID = 'beyond-12-supervisor'
 const inputCls =
@@ -78,6 +78,10 @@ type State = {
   shift: '' | Beyond12Shift
   post: string
   reason: string
+  /** "Was a replacement guard called?" answered No (Beyond 12 only). */
+  noRecall: boolean
+  /** "Why did the guard stay longer?": apart from `reason`, so switching back to Yes never sends it. */
+  stayReason: string
   hazard: '' | 'yes' | 'no'
   reportedBy: string
   recalled: PickedGuard | null
@@ -132,15 +136,17 @@ function initialState(args: { initial?: Beyond12EditValues; todayPht: string; de
       // A saved report keeps exactly the dates it was saved with.
       if (local) times[k] = { date: local.slice(0, 10), time: local.slice(11, 16), dateEdited: true, timeEdited: true }
     }
+    // Only a Final says nobody was recalled: an Initial with a reason may simply have its recall details still to follow.
+    const noRecall = initial.stage === 'final' && noGuardRecalled(initial)
     return {
       reportType: initial.report_type, incidentDate: initial.incident_date, guardId: initial.guard_id ?? '', shift: initial.shift ?? '',
-      post: initial.post_assigned ?? '', reason: initial.reason ?? '', hazard: initial.hazard_pay === null ? '' : initial.hazard_pay ? 'yes' : 'no',
+      post: initial.post_assigned ?? '', reason: noRecall ? '' : (initial.reason ?? ''), noRecall, stayReason: noRecall ? (initial.reason ?? '') : '', hazard: initial.hazard_pay === null ? '' : initial.hazard_pay ? 'yes' : 'no',
       reportedBy: initial.reported_by_name ?? '',
       recalled: initial.recalled_guard_id ? { id: initial.recalled_guard_id, label: initial.recalled_guard_name ?? 'Selected guard' } : null,
       times,
     }
   }
-  return { reportType: 'beyond_12_hours', incidentDate: todayPht, guardId: '', shift: '', post: '', reason: '', hazard: '', reportedBy: defaultReportedBy, recalled: null, times }
+  return { reportType: 'beyond_12_hours', incidentDate: todayPht, guardId: '', shift: '', post: '', reason: '', noRecall: false, stayReason: '', hazard: '', reportedBy: defaultReportedBy, recalled: null, times }
 }
 
 /** Draft snapshot: only what the supervisor typed (defaults are blank), so an untouched form never stores a draft. */
@@ -149,6 +155,7 @@ function toSnapshot(s: State, defaults: State): Record<string, unknown> {
     reportType: s.reportType === defaults.reportType ? '' : s.reportType,
     incidentDate: s.incidentDate === defaults.incidentDate ? '' : s.incidentDate,
     guardId: s.guardId, shift: s.shift, post: s.post, reason: s.reason, hazard: s.hazard,
+    noRecall: s.noRecall ? 'yes' : '', stayReason: s.stayReason,
     reportedBy: s.reportedBy === defaults.reportedBy ? '' : s.reportedBy,
     recalledId: s.recalled?.id ?? '', recalledLabel: s.recalled?.label ?? '',
   }
@@ -179,7 +186,7 @@ function fromSnapshot(snap: Record<string, unknown>, base: State): State {
     // (the "Needed to save this report" note asks for it), never refilled with the reopening day's date (R8-W1).
     incidentDate: typeof snap.incidentDate === 'string' ? snap.incidentDate : base.incidentDate,
     guardId: str('guardId'), shift: str('shift') === 'day' ? 'day' : str('shift') === 'night' ? 'night' : '',
-    post: str('post'), reason: str('reason'), hazard: str('hazard') === 'yes' ? 'yes' : str('hazard') === 'no' ? 'no' : '',
+    post: str('post'), reason: str('reason'), noRecall: str('noRecall') === 'yes', stayReason: str('stayReason'), hazard: str('hazard') === 'yes' ? 'yes' : str('hazard') === 'no' ? 'no' : '',
     reportedBy: str('reportedBy', base.reportedBy),
     recalled: str('recalledId') ? { id: str('recalledId'), label: str('recalledLabel', 'Selected guard') } : null,
     times,
@@ -282,6 +289,7 @@ function Beyond12FormInner({
   })
 
   const beyond = s.reportType === 'beyond_12_hours'
+  const noRecall = beyond && s.noRecall
   const flagged = new Set([...missing, ...checkOnly].map(beyond12InputName))
   function isFlagged(field: string): boolean { return flagged.has(beyond12InputName(field)) }
   function noteFor(field: string): string {
@@ -324,7 +332,14 @@ function Beyond12FormInner({
 
     // Blocked here, not in a queue that would hold an unsendable report for days.
     const report = reportFromForm(fd, stage)
-    const bad = stage === 'final' ? missingFinal(report) : problemsAtInitial(report)
+    let bad = stage === 'final' ? missingFinal(report) : problemsAtInitial(report)
+    if (stage === 'final' && beyond) {
+      // No: the recalled fields are hidden, so what is missing is the reason. Yes: they are required even though a reason is there.
+      const answered = noRecall
+        ? bad.map((f) => ((RECALL_FIELDS as readonly string[]).includes(f) ? 'reason' : f))
+        : [...bad, ...RECALL_FIELDS.filter((f) => !report[f])]
+      bad = [...new Set(answered)].sort()
+    }
     if (bad.length > 0) {
       const odd = new Set(inconsistentFields(report))
       setMissing(bad.filter((f) => !odd.has(f))); setCheckOnly(bad.filter((f) => odd.has(f)))
@@ -461,9 +476,24 @@ function Beyond12FormInner({
           {fieldNote('post_assigned')}
         </div>
 
+        {beyond && (
+          <fieldset>
+            <legend className="block text-sm font-medium text-foreground mb-2">Was a replacement guard called?</legend>
+            <div className="flex flex-wrap gap-6">
+              {([['yes', 'Yes, a guard was recalled'], ['no', 'No guard was recalled']] as const).map(([value, label]) => (
+                <label key={value} className={`flex items-center gap-2 text-sm text-foreground ${TAP_ALWAYS}`}>
+                  <input type="radio" name="guard_recalled" value={value} checked={s.noRecall === (value === 'no')}
+                    onChange={() => { setMissing([]); setCheckOnly([]); update(value === 'no' ? { noRecall: true, stayReason: s.stayReason || s.reason } : { noRecall: false }) }} />
+                  {label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        )}
+
         <div>
-          <label htmlFor="reason" className="block text-sm font-medium text-gray-700 mb-1">Reason</label>
-          <Textarea id="reason" name="reason" value={s.reason} onChange={(e) => update({ reason: e.target.value })} {...err('reason')} />
+          <label htmlFor="reason" className="block text-sm font-medium text-gray-700 mb-1">{noRecall ? 'Why did the guard stay longer?' : 'Reason'}</label>
+          <Textarea id="reason" name="reason" required={noRecall} value={noRecall ? s.stayReason : s.reason} onChange={(e) => update(noRecall ? { stayReason: e.target.value } : { reason: e.target.value })} {...err('reason')} />
           {fieldNote('reason')}
         </div>
 
@@ -476,12 +506,16 @@ function Beyond12FormInner({
               {extended && <p className="text-sm text-gray-700">Time Extended: {extended}</p>}
             </section>
             <section className="space-y-4 rounded-lg border border-gray-200 p-4">
-              <h2 className="text-sm font-semibold text-gray-900">Recalled guard</h2>
-              <RecalledGuardSearch label="Recalled guard" detachmentId={detachmentId} value={s.recalled} onChange={(recalled) => update({ recalled })} invalid={isFlagged('recalled_guard_id')} note={noteFor('recalled_guard_id')} />
-              <ClockField {...clockProps('recalled_at', 'Time recalled by supervisor')} />
-              <ClockField {...clockProps('recalled_time_in', 'Time in')} />
-              <ClockField {...clockProps('recalled_duty_end', 'Duty end')} />
-              {dutyHours && <p className="text-sm text-gray-700">No. of Hours Duty: {dutyHours}</p>}
+              {!noRecall && (
+                <>
+                  <h2 className="text-sm font-semibold text-gray-900">Recalled guard</h2>
+                  <RecalledGuardSearch label="Recalled guard" detachmentId={detachmentId} value={s.recalled} onChange={(recalled) => update({ recalled })} invalid={isFlagged('recalled_guard_id')} note={noteFor('recalled_guard_id')} />
+                  <ClockField {...clockProps('recalled_at', 'Time recalled by supervisor')} />
+                  <ClockField {...clockProps('recalled_time_in', 'Time in')} />
+                  <ClockField {...clockProps('recalled_duty_end', 'Duty end')} />
+                  {dutyHours && <p className="text-sm text-gray-700">No. of Hours Duty: {dutyHours}</p>}
+                </>
+              )}
               <fieldset>
                 <legend className="block text-sm font-medium text-gray-700 mb-2">Eligible for hazard pay</legend>
                 <div className="flex gap-6">

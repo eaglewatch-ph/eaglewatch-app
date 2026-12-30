@@ -12,8 +12,9 @@ import type { SortState } from '@/lib/queue-page/sort'
 import type { TrainingDashboardRow } from '@/lib/training/dashboard-loader'
 
 /** Sort keys the dashboard supports, mapped to how their values compare.
- *  Keys mirror `ColumnDef.sortable.key` in training-dashboard-config.tsx —
- *  add a column there and a field here together, or the header goes inert. */
+ *  Keys mirror the sortable headers in training-dashboard-config.tsx —
+ *  add a column there and a field here together, or the header goes inert.
+ *  `state` has no header (sections already split by it) but old links carry it. */
 export const TRAINING_SORT_KINDS: Record<string, 'text' | 'date' | 'number' | 'state'> = {
   fullName: 'text',
   curriculumName: 'text',

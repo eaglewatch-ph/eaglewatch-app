@@ -47,3 +47,32 @@ describe('SoundoffCellCard — photo deleted by the old orphan cleanup', () => {
     expect(screen.queryByText('Photo no longer available')).toBeNull()
   })
 })
+
+// The card is the place a manhour officer asks why a DAR day shows fewer hours than the times on it.
+describe('SoundoffCellCard — a DAR day capped at its scheduled hours', () => {
+  const darCard = (o: { hours: number; darOwned?: boolean }) => render(
+    <SoundoffCellCard
+      target={{
+        guardName: 'Maria Santos', workDate: '2026-10-03', detachmentName: 'Branch A', flagType: 'extension', isExtension: true,
+        startSoundoff: null, endSoundoff: null, dayOffSoundoff: null, guardId: 'g1', detachmentId: 'd1', entryId: 'e1', dtrStatus: 'present',
+        timeIn: '2026-10-02T21:24:00Z', timeOut: '2026-10-03T10:10:00Z', darOwned: true, ...o,
+      }}
+      revalidatePath="/dashboard/reports/dmc"
+      onClose={vi.fn()}
+    />,
+  )
+
+  it('shows the time on duty beside the counted hours, and how extra time gets counted', () => {
+    darCard({ hours: 12 })
+    expect(screen.getByText('⚠ On duty 12.8 h, 12 h counted')).toBeInTheDocument()
+    expect(screen.getByText(/Time over the schedule counts only when a Beyond 12 report/)).toBeInTheDocument()
+  })
+
+  it('says neither when the whole time on duty counts, or the day is not DAR-owned', () => {
+    darCard({ hours: 12.77 })
+    expect(screen.queryByText(/h counted|Time over the schedule counts only/)).toBeNull()
+    cleanup()
+    darCard({ hours: 12, darOwned: false })
+    expect(screen.queryByText(/h counted|Time over the schedule counts only/)).toBeNull()
+  })
+})

@@ -33,9 +33,6 @@ export const DEFAULT_BATCH_CAP = 500
 export const MIN_BATCH_CAP = 1
 export const MAX_BATCH_CAP = 2000
 
-/** The kill switch, strict like awol-batch-reminder: only an existing row whose `enabled` is exactly true runs. */
-export const isRetentionEnabled = (reg: { enabled?: unknown } | null | undefined): boolean => !!reg && reg.enabled === true
-
 /** Names per night, 1..2000; anything missing or unparseable falls back to the default, out-of-range values are clamped. */
 export function parseBatchCap(raw: unknown): number {
   const n = typeof raw === 'number' ? raw : typeof raw === 'string' && /^\s*-?\d+\s*$/.test(raw) ? Number(raw) : NaN

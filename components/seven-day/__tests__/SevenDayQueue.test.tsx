@@ -1,20 +1,21 @@
 // The 7th-Day Duty tab as a viewer sees it. Each case names the failure it catches: a button shown to someone the matrix refuses, a form that
-// lets a too-short reason or an empty note reach the server, a deep link that vanishes outside the filter, a history that drops its old
-// reasons, and a load failure that reads as an empty queue.
+// lets a too-short reason or an empty note reach the server, a send of something the person did not see (or called sent when it was not), a
+// deep link that vanishes outside the filter, a history that drops its old reasons, and a load failure that reads as an empty queue.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { dialogBtn } from '../../../__tests__/helpers/confirm-dialog'
 
 const m = vi.hoisted(() => ({
-  submitSevenDay: vi.fn(), decideSevenDay: vi.fn(), submitAdvance: vi.fn(), resubmitAdvance: vi.fn(), decideAdvance: vi.fn(),
-  safeRefresh: vi.fn(), copySevenDay: vi.fn(),
+  submitSevenDayCases: vi.fn(), decideSevenDay: vi.fn(), submitAdvance: vi.fn(), resubmitAdvance: vi.fn(), decideAdvance: vi.fn(),
+  safeRefresh: vi.fn(), copySevenDay: vi.fn(), copyBulk: vi.fn(), writeParams: vi.fn(), search: '',
 }))
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }), usePathname: () => '/x', useSearchParams: () => new URLSearchParams('') }))
-vi.mock('@/lib/use-url-params', () => ({ useUrlParams: () => ({ writeParams: vi.fn() }) }))
-vi.mock('@/lib/seven-day/actions', () => ({ submitSevenDay: m.submitSevenDay, decideSevenDay: m.decideSevenDay, submitAdvance: m.submitAdvance, resubmitAdvance: m.resubmitAdvance, decideAdvance: m.decideAdvance }))
-vi.mock('@/lib/seven-day/copy', () => ({ copySevenDay: m.copySevenDay, copySevenDayBulk: vi.fn() }))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }), usePathname: () => '/x', useSearchParams: () => new URLSearchParams(m.search) }))
+vi.mock('@/lib/use-url-params', () => ({ useUrlParams: () => ({ writeParams: m.writeParams }) }))
+vi.mock('@/lib/seven-day/actions', () => ({ submitSevenDayCases: m.submitSevenDayCases, decideSevenDay: m.decideSevenDay, submitAdvance: m.submitAdvance, resubmitAdvance: m.resubmitAdvance, decideAdvance: m.decideAdvance }))
+vi.mock('@/lib/seven-day/copy', () => ({ copySevenDay: m.copySevenDay, copySevenDayBulk: m.copyBulk }))
 vi.mock('@/lib/export-xlsx', () => ({ exportRowsToXlsx: vi.fn() }))
 vi.mock('@/lib/monitoring/sentry-lazy', () => ({ addBreadcrumbLazy: vi.fn(), captureExceptionLazy: vi.fn() }))
+vi.mock('@/components/ui/dropdown-menu', async () => (await import('@/__tests__/helpers/inline-dropdown-menu')).inlineDropdownMenu)
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 vi.mock('@/lib/ui/safe-refresh', () => ({ useSafeRefresh: () => m.safeRefresh, noteServerReached: () => false, UNSAVED_EDITS_TOAST_TEXT: 'unsaved' }))
 vi.mock('@/components/pickers/DetachmentPicker', () => ({ default: () => <div data-testid="detachment-picker" /> }))
@@ -45,120 +46,235 @@ const pageOf = (groups: SevenDayGroup[], advance: SevenDayAdvance[] = []) => ({
 const SA = sevenDayRights({ roles: ['sa'], viewSA: true, editSA: true, active: true })
 const ADMIN = sevenDayRights({ roles: ['admin'], viewSA: true, editSA: true, active: true })
 
+type Over = Partial<SevenDayQueueProps> & { advance?: SevenDayAdvance[] }
+const FILTERS = { status: '', sa: '', detachment: '', detachmentName: '', q: '', overdueOnly: false, showVoid: false, offset: 0, limit: 25 }
+const openOf = (groups: SevenDayGroup[], advance: SevenDayAdvance[] = [], truncated = false) => ({ groups, truncated, advance, advanceTotal: advance.length })
+const propsOf = (over: Partial<SevenDayQueueProps> = {}): SevenDayQueueProps => ({
+  clientKind: 'mcdonalds', today: '2026-10-09', viewerId: ME, rights: SA, open: openOf([]), openError: null, page: pageOf([]), loadError: null,
+  fileSites: null, ownList: true, linkedGroup: null, caseRequested: false, legacy: {}, linkedLoadFailed: false, legacyLoadFailed: false, saSites: null,
+  dutyWarnings: [], warningsLoadFailed: false, saOptions: [], canFilterBySa: false, filters: FILTERS, ...over,
+})
 function renderQueue(over: Partial<SevenDayQueueProps> = {}) {
-  const props: SevenDayQueueProps = {
-    clientKind: 'mcdonalds', today: '2026-10-09', viewerId: ME, rights: SA, page: pageOf([]), loadError: null, linkedGroup: null, caseRequested: false,
-    legacy: {}, linkedLoadFailed: false, legacyLoadFailed: false, saSites: null, dutyWarnings: [], warningsLoadFailed: false, saOptions: [], canFilterBySa: false,
-    filters: { status: '', sa: '', detachment: '', detachmentName: '', q: '', overdueOnly: false, showVoid: false, offset: 0, limit: 25 }, ...over,
-  }
-  return render(<SevenDayQueue {...props} />)
+  const view = render(<SevenDayQueue {...propsOf(over)} />)
+  return { ...view, again: (next: Partial<SevenDayQueueProps>) => view.rerender(<SevenDayQueue {...propsOf({ ...over, ...next })} />) }
 }
 const names = () => screen.queryAllByRole('button').map((b) => b.textContent)
+const button = (name: string | RegExp) => screen.getByRole('button', { name })
+const click = (name: string | RegExp) => fireEvent.click(button(name))
+const toFiled = () => click(/^Filed/)
+const toTodo = () => click(/^To do/)
+const comingUp = () => click(/^Coming up/)
+const tickOf = (name: string) => screen.getByRole('checkbox', { name: `Tick ${name}` })
+const form = () => screen.findByRole('dialog')
+const pick = (dlg: HTMLElement, reason: string) => fireEvent.click(within(dlg).getByRole('radio', { name: reason }))
+const typed = (dlg: HTMLElement, value: string) => fireEvent.change(within(dlg).getByRole('textbox'), { target: { value } })
+const send = (dlg: HTMLElement) => fireEvent.click(within(dlg).getByRole('button', { name: 'Send' }))
+const filedRow = (id: string, version = 4) => ({ outcome: 'filed' as const, rows: [{ id, status: 'for_approval' as const, version }] })
+const answer = (...data: unknown[]) => m.submitSevenDayCases.mockResolvedValue({ ok: true, data })
+const sent = () => m.submitSevenDayCases.mock.calls[0][0]
 
-beforeEach(() => { vi.clearAllMocks(); m.submitSevenDay.mockResolvedValue({ ok: true, data: [{ id: 'a', status: 'for_approval', version: 4 }] }) })
+/** A guard of their own: ids are the day id with a prefix, so each case is its own row. */
+const guard = (n: number, last: string, days: SevenDayDay[]) => group(days, {
+  guard_id: `g${n}`, guard_code: `G-000${n}`, guard_last_name: last, guard_first_name: 'Test', guard_full_name: `${last}, Test`,
+})
+const open7 = (id: string, over: Partial<SevenDayDay> = {}) => day(id, 'pending_sa', { work_date: '2026-10-08', ...over })
+/** Day 7 filed on the 7th, day 8 open yesterday: "is the reason the same?". */
+const stillOn = (n: number, last: string, sub: Partial<typeof SUB> = {}) => guard(n, last, [
+  day(`f${n}`, 'approved', { current_submission: { ...SUB, id: `s${n}`, ...sub } }),
+  open7(`o${n}`, { day_number: 8 }),
+])
+
+beforeEach(() => { vi.clearAllMocks(); m.search = ''; window.history.replaceState(null, '', '/x'); answer(filedRow('a')) })
 afterEach(cleanup)
 
 describe('buttons follow the matrix', () => {
-  it('shows an SA Justify on a pending day and no decide button on a for-approval day', () => {
-    renderQueue({ page: pageOf([group([day('a', 'pending_sa')]), group([day('b', 'for_approval', { current_submission: SUB })], { guard_id: 'g2' })]) })
-    expect(screen.getByRole('button', { name: 'Justify' })).toBeInTheDocument()
+  it('lets an SA give a reason on an open case and shows no decide button on a filed one', () => {
+    renderQueue({ open: openOf([group([day('a', 'pending_sa')])]), page: pageOf([group([day('b', 'for_approval', { current_submission: SUB })], { guard_id: 'g2' })]) })
+    expect(names()).toContain('Give a reason')
+    toFiled()
     expect(names()).not.toContain('Approve')
+    expect(screen.queryByRole('checkbox', { name: /^Select / })).toBeNull()
   })
 
-  it('shows an approver Approve / Return / Reject on a for-approval day, and Justify on a pending one (an admin files on behalf of the SA)', () => {
-    renderQueue({ rights: ADMIN, page: pageOf([group([day('a', 'pending_sa')]), group([day('b', 'for_approval', { current_submission: SUB })], { guard_id: 'g2' })]) })
-    expect(names()).toEqual(expect.arrayContaining(['Approve', 'Return', 'Reject', 'Justify']))
+  it('shows an approver Approve / Return / Reject on a filed case, and Give a reason on an open one (an admin files on behalf of the SA)', () => {
+    renderQueue({ rights: ADMIN, open: openOf([group([day('a', 'pending_sa')])]), page: pageOf([group([day('b', 'for_approval', { current_submission: SUB })], { guard_id: 'g2' })]) })
+    expect(names()).toContain('Give a reason')
+    toFiled()
+    expect(names()).toEqual(expect.arrayContaining(['Approve', 'Return', 'Reject']))
+  })
+
+  const warn = { guardId: 'g3', guardName: 'Reyes, Carlo', guardCode: 'G-0003', detachmentId: 'det1', detachmentName: 'Store One', saName: null, currentStreak: 6, latestWorkDate: '2026-10-08', shift: 'DS' }
+  const adv = (status: SevenDayAdvance['status']): SevenDayAdvance => ({
+    id: 'r1', guard_id: 'g4', guard_full_name: 'Ramos, Dina', guard_code: 'G-0004', expected_date: '2026-10-10', expected_streak_start: '2026-10-04', detachment_id: 'det1', client_kind: 'mcdonalds',
+    status, version: 2, created_at: '2026-10-08T01:00:00Z', current_submission: SUB, current_decision: status === 'returned' ? DEC : null,
   })
 
   it('with the switch off, shows no write button that the database refuses, and still lists the cases', () => {
-    const warn = { guardId: 'g3', guardName: 'Reyes, Carlo', guardCode: 'G-0003', detachmentId: 'det1', detachmentName: 'Store One', saName: null, currentStreak: 6, latestWorkDate: '2026-10-08', shift: 'DS' }
-    const adv = (status: SevenDayAdvance['status']): SevenDayAdvance => ({
-      id: 'r1', guard_id: 'g4', guard_full_name: 'Ramos, Dina', guard_code: 'G-0004', expected_date: '2026-10-10', expected_streak_start: '2026-10-04', detachment_id: 'det1', client_kind: 'mcdonalds',
-      status, version: 2, created_at: '2026-10-08T01:00:00Z', current_submission: SUB, current_decision: status === 'returned' ? DEC : null,
-    })
-    const writes = ['Justify', 'Approve', 'Return', 'Reject', 'Reopen', 'Request ahead', 'Resubmit']
+    const writes = ['Give a reason', 'Fix the reason', 'Change', 'Tick all', 'Tick a guard first', 'Approve', 'Return', 'Reject', 'Reopen', 'Request ahead', 'Resubmit']
     // an approved day decided by another login: the only day that offers Reopen (to an approver), so the Reopen check below can go red
     const approved = day('c', 'approved', { current_submission: SUB, current_decision: { ...DEC, outcome: 'approved', decided_by_login: 'other' } })
-    for (const [roles, advance] of [[['sa'], adv('returned')], [['admin'], adv('for_approval')]] as const) {
+    const open = [group([open7('a')]), stillOn(5, 'Confirm'), guard(6, 'Back', [day('r', 'returned', { current_submission: SUB, current_decision: DEC })])]
+    const filed = [group([day('b', 'for_approval', { current_submission: SUB })], { guard_id: 'g2' }), group([approved], { guard_id: 'g3' })]
+    for (const [roles, request] of [[['sa'], adv('returned')], [['admin'], adv('for_approval')]] as const) {
       cleanup()
       const rights = sevenDayRights({ roles: [...roles], viewSA: true, editSA: true, active: false })
-      renderQueue({ rights, dutyWarnings: [warn], page: pageOf([group([day('a', 'pending_sa')]), group([day('b', 'for_approval', { current_submission: SUB })], { guard_id: 'g2' }), group([approved], { guard_id: 'g3' })], [advance]) })
-      for (const w of writes) expect(names()).not.toContain(w)
+      renderQueue({ rights, dutyWarnings: [warn], open: openOf(open, [request]), page: pageOf(filed) })
+      comingUp()
+      const check = () => {
+        for (const w of writes) expect(names()).not.toContain(w)
+        expect(names().filter((n) => n?.startsWith('Same reason'))).toEqual([])
+        expect(screen.queryByRole('checkbox', { name: /^(Tick|Select) / })).toBeNull()
+      }
+      check()
+      expect(screen.getByText('Confirm, Test')).toBeInTheDocument()
+      toFiled()
+      check()
       expect(screen.getAllByText('Dela Cruz, Juan', { exact: false }).length).toBeGreaterThan(0)
     }
   })
 
+  it('shows a supervisor the blocks with no tick, Change or button', () => {
+    const rights = sevenDayRights({ roles: ['supervisor'], viewSA: false, editSA: false, active: true })
+    renderQueue({ rights, ownList: false, open: openOf([group([open7('a')]), stillOn(5, 'Confirm')]) })
+    expect(screen.getByText('Confirm today', { exact: false })).toBeInTheDocument()
+    expect(screen.getByText('Needs a reason', { exact: false })).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: /^Tick / })).toBeNull()
+    for (const w of ['Change', 'Give a reason', 'Tick all', 'Tick a guard first']) expect(names()).not.toContain(w)
+    expect(names().filter((n) => n?.startsWith('Same reason'))).toEqual([])
+  })
+
   it('hides the decide buttons on a day whose justification is the viewer\'s own', () => {
     renderQueue({ rights: ADMIN, page: pageOf([group([day('b', 'for_approval', { current_submission: { ...SUB, submitted_by_login: ME } })])]) })
+    toFiled()
     expect(names()).not.toContain('Approve')
     expect(names()).not.toContain('Reject')
+  })
+
+  // Just filed and not re-read: the day has no submission yet, but it is the filer's own and the database refuses their decision (P0403).
+  it('shows the admin who just filed a linked case no decision before the day is re-read', async () => {
+    renderQueue({ rights: ADMIN, ownList: false, caseRequested: true, linkedGroup: group([open7('a')]) })
+    click('Give a reason')
+    const dlg = await form()
+    pick(dlg, 'Client request')
+    send(dlg)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByText('For approval', { exact: true })).toBeInTheDocument()
+    for (const w of ['Approve', 'Return', 'Reject']) expect(names()).not.toContain(w)
   })
 
   it('offers Reopen on an approved day to another approver, but not to the one who approved it', () => {
     const approved = day('c', 'approved', { current_submission: SUB, current_decision: { ...DEC, outcome: 'approved', decided_by_login: ME } })
     renderQueue({ rights: ADMIN, page: pageOf([group([approved])]) })
+    toFiled()
     expect(names()).not.toContain('Reopen')
     cleanup()
     renderQueue({ rights: ADMIN, page: pageOf([group([{ ...approved, current_decision: { ...DEC, outcome: 'approved', decided_by_login: 'other' } }])]) })
+    toFiled()
     expect(names()).toContain('Reopen')
   })
 
   // A second login of the same employee: the login ids differ, the database still refuses the decision (P0403), so only its flag can say so.
   it("does not let the viewer select or decide a day the database calls their own, whatever login filed it", () => {
     renderQueue({ rights: ADMIN, page: pageOf([group([day('b', 'for_approval', { current_submission: { ...SUB, viewer_is_submitter: true } })])]) })
+    toFiled()
     expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).toBeDisabled()
     expect(names()).not.toContain('Approve')
     cleanup()
     renderQueue({ rights: ADMIN, page: pageOf([group([day('b', 'for_approval', { current_submission: { ...SUB, viewer_is_submitter: false } })])]) })
+    toFiled()
     expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).toBeEnabled()
     expect(names()).toContain('Approve')
   })
 
   it('does not offer Reopen when the database calls the decision the viewer\'s own, whatever login made it', () => {
     renderQueue({ rights: ADMIN, page: pageOf([group([day('c', 'approved', { current_submission: SUB, current_decision: { ...DEC, outcome: 'approved', decided_by_login: 'other', viewer_is_decider: true } })])]) })
+    toFiled()
     expect(names()).not.toContain('Reopen')
   })
 
-  it('shows "Too many days" instead of Justify when a streak has more than 100 open days', () => {
-    const many = Array.from({ length: 101 }, (_, i) => day(`d${i}`, 'pending_sa', { work_date: '2026-10-07' }))
-    renderQueue({ page: pageOf([group(many)]) })
-    expect(screen.getByText('Too many days — contact an admin')).toBeInTheDocument()
-    expect(names()).not.toContain('Justify')
+  // One case the database would refuse whole must not block the others of the same send.
+  it('keeps a case with more than 100 open days out of the send, and sends the normal one', async () => {
+    const many = Array.from({ length: 101 }, (_, i) => open7(`d${i}`))
+    renderQueue({ open: openOf([group(many), guard(2, 'Normal', [open7('n')])]) })
+    expect(screen.getByText('Too many days. Contact an admin.')).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: 'Tick Dela Cruz, Juan' })).toBeNull()
+    click('Tick all')
+    click('Give a reason for 1 guard')
+    const dlg = await form()
+    pick(dlg, 'Client request')
+    send(dlg)
+    await waitFor(() => expect(sent()).toEqual([{ ids: ['n'], versions: [3], preset: 'client_request', text: '' }]))
   })
 
   it('marks a repeat guard and an uncertain start', () => {
-    renderQueue({ page: pageOf([group([day('a', 'pending_sa')], { repeat_this_month: 3, streak_bounded: false })]) })
+    renderQueue({ open: openOf([group([day('a', 'pending_sa')], { repeat_this_month: 3, streak_bounded: false })]) })
     expect(screen.getByText('3+ streaks this month')).toBeInTheDocument()
     expect(screen.getByText('Start uncertain')).toBeInTheDocument()
   })
 })
 
 describe('the forms block bad input before the server', () => {
-  it('keeps Submit off until a preset and a 10+ character reason are given, then sends the days with their versions', async () => {
-    renderQueue({ page: pageOf([group([day('a', 'pending_sa')])]) })
-    fireEvent.click(screen.getByRole('button', { name: 'Justify' }))
-    const dlg = await screen.findByRole('dialog')
-    const submit = within(dlg).getByRole('button', { name: 'Submit' })
-    fireEvent.change(within(dlg).getByLabelText('Reason'), { target: { value: 'too short' } })
-    fireEvent.click(within(dlg).getByRole('radio', { name: 'Emergency' }))
+  // Emergency says nothing about what happened; "Client request" says enough on its own.
+  it('needs words for Emergency and none for Client request, then sends the days with their versions', async () => {
+    renderQueue({ open: openOf([group([day('a', 'pending_sa')])]) })
+    click('Give a reason')
+    const dlg = await form()
+    const submit = within(dlg).getByRole('button', { name: 'Send' })
     expect(submit).toBeDisabled()
-    fireEvent.change(within(dlg).getByLabelText('Reason'), { target: { value: 'Typhoon closed the road to the relief post.' } })
+    pick(dlg, 'Client request')
     expect(submit).toBeEnabled()
-    fireEvent.click(submit)
-    await waitFor(() => expect(m.submitSevenDay).toHaveBeenCalledWith(['a'], [3], 'emergency', 'Typhoon closed the road to the relief post.'))
+    typed(dlg, 'too short')
+    expect(within(dlg).getByText('Write at least 10 letters, or leave it empty.')).toBeInTheDocument()
+    expect(submit).toBeDisabled()
+    typed(dlg, '')
+    pick(dlg, 'Emergency')
+    expect(within(dlg).getByLabelText('What happened? (required, at least 10 letters)')).toBeInTheDocument()
+    expect(submit).toBeDisabled()
+    typed(dlg, 'Typhoon closed the road to the relief post.')
+    send(dlg)
+    await waitFor(() => expect(sent()).toEqual([{ ids: ['a'], versions: [3], preset: 'emergency', text: 'Typhoon closed the road to the relief post.' }]))
+  })
+
+  it('lets the SA choose the days of one case, and sends none when none is left', async () => {
+    renderQueue({ open: openOf([group([open7('a', { work_date: '2026-10-07' }), open7('b', { day_number: 8 })])]) })
+    click('Give a reason')
+    const dlg = await form()
+    pick(dlg, 'Client request')
+    const boxes = within(within(dlg).getByRole('group', { name: 'Which days?' })).getAllByRole('checkbox')
+    // One site: the header names it once, the boxes do not repeat it.
+    for (const box of boxes) expect(box).not.toHaveAccessibleName(/Store One/)
+    fireEvent.click(boxes[0])
+    fireEvent.click(boxes[1])
+    expect(within(dlg).getByRole('button', { name: 'Send' })).toBeDisabled()
+    fireEvent.click(boxes[1])
+    send(dlg)
+    await waitFor(() => expect(sent()).toEqual([{ ids: ['b'], versions: [3], preset: 'client_request', text: '' }]))
   })
 
   it('pre-fills an extension day with the streak\'s last reason', async () => {
     const approved = day('a', 'approved', { current_submission: SUB })
-    renderQueue({ page: pageOf([group([approved, day('b', 'pending_sa', { work_date: '2026-10-08', day_number: 8 })])]) })
-    fireEvent.click(screen.getByRole('button', { name: 'Justify' }))
-    expect(await screen.findByLabelText('Reason')).toHaveValue('Reliever did not report for duty.')
+    renderQueue({ open: openOf([group([approved, day('b', 'pending_sa', { work_date: '2026-10-08', day_number: 8 })])]) })
+    click('Change')
+    const dlg = await form()
+    expect(within(dlg).getByRole('textbox')).toHaveValue('Reliever did not report for duty.')
+    expect(within(dlg).getByRole('radio', { name: 'No reliever available' })).toBeChecked()
+  })
+
+  it('shows the manager\'s note on a returned case, in the list and in its form, with the old reason filled in', async () => {
+    renderQueue({ open: openOf([group([day('a', 'returned', { current_submission: SUB, current_decision: DEC })])]) })
+    expect(screen.getByText(/Manager's note: Name the reliever please/)).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: /^Tick / })).toBeNull()
+    click('Fix the reason')
+    const dlg = await form()
+    expect(within(dlg).getByTestId('return-note')).toHaveTextContent('Returned: Name the reliever please')
+    expect(within(dlg).getByRole('textbox')).toHaveValue('Reliever did not report for duty.')
   })
 
   it('needs a note to Return and to Reopen', async () => {
     renderQueue({ rights: ADMIN, page: pageOf([group([day('b', 'for_approval', { current_submission: SUB })])]) })
-    fireEvent.click(screen.getByRole('button', { name: 'Return' }))
-    const dlg = await screen.findByRole('dialog')
+    toFiled()
+    click('Return')
+    const dlg = await form()
     expect(within(dlg).getByRole('button', { name: 'Return' })).toBeDisabled()
     fireEvent.change(within(dlg).getByLabelText(/Note/), { target: { value: 'Name the reliever please' } })
     expect(within(dlg).getByRole('button', { name: 'Return' })).toBeEnabled()
@@ -167,22 +283,331 @@ describe('the forms block bad input before the server', () => {
   it('sends Approve only after a confirm dialog, and Reject needs a note', async () => {
     m.decideSevenDay.mockResolvedValue({ ok: true, data: [{ id: 'b', status: 'approved', version: 4 }] })
     renderQueue({ rights: ADMIN, page: pageOf([group([day('b', 'for_approval', { current_submission: SUB })])]) })
-    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    toFiled()
+    click('Approve')
     expect(m.decideSevenDay).not.toHaveBeenCalled()
     fireEvent.click(await dialogBtn('Approve'))
     await waitFor(() => expect(m.decideSevenDay).toHaveBeenCalledWith(['b'], [3], 'approved', null))
     cleanup()
     renderQueue({ rights: ADMIN, page: pageOf([group([day('b', 'for_approval', { current_submission: SUB })])]) })
-    fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
+    toFiled()
+    click('Reject')
     expect(await dialogBtn('Reject')).toBeDisabled()
+  })
+})
+
+describe('what is sent is what the person saw', () => {
+  // A streak over two SAs' sites: another SA's day must neither be counted nor filed.
+  it('lists and sends only the days at the viewer\'s own sites', async () => {
+    renderQueue({ fileSites: ['det1'], open: openOf([group([open7('a', { work_date: '2026-10-07' }), open7('b', { day_number: 8, detachment_id: 'det2', detachment_name: 'Store Two' })])]) })
+    expect(screen.getByText('1 case, 1 day')).toBeInTheDocument()
+    expect(screen.queryByText(/Store Two/)).toBeNull()
+    click('Tick all')
+    click('Give a reason for 1 guard')
+    const dlg = await form()
+    pick(dlg, 'Client request')
+    send(dlg)
+    await waitFor(() => expect(sent()).toEqual([{ ids: ['a'], versions: [3], preset: 'client_request', text: '' }]))
+  })
+
+  // One reason copied to every guard would put the wrong words on record.
+  it('files each guard\'s OWN last reason on "Same reason", ticked from the start', async () => {
+    answer(filedRow('o1'), filedRow('o2'))
+    renderQueue({ open: openOf([
+      stillOn(1, 'Alpha', { reason_text: 'Reliever Alpha did not report.' }),
+      stillOn(2, 'Bravo', { reason_preset: 'client_request' as never, reason_text: 'Client request' }),
+    ]) })
+    expect(tickOf('Alpha, Test')).toBeChecked()
+    click('Same reason for 2 guards')
+    await waitFor(() => expect(sent()).toEqual([
+      { ids: ['o1'], versions: [3], preset: 'no_reliever', text: 'Reliever Alpha did not report.' },
+      { ids: ['o2'], versions: [3], preset: 'client_request', text: 'Client request' },
+    ]))
+    expect(await screen.findByText('Sent for approval: 2 guards.')).toBeInTheDocument()
+  })
+
+  // For an admin one tap would file for everybody, and the filer may not approve it afterwards.
+  it('starts an admin\'s list unticked', () => {
+    renderQueue({ rights: ADMIN, ownList: false, open: openOf([stillOn(1, 'Alpha')]) })
+    expect(tickOf('Alpha, Test')).not.toBeChecked()
+    expect(button('Tick a guard first')).toBeDisabled()
+  })
+
+  it('with a site filter on, lists and sends only that site\'s days of a streak that spans sites', async () => {
+    const g = group([open7('a', { work_date: '2026-10-07' }), open7('b', { day_number: 8, detachment_id: 'det2', detachment_name: 'Store Two' })])
+    renderQueue({ open: openOf([g]), filters: { ...FILTERS, detachment: 'det1', detachmentName: 'Store One' } })
+    click('Give a reason')
+    const dlg = await form()
+    pick(dlg, 'Client request')
+    send(dlg)
+    await waitFor(() => expect(sent()).toEqual([{ ids: ['a'], versions: [3], preset: 'client_request', text: '' }]))
+  })
+
+  // Saying "3 sent" for a send with a refusal would leave that guard's reason unfiled and forgotten.
+  it('names the one refused case of three, keeps it ticked, and never says 3 were sent', async () => {
+    answer(filedRow('o1'), { outcome: 'refused', error: "You can't file a reason for this case." }, filedRow('o3'))
+    renderQueue({ open: openOf([stillOn(1, 'Alpha'), stillOn(2, 'Bravo'), stillOn(3, 'Charlie')]) })
+    click('Same reason for 3 guards')
+    expect(await screen.findByText("Not sent: Bravo, Test: You can't file a reason for this case.")).toBeInTheDocument()
+    expect(screen.getByText('Sent for approval: 2 guards.')).toBeInTheDocument()
+    expect(screen.queryByText(/3 guards/)).toBeNull()
+    expect(tickOf('Bravo, Test')).toBeChecked()
+    expect(screen.queryByRole('checkbox', { name: 'Tick Alpha, Test' })).toBeNull()
+    expect(button('Same reason for 1 guard')).toBeEnabled()
+  })
+
+  it('leaves the other day in the list after one of two is filed, unticked', async () => {
+    answer(filedRow('a'))
+    renderQueue({ open: openOf([group([open7('a', { work_date: '2026-10-07' }), open7('b', { day_number: 8 })])]) })
+    fireEvent.click(tickOf('Dela Cruz, Juan'))
+    click('Give a reason for 1 guard')
+    const dlg = await form()
+    pick(dlg, 'Client request')
+    fireEvent.click(within(within(dlg).getByRole('group', { name: 'Which days?' })).getAllByRole('checkbox')[1])
+    send(dlg)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByText('1 case, 1 day')).toBeInTheDocument()
+    expect(tickOf('Dela Cruz, Juan')).not.toBeChecked()
+  })
+
+  // A lost answer: nothing may be called sent, and a day that arrives afterwards must not go out on the next tap unseen.
+  it('keeps the form after a rejected call, names nobody as sent, and unticks a case that got a new day', async () => {
+    m.submitSevenDayCases.mockRejectedValue(new Error('network'))
+    const before = stillOn(1, 'Alpha')
+    const view = renderQueue({ open: openOf([before]) })
+    click('Change')
+    const dlg = await form()
+    send(dlg)
+    expect(await within(dlg).findByRole('alert')).toHaveTextContent('We could not confirm. Check the list before trying again.')
+    expect(screen.queryByText(/Sent for approval/)).toBeNull()
+    expect(m.safeRefresh).toHaveBeenCalledTimes(1)
+    view.again({ open: openOf([{ ...before, days: [...before.days, open7('o1b', { day_number: 9, work_date: '2026-10-09' })] }]) })
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByText('Confirm today', { exact: false })).toBeInTheDocument()
+    expect(tickOf('Alpha, Test')).not.toBeChecked()
+  })
+
+  it('does not send a tick that fresh data took away', () => {
+    const view = renderQueue({ open: openOf([guard(1, 'Alpha', [open7('a')]), guard(2, 'Bravo', [open7('b')])]) })
+    fireEvent.click(tickOf('Alpha, Test'))
+    fireEvent.click(tickOf('Bravo, Test'))
+    view.again({ open: openOf([guard(1, 'Alpha', [open7('a', { version: 5 })]), guard(2, 'Bravo', [open7('b')])]) })
+    expect(tickOf('Alpha, Test')).not.toBeChecked()
+    click('Give a reason for 1 guard')
+    expect(screen.getByRole('dialog')).toHaveTextContent('Bravo, Test')
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('Alpha, Test')
+  })
+
+  // The list unmounts on the Filed tab: ticks and the notice held there would come back as if nothing had happened.
+  it('keeps a hand untick and the "Not sent" notice through a look at the Filed tab', async () => {
+    answer({ outcome: 'refused', error: 'Changed since you opened it, or already sent. Check it in the list.' })
+    renderQueue({ open: openOf([stillOn(1, 'Alpha'), stillOn(2, 'Bravo')]) })
+    fireEvent.click(tickOf('Bravo, Test'))
+    click('Same reason for 1 guard')
+    await screen.findByText(/^Not sent: Alpha, Test/)
+    toFiled()
+    toTodo()
+    expect(screen.getByText(/^Not sent: Alpha, Test/)).toBeInTheDocument()
+    expect(tickOf('Bravo, Test')).not.toBeChecked()
+    expect(tickOf('Alpha, Test')).toBeChecked()
+  })
+
+  // The linked case shows the whole streak: a day outside the chosen SA or store would be filed in another SA's name without anyone choosing it.
+  it('starts a linked case\'s days outside the chosen SA or store unticked, and still files them when ticked by hand', async () => {
+    const own = open7('a', { work_date: '2026-10-07' })
+    const other = open7('b', { day_number: 8, detachment_id: 'det2', detachment_name: 'Store Two' })
+    const dayBoxes = (dlg: HTMLElement) => within(within(dlg).getByRole('group', { name: 'Which days?' })).getAllByRole('checkbox')
+    renderQueue({ rights: ADMIN, ownList: false, caseRequested: true, linkedGroup: group([own, other]), saSites: ['det1'], filters: { ...FILTERS, sa: 'sa1' } })
+    click('Give a reason')
+    let dlg = await form()
+    // Days at two sites: each box says which, or one cannot tell what the unticked day is.
+    expect(dayBoxes(dlg)).toHaveLength(2)
+    expect(dayBoxes(dlg)[0]).toHaveAccessibleName(/Day 7.*, Store One$/)
+    expect(dayBoxes(dlg)[1]).toHaveAccessibleName(/Day 8.*, Store Two$/)
+    pick(dlg, 'Client request')
+    send(dlg)
+    await waitFor(() => expect(sent()).toEqual([{ ids: ['a'], versions: [3], preset: 'client_request', text: '' }]))
+    cleanup()
+    // Its only day is outside the store: it must still be possible to tick it.
+    m.submitSevenDayCases.mockClear()
+    renderQueue({ rights: ADMIN, ownList: false, caseRequested: true, linkedGroup: group([other]), filters: { ...FILTERS, detachment: 'det1', detachmentName: 'Store One' } })
+    click('Give a reason')
+    dlg = await form()
+    pick(dlg, 'Client request')
+    expect(within(dlg).getByRole('button', { name: 'Send' })).toBeDisabled()
+    fireEvent.click(dayBoxes(dlg)[0])
+    send(dlg)
+    await waitFor(() => expect(sent()).toEqual([{ ids: ['b'], versions: [3], preset: 'client_request', text: '' }]))
+  })
+
+  // Another site's words, filled in by the form, would be filed for the ticked day by one press of Send.
+  it('fills a linked case\'s form only from the days that start ticked, and shows a return note only while its day is ticked', async () => {
+    const newer = { ...SUB, id: 's2', reason_preset: 'client_request' as never, reason_text: 'Store Two asked for cover.', created_at: '2026-10-08T05:00:00Z' }
+    const own = day('a', 'returned', { current_submission: SUB, current_decision: DEC })
+    const other = day('b', 'returned', { day_number: 8, detachment_id: 'det2', detachment_name: 'Store Two', current_submission: newer, current_decision: { ...DEC, id: 'd2', note: 'Say who asked' } })
+    const notes = (dlg: HTMLElement) => within(dlg).queryAllByTestId('return-note').map((n) => n.textContent)
+    const tickSecond = (dlg: HTMLElement) => fireEvent.click(within(within(dlg).getByRole('group', { name: 'Which days?' })).getAllByRole('checkbox').at(-1)!)
+    const linked = { rights: ADMIN, ownList: false, caseRequested: true, filters: { ...FILTERS, detachment: 'det1', detachmentName: 'Store One' } }
+    renderQueue({ ...linked, linkedGroup: group([own, other]) })
+    click('Fix the reason')
+    let dlg = await form()
+    expect(within(dlg).getByRole('textbox')).toHaveValue('Reliever did not report for duty.')
+    expect(notes(dlg)).toEqual(['Returned: Name the reliever please'])
+    tickSecond(dlg)
+    expect(notes(dlg)).toEqual(['Returned: Name the reliever please', 'Returned: Say who asked'])
+    cleanup()
+    // No day starts ticked: nothing is filled in, not even the chosen store's last reason, until the person chooses.
+    renderQueue({ ...linked, linkedGroup: group([day('c', 'approved', { current_submission: SUB }), other]) })
+    click('Fix the reason')
+    dlg = await form()
+    expect(within(dlg).getByRole('textbox')).toHaveValue('')
+    for (const radio of within(dlg).getAllByRole('radio')) expect(radio).not.toBeChecked()
+    expect(notes(dlg)).toEqual([])
+    tickSecond(dlg)
+    expect(notes(dlg)).toEqual(['Returned: Say who asked'])
+  })
+
+  it('takes a linked case\'s last reason from the chosen SA\'s sites only, and from any site with no filter', async () => {
+    const newer = { ...SUB, id: 's2', reason_text: 'Store Two had no reliever.', created_at: '2026-10-08T05:00:00Z' }
+    const linkedGroup = group([
+      day('a', 'approved', { current_submission: SUB }),
+      day('b', 'approved', { day_number: 8, detachment_id: 'det2', detachment_name: 'Store Two', current_submission: newer }),
+      open7('c', { day_number: 9 }),
+    ])
+    const linked = { rights: ADMIN, ownList: false, caseRequested: true, linkedGroup }
+    renderQueue({ ...linked, saSites: ['det1'], filters: { ...FILTERS, sa: 'sa1' } })
+    click('Give a reason')
+    expect(within(await form()).getByRole('textbox')).toHaveValue('Reliever did not report for duty.')
+    cleanup()
+    renderQueue(linked)
+    click('Give a reason')
+    expect(within(await form()).getByRole('textbox')).toHaveValue('Store Two had no reliever.')
+  })
+
+  // The to-do row lists the chosen store's days only: another store's returned reason in its form would be filed for them, with no note shown.
+  it('starts a to-do case\'s form blank when only another store has a reason, and keeps its hand tick after a refused send', async () => {
+    const newer = { ...SUB, id: 's2', reason_preset: 'client_request' as never, reason_text: 'Store Two asked for cover.' }
+    const other = day('b', 'returned', { detachment_id: 'det2', detachment_name: 'Store Two', current_submission: newer, current_decision: DEC })
+    answer({ outcome: 'refused', error: "You can't file a reason for this case." })
+    renderQueue({ rights: ADMIN, ownList: false, open: openOf([group([other, open7('a', { day_number: 8 })])]), filters: { ...FILTERS, detachment: 'det1', detachmentName: 'Store One' } })
+    const blank = (dlg: HTMLElement) => {
+      expect(within(dlg).getByRole('textbox')).toHaveValue('')
+      for (const radio of within(dlg).getAllByRole('radio')) expect(radio).not.toBeChecked()
+    }
+    click('Give a reason')
+    let dlg = await form()
+    blank(dlg)
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(tickOf('Dela Cruz, Juan'))
+    click('Give a reason for 1 guard')
+    dlg = await form()
+    blank(dlg)
+    pick(dlg, 'Client request')
+    send(dlg)
+    expect(await within(dlg).findByRole('alert')).toHaveTextContent("You can't file a reason for this case.")
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Cancel' }))
+    expect(tickOf('Dela Cruz, Juan')).toBeChecked()
+  })
+
+  // The open days did not change, but what one tap would now send did: the old tick would file a reason the admin never picked.
+  it('drops a hand tick when the case moves to another block or gets another last reason', () => {
+    const earlier = (over: Partial<SevenDayDay>) => guard(1, 'Alpha', [day('f1', 'approved', { current_submission: SUB, ...over }), open7('o1', { day_number: 8 })])
+    const view = renderQueue({ rights: ADMIN, ownList: false, open: openOf([earlier({ status: 'rejected', current_decision: { ...DEC, outcome: 'rejected' } })]) })
+    fireEvent.click(tickOf('Alpha, Test'))
+    view.again({ open: openOf([earlier({ status: 'for_approval', version: 4 })]) })
+    expect(screen.getByText('Confirm today', { exact: false })).toBeInTheDocument()
+    expect(tickOf('Alpha, Test')).not.toBeChecked()
+    fireEvent.click(tickOf('Alpha, Test'))
+    expect(tickOf('Alpha, Test')).toBeChecked()
+    view.again({ open: openOf([earlier({ version: 6, current_submission: { ...SUB, id: 's2', reason_text: 'Another reason.' } })]) })
+    expect(tickOf('Alpha, Test')).not.toBeChecked()
+  })
+
+  // Nothing was filed: a form that closes throws the typed explanation away.
+  it.each([
+    ['could not be confirmed', { outcome: 'unknown' }, 'We could not confirm. Check the list before trying again.'],
+    ['was refused', { outcome: 'refused', error: "You can't file a reason for this case." }, "You can't file a reason for this case."],
+  ])('keeps the form and the typed words when the only case %s', async (_what, result, shown) => {
+    answer(result)
+    renderQueue({ open: openOf([group([open7('a')])]) })
+    click('Give a reason')
+    const dlg = await form()
+    pick(dlg, 'Emergency')
+    typed(dlg, 'Typhoon closed the road to the relief post.')
+    send(dlg)
+    expect(await within(dlg).findByRole('alert')).toHaveTextContent(shown)
+    expect(within(dlg).getByRole('textbox')).toHaveValue('Typhoon closed the road to the relief post.')
+    expect(within(dlg).getByRole('button', { name: 'Send' })).toBeEnabled()
+    expect(screen.queryByText(/Sent for approval/)).toBeNull()
+  })
+
+  // A stale case cannot be sent again as it was: the form closes and the page says why.
+  it('closes the form when the case changed since it was opened', async () => {
+    answer({ outcome: 'refused', error: 'Changed since you opened it, or already sent. Check it in the list.' })
+    renderQueue({ open: openOf([group([open7('a')])]) })
+    click('Give a reason')
+    const dlg = await form()
+    pick(dlg, 'Client request')
+    send(dlg)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByText(/^Not sent: Dela Cruz, Juan: Changed since/)).toBeInTheDocument()
+  })
+
+  // A second tap while the first send is out would report the just-filed days as changed, or file under another reason.
+  it('takes no tick, form or second send while one is under way', async () => {
+    let finish!: (v: unknown) => void
+    m.submitSevenDayCases.mockReturnValue(new Promise((r) => { finish = r }))
+    renderQueue({ open: openOf([stillOn(1, 'Alpha'), guard(2, 'Bravo', [open7('b')])]) })
+    const go = button('Same reason for 1 guard')
+    fireEvent.click(go)
+    fireEvent.click(go)
+    expect(m.submitSevenDayCases).toHaveBeenCalledTimes(1)
+    expect(button('Sending…')).toBeDisabled()
+    expect(tickOf('Alpha, Test')).toBeDisabled()
+    expect(tickOf('Bravo, Test')).toBeDisabled()
+    for (const name of ['Change', 'Give a reason', 'Tick all', 'Tick a guard first']) expect(button(name)).toBeDisabled()
+    finish({ ok: true, data: [filedRow('o1')] })
+    await waitFor(() => expect(button('Tick all')).toBeEnabled())
+  })
+
+  // An answer that comes late must not hide what a manager did in between.
+  it('does not paint an answer at version 2 over fresh data at version 3 that says returned', async () => {
+    let finish!: (v: unknown) => void
+    m.submitSevenDayCases.mockReturnValue(new Promise((r) => { finish = r }))
+    const view = renderQueue({ open: openOf([group([open7('a', { version: 1 })])]) })
+    click('Give a reason')
+    const dlg = await form()
+    pick(dlg, 'Client request')
+    send(dlg)
+    view.again({ open: openOf([group([open7('a', { version: 3, status: 'returned', current_submission: SUB, current_decision: DEC })])]) })
+    finish({ ok: true, data: [filedRow('a', 2)] })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByText('Returned to you', { exact: false })).toBeInTheDocument()
+    expect(button('Fix the reason')).toBeEnabled()
   })
 })
 
 describe('what the page shows around the list', () => {
   it('shows a linked case outside the filter with the "Shown from a link" banner', () => {
-    renderQueue({ page: pageOf([]), caseRequested: true, linkedGroup: group([day('z', 'approved', { current_submission: SUB })], { guard_id: 'g9', guard_full_name: 'Santos, Maria', guard_last_name: 'Santos', guard_first_name: 'Maria' }) })
+    renderQueue({ caseRequested: true, linkedGroup: group([day('z', 'approved', { current_submission: SUB })], { guard_id: 'g9', guard_full_name: 'Santos, Maria', guard_last_name: 'Santos', guard_first_name: 'Maria' }) })
     expect(screen.getByText('Shown from a link')).toBeInTheDocument()
     expect(screen.getAllByText('Santos, Maria').length).toBeGreaterThan(0)
+  })
+
+  it('gives a reason for an open linked day at the viewer\'s own site only, and keeps the decide buttons of a filed one', async () => {
+    const linkedGroup = group([open7('a', { work_date: '2026-10-07' }), open7('b', { day_number: 8, detachment_id: 'det2', detachment_name: 'Store Two' })])
+    renderQueue({ caseRequested: true, linkedGroup, fileSites: ['det1'] })
+    click('Give a reason')
+    const dlg = await form()
+    pick(dlg, 'Client request')
+    send(dlg)
+    await waitFor(() => expect(sent()).toEqual([{ ids: ['a'], versions: [3], preset: 'client_request', text: '' }]))
+    cleanup()
+    renderQueue({ caseRequested: true, linkedGroup, fileSites: [] })
+    expect(names()).not.toContain('Give a reason')
+    cleanup()
+    renderQueue({ rights: ADMIN, caseRequested: true, linkedGroup: group([day('z', 'for_approval', { current_submission: SUB })]) })
+    expect(names()).toContain('Approve')
   })
 
   it('says so when a linked case is not readable', () => {
@@ -193,10 +618,10 @@ describe('what the page shows around the list', () => {
   it('shows superseded links and the reasons recorded before the new flow in the history drawer', async () => {
     const superseded = { id: 'l1', submission_id: 's1', decision_id: null, work_date: '2026-10-07', detachment_id_snapshot: 'det0', detachment_name_snapshot: 'Old Store', client_kind_snapshot: 'mcdonalds' as const, day_number_snapshot: 7, streak_start_snapshot: '2026-10-01', shift_snapshot: 'DS', linked_at: '2026-10-08T01:00:00Z', superseded_at: '2026-10-08T03:00:00Z', superseded_reason: 'site_changed' as const, live: false, submission: SUB, decision: null }
     renderQueue({
-      page: pageOf([group([day('a', 'pending_sa', { links: [superseded] })])]),
+      open: openOf([group([day('a', 'pending_sa', { links: [superseded] })])]),
       legacy: { 'seven_day:g1:2026-10-07': [{ id: 'x', actionType: 'reason', reason: 'Old menu reason text', submittedByName: 'Lim, Rosa', submittedAt: '2026-09-20T01:00:00Z' }] },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'History' }))
+    click('History')
     expect(await screen.findByText('Superseded')).toBeInTheDocument()
     expect(screen.getByText('The day moved to another site')).toBeInTheDocument()
     expect(screen.getByText('Old Store')).toBeInTheDocument()
@@ -204,10 +629,32 @@ describe('what the page shows around the list', () => {
   })
 
   it('shows the load-error text, never an empty queue', () => {
-    renderQueue({ page: null, loadError: "Couldn't load the 7th-day duty list — reload and try again." })
+    renderQueue({ open: null, openError: "Couldn't load the to-do list.", page: null, loadError: "Couldn't load the 7th-day duty list — reload and try again.", warningsLoadFailed: true })
+    expect(screen.getByText("Couldn't load the to-do list.", { selector: 'p[role="status"]' })).toBeInTheDocument()
+    expect(screen.queryByText('All done for today.')).toBeNull()
+    expect(screen.getByRole('alert')).toHaveTextContent("Couldn't load the to-do list")
+    expect(button('To do')).toBeInTheDocument()
+    expect(button(/^Coming up/)).not.toHaveTextContent('0')
+    comingUp()
+    expect(screen.getByText("Couldn't load — this is not a zero.")).toBeInTheDocument()
+    expect(screen.getByText('The advance requests could not be loaded.')).toBeInTheDocument()
+    toFiled()
     expect(screen.getByText(/Couldn.t load the 7th-day duty list/, { selector: 'p[role="status"]' })).toBeInTheDocument()
-    expect(screen.getAllByText("Couldn't load — this is not a zero.").length).toBeGreaterThan(0)
     expect(screen.queryByText('Nothing here.')).toBeNull()
+  })
+
+  // A cut read with none of the viewer's cases in it looks exactly like a finished list.
+  it('never calls a cut list done or zero', () => {
+    renderQueue({ fileSites: ['det9'], open: openOf([group([open7('a')])], [], true) })
+    expect(screen.getByText('Not all cases could be loaded. Pick a store or an SA to see the rest.')).toBeInTheDocument()
+    expect(screen.queryByText('All done for today.')).toBeNull()
+    expect(button('To do')).toBeInTheDocument()
+  })
+
+  it('says all done only for a complete, empty list', () => {
+    renderQueue()
+    expect(screen.getByText('All done for today.')).toBeInTheDocument()
+    expect(button('To do 0')).toBeInTheDocument()
   })
 })
 
@@ -219,30 +666,72 @@ describe('the day 5-6 panel and advance requests follow the matrix', () => {
   })
 
   it('lets an SA request ahead and resubmit a returned request, but not decide', () => {
-    renderQueue({ dutyWarnings: [warn], page: pageOf([], [request('returned')]) })
+    renderQueue({ dutyWarnings: [warn], open: openOf([group([open7('a')])], [request('returned')]) })
+    comingUp()
     expect(names()).toEqual(expect.arrayContaining(['Request ahead', 'Resubmit']))
     expect(names()).not.toContain('Approve')
   })
 
+  // A returned request is work left: the folded block must not sit under "All done".
+  it('shows a returned request on the folded header, and no Request ahead or Resubmit at a site the viewer only reads', () => {
+    renderQueue({ dutyWarnings: [{ ...warn, detachmentId: 'det2' }], fileSites: ['det9'], open: openOf([group([open7('a')])], [request('returned')]) })
+    expect(button(/^Coming up/)).toHaveAttribute('aria-expanded', 'false')
+    expect(button(/^Coming up/)).toHaveTextContent('Returned 1')
+    comingUp()
+    expect(screen.getByText('Ramos, Dina')).toBeInTheDocument()
+    expect(names()).not.toContain('Resubmit')
+    expect(names()).not.toContain('Request ahead')
+    cleanup()
+    renderQueue({ open: openOf([], [request('returned')]) })
+    expect(screen.queryByText('All done for today.')).toBeNull()
+    expect(button(/^Coming up/)).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  // Notices link to #coming-up; on the Filed tab or folded, the link would land on nothing.
+  it('opens the block for #coming-up, also from an address that would start on Filed', () => {
+    m.search = 'status=approved'
+    window.history.replaceState(null, '', '/x?status=approved#coming-up')
+    renderQueue({ dutyWarnings: [warn] })
+    expect(button(/^To do/)).toHaveAttribute('aria-pressed', 'true')
+    expect(button(/^Coming up/)).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('starts on Filed for an address with a filed status', () => {
+    m.search = 'status=approved'
+    renderQueue()
+    expect(button(/^Filed/)).toHaveAttribute('aria-pressed', 'true')
+  })
+
   it('lets an approver decide a for-approval request, but never their own', () => {
-    renderQueue({ rights: ADMIN, dutyWarnings: [warn], page: pageOf([], [request('for_approval')]) })
+    renderQueue({ rights: ADMIN, dutyWarnings: [warn], open: openOf([], [request('for_approval')]) })
+    comingUp()
     expect(names()).toEqual(expect.arrayContaining(['Approve', 'Return', 'Reject']))
     cleanup()
-    renderQueue({ rights: ADMIN, page: pageOf([], [request('for_approval', ME)]) })
+    renderQueue({ rights: ADMIN, open: openOf([], [request('for_approval', ME)]) })
+    comingUp()
     expect(names()).not.toContain('Approve')
   })
 
   it('shows no Approve on an advance request the database calls the viewer\'s own, filed from another login', () => {
     const r = request('for_approval')
-    renderQueue({ rights: ADMIN, page: pageOf([], [{ ...r, current_submission: { ...SUB, viewer_is_submitter: true } }]) })
+    renderQueue({ rights: ADMIN, open: openOf([], [{ ...r, current_submission: { ...SUB, viewer_is_submitter: true } }]) })
+    comingUp()
     expect(names()).not.toContain('Approve')
     expect(names()).not.toContain('Reject')
   })
 
   it('opens the form in advance mode from Request ahead', async () => {
     renderQueue({ dutyWarnings: [warn] })
-    fireEvent.click(screen.getByRole('button', { name: 'Request ahead' }))
+    comingUp()
+    click('Request ahead')
     expect(await screen.findByText('Request approval ahead')).toBeInTheDocument()
+  })
+
+  it('says so when more advance requests exist than the 200 listed, with no chips', () => {
+    renderQueue({ open: { ...openOf([group([open7('a')])], [request('returned')]), advanceTotal: 201 } })
+    expect(button(/^Coming up/)).not.toHaveTextContent('Returned')
+    comingUp()
+    expect(screen.getByText(/Showing 1 of 201 advance requests/)).toBeInTheDocument()
   })
 })
 
@@ -254,39 +743,58 @@ describe('what an approver sees before deciding, and paging and search after a w
       day('a', 'for_approval', { day_number: 7, current_submission: SUB }),
       day('b', 'for_approval', { day_number: 8, work_date: '2026-10-08', current_submission: sub2 }),
     ])]) })
+    toFiled()
     expect(screen.getByText(/Reliever did not report for duty\./)).toBeInTheDocument()
     expect(screen.getByText(/Second reliever also absent\./)).toBeInTheDocument()
   })
 
-  it('with a site filter on, pre-ticks only that site\'s days of a streak that spans sites, and labels each day with its site', () => {
-    const g = group([day('a', 'pending_sa', { work_date: '2026-10-07' }), day('b', 'pending_sa', { work_date: '2026-10-08', day_number: 8, detachment_id: 'det2', detachment_name: 'Store Two' })])
-    renderQueue({ page: pageOf([g]), filters: { status: '', sa: '', detachment: 'det1', detachmentName: 'Store One', q: '', overdueOnly: false, showVoid: false, offset: 0, limit: 25 } })
+  // One row per status keeps each row's days and buttons apart; a chosen status must not leave the other's buttons or words behind.
+  it('keeps both sets of buttons for a case with waiting and approved days, and narrows to the chosen status', () => {
+    const g = group([
+      day('a', 'for_approval', { current_submission: SUB }),
+      day('b', 'approved', { work_date: '2026-10-08', day_number: 8, current_submission: sub2, current_decision: { ...DEC, outcome: 'approved', decided_by_login: 'other' } }),
+      day('c', 'pending_sa', { work_date: '2026-10-09', day_number: 9 }),
+    ])
+    const view = renderQueue({ rights: ADMIN, page: pageOf([g]) })
+    toFiled()
+    expect(names()).toEqual(expect.arrayContaining(['Approve', 'Reopen']))
+    expect(button('Filed 1')).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: 'Select 2026-10-09' })).toBeNull()
+    view.again({ filters: { ...FILTERS, status: 'approved' } })
+    expect(names()).not.toContain('Approve')
+    expect(names()).toContain('Reopen')
+    click('Copy all on this page')
+    expect(m.copyBulk).toHaveBeenCalledWith([{ group: g, dayIds: ['b'] }], '2026-10-09')
+  })
+
+  it('with a site filter on, pre-ticks only that site\'s days to decide, and labels each day with its site', () => {
+    const g = group([day('a', 'for_approval', { current_submission: SUB }), day('b', 'for_approval', { work_date: '2026-10-08', day_number: 8, detachment_id: 'det2', detachment_name: 'Store Two', current_submission: sub2 })])
+    renderQueue({ rights: ADMIN, page: pageOf([g]), filters: { ...FILTERS, detachment: 'det1', detachmentName: 'Store One' } })
+    toFiled()
     expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).toBeChecked()
     expect(screen.getByRole('checkbox', { name: 'Select 2026-10-08' })).not.toBeChecked()
     expect(screen.getAllByText('Store Two').length).toBeGreaterThan(0)
   })
 
   it('with an SA filter on, pre-ticks only days at that SA\'s sites, and nothing when the SA\'s sites could not be read', () => {
-    const g = group([day('a', 'pending_sa', { work_date: '2026-10-07' }), day('b', 'pending_sa', { work_date: '2026-10-08', day_number: 8, detachment_id: 'det2', detachment_name: 'Store Two' })])
-    const filters = { status: '', sa: 'sa1', detachment: '', detachmentName: '', q: '', overdueOnly: false, showVoid: false, offset: 0, limit: 25 }
-    const { unmount } = renderQueue({ page: pageOf([g]), saSites: ['det1'], filters })
+    const g = group([day('a', 'for_approval', { current_submission: SUB }), day('b', 'for_approval', { work_date: '2026-10-08', day_number: 8, detachment_id: 'det2', detachment_name: 'Store Two', current_submission: sub2 })])
+    const filters = { ...FILTERS, sa: 'sa1' }
+    const view = renderQueue({ rights: ADMIN, page: pageOf([g]), saSites: ['det1'], filters })
+    toFiled()
     expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).toBeChecked()
     expect(screen.getByRole('checkbox', { name: 'Select 2026-10-08' })).not.toBeChecked()
-    unmount()
-    renderQueue({ page: pageOf([g]), saSites: [], filters })
+    view.again({ saSites: [] })
     expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).not.toBeChecked()
     expect(screen.getByRole('checkbox', { name: 'Select 2026-10-08' })).not.toBeChecked()
   })
 
   it('switching from no SA filter to an SA whose sites could not be read clears the old ticks on the same mounted row', () => {
-    const g = group([day('a', 'pending_sa', { work_date: '2026-10-07' }), day('b', 'pending_sa', { work_date: '2026-10-08', day_number: 8, detachment_id: 'det2', detachment_name: 'Store Two' })])
-    const open = { status: '', sa: '', detachment: '', detachmentName: '', q: '', overdueOnly: false, showVoid: false, offset: 0, limit: 25 }
-    const { rerender } = renderQueue({ page: pageOf([g]), saSites: null, filters: open })
+    const g = group([day('a', 'for_approval', { current_submission: SUB }), day('b', 'for_approval', { work_date: '2026-10-08', day_number: 8, detachment_id: 'det2', detachment_name: 'Store Two', current_submission: sub2 })])
+    const view = renderQueue({ rights: ADMIN, page: pageOf([g]) })
+    toFiled()
     expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).toBeChecked()
     expect(screen.getByRole('checkbox', { name: 'Select 2026-10-08' })).toBeChecked()
-    rerender(<SevenDayQueue clientKind="mcdonalds" today="2026-10-09" viewerId={ME} rights={SA} page={pageOf([g])} loadError={null} linkedGroup={null} caseRequested={false}
-      legacy={{}} linkedLoadFailed={false} legacyLoadFailed={false} saSites={[]} dutyWarnings={[]} warningsLoadFailed={false} saOptions={[]} canFilterBySa={false}
-      filters={{ ...open, sa: 'sa1' }} />)
+    view.again({ saSites: [], filters: { ...FILTERS, sa: 'sa1' } })
     expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).not.toBeChecked()
     expect(screen.getByRole('checkbox', { name: 'Select 2026-10-08' })).not.toBeChecked()
   })
@@ -296,31 +804,25 @@ describe('what an approver sees before deciding, and paging and search after a w
     m.decideSevenDay.mockResolvedValue({ ok: true, data: [{ id: 'b', status: 'approved', version: 4 }] })
     const b = day('b', 'for_approval', { day_number: 8, work_date: '2026-10-08', current_submission: sub2 })
     const page = (own: boolean) => pageOf([group([day('a', 'for_approval', { current_submission: { ...SUB, viewer_is_submitter: own } }), b])])
-    const open = { status: '', sa: '', detachment: '', detachmentName: '', q: '', overdueOnly: false, showVoid: false, offset: 0, limit: 25 }
-    const { rerender } = renderQueue({ rights: ADMIN, page: page(false), filters: open })
+    const view = renderQueue({ rights: ADMIN, page: page(false) })
+    toFiled()
     expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).toBeChecked()
-    rerender(<SevenDayQueue clientKind="mcdonalds" today="2026-10-09" viewerId={ME} rights={ADMIN} page={page(true)} loadError={null} linkedGroup={null} caseRequested={false}
-      legacy={{}} linkedLoadFailed={false} legacyLoadFailed={false} saSites={null} dutyWarnings={[]} warningsLoadFailed={false} saOptions={[]} canFilterBySa={false} filters={open} />)
+    view.again({ page: page(true) })
     expect(screen.getByRole('checkbox', { name: 'Select 2026-10-07' })).not.toBeChecked()
     expect(screen.getByRole('checkbox', { name: 'Select 2026-10-08' })).toBeChecked()
-    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    click('Approve')
     fireEvent.click(await dialogBtn('Approve'))
     await waitFor(() => expect(m.decideSevenDay).toHaveBeenCalledWith(['b'], [3], 'approved', null))
   })
 
   it('keeps Previous when the last page emptied after a decision (offset past the total)', () => {
-    renderQueue({ page: { ...pageOf([]), total_groups: 25 }, filters: { status: 'for_approval', sa: '', detachment: '', detachmentName: '', q: '', overdueOnly: false, showVoid: false, offset: 25, limit: 25 } })
-    expect(screen.getByRole('button', { name: 'Previous' })).toBeEnabled()
-  })
-
-  it('says so when more advance requests exist than the 200 listed', () => {
-    const adv = { id: 'r1', guard_id: 'g4', guard_full_name: 'Ramos, Dina', guard_code: 'G-0004', expected_date: '2026-10-10', expected_streak_start: '2026-10-04', detachment_id: 'det1', client_kind: 'mcdonalds' as const, status: 'for_approval' as const, version: 2, created_at: '2026-10-08T01:00:00Z', current_submission: SUB, current_decision: null }
-    renderQueue({ page: { ...pageOf([], [adv]), advance_total: 201 } })
-    expect(screen.getByText(/Showing 1 of 201 advance requests/)).toBeInTheDocument()
+    m.search = 'status=for_approval&offset=25'
+    renderQueue({ page: { ...pageOf([]), total_groups: 25 }, filters: { ...FILTERS, status: 'for_approval', offset: 25 } })
+    expect(button('Previous')).toBeEnabled()
   })
 
   it('empties the search box when Clear filters is pressed', () => {
-    renderQueue({ filters: { status: '', sa: '', detachment: '', detachmentName: '', q: 'Dela Cruz', overdueOnly: false, showVoid: false, offset: 0, limit: 25 } })
+    renderQueue({ filters: { ...FILTERS, q: 'Dela Cruz' } })
     expect(screen.getByRole('searchbox', { name: 'Search guard' })).toHaveValue('Dela Cruz')
     fireEvent.click(screen.getAllByRole('button', { name: 'Clear filters' })[0])
     expect(screen.getByRole('searchbox', { name: 'Search guard' })).toHaveValue('')
@@ -333,16 +835,16 @@ describe('what an approver sees before deciding, and paging and search after a w
   })
 
   it('warns in the history drawer when the old reasons could not be loaded', async () => {
-    renderQueue({ legacyLoadFailed: true, page: pageOf([group([day('a', 'pending_sa')])]) })
-    fireEvent.click(screen.getByRole('button', { name: 'History' }))
+    renderQueue({ legacyLoadFailed: true, open: openOf([group([day('a', 'pending_sa')])]) })
+    click('History')
     expect(await screen.findByText(/earlier reasons could not be loaded/i)).toBeInTheDocument()
     expect(screen.queryByText('Nothing recorded yet.')).toBeNull()
   })
 
   it('still warns about the old reasons when the day already has a newer justification', async () => {
     const link = { id: 'l1', submission_id: 's1', decision_id: null, work_date: '2026-10-07', detachment_id_snapshot: 'det1', detachment_name_snapshot: 'Store One', client_kind_snapshot: 'mcdonalds' as const, day_number_snapshot: 7, streak_start_snapshot: '2026-10-01', shift_snapshot: 'DS', linked_at: '2026-10-08T01:00:00Z', superseded_at: null, superseded_reason: null, live: true, submission: SUB, decision: null }
-    renderQueue({ legacyLoadFailed: true, page: pageOf([group([day('a', 'pending_sa', { links: [link] })])]) })
-    fireEvent.click(screen.getByRole('button', { name: 'History' }))
+    renderQueue({ legacyLoadFailed: true, open: openOf([group([day('a', 'pending_sa', { links: [link] })])]) })
+    click('History')
     expect(await screen.findByText(/earlier reasons could not be loaded/i)).toBeInTheDocument()
   })
 })
@@ -357,7 +859,8 @@ describe('Copy right after a write', () => {
     let copied = ''
     m.copySevenDay.mockImplementation(async (g: SevenDayGroup, ids: string[]) => { copied = formatSevenDayCopy(g, ids, '') })
     renderQueue({ rights: ADMIN, page: pageOf([group([before])]) })
-    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    toFiled()
+    click('Approve')
     fireEvent.click(await dialogBtn('Approve'))
     await waitFor(() => expect(m.decideSevenDay).toHaveBeenCalled())
     fireEvent.click(await screen.findByRole('button', { name: 'Copy' }))

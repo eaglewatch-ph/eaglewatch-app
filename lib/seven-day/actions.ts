@@ -8,7 +8,7 @@
 //   - the answer in fixed words (errors.ts), never database or exception text (h34); NEXT_REDIRECT is rethrown;
 //   - one audit row per write with ids, counts and enums only: never a reason or a note;
 //   - one batched revalidate at the end (both clients' tab and Non-Compliance page, the approvals list, and the guard's deviations page).
-// The bulk approve is the same day write, one call per case, for approvers only.
+// The bulk approve (approvers only) and the bulk filing are the same day writes, one call per case, on one loop (runCases).
 import * as Sentry from '@sentry/nextjs'
 import { revalidatePath } from 'next/cache'
 import { getAdminAccess } from '@/lib/admin-rbac/access'
@@ -27,21 +27,24 @@ import {
   SEVEN_DAY_GENERIC_ERROR,
   SEVEN_DAY_NOTE_ERROR,
   SEVEN_DAY_NOTHING_APPROVED,
+  SEVEN_DAY_NOTHING_SENT,
   SEVEN_DAY_REASON_ERROR,
   sevenDayApproveRefusal,
   sevenDayErrorText,
+  sevenDayFileRefusal,
 } from './errors'
 import { loadSevenDayById } from './load'
-import { isReasonPreset, isValidReasonText } from './presets'
+import { isReasonPreset, isValidReasonText, reasonTextToStore } from './presets'
 import {
   SEVEN_DAY_MAX_BULK_CASES,
   type SevenDayAdvanceOutcome,
   type SevenDayAdvanceSubmitRow,
   type SevenDayAdvanceWriteRow,
   type SevenDayApproveCase,
-  type SevenDayApproveCaseResult,
   type SevenDayApproveResult,
+  type SevenDayCaseResult,
   type SevenDayDayWriteRow,
+  type SevenDayFileCase,
   type SevenDayGroup,
   type SevenDayOutcome,
   type SevenDayWriteResult,
@@ -160,42 +163,6 @@ async function callRpc(db: SevenDayDb, fn: string, args: Record<string, unknown>
 // days
 // ---------------------------------------------------------------------------------------------------------------------------------
 
-/** An SA (or an admin on behalf) justifies days of ONE guard and streak: preset + reason (10..1000 characters). */
-export async function submitSevenDay(
-  dutyIds: string[],
-  versions: number[],
-  preset: string,
-  text: string,
-): Promise<SevenDayWriteResult<SevenDayDayWriteRow[]>> {
-  const user = await authorize()
-  const days = parseDays(dutyIds, versions)
-  if (!days || !isReasonPreset(preset)) return failed('seven-day:submit:input')
-  if (!isValidReasonText(text)) return failed('seven-day:submit:text', SEVEN_DAY_REASON_ERROR)
-  const blocked = await limited(user.id)
-  if (blocked) return blocked
-  try {
-    const db = sevenDayDb(await createClient())
-    const r = await callRpc(db, 'seven_day_submit', {
-      p_duty_ids: days.ids,
-      p_expected_versions: days.versions,
-      p_reason_preset: preset,
-      p_reason_text: text.trim(),
-    })
-    if ('code' in r) return failed('seven-day:submit', sevenDayErrorText(r.code))
-    await logAuditEvent({
-      action: AUDIT_ACTIONS.seven_day.submit,
-      resourceType: 'seven_day_duty',
-      resourceId: days.ids[0],
-      metadata: { dutyIds: days.ids, count: days.ids.length, preset },
-    })
-    revalidateSevenDay(await guardOf(db, 'seven_day_duties', days.ids[0]))
-    return { ok: true, data: await withFreshDays(days.ids[0], r.rows as SevenDayWriteRow[]) }
-  } catch (e) {
-    if (isNextControlFlowError(e)) throw e
-    return failed('seven-day:submit')
-  }
-}
-
 /** An approver approves / returns / rejects days that are for approval, or reopens approved / rejected ones (a note of 10..1000 characters is required for everything but approve). */
 export async function decideSevenDay(
   dutyIds: string[],
@@ -246,13 +213,13 @@ async function guardsOf(db: SevenDayDb, dutyIds: string[]): Promise<(string | nu
   }
 }
 
-/** The answer's rows when it is exactly one approved row per sent day, each one version on; else null. */
-function approvedRows(rows: unknown[], sent: SevenDayApproveCase): SevenDayWriteRow[] | null {
+/** The answer's rows when it is exactly one row per sent day in the expected status, each one version on; else null. */
+function answeredRows(rows: unknown[], sent: SevenDayApproveCase, status: SevenDayWriteRow['status']): SevenDayWriteRow[] | null {
   if (rows.length !== sent.ids.length) return null
   const expected = new Map(sent.ids.map((id, i) => [id, sent.versions[i] + 1]))
   for (const row of rows as (SevenDayWriteRow | null)[]) {
     const version = row ? expected.get(row.id) : undefined
-    if (version === undefined || row?.status !== 'approved' || row.version !== version) return null
+    if (version === undefined || row?.status !== status || row.version !== version) return null
     expected.delete(row.id)
   }
   return rows as SevenDayWriteRow[]
@@ -271,10 +238,66 @@ function parseCases(cases: unknown): SevenDayApproveCase[] | null {
   return new Set(ids).size === ids.length ? parsed : null
 }
 
+type CaseRun<S extends string> = {
+  /** The action's name for the breadcrumb (a constant). */
+  action: string
+  rpc: string
+  args: (c: SevenDayApproveCase, i: number) => Record<string, unknown>
+  /** The status every answered row must have. */
+  status: SevenDayWriteRow['status']
+  outcome: S
+  /** The words for a code the database raises on purpose; null = not one, the case may have been saved. */
+  refusal: (code: unknown) => string | null
+  audit: (c: SevenDayApproveCase, i: number) => Pick<Parameters<typeof logAuditEvent>[0], 'action' | 'metadata'>
+  /** True when a 42501 is about the viewer, not the case, so the rest would be refused too. */
+  forbiddenStops: boolean
+}
+
 /**
- * An approver approves several cases, one seven_day_decide call each (the function takes one guard and streak). Each case is saved on its own, so
- * the answer says what happened to each: a refusal moves on to the next, while a lost or unexpected answer (or a 42501) stops the run.
+ * One database call per case (each takes one guard and streak). Each case is saved on its own, so the answer says what happened to each:
+ * a refusal moves on to the next, while a lost or unexpected answer stops the run. One revalidate at the end, whatever happened.
  */
+async function runCases<S extends string>(db: SevenDayDb, cases: readonly SevenDayApproveCase[], run: CaseRun<S>): Promise<SevenDayCaseResult<S>[]> {
+  const results: SevenDayCaseResult<S>[] = cases.map(() => ({ outcome: 'not_tried' }))
+  // One session read for the whole run, not one per audit row. An unresolved actor is not reused: each row then looks it up itself.
+  const { actor } = await resolveAuditContext()
+  for (const [i, c] of cases.entries()) {
+    let r: RpcOutcome
+    try {
+      r = await callRpc(db, run.rpc, run.args(c, i))
+    } catch (e) {
+      if (isNextControlFlowError(e)) throw e
+      results[i] = { outcome: 'unknown' }
+      break
+    }
+    if ('code' in r) {
+      const refusal = run.refusal(r.code)
+      results[i] = refusal ? { outcome: 'refused', error: refusal } : { outcome: 'unknown' }
+      if (!refusal || (run.forbiddenStops && r.code === '42501')) break
+      continue
+    }
+    const rows = answeredRows(r.rows, c, run.status)
+    if (!rows) {
+      results[i] = { outcome: 'unknown' }
+      break
+    }
+    results[i] = { outcome: run.outcome, rows }
+    await logAuditEvent({
+      actor: actor.id ? actor : undefined,
+      resourceType: 'seven_day_duty',
+      resourceId: c.ids[0],
+      ...run.audit(c, i),
+    })
+  }
+
+  if (results.some((r) => r.outcome !== run.outcome)) breadcrumb(run.action)
+  // Also after a refusal or a lost answer: the page must show the days as they are now.
+  const tried = cases.filter((_, i) => results[i].outcome !== 'not_tried')
+  revalidateSevenDay(...(await guardsOf(db, tried.map((c) => c.ids[0]))))
+  return results
+}
+
+/** An approver approves several cases, one seven_day_decide call each. A 42501 stops the run. */
 export async function approveSevenDayCases(cases: SevenDayApproveCase[]): Promise<SevenDayApproveResult> {
   const user = await authorize()
   // authorize() admits SAs; approving in bulk is for approvers only.
@@ -293,45 +316,55 @@ export async function approveSevenDayCases(cases: SevenDayApproveCase[]): Promis
     return failed('seven-day:approve-cases', SEVEN_DAY_NOTHING_APPROVED)
   }
 
-  const results: SevenDayApproveCaseResult[] = parsed.map(() => ({ outcome: 'not_tried' }))
-  // One session read for the whole run, not one per audit row. An unresolved actor is not reused: each row then looks it up itself.
-  const { actor } = await resolveAuditContext()
-  for (const [i, c] of parsed.entries()) {
-    let r: RpcOutcome
-    try {
-      r = await callRpc(db, 'seven_day_decide', { p_duty_ids: c.ids, p_expected_versions: c.versions, p_outcome: 'approved', p_note: null })
-    } catch (e) {
-      if (isNextControlFlowError(e)) throw e
-      results[i] = { outcome: 'unknown' }
-      break
-    }
-    if ('code' in r) {
-      const refusal = sevenDayApproveRefusal(r.code)
-      results[i] = refusal ? { outcome: 'refused', error: refusal } : { outcome: 'unknown' }
-      // 42501 is about the viewer, not the case: the rest would be refused too.
-      if (!refusal || r.code === '42501') break
-      continue
-    }
-    const rows = approvedRows(r.rows, c)
-    if (!rows) {
-      results[i] = { outcome: 'unknown' }
-      break
-    }
-    results[i] = { outcome: 'approved', rows }
-    await logAuditEvent({
-      actor: actor.id ? actor : undefined,
-      action: AUDIT_ACTIONS.seven_day.decide,
-      resourceType: 'seven_day_duty',
-      resourceId: c.ids[0],
-      metadata: { dutyIds: c.ids, count: c.ids.length, outcome: 'approved' },
-    })
+  const data = await runCases(db, parsed, {
+    action: 'seven-day:approve-cases',
+    rpc: 'seven_day_decide',
+    args: (c) => ({ p_duty_ids: c.ids, p_expected_versions: c.versions, p_outcome: 'approved', p_note: null }),
+    status: 'approved',
+    outcome: 'approved',
+    refusal: sevenDayApproveRefusal,
+    audit: (c) => ({ action: AUDIT_ACTIONS.seven_day.decide, metadata: { dutyIds: c.ids, count: c.ids.length, outcome: 'approved' } }),
+    forbiddenStops: true,
+  })
+  return { ok: true, data }
+}
+
+/**
+ * An SA (or an admin on behalf) files the reasons of several cases, one seven_day_submit call each, with the days, versions and reason the
+ * person saw. A 42501 does not stop the run: one site that moved must not block the rest.
+ */
+export async function submitSevenDayCases(cases: SevenDayFileCase[]): Promise<SevenDayWriteResult<SevenDayCaseResult<'filed'>[]>> {
+  const user = await authorize()
+  const parsed = parseCases(cases)
+  if (!parsed) return failed('seven-day:submit-cases:input', SEVEN_DAY_NOTHING_SENT)
+  const reasons: { preset: string; text: string }[] = []
+  for (const c of cases) {
+    const text = isReasonPreset(c.preset) ? reasonTextToStore(c.preset, c.text) : null
+    if (text === null) return failed('seven-day:submit-cases:text', `${SEVEN_DAY_NOTHING_SENT} ${SEVEN_DAY_REASON_ERROR}`)
+    reasons.push({ preset: c.preset, text })
+  }
+  const blocked = await limited(user.id)
+  if (blocked) return { error: `${SEVEN_DAY_NOTHING_SENT} ${blocked.error}` }
+
+  let db: SevenDayDb
+  try {
+    db = sevenDayDb(await createClient())
+  } catch (e) {
+    if (isNextControlFlowError(e)) throw e
+    return failed('seven-day:submit-cases', SEVEN_DAY_NOTHING_SENT)
   }
 
-  if (results.some((r) => r.outcome !== 'approved')) breadcrumb('seven-day:approve-cases')
-  // Also after a refusal or a lost answer: the page must show the days as they are now.
-  const tried = parsed.filter((_, i) => results[i].outcome !== 'not_tried')
-  revalidateSevenDay(...(await guardsOf(db, tried.map((c) => c.ids[0]))))
-  return { ok: true, data: results }
+  const data = await runCases(db, parsed, {
+    action: 'seven-day:submit-cases',
+    rpc: 'seven_day_submit',
+    args: (c, i) => ({ p_duty_ids: c.ids, p_expected_versions: c.versions, p_reason_preset: reasons[i].preset, p_reason_text: reasons[i].text }),
+    status: 'for_approval',
+    outcome: 'filed',
+    refusal: sevenDayFileRefusal,
+    audit: (c, i) => ({ action: AUDIT_ACTIONS.seven_day.submit, metadata: { dutyIds: c.ids, count: c.ids.length, preset: reasons[i].preset } }),
+    forbiddenStops: false,
+  })
+  return { ok: true, data }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -347,7 +380,8 @@ export async function submitAdvance(
 ): Promise<SevenDayWriteResult<SevenDayAdvanceSubmitRow>> {
   const user = await authorize()
   if (!isUuid(guardId) || !validDate(latestWorkDate) || !isReasonPreset(preset)) return failed('seven-day:advance-submit:input')
-  if (!isValidReasonText(text)) return failed('seven-day:advance-submit:text', SEVEN_DAY_REASON_ERROR)
+  const reason = reasonTextToStore(preset, text)
+  if (reason === null) return failed('seven-day:advance-submit:text', SEVEN_DAY_REASON_ERROR)
   const blocked = await limited(user.id)
   if (blocked) return blocked
   try {
@@ -356,7 +390,7 @@ export async function submitAdvance(
       p_guard_id: guardId,
       p_latest_work_date: latestWorkDate,
       p_reason_preset: preset,
-      p_reason_text: text.trim(),
+      p_reason_text: reason,
     })
     if ('code' in r) return failed('seven-day:advance-submit', sevenDayErrorText(r.code))
     const row = r.rows[0] as SevenDayAdvanceSubmitRow | undefined
@@ -384,7 +418,8 @@ export async function resubmitAdvance(
 ): Promise<SevenDayWriteResult<SevenDayAdvanceWriteRow>> {
   const user = await authorize()
   if (!isUuid(requestId) || !validVersion(version) || !isReasonPreset(preset)) return failed('seven-day:advance-resubmit:input')
-  if (!isValidReasonText(text)) return failed('seven-day:advance-resubmit:text', SEVEN_DAY_REASON_ERROR)
+  const reason = reasonTextToStore(preset, text)
+  if (reason === null) return failed('seven-day:advance-resubmit:text', SEVEN_DAY_REASON_ERROR)
   const blocked = await limited(user.id)
   if (blocked) return blocked
   try {
@@ -393,7 +428,7 @@ export async function resubmitAdvance(
       p_request_id: requestId,
       p_expected_version: version,
       p_reason_preset: preset,
-      p_reason_text: text.trim(),
+      p_reason_text: reason,
     })
     if ('code' in r) return failed('seven-day:advance-resubmit', sevenDayErrorText(r.code))
     const row = r.rows[0] as SevenDayAdvanceWriteRow | undefined

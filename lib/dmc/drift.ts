@@ -11,7 +11,11 @@
 //
 // `computeDrift` returns the headline counts; `buildDriftReport` returns the
 // same counts plus display-ready per-guard rows. Both run the one algorithm.
-import type { DmcAggregate } from './types'
+//
+// A date differs when its hours do, or when they moved between day and night:
+// the chart prints the two in their own sections. Only a shift on the duty row
+// itself counts as moved: the guard's profile shift changes without the duty.
+import type { DmcAggregate, DmcShift } from './types'
 
 /** Hours agree within a hundredth of an hour (~36s). `reg`/`ot`/`total` are
  *  Postgres `numeric`, so exact float equality is the wrong test. */
@@ -28,6 +32,8 @@ export type DriftSnapshotRow = {
   first_name?: string | null
   mi?: string | null
   shift?: string | null
+  /** Per-date shift from the frozen chart (not a `dmc_line_items` column); absent when the chart saved none. */
+  shift_by_date?: Record<string, DmcShift | null>
 }
 
 export type DriftResult = {
@@ -42,6 +48,9 @@ export type DriftDateChange = {
   /** null = scheduled day-off, or no entry at all, on that side. */
   before: number | null
   after: number | null
+  /** Set only when the date moved between day and night. */
+  beforeShift?: DmcShift
+  afterShift?: DmcShift
 }
 
 export type DriftGuardRow = {
@@ -50,7 +59,7 @@ export type DriftGuardRow = {
   name: string
   shift: string
   /** added = on the chart today but not when it was generated; removed = the
-   *  reverse; changed = on both, with different hours. */
+   *  reverse; changed = on both, with different hours or a moved shift. */
   kind: 'added' | 'removed' | 'changed'
   beforeTotal: number | null
   afterTotal: number | null
@@ -68,6 +77,8 @@ export type DriftReport = DriftResult & {
   snapshotTotal: number
   currentTotal: number
   totalDelta: number
+  /** False when a date with hours on both sides lacks a shift on either, so day/night was not checked there. */
+  shiftsCompared: boolean
   /** Snapshot order first (which is the order the printed chart lists guards,
    *  so you can read down a signed copy alongside), added guards appended. */
   rows: DriftGuardRow[]
@@ -116,6 +127,7 @@ export function buildDriftReport(snapshot: DriftSnapshotRow[], current: DmcAggre
   const removedGuards = [...snapById.keys()].filter((id) => !curById.has(id))
 
   let changedGuardDays = 0
+  let shiftsCompared = true
   const rows: DriftGuardRow[] = []
 
   // Changed + removed, walked in snapshot order.
@@ -125,8 +137,13 @@ export function buildDriftReport(snapshot: DriftSnapshotRow[], current: DmcAggre
     for (const d of unionDates(snap.by_date, cur?.byDate)) {
       const before = cell(snap.by_date, d)
       const after = cur ? cell(cur.byDate, d) : null
-      if (sameHours(before, after)) continue
-      changes.push({ date: d, before, after })
+      const beforeShift = snap.shift_by_date?.[d]
+      const afterShift = current.recordedShifts[id]?.[d]
+      // A shift not recorded on either side is never a difference.
+      if (before !== null && after !== null && !(beforeShift && afterShift)) shiftsCompared = false
+      const moved = beforeShift && afterShift && beforeShift !== afterShift ? { beforeShift, afterShift } : null
+      if (sameHours(before, after) && !moved) continue
+      changes.push({ date: d, before, after, ...moved })
       // Overlapping guards only — a removed guard's dates are reported on its
       // row but must not inflate this count (pinned by computeDrift's tests).
       if (cur) changedGuardDays++
@@ -196,6 +213,7 @@ export function buildDriftReport(snapshot: DriftSnapshotRow[], current: DmcAggre
     snapshotTotal,
     currentTotal,
     totalDelta: round2(currentTotal - snapshotTotal),
+    shiftsCompared,
     rows,
   }
 }

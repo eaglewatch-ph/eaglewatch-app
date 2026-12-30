@@ -28,7 +28,7 @@ export interface BackfillSuggestion {
   detId: string
   missing: { day: boolean; night: boolean }
   /** Suggested window. `null` when the shift is not missing OR when it is missing but has
-   *  no start sound-offs — the dialog shows blank inputs, never the conventional 06:00. */
+   *  no start sound-off with a clock-in time — the dialog shows blank inputs, never the conventional 06:00. */
   day: { start: string; end: string } | null
   night: { start: string; end: string } | null
   /** Confidence behind each MISSING shift's suggestion (spec §5.4). */
@@ -146,7 +146,7 @@ export function buildDqFixContext(input: DqFixRawInput): DqFixContext {
       const one = (shift: EvShift) => {
         const detailed = suggestWindowDetailed(shift, ev)
         const confidence = shiftConfidence(ev.shifts[shift], detailed)
-        return { window: confidence.starts === 0 ? null : { start: detailed.start, end: detailed.end }, confidence }
+        return { window: ev.shifts[shift].modalStartHour == null ? null : { start: detailed.start, end: detailed.end }, confidence }
       }
       const dayS = missing.day ? one('day') : null
       const nightS = missing.night ? one('night') : null

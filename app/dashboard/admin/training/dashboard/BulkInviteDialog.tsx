@@ -5,6 +5,10 @@ import { UserPlus } from 'lucide-react'
 import { useUrlParams } from '@/lib/use-url-params'
 import { cn } from '@/lib/utils'
 import { TAP_MD, TAP_ICON_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
+import { actionFailureText, maybeDoneText } from '@/lib/ui/failure-text'
+import { SIGNED_OUT_NOTE, isSignedOutRejection } from '@/lib/auth/signed-out'
+import { employeeStatusText } from '@/lib/employees'
+import { employeeStatusTone } from '@/lib/employee-status-tone'
 import {
   Dialog,
   DialogContent,
@@ -13,7 +17,10 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
+import { Progress } from '@/components/ui/progress'
+import { StatusChip, type StatusChipProps } from '@/components/ui/status-chip'
 import {
   planBulkInvite, filterBulkCandidates, chunkTargets,
   BULK_INVITE_MAX_PER_CALL, INVITE_DISCIPLINE_STATUSES, NO_CLIENT,
@@ -29,6 +36,9 @@ import {
 import { todayPHT } from '@/lib/datetime/pht'
 import { whenStreamSettled } from '@/lib/ui/stream-settled'
 import { useSafeRefresh } from '@/lib/ui/safe-refresh'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
+import { isNextRedirect } from '@/lib/offline/queue-handlers'
 
 const PAGE_SIZE = 50
 // Batch size per server-action call: 25 × ~1s (insert + paced Resend send)
@@ -37,10 +47,20 @@ const PAGE_SIZE = 50
 const BATCH_SIZE = Math.min(25, BULK_INVITE_MAX_PER_CALL)
 
 type Phase = 'pick' | 'sending' | 'done'
+type Target = { employeeId: string; email: string; guardName: string }
+/** 'not confirmed': its call was lost, the invite may have gone out. 'not sent': never tried, or refused with its whole batch. */
+type Outcome = 'sent' | 'failed' | 'not confirmed' | 'not sent'
+type ResultRow = BulkInviteResultRow & { outcome: Outcome }
 
-function prettyStatus(s: string): string {
-  return s.replace(/_/g, ' ')
+const OUTCOME_CHIPS: Record<Outcome, { word: string } & Pick<StatusChipProps, 'tone' | 'icon'>> = {
+  sent: { word: 'Sent', tone: 'success' },
+  failed: { word: 'Failed', tone: 'danger' },
+  'not confirmed': { word: 'Not confirmed', tone: 'warning', icon: 'attention' },
+  'not sent': { word: 'Not sent', tone: 'warning', icon: 'waiting' },
 }
+
+const unanswered = (targets: Target[], outcome: 'not confirmed' | 'not sent'): ResultRow[] =>
+  targets.map((t) => ({ employeeId: t.employeeId, email: t.email, ok: false, outcome }))
 
 export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandidateResult }) {
   const safeRefresh = useSafeRefresh()
@@ -54,8 +74,12 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
   const [page, setPage] = useState(0)
   const [phase, setPhase] = useState<Phase>('pick')
   const [progress, setProgress] = useState({ done: 0, total: 0 })
-  const [results, setResults] = useState<BulkInviteResultRow[]>([])
+  const [results, setResults] = useState<ResultRow[]>([])
   const [fatal, setFatal] = useState<string | null>(null)
+  // The run ended on a signed-out call: a page refresh now would leave for the sign-in page.
+  const [signedOut, setSignedOut] = useState(false)
+  // Words for the alert when the list did not load for a reason the default text would get wrong.
+  const [loadError, setLoadError] = useState<string>()
   const [failedOnly, setFailedOnly] = useState(false)
   const [loadingCohort, startCohort] = useTransition()
   // True only while a ?invite= deep-link request is parked behind the stream.
@@ -65,8 +89,13 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
   // whose generation is no longer current is stale and neither dispatches nor
   // applies (a deep-link request must not overwrite a cohort picked later).
   const cohortGenRef = useRef(0)
+  // Set while the list on screen is not current, holding the group that was
+  // asked for: its load did not come back. Nothing is sent from such a list,
+  // and closing the dialog keeps it.
+  const [staleCohort, setStaleCohort] = useState<BulkInviteCohort | null>(null)
   const cancelRef = useRef(false)
   const searchId = useId()
+  const emailId = useId()
   const searchParams = useSearchParams()
   const { writeParams } = useUrlParams()
   const inviteParam = searchParams.get('invite')
@@ -123,24 +152,43 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
     setIncludeDiscipline(false); setMissingEmailOnly(false); setPage(0)
   }, [])
 
+  /** Load a group's candidates, unless a later request has superseded `gen`. */
+  const loadCohort = useCallback((cohort: BulkInviteCohort, gen: number, onLoaded?: () => void) => {
+    startCohort(async () => {
+      if (cohortGenRef.current !== gen) return
+      let r: Awaited<ReturnType<typeof fetchBulkInviteCandidates>>
+      try {
+        r = await fetchBulkInviteCandidates(cohort)
+      } catch (e) {
+        if (isNextRedirect(e)) return
+        addBreadcrumbLazy('action.rejected', 'training:bulk-invite-candidates')
+        if (cohortGenRef.current === gen) {
+          setLoadError(isSignedOutRejection(e) ? SIGNED_OUT_NOTE : undefined)
+          setStaleCohort(cohort)
+        }
+        return
+      }
+      if (cohortGenRef.current !== gen) return
+      if (!r.ok) {
+        setLoadError(r.error === 'Not signed in' ? SIGNED_OUT_NOTE : r.error)
+        setStaleCohort(cohort)
+        return
+      }
+      setData(r.data)
+      setStaleCohort(null)
+      onLoaded?.()
+    })
+  }, [])
+
   const switchCohort = useCallback((cohort: BulkInviteCohort, opts?: { fromPageLoad?: boolean }) => {
     // Any call supersedes a still-deferred page-load request, even one that
     // turns out to be a no-op below (re-picking the cohort already shown).
     const gen = ++cohortGenRef.current
     setWaitingCohort(false)
-    if (cohort === data.cohort || phase === 'sending') return
-    const load = () => {
-      startCohort(async () => {
-        if (cohortGenRef.current !== gen) return
-        const r = await fetchBulkInviteCandidates(cohort)
-        if (cohortGenRef.current !== gen) return
-        if (r.ok) {
-          setData(r.data)
-          // ids differ between cohorts; a carried-over selection is a mis-send
-          resetFilters()
-        }
-      })
-    }
+    // The cohort shown is loaded again when its list is not current.
+    if ((cohort === data.cohort && staleCohort === null) || phase === 'sending') return
+    // ids differ between cohorts; a carried-over selection is a mis-send
+    const load = () => loadCohort(cohort, gen, resetFilters)
     if (!opts?.fromPageLoad) { load(); return }
     // The ?invite= deep link lands here on page load: not before the page has
     // finished streaming in (lib/ui/stream-settled.ts). The wait is OUTSIDE
@@ -152,7 +200,7 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
       setWaitingCohort(false)
       load()
     })
-  }, [data.cohort, phase, resetFilters])
+  }, [data.cohort, staleCohort, phase, loadCohort, resetFilters])
 
   /** Drop ?invite= once it has been honoured, so a refresh or a back-nav does
    *  not silently re-open the dialog on a cohort the admin already dealt with. */
@@ -220,31 +268,58 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
     if (!v) {
       // Closing abandons a still-deferred deep-link request, so it cannot
       // land later over a cohort picked after reopening the dialog.
-      cohortGenRef.current++
+      const gen = ++cohortGenRef.current
       setWaitingCohort(false)
       setResults([]); resetFilters(); setPhase('pick')
       setFatal(null); setFailedOnly(false)
       clearInviteParam()
+      // However the results are closed (Done, X, Escape, outside click), the
+      // CURRENT cohort is fetched again: freshly-invited guards now have a
+      // live invite (so they drop off) and persisted email overrides show up.
+      // The refresh alone would not do it — `data` is client state seeded
+      // once from `initial`, so it does not re-adopt a new server prop. Not
+      // current from here until the reload lands, so an answer dropped by
+      // another close cannot bring the old list back.
+      if (phase === 'done') {
+        setLoadError(undefined)
+        setStaleCohort(data.cohort)
+        loadCohort(data.cohort, gen)
+        if (!signedOut) void safeRefresh()
+      }
     }
     setOpen(v)
   }
 
-  async function runSend(targets: { employeeId: string; email: string; guardName: string }[]) {
+  /** `kept` = rows of the run before that stay on the result line and in the CSV. */
+  async function runSend(targets: Target[], kept: ResultRow[] = []) {
     setPhase('sending')
     setFatal(null)
+    setSignedOut(false)
     setFailedOnly(false)
     cancelRef.current = false
     setProgress({ done: 0, total: targets.length })
-    const acc: BulkInviteResultRow[] = []
+    const acc: ResultRow[] = []
     for (const batch of chunkTargets(targets, BATCH_SIZE)) {
       if (cancelRef.current) break
-      const r = await sendBulkTrainingInvites(batch)
+      let r: Awaited<ReturnType<typeof sendBulkTrainingInvites>>
+      try {
+        r = await sendBulkTrainingInvites(batch)
+      } catch (e) {
+        if (isNextRedirect(e)) return
+        addBreadcrumbLazy('action.rejected', 'training:bulk-invite-send')
+        setSignedOut(isSignedOutRejection(e))
+        setFatal(actionFailureText(e, maybeDoneText('Sending', 'sent')))
+        // The call may have landed: these people are neither sent nor safe to retry. A signed-out call never ran.
+        if (!isSignedOutRejection(e)) acc.push(...unanswered(batch, 'not confirmed'))
+        break
+      }
       if (!r.ok) { setFatal(r.error); break } // rate limit / auth — stop the drive, keep partials
-      acc.push(...r.results)
+      acc.push(...r.results.map((x): ResultRow => ({ ...x, outcome: x.ok ? 'sent' : 'failed' })))
       setProgress({ done: acc.length, total: targets.length })
-      setResults([...acc])
     }
-    setResults(acc)
+    // Everyone never tried (stopped by hand, by the limit or by a lost call) is listed too, so the counts add up to the people chosen.
+    acc.push(...unanswered(targets.slice(acc.length), 'not sent'))
+    setResults([...kept, ...acc])
     setPhase('done')
   }
 
@@ -255,13 +330,15 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
   }
 
   function retryFailed() {
-    const failed = results.filter((r) => !r.ok && r.employeeId)
+    const failed = results.filter((r) => r.outcome === 'failed' && r.employeeId)
     void runSend(
       failed.map((r) => ({
         employeeId: r.employeeId,
         email: r.email,
         guardName: nameById.get(r.employeeId) ?? '',
       })),
+      // The other rows stay: replacing them would lose who was sent, their notes and anyone left unsent.
+      results.filter((r) => r.outcome !== 'failed'),
     )
   }
 
@@ -296,10 +373,10 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
   function downloadCsv() {
     const csv = toCsv(
       [
-        { header: 'guard', accessor: (r: BulkInviteResultRow) => nameById.get(r.employeeId) ?? r.employeeId },
-        { header: 'email', accessor: (r: BulkInviteResultRow) => r.email },
-        { header: 'result', accessor: (r: BulkInviteResultRow) => (r.ok ? 'sent' : 'failed') },
-        { header: 'error', accessor: (r: BulkInviteResultRow) => r.error ?? '' },
+        { header: 'guard', accessor: (r: ResultRow) => nameById.get(r.employeeId) ?? r.employeeId },
+        { header: 'email', accessor: (r: ResultRow) => r.email },
+        { header: 'result', accessor: (r: ResultRow) => r.outcome },
+        { header: 'error', accessor: (r: ResultRow) => r.error ?? r.note ?? '' },
       ],
       results,
     )
@@ -312,40 +389,31 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
     URL.revokeObjectURL(url)
   }
 
-  function done() {
-    // Re-fetch the CURRENT cohort explicitly: freshly-invited guards now have a
-    // live invite (so they drop off) and persisted email overrides show up.
-    // The refresh alone would not do it — `data` is client state seeded
-    // once from `initial`, so it does not re-adopt a new server prop.
-    const cohort = data.cohort
-    startCohort(async () => {
-      const r = await fetchBulkInviteCandidates(cohort)
-      if (r.ok) setData(r.data)
-    })
-    handleOpenChange(false)
-    void safeRefresh()
-  }
-
-  const sentCount = results.filter((r) => r.ok).length
-  const failCount = results.filter((r) => !r.ok).length
-  const shownResults = failedOnly ? results.filter((r) => !r.ok) : results
+  const count = (outcome: Outcome) => results.filter((r) => r.outcome === outcome).length
+  const sentCount = count('sent')
+  const failCount = count('failed')
+  const notConfirmedCount = count('not confirmed')
+  const notSentCount = count('not sent')
+  const summary = [
+    `${sentCount} sent`,
+    `${failCount} failed`,
+    notConfirmedCount > 0 ? `${notConfirmedCount} not confirmed` : '',
+    notSentCount > 0 ? `${notSentCount} not sent` : '',
+  ].filter(Boolean).join(' · ')
+  const shownResults = failedOnly ? results.filter((r) => r.outcome === 'failed') : results
+  const checkLabel = cn('flex items-center gap-2 text-xs text-muted-foreground', TAP_MD)
+  const checkCell = cn(TAP_ICON_MD, 'inline-flex items-center justify-center gap-2')
 
   return (
     <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className={cn(
-          'inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700',
-          TAP_MD,
-        )}
-      >
-        <UserPlus className="h-4 w-4" /> Bulk invite
-      </button>
+      <Button type="button" className={cn(TAP_MD)} onClick={() => setOpen(true)}>
+        <UserPlus aria-hidden="true" /> Bulk invite
+      </Button>
 
       <Dialog open={open} onOpenChange={handleOpenChange}>
-        <DialogContent className="flex max-h-[85dvh] w-full max-w-3xl flex-col overflow-hidden p-0">
-          <DialogHeader className="border-b px-4 py-3">
+        {/* The child selectors line the shared close button up with the title. */}
+        <DialogContent className="flex max-h-[85dvh] w-full max-w-3xl flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl [&>[data-slot=dialog-close]]:top-0 [&>[data-slot=dialog-close]]:right-0.5 md:[&>[data-slot=dialog-close]]:top-3.5 md:[&>[data-slot=dialog-close]]:right-4">
+          <DialogHeader className="border-b px-4 py-[13px]">
             <DialogTitle>Invite guards to training</DialogTitle>
           </DialogHeader>
 
@@ -354,18 +422,16 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
               <p className="font-medium">
                 Sending invites… {progress.done} / {progress.total}
               </p>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
-                <div
-                  className="h-full bg-indigo-600 transition-all"
-                  style={{ width: `${progress.total ? Math.round((progress.done / progress.total) * 100) : 0}%` }}
-                />
-              </div>
-              <p className="text-xs text-slate-500">
+              <Progress
+                aria-label="Sending invites"
+                value={progress.total ? Math.round((progress.done / progress.total) * 100) : 0}
+              />
+              <p className="text-xs text-muted-foreground">
                 Sends run in batches of {BATCH_SIZE}. Keep this tab open — closing it stops the run
                 (already-sent invites stay sent).
               </p>
               <div>
-                <Button variant="outline" className={cn(TAP_MD)} onClick={() => { cancelRef.current = true }}>
+                <Button type="button" variant="outline" className={cn(TAP_MD)} onClick={() => { cancelRef.current = true }}>
                   Stop after current batch
                 </Button>
               </div>
@@ -373,58 +439,67 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
           ) : phase === 'done' ? (
             <div className="flex min-h-0 flex-col">
               <div className="flex flex-wrap items-center gap-3 border-b px-4 py-3 text-sm">
-                <p className="font-medium">
-                  {sentCount} sent &middot; {failCount} failed
-                </p>
-                {fatal && <p className="text-red-700">Stopped early: {fatal}</p>}
+                <p className="font-medium">{summary}</p>
+                {fatal && <p className="break-words text-danger-fg">Stopped early: {fatal}</p>}
                 {failCount > 0 && (
-                  <label className={cn('flex items-center gap-1.5 text-xs text-slate-600', TAP_MD)}>
-                    {/* tap-ok: native checkbox — the wrapping <label> carries TAP_MD and forwards the tap */}
-                    <input type="checkbox" checked={failedOnly} onChange={(e) => setFailedOnly(e.target.checked)} />
+                  <label className={checkLabel}>
+                    {/* tap-ok: the wrapping <label> carries TAP_MD and forwards the tap */}
+                    <Checkbox checked={failedOnly} onCheckedChange={(v) => setFailedOnly(v === true)} />
                     Failed only
                   </label>
                 )}
-                <div className="ml-auto flex gap-2">
+                <div className="ml-auto flex flex-wrap gap-2">
                   {failCount > 0 && (
-                    <Button size="sm" variant="outline" className={cn(TAP_MD)} onClick={retryFailed}>Retry {failCount} failed</Button>
+                    <Button type="button" size="sm" variant="outline" className={cn(TAP_MD)} disabled={staleCohort !== null} onClick={retryFailed}>Retry {failCount} failed</Button>
                   )}
                   {results.length > 0 && (
-                    <Button size="sm" variant="outline" className={cn(TAP_MD)} onClick={downloadCsv}>Download CSV</Button>
+                    <Button type="button" size="sm" variant="outline" className={cn(TAP_MD)} onClick={downloadCsv}>Download CSV</Button>
                   )}
                 </div>
+                {notConfirmedCount > 0 && (
+                  <p className="w-full text-xs text-muted-foreground">
+                    Not confirmed means the invite may have gone out. Close this box to reload the list.
+                  </p>
+                )}
               </div>
-              <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto p-4 text-sm">
-                {shownResults.map((r, i) => (
-                  <li key={i} className={r.ok ? 'text-emerald-700' : 'text-red-700'}>
-                    {nameById.get(r.employeeId) ?? '—'} &middot; {r.email || '—'}: {r.ok ? 'sent' : r.error}
-                  </li>
-                ))}
+              <ul className="min-h-0 flex-1 space-y-2 overflow-y-auto p-4 text-sm">
+                {shownResults.map((r, i) => {
+                  const chip = OUTCOME_CHIPS[r.outcome]
+                  const detail = r.error ?? r.note
+                  return (
+                    <li key={i} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="min-w-0 break-words">
+                        {nameById.get(r.employeeId) ?? '—'} &middot; {r.email || '—'}
+                      </span>
+                      <StatusChip tone={chip.tone} icon={chip.icon}>{chip.word}</StatusChip>
+                      {detail && (
+                        <span className={cn('w-full break-words text-xs', r.error ? 'text-danger-fg' : 'text-warning-fg')}>{detail}</span>
+                      )}
+                    </li>
+                  )
+                })}
                 {shownResults.length === 0 && (
-                  <li className="text-slate-500">{failedOnly ? 'No failures.' : 'No results.'}</li>
+                  <li className="text-muted-foreground">{failedOnly ? 'No failures.' : 'No results.'}</li>
                 )}
               </ul>
             </div>
           ) : (
-            <div className="flex min-h-0 flex-col">
-              <div className="flex flex-wrap items-center gap-1.5 border-b px-4 py-2" role="group" aria-label="Candidate cohort">
+            // On a phone the groups, filters, list and pager scroll as one; from `md` only the list does.
+            <div className="flex min-h-0 flex-col overflow-y-auto md:overflow-hidden">
+              <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2" role="group" aria-label="Candidate cohort">
                 {BULK_INVITE_COHORTS.map((c) => (
-                  <button
+                  <Button
                     key={c}
                     type="button"
+                    size="sm"
+                    variant={data.cohort === c ? 'default' : 'outline'}
                     onClick={() => switchCohort(c)}
                     aria-pressed={data.cohort === c}
                     disabled={loadingCohort}
-                    className={cn(
-                      `rounded-full px-2.5 py-1 text-xs font-medium disabled:opacity-60 ${
-                        data.cohort === c
-                          ? 'bg-indigo-600 text-white'
-                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                      }`,
-                      TAP_MD,
-                    )}
+                    className={cn(TAP_MD, 'h-auto whitespace-normal md:min-h-8')}
                   >
                     {BULK_INVITE_COHORT_LABELS[c]} &middot; {data.counts[c]}
-                  </button>
+                  </Button>
                 ))}
               </div>
 
@@ -435,12 +510,12 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Search name, email, detachment, position…"
-                  className={cn('h-8 w-56 text-sm', TAP_MD)}
+                  className={cn('h-8 w-full text-base md:w-56 md:text-sm', TAP_MD)}
                 />
                 <select
                   value={client}
                   onChange={(e) => setClient(e.target.value)}
-                  className={cn('rounded-md border bg-white px-2 text-base md:text-sm', TAP_SELECT_MD, 'md:h-8')}
+                  className={cn('max-w-full rounded-md border border-input bg-background px-2 text-base md:text-sm', TAP_SELECT_MD, 'md:h-8')}
                   aria-label="Filter by client"
                 >
                   <option value="">All clients</option>
@@ -448,114 +523,115 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
                     <option key={c} value={c}>{c}</option>
                   ))}
                 </select>
-                <label className={cn('flex items-center gap-1.5 text-xs text-slate-600', TAP_MD)}>
-                  {/* tap-ok: native checkbox — the wrapping <label> carries TAP_MD and forwards the tap */}
-                  <input
-                    type="checkbox"
-                    checked={includeDiscipline}
-                    onChange={(e) => setDiscipline(e.target.checked)}
-                  />
+                <label className={checkLabel}>
+                  {/* tap-ok: the wrapping <label> carries TAP_MD and forwards the tap */}
+                  <Checkbox checked={includeDiscipline} onCheckedChange={(v) => setDiscipline(v === true)} />
                   Include AWOL / discipline
                 </label>
                 {missingEmailCount > 0 && (
-                  <label className={cn('flex items-center gap-1.5 text-xs text-slate-600', TAP_MD)}>
-                    {/* tap-ok: native checkbox — the wrapping <label> carries TAP_MD and forwards the tap */}
-                    <input
-                      type="checkbox"
-                      checked={missingEmailOnly}
-                      onChange={(e) => setMissingEmailOnly(e.target.checked)}
-                    />
+                  <label className={checkLabel}>
+                    {/* tap-ok: the wrapping <label> carries TAP_MD and forwards the tap */}
+                    <Checkbox checked={missingEmailOnly} onCheckedChange={(v) => setMissingEmailOnly(v === true)} />
                     Needs email only ({missingEmailCount})
                   </label>
                 )}
                 {missingEmailCount > 0 && (
-                  <button
+                  <Button
                     type="button"
+                    variant="link"
+                    size="sm"
                     onClick={downloadNeedsEmailCsv}
-                    className={cn('text-xs text-indigo-600 underline', TAP_MD)}
+                    className={cn(TAP_MD, 'px-0 text-xs text-link underline')}
                     title="CSV worklist of guards with no usable address (respects current filters) — for supervisors to collect emails in the field"
                   >
                     Export needs-email list
-                  </button>
+                  </Button>
                 )}
                 {selectedCount > 0 && (
-                  <span className="ml-auto flex items-center gap-2 text-xs text-slate-600">
+                  <span className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
                     {selectedCount} selected
-                    <button type="button" className={cn('underline', TAP_MD)} onClick={() => setSel({})}>Clear</button>
+                    <Button type="button" variant="ghost" size="sm" className={cn(TAP_MD, 'text-xs underline')} onClick={() => setSel({})}>Clear</Button>
                   </span>
                 )}
               </div>
 
-              <div className="min-h-0 flex-1 overflow-y-auto p-4">
+              <div className="p-4 md:min-h-0 md:flex-1 md:overflow-y-auto">
                 {loadingCohort || waitingCohort ? (
-                  <p className="text-sm text-slate-500">Loading…</p>
+                  <p className="text-sm text-muted-foreground">Loading…</p>
+                ) : staleCohort !== null ? (
+                  <LoadFailedAlert what="the people to invite" error={loadError} onRetry={() => switchCohort(staleCohort)} />
                 ) : candidates.length === 0 ? (
-                  <p className="text-sm text-slate-500">
+                  <p className="text-sm text-muted-foreground">
                     Nobody in this cohort is without an account and without a live invite.
                   </p>
                 ) : filtered.length === 0 ? (
-                  <p className="text-sm text-slate-500">No guards match the current filters.</p>
+                  <p className="text-sm text-muted-foreground">No guards match the current filters.</p>
                 ) : (
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="text-left text-xs uppercase text-slate-500">
-                        <th className="w-8 pb-1">
-                          <label className={cn(TAP_ICON_MD, 'inline-flex items-center justify-center')}>
-                            {/* tap-ok: native checkbox — the wrapping <label> is a real 44x44 box and forwards the tap */}
-                            <input
-                              type="checkbox"
+                  // One list at every width: a table from `md`, stacked rows on a phone.
+                  <table className="block w-full text-sm md:table">
+                    <thead className="block md:table-header-group">
+                      <tr className="block text-left text-xs text-muted-foreground md:table-row">
+                        <th className="block pb-1 font-medium md:table-cell md:w-8">
+                          <label className={checkCell}>
+                            {/* tap-ok: the wrapping <label> is a real 44x44 box and forwards the tap */}
+                            <Checkbox
                               checked={allFilteredSelected}
-                              onChange={toggleAllFiltered}
+                              onCheckedChange={toggleAllFiltered}
                               aria-label={`Select all ${filtered.length} matching candidates`}
                             />
+                            <span className="md:hidden" aria-hidden="true">Select all {filtered.length}</span>
                           </label>
                         </th>
-                        <th className="pb-1">Guard</th>
-                        <th className="pb-1">Client</th>
-                        <th className="pb-1">Email</th>
+                        <th className="hidden pb-1 font-medium md:table-cell">Guard</th>
+                        <th className="hidden pb-1 font-medium md:table-cell">Client</th>
+                        <th className="hidden pb-1 font-medium md:table-cell">Email</th>
                       </tr>
                     </thead>
-                    <tbody>
+                    <tbody className="block md:table-row-group">
                       {pageRows.map((c) => {
                         const s = sel[c.employeeId]
-                        const discipline = (INVITE_DISCIPLINE_STATUSES as readonly string[]).includes(c.status)
                         return (
-                          <tr key={c.employeeId} className="border-t align-top">
-                            <td className="py-1.5">
-                              <label className={cn(TAP_ICON_MD, 'inline-flex items-center justify-center')}>
-                                {/* tap-ok: native checkbox — the wrapping <label> is a real 44x44 box and forwards the tap */}
-                                <input
-                                  type="checkbox"
+                          <tr key={c.employeeId} className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-start border-t py-1 align-top md:table-row md:py-0">
+                            <td className="row-span-3 md:py-1.5 md:align-top">
+                              <label className={checkCell}>
+                                {/* tap-ok: the wrapping <label> is a real 44x44 box and forwards the tap */}
+                                <Checkbox
                                   checked={!!s?.selected}
-                                  onChange={(e) =>
+                                  onCheckedChange={(v) =>
                                     setSel((p) => ({
                                       ...p,
-                                      [c.employeeId]: { ...p[c.employeeId], selected: e.target.checked },
+                                      [c.employeeId]: { ...p[c.employeeId], selected: v === true },
                                     }))
                                   }
                                   aria-label={`Select ${c.fullName}`}
                                 />
                               </label>
                             </td>
-                            <td className="py-1.5 pr-3">
+                            <td className="min-w-0 break-words py-1 md:py-1.5 md:pr-3 md:align-top">
                               <div>{c.fullName}</div>
-                              <div className="text-xs text-slate-500">
-                                {[c.detachmentName, c.positions.join(', '), c.trackNames.join(', ')]
-                                  .filter(Boolean).join(' · ') || '—'}
+                              <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                                <span className="min-w-0 break-words">
+                                  {[c.detachmentName, c.positions.join(', '), c.trackNames.join(', ')]
+                                    .filter(Boolean).join(' · ') || '—'}
+                                </span>
                                 {c.status !== 'on_duty' && (
-                                  <span className={`ml-1.5 rounded px-1 py-px text-[10px] uppercase ${discipline ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>
-                                    {prettyStatus(c.status)}
-                                  </span>
+                                  <StatusChip tone={employeeStatusTone(c.status)} icon="attention">
+                                    {employeeStatusText(c.status)}
+                                  </StatusChip>
                                 )}
                               </div>
                             </td>
-                            <td className="py-1.5 pr-3 text-xs text-slate-600">{c.clientName ?? '—'}</td>
-                            <td className="py-1.5">
+                            <td className="min-w-0 break-words text-xs text-muted-foreground md:py-1.5 md:pr-3 md:align-top">
+                              <span className="md:hidden">Client: </span>{c.clientName ?? '—'}
+                            </td>
+                            <td className="py-1 md:w-2/5 md:py-1.5 md:align-top">
+                              <label htmlFor={`${emailId}-${c.employeeId}`} className="sr-only">E-mail for {c.fullName}</label>
                               <Input
+                                id={`${emailId}-${c.employeeId}`}
                                 type="email"
                                 value={s?.emailOverride ?? c.email ?? ''}
                                 placeholder="email@…"
-                                className={cn('h-7 text-xs', TAP_MD)}
+                                className={cn('h-8 w-full text-base md:text-xs', TAP_MD)}
                                 onChange={(e) =>
                                   setSel((p) => ({
                                     ...p,
@@ -576,15 +652,15 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
               </div>
 
               {pageCount > 1 && (
-                <div className="flex items-center justify-between border-t px-4 py-2 text-xs text-slate-600">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2 text-xs text-muted-foreground">
                   <span>
                     {filtered.length} guards &middot; page {page + 1} of {pageCount}
                   </span>
                   <span className="flex gap-2">
-                    <Button size="sm" variant="outline" className={cn(TAP_MD)} disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
+                    <Button type="button" size="sm" variant="outline" className={cn(TAP_MD)} disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
                       Prev
                     </Button>
-                    <Button size="sm" variant="outline" className={cn(TAP_MD)} disabled={page >= pageCount - 1} onClick={() => setPage((p) => p + 1)}>
+                    <Button type="button" size="sm" variant="outline" className={cn(TAP_MD)} disabled={page >= pageCount - 1} onClick={() => setPage((p) => p + 1)}>
                       Next
                     </Button>
                   </span>
@@ -593,20 +669,20 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
             </div>
           )}
 
-          <DialogFooter className="border-t px-4 py-3">
-            <span className="mr-auto text-xs text-slate-500">
+          <DialogFooter className="flex-row flex-wrap items-center justify-end border-t px-4 py-3">
+            <span className="mr-auto text-xs text-muted-foreground">
               {phase === 'pick'
                 ? `${plan.valid.length} ready${plan.invalid.length ? ` · ${plan.invalid.length} need a valid email` : ''}`
                 : ''}
             </span>
             {phase === 'done' ? (
-              <Button className={cn(TAP_MD)} onClick={done}>Done</Button>
+              <Button type="button" className={cn(TAP_MD)} onClick={() => handleOpenChange(false)}>Done</Button>
             ) : phase === 'pick' ? (
               <>
-                <Button variant="outline" className={cn(TAP_MD)} onClick={() => handleOpenChange(false)}>
+                <Button type="button" variant="outline" className={cn(TAP_MD)} onClick={() => handleOpenChange(false)}>
                   Cancel
                 </Button>
-                <Button className={cn(TAP_MD)} disabled={plan.valid.length === 0} onClick={send}>
+                <Button type="button" className={cn(TAP_MD)} disabled={plan.valid.length === 0 || staleCohort !== null || loadingCohort || waitingCohort} onClick={send}>
                   {`Send ${plan.valid.length} invite${plan.valid.length === 1 ? '' : 's'}`}
                 </Button>
               </>

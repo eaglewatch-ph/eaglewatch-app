@@ -148,7 +148,6 @@ export async function seed({ sb, run, password }) {
     duty_ns_start: d.ns[0], duty_ns_end: d.ns[1],
     allows_consecutive_do: false,
     reliever_ratio: '4:1',
-    is_dar_enabled: true,
     start_date: '2024-03-01',
   })), { onConflict: 'id' }))
 
@@ -175,13 +174,16 @@ export async function seed({ sb, run, password }) {
   ))
 
   await run('detachment_posts', sb.from('detachment_posts').upsert(ALL_POSTS, { onConflict: 'id' }))
+  // After the posts: a site with DAR on needs an active one. The upsert above leaves the column alone, so a re-run
+  // does not switch DAR off and restart the date it owns hours from.
+  await run('detachments (DAR on)', sb.from('detachments').update({ is_dar_enabled: true }).in('id', Object.values(DETACHMENTS).map((d) => d.id)))
   await run('idof_entries', sb.from('idof_entries').upsert(IDOF_ROWS, { onConflict: 'id' }))
 }
 
 export async function revert({ sb, run }) {
   const detIds = Object.values(DETACHMENTS).map((d) => d.id)
   await run('idof_entries', sb.from('idof_entries').delete().in('detachment_id', detIds))
-  await run('detachment_posts', sb.from('detachment_posts').delete().in('detachment_id', detIds))
+  // posts go with the detachments below (cascade): a site with DAR on keeps an active post
   await run('detachment_supervisors', sb.from('detachment_supervisors').delete().in('detachment_id', detIds))
   await run('employees', sb.from('employees').delete().in('id', [
     GUIDE_SUPERVISOR.employeeId, ...SUPERVISORS.map((p) => p.employeeId), ...GUARDS.map((p) => p.employeeId),

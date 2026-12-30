@@ -1,5 +1,5 @@
-// PR #1283 wired DqFixButton into the Planet Sports Data-quality panel (flat rows AND the
-// grouped "missing duty windows" rows) with nothing exercising it. This renders the real PS
+// PR #1283 wired DqFixButton into the Planet Sports To fix panel (one-off problems AND the
+// missing-shift-times rows) with nothing exercising it. This renders the real PS
 // client with a minimal rollup and checks the Fix buttons, their names and that they open
 // the dialog. Heavy children that are irrelevant here (charts) are stubbed.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -70,7 +70,7 @@ const trend: DashboardTrend = {
   clampedToEarliest: false, points: [], live: [],
 }
 
-function renderPs(over: Partial<{ fixContext: DqFixContext | null; canEditMasterLists: boolean; canEditClients: boolean }> = {}) {
+function renderPs(over: Partial<{ dq: DqItem[]; fixContext: DqFixContext | null; canEditMasterLists: boolean; canEditClients: boolean }> = {}) {
   return render(
     <PsStoreShiftsClient
       stores={[]} dq={[GROUPED, FLAT, FLAT_TERM]} agg={agg} matrix={matrix} authMatrix={matrix} auth={auth} authAdjusted={false}
@@ -84,7 +84,7 @@ function renderPs(over: Partial<{ fixContext: DqFixContext | null; canEditMaster
 
 beforeEach(() => vi.clearAllMocks())
 
-describe('PsStoreShiftsClient — Data-quality Fix buttons', () => {
+describe('PsStoreShiftsClient — To fix panel Fix buttons', () => {
   it('a flat PS row gets a Fix button named per store and shift, and it opens the dialog', async () => {
     renderPs()
     await userEvent.click(screen.getByRole('button', { name: 'Fix PS Megamall night shift' }))
@@ -93,37 +93,38 @@ describe('PsStoreShiftsClient — Data-quality Fix buttons', () => {
     expect(within(dialog).getByText('Remove the night window')).toBeTruthy()
   })
 
-  it('a grouped (missing-windows) PS row gets a Fix once the group is expanded, and it opens the dialog', async () => {
+  it('a missing-shift-times PS row gets a Fix, and it opens the dialog with the suggested times', async () => {
     renderPs()
-    // collapsed by default: the per-site list (and its Fix) is not rendered yet
-    expect(screen.queryByRole('button', { name: 'Fix PS Glorietta day shift' })).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: /1 site missing duty windows/ }))
     await userEvent.click(screen.getByRole('button', { name: 'Fix PS Glorietta day shift' }))
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText('PS Glorietta · Day shift')).toBeTruthy()
-    expect((within(dialog).getByLabelText('Window start') as HTMLInputElement).value).toBe('10:00')
+    expect((within(dialog).getByLabelText('Shift start') as HTMLInputElement).value).toBe('10:00')
   })
 
-  it('grouped rows render through the shared DqIssueRow: detail text, store link and Fix, in a single-column list', async () => {
+  it('a row carries the problem text, the store link and its Fix', () => {
     renderPs()
-    await userEvent.click(screen.getByRole('button', { name: /1 site missing duty windows/ }))
-    const detail = screen.getByText('Authorized IDOF day post but no scheduled day window')
-    const li = detail.closest('li') as HTMLElement
+    const li = screen.getByText('Authorized IDOF day post but no scheduled day window').closest('li') as HTMLElement
     expect(within(li).getByRole('link', { name: 'PS Glorietta' }).getAttribute('href'))
       .toBe('/dashboard/reports/securityassistant/planet-sports/manpower')
     expect(within(li).getByRole('button', { name: 'Fix PS Glorietta day shift' })).toBeTruthy()
-    expect(li.parentElement!.className).not.toContain('md:grid-cols-2')
+  })
+
+  it('the funnel beside an SA name filters the To fix panel itself', async () => {
+    const mine = { ...GROUPED, saRefs: [{ name: 'Sample, Ana', employeeId: null }] }
+    const other = { ...FLAT, saRefs: [{ name: 'Example, Ben', employeeId: null }] }
+    renderPs({ dq: [mine, other] })
+    await userEvent.click(screen.getByRole('button', { name: 'Filter to Sample, Ana' }))
+    expect((screen.getByRole('combobox', { name: 'To fix: filter by SA' }) as HTMLSelectElement).value).toBe('Sample, Ana')
+    expect(screen.getByRole('heading', { name: 'To fix: 1 store' })).toBeTruthy()
   })
 
   it('shows no Fix buttons without a fix context (viewer cannot edit)', async () => {
     renderPs({ fixContext: null })
-    await userEvent.click(screen.getByRole('button', { name: /1 site missing duty windows/ }))
     expect(screen.queryByRole('button', { name: /^Fix / })).toBeNull()
   })
 
   it('shows no Fix when the viewer can run none of the options (no master-lists or clients edit)', async () => {
     renderPs({ canEditMasterLists: false, canEditClients: false })
-    await userEvent.click(screen.getByRole('button', { name: /1 site missing duty windows/ }))
     expect(screen.queryByRole('button', { name: /^Fix / })).toBeNull()
   })
 
@@ -133,9 +134,8 @@ describe('PsStoreShiftsClient — Data-quality Fix buttons', () => {
     expect((await screen.findByLabelText('Termination date') as HTMLInputElement).max).toBe('2026-10-06')
   })
 
-  it('threads today on a grouped row too (terminate alternative inside the dialog)', async () => {
+  it('threads today on a missing-times row too (terminate alternative inside the dialog)', async () => {
     renderPs()
-    await userEvent.click(screen.getByRole('button', { name: /1 site missing duty windows/ }))
     await userEvent.click(screen.getByRole('button', { name: 'Fix PS Glorietta day shift' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Terminate store (termination date 2026-10-01)' }))
     expect((screen.getByLabelText('Termination date') as HTMLInputElement).max).toBe('2026-10-06')

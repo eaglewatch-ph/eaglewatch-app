@@ -7,7 +7,7 @@ import { ExperienceTables } from '../ExperienceTables'
 
 const PATH = '/dashboard/admin/human-resources/experience'
 
-// `url` is what useSearchParams() returns: it stays old until a navigation lands, which here it never does.
+// `url` is what useSearchParams() returns: it stays old until a navigation lands, which happens only where a test moves it.
 let url = ''
 const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn(), prefetch: vi.fn(() => Promise.resolve()) }))
 
@@ -26,17 +26,19 @@ function renderPage(query: string, group: 'det' | 'client' = 'det') {
   url = query
   window.history.replaceState(null, '', query ? `${PATH}?${query}` : PATH)
   // vitest loads the Pages Router <Link>: with a router in context it fires `onNavigate` as the app's <Link> does.
-  render(
+  const tree = (gainedPage = 1) => (
     <RouterContext.Provider value={router as never}>
       <ExperienceFilterBar detachmentOptions={[{ id: 'd1', name: 'Sample Site' }]} currentDetachment={null} currentScope="ew"
         currentPreset="30d" currentFrom={null} currentTo={null} currentGroup={group} currentClient={null}
         clientOptions={[{ id: 'c1', name: 'Sample Client' }]} />
-      <ExperienceTables gained={gained} lost={[]} gainedPage={1} lostPage={1}
+      <ExperienceTables gained={gained} lost={[]} gainedPage={gainedPage} lostPage={1}
         lostReasonLabel={url.includes('reason=') ? 'Resigned' : null} clearReasonHref={PATH}
         lostTenureLabel={null} clearTenureHref={PATH} lostReturnedLabel={null} clearReturnedHref={PATH}
         lostSubReasonLabel={null} clearSubReasonHref={PATH} />
-    </RouterContext.Provider>,
+    </RouterContext.Provider>
   )
+  const { rerender } = render(tree())
+  return (gainedPage: number) => rerender(tree(gainedPage))
 }
 
 // The href the browser would follow: read after React's own click handler has run.
@@ -81,11 +83,43 @@ describe('Experience: actions taken before a filter change lands', () => {
   })
 
   it('leaves a just-cleared Lost filter out of the export, keeping a Back step', () => {
-    renderPage('reason=resigned&lost_page=2')
+    renderPage('reason=resigned&gained_page=2&lost_page=2')
     click('link', 'Clear Resigned filter')
-    expect(router.push).toHaveBeenLastCalledWith(PATH, { scroll: false })
+    // The Gained rows do not change, so its page stays.
+    expect(router.push).toHaveBeenLastCalledWith(`${PATH}?gained_page=2`, { scroll: false })
     click('link', 'Export lost')
-    expect(Object.fromEntries(followed.searchParams)).toEqual({ type: 'lost' })
+    expect(Object.fromEntries(followed.searchParams)).toEqual({ gained_page: '2', type: 'lost' })
+  })
+
+  // The failure caught (#562): a filter change put Gained back on page 1, which pulled the window up to it.
+  it('moves the window only for a page turned with the pager', () => {
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => ({ top: -300 }) as DOMRect)
+    try {
+      const rerender = renderPage('')
+      // The navigation lands: the address, useSearchParams() and the server's page prop all move.
+      const land = (query: string, gainedPage: number) => {
+        url = query
+        window.history.replaceState(null, '', `${PATH}?${query}`)
+        rerender(gainedPage)
+      }
+
+      fireEvent.click(screen.getAllByRole('button', { name: 'Next' })[0])
+      land('gained_page=2', 2)
+      expect(scrollIntoView).toHaveBeenCalledTimes(1)
+
+      land('preset=14d', 1)
+      expect(scrollIntoView).toHaveBeenCalledTimes(1)
+
+      // Back to the address the pager made.
+      fireEvent.popState(window)
+      land('gained_page=2', 2)
+      expect(scrollIntoView).toHaveBeenCalledTimes(1)
+    } finally {
+      rect.mockRestore()
+      delete (Element.prototype as Partial<Element>).scrollIntoView
+    }
   })
 
   // The outgoing picker stays on screen until the grouping change lands.

@@ -8,9 +8,12 @@
 import { describe, it, expect, vi } from 'vitest'
 
 const TODAY = '2026-09-21'
+// Midday: every shift of the 20th has finished. The cut test moves it.
+const clock = vi.hoisted(() => ({ now: Date.parse('2026-09-21T12:00:00+08:00') }))
 vi.mock('@/lib/datetime/request-now', async (orig) => ({
   ...(await orig<typeof import('@/lib/datetime/request-now')>()),
   getRequestTodayPHT: () => TODAY,
+  getRequestNow: () => clock.now,
 }))
 
 import { loadManhourDeviationData } from './manhour-deviation-loader'
@@ -117,7 +120,7 @@ const DTR: Row[] = [
   // d-echo has no DTR rows at all
 ]
 
-// The same duty as raw dtr_entries rows (what the full load reads): one DS and one NS row per store on the first day.
+// The same duty as dtr_entries rows (what manhour_shift_cells groups): one DS and one NS row per store on the first day.
 const duty = (det: string, shift: 'DS' | 'NS', hours: number, date = PERIOD.periodStart): Row =>
   ({ id: `${det}-${shift}-${date}`, detachment_id: det, work_date: date, shift, hours_rendered: hours })
 const DUTY_ROWS: Row[] = DTR.flatMap((r) => [
@@ -134,8 +137,20 @@ const SA_KEY_ROWS: Row[] = [
   { detachment_id: 'd-echo', sa_key: 'unassigned', sa_name_raw: null },
 ]
 
+/** manhour_shift_cells over the fixture's duty rows (the SQL itself is covered by supabase/tests). */
+function shiftCells(rows: Row[], a: Record<string, unknown>) {
+  const out: Record<string, [string, string, number, boolean][]> = {}
+  for (const r of rows) {
+    const date = r.work_date as string
+    if (!(a.p_detachment_ids as string[]).includes(r.detachment_id as string)) continue
+    if (date < (a.p_period_start as string) || date > (a.p_period_end as string)) continue
+    ;(out[r.detachment_id as string] ??= []).push([date, r.shift as string, r.hours_rendered as number, false])
+  }
+  return out
+}
+
 function world(over: Partial<World> = {}): World {
-  return {
+  const w: World = {
     tables: {
       detachments: DETACHMENTS,
       clients: [{ id: 'c-ps', name: 'Planet Sports' }],
@@ -146,7 +161,7 @@ function world(over: Partial<World> = {}): World {
       payroll_periods: [],
     },
     rpc: {
-      compute_dtr_shift_sums: () => ({ data: DTR, error: null }),
+      manhour_shift_cells: (a) => ({ data: shiftCells(w.tables.dtr_entries, a), error: null }),
       store_group_sa_keys: (a) => ({
         data: SA_KEY_ROWS.filter((r) => (a.p_detachment_ids as string[]).includes(r.detachment_id as string)),
         error: null,
@@ -154,6 +169,7 @@ function world(over: Partial<World> = {}): World {
     },
     ...over,
   }
+  return w
 }
 
 async function load(w: World, clientName: string | null = null, over: { periodEnd?: string } = {}) {
@@ -313,6 +329,53 @@ describe('loadManhourDeviationData — what is counted', () => {
     expect([periodEnd, countedThrough]).toEqual([TODAY, '2026-09-20'])
     // 160 h filed on one 24 h day, nothing on the other six
     expect(alpha.dsGap).toEqual({ noRecordHrs: 144, shortHrs: 0, noEndReportHrs: 0, extraHrs: 136 })
+  })
+
+  it('last night is left out until the store window end + 2 h, then counted', async () => {
+    const w = world()
+    w.tables.detachments = DETACHMENTS.map((d) => (d.id === 'd-alpha' ? { ...d, duty_ns_start: '18:00:00', duty_ns_end: '06:00:00' } : d))
+    w.tables.dtr_entries = [...DUTY_ROWS, duty('d-alpha', 'NS', 12, '2026-09-20')]
+    const at = async (time: string) => {
+      clock.now = Date.parse(`2026-09-21T${time}:00+08:00`)
+      const r = await load(w, null, { periodEnd: TODAY })
+      const alpha = r.blocks.find((b) => b.name === 'Alpha')!
+      return { auth: alpha.nsAuthHrs, actual: alpha.nsActualHrs, noRecord: alpha.nsGap?.noRecordHrs, open: [r.blocks.filter((b) => b.dsPending).length, r.blocks.filter((b) => b.nsPending).length] }
+    }
+    const before = await at('07:59')
+    const alphaIn = await at('08:00')
+    const allIn = await at('10:00')
+    clock.now = Date.parse('2026-09-21T12:00:00+08:00')
+    // Alpha, Charlie and Delta have night posts; only Alpha has a window, the other two wait until 10:00.
+    expect(before).toEqual({ auth: 72, actual: 90, noRecord: 60, open: [0, 3] })
+    expect(alphaIn).toEqual({ auth: 84, actual: 102, noRecord: 60, open: [0, 2] })
+    expect(allIn).toEqual({ auth: 84, actual: 102, noRecord: 60, open: [0, 0] })
+  })
+
+  it('a duty read that crosses the cut is judged at the time it started, not after it', async () => {
+    const w = world()
+    w.tables.detachments = DETACHMENTS.map((d) => (d.id === 'd-alpha' ? { ...d, duty_ns_start: '18:00:00', duty_ns_end: '06:00:00' } : d))
+    const read = w.rpc.manhour_shift_cells
+    // Outside a page render (the PDF export) the clock is not frozen: it passes 08:00 while the duty is being read.
+    w.rpc.manhour_shift_cells = (a) => { const r = read(a); clock.now = Date.parse('2026-09-21T08:00:01+08:00'); return r }
+    clock.now = Date.parse('2026-09-21T07:59:59+08:00')
+    const r = await load(w, null, { periodEnd: TODAY })
+    clock.now = Date.parse('2026-09-21T12:00:00+08:00')
+    const alpha = r.blocks.find((b) => b.name === 'Alpha')!
+    expect({ auth: alpha.nsAuthHrs, noRecord: alpha.nsGap?.noRecordHrs, open: [r.blocks.filter((b) => b.dsPending).length, r.blocks.filter((b) => b.nsPending).length] }).toEqual({ auth: 72, noRecord: 60, open: [0, 3] })
+  })
+
+  it('a just-closed store whose only shift is still running is counted as waiting', async () => {
+    const w = world()
+    w.tables.detachments = [det('d-fox', 'Foxtrot', { status: 'terminated', end_date: '2026-09-20', duty_ns_start: '18:00:00', duty_ns_end: '06:00:00' })]
+    w.tables.idof_entries = [idof('d-fox', 0, 1)]
+    clock.now = Date.parse('2026-09-21T07:00:00+08:00')
+    const r = await loadManhourDeviationData({
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      supabase: fakeSupabase(w) as any,
+      userId: 'u1', isAdmin: true, isSA: false, clientName: null, periodStart: '2026-09-20', periodEnd: '2026-09-20',
+    })
+    clock.now = Date.parse('2026-09-21T12:00:00+08:00')
+    expect({ listed: r.blocks.map((b) => b.name), open: [r.blocks.filter((b) => b.dsPending).length, r.blocks.filter((b) => b.nsPending).length] }).toEqual({ listed: ['Foxtrot'], open: [0, 1] })
   })
 
   it('a closed store with an open IDOF adds nothing after its last served day, is dropped when idle, and is named', async () => {

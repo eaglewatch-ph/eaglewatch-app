@@ -10,7 +10,7 @@ import { createClient } from '@/lib/supabase/server'
 import { loadManhourDeviationData } from '@/app/dashboard/reports/securityassistant/_shared/manhour-deviation-loader'
 import { ManhourDeviationPdf } from '@/lib/dashboard/export/pdf/ManhourDeviationPdf'
 import { pdfErrorResponse } from '@/lib/pdf/error-response'
-import { effectiveAuthHrs } from '@/lib/deviations/home-summary'
+import { effectiveAuthHrs, pendingShiftNotice } from '@/lib/deviations/home-summary'
 import { formatDatePHT, todayPHT } from '@/lib/datetime/pht'
 
 export const runtime = 'nodejs'
@@ -85,12 +85,18 @@ async function handleGET(req: Request) {
       ? `${result.periodStart} – ${result.periodEnd}`
       : undefined
 
+  const pendingNotice = pendingShiftNotice(result.blocks)
+  const countedThroughNote =
+    result.countedThrough && (result.countedThrough !== result.periodEnd || pendingNotice)
+      ? formatDatePHT(result.countedThrough) + (pendingNotice ? `. ${pendingNotice}` : '')
+      : undefined
+
   const buffer = await renderToBuffer(
     <ManhourDeviationPdf
       rows={rows}
       generatedAt={generatedAt}
       periodNote={periodNote}
-      countedThroughNote={result.countedThrough && result.countedThrough !== result.periodEnd ? formatDatePHT(result.countedThrough) : undefined}
+      countedThroughNote={countedThroughNote}
       nothingCounted={result.countedThrough === null}
     />
   )

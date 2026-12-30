@@ -15,8 +15,8 @@ type TabKey = 'pending' | 'active'
  *  - "Pending access" (default landing) — Unlinked + Pending profile. Accounts
  *    that signed up but aren't linked to an employee, so they have no working
  *    access. This is where the admin's triage work lives, hence it's first.
- *  - "Active accounts" — Admin + Linked + Multiple logins. People who can sign
- *    in and use Eaglewatch.
+ *  - "Active accounts" — Admin + Linked + Multiple logins (a login turned off
+ *    can't sign in; returned people in that state are listed first).
  *
  * Both panels stay mounted (the inactive one is `hidden`) so the global user
  * search can deep-link to a section in either tab: a hash change switches to
@@ -139,9 +139,14 @@ export default function UsersTabs({
       </div>
 
       {/* Both panels stay mounted; the inactive one is hidden so cross-tab
-          search deep-links still resolve their target element. */}
-      <div hidden={tab !== 'pending'}>{pendingPanel}</div>
-      <div hidden={tab !== 'active'}>{activePanel}</div>
+          search deep-links still resolve their target element. The scroll margin
+          belongs to the sticky toolbar above, so it is set here for every section:
+          phone = shell bar (48px) + toolbar with a wrapped caption (~160px),
+          desktop = the toolbar alone (~114px). */}
+      <div className="[&_section[id]]:scroll-mt-56 md:[&_section[id]]:scroll-mt-32">
+        <div hidden={tab !== 'pending'}>{pendingPanel}</div>
+        <div hidden={tab !== 'active'}>{activePanel}</div>
+      </div>
     </>
   )
 }

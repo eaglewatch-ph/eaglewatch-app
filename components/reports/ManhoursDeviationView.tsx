@@ -15,7 +15,7 @@ import { WIDE_PAGE } from '@/lib/ui/page-width'
 import { useDisplayPrefs } from '@/components/settings/DisplayPrefsProvider'
 import { densityPadY } from '@/lib/ui/density'
 import { TAP_MD, TAP_SELECT_MD, TAP_ROW_MD } from '@/lib/ui/tap-target'
-import { hasAuthorization } from '@/lib/deviations/home-summary'
+import { hasAuthorization, pendingShiftNotice } from '@/lib/deviations/home-summary'
 import type { ShiftGap } from '@/lib/deviations/shift-hours'
 
 
@@ -35,6 +35,9 @@ export type DetDevBlock = {
   // that haven't been upgraded — falls back to 0 (no temp adjustment).
   dsTempHrs?: number
   nsTempHrs?: number
+  /** A day / night shift of a counted day has not finished, so it is not counted yet. */
+  dsPending?: boolean
+  nsPending?: boolean
   /** Per-shift breakdown of the deviation (missing / short / extra hours); missing = zeros. */
   dsGap?: ShiftGap
   nsGap?: ShiftGap
@@ -247,6 +250,13 @@ export default function ManhoursDeviationView({
     s + (showDS ? (b.dsTempHrs ?? 0) : 0) + (showNS ? (b.nsTempHrs ?? 0) : 0), 0)
   const totalDev    = totalActual - (totalAuth + totalTemp)
   const totalGap    = shownGap(withAuth, showDS, showNS)
+  // Both follow the name search and the shift filter, like the tables.
+  const pendingNotice = pendingShiftNotice([...withAuth, ...noAuth], showDS, showNS)
+  // With a shift still left out, a store listed as without authorization may only be waiting for it.
+  const waiting = noAuth.filter((b) => (showDS && b.dsPending) || (showNS && b.nsPending)).length
+  const noAuthReason = waiting === 0 ? 'no IDOF authorization for this period'
+    : waiting === noAuth.length ? 'no authorized hours counted yet'
+    : `no authorized hours counted yet; ${waiting} of them still ${waiting === 1 ? 'has' : 'have'} a shift not counted yet`
 
   function applyFilters(overrides: Record<string, string>) {
     startTransition(() => {
@@ -271,6 +281,7 @@ export default function ManhoursDeviationView({
             Counted through <PhtDate ymd={countedThrough} />: later shifts are not finished yet.
           </p>
         )}
+        {pendingNotice && <p className="text-sm text-muted-foreground">{pendingNotice}</p>}
       </div>
 
       {/* Top progress bar */}
@@ -444,7 +455,7 @@ export default function ManhoursDeviationView({
                       </span>
                     </h2>
                     <p className="text-xs text-gray-500 mt-0.5 ml-5">
-                      {noAuth.length} detachment{noAuth.length === 1 ? '' : 's'} with no IDOF authorization for this period.
+                      {noAuth.length} detachment{noAuth.length === 1 ? '' : 's'} with {noAuthReason}.
                     </p>
                   </div>
                   <span className="shrink-0 text-xs font-medium text-amber-700">
@@ -455,7 +466,7 @@ export default function ManhoursDeviationView({
                   <DeviationTable
                     embedded
                     title="Detachments without authorized manhours"
-                    subtitle={`${noAuth.length} detachment${noAuth.length === 1 ? '' : 's'} with no IDOF authorization for this period — actual hours shown for reference.`}
+                    subtitle={`${noAuth.length} detachment${noAuth.length === 1 ? '' : 's'} with ${noAuthReason} — actual hours shown for reference.`}
                     blocks={noAuth}
                     showDS={showDS}
                     showNS={showNS}

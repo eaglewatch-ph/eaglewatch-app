@@ -4,7 +4,7 @@ import { guardLabel, isOwnSubmission, MAX_DAYS_PER_WRITE } from '@/components/se
 import { diffDaysPHT, phtDateOf } from '@/lib/datetime/pht'
 import { APPROVAL_CLIENTS } from '@/lib/seven-day/approvals'
 import { reasonsOf, waitingSinceOf, type CaseStatus, type OverviewCase } from '@/lib/seven-day/overview'
-import { REASON_PRESET_LABELS } from '@/lib/seven-day/presets'
+import { reasonWords } from '@/lib/seven-day/presets'
 import type { SummaryRef } from '@/lib/seven-day/summary'
 import { SEVEN_DAY_MAX_BULK_CASES, type SevenDayClientKind, type SevenDayDay, type SevenDayGroup } from '@/lib/seven-day/types'
 
@@ -108,7 +108,7 @@ export function reasonLines(days: readonly SevenDayDay[]): ReasonLine[] {
     if (!s) continue
     const hit = found.get(s.id)
     if (hit) hit.numbers.push(d.day_number)
-    else found.set(s.id, { text: `${REASON_PRESET_LABELS[s.reason_preset]} — ${s.reason_text}`, numbers: [d.day_number] })
+    else found.set(s.id, { text: reasonWords(s.reason_preset, s.reason_text), numbers: [d.day_number] })
   }
   return [...found].map(([id, r]) => ({ id, text: r.text, dayLabel: `${r.numbers.length === 1 ? 'day' : 'days'} ${r.numbers.join(', ')}` }))
 }

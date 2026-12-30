@@ -2,6 +2,7 @@ import React from 'react'
 import { describe, it, expect, afterEach } from 'vitest'
 import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 import ManpowerMatrix, { type ManpowerMatrixData } from '../ManpowerMatrix'
+import ManpowerSummaryStrip from '../ManpowerSummaryStrip'
 
 afterEach(cleanup)
 
@@ -83,5 +84,20 @@ describe('ManpowerMatrix pooled states', () => {
     // Section I starts collapsed; its band holds the per-shift today figures.
     fireEvent.click(screen.getByText(/I\. Required Regular/))
     expect(screen.getByText(/Today.s DS 14 \+ NS 0 = 14/)).toBeInTheDocument()
+  })
+})
+
+describe('ManpowerSummaryStrip', () => {
+  // Failure caught: a sub-only scope reading a lacking / reliever / day-off figure in the always-visible
+  // strip, when its staffing verdict belongs to the main detachment's roster.
+  it('shows no verdict for a sub-only scope', () => {
+    render(<ManpowerSummaryStrip
+      matrix={matrix({ verdictHidden: true, pooledNotes: [{ subName: 'Sub Det', mainName: 'Main Det' }], lackingOrDayoff: -2, lackingOrDayoffLabel: 'LACKING' })}
+      detachmentId="S" reportDate="2026-06-08"
+    />)
+    expect(screen.getByText('Pooled with Main Det — no verdict here')).toBeInTheDocument()
+    expect(screen.getByText('Required')).toBeInTheDocument()
+    expect(screen.getByText('On duty')).toBeInTheDocument()
+    expect(screen.queryByText(/Lacking \/ With day-off|Relievers|Days between day-offs|LACKING|EXCESS/)).toBeNull()
   })
 })

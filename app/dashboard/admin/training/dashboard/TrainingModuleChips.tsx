@@ -2,7 +2,7 @@
 // app/dashboard/admin/training/dashboard/TrainingModuleChips.tsx
 //
 // Per-module pending-count chip row for the HR Training Dashboard. Rendered in
-// the shell's `preSectionsSlot` (between the metric strip and the sections).
+// the list, between the result line and the sections.
 //
 // Clicking a chip sets `?module=<id>`; clicking the active chip clears it. The
 // filter is applied CLIENT-SIDE by TrainingDashboardClient (the full row set is
@@ -62,6 +62,8 @@ type Props = {
     /** Guards currently matching the filters — unique count, for the label. */
     guardCount: number
     run: () => Promise<{ ok: true; data: BulkNudgeResult } | { ok: false; error: string }>
+    /** Names the pick the run covers, see BulkNudgeButton. */
+    scopeKey?: string
   }
 }
 
@@ -100,11 +102,11 @@ export default function TrainingModuleChips({
 
   return (
     <div
-      className="rounded-lg border border-gray-200 bg-white p-3"
+      className="rounded-lg border bg-card p-3"
       aria-busy={busy ? true : undefined}
     >
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
           {trackChips ? 'Pending by track & module' : 'Pending by module'}
         </h2>
         {anyFilter && (
@@ -113,13 +115,13 @@ export default function TrainingModuleChips({
                 module beats track when both are active (the parent computes the
                 covered guard set from the SAME filtered rows the table shows). */}
             {bulkNudge && bulkNudge.guardCount > 0 && (
-              <BulkNudgeButton guardCount={bulkNudge.guardCount} run={bulkNudge.run} />
+              <BulkNudgeButton guardCount={bulkNudge.guardCount} run={bulkNudge.run} scopeKey={bulkNudge.scopeKey} />
             )}
             {activeModuleId && (
               <button
                 type="button"
                 onClick={() => onToggle(null)}
-                className={cn('text-xs font-medium text-blue-600 hover:underline', TAP_MD)}
+                className={cn('text-xs font-medium text-link hover:underline', TAP_MD)}
               >
                 Clear module filter
               </button>
@@ -128,7 +130,7 @@ export default function TrainingModuleChips({
               <button
                 type="button"
                 onClick={() => onTrackToggle(null)}
-                className={cn('text-xs font-medium text-blue-600 hover:underline', TAP_MD)}
+                className={cn('text-xs font-medium text-link hover:underline', TAP_MD)}
               >
                 Clear track filter
               </button>
@@ -138,8 +140,8 @@ export default function TrainingModuleChips({
       </div>
       <div className={`space-y-2 ${busy ? 'opacity-60' : ''}`}>
         {trackChips && (
-          <div className="flex flex-wrap items-center gap-1.5 border-b border-gray-100 pb-2">
-            <span className="mr-1 text-xs font-medium text-gray-400">Tracks</span>
+          <div className="flex flex-wrap items-center gap-1.5 border-b pb-2">
+            <span className="mr-1 text-xs font-medium text-muted-foreground">Tracks</span>
             {trackChips.map((t) => {
               const st = trackStats?.[t.id]
               const active = activeTrackId === t.id
@@ -161,10 +163,10 @@ export default function TrainingModuleChips({
                   }
                   className={cn(
                     active
-                      ? 'inline-flex min-h-[32px] items-center gap-1.5 rounded-full border border-indigo-600 bg-indigo-600 px-3 py-1 text-xs font-medium text-white'
+                      ? 'inline-flex min-h-[32px] items-center gap-1.5 rounded-full border border-primary bg-primary px-3 py-1 text-xs font-medium text-primary-foreground'
                       : empty
-                        ? 'inline-flex min-h-[32px] items-center gap-1.5 rounded-full border border-gray-200 bg-gray-50 px-3 py-1 text-xs font-medium text-gray-400'
-                        : 'inline-flex min-h-[32px] items-center gap-1.5 rounded-full border border-gray-300 bg-white px-3 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50',
+                        ? 'inline-flex min-h-[32px] items-center gap-1.5 rounded-full border bg-muted px-3 py-1 text-xs font-medium text-muted-foreground'
+                        : 'inline-flex min-h-[32px] items-center gap-1.5 rounded-full border border-input bg-card px-3 py-1 text-xs font-medium text-foreground hover:bg-accent',
                     TAP_MD,
                     'md:min-h-[32px]'
                   )}
@@ -177,13 +179,13 @@ export default function TrainingModuleChips({
                           active
                             ? 'rounded-full bg-white/20 px-1.5 tabular-nums'
                             : st.pending === 0
-                              ? 'rounded-full bg-gray-100 px-1.5 tabular-nums text-gray-400'
-                              : 'rounded-full bg-amber-100 px-1.5 tabular-nums text-amber-800'
+                              ? 'rounded-full bg-muted px-1.5 tabular-nums text-muted-foreground'
+                              : 'rounded-full bg-warning-bg px-1.5 tabular-nums text-warning-fg'
                         }
                       >
                         {st.pending}
                       </span>
-                      <span className={active ? 'tabular-nums text-white/80' : 'tabular-nums text-gray-400'}>
+                      <span className={active ? 'tabular-nums text-primary-foreground' : 'tabular-nums text-muted-foreground'}>
                         {st.pct}%
                       </span>
                       <span className="sr-only">
@@ -206,12 +208,12 @@ export default function TrainingModuleChips({
                   type="button"
                   onClick={() => onTrackToggle(activeTrackId === g.curriculumId ? null : g.curriculumId)}
                   title={`Show only guards on the ${g.curriculumName} track`}
-                  className={cn('mr-1 text-xs font-medium text-gray-400 hover:text-indigo-600 hover:underline', TAP_MD)}
+                  className={cn('mr-1 text-xs font-medium text-muted-foreground hover:text-link hover:underline', TAP_MD)}
                 >
                   {g.curriculumName}
                 </button>
               ) : (
-                <span className="mr-1 text-xs font-medium text-gray-400">{g.curriculumName}</span>
+                <span className="mr-1 text-xs font-medium text-muted-foreground">{g.curriculumName}</span>
               )
             )}
             {g.modules.map((m) => {
@@ -237,10 +239,10 @@ export default function TrainingModuleChips({
                   }
                   className={cn(
                     active
-                      ? 'inline-flex min-h-[32px] items-center gap-1.5 rounded-full border border-indigo-600 bg-indigo-600 px-3 py-1 text-xs font-medium text-white'
+                      ? 'inline-flex min-h-[32px] items-center gap-1.5 rounded-full border border-primary bg-primary px-3 py-1 text-xs font-medium text-primary-foreground'
                       : empty
-                        ? 'inline-flex min-h-[32px] items-center gap-1.5 rounded-full border border-gray-200 bg-gray-50 px-3 py-1 text-xs font-medium text-gray-400'
-                        : 'inline-flex min-h-[32px] items-center gap-1.5 rounded-full border border-gray-300 bg-white px-3 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50',
+                        ? 'inline-flex min-h-[32px] items-center gap-1.5 rounded-full border bg-muted px-3 py-1 text-xs font-medium text-muted-foreground'
+                        : 'inline-flex min-h-[32px] items-center gap-1.5 rounded-full border border-input bg-card px-3 py-1 text-xs font-medium text-foreground hover:bg-accent',
                     TAP_MD,
                     'md:min-h-[32px]'
                   )}
@@ -251,8 +253,8 @@ export default function TrainingModuleChips({
                       active
                         ? 'rounded-full bg-white/20 px-1.5 tabular-nums'
                         : empty
-                          ? 'rounded-full bg-gray-100 px-1.5 tabular-nums text-gray-400'
-                          : 'rounded-full bg-amber-100 px-1.5 tabular-nums text-amber-800'
+                          ? 'rounded-full bg-muted px-1.5 tabular-nums text-muted-foreground'
+                          : 'rounded-full bg-warning-bg px-1.5 tabular-nums text-warning-fg'
                     }
                   >
                     {pending}

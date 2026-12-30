@@ -39,6 +39,38 @@ describe('definePgCron', () => {
   })
 })
 
+/** Longest gap, in hours, between two runs of a UTC cron expression (the forms the registry uses), over two years of days. */
+function longestGapHours(schedule: string): number {
+  const field = (expr: string, min: number, max: number): number[] => {
+    const out = new Set<number>()
+    for (const part of expr.split(',')) {
+      const [range, step = '1'] = part.split('/')
+      const [from, to = from] = range === '*' ? [min, max] : range.split('-').map(Number)
+      for (let v = Number(from); v <= Number(to); v += Number(step)) out.add(v)
+    }
+    return [...out].sort((a, b) => a - b)
+  }
+  const [minute, hour, dom, month, dow] = schedule.trim().split(/\s+/)
+  const times = field(hour, 0, 23).flatMap((h) => field(minute, 0, 59).map((m) => h * 60 + m))
+  const [doms, months, dows] = [field(dom, 1, 31), field(month, 1, 12), field(dow, 0, 7).map((d) => d % 7)]
+  let last: number | null = null
+  let longest = 0
+  for (let i = 0; i < 731; i++) {
+    const day = new Date(Date.UTC(2027, 0, 1 + i))
+    const inDom = doms.includes(day.getUTCDate())
+    const inDow = dows.includes(day.getUTCDay())
+    // cron rule: when both day fields are restricted, either one is enough
+    const runs = dom !== '*' && dow !== '*' ? inDom || inDow : inDom && inDow
+    if (!runs || !months.includes(day.getUTCMonth() + 1)) continue
+    for (const t of times) {
+      const at = i * 1440 + t
+      if (last !== null) longest = Math.max(longest, at - last)
+      last = at
+    }
+  }
+  return longest / 60
+}
+
 describe('MONITORED_CRONS', () => {
   it('has unique cron keys', () => {
     const keys = MONITORED_CRONS.map((c) => c.key)
@@ -156,6 +188,13 @@ describe('MONITORED_CRONS', () => {
     expect(byKey.get('guard-request-access-log-retention')?.defaultStaleHours).toBe(192)
     expect(byKey.get('cron-run-details-retention')?.defaultStaleHours).toBe(192)
     expect(byKey.get('website-leads-digest')?.defaultStaleHours).toBe(108)
+  })
+  // Catches a job reported "stale" between two normal runs (the monthly jobs had the daily 30h limit).
+  it('every stale limit is longer than the longest gap between two scheduled runs', () => {
+    const tooShort = MONITORED_CRONS
+      .filter((c) => !(c.defaultStaleHours > longestGapHours(c.schedule)))
+      .map((c) => `${c.key}: ${c.defaultStaleHours}h <= ${longestGapHours(c.schedule)}h (${c.schedule})`)
+    expect(tooShort).toEqual([])
   })
   it('every monitored cron carries snooze + last-fired keys in its namespace', () => {
     for (const c of MONITORED_CRONS) {

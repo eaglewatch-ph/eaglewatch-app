@@ -4,6 +4,7 @@ import { requireAdminSection } from '@/lib/admin-rbac/require'
 import { canEditSection } from '@/lib/admin-rbac/access'
 import { createAdminClient } from '@/lib/supabase/admin'
 import Doc201ImportClient from './Doc201ImportClient'
+import OriginalsImportCard from '@/components/doc201/OriginalsImportCard'
 import { getRequestNow } from '@/lib/datetime/request-now'
 import { loadUnfinishedDoc201Imports, unfinishedAgeLabel } from './unfinished'
 
@@ -29,8 +30,9 @@ export default async function Doc201ImportPage() {
   const unfinished = loaded.map((it) => ({ ...it, ageLabel: unfinishedAgeLabel(it.startedAt, nowMs) }))
 
   return (
-    <div className="mx-auto max-w-4xl p-4 sm:p-6">
+    <div className="mx-auto max-w-4xl space-y-6 p-4 sm:p-6 md:space-y-8">
       <Doc201ImportClient unfinished={unfinished} />
+      <OriginalsImportCard />
     </div>
   )
 }

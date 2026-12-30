@@ -77,6 +77,16 @@ describe('decorateDarBlocks', () => {
     expect(darConflictCount).toBe(1)
   })
 
+  it('a capped DAR cell is compared by its time on duty, so matching evidence is no conflict', () => {
+    const out = '2026-06-02T13:00:00Z'
+    const { blocks, darConflictCount } = run({
+      entriesByDet: entries(row({ time_out: out, hours_worked: 13, hours_rendered: 12 })),
+      darCtx: ctx({ sessionsByDet: new Map([['d1', [session({ endAt: out, hours: 13 })]]]) }),
+    })
+    expect(blocks[0].guards[0].days['2026-06-02']!.darConflict).toBeNull()
+    expect(darConflictCount).toBe(0)
+  })
+
   it('agreeing cells carry no conflict and count 0', () => {
     const { blocks, darConflictCount } = run()
     expect(blocks[0].guards[0].days['2026-06-02']!.darConflict).toBeNull()

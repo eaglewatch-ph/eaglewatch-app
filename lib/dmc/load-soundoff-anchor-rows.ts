@@ -9,6 +9,7 @@
 // see a Start filed at another site and a night End would be dated to its own day instead of the shift's day. This read
 // therefore uses the service-role client (createAdminClient; server-only, never imported from a client component).
 // The guard ids come from the page's already RLS-scoped displayed sound-offs, so the read widens SITES, never guards.
+// The supervisors' DMC also reads its admitted sites' rostered guards, to keep a date with a sound-off from reading "Off".
 // The rows come back to the calling server page ONLY to be fed to groupSoundoffsByGuardDate, which resolves work dates
 // and places the DISPLAYED rows alone in cells: no out-of-scope row is rendered, placed in a cell, or sent to the
 // client — only the computed date reaches the grid. `detachment_id` is deliberately not selected: the work-date rule

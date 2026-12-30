@@ -450,7 +450,7 @@ function UploadView({
             {DOC201_SOURCE_LABELS.tracker_sheet}
           </label>
           <p id="doc201-tracker-hint" className="pl-6 text-xs text-muted-foreground">
-            Its dates will be protected from old-system files.
+            Its dates will be protected from old-system files. The file must use the same column layout as the 201 list.
           </p>
         </fieldset>
         <label className="block text-sm font-medium text-gray-700">

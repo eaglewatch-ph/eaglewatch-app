@@ -39,7 +39,7 @@ export default function TrackerDatesKeptTable({
       </h2>
       <p className="text-xs text-muted-foreground">
         {onToggle
-          ? "HR's old system disagrees with dates corrected from HR's tracker sheet. The app's date is kept unless you tick “Use the file's date”."
+          ? "HR's old system disagrees with dates corrected from HR's tracker sheet. The app's date is kept unless you tick a row to use the file's date."
           : "HR's old system disagreed with dates corrected from HR's tracker sheet. The app's date was kept."}
       </p>
       {rows.length < count && (
@@ -63,11 +63,12 @@ export default function TrackerDatesKeptTable({
               <table className="min-w-full text-sm">
                 <thead className="bg-amber-100/60 text-xs uppercase text-amber-900">
                   <tr>
+                    {/* First, so it is on screen on a phone without scrolling sideways. */}
+                    {onToggle && <th className="px-2 py-2 text-left font-medium sm:px-3">Use file</th>}
                     <th className="px-2 py-2 text-left font-medium sm:px-3">Guard</th>
                     <th className="px-2 py-2 text-left font-medium sm:px-3">Document</th>
                     <th className="px-2 py-2 text-left font-medium sm:px-3">App date (kept)</th>
                     <th className="px-2 py-2 text-left font-medium sm:px-3">File date</th>
-                    {onToggle && <th className="px-2 py-2 text-left font-medium sm:px-3">Use the file&apos;s date</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-amber-100">
@@ -76,10 +77,6 @@ export default function TrackerDatesKeptTable({
                     const guard = `${r.guardName}${r.guardCode ? ` (${r.guardCode})` : ''}`
                     return (
                       <tr key={key}>
-                        <td className="px-2 py-1.5 text-foreground sm:px-3">{guard}</td>
-                        <td className="px-2 py-1.5 text-muted-foreground sm:px-3">{r.docLabel}</td>
-                        <td className="whitespace-nowrap px-2 py-1.5 text-emerald-700 sm:px-3">{r.existing}</td>
-                        <td className="whitespace-nowrap px-2 py-1.5 text-amber-800 sm:px-3">{r.incoming}</td>
                         {onToggle && (
                           <td className="px-2 py-1.5 sm:px-3">
                             <label className={cn(TAP_ICON_MD, 'inline-flex cursor-pointer items-center justify-center')}>
@@ -94,6 +91,10 @@ export default function TrackerDatesKeptTable({
                             </label>
                           </td>
                         )}
+                        <td className="px-2 py-1.5 text-foreground sm:px-3">{guard}</td>
+                        <td className="px-2 py-1.5 text-muted-foreground sm:px-3">{r.docLabel}</td>
+                        <td className="whitespace-nowrap px-2 py-1.5 text-emerald-700 sm:px-3">{r.existing}</td>
+                        <td className="whitespace-nowrap px-2 py-1.5 text-amber-800 sm:px-3">{r.incoming}</td>
                       </tr>
                     )
                   })}

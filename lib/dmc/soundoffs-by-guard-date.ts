@@ -8,7 +8,7 @@
 //
 // The rows must include the Start an End closes: load them with `soundoffFetchWindow`, which reaches a day before the
 // period (a first-day End's Start can precede it) and two days after it (an End, filed up to 48 h after a last-day Start,
-// lands that late).
+// lands that late). An End filed later still (a forgotten duty closed days late) comes from `loadLateClosingEnds`.
 // The pages show only some detachments, but a guard's Start / End pairing runs across ALL of their detachments (the SQL
 // rule has no detachment term). So the work date is resolved over `anchorRows` - the guard's sound-offs at every
 // detachment in the window, from `loadSoundoffAnchorRows` - and only the DISPLAYED `rows` are placed in cells. Anchor
@@ -107,7 +107,7 @@ export function groupSoundoffsByGuardDate<T extends DmcSoundoffLike>(
  *  has no End after it, up to the guard's next Start. An End at that Start's own instant (a staff backfill stamped both at
  *  noon) closes it too, unless the work-date rule gives that End to an earlier date's Start. The End and next Start may sit
  *  at any detachment (`anchorRows`). Read both over `soundoffFetchWindow`, so a last-day night shift keeps its
- *  next-morning End. */
+ *  next-morning End; an End filed after that window joins `anchorRows` from `loadLateClosingEnds`. */
 export function countUnfinishedDuties(
   rows: DmcAnchorRow[],
   anchorRows: readonly DmcAnchorRow[],

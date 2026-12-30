@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   geocode: vi.fn(),
   screening: vi.fn(),
   current: { value: null as Record<string, unknown> | null },
+  updateFilters: vi.fn(),
 }))
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
@@ -36,7 +37,15 @@ vi.mock('@/lib/supabase/server', () => ({
       if (table === 'detachments') {
         return {
           select: () => ({ eq: () => ({ single: async () => ({ data: mocks.current.value, error: null }) }) }),
-          update: (payload: unknown) => ({ eq: async () => mocks.update(payload) }),
+          // Chainable like the real builder: the write runs when it is awaited.
+          update: (payload: unknown) => {
+            const write = {
+              eq: (column: string, value: unknown) => { mocks.updateFilters(column, value); return write },
+              select: () => write,
+              then: (done: (r: unknown) => unknown, failed: (e: unknown) => unknown) => Promise.resolve(mocks.update(payload)).then(done, failed),
+            }
+            return write
+          },
           insert: (payload: unknown) => ({ select: () => ({ single: async () => mocks.insert(payload) }) }),
         }
       }
@@ -81,7 +90,7 @@ const lifecycleCall = () => mocks.rpc.mock.calls.filter((c) => c[0] === 'save_de
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.gate.mockResolvedValue({ ok: true })
-  mocks.update.mockResolvedValue({ error: null })
+  mocks.update.mockResolvedValue({ data: [{ id: ID }], error: null })
   mocks.insert.mockResolvedValue({ data: { id: 'new-1' }, error: null })
   mocks.supRows.mockResolvedValue({ data: [], error: null })
   mocks.screening.mockResolvedValue(undefined)
@@ -188,6 +197,25 @@ describe('updateDetachment lifecycle (P5)', () => {
     await updateDetachment(ID, {}, fdOf({ name: 'Alpha 2', initial_status: 'operational' }))
     expect(mocks.update.mock.calls[1][0]).toMatchObject({ iot_required: null, lady_guard_required: null })
     expect(fields()).toEqual(expect.arrayContaining(['iot_required', 'lady_guard_required']))
+  })
+
+  // Failure caught: a save whose pre-update read failed leaving an unticked stored Yes in place and still saying it saved.
+  it('a detachment that cannot be read before the save writes nothing and says so', async () => {
+    mocks.current.value = null
+    const r = await updateDetachment(ID, {}, fdOf({ name: 'Alpha 2', initial_status: 'operational' }))
+    expect(r).toEqual({ error: 'Could not read this detachment, so nothing was saved. Reload and try again.' })
+    expect(mocks.update).not.toHaveBeenCalled()
+    expect(mocks.audit).not.toHaveBeenCalled()
+  })
+
+  // Failure caught: a No saved between the read and this write (a sheet import) replaced by "same as client".
+  it('clearing a stored Yes writes only while it is still Yes, and reports a save that found it changed', async () => {
+    mocks.current.value = row({ iot_required: true })
+    mocks.update.mockResolvedValue({ data: [], error: null })
+    const r = await updateDetachment(ID, {}, fdOf({ name: 'Alpha 2', initial_status: 'operational' }))
+    expect(r).toEqual({ error: 'A requirement on this store was changed since — reload and try again.' })
+    expect(mocks.updateFilters).toHaveBeenCalledWith('iot_required', true)
+    expect(mocks.audit).not.toHaveBeenCalled()
   })
 
   it('terminating without a date asks for one and writes nothing', async () => {

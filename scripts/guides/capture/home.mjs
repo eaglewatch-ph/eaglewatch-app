@@ -1,7 +1,7 @@
 // scripts/guides/capture/home.mjs — the two "Home at a glance" figures, on a phone, signed in as the guide supervisor
 // (all three sites in scope; the cards come from every other section's rows plus world/home.mjs).
 // pii-ok: card titles, not people
-//   home-cards.png       the "At a glance" section: Guard Requests, Today's DAR, Open AWOL, Manpower Deviation (780 px wide clip)
+//   home-cards.png       the "At a glance" section: Guard Requests, Today's DAR, Open AWOL, Manpower Deviation, Addresses to confirm (780 px wide clip)
 //   home-deep-cards.png  the deeper cards the caption names (DEEP_CARDS), in page order; the cards between them are hidden
 //                        for the clip, since the whole grid would be ~5600 px tall
 // The fixed bottom bar and top bar are hidden for the clips: a clip is stitched from the whole page, so a fixed bar would land mid-image.
@@ -29,7 +29,7 @@ export async function capture(h) {
     }
     const card = (title) => page.getByText(title, { exact: true }).first().locator('xpath=ancestor::div[contains(@class,"rounded")][1]')
 
-    // 1 · the four status cards
+    // 1 · the five status cards
     const glance = page.locator('section', { has: page.getByRole('heading', { name: 'At a glance' }) })
     const g = await pageBox(glance)
     await h.shot(page, h.OUT.portal, 'home-cards', { fullPage: true, clip: { x: 0, y: Math.max(0, g.y - 12), width: 390, height: g.h + 24 } })

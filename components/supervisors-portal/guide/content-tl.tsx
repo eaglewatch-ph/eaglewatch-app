@@ -62,7 +62,7 @@ export const TL_SECTIONS: GuideSection[] = [
     body: (
       <>
         <p>
-          Babatiin ka ng Home sa pangalan mo, at sasagutin nito ang apat na
+          Babatiin ka ng Home sa pangalan mo, at sasagutin nito ang limang
           tanong sa isang tingin. Tandaan ang kulay — ganito rin sa buong
           portal: <strong>gray = OK</strong>,{' '}
           <strong>amber = kailangan ng pansin</strong>,{' '}
@@ -73,10 +73,11 @@ export const TL_SECTIONS: GuideSection[] = [
           <li><strong>Today&rsquo;s DAR</strong> — submitted/total ng mga DAR-enrolled sites mo (hal. 4/6). Amber habang may kulang, pula kapag may lampas na sa deadline. &ldquo;—&rdquo; kung wala pang site sa DAR.</li>
           <li><strong>Open AWOL</strong> — mga bukas na AWOL case ng mga guards mo. Pula kapag may laman.</li>
           <li><strong>Manpower Deviation</strong> — mga site na kulang sa authorized hours ngayong period, o &ldquo;OK&rdquo;.</li>
+          <li><strong>Addresses to confirm</strong> — mga address mula sa Accessibility update ng mga guards mo na naghihintay ng check mo. Amber kapag mayroon.</li>
         </ul>
         <Fig src="home-cards.png" narrow
-          alt="Ang apat na status cards"
-          caption="Ang apat na status cards. Bawat isa, diretso sa tab kung saan mo &rsquo;yon aayusin." />
+          alt="Ang limang status cards"
+          caption="Ang limang status cards. Bawat isa, diretso sa tab kung saan mo &rsquo;yon aayusin." />
         <p>
           Sa ibaba, mga mas detalyadong cards: <strong>My Sites</strong> (may
           health dot bawat site — green kumpleto, amber kulang, pula kritikal),{' '}
@@ -112,7 +113,7 @@ export const TL_SECTIONS: GuideSection[] = [
         </p>
         <Fig src="dar-landing.png" narrow
           alt="Daily Reports landing page"
-          caption="Daily Reports: ang + DAR ang report ng araw; ang + Augmentation ang side report para sa guard na ipinampalit o idinagdag." />
+          caption="Daily Reports: ang + DAR ang report ng araw; ang + Augmentation ang side report para sa guard na ipinampalit o idinagdag; ang + Beyond 12 Hours ay para sa guard na lumampas sa 12 oras o sa post na walang tao." />
         <p>
           Buksan ang <strong>+ DAR</strong> para sa site mo. Makikita sa taas
           ang araw, payroll batch at cut-off, at — kung may deadline ang site

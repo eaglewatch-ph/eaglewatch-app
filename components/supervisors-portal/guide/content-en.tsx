@@ -58,7 +58,7 @@ export const EN_SECTIONS: GuideSection[] = [
     body: (
       <>
         <p>
-          Home greets you by name and answers four questions in one look. The
+          Home greets you by name and answers five questions in one look. The
           card colors are a language you&rsquo;ll see all over the portal:{' '}
           <strong>gray = OK</strong>, <strong>amber = needs attention</strong>,{' '}
           <strong>red = urgent or overdue</strong>.
@@ -68,10 +68,11 @@ export const EN_SECTIONS: GuideSection[] = [
           <li><strong>Today&rsquo;s DAR</strong> — submitted/total for your DAR-enrolled sites (e.g. 4/6). Amber while some are unsubmitted, red once any is past its deadline. Shows &ldquo;—&rdquo; if no site is on the DAR yet.</li>
           <li><strong>Open AWOL</strong> — open AWOL cases across your guards. Red when above zero.</li>
           <li><strong>Manpower Deviation</strong> — sites under their authorized hours this period, or &ldquo;OK&rdquo;.</li>
+          <li><strong>Addresses to confirm</strong> — home addresses from your guards&rsquo; Accessibility updates that are waiting for your check. Amber when there are any.</li>
         </ul>
         <Fig src="home-cards.png" narrow
-          alt="The four at-a-glance status cards"
-          caption="The four status cards. Each links straight to the tab where you fix it." />
+          alt="The five at-a-glance status cards"
+          caption="The five status cards. Each links straight to the tab where you fix it." />
         <p>
           Below them, a grid of deeper cards: <strong>My Sites</strong> (a
           health dot per site — green fully covered, amber short, red critical),{' '}
@@ -106,7 +107,7 @@ export const EN_SECTIONS: GuideSection[] = [
         </p>
         <Fig src="dar-landing.png" narrow
           alt="Daily Reports landing page"
-          caption="Daily Reports: + DAR opens today's report; + Augmentation files the side report for a guard pulled in to cover." />
+          caption="Daily Reports: + DAR opens today's report; + Augmentation files the side report for a guard pulled in to cover; + Beyond 12 Hours reports a guard kept past 12 hours or a post left unmanned." />
         <p>
           Open <strong>+ DAR</strong> for your site. The top shows the day, the
           payroll batch and cut-off, and — if your site has one — a{' '}

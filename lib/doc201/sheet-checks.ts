@@ -61,7 +61,7 @@ export interface SheetCheckPlan {
 
 export interface SheetCheckSync {
   rows: { employee_id: string; doc_key: string; reason: SheetCheckReason; sheet_expiry: string | null; sheet_original_date: string | null; app_expiry: string | null }[]
-  /** `app_expiry` is the record's date the plan saw: the sync writes nothing when a line it would close has moved from it. */
+  /** `app_expiry` is the record's date the plan saw: the sync writes nothing when the record of a paper not in `rows` has moved from it. */
   scope: { employee_id: string; doc_key: string; app_expiry: string | null }[]
 }
 

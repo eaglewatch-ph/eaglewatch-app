@@ -231,25 +231,25 @@ export function ManageAreasDrawer(props: {
           </div>
           <fieldset disabled={!canEditMasterLists} className="contents">
           <div className="flex flex-wrap items-center gap-4 bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 mb-5">
-            <span className="inline-flex items-center gap-1.5 text-xs text-slate-700">
+            <span className="inline-flex flex-wrap md:flex-nowrap items-center gap-1.5 text-xs text-slate-700">
               <span className="text-[10px] font-bold rounded px-1.5 py-0.5 bg-sky-100 text-sky-700">DS</span>
               <input type="time" value={dsStart} onChange={e => setDsStart(e.target.value)}
-                className={cn('border border-slate-300 rounded px-1.5 py-0.5 text-base md:text-xs w-[100px]', TAP_MD)} />
+                className={cn('border border-slate-300 rounded px-1.5 py-0.5 text-base md:text-xs w-[126px] md:w-[100px]', TAP_MD)} />
               <span className="text-slate-400">→</span>
               <input type="time" value={dsEnd} onChange={e => setDsEnd(e.target.value)}
-                className={cn('border border-slate-300 rounded px-1.5 py-0.5 text-base md:text-xs w-[100px]', TAP_MD)} />
+                className={cn('border border-slate-300 rounded px-1.5 py-0.5 text-base md:text-xs w-[126px] md:w-[100px]', TAP_MD)} />
               <button type="button" disabled={pending} onClick={() => saveShift('ds', dsStart, dsEnd)}
                 className={cn('text-xs px-2 py-0.5 rounded bg-zinc-800 text-white hover:bg-zinc-700 disabled:opacity-50', TAP_MD)}>
                 Save
               </button>
             </span>
-            <span className="inline-flex items-center gap-1.5 text-xs text-slate-700">
+            <span className="inline-flex flex-wrap md:flex-nowrap items-center gap-1.5 text-xs text-slate-700">
               <span className="text-[10px] font-bold rounded px-1.5 py-0.5 bg-violet-100 text-violet-700">NS</span>
               <input type="time" value={nsStart} onChange={e => setNsStart(e.target.value)}
-                className={cn('border border-slate-300 rounded px-1.5 py-0.5 text-base md:text-xs w-[100px]', TAP_MD)} />
+                className={cn('border border-slate-300 rounded px-1.5 py-0.5 text-base md:text-xs w-[126px] md:w-[100px]', TAP_MD)} />
               <span className="text-slate-400">→</span>
               <input type="time" value={nsEnd} onChange={e => setNsEnd(e.target.value)}
-                className={cn('border border-slate-300 rounded px-1.5 py-0.5 text-base md:text-xs w-[100px]', TAP_MD)} />
+                className={cn('border border-slate-300 rounded px-1.5 py-0.5 text-base md:text-xs w-[126px] md:w-[100px]', TAP_MD)} />
               <button type="button" disabled={pending} onClick={() => saveShift('ns', nsStart, nsEnd)}
                 className={cn('text-xs px-2 py-0.5 rounded bg-zinc-800 text-white hover:bg-zinc-700 disabled:opacity-50', TAP_MD)}>
                 Save

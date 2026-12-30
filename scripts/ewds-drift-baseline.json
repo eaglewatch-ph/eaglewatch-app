@@ -751,7 +751,6 @@
   "app/dashboard/supervisors-portal/page.tsx": 6,
   "app/dashboard/supervisors-portal/roster/ArrivalCell.tsx": 1,
   "app/dashboard/supervisors-portal/roster/CollapsibleSection.tsx": 4,
-  "app/dashboard/supervisors-portal/roster/DetachmentBubblePicker.tsx": 9,
   "app/dashboard/supervisors-portal/roster/Doc201SlotsPopover.tsx": 13,
   "app/dashboard/supervisors-portal/roster/GuardRowActions.tsx": 5,
   "app/dashboard/supervisors-portal/roster/ManpowerMatrix.tsx": 111,

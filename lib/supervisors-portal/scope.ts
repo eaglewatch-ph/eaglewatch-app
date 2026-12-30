@@ -37,12 +37,6 @@ export type RosterScope =
       effectiveIsAdmin: boolean
       /** Officer UUID an admin is previewing as via ?view= (null for legacy 'supervisor' or no preview). */
       viewingAsOfficerId: string | null
-      /** True for a non-admin supervisor with >1 detachment — show the bubble picker. */
-      showBubblePicker: boolean
-      /** Detachments the picker offers (the supervisor's own); empty when hidden. */
-      pickerDetachments: RosterScopeAccess['detachments']
-      /** The picker's current selection: the offered sites in scope (an explicit ?det= can be outside them); empty when hidden. */
-      pickerSelectedIds: string[]
       /** Spec §8: every detachment the VIEWER reaches, not just the page filter — drives poolVisibility (a pool
        *  whose main is outside it reads 'sub-only'). null = admin, not previewing (sees everything). An admin
        *  previewing an officer gets the PREVIEWED user's set, never null. */
@@ -80,7 +74,7 @@ export function resolveRosterScope(
   const viewingAsSupervisor = access.isAdmin && (view === 'supervisor' || !!viewingAsOfficerId)
   const effectiveIsAdmin = access.isAdmin && !viewingAsSupervisor
 
-  // Bubble-picker selection (supervisors with >1 detachment). Comma-separated
+  // The header picker's several-sites selection (supervisors with >1 detachment). Comma-separated
   // detachment IDs; intersected with access.detachmentIds so a tampered URL
   // can't widen scope beyond what the supervisor actually owns.
   const requestedDets = dets
@@ -136,7 +130,7 @@ export function resolveRosterScope(
     combinedMode = scopeIds.length > 1
   } else if (!access.isAdmin && access.isSupervisor && access.detachmentIds.length > 0) {
     // Non-admin supervisor — auto-combined across their assigned detachments,
-    // optionally narrowed by ?dets= bubble-picker selection. Empty/missing
+    // optionally narrowed by the ?dets= several-sites selection. Empty/missing
     // selection falls back to "all" so first-time visitors see the same view
     // they always have.
     scopeIds = ofClient(filteredDets && filteredDets.length > 0 ? filteredDets : access.detachmentIds)
@@ -163,17 +157,6 @@ export function resolveRosterScope(
     return { ok: false, title: 'Pick a detachment or supervisor', body: 'Choose a detachment or supervisor in the header.' }
   }
 
-  // Show the bubble picker only when the supervisor has >1 detachment to
-  // choose from. We pass the raw `access.detachments` for that supervisor
-  // (filtered to ones they own, under the picked client) plus their current selection among those.
-  const showBubblePicker = !access.isAdmin && access.isSupervisor && access.detachmentIds.length > 1
-  const offeredIds = ofClient(access.detachmentIds)
-  const pickerDetachments = showBubblePicker
-    ? access.detachments.filter((d) => offeredIds.includes(d.id))
-    : []
-  // An explicit ?det= can name a site the picked client hides: never start a bubble the picker does not show.
-  const pickerSelectedIds = showBubblePicker ? scopeIds.filter((id) => offeredIds.includes(id)) : []
-
   // Who is looking, for pooled-staffing visibility (spec §8). A real admin and an admin on the generic
   // ?view=supervisor preview see everything; a supervisor sees what they own; an officer preview sees what the
   // officer owns (within the admin's own access). The page filter (?det/?dets/?client) never narrows this.
@@ -195,9 +178,6 @@ export function resolveRosterScope(
     supervisorName,
     effectiveIsAdmin,
     viewingAsOfficerId,
-    showBubblePicker,
-    pickerDetachments,
-    pickerSelectedIds,
     viewerAccessibleIds,
   }
 }

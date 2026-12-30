@@ -83,10 +83,8 @@ describe('resolveRosterScope', () => {
     expect(resolveRosterScope({}, access)).toMatchObject({ ok: false, title: 'Pick a detachment or supervisor' })
   })
 
-  it('bubble picker fields for multi-det supervisor', () => {
-    const r = resolveRosterScope({}, baseAccess)
-    expect(r.ok && r.showBubblePicker).toBe(true)
-    expect(r.ok && r.pickerDetachments.map((d) => d.id)).toEqual(['d1', 'd2'])
+  it('a multi-det supervisor with no pick sees all their sites combined', () => {
+    expect(resolveRosterScope({}, baseAccess)).toMatchObject({ ok: true, scopeIds: ['d1', 'd2'], combinedMode: true })
   })
 })
 
@@ -147,7 +145,7 @@ describe('resolveRosterScope ?client= narrows, never widens', () => {
   })
 })
 
-describe('resolveRosterScope ids and picker', () => {
+describe('resolveRosterScope ids', () => {
   // Failure caught: a repeated site id read by two chunks, listing the same training records twice.
   it('never repeats a site id, and keeps the order', () => {
     const admin = {
@@ -160,26 +158,26 @@ describe('resolveRosterScope ids and picker', () => {
     expect(resolveRosterScope({ dets: 'd2,d2' }, baseAccess)).toMatchObject({ ok: true, scopeIds: ['d2'], combinedMode: false })
   })
 
-  // Failure caught: the Roster's site bubbles offering a site the picked client hides, so ticking it does nothing.
-  it('the bubble picker offers only the picked client’s own sites', () => {
+  // Failure caught: a picked client leaving a supervisor's other clients' sites on the page.
+  it('own sites under a picked client are only that client’s', () => {
     const access = {
       ...baseAccess,
       detachmentIds: ['d1', 'd2', 'd3'],
       detachments: [...baseAccess.detachments, { id: 'd3', name: 'Det 3', status: 'operational', clientId: 'c1', clientName: 'C1' }],
     }
     const r = resolveRosterScope({ client: 'c1' }, access)
-    expect(r.ok && r.pickerDetachments.map((d) => d.id)).toEqual(['d1', 'd3'])
+    expect(r).toMatchObject({ ok: true, scopeIds: ['d1', 'd3'] })
   })
 
-  // Failure caught: ?det= outside the picked client starts a bubble the picker never shows, so ticking one site reads as "all".
-  it('the bubble picker never starts with a site it does not offer', () => {
+  // Failure caught: ?det= of a site outside the picked client showing that client's sites instead of the named one.
+  it('an own ?det= outside the picked client still shows that site', () => {
     const access = {
       ...baseAccess,
       detachmentIds: ['d1', 'd2', 'd3'],
       detachments: [...baseAccess.detachments, { id: 'd3', name: 'Det 3', status: 'operational', clientId: 'c1', clientName: 'C1' }],
     }
     const r = resolveRosterScope({ det: 'd2', client: 'c1' }, access)
-    expect(r).toMatchObject({ ok: true, scopeIds: ['d2'], pickerSelectedIds: [] })
+    expect(r).toMatchObject({ ok: true, scopeIds: ['d2'] })
   })
 })
 

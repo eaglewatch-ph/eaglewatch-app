@@ -13,7 +13,6 @@ import {
 } from './constants'
 import { OnDutySection, OnLeaveSection, OutSection, arrivalNeedsSoundoff, type RosterViewMode } from './RosterSections'
 import CollapsibleSection from './CollapsibleSection'
-import DetachmentBubblePicker from './DetachmentBubblePicker'
 import RosterRealtime from './RosterRealtime'
 import RequestBackToDutyForm from '@/app/dashboard/admin/deployment/guard-movement/forms/RequestBackToDutyForm'
 import { BackToTop } from '@/components/ui/BackToTop'
@@ -56,8 +55,6 @@ type Props = {
   reportDate: string
   combinedMode?: boolean
   combinedDetNames?: string[] | null
-  bubblePickerDetachments?: { id: string; name: string }[]
-  bubblePickerSelected?: string[]
   /**
    * Detachments in the current roster scope (id + name). Passed to the admin
    * "+ New Guard Movement" modal so its detachment picker can resolve the
@@ -190,7 +187,6 @@ export default function RosterTable({
   detachmentId, detachmentName, relieverRatio, guards, counts, onDutyCounts, effectiveIsAdmin, matrix,
   reportDate,
   combinedMode = false, combinedDetNames = null,
-  bubblePickerDetachments = [], bubblePickerSelected = [],
   detachmentOptions = [],
   scopeDetachmentId = null,
   canFileMovements = true,
@@ -445,15 +441,6 @@ export default function RosterTable({
             {scopeDetachmentId && <Print201ReportButton detachmentId={scopeDetachmentId} />}
           </div>
         </div>
-
-        {bubblePickerDetachments.length > 1 && (
-          <DetachmentBubblePicker
-            // Its ticks live in state: a new header pick (other sites offered or selected) remounts it.
-            key={`${bubblePickerDetachments.map((d) => d.id).join()}|${bubblePickerSelected.join()}`}
-            detachments={bubblePickerDetachments}
-            selectedIds={bubblePickerSelected}
-          />
-        )}
 
         <ManpowerSummaryStrip matrix={matrix} detachmentId={detachmentId} reportDate={reportDate} combinedMode={combinedMode} />
 

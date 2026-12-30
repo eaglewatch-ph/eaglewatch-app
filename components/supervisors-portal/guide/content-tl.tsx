@@ -48,7 +48,7 @@ export const TL_SECTIONS: GuideSection[] = [
           caption="Ang detachment picker. Pagpili mo, diretso nang lilipat at dala-dala sa lahat ng tabs." />
         <ul className="list-inside list-disc space-y-1 pl-2">
           <li><strong>Isa lang ang site mo?</strong> Automatic nang naka-set lahat doon — pati ang Home cards, bukas agad sa site mo, at solo agad bubukas ang DAR.</li>
-          <li><strong>Maraming sites?</strong> Sa Roster at Movements may <strong>Filter by detachment</strong> na bubbles — i-tap on/off ang mga site, tapos <strong>Confirm</strong>. May <strong>Select all</strong> / <strong>Clear all</strong> din.</li>
+          <li><strong>Maraming sites?</strong> Gumagana sa lahat ng tabs ang <strong>Detachment</strong> picker — i-tap ang pangalan para iyon lang ang makita, o i-check ang mga gusto mo, tapos <strong>Show … sites</strong>. <strong>All my sites</strong> para ibalik lahat.</li>
           <li><strong>Mga admin:</strong> pwedeng makita ang eksaktong view ng isang supervisor: piliin siya sa <strong>Supervisor</strong>, tapos i-on ang <strong>See it as they do</strong> — ang maliit na &ldquo;(preview) view&rdquo; sa ilalim ng title ang tanging palatandaan na naka-preview ka.</li>
         </ul>
       </>

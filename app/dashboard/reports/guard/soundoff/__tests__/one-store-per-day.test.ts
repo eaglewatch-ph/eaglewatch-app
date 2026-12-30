@@ -176,8 +176,8 @@ describe('createGuardSoundoffAsSA — one store per day', () => {
     fake = fakeSupabase({
       tables: {
         detachments: { select: [ACTIVE, NAMES] },
-        // an End first reads the window + the two rows before it to pick its time
-        guard_soundoffs: { select: [...(type === 'end' ? loader(window).slice(0, 3) : []), ...loader(window)] as never, insert: { data: { id: 'n1' } } },
+        // an End first reads the window, the two rows before it and the first rows after it to pick its time
+        guard_soundoffs: { select: [...(type === 'end' ? [...loader(window).slice(0, 3), { data: [] }] : []), ...loader(window)] as never, insert: { data: { id: 'n1' } } },
         // the caller's own-record read (#170: asked of an admin too) is an .or(user_id / linked_user_ids) filter: the caller owns no record here; the name lookup is the other read
         employees: { select: (filters) => (filters.some((f) => f[0] === 'or') ? { data: [], error: null } : { data: [{ id: 'g1', full_name: 'Juan Dela Cruz' }] }) },
       },

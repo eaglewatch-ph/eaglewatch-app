@@ -23,7 +23,7 @@ import { addDaysPHT, phtDateOf, phtDayBoundsUtc, isNoonPhtAnchor, formatPhtTimeI
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import {
   anyAnchoredOn, resolveAnchor, editCellsToLock, lockStateForOperation, loadGuardStartEndRows, anchorFromSnapshot, simulateRows,
-  backfillEndStamp,
+  backfillEndStamp, NEIGHBOURHOOD_DAYS, type StartEndRow,
 } from '@/lib/soundoff/edit-lock'
 import { classifyDivergence } from '@/lib/soundoff/prescribed'
 import { parseEndReportForm } from '@/lib/soundoff/end-report-form'
@@ -1670,7 +1670,21 @@ export async function createGuardSoundoffAsSA(input: {
     const rows = await loadGuardStartEndRows(createAdminClient(), input.guardId, `${addDaysPHT(input.workDate, 1)}T12:00:00+08:00`)
     // Fail CLOSED: an unreadable window must not fall back to noon.
     if (!rows) return { error: SOUNDOFF_BUSY_RETRY }
-    submittedAt = backfillEndStamp(rows, input.workDate, input.hoursRendered as number)
+    // A forgotten Start may have been closed days later, past that window: also read the first rows after it (two, so a
+    // Start and an End at one instant are both seen), or a second End would be moved onto a closed Start.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { data: later, error: laterError } = await (createAdminClient() as any)
+      .from('guard_soundoffs')
+      .select('id, type, submitted_at, detachment_id')
+      .eq('guard_id', input.guardId)
+      .in('type', ['start', 'end'])
+      .is('deleted_at', null)
+      .gt('submitted_at', `${addDaysPHT(input.workDate, 1 + NEIGHBOURHOOD_DAYS)}T12:00:00+08:00`)
+      .order('submitted_at', { ascending: true })
+      .order('id', { ascending: true })
+      .limit(2)
+    if (laterError || !Array.isArray(later)) return { error: SOUNDOFF_BUSY_RETRY }
+    submittedAt = backfillEndStamp([...rows, ...(later as StartEndRow[])], input.workDate, input.hoursRendered as number)
   }
 
   // Fail CLOSED: an unreadable lock is "try again", never "open". The same lock model

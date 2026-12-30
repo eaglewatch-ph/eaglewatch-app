@@ -50,7 +50,7 @@ const DAY_US = DAY_MS * 1000
 // How far back a delete's neighbours look for the Start they close, and how far
 // the neighbourhood reaches either side of the deleted row.
 export const LOOKBACK_DAYS = 31
-const NEIGHBOURHOOD_DAYS = 2
+export const NEIGHBOURHOOD_DAYS = 2
 
 const parseMs = (iso: string): number | null => {
   const ms = Date.parse(iso)

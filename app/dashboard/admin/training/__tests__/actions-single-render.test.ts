@@ -1,9 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { requireAdminSectionEdit, requireSectionEdit } from '@/lib/admin-rbac/require'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { logAuditEvent } from '@/lib/audit-log'
 import { reopenModule } from '@/lib/training/reopen'
 import { analyzeFile } from '@/__tests__/helpers/action-calls'
+import type { CadenceExpected } from '@/lib/training/cadence-write'
 
 // Admin Training writes must not revalidatePath: every caller router.refresh()es
 // on every path where the write may have landed (ModuleEditor, CurriculumAssignmentPanel,
@@ -42,6 +43,8 @@ const h = vi.hoisted(() => ({
   lessonFilters: [] as unknown[][],
   inserts: [] as Record<string, unknown>[],
   cadenceRows: [] as Record<string, unknown>[],
+  // The other tables a refresher clear reads, by name; training_cadence_overrides is read from cadenceRows.
+  cadenceReads: {} as Record<string, unknown[]>,
   lessonUpdateResult: { data: { id: 'l-1' }, error: null } as { data: { id: string } | null; error: { message: string; code?: string } | null },
 }))
 vi.mock('next/cache', () => ({ revalidatePath: h.revalidatePath }))
@@ -58,8 +61,14 @@ vi.mock('@/lib/supabase/server', () => ({
 }))
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: vi.fn(() => ({
-    from: () => ({
-      select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { value: 'soft' } }), order: () => ({ limit: () => ({ maybeSingle: async () => ({ data: null }) }) }) }) }),
+    from: (table: string) => ({
+      select: () => {
+        const rows = table === 'training_cadence_overrides' ? h.cadenceRows : h.cadenceReads[table]
+        if (!rows) return { eq: () => ({ maybeSingle: async () => ({ data: { value: 'soft' } }), order: () => ({ limit: () => ({ maybeSingle: async () => ({ data: null }) }) }) }) }
+        const q: any = { eq: () => q, is: () => q, not: () => q, in: () => q, order: () => q,
+          range: async () => ({ data: rows, error: null }), maybeSingle: async () => ({ data: rows[0] ?? null, error: null }) }
+        return q
+      },
       upsert: async () => ({ error: null }),
       update: (patch: unknown) => {
         h.lessonUpdates.push(patch)
@@ -220,14 +229,30 @@ describe('clearing a refresher setting that may have changed since its preview',
     id: 'o-1', curriculum_id: 'c-1', detachment_id: null, client_id: 'cl-1',
     mode: 'interval', refresher_interval_value: 6, refresher_interval_unit: 'months',
   }
-  const previewed = { mode: 'interval' as const, value: 6, unit: 'months' as const }
+  const changed = { ok: false, error: 'This refresher setting changed after you opened the box. Nothing was cleared. Check it and try again.' }
+  const moduleDefault = { id: 'm-1', refresher_interval_value: null as number | null, refresher_interval_unit: null as string | null }
   const clears = [
-    ['the track setting', null, async (expected: typeof previewed) =>
+    ['the track setting', null, async (expected: CadenceExpected) =>
       (await import('../actions')).clearAssignmentCadence({ curriculumId: 'c-1', clientId: 'cl-1', expected })],
-    ['a module setting', 'm-1', async (expected: typeof previewed) =>
+    ['a module setting', 'm-1', async (expected: CadenceExpected) =>
       (await import('../actions')).clearModuleCadence({ curriculumId: 'c-1', moduleId: 'm-1', clientId: 'cl-1', expected })],
   ] as const
-  beforeEach(() => { vi.mocked(logAuditEvent).mockClear() })
+  /** What the box was opened on: the real preview of the stored rows. */
+  async function preview(moduleId: string | null) {
+    const res = await (await import('../actions')).previewCadenceClear({ curriculumId: 'c-1', moduleId, clientId: 'cl-1' })
+    if (!res.ok) throw new Error(res.error)
+    return res.data!.expected
+  }
+  beforeEach(() => {
+    vi.mocked(logAuditEvent).mockClear()
+    h.cadenceReads = {
+      detachments: [{ id: 'd-1' }],
+      training_modules: [moduleDefault],
+      training_module_completions: [{ employee_id: 'e-1', module_id: 'm-1', completed_at: '2020-01-01T00:00:00Z', employees: { detachment_id: 'd-1' } }],
+      app_settings: [],
+    }
+  })
+  afterEach(() => { h.cadenceReads = {} })
 
   describe.each(clears)('%s', (_name, moduleId, clear) => {
     it.each([
@@ -235,18 +260,40 @@ describe('clearing a refresher setting that may have changed since its preview',
       ['number', { refresher_interval_value: 12 }],
       ['unit', { refresher_interval_unit: 'days' }],
     ])('a changed %s: not deleted, no audit event', async (_what, change) => {
+      h.cadenceRows = [{ ...stored, module_id: moduleId }]
+      const expected = await preview(moduleId)
       const row = { ...stored, module_id: moduleId, ...change }
       h.cadenceRows = [row]
-      await expect(clear(previewed)).resolves.toEqual({
-        ok: false, error: 'This refresher setting changed after you opened the box. Nothing was cleared. Check it and try again.',
-      })
+      await expect(clear(expected)).resolves.toEqual(changed)
+      expect(h.cadenceRows).toEqual([row])
+      expect(logAuditEvent).not.toHaveBeenCalled()
+    })
+
+    // Catches a setting removed and saved again with the same values being deleted by a box opened on the old one.
+    it('an identical row with another id: not deleted, no audit event', async () => {
+      h.cadenceRows = [{ ...stored, module_id: moduleId }]
+      const expected = await preview(moduleId)
+      const row = { ...stored, id: 'o-2', module_id: moduleId }
+      h.cadenceRows = [row]
+      await expect(clear(expected)).resolves.toEqual(changed)
+      expect(h.cadenceRows).toEqual([row])
+      expect(logAuditEvent).not.toHaveBeenCalled()
+    })
+
+    // Catches a clear going through after the rule that resumes changed: the box said no guard is affected, one becomes overdue.
+    it('the same row but a changed fallback rule: not deleted, no audit event', async () => {
+      const row = { ...stored, module_id: moduleId, mode: 'never', refresher_interval_value: null, refresher_interval_unit: null }
+      h.cadenceRows = [row]
+      const expected = await preview(moduleId)
+      h.cadenceReads.training_modules = [{ ...moduleDefault, refresher_interval_value: 1, refresher_interval_unit: 'months' }]
+      await expect(clear(expected)).resolves.toEqual(changed)
       expect(h.cadenceRows).toEqual([row])
       expect(logAuditEvent).not.toHaveBeenCalled()
     })
 
     it('unchanged: deleted and audited', async () => {
       h.cadenceRows = [{ ...stored, module_id: moduleId }]
-      await expect(clear(previewed)).resolves.toEqual({ ok: true })
+      await expect(clear(await preview(moduleId))).resolves.toEqual({ ok: true })
       expect(h.cadenceRows).toEqual([])
       expect(logAuditEvent).toHaveBeenCalledTimes(1)
     })

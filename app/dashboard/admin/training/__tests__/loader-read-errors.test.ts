@@ -175,7 +175,7 @@ describe('refresher clear preview', () => {
     const before = { modules: ROWS.training_modules, overrides: ROWS.training_cadence_overrides }
     ROWS.training_modules = [{ id: 'm-1', refresher_interval_value: 6, refresher_interval_unit: 'months' }]
     ROWS.training_cadence_overrides = [{
-      curriculum_id: 'c-1', module_id: null, detachment_id: null, client_id: 'cl-1',
+      id: 'o-1', curriculum_id: 'c-1', module_id: null, detachment_id: null, client_id: 'cl-1',
       mode: 'never', refresher_interval_value: null, refresher_interval_unit: null,
     }]
     ROWS.training_module_completions = [
@@ -184,7 +184,8 @@ describe('refresher clear preview', () => {
     try {
       await expect(preview()).resolves.toEqual({ ok: true, data: {
         affectedGuards: 1, dueNow: 0, overdueNow: 1, resumes: [{ value: 6, unit: 'months', source: 'module', modules: 1 }],
-        expected: { mode: 'never', value: null, unit: null },
+        expected: { id: 'o-1', mode: 'never', value: null, unit: null,
+          impact: { affectedGuards: 1, dueNow: 0, overdueNow: 1, resumes: [{ value: 6, unit: 'months', source: 'module', modules: 1 }] } },
       } })
       // The fake answers with whole rows whatever was asked for, so the columns the count needs are checked here.
       const asked = h.queries.find((q) => q.table === 'training_module_completions')!.select

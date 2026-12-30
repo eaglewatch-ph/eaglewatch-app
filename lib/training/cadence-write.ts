@@ -3,6 +3,7 @@
 // admin server actions. Shapes a training_cadence_overrides row from admin input, enforcing
 // the table's two CHECK constraints (one-target, interval-consistent) in JS for clean errors.
 import type { CadenceUnit } from './cadence'
+import type { CadenceClearImpact } from './cadence-preview'
 
 export interface CadenceWriteInput {
   curriculumId: string
@@ -24,11 +25,14 @@ export interface CadenceRow {
   refresher_interval_unit: CadenceUnit | null
 }
 
-/** The override row a clear was previewed on. The delete matches it too, so a setting saved since is left alone. */
+/** The override row a clear was previewed on, and what the box said clearing it would change. The clear is refused when
+ *  either differs, so a setting saved since is left alone. */
 export interface CadenceExpected {
+  id: string
   mode: 'interval' | 'never'
   value: number | null
   unit: CadenceUnit | null
+  impact: CadenceClearImpact
 }
 
 export type CadenceWriteResult = { ok: true; row: CadenceRow } | { ok: false; error: string }

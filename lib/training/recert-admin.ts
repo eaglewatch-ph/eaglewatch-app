@@ -361,8 +361,8 @@ export async function loadCadenceClearCohort(
     fetchAllRows<any>(() => admin.from('training_modules')
       .select('id, refresher_interval_value, refresher_interval_unit')
       .eq('curriculum_id', opts.curriculumId).order('position', { ascending: true })),
-    fetchAllRows<CadenceOverrideRow>(() => admin.from('training_cadence_overrides')
-      .select('curriculum_id, module_id, detachment_id, client_id, mode, refresher_interval_value, refresher_interval_unit')
+    fetchAllRows<CadenceOverrideRow & { id: string }>(() => admin.from('training_cadence_overrides')
+      .select('id, curriculum_id, module_id, detachment_id, client_id, mode, refresher_interval_value, refresher_interval_unit')
       .eq('curriculum_id', opts.curriculumId)),
     opts.detachmentId
       ? fetchAllRows<any>(() => admin.from('detachments').select('client_id').eq('id', opts.detachmentId))

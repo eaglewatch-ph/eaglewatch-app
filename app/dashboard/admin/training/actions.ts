@@ -757,6 +757,37 @@ async function writeCadenceRow(admin: any, row: CadenceRow): Promise<{ ok: true 
   return { ok: true }
 }
 
+/** What clearing one target's override (track-level when moduleId is null) would change right now, with the row it
+ *  would remove. null: that row is gone. THROWS when a read does not load. */
+async function readCadenceClear(
+  admin: any,
+  key: { curriculumId: string; moduleId: string | null; detachmentId: string | null; clientId: string | null },
+): Promise<CadenceExpected | null> {
+  const { loadCadenceClearCohort } = await import('@/lib/training/recert-admin')
+  const { summarizeCadenceClear } = await import('@/lib/training/cadence-preview')
+  const { buildCadenceContext } = await import('@/lib/training/cadence-context')
+  const { getRefresherDueSoonDaysStrict } = await import('@/lib/training/settings')
+  const { curriculumId, moduleId, detachmentId, clientId } = key
+  const [cohort, dueSoonDays] = await Promise.all([
+    loadCadenceClearCohort(admin, { curriculumId, detachmentId, clientId }),
+    getRefresherDueSoonDaysStrict(admin),
+  ])
+  const row = cohort.overrides.find((o) => o.module_id === moduleId
+    && (detachmentId ? o.detachment_id === detachmentId : o.client_id === clientId))
+  if (!row) return null
+  const impact = summarizeCadenceClear({
+    ...cohort, curriculumId, moduleId, detachmentId, buildContext: buildCadenceContext, now: Date.now(), dueSoonDays,
+  })
+  return { id: row.id, mode: row.mode, value: row.refresher_interval_value, unit: row.refresher_interval_unit, impact }
+}
+
+/** Do two boxes say the same thing? The order of the resumed rules does not matter. */
+function sameClearImpact(a: CadenceClearImpact, b: CadenceClearImpact): boolean {
+  const said = (i: CadenceClearImpact) => [i.affectedGuards, i.dueNow, i.overdueNow,
+    ...i.resumes.map((r) => `${r.value}:${r.unit}:${r.source}:${r.modules}`).sort()].join('|')
+  return said(a) === said(b)
+}
+
 async function deleteCadenceRow(
   admin: any,
   key: { curriculumId: string; moduleId: string | null; detachmentId?: string | null; clientId?: string | null },
@@ -766,16 +797,31 @@ async function deleteCadenceRow(
   if (!key.detachmentId && !key.clientId) return { ok: false, error: 'Pick exactly one target — a detachment or a client.' }
   if (!(expected?.mode === 'interval' || expected?.mode === 'never')
     || !(expected.value === null || Number.isInteger(expected.value))
-    || !(expected.unit === null || expected.unit === 'months' || expected.unit === 'days')) {
+    || !(expected.unit === null || expected.unit === 'months' || expected.unit === 'days')
+    || !(typeof expected.id === 'string' && expected.id)
+    || ![expected.impact?.affectedGuards, expected.impact?.dueNow, expected.impact?.overdueNow].every(Number.isInteger)
+    || !(Array.isArray(expected.impact.resumes) && expected.impact.resumes.every((r) => Number.isInteger(r?.modules)))) {
     return { ok: false, error: 'The setting to clear was not sent. Reload the page and try again.' }
+  }
+  const changed = { ok: false as const, error: 'This refresher setting changed after you opened the box. Nothing was cleared. Check it and try again.' }
+  // The fallback rules live in other rows, so this is a re-read just before the DELETE, not one transaction with it.
+  try {
+    const now = await readCadenceClear(admin, {
+      curriculumId: key.curriculumId, moduleId: key.moduleId, detachmentId: key.detachmentId ?? null, clientId: key.clientId ?? null,
+    })
+    if (!now || now.id !== expected.id || !sameClearImpact(now.impact, expected.impact)) return changed
+  } catch (e) {
+    unstable_rethrow(e)
+    console.error('[training] clear cadence re-read failed', { curriculumId: logId(key.curriculumId) }, e)
+    return { ok: false, error: 'The setting could not be checked again. Nothing was cleared. Try again.' }
   }
   let q = admin.from('training_cadence_overrides').delete().eq('curriculum_id', key.curriculumId)
   q = key.moduleId ? q.eq('module_id', key.moduleId) : q.is('module_id', null)
   q = key.detachmentId
     ? q.eq('detachment_id', key.detachmentId).is('client_id', null)
     : q.eq('client_id', key.clientId).is('detachment_id', null)
-  // The previewed values are filters of the DELETE itself: the check and the delete are one statement.
-  q = q.eq('mode', expected.mode)
+  // The previewed row and values are filters of the DELETE itself: that check and the delete are one statement.
+  q = q.eq('id', expected.id).eq('mode', expected.mode)
   q = expected.value === null ? q.is('refresher_interval_value', null) : q.eq('refresher_interval_value', expected.value)
   q = expected.unit === null ? q.is('refresher_interval_unit', null) : q.eq('refresher_interval_unit', expected.unit)
   const { data, error } = await q.select('id')
@@ -784,9 +830,7 @@ async function deleteCadenceRow(
     console.error('[training] clear cadence override failed', { curriculumId: logId(key.curriculumId), code: error?.code })
     return { ok: false, error: userFacingDbError(error, 'Could not clear the cadence override. Please try again.') }
   }
-  if (data.length === 0) {
-    return { ok: false, error: 'This refresher setting changed after you opened the box. Nothing was cleared. Check it and try again.' }
-  }
+  if (data.length === 0) return changed
   return { ok: true }
 }
 
@@ -946,30 +990,15 @@ export async function previewCadenceClear(input: {
   const hasDet = !!input.detachmentId, hasClient = !!input.clientId
   if (hasDet === hasClient) return { ok: false, error: 'Pick exactly one target — a detachment or a client.' }
 
-  const { loadCadenceClearCohort } = await import('@/lib/training/recert-admin')
-  const { summarizeCadenceClear } = await import('@/lib/training/cadence-preview')
-  const { buildCadenceContext } = await import('@/lib/training/cadence-context')
-  const { getRefresherDueSoonDaysStrict } = await import('@/lib/training/settings')
   try {
-    const [cohort, dueSoonDays] = await Promise.all([
-      loadCadenceClearCohort(g.admin, {
-        curriculumId: input.curriculumId, detachmentId: input.detachmentId ?? null, clientId: input.clientId ?? null,
-      }),
-      getRefresherDueSoonDaysStrict(g.admin),
-    ])
-    const moduleId = input.moduleId ?? null
-    const row = cohort.overrides.find((o) => o.module_id === moduleId
-      && (input.detachmentId ? o.detachment_id === input.detachmentId : o.client_id === input.clientId))
-    if (!row) {
+    const expected = await readCadenceClear(g.admin, {
+      curriculumId: input.curriculumId, moduleId: input.moduleId ?? null,
+      detachmentId: input.detachmentId ?? null, clientId: input.clientId ?? null,
+    })
+    if (!expected) {
       return { ok: false, error: 'That refresher setting was already removed. Nothing was changed. Reload the page to see the current settings.' }
     }
-    const impact = summarizeCadenceClear({
-      ...cohort, curriculumId: input.curriculumId, moduleId, detachmentId: input.detachmentId ?? null,
-      buildContext: buildCadenceContext, now: Date.now(), dueSoonDays,
-    })
-    return { ok: true, data: {
-      ...impact, expected: { mode: row.mode, value: row.refresher_interval_value, unit: row.refresher_interval_unit },
-    } }
+    return { ok: true, data: { ...expected.impact, expected } }
   } catch (e) {
     unstable_rethrow(e)
     console.error('[training] cadence clear preview read failed', { curriculumId: logId(input.curriculumId) }, e)

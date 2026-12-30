@@ -34,7 +34,7 @@ export interface SheetCheckItem {
   /** The record's version, set only where "the sheet is right" can be chosen. */
   generation: string | null
   waitingForHr: boolean
-  /** The app's date is the one an approved renewal proposed. */
+  /** The app's date is the one HR approved for a renewal. */
   fromApprovedRenewal: boolean
 }
 
@@ -60,16 +60,16 @@ export async function loadSheetChecks(): Promise<{ ok: true; data: { items: Shee
   try {
     const admin = createAdminClient() as any
     const lines = await fetchAllRows<any>(() => admin.from('doc201_sheet_checks')
-      .select('id, employee_id, document_type_id, doc_key, reason, sheet_expiry, decision')
+      .select('id, employee_id, document_type_id, doc_key, reason, sheet_expiry, app_expiry, decision')
       .is('closed_at', null))
     const employeeIds = [...new Set(lines.map((l) => l.employee_id as string))]
     const typeIds = [...new Set(lines.map((l) => l.document_type_id as string))]
     const [employees, records, approved] = await Promise.all([
       selectAllInChunks<any>(employeeIds, (chunk) => admin.from('employees').select('id, guard_code, full_name, status').in('id', chunk)),
       selectAllInChunks<any>(employeeIds, (chunk) => admin.from('employee_document_records')
-        .select('id, employee_id, document_type_id, expiry_date, generation').in('employee_id', chunk).in('document_type_id', typeIds)),
+        .select('id, employee_id, document_type_id, expiry_date, issue_date, generation').in('employee_id', chunk).in('document_type_id', typeIds)),
       selectAllInChunks<any>(employeeIds, (chunk) => admin.from('doc201_renewal_submissions')
-        .select('id, employee_id, document_type_id, proposed_expiry, decided_at').eq('status', 'approved').in('employee_id', chunk).in('document_type_id', typeIds)),
+        .select('id, employee_id, document_type_id, proposed_expiry, approved_expiry, decided_at').eq('status', 'approved').in('employee_id', chunk).in('document_type_id', typeIds)),
     ])
 
     const key = (r: any) => `${r.employee_id}:${r.document_type_id}`
@@ -78,7 +78,8 @@ export async function loadSheetChecks(): Promise<{ ok: true; data: { items: Shee
     // The latest approval wins (as the 201 import reads it).
     const approvedByKey = new Map([...approved]
       .sort((a, b) => String(a.decided_at ?? '').localeCompare(String(b.decided_at ?? '')))
-      .map((s) => [key(s), s.proposed_expiry as string]))
+      // The date HR approved: corrected, else as proposed.
+      .map((s) => [key(s), (s.approved_expiry ?? s.proposed_expiry) as string]))
 
     const items: SheetCheckItem[] = []
     for (const line of lines) {
@@ -88,6 +89,8 @@ export async function loadSheetChecks(): Promise<{ ok: true; data: { items: Shee
       const appExpiry: string | null = record?.expiry_date ?? null
       const sheetExpiry: string | null = line.sheet_expiry ?? null
       if (isSettled({ reason: line.reason, sheetExpiry }, appExpiry)) continue
+      // The sheet's date keeps the issue date, so it must fall after it (the database refuses it otherwise).
+      const usable = !!sheetExpiry && !(record?.issue_date && sheetExpiry <= record.issue_date)
       items.push({
         id: Number(line.id),
         guardName: employee.full_name ?? 'Unnamed guard',
@@ -96,8 +99,9 @@ export async function loadSheetChecks(): Promise<{ ok: true; data: { items: Shee
         reason: line.reason,
         sheetExpiry,
         appExpiry,
-        generation: offersSheetDate(line.reason) && sheetExpiry ? (record?.generation ?? null) : null,
-        waitingForHr: line.decision === 'app_right',
+        generation: offersSheetDate(line.reason) && usable ? (record?.generation ?? null) : null,
+        // "The app is right" was said about one app date: another one asks again.
+        waitingForHr: line.decision === 'app_right' && (line.app_expiry ?? null) === appExpiry,
         fromApprovedRenewal: appExpiry !== null && approvedByKey.get(key(line)) === appExpiry,
       })
     }
@@ -163,16 +167,21 @@ export async function acceptSheetDate(input: { checkId: number; generation: stri
   )
 }
 
-/** "The app is right": the line stays listed as waiting for HR to correct the sheet. */
-export async function keepAppDate(input: { checkId: number }): Promise<{ ok: true; data: null } | { error: string }> {
+const isDateOrNull = (v: unknown): v is string | null => v === null || (typeof v === 'string' && isIsoDate(v))
+
+/** "The app is right": the line stays listed as waiting for HR to correct the sheet. The two dates are what the person was shown. */
+export async function keepAppDate(input: { checkId: number; sheetExpiry: string | null; appExpiry: string | null }): Promise<
+  { ok: true; data: null } | { error: string }
+> {
   const gateRes = await gateSheetChecks()
   if (!gateRes.ok) return { error: gateRes.error }
-  if (!isCheckId(input?.checkId)) return { error: INVALID }
+  if (!isCheckId(input?.checkId) || !isDateOrNull(input.sheetExpiry) || !isDateOrNull(input.appExpiry)) return { error: INVALID }
   const admin = createAdminClient() as any
   const line = await readLine(admin, input.checkId)
   if ('error' in line) return line
   return decide(
-    admin, 'doc201_sheet_check_keep_app', { p_check_id: input.checkId, p_actor: gateRes.userId },
+    admin, 'doc201_sheet_check_keep_app',
+    { p_check_id: input.checkId, p_expected_sheet_expiry: input.sheetExpiry, p_expected_app_expiry: input.appExpiry, p_actor: gateRes.userId },
     { checkId: input.checkId, employeeId: line.employeeId }, 'doc201.sheet_check.keep_app',
   )
 }

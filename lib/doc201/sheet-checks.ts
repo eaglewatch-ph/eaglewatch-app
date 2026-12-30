@@ -2,6 +2,7 @@
 // doc201_sheet_checks; which skip reasons of the originals upload become lines, how they read and when one counts as settled.
 
 import type { OriginalsSkipReason } from './originals-plan'
+import { ORIGINALS_DOC_KEYS } from './originals-sheet'
 
 /**
  * Plain wording of every skip reason that is listed; null = not listed (a guard who left or was not found, a paper the app does
@@ -46,7 +47,7 @@ export function isSettled(line: { reason: SheetCheckReason; sheetExpiry: string 
 /** The part of an originals plan the sync reads. */
 export interface SheetCheckPlan {
   toMark: { employeeId: string; docKey: string }[]
-  already: { employeeId: string; docKey: string }[]
+  already: { employeeId: string; docKey: string; sheetExpiry: string | null; passed: string | null; appExpiry: string | null }[]
   skipped: {
     reason: OriginalsSkipReason
     employeeId: string | null
@@ -55,36 +56,46 @@ export interface SheetCheckPlan {
     passed: string | null
     appExpiry: string | null
   }[]
+  covered: { employeeId: string; appExpiry: Partial<Record<string, string>> }[]
 }
 
 export interface SheetCheckSync {
   rows: { employee_id: string; doc_key: string; reason: SheetCheckReason; sheet_expiry: string | null; sheet_original_date: string | null; app_expiry: string | null }[]
-  scope: { employee_id: string; doc_key: string }[]
+  /** `app_expiry` is the record's date the plan saw: a line closes as agreed only while the record still holds it. */
+  scope: { employee_id: string; doc_key: string; app_expiry: string | null }[]
 }
 
 /**
- * What one upload tells doc201_sheet_checks_sync. `scope` = every paper the sheet settles or disputes; an open line in scope that is
- * not in `rows` closes as agreed. Papers skipped for a reason with no wording say nothing about a disagreement and stay out of both,
- * except expired and undone: there the two dates agree. When the sheet lists a paper twice and one row agrees with the app, the paper
- * agrees: listing the other row would offer an outdated date as "the sheet is right".
+ * What one upload tells doc201_sheet_checks_sync. `scope` = every tracked paper of the guards the sheet covers, and the papers in
+ * `rows`; an open line in scope that is not in `rows` closes as agreed, so a paper HR cleared from the sheet closes too. A paper
+ * already received is listed when its two dates differ: the receipt says nothing about them. When the sheet lists a paper twice and
+ * one row agrees with the app, the paper agrees: listing the other row would offer an outdated date as "the sheet is right".
  */
 export function toSheetCheckSync(plan: SheetCheckPlan): SheetCheckSync {
   const key = (p: { employeeId: string | null; docKey: string }) => `${p.employeeId}|${p.docKey}`
-  const agreed = new Map<string, { employee_id: string; doc_key: string }>()
-  const agrees = (employeeId: string, docKey: string) => agreed.set(key({ employeeId, docKey }), { employee_id: employeeId, doc_key: docKey })
-  for (const p of [...plan.toMark, ...plan.already]) agrees(p.employeeId, p.docKey)
-  for (const p of plan.skipped) if (p.employeeId && (p.reason === 'expired' || p.reason === 'undone')) agrees(p.employeeId, p.docKey)
+  const agreed = new Set<string>()
+  for (const p of plan.toMark) agreed.add(key(p))
+  for (const p of plan.already) if (p.appExpiry === p.sheetExpiry) agreed.add(key(p))
+  for (const p of plan.skipped) if (p.reason === 'expired' || p.reason === 'undone') agreed.add(key(p))
 
   const rows = new Map<string, SheetCheckSync['rows'][number]>()
-  for (const p of plan.skipped) {
+  const differing = plan.already
+    .filter((p) => p.appExpiry !== null && p.appExpiry !== p.sheetExpiry)
+    .map((p) => ({ ...p, reason: 'expiry_differs' as const }))
+  for (const p of [...differing, ...plan.skipped]) {
     if (!p.employeeId || !isSheetCheckReason(p.reason) || agreed.has(key(p)) || rows.has(key(p))) continue
     rows.set(key(p), {
       employee_id: p.employeeId, doc_key: p.docKey, reason: p.reason,
       sheet_expiry: p.sheetExpiry, sheet_original_date: p.passed, app_expiry: p.appExpiry,
     })
   }
-  return {
-    rows: [...rows.values()],
-    scope: [...agreed.values(), ...[...rows.values()].map(({ employee_id, doc_key }) => ({ employee_id, doc_key }))],
+
+  const scope = new Map<string, SheetCheckSync['scope'][number]>()
+  for (const [k, { employee_id, doc_key, app_expiry }] of rows) scope.set(k, { employee_id, doc_key, app_expiry })
+  for (const { employeeId, appExpiry } of plan.covered) {
+    for (const docKey of ORIGINALS_DOC_KEYS) {
+      scope.set(key({ employeeId, docKey }), { employee_id: employeeId, doc_key: docKey, app_expiry: appExpiry[docKey] ?? null })
+    }
   }
+  return { rows: [...rows.values()], scope: [...scope.values()] }
 }

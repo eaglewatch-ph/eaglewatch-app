@@ -3,11 +3,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { dialog, dialogBtn } from '@/__tests__/helpers/confirm-dialog'
 import type { SheetCheckItem } from '@/lib/doc201/sheet-checks-actions'
 
-const m = vi.hoisted(() => ({ accept: vi.fn(), toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }))
+const m = vi.hoisted(() => ({ accept: vi.fn(), keep: vi.fn(), toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
 vi.mock('sonner', () => ({ toast: m.toast }))
 vi.mock('@/lib/monitoring/sentry-lazy', () => ({ addBreadcrumbLazy: vi.fn() }))
-vi.mock('@/lib/doc201/sheet-checks-actions', () => ({ acceptSheetDate: (...a: unknown[]) => m.accept(...a), keepAppDate: vi.fn() }))
+vi.mock('@/lib/doc201/sheet-checks-actions', () => ({ acceptSheetDate: (...a: unknown[]) => m.accept(...a), keepAppDate: (...a: unknown[]) => m.keep(...a) }))
 
 import SheetChecksPanel from '../SheetChecksPanel'
 
@@ -30,6 +30,14 @@ describe('SheetChecksPanel', () => {
     expect(m.accept).not.toHaveBeenCalled()
     fireEvent.click(await dialogBtn('Use sheet date'))
     await waitFor(() => expect(m.accept).toHaveBeenCalledWith({ checkId: 1, generation: 'gen-1', sheetExpiry: '2027-03-01' }))
+  })
+
+  it('"App is right" sends the two dates on the line the person read', async () => {
+    m.keep.mockResolvedValue({ ok: true, data: null })
+    render(<SheetChecksPanel canEdit items={[item({ fromApprovedRenewal: false })]} />)
+    fireEvent.click(screen.getAllByRole('button', { name: 'App is right' })[0])
+    fireEvent.click(await dialogBtn('Keep the app'))
+    await waitFor(() => expect(m.keep).toHaveBeenCalledWith({ checkId: 1, sheetExpiry: '2027-03-01', appExpiry: '2027-01-10' }))
   })
 
   it('shows the page that is now the last when settling lines empties the one being read', () => {

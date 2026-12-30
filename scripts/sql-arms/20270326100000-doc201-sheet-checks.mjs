@@ -61,15 +61,25 @@ VALUES ('${E(1)}', '${NBI}', 'SYN-1', '2026-01-10', '2027-01-10', 'synthetic rem
 
 const line = (n, sheet, app, reason = 'expiry_differs', key = 'nbi_clearance') =>
   ({ employee_id: E(n), doc_key: key, reason, sheet_expiry: sheet, sheet_original_date: '2026-03-01', app_expiry: app })
-const paper = (n, key = 'nbi_clearance') => ({ employee_id: E(n), doc_key: key })
-const sync = (upload, rows, scope) =>
-  `SELECT public.doc201_sheet_checks_sync('${upload}', '${JSON.stringify(rows)}', '${JSON.stringify(scope)}', '${ACTOR}')`
+// the fixture's record (guard 1, NBI) expires 2027-01-10; nobody else has one
+const paper = (n, key = 'nbi_clearance', app = n === 1 && key === 'nbi_clearance' ? '2027-01-10' : null) =>
+  ({ employee_id: E(n), doc_key: key, app_expiry: app })
+// `seen` = what that upload's preview read: by default the latest sync, as a file picked just now
+const LATEST = '(SELECT COALESCE(max(id), 0) FROM public.doc201_sheet_check_syncs)'
+const sync = (upload, rows, scope, seen = LATEST) =>
+  `SELECT public.doc201_sheet_checks_sync('${upload}', '${JSON.stringify(rows)}', '${JSON.stringify(scope)}', '${ACTOR}', ${seen})`
 const assert = (cond, msg) => `DO $t$ BEGIN IF (${cond}) IS NOT TRUE THEN RAISE EXCEPTION '${msg.replaceAll("'", "''")}'; END IF; END $t$;`
-const counts = (call, want, msg) => assert(`(${call}) = '${JSON.stringify(want)}'::jsonb`, msg)
+const counts = (call, want, msg) => assert(`(${call}) = '${JSON.stringify({ status: 'ok', ...want })}'::jsonb`, msg)
 
 const LINE = `(SELECT id FROM public.doc201_sheet_checks WHERE employee_id = '${E(1)}' AND closed_at IS NULL)`
 const accept = (gen, sheet = '2027-03-01') => `public.doc201_sheet_check_accept(${LINE}, '${gen}', '${sheet}', '${ACTOR}')`
-const keep = `public.doc201_sheet_check_keep_app(${LINE}, '${ACTOR}')`
+const sqlDate = (d) => (d === null ? 'NULL::date' : `'${d}'`)
+const keepApp = (sheet = '2027-03-01', app = '2027-01-10', actor = ACTOR) =>
+  `public.doc201_sheet_check_keep_app(${LINE}, ${sqlDate(sheet)}, ${sqlDate(app)}, '${actor}')`
+const keep = keepApp()
+const OTHER = '96000000-0000-4000-8000-0000000000fe'
+const editApp = (date) => `UPDATE public.employee_document_records SET expiry_date = '${date}' WHERE employee_id = '${E(1)}';`
+const syncs = '(SELECT count(*) FROM public.doc201_sheet_check_syncs)'
 const status = (call, want, msg) => assert(`(${call}) ->> 'status' = '${want}'`, msg)
 const lineOf = (n, col) => `(SELECT ${col} FROM public.doc201_sheet_checks WHERE employee_id = '${E(n)}' ORDER BY id DESC LIMIT 1)`
 const record = (col) => `(SELECT ${col} FROM public.employee_document_records WHERE employee_id = '${E(1)}')`
@@ -81,7 +91,7 @@ ${assert(`${marks} = 0`, 'no date may be marked')}
 ${assert(`${lineOf(1, 'closed_at')} IS NULL`, 'the line must stay open')}
 ${assert(`(SELECT count(*) FROM public.employee_document_events) = 0`, 'no history entry')}`
 
-// a session role is refused (42501) on the table and on each of the three functions
+// a session role is refused (42501) on both tables and on each of the three functions
 const refused = (role) => `
 SET ROLE ${role};
 DO $t$
@@ -90,9 +100,11 @@ BEGIN
   FOREACH s IN ARRAY ARRAY[
     'SELECT 1 FROM public.doc201_sheet_checks',
     'DELETE FROM public.doc201_sheet_checks',
-    $q$SELECT public.doc201_sheet_checks_sync('${UP1}', '[]', '[]', '${ACTOR}')$q$,
+    'SELECT 1 FROM public.doc201_sheet_check_syncs',
+    'DELETE FROM public.doc201_sheet_check_syncs',
+    $q$SELECT public.doc201_sheet_checks_sync('${UP1}', '[]', '[]', '${ACTOR}', 0)$q$,
     $q$SELECT public.doc201_sheet_check_accept(1, '${GEN}', '2027-03-01', '${ACTOR}')$q$,
-    $q$SELECT public.doc201_sheet_check_keep_app(1, '${ACTOR}')$q$
+    $q$SELECT public.doc201_sheet_check_keep_app(1, '2027-03-01', '2027-01-10', '${ACTOR}')$q$
   ] LOOP
     BEGIN
       EXECUTE s;
@@ -132,6 +144,51 @@ export default {
         SELECT pg_sleep(0.05);
         ${counts(sync(UP1, [line(1, '2027-03-01', '2027-01-10')], [paper(1)]), { opened: 0, updated: 0, agreed: 0, gone: 0 }, 'a replay must report nothing')}
         ${assert(`NOT EXISTS (SELECT * FROM public.doc201_sheet_checks EXCEPT SELECT * FROM public.before) AND (SELECT count(*) FROM public.doc201_sheet_checks) = 1`, 'a replay must change no row')}`,
+      expect: 'pass' },
+
+    { name: 'sync: an upload previewed before another one synced writes nothing; a retry of the latest upload is accepted',
+      setup,
+      check: `
+        ${sync(UP1, [line(1, '2027-03-01', '2027-01-10')], [paper(1)], 0)};
+        -- its response was lost and it is sent again, still the latest
+        ${counts(sync(UP1, [line(1, '2027-03-01', '2027-01-10')], [paper(1)], 0), { opened: 0, updated: 0, agreed: 0, gone: 0 }, 'a retry of the latest upload')}
+        ${sync(UP2, [line(1, '2027-04-01', '2027-01-10')], [paper(1)])};
+        CREATE TABLE public.before AS SELECT * FROM public.doc201_sheet_checks;
+        ${status(sync(UP1, [], [paper(1)], 0), 'superseded', 'an older agreeing upload must not close the newer line')}
+        ${status(sync(UP1, [line(1, '2027-03-01', '2027-01-10')], [paper(1)], 'NULL'), 'superseded', 'nor replace its date, also when the preview read nothing')}
+        ${assert(`NOT EXISTS (SELECT * FROM public.doc201_sheet_checks EXCEPT SELECT * FROM public.before)`, 'the newer line is untouched')}
+        ${assert(`${syncs} = 3`, 'a superseded upload is not recorded')}`,
+      expect: 'pass' },
+
+    { name: 'sync: closes a line as agreed only while the record still holds the date the upload read',
+      setup,
+      check: `
+        ${sync(UP1, [line(1, '2027-03-01', '2027-01-10'), line(2, '2027-03-01', null)], [paper(1), paper(2)])};
+        -- the upload read an agreeing date for guard 1, and the record was edited before the sync; guard 2 has no record either way
+        ${editApp('2027-02-02')}
+        ${counts(sync(UP2, [], [paper(1, 'nbi_clearance', '2027-03-01'), paper(2)]), { opened: 0, updated: 0, agreed: 1, gone: 0 }, 'only the unmoved paper closes')}
+        ${assert(`${lineOf(1, 'closed_at')} IS NULL AND ${lineOf(2, 'closed_reason')} = 'agreed'`, 'the edited paper stays listed')}
+        ${editApp('2027-03-01')}
+        ${counts(sync(UP2, [], [paper(1, 'nbi_clearance', '2027-03-01')]), { opened: 0, updated: 0, agreed: 1, gone: 0 }, 'it closes once the date holds')}`,
+      expect: 'pass' },
+
+    { name: '"the app is right": only about the two dates shown, and it records that app date, so the next upload keeps it',
+      setup,
+      check: `
+        ${seed}
+        ${status(keepApp('2027-04-01'), 'sheet_moved', 'a sheet date that is not the line date')}
+        ${editApp('2027-02-01')}
+        ${status(keep, 'stale', 'an app date that moved since it was shown')}
+        ${assert(`${lineOf(1, 'decision')} IS NULL AND ${lineOf(1, 'app_expiry')} = '2027-01-10'`, 'a refused answer writes nothing')}
+        ${status(keepApp('2027-03-01', '2027-02-01'), 'ok', 'the dates shown')}
+        ${assert(`${lineOf(1, 'app_expiry')} = '2027-02-01'`, 'the line takes the app date the answer was about')}
+        ${status(keepApp('2027-03-01', '2027-02-01', OTHER), 'ok', 'a repeat')}
+        ${assert(`${lineOf(1, 'decided_by')} = '${ACTOR}'`, 'a repeat keeps the first decider')}
+        ${sync(UP2, [line(1, '2027-03-01', '2027-02-01')], [paper(1, 'nbi_clearance', '2027-02-01')])};
+        ${assert(`${lineOf(1, 'decision')} = 'app_right'`, 'the next upload of the same two dates does not ask again')}
+        ${editApp('2027-02-15')}
+        ${status(keepApp('2027-03-01', '2027-02-15', OTHER), 'ok', 'an answer about a new app date')}
+        ${assert(`${lineOf(1, 'decided_by')} = '${OTHER}' AND ${lineOf(1, 'app_expiry')} = '2027-02-15'`, 'is recorded with its own decider')}`,
       expect: 'pass' },
 
     { name: '"the app is right": the line stays open; a re-upload keeps the decision until the sheet date or the app date changes',
@@ -186,6 +243,14 @@ export default {
         ${nothingWritten}`,
       expect: 'pass' },
 
+    { name: 'accept: a sheet date on or before the issue date of the record is not written',
+      setup,
+      check: `
+        ${sync(UP1, [line(1, '2026-01-10', '2027-01-10')], [paper(1)])};
+        ${status(accept(GEN, '2026-01-10'), 'not_allowed', 'the document would expire the day it was issued')}
+        ${nothingWritten}`,
+      expect: 'pass' },
+
     { name: 'accept: a line with any other reason is not allowed, whatever the dates',
       setup,
       check: `
@@ -194,16 +259,16 @@ export default {
         ${nothingWritten}`,
       expect: 'pass' },
 
-    { name: 'grants: anon is refused on the table and all three functions', setup, check: refused('anon'), expect: 'pass' },
-    { name: 'grants: authenticated is refused on the table and all three functions', setup, check: refused('authenticated'), expect: 'pass' },
-    { name: 'grants: service_role runs all three functions and reads the table',
+    { name: 'grants: anon is refused on both tables and all three functions', setup, check: refused('anon'), expect: 'pass' },
+    { name: 'grants: authenticated is refused on both tables and all three functions', setup, check: refused('authenticated'), expect: 'pass' },
+    { name: 'grants: service_role runs all three functions and reads both tables',
       setup,
       check: `
         SET ROLE service_role;
         ${seed}
         ${status(keep, 'ok', 'service_role keep_app')}
         ${status(accept(GEN), 'ok', 'service_role accept')}
-        ${assert(`(SELECT count(*) FROM public.doc201_sheet_checks) = 1`, 'service_role reads the table')}
+        ${assert(`(SELECT count(*) FROM public.doc201_sheet_checks) = 1 AND ${syncs} = 1`, 'service_role reads both tables')}
         RESET ROLE;`,
       expect: 'pass' },
   ],

@@ -1,17 +1,20 @@
 -- 201 files audit, "To check" list (#596): a paper where HR's tracker sheet and the app disagree stays listed until settled.
 --
 -- WHAT. (1) doc201_sheet_checks: one OPEN line per guard x document, closed rows kept. (2) doc201_sheet_checks_sync: one upload of the
--- sheet = one sync in one transaction; lines that no longer disagree close, papers the sheet did not cover are left alone.
--- (3) doc201_sheet_check_accept ("the sheet is right", expiry_differs only): the record write (doc201_manual_record_write_as: version
--- check + history), the doc201_tracker_dates mark (#593) and the close, together. (4) doc201_sheet_check_keep_app ("the app is right"):
--- the line stays open until a later upload agrees.
+-- sheet = one sync in one transaction; lines that no longer disagree close (only while the app still holds the date the upload read),
+-- papers the sheet did not cover are left alone. An upload older than one already synced writes nothing: (3) doc201_sheet_check_syncs,
+-- one row per sync, append-only. (4) doc201_sheet_check_accept ("the sheet is right", expiry_differs only): the record write
+-- (doc201_manual_record_write_as: version check + history), the doc201_tracker_dates mark (#593) and the close, together.
+-- (5) doc201_sheet_check_keep_app ("the app is right", about the two dates the person was shown): the line stays open until a later
+-- upload agrees.
 --
 -- ROLLOUT. Additive; nothing deployed reads it. doc201_tracker_dates comes from 20270322100100 (#593): it is named only inside the
 -- accept body, so this file replays without it, but apply that one first (accept fails with 42P01, nothing written, until then).
 --
--- PRE-CHECK (read-only). to_regclass('public.doc201_sheet_checks') is null. EFFECT (read-only). RLS on, no policy, no anon /
---   authenticated privilege on the table; the three functions are SECURITY DEFINER, search_path=public, EXECUTE for service_role only.
--- BACKOUT (roll the code back first). DROP the three functions, then the table.
+-- PRE-CHECK (read-only). to_regclass of public.doc201_sheet_checks and of public.doc201_sheet_check_syncs is null. EFFECT (read-only).
+--   RLS on, no policy, no anon / authenticated privilege on either table; the three functions are SECURITY DEFINER,
+--   search_path=public, EXECUTE for service_role only.
+-- BACKOUT (roll the code back first). DROP the three functions, then both tables.
 --
 -- No foreign keys on purpose (as the hard-copy ledger): nothing here may block an employee delete; the sync closes such lines as 'gone'.
 
@@ -25,7 +28,7 @@ CREATE TABLE IF NOT EXISTS public.doc201_sheet_checks (
                                  'expiry_misfit', 'unreadable_date', 'original_in_future', 'name_differs')),
   sheet_expiry     date,
   sheet_original_date date,
-  app_expiry       date,                    -- at upload; the list reads the record's current date
+  app_expiry       date,                    -- at the last upload, or at a later "app is right"; the list shows the record's current date
   import_id        uuid        NOT NULL,    -- the last upload that listed it
   first_seen_at    timestamptz NOT NULL DEFAULT now(),
   last_seen_at     timestamptz NOT NULL DEFAULT now(),
@@ -46,9 +49,26 @@ ALTER TABLE public.doc201_sheet_checks ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.doc201_sheet_checks FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON public.doc201_sheet_checks TO service_role;
 
+-- table-grant-ok: doc201_sheet_check_syncs — no session role holds any privilege and there is no policy: the app reads it as service_role after its own gate, and only doc201_sheet_checks_sync (SECURITY DEFINER) writes it.
+CREATE TABLE IF NOT EXISTS public.doc201_sheet_check_syncs (
+  id        bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  import_id uuid        NOT NULL,
+  actor     uuid        NOT NULL,
+  synced_at timestamptz NOT NULL DEFAULT now()
+);
+
+COMMENT ON TABLE public.doc201_sheet_check_syncs IS
+  'One row per tracker sheet sync of the To check list (#596), append-only: an upload previewed before another upload synced writes nothing. Service role only; written by doc201_sheet_checks_sync.';
+
+ALTER TABLE public.doc201_sheet_check_syncs ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.doc201_sheet_check_syncs FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON public.doc201_sheet_check_syncs TO service_role;
+
 -- p_rows: the papers that disagree [{employee_id, doc_key, reason, sheet_expiry, sheet_original_date, app_expiry}]; p_scope: every
--- {employee_id, doc_key} the sheet covered.
-CREATE OR REPLACE FUNCTION public.doc201_sheet_checks_sync(p_import_id uuid, p_rows jsonb, p_scope jsonb, p_actor uuid)
+-- {employee_id, doc_key, app_expiry} the sheet covered, app_expiry = the record's date the upload read (null = none); p_seen_sync:
+-- the highest doc201_sheet_check_syncs.id when this file was previewed (null = not read).
+-- status: 'ok' | 'superseded' (another upload synced since that preview; nothing is written).
+CREATE OR REPLACE FUNCTION public.doc201_sheet_checks_sync(p_import_id uuid, p_rows jsonb, p_scope jsonb, p_actor uuid, p_seen_sync bigint)
 RETURNS jsonb
 LANGUAGE plpgsql
 VOLATILE
@@ -72,6 +92,10 @@ BEGIN
   END IF;
   -- one upload at a time: two syncs never interleave their upserts and closes
   PERFORM pg_advisory_xact_lock(hashtext('ew_doc201_sheet_checks_sync'));
+  -- a retry of an older upload must not undo a newer one; a retry of this same upload is allowed
+  IF EXISTS (SELECT 1 FROM public.doc201_sheet_check_syncs s WHERE s.import_id <> p_import_id AND s.id > COALESCE(p_seen_sync, 0)) THEN
+    RETURN jsonb_build_object('status', 'superseded');
+  END IF;
 
   -- two sheet rows for one paper: the first listed wins
   WITH incoming AS (
@@ -103,10 +127,14 @@ BEGIN
 
   UPDATE public.doc201_sheet_checks c
      SET closed_at = now(), closed_reason = 'agreed'
-    FROM (SELECT DISTINCT s.employee_id, s.doc_key FROM jsonb_to_recordset(p_scope) AS s(employee_id uuid, doc_key text)) scope
+    FROM (SELECT DISTINCT s.employee_id, s.doc_key, s.app_expiry
+            FROM jsonb_to_recordset(p_scope) AS s(employee_id uuid, doc_key text, app_expiry date)) scope
    WHERE c.closed_at IS NULL AND c.employee_id = scope.employee_id AND c.doc_key = scope.doc_key
      AND NOT EXISTS (SELECT 1 FROM jsonb_to_recordset(p_rows) AS r(employee_id uuid, doc_key text)
-                      WHERE r.employee_id = c.employee_id AND r.doc_key = c.doc_key);
+                      WHERE r.employee_id = c.employee_id AND r.doc_key = c.doc_key)
+     -- the upload compared the sheet with this date: a record edited since then has not been compared
+     AND (SELECT r.expiry_date FROM public.employee_document_records r
+           WHERE r.employee_id = c.employee_id AND r.document_type_id = c.document_type_id) IS NOT DISTINCT FROM scope.app_expiry;
   GET DIAGNOSTICS v_agreed = ROW_COUNT;
 
   UPDATE public.doc201_sheet_checks c
@@ -114,7 +142,8 @@ BEGIN
    WHERE c.closed_at IS NULL AND NOT EXISTS (SELECT 1 FROM public.employees em WHERE em.id = c.employee_id);
   GET DIAGNOSTICS v_gone = ROW_COUNT;
 
-  RETURN jsonb_build_object('opened', v_opened, 'updated', v_updated, 'agreed', v_agreed, 'gone', v_gone);
+  INSERT INTO public.doc201_sheet_check_syncs (import_id, actor) VALUES (p_import_id, p_actor);
+  RETURN jsonb_build_object('status', 'ok', 'opened', v_opened, 'updated', v_updated, 'agreed', v_agreed, 'gone', v_gone);
 END;
 $$;
 
@@ -161,6 +190,10 @@ BEGIN
   IF NOT FOUND THEN
     RETURN jsonb_build_object('status', 'stale');
   END IF;
+  -- the issue date is kept: a document must not come to expire on or before it
+  IF v_record.issue_date IS NOT NULL AND v_line.sheet_expiry <= v_record.issue_date THEN
+    RETURN jsonb_build_object('status', 'not_allowed');
+  END IF;
 
   -- the payload of the app's own edit (upsertDocumentRecord): only the expiry changes; no file keys, so the scan is kept
   v_result := public.doc201_manual_record_write_as(jsonb_build_object(
@@ -190,8 +223,9 @@ BEGIN
 END;
 $$;
 
--- status: 'ok' | 'closed'. A repeat keeps the first decider.
-CREATE OR REPLACE FUNCTION public.doc201_sheet_check_keep_app(p_check_id bigint, p_actor uuid)
+-- status: 'ok' | 'closed' | 'sheet_moved' (the line's sheet date is not the one the person was shown) | 'stale' (nor is the record's
+-- expiry). Only 'ok' writes: the answer, and the app date it was about. A repeat about the same date keeps the first decider.
+CREATE OR REPLACE FUNCTION public.doc201_sheet_check_keep_app(p_check_id bigint, p_expected_sheet_expiry date, p_expected_app_expiry date, p_actor uuid)
 RETURNS jsonb
 LANGUAGE plpgsql
 VOLATILE
@@ -202,7 +236,9 @@ SET statement_timeout = '30s'
 AS $$
 DECLARE
   v_line public.doc201_sheet_checks%ROWTYPE;
+  v_app  date;
 BEGIN
+  -- either date may be null: the sheet or the record can hold none
   IF p_check_id IS NULL OR p_actor IS NULL THEN
     RAISE EXCEPTION 'doc201_sheet_check_keep_app: invalid arguments' USING ERRCODE = '22023';
   END IF;
@@ -210,23 +246,35 @@ BEGIN
   IF NOT FOUND OR v_line.closed_at IS NOT NULL THEN
     RETURN jsonb_build_object('status', 'closed');
   END IF;
-  IF v_line.decision IS DISTINCT FROM 'app_right' THEN
-    UPDATE public.doc201_sheet_checks c SET decision = 'app_right', decided_by = p_actor, decided_at = now() WHERE c.id = p_check_id;
+  IF v_line.sheet_expiry IS DISTINCT FROM p_expected_sheet_expiry THEN
+    RETURN jsonb_build_object('status', 'sheet_moved');
+  END IF;
+  SELECT r.expiry_date INTO v_app
+    FROM public.employee_document_records r
+   WHERE r.employee_id = v_line.employee_id AND r.document_type_id = v_line.document_type_id
+     FOR SHARE;
+  IF v_app IS DISTINCT FROM p_expected_app_expiry THEN
+    RETURN jsonb_build_object('status', 'stale');
+  END IF;
+  IF v_line.decision IS DISTINCT FROM 'app_right' OR v_line.app_expiry IS DISTINCT FROM v_app THEN
+    UPDATE public.doc201_sheet_checks c
+       SET decision = 'app_right', decided_by = p_actor, decided_at = now(), app_expiry = v_app
+     WHERE c.id = p_check_id;
   END IF;
   RETURN jsonb_build_object('status', 'ok');
 END;
 $$;
 
-COMMENT ON FUNCTION public.doc201_sheet_checks_sync(uuid, jsonb, jsonb, uuid) IS
-  'One upload of HR''s tracker sheet against doc201_sheet_checks (#596): upserts the disagreeing papers, closes as agreed the open lines in scope that no longer disagree, leaves the rest. Idempotent. Service role only.';
+COMMENT ON FUNCTION public.doc201_sheet_checks_sync(uuid, jsonb, jsonb, uuid, bigint) IS
+  'One upload of HR''s tracker sheet against doc201_sheet_checks (#596): upserts the disagreeing papers, closes as agreed the open lines in scope that no longer disagree, leaves the rest; writes nothing when another upload synced since this one was previewed. Repeating the latest upload changes no line. Service role only.';
 COMMENT ON FUNCTION public.doc201_sheet_check_accept(bigint, uuid, date, uuid) IS
   '"The sheet is right" for one expiry_differs line (#596): record write with version check, tracker-date mark and close in one transaction. Service role only.';
-COMMENT ON FUNCTION public.doc201_sheet_check_keep_app(bigint, uuid) IS
-  '"The app is right" for one open line (#596): records the decision; the line stays open. Service role only.';
+COMMENT ON FUNCTION public.doc201_sheet_check_keep_app(bigint, date, date, uuid) IS
+  '"The app is right" for one open line (#596), about the two dates shown: records the decision and that app date; the line stays open. Service role only.';
 
-REVOKE ALL ON FUNCTION public.doc201_sheet_checks_sync(uuid, jsonb, jsonb, uuid) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.doc201_sheet_check_accept(bigint, uuid, date, uuid)      FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.doc201_sheet_check_keep_app(bigint, uuid)          FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.doc201_sheet_checks_sync(uuid, jsonb, jsonb, uuid) TO service_role;
-GRANT EXECUTE ON FUNCTION public.doc201_sheet_check_accept(bigint, uuid, date, uuid)      TO service_role;
-GRANT EXECUTE ON FUNCTION public.doc201_sheet_check_keep_app(bigint, uuid)          TO service_role;
+REVOKE ALL ON FUNCTION public.doc201_sheet_checks_sync(uuid, jsonb, jsonb, uuid, bigint)  FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.doc201_sheet_check_accept(bigint, uuid, date, uuid)          FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.doc201_sheet_check_keep_app(bigint, date, date, uuid)        FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.doc201_sheet_checks_sync(uuid, jsonb, jsonb, uuid, bigint) TO service_role;
+GRANT EXECUTE ON FUNCTION public.doc201_sheet_check_accept(bigint, uuid, date, uuid)        TO service_role;
+GRANT EXECUTE ON FUNCTION public.doc201_sheet_check_keep_app(bigint, date, date, uuid)      TO service_role;

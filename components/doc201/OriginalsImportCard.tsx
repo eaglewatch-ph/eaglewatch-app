@@ -40,10 +40,11 @@ const SAVE_REJECTED = maybeDoneText('Saving', 'saved')
 const CHUNK_FAILED = 'Saving failed — check your connection and try again.'
 const FINISH_REJECTED = failedText('Updating the To check list')
 
-type Loaded = { importId: string; fileName: string; rows: OriginalsRow[]; plan: OriginalsPlan; toCheckTabFound: boolean }
+/** `seenSync` is from the FIRST preview of the file: a To check update made since then is newer than the file. */
+type Loaded = { importId: string; fileName: string; rows: OriginalsRow[]; plan: OriginalsPlan; toCheckTabFound: boolean; seenSync: number | null }
 type Phase = 'idle' | 'reading' | 'preview' | 'saving' | 'stopped' | 'done'
 /** How the To check update of one loaded file ended; `importId` keeps it off any other file. */
-type ToCheck = { importId: string } & ({ listed: number; opened: number; closed: number } | { error: string })
+type ToCheck = { importId: string } & ({ listed: number; opened: number; closed: number } | { error: string; superseded?: true })
 
 /** An item the server has answered for good; 'failed' is sent again. */
 const isFinal = (o: OriginalsOutcome | undefined) => !!o && o !== 'failed'
@@ -127,7 +128,7 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
         setError(res.error)
         setPhase('idle')
       } else {
-        setLoaded({ importId: crypto.randomUUID(), fileName: file.name, rows: sheet.rows, plan: res.data, toCheckTabFound: sheet.toCheckTabFound })
+        setLoaded({ importId: crypto.randomUUID(), fileName: file.name, rows: sheet.rows, plan: res.data, toCheckTabFound: sheet.toCheckTabFound, seenSync: res.data.seenSync })
         setPhase('preview')
       }
       if (owed) await safeRefresh()
@@ -144,13 +145,13 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
    * The end of a run: the server updates the To check list (#596) and repaints once (h21); only when that does not happen is the
    * page refreshed here.
    */
-  async function finish({ importId, rows }: Loaded) {
+  async function finish({ importId, rows, seenSync }: Loaded) {
     setFinishing(true)
     const settle = (result: ToCheck) => { setToCheck(result); setFinishing(false) }
     try {
-      const res = await finishOriginalsImport({ importId, rows })
+      const res = await finishOriginalsImport({ importId, rows, seenSync })
       const owed = noteServerReached()
-      settle('error' in res ? { importId, error: res.error } : { importId, ...res.data })
+      settle('error' in res ? { importId, error: res.error, superseded: res.superseded } : { importId, ...res.data })
       // A refusal repaints nothing; a failed update already has.
       if ('error' in res && (owed || !res.repainted)) await safeRefresh()
     } catch (err) {
@@ -338,7 +339,10 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
                     {total > 0 ? 'The originals result stands, but the' : 'The'} To check list was not updated. {result.error}
                   </AlertDescription>
                 </Alert>
-                <Button type="button" className={TAP_MD} disabled={finishing} onClick={() => void finish(loaded)}>Update the To check list</Button>
+                {/* A newer upload won: sending this file again would only be refused again. */}
+                {!result.superseded && (
+                  <Button type="button" className={TAP_MD} disabled={finishing} onClick={() => void finish(loaded)}>Update the To check list</Button>
+                )}
               </div>
             ) : (
               <div role="status">

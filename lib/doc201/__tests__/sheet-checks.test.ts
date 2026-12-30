@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { ORIGINALS_DOC_KEYS } from '../originals-sheet'
 import { SHEET_CHECK_LABELS, isSettled, isSheetCheckReason, toSheetCheckSync, type SheetCheckPlan } from '../sheet-checks'
 
 describe('isSettled', () => {
@@ -28,24 +29,47 @@ describe('the listed reasons', () => {
 
 describe('toSheetCheckSync', () => {
   const skip = (over: Partial<SheetCheckPlan['skipped'][number]>): SheetCheckPlan['skipped'][number] => ({
-    reason: 'expiry_differs', employeeId: 'e1', docKey: 'nbi', sheetExpiry: '2027-03-01', passed: '2026-03-01', appExpiry: '2027-01-10', ...over,
+    reason: 'expiry_differs', employeeId: 'e1', docKey: 'nbi_clearance', sheetExpiry: '2027-03-01', passed: '2026-03-01', appExpiry: '2027-01-10', ...over,
   })
+  const held = (over: Partial<SheetCheckPlan['already'][number]>): SheetCheckPlan['already'][number] => ({
+    employeeId: 'e1', docKey: 'nbi_clearance', sheetExpiry: '2027-03-01', passed: '2026-03-01', appExpiry: '2027-03-01', ...over,
+  })
+  const covered = (...ids: string[]): SheetCheckPlan['covered'] => ids.map((employeeId) => ({ employeeId, appExpiry: {} }))
   const scopeOf = (plan: SheetCheckPlan) => toSheetCheckSync(plan).scope.map((s) => `${s.employee_id}|${s.doc_key}`).sort()
+  const everyPaper = (...ids: string[]) => ids.flatMap((id) => ORIGINALS_DOC_KEYS.map((key) => `${id}|${key}`)).sort()
 
   it('a paper with one agreeing row is not listed for its outdated second row', () => {
-    const plan = { toMark: [{ employeeId: 'e1', docKey: 'nbi' }], already: [], skipped: [skip({ sheetExpiry: '2025-03-01' })] }
-    expect(toSheetCheckSync(plan)).toEqual({ rows: [], scope: [{ employee_id: 'e1', doc_key: 'nbi' }] })
+    const plan = { toMark: [{ employeeId: 'e1', docKey: 'nbi_clearance' }], already: [], covered: covered('e1'), skipped: [skip({ sheetExpiry: '2025-03-01' })] }
+    expect(toSheetCheckSync(plan).rows).toEqual([])
   })
-  it('papers that say nothing about a disagreement never close an open line', () => {
+
+  // A receipt says the original arrived, not that the two dates match: an equal pair agrees, a different one is a disagreement.
+  it('a paper already received is listed when its two dates differ, and says nothing when the app has no date', () => {
     const plan = {
-      toMark: [], already: [{ employeeId: 'e2', docKey: 'nbi' }],
+      toMark: [], covered: [], skipped: [],
+      already: [held({}), held({ employeeId: 'e2', appExpiry: '2027-01-10' }), held({ employeeId: 'e3', appExpiry: null })],
+    }
+    expect(toSheetCheckSync(plan).rows).toEqual([{
+      employee_id: 'e2', doc_key: 'nbi_clearance', reason: 'expiry_differs', sheet_expiry: '2027-03-01', sheet_original_date: '2026-03-01', app_expiry: '2027-01-10',
+    }])
+  })
+
+  // A paper left out of the scope keeps its line open for good once HR clears its ORIGINAL date in the sheet.
+  it('every tracked paper of a covered guard is in scope, with the app date the plan saw', () => {
+    const plan = { toMark: [], already: [], skipped: [], covered: [{ employeeId: 'e1', appExpiry: { nbi_clearance: '2027-03-01' } }] }
+    expect(scopeOf(plan)).toEqual(everyPaper('e1'))
+    expect(toSheetCheckSync(plan).scope.map((s) => s.app_expiry)).toEqual(ORIGINALS_DOC_KEYS.map((k) => (k === 'nbi_clearance' ? '2027-03-01' : null)))
+  })
+
+  it('a guard the sheet does not cover keeps their open lines', () => {
+    const plan = {
+      toMark: [], already: [], covered: [],
       skipped: [
-        skip({}), skip({ employeeId: 'e3', reason: 'expired' }), skip({ employeeId: 'e4', reason: 'undone' }),
-        skip({ employeeId: 'e5', reason: 'left_in_sheet' }), skip({ employeeId: 'e6', reason: 'left_in_app' }),
-        skip({ employeeId: 'e7', reason: 'no_document' }), skip({ employeeId: null, reason: 'not_found' }),
+        skip({ reason: 'name_differs' }), skip({ employeeId: 'e5', reason: 'left_in_sheet' }), skip({ employeeId: 'e6', reason: 'left_in_app' }),
+        skip({ employeeId: null, reason: 'not_found' }),
       ],
     }
     expect(toSheetCheckSync(plan).rows.map((r) => r.employee_id)).toEqual(['e1'])
-    expect(scopeOf(plan)).toEqual(['e1|nbi', 'e2|nbi', 'e3|nbi', 'e4|nbi'])
+    expect(scopeOf(plan)).toEqual(['e1|nbi_clearance'])
   })
 })

@@ -44,6 +44,7 @@ const NOTE = "From HR's 201 tracker sheet"
 const PREVIEW_FAILED = 'Could not check the sheet against the app — try again. Nothing was saved.'
 const PAPERS_FAILED = "Could not load this guard's papers — try again."
 const TO_CHECK_FAILED = 'The To check list could not be updated — try again.'
+const TO_CHECK_SUPERSEDED = 'A newer upload already updated the To check list. To use this file instead, upload it again.'
 
 export type OriginalsItem = Pick<OriginalsToMark, 'employeeId' | 'docKey' | 'generation' | 'receivedOn' | 'expiry'>
 export type OriginalsOutcome = 'marked' | 'already_or_changed' | 'refused' | 'failed'
@@ -118,14 +119,28 @@ async function planFromApp(rows: OriginalsRow[]): Promise<OriginalsPlan> {
   })
 }
 
-export async function previewOriginals(input: { rows: OriginalsRow[] }): Promise<{ ok: true; data: OriginalsPlan } | { error: string }> {
+/**
+ * The latest To check sync so far (0 = none), so the database can refuse a retry of this upload after a newer one. Null when it
+ * cannot be read (also before migration 20270326100000 is live): the preview still works.
+ */
+async function latestSync(): Promise<number | null> {
+  const { data, error } = await (createAdminClient() as any).from('doc201_sheet_check_syncs')
+    .select('id').order('id', { ascending: false }).limit(1).maybeSingle()
+  return error ? null : Number(data?.id ?? 0)
+}
+
+export async function previewOriginals(input: { rows: OriginalsRow[] }): Promise<
+  { ok: true; data: OriginalsPlan & { seenSync: number | null } } | { error: string }
+> {
   const gateRes = await gateOriginals()
   if (!gateRes.ok) return { error: gateRes.error }
   const rows = readRows(input?.rows)
-  if (!rows) return { error: `The sheet could not be checked: it must hold at most ${MAX_ROWS} guard rows with originals or expiry notes, in the expected layout.` }
+  if (!rows) return { error: `The sheet could not be checked: it must hold at most ${MAX_ROWS} guard rows, in the expected layout.` }
 
   try {
-    return { ok: true, data: await planFromApp(rows) }
+    // Read before the plan: a sync that lands while the plan is read counts as newer than this file.
+    const seenSync = await latestSync()
+    return { ok: true, data: { ...(await planFromApp(rows)), seenSync } }
   } catch (err) {
     console.error('[doc201 originals] preview read failed', err instanceof Error ? err : undefined)
     Sentry.addBreadcrumb({ category: 'action.rejected', message: 'doc201-originals:preview', level: 'error' })
@@ -202,30 +217,37 @@ export async function recordOriginalsChunk(input: {
  * (#596) is brought up to date from a fresh plan, so a paper just marked counts as agreed. Then one repaint for the whole run
  * (h21), also when the list could not be updated: originals may already be saved. `repainted` tells the card not to refresh again.
  */
-export async function finishOriginalsImport(input: { importId: string; rows: OriginalsRow[] }): Promise<
-  { ok: true; data: { listed: number; opened: number; closed: number } } | { error: string; repainted?: true }
+export async function finishOriginalsImport(input: { importId: string; rows: OriginalsRow[]; seenSync: number | null }): Promise<
+  { ok: true; data: { listed: number; opened: number; closed: number } } | { error: string; repainted?: true; superseded?: true }
 > {
   const gateRes = await gateOriginals()
   if (!gateRes.ok) return { error: gateRes.error }
   const importId = input?.importId
   const rows = readRows(input?.rows)
-  if (!isUuid(importId) || !rows) return { error: 'The upload is not valid — upload the sheet again.' }
+  const seenSync = input?.seenSync
+  const seenValid = seenSync === null || (Number.isSafeInteger(seenSync) && seenSync >= 0)
+  if (!isUuid(importId) || !rows || !seenValid) return { error: 'The upload is not valid — upload the sheet again.' }
 
   let data: { listed: number; opened: number; closed: number } | null = null
+  let superseded = false
   try {
     const sync = toSheetCheckSync(await planFromApp(rows))
     const res = await (createAdminClient() as any).rpc('doc201_sheet_checks_sync', {
-      p_import_id: importId, p_rows: sync.rows, p_scope: sync.scope, p_actor: gateRes.userId,
+      p_import_id: importId, p_rows: sync.rows, p_scope: sync.scope, p_actor: gateRes.userId, p_seen_sync: seenSync,
     })
     if (res.error) throw res.error
-    const { opened, updated, agreed, gone } = res.data as { opened: number; updated: number; agreed: number; gone: number }
-    data = { listed: sync.rows.length, opened, closed: agreed + gone }
-    await logAuditEvent({
-      action: 'doc201.sheet_checks.sync',
-      resourceType: 'doc201_sheet_checks',
-      resourceId: importId,
-      metadata: { import_id: importId, listed: data.listed, opened, updated, agreed, gone },
-    }).catch(() => {})
+    const { status, opened, updated, agreed, gone } = res.data as { status: 'ok' | 'superseded'; opened: number; updated: number; agreed: number; gone: number }
+    if (status === 'superseded') {
+      superseded = true
+    } else {
+      data = { listed: sync.rows.length, opened, closed: agreed + gone }
+      await logAuditEvent({
+        action: 'doc201.sheet_checks.sync',
+        resourceType: 'doc201_sheet_checks',
+        resourceId: importId,
+        metadata: { import_id: importId, listed: data.listed, opened, updated, agreed, gone },
+      }).catch(() => {})
+    }
   } catch (err) {
     console.error('[doc201 originals] to-check sync failed', err instanceof Error ? err : undefined)
     Sentry.addBreadcrumb({ category: 'action.rejected', message: 'doc201-originals:to-check', level: 'error' })
@@ -233,6 +255,7 @@ export async function finishOriginalsImport(input: { importId: string; rows: Ori
   revalidateDoc201CopyPagesBulk()
   // The card's own page too: its "Last upload" line, in the same repaint.
   revalidatePath('/dashboard/admin/deployment/expiring-files/import')
+  if (superseded) return { error: TO_CHECK_SUPERSEDED, repainted: true, superseded: true }
   return data ? { ok: true, data } : { error: TO_CHECK_FAILED, repainted: true }
 }
 

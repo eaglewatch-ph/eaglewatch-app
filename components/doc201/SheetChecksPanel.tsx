@@ -41,7 +41,7 @@ export default function SheetChecksPanel({ items, canEdit }: { items: SheetCheck
     try {
       const res = use === 'sheet'
         ? await acceptSheetDate({ checkId: item.id, generation: item.generation!, sheetExpiry: item.sheetExpiry! })
-        : await keepAppDate({ checkId: item.id })
+        : await keepAppDate({ checkId: item.id, sheetExpiry: item.sheetExpiry, appExpiry: item.appExpiry })
       noteServerReached()
       // Nothing was saved and nothing repainted: the line may be out of date, so read it again.
       if ('error' in res) { toast.error(res.error); await safeRefresh(); return }

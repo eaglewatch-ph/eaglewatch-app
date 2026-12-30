@@ -313,3 +313,12 @@ describe('shift board: a night covered by the day guard', () => {
     expect(kinds(night)).not.toContain('day_guard_until')
   })
 })
+
+describe('shift board: late in whole minutes, as the DMC', () => {
+  const startedAt = (time: string) => look(D, iso(D, '15:00'), [start('A', 'DS', new Date(`${D}T${time}+08:00`).toISOString())]).day
+
+  it('15 minutes and 30 seconds is not late; 16 minutes is', () => {
+    expect(kinds(startedAt('07:15:30'))).not.toContain('started_late')
+    expect(finding(startedAt('07:16:00'), 'started_late')).toMatchObject({ minutes: 16 })
+  })
+})

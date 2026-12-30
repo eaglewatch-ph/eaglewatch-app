@@ -375,9 +375,9 @@ function shiftView(a: ShiftArgs): ShiftView {
     const guard = duty.guardName
     const { start, end } = duty
     const startsAt = start && timeKnown(start) ? msOf(start) : null
-    if (claims && startsAt !== null && startsAt > claims.s + GRACE_MS) {
-      findings.push({ kind: 'started_late', guard, minutes: Math.floor((startsAt - claims.s) / MINUTE) })
-    }
+    // Whole minutes, as the DMC judges late (lib/dmc/cell-compliance.ts): seconds are dropped before the grace is compared.
+    const lateBy = claims && startsAt !== null ? Math.floor((startsAt - claims.s) / MINUTE) : 0
+    if (lateBy > LATE_GRACE_MINUTES) findings.push({ kind: 'started_late', guard, minutes: lateBy })
     if ((start && !timeKnown(start)) || (end && !timeKnown(end))) {
       findings.push({ kind: 'time_unknown', guard, hours: end?.hoursRendered ?? null })
     } else if (end) {

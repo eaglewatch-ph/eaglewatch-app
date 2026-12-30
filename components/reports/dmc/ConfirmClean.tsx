@@ -64,12 +64,15 @@ export function ConfirmCleanDialog({ request, path, onClose }: { request: CleanR
       try {
         const res = await confirmCleanDtrEntries({ entries, path })
         noteServerReached()
-        if ('error' in res) toast.error(res.error)
-        else {
+        if ('error' in res) {
+          toast.error(res.error)
+          await safeRefresh({ startTransition })
+        } else {
+          // No refresh: the action revalidated the page, so its response already carries the new grid.
           const { confirmed, skipped } = res.data
-          toast.success(skipped ? `Confirmed ${confirmed}. ${skipped} changed and were left as they are.` : `Confirmed ${confirmed}`)
+          const left = `${skipped} ${skipped === 1 ? 'was left as it is' : 'were left as they are'}: changed, locked or could not be checked.`
+          toast.success(skipped ? `Confirmed ${confirmed}. ${left}` : `Confirmed ${confirmed}`)
         }
-        await safeRefresh({ startTransition })
       } catch (e) {
         if (isNextRedirect(e)) return
         addBreadcrumbLazy('action.rejected', 'dmc:confirm-clean')

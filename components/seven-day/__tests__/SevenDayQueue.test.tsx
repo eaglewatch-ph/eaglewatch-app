@@ -149,6 +149,7 @@ describe('buttons follow the matrix', () => {
     toFiled()
     expect(names()).not.toContain('Approve')
     expect(names()).not.toContain('Reject')
+    expect(screen.getByText('You filed this reason: another approver must decide it.')).toBeInTheDocument()
   })
 
   // Just filed and not re-read: the day has no submission yet, but it is the filer's own and the database refuses their decision (P0403).
@@ -1065,8 +1066,11 @@ describe.each(['phone', 'laptop'] as const)('Filed in the %s layout', (initialLa
     for (const w of ['Approve', 'Return', 'Reject', 'Reopen', 'Choose days']) expect(names()).not.toContain(w)
   })
 
-  it('sends only the other day when one is the viewer\'s own, for a decision and for a reopen', async () => {
+  // The closed row shows every day and reason: without a line saying one is left out, the button reads as covering them all.
+  it('sends only the other day when one is the viewer\'s own, and says so, for a decision and for a reopen', async () => {
+    const leftOut = 'The reason for 1 of these days is your own, so those are left out.'
     filedQueue({ page: pageOf([group([day('a', 'for_approval', { current_submission: { ...SUB, submitted_by_login: ME } }), day('b', 'for_approval', { ...filedSub, version: 5 })])]) })
+    expect(screen.getByText(leftOut)).toBeInTheDocument()
     expect(await approve()).toEqual([['b'], [5]])
     cleanup()
     m.decideSevenDay.mockClear()
@@ -1075,9 +1079,23 @@ describe.each(['phone', 'laptop'] as const)('Filed in the %s layout', (initialLa
       day('a', 'approved', { current_submission: { ...SUB, submitted_by_login: ME }, current_decision: approvedByOther }),
       day('b', 'approved', { ...filedSub, version: 5, current_decision: approvedByOther }),
     ])]) })
+    expect(screen.getByText(leftOut)).toBeInTheDocument()
     click('Reopen')
     await confirmed('Reopen')
     await waitFor(() => expect(m.decideSevenDay).toHaveBeenCalledWith(['b'], [5], 'reopen', NOTE))
+  })
+
+  // Someone else's reason that the viewer approved is not "your own reason": the line must name what really left the day out.
+  const approvedByMe = { ...approvedByOther, decided_by_login: ME }
+  const decidedDay = (id: string, over: Partial<SevenDayDay> = {}) => day(id, 'approved', { ...filedSub, current_decision: approvedByOther, ...over })
+  it.each([
+    ['their own decision', [decidedDay('a', { current_decision: approvedByMe }), decidedDay('b')], 'You decided 1 of these days yourself, so those are left out.'],
+    ['their own reason and decision', [decidedDay('a', { current_decision: approvedByMe }), decidedDay('b'), decidedDay('c', { current_submission: { ...SUB, submitted_by_login: ME } })],
+      'For 2 of these days the reason or the decision is your own, so those are left out.'],
+    ['nothing but their own decisions', [decidedDay('a', { current_decision: approvedByMe })], 'You made this decision: another approver must reopen it.'],
+  ])('says why days are left out of a reopen: %s', (_what, days, line) => {
+    filedQueue({ page: pageOf([group(days)]) })
+    expect(screen.getByText(line)).toBeInTheDocument()
   })
 
   it('offers Copy and History only on a void linked case', () => {

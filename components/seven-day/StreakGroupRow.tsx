@@ -110,6 +110,17 @@ export function StreakGroupRow({ layout, group, status, rights, viewerId, highli
   const canReopen = rights.canDecide && (status === 'approved' || status === 'rejected') && eligible.length > 0
   const refused = tooMany && (canJustify || canDecideNow || canReopen)
   const decide = (outcome: DecideOutcome) => () => actions.onDecide(group, picked, outcome)
+  // Why days are left out: a waiting day only as the viewer's own reason, a decided one also as their own decision.
+  const left = days.length - eligible.length
+  const leftByReason = days.filter((d) => blocked(d) && (status === 'for_approval' || isOwnSubmission(d, viewerId))).length
+  const leftOut = eligible.length
+    ? leftByReason === left ? `The reason for ${left} of these days is your own, so those are left out.`
+      : leftByReason === 0 ? `You decided ${left} of these days yourself, so those are left out.`
+      : `For ${left} of these days the reason or the decision is your own, so those are left out.`
+    : status === 'for_approval' ? 'You filed this reason: another approver must decide it.'
+      : leftByReason === left ? 'You filed this reason: another approver must reopen it.'
+      : leftByReason === 0 ? 'You made this decision: another approver must reopen it.'
+      : 'For these days the reason or the decision is your own: another approver must reopen them.'
 
   // Each distinct justification (and return / rejection note) of the days here, labelled by its days: an extension day is justified on its own,
   // so one row can hold several reasons and an approver must see every one they decide on.
@@ -166,6 +177,7 @@ export function StreakGroupRow({ layout, group, status, rights, viewerId, highli
   const under = [
     refused && <p key="many" className="text-sm text-muted-foreground">Too many days. Contact an admin.</p>,
     // Said also with the list closed: what a button sends must not be a surprise.
+    left > 0 && <p key="own" className="text-sm text-muted-foreground">{leftOut}</p>,
     ticks && (picked.length < eligible.length || picked.some((d) => !inFilter(d))) && (
       <p key="ticked" className="text-sm text-muted-foreground">{picked.length} of {eligible.length} {eligible.length === 1 ? 'day' : 'days'} ticked</p>
     ),

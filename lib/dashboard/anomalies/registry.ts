@@ -1,5 +1,6 @@
 import type { AnomalyRule } from './types'
 import { requestsRule } from './rules/requests'
+import { sevenDayDecisionsWaitingRule } from './rules/seven-day-decisions-waiting'
 import { silentRule } from './rules/silent'
 import { soundoffsHiddenRule } from './rules/soundoffs-hidden'
 import { unaccountedRule } from './rules/unaccounted'
@@ -79,6 +80,7 @@ export const ANOMALY_RULES: AnomalyRule[] = [
   // biometricsStalenessRule completes the set: silent/never-filed both scope to
   // phone_soundoff sites, so without it the biometrics fleet has no coverage rule.
   silentRule, neverFiledAttendanceRule, biometricsStalenessRule, soundoffsHiddenRule, unaccountedRule, understaffedRule, requestsRule,
+  sevenDayDecisionsWaitingRule,
   fatigueRule, manhoursRule, idofHoursDriftRule, manhourChangeWithoutIdofRule, backlogRule, stalledDisciplineRule,
   nameHygieneRule, profileCompletenessRule, staleOutNoMovementRule, overdueOutGuardsRule,
   orphanedAccountsRule, trainingRefresherRule, staleLeadsRule, stormSignalRule,

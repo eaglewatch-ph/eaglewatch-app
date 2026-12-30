@@ -8,6 +8,7 @@ export const THRESHOLDS = {
   fatigueDays: 14,
   violationBacklogDays: 7,
   stalledDisciplineDays: 2,
+  sevenDayDecisionWaitDays: 2, // a 7th-day case waiting more than this many PHT days for a decision is flagged
   staleOutNoMovementDays: 7, // guard out by status > 7 days with no movement record = stale
   staleLeadDays: 7,         // website inquiry/application idle > 7 days without a touch = stale
   manhourWarnPct: 15,

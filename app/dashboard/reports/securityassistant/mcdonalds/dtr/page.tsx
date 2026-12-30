@@ -70,10 +70,12 @@ export default async function DtrPage({
   const periodBatchIds = dmcPeriodBatchIds(loadedScope.detachments)
   let payrollPeriods: { id: string; start_date: string; end_date: string }[] = []
   if (periodBatchIds.length) {
+    // Started periods only: cut-offs are loaded a year ahead and must not use up the limit.
     const { data: ppData } = await (supabase as any)
       .from('payroll_periods')
       .select('id, start_date, end_date, batch_id')
       .in('batch_id', periodBatchIds)
+      .lte('start_date', today)
       .order('start_date', { ascending: false })
       .limit(48)
     const seen = new Set<string>()

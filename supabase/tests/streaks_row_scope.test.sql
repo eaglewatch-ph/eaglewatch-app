@@ -14,7 +14,7 @@
 -- (DAR wins, owner 2026-11-14; the DAR-vs-DAR follow-up PR changes this deliberately).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(58);
+select plan(62);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27000000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('27000000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -220,9 +220,9 @@ select ok((select 'security_invoker=true' = any(c.reloptions) from pg_class c wh
 -- absent, at a site they cannot read or at their own, because a blank day reads differently. Guards with one duty on 03-10 (47: 04-10):
 -- 38 absent A, duty A · 39 absent B, duty A · 40 absent B, duty B (u7 covers B on both days) · 47 absent B, duty B (u8 covers the duty day only) ·
 -- 48 blank day, duty A · 49 first duty, A · 50 absent B at the end of a long break, duty A · 51 rest day, duty A · 52 before A was filing ·
--- 53 blank day, duty B.
+-- 53 blank day, duty B · 54 duty 03-09, day off 03-10 (no current streak: only the last section reads it).
 update public.detachments set dtr_filing_start_date = '2025-01-01' where id in (pg_temp.d(1), pg_temp.d(2));
-insert into public.employees (id, employee_type, status, linked_user_ids) select pg_temp.e(n), 'guard', 'on_duty', '{}'::uuid[] from unnest(array[38,39,40,47,48,49,50,51,52,53]) n;
+insert into public.employees (id, employee_type, status, linked_user_ids) select pg_temp.e(n), 'guard', 'on_duty', '{}'::uuid[] from unnest(array[38,39,40,47,48,49,50,51,52,53,54]) n;
 insert into public.dar_supervisor_coverage (detachment_id, covering_employee_id, covering_from, covering_until, revoked_at) values
   (pg_temp.d(2), pg_temp.e(7), '2025-03-09', '2025-03-10', null),
   (pg_temp.d(2), pg_temp.e(8), '2025-04-10', '2025-04-10', null);
@@ -237,7 +237,8 @@ insert into public.dtr_entries (guard_id, detachment_id, work_date, status) valu
   (pg_temp.e(50), pg_temp.d(1), '2025-03-01', 'present'), (pg_temp.e(50), pg_temp.d(2), '2025-03-09', 'absent'), (pg_temp.e(50), pg_temp.d(1), '2025-03-10', 'present'),
   (pg_temp.e(51), pg_temp.d(1), '2025-03-09', 'day_off'), (pg_temp.e(51), pg_temp.d(1), '2025-03-10', 'present'),
   (pg_temp.e(52), pg_temp.d(1), '2024-12-01', 'present'),
-  (pg_temp.e(53), pg_temp.d(2), '2025-03-08', 'present'), (pg_temp.e(53), pg_temp.d(2), '2025-03-10', 'present');
+  (pg_temp.e(53), pg_temp.d(2), '2025-03-08', 'present'), (pg_temp.e(53), pg_temp.d(2), '2025-03-10', 'present'),
+  (pg_temp.e(54), pg_temp.d(1), '2025-03-09', 'present'), (pg_temp.e(54), pg_temp.d(1), '2025-03-10', 'day_off');
 set local session_replication_role = origin;
 refresh materialized view public.v_dtr_consecutive_streaks;
 
@@ -275,6 +276,24 @@ select is(pg_temp.curs(array[38,39,48,49,50,51,52]), '38=absent 39=absent 48=unf
   'admin, get_current_duty_streaks: the stored values');
 select is(pg_temp.curs(array[39,48], array['absent']), '39=absent 48=', 'admin: p_evidence_in {absent} finds the absence and not the blank day');
 reset role;
+
+-- ---- the index walk against the view it stands for (issue 648) ----------------------------------------------------------------
+-- get_current_duty_streaks reads the matview guard by guard; v_dtr_duty_streak_current is the same rule read the plain way. The claims are
+-- still the admin's (u4), who gets every guard with the stored evidence. Production failures caught: the walk skips a guard, or returns an
+-- older duty row for a guard now on a day off (g54).
+select isnt_empty('select * from public.v_dtr_duty_streak_current', 'current streaks: the compared set is not empty');
+select is((select string_agg(coalesce(s.duty_streak_days::text, 'off'), ',' order by s.work_date)
+             from public.v_dtr_consecutive_streaks s where s.guard_id = pg_temp.e(54)),
+  '1,off', 'current streaks: g54 has a duty day and then a day off, so it has no current streak');
+select bag_eq(
+  'select * from public.get_current_duty_streaks()',
+  'select * from public.v_dtr_duty_streak_current',
+  'current streaks, one call for every guard: the rows and columns of v_dtr_duty_streak_current');
+select bag_eq(
+  $$ select s.* from (select distinct guard_id from public.v_dtr_consecutive_streaks) g
+      cross join lateral public.get_current_duty_streaks(null, g.guard_id) s $$,
+  'select * from public.v_dtr_duty_streak_current',
+  'current streaks, every guard asked for alone: the same rows');
 
 select * from finish();
 rollback;

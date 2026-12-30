@@ -475,7 +475,6 @@
   "app/dashboard/admin/soundoff-duplicates/QuickRepeatsBar.tsx": 1,
   "app/dashboard/admin/soundoff-duplicates/page.tsx": 16,
   "app/dashboard/admin/training/CurriculumAssignmentPanel.tsx": 34,
-  "app/dashboard/admin/training/ModuleEditor.tsx": 23,
   "app/dashboard/admin/training/RefresherReminderSettingsCard.tsx": 8,
   "app/dashboard/admin/training/RetroEnforcementSettingsCard.tsx": 22,
   "app/dashboard/admin/training/RetroExemptionsPanel.tsx": 9,

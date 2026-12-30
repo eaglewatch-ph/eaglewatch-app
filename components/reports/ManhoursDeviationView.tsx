@@ -14,6 +14,7 @@ import { cn } from '@/lib/utils'
 import { WIDE_PAGE } from '@/lib/ui/page-width'
 import { useDisplayPrefs } from '@/components/settings/DisplayPrefsProvider'
 import { densityPadY } from '@/lib/ui/density'
+import { Panel } from '@/components/ui/panel'
 import { TAP_MD, TAP_SELECT_MD, TAP_ROW_MD } from '@/lib/ui/tap-target'
 import { hasAuthorization, pendingShiftNotice } from '@/lib/deviations/home-summary'
 import type { ShiftGap } from '@/lib/deviations/shift-hours'
@@ -38,6 +39,9 @@ export type DetDevBlock = {
   /** A day / night shift of a counted day has not finished, so it is not counted yet. */
   dsPending?: boolean
   nsPending?: boolean
+  /** Authorized, but no duty at all is recorded for the period: listed apart, outside every total. Set for the
+   *  supervisors portal only. */
+  noHoursRecorded?: boolean
   /** Per-shift breakdown of the deviation (missing / short / extra hours); missing = zeros. */
   dsGap?: ShiftGap
   nsGap?: ShiftGap
@@ -220,22 +224,24 @@ export default function ManhoursDeviationView({
   // missing IDOFs without burying the real signal.
   // Sort each bucket by (SA name, group key, detachment name) so stores cluster per SA
   // and the SA section dividers render correctly inside the table.
-  const { withAuth, noAuth } = useMemo(() => {
+  const { withAuth, noAuth, noRecords } = useMemo(() => {
     const q = nameSearch.trim().toLowerCase()
     const withA: DetDevBlock[] = []
     const noA: DetDevBlock[] = []
+    const silent: DetDevBlock[] = []
     for (const b of blocks) {
       if (q && !b.name.toLowerCase().includes(q)) continue
       // Permanent OR temporary authorization qualifies (owner decision
       // 2026-09-24): a temporary-only augmentation is a real verdict, and so
       // is a store whose permanent line a temporary reduction took to zero.
-      if (hasAuthorization(b, showDS, showNS)) withA.push(b)
-      else noA.push(b)
+      if (!hasAuthorization(b, showDS, showNS)) noA.push(b)
+      else if (b.noHoursRecorded) silent.push(b)
+      else withA.push(b)
     }
     // Keeps each group's rows contiguous (see compareBySaGroup) —
     // "Unassigned" always sinks to the bottom.
-    withA.sort(compareBySaGroup); noA.sort(compareBySaGroup)
-    return { withAuth: withA, noAuth: noA }
+    withA.sort(compareBySaGroup); noA.sort(compareBySaGroup); silent.sort(compareBySaGroup)
+    return { withAuth: withA, noAuth: noA, noRecords: silent }
   }, [blocks, showDS, showNS, nameSearch])
 
   // Summary cards reflect only the "with authorized hours" set so the
@@ -251,7 +257,9 @@ export default function ManhoursDeviationView({
   const totalDev    = totalActual - (totalAuth + totalTemp)
   const totalGap    = shownGap(withAuth, showDS, showNS)
   // Both follow the name search and the shift filter, like the tables.
-  const pendingNotice = pendingShiftNotice([...withAuth, ...noAuth], showDS, showNS)
+  const pendingNotice = pendingShiftNotice([...withAuth, ...noRecords, ...noAuth], showDS, showNS)
+  // Every authorized site is without records: the number cards would only say 0.0.
+  const nothingToCompare = withAuth.length === 0 && noRecords.length > 0
   // With a shift still left out, a store listed as without authorization may only be waiting for it.
   const waiting = noAuth.filter((b) => (showDS && b.dsPending) || (showNS && b.nsPending)).length
   const noAuthReason = waiting === 0 ? 'no IDOF authorization for this period'
@@ -381,41 +389,45 @@ export default function ManhoursDeviationView({
           </div>
         )}
 
-        {/* Summary cards */}
-        <div className={`grid grid-cols-2 gap-3 ${Math.abs(totalTemp) > 0.05 ? 'sm:grid-cols-4' : 'sm:grid-cols-3'}`}>
-          <StatCard label="Authorized Hours"  value={totalAuth.toFixed(1)}   />
-          <StatCard label="Actual Hours"      value={totalActual.toFixed(1)} />
-          {Math.abs(totalTemp) > 0.05 && (
+        {!nothingToCompare && (
+          <>
+          {/* Summary cards */}
+          <div className={`grid grid-cols-2 gap-3 ${Math.abs(totalTemp) > 0.05 ? 'sm:grid-cols-4' : 'sm:grid-cols-3'}`}>
+            <StatCard label="Authorized Hours"  value={totalAuth.toFixed(1)}   />
+            <StatCard label="Actual Hours"      value={totalActual.toFixed(1)} />
+            {Math.abs(totalTemp) > 0.05 && (
+              <StatCard
+                label={totalTemp > 0 ? 'Augmentation (tenant-paid)' : 'Temporary reduction'}
+                value={(totalTemp >= 0 ? '+' : '') + totalTemp.toFixed(1) + ' hrs'}
+                tone={totalTemp > 0 ? 'green' : 'red'}
+              />
+            )}
             <StatCard
-              label={totalTemp > 0 ? 'Augmentation (tenant-paid)' : 'Temporary reduction'}
-              value={(totalTemp >= 0 ? '+' : '') + totalTemp.toFixed(1) + ' hrs'}
-              tone={totalTemp > 0 ? 'green' : 'red'}
+              label="Deviation"
+              value={(totalDev >= 0 ? '+' : '') + totalDev.toFixed(1) + ' hrs'}
+              tone={totalDev < -0.01 ? 'red' : totalDev > 0.01 ? 'green' : undefined}
             />
-          )}
-          <StatCard
-            label="Deviation"
-            value={(totalDev >= 0 ? '+' : '') + totalDev.toFixed(1) + ' hrs'}
-            tone={totalDev < -0.01 ? 'red' : totalDev > 0.01 ? 'green' : undefined}
-          />
-        </div>
-
-        {/* Why the hours differ: per store, date and shift, so extra hours never hide missing ones. */}
-        <div className="space-y-2">
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-            <StatCard label="No duty record" value={totalGap.noRecordHrs.toFixed(1)} tone={hasHrs(totalGap.noRecordHrs) ? 'red' : undefined} />
-            <StatCard
-              label="Short hours"
-              value={totalGap.shortHrs.toFixed(1)}
-              tone={hasHrs(totalGap.shortHrs) ? 'red' : undefined}
-              sub={hasHrs(totalGap.noEndReportHrs) ? `incl. ${totalGap.noEndReportHrs.toFixed(1)} hrs on shifts missing an end report` : undefined}
-            />
-            <StatCard label="Extra hours" value={totalGap.extraHrs.toFixed(1)} tone={hasHrs(totalGap.extraHrs) ? 'green' : undefined} />
           </div>
-          <p className="text-xs text-muted-foreground">Deviation = extra − no record − short.</p>
-        </div>
+
+          {/* Why the hours differ: per store, date and shift, so extra hours never hide missing ones. */}
+          <div className="space-y-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              <StatCard label="No duty record" value={totalGap.noRecordHrs.toFixed(1)} tone={hasHrs(totalGap.noRecordHrs) ? 'red' : undefined} />
+              <StatCard
+                label="Short hours"
+                value={totalGap.shortHrs.toFixed(1)}
+                tone={hasHrs(totalGap.shortHrs) ? 'red' : undefined}
+                sub={hasHrs(totalGap.noEndReportHrs) ? `incl. ${totalGap.noEndReportHrs.toFixed(1)} hrs on shifts missing an end report` : undefined}
+              />
+              <StatCard label="Extra hours" value={totalGap.extraHrs.toFixed(1)} tone={hasHrs(totalGap.extraHrs) ? 'green' : undefined} />
+            </div>
+            <p className="text-xs text-muted-foreground">Deviation = extra − no record − short.</p>
+          </div>
+          </>
+        )}
 
         {/* Main table — detachments WITH authorized manhours */}
-        {withAuth.length === 0 && noAuth.length === 0 ? (
+        {withAuth.length === 0 && noAuth.length === 0 && noRecords.length === 0 ? (
           <div className="bg-white border border-gray-200 rounded-lg px-4 py-6 text-sm text-gray-500 text-center">
             No data for this period.
           </div>
@@ -435,6 +447,16 @@ export default function ManhoursDeviationView({
                 onEditShift={setEditTarget}
                 canEditTimes={canEditTimes}
               />
+            )}
+            {noRecords.length > 0 && (
+              <Panel title="No hours recorded">
+                <p className="text-sm text-muted-foreground">
+                  No duty hours were recorded at these sites in this period, so there is nothing to compare.
+                </p>
+                <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-foreground">
+                  {noRecords.map((b) => <li key={b.id} className="break-words">{b.name}</li>)}
+                </ul>
+              </Panel>
             )}
             {noAuth.length > 0 && (
               <div className="border border-amber-300 rounded-lg overflow-hidden bg-white">

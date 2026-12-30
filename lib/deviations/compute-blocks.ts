@@ -43,11 +43,14 @@ export async function computeDeviationBlocks(
   detIds: string[],
   opts: { periodStart?: string; periodEnd?: string } = {},
 ): Promise<DeviationComputation> {
-  const { data: detRows } = await (supabase as any)
+  const { data: detRows, error: detError } = await (supabase as any)
     .from('detachments').select('id, name, status, end_date, batch_id, duty_ds_start, duty_ds_end, duty_ns_start, duty_ns_end')
     .in('id', detIds) as {
       data: (DutyWindow & { id: string; name: string; status: string; end_date: string | null; batch_id: string | null })[] | null
+      error: { message: string } | null
     }
+  // Thrown, never an empty list: the Dashboard would read it as no site under its hours.
+  if (detError) throw new Error(`deviation detachments read failed: ${detError.message}`)
   const detMap = new Map((detRows ?? []).map((d) => [d.id, d]))
 
   const batchIds = [...new Set((detRows ?? []).map((d) => d.batch_id).filter((x): x is string => !!x))]
@@ -140,7 +143,7 @@ export async function computeDeviationBlocks(
     const det = detMap.get(tDetId)
     if (!det) continue
     const ofStore = <T extends { detachment_id?: unknown }>(rows: T[]) => rows.filter((r) => r.detachment_id === tDetId)
-    const { hasUnservedAuth, ...hours } = storeShiftHours(
+    const { hasUnservedAuth, hasRecords, ...hours } = storeShiftHours(
       ofStore(idofRows), ofStore(tempIdofRows), datesWithDow, (date) => isServedOn(det, date, closures),
       (date, shift) => shiftFinished(det, date, shift, now), shiftCells.get(tDetId) ?? [],
     )
@@ -152,6 +155,8 @@ export async function computeDeviationBlocks(
     }
     blocks.push({
       id: det.id, name: det.name, ...hours,
+      // Supervisors portal only: nothing to compare. The SA / admin loader leaves it unset, so there it is a shortfall.
+      noHoursRecorded: hasAuthorization(hours) && !hasRecords,
       ...dcHeadingFor(saBuckets.get(det.id) ?? UNASSIGNED, dcByDet.get(det.id), dcNameById),
     })
   }

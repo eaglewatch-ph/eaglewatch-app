@@ -175,6 +175,31 @@ describe('computeDeviationBlocks — SA headings use the one canonical rule', ()
     expect([alpha.dsAuthHrs, alpha.nsAuthHrs]).toEqual([168, 84])
   })
 
+  it('marks the authorized store with no duty cell as having no recorded hours, not the one with a cell', async () => {
+    const w = world()
+    w.rpc.manhour_shift_cells = () => ({ data: { 'd-alpha': [['2026-09-14', 'DS', 0, true]] }, error: null })
+    const { blocks } = await compute(w)
+    const flag = (name: string) => blocks.find((b) => b.name === name)!.noHoursRecorded
+    expect(flag('Echo')).toBe(true)       // authorized, nothing filed
+    expect(flag('Alpha')).toBe(false)     // an open duty is a record
+    expect(flag('Charlie')).toBe(false)   // nothing authorized: stays in "without authorized manhours"
+  })
+
+  it('a failed store read is thrown, never an empty list that reads as no site under its hours', async () => {
+    const sb = fakeSupabase(world())
+    const realFrom = sb.from
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    sb.from = ((table: string): any => {
+      const q = realFrom(table)
+      if (table !== 'detachments') return q
+      q.then = (res: (r: Result) => unknown, rej?: (e: unknown) => unknown) =>
+        Promise.resolve({ data: null, error: { message: 'detachments down' } } as Result).then(res, rej)
+      return q
+    })
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await expect(computeDeviationBlocks(sb as any, ALL_IDS, PERIOD)).rejects.toThrow('detachments')
+  })
+
   it('a failed Detachment Commander read degrades: one console.error, no DC heading, every store kept', async () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {})
     const sb = fakeSupabase(world())

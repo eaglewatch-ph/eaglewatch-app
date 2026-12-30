@@ -884,6 +884,8 @@ end
 $function$;
 
 -- "Take it back": for whoever asked, and for whoever saved a day that waits for it. It decides no hours, so it takes no stamp and replies with the status alone.
+-- A "here" answer writes a day at both stores under one batch: when the day that waits is put back, the other store's day goes back with it, unless
+-- somebody saved it again since. Both stores are locked, in one call.
 create or replace function public.timesheet_take_back(p_actor uuid, p_request uuid)
 returns jsonb
 language plpgsql
@@ -896,9 +898,10 @@ as $function$
 declare
   v_q     public.timesheet_requests%rowtype;
   v_now   public.timesheet_requests%rowtype;
-  v_batch uuid := gen_random_uuid();
-  v_ids   uuid[];
-  v_row   public.timesheet_days%rowtype;
+  v_batch  uuid := gen_random_uuid();
+  v_stores uuid[];
+  v_ids    uuid[];
+  v_row    public.timesheet_days%rowtype;
 begin
   select * into v_q from public.timesheet_requests q where q.id = p_request;
   if v_q.id is null then
@@ -907,7 +910,11 @@ begin
   if public.timesheet_level(p_actor, v_q.detachment_id, true) is null then
     raise exception 'timesheet_not_allowed' using errcode = '42501';
   end if;
-  perform public.timesheet__lock(array[v_q.detachment_id, v_q.other_detachment_id], v_q.half_start,
+  v_stores := array[v_q.detachment_id, v_q.other_detachment_id] || array(
+    select o.detachment_id from public.timesheet_days t
+      join public.timesheet_days o on o.batch_id = t.batch_id and o.guard_id = t.guard_id and o.work_date = t.work_date
+     where t.detachment_id = v_q.detachment_id and v_q.kind = any (t.needs));
+  perform public.timesheet__lock(v_stores, v_q.half_start,
     v_q.guard_id || array(select t.guard_id from public.timesheet_days t where t.detachment_id = v_q.detachment_id and v_q.kind = any (t.needs)));
   select * into v_now from public.timesheet_requests q where q.id = p_request for update;
   -- answered meanwhile, or a store merge moved it (then other locks are needed)
@@ -920,19 +927,27 @@ begin
   end if;
 
   -- the actor's own days that wait for THIS request (only over_order and repeat_fill make days wait)
-  select coalesce(array_agg(t.id), '{}') into v_ids
+  -- each with itself, and with the other store's day of the same answer while that one is still as the answer wrote it
+  select coalesce(array_agg(o.id), '{}') into v_ids
     from public.timesheet_days t
+    join public.timesheet_days o on o.batch_id = t.batch_id and o.guard_id = t.guard_id and o.work_date = t.work_date
    where t.detachment_id = v_now.detachment_id and t.work_date between v_now.half_start and public.timesheet_half_end(v_now.half_start)
      and t.saved_by = p_actor and v_now.kind = any (t.needs)
      and case v_now.kind when 'over_order' then t.work_date = v_now.work_date and t.shift = v_now.shift else t.guard_id = v_now.guard_id end;
   if v_now.asked_by <> p_actor and cardinality(v_ids) = 0 then
     raise exception 'timesheet_not_allowed' using errcode = '42501';
   end if;
+  -- a day that began to wait after the stores were read can have its other half at a store that is not locked
+  if exists (select 1 from public.timesheet_days t where t.id = any (v_ids) and t.detachment_id <> all (array_remove(v_stores, null))) then
+    return jsonb_build_object('status', 'changed');
+  end if;
 
   if v_now.kind in ('over_order', 'repeat_fill') then
-    for v_row in select * from public.timesheet_days t where t.id = any (v_ids) order by t.guard_id, t.work_date for update loop
+    -- this store's day goes back first: only one of the two stores may say worked
+    for v_row in select * from public.timesheet_days t where t.id = any (v_ids)
+                  order by t.detachment_id <> v_now.detachment_id, t.guard_id, t.work_date for update loop
       perform public.timesheet__put_back(v_row.id);
-      perform public.timesheet__log(p_actor, 'take_back', v_now.detachment_id, v_now.half_start, v_batch, v_row.guard_id, v_row.work_date, to_jsonb(v_row),
+      perform public.timesheet__log(p_actor, 'take_back', v_row.detachment_id, v_now.half_start, v_batch, v_row.guard_id, v_row.work_date, to_jsonb(v_row),
                                     (select to_jsonb(t) from public.timesheet_days t where t.id = v_row.id));
     end loop;
     -- "Extra duty": what was asked is gone with its asker; somebody else's day may still wait.
@@ -988,6 +1003,8 @@ declare
   v_total     jsonb;
   v_why       text;
   v_batch     uuid := gen_random_uuid();
+  v_stores    uuid[];
+  v_ids       uuid[];
   v_row       public.timesheet_days%rowtype;
   v_saved     int := 0;
   v_waiting   int := 0;
@@ -1000,7 +1017,15 @@ begin
   if not public.timesheet__may_answer(p_actor, v_q.kind, v_q.detachment_id, v_q.other_detachment_id, v_q.guard_id, v_q.work_date, v_q.shift) then
     raise exception 'timesheet_not_allowed' using errcode = '42501';
   end if;
-  perform public.timesheet__lock(array[v_q.detachment_id, v_q.other_detachment_id], v_q.half_start, array[v_q.guard_id, (p_day ->> 'guard_id')::uuid]);
+  v_stores := array[v_q.detachment_id, v_q.other_detachment_id];
+  -- a refusal also puts back the other store's day of a "here" answer: that store is locked in the same call, never in a later one
+  if p_answer = 'refuse' then
+    v_stores := v_stores || array(
+      select o.detachment_id from public.timesheet_days t
+        join public.timesheet_days o on o.batch_id = t.batch_id and o.guard_id = t.guard_id and o.work_date = t.work_date
+       where t.detachment_id = v_q.detachment_id and v_q.kind = any (t.needs));
+  end if;
+  perform public.timesheet__lock(v_stores, v_q.half_start, array[v_q.guard_id, (p_day ->> 'guard_id')::uuid]);
   select * into v_now from public.timesheet_requests q where q.id = p_request for update;
   -- answered meanwhile, or a store merge moved it (then other locks are needed)
   if v_now.id is null or v_now.status = 'answered' or v_now.detachment_id <> v_q.detachment_id
@@ -1044,18 +1069,27 @@ begin
           raise exception 'timesheet: the totals of the shift are required to approve it' using errcode = '22023';
         end if;
       end if;
-      -- the days that carry this need: the shift's, or the guard's fills
-      for v_row in select * from public.timesheet_days t
-                    where t.detachment_id = v_now.detachment_id and v_now.kind = any (t.needs)
-                      and t.work_date between v_now.half_start and public.timesheet_half_end(v_now.half_start)
-                      and case v_now.kind when 'over_order' then t.work_date = v_now.work_date and t.shift = v_now.shift else t.guard_id = v_now.guard_id end
-                    order by t.guard_id, t.work_date for update loop
+      -- the days that carry this need: the shift's, or the guard's fills. A refusal takes with each the other store's day of the same "here" answer,
+      -- while that one is still as the answer wrote it.
+      v_ids := array(select o.id from public.timesheet_days t
+                       join public.timesheet_days o on o.batch_id = t.batch_id and o.guard_id = t.guard_id and o.work_date = t.work_date
+                                                   and (p_answer = 'refuse' or o.id = t.id)
+                      where t.detachment_id = v_now.detachment_id and v_now.kind = any (t.needs)
+                        and t.work_date between v_now.half_start and public.timesheet_half_end(v_now.half_start)
+                        and case v_now.kind when 'over_order' then t.work_date = v_now.work_date and t.shift = v_now.shift else t.guard_id = v_now.guard_id end);
+      -- a day that began to wait after the stores were read can have its other half at a store that is not locked
+      if exists (select 1 from public.timesheet_days t where t.id = any (v_ids) and t.detachment_id <> all (array_remove(v_stores, null))) then
+        return jsonb_build_object('status', 'changed');
+      end if;
+      -- this store's day goes back first: only one of the two stores may say worked
+      for v_row in select * from public.timesheet_days t where t.id = any (v_ids)
+                    order by t.detachment_id <> v_now.detachment_id, t.guard_id, t.work_date for update loop
         if p_answer = 'approve' then
           update public.timesheet_days set needs = array_remove(needs, v_now.kind), version = version + 1 where id = v_row.id;
         else
           perform public.timesheet__put_back(v_row.id);
         end if;
-        perform public.timesheet__log(p_actor, 'answer:' || p_answer, v_now.detachment_id, v_now.half_start, v_batch, v_row.guard_id, v_row.work_date,
+        perform public.timesheet__log(p_actor, 'answer:' || p_answer, v_row.detachment_id, v_now.half_start, v_batch, v_row.guard_id, v_row.work_date,
                                       to_jsonb(v_row), (select to_jsonb(t) from public.timesheet_days t where t.id = v_row.id));
       end loop;
     else
@@ -1226,7 +1260,12 @@ begin
   end if;
   -- the facts hold the requests of this store, also the ones another store asks about it
   if exists (select 1 from jsonb_array_elements(v_facts -> 'requests') q where q ->> 'status' <> 'answered')
-     or exists (select 1 from jsonb_array_elements(v_facts -> 'days') d where jsonb_array_length(d -> 'needs') > 0) then
+     or exists (select 1 from jsonb_array_elements(v_facts -> 'days') d where jsonb_array_length(d -> 'needs') > 0)
+     -- the other half of a "here" answer still waits at its store: a refusal there puts this store's day back, so nothing is signed over it
+     or exists (select 1 from public.timesheet_days t
+                  join public.timesheet_days o on o.batch_id = t.batch_id and o.guard_id = t.guard_id and o.work_date = t.work_date
+                 where t.detachment_id = p_detachment and t.work_date between p_half_start and public.timesheet_half_end(p_half_start)
+                   and cardinality(o.needs) > 0) then
     return jsonb_build_object('status', 'refused', 'why', 'waiting');
   end if;
 

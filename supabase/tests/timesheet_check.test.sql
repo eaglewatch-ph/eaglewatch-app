@@ -79,7 +79,7 @@ $$;
 set local session_replication_role = replica;
 insert into public.clients (id, name) values (pg_temp.u(801), 'pgTAP TK client');
 insert into public.timesheet_clients (client_id) values (pg_temp.u(801));
-insert into public.detachments (id, name, area, city, client_id) select pg_temp.u(s), 'pgTAP TK store ' || s, 'NCR', 'Pgtap City', pg_temp.u(801) from generate_series(1, 16) s;
+insert into public.detachments (id, name, area, city, client_id) select pg_temp.u(s), 'pgTAP TK store ' || s, 'NCR', 'Pgtap City', pg_temp.u(801) from generate_series(1, 19) s;
 insert into auth.users (id, email, aud, role) select pg_temp.u(900 + n), 'pgtap-tk-' || n || '@pgtap.invalid', 'authenticated', 'authenticated' from unnest(array[1, 5, 6, 7]) n;
 insert into public.profiles (id, email, roles, status)
 select pg_temp.u(900 + n), 'pgtap-tk-' || n || '@pgtap.invalid', r, 'active'
@@ -90,7 +90,7 @@ delete from public.admin_section_restrictions where section_key = 'reports-sa';
 insert into public.admin_section_restrictions (classification, section_key, restricted_action) values ('manhour', 'reports-sa', 'write');
 insert into public.employees (id, employee_type, full_name, user_id, status)
 select pg_temp.u(200 + n), 'sa', 'TK Person ' || n, pg_temp.u(900 + n), 'on_duty' from unnest(array[1, 5]) n;
-insert into public.detachment_supervisors (detachment_id, employee_id, position) select pg_temp.u(s), pg_temp.u(201), 'Security Assistant' from generate_series(1, 16) s;
+insert into public.detachment_supervisors (detachment_id, employee_id, position) select pg_temp.u(s), pg_temp.u(201), 'Security Assistant' from generate_series(1, 19) s;
 insert into public.sa_client_heads (employee_id, client_id) values (pg_temp.u(205), pg_temp.u(801));
 -- guard 1 is assigned to store 1 (all 15 days), guard 7 to store 7; everybody else is on a list by a record only (one day each)
 insert into public.employees (id, employee_type, full_name, detachment_id, status)
@@ -304,6 +304,24 @@ set local session_replication_role = origin;
 select is(pg_temp.chk(901, 16), 'two_stores', 'the check answers two_stores and writes nothing');
 select is(pg_temp.sv(901, 16, pg_temp.d(24, '2026-11-18')), 'two_stores', 'so does a save');
 drop trigger pgtap_other_store_wins on public.timesheet_days;
+
+-- ===== a day settled between two stores ============================================================================================================================
+-- guard 28 is on store 18's list by hand, the record is at store 19
+insert into public.timesheet_guards (detachment_id, guard_id, from_date, to_date, added_by) values (pg_temp.u(18), pg_temp.u(128), '2026-11-17', '2026-11-17', pg_temp.u(901));
+insert into public.dtr_entries (guard_id, detachment_id, work_date, status, shift, hours_worked, source)
+values (pg_temp.u(128), pg_temp.u(19), '2026-11-17', 'present', 'DS', 9, 'manual');
+select is(pg_temp.run(format('select public.timesheet_ask(%L, %L, %L, %L, %L, %L, %L, null, null, null, %L)', pg_temp.u(901), pg_temp.u(18), '2026-11-16',
+            pg_temp.stamp(18), 'two_stores', pg_temp.u(128), '2026-11-17', '[]')), 'ok +', '"this guard worked here"');
+select is(pg_temp.run(format('select public.timesheet_answer(%L, %L, %L, %L, %L, %L, %L, null)', pg_temp.u(905),
+            (select id from public.timesheet_requests where detachment_id = pg_temp.u(18) and kind = 'two_stores'), pg_temp.stamp(18), pg_temp.stamp(19), 'here',
+            pg_temp.d(28, '2026-11-17', 12.5, 'changed', 'worked', '{"over_order": true}'), '[]')), 'ok +', 'here, above the order: it waits');
+-- catches: the other store is signed while its half of the answer can still be put back
+select is(pg_temp.chk(901, 19), 'refused:waiting', 'the other store waits too');
+select is(pg_temp.run(format('select public.timesheet_answer(%L, %L, %L, null, %L, null, %L, null)', pg_temp.u(906),
+            (select id from public.timesheet_requests where detachment_id = pg_temp.u(18) and kind = 'over_order'), pg_temp.stamp(18), 'approve',
+            '[{"work_date": "2026-11-17", "shift": "DS", "guards": 1, "hours": 12.5}]')), 'ok +', 'head office approves');
+-- catches: a settled transfer cannot be checked at either store, with nothing touched since the answer
+select is(pg_temp.chk(901, 19) || ',' || pg_temp.chk(901, 18), 'ok +,ok +', 'both stores check');
 
 -- ===== 7. who may execute ==========================================================================================================================================
 create temp table fns as select unnest(array['public.timesheet_check_store(uuid, uuid, date, text, jsonb, jsonb)', 'public.timesheet_open_again(uuid, uuid, date, text)',

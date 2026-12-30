@@ -431,6 +431,27 @@ create trigger pgtap_third_store_wins before insert on public.timesheet_days for
 select is(pg_temp.ans(905, pg_temp.rid('two_stores', '2026-11-20', 60), 'here', pg_temp.d(60, '2026-11-20')), 'two_stores', 'two_stores, nothing at either store');
 drop trigger pgtap_third_store_wins on public.timesheet_days;
 
+-- catches: the hours above the order are refused or taken back and the other store stays "worked elsewhere", so neither store counts the guard
+select pg_temp.rec(g, 2, d, 9) from (values (61, date '2026-11-17'), (62, '2026-11-18'), (63, '2026-11-21')) v(g, d);
+create function pg_temp.here(g int, d date) returns text language sql as $$
+  select pg_temp.ask(901, 'two_stores', g, d) || pg_temp.ans(905, pg_temp.rid('two_stores', d, g), 'here', pg_temp.hi(g, d), pg_temp.over(d))
+$$;
+select is(pg_temp.here(61, '2026-11-17'), 'ok +ok +', 'here, 12.5: B had saved nothing');
+select is(pg_temp.ans(906, pg_temp.rid('over_order', '2026-11-17'), 'refuse'), 'ok +', 'head office refuses');
+select is(concat_ws(' | ', pg_temp.row(61, '2026-11-17'), pg_temp.row(61, '2026-11-17', 2)), 'no row | no row', 'both stores are back to their records');
+select is((select concat_ws(' ', count(*), bool_and(l.new is null)) from public.timesheet_log l
+            where l.action = 'answer:refuse' and l.guard_id = pg_temp.u(161) and l.detachment_id = pg_temp.u(2)), '1 t', 'logged at the other store too');
+select is(pg_temp.sv(902, jsonb_build_array(pg_temp.d(62, '2026-11-18', h => 9, hw => 'kept')), store => 2), 'ok +', 'B saves its 9');
+select is(pg_temp.here(62, '2026-11-18'), 'ok +ok +', 'here, 12.5');
+select is(pg_temp.tb(905, pg_temp.rid('over_order', '2026-11-18')), 'ok +', 'the head SA takes it back');
+select is(concat_ws(' | ', pg_temp.row(62, '2026-11-18'), pg_temp.row(62, '2026-11-18', 2)), 'no row | worked/9.00/kept', 'B''s 9 is back');
+select is(pg_temp.moved(62, '2026-11-18', 2), 'false/false', 'and does not read as moved');
+-- catches: putting the other store's day back throws away what its SA saved in the meantime
+select is(pg_temp.here(63, '2026-11-21'), 'ok +ok +', 'here, 12.5');
+select is(pg_temp.sv(902, jsonb_build_array(pg_temp.d(63, '2026-11-21', 'other_store', hw => 'kept')), store => 2), 'ok +', 'B saves its day again');
+select is(pg_temp.ans(906, pg_temp.rid('over_order', '2026-11-21'), 'refuse'), 'ok +', 'refused');
+select is(concat_ws(' | ', pg_temp.row(63, '2026-11-21'), pg_temp.row(63, '2026-11-21', 2)), 'no row | other_store/kept', 'what B saved since stays');
+
 -- ===== 7. empty posts and "no order" ===============================================================================================================================
 create function pg_temp.ep(actor int, d date, posts int, shift text default 'DS', stamp text default null) returns text language plpgsql as $$
 begin

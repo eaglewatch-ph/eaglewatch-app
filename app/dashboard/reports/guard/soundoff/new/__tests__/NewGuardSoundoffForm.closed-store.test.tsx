@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
-import type { ReactElement } from 'react'
+import type { ComponentProps, ReactElement } from 'react'
 
 // A store closed while a guard is on duty there: the guard must still be able to pick it for the End of that duty (it is not in the
 // active list), and for nothing else. These run the REAL DetachmentPicker, which is what decides whether the guard can see the store.
@@ -57,7 +57,7 @@ import NewGuardSoundoffPage from '../page'
 
 const storeA = { id: 'A', name: 'Store A', city: null, area: null, prescribed_ds: 8, isHome: true }
 const storeB = { id: 'B', name: 'Store B', city: null, area: null }
-const ui = () => (
+const ui = (props: Partial<ComponentProps<typeof NewGuardSoundoffForm>> = {}) => (
   <NewGuardSoundoffForm
     action={vi.fn()}
     openStartTime="2026-10-06T00:00:00Z"
@@ -69,6 +69,7 @@ const ui = () => (
     closedOpenStore={storeA}
     userId="u1"
     nowMs={Date.parse('2026-10-06T09:00:00Z')}
+    {...props}
   />
 )
 const picked = (c: HTMLElement) => c.querySelector<HTMLInputElement>('input[name="detachment_id"]')!.value
@@ -76,6 +77,10 @@ const storeARadio = () => screen.queryByRole('radio', { name: /Store A/ })
 // the store's name sits in its own span, so match the paragraph's whole text
 const note = () => screen.queryByText((_, el) => el?.tagName === 'P' && el.textContent === 'Store A is now closed. You can still end the duty you started there.')
 const BANNER = /Your detachment has been terminated/
+// one post each, on opposite shifts: the default store by day, the closed one by night
+const dayOnlyB = { ...storeB, duty_ds_start: '06:00:00', duty_ds_end: '18:00:00' }
+const nightOnlyA = { ...storeA, duty_ns_start: '18:00:00', duty_ns_end: '06:00:00' }
+const shiftRadio = (name: 'Day' | 'Night') => screen.getByRole('radio', { name: new RegExp(`${name} Shift`) })
 
 beforeEach(() => { online = true; openStart = []; storeRead = { data: null, error: null } })
 afterEach(cleanup)
@@ -122,10 +127,57 @@ describe('NewGuardSoundoffForm: ending a duty at a store that has since closed',
     await waitFor(() => expect(screen.getByRole('radio', { name: /Store B/ })).toBeInTheDocument())
     expect(storeARadio()).toBeChecked()
   })
+
+  // The End is filed with this shift: the default store's would set the wrong prescribed hours and overwrite the DTR cell's shift.
+  it('defaults the shift from the store the End is for, never from the store that was picked before', async () => {
+    render(ui({ detachments: [dayOnlyB], closedOpenStore: nightOnlyA }))
+    fireEvent.click(screen.getByLabelText('End of Duty'))
+    await waitFor(() => expect(shiftRadio('Night')).toBeChecked())
+
+    // and in both directions when a default is already filled in
+    fireEvent.click(screen.getByLabelText('Start of Duty'))
+    await waitFor(() => expect(shiftRadio('Day')).toBeChecked())
+    fireEvent.click(screen.getByLabelText('End of Duty'))
+    await waitFor(() => expect(shiftRadio('Night')).toBeChecked())
+  })
+
+  it('keeps a shift the guard picked when the form moves to the closed store', async () => {
+    const { container } = render(ui({ detachments: [storeB], closedOpenStore: nightOnlyA }))
+    fireEvent.click(screen.getByLabelText('Start of Duty'))
+    fireEvent.click(shiftRadio('Day'))
+    fireEvent.click(screen.getByLabelText('End of Duty'))
+    await waitFor(() => expect(picked(container)).toBe('A'))
+    expect(shiftRadio('Day')).toBeChecked()
+  })
+
+  // A cold-opened offline shell's open Start is an old cache: forcing its store onto a later duty's End gets that End refused on replay.
+  it('lists the closed store on a cold-opened offline shell without picking it or saying it is closed', async () => {
+    online = false
+    const { container } = render(ui())
+    fireEvent.click(screen.getByLabelText('End of Duty'))
+    await waitFor(() => expect(screen.getByRole('radio', { name: /Store B/ })).toBeInTheDocument())
+    expect(storeARadio()).not.toBeNull()
+    expect(picked(container)).toBe('B')
+    expect(note()).toBeNull()
+
+    fireEvent.click(storeARadio()!)
+    expect(picked(container)).toBe('A')
+    fireEvent.click(screen.getByLabelText('Start of Duty'))
+    await waitFor(() => expect(picked(container)).toBe('B'))
+  })
+
+  it('asks for a reload on End of Duty when the store of the open Start could not be loaded', () => {
+    render(ui({ closedOpenStore: null, openStoreUnreadable: true }))
+    const retry = () => screen.queryByText(/could not load the store you started at/i)
+    fireEvent.click(screen.getByLabelText('Start of Duty'))
+    expect(retry()).toBeNull()
+    fireEvent.click(screen.getByLabelText('End of Duty'))
+    expect(retry()).toBeInTheDocument()
+  })
 })
 
 describe('new sound-off page: the open Start\'s store', () => {
-  type Passed = { closedOpenStore?: { id: string; prescribed_ds: number | null } | null }
+  type Passed = { closedOpenStore?: { id: string; prescribed_ds: number | null } | null; openStoreUnreadable?: boolean }
   const passed = async () => {
     const find = (node: unknown): Passed | null => {
       if (!node || typeof node !== 'object') return null
@@ -133,21 +185,26 @@ describe('new sound-off page: the open Start\'s store', () => {
       const el = node as ReactElement<{ children?: unknown }>
       return el.type === NewGuardSoundoffForm ? (el.props as Passed) : find(el.props?.children)
     }
-    return find(await NewGuardSoundoffPage())!.closedOpenStore
+    return find(await NewGuardSoundoffPage())!
   }
   const start = (detachment_id: string) => [{ id: 's1', submitted_at: '2026-10-06T00:00:00Z', detachment_id }]
 
   it('hands the form a closed store with its own prescribed hours, which the active-store matrix leaves out', async () => {
     openStart = start('A')
     storeRead = { data: { id: 'A', name: 'Store A', status: 'terminated' }, error: null }
-    expect(await passed()).toMatchObject({ id: 'A', prescribed_ds: 8, isHome: true })
+    expect((await passed()).closedOpenStore).toMatchObject({ id: 'A', prescribed_ds: 8, isHome: true })
   })
 
-  it('hands over nothing for a store still in the list, or one that cannot be read (the page still renders)', async () => {
+  it('hands over nothing for a store still in the list', async () => {
     openStart = start('B')
-    expect(await passed()).toBeNull()
+    expect(await passed()).toMatchObject({ closedOpenStore: null, openStoreUnreadable: false })
+  })
+
+  it('says so when the store cannot be read (the page still renders)', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     openStart = start('A')
     storeRead = { data: null, error: { message: 'boom' } }
-    expect(await passed()).toBeNull()
+    expect(await passed()).toMatchObject({ closedOpenStore: null, openStoreUnreadable: true })
+    log.mockRestore()
   })
 })

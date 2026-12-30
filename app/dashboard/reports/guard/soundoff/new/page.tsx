@@ -181,15 +181,20 @@ export default async function NewGuardSoundoffPage() {
   })
 
   // The open Start's store may have closed since the guard started there, so it is missing from the list above. The guard can still
-  // End that duty there (the action allows exactly this), so hand it to the form on its own. A failed read just leaves it out.
+  // End that duty there (the action allows exactly this), so hand it to the form on its own. A failed read leaves it out and the form asks for a reload on End.
   const openStoreId = openStartRow?.detachment_id ?? null
   let closedOpenStore: ((typeof detachmentsWithBaseline)[number] & { isHome: boolean }) | null = null
+  let openStoreUnreadable = false
   if (openStoreId && !activeDetachmentIds.includes(openStoreId)) {
-    const { data: openStore } = await supabase
+    const { data: openStore, error: openStoreError } = await supabase
       .from('detachments')
       .select(DETACHMENT_COLUMNS)
       .eq('id', openStoreId)
       .maybeSingle<(typeof detachments)[number]>()
+    if (openStoreError) {
+      console.error('[guard-soundoff] open Start store read failed', openStoreError)
+      openStoreUnreadable = true
+    }
     if (openStore?.status === 'terminated') {
       const hours = await getStorePrescribedHours(supaAny, openStoreId, anchorDate)
       closedOpenStore = { ...openStore, ...hours, isHome: openStoreId === homeDetId }
@@ -226,6 +231,7 @@ export default async function NewGuardSoundoffPage() {
           usualDetachmentName={usualDetachmentName}
           terminatedHomeName={terminatedHomeName}
           closedOpenStore={closedOpenStore}
+          openStoreUnreadable={openStoreUnreadable}
           userId={user.id}
           nowMs={nowMs}
         />

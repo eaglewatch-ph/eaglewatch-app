@@ -3,10 +3,8 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
-import { EMPLOYEE_INACTIVE_STATUSES } from '@/lib/employee-statuses'
-import { todayPHT, addDaysPHT } from '@/lib/datetime/pht'
-import { DOC201_DOC_KEYS, DOC201_EXPIRING_WINDOW_DAYS } from '@/lib/doc201/expiry'
-import { selectAllInChunks } from '@/lib/supabase/chunked-in'
+import { todayPHT } from '@/lib/datetime/pht'
+import { countGuardsByDocExpiry } from '@/lib/doc201/guard-expiry-counts'
 import { createValueStore, shallowEqual, useStoreValue, type ValueStore } from '@/lib/ui/value-store'
 import { UnreadNotificationsProvider, useUnreadNotifications } from '@/components/notifications/UnreadNotificationsProvider'
 
@@ -81,54 +79,9 @@ function useDoc201Counts(detachmentIds: string[], isAdmin: boolean): { expiring:
     let cancelled = false
     const supabase = createClient()
     const refresh = async () => {
-      const today = todayPHT()
-      const end = addDaysPHT(today, DOC201_EXPIRING_WINDOW_DAYS)
-      // Guard count, not doc count — collect employee_ids and dedupe (a head
-      // count would count records). Chunked over detachmentIds (parallel
-      // batches of 50) so an unusually broad supervisor's scope can't trip the
-      // .in() URL-truncation trap — no det-count cap and no row cap, matching
-      // the tab page's own selectInChunks read (so badge and tab never diverge).
-      // FK-qualified embeds (employees!employee_id, document_types!document_type_id)
-      // match the admin expiring-files query — employee_document_records has
-      // exactly one FK to each, so the bare form would also resolve.
-      //
-      // ONE read covers both counts: everything at-or-before the expiring
-      // horizon, split in JS on `today`. Two queries would double the poll
-      // and could disagree across the midnight boundary. Note this deliberately
-      // omits LESC (licence dates live on employees.license_expiry_date, not
-      // in employee_document_records) — the same omission the badge has always
-      // had, and worth ~8 lapsed guards org-wide.
       try {
-        // selectALLInChunks, not selectInChunks: chunking is by DETACHMENT, so
-        // one 50-site chunk's row count is unbounded — UP-Ayala TechnoHub
-        // alone carries 601 expired documents, and PostgREST caps a response
-        // at 1000 rows no matter what .limit() says. The old 30-day-only
-        // filter never came close; counting the backlog does, and a truncated
-        // chunk would quietly undercount the very sites this fixes.
-        const rows = await selectAllInChunks<{ employee_id: string; expiry_date: string | null }>(
-          detachmentIds,
-          (chunk) =>
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            (supabase as any)
-              .from('employee_document_records')
-              .select('employee_id, expiry_date, employees!employee_id!inner(detachment_id, status), document_types!document_type_id!inner(key)')
-              .in('employees.detachment_id', chunk)
-              .not('employees.status', 'in', `(${EMPLOYEE_INACTIVE_STATUSES.join(',')})`)
-              .in('document_types.key', DOC201_DOC_KEYS as unknown as string[])
-              .not('expiry_date', 'is', null)
-              .lte('expiry_date', end)
-              .is('pending_renewal_id', null),
-        )
-        if (!cancelled) {
-          const expired = new Set<string>()
-          const expiring = new Set<string>()
-          for (const r of rows) {
-            if (!r.expiry_date) continue
-            if (r.expiry_date < today) expired.add(r.employee_id)
-            else expiring.add(r.employee_id)
-          }
-          setN({ key, expired: expired.size, expiring: expiring.size })
-        }
+        const counts = await countGuardsByDocExpiry(supabase, detachmentIds, todayPHT())
+        if (!cancelled) setN({ key, ...counts })
       } catch {
         // Badge is progressive enhancement — a failed poll leaves the last
         // count rather than throwing an unhandled rejection.

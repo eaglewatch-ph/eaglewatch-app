@@ -80,6 +80,7 @@ export const TL_SECTIONS: GuideSection[] = [
           <li><strong>Guard requests</strong> na pending o flagged — ang guard, ang type at ang petsa.</li>
           <li><strong>Open AWOL</strong> at <strong>overdue na pagbalik</strong> — parehong pula.</li>
           <li><strong>Manhour audits</strong> na naghihintay ng justification mo. Pula kapag may overdue.</li>
+          <li><strong>Mga guard na may expired na 201 document</strong> — laging pula. Bubukas ito sa listahang Expired ng <strong>201 Files</strong>.</li>
           <li><strong>Mga dokumentong mag-e-expire sa loob ng 30 araw</strong> — ang guard, ang dokumento at ilang araw pa. Pula kapag 7 araw o mas kaunti na lang. Bubukas ito sa <strong>201 Files</strong>.</li>
           <li><strong>Mga address na iko-confirm</strong>.</li>
           <li><strong>Mga site na kulang sa guard</strong>.</li>

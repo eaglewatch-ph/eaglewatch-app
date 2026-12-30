@@ -40,7 +40,7 @@ vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2027-0
 
 import { addressesHref, getTodoRows, type TodoKey } from './home-cards'
 
-const ALL: TodoKey[] = ['dar', 'requests', 'awol', 'returns', 'audits', 'documents', 'addresses', 'sites', 'hours', 'streaks']
+const ALL: TodoKey[] = ['dar', 'requests', 'awol', 'returns', 'audits', 'expired', 'documents', 'addresses', 'sites', 'hours', 'streaks']
 const actor = { userId: 'u1', previewEmployeeId: null }
 const waiting = (waitingCount: number) => ({ ok: true, rows: [], liveSince: null, waitingCount })
 const failed = { data: null, count: null, error: { message: 'read failed' } }
@@ -78,6 +78,18 @@ describe('Dashboard to-do rows', () => {
     const rows = await getTodoRows(['dA'], { employeeId: 'e1', addressActor: actor })
     expect(rows.map((r) => r.key).sort()).toEqual([...ALL].sort())
     for (const r of rows) expect(r.text).toMatch(/^Could not check /)
+  })
+
+  // Failure caught: expired papers left out of the list, so it says nothing needs you while the 201 Files badge is red.
+  it('counts guards with an expired document, not documents, as an urgent row', async () => {
+    m.world.employee_document_records = {
+      data: [
+        { employee_id: 'g1', expiry_date: '2027-01-23' }, { employee_id: 'g1', expiry_date: '2026-05-01' },
+        { employee_id: 'g2', expiry_date: '2026-12-31' }, { employee_id: 'g3', expiry_date: '2027-01-24' },
+      ],
+      error: null,
+    }
+    expect((await byKey(['dA'])).expired).toMatchObject({ severity: 'danger', text: '2 guards have an expired 201 document' })
   })
 
   it('an address list that is not live or not the viewer\'s to see is no row', async () => {
@@ -126,6 +138,7 @@ describe('Dashboard to-do rows', () => {
     for (const [key, tab] of Object.entries(tabs)) {
       expect(links[key as TodoKey].href).toBe(`/dashboard/supervisors-portal/${tab}${scope}`)
     }
+    expect(links.expired.href).toBe(`/dashboard/supervisors-portal/expiring-files${scope}&tab=expired`)
     expect((await byKey(['dA'])).requests.href).toBe('/dashboard/supervisors-portal/movements-requests?det=dA')
   })
 })

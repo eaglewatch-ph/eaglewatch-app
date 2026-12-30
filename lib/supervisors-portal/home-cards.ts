@@ -10,6 +10,7 @@ import { deriveDeviationFlag } from '@/lib/deviations/home-summary'
 import { getRequestsForSupervisor } from '@/lib/guard-requests/queries'
 import { REQUEST_TYPE_LABEL, type RequestType } from '@/lib/guard-requests/types'
 import { getMyAuditsCount } from '@/lib/dashboard/role-home/fetchers/audits'
+import { countGuardsByDocExpiry } from '@/lib/doc201/guard-expiry-counts'
 import { getExpiringDocsForDetachments } from '@/lib/dashboard/role-home/fetchers/expiring-docs'
 import { getFatigueForDetachments } from '@/lib/dashboard/role-home/fetchers/fatigue'
 import { getOutGuardsForDetachments } from '@/lib/dashboard/role-home/fetchers/out-guards'
@@ -20,7 +21,7 @@ const BASE = '/dashboard/supervisors-portal'
 const DETAIL_LINES = 3
 
 export type TodoKey =
-  | 'dar' | 'requests' | 'awol' | 'returns' | 'audits' | 'documents' | 'addresses' | 'sites' | 'hours' | 'streaks'
+  | 'dar' | 'requests' | 'awol' | 'returns' | 'audits' | 'expired' | 'documents' | 'addresses' | 'sites' | 'hours' | 'streaks'
 
 export type TodoRow = {
   key: TodoKey
@@ -81,8 +82,8 @@ export async function getTodoRows(
   const supabase = await createClient()
   // Links carry the whole header scope the counts were resolved with. A scope of exactly one detachment also deep-links
   // with ?det so the target page lands pre-scoped (esp. daily-reports, which requires ?det).
-  const link = (path: string) =>
-    portalScopeHref(`${BASE}/${path}`, headerScope, scopeIds.length === 1 ? { det: scopeIds[0] } : undefined)
+  const link = (path: string, extra?: Record<string, string>) =>
+    portalScopeHref(`${BASE}/${path}`, headerScope, { ...(scopeIds.length === 1 ? { det: scopeIds[0] } : {}), ...extra })
 
   const check = async (key: TodoKey, thing: string, href: string, run: () => Promise<Finding>): Promise<TodoRow | null> => {
     try {
@@ -161,6 +162,15 @@ export async function getTodoRows(
         severity: overdue > 0 ? 'danger' : 'warning',
         text: `${plural(awaiting, 'audit needs', 'audits need')} your justification`,
         details: overdue > 0 ? [`${overdue} overdue`] : [],
+      }
+    }),
+
+    // The 201 Files tab's red badge, same count: without this row, expired papers and "Nothing needs you" could show together.
+    check('expired', 'expired documents', link('expiring-files', { tab: 'expired' }), async () => {
+      const { expired } = await countGuardsByDocExpiry(supabase, scopeIds, getRequestTodayPHT())
+      return expired === 0 ? null : {
+        severity: 'danger',
+        text: `${plural(expired, 'guard has', 'guards have')} an expired 201 document`,
       }
     }),
 

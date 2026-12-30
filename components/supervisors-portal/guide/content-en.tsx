@@ -75,6 +75,7 @@ export const EN_SECTIONS: GuideSection[] = [
           <li><strong>Guard requests</strong> pending or flagged — the guard, the type and the date.</li>
           <li><strong>Open AWOL</strong> cases and <strong>overdue returns</strong> — both red.</li>
           <li><strong>Manhour audits</strong> waiting for your justification. Red when one is overdue.</li>
+          <li><strong>Guards with an expired 201 document</strong> — always red. It opens the Expired list in <strong>201 Files</strong>.</li>
           <li><strong>Documents expiring within 30 days</strong> — the guard, the document and the days left. Red when one has 7 days or less. It opens <strong>201 Files</strong>.</li>
           <li><strong>Addresses to confirm</strong>.</li>
           <li><strong>Sites short of guards</strong>.</li>

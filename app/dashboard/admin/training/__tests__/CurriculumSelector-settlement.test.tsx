@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, configure, cleanup } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, configure, cleanup, act } from '@testing-library/react'
 import { stubPing, resetSafeRefresh, settleProbes } from '@/__tests__/helpers/safe-refresh'
 import { SAFE_REFRESH_TOAST_ID, UNSAVED_EDITS_TOAST_TEXT } from '@/lib/ui/safe-refresh'
 import { toast } from '@/__tests__/helpers/sonner-mock'
@@ -151,6 +151,24 @@ describe('CurriculumSelector.submit (create, push-only)', () => {
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Foot Locker ' } })
     create()
     await waitFor(() => expect(h.createCurriculum).toHaveBeenCalledTimes(2))
+  })
+})
+
+// Rename acts on the loaded curriculum: while another one is still loading it must not be offered.
+describe('CurriculumSelector while the picked curriculum loads', () => {
+  // Catches a write on the loaded curriculum made while the picker already names another one.
+  it('keeps naming the loaded curriculum, says which one is loading, and disables Rename until the page lands', async () => {
+    const gate = holdNextRefresh(h.push)
+    const two = [...curricula, { ...curricula[0], id: 'c2', key: 'two', name: 'Second track', is_default: false }]
+    render(<RefreshGate><CurriculumSelector curricula={two} selectedId="c1" canEdit /></RefreshGate>)
+    // awaited act: the push suspends inside the event, and a sync act would drop React's retry when the gate opens
+    await act(async () => { fireEvent.change(screen.getByRole('combobox'), { target: { value: 'c2' } }) })
+    await gate.started()
+    expect(screen.getByRole('button', { name: 'Rename' })).toBeDisabled()
+    expect(screen.getByRole('combobox')).toHaveValue('c1')
+    expect(screen.getByRole('status')).toHaveTextContent('Loading Second track…')
+    await gate.release()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Rename' })).toBeEnabled())
   })
 })
 

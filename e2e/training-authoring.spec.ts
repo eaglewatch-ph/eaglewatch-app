@@ -77,14 +77,13 @@ test.describe('Training authoring (admin)', () => {
     await page.goto('/dashboard/admin/training')
     await page.waitForLoadState('networkidle')
 
-    // The seeded default curriculum (from the migration) renders in the header
-    // ("Curricula — <name>"; the page was "Onboarding & Training" before #1782).
+    // The seeded default curriculum (from the migration) is the one shown in the
+    // curriculum picker under the "Training curricula" heading.
     // Generous timeout absorbs the first-hit Turbopack route compile in CI.
-    const heading = page.getByRole('heading', { name: /Curricula — /i })
+    const heading = page.getByRole('heading', { level: 1, name: 'Training curricula' })
     await expect(heading).toBeVisible({ timeout: 30_000 })
-    // Scoped to the heading on purpose: a curriculum-switcher <select> was added
-    // later, so a bare getByText would match the header AND the <option>.
-    await expect(heading).toContainText('New Guard Onboarding')
+    // The picked <option>, not a bare getByText: the name is also in the option list.
+    await expect(page.getByLabel('Curriculum', { exact: true }).locator('option:checked')).toContainText('New Guard Onboarding')
     await page.screenshot(SHOT('1-home'))
 
     // 1) Create a module

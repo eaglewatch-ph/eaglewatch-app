@@ -62,7 +62,7 @@ export default async function TrainingAnalyticsPage({
   const trendFrom = daysBefore(today, 120)
   const throughputFrom = firstOfMonthBefore(today, 11) // last 12 months inclusive
 
-  const [main, clientOptions, curriculaRows, pageTrend, lineTrendRead, throughputRows] = await Promise.all([
+  const [main, clientRows, curriculaRows, pageTrend, lineTrendRead, throughputRows] = await Promise.all([
     Promise.all([loadRecertAnalytics({ clientId, curriculumId, audience }), getRefresherDueSoonDaysStrict(createAdminClient())])
       .then(([analytics, dueSoonDays]) => ({ analytics, dueSoonDays }))
       .catch((error: unknown) => {
@@ -70,8 +70,17 @@ export default async function TrainingAnalyticsPage({
         console.error('[training-analytics] the analytics did not load', { error })
         return null
       }),
-    audience === 'office' ? Promise.resolve([]) : getAllClients(),
-    getAllCurricula(),
+    // The two filter lists fail on their own: without them the figures still show.
+    audience === 'office' ? Promise.resolve([]) : getAllClients().catch((error: unknown) => {
+      if (isNextRedirect(error)) throw error
+      console.error('[training-analytics] the client list did not load', { error })
+      return null
+    }),
+    getAllCurricula().catch((error: unknown) => {
+      if (isNextRedirect(error)) throw error
+      console.error('[training-analytics] the curriculum list did not load', { error })
+      return null
+    }),
     loadComplianceTrend({ audience, scope: pageScope.scope, scopeId: pageScope.scopeId, fromDay: trendFrom, toDay: today }),
     sameScope
       ? Promise.resolve(null)
@@ -83,17 +92,24 @@ export default async function TrainingAnalyticsPage({
   // With both a client and a curriculum picked, the snapshots hold the curriculum across every client: nothing to compare with.
   const kpiDeltas = pageTrend && !(clientId && curriculumId) ? computeKpiDeltas(pageTrend, 28) : null
   // Trend scope selector options (plain {id,name}; getAllCurricula returns full rows).
-  const curriculaOptions = curriculaRows.map((c) => ({ id: c.id, name: c.name }))
+  const curriculaOptions = (curriculaRows ?? []).map((c) => ({ id: c.id, name: c.name }))
+  const clientOptions = clientRows ?? []
+  const filtersLost = !clientRows || !curriculaRows
 
-  const intro = audience === 'office' ? (
-    <p className="text-sm text-muted-foreground">
-      Showing <span className="font-medium">head-office</span> analytics (admins and
-      managers).{' '}
-      {/* tap-ok: inline prose link mid-sentence — 44px would break the paragraph */}
-      <Link href="/dashboard/admin/training/analytics" className="font-medium text-link hover:underline">
-        Back to guard analytics
-      </Link>
-    </p>
+  const intro = audience === 'office' || filtersLost ? (
+    <>
+      {audience === 'office' && (
+        <p className="text-sm text-muted-foreground">
+          Showing <span className="font-medium">head-office</span> analytics (admins and
+          managers).{' '}
+          {/* tap-ok: inline prose link mid-sentence — 44px would break the paragraph */}
+          <Link href="/dashboard/admin/training/analytics" className="font-medium text-link hover:underline">
+            Back to guard analytics
+          </Link>
+        </p>
+      )}
+      {filtersLost && <LoadFailedAlert what="the client and curriculum filters" />}
+    </>
   ) : undefined
   if (!main) {
     return (

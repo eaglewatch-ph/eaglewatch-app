@@ -1,6 +1,6 @@
 // lib/training/__tests__/assignment.test.ts
 import { describe, it, expect } from 'vitest'
-import { matchAssignedCurricula, resolveVisibleCurriculumIds, resolveAdminCurriculumIds } from '@/lib/training/assignment'
+import { matchAssignedCurricula, resolveVisibleCurriculumIds, resolveAdminCurriculumIds, countGuardsReached } from '@/lib/training/assignment'
 import { enrollInTargetedCurricula } from '@/lib/training/enroll'
 import { TrainingReadError } from '@/lib/training/read-error'
 
@@ -197,5 +197,25 @@ describe('checked assignment reads', () => {
   it('enrollInTargetedCurricula rethrows an error that is not a training read error', async () => {
     const admin = { from: () => { throw new Error('boom') } }
     await expect(enrollInTargetedCurricula(admin, 'emp-1', false)).rejects.toThrow('boom')
+  })
+
+  // Catches a bigger client reading "Reaches 1000 guards": one response holds at most 1,000 rows.
+  it('counts every guard at an assigned site with more than 1,000 of them', async () => {
+    const rows = Array.from({ length: 1001 }, (_, i) => ({ id: `emp-${i}` }))
+    // Like PostgREST: at most 1,000 rows a response, .range() picks which.
+    const admin = {
+      from: () => {
+        let from = 0
+        const chain: any = new Proxy({}, {
+          get: (_t, prop) => {
+            if (prop === 'then') return (res: (v: unknown) => unknown) => Promise.resolve({ data: rows.slice(from, from + 1000), error: null, status: 200 }).then(res)
+            if (prop === 'range') return (start: number) => { from = start; return chain }
+            return () => chain
+          },
+        })
+        return chain
+      },
+    }
+    await expect(countGuardsReached(admin, { detachmentIds: ['det-1'], clientIds: [], positions: [] })).resolves.toBe(1001)
   })
 })

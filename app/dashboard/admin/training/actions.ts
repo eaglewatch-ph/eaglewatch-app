@@ -469,7 +469,7 @@ export async function createCurriculum(input: {
   const limit = await gate('default_server_action', `user:${user.id}`, { userId: user.id, resourceType: 'training_curriculum_create' })
   if (!limit.allowed) return { ok: false, error: rateLimitError(limit, 'default_server_action').message }
   const key = input.key.trim().toLowerCase().replace(/[^a-z0-9_]+/g, '_')
-  if (!key) return { ok: false, error: 'Key is required.' }
+  if (!key) return { ok: false, error: 'Short code is required.' }
   if (!input.name.trim()) return { ok: false, error: 'Name is required.' }
   const admin: any = createAdminClient()
   const { data, error } = await admin.from('training_curricula').insert({
@@ -477,7 +477,7 @@ export async function createCurriculum(input: {
     applies_to: input.appliesTo, is_default: false, show_to_all: input.showToAll ?? false, active: true,
   }).select('id').single()
   if (error) {
-    if (error.code === '23505') return { ok: false, error: 'A curriculum with that key already exists.' }
+    if (error.code === '23505') return { ok: false, error: 'A curriculum with that short code already exists.' }
     console.error('[training] create curriculum failed', { code: error.code })
     return { ok: false, error: userFacingDbError(error, 'Could not create the curriculum. Please try again.') }
   }

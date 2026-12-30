@@ -345,3 +345,4 @@ full record.
 - 2026-12-30 · #613 · Long confirm boxes scroll on a phone; Cron Health explains a refused monthly limit (#588, #582) · risk medium · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 659 runs (263 high)
 - 2026-12-30 · #631 · 7th-Day Duty summary: no Borrow a guard button for a closed site (#608) · risk medium · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 660 runs (262 high)
 - 2026-12-30 · #617 · Guards can always end a shift they started, even if the store has closed; closing a store warns first · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 2) · awaiting-owner-merge · Codex 7d: 660 runs (263 high)
+- 2026-12-30 · #599 · Non-Compliance pages: changing pages is about twice as fast for someone who sees every store · risk high · rounds 2 · arbiter 2 · awaiting-owner-merge · Codex 7d: 663 runs (261 high)

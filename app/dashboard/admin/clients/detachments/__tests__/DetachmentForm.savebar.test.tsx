@@ -9,6 +9,10 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }),
 }))
 vi.mock('@/lib/datetime/today-context', () => ({ useToday: () => '2026-10-14' }))
+const { loadPeople } = vi.hoisted(() => ({ loadPeople: vi.fn() }))
+vi.mock('../[id]/supervisors-tab/load-actions', () => ({ loadNewDetachmentSupervisors: loadPeople }))
+vi.mock('../[id]/supervisors-tab/PromoteGuardModal', () => ({ default: () => null }))
+vi.mock('@/lib/ui/stream-settled', () => ({ whenStreamSettled: () => Promise.resolve() }))
 vi.mock('../similar-name-actions', () => ({ findSimilarDetachmentNames: vi.fn(async () => []) }))
 vi.mock('@/lib/option-lists/actions', () => ({
   addOptionListValue: vi.fn(), renameOptionListValue: vi.fn(), deleteOptionListValue: vi.fn(),
@@ -168,5 +172,49 @@ describe('DetachmentForm — edits made while a save is in flight', () => {
     await act(async () => { resolve({ ok: true }) })
     await waitFor(() => expect(screen.getByText(/Saved ✓/)).toBeInTheDocument())
     expect(screen.queryByText('Unsaved changes')).toBeNull()
+  })
+})
+
+describe('Add Detachment — the two required tabs', () => {
+  // Everything else the browser requires is filled, so only the two tabs can block Save.
+  const filled = { name: 'Synthetic Post', city: 'Taytay', batch_id: 'b1' }
+  const selectedTab = () => screen.getByRole('tab', { selected: true }).id
+  const box = (form: HTMLFormElement, name: string) => form.querySelector(`[name="${name}"]`) as HTMLInputElement
+  const save = async () => { await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save Detachment' })) }) }
+
+  it('Save jumps to each empty tab in turn (also before the people list has loaded), then posts both', async () => {
+    // Failure caught: a detachment saved with no manhours line or supervisor, or a Save that does nothing visible.
+    let loaded: (v: unknown) => void = () => {}
+    loadPeople.mockReturnValue(new Promise((resolve) => { loaded = resolve }))
+    const action = vi.fn(async (..._a: unknown[]) => ({}))
+    const { form } = renderForm(action, { defaultValues: filled, batches: [{ id: 'b1', batch_number: 1 }] })
+
+    await save()
+    expect(selectedTab()).toBe('tab-manhours')
+    fireEvent.change(box(form, 'first_line_start_date'), { target: { value: '2026-10-14' } })
+    fireEvent.change(box(form, 'first_line_mon_ds_count'), { target: { value: '1' } })
+    await save()
+    expect(selectedTab()).toBe('tab-supervisors')
+    expect(action).not.toHaveBeenCalled()
+
+    await act(async () => { loaded({ today: '2026-10-14', supervisors: [{ id: 'sa-1', full_name: 'Synthetic Assistant', employee_type: 'sa' }] }) })
+    expect(screen.queryByRole('button', { name: '+ Promote a guard' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '— Select —' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Synthetic Assistant (SA)' }))
+    await save()
+    expect(action).toHaveBeenCalledTimes(1)
+    const fd = action.mock.calls[0][1] as FormData
+    expect(fd.getAll('supervisor_positions')).toEqual(['Security Assistant'])
+    expect(fd.get('first_line_mon_ds_count')).toBe('1')
+  })
+
+  it("the line's start date follows Basic Info until it is edited, and an inquiry prefills the day counts", () => {
+    const { form } = renderForm(undefined, { idofSeedNumGuards: 6 })
+    expect([box(form, 'first_line_sun_ds_count').value, box(form, 'first_line_sun_ns_count').value]).toEqual(['6', '0'])
+    fireEvent.change(box(form, 'start_date'), { target: { value: '2026-10-01' } })
+    expect(box(form, 'first_line_start_date').value).toBe('2026-10-01')
+    fireEvent.change(box(form, 'first_line_start_date'), { target: { value: '2026-10-05' } })
+    fireEvent.change(box(form, 'start_date'), { target: { value: '2026-10-02' } })
+    expect(box(form, 'first_line_start_date').value).toBe('2026-10-05')
   })
 })

@@ -20,6 +20,8 @@ export interface Tab {
   label: string
   /** Optional badge, rendered "Label (n)". */
   count?: number
+  /** Short note after the label, e.g. "Required". */
+  mark?: string
 }
 
 interface TabNavProps {
@@ -131,6 +133,7 @@ export default function TabNav({ tabs, activeTab, onChange, sticky = false, aria
               }`}
             >
               {tab.count != null ? `${tab.label} (${tab.count})` : tab.label}
+              {tab.mark && <>{' '}<span className="ml-0.5 text-xs font-normal text-muted-foreground">{tab.mark}</span></>}
             </button>
           )
         })}

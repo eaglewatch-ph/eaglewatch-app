@@ -15,7 +15,12 @@ const mocks = vi.hoisted(() => ({
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('next/navigation', () => ({ redirect: vi.fn() }))
 vi.mock('@/lib/auth', () => ({ requireAdmin: vi.fn(async () => ({ id: 'admin' })) }))
-vi.mock('@/lib/admin-rbac/require', () => ({ requireSectionEdit: mocks.gate }))
+vi.mock('@/lib/admin-rbac/require', () => ({
+  requireSectionEdit: mocks.gate,
+  requireAdminSectionEdit: async () => ({ ok: true, access: { userId: 'admin' } }),
+}))
+vi.mock('@/lib/allowance/tier-crossing-orchestrator', () => ({ snapshotStandards: async () => [], notifyAfterIDOFWrite: vi.fn() }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ rpc: async () => ({ data: [], error: null }) }) }))
 vi.mock('@/lib/audit-log', () => ({
   logAuditEvent: mocks.audit,
   AUDIT_ACTIONS: { detachment: { update: 'du', status_update: 'su', bulk_status: 'bs', bulk_status_undo: 'bsu', bulk_min_years: 'bm' } },
@@ -50,6 +55,17 @@ const fdOf = (o: Record<string, string>) => {
   const f = new FormData()
   const base: Record<string, string> = { name: 'Alpha', area: 'NCR', city: 'Manila', batch_id: 'batch-1', status: 'operational', start_date: '', end_date: '', ...o }
   for (const [k, v] of Object.entries(base)) f.set(k, v)
+  return f
+}
+// A first manhours line and one supervisor, which createDetachment requires for an active store.
+const SETUP: Record<string, string> = {
+  first_line_post_type: 'permanent', first_line_start_date: '2026-01-05', first_line_mon_ds_count: '1',
+  supervisor_ids: 'sup-1', supervisor_positions: 'Supervisor',
+}
+// An active create also needs the two required tabs filled.
+const newFd = (o: Record<string, string>) => {
+  const f = fdOf(o)
+  for (const [k, v] of Object.entries(SETUP)) f.set(k, v)
   return f
 }
 // The supervisor path only runs when the Supervisors tab posted its roster marker (#3487).
@@ -388,7 +404,7 @@ describe('main/sub link step (Task 16, spec 5.3)', () => {
   })
 
   it('createDetachment inserts both link fields', async () => {
-    await createDetachment({}, fdOf({ parent_detachment_id: MAIN, is_main_office: 'on' }))
+    await createDetachment({}, newFd({ parent_detachment_id: MAIN, is_main_office: 'on' }))
     const p = mocks.insert.mock.calls[0][0] as Record<string, unknown>
     expect(p.parent_detachment_id).toBe(MAIN)
     expect(p.is_main_office).toBe(true)
@@ -397,31 +413,31 @@ describe('main/sub link step (Task 16, spec 5.3)', () => {
 
 describe('createDetachment lifecycle (P5)', () => {
   it('terminated without an end date asks for one and inserts nothing', async () => {
-    const r = await createDetachment({}, fdOf({ status: 'terminated' }))
+    const r = await createDetachment({}, newFd({ status: 'terminated' }))
     expect(r).toEqual({ error: C.needDate })
     expect(mocks.insert).not.toHaveBeenCalled()
   })
   it('M10: an invalid termination date is refused BEFORE the geocode (no Google call spent); a valid one still geocodes', async () => {
-    expect(await createDetachment({}, fdOf({ status: 'terminated' }))).toEqual({ error: C.needDate })
-    expect(await createDetachment({}, fdOf({ status: 'terminated', end_date: '2026-10-08' }))).toEqual({ error: C.future })
-    expect(await createDetachment({}, fdOf({ status: 'terminated', end_date: '2026-02-30' }))).toEqual({ error: C.notReal })
+    expect(await createDetachment({}, newFd({ status: 'terminated' }))).toEqual({ error: C.needDate })
+    expect(await createDetachment({}, newFd({ status: 'terminated', end_date: '2026-10-08' }))).toEqual({ error: C.future })
+    expect(await createDetachment({}, newFd({ status: 'terminated', end_date: '2026-02-30' }))).toEqual({ error: C.notReal })
     expect(mocks.geocode).not.toHaveBeenCalled()
-    await createDetachment({}, fdOf({ status: 'terminated', end_date: '2026-10-01' }))
+    await createDetachment({}, newFd({ status: 'terminated', end_date: '2026-10-01' }))
     expect(mocks.geocode).toHaveBeenCalledTimes(1)
   })
   it('an active status drops a stray end date', async () => {
-    await createDetachment({}, fdOf({ status: 'operational', end_date: '2026-10-01' }))
+    await createDetachment({}, newFd({ status: 'operational', end_date: '2026-10-01' }))
     expect(mocks.insert).toHaveBeenCalledTimes(1)
     expect((mocks.insert.mock.calls[0][0] as Record<string, unknown>).end_date).toBeNull()
   })
   it('a terminated create with a valid date inserts it', async () => {
-    await createDetachment({}, fdOf({ status: 'terminated', end_date: '2026-10-01' }))
+    await createDetachment({}, newFd({ status: 'terminated', end_date: '2026-10-01' }))
     expect((mocks.insert.mock.calls[0][0] as Record<string, unknown>).end_date).toBe('2026-10-01')
   })
   it('maps our trigger copy, keeps a raw message for unrelated failures', async () => {
     mocks.insert.mockResolvedValueOnce({ data: null, error: { message: C.future } })
-    expect(await createDetachment({}, fdOf({ status: 'terminated', end_date: '2026-10-01' }))).toEqual({ error: C.future })
+    expect(await createDetachment({}, newFd({ status: 'terminated', end_date: '2026-10-01' }))).toEqual({ error: C.future })
     mocks.insert.mockResolvedValueOnce({ data: null, error: { message: 'value too long for type character varying(5)' } })
-    expect(await createDetachment({}, fdOf({}))).toEqual({ error: 'value too long for type character varying(5)' })
+    expect(await createDetachment({}, newFd({}))).toEqual({ error: 'value too long for type character varying(5)' })
   })
 })

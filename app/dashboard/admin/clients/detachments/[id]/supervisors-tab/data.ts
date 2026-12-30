@@ -110,6 +110,38 @@ type SupEmp = {
   awol_notice_sequence?: number | null
 }
 
+/** The people a supervisor can be picked from: assignable minus permanent-out, each with their per-person Start Date.
+ *  `strict` throws on a failed read: a missing Start Date would prefill today and then overwrite the stored one. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function loadPickerPeople(supabase: any, opts: { strict?: boolean } = {}) {
+  const [assignable, startDateRes] = await Promise.all([
+    fetchAssignableEmployees<SupEmp>(supabase, opts),
+    // 52 rows org-wide — cheaper to read whole than to filter by a few hundred ids.
+    supabase.from('supervisor_profiles').select('employee_id, start_date'),
+  ])
+  if (opts.strict && startDateRes.error) throw new Error('Could not load the supervisor start dates.')
+  const startDateByEmp = new Map<string, string | null>(
+    ((startDateRes.data ?? []) as { employee_id: string; start_date: string | null }[])
+      .map((p) => [p.employee_id, p.start_date ?? null]),
+  )
+  // Picker options exclude permanent-out people: assigning one would create a
+  // row that's hidden from the editable list (permanent-out filter below) and
+  // preserved forever by the save-guard — i.e. invisible and un-removable.
+  const supervisors: SupervisorOption[] = assignable
+    .filter((s) => !isPermanentOutStatus(s.status))
+    .map((s) => ({ ...s, start_date: startDateByEmp.get(s.id) ?? null }))
+  return { assignable, startDateByEmp, supervisors }
+}
+
+export type NewDetachmentSupervisors = Pick<SupervisorsTabData, 'today' | 'supervisors'>
+
+/** What "Add Detachment" needs of this tab: the picker list only, no assignments, allowance or audit. */
+export async function loadNewDetachmentSupervisorOptions(): Promise<NewDetachmentSupervisors> {
+  const supabase = await createClient()
+  const { supervisors } = await loadPickerPeople(supabase, { strict: true })
+  return { today: todayPHT(), supervisors }
+}
+
 export async function loadSupervisorsTabData(detachmentId: string): Promise<SupervisorsTabData> {
   const supabase = await createClient()
   const today = todayPHT()
@@ -120,18 +152,14 @@ export async function loadSupervisorsTabData(detachmentId: string): Promise<Supe
     shift: string | null
     promotion_order_label: string | null
   }
-  type StartDateRow = { employee_id: string; start_date: string | null }
 
-  const [assignable, assignmentsRes, startDateRes, allowance, audit, postedRes] = await Promise.all([
-    fetchAssignableEmployees<SupEmp>(supabase),
+  const [{ assignable, startDateByEmp, supervisors }, assignmentsRes, allowance, audit, postedRes] = await Promise.all([
+    loadPickerPeople(supabase),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (supabase as any)
       .from('detachment_supervisors')
       .select('employee_id, position, shift, promotion_order_label')
       .eq('detachment_id', detachmentId),
-    // 52 rows org-wide — cheaper to read whole than to filter by a few hundred ids.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (supabase as any).from('supervisor_profiles').select('employee_id, start_date'),
     computeAllowanceForDetachment({ detachmentId }),
     loadAllowanceAudit(supabase, detachmentId),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -147,21 +175,9 @@ export async function loadSupervisorsTabData(detachmentId: string): Promise<Supe
   // next unrelated save would delete every real assignment. Throwing shows the tab's load-error box instead.
   if (assignmentsRes.error) throw new Error('Could not load the supervisor assignments.')
   const assignments = (assignmentsRes.data ?? []) as AssignmentRow[]
-  const profileStartRows = (startDateRes.data ?? []) as StartDateRow[]
-
-  const startDateByEmp = new Map<string, string | null>(
-    profileStartRows.map((p) => [p.employee_id, p.start_date ?? null]),
-  )
   const statusByEmp = new Map(
     assignable.map((s) => [s.id, { status: s.status ?? null, awol_notice_sequence: s.awol_notice_sequence ?? null }]),
   )
-
-  // Picker options exclude permanent-out people: assigning one would create a
-  // row that's hidden from the editable list (permanent-out filter below) and
-  // preserved forever by the save-guard — i.e. invisible and un-removable.
-  const supervisors: SupervisorOption[] = assignable
-    .filter((s) => !isPermanentOutStatus(s.status))
-    .map((s) => ({ ...s, start_date: startDateByEmp.get(s.id) ?? null }))
 
   // Assigned rows carry each person's live status for the Status column, and
   // permanent-out people are hidden from the editable list (kept in the DB; the

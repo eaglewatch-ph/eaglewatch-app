@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { EmployeeCombo } from '../../EmployeeCombo'
 import PromoteGuardModal from './PromoteGuardModal'
 import { useDisplayPrefs } from '@/components/settings/DisplayPrefsProvider'
@@ -11,6 +11,7 @@ import EmployeeStatusPill from '@/components/status/EmployeeStatusPill'
 import { Printer } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { requestDetachmentFormDirty } from '@/lib/detachments/form-dirty'
+import type { RosterRow } from '../../new/initial-setup'
 import { TAP_MD, TAP_ICON_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 
 interface SupervisorOption {
@@ -50,7 +51,13 @@ function sortByPosition(rs: Row[]): Row[] {
 }
 
 interface Props {
-  detachmentId: string
+  /** Absent on "Add Detachment": no print link and no "Promote a guard" (both need a saved detachment), and picking a
+   *  Security Assistant fills the position. */
+  detachmentId?: string
+  /** A picked person must have a position (native validity on the select). */
+  requirePosition?: boolean
+  /** Told the rows as they change. Pass a stable function. */
+  onRowsChange?: (rows: RosterRow[]) => void
   options: SupervisorOption[]
   defaultAssigned: AssignedSupervisor[]
   postedUnassigned?: SupervisorOption[]
@@ -140,7 +147,7 @@ const COMMON_LABELS = [
   'CCTV', 'CCTV Reliever',
 ]
 
-export default function SupervisorsTable({ detachmentId, options, defaultAssigned, postedUnassigned = [], today }: Props) {
+export default function SupervisorsTable({ detachmentId, options, defaultAssigned, postedUnassigned = [], today, requirePosition = false, onRowsChange }: Props) {
   const uidCounter = useRef(0)
   const mkUid = () => `row-${uidCounter.current++}`
   const [rows, setRows] = useState<Row[]>(() => {
@@ -156,6 +163,15 @@ export default function SupervisorsTable({ detachmentId, options, defaultAssigne
 
   const allOptions = [...options, ...extraOptions]
 
+  useEffect(() => {
+    onRowsChange?.(rows.map((r) => ({
+      employee_id: r.employee_id,
+      position: r.position,
+      promotion_order_label: r.promotion_order_label,
+      employee_type: [...options, ...extraOptions].find((o) => o.id === r.employee_id)?.employee_type,
+    })))
+  }, [rows, options, extraOptions, onRowsChange])
+
   // Re-sort by position whenever a position changes, so the table always reads
   // in command order. Other edits (shift, label, start date) don't reorder.
   function updateRow(i: number, patch: Partial<AssignedSupervisor>) {
@@ -169,11 +185,15 @@ export default function SupervisorsTable({ detachmentId, options, defaultAssigne
   // their Supervisor Profile). If they have none on file yet, keep whatever the
   // row already holds (a freshly-added row defaults to today).
   function selectPerson(i: number, id: string) {
-    const existing = allOptions.find((o) => o.id === id)?.start_date
-    setRows((prev) => prev.map((row, idx) => {
-      if (idx !== i) return row
-      return { ...row, employee_id: id, start_date: existing ?? row.start_date }
-    }))
+    const picked = allOptions.find((o) => o.id === id)
+    setRows((prev) => {
+      const fillSa = !detachmentId && picked?.employee_type === 'sa' && !prev[i]?.position
+      const next = prev.map((row, idx) => (idx !== i ? row : {
+        ...row, employee_id: id, start_date: picked?.start_date ?? row.start_date,
+        ...(fillSa ? { position: 'Security Assistant' } : {}),
+      }))
+      return fillSa ? sortByPosition(next) : next
+    })
     requestDetachmentFormDirty()
   }
 
@@ -260,7 +280,7 @@ export default function SupervisorsTable({ detachmentId, options, defaultAssigne
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           {/* The order lists SAVED assignments, so with none saved it would only open an empty sheet. */}
-          {defaultAssigned.length > 0 && (
+          {detachmentId && defaultAssigned.length > 0 && (
             <a
               href={`/dashboard/admin/clients/detachments/${detachmentId}/promotion-order?print=1`}
               target="_blank"
@@ -272,13 +292,15 @@ export default function SupervisorsTable({ detachmentId, options, defaultAssigne
               Print Promotion Order
             </a>
           )}
-          <button
-            type="button"
-            onClick={() => setShowPromote(true)}
-            className={cn(TAP_MD, 'text-sm font-medium text-emerald-700 hover:text-emerald-800')}
-          >
-            + Promote a guard
-          </button>
+          {detachmentId && (
+            <button
+              type="button"
+              onClick={() => setShowPromote(true)}
+              className={cn(TAP_MD, 'text-sm font-medium text-emerald-700 hover:text-emerald-800')}
+            >
+              + Promote a guard
+            </button>
+          )}
           <button
             type="button"
             onClick={add}
@@ -364,6 +386,8 @@ export default function SupervisorsTable({ detachmentId, options, defaultAssigne
                       <select
                         value={row.position ?? ''}
                         onChange={(e) => updateRow(i, { position: e.target.value })}
+                        required={requirePosition && !!row.employee_id}
+                        aria-label="Position"
                         className={cn(TAP_SELECT_MD, 'border border-gray-300 rounded-md px-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')}
                       >
                         <option value="">— Select Position —</option>
@@ -446,7 +470,7 @@ export default function SupervisorsTable({ detachmentId, options, defaultAssigne
         </table>
       </div>
 
-      {showPromote && (
+      {showPromote && detachmentId && (
         <PromoteGuardModal
           detachmentId={detachmentId}
           onClose={() => setShowPromote(false)}

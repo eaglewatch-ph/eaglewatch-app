@@ -14,8 +14,16 @@ const m = vi.hoisted(() => ({
   results: {} as Record<string, unknown>,
   upserts: [] as { table: string; rows: unknown }[],
   redirect: vi.fn((url: string) => { throw new Error(`REDIRECT:${url}`) }),
-  rpc: vi.fn(async (..._a: unknown[]) => ({ error: null })),
+  rpc: vi.fn(async (..._a: unknown[]): Promise<{ error: unknown }> => ({ error: null })),
+  adminRpc: vi.fn(),
+  inserts: [] as Record<string, unknown>[],
+  notifyAccounting: vi.fn(),
+  screening: vi.fn(),
 }))
+
+vi.mock('next/server', () => ({ after: (fn: () => void) => fn() }))
+vi.mock('@/lib/allowance/tier-crossing-orchestrator', () => ({ snapshotStandards: async () => [], notifyAfterIDOFWrite: vi.fn() }))
+vi.mock('@/lib/idof/accounting-notify', () => ({ notifyAccountingAfterIdofWrite: m.notifyAccounting }))
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('next/navigation', () => ({ redirect: m.redirect }))
@@ -25,13 +33,17 @@ vi.mock('@/lib/admin-rbac/require', () => ({
     m.gateSections.push(section)
     return m.denied.has(section) ? { ok: false, error: `denied ${section}` } : { ok: true, access: { userId: 'user-1' } }
   }),
+  requireAdminSectionEdit: vi.fn(async (section: string) => {
+    m.gateSections.push(section)
+    return m.denied.has(section) ? { ok: false, error: `denied ${section}` } : { ok: true, access: { userId: 'user-1' } }
+  }),
 }))
 vi.mock('@/lib/audit-log', () => ({ logAuditEvent: vi.fn(), AUDIT_ACTIONS: { detachment: { update: 'u' } } }))
 vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-11-20' }))
 vi.mock('@/lib/detachments/resolve-location', () => ({ resolveLocation: vi.fn(async () => ({ lat: null, lng: null })) }))
 vi.mock('@/lib/detachments/similar-names', () => ({ loadNameCandidates: vi.fn(async () => []), duplicateBlockError: vi.fn(() => null) }))
-vi.mock('@/lib/screening/data', () => ({ upsertScreeningCriteriaFromForm: vi.fn(async () => undefined) }))
-vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn(() => ({ admin: true })) }))
+vi.mock('@/lib/screening/data', () => ({ upsertScreeningCriteriaFromForm: m.screening }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn(() => ({ admin: true, rpc: m.adminRpc })) }))
 vi.mock('@/lib/mcdo-stores/classify-detachment', () => ({
   changeClassificationCore: vi.fn(async (...a: unknown[]) => { m.calls.push('classify'); return m.core(...a) }),
 }))
@@ -49,7 +61,11 @@ function builder(table: string) {
     return { ...canned, data: canned.data.filter((row: Record<string, unknown>) => values.includes(row[column])) }
   }
   for (const verb of ['select', 'insert', 'update'] as const) {
-    b[verb] = (arg?: unknown) => { if (verb !== 'select' || op === 'select') op = verb; void arg; return b }
+    b[verb] = (arg?: unknown) => {
+      if (verb !== 'select' || op === 'select') op = verb
+      if (verb === 'insert') m.inserts.push(arg as Record<string, unknown>)
+      return b
+    }
   }
   for (const f of ['eq', 'order', 'limit']) b[f] = () => b
   b.in = (column: string, values: unknown[]) => { only = { column, values }; return b }
@@ -68,6 +84,13 @@ vi.mock('@/lib/supabase/server', () => ({
 }))
 
 import { createDetachment, updateDetachment } from '../actions'
+import { resolveLocation } from '@/lib/detachments/resolve-location'
+
+// A first manhours line and one supervisor, which createDetachment requires for an active store.
+const SETUP: Record<string, string> = {
+  first_line_post_type: 'permanent', first_line_start_date: '2026-11-20', first_line_mon_ds_count: '2',
+  supervisor_ids: 'sup-1', supervisor_positions: 'Supervisor',
+}
 
 function form(over: Record<string, string | null> = {}) {
   const fd = new FormData()
@@ -86,6 +109,10 @@ beforeEach(() => {
   m.gateSections.length = 0
   m.denied.clear()
   m.core.mockResolvedValue({ ok: true, changed: true })
+  m.inserts.length = 0
+  m.rpc.mockResolvedValue({ error: null })
+  m.screening.mockResolvedValue(undefined)
+  m.adminRpc.mockResolvedValue({ data: [{ outcome: 'saved', id: 'idof-1', store_status: 'single_post', store_end_date: null }], error: null })
   m.results = {
     'detachments.select': { data: { name: 'Synthetic Post', client_id: 'other-client', status: 'single_post', start_date: null, end_date: null }, error: null },
     'detachments.update': { data: null, error: null },
@@ -192,21 +219,86 @@ describe('updateDetachment — McDo store type', () => {
 
 describe('createDetachment — McDo store type', () => {
   it('Franchise on a new McDo post classifies it after the insert and then redirects', async () => {
-    await expect(createDetachment({}, form())).rejects.toThrow(`REDIRECT:/dashboard/admin/clients/detachments/${POST}?created=1`)
+    await expect(createDetachment({}, form(SETUP))).rejects.toThrow(`REDIRECT:/dashboard/admin/clients/detachments/${POST}?created=1`)
     expect(m.calls.filter((c) => c === 'detachments.insert' || c === 'classify')).toEqual(['detachments.insert', 'classify'])
   })
 
   it('a refused classification on create redirects to the new post with a nudge, never an error on the New form', async () => {
     // Failure caught: an error returned after the insert makes the user resubmit and create a second post.
     m.core.mockResolvedValue({ error: 'Could not save. Please try again.' })
-    await expect(createDetachment({}, form())).rejects.toThrow(`REDIRECT:/dashboard/admin/clients/detachments/${POST}?created=1&nudge=mcdo_store_type`)
+    await expect(createDetachment({}, form(SETUP))).rejects.toThrow(`REDIRECT:/dashboard/admin/clients/detachments/${POST}?created=1&nudge=mcdo_store_type`)
   })
 
   it('a user without reports-sa edit cannot create a Franchise post and nothing is written', async () => {
     m.denied.add('reports-sa')
-    const r = await createDetachment({}, form())
+    const r = await createDetachment({}, form(SETUP))
     expect(r.error).toMatch(/read-only/)
     expect(m.calls).toEqual([])
+  })
+})
+
+// An active store is only created with its first manhours line and a supervisor; a server action is its own endpoint.
+describe('createDetachment — first manhours line and supervisors', () => {
+  const create = (over: Record<string, string | null> = {}) => createDetachment({}, form({ ...SETUP, ...over }))
+  const appended = (fd: FormData, rows: [string, string][]) => {
+    for (const [id, position] of rows) { fd.append('supervisor_ids', id); fd.append('supervisor_positions', position) }
+    return fd
+  }
+  const PAGE = `REDIRECT:/dashboard/admin/clients/detachments/${POST}?created=1`
+  const nothingWritten = () => {
+    expect(m.calls).toEqual([])
+    expect(resolveLocation).not.toHaveBeenCalled()
+    expect(m.adminRpc).not.toHaveBeenCalled()
+    expect(m.rpc).not.toHaveBeenCalled()
+  }
+
+  // Failure caught: a store saved with no authorized manhours or nobody in charge, or one that can only half-save.
+  it.each<[string, Record<string, string | null>, RegExp]>([
+    ['no line at all', { first_line_post_type: null, first_line_start_date: null, first_line_mon_ds_count: null }, /Authorized Manhours tab: enter at least one guard count/],
+    ['a line with every count 0', { first_line_mon_ds_count: '0' }, /Authorized Manhours tab: enter at least one guard count/],
+    ['a line with no start date', { first_line_start_date: '' }, /Authorized Manhours tab: Pick a start date/],
+    ['a temporary line with no close answer', { first_line_post_type: 'temporary', first_line_end_date: '2026-12-01' }, /close the store automatically/],
+    ['no supervisor', { supervisor_ids: null }, /Supervisors tab: add at least one/],
+    ['a supervisor without a position', { supervisor_positions: '' }, /Supervisors tab: choose a position/],
+  ])('refuses %s before the geocode and before any write', async (_case, over, message) => {
+    expect((await create(over)).error).toMatch(message)
+    nothingWritten()
+  })
+
+  it('refuses a second Security Assistant employee, which the database trigger would reject after the insert', async () => {
+    m.results['employees.select'] = { data: [{ id: 'sa-1', employee_type: 'sa' }, { id: 'sa-2', employee_type: 'sa' }], error: null }
+    const fd = appended(form({ ...SETUP, supervisor_ids: null, supervisor_positions: null }), [['sa-1', 'Security Assistant'], ['sa-2', 'Supervisor']])
+    expect((await createDetachment({}, fd)).error).toMatch(/only one Security Assistant/)
+    expect(m.inserts).toEqual([])
+  })
+
+  it('a terminated (historical) store needs neither and saves neither', async () => {
+    await expect(createDetachment({}, form({ status: 'terminated', end_date: '2026-11-01' }))).rejects.toThrow(PAGE)
+    expect(m.adminRpc).not.toHaveBeenCalled()
+    expect(m.rpc).not.toHaveBeenCalled()
+  })
+
+  it('saves the line as the acting admin with its hooks, keeping its dates and remarks apart from the detachment\'s', async () => {
+    await expect(create({ start_date: '2026-01-05', remarks: 'Store note', first_line_start_date: '2026-03-01', first_line_remarks: 'Line note' }))
+      .rejects.toThrow(PAGE)
+    expect(m.inserts[0]).toMatchObject({ start_date: '2026-01-05', remarks: 'Store note' })
+    expect(Object.keys(m.inserts[0]).filter((k) => k.startsWith('first_line'))).toEqual([])
+    expect(m.adminRpc).toHaveBeenCalledWith('save_idof_entry', expect.objectContaining({
+      p_op: 'insert', p_detachment_id: POST, p_actor: 'user-1',
+      p_row: expect.objectContaining({ request_type: 'increase', post_assignment: 'General', start_date: '2026-03-01', end_date: null, remarks: 'Line note', mon_ds_count: 2 }),
+    }))
+    expect(m.notifyAccounting).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ idofId: 'idof-1', op: 'create' }))
+    expect(m.rpc).toHaveBeenCalledWith('sync_detachment_supervisors', expect.objectContaining({ p_detachment_id: POST }))
+  })
+
+  // Failure caught: an error after the insert makes the admin press Save again and create a second detachment.
+  it('every step that fails after the insert is named on the new page, never returned as an error', async () => {
+    m.adminRpc.mockResolvedValue({ data: null, error: { code: 'XX000', message: 'boom' } })
+    m.rpc.mockResolvedValue({ error: { message: 'boom' } })
+    m.screening.mockRejectedValue(new Error('boom'))
+    await expect(create()).rejects.toThrow(`${PAGE}&nudge=idof_line,supervisors,screening&tab=manhours`)
+    m.adminRpc.mockResolvedValue({ data: [{ outcome: 'saved', id: 'idof-1' }], error: null })
+    await expect(create()).rejects.toThrow(`${PAGE}&nudge=supervisors,screening&tab=supervisors`)
   })
 })
 

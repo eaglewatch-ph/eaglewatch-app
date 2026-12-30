@@ -33,6 +33,10 @@ import { CLASSIFICATION_LABELS, type ReconClassification } from '@/app/dashboard
 import OptionListCombobox from '@/components/managed-combobox/OptionListCombobox'
 import ClientPicker from '@/components/clients/ClientPicker'
 import DetachmentPicker from '@/components/pickers/DetachmentPicker'
+import FirstManhoursLine from './new/FirstManhoursLine'
+import NewSupervisorsSection from './new/NewSupervisorsSection'
+import { requiresInitialSetup } from './new/initial-setup'
+import { NOT_SAVED_PREFIX } from './new/create-nudge'
 import type { ManagedOption, OptionListPerms } from '@/lib/option-lists/types'
 
 const DETACHMENT_STATUS_LABELS: Record<string, string> = {
@@ -162,8 +166,7 @@ interface DetachmentFormProps {
   /** PR6d-1: when set, this create came from a won website inquiry. Renders a
    *  hidden `from_inquiry` input so createDetachment can stamp the breadcrumb. */
   fromInquiryId?: string
-  /** PR6d-1: when present (>0), render the opt-in "seed baseline IDOF" checkbox
-   *  carrying ~N guards/day. Submits `seed_idof` to createDetachment. */
+  /** PR6d-1: the inquiry's guard count, prefilled into the new detachment's first manhours line (day shift, every day). */
   idofSeedNumGuards?: number | null
   /** C.2: client-level CI recipient default. When the detachment's own
    *  client_email_recipients is empty AND this array is non-empty, show a muted
@@ -356,6 +359,10 @@ export default function DetachmentForm({
   const [status, setStatus] = useState<string>(
     dv.status ?? (!isEditing && dominantSet.has(dv.client_id ?? '') ? 'single_post' : 'operational'),
   )
+  // Creating an active store also takes its first manhours line and at least one supervisor.
+  const needsSetup = !isEditing && requiresInitialSetup(status)
+  // Mirrored so the first manhours line's start date can follow it.
+  const [basicStartDate, setBasicStartDate] = useState(dv.start_date ?? '')
   // Re-sync when the prefilled client changes via a soft (RSC) navigation —
   // e.g. the inquiry-conversion "Create client" redirect adds ?client_id=….
   // Mirrors the uncontrolled select's `key`-based re-init; re-applies the smart
@@ -458,7 +465,7 @@ export default function DetachmentForm({
 
   const saveWarning = state?.warning ?? initialWarning
   // The banner's jump button. A warning that is only about the supervisor roster has no email field to send anyone to.
-  const warningAction = !saveWarning ? null
+  const warningAction = !saveWarning || saveWarning.startsWith(NOT_SAVED_PREFIX) ? null
     : saveWarning.includes(EMAIL_COLLISION_WARNING) ? 'Review email fields'
     : saveWarning.includes(MISSING_RECIPIENTS_NUDGE) || !saveWarning.endsWith(DEPARTED_SUPERVISOR_WARNING_TAIL) ? 'Add recipients'
     : null
@@ -488,7 +495,8 @@ export default function DetachmentForm({
             <input type="hidden" name="initial_end_date" value={base.endDate ?? ''} />
           </>
         )}
-        <TabNav tabs={tabs} activeTab={activeTab} onChange={selectTab} sticky />
+        <TabNav activeTab={activeTab} onChange={selectTab} sticky
+          tabs={needsSetup ? tabs.map((t) => (t.id === 'manhours' || t.id === 'supervisors' ? { ...t, mark: 'Required' } : t)) : tabs} />
 
         {/* Tab 1: Basic Info — three cards: who the site is, where it is and how to reach it, how it looks. */}
         <div {...panelProps('basic')} className={activeTab !== 'basic' ? 'hidden' : 'space-y-4'}>
@@ -577,19 +585,6 @@ export default function DetachmentForm({
                 </fieldset>
               )}
               {fromInquiryId && <input type="hidden" name="from_inquiry" value={fromInquiryId} />}
-              {idofSeedNumGuards && idofSeedNumGuards > 0 && (
-                <label className={cn(TAP_MD, 'flex items-start gap-2 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm sm:col-span-2')}>
-                  {/* tap-ok: native checkbox — the wrapping <label> above carries TAP_MD and forwards the tap */}
-                  <input type="checkbox" name="seed_idof" defaultChecked className="mt-0.5" />
-                  <span>
-                    <span className="font-medium text-emerald-900">Seed authorized headcount</span>
-                    <span className="block text-emerald-700">
-                      Add a baseline IDOF line of ~{idofSeedNumGuards} guards/day (every day, day shift) so coverage
-                      math works immediately. You can refine it later in the IDOF ledger.
-                    </span>
-                  </span>
-                </label>
-              )}
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
                   Name <span className="text-red-500">*</span>
@@ -649,6 +644,7 @@ export default function DetachmentForm({
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Start Date</label>
                 <input type="date" name="start_date" defaultValue={dv.start_date ?? ''}
+                  onChange={(e) => setBasicStartDate(e.target.value)}
                   className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')} />
               </div>
               {status === 'terminated' && (
@@ -895,11 +891,14 @@ export default function DetachmentForm({
               </div>
             </div>
           </section>
-          {manhoursSlot ?? (
+          {manhoursSlot ?? (isEditing ? (
             <p className="text-sm text-gray-500 py-8 text-center">
               Save the detachment first to manage authorized manhours.
             </p>
-          )}
+          ) : (
+            <FirstManhoursLine required={needsSetup} storeStatus={status} detachmentStartDate={basicStartDate}
+              seedNumGuards={idofSeedNumGuards} />
+          ))}
         </div>
 
         {/* Tab 4: Timekeeping & DAR — enrollment, timekeeping mode, deadlines,
@@ -1039,7 +1038,7 @@ export default function DetachmentForm({
             slots arrive already-rendered from the server. */}
         <div {...panelProps('supervisors')} className={activeTab !== 'supervisors' ? 'hidden' : 'space-y-4'}>
           <TabActive active={activeTab === 'supervisors'}>
-            {supervisorsTabSlot}
+            {supervisorsTabSlot ?? (!isEditing && <NewSupervisorsSection required={needsSetup} />)}
           </TabActive>
           <section className={CARD}>
             <h3 className={CARD_TITLE}>Supervisor day-off</h3>

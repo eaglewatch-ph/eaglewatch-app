@@ -2,7 +2,7 @@
 // streaks folded into one, a two-site case missing from one site, decision shares that do not add up, void days counted, and a month-end streak
 // counted with the other month's days.
 import { describe, expect, it } from 'vitest'
-import { buildSummaryCases, compareSevenDay, shareText, summarizeSevenDay, summaryMonths, type SummaryDuty, type SummaryRef } from '../summary'
+import { buildSummaryCases, compareSevenDay, comparisonNotes, shareText, summarizeSevenDay, summaryMonths, type SummaryDuty, type SummaryRef } from '../summary'
 import { buildSevenDaySummaryWorkbook } from '../summary-xlsx'
 
 let n = 0
@@ -79,6 +79,13 @@ describe('7th-day monthly summary counting', () => {
     const c = compareSevenDay(now, before)
     expect(c.site.map((b) => [b.label, b.cases.length, b.previous])).toEqual([['Store One', 2, 2], ['Store Two', 0, 1]])
     expect(c.relievers.map((b) => [b.key, b.previous])).toEqual([['s1', 1]])
+  })
+
+  // Failure caught: in the first month after counting started, the month before is called whole and then called incomplete.
+  it('says neither month is complete when the current month is compared with the part-month counting started in', () => {
+    expect(comparisonNotes({
+      month: '2027-01', currentMonth: '2027-01', floor: '2026-12-03', previous: { state: 'loaded', month: '2026-12', cases: [] },
+    })).toEqual(['January 2027 is not over yet, and counting started on December 3, 2026, so neither month is complete.'])
   })
 
   // Failure caught: a site name that Excel runs as a formula when the download is opened.

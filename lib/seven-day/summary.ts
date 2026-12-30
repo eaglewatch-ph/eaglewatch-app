@@ -205,12 +205,12 @@ export function comparisonNotes(input: { month: string; currentMonth: string; fl
   const { month, currentMonth, floor, previous } = input
   if (previous.state === 'none') return ['There is no earlier month to compare with.']
   if (previous.state === 'failed') return [`${longMonth(previous.month)} could not be loaded, so there is no comparison.`]
-  const notes: string[] = []
-  if (month === currentMonth) notes.push(`${longMonth(month)} is not over yet, so it is compared with the whole of ${longMonth(previous.month)}.`)
-  if (floor && previous.month === floor.slice(0, 7) && floor.slice(8, 10) !== '01') {
-    notes.push(`Counting started on ${formatDatePHT(floor)}, so ${longMonth(previous.month)} is not complete.`)
-  }
-  return notes
+  const current = month === currentMonth
+  // The date counting started, when that leaves the month before only partly counted.
+  const startedOn = floor && previous.month === floor.slice(0, 7) && floor.slice(8, 10) !== '01' ? formatDatePHT(floor) : null
+  if (current && startedOn) return [`${longMonth(month)} is not over yet, and counting started on ${startedOn}, so neither month is complete.`]
+  if (current) return [`${longMonth(month)} is not over yet, so it is compared with the whole of ${longMonth(previous.month)}.`]
+  return startedOn ? [`Counting started on ${startedOn}, so ${longMonth(previous.month)} is not complete.`] : []
 }
 
 /** A share of all cases as shown: a small non-zero share never reads as 0%, and less than every case never reads as 100%. */

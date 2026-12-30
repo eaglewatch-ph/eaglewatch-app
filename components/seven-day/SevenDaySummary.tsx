@@ -236,7 +236,7 @@ function CasesDrawer({ clientKind, month, bucket, onClose }: { clientKind: Seven
   return (
     <Sheet open onOpenChange={(o) => { if (!o) onClose() }}>
       <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
-        <SheetHeader>
+        <SheetHeader className="pr-16">
           <SheetTitle className="break-words">{bucket.label}</SheetTitle>
           <SheetDescription>{bucket.cases.length === 1 ? '1 case' : `${bucket.cases.length} cases`} in {monthLabel(month)}.</SheetDescription>
         </SheetHeader>

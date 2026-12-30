@@ -893,13 +893,13 @@ describe('the approvals list (both clients)', () => {
   const listOf = (groups: SevenDayGroup[]) => ({ rows: groups.map(rowOf), totalGroups: groups.length, truncated: false, advance: [], advanceForApproval: 0 })
   const renderList = (list: ReturnType<typeof listOf> | null) =>
     render(<SevenDayApprovals viewerId={ME} rights={ADMIN} list={list} loadError={list ? null : "Couldn't load."} legacy={{}} legacyLoadFailed={false}
-      overview={[]} sasBySite={[]} month="2026-10" months={['2026-10']} today="2026-10-09" />)
+      overview={[]} sasBySite={[]} month="2026-10" months={['2026-10']} today="2026-10-09" initialLayout="laptop" />)
   const mcdo = () => group([day('a', 'for_approval', { current_submission: SUB })])
   const planet = (over: Partial<SevenDayDay> = {}) => group(
     [day('b', 'for_approval', { client_kind: 'planet-sports', current_submission: SUB, ...over })],
     { guard_id: 'g2', guard_first_name: 'Pedro', guard_last_name: 'Santos', guard_full_name: 'Santos, Pedro', guard_code: 'G-0002', client_kind: 'planet-sports' },
   )
-  // The table rows; the same cases are also rendered as phone cards, which CSS shows below `md`.
+  // The rows of the laptop layout.
   const cases = () => [...screen.getByRole('region', { name: 'Duty cases' }).querySelectorAll<HTMLElement>('tbody[data-case]')]
 
   // With both clients mixed, a row without its client leaves the approver guessing whose store it is.

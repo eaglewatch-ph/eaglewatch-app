@@ -50,8 +50,11 @@ export function casesAtSa(cases: readonly OverviewCase[], sa: string): OverviewC
 /** `sa` null = not grouped (the SA names could not be read). */
 export type SaGroup<T> = { sa: SummaryRef | null; items: T[] }
 
-/** Most cases first; the items keep their order. A case of two SAs is under each, unless one SA is filtered to. */
-export function groupBySa<T>(items: readonly T[], sasOf: (item: T) => readonly SummaryRef[], filtered: string, grouped: boolean): SaGroup<T>[] {
+/**
+ * Most cases first, or (`seen`) in the order the items meet them; the items keep their order. A case of two SAs is under each, unless one SA
+ * is filtered to.
+ */
+export function groupBySa<T>(items: readonly T[], sasOf: (item: T) => readonly SummaryRef[], filtered: string, grouped: boolean, order: 'most' | 'seen' = 'most'): SaGroup<T>[] {
   if (!grouped) return items.length ? [{ sa: null, items: [...items] }] : []
   const groups = new Map<string, { sa: SummaryRef; items: T[] }>()
   for (const item of items) {
@@ -62,6 +65,7 @@ export function groupBySa<T>(items: readonly T[], sasOf: (item: T) => readonly S
       else groups.set(sa.id, { sa, items: [item] })
     }
   }
+  if (order === 'seen') return [...groups.values()]
   return [...groups.values()].sort((a, b) => b.items.length - a.items.length || a.sa.name.localeCompare(b.sa.name) || a.sa.id.localeCompare(b.sa.id))
 }
 

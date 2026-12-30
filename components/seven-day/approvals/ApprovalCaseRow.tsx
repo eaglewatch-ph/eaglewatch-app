@@ -1,6 +1,6 @@
 'use client'
 
-// One case waiting for a decision: a table row from `md`, a ListCard below it. Its tick and its buttons use exactly the row's days, without the
+// One case waiting for a decision, in the page's layout (CaseRow draws it). Its tick and its buttons use exactly the row's days, without the
 // viewer's own submissions. "Choose days" narrows the buttons to the days ticked there, and takes the whole case out of the bulk tick.
 import Link from 'next/link'
 import { toast } from 'sonner'
@@ -8,19 +8,21 @@ import RowMenu, { type RowMenuItem } from '@/components/admin/list/RowMenu'
 import { PhtDate } from '@/components/datetime/PhtDate'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { ListCard } from '@/components/ui/list-card'
 import { StatusChip } from '@/components/ui/status-chip'
 import { copySevenDay } from '@/lib/seven-day/copy'
 import type { SevenDayDay } from '@/lib/seven-day/types'
+import type { PageLayout } from '@/lib/ui/page-layout'
 import { TAP_ALWAYS, TAP_ICON_MD, TAP_MD } from '@/lib/ui/tap-target'
+import { CaseRow } from '../case-list/CaseRow'
 import type { DecideOutcome } from '../DecideDialog'
+import { SiteDays } from '../duty/CaseDays'
 import { CLIENT_LABELS, guardLabel, MAX_DAYS_PER_WRITE } from '../helpers'
 import { decidableDays, filedBy, reasonLines, siteNames, tickedDays, waitedText, type Ticks, type WaitingRow } from './model'
 import { WaitedSince } from './WaitedSince'
 import { startUncertain } from '@/lib/seven-day/format-copy'
 
 export type ApprovalCaseRowProps = {
-  layout: 'row' | 'card'
+  layout: PageLayout
   row: WaitingRow
   /** The case's other SAs, as text ('' = none). */
   alsoUnder: string
@@ -80,7 +82,7 @@ export function ApprovalCaseRow({ layout, row, alsoUnder, viewerId, canDecide, t
   }
 
   const menuItems: RowMenuItem[] = [
-    ...(mayDecide && layout === 'card' ? [{ key: 'reject', label: 'Reject', disabled: !acted.length, onSelect: () => onDecide(acted, 'rejected') }] : []),
+    ...(mayDecide && layout === 'phone' ? [{ key: 'reject', label: 'Reject', disabled: !acted.length, onSelect: () => onDecide(acted, 'rejected') }] : []),
     ...(mayDecide ? [{ key: 'return', label: 'Return', disabled: !acted.length, onSelect: () => onDecide(acted, 'returned') }] : []),
     { key: 'copy', label: 'Copy', onSelect: () => void copy() },
     { key: 'history', label: 'History', onSelect: onHistory },
@@ -88,29 +90,18 @@ export function ApprovalCaseRow({ layout, row, alsoUnder, viewerId, canDecide, t
   ]
   const menu = <RowMenu who={name} items={menuItems} />
   const approve = mayDecide && (
-    <Button type="button" variant="success" className={layout === 'card' ? TAP_ALWAYS : TAP_MD} disabled={!acted.length} onClick={() => onDecide(acted, 'approved')}>Approve</Button>
+    <Button type="button" variant="success" className={layout === 'phone' ? TAP_ALWAYS : TAP_MD} disabled={!acted.length} onClick={() => onDecide(acted, 'approved')}>Approve</Button>
   )
 
-  const nameLink = <Link href={`/dashboard/employees/${group.guard_id}/deviations`} className={`${TAP_MD} inline-flex items-center break-words font-medium hover:underline`}>{name}</Link>
+  const nameLink = <Link href={`/dashboard/employees/${group.guard_id}/deviations`} className={`${TAP_MD} inline-flex min-w-0 items-center break-words font-medium hover:underline`}>{name}</Link>
   const chips = [
     group.repeat_this_month >= 3 && <StatusChip key="repeat" tone="danger">3+ streaks this month</StatusChip>,
     startUncertain(group) && <StatusChip key="start" tone="neutral">Start uncertain</StatusChip>,
   ].filter((c) => c !== false)
   const multiSite = new Set(days.map((d) => d.detachment_id)).size > 1
-  const dates = (
-    <ul className="flex flex-wrap gap-x-3" aria-label="Days">
-      {days.map((d) => (
-        <li key={d.id}>
-          <PhtDate ymd={d.work_date} /> <span className="text-xs text-muted-foreground">day {d.day_number}{multiSite ? `, ${d.detachment_name ?? '—'}` : ''}</span>
-        </li>
-      ))}
-    </ul>
-  )
   const reasons = reasonLines(days)
-  const reasonList = reasons.map((r) => (
-    <p key={r.id} className="break-words">Reason{reasons.length > 1 ? ` (${r.dayLabel})` : ''}: {r.text}</p>
-  ))
   const waited = row.waitingSince ? <WaitedSince since={row.waitingSince} text={waitedText(row.waitingSince, today)} prefix="Waiting " /> : null
+  const filed = <>Filed by {filedBy(days)}{waited && <> · {waited}</>}</>
   const also = alsoUnder && <p className="text-xs text-muted-foreground">also under {alsoUnder}</p>
 
   const notes = [
@@ -138,54 +129,67 @@ export function ApprovalCaseRow({ layout, row, alsoUnder, viewerId, canDecide, t
     ),
   ].filter(Boolean)
 
-  if (layout === 'card') {
+  const common = { layout, caseKey: row.caseKey, tick, name: nameLink, main: approve, menu, notes }
+
+  if (layout === 'phone') {
     return (
-      <li data-case={row.caseKey} className="space-y-1">
-        <ListCard
-          name={<span className="flex items-center gap-1">{tick}{nameLink}</span>}
-          code={[group.guard_code, client].filter(Boolean).join(' · ')}
-          chips={chips.length === 2 ? [chips[0], chips[1]] : chips.length === 1 ? [chips[0]] : []}
-          fact={<div className="space-y-1">{dates}<p>{siteNames(days)}</p>{reasonList}{also}</div>}
-          mainAction={approve || undefined}
-          menu={menu}
-          details={[
-            { id: 'filed', label: 'Filed by', value: filedBy(days) },
-            { id: 'waiting', label: 'Waiting', value: waited },
-            ...(startUncertain(group) ? [{ id: 'start', label: 'Start', value: START_UNCERTAIN }] : []),
-          ]}
-        />
-        {notes}
-      </li>
+      <CaseRow
+        {...common}
+        code={[group.guard_code, client].filter(Boolean).join(' · ')}
+        chips={chips.length === 2 ? [chips[0], chips[1]] : chips.length === 1 ? [chips[0]] : []}
+        fact={(
+          <div className="space-y-1 text-sm text-foreground">
+            <ul className="flex flex-wrap gap-x-3" aria-label="Days">
+              {days.map((d) => (
+                <li key={d.id}>
+                  <PhtDate ymd={d.work_date} /> <span className="text-muted-foreground">day {d.day_number}{multiSite ? `, ${d.detachment_name ?? '—'}` : ''}</span>
+                </li>
+              ))}
+            </ul>
+            <p>{siteNames(days)}</p>
+            {reasons.map((r) => <p key={r.id} className="break-words">Reason{reasons.length > 1 ? ` (${r.dayLabel})` : ''}: {r.text}</p>)}
+            <p>{filed}</p>
+            {also}
+          </div>
+        )}
+        details={startUncertain(group) ? [{ id: 'start', label: 'Start', value: START_UNCERTAIN }] : []}
+      />
     )
   }
 
-  const columns = canDecide ? 5 : 4
   return (
-    <tbody data-case={row.caseKey} className="border-b last:border-0">
-      <tr className="align-top">
-        {canDecide && <td className="p-2">{tick}</td>}
-        <th scope="row" className="space-y-1 break-words p-2 text-left font-normal">
-          <div className="flex flex-wrap items-center gap-x-2">{nameLink}{group.guard_code && <span className="text-xs text-muted-foreground">{group.guard_code}</span>}</div>
+    <CaseRow
+      {...common}
+      nameCell={(
+        <>
+          {group.guard_code && <p className="text-xs text-muted-foreground">{group.guard_code}</p>}
           <p className="text-xs text-muted-foreground">{client}</p>
           {chips.length > 0 && <div className="flex flex-wrap gap-1">{chips}</div>}
-          {startUncertain(group) && <p className="text-xs text-muted-foreground">{START_UNCERTAIN}</p>}
           {also}
-        </th>
-        <td className="space-y-1 break-words p-2"><p>{siteNames(days)}</p>{dates}</td>
-        <td className="space-y-1 break-words p-2">
-          {reasonList}
-          <p className="text-xs text-muted-foreground">Filed by {filedBy(days)}</p>
-          <p className="text-xs text-muted-foreground">{waited}</p>
-        </td>
-        <td className="p-2">
-          <div className="flex flex-wrap justify-end gap-2">
-            {approve}
-            {mayDecide && <Button type="button" variant="destructive" className={TAP_MD} disabled={!acted.length} onClick={() => onDecide(acted, 'rejected')}>Reject</Button>}
-            {menu}
-          </div>
-        </td>
-      </tr>
-      {notes.length > 0 && <tr><td colSpan={columns} className="space-y-2 px-2 pb-2">{notes}</td></tr>}
-    </tbody>
+        </>
+      )}
+      cells={[
+        {
+          key: 'days',
+          content: (
+            <>
+              <SiteDays days={days} />
+              {startUncertain(group) && <p className="text-xs text-muted-foreground">{START_UNCERTAIN}</p>}
+            </>
+          ),
+        },
+        {
+          key: 'reason',
+          content: (
+            <>
+              {/* The column's heading says "Reason"; several reasons still name their days. */}
+              {reasons.map((r) => <p key={r.id} className="break-words">{reasons.length > 1 ? `${r.dayLabel.charAt(0).toUpperCase()}${r.dayLabel.slice(1)}: ` : ''}{r.text}</p>)}
+              <p className="text-xs text-muted-foreground">{filed}</p>
+            </>
+          ),
+        },
+      ]}
+      extra={mayDecide && <Button type="button" variant="destructive" className={TAP_MD} disabled={!acted.length} onClick={() => onDecide(acted, 'rejected')}>Reject</Button>}
+    />
   )
 }

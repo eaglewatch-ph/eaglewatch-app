@@ -220,7 +220,7 @@ describe('late closing Ends (#651)', () => {
     const { client, anchors, late } = await loadBoth([start, lateEnd])
     expect(countUnfinishedDuties([start], [...anchors, ...late], from, to)).toBe(0)
     const shown = await loadShownLateEnds(client, late, ['det-A'])
-    const slots = buildSoundoffSlots([start, ...shown], [...anchors, ...late])
+    const slots = buildSoundoffSlots([{ ...start, detachment_id: 'det-A' }, ...shown], [...anchors, ...late])
     expect(slotSoundoffIds(slots, 'g1', '2026-09-15', 'det-A')).toEqual({ start: 's', end: 'e', dayOff: null })
     for (const r of late) expect(r).not.toHaveProperty('detachment_id')
   })

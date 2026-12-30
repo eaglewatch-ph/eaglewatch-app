@@ -100,6 +100,18 @@ describe('HandedInPapersForm', () => {
     expect(screen.getByRole('alert').textContent).toBe('That renewal is no longer pending.')
   })
 
+  it('a tick does not carry over to a replacement document in the same lane', async () => {
+    const replaced = { ...renewal, target: { kind: 'pending' as const, submissionId: 'sub-2' } }
+    h.load.mockResolvedValueOnce(papers(twoLanes())).mockResolvedValue(papers(twoLanes(replaced)))
+    h.save.mockResolvedValue({ ok: true, data: { results: [{ docKey: 'nbi_clearance', error: 'That renewal is no longer pending.' }] } })
+    render(<HandedInPapersForm today="2026-12-29" />)
+    await pick('Alpha')
+    fireEvent.click(box('nbi_clearance'))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Mark 1 paper received' })) })
+    expect(box('nbi_clearance').checked).toBe(false)
+    expect((screen.getByRole('button', { name: 'Mark received' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
   it('both lanes of one paper saved in turn are listed apart, each with its document', async () => {
     h.load.mockResolvedValueOnce(papers(twoLanes())).mockResolvedValue(papers(twoLanes({ ...renewal, held: true })))
     h.save.mockResolvedValue({ ok: true, data: { results: [{ docKey: 'nbi_clearance', error: null }] } })

@@ -373,3 +373,4 @@ full record.
 - 2026-12-30 · #684 · Import 201 list: ask where the file is from instead of assuming the old system (#618) · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 637 runs (252 high)
 - 2026-12-30 · #680 · DMC: a duty closed days late no longer counts as unfinished, and its End shows in the grid (#651) · risk high · rounds 2 · arbiter 2 · merged — prod smoke pending · Codex 7d: 637 runs (252 high)
 - 2026-12-30 · #656 · Supervisors portal: clearer tab names, one total on both bars, and small fixes (#646) · risk high · rounds 2 · arbiter 2 · merged · Codex 7d: 640 runs (253 high)
+- 2026-12-30 · #681 · Allowance tables: read rules name who uses them · risk high · rounds 3 · arbiter 3 (opus 1) · awaiting-owner-merge · Codex 7d: 641 runs (254 high)

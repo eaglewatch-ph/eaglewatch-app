@@ -4,8 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const access = {
   isAdmin: false, isSupervisor: true, userId: 'u1', employeeId: 'e1', detachmentIds: ['dA', 'dB'], supervisors: [],
   detachments: [
-    { id: 'dA', name: 'A', status: 'active', clientId: null, clientName: null },
-    { id: 'dB', name: 'B', status: 'active', clientId: null, clientName: null },
+    { id: 'dA', name: 'A', status: 'active', clientId: 'c1', clientName: 'C1' },
+    { id: 'dB', name: 'B', status: 'active', clientId: 'c2', clientName: 'C2' },
   ],
 }
 vi.mock('@/lib/auth', () => ({
@@ -16,9 +16,13 @@ vi.mock('@/lib/admin-rbac/require', () => ({ assertSectionView: async () => {} }
 
 // The site list each violations read was limited to.
 const violationReads: string[][] = []
+// The sites this viewer is covering right now.
+type Cover = { detachment_id: string; detachments: { name: string; status: string; client_id: string } }
+let coverage: Cover[] = []
+const covering = (id: string, client_id: string): Cover => ({ detachment_id: id, detachments: { name: id, status: 'active', client_id } })
 function builder(table: string) {
   const q: Record<string, unknown> = {
-    then: (done: (r: unknown) => unknown) => done({ data: [], error: null }),
+    then: (done: (r: unknown) => unknown) => done({ data: table === 'dar_supervisor_coverage' ? coverage : [], error: null }),
     maybeSingle: async () => ({ data: null, error: null }),
     in: (_column: string, ids: string[]) => {
       if (table === 'biometric_violations') violationReads.push(ids)
@@ -40,7 +44,7 @@ import Page from '../page'
 import EmptyState from '@/components/supervisors-portal/EmptyState'
 import { fetchSupervisorCrosscheckTrend } from '../trends/actions'
 
-beforeEach(() => { violationReads.length = 0; trendQuery.mockClear(); access.isAdmin = false })
+beforeEach(() => { violationReads.length = 0; trendQuery.mockClear(); access.isAdmin = false; coverage = [] })
 const open = (params: Record<string, string>) => Page({ searchParams: Promise.resolve(params) })
 
 describe('Manhour Audits follows the header pick', () => {
@@ -61,6 +65,17 @@ describe('Manhour Audits follows the header pick', () => {
     await fetchSupervisorCrosscheckTrend({ det: 'dX' }, args)
     const ids = trendQuery.mock.calls.map((c) => (c[1] as { detachmentIds: string[] }).detachmentIds)
     expect(ids).toEqual([['dB'], ['00000000-0000-0000-0000-000000000000']])
+  })
+  // Failure caught: picking a client hiding the audits of a site the supervisor is covering for that client.
+  it('a client pick keeps that client’s covered sites, and no other client’s or unreachable one, on both tabs', async () => {
+    coverage = [covering('dC', 'c1'), covering('dD', 'c2')]
+    await open({ client: 'c1' })
+    expect(violationReads).toEqual([['dA', 'dC']])
+    await fetchSupervisorCrosscheckTrend({ client: 'c1' }, { from: '2026-01-01', to: '2026-01-31', violationTypes: null, groupBy: 'detachment', windowSize: 12 })
+    expect((trendQuery.mock.calls[0][1] as { detachmentIds: string[] }).detachmentIds).toEqual(['dA', 'dC'])
+    violationReads.length = 0
+    await open({ client: 'c1', dets: 'dC,dD,dX' })
+    expect(violationReads).toEqual([['dC']])
   })
   // Failure caught: an admin who picks only a client in the header losing every audit behind a "pick a detachment" card.
   it.each([[{ client: 'c1' }], [{ view: 'supervisor' }]] as Record<string, string>[][])(

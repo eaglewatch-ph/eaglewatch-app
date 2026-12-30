@@ -33,6 +33,7 @@ export function KindChip({ kind }: { kind: EditorRow['kind'] }) {
   if (kind === 'create') return <span className="rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800 whitespace-nowrap">New</span>
   if (kind === 'update') return <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 whitespace-nowrap">Changed</span>
   if (kind === 'deactivate') return <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-800 whitespace-nowrap">Deactivating</span>
+  if (kind === 'reactivate') return <span className="rounded-full bg-success-bg px-1.5 py-0.5 text-xs font-semibold text-success-fg whitespace-nowrap">Coming back</span>
   return null
 }
 
@@ -54,6 +55,9 @@ export function CommittedTextField({
     />
   )
 }
+
+/** Why the command role is off on a post coming back. */
+export const BACK_ROLE_HINT = 'Set it after the post is back.'
 
 export const ROW_ACTION = 'rounded px-2 py-1 text-xs font-medium disabled:opacity-40'
 
@@ -194,6 +198,8 @@ function ProposalRowImpl({ row, areas, dutyWindows, readOnly, busy, dispatch, on
   const f = row.fields
   const locked = readOnly || busy || row.kind === 'deactivate'
   const cmdRoleLocked = f.command_role !== null
+  // A post coming back keeps its own code and returns without a command role.
+  const comingBack = row.kind === 'reactivate'
 
   const commit = (patch: Partial<EditableProposalFields>) => dispatch(editorActions.editRow(row.clientKey, patch))
   const commitArea = (areaId: string | null, areaName: string | null) => dispatch(editorActions.setArea(row.clientKey, areaId, areaName))
@@ -217,7 +223,7 @@ function ProposalRowImpl({ row, areas, dutyWindows, readOnly, busy, dispatch, on
       <td className="px-2 py-2">
         <div className="flex items-center gap-1.5">
           <CommittedTextField
-            value={f.post_code} disabled={locked} placeholder="Code"
+            value={f.post_code} disabled={locked || comingBack} placeholder="Code"
             onCommit={v => commit({ post_code: v })}
             className="w-20"
           />
@@ -257,7 +263,7 @@ function ProposalRowImpl({ row, areas, dutyWindows, readOnly, busy, dispatch, on
       </td>
       <td className="px-2 py-2">
         <select
-          value={f.command_role ?? ''} disabled={locked}
+          value={f.command_role ?? ''} disabled={locked || comingBack}
           onChange={e => {
             const v = (e.target.value || null) as CommandRole
             const patch: Partial<EditableProposalFields> = { command_role: v }
@@ -271,6 +277,7 @@ function ProposalRowImpl({ row, areas, dutyWindows, readOnly, busy, dispatch, on
           <option value="dc">DC</option>
           <option value="adc">ADC</option>
         </select>
+        {comingBack && !readOnly && <p className="mt-1 max-w-32 text-xs text-muted-foreground">{BACK_ROLE_HINT}</p>}
       </td>
       <td className="px-2 py-2">
         <AreaField areaId={f.area_id} areaName={f.area_name} areas={areas} disabled={locked} onCommit={commitArea} />
@@ -292,7 +299,11 @@ function ProposalRowImpl({ row, areas, dutyWindows, readOnly, busy, dispatch, on
                 Revert
               </button>
             )}
-            {row.kind === 'create' ? (
+            {comingBack ? (
+              <button type="button" disabled={busy} onClick={onRemove} className={cn(TAP_MD, ROW_ACTION, 'text-muted-foreground hover:bg-muted')}>
+                Undo
+              </button>
+            ) : row.kind === 'create' ? (
               <button
                 type="button" disabled={busy} onClick={onRemove} aria-label="Remove row"
                 className={cn(TAP_ICON_MD, ROW_ACTION, 'inline-flex items-center justify-center text-zinc-600 hover:bg-zinc-100')}

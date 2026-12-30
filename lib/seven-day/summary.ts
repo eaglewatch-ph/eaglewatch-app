@@ -4,7 +4,7 @@
 // A CASE is one submission (one reason from the SA, however many days it covers) or, for days with no submission yet, one streak (guard +
 // streak start). Void days are never counted. A case is counted in the month of its days: a streak across a month end shows in both months,
 // each with only that month's days (the loader reads one month of days).
-import { addMonthsPHT } from '@/lib/datetime/pht'
+import { addMonthsPHT, formatDatePHT } from '@/lib/datetime/pht'
 import { REASON_PRESETS, REASON_PRESET_LABELS, type ReasonPreset } from './presets'
 import type { SevenDayStatus } from './types'
 
@@ -138,6 +138,79 @@ export function summarizeSevenDay(cases: readonly SummaryCase[]): SevenDaySummar
       .filter((b) => b.cases.length >= SHORT_SITE_CASES)
       .map((b) => ({ ...b, guards: new Set(b.cases.map((c) => c.guardId)).size, open: openSites.has(b.key) })),
   }
+}
+
+/** The month before the picked one, as the loader read it. 'none' = no earlier month is offered; 'failed' = its read failed (never a zero). */
+export type PreviousMonth =
+  | { state: 'none' }
+  | { state: 'failed'; month: string }
+  | { state: 'loaded'; month: string; cases: SummaryCase[] }
+
+/** `previous` = the same row's cases in the month before; null when there is nothing to compare with. */
+export type ComparedBucket = SummaryBucket & { previous: number | null }
+
+export type SevenDayComparison = {
+  total: number
+  previousTotal: number | null
+  decision: ComparedBucket[]
+  reason: ComparedBucket[]
+  /** After the rows with cases: those that had cases the month before and none now, most first. */
+  site: ComparedBucket[]
+  sa: ComparedBucket[]
+  relievers: (SevenDaySummaryCounts['relievers'][number] & { previous: number | null })[]
+}
+
+/** The month's rows with the month before beside each, matched on the bucket key (the month's own label wins). */
+export function compareSevenDay(now: SevenDaySummaryCounts, before: SevenDaySummaryCounts | null): SevenDayComparison {
+  const compare = (rows: SummaryBucket[], earlier: SummaryBucket[] | undefined): ComparedBucket[] => {
+    if (!earlier) return rows.map((b) => ({ ...b, previous: null }))
+    const was = new Map(earlier.map((b) => [b.key, b.cases.length]))
+    const here = new Set(rows.map((b) => b.key))
+    // `earlier` is already most cases first.
+    const gone = earlier.filter((b) => !here.has(b.key) && b.cases.length > 0)
+    return [
+      ...rows.map((b) => ({ ...b, previous: was.get(b.key) ?? 0 })),
+      ...gone.map((b) => ({ key: b.key, label: b.label, cases: [], previous: b.cases.length })),
+    ]
+  }
+  // Every "no reliever" case of the site the month before, not only of a site that was listed then: one is 1, not 0.
+  const shortBefore = (siteId: string) => before?.site.find((b) => b.key === siteId)?.cases.filter((c) => c.reason === 'no_reliever').length ?? 0
+  return {
+    total: now.total,
+    previousTotal: before?.total ?? null,
+    decision: compare(now.decision, before?.decision),
+    reason: compare(now.reason, before?.reason),
+    site: compare(now.site, before?.site),
+    sa: compare(now.sa, before?.sa),
+    relievers: now.relievers.map((b) => ({ ...b, previous: before ? shortBefore(b.key) : null })),
+  }
+}
+
+/** The change since the month before, in words: never by colour alone, and neither direction is good or bad. */
+export function changeText(cases: number, previous: number): string {
+  if (cases === previous) return 'same'
+  return cases > previous ? `up ${cases - previous}` : `down ${previous - cases}`
+}
+
+const midMonth = (month: string) => new Date(`${month}-01T12:00:00Z`)
+/** "December 2026" */
+export const longMonth = (month: string) => midMonth(month).toLocaleDateString('en-PH', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+/** "December" */
+export const monthName = (month: string) => midMonth(month).toLocaleDateString('en-PH', { month: 'long', timeZone: 'UTC' })
+/** "Dec" */
+export const shortMonth = (month: string) => midMonth(month).toLocaleDateString('en-PH', { month: 'short', timeZone: 'UTC' })
+
+/** What the reader must know about the comparison. The screen and the Excel file say the same things. */
+export function comparisonNotes(input: { month: string; currentMonth: string; floor: string | null; previous: PreviousMonth }): string[] {
+  const { month, currentMonth, floor, previous } = input
+  if (previous.state === 'none') return ['There is no earlier month to compare with.']
+  if (previous.state === 'failed') return [`${longMonth(previous.month)} could not be loaded, so there is no comparison.`]
+  const current = month === currentMonth
+  // The date counting started, when that leaves the month before only partly counted.
+  const startedOn = floor && previous.month === floor.slice(0, 7) && floor.slice(8, 10) !== '01' ? formatDatePHT(floor) : null
+  if (current && startedOn) return [`${longMonth(month)} is not over yet, and counting started on ${startedOn}, so neither month is complete.`]
+  if (current) return [`${longMonth(month)} is not over yet, so it is compared with the whole of ${longMonth(previous.month)}.`]
+  return startedOn ? [`Counting started on ${startedOn}, so ${longMonth(previous.month)} is not complete.`] : []
 }
 
 /** A share of all cases as shown: a small non-zero share never reads as 0%, and less than every case never reads as 100%. */

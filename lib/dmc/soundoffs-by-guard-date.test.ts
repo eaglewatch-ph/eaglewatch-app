@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { groupSoundoffsByGuardDate, soundoffFetchWindow, type DmcSoundoffLike } from './soundoffs-by-guard-date'
+import { countUnfinishedDuties, groupSoundoffsByGuardDate, soundoffFetchWindow, type DmcSoundoffLike } from './soundoffs-by-guard-date'
 
 // Synthetic guards/ids. Mirrors SQL soundoff_work_date (see lib/soundoff/edit-lock.ts anchorAt): a Start / day_off
 // lands on its own PHT date; an End lands on the PHT date of the latest open Start before it, else its own date.
@@ -57,10 +57,10 @@ describe('groupSoundoffsByGuardDate', () => {
 })
 
 describe('soundoffFetchWindow', () => {
-  it('widens the period by a day each side so a last-night End and its Start are both loaded', () => {
+  it('reaches a day before and two days past the period, so an End filed up to 48 h after a last-day Start is loaded', () => {
     expect(soundoffFetchWindow('2026-09-01', '2026-09-15')).toEqual({
       fromTs: '2026-08-31T00:00:00+08:00',
-      toTs: '2026-09-16T23:59:59+08:00',
+      toTs: '2026-09-17T23:59:59+08:00',
     })
   })
 })
@@ -121,5 +121,37 @@ describe('groupSoundoffsByGuardDate with a Start from before the fetch window', 
     const m = groupSoundoffsByGuardDate([end], [lookStart, closing, end])
     expect(m.get(`${G}|2026-09-01`)).toEqual({ start: null, end, day_off: null })
     expect(m.has(`${G}|2026-08-30`)).toBe(false)
+  })
+})
+
+describe('countUnfinishedDuties (period 2026-09-01..15)', () => {
+  const lastNight = row('s1', 'start', '2026-09-15T19:00:00+08:00')
+  const nextMorning = row('e1', 'end', '2026-09-16T07:00:00+08:00')
+  const nextDayStart = row('s2', 'start', '2026-09-16T19:00:00+08:00')
+  const nextDayEnd = row('e2', 'end', '2026-09-17T07:00:00+08:00')
+  const earlierForgotten = row('s0', 'start', '2026-09-10T06:00:00+08:00')
+  const laterStart = row('s3', 'start', '2026-09-12T06:00:00+08:00')
+  const laterEnd = row('e3', 'end', '2026-09-12T18:00:00+08:00')
+  // A staff backfill of a whole day stamped the Start and the End at the same PHT noon.
+  const noonStart = row('s4', 'start', '2026-09-15T12:00:00+08:00')
+  const noonEnd = row('e4', 'end', '2026-09-15T12:00:00+08:00')
+
+  // [case, this store's rows, rows at other stores, guards counted]
+  it.each<[string, Row[], Row[], number]>([
+    ['a last-day night shift ended the next morning', [lastNight, nextMorning], [], 0],
+    ['a Start in the period with no End', [lastNight], [], 1],
+    ['a last-day Start with no End, then a whole duty the next day', [lastNight, nextDayStart, nextDayEnd], [], 1],
+    ['a Start after the period with no End', [nextDayStart], [], 0],
+    ['an End filed at another store', [lastNight], [nextMorning], 0],
+    ['an earlier forgotten Start, then a completed duty in the period', [earlierForgotten, laterStart, laterEnd], [], 0],
+    ['a Start and an End at the same instant, the End read from the all-sites rows', [noonStart], [noonEnd], 0],
+    ['a tied End that closes an earlier date\'s Start instead', [earlierForgotten, noonStart, noonEnd], [], 1],
+    ['an End microseconds after the next Start, within one millisecond', [
+      lastNight,
+      row('s5', 'start', '2026-09-16T07:00:00.123100+08:00'),
+      row('e5', 'end', '2026-09-16T07:00:00.123900+08:00'),
+    ], [], 1],
+  ])('%s', (_case, rows, elsewhere, expected) => {
+    expect(countUnfinishedDuties(rows, [...rows, ...elsewhere], '2026-09-01', '2026-09-15')).toBe(expected)
   })
 })

@@ -1,6 +1,7 @@
 'use client'
 
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useSearchParams } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
 import { EMPLOYEE_INACTIVE_STATUSES } from '@/lib/employee-statuses'
 import { todayPHT, addDaysPHT } from '@/lib/datetime/pht'
@@ -8,6 +9,8 @@ import { DOC201_DOC_KEYS, DOC201_EXPIRING_WINDOW_DAYS } from '@/lib/doc201/expir
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 import { createValueStore, shallowEqual, useStoreValue, type ValueStore } from '@/lib/ui/value-store'
 import { UnreadNotificationsProvider, useUnreadNotifications } from '@/components/notifications/UnreadNotificationsProvider'
+
+type PreviewableSupervisor = { id: string; detachmentIds: string[] }
 
 type PortalBadges = {
   unreadNotifications: number
@@ -33,20 +36,21 @@ export function usePortalBadges(): PortalBadges {
 }
 
 function usePendingRequestsCount(detachmentIds: string[], isAdmin: boolean): number {
-  const [pending, setPending] = useState(0)
+  // A count is kept with the scope it was read for, so another scope's number never shows.
+  const [pending, setPending] = useState({ key: '', n: 0 })
   // Stable key so the effect doesn't re-run on every render's new array identity.
-  // Admins use a constant key ('admin') since they always poll NULL-scope
-  // regardless of the (now-empty) detachmentIds array passed down.
+  // The NULL-scope count uses a constant key ('admin'): it ignores the (empty)
+  // detachmentIds array passed down.
   const key = isAdmin ? 'admin' : detachmentIds.join(',')
   useEffect(() => {
-    // Non-admins with no scope have nothing to count. Admins may legitimately
+    // A supervisor (own or previewed) with no sites has nothing to count. Admins may legitimately
     // pass an empty array (the layout no longer serializes their ~638-uuid
     // scope) — don't skip them.
     if (!isAdmin && detachmentIds.length === 0) return
     let cancelled = false
     const supabase = createClient()
     const refresh = async () => {
-      // Scoped count via RPC. Admins pass p_detachment_ids: null — "count
+      // Scoped count via RPC. An admin not previewing passes p_detachment_ids: null — "count
       // everything RLS lets me see" — instead of shipping their full
       // ~638-uuid scope (~25 KB) in the POST body every 60s poll; SECURITY
       // INVOKER + RLS still bound the result. Supervisors keep the array
@@ -57,22 +61,22 @@ function usePendingRequestsCount(detachmentIds: string[], isAdmin: boolean): num
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const { data, error } = await (supabase as any)
         .rpc('guard_requests_scope_count', { p_detachment_ids: isAdmin ? null : detachmentIds })
-      if (!cancelled && !error && typeof data === 'number') setPending(data)
+      if (!cancelled && !error && typeof data === 'number') setPending({ key, n: data })
     }
     refresh()
     const id = setInterval(refresh, 60_000)
     return () => { cancelled = true; clearInterval(id) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key])
-  return pending
+  return pending.key === key ? pending.n : 0
 }
 
 function useDoc201Counts(detachmentIds: string[], isAdmin: boolean): { expiring: number; expired: number } {
-  const [n, setN] = useState({ expiring: 0, expired: 0 })
-  const key = detachmentIds.join(',')
+  const [n, setN] = useState({ key: '', expiring: 0, expired: 0 })
+  const key = isAdmin ? 'admin' : detachmentIds.join(',')
   useEffect(() => {
-    // Supervisor-only (spec PR2 addendum §3): an app-wide count is noise for
-    // admins, who pick a scope inside the tab anyway.
+    // Supervisor scopes only (own, or one an admin previews; spec PR2 addendum §3): an app-wide
+    // count is noise for admins, who pick a scope inside the tab anyway.
     if (isAdmin || detachmentIds.length === 0) return
     let cancelled = false
     const supabase = createClient()
@@ -123,7 +127,7 @@ function useDoc201Counts(detachmentIds: string[], isAdmin: boolean): { expiring:
             if (r.expiry_date < today) expired.add(r.employee_id)
             else expiring.add(r.employee_id)
           }
-          setN({ expired: expired.size, expiring: expiring.size })
+          setN({ key, expired: expired.size, expiring: expiring.size })
         }
       } catch {
         // Badge is progressive enhancement — a failed poll leaves the last
@@ -137,7 +141,7 @@ function useDoc201Counts(detachmentIds: string[], isAdmin: boolean): { expiring:
     return () => { cancelled = true; clearInterval(id) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, isAdmin])
-  return n
+  return n.key === key ? n : { expiring: 0, expired: 0 }
 }
 
 /** The unread count is owned by UnreadNotificationsProvider (one poll shared
@@ -147,29 +151,40 @@ export function PortalBadgeProvider({
   userId,
   detachmentIds = [],
   isAdmin = false,
+  supervisors,
   children,
 }: {
   /** The viewer — the unread badge counts only their own notifications. */
   userId: string
   detachmentIds?: string[]
   isAdmin?: boolean
+  /** Admins only: who ?view= may preview, so the badges count that supervisor's sites. */
+  supervisors?: PreviewableSupervisor[]
   children: React.ReactNode
 }) {
   return (
     <UnreadNotificationsProvider userId={userId}>
-      <PortalBadgeValues detachmentIds={detachmentIds} isAdmin={isAdmin}>{children}</PortalBadgeValues>
+      <PortalBadgeValues detachmentIds={detachmentIds} isAdmin={isAdmin} supervisors={supervisors}>{children}</PortalBadgeValues>
     </UnreadNotificationsProvider>
   )
 }
 
-function PortalBadgeValues({ detachmentIds, isAdmin, children }: {
+function PortalBadgeValues({ detachmentIds, isAdmin, supervisors, children }: {
   detachmentIds: string[]
   isAdmin: boolean
+  supervisors?: PreviewableSupervisor[]
   children: React.ReactNode
 }) {
   const unreadNotifications = useUnreadNotifications().unread ?? 0
-  const pendingRequests = usePendingRequestsCount(detachmentIds, isAdmin)
-  const { expiring: expiringDocs, expired: expiredDocs } = useDoc201Counts(detachmentIds, isAdmin)
+  // "See it as they do" (?view=<supervisor id>): count as that supervisor's own portal does, over all their sites
+  // (det / dets / client narrow the page, never the badge). Only an admin's URL can name another scope. The unread
+  // count stays the viewer's own.
+  const view = useSearchParams().get('view')
+  const previewed = isAdmin ? supervisors?.find((s) => s.id === view) : undefined
+  const countIds = previewed ? previewed.detachmentIds : detachmentIds
+  const countAll = isAdmin && !previewed
+  const pendingRequests = usePendingRequestsCount(countIds, countAll)
+  const { expiring: expiringDocs, expired: expiredDocs } = useDoc201Counts(countIds, countAll)
 
   // PWA app-icon badge — single source of truth (both bars read this provider,
   // so the effect lives here exactly once). Feature-detected; no-op elsewhere.

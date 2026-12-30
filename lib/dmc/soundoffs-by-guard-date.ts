@@ -6,15 +6,16 @@
 // already closed, else its own date). guard_soundoffs carries no work_date column, so we reuse the existing TS mirror
 // (`anchorAt`, pinned against the SQL by supabase/tests/soundoff_work_date_ties.test.sql) rather than re-derive it.
 //
-// The rows must include the Start an End closes: load them with `soundoffFetchWindow`, which reaches a day past each
-// end of the period (a last-night End lands after the period's final second; its Start can precede the first).
+// The rows must include the Start an End closes: load them with `soundoffFetchWindow`, which reaches a day before the
+// period (a first-day End's Start can precede it) and two days after it (an End, filed up to 48 h after a last-day Start,
+// lands that late). An End filed later still (a forgotten duty closed days late) comes from `loadLateClosingEnds`.
 // The pages show only some detachments, but a guard's Start / End pairing runs across ALL of their detachments (the SQL
 // rule has no detachment term). So the work date is resolved over `anchorRows` - the guard's sound-offs at every
 // detachment in the window, from `loadSoundoffAnchorRows` - and only the DISPLAYED `rows` are placed in cells. Anchor
 // rows are used to compute dates and are never returned or rendered.
 
 import { addDaysPHT, phtDateOf } from '@/lib/datetime/pht'
-import { anchorAt, type StartEndRow } from '@/lib/soundoff/edit-lock'
+import { anchorAt, parseMicros, type StartEndRow } from '@/lib/soundoff/edit-lock'
 
 export type DmcSoundoffLike = {
   id: string
@@ -29,11 +30,12 @@ export type DmcAnchorRow = Omit<DmcSoundoffLike, 'detachment_id'>
 
 export type SoundoffSlot<T> = { start: T | null; end: T | null; day_off: T | null }
 
-/** submitted_at bounds for a period's sound-off read: a day wider each side than the period. */
+/** submitted_at bounds for a period's sound-off read: a day before the period to two days after it (a Start late on
+ *  the last day + up to 48 h). */
 export function soundoffFetchWindow(periodStart: string, periodEnd: string): { fromTs: string; toTs: string } {
   return {
     fromTs: `${addDaysPHT(periodStart, -1)}T00:00:00+08:00`,
-    toTs: `${addDaysPHT(periodEnd, 1)}T23:59:59+08:00`,
+    toTs: `${addDaysPHT(periodEnd, 2)}T23:59:59+08:00`,
   }
 }
 
@@ -99,4 +101,39 @@ export function groupSoundoffsByGuardDate<T extends DmcSoundoffLike>(
     map.set(key, slot)
   }
   return map
+}
+
+/** The admin DMC page's unfinished duties: guards whose last Start in `rows` (one detachment's) dated inside the period
+ *  has no End after it, up to the guard's next Start. An End at that Start's own instant (a staff backfill stamped both at
+ *  noon) closes it too, unless the work-date rule gives that End to an earlier date's Start. The End and next Start may sit
+ *  at any detachment (`anchorRows`). Read both over `soundoffFetchWindow`, so a last-day night shift keeps its
+ *  next-morning End; an End filed after that window joins `anchorRows` from `loadLateClosingEnds`. */
+export function countUnfinishedDuties(
+  rows: DmcAnchorRow[],
+  anchorRows: readonly DmcAnchorRow[],
+  periodStart: string,
+  periodEnd: string,
+): number {
+  const lastStart = new Map<string, number>()
+  for (const r of rows) {
+    const us = parseMicros(r.submitted_at)
+    if (us === null || r.type !== 'start') continue
+    const date = phtDateOf(r.submitted_at)
+    if (date < periodStart || date > periodEnd) continue
+    lastStart.set(r.guard_id, Math.max(us, lastStart.get(r.guard_id) ?? -Infinity))
+  }
+  const all = [...new Map([...rows, ...anchorRows].map((r) => [r.id, r])).values()].flatMap((r) => {
+    const us = parseMicros(r.submitted_at)
+    return us === null ? [] : [{ ...r, us, detachment_id: null }]
+  })
+  const workDates = soundoffWorkDates(all)
+  let count = 0
+  for (const [guardId, startUs] of lastStart) {
+    const mine = all.filter((r) => r.guard_id === guardId)
+    const nextStartUs = Math.min(...mine.filter((r) => r.type === 'start' && r.us > startUs).map((r) => r.us))
+    const closed = mine.some((r) => r.type === 'end' && r.us <= nextStartUs &&
+      (r.us > startUs || (r.us === startUs && workDates.get(r.id) === phtDateOf(r.submitted_at))))
+    if (!closed) count++
+  }
+  return count
 }

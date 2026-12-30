@@ -353,9 +353,9 @@ export function DarDashboardTable({
       tdClassName: 'text-xs',
       cardLabel: 'Pool',
       render: (r) =>
-        r.is_dar_enabled && r.pool_integrity_days !== null ? <PoolIntegrityChip days={r.pool_integrity_days} /> : '—',
+        r.is_dar_enabled && !r.never_filed && r.pool_integrity_days !== null ? <PoolIntegrityChip days={r.pool_integrity_days} /> : '—',
       cardRender: (r) =>
-        !r.is_dar_enabled ? null : r.pool_integrity_days !== null
+        !r.is_dar_enabled ? null : !r.never_filed && r.pool_integrity_days !== null
           ? <PoolIntegrityChip days={r.pool_integrity_days} />
           : <span className="text-zinc-400">—</span>,
     },

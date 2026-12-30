@@ -8,7 +8,7 @@
 // ── WHY NOT A GREP ────────────────────────────────────────────────────────────
 // The tree legitimately contains local `function confirm()` definitions
 // (PromoteGuardModal, GeocodingClient, AllStreamsDashboard, CellBulkBar,
-// DetachmentBubblePicker, FixDqDialog) and a comment that says
+// ImportClientIdsClient, FixDqDialog) and a comment that says
 // "confirm(". A regex either flags those or has to be told about each one, and
 // a regex also misses `window['confirm']`, `window.confirm\n('x')` and
 // `const c = window.confirm`. So this parses each file with the TypeScript

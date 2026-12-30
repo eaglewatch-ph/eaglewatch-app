@@ -5,10 +5,12 @@ import DtrPivotTable from '@/components/reports/dmc/DtrPivotTable'
 import { Skeleton } from '@/components/ui/skeleton'
 import { loadDmcGuardPool, type DmcPoolGuard } from '@/lib/dmc/guard-pool'
 import { dtrEntryHours } from '@/lib/dtr/hours'
-import { viewerOwnEmployeeIds } from '@/lib/dtr/own-record'
+import { officerOwnEmployeeIds, viewerOwnEmployeeIds } from '@/lib/dtr/own-record'
+import { canonicalUuid } from '@/lib/dtr/own-record-text'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { selectInChunks } from '@/lib/supabase/chunked-in'
 import EmptyState from '@/components/supervisors-portal/EmptyState'
+import { resolveRosterScope } from '@/lib/supervisors-portal/scope'
 import { halfMonthPeriodsThrough } from '@/lib/payroll/periods'
 import { getRequestNow, getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { shiftFinished } from '@/lib/deviations/shift-hours'
@@ -19,8 +21,9 @@ import type { IdofEntry } from '@/types/master-lists'
 import type { DmcDayCell as DayCell, DmcGuardRow as GuardRow, DmcDetachmentBlock } from '@/lib/dmc/cell-types'
 import { loadDarContext } from '@/lib/dmc/dar-context'
 import { buildDmcDayCell } from '@/lib/dmc/build-day-cell'
+import { hasUncountedTime } from '@/lib/dmc/clean-cell'
 import { soundoffFetchWindow } from '@/lib/dmc/soundoffs-by-guard-date'
-import { loadSoundoffAnchorRows } from '@/lib/dmc/load-soundoff-anchor-rows'
+import { loadLateClosingEnds, loadShownLateEnds, loadSoundoffAnchorRows } from '@/lib/dmc/load-soundoff-anchor-rows'
 import { decorateDarBlocks, joinDarNotices } from '@/lib/dmc/decorate-dar-blocks'
 import { darAmendableDates } from '@/lib/dar-scope'
 import { getAdminAccess } from '@/lib/admin-rbac/access'
@@ -30,13 +33,14 @@ import { buildSoundoffSlots, slotSoundoffIds } from '@/lib/dmc/soundoff-slots'
 import { loadBlankDayFacts, loadDarLines, loadRosteredGuards, loadSiteDmcStatuses } from '@/lib/dmc/load-supervisor-view'
 import { blankDays, darHolds } from '@/lib/dmc/supervisor-view'
 
-export const metadata = { title: 'DMC' }
+export const metadata = { title: 'Manhour Chart (DMC)' }
 
 
 export const dynamic = 'force-dynamic'
 
 type SP = {
   det?: string
+  dets?: string
   sup?: string
   view?: string
   client?: string
@@ -53,54 +57,22 @@ export default async function SupervisorDmcPage({
 }) {
   const params = await searchParams
   const access = await requireSupervisorOrAdminPage()
-  const detId = params.det ?? null
-  const supId = (access.isAdmin ? params.sup : null) ?? null
-  const viewingAsOfficerId = access.isAdmin && params.view && params.view !== 'supervisor' ? params.view : null
-
-  let targetDetIds: string[]
-  if (detId) {
-    if (!access.detachmentIds.includes(detId)) {
-      return <EmptyState title="Access denied" body="You don't have access to this detachment." />
-    }
-    targetDetIds = [detId]
-  } else if (supId) {
-    const supEntry = access.supervisors?.find((s) => s.id === supId)
-    targetDetIds = (supEntry?.detachmentIds ?? []).filter((id) => access.detachmentIds.includes(id))
-    if (!targetDetIds.length) {
-      return <EmptyState title="No detachments found" body="This supervisor has no assigned detachments." />
-    }
-  } else if (viewingAsOfficerId) {
-    const officer = access.supervisors?.find((s) => s.id === viewingAsOfficerId)
-    let ofDets = (officer?.detachmentIds ?? []).filter((id) => access.detachmentIds.includes(id))
-    if (params.client) {
-      const clientSet = new Set(access.detachments.filter((d) => d.clientId === params.client).map((d) => d.id))
-      ofDets = ofDets.filter((id) => clientSet.has(id))
-    }
-    if (!ofDets.length) {
-      return <EmptyState title="No detachments found" body="This officer has no detachments under the selected client." />
-    }
-    targetDetIds = ofDets
-  } else if (!access.isAdmin && access.isSupervisor && access.detachmentIds.length > 0) {
-    targetDetIds = access.detachmentIds
-  } else {
-    return (
-      <EmptyState
-        title="Pick a detachment"
-        body={access.isAdmin
-          ? 'Choose a supervisor or detachment from the header to view the manpower chart.'
-          : 'Choose one of your assigned detachments from the header to view its manpower chart.'}
-      />
-    )
-  }
+  // One scope rule for every portal tab (det > sup > view > own sites / dets, narrowed by client).
+  const scope = resolveRosterScope(params, access)
+  if (!scope.ok) return <EmptyState title={scope.title} body={scope.body} />
+  const targetDetIds = scope.scopeIds
 
   return (
     <Suspense fallback={<DmcSkeleton />}>
       <DmcContent
         targetDetIds={targetDetIds}
         params={params}
-        isAdmin={access.isAdmin}
+        // False in an admin's "See it as they do" preview, which shows the supervisor's controls.
+        isAdmin={scope.effectiveIsAdmin}
+        realViewerIsAdmin={access.isAdmin}
         viewerUserId={access.userId}
-        viewerSaDetachmentIds={access.isAdmin ? [] : access.detachmentIds}
+        viewerSaDetachmentIds={scope.effectiveIsAdmin ? [] : scope.viewerAccessibleIds ?? scope.scopeIds}
+        previewOfficerId={scope.viewingAsOfficerId}
         accessDetachmentIds={access.detachmentIds}
       />
     </Suspense>
@@ -108,13 +80,15 @@ export default async function SupervisorDmcPage({
 }
 
 async function DmcContent({
-  targetDetIds, params, isAdmin, viewerUserId, viewerSaDetachmentIds, accessDetachmentIds,
+  targetDetIds, params, isAdmin, realViewerIsAdmin, viewerUserId, viewerSaDetachmentIds, previewOfficerId, accessDetachmentIds,
 }: {
   targetDetIds: string[]
   params: SP
   isAdmin: boolean
+  realViewerIsAdmin: boolean
   viewerUserId: string
   viewerSaDetachmentIds: string[]
+  previewOfficerId: string | null
   accessDetachmentIds: string[]
 }) {
   const supabase = await createClient()
@@ -183,11 +157,16 @@ async function DmcContent({
   // runs alongside the reads below; never throws (a failure comes back as darCtx.error).
   const darCtxPromise = loadDarContext({ detachmentIds: targetDetIds, periodStart, periodEnd })
 
+  // In an officer preview, every employee record of the officer's account: judges their own cells and their DAR
+  // coverage. Started now, alongside the reads below.
+  const previewOwnId = canonicalUuid(previewOfficerId)
+  const previewOwnIdsPromise = previewOwnId && realViewerIsAdmin ? officerOwnEmployeeIds(previewOwnId) : null
+
   // Fetch the guard_soundoffs that produced these dtr_entries so the new
   // DMC cell card can show the actual submissions side-by-side. Joined by
   // (detachment_id, work_date range); we group by (guard_id, work_date) on
   // the client. Period range converted to timestamptz bounds in PHT.
-  // Sound-offs are read a day wider than the period: a last-night End lands after the final second and its Start can
+  // Sound-offs are read wider than the period: a last-night End lands after the final second and its Start can
   // precede the first (lib/dmc/soundoffs-by-guard-date.ts). Cells outside the period are never looked up.
   const soundoffWindow = soundoffFetchWindow(periodStart, periodEnd)
 
@@ -346,7 +325,10 @@ async function DmcContent({
   // shift's day) is resolved over the guards' sound-offs at ALL detachments (a Start / closing End may sit outside the
   // detachments shown); those extra rows only feed the date rule and are never rendered or sent to the client.
   const anchorRows = await loadSoundoffAnchorRows(soundoffs.map((s) => s.guard_id), soundoffWindow)
-  const soundoffSlots = buildSoundoffSlots(soundoffs, anchorRows)
+  // A duty closed days late has its End past the window: it dates like the rest, and shows only if the viewer can read it here.
+  const lateEnds = await loadLateClosingEnds(anchorRows, periodStart, periodEnd, nowMs)
+  const shownLateEnds = await loadShownLateEnds(supabase, lateEnds, targetDetIds)
+  const soundoffSlots = buildSoundoffSlots([...soundoffs, ...shownLateEnds], [...anchorRows, ...lateEnds])
 
   const addedByDet = new Map<string, Array<{ guardId: string; guardName: string; dmcAddedGuardId: string }>>()
   for (const r of (addedGuardsData ?? []) as AddedRow[]) {
@@ -394,7 +376,9 @@ async function DmcContent({
       for (const date of dates) {
         const e = byDate.get(date)
         if (!e) { days[date] = null; continue }
-        days[date] = buildDmcDayCell(e, slotSoundoffIds(soundoffSlots, guardId, date, tDetId), nameByUserId)
+        const cell = buildDmcDayCell(e, slotSoundoffIds(soundoffSlots, guardId, date, tDetId), nameByUserId)
+        if (hasUncountedTime(e)) cell.hasUncountedTime = true
+        days[date] = cell
         // Status is the authority on billable hours: a day-off / absent cell can
         // still carry a stale hours_worked. See lib/dtr/hours.ts.
         total += dtrEntryHours(e)
@@ -436,8 +420,13 @@ async function DmcContent({
     })
   }
 
+  const previewOwnIds = await previewOwnIdsPromise
   const [amendable, blankDayFacts] = await Promise.all([
-    darAmendableDates(supabase, { detachmentIds: [...darCtx.ownedByDet.keys()], dates }),
+    darAmendableDates(supabase, {
+      detachmentIds: [...darCtx.ownedByDet.keys()], dates,
+      // In a preview, the DAR dates the officer would get, not the admin's every date.
+      previewAs: realViewerIsAdmin && !isAdmin ? { detachmentIds: viewerSaDetachmentIds, employeeIds: previewOwnIds ?? [] } : undefined,
+    }),
     loadBlankDayFacts(supabase, {
       lines: await darLinesPromise,
       guardIds: [...new Set([...rosteredByDet.values()].flatMap((rows) => rows.map((r) => r.id)))],
@@ -470,7 +459,8 @@ async function DmcContent({
   }
   // Resolving a conflict can rewrite the DAR: an admin needs Manhour edit (resolveDarConflict gates on it).
   // A supervisor is admitted by per-date coverage, which `dar.canAmendDates` already carries.
-  const canResolveConflicts = canResolveDmcConflicts(isAdmin, isAdmin ? await getAdminAccess() : null)
+  // The REAL viewer, preview or not: the server judges the signed-in admin's right.
+  const canResolveConflicts = canResolveDmcConflicts(realViewerIsAdmin, realViewerIsAdmin ? await getAdminAccess() : null)
 
   const totalGuards         = new Set(detachmentBlocks.flatMap((b) => b.guards.map((g) => g.guardId))).size
   const totalConfirmed      = entries.filter((e) => e.confirmed_at).length
@@ -492,7 +482,8 @@ async function DmcContent({
     isAdmin,
     saDetachmentIds: viewerSaDetachmentIds,
     // The viewer's own employee ids: their own DTR cells get no write buttons (the server refuses them, #3259).
-    ownEmployeeIds: await viewerOwnEmployeeIds(viewerUserId, isAdmin),
+    // In an officer preview, the officer's.
+    ownEmployeeIds: previewOwnIds ?? await viewerOwnEmployeeIds(viewerUserId, realViewerIsAdmin),
   }
 
   // The signed chip, per site, only for sites the portal's own access check admits.
@@ -501,6 +492,15 @@ async function DmcContent({
     periodStart, periodEnd, isAdmin,
   })
   for (const block of detachmentBlocks) block.dmcStatus = dmcStatuses.get(block.detachmentId)
+
+  // "Print draft DMC" only when the dates shown are exactly one payroll period of the site's own batch (the action re-checks).
+  // A failed read offers no button.
+  const { data: exactPeriods } = batchIds.length
+    ? await (supabase as any).from('payroll_periods').select('batch_id')
+        .in('batch_id', batchIds).eq('start_date', periodStart).eq('end_date', periodEnd) as { data: { batch_id: string }[] | null }
+    : { data: null }
+  const exactBatches = new Set((exactPeriods ?? []).map((p) => p.batch_id))
+  for (const block of detachmentBlocks) block.draftPrintable = exactBatches.has(detMap.get(block.detachmentId)?.batch_id ?? '')
 
   return (
     <DtrPivotTable
@@ -529,6 +529,8 @@ async function DmcContent({
       // Owner decision 2026-12-29: day and night are listed apart, so each section compares with its authorized headcount.
       splitByShift
       supervisorView
+      today={today}
+      darCompareFailed={!!darCtx.error}
     />
   )
 }

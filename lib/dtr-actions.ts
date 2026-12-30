@@ -9,12 +9,13 @@ import {
   periodLockStateInRange,
   periodLockMessage,
   REASON_CODES,
+  type PeriodLockState,
   type ReasonCode,
 } from '@/lib/dtr-scope'
 import { AUDIT_ACTIONS, logAuditEvent } from '@/lib/audit-log'
 import { gate, rateLimitError } from '@/lib/rate-limit/wrap'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { chunkIds } from '@/lib/supabase/chunked-in'
+import { chunkIds, selectInChunksStrict } from '@/lib/supabase/chunked-in'
 import { isNonWorkingStatus } from '@/lib/dtr/hours'
 import { CORRECTION_HOURS_ERROR, isCorrectionHoursInRange } from '@/lib/soundoff/hours-range'
 import { dtrRowRevision } from '@/lib/dmc/build-day-cell'
@@ -22,6 +23,11 @@ import { darOwnedRefusal, darOwnedText, isDarOwnedError } from '@/lib/dmc/dar-si
 import { withDeadlockRetry, DEADLOCK_BUSY_TEXT } from '@/lib/dar/db-error'
 import { userFacingDbError } from '@/lib/supabase/user-facing-error'
 import { OWN_DTR_RECORD_REFUSED, GUARD_ID_INVALID, canonicalUuid, isOwnDtrRefusedError, ownDtrGuardIds } from '@/lib/dtr/own-record'
+import { loadDarContext } from '@/lib/dmc/dar-context'
+import { openDarConflictKeys, type DarCellRow, type DarEntriesByDet } from '@/lib/dmc/decorate-dar-blocks'
+import type { SoundoffSession } from '@/lib/dmc/dar-source'
+import { MAX_CLEAN_CONFIRM, hasUncountedTime, isCleanDtrCell } from '@/lib/dmc/clean-cell'
+import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 
 // Re-bind to local names so existing call sites keep compiling.
 const requireSA = requireSAScope
@@ -211,12 +217,57 @@ export type DisplayedDtrScope = {
 }
 const CELL_CHANGED = 'This duty changed after you opened it. Reload the page and check it again.'
 
+const isTextOrNull = (v: unknown) => v === null || typeof v === 'string'
+const isNumberOrNull = (v: unknown) => v === null || (typeof v === 'number' && Number.isFinite(v))
+/** The screen's account of a cell is whole and strictly typed: `''` or `false` as hours would coerce to a zero-hour cell's 0. */
+function isDisplayedScope(value: unknown): value is DisplayedDtrScope {
+  const s = value as Partial<Record<keyof DisplayedDtrScope, unknown>> | null | undefined
+  return !!s && [s.detachmentId, s.storeId, s.timeIn, s.timeOut, s.editedAt].every(isTextOrNull)
+    && typeof s.status === 'string' && isNumberOrNull(s.hours) && isNumberOrNull(s.rev)
+}
+
+/**
+ * Whether a dtr_entries row is still the cell the screen showed, shared by the single and the clean-entries confirm. R5-B1: a later
+ * Start at the same post + store restores `present` on that same id with a new time in, so the shown times are part of the scope.
+ * `withRev` is off on the single confirm's lost-race re-read: the winner's own confirm may bump updated_at, and it confirmed the very cell shown.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function isShownCell(r: any, shown: DisplayedDtrScope, withRev = true) {
+  const toNum = (v: unknown) => (v == null ? null : Number(v))
+  return (r.detachment_id ?? null) === shown.detachmentId && (r.store_id ?? null) === shown.storeId && r.status === shown.status &&
+    (r.time_in ?? null) === shown.timeIn && (r.time_out ?? null) === shown.timeOut &&
+    // #2974: Edit Cell can save other hours on the same scope and times; numeric may arrive as a string
+    toNum(r.hours_rendered ?? r.hours_worked) === toNum(shown.hours) && (r.manually_edited_at ?? null) === shown.editedAt &&
+    (!withRev || dtrRowRevision(r.updated_at) === shown.rev)
+}
+
 // The columns a hand edit overwrites and every other writer (a correction, a sound-off or DAR amend, a confirm) also moves; none of them is touched by
 // the flag recompute (unlike updated_at, which it bumps), so a write pinned to them fails only on a real change by someone else.
 const REVISION_COLUMNS = ['status', 'hours_rendered', 'hours_worked', 'time_in', 'time_out', 'manually_edited_at', 'confirmed_at'] as const
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const pinRevision = (q: any, row: Record<string, unknown>) =>
   REVISION_COLUMNS.reduce((acc, col) => (row[col] === null || row[col] === undefined ? acc.is(col, null) : acc.eq(col, row[col])), q)
+
+/**
+ * The compare-and-set confirm of one cell as `existing` read it (the single confirm). The write
+ * lands only on the cell as it was read (#2763 R3-B2): a Day-Off that replaced it since (new post / store, status day_off) matches
+ * nothing, so its replacement is never confirmed on this read. A null column is pinned with IS NULL.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function buildConfirmUpdate(supabase: any, entryId: string, existing: Record<string, unknown>, userId: string, confirmedAt: string) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const pin = (q: any, col: string, v: unknown) => (v === null || v === undefined ? q.is(col, null) : q.eq(col, v))
+  let upd = supabase
+    .from('dtr_entries')
+    .update({ confirmed_by: userId, confirmed_at: confirmedAt })
+    .eq('id', entryId)
+    // R4-B3: the first confirm wins; a second one must not overwrite confirmed_by / confirmed_at (the audit trigger logs only NULL -> value)
+    .is('confirmed_at', null)
+  // updated_at is pinned as the exact string read: it moves on every writer, including one that restores the shown times
+  // both hour columns are pinned beside manually_edited_at because the sound-off / DAR writers change hours without stamping it
+  for (const col of ['detachment_id', 'store_id', 'status', 'time_in', 'time_out', 'hours_rendered', 'hours_worked', 'manually_edited_at', 'updated_at'] as const) upd = pin(upd, col, existing[col])
+  return upd.select('id')
+}
 
 export async function confirmDtrEntry(
   entryId: string,
@@ -241,16 +292,7 @@ export async function confirmDtrEntry(
     .maybeSingle()
   if (!existing) return { error: 'Entry not found' }
   // R4-B2: a Day-Off that replaced the cell in place keeps its id, so the id alone cannot tell the cell the confirmer looked at from its replacement. Missing or different scope = stale.
-  // R5-B1: a later Start at the same post + store restores `present` on that same id with a new time in, so the shown times are part of the scope.
-  const toNum = (v: unknown) => (v == null ? null : Number(v))
-  // `withRev` is off on the lost-race re-read: the winner's own confirm may bump updated_at, and it confirmed the very cell shown
-  const isShown = (r: any, withRev = true) =>
-    (r.detachment_id ?? null) === shown.detachmentId && (r.store_id ?? null) === shown.storeId && r.status === shown.status &&
-    (r.time_in ?? null) === shown.timeIn && (r.time_out ?? null) === shown.timeOut &&
-    // #2974: Edit Cell can save other hours on the same scope and times; numeric may arrive as a string
-    toNum(r.hours_rendered ?? r.hours_worked) === toNum(shown.hours) && (r.manually_edited_at ?? null) === shown.editedAt &&
-    (!withRev || dtrRowRevision(r.updated_at) === shown.rev)
-  if (!shown || shown.detachmentId === undefined || shown.storeId === undefined || typeof shown.status !== 'string' || shown.timeIn === undefined || shown.timeOut === undefined || !(shown.hours === null || (typeof shown.hours === 'number' && Number.isFinite(shown.hours))) || !(shown.editedAt === null || typeof shown.editedAt === 'string') || !(shown.rev === null || (typeof shown.rev === 'number' && Number.isFinite(shown.rev))) || !isShown(existing)) return { error: CELL_CHANGED }
+  if (!isDisplayedScope(shown) || !isShownCell(existing, shown)) return { error: CELL_CHANGED }
   if (existing.confirmed_at) return { ok: true }
 
   const allowed = await getSaActionableDetachmentIds(supabase, user.id, isAdmin)
@@ -265,29 +307,15 @@ export async function confirmDtrEntry(
   const lockError = isAdmin ? null : periodLockMessage(await periodLockState(supabase, existing.detachment_id, existing.work_date))
   if (lockError) return { error: lockError }
 
-  // Compare-and-set (#2763 R3-B2): the write lands only on the cell as it was read. A Day-Off that replaced it since (new post / store, status day_off) matches nothing, so its
-  // replacement is never confirmed on this read. A null column is pinned with IS NULL.
-  const pin = (q: any, col: string, v: unknown) => (v === null || v === undefined ? q.is(col, null) : q.eq(col, v))
   const confirmedAt = new Date().toISOString()
-  const buildConfirm = () => {
-    let upd = (supabase as any)
-      .from('dtr_entries')
-      .update({ confirmed_by: user.id, confirmed_at: confirmedAt })
-      .eq('id', entryId)
-      // R4-B3: the first confirm wins; a second one must not overwrite confirmed_by / confirmed_at (the audit trigger logs only NULL -> value)
-      .is('confirmed_at', null)
-    // updated_at is pinned as the exact string read: it moves on every writer, including one that restores the shown times
-    // both hour columns are pinned beside manually_edited_at because the sound-off / DAR writers change hours without stamping it
-    for (const col of ['detachment_id', 'store_id', 'status', 'time_in', 'time_out', 'hours_rendered', 'hours_worked', 'manually_edited_at', 'updated_at'] as const) upd = pin(upd, col, existing[col])
-    return upd.select('id')
-  }
-  const { data: confirmedRows, error: updateError } = await retryWrite(async () => await buildConfirm(), 'dtr-confirm')
+  const { data: confirmedRows, error: updateError } = await retryWrite(
+    async () => await buildConfirmUpdate(supabase, entryId, existing, user.id, confirmedAt), 'dtr-confirm')
 
   if (updateError) return { error: singleWriteErrorText(updateError) }
   if (!confirmedRows?.length) {
     // lost a race: fine if the winner confirmed the very cell shown, otherwise it moved or was unconfirmed meanwhile
     const { data: now } = await (supabase as any).from('dtr_entries').select('detachment_id, store_id, status, time_in, time_out, hours_rendered, hours_worked, manually_edited_at, confirmed_at').eq('id', entryId).maybeSingle()
-    return now?.confirmed_at && isShown(now, false) ? { ok: true } : { error: CELL_CHANGED }
+    return now?.confirmed_at && isShownCell(now, shown, false) ? { ok: true } : { error: CELL_CHANGED }
   }
   void logAuditEvent({
     action: AUDIT_ACTIONS.dtr.entry.confirm,
@@ -297,6 +325,157 @@ export async function confirmDtrEntry(
   }).catch(() => {})
   revalidatePath(path)
   return { ok: true }
+}
+
+/** A row as confirmCleanDtrEntries reads it: the cleanliness facts plus every column the database compares before it confirms. */
+type CleanCandidate = DarCellRow & {
+  id: string; guard_id: string; detachment_id: string | null; store_id: string | null; work_date: string
+  is_extension: boolean; flag_type: string | null; confirmed_at: string | null
+}
+const SUPERVISOR_DMC_PATH = '/dashboard/supervisors-portal/dmc'
+/** Database calls (and lock reads) in flight at once. */
+const CLEAN_CONFIRM_WINDOW = 6
+
+/** The entries of a well-formed request, keyed by id in canonical spelling; null for anything else. */
+function cleanConfirmEntries(input: unknown): Map<string, DisplayedDtrScope> | null {
+  const { entries, path } = (input ?? {}) as { entries?: unknown; path?: unknown }
+  if (path !== SUPERVISOR_DMC_PATH || !Array.isArray(entries) || entries.length < 1 || entries.length > MAX_CLEAN_CONFIRM) return null
+  const shownById = new Map<string, DisplayedDtrScope>()
+  for (const e of entries as unknown[]) {
+    const id = canonicalUuid((e as { id?: unknown } | null)?.id)
+    if (!id || shownById.has(id) || !isDisplayedScope(e)) return null
+    shownById.set(id, e)
+  }
+  return shownById
+}
+
+/**
+ * #535: confirm the entries the supervisors' DMC showed as clean. Each one is read again and confirmed only if it is in the
+ * caller's scope, not their own record, in an open period, still clean (lib/dmc/clean-cell.ts) and still the cell the screen showed;
+ * the rest are counted as skipped. Each write is one confirm_clean_dtr_entry call for one row, never an update by site and date
+ * range: it re-checks the row, its flag, the period and the compared sound-off under locks, in one transaction.
+ */
+export async function confirmCleanDtrEntries(input: {
+  entries: ({ id: string } & DisplayedDtrScope)[]
+  path: string
+}): Promise<{ ok: true; data: { confirmed: number; skipped: number } } | { error: string }> {
+  const shownById = cleanConfirmEntries(input)
+  if (!shownById) return { error: "That selection isn't valid. Reload the page and try again." }
+
+  const { error, supabase, user, isAdmin } = await requireSA()
+  if (error) return { error }
+  if (!user) return { error: 'Not authenticated' }
+
+  const limit = await gate('soundoff_bulk_confirm', `user:${user.id}`, { userId: user.id })
+  if (!limit.allowed) return { error: rateLimitError(limit, 'soundoff_bulk_confirm').message }
+
+  let read: CleanCandidate[]
+  try {
+    read = await selectInChunksStrict<CleanCandidate>([...shownById.keys()], (chunk) =>
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (supabase as any)
+        .from('dtr_entries')
+        .select('id, guard_id, detachment_id, store_id, work_date, status, time_in, time_out, hours_rendered, hours_worked, is_extension, flag_type, source, manually_edited_at, confirmed_at, updated_at')
+        .in('id', chunk))
+  } catch (e) {
+    console.error('[dtr] clean confirm read failed', { error: e })
+    return { error: "Couldn't read these entries — try again." }
+  }
+
+  const allowed = await getSaActionableDetachmentIds(supabase, user.id, isAdmin)
+  // A cell with no post (detachment_id null) is read-only in the grid: never confirmed from here.
+  let rows = read.filter((r) => r.detachment_id !== null && (allowed === null || allowed.includes(r.detachment_id)))
+
+  // #3259: a non-admin does not confirm a cell on their own record (fails closed on an unreadable lookup).
+  const own = await ownDtrGuardIds(user.id, isAdmin)
+  if ('error' in own) return { error: own.error }
+  rows = rows.filter((r) => !own.ids.has(r.guard_id))
+
+  // Fail closed per site and date: a closed or unreadable one drops its own rows only.
+  if (!isAdmin) {
+    const lockKey = (r: CleanCandidate) => `${r.detachment_id}|${r.work_date}`
+    const keys = [...new Set(rows.map(lockKey))]
+    const states = new Map<string, PeriodLockState>()
+    for (let i = 0; i < keys.length; i += CLEAN_CONFIRM_WINDOW) {
+      await Promise.all(keys.slice(i, i + CLEAN_CONFIRM_WINDOW).map(async (key) => {
+        const [detachmentId, workDate] = key.split('|')
+        states.set(key, await periodLockState(supabase, detachmentId, workDate))
+      }))
+    }
+    const open = rows.filter((r) => states.get(lockKey(r)) === 'open')
+    if (!open.length && rows.length) {
+      return { error: periodLockMessage([...states.values()].includes('unknown') ? 'unknown' : 'closed')! }
+    }
+    rows = open
+  }
+
+  // Disagreements are read with the service role, so only for the sites already in scope. Unreadable = ownership unknown.
+  const cellKey = (r: CleanCandidate) => `${r.detachment_id}|${r.guard_id}|${r.work_date}`
+  let conflicts = new Set<string>()
+  // The sound-off session each cell was compared with: the database refuses the confirm when it is no longer that one.
+  const sessions = new Map<string, SoundoffSession>()
+  if (rows.length) {
+    const dates = rows.map((r) => r.work_date).sort()
+    const darCtx = await loadDarContext({
+      detachmentIds: [...new Set(rows.map((r) => r.detachment_id!))], periodStart: dates[0], periodEnd: dates[dates.length - 1],
+    })
+    if (darCtx.error) return { error: "Couldn't check the DAR comparison — try again." }
+    const entriesByDet: DarEntriesByDet = new Map()
+    for (const r of rows) {
+      const byGuard = entriesByDet.get(r.detachment_id!) ?? new Map<string, Map<string, DarCellRow>>()
+      entriesByDet.set(r.detachment_id!, byGuard)
+      const byDate = byGuard.get(r.guard_id) ?? new Map<string, DarCellRow>()
+      byGuard.set(r.guard_id, byDate.set(r.work_date, r))
+    }
+    conflicts = openDarConflictKeys(darCtx, entriesByDet)
+    for (const list of darCtx.sessionsByDet.values()) for (const s of list) sessions.set(`${s.detachmentId}|${s.guardId}|${s.workDate}`, s)
+  }
+
+  const today = getRequestTodayPHT()
+  const eligible = rows.filter((r) => isShownCell(r, shownById.get(r.id)!) && isCleanDtrCell({
+    workDate: r.work_date, status: r.status, hours: r.hours_rendered ?? r.hours_worked, confirmed: !!r.confirmed_at,
+    flagType: r.flag_type, isExtension: r.is_extension, handEdited: !!r.manually_edited_at, uncountedTime: hasUncountedTime(r),
+    darConflict: conflicts.has(cellKey(r)), readOnly: false,
+  }, today))
+
+  const confirmed: CleanCandidate[] = []
+  let writeError = null as string | null
+  for (let i = 0; i < eligible.length && !writeError; i += CLEAN_CONFIRM_WINDOW) {
+    await Promise.all(eligible.slice(i, i + CLEAN_CONFIRM_WINDOW).map(async (row) => {
+      const session = sessions.get(cellKey(row))
+      const { data, error: rpcError } = await retryWrite(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        async () => await (createAdminClient() as any).rpc('confirm_clean_dtr_entry', {
+          p_entry_id: row.id,
+          p_actor: user.id,
+          p_expected: {
+            detachment_id: row.detachment_id, store_id: row.store_id, status: row.status, time_in: row.time_in, time_out: row.time_out,
+            hours_rendered: row.hours_rendered, hours_worked: row.hours_worked, updated_at: row.updated_at,
+          },
+          p_session: session
+            ? { start_at: session.startAt, end_at: session.endAt, is_day_off: session.isDayOff, hours: session.hours }
+            : null,
+        }), 'dtr-confirm-clean')
+      if (rpcError) writeError = singleWriteErrorText(rpcError)
+      else if (data === 'confirmed') confirmed.push(row) // 'changed' / 'closed': skipped
+    }))
+  }
+
+  if (confirmed.length) {
+    const dates = confirmed.map((r) => r.work_date).sort()
+    void logAuditEvent({
+      action: AUDIT_ACTIONS.dtr.entry.confirm,
+      resourceType: 'dtr_entries',
+      metadata: {
+        count: confirmed.length, detachment_ids: [...new Set(confirmed.map((r) => r.detachment_id))],
+        date_start: dates[0], date_end: dates[dates.length - 1],
+        ...(writeError ? { partial: true } : {}),
+      },
+    }).catch(() => {})
+  }
+  revalidatePath(input.path)
+  if (writeError) return { error: `Confirmed ${confirmed.length}, then a save failed. ${writeError}` }
+  return { ok: true, data: { confirmed: confirmed.length, skipped: shownById.size - confirmed.length } }
 }
 
 export async function unconfirmDtrEntry(

@@ -59,6 +59,8 @@ describe('coverage helpers are imported by read paths only', () => {
 const NARROW_EXEMPT: Record<string, string> = {
   'app/dashboard/supervisors-portal/dmc/page.tsx':
     'loadDarContext over the supervisor\'s own detachments only (targetDetIds): the page never calls withCoverageRead, so there is no coverage-only store to narrow',
+  'lib/dtr-actions.ts':
+    'confirmCleanDtrEntries drops every row outside getSaActionableDetachmentIds (own + head stores, never coverage) before loadDarContext runs, and returns counts only',
 }
 const IMPORT_RE = /import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*['"][^'"]+['"]/g
 

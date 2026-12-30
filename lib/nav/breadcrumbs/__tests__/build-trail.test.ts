@@ -71,7 +71,7 @@ describe('buildTrail', () => {
       buildTrail({ pathname: '/dashboard/supervisors-portal/daily-reports/2026-09-28/dar', homePath: '/dashboard/supervisors-portal' }),
     ).toEqual([
       { label: 'Home', href: '/dashboard/supervisors-portal' },
-      { label: 'Daily Reports', href: '/dashboard/supervisors-portal/daily-reports' },
+      { label: 'Daily Reports (DAR)', href: '/dashboard/supervisors-portal/daily-reports' },
       { label: 'Sep 28, 2026' },
       { label: 'DAR' },
     ])

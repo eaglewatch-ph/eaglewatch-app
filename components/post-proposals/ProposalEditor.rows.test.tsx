@@ -234,6 +234,14 @@ describe('ProposalEditor — a submitted request', () => {
     expect(screen.queryByRole('button', { name: 'Apply changes' })).not.toBeInTheDocument()
     expect(button('Withdraw')).toBeEnabled()
   })
+
+  // Catches: an admin who can only view Clients being told to use Approve and Reject buttons that are off for them.
+  it('tells a view-only admin who can decide', () => {
+    renderEditor({ canApply: false, proposal: { ...hoursDraft, status: 'submitted' } })
+    expect(screen.getByText('Waiting for approval by an admin who can edit Clients. Withdraw it to make changes.')).toBeInTheDocument()
+    expect(screen.queryByText(/Approve or reject it above/)).not.toBeInTheDocument()
+    expect(button('Withdraw')).toBeEnabled()
+  })
 })
 
 describe('ProposalEditor — posts on each day', () => {
@@ -245,5 +253,38 @@ describe('ProposalEditor — posts on each day', () => {
     expect(dayShift()).toBe('DS2222222')
     fireEvent.click(button('+ Add row'))
     expect(dayShift()).toBe('DS3333333')
+  })
+})
+
+describe('ProposalEditor — deactivated posts', () => {
+  const withGone = [...live, livePost({ post_code: 'DS-9', post_name: 'Back gate', shift_filter: 'DS', display_order: 30, is_active: false })]
+
+  // Catches: no way to bring a post back, the row not appearing, or a code field the database would ignore.
+  it('lists them folded, and Reactivate moves the post into the grid with its code fixed', () => {
+    renderEditor({ live: withGone })
+    const summary = screen.getByText('Deactivated posts (1)')
+    expect(summary.closest('details')).not.toHaveAttribute('open')
+    fireEvent.click(summary)
+    fireEvent.click(button('Reactivate DS-9'))
+    expect(screen.getByDisplayValue('DS-9')).toBeDisabled()
+    expect(screen.getAllByText('Coming back').length).toBeGreaterThan(0)
+    expect(screen.queryByText('Deactivated posts (1)')).not.toBeInTheDocument()
+  })
+
+  // Catches: a draft holding a change to a since-deactivated post showing that post in neither list, so the draft cannot be fixed.
+  it('still lists a deactivated post the draft holds a change to, and Reactivate replaces the change', () => {
+    const stale = { clientKey: 'post-DS-9', op: 'update', post_id: 'post-DS-9', expected_updated_at: 't', sort_order: 30, post_code: 'DS-9', post_name: 'Stale name', shift_filter: 'DS', command_role: null, days_active: ['monday'], post_type: 'permanent', area_id: null, area_name: null, ds_start: null, ds_end: null, ns_start: null, ns_end: null, note: null }
+    renderEditor({ live: withGone, proposal: { id: 'draft', status: 'draft', updated_at: 'v1', items: [stale], idof_entry_id: null } as unknown as Proposal })
+    fireEvent.click(screen.getByText('Deactivated posts (1)'))
+    fireEvent.click(button('Reactivate DS-9'))
+    expect(screen.getAllByText('Coming back').length).toBeGreaterThan(0)
+    expect(screen.queryByText(/is deactivated/)).not.toBeInTheDocument()
+  })
+
+  // Catches: a change offered on a request that is waiting for approval, which the save would refuse.
+  it('has no Reactivate button while the grid is read-only', () => {
+    renderEditor({ live: withGone, proposal: { id: 'draft', status: 'submitted', updated_at: 'v1', items: [], idof_entry_id: null } as unknown as Proposal })
+    expect(screen.getByText('Deactivated posts (1)')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Reactivate/ })).not.toBeInTheDocument()
   })
 })

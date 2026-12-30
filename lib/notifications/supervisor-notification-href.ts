@@ -14,6 +14,12 @@ export function supervisorNotificationHref(
   const p = payload ?? {}
   const workDate = typeof p.work_date === 'string' ? (p.work_date as string) : null
 
+  if (key === 'portal.daily_summary') return '/dashboard/supervisors-portal'
+  if (key === 'dar.getting_started') {
+    const q = detachmentId ? `?det=${detachmentId}` : ''
+    return `/dashboard/supervisors-portal/daily-reports${p.has_posts === false ? '/post-setup' : ''}${q}`
+  }
+
   // DAR family → DC portal for the work_date (needs both detachment + date).
   if (key.startsWith('dar.')) {
     if (detachmentId && workDate) {

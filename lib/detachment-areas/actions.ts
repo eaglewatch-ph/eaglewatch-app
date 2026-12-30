@@ -16,9 +16,7 @@
 // requireSectionEdit. The key is 'manhour' because the classification axis keys
 // on the section the CALLING PAGE lives under, not the table being written (the
 // #890 ruling): every caller sits under /dashboard/admin/manhour/dar/..., which
-// sectionKeyForPath resolves to 'manhour'. Note the sibling Posts block in the
-// same drawer correctly carries 'clients' — two keys in one drawer is correct,
-// don't "fix" either to match the other.
+// sectionKeyForPath resolves to 'manhour'.
 
 import { revalidatePath } from 'next/cache';
 import { requireAdmin } from '@/lib/auth';

@@ -5,6 +5,7 @@ import { EMPLOYEE_IN_PROCESS_STATUSES } from '@/lib/employee-statuses'
 import { loadTargetingUniverse, type TargetingEmployee } from '@/lib/training/targeting-bulk'
 import {
   isPlaceholderEmail,
+  needsAdminLink,
   BULK_INVITE_COHORT_DEFAULT,
   type BulkCandidate,
   type BulkInviteCohort,
@@ -96,6 +97,7 @@ export async function getBulkInviteCandidates(
       clientName: e.clientName,
       positions: e.positions,
       trackNames: nonDefaultTracks(e),
+      adminLink: needsAdminLink(e.employeeType),
     }))
     .sort((a, b) => a.fullName.localeCompare(b.fullName))
 

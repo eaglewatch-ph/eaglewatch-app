@@ -17,7 +17,9 @@ vi.mock('next/navigation', () => ({ redirect: vi.fn() }))
 vi.mock('@/lib/auth', () => ({ requireAdmin: vi.fn(async () => ({ id: 'admin-1' })) }))
 vi.mock('@/lib/admin-rbac/require', () => ({
   requireSectionEdit: vi.fn(async () => ({ ok: true })),
+  requireAdminSectionEdit: vi.fn(async () => ({ ok: true, access: { userId: 'admin-1' } })),
 }))
+vi.mock('@/lib/allowance/tier-crossing-orchestrator', () => ({ snapshotStandards: async () => [], notifyAfterIDOFWrite: vi.fn() }))
 vi.mock('@/lib/audit-log', () => ({
   logAuditEvent: vi.fn(async () => undefined),
   AUDIT_ACTIONS: new Proxy({}, { get: () => new Proxy({}, { get: () => 'x' }) }),
@@ -36,7 +38,12 @@ function makeClient() {
   q.maybeSingle = async () => ({ data: null, error: null })
   q.then = (resolve: (v: unknown) => unknown) => resolve({ data: [], error: null })
   return {
-    from: (...a: unknown[]) => { mocks.from(...a); return q },
+    from: (...a: unknown[]) => {
+      mocks.from(...a)
+      // createDetachment reads every picked person back before it writes.
+      if (a[0] === 'employees') return { select: () => ({ in: async () => ({ data: [{ id: 'sup-1', status: 'on_duty' }], error: null }) }) }
+      return q
+    },
     rpc: async () => ({ data: [], error: null }),
   }
 }
@@ -89,9 +96,14 @@ function fields(): Record<string, string> {
     dtr_filing_start_date: '', // optional date input, posted blank when unset
   }
 }
+// A first manhours line and one supervisor, which createDetachment requires for an active store.
+const SETUP: Record<string, string> = {
+  first_line_post_type: 'permanent', first_line_start_date: '2026-01-05', first_line_mon_ds_count: '1',
+  supervisor_ids: 'sup-1', supervisor_positions: 'Supervisor',
+}
 function form(city: string | null): FormData {
   const fd = new FormData()
-  for (const [k, v] of Object.entries(fields())) fd.set(k, v)
+  for (const [k, v] of Object.entries({ ...fields(), ...SETUP })) fd.set(k, v)
   if (city !== null) fd.set('city', city)
   return fd
 }

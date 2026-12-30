@@ -65,7 +65,7 @@ describe('send-email nudge — queue sheet wiring', () => {
     expect(withCount[0]).toMatch(/action=\{wrappedStatusAction\}/)
   })
   it('the queue page computes the nudge hint with the shared helper (admins only) and hands it down page -> dashboard -> sheet -> body', () => {
-    const page = read('app/dashboard/reports/securityassistant/critical-incident/page.tsx')
+    const page = read('app/dashboard/reports/securityassistant/critical-incident/CriticalIncidentList.tsx')
     expect(page).toMatch(/import \{ reviewHint \} from '@\/lib\/ai-grammar\/review-hint'/)
     expect(page).toMatch(/const aiNudgeHint = isAdmin && \(await reviewHint\('ci_review'\)\)/)
     expect(page).toMatch(/aiNudgeHint=\{aiNudgeHint\}/)

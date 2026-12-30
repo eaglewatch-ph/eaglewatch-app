@@ -2,6 +2,7 @@
 // The HR training page over reads that do not load: the list and the coverage figures fail apart, and neither takes the page down.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, cleanup, screen } from '@testing-library/react'
+import type React from 'react'
 import type { TrainingDashboardRow } from '@/lib/training/dashboard-loader'
 
 const { loadList, loadCoverage, requireViewer, canEdit } = vi.hoisted(() => ({ loadList: vi.fn(), loadCoverage: vi.fn(), requireViewer: vi.fn(), canEdit: vi.fn() }))
@@ -105,5 +106,28 @@ describe('Supervisors portal training page: the site lookup', () => {
     await openPortal(false)
     expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.getAllByText('Nobody is overdue or stuck.').length).toBeGreaterThan(0)
+  })
+})
+
+describe('Supervisors portal training page: the header scope', () => {
+  const own = { isAdmin: false, isSupervisor: true, readFailed: false, detachmentIds: ['d1', 'd2', 'd3'], supervisors: [], detachments: [] }
+  async function openWith(params: Record<string, string>) {
+    requireViewer.mockResolvedValue(own)
+    loadList.mockClear()
+    return SupervisorTrainingPage({ searchParams: Promise.resolve(params) })
+  }
+
+  // Failure caught: a several-sites selection listing every site, or a forged id reaching the list or its export.
+  it('loads and exports only the picked sites the caller owns', async () => {
+    const page = await openWith({ dets: 'd1,d2,dX' })
+    expect(loadList).toHaveBeenCalledWith(expect.objectContaining({ scopeDetachmentIds: ['d1', 'd2'], detachmentId: null }))
+    const client = (page as React.ReactElement<{ children: React.ReactElement<{ exportParams: unknown }> }>).props.children
+    expect(client.props.exportParams).toEqual({ scope: ['d1', 'd2'], detachmentId: null })
+  })
+
+  it('reads nothing for a site outside the caller access', async () => {
+    const page = await openWith({ det: 'dX' })
+    expect(loadList).not.toHaveBeenCalled()
+    expect((page as React.ReactElement<{ title: string }>).props.title).toBe('Access denied')
   })
 })

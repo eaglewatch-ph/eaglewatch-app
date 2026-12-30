@@ -21,3 +21,7 @@ export const MCDO_CLIENT_NAME = 'McDonalds'
 // moment we link one of our detachments to it; the Stores tab filters on it.
 // A single source of truth so a typo can't desync the filter from the writes.
 export const EAGLEWATCH_AGENCY = 'Eaglewatch'
+
+/** `?nudge=` value the create action sends to the new post's edit page when the McDo store type could not be saved after the post was. */
+export const MCDO_STORE_TYPE_NUDGE = 'mcdo_store_type'
+export const MCDO_STORE_TYPE_NUDGE_TEXT = 'Post created, but the McDo store type could not be saved: set it on Reconcile.'

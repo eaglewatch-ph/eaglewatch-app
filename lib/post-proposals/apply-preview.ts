@@ -33,6 +33,19 @@ export function applyItemsToPosts(live: LivePost[], items: ProposalItem[]): Afte
       ds_start: i.ds_start, ds_end: i.ds_end, ns_start: i.ns_start, ns_end: i.ns_end,
     }
   })
+  // A post coming back: its own row and code, the item's fields. Only an inactive one, as in the SQL (an active one is mapped above).
+  const liveById = new Map(live.map(p => [p.id, p]))
+  for (const i of items) {
+    const p = i.op === 'reactivate' && i.post_id ? liveById.get(i.post_id) : undefined
+    if (!p || p.is_active) continue
+    out.push({
+      ...p, fromItem: i, is_active: true,
+      post_name: i.post_name, shift_filter: i.shift_filter, days_active: i.days_active, post_type: i.post_type,
+      // No id and no name is "(no area)", which the SQL writes as such; only an item naming an area falls back.
+      command_role: null, area_id: i.area_id, area_name: i.area_id === null ? i.area_name : i.area_name ?? p.area_name ?? null,
+      ds_start: i.ds_start, ds_end: i.ds_end, ns_start: i.ns_start, ns_end: i.ns_end,
+    })
+  }
   for (const i of items) {
     if (i.op !== 'create') continue
     out.push({

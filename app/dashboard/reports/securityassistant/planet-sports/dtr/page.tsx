@@ -10,13 +10,13 @@ import { loadDmcScope, dmcPeriodBatchIds, dmcTermFloor, narrowLoadedDmcScope, wi
 import { loadViewerRoles } from '@/lib/export/scope-read'
 import { selectAllInChunks, selectInChunks } from '@/lib/supabase/chunked-in'
 import { halfMonthPeriodsThrough } from '@/lib/payroll/periods'
-import { getRequestTodayPHT } from '@/lib/datetime/request-now'
+import { getRequestNow, getRequestTodayPHT } from '@/lib/datetime/request-now'
 import type { DmcDayCell as DayCell, DmcGuardRow as GuardRow, DmcDetachmentBlock as DetachmentBlock } from '@/lib/dmc/cell-types'
 import { loadDarContext } from '@/lib/dmc/dar-context'
 import { narrowDarContextToCoverage } from '@/lib/dmc/dar-coverage-narrow'
 import { buildDmcDayCell } from '@/lib/dmc/build-day-cell'
 import { soundoffFetchWindow } from '@/lib/dmc/soundoffs-by-guard-date'
-import { loadSoundoffAnchorRows } from '@/lib/dmc/load-soundoff-anchor-rows'
+import { loadLateClosingEnds, loadShownLateEnds, loadSoundoffAnchorRows } from '@/lib/dmc/load-soundoff-anchor-rows'
 import { decorateDarBlocks, hasDarSessions, joinDarNotices } from '@/lib/dmc/decorate-dar-blocks'
 import { darAmendableDates } from '@/lib/dar-scope'
 import { requireSectionViewPage } from '@/lib/admin-rbac/require'
@@ -172,7 +172,7 @@ export default async function DtrPage({
 
   if (!visibleIds.length) return empty
 
-  // Sound-offs are read a day wider than the period: a last-night End lands after the final second and its Start can
+  // Sound-offs are read wider than the period: a last-night End lands after the final second and its Start can
   // precede the first (lib/dmc/soundoffs-by-guard-date.ts). Cells outside the period are never looked up.
   const soundoffWindow = soundoffFetchWindow(periodStart, periodEnd)
   const allDetIds = detachments.map((d) => d.id)
@@ -322,7 +322,10 @@ export default async function DtrPage({
   // shift's day) is resolved over the guards' sound-offs at ALL detachments (a Start / closing End may sit outside the
   // detachments shown); those extra rows only feed the date rule and are never rendered or sent to the client.
   const anchorRows = await loadSoundoffAnchorRows(soundoffs.map((s) => s.guard_id), soundoffWindow)
-  const soundoffSlots = buildSoundoffSlots(soundoffs, anchorRows)
+  // A duty closed days late has its End past the window: it dates like the rest, and shows only if the viewer can read it here.
+  const lateEnds = await loadLateClosingEnds(anchorRows, periodStart, periodEnd, getRequestNow())
+  const shownLateEnds = await loadShownLateEnds(supabase, lateEnds, visibleIds)
+  const soundoffSlots = buildSoundoffSlots([...soundoffs, ...shownLateEnds], [...anchorRows, ...lateEnds])
 
   // addedGuardsData + clientPoolData were pre-fetched in Phase 2.
   type AddedRow = { id: string; detachment_id: string; guard_id: string; employees: { id: string; full_name: string } | null }

@@ -213,8 +213,8 @@ export default function CiEmailPreviewDialog({
                 <p className="border-b border-blue-200 bg-blue-50 px-5 py-2 text-xs text-blue-900">
                   A client contact is on this email, so the real send will add a
                   private <strong>&ldquo;View the incident report&rdquo;</strong> button with a
-                  fresh public link. It is missing below because previewing must not
-                  create a real client link.
+                  fresh public link. It is missing below (and the photos and videos do not link
+                  to it here) because previewing must not create a real client link.
                 </p>
               )}
               {selectionNote && (
@@ -241,7 +241,8 @@ export default function CiEmailPreviewDialog({
         {/* Footer */}
         <div className="flex items-center justify-between gap-3 border-t border-gray-200 px-5 py-3">
           <p className="text-xs text-gray-400">
-            Built by the same code that sends the email — nothing is sent from this window.
+            Built by the same code that sends the email — nothing is sent from this window. Pictures in copied HTML stop working
+            after about 2 hours.
           </p>
           <div className="flex items-center gap-2">
             {data && (

@@ -4,8 +4,9 @@ import { getAdminAccess, canViewSection, canEditSection } from '@/lib/admin-rbac
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { computePreflight } from '@/lib/dmc/preflight'
-import { findOpenSession } from '@/lib/soundoff/pair'
-import type { SoundoffRowMin } from '@/lib/soundoff/pair'
+import { countUnfinishedDuties, soundoffFetchWindow, type DmcAnchorRow } from '@/lib/dmc/soundoffs-by-guard-date'
+import { loadLateClosingEnds, loadSoundoffAnchorRows } from '@/lib/dmc/load-soundoff-anchor-rows'
+import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { SingleDmcClient } from './SingleDmcClient'
 import { DmcScanHistory, type DmcScanHistoryRow } from './DmcScanHistory'
 import { buildScanHistoryRows } from './scan-history-rows'
@@ -16,7 +17,6 @@ import { TAP_MD } from '@/lib/ui/tap-target'
 import { DOCUMENT_PAGE } from '@/lib/ui/page-width'
 import { detachmentNameForTitle } from '@/lib/page-titles'
 import { BreadcrumbName } from '@/components/nav/breadcrumbs/BreadcrumbContext'
-import { phtDayBoundsUtc } from '@/lib/datetime/pht'
 import { getRequestNow } from '@/lib/datetime/request-now'
 
 export async function generateMetadata({ params }: { params: Promise<{ detachment_id: string }> }) {
@@ -211,12 +211,15 @@ export default async function SingleDmcPage({
     urlByPath,
   })
 
+  // Sound-offs for the unfinished-duty count: read past the period, so a last-day night shift keeps its End.
+  const soundoffWindow = soundoffFetchWindow(start, end)
+
   // Compute preflight facts — parallelise the DB queries (incl. latest sign token)
   const [
     { count: violationCount },
     { count: manualEditCount },
     { count: beyondTwelveCount },
-    { data: rawSoundoffs },
+    soundoffs,
     { data: rawToken },
   ] = await Promise.all([
     sb
@@ -241,16 +244,15 @@ export default async function SingleDmcPage({
       .gte('work_date', start)
       .lte('work_date', end)
       .gt('hours_rendered', 12),
-    // Fetch guard_soundoffs for pairing — all rows in the period for this
-    // detachment so we can detect guards with an unclosed Start session.
-    sb
-      .from('guard_soundoffs')
-      .select('id, type, shift, hours_rendered, photo_url, latitude, longitude, submitted_at, updated_at, submitted_by, detachment_id, guard_id')
-      .eq('detachment_id', detachmentId)
-      .is('deleted_at', null)
-      .gte('submitted_at', phtDayBoundsUtc(start).gteUtc)
-      .lte('submitted_at', phtDayBoundsUtc(end).lteUtc)
-      .order('submitted_at', { ascending: true }),
+    // This detachment's guard_soundoffs, to find guards with an unfinished duty. Paged; throws on a failed read.
+    fetchAllRows<DmcAnchorRow>(() =>
+      sb
+        .from('guard_soundoffs')
+        .select('id, guard_id, type, submitted_at')
+        .eq('detachment_id', detachmentId)
+        .is('deleted_at', null)
+        .gte('submitted_at', soundoffWindow.fromTs)
+        .lte('submitted_at', soundoffWindow.toTs)),
     // Fetch the latest signing token row for this (client, period) — for the status indicator. Never selects `token`: the column is not readable by any session (#2938).
     sb
       .from('dmc_sign_tokens')
@@ -262,31 +264,11 @@ export default async function SingleDmcPage({
       .maybeSingle(),
   ])
 
-  // Count guards with an unclosed sound-off session within the period.
-  // Group rows by guard_id (ascending, already ordered), apply findOpenSession per guard.
-  const byGuard = new Map<string, SoundoffRowMin[]>()
-  for (const r of (rawSoundoffs ?? []) as Array<{ id: string; type: string; shift: string | null; hours_rendered: number | null; photo_url: string | null; latitude: number | null; longitude: number | null; submitted_at: string; updated_at: string | null; detachment_id: string | null; submitted_by: string; guard_id: string }>) {
-    const key = r.guard_id
-    if (!byGuard.has(key)) byGuard.set(key, [])
-    byGuard.get(key)!.push({
-      id: r.id,
-      type: r.type as 'start' | 'end' | 'day_off',
-      shift: r.shift,
-      hours_rendered: r.hours_rendered,
-      photo_url: r.photo_url,
-      latitude: r.latitude,
-      longitude: r.longitude,
-      submitted_at: r.submitted_at,
-      updated_at: r.updated_at,
-      detachment_id: r.detachment_id,
-      owner_id: r.guard_id,
-      submitted_by: r.submitted_by,
-    })
-  }
-  let openSoundoffCount = 0
-  for (const rows of byGuard.values()) {
-    if (findOpenSession(rows) !== null) openSoundoffCount++
-  }
+  // A duty's End, or the guard's next Start, may sit at another detachment: pair across all of them, as the DMC grids do.
+  const anchorRows = await loadSoundoffAnchorRows(soundoffs.map((r) => r.guard_id), soundoffWindow)
+  // A forgotten duty closed days later has its End past the window.
+  const lateEnds = await loadLateClosingEnds(anchorRows, start, end, getRequestNow())
+  const openSoundoffCount = countUnfinishedDuties(soundoffs, [...anchorRows, ...lateEnds], start, end)
 
   const preflight = computePreflight({
     periodClosed: periodStatus === 'closed',

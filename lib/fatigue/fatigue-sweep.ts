@@ -267,6 +267,7 @@ export async function runFatigueDigestSweep(): Promise<DigestSweepResult> {
     sendSupervisorDigest: async (detachmentId, { title, body }) => {
       await run.send((g) => notifySupervisors({
         allFailed: 'queue',
+        inboxVia: 'daily-summary',
         type: 'guard.fatigue_digest',
         priority: 'medium',
         detachmentId,

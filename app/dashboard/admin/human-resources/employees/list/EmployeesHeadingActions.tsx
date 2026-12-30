@@ -39,3 +39,12 @@ export function EmployeeDashboardLink() {
     </Button>
   )
 }
+
+export function EmployeeNoLoginLink() {
+  return (
+    <Button asChild variant="outline" className={TAP_MD}>
+      {/* tap-ok: the Button around it is the 44 px tap target and the link fills it */}
+      <Link href="/dashboard/admin/human-resources/employees/no-login">No login</Link>
+    </Button>
+  )
+}

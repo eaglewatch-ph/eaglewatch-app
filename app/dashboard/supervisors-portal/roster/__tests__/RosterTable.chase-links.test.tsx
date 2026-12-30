@@ -12,7 +12,6 @@ vi.mock('../RosterSections', () => ({
 }))
 vi.mock('../ManpowerSummaryStrip', () => ({ default: () => null }))
 vi.mock('../RosterRealtime', () => ({ default: () => null }))
-vi.mock('../DetachmentBubblePicker', () => ({ default: () => null }))
 vi.mock('@/app/dashboard/admin/deployment/guard-movement/forms/RequestBackToDutyForm', () => ({ default: () => null }))
 vi.mock('@/components/ui/BackToTop', () => ({ BackToTop: () => null }))
 vi.mock('@/components/admin/queue-page/GuardThumbnail', () => ({ default: () => null }))

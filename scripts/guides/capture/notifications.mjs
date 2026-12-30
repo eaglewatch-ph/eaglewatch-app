@@ -11,7 +11,7 @@ import { GUIDE_SUPERVISOR } from '../guide-world.mjs'
 export async function capture(h) {
   const page = await h.newPage(h.browser, GUIDE_SUPERVISOR.email, h.PHONE)
   await h.go(page, '/dashboard/supervisors-portal/notifications')
-  const title = page.getByRole('heading', { name: 'Notifications', level: 1 })
+  const title = page.getByRole('heading', { name: 'Inbox', level: 1 })
   await title.waitFor()
   // The count line is what the bell and badge agree with: wait for the real text.
   await page.getByText(/\d+ unread · \d+ total/).waitFor()

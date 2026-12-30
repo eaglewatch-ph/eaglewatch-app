@@ -27,6 +27,7 @@ import { loadPayrollPickerOptions } from '@/lib/seven-day/payroll-options'
 import { FILED_STATUSES, legacyKeyFor } from '@/components/seven-day/helpers'
 import { WIDE_PAGE } from '@/lib/ui/page-width'
 import { TAP_MD } from '@/lib/ui/tap-target'
+import { getRequestLayout } from '@/lib/ui/request-layout'
 import { cn } from '@/lib/utils'
 import { defaultPeriod, loadNonComplianceData } from './noncompliance-loader'
 
@@ -59,7 +60,7 @@ export async function SevenDayTab({ clientKind, searchParams }: { clientKind: Se
   const head = ownSa ? getHeadClientIdsOrNull() : Promise.resolve<string[] | null>([])
   const filters = { clientKind, detachmentId: params.detachment || undefined, saId: params.sa || undefined, search: params.q }
 
-  const [nc, open, page, linked, payrollOptions, switchRead, ownSites, chosenSites, headClientIds] = await Promise.all([
+  const [nc, open, page, linked, payrollOptions, switchRead, ownSites, chosenSites, headClientIds, layout] = await Promise.all([
     head.then((ids) => loadNonComplianceData({
       supabase, userId: user.id, isAdmin: isAdminRole(roles), isSA,
       headClientIds: ids ?? [],
@@ -76,6 +77,7 @@ export async function SevenDayTab({ clientKind, searchParams }: { clientKind: Se
     ownSa ? loadViewerSites() : Promise.resolve(null),
     params.sa ? loadSaSites(params.sa) : Promise.resolve(null),
     head,
+    getRequestLayout(),
   ])
 
   // Every write function refuses while the switch is off, so the write buttons are hidden then; an unreadable switch fails closed the same way.
@@ -99,6 +101,8 @@ export async function SevenDayTab({ clientKind, searchParams }: { clientKind: Se
   const fileSites = ownSites ? ('error' in ownSites ? [] : ownSites.data) : null
   const saSites = chosenSites ? ('error' in chosenSites ? [] : chosenSites.data) : null
 
+  const payroll = { batches: 'error' in payrollOptions ? [] : payrollOptions.data, loadError: 'error' in payrollOptions ? payrollOptions.error : null }
+
   const TabBar = clientKind === 'mcdonalds' ? McDonaldsTabBar : PlanetSportsTabBar
   return (
     <div>
@@ -106,15 +110,17 @@ export async function SevenDayTab({ clientKind, searchParams }: { clientKind: Se
       <div className={cn(WIDE_PAGE, 'py-6 space-y-4')}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <PageHeading title="7th-Day Duty" caption="Every 7th straight duty day needs a reason from the SA and a decision from management." />
-          <div className="flex flex-wrap items-center gap-3">
+          {/* Below md these are in the queue's "Action ···" menu. */}
+          <div className="hidden flex-wrap items-center gap-3 md:flex">
             {rights.canDecide && <Link href="/dashboard/reports/securityassistant/seven-day-approvals" className={`${TAP_MD} inline-flex items-center text-sm text-link hover:underline`}>All waiting for approval</Link>}
             <Button asChild variant="outline" className={TAP_MD}><Link href={`/dashboard/reports/securityassistant/${clientKind}/seven-day-duty/summary`}>Monthly summary</Link></Button>
-            <PayrollListButton clientKind={clientKind} batches={'error' in payrollOptions ? [] : payrollOptions.data} loadError={'error' in payrollOptions ? payrollOptions.error : null} />
+            <PayrollListButton clientKind={clientKind} {...payroll} />
           </div>
         </div>
         <SevenDaySwitchAlerts unread={switchUnread} on={switchOn} />
         <SevenDayQueue
           clientKind={clientKind} today={today} viewerId={user.id} rights={rights}
+          initialLayout={layout} payroll={payroll}
           open={openData} openError={'error' in open ? open.error : sitesError}
           page={pageData} loadError={'error' in page ? page.error : null}
           fileSites={fileSites} ownList={ownSa && headClientIds !== null && (headClientIds.length === 0 || !!params.sa)}

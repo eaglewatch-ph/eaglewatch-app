@@ -40,6 +40,19 @@ describe('More sheet rows', () => {
   })
 })
 
+describe('More sheet headings', () => {
+  // Failure caught: a heading left over a group whose rows are all hidden.
+  it('shows no heading for an empty group', () => {
+    const headings = () => screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
+    const site = MORE_TABS.filter((t) => t.nav === 'site').map((t) => t.basePath)
+    render(<SupervisorsPortalMoreSheet open onOpenChange={() => {}} hiddenTabPaths={[]} />)
+    expect(headings()).toEqual(['Guards', 'Duty Hours', 'Site Records', 'Help'])
+    cleanup()
+    render(<SupervisorsPortalMoreSheet open onOpenChange={() => {}} hiddenTabPaths={site} />)
+    expect(headings()).toEqual(['Guards', 'Duty Hours', 'Help'])
+  })
+})
+
 describe('More sheet height', () => {
   it('bounds the sheet to the viewport and scrolls only the list, header and close outside it', () => {
     render(<SupervisorsPortalMoreSheet open onOpenChange={() => {}} hiddenTabPaths={[]} />)

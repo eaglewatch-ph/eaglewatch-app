@@ -62,17 +62,21 @@ function table(name: string) {
   const source = (): Row[] => (name === 'employees' ? db.employees : name === 'profiles' ? db.profiles : name === 'detachment_supervisors' ? db.roster : [])
   const filters: Array<(r: Row) => boolean> = []
   let max = Infinity
-  const rows = () => source().filter((r) => filters.every((f) => f(r))).slice(0, max)
+  // profiles reads return only the selected columns, as PostgREST does: a column the action forgets to select must read as missing
+  let cols: string[] | null = null
+  const pick = (r: Row): Row => (cols ? Object.fromEntries(cols.filter((c) => c in r).map((c) => [c, r[c]])) : r)
+  const rows = () => source().filter((r) => filters.every((f) => f(r))).slice(0, max).map(pick)
   const resolve = (): { data: unknown; error: { message: string } | null } => {
     if (name === 'profiles' && db.profileReadError) return { data: null, error: { message: db.profileReadError } }
     return { data: rows(), error: null }
   }
   const q: Record<string, unknown> = {
-    select: () => q,
+    select: (s?: string) => { if (name === 'profiles' && s) cols = s.split(',').map((c) => c.trim()); return q },
     update: (p: Row) => { db.writes.push({ table: name, patch: p }); return q },
     eq: (c: string, v: unknown) => { filters.push((r) => r[c] === v); return q },
     is: (c: string, v: null) => { filters.push((r) => (r[c] ?? null) === v); return q },
     ilike: (c: string, p: string) => { filters.push((r) => typeof r[c] === 'string' && likeToRegExp(p).test(r[c] as string)); return q },
+    in: (c: string, v: unknown[]) => { filters.push((r) => v.includes(r[c])); return q },
     contains: (c: string, v: unknown[]) => { filters.push((r) => v.every((x) => ((r[c] as unknown[]) ?? []).includes(x))); return q },
     limit: (n: number) => { max = n; return q },
     order: () => q,
@@ -95,15 +99,15 @@ import { linkEmployeeByGuardCode, previewLinkByGuardCode, type LinkConfirmation 
 const employee = (extra: Row = {}): Row => ({
   id: 'e1', user_id: null, linked_user_ids: [], full_name: 'Test Guard', employee_type: 'guard', status: 'active',
   position: 'Security Guard', employment_type: 'field_employee', guard_code: 'GC-001',
-  first_name: 'Test', middle_name: null, last_name: 'Guard', suffix: null, ...extra,
+  first_name: 'Test', middle_name: null, last_name: 'Guard', suffix: null, links_version: 3, start_date: '2024-09-14', ...extra,
 })
 const profile = (extra: Row = {}): Row => ({
   id: 'u1', first_name: 'Tess', middle_name: null, last_name: 'Guardian', suffix: null, contact_number: null,
   email: 'tess+synthetic@example.com', roles: ['guard'], status: 'pending', ...extra,
 })
 const confirmed = (extra: Partial<LinkConfirmation> = {}): LinkConfirmation => ({
-  slot: 'primary', newRoles: ['guard'], removedRoles: [], movedFromIds: [], sets: {}, ...extra,
-})
+  slot: 'primary', newRoles: ['guard'], removedRoles: [], movedFromIds: [], sets: {}, linksVersion: 3, ...extra,
+} as LinkConfirmation)
 // The offer the dialog showed: the number on file and the number the account typed (the profile's, '0900 002 0002'); replace = box ticked.
 const offer = (onFile: string, replace = true) => ({ onFile, typed: '0900 002 0002', replace })
 const CONFIRM_AGAIN = { error: 'What this link does changed — close and confirm again.' }
@@ -521,5 +525,99 @@ describe('replacing the contact number on link', () => {
     db.rpc.mockResolvedValue({ data: { status: 'changed', detail: 'profile_contact_number' }, error: null })
     expect(await linkEmployeeByGuardCode('u1', 'GC-001', 'e1', confirmed({ contactOffer: offer('09000010001') })))
       .toEqual({ error: "The contact number this account typed changed — close and confirm again." })
+  })
+})
+
+describe('the confirmation is bound to the logins it showed', () => {
+  // Failure caught: a login is added or removed after the admin read the pop-up, and the link goes ahead on the old picture.
+  it('refuses when links_version moved, or the confirmation carries none', async () => {
+    db.employees = [employee({ links_version: 4 })]
+    expect(await linkEmployeeByGuardCode('u1', 'GC-001', 'e1', confirmed())).toEqual(CONFIRM_AGAIN)
+    const without = { ...confirmed(), linksVersion: undefined } as unknown as LinkConfirmation
+    expect(await linkEmployeeByGuardCode('u1', 'GC-001', 'e1', without)).toEqual(CONFIRM_AGAIN)
+    expect(db.rpc).not.toHaveBeenCalled()
+  })
+
+  // Failure caught (R1-B1): an e-mail or login edit lands after the app's check; without the seen version in p_expect the locked database
+  // step cannot refuse the stale confirmation.
+  it('hands the version the admin saw to the database step, and none without a confirmation', async () => {
+    await linkEmployeeByGuardCode('u1', 'GC-001', 'e1', confirmed())
+    expect(rpcArgs().p_expect).toMatchObject({ links_version: 3 })
+    await linkEmployeeByGuardCode('u1', 'GC-001')
+    expect(rpcArgs().p_expect).not.toHaveProperty('links_version')
+  })
+})
+
+describe('previewLinkByGuardCode details', () => {
+  // Failure caught: the record's contact number reaching the browser of an admin who may not edit it.
+  it('gives an admin without HR edit rights the contact verdict and no number', async () => {
+    db.hrEdit = false
+    db.empContact = '0900 001 0001'
+    db.profiles = [profile({ contact_number: '0900 002 0002' })]
+    const res = await previewLinkByGuardCode('u1', 'GC-001')
+    expect(res).toMatchObject({ ok: true, data: { contactUpdate: null, linksVersion: 3, details: { contact: 'differs' } } })
+    expect(JSON.stringify(res)).not.toContain('0900 001 0001')
+  })
+
+  // Failure caught: a match by name alone, confirmed against "not on record", although the account has the name the suggestion was made from.
+  it('compares the name on the account only when the sign-up typed none', async () => {
+    db.profiles = [profile({ first_name: null, last_name: null, full_name: 'Test Guard' })]
+    expect(await previewLinkByGuardCode('u1', 'GC-001')).toMatchObject({ ok: true, data: { selfReportedName: null, accountName: 'Test Guard', details: { name: 'same' } } })
+    db.profiles = [profile({ first_name: 'Tess', last_name: null, full_name: 'Test Guard' })]
+    const typed = await previewLinkByGuardCode('u1', 'GC-001')
+    expect(typed).toMatchObject({ ok: true, data: { selfReportedName: 'Tess', details: { name: 'differs' } } })
+    expect(typed).not.toHaveProperty('data.accountName')
+  })
+
+  // Failure caught: another employee's logins shown, a deleted login silently dropped, or a failed read shown as "no logins".
+  it('lists the logins of the employee the link would use, counts missing ones, and says when the read failed', async () => {
+    db.employees = [employee({ user_id: 'u9', linked_user_ids: ['u9', 'gone'] })]
+    db.profiles = [profile(), profile({ id: 'u9', email: 'other+synthetic@example.com', status: 'active', last_seen_at: null })]
+    const res = await previewLinkByGuardCode('u1', 'GC-001')
+    expect(res).toMatchObject({ ok: true, data: { details: { logins: { rows: [{ id: 'u9', email: 'other+synthetic@example.com', accountStatus: 'active' }], missing: 1 } } } })
+  })
+})
+
+// "Link and next" links without the admin opening each person, so the server takes only the plain case.
+describe('queue mode ("Link and next")', () => {
+  const STAMP = '2026-11-01T00:00:00Z'
+  const waiting = (extra: Row = {}): Row => profile({ profile_form_submitted_at: STAMP, guard_code_input: ' gc-001 ', ...extra })
+  const queueLink = () => linkEmployeeByGuardCode('u1', 'GC-001', 'e1', undefined, (db.profiles[0].profile_form_submitted_at as string | null) ?? null, false, true)
+  const queuePreview = () => previewLinkByGuardCode('u1', 'GC-001', 'e1', false, true)
+
+  beforeEach(() => { db.profiles = [waiting()] })
+
+  it('links the plain case, comparing the claimed code trimmed and without case', async () => {
+    expect(await queueLink()).toMatchObject({ ok: true, data: { outcome: 'linked' } })
+    expect(db.rpc).toHaveBeenCalledTimes(1)
+  })
+
+  // Failure caught: a list read minutes ago moving a login off another employee, re-activating a switched-off account, linking a code
+  // the person did not claim, or picking one of two employees who share it, all without anyone looking.
+  it.each<[string, () => void, string]>([
+    ['is no longer pending', () => { db.profiles = [waiting({ status: 'inactive' })] }, 'the account is no longer pending'],
+    ['is held by another employee', () => { db.employees = [employee(), employee({ id: 'e9', guard_code: 'GC-009', linked_user_ids: ['u1'] })] }, 'this login is already linked to another employee'],
+    ['claims a code two employees share', () => { db.employees = [employee(), employee({ id: 'e2', guard_code: 'gc-001' })] }, 'several employees share this guard code'],
+    ['signed up with another code', () => { db.profiles = [waiting({ guard_code_input: 'GC-002' })] }, 'this is not the guard code they signed up with'],
+    ['never sent the form', () => { db.profiles = [waiting({ profile_form_submitted_at: null })] }, 'they have not sent in the sign-up form'],
+  ])('refuses an account that %s, in the preview and the link, and writes nothing', async (_name, arrange, reason) => {
+    arrange()
+    const refusal = { error: `This person needs an individual look: ${reason}. Skip them and link them from the list.` }
+    expect(await queuePreview()).toEqual(refusal)
+    expect(await queueLink()).toEqual(refusal)
+    expect(db.rpc).not.toHaveBeenCalled()
+    expect(db.writes).toEqual([])
+    // the single link behaves as before for the same account
+    const single = await previewLinkByGuardCode('u1', 'GC-001', 'e1')
+    expect(single).toMatchObject({ ok: true })
+  })
+
+  // Failure caught: the re-read after a lost response refusing a link that did land, because the account is active by then.
+  it('answers "already linked" for an account already on this employee', async () => {
+    db.profiles = [waiting({ status: 'active' })]
+    db.employees = [employee({ user_id: 'u1' })]
+    expect(await queuePreview()).toMatchObject({ ok: true, data: { outcome: { kind: 'already_linked' } } })
+    expect(await queueLink()).toMatchObject({ ok: true, data: { outcome: 'already_linked' } })
+    expect(db.rpc).not.toHaveBeenCalled()
   })
 })

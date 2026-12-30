@@ -220,6 +220,17 @@ describe('approveProposal — only the revision on screen', () => {
   })
 })
 
+describe('approveProposal — a post changed after the request was made', () => {
+  // Catches: telling the filer to refresh and send again, which is refused again because the request still holds the post's old version.
+  it('says how the filer can send a request that will be accepted', async () => {
+    mocks.items = [createItem({})]
+    mocks.rpc.mockResolvedValue({ data: null, error: { code: 'EWT01', message: 'raw' } })
+    const res = await approveProposal('p1', { enableDar: false, ...SEEN })
+    expect(res).toMatchObject({ ok: false, error: expect.stringMatching(/withdraw.*Revert or Undo.*again/) })
+    expect(res).not.toMatchObject({ error: expect.stringMatching(/refresh and resubmit/) })
+  })
+})
+
 describe('applyProposalChanges', () => {
   const apply = (overrides: { enableDar?: boolean } = {}) => applyProposalChanges({
     detachmentId: 'site', proposalId: null, expectedUpdatedAt: null, items: [], idofEntryId: null, enableDar: false, ...overrides,

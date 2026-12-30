@@ -19,6 +19,12 @@ import { INSPECTION_DETAIL_BASE, INSPECTION_LIST_PATH } from '@/lib/soundoff/sou
 /** Exact URL patterns whose label differs from what the folder name gives. */
 export const PATH_LABELS: Record<string, string> = {
   '/dashboard/admin': 'Admin',
+  // Supervisors portal pages are called what their tab is called (components/nav/portal-nav-config.tsx).
+  '/dashboard/supervisors-portal/dmc': 'Manhour Chart (DMC)',
+  '/dashboard/supervisors-portal/notifications': 'Inbox',
+  '/dashboard/supervisors-portal/ddo': 'Duty Detail Order',
+  '/dashboard/supervisors-portal/daily-reports': 'Daily Reports (DAR)',
+  '/dashboard/supervisors-portal/critical-incidents': 'My Critical Incidents',
   '/dashboard/admin/manhour': 'Manhour',
   '/dashboard/admin/address-flags': 'Profile flags',
   '/dashboard/admin/training': 'Training',
@@ -65,6 +71,7 @@ export const STEP_HREF_OVERRIDES: Readonly<Record<string, string>> = {
 export const SEGMENT_LABELS: Record<string, string> = {
   securityassistant: 'Security Assistant',
   'supervisors-portal': 'Supervisors Portal',
+  'critical-incidents': 'Critical Incidents',
   'human-resources': 'Human Resources',
   'non-conforming-tags': 'Non-Conforming Tags',
   'sa-payroll': 'SA Payroll',

@@ -22,35 +22,34 @@ export const TL_SECTIONS: GuideSection[] = [
           Lahat ng kailangan mo ay nasa ilalim ng dark-blue na{' '}
           <strong>SUPERVISORS PORTAL</strong> header. Sa phone, nasa{' '}
           <strong>bottom bar</strong> ang limang pinakagamit — Dashboard,
-          Roster, Daily Reports, Notifications — at ang iba pa ay isang tap
-          lang sa loob ng <strong>More</strong>: Movements, Inspections, DMC,
-          Manhour Deviation, Manhour Audits, Training, DDO, at itong Guide. Sa
-          desktop, lahat ng tabs ay nasa isang strip sa taas. Ang mga pulang
+          Roster, Daily Reports, Inbox — at ang iba pa ay isang tap
+          lang sa loob ng <strong>More</strong>, nakalista sa ilalim ng Guards,
+          Duty Hours, Site Records at Help. Sa desktop, naka-grupo ang tabs sa taas: pindutin
+          ang <strong>Guards</strong>, <strong>Duty Hours</strong> o{' '}
+          <strong>Site Records</strong> para makita ang tabs ng grupo. Ang mga pulang
           bilog na may numero = may naghihintay sa&rsquo;yo (unread
           notifications, pending requests).
         </p>
         <Fig src="nav-home-bottom.png" narrow
           alt="Portal home sa phone na may bottom bar"
-          caption="Ang bottom bar sa phone: Dashboard, Roster, Daily Reports, Notifications, at More." />
+          caption="Ang bottom bar sa phone: Dashboard, Roster, Daily Reports, Inbox, at More." />
         <Fig src="nav-more-sheet.png" narrow
           alt="Bukas na More sheet sa phone"
           caption="Ang More sheet — dito nakatago ang ibang sections, isang tap lang." />
         <p>
           Ang <strong>bell</strong> sa kanang itaas ang bilang ng unread mo —
-          i-tap para pumunta sa Notifications. Sa ilalim ng header ang filter
-          row: pumili ng <strong>Detachment</strong> at diretso nang lilipat ang
-          portal — hindi na kailangang i-tap ang Apply. Isang paalala: kapag
-          pumili ka ng filter, babalik ka sa Dashboard ng bagong site na
-          &rsquo;yon. Kung nasa ibang tab ka, i-tap mo lang ulit — dala-dala na
-          ang napili mong site.
+          i-tap para pumunta sa Inbox mo. Kapag higit sa isa ang site mo,
+          nasa ilalim ng header ang filters: pumili ng <strong>Detachment</strong>{' '}
+          at magbabago agad ang page, sa tab kung nasaan ka. Dala-dala ang napili
+          mo sa ibang tabs.
         </p>
         <Fig src="nav-header.png" narrow
           alt="Ang header filter row na bukas ang detachment picker"
           caption="Ang detachment picker. Pagpili mo, diretso nang lilipat at dala-dala sa lahat ng tabs." />
         <ul className="list-inside list-disc space-y-1 pl-2">
           <li><strong>Isa lang ang site mo?</strong> Automatic nang naka-set lahat doon — pati ang Home cards, bukas agad sa site mo, at solo agad bubukas ang DAR.</li>
-          <li><strong>Maraming sites?</strong> Sa Roster at Movements may <strong>Filter by detachment</strong> na bubbles — i-tap on/off ang mga site, tapos <strong>Confirm</strong>. May <strong>Select all</strong> / <strong>Clear all</strong> din.</li>
-          <li><strong>Mga admin:</strong> pwedeng makita ang eksaktong view ng isang officer gamit ang <strong>VIEW AS OFFICER</strong> dropdown — ang maliit na &ldquo;(preview) view&rdquo; sa ilalim ng title ang tanging palatandaan na naka-preview ka.</li>
+          <li><strong>Maraming sites?</strong> Gumagana sa lahat ng tabs ang <strong>Detachment</strong> picker — i-tap ang pangalan para iyon lang ang makita, o i-check ang mga gusto mo, tapos <strong>Show … sites</strong>. <strong>All my sites</strong> para ibalik lahat.</li>
+          <li><strong>Mga admin:</strong> pwedeng makita ang eksaktong view ng isang supervisor: piliin siya sa <strong>Supervisor</strong>, tapos i-on ang <strong>See it as they do</strong> — ang maliit na &ldquo;(preview) view&rdquo; sa ilalim ng title ang tanging palatandaan na naka-preview ka.</li>
         </ul>
       </>
     ),
@@ -200,7 +199,7 @@ export const TL_SECTIONS: GuideSection[] = [
 
         <h3 className="mt-4 font-medium text-gray-900">Saan ito, at ano ang sinasabi ng card</h3>
         <p>
-          Nasa <strong>Daily Reports</strong> ito, isang asul na{' '}
+          Nasa <strong>Daily Reports (DAR)</strong> ito, isang asul na{' '}
           <strong>Post setup</strong> card sa ibabaw ng mga submission mo. Ang
           maliit na linya sa ilalim ng title ang status ng site mo, at sulit
           basahin bago mag-tap:
@@ -271,7 +270,7 @@ export const TL_SECTIONS: GuideSection[] = [
 
         <h3 className="mt-4 font-medium text-gray-900">Pagpuno ng isang row</h3>
         <ul className="list-inside list-disc space-y-1 pl-2">
-          <li><strong>Code</strong> at <strong>Name</strong> — ang maikling label at ang tawag sa post sa site. Kailangan pareho, at hindi pwedeng magkapareho ang code. Ginagamit pa rin ang code ng post na na-deactivate sa site na ito, kaya gumamit ng iba.</li>
+          <li><strong>Code</strong> at <strong>Name</strong> — ang maikling label at ang tawag sa post sa site. Kailangan pareho, at hindi pwedeng magkapareho ang code. Ginagamit pa rin ang code ng post na na-deactivate sa site na ito, kaya gumamit ng iba. Kung ang post na iyon mismo ang gustong ibalik, buksan ang &ldquo;Deactivated posts&rdquo; sa ilalim ng table at pindutin ang Reactivate.</li>
           <li><strong>Shift</strong> — <strong>DS</strong> (araw), <strong>NS</strong> (gabi), o <strong>BOTH</strong> kung may tao ang post buong maghapon at magdamag. Isang beses binibilang ang BOTH na post sa bawat shift.</li>
           <li><strong>Type</strong> — <strong>Permanent</strong> para sa nakatayong post; <strong>Temporary</strong> para sa pansamantala. Ang permanente lang ang sinusukat laban sa awtorisadong bilang.</li>
           <li><strong>Days</strong> — kung anong araw ng linggo umiiral ang post. Isang tap lang ang <strong>Daily</strong>, <strong>Weekdays</strong> at <strong>Weekends</strong>; kung hindi, i-tsek ang mga araw. Ang post na walang araw ay hindi lumalabas sa DAR, kaya kailangan ng kahit isa.</li>
@@ -589,6 +588,21 @@ export const TL_SECTIONS: GuideSection[] = [
           <strong>DMC signed</strong> o <strong>DMC not signed</strong> sa tabi
           ng pangalan ng site kapag may DMC na para sa period.
         </p>
+        <p>
+          Ang <strong>Confirm N clean</strong> sa ilalim ng pangalan ng site ay
+          sabay-sabay na nagko-confirm ng mga entry na hindi na kailangang
+          silipin; ganoon din para sa isang araw ang maliit na check na may
+          numero sa hanay ng pangalan ng site. Ang &ldquo;clean&rdquo; ay
+          lumipas nang araw na walang flag, walang extension, may bilang na
+          oras, walang oras sa duty sa DAR na hindi nabilang, at walang
+          pagkakaiba ang DAR at sound-off. Hindi &ldquo;clean&rdquo; ang entry
+          na itinama o idinagdag nang mano-mano. Tatanungin ka muna. Ang iba ay
+          mananatiling unconfirmed para buksan mo isa-isa, at hindi kasama ang
+          sarili mong record. Kapag ang petsang nakikita ay eksaktong isang
+          payroll period ng site, bubuksan ng <strong>Print draft DMC</strong>{' '}
+          ang preview na may watermark. Hindi ito ang pirmadong DMC: walang
+          nase-save, nanu-number o napipirmahan.
+        </p>
         <Fig src="dmc-pivot.png" narrow
           alt="Ang Day shift section ng DMC grid, na may ? button sa taas"
           caption="Ang DMC pivot, Day shift section. Ang ? button sa taas ng grid ang magbubukas ng paliwanag sa bawat kulay at marka." />
@@ -693,7 +707,7 @@ export const TL_SECTIONS: GuideSection[] = [
     body: (
       <>
         <p>
-          Nakalista sa DDO tab ang mga generated na Duty Detail Order ng mga
+          Nakalista sa Duty Detail Order tab ang mga generated na Duty Detail Order ng mga
           site mo. Ang <strong>View</strong> ang printable na dokumento (kusang
           mag-aalok mag-Print); ang <strong>PDF</strong> ang download; ang{' '}
           <strong>Copy</strong> ang DDO number. Ang mga status pill:{' '}
@@ -808,11 +822,11 @@ export const TL_SECTIONS: GuideSection[] = [
   // ── 10 ────────────────────────────────────────────────────────────
   {
     id: 'notifications-training',
-    label: 'Notifications at Training',
+    label: 'Inbox at Training',
     body: (
       <>
         <p>
-          Ang <strong>Notifications</strong> ang inbox mo, pinakabago sa taas.
+          Nasa <strong>Inbox</strong> ang mga notification mo, pinakabago sa taas.
           Ang kulay ng kaliwang border ang priority — pula kritikal, amber
           mataas — at ang asul na tuldok ang unread.{' '}
           <strong>Ang pag-tap sa row ay magbubukas ng mismong screen na

@@ -6,7 +6,7 @@ vi.mock('@/lib/dtr-scope', () => ({ periodLockState }))
 import {
   anchorAt, anyAnchoredOn, resolveAnchor, editLockCells, cellsTouchedByDelete, lockStateForCells,
   lockStateForOperation, loadGuardStartEndRows, loadDtrCellCells, editCellsToLock, deleteCellsToLock, loadDayOffCells,
-  type StartEndRow,
+  backfillEndStamp, type StartEndRow,
 } from '../edit-lock'
 
 // PHT = UTC+8. 06:00 PHT on 2026-09-10 is 2026-09-09T22:00Z (the UTC date is the day BEFORE).
@@ -607,5 +607,38 @@ describe('loadDayOffCells (R1-B2)', () => {
   it('null when the read fails (fail closed)', async () => {
     const { client } = clientReturning({ data: null, error: { message: 'x' } })
     expect(await loadDayOffCells(client as never, 'g1', ['2026-09-10'])).toBeNull()
+  })
+})
+
+// Staff file a missing End from the DMC grid: the time picked must close the Start of that date.
+describe('backfillEndStamp', () => {
+  const NOON = '2026-09-10T12:00:00+08:00'
+  const NIGHT = row('s1', 'start', '2026-09-10T11:00:00.000Z') // 19:00 PHT 09-10
+  const stamp = (rows: StartEndRow[], hours = 12) => backfillEndStamp(rows, '2026-09-10', hours)
+
+  it('keeps noon for a day Start (noon already closes it)', () => {
+    expect(stamp([row('s1', 'start', '2026-09-09T23:00:00.000Z')])).toBe(NOON) // 07:00 PHT 09-10
+  })
+
+  it('lands at Start + hours for a night Start, so the duty closes and the worked hours stay true', () => {
+    expect(stamp([NIGHT])).toBe('2026-09-10T23:00:00.000000Z')
+  })
+
+  it('stays before a later Start, so the End closes the night Start and not the next one', () => {
+    const next = row('s2', 'start', '2026-09-10T22:00:00.000Z') // 06:00 PHT 09-11
+    expect(stamp([NIGHT, next])).toBe('2026-09-10T21:59:59.000000Z')
+  })
+
+  it('keeps noon when the night Start is already closed (no second End moved onto it)', () => {
+    expect(stamp([NIGHT, row('e1', 'end', '2026-09-10T23:00:00.000Z')])).toBe(NOON)
+  })
+
+  it('lands after the Start with 0 hours (a tied End would not close it)', () => {
+    expect(stamp([NIGHT], 0)).toBe('2026-09-10T11:01:00.000000Z')
+  })
+
+  // Noon + hours would be a believable clock time and could mark an ordinary staff-filed day shift as an extension.
+  it('closes a Start stamped at exactly noon (no recorded time) a minute later, never at noon + hours', () => {
+    expect(stamp([row('s1', 'start', NOON)], 8)).toBe('2026-09-10T04:01:00.000000Z') // 12:01 PHT
   })
 })

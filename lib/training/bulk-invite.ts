@@ -55,6 +55,15 @@ export type BulkInviteCounts = Record<BulkInviteCohort, number>
  *  The event skips straight to that one fetch. */
 export const OPEN_BULK_INVITE_EVENT = 'training:open-bulk-invite'
 
+/** The invite's database function (link_profile_via_training_invite) links a guard at once, and leaves a
+ *  supervisor or SA record for an admin: the login exists, but it waits in Manage Users. */
+export function needsAdminLink(employeeType: string | null | undefined): boolean {
+  return employeeType === 'sa' || employeeType === 'supervisor'
+}
+
+/** Said next to such a person before anything is sent. */
+export const ADMIN_LINK_NOTE = 'Link in Manage Users after they sign up'
+
 export interface BulkCandidate {
   employeeId: string
   fullName: string
@@ -68,6 +77,8 @@ export interface BulkCandidate {
   positions: string[]
   /** names of the non-default curricula targeting them; empty for default-only */
   trackNames: string[]
+  /** supervisor / SA: an admin still has to link the login after sign-up */
+  adminLink: boolean
 }
 
 export interface BulkSelection {
@@ -82,6 +93,12 @@ export interface BulkPlan {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
+/** Why this address cannot be invited, or null when it can. */
+export function inviteEmailProblem(email: string): 'invalid_email' | 'placeholder_email' | null {
+  if (isPlaceholderEmail(email)) return 'placeholder_email'
+  return EMAIL_RE.test(email) ? null : 'invalid_email'
+}
+
 export function planBulkInvite(
   candidates: BulkCandidate[],
   selections: Record<string, BulkSelection>,
@@ -92,9 +109,9 @@ export function planBulkInvite(
     const sel = selections[c.employeeId]
     if (!sel?.selected) continue
     const email = (sel.emailOverride ?? c.email ?? '').trim()
-    if (isPlaceholderEmail(email)) invalid.push({ employeeId: c.employeeId, reason: 'placeholder_email' })
-    else if (EMAIL_RE.test(email)) valid.push({ employeeId: c.employeeId, email })
-    else invalid.push({ employeeId: c.employeeId, reason: 'invalid_email' })
+    const reason = inviteEmailProblem(email)
+    if (reason) invalid.push({ employeeId: c.employeeId, reason })
+    else valid.push({ employeeId: c.employeeId, email })
   }
   return { valid, invalid }
 }

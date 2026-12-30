@@ -64,6 +64,53 @@ interface Props {
 
 const MAX_VISIBLE = 200
 
+// Placement of the open panel. `EDGE_GAP` is kept clear of whatever would cut it off; with less than
+// `USEFUL_BELOW` under the trigger (EmployeeCombo's figure) it may open upward; `MIN_PANEL` is the search
+// box plus two rows, the shortest it gets where the rest can be scrolled to.
+const EDGE_GAP = 8
+const USEFUL_BELOW = 240
+const MIN_PANEL = 160
+
+/** `openedUp`, on a re-measure of an open panel, is the side it is on. */
+function placePanel(trigger: HTMLElement, openedUp?: boolean) {
+  const r = trigger.getBoundingClientRect()
+  // An on-screen keyboard can shrink only the visual viewport; its offset is in the same terms as the rect. Pinch
+  // zoom shrinks it too and would make the list tiny, so the layout viewport then.
+  const view = window.visualViewport
+  const visual = view && view.scale <= 1 ? view : null
+  let top = visual ? visual.offsetTop : 0
+  let bottom = visual ? visual.offsetTop + visual.height : window.innerHeight
+  // Can what runs past the bottom limit be scrolled to? The nearest ancestor that scrolls, clips or is
+  // fixed decides; with none of those the page itself scrolls.
+  let reachable: boolean | undefined
+  // The panel is not portalled, so a scrolling or clipping ancestor (filter sheet, dialog) limits it too.
+  for (let el = trigger.parentElement; el && el !== document.body; el = el.parentElement) {
+    const { overflowY, position } = getComputedStyle(el)
+    if (overflowY && overflowY !== 'visible') {
+      const box = el.getBoundingClientRect()
+      top = Math.max(top, box.top)
+      bottom = Math.min(bottom, box.bottom)
+      reachable ??= overflowY === 'auto' || overflowY === 'scroll'
+    }
+    if (position === 'fixed') {
+      reachable ??= false
+      break // nothing outside a fixed box clips it
+    }
+  }
+  const below = bottom - r.bottom - EDGE_GAP
+  const above = r.top - top - EDGE_GAP
+  // Nothing past the top of a box can be scrolled to, so upward never exceeds the room there.
+  let up = below < USEFUL_BELOW && above > below && (above >= MIN_PANEL || reachable === false)
+  if (openedUp !== undefined) {
+    // Stays on its side, or it would jump across the search box being typed in; moves only off an unusable side:
+    // to a usable other one or, in a box nothing scrolls, to where it would open now.
+    const [side, other] = openedUp ? [above, below] : [below, above]
+    if (side >= MIN_PANEL || (other < MIN_PANEL && reachable !== false)) up = openedUp
+  }
+  const room = up ? above : reachable === false ? below : Math.max(MIN_PANEL, below)
+  return { up, maxHeight: Math.max(0, room) }
+}
+
 export default function SearchableSelect({
   value,
   onChange,
@@ -80,6 +127,7 @@ export default function SearchableSelect({
   createNoun,
 }: Props) {
   const [open, setOpen] = useState(false)
+  const [place, setPlace] = useState<{ up: boolean; maxHeight: number }>()
   const [query, setQuery] = useState('')
   // Keyboard-navigation highlight, mirroring DetachmentPicker/EmployeePicker.
   const [activeIdx, setActiveIdx] = useState(0)
@@ -98,8 +146,22 @@ export default function SearchableSelect({
     function onDocClick(e: MouseEvent) {
       if (!wrapRef.current?.contains(e.target as Node)) setOpen(false)
     }
+    const view = window.visualViewport
+    function onResize() {
+      const trigger = triggerRef.current
+      // With a visual viewport the keyboard may fire either resize, so the side holds for both.
+      if (trigger) setPlace((now) => placePanel(trigger, view ? now?.up : undefined))
+    }
     document.addEventListener('mousedown', onDocClick)
-    return () => document.removeEventListener('mousedown', onDocClick)
+    window.addEventListener('resize', onResize)
+    view?.addEventListener('resize', onResize)
+    view?.addEventListener('scroll', onResize)
+    return () => {
+      document.removeEventListener('mousedown', onDocClick)
+      window.removeEventListener('resize', onResize)
+      view?.removeEventListener('resize', onResize)
+      view?.removeEventListener('scroll', onResize)
+    }
   }, [open])
 
   const q = query.trim().toLowerCase()
@@ -121,6 +183,8 @@ export default function SearchableSelect({
   }, [activeIdx, open, baseId])
 
   function openMenu() {
+    // Measured before the panel renders, so it never shows (or takes focus) in the wrong place.
+    if (triggerRef.current) setPlace(placePanel(triggerRef.current))
     setOpen(true)
     setQuery('')
     setActiveIdx(0)
@@ -213,8 +277,11 @@ export default function SearchableSelect({
       </button>
 
       {open && (
-        <div className="absolute left-0 right-0 z-30 mt-1 bg-white border border-gray-200 rounded-lg shadow-lg overflow-hidden">
-          <div className="p-2 border-b border-gray-100">
+        <div
+          style={{ maxHeight: place?.maxHeight }}
+          className={`absolute left-0 right-0 z-30 flex flex-col ${place?.up ? 'bottom-full mb-1' : 'mt-1'} bg-white border border-gray-200 rounded-lg shadow-lg overflow-hidden`}
+        >
+          <div className="shrink-0 p-2 border-b border-gray-100">
             <input
               autoFocus
               role="combobox"
@@ -230,7 +297,7 @@ export default function SearchableSelect({
               className={`w-full text-base md:text-sm border border-gray-200 rounded-md px-2 py-1.5 text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-400 ${TAP_MD}`}
             />
           </div>
-          <div role="listbox" id={listboxId} aria-label={ariaLabel} className="max-h-72 overflow-y-auto">
+          <div role="listbox" id={listboxId} aria-label={ariaLabel} className="max-h-72 min-h-0 overflow-y-auto">
             {value && (
               <button
                 type="button"

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
 import SearchableSelect from '@/components/SearchableSelect'
 
 afterEach(cleanup)
@@ -124,5 +124,124 @@ describe('SearchableSelect form wiring + opt-in Add row', () => {
     expect(document.activeElement).toBe(trigger)
     fireEvent.keyDown(open(), { key: 'Escape' })
     expect(document.activeElement).toBe(trigger)
+  })
+})
+
+// The panel is not portalled: what runs past the screen, or past a scrolling ancestor's box, can't be reached (#633).
+describe('SearchableSelect panel placement', () => {
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+  const box = (top: number, bottom: number) => ({ top, bottom }) as DOMRect
+
+  /** A screen `screenHeight` tall, the trigger at `triggerTop` (40px high) and, optionally, a box around it. */
+  function openAt(
+    screenHeight: number,
+    triggerTop: number,
+    around?: { style: React.CSSProperties; rect?: [number, number] },
+  ) {
+    vi.stubGlobal('innerHeight', screenHeight)
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this.getAttribute('aria-haspopup') === 'listbox') return box(triggerTop, triggerTop + 40)
+      if (around?.rect && this.getAttribute('data-testid') === 'around') return box(...around.rect)
+      return box(0, 0)
+    })
+    const select = <SearchableSelect value="" onChange={() => {}} options={opts} ariaLabel="Fruit" />
+    render(around ? <div data-testid="around" style={around.style}>{select}</div> : select)
+    open()
+  }
+  const scrollBox = (top: number, bottom: number) => ({ style: { overflowY: 'auto' as const }, rect: [top, bottom] as [number, number] })
+  const fixedBox = { style: { position: 'fixed' as const } }
+  const panel = () => screen.getByRole('listbox').parentElement as HTMLElement
+  const opensUp = () => panel().classList.contains('bottom-full')
+
+  it('opens upward when there is little room below and more above, and re-measures on resize', () => {
+    openAt(667, 500)
+    expect(opensUp()).toBe(true)
+    expect(panel().style.maxHeight).toBe('492px')
+    vi.stubGlobal('innerHeight', 1200)
+    fireEvent(window, new Event('resize'))
+    expect(opensUp()).toBe(false)
+    expect(panel().style.maxHeight).toBe('652px')
+  })
+
+  it('stays below and limits the height when room is short on both sides', () => {
+    openAt(420, 180)
+    expect(opensUp()).toBe(false)
+    expect(panel().style.maxHeight).toBe('192px')
+  })
+
+  it('with plenty of room it opens below and the limit never bites', () => {
+    openAt(900, 100)
+    expect(opensUp()).toBe(false)
+    expect(parseInt(panel().style.maxHeight)).toBeGreaterThan(360) // search box + max-h-72 list
+    expect(screen.getByRole('listbox')).toHaveClass('max-h-72')
+  })
+
+  it('opens upward no further than the top of a scrolling ancestor', () => {
+    openAt(1000, 500, scrollBox(200, 560))
+    expect(opensUp()).toBe(true)
+    expect(panel().style.maxHeight).toBe('292px')
+  })
+
+  it('does not open upward into a scrolling ancestor with no room up there', () => {
+    openAt(560, 500, scrollBox(440, 560))
+    expect(opensUp()).toBe(false)
+  })
+
+  it('keeps a usable minimum height where the page can scroll to the rest', () => {
+    openAt(320, 130) // 142px below, 122px above
+    expect(panel().style.maxHeight).toBe('160px')
+  })
+
+  /** jsdom has no visual viewport: the part of the screen the on-screen keyboard leaves. */
+  function stubVisualViewport(height: number) {
+    const view = Object.assign(new EventTarget(), { height, offsetTop: 0, scale: 1 })
+    vi.stubGlobal('visualViewport', view)
+    return view
+  }
+
+  // The failures caught: the list runs on behind the keyboard (only the visual viewport shrinks), or jumps above the
+  // search box being typed in.
+  it('caps the list to what the keyboard leaves and keeps the side it opened on', async () => {
+    const view = stubVisualViewport(667)
+    openAt(667, 250)
+    expect(opensUp()).toBe(false)
+    expect(panel().style.maxHeight).toBe('369px')
+    view.height = 480 // 182px below, 242px above: a fresh opening would go up
+    await act(async () => { view.dispatchEvent(new Event('resize')) })
+    expect(opensUp()).toBe(false)
+    expect(panel().style.maxHeight).toBe('182px')
+  })
+
+  // The failure caught: every opening leaves its listeners behind on the viewport.
+  it('stops listening to the visual viewport when it closes', () => {
+    const view = stubVisualViewport(667)
+    const added = vi.spyOn(view, 'addEventListener')
+    const removed = vi.spyOn(view, 'removeEventListener')
+    openAt(667, 250)
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' })
+    expect(added.mock.calls.map(([type]) => type)).toEqual(['resize', 'scroll'])
+    expect(removed.mock.calls).toEqual(added.mock.calls)
+  })
+
+  // The failure caught: in a box nothing scrolls, the list holds a side with no room left and vanishes.
+  it('inside a fixed box, leaves a side with no room left for the larger one, even a short one', async () => {
+    const view = stubVisualViewport(667)
+    openAt(667, 148, fixedBox)
+    expect(opensUp()).toBe(false)
+    view.height = 196 // nothing below, 140px above
+    await act(async () => { view.dispatchEvent(new Event('resize')) })
+    expect(opensUp()).toBe(true)
+    expect(panel().style.maxHeight).toBe('140px')
+  })
+
+  it('inside a fixed box, which nothing scrolls, never runs past the room on the side it opens', () => {
+    openAt(320, 130, fixedBox)
+    expect(opensUp()).toBe(false)
+    expect(panel().style.maxHeight).toBe('142px')
+    cleanup()
+    openAt(320, 150, fixedBox) // more room above than below, both under the minimum
+    expect(opensUp()).toBe(true)
+    expect(panel().style.maxHeight).toBe('142px')
   })
 })

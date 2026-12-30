@@ -1,7 +1,7 @@
 // scripts/guides/world/dmc.mjs
 //
 // Guide-world section "dmc": the guards' own sound-offs, which the DMC pivot
-// (Supervisors Portal → DMC) and the Manhour Deviation page are built from.
+// (Supervisors Portal → Manhour Chart (DMC)) and the Manhour Deviation page are built from.
 //
 // WHAT IT SEEDS
 //   • Start / End of Duty sound-offs (and Day-off sound-offs) for every guard at

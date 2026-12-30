@@ -9,6 +9,8 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(),
 }))
 vi.mock('@/lib/dmc-add-guard', () => ({ removeAddedGuard: vi.fn() }))
+vi.mock('@/lib/dtr-actions', () => ({ confirmCleanDtrEntries: vi.fn() }))
+vi.mock('@/app/dashboard/supervisors-portal/dmc/actions', () => ({ previewSupervisorDmc: vi.fn() }))
 vi.mock('@/components/reports/AddGuardToDmcModal', () => ({
   default: ({ existingGuardIds }: { existingGuardIds: string[] }) => <div data-testid="add-guard" data-existing={existingGuardIds.join(',')} />,
 }))
@@ -280,6 +282,28 @@ describe('DtrPivotTable supervisors view: empty days and rostered guards', () =>
     renderIt(withRoster())
     fireEvent.click(screen.getByRole('button', { name: '+ Add Guard' }))
     expect(screen.getByTestId('add-guard').dataset.existing).toBe('a,b,c')
+  })
+})
+
+describe('DtrPivotTable supervisors view: confirm clean', () => {
+  const buttons = () => screen.queryAllByRole('button', { name: /Confirm \d+ clean/ }).map((b) => b.getAttribute('aria-label') ?? b.textContent)
+
+  // Failure: a search or filter shrinks what "Confirm N clean" says it covers, or its count takes in a flagged entry.
+  it('counts every clean entry of the site under a search, per site and per day', () => {
+    const [site] = viewProps().detachmentBlocks
+    const flagged = { ...guard('f', 'Guard F', 'DS', 'DS'), days: { [D1]: { ...cell('f-1', 'DS'), flagType: 'undertime' } } }
+    renderIt({ ...viewProps({ guards: [...site.guards, flagged] }), today: '2026-06-10', currentSearch: 'guard b' })
+    expect(labels()).not.toContain('Guard A')
+    expect(buttons()).toEqual(['Confirm 6 clean', 'Confirm 3 clean entries on Jun 1', 'Confirm 3 clean entries on Jun 2'])
+  })
+
+  // Failure: the buttons reach the McDonald's / Planet Sports pages, or are offered where every write would be refused.
+  it('offers nothing without the view, nor in a locked period', () => {
+    renderIt({ today: '2026-06-10' })
+    expect(buttons()).toEqual([])
+    cleanup()
+    renderIt({ ...viewProps(), today: '2026-06-10', periodLocked: true, isAdmin: false })
+    expect(buttons()).toEqual([])
   })
 })
 

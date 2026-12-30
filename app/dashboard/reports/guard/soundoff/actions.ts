@@ -21,9 +21,11 @@ import { withDeadlockRetry } from '@/lib/dar/db-error'
 import { userFacingDbError } from '@/lib/supabase/user-facing-error'
 import { ONE_DAY_OFF_MESSAGE, isOneDayOffViolation } from '@/lib/soundoff/day-off-rule'
 import { addDaysPHT, phtDateOf, phtDayBoundsUtc, isNoonPhtAnchor, formatPhtTimeIso } from '@/lib/datetime/pht'
+import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import {
   anyAnchoredOn, resolveAnchor, editCellsToLock, lockStateForOperation, loadGuardStartEndRows, anchorFromSnapshot, simulateRows,
+  backfillEndStamp, NEIGHBOURHOOD_DAYS, type StartEndRow,
 } from '@/lib/soundoff/edit-lock'
 import { classifyDivergence } from '@/lib/soundoff/prescribed'
 import { parseEndReportForm } from '@/lib/soundoff/end-report-form'
@@ -424,7 +426,7 @@ async function dayAlreadyEndedResult(guardId: string, today: string): Promise<Su
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data: ends, error: endsErr } = await (admin as any)
     .from('guard_soundoffs')
-    .select('id, submitted_at')
+    .select('id, submitted_at, filed_on_behalf')
     .eq('guard_id', guardId)
     .eq('type', 'end')
     .is('deleted_at', null)
@@ -432,13 +434,13 @@ async function dayAlreadyEndedResult(guardId: string, today: string): Promise<Su
     .lte('submitted_at', lteUtc)
     .order('submitted_at', { ascending: false })
     .limit(3)
-  const end = !endsErr && Array.isArray(ends) ? (ends[0] as { id: string; submitted_at: string } | undefined) : undefined
-  // a staff backfill is stamped at the noon PHT anchor, a time nobody recorded: never shown as a duty time
-  if (!end || isNoonPhtAnchor(end.submitted_at)) return fixed
+  const end = !endsErr && Array.isArray(ends) ? (ends[0] as { id: string; submitted_at: string; filed_on_behalf: boolean | null } | undefined) : undefined
+  // a staff-filed row (filed_on_behalf; older ones only by their noon PHT stamp) carries a time nobody recorded: never shown as a duty time
+  if (!end || end.filed_on_behalf || isNoonPhtAnchor(end.submitted_at)) return fixed
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data: start, error: startErr } = await (admin as any)
     .from('guard_soundoffs')
-    .select('id, submitted_at')
+    .select('id, submitted_at, filed_on_behalf')
     .eq('guard_id', guardId)
     .eq('type', 'start')
     .is('deleted_at', null)
@@ -446,7 +448,7 @@ async function dayAlreadyEndedResult(guardId: string, today: string): Promise<Su
     .order('submitted_at', { ascending: false })
     .limit(1)
     .maybeSingle()
-  if (startErr || !start || isNoonPhtAnchor(start.submitted_at as string) || phtDateOf(start.submitted_at as string) !== today) return fixed
+  if (startErr || !start || start.filed_on_behalf || isNoonPhtAnchor(start.submitted_at as string) || phtDateOf(start.submitted_at as string) !== today) return fixed
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data: between, error: betweenErr } = await (admin as any)
     .from('guard_soundoffs')
@@ -1679,14 +1681,35 @@ export async function createGuardSoundoffAsSA(input: {
   }
   // Stable PHT noon — same approach the rest of the codebase uses for
   // date-keyed timestamps that need to survive timezone math (see CLAUDE.md
-  // invariant #5).
-  const submittedAt = `${input.workDate}T12:00:00+08:00`
+  // invariant #5). Except an End for a shift that started at or after noon (a
+  // night shift): backfillEndStamp puts it after that Start so it closes it.
+  let submittedAt = `${input.workDate}T12:00:00+08:00`
+  if (input.type === 'end') {
+    const rows = await loadGuardStartEndRows(createAdminClient(), input.guardId, `${addDaysPHT(input.workDate, 1)}T12:00:00+08:00`)
+    // Fail CLOSED: an unreadable window must not fall back to noon.
+    if (!rows) return { error: SOUNDOFF_BUSY_RETRY }
+    // A forgotten Start may have been closed days later, past that window: also read the first rows after it (two, so a
+    // Start and an End at one instant are both seen), or a second End would be moved onto a closed Start.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { data: later, error: laterError } = await (createAdminClient() as any)
+      .from('guard_soundoffs')
+      .select('id, type, submitted_at, detachment_id')
+      .eq('guard_id', input.guardId)
+      .in('type', ['start', 'end'])
+      .is('deleted_at', null)
+      .gt('submitted_at', `${addDaysPHT(input.workDate, 1 + NEIGHBOURHOOD_DAYS)}T12:00:00+08:00`)
+      .order('submitted_at', { ascending: true })
+      .order('id', { ascending: true })
+      .limit(2)
+    if (laterError || !Array.isArray(later)) return { error: SOUNDOFF_BUSY_RETRY }
+    submittedAt = backfillEndStamp([...rows, ...(later as StartEndRow[])], input.workDate, input.hoursRendered as number)
+  }
 
   // Fail CLOSED: an unreadable lock is "try again", never "open". The same lock model
   // as an edit (lib/soundoff/edit-lock): the would-be row's anchor is resolved from the
   // guard's rows (an End anchors to the PHT date of the latest Start strictly before it
   // that no End closes — possibly another detachment's or in a closed period; a Start
-  // stamped at this same noon does not count), then its own cell, the
+  // stamped at this same instant does not count), then its own cell, the
   // anchored cell under the new row's, the anchoring Start's and every other anchored
   // row's detachment, and the existing DTR cell's are all judged. INSERT fires only
   // trg_upsert_dtr (the new row's own cell), never the ±2-day re-derive, so no
@@ -1731,6 +1754,11 @@ export async function createGuardSoundoffAsSA(input: {
     visibleDetachmentIds: allowed,
   })
   if (oneStore) return oneStore
+  // An End in the future (the noon stamp too) would leave the guard unable to Start or End until that time passes. Judged after
+  // the one-store check: the time comes from the guard's Start, which an SA may not learn when it is at another store.
+  if (input.type === 'end' && Date.parse(submittedAt) > Date.now()) {
+    return { error: `This End would be saved at ${formatPhtDateTime(submittedAt, 'medium')}, which is still in the future. Check the hours, or save it again after that time.` }
+  }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   // One request: a deadlock (40P01) rolls the insert back whole, so repeating it cannot double-file.

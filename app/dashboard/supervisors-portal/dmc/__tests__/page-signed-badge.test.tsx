@@ -26,12 +26,17 @@ const state = vi.hoisted(() => ({
   anchorRows: [] as Json[],
   /** The props the page handed the grid. */
   pivot: null as Json | null,
+  /** What the page asked darAmendableDates. */
+  amendArgs: null as Json | null,
   /** Runs before a paged read answers. */
   onRead: null as ((db: string, table: string) => Promise<void> | void) | null,
 }))
 
 vi.mock('@/lib/auth', () => ({ requireSupervisorOrAdminPage: async () => state.access }))
-vi.mock('@/lib/admin-rbac/access', () => ({ getAdminAccess: async () => null }))
+// No admin access rights (null); the pure checks stay real.
+vi.mock('@/lib/admin-rbac/access', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/admin-rbac/access')>(), getAdminAccess: async () => null,
+}))
 // Saturday 2026-12-05, noon in Manila.
 vi.mock('@/lib/datetime/request-now', () => ({
   getRequestTodayPHT: () => '2026-12-05',
@@ -53,7 +58,9 @@ vi.mock('@/components/reports/dmc/DtrPivotTable', async () => {
 })
 vi.mock('@/lib/dmc/guard-pool', () => ({ loadDmcGuardPool: async () => state.pool }))
 vi.mock('@/lib/dmc/dar-context', () => ({ loadDarContext: async () => ({ error: state.darError, ownedByDet: state.darOwned }) }))
-vi.mock('@/lib/dmc/load-soundoff-anchor-rows', () => ({
+vi.mock('@/lib/dmc/load-soundoff-anchor-rows', async (importOriginal) => ({
+  // The late-End reads stay real, over the clients below.
+  ...await importOriginal<typeof import('@/lib/dmc/load-soundoff-anchor-rows')>(),
   loadSoundoffAnchorRows: async (guardIds: string[]) => {
     if (guardIds.length && state.errors.includes('admin:guard_soundoffs')) throw new Error('boom')
     return state.anchorRows.filter((r) => guardIds.includes(r.guard_id))
@@ -66,7 +73,9 @@ vi.mock('@/lib/dmc/decorate-dar-blocks', () => ({
   },
   joinDarNotices: () => null,
 }))
-vi.mock('@/lib/dar-scope', () => ({ darAmendableDates: async () => ({ byDetachment: new Map(), error: null }) }))
+vi.mock('@/lib/dar-scope', () => ({
+  darAmendableDates: async (_client: unknown, args: Json) => { state.amendArgs = args; return { byDetachment: new Map(), error: null } },
+}))
 
 /** A query over the rows above. A filter on a column a row does not carry keeps the row. */
 function chain(db: 'session' | 'admin', table: string) {
@@ -74,11 +83,18 @@ function chain(db: 'session' | 'admin', table: string) {
   const filters: ((r: Json) => boolean)[] = []
   const b: Json = {}
   const when = (col: string, test: (v: any) => boolean) => { filters.push((r) => !(col in r) || test(r[col])); return b }
-  for (const m of ['or', 'not', 'order', 'limit']) b[m] = () => b
+  for (const m of ['not', 'order', 'limit']) b[m] = () => b
+  // Only the own-record form (lib/auth-link.ts aliasMatchOr) bites; any other `or` keeps every row.
+  b.or = (expr: string) => {
+    const login = /^user_id\.eq\.([^,]+),linked_user_ids\.cs\./.exec(expr)?.[1]
+    if (login) filters.push((r) => r.user_id === login || !!r.linked_user_ids?.includes(login))
+    return b
+  }
   b.select = (s: string) => { read.select = s; state.reads.push(read); return b }
   b.eq = (col: string, val: unknown) => { read.eqs[col] = val; return when(col, (v) => v === val) }
   b.in = (col: string, vals: unknown[]) => { read.ins[col] = vals; return when(col, (v) => vals.includes(v)) }
   b.is = (col: string, val: unknown) => when(col, (v) => v === val)
+  b.gt = (col: string, val: string) => when(col, (v) => v > val)
   b.gte = (col: string, val: string) => when(col, (v) => v >= val)
   b.lte = (col: string, val: string) => when(col, (v) => v <= val)
   const result = () => state.errors.includes(`${db}:${table}`)
@@ -91,9 +107,13 @@ function chain(db: 'session' | 'admin', table: string) {
 }
 
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ from: (table: string) => chain('session', table) }) }))
-// The own-employee lookup (the viewer's own DTR cells) is irrelevant here and would read through the mocked service-role client.
-vi.mock('@/lib/dtr/own-record', () => ({ viewerOwnEmployeeIds: async () => [] }))
-vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ from: (table: string) => chain('admin', table) }) }))
+// The signed-in viewer's own-employee lookup is irrelevant here; a previewed officer's stays real.
+vi.mock('@/lib/dtr/own-record', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/dtr/own-record')>(), viewerOwnEmployeeIds: async () => [],
+}))
+vi.mock('@/lib/supabase/admin', () => ({
+  hasAdminClient: () => true, createAdminClient: () => ({ from: (table: string) => chain('admin', table) }),
+}))
 
 import SupervisorDmcPage from '../page'
 
@@ -127,6 +147,7 @@ beforeEach(() => {
   state.suggestions = {}
   state.anchorRows = []
   state.pivot = null
+  state.amendArgs = null
   state.onRead = null
 })
 
@@ -223,6 +244,62 @@ describe('supervisor DMC page — signed badge', () => {
   })
 })
 
+// The header's "See it as they do" (?view=<employee id>) kept the admin's own controls, closed period included (#614).
+describe('supervisor DMC page — an admin previewing a supervisor', () => {
+  const OFFICER = '11111111-2222-4333-8444-555555555555'
+  const period = { periodStart: '2026-12-01', periodEnd: '2026-12-15' }
+  beforeEach(() => {
+    state.access = {
+      ...state.access, isAdmin: true, isSupervisor: false, detachmentIds: ['det-1', 'det-2', 'det-3'],
+      supervisors: [{ id: OFFICER, fullName: 'Officer One', employeeType: 'sa', detachmentIds: ['det-1', 'det-2'] }],
+    }
+    state.session.payroll_periods = [{ ...PERIOD, status: 'closed' }]
+  })
+
+  it('locks the closed period and judges the buttons as the officer', async () => {
+    await render({ view: OFFICER, det: 'det-1', ...period })
+    expect(state.pivot!.periodLocked).toBe(true)
+    expect(state.pivot!.isAdmin).toBe(false)
+    expect(state.pivot!.viewer).toMatchObject({ isAdmin: false, saDetachmentIds: ['det-1', 'det-2'], ownEmployeeIds: [OFFICER] })
+  })
+
+  const LINKED = '22222222-2222-4333-8444-555555555555'
+  const EARLIER = '33333333-2222-4333-8444-555555555555'
+  const officerRows = () => [
+    { id: OFFICER, user_id: 'u-officer', linked_user_ids: ['u-earlier'] },
+    { id: LINKED, user_id: null, linked_user_ids: ['u-officer'] },
+    { id: EARLIER, user_id: 'u-earlier', linked_user_ids: null },
+    { id: '44444444-2222-4333-8444-555555555555', user_id: 'u-other', linked_user_ids: [] },
+  ]
+
+  // Failure: write and confirm buttons, or missing DAR dates, on the officer's second record in the preview.
+  it('counts every employee record of the officer\'s account as their own', async () => {
+    state.admin.employees = officerRows()
+    await render({ view: OFFICER, det: 'det-1', ...period })
+    expect(state.pivot!.viewer.ownEmployeeIds).toEqual([OFFICER, LINKED, EARLIER])
+    expect(state.amendArgs!.previewAs.employeeIds).toEqual([OFFICER, LINKED, EARLIER])
+  })
+
+  // Failure: a failed lookup leaving the preview with no own record at all.
+  it('keeps the picked record as the officer\'s own when their records cannot be read', async () => {
+    state.admin.employees = officerRows()
+    state.errors = ['admin:employees']
+    await render({ view: OFFICER, det: 'det-1', ...period })
+    expect(state.pivot!.viewer.ownEmployeeIds).toEqual([OFFICER])
+  })
+
+  it('keeps the admin\'s own controls when the admin only picks the supervisor', async () => {
+    await render({ sup: OFFICER, ...period })
+    expect(state.pivot!.isAdmin).toBe(true)
+  })
+
+  // resolveDarConflict judges the real admin: a Resolve button without Manhour edit would only be refused.
+  it('offers no Resolve in a preview to an admin without Manhour edit', async () => {
+    await render({ view: OFFICER, ...period })
+    expect(state.pivot!.canResolveConflicts).toBe(false)
+  })
+})
+
 describe('supervisor DMC page — filled vs required', () => {
   it('a site with saved counts and no permanent IDOF rows gets its real authorization, and only finished shifts are judged', async () => {
     await render({ det: 'det-1', periodStart: '2026-12-01', periodEnd: '2026-12-15' })
@@ -314,6 +391,18 @@ describe('supervisor DMC page — rostered guards and "Off"', () => {
 
     await render({ det: 'det-1', periodStart: '2026-11-16', periodEnd: '2026-11-30' })
     expect(guards()).toEqual([])
+  })
+
+  // Failure: the page finding a late End but not slotting it, so the cell shows a Start with no End (#651).
+  it('carries the End of a duty closed after the read window in the Start\'s cell', async () => {
+    const start = { id: 's-1', guard_id: 'g-1', type: 'start', submitted_at: '2026-11-30T19:00:00+08:00' }
+    const end = { id: 'e-1', guard_id: 'g-1', type: 'end', submitted_at: '2026-12-03T08:00:00+08:00' }
+    state.session.dtr_entries = [{ id: 'd-1', guard_id: 'g-1', detachment_id: 'det-1', work_date: '2026-11-30', status: 'present', employees: { full_name: 'Guard One' } }]
+    state.session.guard_soundoffs = [start, end].map((r) => ({ ...r, detachment_id: 'det-1' }))
+    state.admin.guard_soundoffs = [end]
+    state.anchorRows = [start]
+    await render({ det: 'det-1', periodStart: '2026-11-16', periodEnd: '2026-11-30' })
+    expect(guards()[0].days['2026-11-30'].soundoffIds).toEqual({ start: 's-1', end: 'e-1', dayOff: null })
   })
 
   const seed = () => {

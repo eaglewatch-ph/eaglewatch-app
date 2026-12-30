@@ -90,6 +90,8 @@ const RISK_COLORS: Record<RiskCategory, string> = {
 const STATS = '/dashboard/reports/securityassistant/critical-incident/stats'
 
 interface Props {
+  /** URL key of the open quick-look sheet (default `view`). */
+  sheetParam?: string
   allRecords: IncidentRow[]
   /** Every non-deleted incident in the table, counted server-side. Equal to
    *  `allRecords.length` unless the loader's row cap actually bit — which is
@@ -704,7 +706,7 @@ function AutoGroupChecklist({ groups, setGroups, opsMailbox, preview, fold, manu
   )
 }
 
-export default function IncidentDashboard({ allRecords, totalIncidentCount, isElevated, isAdmin, isSa, isSuperAdmin = false, currentSaId, currentSaName, userId, notificationEmails, notificationCc = '', notificationBcc = '', liveShareIds = [], opsMailbox = [], recipientPrefs, assignableUsers, today, nowMs, aiNudgeHint = false }: Props) {
+export default function IncidentDashboard({ sheetParam = 'view', allRecords, totalIncidentCount, isElevated, isAdmin, isSa, isSuperAdmin = false, currentSaId, currentSaName, userId, notificationEmails, notificationCc = '', notificationBcc = '', liveShareIds = [], opsMailbox = [], recipientPrefs, assignableUsers, today, nowMs, aiNudgeHint = false }: Props) {
   // Only true once the loader's cap is genuinely reached. Sorting is in-memory
   // over the loaded window, so if that window is ever a subset the page has to
   // say so rather than let "oldest first" imply the oldest on record.
@@ -799,7 +801,7 @@ export default function IncidentDashboard({ allRecords, totalIncidentCount, isEl
   // Initialised from a ?view=<id> deep link so "Copy link" and the dashboard's
   // Critical Incidents pill rows land here with the sheet already open.
   const [viewState, setViewState] = useState<{ id: string; orderedIds: string[] } | null>(
-    () => viewStateForId(allRecords, searchParams.get('view')),
+    () => viewStateForId(allRecords, searchParams.get(sheetParam)),
   )
   const openRow = viewState ? (allRecords.find((r) => r.id === viewState.id) ?? null) : null
 
@@ -822,10 +824,10 @@ export default function IncidentDashboard({ allRecords, totalIncidentCount, isEl
   // derived from the URL) and under StrictMode's double effect-fire.
   const { writeParams } = useUrlParams()
   useEffect(() => {
-    const current = new URLSearchParams(window.location.search).get('view')
+    const current = new URLSearchParams(window.location.search).get(sheetParam)
     const desired = viewState?.id ?? null
     if (current === desired) return
-    writeParams((q) => { if (desired) q.set('view', desired); else q.delete('view') }, { shallow: true })
+    writeParams((q) => { if (desired) q.set(sheetParam, desired); else q.delete(sheetParam) }, { shallow: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewState?.id])
 
@@ -1060,7 +1062,7 @@ export default function IncidentDashboard({ allRecords, totalIncidentCount, isEl
         if ('error' in res) { setBulkError(res.error); return }
         toastBulkSummary(formatCiBulkSummary(mode, res))
         const sel = mode === 'resend' ? sentSel : mode === 'resolved' ? activeSel : reviewSel
-        keepOnlyFailed(sel, [activeSel, reviewSel, sentSel], res.failedIds)
+        keepOnlyFailed(sel, [activeSel, reviewSel, sentSel], [...(res.failedIds ?? []), ...(res.notStarted ?? [])])
         setBulkModal(null)
       } catch (e) {
         rejected = true

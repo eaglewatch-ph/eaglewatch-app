@@ -65,3 +65,12 @@ describe('formatCiBulkSummary', () => {
     expect(formatCiBulkSummary('resolved', { error: 'No incidents selected.' })).toEqual({ tone: 'error', message: 'No incidents selected.' })
   })
 })
+
+// Failure caught: rows the run never reached go unmentioned, so the admin thinks everything selected was sent.
+describe('formatCiBulkSummary: rows not started', () => {
+  it('says how many are left and that they are still selected', () => {
+    expect(formatCiBulkSummary('resend', { ok: true, processed: 2, skipped: 0, failed: 0, notStarted: ['c', 'd'] }))
+      .toEqual({ tone: 'warning', message: 'Resent 2 emails · 2 not started, still selected: send again' })
+  })
+})
+

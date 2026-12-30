@@ -3,7 +3,7 @@
 // The Guard Guide's route and the supervisors' anchor into it. Pure and import-free, so lib/nav (sidebar config)
 // and components can share one definition. components/nav/portal-nav-config.tsx re-exports the path and href.
 
-/** The guide lives outside the supervisors-portal route tree (dashboard chrome), like My Cases. */
+/** The guide lives outside the supervisors-portal route tree (dashboard chrome), like My Critical Incidents. */
 export const GUARD_GUIDE_PATH = '/dashboard/reports/guard/guide'
 
 /** The signed-in viewer's own offline copy of the guide (GET; middleware gives it its own 401 / 503 contract). */

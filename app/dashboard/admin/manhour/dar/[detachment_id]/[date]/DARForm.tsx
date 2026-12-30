@@ -72,11 +72,10 @@ export function DARForm(props: {
    *  read-only, and Save draft / Submit / Save as default template / Request
    *  IDOF review / Record relief / photo upload all drop out. */
   canEdit?: boolean;
-  /** Clients-section edit right — the post CRUD inside ManageAreasDrawer is
-   *  gated on requireSectionEdit('clients'), a different section from this
-   *  page's own writes. Separate flag so a manhour-editor who is read-only on
-   *  clients (or the reverse) gets exactly the controls the server will honour. */
+  /** Clients-section edit and view rights. ManageAreasDrawer lists posts
+   *  read-only and uses these only for its link to the posts page. */
   canEditClients?: boolean;
+  canViewClients?: boolean;
   /** Master-lists-section edit right, computed once in page.tsx. Threaded
    *  straight through to ManageAreasDrawer's shift-hours block — nothing in
    *  DARForm itself reads it. */
@@ -84,7 +83,7 @@ export function DARForm(props: {
   // Manage-drawer data (Task 3.4) — plain data only, no functions crossing the
   // server->client boundary. Kept alongside `roster` because the roster is a
   // per-shift derived projection while these are the raw pool/area rows the
-  // drawer edits directly.
+  // drawer works from.
   areas: AreaRow[];
   posts: ManagePost[];
   detachmentWindows: { duty_ds_start: string | null; duty_ds_end: string | null; duty_ns_start: string | null; duty_ns_end: string | null };
@@ -404,18 +403,15 @@ export function DARForm(props: {
           </button>
         </div>
         <div className="flex items-center gap-2">
-          {/* Deliberately NOT gated. The drawer mixes three audiences, each
-              handled INSIDE it by its own key: post CRUD via canEditClients
-              ('clients'), Areas CRUD via canEdit ('manhour'). The third — the
-              shift-hours save — stays live because saveDutyShift carries no
-              classification gate server-side (/master-lists/* has no section key
-              at all), so hiding it would be a UI-only deny the server doesn't
-              back (the #900 ruling on "+ New Request"). The drawer is also a
-              read view of the pool, so the trigger itself must stay reachable. */}
+          {/* Deliberately NOT gated. The drawer gates each block INSIDE by its
+              own key: shift hours via canEditMasterLists, Areas via canEdit
+              ('manhour'); the posts link via canEditClients / canViewClients.
+              It is also a read view of the pool, so the trigger itself must
+              stay reachable. */}
           <button type="button"
             onClick={() => setManageOpen(true)}
             className={cn('px-3 py-1 rounded-md border border-zinc-200 hover:bg-zinc-50 text-zinc-700', TAP_MD)}>
-            ⚙ Manage posts &amp; areas
+            ⚙ Areas, hours &amp; posts
           </button>
           {canEdit && (
             <button type="button"
@@ -556,7 +552,7 @@ export function DARForm(props: {
 
       <ManageAreasDrawer
         // Key on open so each open re-mounts with fresh local state seeded from
-        // the latest props (detachment-hours inputs + add-post/hours drafts),
+        // the latest props (detachment-hours inputs + area drafts),
         // rather than the once-seeded values from initial DARForm mount.
         key={manageOpen ? 'mgr-open' : 'mgr-closed'}
         open={manageOpen}
@@ -568,6 +564,7 @@ export function DARForm(props: {
         posts={props.posts}
         assignments={props.assignments}
         canEditClients={canEditClients}
+        canViewClients={props.canViewClients ?? false}
         canEdit={canEdit}
         canEditMasterLists={props.canEditMasterLists ?? false}
       />

@@ -53,6 +53,7 @@ import { PasteDialog } from './PasteDialog'
 import { CloneFromDetachmentDialog } from './CloneFromDetachmentDialog'
 import { TemplateMenu } from './TemplateMenu'
 import { ApplyChangesDialog } from './ApplyChangesDialog'
+import { DeactivatedPosts } from './DeactivatedPosts'
 
 const SAVED_NOT_SUBMITTED_TEXT = 'Your changes were saved, but the proposal has not been submitted yet. Press Submit for approval again to submit it.'
 const SAVED_NOT_APPLIED_TEXT = 'Your changes were saved, but they are not live yet. Press Apply changes again.'
@@ -61,7 +62,7 @@ const DECIDED_WHILE_EDITING_TEXT = 'This request was approved or rejected while 
 
 export type EditorRow = {
   clientKey: string
-  kind: 'live' | 'create' | 'update' | 'deactivate'
+  kind: 'live' | 'create' | 'update' | 'deactivate' | 'reactivate'
   fields: EditableProposalFields
   livePost: LivePost | null
   item: ProposalItem | null
@@ -105,12 +106,14 @@ function useEditorRows(live: LivePost[], items: ProposalItem[]): EditorRow[] {
     const createRows: EditorRow[] = []
 
     for (const p of live) {
-      if (!p.is_active) continue
       const item = itemByPostId.get(p.id) ?? null
+      // A deactivated post has a row only while the request brings it back.
+      if (!p.is_active && item?.op !== 'reactivate') continue
       const prevRow = prev.get(p.id)
+      const fields = () => (!item ? liveFieldSnapshot(p) : item.op === 'reactivate' ? { ...itemToFields(item, p), post_code: p.post_code } : itemToFields(item, p))
       const row: EditorRow = (prevRow && prevRow.livePost === p && prevRow.item === item)
         ? prevRow
-        : { clientKey: p.id, kind: item ? item.op : 'live', fields: item ? itemToFields(item, p) : liveFieldSnapshot(p), livePost: p, item }
+        : { clientKey: p.id, kind: item ? item.op : 'live', fields: fields(), livePost: p, item }
       next.set(p.id, row)
       existingRows.push(row)
     }
@@ -337,11 +340,11 @@ export function ProposalEditor(props: ProposalEditorProps) {
     () => evaluateGate({ live, items: state.items, idofs, todayStr, idofLinked: !!proposalMeta.idofEntryId }),
     [live, state.items, idofs, todayStr, proposalMeta.idofEntryId],
   )
-  const issues = useMemo(() => validateProposal(live, state.items), [live, state.items])
-
   const status = proposalMeta.status
   // A save on a submitted request is always refused, for an admin too.
   const readOnly = status === 'submitted' || (mode === 'supervisor' && status === 'approved')
+
+  const issues = useMemo(() => validateProposal(live, state.items, { canBringBack: !readOnly }), [live, state.items, readOnly])
 
   const [seedOpen, setSeedOpen] = useState(false)
   const [pasteOpen, setPasteOpen] = useState(false)
@@ -355,6 +358,13 @@ export function ProposalEditor(props: ProposalEditorProps) {
 
   const currentCodes = useMemo(() => rows.map(r => r.fields.post_code).filter(Boolean), [rows])
   const retiredCodes = useMemo(() => deactivatedPostCodes(live, state.items), [live, state.items])
+  // Seeding steps over every deactivated post's code, one coming back too: seeding in place of the draft removes that row.
+  const seedTakenCodes = useMemo(() => deactivatedPostCodes(live, state.items.filter(i => i.op !== 'reactivate')), [live, state.items])
+  // Deactivated posts the request does not bring back. One holding an older change is listed too: that change has no row.
+  const deactivated = useMemo(() => {
+    const comingBack = new Set(state.items.flatMap(i => (i.op === 'reactivate' ? [i.post_id] : [])))
+    return live.filter(p => !p.is_active && !comingBack.has(p.id)).sort((a, b) => a.display_order - b.display_order)
+  }, [live, state.items])
 
   function handleAddRow() {
     dispatch(editorActions.addRow())
@@ -367,14 +377,19 @@ export function ProposalEditor(props: ProposalEditorProps) {
     dispatch(editorActions.seed(items))
   }
 
-  // The first new row of a duplicate is scrolled to and ringed once it is on screen.
-  const [newRowKey, setNewRowKey] = useState<string | null>(null)
-  useEffect(() => { if (newRowKey) scrollToRow(newRowKey) }, [newRowKey])
+  // The first new row of a duplicate, or a post brought back, is scrolled to and ringed once it is on screen. An object, so
+  // bringing the same post back a second time scrolls again.
+  const [newRow, setNewRow] = useState<{ key: string } | null>(null)
+  useEffect(() => { if (newRow) scrollToRow(newRow.key) }, [newRow])
   const duplicateRows = useCallback((keys: string[]) => {
     const action = editorActions.duplicate(keys)
     dispatch(action)
-    setNewRowKey(action.newKeys[0] ?? null)
+    setNewRow(action.newKeys[0] ? { key: action.newKeys[0] } : null)
   }, [])
+  const reactivatePost = (postId: string) => {
+    dispatch(editorActions.reactivate(postId))
+    setNewRow({ key: postId })
+  }
   const duplicateRow = useCallback((key: string) => duplicateRows([key]), [duplicateRows])
 
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set())
@@ -659,7 +674,7 @@ export function ProposalEditor(props: ProposalEditorProps) {
         : null
   const existingCount = rows.filter(r => r.livePost).length
   /** Move props for the row at `index`; existing posts come first in `rows`, in their live order. */
-  const moveProps = (row: EditorRow, index: number) => (canReorder && row.livePost
+  const moveProps = (row: EditorRow, index: number) => (canReorder && row.livePost?.is_active
     ? { onMove: handleMove, moveDisabled: moveBlocked !== null || controlsLocked, isFirst: index === 0, isLast: index === existingCount - 1 }
     : {})
 
@@ -704,7 +719,11 @@ export function ProposalEditor(props: ProposalEditorProps) {
           <ProposalStatusPill status={status} />
           <span className="text-sm text-zinc-500">{detachmentName}</span>
           {mode === 'admin' && status === 'submitted' && (
-            <span className="text-xs text-muted-foreground">Waiting for approval. Approve or reject it above, or withdraw it to make changes.</span>
+            <span className="text-xs text-muted-foreground">
+              {props.canApply
+                ? 'Waiting for approval. Approve or reject it above, or withdraw it to make changes.'
+                : 'Waiting for approval by an admin who can edit Clients. Withdraw it to make changes.'}
+            </span>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -850,6 +869,8 @@ export function ProposalEditor(props: ProposalEditorProps) {
         ))}
       </ul>
 
+      <DeactivatedPosts posts={deactivated} readOnly={readOnly} busy={controlsLocked} onReactivate={reactivatePost} />
+
       {!readOnly && (
         <div className={cn('sticky bottom-0 border-t border-zinc-200 bg-white/95 backdrop-blur', selectedRows.length === 0 && 'md:hidden', mode === 'supervisor' ? 'bottom-[calc(4rem+env(safe-area-inset-bottom))] md:bottom-0'
           : 'pr-16 md:pr-0' /* room for the admin quick-actions button, which sits over this corner on phones */)}>
@@ -858,6 +879,7 @@ export function ProposalEditor(props: ProposalEditorProps) {
               count={selectedRows.length} areas={areas} disabled={controlsLocked}
               newCount={selectedRows.filter(r => r.kind === 'create').length}
               liveCount={selectedRows.filter(r => r.kind === 'live' || r.kind === 'update').length}
+              backCount={selectedRows.filter(r => r.kind === 'reactivate').length}
               onDeactivate={note => { dispatch(editorActions.bulkDeactivate(selectedKeys, note)); clearSelection() }}
               onDuplicate={() => { duplicateRows(selectedKeys); clearSelection() }}
               onSetDays={days => dispatch(editorActions.bulkEdit(selectedKeys, { days_active: days }))}
@@ -896,7 +918,7 @@ export function ProposalEditor(props: ProposalEditorProps) {
       <CloneFromDetachmentDialog open={cloneKind !== null} onOpenChange={open => { if (!open) setCloneKind(null) }}
         kind={cloneKind ?? 'detachment'} detachmentId={detachmentId}
         version={{ proposalId: proposalMeta.id, expectedUpdatedAt: proposalMeta.updatedAt }} onSaved={handleCloneSaved} />
-      <SeedFromIdofDialog open={seedOpen} onOpenChange={setSeedOpen} idofs={idofs} todayStr={todayStr} takenCodes={retiredCodes} onAccept={handleSeedAccept} />
+      <SeedFromIdofDialog open={seedOpen} onOpenChange={setSeedOpen} idofs={idofs} todayStr={todayStr} takenCodes={seedTakenCodes} onAccept={handleSeedAccept} />
       <PasteDialog open={pasteOpen} onOpenChange={setPasteOpen} existingCodes={currentCodes} deactivatedCodes={retiredCodes} onAccept={handlePasteAccept} />
     </div>
   )

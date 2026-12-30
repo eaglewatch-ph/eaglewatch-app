@@ -21,9 +21,11 @@ import { sendEmail, type SendEmailArgs, type SendEmailResult } from './email'
 import { enqueueEmailRetryOutcome, recipientsAlreadyQueued } from './email-retry'
 import { renderSupervisorEmailBody } from './supervisor-email-body'
 import { detachmentSupervisorUserIds } from './resolve-audience'
+import { collectSupervisorUserIds } from './collect-supervisor-ids'
 import { readOptedOutUserIds } from './kind-opt-out'
 import { fanoutCapExceeded, logCappedBlast } from './fanout-cap'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
+import { summaryIsOn } from '@/lib/supervisor-summary/sections'
 import { notificationIdempotencyKey } from './idempotency'
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL ?? 'https://ewiapp.eaglewatch.ph'
@@ -71,6 +73,10 @@ export type SupervisorNotifyInput = {
    *  returns, so the caller retries next run. Ignored when `registryOnly` is set (that mode already resolves strictly and THROWS). Default off:
    *  every other caller keeps today's fail-open behavior. */
   strictLookup?: boolean
+  /** Set ONLY by the cron senders whose subject the morning summary (`portal.daily_summary`, lib/supervisor-summary) already lists: the
+   *  in-app rows of the site's own supervisors are not written while that kind has a real, enabled and routed registry row. Everyone else in the audience,
+   *  the email leg and the "[no supervisors]" stand-in are unchanged, and a folded row reads as delivered. */
+  inboxVia?: 'daily-summary'
 }
 
 /** What notifySupervisors did. `emailSent` = the provider accepted at least one email in THIS call; false when nothing went out (kind
@@ -228,6 +234,36 @@ async function insertSupervisorRows(admin: any, rows: unknown[]): Promise<boolea
   return !error
 }
 
+/** The recipients who still get their own inbox row. Only the site's OWN supervisors are skipped: every notice folded here is
+ *  one the summary counts over own sites only, so a covering supervisor keeps the row. Any doubt (no registry row, a failed
+ *  read) keeps every row. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function inboxRecipients(admin: any, input: SupervisorNotifyInput, ids: string[]): Promise<string[]> {
+  if (input.inboxVia !== 'daily-summary' || ids.length === 0) return ids
+  try {
+    const { data, error } = await admin.from('notification_registry').select('enabled, route_via_registry')
+      .eq('source', 'supervisor').eq('key', 'portal.daily_summary').maybeSingle()
+    if (error || !summaryIsOn(data)) return ids
+    const sups = await admin.from('detachment_supervisors').select('employees!employee_id(user_id, linked_user_ids, status)')
+      .eq('detachment_id', input.detachmentId)
+    if (sups.error) return ids
+    const skip = new Set(collectSupervisorUserIds(sups.data, []))
+    return ids.filter((id) => !skip.has(id))
+  } catch (e) {
+    console.error('[notifySupervisors] daily-summary fold check failed; writing every row', e)
+    return ids
+  }
+}
+
+/** Write the in-app rows left after the daily-summary fold. A row carried by the summary counts as written. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function writeInbox(admin: any, input: SupervisorNotifyInput, rows: { recipient_user_id: string }[]): Promise<{ inAppExpected: boolean; inAppWritten: boolean }> {
+  const inAppExpected = inAppAllowed(input) && rows.length > 0
+  if (!inAppExpected) return { inAppExpected, inAppWritten: false }
+  const own = new Set(await inboxRecipients(admin, input, rows.map((r) => r.recipient_user_id)))
+  return { inAppExpected, inAppWritten: await insertSupervisorRows(admin, rows.filter((r) => own.has(r.recipient_user_id))) }
+}
+
 /**
  * Sends a notification targeting all supervisors of a detachment.
  *
@@ -281,8 +317,7 @@ export async function notifySupervisors(input: SupervisorNotifyInput): Promise<S
       payload: { ...(input.payload ?? {}), detachment_id: input.detachmentId, mandatory: isMandatory },
     }))
     // A retry that already emailed passes restrictChannels ['in_app'] (emailed-notice.ts); one that must not repeat the inbox rows passes ['email'].
-    const inAppExpected = inAppAllowed(input) && rows.length > 0
-    const inAppWritten = inAppExpected ? await insertSupervisorRows(admin, rows) : false
+    const { inAppExpected, inAppWritten } = await writeInbox(admin, input, rows)
     let leg = NOT_EMAILED
     if (recipientIds.length > 0 && emailAllowed(input)) {
       leg = await emailSupervisorRecipients(input, recipientIds)
@@ -349,8 +384,7 @@ export async function notifySupervisors(input: SupervisorNotifyInput): Promise<S
   }))
   // Use admin client to bypass the user's RLS — service-role insert is fine
   // because we're targeting specific recipients via recipient_user_id.
-  const inAppExpected = inAppAllowed(input) && rows.length > 0
-  const inAppWritten = inAppExpected ? await insertSupervisorRows(admin, rows) : false
+  const { inAppExpected, inAppWritten } = await writeInbox(admin, input, rows)
   let leg = NOT_EMAILED
   if (recipients.length > 0 && emailAllowed(input)) {
     leg = await emailSupervisorRecipients(input, recipients)

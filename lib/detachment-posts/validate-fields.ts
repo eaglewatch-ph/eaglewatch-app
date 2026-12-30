@@ -1,19 +1,12 @@
 // lib/detachment-posts/validate-fields.ts
 //
-// Pure validation shared by the Add-post form in
-// ManageAreasDrawer.tsx, createDetachmentPost (actions.ts) AND
-// validateProposal (lib/post-proposals/validate.ts) — the same rule must
-// hold client-side (disable Save), server-side (a server action is directly
-// POSTable, so the UI check alone is not a gate) and proposal-side (approving
-// a post proposal writes to the same detachment_posts row through a
-// different door). Moved here (out of the [id]/posts route directory) so
-// lib/post-proposals/validate.ts — a shared lib module — doesn't have to
-// reach into an app/ route segment to reuse it.
+// Pure validation used by validateProposal (lib/post-proposals/validate.ts):
+// approving a post proposal writes to the detachment_posts row.
 //
 // The rule: a TEMPORARY post must have every scheduling field explicit —
 // shift, at least one active day, and the hours window for whichever
-// shift(s) it covers. Before this, the Add form sent only post_code +
-// post_name and createDetachmentPost silently persisted
+// shift(s) it covers. Before this, an add form sent only post_code +
+// post_name and the server silently persisted
 // post_type='permanent', shift_filter='BOTH', all 7 days, no hours — so an
 // admin adding a TEMPORARY augmentation post actually created a permanent
 // 7-day BOTH-shift post. That overshoots the posts-vs-IDOF gate
@@ -47,8 +40,8 @@ export type ValidationResult = { ok: true } | { ok: false; error: string };
  * true }` for a permanent post — permanent keeps its sensible defaults.
  *
  * Deliberately treats `undefined` / `null` / `''` the same as "not chosen" —
- * a direct POST to createDetachmentPost isn't type-checked at runtime, so a
- * caller bypassing the UI can send exactly those.
+ * proposal items aren't type-checked at runtime, so a caller bypassing the UI
+ * can send exactly those.
  */
 export function validateTemporaryPostFields(input: PostFieldsForValidation): ValidationResult {
   if (input.post_type !== 'temporary') return { ok: true };

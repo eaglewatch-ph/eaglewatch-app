@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, act } from '@testing-library/react'
 
-vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }) }))
+const router = vi.hoisted(() => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }))
+vi.mock('next/navigation', () => ({ useRouter: () => router }))
 vi.mock('../UserActions', () => ({ default: () => null }))
 // Renders the match it receives, so a test can tell a blank cell or a wrong-row match from the right one.
 // A test that needs the real cell (the ✓ / ≠ marks) sets `realMatch.on`.
@@ -20,6 +21,8 @@ vi.mock('../BulkActionBar', () => ({ default: (p: typeof bulkProps) => { bulkPro
 
 import UsersSection, { type Row } from '../UsersSection'
 import MultipleLoginsSection from '../MultipleLoginsSection'
+import UsersTabs from '../UsersTabs'
+import GlobalUserSearch from '../GlobalUserSearch'
 import type { Profile } from '@/types/auth'
 
 const mkRow = (n: number): Row => ({
@@ -134,6 +137,22 @@ describe('UsersSection bulk Delete stamp (R3-B1)', () => {
     const stamps = bulkProps?.formSubmittedAtById ?? {}
     expect(stamps.u1).toBe(OLD)
     expect(Object.entries(stamps).filter(([id]) => id !== 'u1').map(([, s]) => s)).toEqual(Array(9).fill(NEW))
+  })
+
+  // Catches (R1-B2): an account that left the section (linked on its own row, then refreshed away) staying in the selection, so a
+  // later bulk action (Delete, Make admin) still acts on it. And (R2-B1) coming back already ticked when another admin unlinks it.
+  it('drops a ticked row that left the section for good and keeps the other\'s original stamp', () => {
+    const { rerender } = render(bulkUi(withStamp(OLD)))
+    fireEvent.click(screen.getAllByLabelText('Select user1@example.com')[0])
+    fireEvent.click(screen.getAllByLabelText('Select user2@example.com')[0])
+    expect(bulkProps?.selectedIds).toEqual(['u1', 'u2'])
+    rerender(bulkUi(withStamp(NEW).filter((r) => r.profile.id !== 'u2')))
+    expect(bulkProps?.selectedIds).toEqual(['u1'])
+    expect(bulkProps?.formSubmittedAtById).toEqual({ u1: OLD })
+    rerender(bulkUi(withStamp(NEW))) // u2 is back in the section, and nobody ticked it again
+    expect((screen.getAllByLabelText('Select user2@example.com')[0] as HTMLInputElement).checked).toBe(false)
+    expect(bulkProps?.selectedIds).toEqual(['u1'])
+    expect(bulkProps?.formSubmittedAtById).toEqual({ u1: OLD })
   })
 })
 
@@ -291,6 +310,18 @@ describe('UsersSection possible-match employee details', () => {
   })
 })
 
+describe('UsersSection repeat jump to the same account', () => {
+  // Failure caught: a second tap on the same search result does nothing after the admin paged away.
+  it('returns to the row\'s page when the same hash is asked for again', async () => {
+    window.location.hash = '#linked-accounts/u12'
+    render(ui(makeRows()))
+    fireEvent.click(screen.getByRole('button', { name: /prev/i }))
+    expect(document.querySelectorAll('[data-account-row="u12"]').length).toBe(0)
+    await act(async () => { window.dispatchEvent(new HashChangeEvent('hashchange')) })
+    expect(document.querySelectorAll('[data-account-row="u12"]').length).toBeGreaterThan(0)
+  })
+})
+
 describe('UsersSection failed match lookup', () => {
   // A failed possible-match read used to look identical to "nobody has this code": the admin would stop looking for the employee.
   it('shows "Matches unavailable" with Retry, not "No employee with this code", when the lookup failed', () => {
@@ -357,5 +388,48 @@ describe('Unlinked office-staff name hint', () => {
   it('says the name check is unavailable when the lookup failed', () => {
     unlinked({ matchByName: {}, nameMatchesUnavailable: true, rows: [{ ...officeRow(), displayFirst: 'Juan', displayLast: 'Dela Cruz' }] })
     expect(document.body.textContent).toContain('Name check unavailable')
+  })
+})
+
+// The Active accounts panel is read only for ?tab=active.
+describe('the Active tab is read on demand', () => {
+  const tabs = (activeLoaded: boolean) => (
+    <UsersTabs
+      pendingLabel="Pending access" pendingCount={0} pendingCaption="" pendingSections={[]} pendingPanel={null}
+      activeLabel="Active accounts" activeCount={3} activeCaption="" activeSections={[]} activePanel={null} activeLoaded={activeLoaded}
+      anchorTab={{ 'unlinked-accounts': 'pending', 'linked-accounts': 'active', 'multiple-logins': 'active' }}
+    />
+  )
+  beforeEach(() => { router.replace.mockClear() })
+  afterEach(() => { window.history.replaceState(null, '', '/') })
+
+  // Failure caught: a bookmarked or in-app '#multiple-logins' link (the server never sees a hash) landing on "Pending access", or on an empty tab.
+  it.each(['#multiple-logins', '#linked-accounts/u1'])('an old %s link navigates to ?tab=active keeping the hash', (hash) => {
+    window.location.hash = hash
+    render(tabs(false))
+    expect(router.replace).toHaveBeenCalledTimes(1)
+    expect(router.replace).toHaveBeenCalledWith(`/?tab=active${hash}`, { scroll: false })
+    expect(screen.getByRole('status').textContent).toBe('Loading active accounts…')
+  })
+
+  // Failure caught: a shallow URL write on a tab switch. Next drops a repaint still on its way, so someone just linked stays missing.
+  it('leaving the Active tab navigates and drops that tab\'s hash', () => {
+    window.history.replaceState(null, '', '/?tab=active#linked-accounts/u1')
+    render(tabs(true))
+    expect(router.replace).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('tab', { name: /Pending access/ }))
+    expect(router.replace).toHaveBeenCalledTimes(1)
+    expect(router.replace).toHaveBeenCalledWith('/', { scroll: false })
+  })
+
+  // Failure caught: a search result for a linked account leading to the tab that does not hold it.
+  it('a search result on the Active tab carries tab=active, a waiting one does not', () => {
+    window.location.hash = ''
+    render(<GlobalUserSearch records={[
+      { profileId: 'u1', email: 'synthetic1@example.com', guardCode: null, name: '', bucket: 'Linked' },
+      { profileId: 'u2', email: 'synthetic2@example.com', guardCode: null, name: '', bucket: 'Unlinked' },
+    ]} />)
+    fireEvent.change(screen.getByLabelText('Search all users'), { target: { value: 'synthetic' } })
+    expect(screen.getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual(['?tab=active#linked-accounts/u1', '#unlinked-accounts/u2'])
   })
 })

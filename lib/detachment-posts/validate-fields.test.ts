@@ -20,7 +20,7 @@ describe('validateTemporaryPostFields', () => {
 
   it('MUTATION CHECK: rejects the exact old-UI payload (code + name only) for a temporary post', () => {
     // Before this fix, PoolEditor's Add form sent only post_code + post_name;
-    // createDetachmentPost filled in post_type='permanent', shift_filter='BOTH',
+    // the server filled in post_type='permanent', shift_filter='BOTH',
     // all 7 days, no hours regardless of what the admin intended. This test
     // encodes that old payload shape for post_type: 'temporary' and asserts it
     // is now rejected — if someone reverts the validation call, this is the

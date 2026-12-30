@@ -5,7 +5,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   PORTAL_TABS, TOP_STRIP_TABS, GUIDE_TAB, BOTTOM_PRIMARY_TABS, MORE_TABS,
-  PORTAL_SCOPE_KEYS, portalScopeQuery, portalScopeHref, portalTabHref, PORTAL_BASE, guideHiddenPaths, SUPERVISOR_GUIDE_HREF,
+  MORE_SECTIONS, portalPickPath, isTabActive, PORTAL_SCOPE_KEYS, portalScopeQuery, portalScopeHref, portalTabHref, PORTAL_BASE, guideHiddenPaths, SUPERVISOR_GUIDE_HREF,
 } from '../portal-nav-config'
 
 const FULL = {
@@ -18,7 +18,7 @@ describe('portalScopeQuery', () => {
     for (const k of PORTAL_SCOPE_KEYS) expect(qs).toContain(`${k}=`)
   })
 
-  it('carries dets — the multi-detachment selection the bubble picker writes', () => {
+  it('carries dets — the multi-detachment selection the site picker writes', () => {
     expect(portalScopeQuery(new URLSearchParams({ dets: 'a,b' }))).toBe('?dets=a%2Cb')
   })
 
@@ -142,5 +142,37 @@ describe('guideHiddenPaths', () => {
   it('hides the Guard Guide path when the viewer may not see it, nothing otherwise', () => {
     expect(guideHiddenPaths(false)).toEqual(['/dashboard/reports/guard/guide'])
     expect(guideHiddenPaths(true)).toEqual([])
+  })
+})
+
+describe('groups', () => {
+  // Failure caught: a tab added or regrouped that no desktop group or phone heading renders (a lost page).
+  it('every tab is in one group and reachable on desktop and phone', () => {
+    const desktop = [...TOP_STRIP_TABS, GUIDE_TAB].map((t) => t.basePath)
+    const phone = [...BOTTOM_PRIMARY_TABS, ...MORE_SECTIONS.flatMap((s) => s.tabs)].map((t) => t.basePath)
+    for (const tab of PORTAL_TABS) {
+      expect(tab.nav).toBeTruthy()
+      if (tab.label !== 'Supervisor Guide') expect(desktop).toContain(tab.basePath)
+      expect(phone.filter((p) => p === tab.basePath)).toHaveLength(1)
+    }
+    expect(MORE_SECTIONS.map((s) => s.label)).toEqual(['Guards', 'Duty Hours', 'Site Records', 'Help'])
+  })
+})
+
+describe('where a header pick leaves you', () => {
+  it.each([
+    [`${PORTAL_BASE}`, PORTAL_BASE],
+    [`${PORTAL_BASE}/dmc`, `${PORTAL_BASE}/dmc`],
+    [`${PORTAL_BASE}/inspections/file`, `${PORTAL_BASE}/inspections`],
+    [`${PORTAL_BASE}/daily-reports/2026-01-01/dar`, `${PORTAL_BASE}/daily-reports`],
+    [`${PORTAL_BASE}/manhour-audits/trends`, `${PORTAL_BASE}/manhour-audits/trends`],
+    [`${PORTAL_BASE}/guards/g1`, `${PORTAL_BASE}/roster`],
+    [`${PORTAL_BASE}/unknown`, PORTAL_BASE],
+  ])('%s', (from, to) => {
+    expect(portalPickPath(from)).toBe(to)
+  })
+
+  it('a guard profile marks the Roster', () => {
+    expect(isTabActive({ basePath: `${PORTAL_BASE}/roster` }, `${PORTAL_BASE}/guards/g1`)).toBe(true)
   })
 })

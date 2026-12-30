@@ -138,7 +138,7 @@ export async function findNameCandidates(
       // Same disambiguated detachment embed as the claimed-code lookup.
       const q = supabase
         .from('employees')
-        .select('id, guard_code, full_name, first_name, last_name, status, user_id, linked_user_ids, detachments:detachment_id(name)')
+        .select('id, guard_code, full_name, first_name, middle_name, last_name, suffix, employee_type, start_date, status, user_id, linked_user_ids, detachments:detachment_id(name)')
       return (widePool ? q.eq('is_placeholder', false) : q.is('user_id', null).eq('is_placeholder', false).not('status', 'in', excluded))
         .or(c.map(lastNameTerm).join(','))
     },

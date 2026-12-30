@@ -4,7 +4,7 @@ export const WEEKDAYS: Weekday[] = ['monday','tuesday','wednesday','thursday','f
 export type ShiftFilter = 'DS' | 'NS' | 'BOTH'
 export type PostType = 'permanent' | 'temporary'
 export type CommandRole = 'dc' | 'adc' | null
-export type ProposalOp = 'create' | 'update' | 'deactivate'
+export type ProposalOp = 'create' | 'update' | 'deactivate' | 'reactivate'
 export type ProposalStatus = 'draft' | 'submitted' | 'approved' | 'rejected'
 
 /** The live detachment_posts row shape the editor and gate read (page.tsx select list). */
@@ -38,6 +38,11 @@ export type LivePost = {
  * opposite behavior from the five COALESCE'd fields above. Enforcing this at
  * item-construction time is a later task's job — this comment only documents
  * the invariant so it isn't rediscovered the hard way.
+ *
+ * A `reactivate` item brings a deactivated post back on its own row. Like a
+ * `create` item it must carry the five fields; its area and hours apply as
+ * they are, its `command_role` is always null (CHECK), and its `post_code` is
+ * never written (the post keeps its own).
  */
 export type ProposalItem = {
   id?: string                 // undefined until saved

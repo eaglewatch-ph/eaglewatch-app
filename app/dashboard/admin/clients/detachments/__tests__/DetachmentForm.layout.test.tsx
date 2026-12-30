@@ -2,6 +2,7 @@ import { describe, expect, it, vi, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 import { MISSING_RECIPIENTS_NUDGE } from '@/lib/detachments/remediation'
 import { REMEDIATION_FIELD_TAB } from '@/lib/detachments/remediation-targets'
+import { createNudgeText } from '../new/create-nudge'
 
 const nav = vi.hoisted(() => ({ query: '' }))
 vi.mock('next/navigation', () => ({
@@ -229,8 +230,21 @@ describe('DetachmentForm — Supervisors tab count', () => {
     const { unmount } = renderForm({ defaultValues: { id: 'det-1', client_id: 'globe' }, supervisorCount: 0 })
     expect(screen.getByRole('tab', { name: 'Supervisors (0)' })).toBeInTheDocument()
     unmount()
-    renderForm()
+    const { form } = renderForm()
+    // A terminated store needs no supervisor, so its create form carries no "Required" mark on the tab.
+    fireEvent.change(form.querySelector('[name="status"]')!, { target: { value: 'terminated' } })
     expect(screen.getByRole('tab', { name: 'Supervisors' })).toBeInTheDocument()
+  })
+  it('a "did not save" warning offers no "Add recipients" button, and names every failed step', () => {
+    // Failure caught: the new page's partial-save warning sent the admin to the email fields, or named only one step.
+    renderForm({ defaultValues: { id: 'det-1' }, initialWarning: createNudgeText('idof_line,supervisors') })
+    expect(screen.getByRole('status')).toHaveTextContent('authorized manhours line')
+    expect(screen.getByRole('status')).toHaveTextContent('Supervisors tab')
+    expect(screen.queryByRole('button', { name: 'Add recipients' })).toBeNull()
+  })
+  it('ignores a repeated ?nudge=, which arrives as an array', () => {
+    // Failure caught: a hand-edited URL threw while rendering the whole detachment page.
+    expect(createNudgeText(['idof_line', 'supervisors'])).toBeUndefined()
   })
   it('the tab id stays "supervisors" (deep links) and the Sub-detachments count is unaffected', () => {
     renderForm({ defaultValues: { id: 'det-1', client_id: 'globe' }, supervisorCount: 2, subCount: 5 })

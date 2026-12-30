@@ -119,7 +119,7 @@ describe('<BulkInviteDialog> ?invite= deferral', () => {
 
 const guard = (employeeId: string, fullName: string) => ({
   employeeId, fullName, guardCode: null, status: 'on_duty', email: `${employeeId}@example.test`,
-  detachmentName: null, clientName: null, positions: [], trackNames: [],
+  detachmentName: null, clientName: null, positions: [], trackNames: [], adminLink: false,
 })
 const oldList = { ...initial, candidates: [guard('g1', 'Sample Guard One')] }
 const click = async (name: RegExp | string) => {
@@ -277,6 +277,27 @@ describe('<BulkInviteDialog> a run that loses a call', () => {
     expect(screen.queryByText(/Not confirmed means/)).not.toBeInTheDocument()
   })
 
+  // The failure caught: a send the provider never answered reads "Failed", is offered for a retry and is then refused.
+  it('shows an unknown outcome as not confirmed and a definite failure as failed', async () => {
+    sendInvites.mockResolvedValueOnce({
+      ok: true,
+      results: [
+        { employeeId: 'g1', email: 'g1@example.test', ok: false, error: 'This operation was aborted', indeterminate: true },
+        { employeeId: 'g2', email: 'g2@example.test', ok: false, error: 'Refused' },
+      ],
+    })
+    render(<BulkInviteDialog initial={{ ...initial, candidates: [guard('g1', 'Sample Guard One'), guard('g2', 'Sample Guard Two')] }} />)
+    await click(/bulk invite/i)
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Select all/ }))
+    await click('Send 2 invites')
+
+    expect(screen.getByText('0 sent · 1 failed · 1 not confirmed')).toBeInTheDocument()
+    expect(screen.getByText('Not confirmed')).toBeInTheDocument()
+    expect(screen.getByText('Failed')).toBeInTheDocument()
+    expect(screen.getByText(/the invite may have gone out/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry 1 failed' })).toBeInTheDocument()
+  })
+
   // The failure caught: retrying the failed ones of a complete run drops the sent rows and their notes from the result and CSV.
   it('keeps the sent rows and their notes when a retry after a complete run loses its call', async () => {
     sendInvites
@@ -296,5 +317,25 @@ describe('<BulkInviteDialog> a run that loses a call', () => {
 
     expect(screen.getByText('1 sent · 0 failed · 1 not confirmed')).toBeInTheDocument()
     expect(screen.getByText('The new address was not saved on the profile.')).toBeInTheDocument()
+  })
+})
+
+describe('<BulkInviteDialog> people an admin still has to link (#616)', () => {
+  beforeEach(() => { nav.search = '' })
+
+  // Without the count the sender believes a supervisor's login works once the invite is opened.
+  it('counts only the ticked supervisors and SAs, before the send and after it', async () => {
+    sendInvites.mockResolvedValue({ ok: true, results: ['g1', 's1'].map((id) => ({ employeeId: id, email: `${id}@example.test`, ok: true })) })
+    const sup = { ...guard('s1', 'Sample Supervisor One'), adminLink: true }
+    render(<BulkInviteDialog initial={{ ...initial, candidates: [guard('g1', 'Sample Guard One'), sup] }} />)
+    await click(/bulk invite/i)
+    expect(screen.getAllByText('Link in Manage Users after they sign up')).toHaveLength(1)
+    tickGuard('Sample Guard One')
+    expect(screen.queryByText(/an admin still has to link/)).not.toBeInTheDocument()
+    tickGuard('Sample Supervisor One')
+    expect(screen.getByText(/^1 of these is a supervisor or SA/)).toBeInTheDocument()
+    await click('Send 2 invites')
+    expect(screen.getByText('2 sent · 0 failed')).toBeInTheDocument()
+    expect(screen.getByText(/^1 of these is a supervisor or SA/)).toBeInTheDocument()
   })
 })

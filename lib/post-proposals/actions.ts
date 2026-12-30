@@ -88,7 +88,7 @@ function friendlyRpcError(error: any, staleText?: string): string {
   if (!error) return 'Could not complete this action. Please try again.'
   const code = error.code ?? ''
   if (code === 'EWT01') {
-    return staleText ?? 'A post was edited since this proposal was captured. Ask the filer to refresh and resubmit.'
+    return staleText ?? 'A post in this request was changed by someone else after the request was made, so it was not approved. Ask the filer to withdraw it, use Revert or Undo on each post they changed or deactivated, make those changes again and send it.'
   }
   if (code === 'P0001') {
     const msg = String(error.message ?? '').replace(/^P0001:\s*/, '').trim()
@@ -1023,11 +1023,13 @@ export async function saveAsTemplate(proposalId: string, name: string, expectedU
     if (!(await hasSupervisorCoverage(proposal.detachment_id, todayPHT()))) return { ok: false, error: 'You are not assigned to this detachment.' }
     if (proposal.updated_at !== expectedUpdatedAt) return { ok: false, error: 'This proposal changed. Reload before saving a template.' }
     const live = await readClonePosts(proposal.detachment_id)
-    if (proposal.items.some(item => item.op === 'update' && live.find(post => post.id === item.post_id)?.updated_at !== item.expected_updated_at)) {
+    // A reactivated post goes into the template as one more post to create, with the fields the request gives it.
+    const fromPost = proposal.items.filter(item => item.op === 'update' || item.op === 'reactivate')
+    if (fromPost.some(item => live.find(post => post.id === item.post_id)?.updated_at !== item.expected_updated_at)) {
       return { ok: false, error: 'A source post changed. Refresh this proposal before saving a template.' }
     }
     const source = await resolveCloneAreas(applyItemsToPosts(live, proposal.items).filter(post => post.is_active && post.fromItem))
-    if (proposal.items.some(item => item.op === 'update' && !source.some(post => post.fromItem?.clientKey === item.clientKey))) {
+    if (fromPost.some(item => !source.some(post => post.fromItem?.clientKey === item.clientKey))) {
       return { ok: false, error: 'A source post is no longer active. Refresh this proposal first.' }
     }
     const items = cloneItems(source, { existingCodes: [], hasDc: false, hasAdc: false })

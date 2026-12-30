@@ -301,9 +301,11 @@ export default function GuideTab() {
             into a daily false alarm.
           </li>
           <li>
-            <strong>A deactivated post cannot be brought back here.</strong>{' '}
-            Its code is still taken at that site, and the editor says so. Add
-            the post again under a new code.
+            <strong>A deactivated post can be brought back.</strong>{' '}
+            Open &ldquo;Deactivated posts&rdquo; under the grid and press
+            Reactivate. It keeps its code and history, comes back without a
+            command role, and goes through the same IDOF check as a new post.
+            Until then its code stays taken at that site.
           </li>
           <li>
             <strong>Who gets told.</strong> Submitting notifies the deployment

@@ -49,7 +49,7 @@ const SITES: [string, (typeof ANA)[]][] = [['det1', [ANA]], ['det2', [BEN]]]
 
 const view = (over: Partial<SevenDayApprovalsProps> = {}) => (
   <SevenDayApprovals viewerId={ME} rights={ADMIN} list={listOf([alpha()])} loadError={null} legacy={{}} legacyLoadFailed={false}
-    overview={[]} sasBySite={SITES} month="2026-10" months={['2026-10', '2026-09']} today="2026-10-09" {...over} />
+    overview={[]} sasBySite={SITES} month="2026-10" months={['2026-10', '2026-09']} today="2026-10-09" initialLayout="laptop" {...over} />
 )
 const rows = () => [...screen.getByRole('region', { name: 'Duty cases' }).querySelectorAll<HTMLElement>('tbody[data-case]')]
 const rowOf = (guard: string) => rows().find((r) => within(r).queryByText(`${guard}, Test`))!
@@ -242,6 +242,25 @@ describe('the row buttons', () => {
     fireEvent.click(within(row().parentElement!).getAllByRole('checkbox', { name: 'Choose 2026-10-08' })[0])
     for (const name of ['Approve', 'Reject', 'Return']) expect(within(row()).getByRole('button', { name })).toBeDisabled()
     expect(within(row()).queryByRole('checkbox', { name: /^Select/ })).not.toBeInTheDocument()
+  })
+})
+
+describe('the order of the SAs', () => {
+  const sas = () => screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
+  const filedAt = (guard: string, at: string, site: string) => group(guard, [day(guard, { detachment_id: site, current_submission: { ...SUB, id: `s-${guard}`, created_at: at } })])
+
+  // Most cases first would bury the one old case an approver has kept waiting.
+  it('puts the oldest wait first in Waiting, and says how many and how long', () => {
+    const groups = [filedAt('Bravo', '2026-10-08T01:00:00Z', 'det2'), filedAt('Echo', '2026-10-07T01:00:00Z', 'det2'), filedAt('Alpha', '2026-09-28T01:00:00Z', 'det1')]
+    render(view({ list: { ...listOf(groups), rows: groups.map((g) => ({ key: g.guard_id, group: g, waitingSince: g.days[0].current_submission!.created_at })) } }))
+    expect(sas()).toEqual([`${ANA.name} · 1 case, oldest 11 days`, `${BEN.name} · 2 cases, oldest 2 days`])
+  })
+
+  it('keeps most cases first in the read-only lists', () => {
+    const returned = (id: string, site: string): OverviewDuty => ({ ...noReason, id, guardId: id, status: 'returned', siteId: site })
+    render(view({ overview: [returned('one', 'det1'), returned('two', 'det2'), returned('three', 'det2')] }))
+    fireEvent.click(screen.getByRole('button', { name: /^Returned\s*3$/ }))
+    expect(sas()).toEqual([BEN.name, ANA.name])
   })
 })
 

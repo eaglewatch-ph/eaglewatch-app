@@ -21,6 +21,8 @@ import { CI_NARRATIVE_FIELDS, pickNarrativeValues } from '@/lib/reports/narrativ
 import { requireSectionViewPage } from '@/lib/admin-rbac/require'
 
 export const metadata = { title: 'Critical Incident' }
+// Sending an incident email from this page reads its files first: CI_EMAIL_ACTION_MAX_SECONDS (lib/critical-incidents).
+export const maxDuration = 300
 
 
 export default async function SACriticalIncidentDetailPage({

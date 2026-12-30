@@ -11,8 +11,14 @@ export type UserSearchRecord = {
   guardCode: string | null
   name: string
   bucket: 'Admin' | 'Linked' | 'Unlinked' | 'Pending'
-  anchor: string
-  employeeId: string | null
+}
+
+// The section each bucket is listed in. The first two are on the Active tab, which the page reads only for `?tab=active`.
+const BUCKET_ANCHOR: Record<UserSearchRecord['bucket'], string> = {
+  Admin: 'admin-accounts',
+  Linked: 'linked-accounts',
+  Unlinked: 'unlinked-accounts',
+  Pending: 'pending-profile',
 }
 
 const BUCKET_BADGE: Record<UserSearchRecord['bucket'], string> = {
@@ -50,7 +56,7 @@ export default function GlobalUserSearch({ records }: { records: UserSearchRecor
   const overflow = matches.length - shown.length
 
   return (
-    <div className="relative mb-4">
+    <div className="relative mb-2 md:mb-4">
       <input
         type="search"
         value={query}
@@ -68,11 +74,24 @@ export default function GlobalUserSearch({ records }: { records: UserSearchRecor
           ) : (
             <>
               <ul className="max-h-80 overflow-y-auto divide-y divide-gray-100">
-                {shown.map((r) => (
+                {shown.map((r) => {
+                  // '<section>/<account>': UsersTabs picks the tab, the section goes to the row's page and rings it.
+                  const hash = `#${BUCKET_ANCHOR[r.bucket]}/${r.profileId}`
+                  const inActiveTab = r.bucket === 'Admin' || r.bucket === 'Linked'
+                  return (
                   <li key={r.profileId}>
                     <a
-                      href={`#${r.anchor}`}
-                      onClick={() => { setOpen(false) }}
+                      href={inActiveTab ? `?tab=active${hash}` : hash}
+                      onClick={(e) => {
+                        // A modified click opens the href itself in a new tab.
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+                        setOpen(false)
+                        // Following `?tab=active…` would reload the whole page: set the hash only, and UsersTabs reads the tab if needed.
+                        if (inActiveTab) e.preventDefault()
+                        // Tapping the same result again changes no URL, so no hashchange fires: send it.
+                        if (window.location.hash === hash) window.dispatchEvent(new HashChangeEvent('hashchange'))
+                        else if (inActiveTab) window.location.hash = hash
+                      }}
                       className={cn(TAP_MD, 'flex items-center justify-between gap-3 px-3 py-2.5 hover:bg-gray-50')}
                     >
                       <span className="min-w-0">
@@ -91,7 +110,8 @@ export default function GlobalUserSearch({ records }: { records: UserSearchRecor
                       </span>
                     </a>
                   </li>
-                ))}
+                  )
+                })}
               </ul>
               <p className="px-3 py-2 text-[11px] text-gray-400 border-t border-gray-100">
                 {matches.length} match{matches.length === 1 ? '' : 'es'}

@@ -26,6 +26,7 @@ vi.mock('@/lib/notifications/email-throttle', () => ({ releaseEmailThrottle: h.r
 import { buildSummaries, type Recipient, type SiteCounts } from './build'
 import { runSupervisorSummaryWithDeps } from './run'
 import { loadDar, loadSummaryState } from './load'
+import { loadDarSites } from './dar-sites'
 import { runGettingStarted } from './getting-started'
 
 type Row = Record<string, any>
@@ -37,13 +38,20 @@ function fakeAdmin(tables: Record<string, Row[]>, failing: string[] = [], rpc?: 
       let rows = tables[table] ?? []
       let from = 0, size = 1000
       const keep = (col: string, test: (v: any) => boolean) => { rows = rows.filter((r) => !(col in r) || test(r[col])); return query }
+      const sorted = (list: Row[], c: string) => [...list].sort((a, b) => String(a[c] ?? '').localeCompare(String(b[c] ?? '')))
+      // The one embed modelled: each site's own dar_entries, filtered, ordered and cut per site as PostgREST does.
+      const embed = (change: (entries: Row[]) => Row[]) => { rows = rows.map((r) => ({ ...r, dar_entries: change(r.dar_entries) })); return query }
       const query: any = {
-        select: () => query, not: () => query,
-        order: (c: string) => { rows = [...rows].sort((a, b) => String(a[c] ?? '').localeCompare(String(b[c] ?? ''))); return query },
+        select: (columns = '') => {
+          if (columns.includes('dar_entries!detachment_id(')) rows = rows.map((r) => ({ ...r, dar_entries: (tables.dar_entries ?? []).filter((e) => e.detachment_id === r.id) }))
+          return query
+        },
+        not: () => query,
+        order: (c: string, o?: { referencedTable?: string }) => { if (o?.referencedTable) return embed((es) => sorted(es, c)); rows = sorted(rows, c); return query },
         eq: (c: string, v: unknown) => keep(c, (x) => x === v), is: (c: string, v: unknown) => keep(c, (x) => x === v),
-        in: (c: string, v: unknown[]) => keep(c, (x) => v.includes(x)),
+        in: (c: string, v: unknown[]) => c.startsWith('dar_entries.') ? embed((es) => es.filter((e) => v.includes(e[c.slice('dar_entries.'.length)]))) : keep(c, (x) => v.includes(x)),
         lt: (c: string, v: string) => keep(c, (x) => x < v), gte: (c: string, v: string) => keep(c, (x) => x >= v), lte: (c: string, v: string) => keep(c, (x) => x <= v),
-        limit: (n: number) => { size = n; return query },
+        limit: (n: number, o?: { referencedTable?: string }) => { if (o?.referencedTable) return embed((es) => es.slice(0, n)); size = n; return query },
         range: (a: number, b: number) => { from = a; size = Math.min(b - a + 1, 1000); return query },
         then: (done: (reply: object) => unknown) => Promise.resolve(failing.includes(table)
           ? { data: null, error: { message: 'boom' }, status: 400 }
@@ -294,7 +302,7 @@ describe('loadDar', () => {
   it('reads past the first 1,000 DAR rows before calling a date missed', async () => {
     const row = (work_date: string) => ({ detachment_id: 's1', work_date, draft_or_submitted: 'submitted', escalation_fired_at: null })
     const tables: Record<string, object[]> = {
-      detachments: [{ id: 's1', name: 'Site A', dar_enabled_at: null }],
+      detachments: [{ id: 's1', name: 'Site A', dar_enabled_at: null, dar_entries: [{ work_date: '2027-03-01' }] }],
       dar_escalations: [{ detachment_id: 's1', work_date: '2027-03-02' }],
       dar_entries: [...Array.from({ length: 1000 }, () => row('2027-03-01')), row('2027-03-02')],
     }
@@ -323,5 +331,27 @@ describe('loadDar', () => {
     const dar = await loadDar(admin, TODAY)
     expect(dar.missed_dar).toEqual(new Map([['s2', { count: 1, dates: ['2027-03-06'] }]]))
     expect([...dar.dar_today!.keys()]).toEqual(['s2'])
+  })
+})
+
+describe('loadDarSites', () => {
+  // Catches: a draft, or a filing from before DAR was switched back on, counting as started, so the site is never told how to start.
+  it('counts only filings made since the switch-on date', async () => {
+    const on = (id: string) => ({ ...site(id), dar_enabled_at: '2027-02-28T16:00:00.000Z' }) // 00:00 PHT on Mar 1
+    const sites = await loadDarSites(fakeAdmin({ detachments: [on('s1'), on('s2')], dar_entries: [
+      entry('s1', '2027-02-28'), entry('s2', '2027-01-10'), { ...entry('s2', '2027-03-01'), draft_or_submitted: 'draft' },
+      entry('s2', '2027-03-04'), entry('s2', '2027-03-02'),
+    ] }))
+    expect(sites.map((s) => [s.id, s.started, s.firstFiled])).toEqual([['s1', false, null], ['s2', true, '2027-03-02']])
+  })
+  // Catches: the rollout table and the morning run going back to one request per DAR site.
+  it('reads any number of ordinary sites in one request', async () => {
+    const admin = fakeAdmin({
+      detachments: [site('s1'), site('s2'), { ...site('s3'), dar_enabled_at: '2027-03-01T00:00:00.000Z' }],
+      dar_entries: [entry('s1', '2027-03-02'), entry('s3', '2027-03-02')],
+    })
+    const from = vi.spyOn(admin, 'from')
+    expect((await loadDarSites(admin)).map((s) => s.firstFiled)).toEqual(['2027-03-02', null, '2027-03-02'])
+    expect(from.mock.calls).toEqual([['detachments']])
   })
 })

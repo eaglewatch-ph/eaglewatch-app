@@ -1,9 +1,9 @@
-// scripts/sql-arms/20270319100100-supervisor-daily-summary.mjs
+// scripts/sql-arms/20270322100100-supervisor-daily-summary.mjs
 // replay-ok: Disposable SQL test fixture with synthetic rows, not a migration generator.
 // The morning summary's replace function and the deadline sweeper's two new rules, against the migration file itself.
 import { readFileSync } from 'node:fs'
 
-const MIGRATION = readFileSync('supabase/migrations/20270319100100_supervisor_daily_summary.sql', 'utf8')
+const MIGRATION = readFileSync('supabase/migrations/20270322100100_supervisor_daily_summary.sql', 'utf8')
 const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 
 const fixture = `

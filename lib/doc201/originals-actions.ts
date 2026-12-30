@@ -217,7 +217,8 @@ export async function recordOriginalsChunk(input: {
  * The end of an upload, after the last chunk or when the run stops early (also an upload with nothing to mark): the To check list
  * (#596) is brought up to date from a fresh plan, so a paper just marked counts as agreed. Then one repaint for the whole run
  * (h21), also when the list could not be updated: originals may already be saved. `repainted` tells the card not to refresh again.
- * A sync answering 'moved' wrote nothing (a paper it would close was edited after the plan): plan again, SYNC_CALLS calls in all.
+ * A sync answering 'moved' wrote nothing (a paper not listed as differing, open line or not, was edited after the plan): plan
+ * again, SYNC_CALLS calls in all.
  */
 export async function finishOriginalsImport(input: { importId: string; rows: OriginalsRow[]; seenSync: number | null }): Promise<
   { ok: true; data: { listed: number; opened: number; closed: number } } | { error: string; repainted?: true; superseded?: true }

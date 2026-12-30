@@ -2,7 +2,7 @@
 --
 -- WHAT. (1) doc201_sheet_checks: one OPEN line per guard x document, closed rows kept. (2) doc201_sheet_checks_sync: one upload of the
 -- sheet = one sync in one transaction; lines that no longer disagree close, papers the sheet did not cover are left alone. Nothing is
--- written when such a line's record moved since the upload read it (plan again), or for an upload older than one already synced:
+-- written when a record the upload found not differing moved since it read it (plan again), or for an upload older than one already synced:
 -- (3) doc201_sheet_check_syncs, one row per sync, append-only. (4) doc201_sheet_check_accept ("the sheet is right", expiry_differs only): the record write
 -- (doc201_manual_record_write_as: version check + history), the doc201_tracker_dates mark (#593) and the close, together; a current
 -- 'received' receipt of the original is carried to the new record version.
@@ -68,8 +68,8 @@ GRANT SELECT ON public.doc201_sheet_check_syncs TO service_role;
 -- p_rows: the papers that disagree [{employee_id, doc_key, reason, sheet_expiry, sheet_original_date, app_expiry}]; p_scope: every
 -- {employee_id, doc_key, app_expiry} the sheet covered, app_expiry = the record's date the upload read (null = none); p_seen_sync:
 -- the highest doc201_sheet_check_syncs.id when this file was previewed (null = not read).
--- status: 'ok' | 'superseded' (another upload synced since that preview) | 'moved' (a paper about to close as agreed no longer holds
--- the date the upload read: plan again). Only 'ok' writes.
+-- status: 'ok' | 'superseded' (another upload synced since that preview) | 'moved' (a paper in p_scope and not in p_rows, with or
+-- without an open line, no longer holds the date the upload read: plan again). Only 'ok' writes.
 CREATE OR REPLACE FUNCTION public.doc201_sheet_checks_sync(p_import_id uuid, p_rows jsonb, p_scope jsonb, p_actor uuid, p_seen_sync bigint)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -115,13 +115,15 @@ BEGIN
     WHERE c.id = ANY (v_closing)
     ORDER BY r.id
       FOR SHARE OF r;
-  -- the upload compared the sheet with this date: a record edited since then has not been compared
-  IF EXISTS (SELECT 1 FROM public.doc201_sheet_checks c
-               JOIN jsonb_to_recordset(p_scope) AS s(employee_id uuid, doc_key text, app_expiry date)
-                 ON s.employee_id = c.employee_id AND s.doc_key = c.doc_key
+  -- the upload compared the sheet with this date: a record edited since then has not been compared, open line or not (an accept
+  -- may just have closed it). Papers in p_rows are listed anyway, and one the plan could not match has no app date: not compared.
+  IF EXISTS (SELECT 1 FROM jsonb_to_recordset(p_scope) AS s(employee_id uuid, doc_key text, app_expiry date)
+               JOIN public.document_types t ON t.key = s.doc_key
                LEFT JOIN public.employee_document_records r
-                 ON r.employee_id = c.employee_id AND r.document_type_id = c.document_type_id
-              WHERE c.id = ANY (v_closing) AND r.expiry_date IS DISTINCT FROM s.app_expiry) THEN
+                 ON r.employee_id = s.employee_id AND r.document_type_id = t.id
+              WHERE NOT EXISTS (SELECT 1 FROM jsonb_to_recordset(p_rows) AS x(employee_id uuid, doc_key text)
+                                 WHERE x.employee_id = s.employee_id AND x.doc_key = s.doc_key)
+                AND r.expiry_date IS DISTINCT FROM s.app_expiry) THEN
     RETURN jsonb_build_object('status', 'moved');
   END IF;
 
@@ -303,7 +305,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.doc201_sheet_checks_sync(uuid, jsonb, jsonb, uuid, bigint) IS
-  'One upload of HR''s tracker sheet against doc201_sheet_checks (#596): upserts the disagreeing papers, closes as agreed the open lines in scope that no longer disagree, leaves the rest; writes nothing when another upload synced since this one was previewed, or when a record it would close against moved since the upload read it. Repeating the latest upload changes no line. Service role only.';
+  'One upload of HR''s tracker sheet against doc201_sheet_checks (#596): upserts the disagreeing papers, closes as agreed the open lines in scope that no longer disagree, leaves the rest; writes nothing when another upload synced since this one was previewed, or when the record of a paper in scope and not listed as differing moved since the upload read it. Repeating the latest upload changes no line. Service role only.';
 COMMENT ON FUNCTION public.doc201_sheet_check_accept(bigint, uuid, date, uuid) IS
   '"The sheet is right" for one expiry_differs line (#596): record write with version check, carried received receipt, tracker-date mark and close in one transaction. Service role only.';
 COMMENT ON FUNCTION public.doc201_sheet_check_keep_app(bigint, date, date, uuid) IS

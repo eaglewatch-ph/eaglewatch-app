@@ -189,6 +189,20 @@ export default {
         ${counts(sync(UP2, [], [paper(1, 'nbi_clearance', '2027-04-01')]), { opened: 0, updated: 0, agreed: 1, gone: 0 }, 'it closes once the dates agree')}`,
       expect: 'pass' },
 
+    { name: 'sync: a paper with no open line was edited after the upload read it (an accept in between): moved, and a fresh plan lists it',
+      setup,
+      check: `
+        ${seed}
+        -- the next upload's sheet and the app both say 01-10; before it syncs, someone accepts 03-01 from the old line
+        ${status(accept(GEN), 'ok', 'accept must succeed')}
+        ${status(sync(UP2, [], [paper(1)]), 'moved', 'the accepted record must answer moved')}
+        ${assert(`${syncs} = 1 AND (SELECT count(*) FROM public.doc201_sheet_checks) = 1 AND ${lineOf(1, 'closed_reason')} = 'sheet_right'`, 'a moved sync writes nothing')}
+        ${counts(sync(UP2, [line(1, '2027-01-10', '2027-03-01')], [paper(1, 'nbi_clearance', '2027-03-01')]), { opened: 1, updated: 0, agreed: 0, gone: 0 }, 'planned again: the disagreement is listed')}
+        ${assert(`${lineOf(1, 'closed_at')} IS NULL AND ${lineOf(1, 'sheet_expiry')} = '2027-01-10'`, 'an open line holds the latest sheet date')}
+        -- a listed paper the plan could not match to the app has no app date: not compared, or every retry would answer moved
+        ${counts(sync(UP2, [line(1, '2027-01-10', null, 'name_differs')], [paper(1, 'nbi_clearance', null)]), { opened: 0, updated: 1, agreed: 0, gone: 0 }, 'a listed paper is not compared with its record')}`,
+      expect: 'pass' },
+
     { name: '"the app is right": only about the two dates shown, and it records that app date, so the next upload keeps it',
       setup,
       check: `

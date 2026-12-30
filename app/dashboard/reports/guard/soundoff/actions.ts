@@ -20,6 +20,7 @@ import { withDeadlockRetry } from '@/lib/dar/db-error'
 import { userFacingDbError } from '@/lib/supabase/user-facing-error'
 import { ONE_DAY_OFF_MESSAGE, isOneDayOffViolation } from '@/lib/soundoff/day-off-rule'
 import { addDaysPHT, phtDateOf, phtDayBoundsUtc, isNoonPhtAnchor, formatPhtTimeIso } from '@/lib/datetime/pht'
+import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import {
   anyAnchoredOn, resolveAnchor, editCellsToLock, lockStateForOperation, loadGuardStartEndRows, anchorFromSnapshot, simulateRows,
@@ -1685,6 +1686,10 @@ export async function createGuardSoundoffAsSA(input: {
       .limit(2)
     if (laterError || !Array.isArray(later)) return { error: SOUNDOFF_BUSY_RETRY }
     submittedAt = backfillEndStamp([...rows, ...(later as StartEndRow[])], input.workDate, input.hoursRendered as number)
+    // An End in the future (the noon stamp too) would leave the guard unable to Start or End until that time passes.
+    if (Date.parse(submittedAt) > Date.now()) {
+      return { error: `This End would be saved at ${formatPhtDateTime(submittedAt, 'medium')}, which is still in the future. Check the hours, or save it again after that time.` }
+    }
   }
 
   // Fail CLOSED: an unreadable lock is "try again", never "open". The same lock model

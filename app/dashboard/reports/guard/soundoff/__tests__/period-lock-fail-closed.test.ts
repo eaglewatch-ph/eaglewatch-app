@@ -279,6 +279,29 @@ describe('createGuardSoundoffAsSA — period lock fails closed', () => {
     expect(periodLockState).toHaveBeenCalledWith(adminFake.client, 'd1', '2026-09-30')
   })
 
+  // An End in the future leaves the guard unable to Start or End until that time passes (for an admin too: no lock involved).
+  const fileNightEndAt = async (now: string) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(now))
+    try {
+      // Start 19:00 PHT 09-30; 12 h => 07:00 PHT 10-01
+      setup({ data: '2026-09-30', error: null }, { end: true, startAt: '2026-09-30T11:00:00.000Z' })
+      return await createGuardSoundoffAsSA({ ...endInput, hoursRendered: 12 }, '/p')
+    } finally { vi.useRealTimers() }
+  }
+
+  it('an End that would land in the future is refused with that time, inserting nothing', async () => {
+    expect(await fileNightEndAt('2026-09-30T22:59:00.000Z')).toEqual({
+      error: 'This End would be saved at Oct 1, 2026, 7:00 AM, which is still in the future. Check the hours, or save it again after that time.',
+    })
+    expect(sessionInserts()).toHaveLength(0)
+  })
+
+  it('the same End is filed once that time has come', async () => {
+    expect(await fileNightEndAt('2026-09-30T23:00:00.000Z')).toEqual({ ok: true })
+    expect(sessionInserts()).toHaveLength(1)
+  })
+
   // A guard may close a forgotten Start days later, past the window: a second End at Start + hours would take the Start from it.
   it('an End for a night Start already closed by an End after the window stays at noon', async () => {
     const later = { data: [{ id: 'e-late', type: 'end', submitted_at: '2026-10-05T00:00:00.000Z', detachment_id: 'd1' }], error: null }

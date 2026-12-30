@@ -20,7 +20,7 @@
 --        12 admin with an AMBIGUOUS login · 13 SA with an employee row but NO detachment assignment (no submit scope anywhere). The two-session race is a sql-arms spec.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(201);
+select plan(202);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27200000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('27200000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -438,6 +438,9 @@ select is(pg_temp.sub(array[38], array[2], 'other', 'changed while the approver 
 select pg_temp.act(5);
 select is(pg_temp.dec(array[38], array[2], 'approved'), 'P0409', 'change: a decision with the old version is P0409');
 select is(pg_temp.sta(38), 'for_approval:3', 'change: the day still waits for a decision');
+-- a hand-made versions array that does not start at 1 looks up NULL, which must not pass as a match
+select pg_temp.act(1);
+select is(pg_temp.sub(array[38], '[0:0]={2}'::int[], 'other', 'a change that must be refused'), 'P0409', 'change: a stale version in an array that does not start at 1 is P0409');
 
 select * from finish();
 rollback;

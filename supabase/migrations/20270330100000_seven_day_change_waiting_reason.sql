@@ -1,12 +1,14 @@
 -- 7th-Day Duty: a reason that still waits for approval can be changed.
 --
 -- WHY: seven_day_submit took only days waiting for the Security Assistant (pending_sa) or returned to them. A wrong reason already sent could be corrected only by an approver returning it.
--- NOW: the locked re-check also admits `for_approval` days (a reopened day included: it waits for a decision like any other). Nothing else changes: the same rights as filing, the version
+-- NOW: the locked re-check also admits `for_approval` days (a reopened day included: it waits for a decision like any other). As before: the same rights as filing, the version
 -- check, the row locks in id order, the old link superseded `resubmitted` (with no decision) and a new submission. An approved or rejected day, or a stale version, is still P0409.
+-- The version is compared with `is distinct from`: a versions array that does not start at 1 looks up NULL, which `<>` let past the check.
 -- The event is `submitted` with from_status `for_approval`, NOT `resubmitted` (that notice says the reason was returned). Delivery only asks the approvers about days still waiting on the
 -- event's own submission, so a change made before delivery sends one notice about the new reason and a change made after it sends a second one.
 --
--- The body is that of section 6 of 20270221100100_seven_day_duty_rpcs.sql with that one status list widened. search_path and the grants are restated unchanged.
+-- The body is that of section 6 of 20270221100100_seven_day_duty_rpcs.sql with two changes in the locked re-check: that status list widened, and that version comparison.
+-- search_path and the grants are restated unchanged.
 -- ROLLBACK: re-run section 6 of 20270221100100_seven_day_duty_rpcs.sql (the function with its revoke / grant lines).
 create or replace function public.seven_day_submit(p_duty_ids uuid[], p_expected_versions int[], p_reason_preset text, p_reason_text text)
 returns table (id uuid, status text, version int)
@@ -67,7 +69,7 @@ begin
   v_n := 0;
   for v_r in select d.* from public.seven_day_duties d where d.id = any (p_duty_ids) order by d.id for update loop
     v_n := v_n + 1;
-    if v_r.version <> p_expected_versions[array_position(p_duty_ids, v_r.id)]
+    if v_r.version is distinct from p_expected_versions[array_position(p_duty_ids, v_r.id)]
        or v_r.status not in ('pending_sa', 'returned', 'for_approval')
        or v_r.guard_id <> v_guard or v_r.streak_start <> v_streak
        or not public.seven_day_caller_can('submit', v_r.detachment_id, v_r.work_date, v_r.client_kind) then

@@ -1319,6 +1319,7 @@ describe('changing a waiting reason', () => {
   // Every day ticked, one tap would write the new words over a day whose own reason was right.
   it('starts ticked only the days with the newest reason, inside the filter, each box naming its reason', async () => {
     const days = [waiting('a', '2026-10-07', 7, OLD), waiting('b', '2026-10-08', 8, SUB), waiting('c', '2026-10-09', 9, SUB, { detachment_id: 'det2' })]
+    answer(filedRow('a', 8))
     const dlg = await openChange(days, { filters: { ...FILTERS, detachment: 'det1' } })
     expect(ticked(dlg)).toEqual([false, true, false])
     expect(within(dlg).getByText('The store asked for one more day.', { exact: false })).toBeInTheDocument()
@@ -1327,5 +1328,9 @@ describe('changing a waiting reason', () => {
     expect(sendButton(dlg)).toBeDisabled()
     fireEvent.click(within(dlg).getAllByRole('checkbox')[0])
     expect(sendButton(dlg)).toBeEnabled()
+    // 'b' already says this: filed again it would carry this sender's name, who then could not approve it.
+    send(dlg)
+    await waitFor(() => expect(m.submitSevenDayCases).toHaveBeenCalled())
+    expect(sent()).toEqual([{ ids: ['a'], versions: [7], preset: 'no_reliever', text: 'Reliever did not report for duty.' }])
   })
 })

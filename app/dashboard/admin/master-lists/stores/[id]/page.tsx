@@ -34,6 +34,9 @@ export default async function EditStorePage({
   const { id } = await params
   const supabase = await createClient()
 
+  // store_types(name): the type's own name, for the picker when its list did not load (a pending account, an outage).
+  const storeRead = Promise.resolve(supabase.from('stores').select('*, store_types(name)').eq('id', id).single())
+
   const [
     { data: store },
     { data: clients, error: clientsError },
@@ -42,8 +45,7 @@ export default async function EditStorePage({
     canEditTypes,
     { data: idofRows, error: idofError },
   ] = await Promise.all([
-    // store_types(name): the type's own name, for the picker when its list did not load (a pending account, an outage).
-    supabase.from('stores').select('*, store_types(name)').eq('id', id).single(),
+    storeRead,
     (supabase as any).from('clients').select('id, name, client_number').order('name'),
     // Store types with store counts; a failed read degrades to an empty picker with a notice.
     loadStoreTypeOptions(),
@@ -53,8 +55,14 @@ export default async function EditStorePage({
       .then((data) => ({ data, error: null }), (error: unknown) => ({ data: null, error })),
     // The inline type actions run on the service key: the account must be ACTIVE (master-lists edit is checked above).
     isActiveAccount(),
-    // This store's own IDOF rows (one store: a handful of rows) for the note under the count inputs.
-    (supabase as any).from('idof_entries').select('*').eq('detachment_id', id),
+    // The IDOF rows of this store's detachment (one site: a handful of rows) for the note under the count inputs.
+    // IDOF rows are keyed by detachment, not by store, so the read waits for the store's; no detachment = no read.
+    storeRead.then(({ data }) => {
+      const detachmentId = (data as Store | null)?.detachment_id
+      return detachmentId
+        ? (supabase as any).from('idof_entries').select('*').eq('detachment_id', detachmentId)
+        : { data: null, error: null }
+    }),
   ])
 
   if (!store) notFound()
@@ -81,7 +89,7 @@ export default async function EditStorePage({
   // read shows no note rather than a wrong one.
   const idofs = (idofRows ?? []) as IdofEntry[]
   const today = getRequestTodayPHT()
-  const idofToday = idofError ? undefined : {
+  const idofToday = idofError || !idofRows ? undefined : {
     ds: authorizedGdsForDate(idofs, today, 'day', 'permanent'),
     ns: authorizedGdsForDate(idofs, today, 'night', 'permanent'),
     covers: idofCoversStore(idofs),

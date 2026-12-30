@@ -5,9 +5,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // client_id / batch_id = null over the store's real values.
 type Res = { data: unknown; error: unknown }
 const results: Record<string, Res> = {}
+const eqCalls: unknown[][] = []
 const builder = (table: string) => {
   const b: Record<string, unknown> = {}
-  for (const m of ['select', 'eq', 'order', 'range', 'single']) b[m] = () => b
+  for (const m of ['select', 'order', 'range', 'single']) b[m] = () => b
+  b.eq = (...a: unknown[]) => { eqCalls.push([table, ...a]); return b }
   b.then = (resolve: (r: Res) => unknown) => resolve(results[table])
   return b
 }
@@ -21,8 +23,8 @@ vi.mock('@/lib/page-titles', () => ({ storeNameForTitle: async () => 'S' }))
 vi.mock('@/components/nav/breadcrumbs/BreadcrumbContext', () => ({ BreadcrumbName: () => null }))
 vi.mock('../actions', () => ({ updateStore: async () => ({}) }))
 vi.mock('../StoreForm', () => ({
-  default: ({ batches }: { batches: { id: string; active?: boolean }[] }) => (
-    <div data-testid="form" data-batches={batches.map((b) => `${b.id}:${b.active}`).join(',')} />
+  default: ({ batches, idofToday }: { batches: { id: string; active?: boolean }[]; idofToday?: { covers: boolean } }) => (
+    <div data-testid="form" data-batches={batches.map((b) => `${b.id}:${b.active}`).join(',')} data-idof={idofToday ? String(idofToday.covers) : 'none'} />
   ),
 }))
 
@@ -32,6 +34,7 @@ const render = async () => renderToStaticMarkup(await Page({ params: Promise.res
 const ok = (data: unknown): Res => ({ data, error: null })
 
 beforeEach(() => {
+  eqCalls.length = 0
   vi.spyOn(console, 'error').mockImplementation(() => {})
   results.stores = ok({ id: 's1', name: 'S', batch_id: 'b-old', client_id: 'c1', store_types: null })
   results.clients = ok([{ id: 'c1', name: 'Client' }])
@@ -82,5 +85,17 @@ describe('Edit store page', () => {
   it("lists the store's own inactive batch (so Save keeps it) but not other inactive ones", async () => {
     const html = await render()
     expect(html).toContain('data-batches="b-1:true,b-old:false"')
+  })
+
+  // The IDOF rows are keyed by detachment: read by the store's own id they never matched, so every store said "No permanent IDOF".
+  it("reads the IDOF rows with the store's detachment id; a store with no detachment reads none and shows no note", async () => {
+    results.stores = ok({ id: 's1', name: 'S', detachment_id: 'd1', batch_id: null, client_id: null, store_types: null })
+    expect(await render()).toContain('data-idof="false"')
+    expect(eqCalls.filter(([t]) => t === 'idof_entries')).toEqual([['idof_entries', 'detachment_id', 'd1']])
+
+    eqCalls.length = 0
+    results.stores = ok({ id: 's1', name: 'S', detachment_id: null, batch_id: null, client_id: null, store_types: null })
+    expect(await render()).toContain('data-idof="none"')
+    expect(eqCalls.filter(([t]) => t === 'idof_entries')).toEqual([])
   })
 })

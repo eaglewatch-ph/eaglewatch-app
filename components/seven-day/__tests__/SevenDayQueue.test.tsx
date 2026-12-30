@@ -630,6 +630,10 @@ describe('more cases than one send takes', () => {
     click('Tick the first 50')
     expect(button('Give a reason for 50 guards')).toBeEnabled()
     expect(screen.getByText('One send takes up to 50 cases. Send the ticked ones, then tick the rest.')).toBeInTheDocument()
+    // Case 51 ticked by hand: the send is off, so "send the ticked ones" would be a dead end.
+    fireEvent.click(tickOf('N50, Test'))
+    expect(screen.queryByText(/Send the ticked ones/)).toBeNull()
+    expect(button('Up to 50 at a time: untick 1')).toBeDisabled()
   })
 
   it('says only the first 50 of "Confirm today" start ticked, while that is so', () => {

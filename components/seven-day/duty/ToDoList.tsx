@@ -23,7 +23,7 @@ function BlockButton({ ticked, label, sending, busy, onClick }: { ticked: readon
   return (
     <div className="sticky bottom-0 -mx-4 -mb-4 rounded-b-lg border-t bg-card px-4 py-3">
       <Button type="button" className={`${TAP_MD} w-full sm:w-auto`} disabled={busy || tooMany || ticked.length === 0} onClick={onClick}>
-        {sending ? 'Sending…' : tooMany ? `Up to ${SEVEN_DAY_MAX_BULK_CASES} at a time` : ticked.length ? `${label} ${countWords(ticked)}` : 'Tick a guard first'}
+        {sending ? 'Sending…' : tooMany ? `Up to ${SEVEN_DAY_MAX_BULK_CASES} at a time: untick ${ticked.length - SEVEN_DAY_MAX_BULK_CASES}` : ticked.length ? `${label} ${countWords(ticked)}` : 'Tick a guard first'}
       </Button>
     </div>
   )
@@ -56,6 +56,7 @@ export function ToDoList({ layout, lists, canFile, running, isOn, confirmCapped,
   const tickable = sendable.slice(0, SEVEN_DAY_MAX_BULK_CASES)
   const overLimit = sendable.length > SEVEN_DAY_MAX_BULK_CASES
   const allTicked = tickable.length > 0 && tickable.every(isOn)
+  const needTicked = need.filter(isOn)
   const tickOf = (c: ToDoCase) => ({ on: isOn(c), onChange: (on: boolean) => onTick([c], on) })
   const panel = layout === 'phone' ? 'max-w-2xl' : undefined
 
@@ -107,7 +108,7 @@ export function ToDoList({ layout, lists, canFile, running, isOn, confirmCapped,
             </Button>
           ) : undefined}
         >
-          {canFile && overLimit && allTicked && (
+          {canFile && overLimit && allTicked && needTicked.length <= SEVEN_DAY_MAX_BULK_CASES && (
             <p className="text-sm text-muted-foreground">One send takes up to {SEVEN_DAY_MAX_BULK_CASES} cases. Send the ticked ones, then tick the rest.</p>
           )}
           {lists.fresh.length > 0 && rows('Needs a reason', lists.fresh, needRow, { ticks: true })}
@@ -117,7 +118,7 @@ export function ToDoList({ layout, lists, canFile, running, isOn, confirmCapped,
               {rows('Older, waiting more than 2 days', lists.older, needRow, { ticks: true })}
             </>
           )}
-          {canFile && <BlockButton ticked={need.filter(isOn)} label="Give a reason for" sending={false} busy={busy} onClick={() => onGiveMany(need.filter(isOn))} />}
+          {canFile && <BlockButton ticked={needTicked} label="Give a reason for" sending={false} busy={busy} onClick={() => onGiveMany(needTicked)} />}
         </Panel>
       )}
 

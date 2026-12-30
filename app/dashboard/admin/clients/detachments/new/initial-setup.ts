@@ -51,12 +51,11 @@ export function checkFirstLine(
 export interface RosterRow {
   employee_id: string
   position: string | null
-  promotion_order_label?: string | null
   employee_type?: string | null
 }
 
 /** Why this roster cannot be saved with a new detachment, or null. Covers what the database would refuse after the insert
- *  (a second Security Assistant employee, a repeated Promotion Order label), so it is refused before anything is written. */
+ *  (a second Security Assistant employee), so it is refused before anything is written. */
 export function rosterProblem(rows: readonly RosterRow[], required: boolean): string | null {
   const picked = rows.filter((r) => r.employee_id)
   const fail = (problem: string) => `Supervisors tab: ${problem}`
@@ -66,7 +65,5 @@ export function rosterProblem(rows: readonly RosterRow[], required: boolean): st
   if (picked.filter((r) => r.employee_type === 'sa').length > 1) {
     return fail('a detachment can have only one Security Assistant. Remove one of them.')
   }
-  const labels = picked.map((r) => r.promotion_order_label?.trim()).filter(Boolean)
-  if (new Set(labels).size !== labels.length) return fail('two people have the same Promotion Order Label.')
   return null
 }

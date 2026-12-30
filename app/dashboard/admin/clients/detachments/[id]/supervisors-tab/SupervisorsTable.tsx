@@ -41,7 +41,7 @@ interface AssignedSupervisor {
 // Internal row carries a stable client-only uid so React keys survive the
 // live position-sort below — without it, index keys would scramble the
 // EmployeeCombo's internal state (and focus) when rows reorder.
-type Row = AssignedSupervisor & { _uid: string }
+type Row = AssignedSupervisor & { _uid: string; _autoSa?: boolean }
 
 // Sort by the canonical position order (DC → ADC → Supervisor → Supervisor
 // Reliever → Safety Marshal → Security Assistant → unknown). JS sort is
@@ -167,7 +167,6 @@ export default function SupervisorsTable({ detachmentId, options, defaultAssigne
     onRowsChange?.(rows.map((r) => ({
       employee_id: r.employee_id,
       position: r.position,
-      promotion_order_label: r.promotion_order_label,
       employee_type: [...options, ...extraOptions].find((o) => o.id === r.employee_id)?.employee_type,
     })))
   }, [rows, options, extraOptions, onRowsChange])
@@ -176,7 +175,8 @@ export default function SupervisorsTable({ detachmentId, options, defaultAssigne
   // in command order. Other edits (shift, label, start date) don't reorder.
   function updateRow(i: number, patch: Partial<AssignedSupervisor>) {
     setRows((prev) => {
-      const next = prev.map((row, idx) => (idx === i ? { ...row, ...patch } : row))
+      // A position chosen by hand is the user's own, no longer the Security Assistant auto-fill.
+      const next = prev.map((row, idx) => (idx === i ? { ...row, ...patch, ...('position' in patch ? { _autoSa: false } : {}) } : row))
       return 'position' in patch ? sortByPosition(next) : next
     })
   }
@@ -188,11 +188,14 @@ export default function SupervisorsTable({ detachmentId, options, defaultAssigne
     const picked = allOptions.find((o) => o.id === id)
     setRows((prev) => {
       const fillSa = !detachmentId && picked?.employee_type === 'sa' && !prev[i]?.position
+      // An auto-filled position leaves with the Security Assistant it came from.
+      const clearSa = !!prev[i]?._autoSa && picked?.employee_type !== 'sa'
       const next = prev.map((row, idx) => (idx !== i ? row : {
         ...row, employee_id: id, start_date: picked?.start_date ?? row.start_date,
-        ...(fillSa ? { position: 'Security Assistant' } : {}),
+        ...(fillSa ? { position: 'Security Assistant', _autoSa: true } : {}),
+        ...(clearSa ? { position: '', _autoSa: false } : {}),
       }))
-      return fillSa ? sortByPosition(next) : next
+      return fillSa || clearSa ? sortByPosition(next) : next
     })
     requestDetachmentFormDirty()
   }

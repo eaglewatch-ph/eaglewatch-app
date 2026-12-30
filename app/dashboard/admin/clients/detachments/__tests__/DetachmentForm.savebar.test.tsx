@@ -208,6 +208,31 @@ describe('Add Detachment — the two required tabs', () => {
     expect(fd.get('first_line_mon_ds_count')).toBe('1')
   })
 
+  it('drops an auto-filled SA position when a non-SA replaces the person, but keeps a chosen one', async () => {
+    // Failure caught: an ordinary supervisor saved as Security Assistant without anyone choosing it.
+    loadPeople.mockResolvedValue({ today: '2026-10-14', supervisors: [
+      { id: 'sa-1', full_name: 'Synthetic Assistant', employee_type: 'sa' },
+      { id: 'sup-1', full_name: 'Synthetic Supervisor', employee_type: 'supervisor' },
+    ] })
+    const { form } = renderForm()
+    fireEvent.click(screen.getByRole('tab', { name: /Supervisors/ }))
+    const pick = async (from: string, to: string) => {
+      fireEvent.click(await screen.findByRole('button', { name: from }))
+      fireEvent.click(screen.getAllByRole('button', { name: to }).at(-1)!)
+    }
+    const position = () => box(form, 'supervisor_positions').value
+
+    await pick('— Select —', 'Synthetic Assistant (SA)')
+    expect(position()).toBe('Security Assistant')
+    await pick('Synthetic Assistant (SA)', 'Synthetic Supervisor')
+    expect(position()).toBe('')
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Position' }), { target: { value: 'Supervisor' } })
+    await pick('Synthetic Supervisor', 'Synthetic Assistant (SA)')
+    await pick('Synthetic Assistant (SA)', 'Synthetic Supervisor')
+    expect(position()).toBe('Supervisor')
+  })
+
   it("the line's start date follows Basic Info until it is edited, and an inquiry prefills the day counts", () => {
     const { form } = renderForm(undefined, { idofSeedNumGuards: 6 })
     expect([box(form, 'first_line_sun_ds_count').value, box(form, 'first_line_sun_ns_count').value]).toEqual(['6', '0'])

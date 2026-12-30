@@ -342,6 +342,7 @@ export const PAGE_ROUTES: readonly string[] = [
   '/dashboard/settings',
   '/dashboard/supervisors-portal',
   '/dashboard/supervisors-portal/addresses',
+  '/dashboard/supervisors-portal/critical-incidents',
   '/dashboard/supervisors-portal/daily-reports',
   '/dashboard/supervisors-portal/daily-reports/[date]/dar',
   '/dashboard/supervisors-portal/daily-reports/augmentation/new',

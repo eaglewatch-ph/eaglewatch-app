@@ -13,6 +13,8 @@ const BASE = PORTAL_BASE
 // Defined in lib/guard-guide/paths.ts (so lib/nav needs no component import); re-exported for existing importers.
 export { GUARD_GUIDE_PATH, SUPERVISOR_GUIDE_HREF }
 
+export type PortalNavKey = 'today' | 'guards' | 'time' | 'site' | 'inbox' | 'help'
+
 export type PortalTab = {
   label: string
   /** Desktop top-strip label when it differs from the compact mobile label. */
@@ -23,6 +25,8 @@ export type PortalTab = {
   icon: LucideIcon
   /** 'primary' = always-visible bottom-bar slot; 'more' = inside the More sheet. */
   group: 'primary' | 'more'
+  /** Which of the portal's groups the tab belongs to (desktop row 1, More-sheet headings). */
+  nav: PortalNavKey
   isRequests?: boolean
   isNotifications?: boolean
   /** 201 Files tab — badge shows the scoped expiring-docs guard count. */
@@ -36,53 +40,47 @@ export type PortalTab = {
  * `more` tabs into the "More" sheet.
  */
 export const PORTAL_TABS: PortalTab[] = [
-  { label: 'Dashboard',         basePath: BASE,                       icon: LayoutDashboard, group: 'primary' },
-  { label: 'Roster',            desktopLabel: 'Manpower Roster',      basePath: `${BASE}/roster`,           icon: Users,          group: 'primary' },
-  { label: 'Movements',         desktopLabel: 'Movements & Requests', basePath: `${BASE}/movements-requests`, icon: ArrowRightLeft, group: 'more', isRequests: true },
-  { label: 'Daily Reports',     basePath: `${BASE}/daily-reports`,    icon: ClipboardList,  group: 'primary' },
-  { label: 'Inspections',       basePath: `${BASE}/inspections`,      icon: ListChecks,     group: 'more' },
-  { label: 'Notifications',     basePath: `${BASE}/notifications`,    icon: Bell,           group: 'primary', isNotifications: true },
-  { label: 'DMC',               basePath: `${BASE}/dmc`,              icon: LayoutGrid,     group: 'more' },
-  { label: 'Manhour Deviation', basePath: `${BASE}/manhour-deviation`,icon: TrendingDown,   group: 'more' },
-  { label: 'Manhour Audits',    basePath: `${BASE}/manhour-audits`,   icon: ClipboardCheck, group: 'more' },
-  { label: 'Training',          basePath: `${BASE}/training`,         icon: GraduationCap,  group: 'more' },
-  { label: '201 Files',         basePath: `${BASE}/expiring-files`,   icon: FileWarning,    group: 'more', isDoc201: true },
-  { label: 'Addresses',        desktopLabel: 'Addresses to confirm', basePath: `${BASE}/addresses`, icon: MapPin, group: 'more' },
-  // Lives outside the supervisors-portal route tree (it's the same page the
-  // SA portal uses) — RLS + the page's own role gate scope a supervisor to
-  // cases they filed/own plus anything an admin shared at the widest tier
-  // (D15b), never the full org list, hence "My Cases" rather than a bare
-  // "Critical Incidents".
-  { label: 'My Cases',          desktopLabel: 'My Critical Incidents', basePath: '/dashboard/reports/securityassistant/critical-incident', icon: AlertTriangle, group: 'more' },
-  { label: 'DDO',               desktopLabel: 'Duty Detail Order',    basePath: `${BASE}/ddo`,              icon: FileText,       group: 'more' },
+  { label: 'Dashboard',         basePath: BASE,                       icon: LayoutDashboard, group: 'primary', nav: 'today' },
+  { label: 'Roster',            desktopLabel: 'Manpower Roster',      basePath: `${BASE}/roster`,           icon: Users,          group: 'primary', nav: 'guards' },
+  { label: 'Movements',         desktopLabel: 'Movements & Requests', basePath: `${BASE}/movements-requests`, icon: ArrowRightLeft, group: 'more', nav: 'guards', isRequests: true },
+  { label: 'Daily Reports',     basePath: `${BASE}/daily-reports`,    icon: ClipboardList,  group: 'primary', nav: 'time' },
+  { label: 'Inspections',       basePath: `${BASE}/inspections`,      icon: ListChecks,     group: 'more', nav: 'site' },
+  { label: 'Notifications',     basePath: `${BASE}/notifications`,    icon: Bell,           group: 'primary', nav: 'inbox', isNotifications: true },
+  { label: 'DMC',               basePath: `${BASE}/dmc`,              icon: LayoutGrid,     group: 'more', nav: 'time' },
+  { label: 'Manhour Deviation', basePath: `${BASE}/manhour-deviation`,icon: TrendingDown,   group: 'more', nav: 'time' },
+  { label: 'Manhour Audits',    basePath: `${BASE}/manhour-audits`,   icon: ClipboardCheck, group: 'more', nav: 'time' },
+  { label: 'Training',          basePath: `${BASE}/training`,         icon: GraduationCap,  group: 'more', nav: 'guards' },
+  { label: '201 Files',         basePath: `${BASE}/expiring-files`,   icon: FileWarning,    group: 'more', nav: 'guards', isDoc201: true },
+  { label: 'Addresses',        desktopLabel: 'Addresses to confirm', basePath: `${BASE}/addresses`, icon: MapPin, group: 'more', nav: 'guards' },
+  // The same list as the SA portal's Critical Incidents page, inside this frame. RLS and that page's own gate
+  // scope a supervisor to cases they filed/own plus anything an admin shared at the widest tier (D15b), never
+  // the full org list, hence "My Cases" rather than a bare "Critical Incidents".
+  { label: 'My Cases',          desktopLabel: 'My Critical Incidents', basePath: `${BASE}/critical-incidents`, icon: AlertTriangle, group: 'more', nav: 'site' },
+  { label: 'DDO',               desktopLabel: 'Duty Detail Order',    basePath: `${BASE}/ddo`,              icon: FileText,       group: 'more', nav: 'site' },
   // Mobile label says "Portal Guide" so it cannot be mistaken for the Supervisor Guide row right below it.
-  { label: 'Portal Guide',      desktopLabel: 'Portal Guide',         basePath: `${BASE}/guide`,            icon: BookOpen,       group: 'more' },
+  { label: 'Portal Guide',      desktopLabel: 'Portal Guide',         basePath: `${BASE}/guide`,            icon: BookOpen,       group: 'more', nav: 'help' },
   // The same guide page, opened at the supervisors' group (the sidebar's Supervisor → Supervisor Guide). Hidden by
   // guideHiddenPaths. basePath stays the bare path so the active highlight and the hide rule match; href carries the anchor.
-  { label: 'Supervisor Guide',  basePath: GUARD_GUIDE_PATH, href: SUPERVISOR_GUIDE_HREF, icon: ShieldCheck, group: 'more' },
+  { label: 'Supervisor Guide',  basePath: GUARD_GUIDE_PATH, href: SUPERVISOR_GUIDE_HREF, icon: ShieldCheck, group: 'more', nav: 'help' },
 ]
 
 const BY_PATH = new Map(PORTAL_TABS.map((t) => [t.basePath, t]))
-/** Desktop TOP strip — Dashboard leads, then the explicit original order. */
+/** Desktop tabs in group order (row 2 shows one group at a time). The guides are not here: the desktop bar pins the
+ *  Portal Guide (GUIDE_TAB) at the right edge, the Supervisor Guide lives in the sidebar, phones have both in More. */
 export const TOP_STRIP_TABS: PortalTab[] = [
   `${BASE}`,
   `${BASE}/roster`,
   `${BASE}/movements-requests`,
-  `${BASE}/dmc`,
-  `${BASE}/daily-reports`,
-  `${BASE}/inspections`,
-  `${BASE}/manhour-deviation`,
-  `${BASE}/manhour-audits`,
-  `${BASE}/training`,
   `${BASE}/expiring-files`,
   `${BASE}/addresses`,
+  `${BASE}/training`,
+  `${BASE}/daily-reports`,
+  `${BASE}/dmc`,
+  `${BASE}/manhour-deviation`,
+  `${BASE}/manhour-audits`,
+  `${BASE}/inspections`,
   `${BASE}/ddo`,
-  '/dashboard/reports/securityassistant/critical-incident',
-  // No Portal Guide or Supervisor Guide here: at the end of this scrolling strip they
-  // were usually out of sight. The desktop bar pins the Portal Guide (GUIDE_TAB)
-  // at the right edge, outside the scroller; the Supervisor Guide lives in the
-  // sidebar (Supervisor → Supervisor Guide). Phones keep both in the More sheet, since
-  // their sidebar is a closed drawer.
+  `${BASE}/critical-incidents`,
   `${BASE}/notifications`,
 ].map((p) => BY_PATH.get(p)!)
 
@@ -105,15 +103,56 @@ export const BOTTOM_PRIMARY_TABS = PORTAL_TABS.filter((t) => t.group === 'primar
 /** The destinations inside the "More" sheet. */
 export const MORE_TABS = PORTAL_TABS.filter((t) => t.group === 'more')
 
-/** Active-state test shared by both bars. Home is exact-match (it's the root); everything else is prefix-match. */
+/** Active-state test shared by both bars. Home is exact-match (it's the root); everything else is prefix-match.
+ *  A guard's profile belongs to the Roster. */
 export function isTabActive(tab: Pick<PortalTab, 'basePath'>, pathname: string): boolean {
   if (tab.basePath === BASE) return pathname === BASE
+  if (tab.basePath === `${BASE}/roster` && pathname.startsWith(`${BASE}/guards/`)) return true
   return pathname.startsWith(tab.basePath)
 }
 
 /** True when the current route is one of the More-sheet destinations. */
 export function isMoreActive(pathname: string): boolean {
   return MORE_TABS.some((t) => pathname.startsWith(t.basePath))
+}
+
+/** The More sheet's headings, in order; each lists the sheet's own rows of that group. */
+export const MORE_SECTIONS: { label: string; tabs: PortalTab[] }[] = (
+  [['guards', 'Guards'], ['time', 'Time'], ['site', 'Site'], ['help', 'Help']] as const
+).map(([key, label]) => ({
+  label,
+  tabs: [...TOP_STRIP_TABS, ...PORTAL_TABS.filter((t) => t.nav === 'help')].filter((t) => t.nav === key && t.group === 'more'),
+}))
+
+/** Where a header pick leaves you: a tab's own page stays put; a page under a tab (a form, a dated DAR) goes to that
+ *  tab's page with the new scope, so it never shows the old site's form. Trends is a view of its own and stays. */
+export function portalPickPath(pathname: string): string {
+  if (pathname === `${BASE}/manhour-audits/trends`) return pathname
+  if (pathname.startsWith(`${BASE}/guards/`)) return `${BASE}/roster`
+  const tab = TOP_STRIP_TABS.concat(GUIDE_TAB).find(
+    (t) => t.basePath !== BASE && (pathname === t.basePath || pathname.startsWith(`${t.basePath}/`)),
+  )
+  return tab?.basePath ?? BASE
+}
+
+/**
+ * Params that point at a row, a record or a page of the OLD site, so a new pick must not carry them (page filters such
+ * as tab, q, period, status, month, window or sort stay). Read by: `req` roster, `guard` 201 Files and the DAR,
+ * `row` Training, `detachment` 201 Files' site filter, `filed`/`start`/`end` Daily Reports' "just filed" banner,
+ * `post` inspection filing, `case` the incident quick-look sheet. Page numbers are `page` or `<table>_page`.
+ * `dets` (the Roster's several-sites selection) is dropped by every pick: the pick replaces it.
+ */
+const OLD_SITE_PARAMS = ['dets', 'page', 'req', 'guard', 'row', 'detachment', 'filed', 'start', 'end', 'post', 'case']
+
+/** Apply one header pick to a query, in place. A null value removes the key. */
+export function applyScopePick(query: URLSearchParams, change: Record<string, string | null>): void {
+  for (const key of [...query.keys()]) {
+    if (OLD_SITE_PARAMS.includes(key) || key.endsWith('_page')) query.delete(key)
+  }
+  for (const [key, value] of Object.entries(change)) {
+    if (value) query.set(key, value)
+    else query.delete(key)
+  }
 }
 
 /**

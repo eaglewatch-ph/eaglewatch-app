@@ -448,6 +448,8 @@ export default function RosterTable({
 
         {bubblePickerDetachments.length > 1 && (
           <DetachmentBubblePicker
+            // Its ticks live in state: a new header pick (other sites offered or selected) remounts it.
+            key={`${bubblePickerDetachments.map((d) => d.id).join()}|${bubblePickerSelected.join()}`}
             detachments={bubblePickerDetachments}
             selectedIds={bubblePickerSelected}
           />

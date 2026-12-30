@@ -1,48 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { resolvePortalScopeIds, resolveRosterScope, singleDetachmentDefault, type PortalAccessLike } from './scope'
-
-const base: PortalAccessLike = {
-  isAdmin: false,
-  isSupervisor: true,
-  detachmentIds: ['d1', 'd2'],
-  supervisors: [],
-}
-
-describe('resolvePortalScopeIds', () => {
-  it('non-admin supervisor with no params → all their detachments', () => {
-    const r = resolvePortalScopeIds({}, base)
-    expect(r).toEqual({ scopeIds: ['d1', 'd2'], mustPick: false })
-  })
-
-  it('valid ?det in scope → single detachment', () => {
-    const r = resolvePortalScopeIds({ det: 'd2' }, base)
-    expect(r).toEqual({ scopeIds: ['d2'], mustPick: false })
-  })
-
-  it('?det not in scope → empty (access denied)', () => {
-    const r = resolvePortalScopeIds({ det: 'zzz' }, base)
-    expect(r).toEqual({ scopeIds: [], mustPick: false })
-  })
-
-  it('admin with no selection → mustPick', () => {
-    const r = resolvePortalScopeIds({}, { ...base, isAdmin: true, detachmentIds: ['a', 'b', 'c'] })
-    expect(r).toEqual({ scopeIds: [], mustPick: true })
-  })
-
-  it("admin selecting a supervisor → that supervisor's in-scope detachments", () => {
-    const admin: PortalAccessLike = {
-      isAdmin: true, isSupervisor: false, detachmentIds: ['a', 'b', 'c'],
-      supervisors: [{ id: 's1', detachmentIds: ['b', 'c', 'x'] }],
-    }
-    const r = resolvePortalScopeIds({ sup: 's1' }, admin)
-    expect(r).toEqual({ scopeIds: ['b', 'c'], mustPick: false })
-  })
-
-  it('non-admin supervisor with zero detachments → empty, not mustPick', () => {
-    const r = resolvePortalScopeIds({}, { ...base, detachmentIds: [] })
-    expect(r).toEqual({ scopeIds: [], mustPick: false })
-  })
-})
+import { resolveRosterScope, scopeNamesSites, singleDetachmentDefault } from './scope'
 
 const baseAccess = {
   isAdmin: false,
@@ -74,6 +31,19 @@ describe('resolveRosterScope', () => {
     }
     const r = resolveRosterScope({ sup: 's1' }, access)
     expect(r).toMatchObject({ ok: true, scopeIds: ['d1', 'd3'], combinedMode: true, supervisorName: 'Sup One' })
+  })
+
+  // Failure caught: a supervisor opening an office link that carries ?sup= gets "Supervisor not found" on every tab.
+  it('ignores ?sup= for a non-admin: their own sites, never the named supervisor’s', () => {
+    expect(resolveRosterScope({ sup: 's9' }, baseAccess)).toEqual(resolveRosterScope({}, baseAccess))
+  })
+
+  // Failure caught: an admin's client-only pick emptying Training and Audits, which list the whole company.
+  it('scopeNamesSites: a client alone names no site for an admin, and does narrow a supervisor', () => {
+    expect(scopeNamesSites({ client: 'c1' }, true)).toBe(false)
+    expect(scopeNamesSites({ view: 'supervisor' }, true)).toBe(false)
+    expect(scopeNamesSites({ client: 'c1', sup: 's1' }, true)).toBe(true)
+    expect(scopeNamesSites({ client: 'c1' }, false)).toBe(true)
   })
 
   it('unknown sup → not found', () => {
@@ -146,6 +116,70 @@ describe('resolveRosterScope viewerAccessibleIds (spec §8: the whole accessible
     const access = { ...baseAccess, isAdmin: true, isSupervisor: false, detachmentIds: ['d1', 'd2'] }
     const r = resolveRosterScope({ det: 'd1', view: 'supervisor' }, access)
     expect(r).toMatchObject({ ok: true, effectiveIsAdmin: false, viewingAsOfficerId: null, viewerAccessibleIds: null })
+  })
+})
+
+describe('resolveRosterScope ?client= narrows, never widens', () => {
+  const admin = {
+    ...baseAccess, isAdmin: true, isSupervisor: false,
+    supervisors: [{ id: 's1', fullName: 'Sup One', employeeType: 'supervisor', detachmentIds: ['d1', 'd2', 'dZ'] }],
+  }
+  // Failure caught: a tab listing other clients' sites under a picked client (own sites, a supervisor, a multi-site selection).
+  it.each([
+    ['own sites', {}, baseAccess],
+    ['a supervisor', { sup: 's1' }, admin],
+    ["an admin's dets", { dets: 'd1,d2' }, admin],
+  ])('%s', (_name, params, access) => {
+    expect(resolveRosterScope({ ...params, client: 'c2' }, access)).toMatchObject({ ok: true, scopeIds: ['d2'] })
+    expect(resolveRosterScope({ ...params, client: 'cX' }, access)).toMatchObject({ ok: false, title: 'No detachments found' })
+  })
+
+  it('det wins over client, and the viewer set is not narrowed', () => {
+    expect(resolveRosterScope({ det: 'd1', client: 'c2' }, baseAccess)).toMatchObject({ ok: true, scopeIds: ['d1'], viewerAccessibleIds: ['d1', 'd2'] })
+    expect(resolveRosterScope({ client: 'c2' }, baseAccess)).toMatchObject({ ok: true, scopeIds: ['d2'], viewerAccessibleIds: ['d1', 'd2'] })
+  })
+
+  // Failure caught: a hand-edited URL opening a site outside the caller's access.
+  it('a forged det, dets or client never widens', () => {
+    expect(resolveRosterScope({ det: 'dZ', client: 'c1' }, baseAccess)).toMatchObject({ ok: false })
+    expect(resolveRosterScope({ dets: 'dZ', client: 'c1' }, baseAccess)).toMatchObject({ ok: true, scopeIds: ['d1'] })
+    expect(resolveRosterScope({ dets: 'dZ' }, admin)).toMatchObject({ ok: false })
+  })
+})
+
+describe('resolveRosterScope ids and picker', () => {
+  // Failure caught: a repeated site id read by two chunks, listing the same training records twice.
+  it('never repeats a site id, and keeps the order', () => {
+    const admin = {
+      ...baseAccess, isAdmin: true, isSupervisor: false,
+      supervisors: [{ id: 's1', fullName: 'Sup One', employeeType: 'supervisor', detachmentIds: ['d2', 'd1', 'd2'] }],
+    }
+    expect(resolveRosterScope({ sup: 's1' }, admin)).toMatchObject({ ok: true, scopeIds: ['d2', 'd1'] })
+    expect(resolveRosterScope({ view: 's1' }, admin)).toMatchObject({ ok: true, scopeIds: ['d2', 'd1'] })
+    expect(resolveRosterScope({ dets: 'd2,d2' }, admin)).toMatchObject({ ok: true, scopeIds: ['d2'], combinedMode: false })
+    expect(resolveRosterScope({ dets: 'd2,d2' }, baseAccess)).toMatchObject({ ok: true, scopeIds: ['d2'], combinedMode: false })
+  })
+
+  // Failure caught: the Roster's site bubbles offering a site the picked client hides, so ticking it does nothing.
+  it('the bubble picker offers only the picked client’s own sites', () => {
+    const access = {
+      ...baseAccess,
+      detachmentIds: ['d1', 'd2', 'd3'],
+      detachments: [...baseAccess.detachments, { id: 'd3', name: 'Det 3', status: 'operational', clientId: 'c1', clientName: 'C1' }],
+    }
+    const r = resolveRosterScope({ client: 'c1' }, access)
+    expect(r.ok && r.pickerDetachments.map((d) => d.id)).toEqual(['d1', 'd3'])
+  })
+
+  // Failure caught: ?det= outside the picked client starts a bubble the picker never shows, so ticking one site reads as "all".
+  it('the bubble picker never starts with a site it does not offer', () => {
+    const access = {
+      ...baseAccess,
+      detachmentIds: ['d1', 'd2', 'd3'],
+      detachments: [...baseAccess.detachments, { id: 'd3', name: 'Det 3', status: 'operational', clientId: 'c1', clientName: 'C1' }],
+    }
+    const r = resolveRosterScope({ det: 'd2', client: 'c1' }, access)
+    expect(r).toMatchObject({ ok: true, scopeIds: ['d2'], pickerSelectedIds: [] })
   })
 })
 

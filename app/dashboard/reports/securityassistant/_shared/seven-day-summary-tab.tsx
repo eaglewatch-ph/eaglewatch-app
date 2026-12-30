@@ -23,7 +23,7 @@ export async function SevenDaySummaryTab({ clientKind, searchParams }: { clientK
   // "Borrow a guard" opens the movement form, which only an admin who may edit Deployment can send.
   const canBorrow = isAdminRole(roles) && canEditSection(access, 'deployment')
 
-  const { month, months, summary } = await loadSevenDaySummaryMonth(clientKind, params.month, getRequestTodayPHT())
+  const { month, months, summary, previous, currentMonth, floor } = await loadSevenDaySummaryMonth(clientKind, params.month, getRequestTodayPHT())
 
   const TabBar = clientKind === 'mcdonalds' ? McDonaldsTabBar : PlanetSportsTabBar
   return (
@@ -35,7 +35,10 @@ export async function SevenDaySummaryTab({ clientKind, searchParams }: { clientK
           caption="Which sites, SAs and reasons lead to 7th-day duties."
           secondary={<Button asChild variant="outline"><Link href={`/dashboard/reports/securityassistant/${clientKind}/seven-day-duty`}>Back to the list</Link></Button>}
         />
-        <SevenDaySummary clientKind={clientKind} month={month} months={months} cases={'error' in summary ? null : summary.data} canBorrow={canBorrow} />
+        <SevenDaySummary
+          clientKind={clientKind} month={month} months={months} cases={'error' in summary ? null : summary.data}
+          previous={previous} currentMonth={currentMonth} floor={floor} canBorrow={canBorrow}
+        />
       </div>
     </div>
   )

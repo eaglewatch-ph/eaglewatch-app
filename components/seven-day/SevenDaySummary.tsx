@@ -1,7 +1,8 @@
 'use client'
 
-// The 7th-Day Duty monthly summary: the month picker, the sites that keep running out of relievers, four breakdowns of the month's cases and the list
-// a count opens. Every count and its list come from the same bucket of summarizeSevenDay, so they cannot disagree.
+// The 7th-Day Duty monthly summary: the month picker, the sites that keep running out of relievers, four breakdowns of the month's cases (each row
+// beside the month before) and the list a count opens. Every count and its list come from the same bucket of summarizeSevenDay, so they cannot
+// disagree.
 import { useMemo, useOptimistic, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
@@ -14,7 +15,10 @@ import { PhtDate } from '@/components/datetime/PhtDate'
 import { useQuickFile } from '@/components/quick-file/use-quick-file'
 import { monthLabel } from '@/lib/ai-grammar/coaching-view'
 import { REASON_PRESET_LABELS } from '@/lib/seven-day/presets'
-import { shareText, summarizeSevenDay, type SevenDaySummaryCounts, type SummaryBucket, type SummaryCase, type SummaryOutcome } from '@/lib/seven-day/summary'
+import {
+  NO_SA, changeText, compareSevenDay, comparisonNotes, longMonth, monthName, shareText, shortMonth, summarizeSevenDay,
+  type ComparedBucket, type PreviousMonth, type SevenDayComparison, type SummaryBucket, type SummaryCase, type SummaryOutcome,
+} from '@/lib/seven-day/summary'
 import { SEVEN_DAY_STATUS_LABELS, type SevenDayClientKind } from '@/lib/seven-day/types'
 import { TAP_ICON_MD, TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { STATUS_TONE } from './helpers'
@@ -24,12 +28,17 @@ const TOP = 10
 
 const outcomeLabel = (o: SummaryOutcome) => (o === 'mixed' ? 'Mixed' : SEVEN_DAY_STATUS_LABELS[o])
 
-export function SevenDaySummary({ clientKind, month, months, cases, canBorrow }: {
+export function SevenDaySummary({ clientKind, month, months, cases, previous, currentMonth, floor, canBorrow }: {
   clientKind: SevenDayClientKind
   month: string
   months: string[]
   /** Null = the read failed. */
   cases: SummaryCase[] | null
+  previous: PreviousMonth
+  /** The PHT month today, from the server. */
+  currentMonth: string
+  /** The feature's floor date: counting started on it. */
+  floor: string | null
   /** May file a movement (an admin who may edit Deployment): decided on the server. */
   canBorrow: boolean
 }) {
@@ -38,8 +47,11 @@ export function SevenDaySummary({ clientKind, month, months, cases, canBorrow }:
   const [pending, startTransition] = useTransition()
   const [picked, setPicked] = useOptimistic(month)
   const [open, setOpen] = useState<{ dimension: Dimension; key: string } | null>(null)
-  const counts = useMemo(() => summarizeSevenDay(cases ?? []), [cases])
+  const counts = useMemo(() => compareSevenDay(summarizeSevenDay(cases ?? []), previous.state === 'loaded' ? summarizeSevenDay(previous.cases) : null), [cases, previous])
   const bucket = open ? counts[open.dimension].find((b) => b.key === open.key) : undefined
+  const before = previous.state === 'loaded' ? previous.month : null
+  // Nothing in either month: the one sentence says it all.
+  const nothing = cases?.length === 0 && !counts.previousTotal
 
   function pick(next: string) {
     startTransition(() => {
@@ -49,8 +61,8 @@ export function SevenDaySummary({ clientKind, month, months, cases, canBorrow }:
   }
 
   // `top` = the long lists (site, SA) show this many rows until "Show all"; decision and reason have a fixed set, all shown.
-  const card = (dimension: Dimension, title: string, { note, top }: { note?: string; top?: number } = {}) => (
-    <Breakdown title={title} note={note} top={top} buckets={counts[dimension]} total={counts.total} onOpen={(key) => setOpen({ dimension, key })} />
+  const card = (dimension: Dimension, title: string, { note, top }: { note?: string; top?: TopRows } = {}) => (
+    <Breakdown title={title} note={note} top={top} month={month} before={before} buckets={counts[dimension]} total={counts.total} onOpen={(key) => setOpen({ dimension, key })} />
   )
 
   return (
@@ -63,36 +75,53 @@ export function SevenDaySummary({ clientKind, month, months, cases, canBorrow }:
       </label>
       <p className="text-sm text-muted-foreground">Counts cases, not days: one reason from the SA counts once, even when it covers several days. Voided days are left out.</p>
 
-      {cases === null ? <LoadFailedAlert what="the 7th-day duty summary" />
-        : cases.length === 0 ? <p className="text-sm">No 7th-day duties in {monthLabel(month)}.</p>
-          : (
+      {cases === null ? <LoadFailedAlert what="the 7th-day duty summary" /> : (
+        <>
+          <p className="text-sm font-semibold">
+            {cases.length === 0 ? `No 7th-day duties in ${longMonth(month)}.` : `${counts.total === 1 ? '1 case' : `${counts.total} cases`} in ${longMonth(month)}.`}
+            {before && !nothing && counts.previousTotal !== null && ` ${longMonth(before)}: ${counts.previousTotal} (${changeText(counts.total, counts.previousTotal)}).`}
+          </p>
+          {previous.state === 'failed' && <LoadFailedAlert what={`the 7th-day duty summary for ${longMonth(previous.month)}, the month before`} />}
+          {previous.state !== 'failed' && !(before && nothing) && comparisonNotes({ month, currentMonth, floor, previous }).map((note) => (
+            <p key={note} className="text-sm text-muted-foreground">{note}</p>
+          ))}
+          {!nothing && (
             <>
-              <p className="text-sm font-semibold">{counts.total === 1 ? '1 case' : `${counts.total} cases`} in {monthLabel(month)}</p>
-              {counts.relievers.length > 0 && <ShortSites sites={counts.relievers} canBorrow={canBorrow} onOpen={(key) => setOpen({ dimension: 'relievers', key })} />}
+              {counts.relievers.length > 0 && <ShortSites sites={counts.relievers} before={before} canBorrow={canBorrow} onOpen={(key) => setOpen({ dimension: 'relievers', key })} />}
               <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
                 {card('decision', 'Decision')}
                 {card('reason', 'Reason')}
-                {card('site', 'Site', { top: TOP, note: 'A case with days at two sites counts once at each.' })}
-                {card('sa', 'Security Assistant', { top: TOP, note: 'The site’s current SA. A case counts once for each SA of its sites.' })}
+                {card('site', 'Site', { top: { rows: TOP, one: 'site', many: 'sites' }, note: 'A case with days at two sites counts once at each.' })}
+                {card('sa', 'Security Assistant', { top: { rows: TOP, one: 'Security Assistant', many: 'Security Assistants' }, note: 'The site’s current SA. A case counts once for each SA of its sites.' })}
               </div>
             </>
           )}
+        </>
+      )}
 
       {bucket && <CasesDrawer clientKind={clientKind} month={month} bucket={bucket} onClose={() => setOpen(null)} />}
     </div>
   )
 }
 
-function Breakdown({ title, note, top, buckets, total, onOpen }: {
+type TopRows = { rows: number; one: string; many: string }
+
+function Breakdown({ title, note, top, month, before, buckets, total, onOpen }: {
   title: string
   note?: string
-  top?: number
-  buckets: SummaryBucket[]
+  top?: TopRows
+  month: string
+  /** The month before, when there is one to compare with. */
+  before: string | null
+  buckets: ComparedBucket[]
   total: number
   onOpen: (key: string) => void
 }) {
   const [all, setAll] = useState(false)
-  const shown = top && !all ? buckets.slice(0, top) : buckets
+  const shown = top && !all ? buckets.slice(0, top.rows) : buckets
+  // Rows with none this month sit last: say they exist while any of them is behind "Show all".
+  const gone = buckets.filter((b) => b.cases.length === 0 && b.previous && b.key !== NO_SA.id)
+  const hidden = gone.some((b) => !shown.includes(b))
   return (
     <Panel title={title} className="min-w-0">
       {note && <p className="mb-2 text-xs text-muted-foreground">{note}</p>}
@@ -100,8 +129,9 @@ function Breakdown({ title, note, top, buckets, total, onOpen }: {
         <thead>
           <tr className="border-b text-left text-xs text-muted-foreground">
             <th scope="col" className="py-1 pr-2 font-medium">{title}</th>
-            <th scope="col" className="w-16 py-1 text-right font-medium">Cases</th>
-            <th scope="col" className="w-20 py-1 pl-3 font-medium sm:w-32">Share</th>
+            <th scope="col" className={`${before ? 'w-14 sm:w-16' : 'w-16'} py-1 text-right font-medium`}>Cases</th>
+            {before && <th scope="col" className="w-16 py-1 pl-2 text-right font-medium sm:w-20">{shortMonth(before)}</th>}
+            <th scope="col" className={`${before ? 'w-14 pl-2 sm:w-32 sm:pl-3' : 'w-20 pl-3 sm:w-32'} py-1 font-medium`}>Share</th>
           </tr>
         </thead>
         <tbody>
@@ -115,7 +145,13 @@ function Breakdown({ title, note, top, buckets, total, onOpen }: {
                   </Button>
                 )}
               </td>
-              <td className="py-1 pl-3">
+              {before && b.previous !== null && (
+                <td className="py-1 pl-2 text-right tabular-nums">
+                  {b.previous}
+                  <span className="block text-xs text-muted-foreground">{changeText(b.cases.length, b.previous)}</span>
+                </td>
+              )}
+              <td className={`py-1 ${before ? 'pl-2 sm:pl-3' : 'pl-3'}`}>
                 <span className="text-xs tabular-nums">{shareText(b.cases.length, total)}</span>
                 <div aria-hidden="true" className="h-1.5 overflow-hidden rounded-full bg-muted">
                   <div className="h-full bg-primary" style={{ width: `${total ? (b.cases.length / total) * 100 : 0}%` }} />
@@ -125,9 +161,14 @@ function Breakdown({ title, note, top, buckets, total, onOpen }: {
           ))}
         </tbody>
       </table>
-      {top !== undefined && buckets.length > top && (
+      {top && before && hidden && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          {gone.length === 1 ? `1 ${top.one}` : `${gone.length} ${top.many}`} had cases in {monthName(before)} and none in {monthName(month)}.
+        </p>
+      )}
+      {top && buckets.length > top.rows && (
         <Button type="button" variant="outline" className={`mt-2 ${TAP_MD}`} aria-expanded={all} onClick={() => setAll(!all)}>
-          {all ? `Show top ${top}` : `Show all ${buckets.length}`}
+          {all ? `Show top ${top.rows}` : `Show all ${buckets.length}`}
         </Button>
       )}
     </Panel>
@@ -135,7 +176,7 @@ function Breakdown({ title, note, top, buckets, total, onOpen }: {
 }
 
 // A list, not a table: on a phone the count, the guards and the button wrap under a long site name.
-function ShortSites({ sites, canBorrow, onOpen }: { sites: SevenDaySummaryCounts['relievers']; canBorrow: boolean; onOpen: (key: string) => void }) {
+function ShortSites({ sites, before, canBorrow, onOpen }: { sites: SevenDayComparison['relievers']; before: string | null; canBorrow: boolean; onOpen: (key: string) => void }) {
   const [all, setAll] = useState(false)
   const title = 'Sites that keep running out of relievers'
   return (
@@ -148,6 +189,7 @@ function ShortSites({ sites, canBorrow, onOpen }: { sites: SevenDaySummaryCounts
             <Button type="button" variant="outline" size="sm" className={TAP_ICON_MD} aria-label={`${s.cases.length} cases, show them: ${s.label}`} onClick={() => onOpen(s.key)}>
               {s.cases.length} cases
             </Button>
+            {before && s.previous !== null && <span className="tabular-nums text-muted-foreground">({monthName(before)}: {s.previous}, {changeText(s.cases.length, s.previous)})</span>}
             <span className="tabular-nums text-muted-foreground">{s.guards === 1 ? '1 guard' : `${s.guards} guards`}</span>
             {canBorrow && s.open && <BorrowButton siteId={s.key} siteName={s.label} />}
           </li>

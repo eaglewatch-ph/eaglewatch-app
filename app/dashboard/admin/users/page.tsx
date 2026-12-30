@@ -15,6 +15,7 @@ import { EMPLOYEE_INACTIVE_STATUSES } from '@/lib/employee-statuses'
 import { groupMultiLoginEmployees, type EmployeeLinks } from '@/lib/account-links/multi-login'
 import { splitAdminAccounts, isAdminAccount } from '@/lib/account-links/user-buckets'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
+import { selectInChunksStrict } from '@/lib/supabase/chunked-in'
 import { findEmployeesByClaimedCodes, type MatchEmployeeRow } from './match-lookup'
 import { lookupOfficeNameMatches, lookupPendingNameMatches, unlinkedOfficeNameInputs } from './name-match'
 import { isSystemActor } from '@/lib/system-actor'
@@ -38,6 +39,8 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
   // ?login=<profile id> comes from the "needs linking" notice: show that exact login. Only a single well-formed uuid counts.
   const sp = await searchParams
   const loginParam = typeof sp.login === 'string' && UUID_RE.test(sp.login) ? sp.login : null
+  // The Active accounts tab (most of the accounts) is read in full and sent only when asked for; UsersTabs asks. Otherwise only its count.
+  const showActive = sp.tab === 'active'
   const ctx = await getAdminContext()
   const supabase = await createClient()
   // The employee profile's own gate (requireAdminSection('human-resources')): the link toast's "Open employee" is offered only to a viewer it admits.
@@ -72,14 +75,15 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
   // v_user_last_activity is service-role-only (audit_log's RLS policy
   // subqueries auth.users, which authenticated cannot read) — without the
   // admin client, skip the read instead of throwing.
-  const [allProfiles, activityData, empData] = await Promise.all([
+  type Activity = { uid: string | null; last_activity: string | null }
+  const [allProfiles, everyActivity, empData] = await Promise.all([
     fetchAllRows<PageProfile>(
       // Only what the page and its client components read: every account is serialised to the browser.
       () => supabase.from('profiles').select('id, email, full_name, roles, status, created_at, guard_code_input, first_name, middle_name, last_name, suffix, contact_number, profile_form_submitted_at, office_staff_claim, admin_classifications, last_seen_at').order('created_at', { ascending: false }),
       1000,
     ),
-    hasAdminClient()
-      ? fetchAllRows<{ uid: string | null; last_activity: string | null }>(
+    showActive && hasAdminClient()
+      ? fetchAllRows<Activity>(
           () => (createAdminClient() as any).from('v_user_last_activity').select('uid, last_activity'),
           1000,
           { tiebreak: 'uid' },
@@ -87,11 +91,11 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
       : Promise.resolve([]),
     // employees has two detachment FKs, so the embed names detachment_id (a bare detachments(name) throws PGRST201).
     fetchAllRows<Omit<LinkedEmployee, 'detachment_name'> & { user_id: string | null; first_name: string | null; last_name: string | null; linked_user_ids?: string[] | null; detachments?: { name: string | null } | { name: string | null }[] | null }>(
+      // Without the Active tab, the linked employees are read only to put each account in its bucket and to feed the search box.
       () =>
-        supabase
-          .from('employees')
-          .select('id, user_id, linked_user_ids, guard_code, full_name, first_name, last_name, employee_type, status, detachment_id, detachments:detachment_id(name)')
-          .or('user_id.not.is.null,linked_user_ids.neq.{}'),
+        showActive
+          ? supabase.from('employees').select('id, user_id, linked_user_ids, guard_code, full_name, first_name, last_name, employee_type, status, detachment_id, detachments:detachment_id(name)').or('user_id.not.is.null,linked_user_ids.neq.{}')
+          : supabase.from('employees').select('id, user_id, linked_user_ids, guard_code, first_name, last_name').or('user_id.not.is.null,linked_user_ids.neq.{}'),
       1000,
     ),
   ])
@@ -149,12 +153,20 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
   // grant — this page is already admin-gated (requireAdmin() in the RBAC
   // NavGroup layout). This bucket is small (~500 user-linked employees, not
   // the full ~10K-row table), so it's enriched in full rather than after a
-  // further filter.
-  const piiByEmployee = await loadEmployeePii(
-    empData.map((e) => e.id),
-    ['contact_number'],
-    "requireAdmin() in dashboard/admin/layout.tsx",
-  )
+  // further filter. Only the Active tab shows these numbers.
+  // Without that tab, only the waiting accounts show "Last active": ask the view for those by id (it groups by account, so the filter
+  // reaches each source table).
+  const waitingIds = showActive || !hasAdminClient()
+    ? []
+    : allProfiles.filter((p) => !isSystemActor(p.id) && !isAdminAccount(p.roles) && !loginIds.has(p.id)).map((p) => p.id)
+  const [piiByEmployee, waitingActivity] = await Promise.all([
+    loadEmployeePii(
+      showActive ? empData.map((e) => e.id) : [],
+      ['contact_number'],
+      "requireAdmin() in dashboard/admin/layout.tsx",
+    ),
+    selectInChunksStrict<Activity>(waitingIds, (chunk) => (createAdminClient() as any).from('v_user_last_activity').select('uid, last_activity').in('uid', chunk)),
+  ])
 
   // Hide the seeded "System" automation actor from every bucket +
   // the global search index — it's not a manageable account (can't log in,
@@ -164,7 +176,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
   const profileIds = new Set(profiles.map((p) => p.id))
 
   const activityMap = new Map<string, string>()
-  for (const a of activityData) {
+  for (const a of [...everyActivity, ...waitingActivity]) {
     if (a.uid && a.last_activity) activityMap.set(a.uid, a.last_activity)
   }
 
@@ -285,7 +297,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
   const profileById = new Map<string, PageProfile>()
   for (const p of profiles) profileById.set(p.id, p)
   const multiLoginRows = groupMultiLoginEmployees(
-    employees as EmployeeLinks[],
+    (showActive ? employees : []) as EmployeeLinks[],
     (uid) => {
       const p = profileById.get(uid)
       if (!p) return null
@@ -300,7 +312,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
   )
 
   // Back (not a departed status) while a linked login is still off: rehire did not turn it on, so an admin has to.
-  const returnedLogins: ReturnedLogin[] = employees.flatMap((e) => {
+  const returnedLogins: ReturnedLogin[] = (showActive ? employees : []).flatMap((e) => {
     if (!e.status || (EMPLOYEE_INACTIVE_STATUSES as readonly string[]).includes(e.status)) return []
     const emails = [...new Set([e.user_id, ...(e.linked_user_ids ?? [])])].flatMap((uid) => {
       const p = uid ? profileById.get(uid) : undefined
@@ -315,20 +327,18 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
   const toRecord = (
     r: Row,
     bucket: UserSearchRecord['bucket'],
-    anchor: string,
   ): UserSearchRecord => ({
     profileId: r.profile.id,
     email: r.profile.email ?? '',
     guardCode: r.displayGuardCode,
     name: [r.displayFirst, r.displayLast].filter(Boolean).join(' ').trim() || (r.linked || r.profile.profile_form_submitted_at ? '' : (r.profile.full_name?.trim() ?? '')),
     bucket,
-    anchor,
   })
   const searchIndex: UserSearchRecord[] = [
-    ...adminRows.map((r) => toRecord(r, 'Admin', 'admin-accounts')),
-    ...linkedRows.map((r) => toRecord(r, 'Linked', 'linked-accounts')),
-    ...unlinkedRows.map((r) => toRecord(r, 'Unlinked', 'unlinked-accounts')),
-    ...pendingRows.map((r) => toRecord(r, 'Pending', 'pending-profile')),
+    ...adminRows.map((r) => toRecord(r, 'Admin')),
+    ...linkedRows.map((r) => toRecord(r, 'Linked')),
+    ...unlinkedRows.map((r) => toRecord(r, 'Unlinked')),
+    ...pendingRows.map((r) => toRecord(r, 'Pending')),
   ]
 
   return (
@@ -358,8 +368,8 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
       {/* Two tabs separate accounts that can't use the app yet (Pending access
           — the default, where triage work lives) from those that can (Active
           accounts). The sticky tab toolbar hosts the per-tab section chips;
-          both panels stay mounted so the global search can deep-link across
-          tabs. See UsersTabs. */}
+          the Active panel is read on demand, so the global search deep-links
+          across tabs. See UsersTabs. */}
       <LinkedRowsProvider snapshot={now}>
       <UsersTabs
         focusRowId={loginShown}
@@ -407,13 +417,14 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
         activeLabel="Active accounts"
         activeCount={adminRows.length + linkedRows.length}
         activeCaption="Admins, linked guards, and multi-login accounts. A login that is off (for example, after the employee left) can't sign in."
-        activeSections={[
+        activeLoaded={showActive}
+        activeSections={!showActive ? [] : [
           ...(returnedLogins.length > 0 ? [{ id: 'returned-logins', label: 'Login still off', count: returnedLogins.length }] : []),
           { id: 'admin-accounts', label: 'Admin', count: adminRows.length },
           { id: 'linked-accounts', label: 'Linked', count: linkedRows.length },
           { id: 'multiple-logins', label: 'Multiple logins', count: multiLoginRows.length },
         ]}
-        activePanel={
+        activePanel={!showActive ? null : (
           <>
             <ReturnedLoginsSection anchorId="returned-logins" rows={returnedLogins} canOpenEmployees={canOpenEmployees} />
             {returnedLogins.length > 0 && <div className="h-8" />}
@@ -423,7 +434,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
             <div className="h-8" />
             <MultipleLoginsSection anchorId="multiple-logins" rows={multiLoginRows} now={now} />
           </>
-        }
+        )}
       />
       </LinkedRowsProvider>
     </div>

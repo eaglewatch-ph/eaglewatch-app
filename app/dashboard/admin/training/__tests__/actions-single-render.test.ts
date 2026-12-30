@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { requireAdminSectionEdit } from '@/lib/admin-rbac/require'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { reopenModule } from '@/lib/training/reopen'
+import { logAuditEvent } from '@/lib/audit-log'
 import { analyzeFile } from '@/__tests__/helpers/action-calls'
 
 // Admin Training writes must not revalidatePath: every caller router.refresh()es
@@ -73,7 +73,6 @@ vi.mock('@/lib/supabase/admin', () => ({
   })),
 }))
 vi.mock('@/lib/audit-log', () => ({ logAuditEvent: vi.fn(async () => undefined) }))
-vi.mock('@/lib/training/reopen', () => ({ reopenModule: vi.fn() }))
 
 describe('admin training actions — behaviour', () => {
   beforeEach(() => h.revalidatePath.mockClear())
@@ -201,14 +200,11 @@ type Read = { data?: unknown; count?: number | null; status?: number; error: { c
 /** A PostgREST-like query: every filter returns itself; awaiting it (or single / maybeSingle) gives `res`. A response holds at most
  *  1,000 rows, so only `range` reaches the rows past them. `updates` records what was written. */
 function query(res: Read, updates: unknown[]) {
-  const rows = Array.isArray(res.data) ? res.data : null
-  const answer = rows ? { ...res, data: rows.slice(0, 1000) } : res
   const q: Record<string, unknown> = {}
-  for (const f of ['select', 'eq', 'is', 'not', 'order']) q[f] = () => q
+  for (const f of ['select', 'eq', 'order']) q[f] = () => q
   q.update = (patch: unknown) => { updates.push(patch); return q }
-  q.range = async (from: number, to: number) => (rows ? { ...res, data: rows.slice(from, Math.min(to + 1, from + 1000)) } : res)
-  q.single = q.maybeSingle = async () => answer
-  q.then = (ok: (v: Read) => unknown, no: (e: unknown) => unknown) => Promise.resolve(answer).then(ok, no)
+  q.single = q.maybeSingle = async () => res
+  q.then = (ok: (v: Read) => unknown, no: (e: unknown) => unknown) => Promise.resolve(res).then(ok, no)
   return q
 }
 const LOST: Read = { data: null, count: null, error: { code: '57014', message: 'canceling statement' } }
@@ -267,31 +263,41 @@ describe('setModuleStatus publish check', () => {
   })
 })
 
-describe('forceRetakeModule target list', () => {
-  async function retake(targets: Read) {
+describe('forceRetakeModule', () => {
+  async function retake(reply: { data: number | null; error: { code: string; message: string } | null }) {
     const updates: unknown[] = []
+    const rpc = vi.fn(async () => reply)
     vi.mocked(createAdminClient).mockReturnValueOnce({
-      from: (table: string) => query(table === 'training_modules' ? { data: { id: 'm-1', status: 'published', version: 1 }, error: null } : targets, updates),
+      from: () => query({ data: { id: 'm-1', status: 'published' }, error: null }, updates),
+      rpc,
     } as never)
-    vi.mocked(reopenModule).mockReset().mockResolvedValue({ ok: true, cycle: 2 })
+    vi.mocked(logAuditEvent).mockClear()
+    h.revalidatePath.mockClear()
     const { forceRetakeModule } = await import('../actions')
-    return { res: await forceRetakeModule('m-1', { contentUpdate: true }), updates }
+    return { res: await forceRetakeModule('m-1', { contentUpdate: true, detachmentId: 'd-1' }), rpc, updates }
   }
 
-  // Catches the certified guards past the first response (1,000 rows) silently keeping their certification.
-  it('reopens guards beyond the first 1,000 rows', async () => {
-    const data = Array.from({ length: 1500 }, (_, i) => ({ employee_id: `e-${i}` }))
-    const { res } = await retake({ data, error: null })
-    expect(res).toEqual({ ok: true, data: { count: 1500, failures: 0 } })
+  // Catches a per-guard loop outrunning the page's time limit, a dropped detachment filter reopening everyone, or a
+  // dropped version bump leaving old signatures valid.
+  it('reopens the group with one database call', async () => {
+    const { res, rpc, updates } = await retake({ data: 1500, error: null })
+    expect(res).toEqual({ ok: true, data: { count: 1500 } })
+    expect(rpc.mock.calls).toEqual([['reopen_training_module', { p_module_id: 'm-1', p_source: 'recert', p_bump_version: true, p_detachment_id: 'd-1' }]])
+    expect(updates).toEqual([])
+    expect(logAuditEvent).toHaveBeenCalledWith(expect.objectContaining({ metadata: { content_update: true, detachment_id: 'd-1', reopened: 1500 } }))
   })
 
-  // Catches the version being bumped (every signature voided) when nobody can be reopened, or the read rejecting the whole action.
-  it('a failed list read returns a retry sentence before the version is bumped', async () => {
+  // Catches a failed reopen recorded as done, or (when the reply was lost, so it may have committed) reported as
+  // "nobody was re-opened".
+  it.each([
+    ['a database error', '57014', 'Could not re-open the module, so nobody was re-opened. Please try again.'],
+    ['a lost reply', '', 'No answer came back, so the module may or may not have been re-opened. Please check before trying again.'],
+  ])('%s is reported without a success audit entry', async (_name, code, message) => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
-    const { res, updates } = await retake(LOST)
-    expect(res).toEqual({ ok: false, error: 'Could not look up who to re-open the module for. Please try again.' })
-    expect(updates).toEqual([])
-    expect(reopenModule).not.toHaveBeenCalled()
+    const { res } = await retake({ data: null, error: { code, message: 'refused' } })
+    expect(res).toEqual({ ok: false, error: message })
+    expect(logAuditEvent).not.toHaveBeenCalled()
+    expect(h.revalidatePath).not.toHaveBeenCalled()
     spy.mockRestore()
   })
 })

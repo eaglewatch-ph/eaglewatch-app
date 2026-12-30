@@ -527,7 +527,7 @@ describe('confirm boxes', () => {
 
   // Catches a tick left over from a cancelled box voiding every guard's signature on the next reopen.
   it('Cancel unticks "Content changed"; a ticked box is sent as a content update', async () => {
-    h.forceRetakeModule.mockResolvedValue({ ok: true, data: { count: 1, failures: 0 } })
+    h.forceRetakeModule.mockResolvedValue({ ok: true, data: { count: 1 } })
     renderCard(published()); openReopen()
     fireEvent.click(within(await dialog()).getByRole('checkbox'))
     fireEvent.click(await dialogBtn('Cancel'))
@@ -671,7 +671,7 @@ describe('ForceRetakeControl.run (action keeps its revalidate)', () => {
   const boxClosed = () => waitFor(() => expect(reopenTrigger()).toBeEnabled())
 
   it('ok → summary shown, refresh ×0', async () => {
-    h.forceRetakeModule.mockResolvedValue({ ok: true, data: { count: 2, failures: 0 } })
+    h.forceRetakeModule.mockResolvedValue({ ok: true, data: { count: 2 } })
     renderCard(published()); openReopen(); await runReopen()
     await waitFor(() => expect(h.forceRetakeModule).toHaveBeenCalledWith('m1', { contentUpdate: false }))
     await msg('Reopened for 2 guards.')
@@ -691,23 +691,10 @@ describe('ForceRetakeControl.run (action keeps its revalidate)', () => {
     h.forceRetakeModule.mockRejectedValue(new Error(RAW))
     renderCard(published()); openReopen(); await runReopen()
     await waitFor(() => expect(h.forceRetakeModule).toHaveBeenCalledWith('m1', { contentUpdate: false }))
-    await msg('Reopen failed — check your connection and try again. Some guards may already be reopened.')
+    await msg('No answer came back, so the module may or may not have been reopened. Check your connection and try again.')
     await boxClosed()
     rawAbsent(); crumb('force-retake')
     expect(h.refresh).toHaveBeenCalledTimes(1)
-  })
-})
-
-describe('ForceRetakeControl.run — total failure (count 0, failures > 0)', () => {
-  it('shows the red summary, keeps the panel open, refresh ×0', async () => {
-    h.forceRetakeModule.mockResolvedValue({ ok: true, data: { count: 0, failures: 3 } })
-    renderCard(published()); openReopen(); await runReopen()
-    await waitFor(() => expect(h.forceRetakeModule).toHaveBeenCalledWith('m1', { contentUpdate: false }))
-    const summary = await screen.findByText('Reopened for 0 guards · 3 failed.')
-    expect(summary.className).toContain('text-danger-fg')          // red (error), not the green/amber summary
-    expect(await dialogBtn('Reopen module')).toBeEnabled()
-    expect(await dialog()).toContainElement(summary)               // box still open
-    expect(h.refresh).not.toHaveBeenCalled()
   })
 })
 
@@ -996,7 +983,7 @@ describe('recovery refresh with the server unreachable', () => {
     ping.setReachable(false)
     h.forceRetakeModule.mockRejectedValueOnce(new Error(RAW))
     renderCard(published()); openReopen(); await runReopen()
-    const text = 'Reopen failed — check your connection and try again. Some guards may already be reopened.'
+    const text = 'No answer came back, so the module may or may not have been reopened. Check your connection and try again.'
     await msg(text)
     await waitFor(() => expect(reopenTrigger()).toBeEnabled())
     await connectionToast(OFFLINE_TOAST_TEXT)

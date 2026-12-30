@@ -335,3 +335,4 @@ full record.
 - 2026-12-30 · #611 · DMC, DTR and deviation pages keep opening on the current cut-off when a year is loaded ahead · risk low · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 640 runs (253 high)
 - 2026-12-30 · #577 · Allowance tiers: a scheduled start date can be moved earlier; critical incident rule matches the app · risk high · rounds 3 · arbiter 2 · awaiting-owner-merge · Codex 7d: 642 runs (255 high)
 - 2026-12-30 · #615 · Movement form fits a phone; a reduced night post leaves To fix at once (#606, #604) · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 643 runs (255 high)
+- 2026-12-30 · #571 · DAR posts page: setup checklist, one Hours column, bulk actions and one-click Apply for admins · risk high · rounds 4 · arbiter 3 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 647 runs (258 high)

@@ -22,7 +22,7 @@
 --   do $rb$ begin
 --     execute 'drop function if exists public.timesheet_save_days(uuid, uuid, date, text, jsonb, jsonb, uuid), public.timesheet_undo_batch(uuid, uuid)';
 --     execute 'drop function if exists public.timesheet_add_guard(uuid, uuid, uuid, date, date), public.timesheet_remove_guard(uuid, uuid)';
---     execute 'drop function if exists public.timesheet_check_store(uuid, uuid, date, text, jsonb, jsonb), public.timesheet_open_again(uuid, uuid, date, text)';
+--     execute 'drop function if exists public.timesheet_check_store(uuid, uuid, date, text, jsonb, jsonb), public.timesheet_open_again(uuid, uuid, date, text, text)';
 --     execute 'drop function if exists public.timesheet_mark_copied(uuid, uuid, date, text, text), public.timesheet_set_compare_store(uuid, uuid, boolean)';
 --     execute 'drop function if exists public.timesheet_answer(uuid, uuid, text, text, text, jsonb, jsonb, text), public.timesheet_may_answer(uuid, uuid)';
 --     execute 'drop function if exists public.timesheet_take_back(uuid, uuid), public.timesheet_ask(uuid, uuid, date, text, text, uuid, date, text, text, text, jsonb)';
@@ -1422,8 +1422,8 @@ begin
 end
 $function$;
 
--- "Open again": the signature goes (it stays in the history), the days stay.
-create or replace function public.timesheet_open_again(p_actor uuid, p_detachment uuid, p_half_start date, p_reason text)
+-- "Open again": the signature goes (it stays in the history), the days stay. p_stamp: the signature on the page, so that a late retry cannot take a newer one.
+create or replace function public.timesheet_open_again(p_actor uuid, p_detachment uuid, p_half_start date, p_stamp text, p_reason text)
 returns jsonb
 language plpgsql
 volatile
@@ -1433,8 +1433,9 @@ set lock_timeout = '5s'
 set statement_timeout = '15s'
 as $function$
 declare
-  v_old public.timesheet_periods%rowtype;
-  v_new public.timesheet_periods%rowtype;
+  v_facts jsonb;
+  v_old   public.timesheet_periods%rowtype;
+  v_new   public.timesheet_periods%rowtype;
 begin
   if public.timesheet_level(p_actor, p_detachment, true) is null then
     raise exception 'timesheet_not_allowed' using errcode = '42501';
@@ -1449,7 +1450,12 @@ begin
   if public.timesheet_level(p_actor, p_detachment, true) is null then
     raise exception 'timesheet_not_allowed' using errcode = '42501';
   end if;
-  if exists (select 1 from public.detachments d where d.id = p_detachment and d.dar_owns_hours_from <= public.timesheet_half_end(p_half_start)) then
+
+  v_facts := public.timesheet__facts(p_detachment, p_half_start);
+  if md5(v_facts::text) is distinct from p_stamp then
+    return jsonb_build_object('status', 'changed');
+  end if;
+  if (v_facts -> 'store' ->> 'dar_owns_hours_from')::date <= (v_facts ->> 'half_end')::date then
     return jsonb_build_object('status', 'refused', 'why', 'dar_owned');
   end if;
   select * into v_old from public.timesheet_periods p where p.detachment_id = p_detachment and p.half_start = p_half_start for update;
@@ -1567,7 +1573,7 @@ revoke all on function public.timesheet_save_days(uuid, uuid, date, text, jsonb,
   public.timesheet_may_answer(uuid, uuid),
   public.timesheet_answer(uuid, uuid, text, text, text, jsonb, jsonb, text),
   public.timesheet_check_store(uuid, uuid, date, text, jsonb, jsonb),
-  public.timesheet_open_again(uuid, uuid, date, text),
+  public.timesheet_open_again(uuid, uuid, date, text, text),
   public.timesheet_mark_copied(uuid, uuid, date, text, text),
   public.timesheet_set_compare_store(uuid, uuid, boolean)
   from public, anon, authenticated;
@@ -1580,7 +1586,7 @@ grant execute on function public.timesheet_save_days(uuid, uuid, date, text, jso
   public.timesheet_may_answer(uuid, uuid),
   public.timesheet_answer(uuid, uuid, text, text, text, jsonb, jsonb, text),
   public.timesheet_check_store(uuid, uuid, date, text, jsonb, jsonb),
-  public.timesheet_open_again(uuid, uuid, date, text),
+  public.timesheet_open_again(uuid, uuid, date, text, text),
   public.timesheet_mark_copied(uuid, uuid, date, text, text),
   public.timesheet_set_compare_store(uuid, uuid, boolean)
   to service_role;
@@ -1603,7 +1609,7 @@ begin
       ('public.timesheet_may_answer(uuid, uuid)', true),
       ('public.timesheet_answer(uuid, uuid, text, text, text, jsonb, jsonb, text)', true),
       ('public.timesheet_check_store(uuid, uuid, date, text, jsonb, jsonb)', true),
-      ('public.timesheet_open_again(uuid, uuid, date, text)', true),
+      ('public.timesheet_open_again(uuid, uuid, date, text, text)', true),
       ('public.timesheet_mark_copied(uuid, uuid, date, text, text)', true),
       ('public.timesheet_set_compare_store(uuid, uuid, boolean)', true),
       ('public.timesheet__lock(uuid[], date, uuid[])', false), ('public.timesheet__log(uuid, text, uuid, date, uuid, uuid, date, jsonb, jsonb)', false),

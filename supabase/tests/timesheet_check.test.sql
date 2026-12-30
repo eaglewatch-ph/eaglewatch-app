@@ -60,8 +60,11 @@ begin
                             pg_temp.stamp(store), jsonb_build_array(v_day), over, coalesce(pg_temp.u(batch), gen_random_uuid())));
 end
 $$;
-create function pg_temp.reopen(actor int, store int, reason text default 'a late sound-off') returns text language sql as $$
-  select pg_temp.run(format('select public.timesheet_open_again(%L, %L, %L, %L)', pg_temp.u(actor), pg_temp.u(store), '2026-11-16', reason))
+create function pg_temp.reopen(actor int, store int, reason text default 'a late sound-off', stamp text default null) returns text language plpgsql as $$
+begin
+  return pg_temp.run(format('select public.timesheet_open_again(%L, %L, %L, %L, %L)', pg_temp.u(actor), pg_temp.u(store), '2026-11-16',
+                            coalesce(stamp, pg_temp.stamp(store)), reason));
+end
 $$;
 create function pg_temp.copied(actor int, store int, stamp text default null) returns text language plpgsql as $$
 begin
@@ -148,6 +151,7 @@ select is((select count(*)::int from public.timesheet_compare_stores where detac
 -- ===== 5. open again ==============================================================================================================================================
 select is(pg_temp.reopen(907, 1), '42501', 'head office that may only look opens nothing');
 select is(pg_temp.reopen(901, 1, '  '), '22023', 'a reason is required');
+create temp table r0 as select pg_temp.stamp(1) as v;
 select is(pg_temp.reopen(901, 1), 'ok +', 'open again');
 select is((select concat_ws(' ', p.status, num_nulls(p.sa_employee_id, p.checked_by, p.checked_at, p.checked_orders, p.checked_roster), p.copied_print,
                             (select count(*) from public.timesheet_days t where t.detachment_id = p.detachment_id))
@@ -156,6 +160,10 @@ select is((select concat_ws(' ', l.old ->> 'status', l.new ->> 'reason') from pu
           'the signature and the reason are in the history');
 select is(pg_temp.reopen(901, 1), 'changed', 'an open store is not opened again');
 select is(pg_temp.sv(901, 1, pg_temp.d(1, '2026-11-18', 8, 'changed')), 'ok +', 'and takes changes');
+-- catches: the first press is sent again after somebody checked the store anew, and takes their signature away
+select is(pg_temp.chk(901, 1, orders => pg_temp.orders(1, 12)), 'ok +', 'checked again');
+select is(pg_temp.reopen(901, 1, stamp => (select v from r0)), 'changed', 'the late retry of the first press');
+select is(pg_temp.status(1), 'checked', 'the newer check stands');
 
 -- ===== 6. what stops a check =======================================================================================================================================
 select is(pg_temp.run(format('select public.timesheet_check_store(%L, %L, %L, %L, %L, %L)', pg_temp.u(901), pg_temp.u(2),
@@ -350,7 +358,7 @@ select is(pg_temp.sv(901, 17, pg_temp.d(27, '2026-11-17', 11, 'new_record')), 'o
 select is(pg_temp.status(17), 'checked', 'and the signature stands');
 
 -- ===== 7. who may execute ==========================================================================================================================================
-create temp table fns as select unnest(array['public.timesheet_check_store(uuid, uuid, date, text, jsonb, jsonb)', 'public.timesheet_open_again(uuid, uuid, date, text)',
+create temp table fns as select unnest(array['public.timesheet_check_store(uuid, uuid, date, text, jsonb, jsonb)', 'public.timesheet_open_again(uuid, uuid, date, text, text)',
   'public.timesheet_mark_copied(uuid, uuid, date, text, text)', 'public.timesheet_set_compare_store(uuid, uuid, boolean)']) as f;
 select is((select count(*)::int from fns cross join unnest(array['anon', 'authenticated', 'public']) r where has_function_privilege(r, f, 'EXECUTE')), 0,
           'no session or anon call reaches them');

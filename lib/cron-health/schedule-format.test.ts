@@ -13,6 +13,10 @@ describe('describeSchedule', () => {
     expect(describeSchedule('0 22 * * *')).toBe('Daily 06:00 PHT')  // 22:00 UTC + 8h = 06:00 next day
     expect(describeSchedule('30 16 * * *')).toBe('Daily 00:30 PHT') // 16:30 UTC + 8h = 00:30
   })
+  // Catches: a twice-a-day job shown on Cron Health as a raw UTC expression.
+  it('daily at several hours, listed in PHT order', () => {
+    expect(describeSchedule('30 0,22 * * *')).toBe('Daily 06:30, 08:30 PHT')
+  })
   it('weekly on specific day(s)', () => {
     expect(describeSchedule('30 0 * * 1')).toBe('Weekly (Mon) 08:30 PHT')   // 00:30 UTC Mon +8h = 08:30 Mon
     expect(describeSchedule('0 0 * * 1,4')).toBe('Weekly (Mon, Thu) 08:00 PHT')

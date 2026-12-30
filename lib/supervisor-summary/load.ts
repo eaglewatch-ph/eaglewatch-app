@@ -3,7 +3,7 @@
 import 'server-only'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { selectAllInChunks, selectInChunksStrict } from '@/lib/supabase/chunked-in'
-import { addDaysPHT, phtLocalToIso } from '@/lib/datetime/pht'
+import { addDaysPHT, phtDateOf, phtLocalToIso } from '@/lib/datetime/pht'
 import { EMPLOYEE_INACTIVE_STATUSES } from '@/lib/employee-statuses'
 import { getDoc201Records, getDoc201TypeMap } from '@/lib/doc201/read'
 import { buildGuardDocRows, lescRecords, type Doc201Guard } from '@/lib/doc201/portal-rows'
@@ -142,10 +142,17 @@ async function loadAccessibility(admin: any, now: Date): Promise<SiteCounts['acc
   return tally(bag, names)
 }
 
-/** Open findings flagged since the previous morning's run, by creation time: a night round flagged after 06:30 carries the
- *  earlier shift date, so a date filter would leave it out of every summary. The fixed window puts each in exactly one. */
-async function loadMissedRounds(admin: any, today: string): Promise<SiteCounts['missed_rounds']> {
-  const from = phtLocalToIso(`${addDaysPHT(today, -1)}T06:30`)!
+/** Open findings flagged since the last successful run's morning, by creation time: a night round flagged after 06:30 carries the
+ *  earlier shift date, so a date filter would leave it out of every summary. The window reaches back over failed mornings (7 days
+ *  at most), so their rounds are in the next summary. */
+async function loadMissedRounds(admin: any, today: string, lastSuccess: string | null): Promise<SiteCounts['missed_rounds']> {
+  const yesterday = addDaysPHT(today, -1)
+  const weekAgo = addDaysPHT(today, -7)
+  // The PHT date 6½ hours before that run is the day of the last 06:30 it covered.
+  const ran = Date.parse(lastSuccess ?? '')
+  const covered = Number.isNaN(ran) ? yesterday : phtDateOf(new Date(ran - 6.5 * 3_600_000).toISOString())
+  const since = covered > yesterday ? yesterday : covered < weekAgo ? weekAgo : covered
+  const from = phtLocalToIso(`${since}T06:30`)!
   const until = phtLocalToIso(`${today}T06:30`)!
   const enabled = await loadEnabledInspectionDetachments(admin)
   const findings = await selectAllInChunks<any>(enabled.map((d) => d.id), (chunk) => admin.from('inspection_findings')
@@ -206,7 +213,7 @@ async function reachedBy(admin: any, kind: string, userIds: string[], dar: boole
   return off.known ? ids.filter((id) => !off.ids.has(id)) : ids
 }
 
-export async function loadSummaryState(admin: any, today: string, now: Date): Promise<SummaryState> {
+export async function loadSummaryState(admin: any, today: string, now: Date, lastSuccess: string | null): Promise<SummaryState> {
   const bySupervisor = await loadSupervisorSites(admin, today)
   // linked_user_ids has no foreign key: one deleted login would fail the whole insert (resolveAudience's own active-profile check).
   const profiles = await selectInChunksStrict<any>([...bySupervisor.keys()], (chunk) => admin.from('profiles').select('id').eq('status', 'active').in('id', chunk))
@@ -219,7 +226,7 @@ export async function loadSummaryState(admin: any, today: string, now: Date): Pr
     loadTraining(admin, now),
     loadFatiguePopulation(admin, today, FATIGUE_WATCH_DAYS),
     loadAccessibility(admin, now),
-    loadMissedRounds(admin, today),
+    loadMissedRounds(admin, today, lastSuccess),
     loadDar(admin, today),
   ])
   const fatigue: Bag = new Map()

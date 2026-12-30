@@ -69,7 +69,7 @@ const world = (): Record<string, Row[]> => ({
   dar_entries: [entry('s1', '2027-02-26')],
   dar_escalations: [{ detachment_id: 's1', work_date: '2027-03-06' }],
 })
-const state = (tables = world(), failing: string[] = []) => loadSummaryState(fakeAdmin(tables, failing), TODAY, NOW)
+const state = (tables = world(), failing: string[] = [], lastSuccess: string | null = null) => loadSummaryState(fakeAdmin(tables, failing), TODAY, NOW, lastSuccess)
 
 const names = new Map([['s1', 'Site A'], ['s2', 'Site B'], ['s3', 'Site C'], ['s4', 'Site D']])
 const who = (over: Partial<Recipient> = {}): Recipient => ({ userId: 'u1', sites: ['s1'], ownSites: ['s1'], muted: new Set(), ...over })
@@ -204,6 +204,20 @@ describe('loadSummaryState', () => {
     h.inspected = []
     expect(s.counts.missed_rounds).toEqual(new Map([['s1', { count: 2 }]]))
   })
+  // Catches: the rounds of a failed morning being in no summary, or an old record reaching back without limit.
+  it.each([
+    ['yesterday morning failed', '2027-03-05T22:31:00.000Z', 2],
+    ['a 00:30 manual run covered only up to the morning before', '2027-03-06T16:30:00.000Z', 2],
+    ['yesterday delivered', '2027-03-06T22:31:00.000Z', 1],
+    ['a month-old record reaches back 7 days', '2027-02-01T00:00:00.000Z', 4],
+  ])('missed rounds, %s', async (_name, lastSuccess, count) => {
+    h.inspected = [{ id: 's1' }]
+    const flags = ['2027-02-28T22:00:00.000Z', '2027-03-01T00:00:00.000Z', '2027-03-05T22:00:00.000Z', '2027-03-05T23:00:00.000Z', '2027-03-06T23:00:00.000Z']
+    const s = await state({ ...world(), inspection_findings: flags.map((created_at, i) =>
+      ({ id: `f${i}`, detachment_id: 's1', kind: 'missed_round', status: 'open', created_at })) }, [], lastSuccess)
+    h.inspected = []
+    expect(s.counts.missed_rounds).toEqual(new Map([['s1', { count }]]))
+  })
   // Catches: missed rounds following the nudge's switch while the notice actually held back is the shift digest.
   it('mutes missed rounds with the shift digest, whose row it replaces', async () => {
     h.meta = { 'post_inspections.shift_digest': { enabled: false } }
@@ -252,10 +266,26 @@ describe('runSupervisorSummaryWithDeps', () => {
   it('never calls replace when a loader fails', async () => {
     const replace = vi.fn()
     await expect(runSupervisorSummaryWithDeps({
-      today: '2027-03-02', summaryEnabled: async () => true, load: async () => { throw new Error('read failed') },
+      today: '2027-03-02', summaryEnabled: async () => true, lastSuccess: async () => null, load: async () => { throw new Error('read failed') },
       replace, gettingStarted: async () => ({ sent: 0, failed: 0 }),
     })).rejects.toThrow('read failed')
     expect(replace).not.toHaveBeenCalled()
+  })
+  // Catches: the 08:30 run notifying everyone twice, or not retrying a morning that was never delivered.
+  it.each([
+    ['06:30 delivered', async () => '2027-03-01T22:31:00.000Z', 0],
+    ['this morning failed', async () => '2027-02-28T22:31:00.000Z', 1],
+    ['only a 00:30 manual run succeeded', async () => '2027-03-01T16:30:00.000Z', 1],
+    ['the record cannot be read', async () => { throw new Error('read failed') }, 1],
+  ])('second run, %s', async (_name, lastSuccess, replaced) => {
+    const replace = vi.fn()
+    const result = await runSupervisorSummaryWithDeps({
+      today: '2027-03-02', summaryEnabled: async () => true, lastSuccess,
+      load: async () => ({ recipients: [], counts: {}, siteNames: new Map() }), replace, gettingStarted: async () => ({ sent: 0, failed: 0 }),
+    })
+    expect(replace).toHaveBeenCalledTimes(replaced)
+    // A run that did nothing must not drag the duration baseline down.
+    expect('skipped' in result).toBe(replaced === 0)
   })
 })
 

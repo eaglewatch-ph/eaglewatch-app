@@ -23,6 +23,8 @@ export const PATH_LABELS: Record<string, string> = {
   '/dashboard/supervisors-portal/dmc': 'Manhour Chart (DMC)',
   '/dashboard/supervisors-portal/notifications': 'Inbox',
   '/dashboard/supervisors-portal/ddo': 'Duty Detail Order',
+  '/dashboard/supervisors-portal/daily-reports': 'Daily Reports (DAR)',
+  '/dashboard/supervisors-portal/critical-incidents': 'My Critical Incidents',
   '/dashboard/admin/manhour': 'Manhour',
   '/dashboard/admin/address-flags': 'Profile flags',
   '/dashboard/admin/training': 'Training',

@@ -135,7 +135,7 @@ def report_path(report_dir_arg, sheet: Path, name: str) -> Path:
 
 
 def held_back_path(report: Path, applied: bool) -> Path:
-    """Where an import run's held-back rows are saved: beside the round's report, named from its stem."""
+    """Where an import run's held-back rows and dedup result are saved: beside the round's report, named from its stem."""
     return report.with_name(f"{report.stem}-held-back{'' if applied else '-dryrun'}.json")
 
 
@@ -151,21 +151,54 @@ def sheet_digest(sheet: Path) -> str | None:
         return None
 
 
-def write_held_back(report: Path, sheet: Path, digest: str | None, applied: bool, rows: list) -> Path:
-    """Save the rows the import held back (#503), for the ship report. It carries names, so it lives beside the report.
+def write_held_back(report: Path, sheet: Path, digest: str | None, applied: bool, rows: list,
+                    survivors: int, merged: list, namesakes: list) -> Path:
+    """Save the rows the import held back (#503) and the run's dedup result (#527: the survivor count, the same-name merges, and the
+    namesake groups kept apart with their held-back rows), for the ship report: only the run reads the employees that decide them.
+    Of the dedup result only the fields named below are saved. It carries names, so it lives beside the report.
     `digest` is the sheet's sha256 from before its rows were read: SheetChanged, and no list, when the file is no longer that one."""
     out = held_back_path(report, applied)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.unlink(missing_ok=True)  # an older run's list must not outlive a write error; a planted link goes, not its target
     if sheet_digest(sheet) != digest:
         raise SheetChanged("the sheet was replaced or removed during the run")
-    out.write_text(json.dumps({"sheet": sheet.name, "sha256": digest, "applied": applied, "rows": rows},
+    dedup = {
+        "survivors": survivors,
+        "merged": [{"kept": m["kept"], "dropped": m["dropped"], "name": m["name"]} for m in merged],
+        "namesakes": [{"name": k["name"], "codes": k["codes"], "employees": k["employees"],
+                       "held_back": [{"code": h["code"], "reason": h["reason"], "row": h["row"]} for h in k["held_back"]]}
+                      for k in namesakes],
+    }
+    out.write_text(json.dumps({"sheet": sheet.name, "sha256": digest, "applied": applied, "rows": rows, "dedup": dedup},
                               ensure_ascii=False, indent=1), encoding="utf-8")
     return out
 
 
-def read_held_back(report: Path, sheet: Path) -> list:
-    """The rows the --apply run of exactly this sheet held back. ValueError (no names in it) when the saved list cannot say that."""
+def _is_dedup(d) -> bool:
+    """The shape write_held_back saves under "dedup". A missing field raises KeyError."""
+    def text(v):
+        return isinstance(v, str)
+
+    def code(v):
+        return v is None or text(v)
+
+    def count(v):
+        return type(v) is int and v >= 0
+
+    def each(v, ok):
+        return isinstance(v, list) and all(isinstance(x, dict) and ok(x) for x in v)
+
+    def held(h):
+        return text(h["code"]) and text(h["reason"]) and (h["row"] is None or count(h["row"]))
+
+    return (isinstance(d, dict) and count(d["survivors"])
+            and each(d["merged"], lambda m: code(m["kept"]) and code(m["dropped"]) and text(m["name"]))
+            and each(d["namesakes"], lambda k: text(k["name"]) and isinstance(k["codes"], list) and all(map(text, k["codes"]))
+                     and count(k["employees"]) and each(k["held_back"], held)))
+
+
+def _read_apply_list(report: Path, sheet: Path) -> dict:
+    """The file the --apply run of exactly this sheet saved. ValueError (no names in it) when it cannot say what that run did."""
     src = held_back_path(report, True)
     what = "the list of rows the apply held back"
     if not src.is_file():
@@ -181,7 +214,25 @@ def read_held_back(report: Path, sheet: Path) -> list:
         raise ValueError(f"{what} is from a dry run ({src})")
     if digest != hashlib.sha256(sheet.read_bytes()).hexdigest():
         raise ValueError(f"{what} was saved for another sheet ({src}), not {sheet.name}")
-    return rows
+    if "dedup" not in data:
+        raise ValueError(f"{what} has no dedup result in it ({src}): an earlier reseed_run_chunked.py saved it, so the report cannot "
+                         "say which rows were merged or kept apart")
+    try:
+        if not _is_dedup(data["dedup"]):
+            raise TypeError("dedup")
+    except (KeyError, TypeError) as e:
+        raise ValueError(f"cannot read {what} ({src}): {type(e).__name__}") from None
+    return data
+
+
+def read_held_back(report: Path, sheet: Path) -> list:
+    """The rows the --apply run of exactly this sheet held back. Refuses as _read_apply_list does."""
+    return _read_apply_list(report, sheet)["rows"]
+
+
+def read_apply_dedup(report: Path, sheet: Path) -> dict:
+    """That run's dedup result: {"survivors", "merged", "namesakes"}. Refuses as _read_apply_list does."""
+    return _read_apply_list(report, sheet)["dedup"]
 
 
 def resolve_paths(sheet_arg, report_dir_arg, report_name: str) -> tuple[Path, Path]:

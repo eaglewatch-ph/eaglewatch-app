@@ -122,8 +122,9 @@ async function ownMediaDataUrl(ref: string, ownerId: string | null): Promise<str
  * react-pdf transparency gotcha.
  */
 export async function ddoImageDataUrl(ref: string, ownerId: string | null = null): Promise<string | null> {
-  const stored = (ref ?? '').trim()
-  if (parseMediaRef(stored)) return ownMediaDataUrl(stored, ownerId)
+  if (parseMediaRef(ref)) return ownMediaDataUrl(ref, ownerId)
+  // Not readable as stored but readable trimmed: refuse, or the 'remote' branch below would trim and download it with no owner check.
+  if (parseMediaRef((ref ?? '').trim())) return null
   const kind = classifyDdoImageRef(ref)
   if (kind === 'empty') return null
   if (kind === 'data') return ref

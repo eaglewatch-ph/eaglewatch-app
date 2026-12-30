@@ -47,3 +47,18 @@ describe('ddoImageDataUrl on a stored public link', () => {
     vi.unstubAllEnvs()
   })
 })
+
+describe('ddoImageDataUrl on a link with a character the clean-up does not strip', () => {
+  // Failure caught: the PDF tidies the link and shows a file the clean-up does not count as in use, or downloads it with no owner check.
+  it('prints nothing, without signing or downloading', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://demo.supabase.co')
+    sign.mockClear()
+    const fetched = vi.fn()
+    vi.stubGlobal('fetch', fetched)
+    await expect(ddoImageDataUrl(`/media/photos/daily-reports/${OWNER}/a.jpg\u00a0`, OWNER)).resolves.toBeNull()
+    await expect(ddoImageDataUrl(`https://demo.supabase.co/storage/v1/object/public/photos/daily-reports/${OTHER}/b.jpg\u00a0`, OWNER)).resolves.toBeNull()
+    expect(sign).not.toHaveBeenCalled()
+    expect(fetched).not.toHaveBeenCalled()
+    vi.unstubAllEnvs()
+  })
+})

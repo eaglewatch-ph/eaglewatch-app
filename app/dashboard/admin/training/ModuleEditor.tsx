@@ -426,7 +426,6 @@ function ForceRetakeControl({ module }: { module: ModuleWithDetail }) {
         if (count === 0 && failures > 0) { setErr(summary); keepOpen = true; return }
         setMsgTone(failures > 0 ? 'warn' : 'ok')   // partial failure → amber; clean → green
         setMsg(summary)
-        setContentUpdate(false)
       } catch (e) {
         addBreadcrumbLazy('action.rejected', 'training:force-retake')
         setErr(actionFailureText(e, 'Reopen failed — check your connection and try again. Some guards may already be reopened.'))
@@ -434,7 +433,8 @@ function ForceRetakeControl({ module }: { module: ModuleWithDetail }) {
       } finally {
         // Awaited inside the transition (`pending` locks the confirm box until the probe is decided).
         if (repaint) await safeRefresh({ startTransition: start })
-        if (!keepOpen) start(() => setOpen(false))
+        // Closing from code skips onOpenChange: untick here too, so the next open is a fresh opt-in.
+        if (!keepOpen) start(() => { setOpen(false); setContentUpdate(false) })
       }
     })
   }

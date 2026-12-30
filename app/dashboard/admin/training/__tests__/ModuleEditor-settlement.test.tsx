@@ -510,6 +510,19 @@ describe('confirm boxes', () => {
     await runReopen()
     await waitFor(() => expect(h.forceRetakeModule).toHaveBeenCalledWith('m1', { contentUpdate: true }))
   })
+
+  // Catches the box that closed itself on a failure coming back still ticked (a lost response may already have bumped the version once).
+  it.each(['returns an error', 'rejects'])('a reopen that %s closes the box and unticks "Content changed"', async (kind) => {
+    if (kind === 'rejects') h.forceRetakeModule.mockRejectedValue(new Error(RAW))
+    else h.forceRetakeModule.mockResolvedValue({ ok: false, error: 'No rights' })
+    renderCard(published()); openReopen()
+    fireEvent.click(within(await dialog()).getByRole('checkbox'))
+    await runReopen()
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    await waitFor(() => expect(reopenTrigger()).toBeEnabled())
+    openReopen()
+    expect(within(await dialog()).getByRole('checkbox')).not.toBeChecked()
+  })
 })
 
 describe('addLessonHandler', () => {

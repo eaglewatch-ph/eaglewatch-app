@@ -3,6 +3,7 @@ import { Info } from 'lucide-react'
 import { getAllCurricula, getModulesWithDetail, getCurriculumAssignments, getAllClients } from './loader'
 import { cn } from '@/lib/utils'
 import { DOCUMENT_PAGE } from '@/lib/ui/page-width'
+import { TAP_MD } from '@/lib/ui/tap-target'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -43,7 +44,8 @@ export default async function TrainingAdminPage({ searchParams }: { searchParams
     )
   }
   const dashboardLink = (
-    <Button asChild variant="outline">
+    <Button asChild variant="outline" className={TAP_MD}>
+      {/* tap-ok: the Button around it is the 44 px tap target and the link fills it */}
       <Link href="/dashboard/admin/training/dashboard">Onboarding dashboard</Link>
     </Button>
   )

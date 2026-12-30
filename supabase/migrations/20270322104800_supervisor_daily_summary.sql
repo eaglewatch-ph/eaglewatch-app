@@ -2,8 +2,8 @@
 --
 -- 1. Registry rows: portal.daily_summary (mandatory) and dar.getting_started (optional).
 -- 2. replace_supervisor_daily_summary: the morning run replaces the unread summaries in one transaction.
--- 3. cron_dar_check_deadlines (body of 20260918110000): skips sites that never filed since DAR was switched on, and writes its
---    per-supervisor notice only while the summary kind is absent or off.
+-- 3. cron_dar_check_deadlines (body of 20260918110000): skips a work date earlier than the site's first submitted/amended DAR
+--    since DAR was switched on, and writes its per-supervisor notice only while the summary kind is absent, off or not routed.
 -- The app works before and after this is applied: with no summary row it keeps writing the immediate notices.
 
 INSERT INTO public.notification_registry
@@ -83,10 +83,11 @@ BEGIN
     RETURN jsonb_build_object('skipped', 'overlap', 'ran_at', v_now);
   END IF;
 
-  -- The morning summary carries the missed-DAR line while its kind is on; otherwise the immediate notice is still written.
+  -- The morning summary carries the missed-DAR line while its kind is on AND routed (the morning run's own rule); otherwise
+  -- the immediate notice is still written.
   v_summary_on := EXISTS (
     SELECT 1 FROM notification_registry r
-    WHERE r.source = 'supervisor' AND r.key = 'portal.daily_summary' AND r.enabled
+    WHERE r.source = 'supervisor' AND r.key = 'portal.daily_summary' AND r.enabled AND r.route_via_registry
   );
 
   FOR rec IN
@@ -102,12 +103,14 @@ BEGIN
           AND p.is_active
           AND (p.created_at AT TIME ZONE 'Asia/Manila')::date <= wd.work_date
       ) AS encodable,
-      -- Never filed since DAR was switched on (the never_filed rule of dar_not_filed_digest_v2): not started yet.
+      -- Nothing filed from the day DAR was switched on up to THIS work date: the site had not started yet (the never_filed
+      -- rule of dar_not_filed_digest_v2, per date, so a first filing does not expose the days before it).
       NOT EXISTS (
         SELECT 1 FROM dar_entries f
         WHERE f.detachment_id = d.id
           AND f.draft_or_submitted IN ('submitted','amended')
           AND f.work_date >= coalesce((d.dar_enabled_at AT TIME ZONE 'Asia/Manila')::date, '-infinity'::date)
+          AND f.work_date <= wd.work_date
       ) AS not_started
     FROM detachments d
     CROSS JOIN LATERAL (
@@ -244,5 +247,6 @@ GRANT  EXECUTE ON FUNCTION public.cron_dar_check_deadlines() TO service_role;
 
 COMMENT ON FUNCTION public.cron_dar_check_deadlines() IS
   'Every 15 min: stamps a missed DAR for each of the last three PHT work dates past dar_deadline_ts + 60 min, and notifies the '
-  'site''s supervisors and coverers only while the portal.daily_summary kind is absent or off. Skips a site that never filed '
-  'since DAR was switched on, and a (site, date) with no active post. Returns fired / skipped_unencodable / skipped_not_started.';
+  'site''s supervisors and coverers only while the portal.daily_summary kind is absent, off or not routed. Skips a (site, date) '
+  'earlier than the first submitted or amended DAR since DAR was switched on, and one with no active post. Returns fired / '
+  'skipped_unencodable / skipped_not_started.';

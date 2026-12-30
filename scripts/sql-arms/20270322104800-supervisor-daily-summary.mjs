@@ -84,5 +84,29 @@ export default {
         expect(`EXISTS (SELECT 1 FROM public.supervisor_notifications WHERE kind = 'dar.deadline_missed' AND detachment_id = '${id(1)}')`, 'notice written'),
       ].join('\n'),
     },
+    {
+      // The morning run sends no summary for this row, so the sweeper must not hold its notice back.
+      name: 'sweeper: the notice is written when the summary is on default recipients',
+      expect: 'pass',
+      check: [
+        `UPDATE public.notification_registry SET route_via_registry = false WHERE key = 'portal.daily_summary';`,
+        'SELECT public.cron_dar_check_deadlines();',
+        expect(`EXISTS (SELECT 1 FROM public.supervisor_notifications WHERE kind = 'dar.deadline_missed' AND detachment_id = '${id(1)}')`, 'notice written'),
+      ].join('\n'),
+    },
+    {
+      name: 'sweeper: a first filing today stamps nothing before it; a day missed after the first filing is stamped',
+      expect: 'pass',
+      check: [
+        `INSERT INTO public.detachments VALUES ('${id(3)}', true, 'operational', 60, now() - interval '30 days'),
+                                               ('${id(4)}', true, 'operational', 60, now() - interval '30 days');`,
+        `INSERT INTO public.detachment_posts VALUES ('${id(3)}', true, now() - interval '30 days'), ('${id(4)}', true, now() - interval '30 days');`,
+        `INSERT INTO public.dar_entries VALUES ('${id(3)}', (now() AT TIME ZONE 'Asia/Manila')::date, 'submitted', NULL),
+                                               ('${id(4)}', (now() AT TIME ZONE 'Asia/Manila')::date - 2, 'submitted', NULL);`,
+        'SELECT public.cron_dar_check_deadlines();',
+        expect(`NOT EXISTS (SELECT 1 FROM public.dar_escalations WHERE detachment_id = '${id(3)}')`, 'nothing before the first filing'),
+        expect(`EXISTS (SELECT 1 FROM public.dar_escalations WHERE detachment_id = '${id(4)}' AND work_date = (now() AT TIME ZONE 'Asia/Manila')::date - 1)`, 'later missed day stamped'),
+      ].join('\n'),
+    },
   ],
 }

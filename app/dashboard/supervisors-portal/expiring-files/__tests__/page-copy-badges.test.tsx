@@ -11,6 +11,7 @@ vi.mock('@/lib/auth', () => ({
   requireSupervisorOrAdminPage: vi.fn(),
   getAuthUser: vi.fn(async () => ({ id: 'viewer-1' })),
 }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({}) }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(async () => ({})) }))
 vi.mock('@/lib/supervisors-portal/scope', () => ({ resolveRosterScope: vi.fn() }))
 vi.mock('@/lib/supabase/chunked-in', () => ({ selectInChunks: vi.fn(async () => h.employees) }))

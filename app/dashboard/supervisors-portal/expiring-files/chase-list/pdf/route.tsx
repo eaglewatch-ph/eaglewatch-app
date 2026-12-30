@@ -16,6 +16,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { renderToBuffer } from '@react-pdf/renderer'
 import { requireSupervisorOrAdmin } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { todayPHT } from '@/lib/datetime/pht'
 import { getDoc201LastImport } from '@/lib/doc201/read'
 import { loadDetachmentDocRows } from '@/app/dashboard/admin/deployment/expiring-files/overview/queries'
@@ -69,7 +70,8 @@ async function handleGET(req: NextRequest): Promise<Response> {
   const today = todayPHT()
   const [{ rows, unavailable }, lastImport] = await Promise.all([
     loadDetachmentDocRows(det, today, undefined, typesFilter ?? undefined),
-    getDoc201LastImport(supabase),
+    // Service role (the read rules of the import batches name the admin tier): the role and site checks above are the only gate.
+    getDoc201LastImport(createAdminClient()),
   ])
   // A failed read is not "nobody to chase": never print an empty sheet for it.
   if (unavailable) return new NextResponse('Could not load the chase list. Try again.', { status: 503, headers: { 'Content-Type': 'text/plain' } })

@@ -5,7 +5,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const h = vi.hoisted(() => ({
   loadCopy: vi.fn(async (..._a: unknown[]) => [] as unknown[]),
   employees: [] as Array<Record<string, unknown>>,
+  admin: { client: 'service-role' },
 }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => h.admin }))
 
 vi.mock('@/lib/auth', () => ({
   requireSupervisorOrAdminPage: vi.fn(),
@@ -32,6 +34,8 @@ vi.mock('../ExpiringFilesView', () => ({ default: () => null }))
 vi.mock('@/components/supervisors-portal/EmptyState', () => ({ default: () => null }))
 
 import Page from '../page'
+import EmptyState from '@/components/supervisors-portal/EmptyState'
+import { getDoc201Freshness } from '@/lib/doc201/read'
 import { requireSupervisorOrAdminPage } from '@/lib/auth'
 import { resolveRosterScope } from '@/lib/supervisors-portal/scope'
 
@@ -62,5 +66,16 @@ describe('supervisors-portal expiring-files page chase rows', () => {
   it('asks for the supervisor\'s copy badges too', async () => {
     await renderProps()
     expect(h.loadCopy.mock.calls[0][1]).toEqual(['g-1', 'sup-1'])
+  })
+
+  // Catches: the freshness line going blank for a supervisor, or the service-role read running for a site outside their scope.
+  it('reads freshness with the service role, and not at all for an out-of-scope site', async () => {
+    await renderProps()
+    expect(vi.mocked(getDoc201Freshness).mock.calls).toEqual([[h.admin]])
+    vi.mocked(getDoc201Freshness).mockClear()
+    vi.mocked(resolveRosterScope).mockReturnValue({ ok: false, title: 'No access', body: 'Not your site.' } as never)
+    const refused = (await Page({ searchParams: Promise.resolve({ det: 'd-other' }) })) as any
+    expect(refused.type).toBe(EmptyState)
+    expect(getDoc201Freshness).not.toHaveBeenCalled()
   })
 })

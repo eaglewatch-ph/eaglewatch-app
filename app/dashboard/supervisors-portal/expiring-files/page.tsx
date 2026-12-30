@@ -2,6 +2,7 @@
 import { Suspense } from 'react'
 import { requireSupervisorOrAdminPage } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { resolveRosterScope } from '@/lib/supervisors-portal/scope'
 import EmptyState from '@/components/supervisors-portal/EmptyState'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -113,7 +114,8 @@ async function Content({
     // Per-type, not a single "last import" date: an export that drops an
     // optional column leaves that type's dates as of an OLDER file, and the
     // supervisor chasing an APE renewal needs to know which. See lib/doc201/freshness.
-    getDoc201Freshness(supabase),
+    // Service role (the read rules of the import batches name the admin tier): the gate and scope above are the only gate.
+    getDoc201Freshness(createAdminClient()),
   ])
   const guards: Doc201Guard[] = empRows.map((e: any) => ({
     id: e.id,

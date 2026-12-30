@@ -23,7 +23,7 @@ import { loadDarContext } from '@/lib/dmc/dar-context'
 import { buildDmcDayCell } from '@/lib/dmc/build-day-cell'
 import { hasUncountedTime } from '@/lib/dmc/clean-cell'
 import { soundoffFetchWindow } from '@/lib/dmc/soundoffs-by-guard-date'
-import { loadSoundoffAnchorRows } from '@/lib/dmc/load-soundoff-anchor-rows'
+import { loadLateClosingEnds, loadShownLateEnds, loadSoundoffAnchorRows } from '@/lib/dmc/load-soundoff-anchor-rows'
 import { decorateDarBlocks, joinDarNotices } from '@/lib/dmc/decorate-dar-blocks'
 import { darAmendableDates } from '@/lib/dar-scope'
 import { getAdminAccess } from '@/lib/admin-rbac/access'
@@ -33,7 +33,7 @@ import { buildSoundoffSlots, slotSoundoffIds } from '@/lib/dmc/soundoff-slots'
 import { loadBlankDayFacts, loadDarLines, loadRosteredGuards, loadSiteDmcStatuses } from '@/lib/dmc/load-supervisor-view'
 import { blankDays, darHolds } from '@/lib/dmc/supervisor-view'
 
-export const metadata = { title: 'DMC' }
+export const metadata = { title: 'Manhour Chart (DMC)' }
 
 
 export const dynamic = 'force-dynamic'
@@ -325,7 +325,10 @@ async function DmcContent({
   // shift's day) is resolved over the guards' sound-offs at ALL detachments (a Start / closing End may sit outside the
   // detachments shown); those extra rows only feed the date rule and are never rendered or sent to the client.
   const anchorRows = await loadSoundoffAnchorRows(soundoffs.map((s) => s.guard_id), soundoffWindow)
-  const soundoffSlots = buildSoundoffSlots(soundoffs, anchorRows)
+  // A duty closed days late has its End past the window: it dates like the rest, and shows only if the viewer can read it here.
+  const lateEnds = await loadLateClosingEnds(anchorRows, periodStart, periodEnd, nowMs)
+  const shownLateEnds = await loadShownLateEnds(supabase, lateEnds, targetDetIds)
+  const soundoffSlots = buildSoundoffSlots([...soundoffs, ...shownLateEnds], [...anchorRows, ...lateEnds])
 
   const addedByDet = new Map<string, Array<{ guardId: string; guardName: string; dmcAddedGuardId: string }>>()
   for (const r of (addedGuardsData ?? []) as AddedRow[]) {

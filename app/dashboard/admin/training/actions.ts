@@ -1,6 +1,7 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
+import { unstable_rethrow } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { requireAdminSectionEdit, requireSectionEdit, requireSectionView } from '@/lib/admin-rbac/require'
@@ -875,15 +876,21 @@ export async function previewCadenceImpact(input: {
 
   const { loadCohortCompletions } = await import('@/lib/training/recert-admin')
   const { summarizeCadenceImpact } = await import('@/lib/training/cadence-preview')
-  const { getRefresherDueSoonDays } = await import('@/lib/training/settings')
-  const [completions, dueSoonDays] = await Promise.all([
-    loadCohortCompletions(g.admin, {
-      curriculumId: input.curriculumId, moduleId: input.moduleId ?? null,
-      detachmentId: input.detachmentId ?? null, clientId: input.clientId ?? null,
-    }),
-    getRefresherDueSoonDays(g.admin),
-  ])
-  return { ok: true, data: summarizeCadenceImpact(completions, proposed, Date.now(), dueSoonDays) }
+  const { getRefresherDueSoonDaysStrict } = await import('@/lib/training/settings')
+  try {
+    const [completions, dueSoonDays] = await Promise.all([
+      loadCohortCompletions(g.admin, {
+        curriculumId: input.curriculumId, moduleId: input.moduleId ?? null,
+        detachmentId: input.detachmentId ?? null, clientId: input.clientId ?? null,
+      }),
+      getRefresherDueSoonDaysStrict(g.admin),
+    ])
+    return { ok: true, data: summarizeCadenceImpact(completions, proposed, Date.now(), dueSoonDays) }
+  } catch (e) {
+    unstable_rethrow(e)
+    console.error('[training] cadence preview read failed', { curriculumId: logId(input.curriculumId) }, e)
+    return { ok: false, error: 'The preview could not be loaded. Nothing was changed. Try again.' }
+  }
 }
 
 /** Apply one cadence to many targets at once (track-level when moduleId is null, else per-module).

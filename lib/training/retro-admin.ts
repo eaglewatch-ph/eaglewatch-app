@@ -5,8 +5,8 @@
 import 'server-only'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
-import { selectInChunks } from '@/lib/supabase/chunked-in'
-import { getTrainingDashboardSettings } from '@/lib/training/settings'
+import { selectAllInChunks } from '@/lib/supabase/chunked-in'
+import { getTrainingDashboardSettings, getTrainingDashboardSettingsStrict } from '@/lib/training/settings'
 import {
   evaluateRetroGate, type RetroCurriculumFact,
   summarizeAssignmentWarning, type AssignmentTrainingWarning,
@@ -33,7 +33,7 @@ export interface RetroImpact {
   locked: number
   withinGrace: number
   compliant: number
-  lockedGuards: RetroGuardEval[]   // for the named dry-run (capped)
+  lockedGuards: RetroGuardEval[]   // EVERY locked guard; a page that lists names caps its own copy
 }
 
 /** PURE: bucket per-guard evaluations. */
@@ -48,15 +48,17 @@ export function aggregateRetroImpact(evals: RetroGuardEval[]): Omit<RetroImpact,
   return { locked, withinGrace, compliant, lockedGuards }
 }
 
-/** List the active curricula for the settings checklist. */
+/** List the active curricula for the settings checklist. THROWS when the list does not load. */
 export async function getRetroCurricula(): Promise<{ id: string; name: string; isDefault: boolean; retroEnforced: boolean }[]> {
   const admin = createAdminClient() as any
-  const { data } = await admin
+  const { data, error, status } = await admin
     .from('training_curricula')
     .select('id, name, is_default, retro_enforced, active')
     .eq('active', true)
     .order('is_default', { ascending: false })
     .order('name', { ascending: true })
+  // An error-less status 0 reply is a network failure, not an empty list.
+  if (error || status === 0) throw new Error('The curricula did not load', { cause: error })
   return (data ?? []).map((c: any) => ({ id: c.id, name: c.name, isDefault: !!c.is_default, retroEnforced: !!c.retro_enforced }))
 }
 
@@ -69,7 +71,8 @@ export interface EnforcedGuardFacts {
 /** Shared loader: enrolled non-terminal guards on enforced (non-exempt) curricula, with
  *  their current completed cycles, grouped into RetroCurriculumFact[] per guard. Pass
  *  `employeeIds` to scope the enrollment fetch to those guards (chunked `.in()`) instead
- *  of pulling the whole enforced cohort. */
+ *  of pulling the whole enforced cohort. THROWS when any of its reads does not load: a lost exemptions read would
+ *  count exempt sites as not exempt, and lost completions would read as nothing overdue. */
 export async function loadEnforcedGuardFacts(employeeIds?: string[]): Promise<EnforcedGuardFacts[]> {
   const admin = createAdminClient() as any
 
@@ -87,15 +90,15 @@ export async function loadEnforcedGuardFacts(employeeIds?: string[]): Promise<En
       // wire. A NULL status is KEPT (the JS test below keeps it), hence the explicit is.null arm.
       .or(`status.is.null,status.not.in.${PERMANENT_OUT_STATUS_IN_LIST}`, { referencedTable: 'employees' })
   const enrollments = employeeIds
-    ? await selectInChunks<any>(employeeIds, (chunk) => base().in('employee_id', chunk))
+    ? await selectAllInChunks<any>(employeeIds, (chunk) => base().in('employee_id', chunk))
     : await fetchAllRows<any>(() => base())
   if (enrollments.length === 0) return []
 
-  const { data: exRows } = await admin.from('training_retro_exemptions').select('curriculum_id, detachment_id')
-  const exempt = new Set<string>((exRows ?? []).map((x: any) => `${x.curriculum_id}:${x.detachment_id}`))
+  const exRows = await fetchAllRows<any>(() => admin.from('training_retro_exemptions').select('curriculum_id, detachment_id'))
+  const exempt = new Set<string>(exRows.map((x: any) => `${x.curriculum_id}:${x.detachment_id}`))
 
   const empIds = Array.from(new Set(enrollments.map((e: any) => e.employee_id)))
-  const completions = await selectInChunks<any>(empIds, (chunk) =>
+  const completions = await selectAllInChunks<any>(empIds, (chunk) =>
     admin
       .from('training_module_completions')
       .select('employee_id, completed_at, training_modules!inner(curriculum_id, is_required, status, refresher_interval_value, refresher_interval_unit)')
@@ -140,7 +143,7 @@ export async function loadEnforcedGuardFacts(employeeIds?: string[]): Promise<En
  *  Evaluates with mode='hard' for the bucket math so the dry-run answers "who WOULD lock". */
 export async function getRetroEnforcementImpact(now = new Date()): Promise<RetroImpact> {
   const admin = createAdminClient() as any
-  const settings = await getTrainingDashboardSettings(admin)
+  const settings = await getTrainingDashboardSettingsStrict(admin)
   const mode = settings.retroEnforcementMode
   const graceDays = settings.retroGraceDays
 
@@ -166,9 +169,7 @@ export async function getRetroEnforcementImpact(now = new Date()): Promise<Retro
       reason: d.reason, curriculumName: d.curriculumName, graceEndsAt: d.graceEndsAt,
     })
   }
-  const agg = aggregateRetroImpact(evals)
-  agg.lockedGuards = agg.lockedGuards.slice(0, 200)
-  return { mode, graceDays, scheduledHardAt, enforcedCount: enforcedCurriculumIds.size, ...agg }
+  return { mode, graceDays, scheduledHardAt, enforcedCount: enforcedCurriculumIds.size, ...aggregateRetroImpact(evals) }
 }
 
 export interface RetroExemptionRow {
@@ -182,11 +183,11 @@ export interface RetroExemptionRow {
 }
 export async function getRetroExemptions(): Promise<RetroExemptionRow[]> {
   const admin = createAdminClient() as any
-  const { data } = await admin
+  const data = await fetchAllRows<any>(() => admin
     .from('training_retro_exemptions')
     .select('id, curriculum_id, detachment_id, reason, created_at, training_curricula!curriculum_id(name), detachments!detachment_id(name)')
-    .order('created_at', { ascending: false })
-  return (data ?? []).map((x: any) => ({
+    .order('created_at', { ascending: false }))
+  return data.map((x: any) => ({
     id: x.id, curriculumId: x.curriculum_id, curriculumName: x.training_curricula?.name ?? '—',
     detachmentId: x.detachment_id, detachmentName: x.detachments?.name ?? null,
     reason: x.reason ?? null, createdAt: x.created_at,

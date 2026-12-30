@@ -23,6 +23,8 @@ export function ScrollHintRow({ children, className = '', scrollRef }: {
     el.addEventListener('scroll', update, { passive: true })
     const ro = new ResizeObserver(update)
     ro.observe(el)
+    // The content too: it can widen inside a scroller whose own size stays put (tab badges that load late).
+    for (const child of el.children) ro.observe(child)
     return () => { el.removeEventListener('scroll', update); ro.disconnect() }
   }, [ref])
   return (

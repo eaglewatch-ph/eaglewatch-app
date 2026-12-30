@@ -162,7 +162,7 @@ describe('IdofMismatchWidget — all posts inactive', () => {
     expect(screen.getByText('All posts at this site are inactive.')).toBeInTheDocument()
     const link = screen.getByRole('link', { name: 'Draft a proposal to match →' })
     expect(link).toHaveAttribute('href', '/dashboard/admin/clients/detachments/site/posts?match=idof')
-    expect(screen.getByText(/Inactive posts can.t be reactivated/)).toBeInTheDocument()
+    expect(screen.getByText(/use Reactivate on the posts page/)).toBeInTheDocument()
   })
 
   it('idofInForce + open proposal: "Proposal waiting →" link, no muted note', async () => {
@@ -178,7 +178,7 @@ describe('IdofMismatchWidget — all posts inactive', () => {
     const link = screen.getByRole('link', { name: 'Proposal waiting →' })
     expect(link).toHaveAttribute('href', '/dashboard/admin/clients/detachments/site/posts')
     expect(screen.queryByRole('link', { name: /Draft a proposal to match/ })).not.toBeInTheDocument()
-    expect(screen.queryByText(/Inactive posts can.t be reactivated/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/use Reactivate on the posts page/)).not.toBeInTheDocument()
   })
 
   it('!idofInForce: plain inactive message, no link', async () => {

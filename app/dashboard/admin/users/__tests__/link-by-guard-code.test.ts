@@ -577,3 +577,47 @@ describe('previewLinkByGuardCode details', () => {
     expect(res).toMatchObject({ ok: true, data: { details: { logins: { rows: [{ id: 'u9', email: 'other+synthetic@example.com', accountStatus: 'active' }], missing: 1 } } } })
   })
 })
+
+// "Link and next" links without the admin opening each person, so the server takes only the plain case.
+describe('queue mode ("Link and next")', () => {
+  const STAMP = '2026-11-01T00:00:00Z'
+  const waiting = (extra: Row = {}): Row => profile({ profile_form_submitted_at: STAMP, guard_code_input: ' gc-001 ', ...extra })
+  const queueLink = () => linkEmployeeByGuardCode('u1', 'GC-001', 'e1', undefined, (db.profiles[0].profile_form_submitted_at as string | null) ?? null, false, true)
+  const queuePreview = () => previewLinkByGuardCode('u1', 'GC-001', 'e1', false, true)
+
+  beforeEach(() => { db.profiles = [waiting()] })
+
+  it('links the plain case, comparing the claimed code trimmed and without case', async () => {
+    expect(await queueLink()).toMatchObject({ ok: true, data: { outcome: 'linked' } })
+    expect(db.rpc).toHaveBeenCalledTimes(1)
+  })
+
+  // Failure caught: a list read minutes ago moving a login off another employee, re-activating a switched-off account, linking a code
+  // the person did not claim, or picking one of two employees who share it, all without anyone looking.
+  it.each<[string, () => void, string]>([
+    ['is no longer pending', () => { db.profiles = [waiting({ status: 'inactive' })] }, 'the account is no longer pending'],
+    ['is held by another employee', () => { db.employees = [employee(), employee({ id: 'e9', guard_code: 'GC-009', linked_user_ids: ['u1'] })] }, 'this login is already linked to another employee'],
+    ['claims a code two employees share', () => { db.employees = [employee(), employee({ id: 'e2', guard_code: 'gc-001' })] }, 'several employees share this guard code'],
+    ['signed up with another code', () => { db.profiles = [waiting({ guard_code_input: 'GC-002' })] }, 'this is not the guard code they signed up with'],
+    ['never sent the form', () => { db.profiles = [waiting({ profile_form_submitted_at: null })] }, 'they have not sent in the sign-up form'],
+  ])('refuses an account that %s, in the preview and the link, and writes nothing', async (_name, arrange, reason) => {
+    arrange()
+    const refusal = { error: `This person needs an individual look: ${reason}. Skip them and link them from the list.` }
+    expect(await queuePreview()).toEqual(refusal)
+    expect(await queueLink()).toEqual(refusal)
+    expect(db.rpc).not.toHaveBeenCalled()
+    expect(db.writes).toEqual([])
+    // the single link behaves as before for the same account
+    const single = await previewLinkByGuardCode('u1', 'GC-001', 'e1')
+    expect(single).toMatchObject({ ok: true })
+  })
+
+  // Failure caught: the re-read after a lost response refusing a link that did land, because the account is active by then.
+  it('answers "already linked" for an account already on this employee', async () => {
+    db.profiles = [waiting({ status: 'active' })]
+    db.employees = [employee({ user_id: 'u1' })]
+    expect(await queuePreview()).toMatchObject({ ok: true, data: { outcome: { kind: 'already_linked' } } })
+    expect(await queueLink()).toMatchObject({ ok: true, data: { outcome: 'already_linked' } })
+    expect(db.rpc).not.toHaveBeenCalled()
+  })
+})

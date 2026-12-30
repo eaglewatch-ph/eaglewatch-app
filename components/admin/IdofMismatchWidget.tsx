@@ -112,7 +112,7 @@ export async function IdofMismatchWidget({
               </Link>
             </div>
             <p className="text-xs text-gray-500 mt-2">
-              Inactive posts can&apos;t be reactivated; the draft adds new posts with new codes.
+              The draft adds new posts with new codes. To bring an inactive post back with its own code, use Reactivate on the posts page.
             </p>
           </>
         ) : (

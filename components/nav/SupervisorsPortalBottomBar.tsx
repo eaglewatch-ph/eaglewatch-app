@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { usePathname, useSearchParams } from 'next/navigation'
 import { MoreHorizontal } from 'lucide-react'
 import {
-  BOTTOM_PRIMARY_TABS, isTabActive, isMoreActive, TabBadge, portalTabHref,
+  BOTTOM_PRIMARY_TABS, MORE_TABS, isTabActive, isMoreActive, TabBadge, portalTabHref, attentionCount, ATTENTION_BADGE_LABEL,
 } from './portal-nav-config'
 import { usePortalBadges } from './PortalBadgeProvider'
 import TabPendingIndicator from './TabPendingIndicator'
@@ -24,7 +24,7 @@ const slotBase =
 export default function SupervisorsPortalBottomBar({ hiddenTabPaths = [] }: { hiddenTabPaths?: string[] }) {
   const pathname = usePathname()
   const params = useSearchParams()
-  const { unreadNotifications, pendingRequests, expiringDocs, expiredDocs } = usePortalBadges()
+  const { unreadNotifications, pendingRequests, expiredDocs } = usePortalBadges()
   const [moreOpen, setMoreOpen] = useState(false)
   // Null outside a palette provider — the sheet then has no Search row.
   const cmdk = useOptionalCmdK()
@@ -32,10 +32,9 @@ export default function SupervisorsPortalBottomBar({ hiddenTabPaths = [] }: { hi
   // not open while the sheet's focus trap is still live (two traps would fight).
   const searchAfterCloseRef = useRef(false)
   const moreActive = isMoreActive(pathname)
-  // The launcher stands in for every badged tab folded into the sheet, so it
-  // sums them — 201 Files is now badged too, and on a phone the tab is two
-  // taps deep, which is precisely how a 600-document backlog stayed invisible.
-  const moreBadge = pendingRequests + expiredDocs + expiringDocs
+  // The launcher stands in for the badged tabs folded into the sheet (on a phone 201 Files is two taps deep, which is
+  // how a 600-document backlog stayed invisible). Same total as the desktop's closed Guards group: see attentionCount.
+  const moreBadge = attentionCount(MORE_TABS.filter((t) => !hiddenTabPaths.includes(t.basePath)), { pendingRequests, expiredDocs })
 
   return (
     <nav
@@ -84,7 +83,7 @@ export default function SupervisorsPortalBottomBar({ hiddenTabPaths = [] }: { hi
             <MoreHorizontal className="h-5 w-5" strokeWidth={moreActive ? 2.4 : 2} />
             {moreBadge > 0 && (
               <span className="absolute -top-1.5 -right-2">
-                <TabBadge count={moreBadge} label="items needing attention in More" />
+                <TabBadge count={moreBadge} label={ATTENTION_BADGE_LABEL} />
               </span>
             )}
           </span>

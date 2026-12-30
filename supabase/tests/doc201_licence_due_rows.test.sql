@@ -125,7 +125,8 @@ select is((select count(*) from pg_temp.rows_(pg_temp.today(), pg_temp.eom(), fa
           'B2. from = today keeps the licence expiring today in the current-month list');
 select is((select count(*) from pg_temp.rows_(pg_temp.today() + 1, pg_temp.eom(), false, false, null, true, 'pgtaplic', null, 100, 0) where employee_id = pg_temp.eid(2)), 0::bigint,
           'B3. from = tomorrow drops it (bounds are inclusive on both ends)');
-select is((select string_agg(replace(guard_code, 'LIC-', ''), ',' order by guard_code) from pg_temp.rows_(pg_temp.today() - 1, pg_temp.today(), false, false, null, true, 'pgtaplic', null, 100, 0)), '002,004',
+select is((select string_agg(replace(guard_code, 'LIC-', ''), ',' order by guard_code) from pg_temp.rows_(pg_temp.today() - 1, pg_temp.today(), false, false, null, true, 'pgtaplic', null, 100, 0)),
+          case when pg_temp.today() = pg_temp.eom() then '002,003,004' else '002,004' end,   -- g3 expires at the end of this month: on the last day that is today
           'B4. an inclusive from/to window of yesterday..today returns both ends');
 
 -- ---- S. scope -----------------------------------------------------------------------------------------------------------------------

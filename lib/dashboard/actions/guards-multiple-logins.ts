@@ -7,7 +7,7 @@ import { selectInChunks } from '@/lib/supabase/chunked-in'
 import { linkedAccountIds, groupMultiLoginEmployees, type EmployeeLinks } from '@/lib/account-links/multi-login'
 import type { CardData } from '@/lib/dashboard/types'
 
-const VIEW_ALL = '/dashboard/admin/users#multiple-logins'
+const VIEW_ALL = '/dashboard/admin/users?tab=active#multiple-logins'
 
 export async function getGuardsMultipleLoginsData(): Promise<CardData> {
   await requireAdmin()

@@ -1,13 +1,16 @@
 'use client'
 
-// The same counts per Security Assistant: a table from `md`, cards below it. A count opens exactly its cases (sets the SA and the view).
-import { useState } from 'react'
+// The same counts per Security Assistant, as cards or a table by the page's layout. A count opens exactly its cases (sets the SA and the view).
+import { useId, useState } from 'react'
+import { ChevronDown, ChevronUp } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ListCard } from '@/components/ui/list-card'
 import { StatusChip } from '@/components/ui/status-chip'
 import type { SaCounts } from '@/lib/seven-day/overview'
+import type { PageLayout } from '@/lib/ui/page-layout'
 import { TAP_ICON_MD, TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
+import { NAME_COL, PIN_LEFT, PinnedTable } from '../case-list/PinnedTable'
 import { VIEW_LABELS, waitedText, type ApprovalView } from './model'
 import { WaitedSince } from './WaitedSince'
 
@@ -20,7 +23,8 @@ const COLUMNS: { view: ApprovalView; key: 'waiting' | 'noReason' | 'returned' | 
   { view: 'rejected', key: 'rejected' },
 ]
 
-export function SaTable({ rows, chosen, truncated, listFailed, totalsFailed, today, onOpen }: {
+export function SaTable({ layout, rows, chosen, truncated, listFailed, totalsFailed, today, onOpen }: {
+  layout: PageLayout
   rows: SaCounts[]
   chosen: string
   truncated: boolean
@@ -30,6 +34,9 @@ export function SaTable({ rows, chosen, truncated, listFailed, totalsFailed, tod
   onOpen: (saId: string, view: ApprovalView) => void
 }) {
   const [all, setAll] = useState(false)
+  // Below md the whole block sits behind its button, so the first case comes sooner.
+  const [open, setOpen] = useState(false)
+  const bodyId = useId()
   const withWaiting = rows.filter((r) => r.waiting > 0)
   const first = withWaiting.length ? withWaiting : rows.slice(0, TOP)
   const shown = all ? rows : rows.filter((r) => r.sa.id === chosen || first.includes(r))
@@ -53,54 +60,63 @@ export function SaTable({ rows, chosen, truncated, listFailed, totalsFailed, tod
 
   return (
     <section aria-label="Per Security Assistant" className="space-y-2">
-      <h2 className="text-base font-semibold">Per Security Assistant</h2>
-      <div className="hidden rounded-lg border bg-card md:block">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="border-b text-left text-xs text-muted-foreground">
-              <th scope="col" className="p-2 font-medium">SA</th>
-              <th scope="col" className="p-2 font-medium">{VIEW_LABELS.for_approval}</th>
-              <th scope="col" className="p-2 font-medium">Oldest wait</th>
-              {COLUMNS.slice(1).map((c) => <th key={c.view} scope="col" className="p-2 font-medium">{VIEW_LABELS[c.view]}</th>)}
-            </tr>
-          </thead>
-          <tbody>
+      <Button type="button" variant="outline" className={`${TAP_MD} md:hidden`} aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(!open)}>
+        Per Security Assistant ({rows.length}) {open ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
+      </Button>
+      <h2 className="hidden text-base font-semibold md:block">Per Security Assistant</h2>
+      <div id={bodyId} className={cn('space-y-2', !open && 'hidden md:block')}>
+        {layout === 'laptop' ? (
+          <PinnedTable
+            label="Counts per Security Assistant"
+            className="min-w-[48rem]"
+            head={(
+              <>
+                <th scope="col" className={cn(PIN_LEFT, NAME_COL, 'p-2 font-medium')}>SA</th>
+                <th scope="col" className="p-2 font-medium">{VIEW_LABELS.for_approval}</th>
+                <th scope="col" className="p-2 font-medium">Oldest wait</th>
+                {COLUMNS.slice(1).map((c) => <th key={c.view} scope="col" className="p-2 font-medium">{VIEW_LABELS[c.view]}</th>)}
+              </>
+            )}
+          >
+            <tbody>
+              {shown.map((row) => (
+                <tr key={row.sa.id} aria-current={row.sa.id === chosen || undefined} className={cn('border-b last:border-0', row.sa.id === chosen ? 'bg-muted' : 'bg-card')}>
+                  <th scope="row" className={cn(PIN_LEFT, 'break-words p-2 text-left font-medium')}><span className="mr-2">{row.sa.name}</span>{mark(row)}</th>
+                  <td className="p-2">{count(row, COLUMNS[0])}</td>
+                  <td className="p-2">{oldest(row)}</td>
+                  {COLUMNS.slice(1).map((c) => <td key={c.view} className="p-2">{count(row, c)}</td>)}
+                </tr>
+              ))}
+            </tbody>
+          </PinnedTable>
+        ) : (
+          <ul className="max-w-2xl space-y-2">
             {shown.map((row) => (
-              <tr key={row.sa.id} aria-current={row.sa.id === chosen || undefined} className={cn('border-b last:border-0', row.sa.id === chosen && 'bg-muted')}>
-                <th scope="row" className="break-words p-2 text-left font-medium"><span className="mr-2">{row.sa.name}</span>{mark(row)}</th>
-                <td className="p-2">{count(row, COLUMNS[0])}</td>
-                <td className="p-2">{oldest(row)}</td>
-                {COLUMNS.slice(1).map((c) => <td key={c.view} className="p-2">{count(row, c)}</td>)}
-              </tr>
+              <li key={row.sa.id} aria-current={row.sa.id === chosen || undefined}>
+                <ListCard
+                  className={row.sa.id === chosen ? 'bg-muted' : undefined}
+                  name={<span className="flex flex-wrap items-center gap-2">{row.sa.name}{mark(row)}</span>}
+                  fact={(
+                    <dl className="grid grid-cols-2 gap-2 text-sm text-foreground">
+                      {COLUMNS.map((c) => (
+                        <div key={c.view}><dt className="text-xs text-muted-foreground">{VIEW_LABELS[c.view]}</dt><dd>{count(row, c)}</dd></div>
+                      ))}
+                      <div><dt className="text-xs text-muted-foreground">Oldest wait</dt><dd>{oldest(row)}</dd></div>
+                    </dl>
+                  )}
+                  details={[]}
+                />
+              </li>
             ))}
-          </tbody>
-        </table>
+          </ul>
+        )}
+        {(all || shown.length < rows.length) && (
+          <Button type="button" variant="outline" className={TAP_MD} aria-expanded={all} onClick={() => setAll(!all)}>
+            {all ? 'Show fewer' : `Show all ${rows.length}`}
+          </Button>
+        )}
+        <p className="text-xs text-muted-foreground">A case of two SAs is counted under each; the totals above count it once.</p>
       </div>
-      <ul className="space-y-2 md:hidden">
-        {shown.map((row) => (
-          <li key={row.sa.id} aria-current={row.sa.id === chosen || undefined}>
-            <ListCard
-              className={row.sa.id === chosen ? 'bg-muted' : undefined}
-              name={<span className="flex flex-wrap items-center gap-2">{row.sa.name}{mark(row)}</span>}
-              fact={(
-                <dl className="grid grid-cols-2 gap-2 text-sm text-foreground">
-                  {COLUMNS.map((c) => (
-                    <div key={c.view}><dt className="text-xs text-muted-foreground">{VIEW_LABELS[c.view]}</dt><dd>{count(row, c)}</dd></div>
-                  ))}
-                  <div><dt className="text-xs text-muted-foreground">Oldest wait</dt><dd>{oldest(row)}</dd></div>
-                </dl>
-              )}
-              details={[]}
-            />
-          </li>
-        ))}
-      </ul>
-      {(all || shown.length < rows.length) && (
-        <Button type="button" variant="outline" className={TAP_MD} aria-expanded={all} onClick={() => setAll(!all)}>
-          {all ? 'Show fewer' : `Show all ${rows.length}`}
-        </Button>
-      )}
-      <p className="text-xs text-muted-foreground">A case of two SAs is counted under each; the totals above count it once.</p>
     </section>
   )
 }

@@ -1,6 +1,34 @@
 // lib/training/retro-admin.test.ts
-import { describe, it, expect } from 'vitest'
-import { aggregateRetroImpact, type RetroGuardEval } from './retro-admin'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import {
+  aggregateRetroImpact, getAssignmentTrainingWarnings, getRetroCurricula, getRetroEnforcementImpact,
+  getRetroExemptions, type RetroGuardEval,
+} from './retro-admin'
+import { countGatedIncomplete } from './gate-server'
+
+// What each table (or the counts RPC) answers. A read pages with range(), so the stub slices like PostgREST does.
+type Reply = { data: unknown; error: unknown; status: number }
+const db = vi.hoisted(() => ({ replies: {} as Record<string, unknown> }))
+
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => ({
+    from: (table: string) => {
+      const reply = () => (db.replies[table] ?? { data: [], error: null, status: 200 }) as Reply
+      let window: [number, number] | null = null
+      const query: Record<string, unknown> = {
+        range: (from: number, to: number) => { window = [from, to]; return query },
+        then: (resolve: (v: unknown) => unknown) => {
+          const r = reply()
+          const data = window && Array.isArray(r.data) ? r.data.slice(window[0], window[1] + 1) : r.data
+          return Promise.resolve({ ...r, data }).then(resolve)
+        },
+      }
+      for (const m of ['select', 'eq', 'or', 'in', 'is', 'not', 'order']) query[m] = () => query
+      return query
+    },
+    rpc: async () => db.replies.rpc,
+  }),
+}))
 
 const ev = (over: Partial<RetroGuardEval>): RetroGuardEval => ({
   employeeId: 'e', fullName: 'G', guardCode: null, detachmentName: null,
@@ -18,5 +46,61 @@ describe('aggregateRetroImpact', () => {
     expect(r.withinGrace).toBe(1)
     expect(r.compliant).toBe(1)
     expect(r.lockedGuards.map((g) => g.employeeId)).toEqual(['1'])
+  })
+})
+
+const ok = (data: unknown): Reply => ({ data, error: null, status: 200 })
+const LOST: [string, Reply][] = [
+  ['an error', { data: null, error: { message: 'boom' }, status: 500 }],
+  // A dropped request has no .error.
+  ['a dropped request', { data: null, error: null, status: 0 }],
+]
+const HARD = ok([{ key: 'training.retro_enforcement_mode', value: 'hard' }, { key: 'training.retro_grace_days', value: '14' }])
+const enrolled = (n: number) => ok(Array.from({ length: n }, (_, i) => ({
+  employee_id: `guard-${i}`, status: 'in_progress', assigned_at: '2026-01-01T00:00:00Z', curriculum_id: 'c1',
+  training_curricula: { id: 'c1', name: 'Fire safety', retro_enforced: true, active: true },
+  employees: { full_name: `Guard ${i}`, guard_code: null, employee_type: 'guard', status: 'on_duty', detachment_id: 'd1', detachments: null },
+})))
+
+describe('a read that does not load', () => {
+  beforeEach(() => { db.replies = { app_settings: HARD, training_enrollments: enrolled(1) } })
+
+  // The compliance page showed "0 would be locked" beside a "turn on" button, and the sweep warned exempt sites.
+  it.each(['app_settings', 'training_retro_exemptions', 'training_enrollments', 'training_module_completions'])(
+    'the impact throws when %s is lost',
+    async (table) => {
+      for (const [, reply] of LOST) {
+        db.replies = { app_settings: HARD, training_enrollments: enrolled(1), [table]: reply }
+        await expect(getRetroEnforcementImpact()).rejects.toThrow()
+      }
+    },
+  )
+
+  // A filing was stamped with no training warning because a lost completions read looked like "nothing overdue".
+  it('the filing-time warnings throw when the completions are lost', async () => {
+    db.replies.training_module_completions = LOST[0][1]
+    await expect(getAssignmentTrainingWarnings(['guard-0'])).rejects.toThrow()
+  })
+
+  it.each(LOST)('the curricula and exemption lists throw on %s, never come back empty', async (_name, reply) => {
+    db.replies = { training_curricula: reply, training_retro_exemptions: reply }
+    await expect(getRetroCurricula()).rejects.toThrow()
+    await expect(getRetroExemptions()).rejects.toThrow()
+  })
+
+  // The completion-gate card showed "0 in-process guards still incomplete" beside "Hard".
+  it.each(LOST)('the completion-gate counts throw on %s, never come back zero', async (_name, reply) => {
+    db.replies.rpc = reply
+    await expect(countGatedIncomplete()).rejects.toThrow()
+  })
+})
+
+describe('getRetroEnforcementImpact named roster', () => {
+  // The Refreshers lens and the anomaly rule build "who is locked" from this list: names past 200 were read as not locked.
+  it('returns every locked guard, past 200', async () => {
+    db.replies = { app_settings: HARD, training_enrollments: enrolled(250) }
+    const impact = await getRetroEnforcementImpact(new Date('2026-12-30T00:00:00Z'))
+    expect(impact.locked).toBe(250)
+    expect(impact.lockedGuards).toHaveLength(250)
   })
 })

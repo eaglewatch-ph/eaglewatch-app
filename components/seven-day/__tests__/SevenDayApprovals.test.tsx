@@ -1,15 +1,15 @@
-// 7th-Day Approvals: bulk approve, the SA filter and table, and the URL. Each case names the failure it catches. Synthetic data only.
+// 7th-Day Approvals: bulk approve and return, the SA filter and table, and the URL. Each case names the failure it catches. Synthetic data only.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { deferred, dialog, dialogBtn } from '../../../__tests__/helpers/confirm-dialog'
 
-const m = vi.hoisted(() => ({ approve: vi.fn(), decide: vi.fn(), push: vi.fn(), replace: vi.fn(), refresh: vi.fn(), owed: vi.fn(() => false) }))
+const m = vi.hoisted(() => ({ approve: vi.fn(), giveBack: vi.fn(), decide: vi.fn(), push: vi.fn(), replace: vi.fn(), refresh: vi.fn(), owed: vi.fn(() => false) }))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: m.push, replace: m.replace, refresh: vi.fn() }),
   usePathname: () => '/x',
   useSearchParams: () => new URLSearchParams(window.location.search),
 }))
-vi.mock('@/lib/seven-day/actions', () => ({ approveSevenDayCases: m.approve, decideSevenDay: m.decide, decideAdvance: vi.fn() }))
+vi.mock('@/lib/seven-day/actions', () => ({ approveSevenDayCases: m.approve, returnSevenDayCases: m.giveBack, decideSevenDay: m.decide, decideAdvance: vi.fn() }))
 vi.mock('@/lib/seven-day/copy', () => ({ copySevenDay: vi.fn() }))
 vi.mock('@/lib/monitoring/sentry-lazy', () => ({ addBreadcrumbLazy: vi.fn() }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
@@ -49,7 +49,7 @@ const SITES: [string, (typeof ANA)[]][] = [['det1', [ANA]], ['det2', [BEN]]]
 
 const view = (over: Partial<SevenDayApprovalsProps> = {}) => (
   <SevenDayApprovals viewerId={ME} rights={ADMIN} list={listOf([alpha()])} loadError={null} legacy={{}} legacyLoadFailed={false}
-    overview={[]} sasBySite={SITES} month="2026-10" months={['2026-10', '2026-09']} today="2026-10-09" {...over} />
+    overview={[]} sasBySite={SITES} month="2026-10" months={['2026-10', '2026-09']} today="2026-10-09" initialLayout="laptop" {...over} />
 )
 const rows = () => [...screen.getByRole('region', { name: 'Duty cases' }).querySelectorAll<HTMLElement>('tbody[data-case]')]
 const rowOf = (guard: string) => rows().find((r) => within(r).queryByText(`${guard}, Test`))!
@@ -65,6 +65,7 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/x')
   m.approve.mockResolvedValue({ ok: true, data: [approvedRow('a')] })
   m.decide.mockResolvedValue({ ok: true, data: [] })
+  m.owed.mockReturnValue(false)
 })
 afterEach(cleanup)
 
@@ -222,6 +223,82 @@ describe('a bulk approve that does not come back clean', () => {
   })
 })
 
+describe('a bulk return', () => {
+  const NOTE = 'Please name the reliever who was absent.'
+  const returnedRow = (id: string) => ({ outcome: 'returned' as const, rows: [{ id, status: 'returned' as const, version: 4 }] })
+  const openReturn = () => fireEvent.click(within(bar()!).getByRole('button', { name: 'Return selected' }))
+  const noteField = async () => within(await dialog()).getByLabelText('Note (shown to the SA)')
+  const type = async (value: string) => fireEvent.change(await noteField(), { target: { value } })
+  const send = async (cases = '1 case') => fireEvent.click(await dialogBtn(`Return ${cases}`))
+  const cancel = async () => fireEvent.click(await dialogBtn('Cancel'))
+
+  // A note sent per case could differ or go twice, a return could be told as an approval, and the case left over would need its note typed again.
+  it('sends the ticked cases one note once, says "Returned", and keeps the note for the case left over', async () => {
+    const answer = { ok: true, data: [returnedRow('a'), { outcome: 'refused', error: 'Changed since you ticked it.' }] }
+    m.giveBack.mockResolvedValue(answer)
+    render(view({ list: listOf([alpha(), bravo()]) }))
+    tick('Alpha')
+    tick('Bravo')
+    openReturn()
+    await type('too short')
+    expect(await dialogBtn('Return 2 cases')).toBeDisabled()
+    await type(NOTE)
+    await send('2 cases')
+    expect(await screen.findByText('Returned 1 case.')).toBeInTheDocument()
+    expect(screen.getByText('1 not returned.')).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent(/Approved \d|not approved/)
+    expect(m.giveBack).toHaveBeenCalledExactlyOnceWith([{ ids: ['a'], versions: [3] }, { ids: ['b'], versions: [3] }], NOTE)
+    expect(m.approve).not.toHaveBeenCalled()
+    // The returned case left the list.
+    expect(rows()).toHaveLength(1)
+    tick('Bravo')
+    openReturn()
+    expect(await noteField()).toHaveValue(NOTE)
+  })
+
+  // Typed again after every hiccup, or re-sent to cases that may already be returned; or left over to go out with the next, unrelated return.
+  it('keeps the note after a returned error and a lost answer, locks the lost send, and clears it once every case is returned', async () => {
+    m.giveBack.mockResolvedValueOnce({ error: 'Nothing was returned. slow down' }).mockRejectedValueOnce(new Error('network')).mockResolvedValueOnce({ ok: true, data: [returnedRow('a')] })
+    render(view({ list: listOf([alpha(), bravo()]) }))
+    tick('Alpha')
+    openReturn()
+    await type(NOTE)
+    await send()
+    expect(await within(await dialog()).findByText('Nothing was returned. slow down')).toBeInTheDocument()
+    expect(await noteField()).toHaveValue(NOTE)
+
+    await send()
+    expect(await within(await dialog()).findByText(/could not confirm 1/)).toBeInTheDocument()
+    expect(await noteField()).toHaveValue(NOTE)
+    expect(await dialogBtn('Return 1 case')).toBeDisabled()
+    expect(m.refresh).toHaveBeenCalledTimes(1)
+
+    await cancel()
+    expect(bar()).not.toBeInTheDocument()
+    tick('Alpha')
+    openReturn()
+    expect(await noteField()).toHaveValue(NOTE)
+    await send()
+    expect(await screen.findByText('Returned 1 case.')).toBeInTheDocument()
+    tick('Bravo')
+    openReturn()
+    expect(await noteField()).toHaveValue('')
+  })
+
+  // Backing out must not return anything, nor cost the approver the note.
+  it('sends nothing on Cancel and keeps the note', async () => {
+    render(view())
+    tick('Alpha')
+    openReturn()
+    await type(NOTE)
+    await cancel()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(m.giveBack).not.toHaveBeenCalled()
+    openReturn()
+    expect(await noteField()).toHaveValue(NOTE)
+  })
+})
+
 describe('the row buttons', () => {
   // Under Ana's filter the row shows her store only: approving must not reach Ben's day.
   it("act only on the filtered SA's days", async () => {
@@ -242,6 +319,25 @@ describe('the row buttons', () => {
     fireEvent.click(within(row().parentElement!).getAllByRole('checkbox', { name: 'Choose 2026-10-08' })[0])
     for (const name of ['Approve', 'Reject', 'Return']) expect(within(row()).getByRole('button', { name })).toBeDisabled()
     expect(within(row()).queryByRole('checkbox', { name: /^Select/ })).not.toBeInTheDocument()
+  })
+})
+
+describe('the order of the SAs', () => {
+  const sas = () => screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
+  const filedAt = (guard: string, at: string, site: string) => group(guard, [day(guard, { detachment_id: site, current_submission: { ...SUB, id: `s-${guard}`, created_at: at } })])
+
+  // Most cases first would bury the one old case an approver has kept waiting.
+  it('puts the oldest wait first in Waiting, and says how many and how long', () => {
+    const groups = [filedAt('Bravo', '2026-10-08T01:00:00Z', 'det2'), filedAt('Echo', '2026-10-07T01:00:00Z', 'det2'), filedAt('Alpha', '2026-09-28T01:00:00Z', 'det1')]
+    render(view({ list: { ...listOf(groups), rows: groups.map((g) => ({ key: g.guard_id, group: g, waitingSince: g.days[0].current_submission!.created_at })) } }))
+    expect(sas()).toEqual([`${ANA.name} · 1 case, oldest 11 days`, `${BEN.name} · 2 cases, oldest 2 days`])
+  })
+
+  it('keeps most cases first in the read-only lists', () => {
+    const returned = (id: string, site: string): OverviewDuty => ({ ...noReason, id, guardId: id, status: 'returned', siteId: site })
+    render(view({ overview: [returned('one', 'det1'), returned('two', 'det2'), returned('three', 'det2')] }))
+    fireEvent.click(screen.getByRole('button', { name: /^Returned\s*3$/ }))
+    expect(sas()).toEqual([BEN.name, ANA.name])
   })
 })
 

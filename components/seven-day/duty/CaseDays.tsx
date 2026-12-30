@@ -17,3 +17,19 @@ export function CaseDays({ days }: { days: readonly Pick<SevenDayDay, 'day_numbe
     </span>
   )
 }
+
+/** One line per site, so which day was where is not lost. */
+export function SiteDays({ days }: { days: readonly Pick<SevenDayDay, 'day_number' | 'work_date' | 'detachment_id' | 'detachment_name'>[] }) {
+  const sites = new Map<string, (typeof days)[number][]>()
+  for (const d of [...days].sort((a, b) => a.work_date.localeCompare(b.work_date))) sites.set(d.detachment_id, [...(sites.get(d.detachment_id) ?? []), d])
+  const lines = [...sites]
+  if (lines.length === 1) {
+    return (
+      <>
+        <p>{lines[0][1][0].detachment_name ?? '—'}</p>
+        <p><CaseDays days={lines[0][1]} /></p>
+      </>
+    )
+  }
+  return <>{lines.map(([id, list]) => <p key={id}>{list[0].detachment_name ?? '—'}: <CaseDays days={list} /></p>)}</>
+}

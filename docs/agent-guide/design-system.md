@@ -26,6 +26,8 @@ from growing. Existing pages move onto the pieces one area at a time, so an old 
 | `EmptyState` | an empty list | `kind="nothing-yet"` (the page's own sentence, optional action) or `kind="no-match"` (always offers "Clear filters"). A failed load is NOT an empty state: use `LoadFailedAlert`. |
 | `LoadFailedAlert` | a list or panel whose read failed | `what="the document list"` gives "Couldn't load the document list. Check your connection and try again." with a Retry button (re-reads the page; `onRetry` overrides). A destructive `Alert` with `role="alert"`. Never show "0 results" for a failed read. |
 | `ListCard` | one row of a list on a phone | Face: name, optional code, at most two chips, one fact line, one main action, the "Action ···" menu. A visible "Details" button opens every other column. The card itself is not clickable. |
+| `SegmentedToggle` | two to four ways of showing one list, or one setting with few values | `role="group"` with a `label`, `aria-pressed`, the chosen one navy. Not for different content (tabs) or for narrowing rows. |
+| `LayoutSwitch` | "Phone layout" / "Laptop layout" on a page whose lists follow the person's choice | Value from `usePageLayout(initialLayout)`; the server page passes `getRequestLayout()` (`lib/ui/request-layout.ts`). |
 
 Status words (tone, wording): success "Approved", "Active", "Done"; warning "Pending", "Due soon", "Needs review"; danger
 "Rejected", "Overdue", "Failed"; info "New", "In progress"; neutral "Archived", "Draft". Put the number after the word ("Overdue 3").
@@ -58,7 +60,8 @@ link. Links you put inside Details need a `TAP_*` hit area.
 ## Layout rules
 
 - Below the page's breakpoint (usually `md`) a list is `ListCard`s; from there up it is a table that keeps every column and wraps.
-  A view the person picked (cards or table) is kept (`useTableView`).
+  A view the person picked (cards or table) is kept (`useTableView`). Exception, a page with `LayoutSwitch`: its lists follow the
+  person's choice, never the breakpoint, and only ONE layout is rendered; everything above the lists still follows the screen width.
 - A page has one `h1` and at most one navy action, both in `PageHeading`.
 - Phone gutter 16 px, sections 24 px apart on phones and 32 px on desktop, no fixed heights on text.
 - List pages: keep every column and wrap; one main action plus "Action ···"; phone = compact card + "Details".
@@ -67,7 +70,7 @@ link. Links you put inside Details need a `TAP_*` hit area.
 
 ## Not in EWDS yet (ask the owner before restyling)
 
-The phone app shell, menus and comboboxes, sheets, charts, print letterhead. `SegmentedToggle` and `FilterChip` are planned; the
+The phone app shell, menus and comboboxes, sheets, charts, print letterhead. `FilterChip` is planned; the
 old `StatusPill`, `EmployeeStatusPill`, `MobileCard` and `EmptyStateHero` stay until a page batch replaces them.
 
 ## `lint:ewds`: no growth

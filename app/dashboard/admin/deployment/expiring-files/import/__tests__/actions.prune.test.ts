@@ -53,6 +53,7 @@ function world(rpc: RpcHandler) {
 const upload = async () => {
   const fd = new FormData()
   fd.set('file', new File([new Uint8Array([1])], 'list_20261020.xls'))
+  fd.set('source', 'old_system')
   return parseDoc201Import(fd)
 }
 const auditActions = () => mocks.audit.mock.calls.map(([e]) => e.action)

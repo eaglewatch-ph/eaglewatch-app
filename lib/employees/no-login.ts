@@ -1,11 +1,22 @@
 // Pure, client-safe rules of the "Employees with no login" list: who is on it, what is said about each
 // person, the URL filters, and who a "Send invites" click really e-mails. The reads are in the page's data.ts.
 import { ADMIN_LINK_NOTE, INVITE_DISCIPLINE_STATUSES, inviteEmailProblem, needsAdminLink } from '@/lib/training/bulk-invite'
+import { applyCohortFilter } from '@/lib/employees/list-filter'
+import { EMPLOYEE_TRAINING_ONLY_STATUS_IN_LIST, PERMANENT_OUT_STATUS_IN_LIST } from '@/lib/employee-statuses'
 import type { EmployeeType } from '@/types/master-lists'
 
 /** No primary login and no additional one. `linked_user_ids` can be NULL, `{}` or hold NULL elements. */
 export function hasNoLogin(userId: string | null | undefined, linked: (string | null)[] | null | undefined): boolean {
   return !userId && !(linked ?? []).some(Boolean)
+}
+
+/** Narrows an `employees` query to who belongs on the list: current, field workforce. Office staff are outside the
+ *  field cohort by type, whatever their status says (as on the Employees list). */
+export function onNoLoginList<T>(query: T): T {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return applyCohortFilter((query as any)
+    .not('status', 'in', PERMANENT_OUT_STATUS_IN_LIST)
+    .not('status', 'in', EMPLOYEE_TRAINING_ONLY_STATUS_IN_LIST), 'field') as T
 }
 
 export const INVITE_STATES = ['never', 'waiting', 'expired', 'used'] as const
@@ -69,9 +80,11 @@ export interface InvitePlan {
   leftOut: { noEmail: number; alreadyInvited: number; discipline: number; notByInvite: number }
 }
 
+type InviteCandidate = Pick<NoLoginRow, 'id' | 'name' | 'type' | 'status' | 'email' | 'isPlaceholder' | 'invite'>
+
 /** Who of the ticked people is e-mailed. Each person left out is counted once, under the first reason that applies. */
 export function planNoLoginInvites(
-  selected: NoLoginRow[],
+  selected: InviteCandidate[],
   opts: { includeDiscipline: boolean; typedEmail?: { id: string; email: string } },
 ): InvitePlan {
   const plan: InvitePlan = { send: [], leftOut: { noEmail: 0, alreadyInvited: 0, discipline: 0, notByInvite: 0 } }
@@ -85,6 +98,21 @@ export function planNoLoginInvites(
     else plan.send.push({ employeeId: r.id, email, guardName: r.name, expectedEmail: r.email })
   }
   return plan
+}
+
+const LEFT_OUT_REASONS: Record<Exclude<keyof InvitePlan['leftOut'], 'notByInvite'>, string> = {
+  alreadyInvited: 'Already invited, so nothing was sent.',
+  discipline: 'On a discipline or AWOL status, so nothing was sent.',
+  noEmail: 'No usable e-mail, so nothing was sent.',
+}
+
+/** Why the list's rules leave this one person out, in the list's words, or null when they are e-mailed. */
+export function inviteRefusal(person: InviteCandidate, opts: { includeDiscipline: boolean }): string | null {
+  const { send, leftOut } = planNoLoginInvites([person], opts)
+  if (send.length) return null
+  if (leftOut.notByInvite) return inviteBlock(person)
+  if (leftOut.alreadyInvited) return LEFT_OUT_REASONS.alreadyInvited
+  return leftOut.discipline ? LEFT_OUT_REASONS.discipline : LEFT_OUT_REASONS.noEmail
 }
 
 export const NO_DETACHMENT = 'none'

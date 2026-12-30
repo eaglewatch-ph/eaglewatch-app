@@ -77,3 +77,19 @@ describe('applyItemsToPosts', () => {
     expect(out[0].ds_end).toBeNull()
   })
 })
+
+describe('applyItemsToPosts: reactivate', () => {
+  // Catches: the post missing from the preview (and the headcount), counted twice, given a new id or code, or keeping its old role.
+  it('brings the post back once under its own id and code, without its command role', () => {
+    const out = applyItemsToPosts([live({ id: 'old', is_active: false, command_role: 'dc' })], [item({ op: 'reactivate', post_id: 'old', post_code: 'OTHER', post_name: 'Back' })])
+    expect(out.map(p => [p.id, p.post_code, p.post_name, p.is_active, p.command_role])).toEqual([['old', 'P1', 'Back', true, null]])
+  })
+
+  // Catches: "(no area)" previewed as the post's old area while the approval writes none.
+  it('shows no area when the item clears it, and the new name when it types one', () => {
+    const off = [live({ id: 'old', is_active: false, area_id: 'a1', area_name: 'Area A' })]
+    const areaName = (area_name: string | null) => applyItemsToPosts(off, [item({ op: 'reactivate', post_id: 'old', area_id: null, area_name })])[0].area_name
+    expect(areaName(null)).toBeNull()
+    expect(areaName('Area B')).toBe('Area B')
+  })
+})

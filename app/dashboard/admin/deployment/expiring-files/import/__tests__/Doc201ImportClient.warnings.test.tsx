@@ -354,10 +354,14 @@ describe('Doc201ImportClient — dates from the tracker sheet', () => {
   const open = () => openPreview({ source: 'old_system', trackerDatesKept, stats: { trackerDatesKept: 2 } })
   const box = (name: string) => screen.getByRole('checkbox', { name: `Use the file's date for ${name}, NBI`, hidden: true })
 
-  it('uploads as the old system unless the tracker sheet is chosen', () => {
+  // Failure caught: a pre-ticked choice lets a tracker-sheet file upload as the old system, unprotected.
+  it('ticks neither source at first and requires a choice', () => {
     render(<Doc201ImportClient unfinished={[]} />)
-    expect(screen.getByRole('radio', { name: 'HR\'s old system (201 expiration list)' })).toBeChecked()
-    expect(screen.getByRole('radio', { name: 'HR\'s tracker sheet' })).not.toBeChecked()
+    for (const name of ['HR\'s old system (201 expiration list)', 'HR\'s tracker sheet']) {
+      const radio = screen.getByRole('radio', { name })
+      expect(radio).not.toBeChecked()
+      expect(radio).toBeRequired()
+    }
   })
 
   // Failure caught: the tick is shown but never sent, so the file's date is silently not used.

@@ -1,4 +1,6 @@
 // app/dashboard/admin/manhour/dar/page.tsx
+import { Suspense } from 'react';
+import { DarRolloutSection } from './DarRolloutSection';
 import { requireAdmin } from '@/lib/auth';
 import { getAdminAccess, canEditSection, canViewSection } from '@/lib/admin-rbac/access';
 import { listDarRows, type ListDarRowsFilters, type DarStatus } from '@/lib/dar/list-dar-rows';
@@ -210,6 +212,9 @@ export default async function Page({
         history={<DarSourceConflictHistory rows={history.rows} total={history.total} failed={history.failed} filters={historyFilters} siteOptions={siteOptions} baseParams={baseParams} timeRecordHrefs={historyTimeRecordHrefs} />}
       />
       <DarDashboardClient rows={rows} initialFilters={filters} canEdit={canEdit} canEditClients={canEditClients} today={getRequestTodayPHT()} withoutMin={withoutMin} />
+      <Suspense fallback={<p className="mt-8 text-sm text-muted-foreground">Loading sites using the DAR…</p>}>
+        <DarRolloutSection today={getRequestTodayPHT()} />
+      </Suspense>
     </main>
   );
 }

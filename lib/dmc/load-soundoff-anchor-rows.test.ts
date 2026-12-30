@@ -4,8 +4,9 @@ import { describe, expect, it, vi } from 'vitest'
 const holder = vi.hoisted(() => ({ client: null as unknown, created: 0 }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => { holder.created++; return holder.client } }))
 
-import { loadSoundoffAnchorRows as load } from './load-soundoff-anchor-rows'
-import { groupSoundoffsByGuardDate, type DmcSoundoffLike } from './soundoffs-by-guard-date'
+import { loadLateClosingEnds, loadShownLateEnds, loadSoundoffAnchorRows as load } from './load-soundoff-anchor-rows'
+import { buildSoundoffSlots, slotSoundoffIds } from './soundoff-slots'
+import { countUnfinishedDuties, groupSoundoffsByGuardDate, soundoffFetchWindow, type DmcSoundoffLike } from './soundoffs-by-guard-date'
 
 type Row = DmcSoundoffLike & { deleted_at?: string | null }
 
@@ -30,8 +31,9 @@ function fakeSupabase(store: Row[], failOn?: (c: Call) => boolean) {
       const b: any = {
         select(c: string) { call.cols = c; return b },
         in(col: string, v: string[]) {
-          if (col === 'type') { call.types = v } else { expect(col).toBe('guard_id'); call.guardIds = v }
-          preds.push((r) => v.includes(col === 'type' ? r.type : r.guard_id))
+          if (col === 'type') call.types = v
+          else if (col !== 'id') { expect(col).toBe('guard_id'); call.guardIds = v }
+          preds.push((r) => v.includes((r as any)[col]))
           return b
         },
         eq(col: string, v: string) {
@@ -43,6 +45,7 @@ function fakeSupabase(store: Row[], failOn?: (c: Call) => boolean) {
         },
         is(col: string) { call.filters.push(`is:${col}`); preds.push((r) => (r.deleted_at ?? null) === null); return b },
         gte(col: string, v: string) { call.filters.push(`gte:${col}`); call.bounds.push(`gte ${v}`); preds.push((r) => Date.parse(r.submitted_at) >= Date.parse(v)); return b },
+        gt(col: string, v: string) { call.filters.push(`gt:${col}`); call.bounds.push(`gt ${v}`); preds.push((r) => Date.parse(r.submitted_at) > Date.parse(v)); return b },
         lte(col: string, v: string) { call.filters.push(`lte:${col}`); call.bounds.push(`lte ${v}`); preds.push((r) => Date.parse(r.submitted_at) <= Date.parse(v)); return b },
         lt(col: string, v: string) { call.filters.push(`lt:${col}`); call.bounds.push(`lt ${v}`); preds.push((r) => Date.parse(r.submitted_at) < Date.parse(v)); return b },
         order(_col: string, o?: { ascending?: boolean }) { if (_col === 'submitted_at') desc = o?.ascending === false; return b },
@@ -193,5 +196,101 @@ describe('loadSoundoffAnchorRows', () => {
     expect(JSON.stringify([...m.values()])).not.toContain('det-B')
     for (const a of anchors) expect(a).not.toHaveProperty('detachment_id')
     expect(JSON.stringify(anchors)).not.toContain('det-B')
+  })
+})
+
+
+// A forgotten duty closed days late: the End is past soundoffFetchWindow (period end + 2 days).
+describe('late closing Ends (#651)', () => {
+  const [from, to] = ['2026-09-01', '2026-09-15']
+  const win = soundoffFetchWindow(from, to)
+  const now = Date.parse('2026-09-30T12:00:00+08:00')
+  const start = row('s', 'g1', 'start', '2026-09-15T19:00:00+08:00', 'det-A')
+  const lateEnd = row('e', 'g1', 'end', '2026-09-18T08:00:00+08:00', 'det-A')
+
+  async function loadBoth(store: Row[]) {
+    const fake = fakeSupabase(store)
+    const anchors = await loadSoundoffAnchorRows(fake.client, [...new Set(store.map((r) => r.guard_id))], win)
+    const before = fake.calls.length
+    const late = await loadLateClosingEnds(anchors, from, to, now)
+    return { ...fake, anchors, late, lateCalls: fake.calls.slice(before) }
+  }
+
+  it('finds the End: the duty is no longer unfinished and the Start\'s cell carries it', async () => {
+    const { client, anchors, late } = await loadBoth([start, lateEnd])
+    expect(countUnfinishedDuties([start], [...anchors, ...late], from, to)).toBe(0)
+    const shown = await loadShownLateEnds(client, late, ['det-A'])
+    const slots = buildSoundoffSlots([{ ...start, detachment_id: 'det-A' }, ...shown], [...anchors, ...late])
+    expect(slotSoundoffIds(slots, 'g1', '2026-09-15', 'det-A')).toEqual({ start: 's', end: 'e', dayOff: null })
+    for (const r of late) expect(r).not.toHaveProperty('detachment_id')
+  })
+
+  // Catches: the viewer's own End disappearing from the grid when another site's End shares its instant. One query per
+  // guard also keeps a correction between two reads from pairing the duty with the wrong End.
+  it('looks a guard up with one query and keeps every End at the first instant after the window', async () => {
+    const other = row('eB', 'g1', 'end', '2026-09-18T08:00:00+08:00', 'det-B')
+    const { client, late, lateCalls } = await loadBoth([start, other, lateEnd, row('e3', 'g1', 'end', '2026-09-19T08:00:00+08:00')])
+    expect(lateCalls).toHaveLength(1)
+    expect(lateCalls[0].types).toEqual(['start', 'end']) // a day-off read here would hide the End behind it
+    expect(late.map((r) => r.id).sort()).toEqual(['e', 'eB'])
+    expect((await loadShownLateEnds(client, late, ['det-A'])).map((r) => r.id)).toEqual(['e'])
+  })
+
+  // Catches: a later shift's End closing the forgotten duty.
+  it('drops an End filed after the guard\'s next Start: the earlier duty stays unfinished', async () => {
+    const next = row('s2', 'g1', 'start', '2026-09-18T19:00:00+08:00')
+    const { anchors, late } = await loadBoth([start, next, row('e2', 'g1', 'end', '2026-09-19T07:00:00+08:00')])
+    expect(late).toEqual([])
+    expect(countUnfinishedDuties([start], [...anchors, ...late], from, to)).toBe(1)
+  })
+
+  // Catches: a strict "before the next Start" test losing a backfilled End stamped at the next Start's own instant.
+  it('keeps an End at the next Start\'s exact instant', async () => {
+    const at = '2026-09-18T12:00:00+08:00'
+    const { anchors, late } = await loadBoth([start, row('s2', 'g1', 'start', at), row('e', 'g1', 'end', at)])
+    expect(late.map((r) => r.id)).toEqual(['e'])
+    expect(countUnfinishedDuties([start], [...anchors, ...late], from, to)).toBe(0)
+  })
+
+  // Catches: a whole-client page firing reads for every night guard who is simply on duty at the window's edge.
+  it('reads nothing for a guard whose open Start is dated after the period, or whose duty is closed', async () => {
+    const { lateCalls, late } = await loadBoth([
+      row('s1', 'g1', 'start', '2026-09-15T19:00:00+08:00'),
+      row('e1', 'g1', 'end', '2026-09-16T07:00:00+08:00'),
+      row('s2', 'g1', 'start', '2026-09-16T19:00:00+08:00'),
+      row('s3', 'g2', 'start', '2026-09-17T19:00:00+08:00'),
+      row('s4', 'g3', 'start', '2026-09-10T07:00:00+08:00'),
+      row('e4', 'g3', 'end', '2026-09-10T19:00:00+08:00'),
+    ])
+    expect(late).toEqual([])
+    expect(lateCalls).toHaveLength(0)
+  })
+
+  // Catches: a backfilled Start / End pair on one instant (the Start still open) being read as "closed".
+  it('looks ahead when the latest instant holds both a Start and an End', async () => {
+    const at = '2026-09-15T12:00:00+08:00'
+    const { late } = await loadBoth([row('sT', 'g1', 'start', at), row('eT', 'g1', 'end', at), lateEnd])
+    expect(late.map((r) => r.id)).toEqual(['e'])
+  })
+
+  it('does not query while the fetch window is still running', async () => {
+    const { client, calls } = fakeSupabase([start, lateEnd])
+    holder.client = client
+    expect(await loadLateClosingEnds([start], from, to, Date.parse(win.toTs))).toEqual([])
+    expect(calls).toHaveLength(0)
+  })
+
+  it('throws when a late read fails (never "still unfinished")', async () => {
+    holder.client = fakeSupabase([start, lateEnd], (c) => c.filters.includes('gt:submitted_at')).client
+    await expect(loadLateClosingEnds([start], from, to, now)).rejects.toThrow()
+  })
+
+  // Catches: a grid showing another site's sound-off that only the service-role read could see.
+  it('shows only the late Ends at the detachments on screen, and reads nothing when there are none', async () => {
+    const { client, calls } = fakeSupabase([start, lateEnd])
+    expect(await loadShownLateEnds(client, [lateEnd], ['det-B'])).toEqual([])
+    expect(calls).toHaveLength(1)
+    expect(await loadShownLateEnds(client, [], ['det-A'])).toEqual([])
+    expect(calls).toHaveLength(1)
   })
 })

@@ -49,9 +49,9 @@ export const wronglyPinnedDetachmentsRule: AnomalyRule = {
     const items: AnomalyItem[] = rows.map((r) => ({
       id: r.detachment_id,
       name: r.detachment_name || '(unnamed site)',
-      // Straight to the site's own profile — the pin is edited on the Basic Info
-      // tab, and this rule is never repaired anywhere else.
-      href: `/dashboard/admin/clients/detachments/${r.detachment_id}`,
+      // Straight to the geocoding page with this site picked: the one place its
+      // pin can be moved (the profile has no pin field).
+      href: `/dashboard/admin/clients/detachments/geocoding?site=${r.detachment_id}`,
       subText: describePinError(r),
       severity: severityForPinError(r),
     }))

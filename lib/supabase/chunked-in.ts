@@ -125,14 +125,14 @@ export async function selectAllInChunks<T>(
   return batches.flat()
 }
 
-/** Chunks in flight at once inside `selectAllInChunks` — matches CHUNK_WINDOW in
+/** Calls in flight at once inside `selectAllInChunks` (and other `runWindowed` callers) — matches CHUNK_WINDOW in
  *  lib/employees/pii-lookup.ts and fetchPool in lib/slot-linking/load.ts. An unbounded
  *  Promise.all fired ~100 service-role reads at once for 5,000 ids. */
-const CHUNK_CONCURRENCY = 6
+export const CHUNK_CONCURRENCY = 6
 
 /** Map `items` through `fn` with at most `limit` calls in flight. Results keep
  *  input order; the first rejection rejects the whole run and no further item starts. */
-async function runWindowed<I, O>(items: I[], limit: number, fn: (item: I) => Promise<O>): Promise<O[]> {
+export async function runWindowed<I, O>(items: I[], limit: number, fn: (item: I) => Promise<O>): Promise<O[]> {
   const out = new Array<O>(items.length)
   let next = 0
   let failed = false

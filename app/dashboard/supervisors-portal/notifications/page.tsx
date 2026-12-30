@@ -9,7 +9,7 @@ import { InboxList, type InboxNotification } from './InboxList'
 import { SupervisorNotificationsNewItemsBanner } from './SupervisorNotificationsNewItemsBanner'
 import { getRequestNow } from '@/lib/datetime/request-now'
 
-export const metadata = { title: 'Notifications' }
+export const metadata = { title: 'Inbox' }
 
 
 export const dynamic = 'force-dynamic'
@@ -103,7 +103,7 @@ export default async function NotificationsPage() {
     <div className="max-w-3xl mx-auto p-4 space-y-4">
       <SupervisorNotificationsNewItemsBanner userId={access.userId} />
       <div>
-        <h1 className="text-lg font-semibold">Notifications</h1>
+        <h1 className="text-lg font-semibold">Inbox</h1>
         <p className="text-xs text-zinc-500 mt-0.5">
           {unread} unread · {total} total
         </p>

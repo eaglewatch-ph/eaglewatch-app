@@ -11,41 +11,44 @@ const WEEKDAY_SET = new Set<string>(WEEKDAYS)
 /**
  * Deviation #1 nullability (see types.ts): on an `update` item, `null` on
  * post_code/post_name/days_active/shift_filter/post_type means "unchanged"
- * and is legitimate — NOT an error. On a `create` item there is no live post
- * to fall back to, so `null` there is exactly as invalid as an empty string.
+ * and is legitimate — NOT an error. A `create` or `reactivate` item must
+ * carry every field, so `null` there is exactly as invalid as an empty string.
  * Only an *explicit* blank (non-null, empty/whitespace) string is ever an
  * error on an update.
  */
 function isEmptyField(op: ProposalOp, value: string | null): boolean {
-  if (value == null) return op === 'create'
+  if (value == null) return op !== 'update'
   return value.trim() === ''
 }
 function isEmptyDays(op: ProposalOp, days: Weekday[] | null): boolean {
-  if (days == null) return op === 'create'
+  if (days == null) return op !== 'update'
   return days.length === 0
 }
 
 const codeKey = (code: string | null | undefined) => (code ?? '').trim().toLowerCase()
 
-export function deactivatedCodeMessage(code: string): string {
-  return `Code "${code}" belongs to a deactivated post at this site. Use another code.`
+/** `canBringBack`: only where the editor's "Deactivated posts" list, with its Reactivate button, is on the same screen. */
+export function deactivatedCodeMessage(code: string, canBringBack = false): string {
+  return `Code "${code}" belongs to a deactivated post at this site. Use another code${canBringBack ? ', or bring that post back below' : ''}.`
 }
 
 /** Codes held by deactivated posts, and by posts this request deactivates. The database's unique code rule counts
- *  them, so no other post may take one. */
+ *  them, so no other post may take one. A post this request brings back is left out: its code is in use again, and
+ *  the duplicate rule keeps every other row off it. */
 export function deactivatedPostCodes(live: LivePost[], items: ProposalItem[]): string[] {
   const leaving = new Set(items.flatMap(i => (i.op === 'deactivate' && i.post_id ? [i.post_id] : [])))
-  return live.filter(p => !p.is_active || leaving.has(p.id)).map(p => p.post_code)
+  const back = new Set(items.flatMap(i => (i.op === 'reactivate' && i.post_id ? [i.post_id] : [])))
+  return live.filter(p => (!p.is_active && !back.has(p.id)) || leaving.has(p.id)).map(p => p.post_code)
 }
 
-export function validateProposal(live: LivePost[], items: ProposalItem[]): ValidationIssue[] {
+export function validateProposal(live: LivePost[], items: ProposalItem[], { canBringBack = false }: { canBringBack?: boolean } = {}): ValidationIssue[] {
   const issues: ValidationIssue[] = []
   const retired = new Set(deactivatedPostCodes(live, items).map(codeKey))
   const liveById = new Map(live.map(p => [p.id, p]))
 
   // --- Per-item rules -------------------------------------------------
   for (const item of items) {
-    if (item.op === 'create' || item.op === 'update') {
+    if (item.op !== 'deactivate') {
       if (isEmptyField(item.op, item.post_code)) {
         issues.push({ clientKey: item.clientKey, field: 'post_code', message: 'Post code is required.' })
       }
@@ -57,21 +60,33 @@ export function validateProposal(live: LivePost[], items: ProposalItem[]): Valid
       } else if (item.days_active != null && item.days_active.some(d => !WEEKDAY_SET.has(d))) {
         issues.push({ clientKey: item.clientKey, field: 'days_active', message: 'Days active contains an invalid day.' })
       }
-      // Only a new or changed code: a post keeping its own code takes nothing.
-      const code = codeKey(item.post_code)
+      // Only a new or changed code: a post keeping its own code takes nothing. A reactivate writes no code at all.
+      const code = item.op === 'reactivate' ? '' : codeKey(item.post_code)
       const own = item.post_id ? liveById.get(item.post_id) : undefined
       if (code && code !== codeKey(own?.post_code) && retired.has(code)) {
-        issues.push({ clientKey: item.clientKey, field: 'post_code', message: deactivatedCodeMessage(item.post_code.trim()) })
+        // Only a post that is inactive now is in the list to bring back; one this request deactivates is not.
+        const listed = canBringBack && live.some(p => !p.is_active && codeKey(p.post_code) === code)
+        issues.push({ clientKey: item.clientKey, field: 'post_code', message: deactivatedCodeMessage(item.post_code.trim(), listed) })
       }
     }
 
-    if (item.op === 'update' || item.op === 'deactivate') {
-      if (!item.post_id || !live.some(p => p.id === item.post_id)) {
+    if (item.op !== 'create') {
+      const post = item.post_id ? liveById.get(item.post_id) : undefined
+      if (!post) {
         issues.push({ clientKey: item.clientKey, field: 'post_id', message: 'This post no longer exists on the live table.' })
+      } else if (item.op === 'reactivate' && post.is_active) {
+        issues.push({ clientKey: item.clientKey, field: 'post_id', message: `Post ${post.post_code} is already active. Remove it from this request and send it again.` })
+      } else if (item.op === 'update' && !post.is_active) {
+        // No clientKey: a deactivated post has no grid row to scroll to.
+        issues.push({ clientKey: null, field: 'post_id', message: `Post ${post.post_code} is deactivated. Use Reactivate to bring it back, then send the request again.` })
+      } else if (item.op === 'deactivate' && !post.is_active) {
+        // Reactivate replaces the old change with a row, and Undo on that row drops it.
+        issues.push({ clientKey: null, field: 'post_id', message: `Post ${post.post_code} is already deactivated. To clear the old change, use Reactivate under Deactivated posts, then Undo on its row.` })
       }
     }
 
-    if (item.op === 'deactivate' && (!item.note || item.note.trim() === '')) {
+    // A post already deactivated has no row to give a reason on; it is flagged above.
+    if (item.op === 'deactivate' && liveById.get(item.post_id ?? '')?.is_active !== false && (!item.note || item.note.trim() === '')) {
       issues.push({ clientKey: item.clientKey, field: 'note', message: 'A reason is required to deactivate a post.' })
     }
 
@@ -89,8 +104,9 @@ export function validateProposal(live: LivePost[], items: ProposalItem[]): Valid
   // across the after-apply table plus creates" in one pass.)
   const after = applyItemsToPosts(live, items).filter(p => p.is_active)
 
+  // A post coming back holds its code first, so the other row (which can be edited) is the one flagged.
   const codeSeen = new Set<string>()
-  for (const p of after) {
+  for (const p of [...after].sort((a, b) => Number(b.fromItem?.op === 'reactivate') - Number(a.fromItem?.op === 'reactivate'))) {
     // A create item with a null/blank post_code is already flagged above by
     // isEmptyField — skip it here rather than crash on it.
     const key = (p.post_code ?? '').trim().toLowerCase()

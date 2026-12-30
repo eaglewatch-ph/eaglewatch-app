@@ -74,7 +74,7 @@ export async function DarRolloutSection({ today }: { today: string }) {
     sites = await loadRollout(today, nowMs)
   } catch (error) {
     console.error('[dar/rollout] load failed', { error })
-    return <p className="mt-6 text-sm text-rose-700">Couldn&apos;t load the sites using the DAR. Refresh to try again.</p>
+    return <p className="mt-6 text-sm text-danger-fg">Couldn&apos;t load the sites using the DAR. Refresh to try again.</p>
   }
   if (sites.length === 0) return null
   return (

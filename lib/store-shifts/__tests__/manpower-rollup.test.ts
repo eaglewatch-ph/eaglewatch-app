@@ -274,6 +274,22 @@ describe('computeManpowerRollup — config-driven DQ (PS)', () => {
     expect(mcdo.dq.find((x) => x.kind === 'night_idof_dayonly')).toBeUndefined()
   })
 
+  // Catches (#604): a night post reduced mid-week staying in "To fix" (with its Fix button) until Sunday, so a second
+  // reduction could be filed. Its "no saved times" twin offers the same reduction, so it has to go at the same time.
+  it('a night post reduced from the reference date is no longer a problem on a day-only client', () => {
+    const nightKinds = (rows: IdofEntry[], ref = REF) =>
+      computeManpowerRollup([det({ id: 'ni' })], new Map([['ni', rows]]), new Map(), ref, PS_CONFIG)
+        .dq.filter((x) => x.shift === 'night').map((x) => x.kind)
+    const post = idof({ shift: 'ns' })
+    const cut = (start_date: string) => idof({ shift: 'ns', request_type: 'decrease', start_date })
+    expect(nightKinds([post, cut(REF)])).toEqual([])
+    // the reduction starts tomorrow: the post is still live today
+    expect(nightKinds([post, cut('2026-07-02')])).toEqual(['idof_no_window', 'night_idof_dayonly'])
+    // a Monday-Friday post seen on a Saturday is still there next week
+    const weekdays = { ...post, sat_ns_count: 0, sun_ns_count: 0 }
+    expect(nightKinds([weekdays], '2026-07-04')).toEqual(['idof_no_window', 'night_idof_dayonly'])
+  })
+
   it('flags no_idof only for fallback-basis stores with neither windows nor IDOF', () => {
     const dets = [
       det({ id: 'n1' }),                                                              // neither → no_idof

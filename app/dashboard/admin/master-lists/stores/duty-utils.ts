@@ -600,12 +600,17 @@ export function driftForShift(w: ShiftWindow | null | undefined): boolean {
  * a 7AM-7PM Day Shift). Mirrors the Sound-off page's `count > 0 ? window : '—'`.
  */
 export function shiftHasPost(idofs: IdofEntry[], shift: 'ds' | 'ns', refDate: string): boolean {
+  return shiftHasPostInWeekFrom(idofs, shift, addDaysPHT(refDate, -dayOfWeekPHT(refDate)))
+}
+
+/** The same netted test over the seven days starting at `startDate`. Pass today to ask "is this post still there from
+ *  now on?": shiftHasPost keeps saying yes until Sunday after a mid-week reduction. */
+export function shiftHasPostInWeekFrom(idofs: IdofEntry[], shift: 'ds' | 'ns', startDate: string): boolean {
   if (idofs.length === 0) return false
   const dbShift = shift === 'ds' ? 'day' : 'night'
-  const dow = dayOfWeekPHT(refDate)
   const joint = idofs.some(isSavedCountStandIn) // same joint test as hasLiveRequirement, only for a stand-in ledger
   for (let i = 0; i < 7; i++) {
-    const ds = addDaysPHT(refDate, i - dow)
+    const ds = addDaysPHT(startDate, i)
     if (joint) {
       if (authorizedGdsForDateWithTemp(idofs, ds, dbShift).effective > 0) return true
       continue

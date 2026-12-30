@@ -37,7 +37,7 @@ vi.mock('@/lib/awol/rehire-flag', () => ({
 }))
 vi.mock('@/lib/medical/expiry-flag', () => ({ listExpiredMedicalIds: async () => new Set<string>() }))
 vi.mock('../EmployeesNewItemsBanner', () => ({ EmployeesNewItemsBanner: () => null }))
-vi.mock('../EmployeesHeadingActions', () => ({ EmployeeAddButton: () => null, EmployeeExportButton: () => null, EmployeeDashboardLink: () => null }))
+vi.mock('../EmployeesHeadingActions', () => ({ EmployeeAddButton: () => null, EmployeeExportButton: () => null, EmployeeDashboardLink: () => null, EmployeeNoLoginLink: () => null }))
 vi.mock('@/components/ui/load-failed-alert', () => ({ LoadFailedAlert: ({ what }: { what: string }) => <div role="alert">Couldn&apos;t load {what}</div> }))
 // The client wrapper is heavy; print what the page hands it.
 vi.mock('../EmployeesListClient', () => ({

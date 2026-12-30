@@ -15,7 +15,7 @@ import { EMPLOYEE_TIERS, statusesForTier, aggregateTierCounts, type EmployeeTier
 import { EMPLOYEE_INACTIVE_STATUSES, PERMANENT_OUT_STATUS_IN_LIST, EMPLOYEE_TRAINING_ONLY_STATUSES } from '@/lib/employee-statuses'
 import { buildEmployeeActiveFilters, type EmployeeListFilter, applyCohortFilter, parseCohort } from '@/lib/employees/list-filter'
 import EmployeesListClient from './EmployeesListClient'
-import { EmployeeAddButton, EmployeeExportButton, EmployeeDashboardLink } from './EmployeesHeadingActions'
+import { EmployeeAddButton, EmployeeExportButton, EmployeeDashboardLink, EmployeeNoLoginLink } from './EmployeesHeadingActions'
 import { PageHeading } from '@/components/ui/page-heading'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { sectionFromReads, failAllSections, type ListSection } from './section-result'
@@ -544,6 +544,7 @@ export default async function EmployeesListPage({
         action={canEdit ? <EmployeeAddButton /> : undefined}
         secondary={<>
           <EmployeeExportButton label={isOffice ? 'Office staff' : 'Employees'} filename={`${exportFilename}-${getRequestTodayPHT()}.csv`} columns={exportColumns} exportParams={exportParams} />
+          <EmployeeNoLoginLink />
           <EmployeeDashboardLink />
         </>}
       />

@@ -98,7 +98,7 @@ function fieldsFromItem(item: ProposalItem, live: LivePost | null): ItemFields {
       post_type: item.post_type ?? live.post_type,
       command_role: item.command_role,
       ds_start: item.ds_start, ds_end: item.ds_end, ns_start: item.ns_start, ns_end: item.ns_end,
-      area_name: item.area_name ?? live.area_name ?? null,
+      area_name: item.area_id === null ? item.area_name : item.area_name ?? live.area_name ?? null,
     }
   }
   return {

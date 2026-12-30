@@ -41,7 +41,8 @@ export function applyItemsToPosts(live: LivePost[], items: ProposalItem[]): Afte
     out.push({
       ...p, fromItem: i, is_active: true,
       post_name: i.post_name, shift_filter: i.shift_filter, days_active: i.days_active, post_type: i.post_type,
-      command_role: null, area_id: i.area_id, area_name: i.area_name ?? p.area_name ?? null,
+      // No id and no name is "(no area)", which the SQL writes as such; only an item naming an area falls back.
+      command_role: null, area_id: i.area_id, area_name: i.area_id === null ? i.area_name : i.area_name ?? p.area_name ?? null,
       ds_start: i.ds_start, ds_end: i.ds_end, ns_start: i.ns_start, ns_end: i.ns_end,
     })
   }

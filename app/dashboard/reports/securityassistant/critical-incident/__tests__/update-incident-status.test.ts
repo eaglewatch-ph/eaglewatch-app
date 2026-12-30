@@ -367,12 +367,12 @@ describe('updateIncidentStatus → email_sent: the per-incident send claim', () 
     await updateIncidentStatus('i1', {}, fd(SEND))
     expect(snapshots()[0].patch).not.toHaveProperty('email_send_claim')
   })
-  it('the send runs under a deadline (claim + lease - 2 min) so it cannot outlive its lease', async () => {
+  it('the send runs under a deadline (25 s before the action limit, so also inside its lease)', async () => {
     const before = Date.now()
     await updateIncidentStatus('i1', {}, fd(SEND))
     const { notAfter } = h.send.mock.calls[0][0] as { notAfter: number }
-    expect(notAfter).toBeGreaterThanOrEqual(before + 8 * 60_000)
-    expect(notAfter).toBeLessThanOrEqual(Date.now() + 8 * 60_000)
+    expect(notAfter).toBeGreaterThanOrEqual(before + 275_000)
+    expect(notAfter).toBeLessThanOrEqual(Date.now() + 275_000)
   })
   it('a release that THROWS (after a delivered email) changes nothing: success, no rollback, one send', async () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {})

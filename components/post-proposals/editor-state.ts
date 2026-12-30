@@ -296,15 +296,18 @@ function handleMarkDeactivate(state: EditorState, live: LivePost[], clientKey: s
   return existing ? replaceItem(state, item) : addItem(state, item)
 }
 
-/** The only path that produces an `op:'reactivate'` item: a deactivated post with no item yet, with its own stored fields and no
- *  command role. Removing the row puts it back with the deactivated posts. */
+/** The only path that produces an `op:'reactivate'` item: a deactivated post, with its own stored fields and no command role.
+ *  It replaces a change filed before the post was deactivated (it has no row). Removing the row puts the post back with the
+ *  deactivated posts. */
 function handleReactivate(state: EditorState, live: LivePost[], postId: string): EditorState {
   const post = live.find(p => p.id === postId)
-  if (!post || post.is_active || state.items.some(i => i.post_id === postId)) return state
-  return addItem(state, {
+  const existing = state.items.find(i => i.post_id === postId)
+  if (!post || post.is_active || existing?.op === 'reactivate') return state
+  const item: ProposalItem = {
     clientKey: post.id, op: 'reactivate', post_id: post.id, expected_updated_at: post.updated_at,
-    sort_order: post.display_order, ...liveFieldSnapshot(post), command_role: null,
-  })
+    sort_order: existing?.sort_order ?? post.display_order, ...liveFieldSnapshot(post), command_role: null,
+  }
+  return existing ? replaceItem(state, item) : addItem(state, item)
 }
 
 /** Shared by `seed` and `pasteAccept`: both append at the end of the current

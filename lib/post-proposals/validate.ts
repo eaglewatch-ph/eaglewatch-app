@@ -76,6 +76,9 @@ export function validateProposal(live: LivePost[], items: ProposalItem[], { canB
         issues.push({ clientKey: item.clientKey, field: 'post_id', message: 'This post no longer exists on the live table.' })
       } else if (item.op === 'reactivate' && post.is_active) {
         issues.push({ clientKey: item.clientKey, field: 'post_id', message: `Post ${post.post_code} is already active. Remove it from this request and send it again.` })
+      } else if (item.op === 'update' && !post.is_active) {
+        // No clientKey: a deactivated post has no grid row to scroll to.
+        issues.push({ clientKey: null, field: 'post_id', message: `Post ${post.post_code} is deactivated. Use Reactivate to bring it back, then send the request again.` })
       }
     }
 

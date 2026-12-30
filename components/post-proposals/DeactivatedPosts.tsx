@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils'
 import type { LivePost } from '@/lib/post-proposals/types'
 
 export function DeactivatedPosts({ posts, readOnly, busy, onReactivate }: {
-  /** Deactivated posts the request does not already hold. */
+  /** Deactivated posts the request does not bring back. */
   posts: LivePost[]
   /** The grid is read-only: the list stays, without its buttons. */
   readOnly: boolean

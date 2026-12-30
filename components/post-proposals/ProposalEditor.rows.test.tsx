@@ -263,6 +263,16 @@ describe('ProposalEditor — deactivated posts', () => {
     expect(screen.queryByText('Deactivated posts (1)')).not.toBeInTheDocument()
   })
 
+  // Catches: a draft holding a change to a since-deactivated post showing that post in neither list, so the draft cannot be fixed.
+  it('still lists a deactivated post the draft holds a change to, and Reactivate replaces the change', () => {
+    const stale = { clientKey: 'post-DS-9', op: 'update', post_id: 'post-DS-9', expected_updated_at: 't', sort_order: 30, post_code: 'DS-9', post_name: 'Stale name', shift_filter: 'DS', command_role: null, days_active: ['monday'], post_type: 'permanent', area_id: null, area_name: null, ds_start: null, ds_end: null, ns_start: null, ns_end: null, note: null }
+    renderEditor({ live: withGone, proposal: { id: 'draft', status: 'draft', updated_at: 'v1', items: [stale], idof_entry_id: null } as unknown as Proposal })
+    fireEvent.click(screen.getByText('Deactivated posts (1)'))
+    fireEvent.click(button('Reactivate DS-9'))
+    expect(screen.getAllByText('Coming back').length).toBeGreaterThan(0)
+    expect(screen.queryByText(/is deactivated/)).not.toBeInTheDocument()
+  })
+
   // Catches: a change offered on a request that is waiting for approval, which the save would refuse.
   it('has no Reactivate button while the grid is read-only', () => {
     renderEditor({ live: withGone, proposal: { id: 'draft', status: 'submitted', updated_at: 'v1', items: [], idof_entry_id: null } as unknown as Proposal })

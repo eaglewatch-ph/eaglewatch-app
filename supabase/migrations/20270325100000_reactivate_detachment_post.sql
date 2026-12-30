@@ -6,6 +6,7 @@
 --   * Hours follow the update rule: a window different from the stored one (clearing included) needs a linked IDOF. Twin of lib/post-proposals/gate.ts.
 --   * Headcount: post_proposal_after_table counts the post with the item's fields, so the IDOF gate treats it like a create.
 --   * A post already active is refused (P0001), after the optimistic lock.
+--   * An update of a deactivated post is refused too (P0001), after the lock: it would give a post nobody works a command role.
 --   * An item naming an area of another site is refused (P0001), for create, update and reactivate alike.
 -- #635: a deactivated post kept its DC / ADC role, and detachment_posts_one_dc_per_det / _one_adc_per_det count inactive rows, so the role could not go to another post.
 --   * apply_post_proposal frees every role the request gives up (a deactivated post, an update that clears or changes it) BEFORE it writes any item, so one request
@@ -152,6 +153,10 @@ BEGIN
     -- Checked after the optimistic lock: here the post is as the request captured it (or no stamp was sent) and there is nothing to bring back.
     IF it.op = 'reactivate' AND v_live.is_active THEN
       RAISE EXCEPTION 'Post % is already active. Remove it from this request and send it again.', v_live.post_code
+        USING ERRCODE = 'P0001';
+    END IF;
+    IF it.op = 'update' AND NOT v_live.is_active THEN
+      RAISE EXCEPTION 'Post % is deactivated. Use Reactivate to bring it back, then send the request again.', v_live.post_code
         USING ERRCODE = 'P0001';
     END IF;
     IF it.op = 'deactivate' AND COALESCE(btrim(it.note), '') = '' THEN

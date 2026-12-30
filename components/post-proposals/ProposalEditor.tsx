@@ -360,10 +360,10 @@ export function ProposalEditor(props: ProposalEditorProps) {
   const retiredCodes = useMemo(() => deactivatedPostCodes(live, state.items), [live, state.items])
   // Seeding steps over every deactivated post's code, one coming back too: seeding in place of the draft removes that row.
   const seedTakenCodes = useMemo(() => deactivatedPostCodes(live, state.items.filter(i => i.op !== 'reactivate')), [live, state.items])
-  // Deactivated posts the request does not already hold.
+  // Deactivated posts the request does not bring back. One holding an older change is listed too: that change has no row.
   const deactivated = useMemo(() => {
-    const held = new Set(state.items.map(i => i.post_id))
-    return live.filter(p => !p.is_active && !held.has(p.id)).sort((a, b) => a.display_order - b.display_order)
+    const comingBack = new Set(state.items.flatMap(i => (i.op === 'reactivate' ? [i.post_id] : [])))
+    return live.filter(p => !p.is_active && !comingBack.has(p.id)).sort((a, b) => a.display_order - b.display_order)
   }, [live, state.items])
 
   function handleAddRow() {

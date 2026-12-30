@@ -130,5 +130,28 @@ select lives_ok(pg_temp.apply(902), 'allow: DC and ADC handed over whatever the 
 select is((select string_agg(pg_temp.post(n), ' ' order by n) from generate_series(21, 24) n),
   'f|R-4|Old DC|30|-|- t|R-5|Old ADC|40|-|- t|R-6|Next DC|10|dc|- t|R-7|Next ADC|20|adc|-', 'allow: a deactivated post keeps no role and the two roles moved');
 
+
+-- ===== a deactivated post takes no update ====================================================================================
+-- R-8 is the DC post being closed, R-9 a deactivated day post the same request hands the role to
+insert into public.detachments (id, name, area, city, client_id, start_date, status, is_dar_enabled)
+values (pg_temp.u(40), 'pgTAP RDP closed site', 'NCR', 'Pgtap City', pg_temp.u(2), '2025-01-01', 'operational', false);
+insert into public.detachment_posts (id, detachment_id, post_code, post_name, display_order, shift_filter, command_role, post_type, is_active) values
+  (pg_temp.u(41), pg_temp.u(40), 'R-8', 'Current DC', 10, 'DS', 'dc', 'permanent', true),
+  (pg_temp.u(42), pg_temp.u(40), 'R-9', 'Closed post', 20, 'DS', null, 'permanent', false);
+insert into public.detachment_post_proposals (id, detachment_id, status, proposed_by, submitted_at)
+values (pg_temp.u(903), pg_temp.u(40), 'submitted', pg_temp.u(1), now());
+insert into public.detachment_post_proposal_items (proposal_id, op, post_id, expected_updated_at, post_code, post_name, shift_filter, days_active, post_type, command_role, note, sort_order)
+select pg_temp.u(903), v.op, p.id, p.updated_at, p.post_code, p.post_name, p.shift_filter, p.days_active, p.post_type, v.role, v.note, v.ord
+  from (values (42, 'update', 'dc', null, 0), (41, 'deactivate', null, 'closed', 1)) v(n, op, role, note, ord)
+  join public.detachment_posts p on p.id = pg_temp.u(v.n);
+-- catches: the DC role moving onto a post that stays deactivated, where no working post can then take it
+select throws_ok(pg_temp.apply(903), 'P0001', 'Post R-9 is deactivated. Use Reactivate to bring it back, then send the request again.', 'deny: update of a deactivated post');
+update public.detachment_posts set is_active = true where id = pg_temp.u(42);
+update public.detachment_post_proposal_items i set expected_updated_at = p.updated_at
+  from public.detachment_posts p where p.id = i.post_id and i.proposal_id = pg_temp.u(903);
+-- catches: the refusal also stopping the ordinary hand-over to a working post
+select lives_ok(pg_temp.apply(903), 'allow: the same request once the post is active');
+select is(pg_temp.post(41) || ' ' || pg_temp.post(42), 'f|R-8|Current DC|10|-|- t|R-9|Closed post|20|dc|-', 'allow: the role moved to the working post');
+
 select * from finish();
 rollback;

@@ -7,6 +7,12 @@ vi.mock('@/app/dashboard/reports/guard/soundoff/actions', () => ({
   editGuardSoundoffWithReason: vi.fn(), createGuardSoundoffAsSA: vi.fn(), deleteGuardSoundoffSilent: vi.fn(),
 }))
 
+const loadDtrCellDarPost = vi.fn()
+vi.mock('@/lib/dmc/soundoff-summary-action', () => ({
+  loadDtrCellSoundoffs: vi.fn(),
+  loadDtrCellDarPost: (...a: unknown[]) => loadDtrCellDarPost(...a),
+}))
+
 import SoundoffCellCard, { type SoundoffSummary } from '../SoundoffCellCard'
 
 const so = (id: string, type: 'start' | 'end'): SoundoffSummary => ({
@@ -60,6 +66,13 @@ describe('SoundoffCellCard at a DAR-owned day with no sound-off', () => {
     expect(screen.getByText(/6:00.?PM/i)).toBeInTheDocument()
     expect(screen.queryByText(/Missing (start|end) sound-off/)).toBeNull()
     expect(screen.queryByRole('button', { name: /Start of Duty|End of Duty/ })).toBeNull()
+  })
+
+  // Failure caught: a DAR line the viewer cannot read showing "Post —", as if no post had been entered.
+  it('says the post is not available when no DAR line can be read', async () => {
+    loadDtrCellDarPost.mockResolvedValue({ ok: true, data: { post: null, filed: false } })
+    renderIt({ ...NONE, darOwned: true, surface: 'supervisor-dmc', soundoffIds: { start: null, end: null, dayOff: null } })
+    expect(await screen.findByText('Not available')).toBeInTheDocument()
   })
 
   it('off the DAR the same day still shows both', () => {

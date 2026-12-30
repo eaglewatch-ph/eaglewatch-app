@@ -19,11 +19,15 @@ const state = vi.hoisted(() => ({
   reads: [] as { db: string; table: string; select: string; eqs: Json; ins: Json }[],
   pool: [] as Json[],
   darError: null as string | null,
+  /** The DAR-owned dates per site, as loadDarContext returns them. */
+  darOwned: new Map<string, Set<string>>(),
   suggestions: {} as Json,
   /** Sound-offs at every site, as the service-role anchor read returns them (no site). */
   anchorRows: [] as Json[],
   /** The props the page handed the grid. */
   pivot: null as Json | null,
+  /** Runs before a paged read answers. */
+  onRead: null as ((db: string, table: string) => Promise<void> | void) | null,
 }))
 
 vi.mock('@/lib/auth', () => ({ requireSupervisorOrAdminPage: async () => state.access }))
@@ -48,7 +52,7 @@ vi.mock('@/components/reports/dmc/DtrPivotTable', async () => {
   }
 })
 vi.mock('@/lib/dmc/guard-pool', () => ({ loadDmcGuardPool: async () => state.pool }))
-vi.mock('@/lib/dmc/dar-context', () => ({ loadDarContext: async () => ({ error: state.darError, ownedByDet: new Map() }) }))
+vi.mock('@/lib/dmc/dar-context', () => ({ loadDarContext: async () => ({ error: state.darError, ownedByDet: state.darOwned }) }))
 vi.mock('@/lib/dmc/load-soundoff-anchor-rows', () => ({
   loadSoundoffAnchorRows: async (guardIds: string[]) => {
     if (guardIds.length && state.errors.includes('admin:guard_soundoffs')) throw new Error('boom')
@@ -80,7 +84,7 @@ function chain(db: 'session' | 'admin', table: string) {
   const result = () => state.errors.includes(`${db}:${table}`)
     ? { data: null as Json[] | null, error: { message: 'boom' }, status: 500 }
     : { data: (state[db][table] ?? []).filter((r) => filters.every((f) => f(r))), error: null, status: 200 }
-  b.range = async (from: number, to: number) => { const r = result(); return { ...r, data: r.data?.slice(from, to + 1) ?? null } }
+  b.range = async (from: number, to: number) => { await state.onRead?.(db, table); const r = result(); return { ...r, data: r.data?.slice(from, to + 1) ?? null } }
   b.maybeSingle = async () => { const r = result(); return { ...r, data: r.data?.[0] ?? null } }
   b.then = (resolve: (v: unknown) => void) => resolve(result())
   return b
@@ -119,9 +123,11 @@ beforeEach(() => {
   state.reads = []
   state.pool = []
   state.darError = null
+  state.darOwned = new Map()
   state.suggestions = {}
   state.anchorRows = []
   state.pivot = null
+  state.onRead = null
 })
 
 describe('supervisor DMC page — signed badge', () => {
@@ -226,6 +232,69 @@ describe('supervisor DMC page — filled vs required', () => {
     // Yesterday's shifts are over; today's day shift (no end time) is not.
     expect(block.filled.finished['2026-12-04']).toEqual({ ds: true, ns: true })
     expect(block.filled.finished['2026-12-05']).toEqual({ ds: false, ns: false })
+  })
+})
+
+describe('supervisor DMC page — a DAR-owned date is judged only once its DAR is submitted', () => {
+  const current = { det: 'det-1', periodStart: '2026-12-01', periodEnd: '2026-12-15' }
+  const line = (work_date: string) => ({ detachment_id: 'det-1', work_date, guard_id: 'other', draft_or_submitted: 'submitted' })
+  const held = () => state.pivot!.detachmentBlocks[0].filled.darHold
+  const rosterGuard = { id: 'g-1', fullName: 'Guard One', detachmentId: 'det-1', addability: 'on_duty' }
+  beforeEach(() => {
+    // A day shift that has already ended at noon today.
+    state.session.detachments = [{ ...SITE, duty_ds_start: '00:00', duty_ds_end: '08:00' }]
+    state.darOwned = new Map([['det-1', new Set(['2026-12-04', '2026-12-05'])]])
+  })
+
+  // Failure: today's submitted DAR read as "not submitted" (lines read only to yesterday), so a finished day shift is never judged.
+  it('judges today once today\'s DAR is submitted, and holds an owned date with no submitted DAR', async () => {
+    state.pool = [rosterGuard]
+    state.session.dar_entries = [line('2026-12-05')]
+    await render(current)
+    expect(state.pivot!.detachmentBlocks[0].filled.finished['2026-12-05'].ds).toBe(true)
+    expect(held()).toEqual({ '2026-12-04': 'unsubmitted' })
+  })
+
+  // Failure: a failed DAR read shown as a shortage, or as "not submitted".
+  it('holds owned dates as unchecked when the DAR read fails, and every date when ownership is unknown', async () => {
+    state.pool = [rosterGuard]
+    state.errors = ['session:dar_entries']
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await render(current)
+    expect(held()).toEqual({ '2026-12-04': 'unchecked', '2026-12-05': 'unchecked' })
+
+    state.errors = []
+    state.darError = 'Could not load sound-off comparisons for DAR sites.'
+    state.darOwned = new Map()
+    await render(current)
+    expect(held()).toEqual(Object.fromEntries(['01', '02', '03', '04', '05'].map((d) => [`2026-12-${d}`, 'unchecked'])))
+    vi.restoreAllMocks()
+  })
+
+  // Failure: a submitted DAR with a draft line left over (a post that left the roster) read "not submitted yet".
+  it('judges a date whose submitted DAR still has a draft line', async () => {
+    state.session.dar_entries = [line('2026-12-04'), { ...line('2026-12-04'), draft_or_submitted: 'draft' }, line('2026-12-05')]
+    await render(current)
+    expect(held()).toEqual({})
+  })
+
+  // Failure: a DAR submitted while the page loads giving no cells but "submitted", a false red short.
+  it('holds a date whose DAR is submitted after the duty cells are read', async () => {
+    state.onRead = async (db, table) => {
+      if (db !== 'session') return
+      // A slow DAR read: the cells must wait for it, not merely start after it.
+      if (table === 'dar_entries') await new Promise((resolve) => setTimeout(resolve))
+      if (table === 'dtr_entries') state.session.dar_entries = [line('2026-12-04')]
+    }
+    await render(current)
+    expect(held()).toEqual({ '2026-12-04': 'unsubmitted', '2026-12-05': 'unsubmitted' })
+  })
+
+  // Failure: a site with no rostered guard skipping the DAR read, so every owned date reads "not submitted".
+  it('judges a submitted date of a site with no rostered guards', async () => {
+    state.session.dar_entries = [line('2026-12-04'), line('2026-12-05')]
+    await render(current)
+    expect(held()).toEqual({})
   })
 })
 

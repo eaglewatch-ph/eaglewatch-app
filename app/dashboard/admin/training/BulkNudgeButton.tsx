@@ -14,8 +14,9 @@
 // Lives in its own component so its `useState` sits above no early return
 // (the Onboarding parent bails out when there are no modules).
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Bell, Check } from 'lucide-react'
+import { toast } from 'sonner'
 import type { BulkNudgeResult } from './dashboard/nudge-actions'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -41,6 +42,12 @@ export default function BulkNudgeButton({
   const [seenScope, setSeenScope] = useState(scopeKey)
   // The pick changed while a nudge was being sent: its result still shows, with the button for the new pick beside it.
   const [movedMidSend, setMovedMidSend] = useState(false)
+  // Set in the effect body, not only at init: StrictMode mounts, unmounts and mounts again.
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
 
   const reset = () => { setPhase('idle'); setMessage(null); setMovedMidSend(false) }
 
@@ -48,6 +55,17 @@ export default function BulkNudgeButton({
     setSeenScope(scopeKey)
     if (phase === 'sending') setMovedMidSend(true)
     else reset()
+  }
+
+  // The parents drop this button when the filter is cleared or the count reaches 0: a send still in flight then reports as a toast.
+  const report = (outcome: 'done' | 'error', text: string) => {
+    if (!mounted.current) {
+      if (outcome === 'done') toast.success(text)
+      else toast.error(text)
+      return
+    }
+    setPhase(outcome)
+    setMessage(text)
   }
 
   const go = async () => {
@@ -59,20 +77,18 @@ export default function BulkNudgeButton({
     } catch (e) {
       if (isNextRedirect(e)) return
       addBreadcrumbLazy('action.rejected', 'training:bulk-nudge')
-      setPhase('error')
-      setMessage(actionFailureText(e, maybeDoneText('Nudge', 'sent')))
+      report('error', actionFailureText(e, maybeDoneText('Nudge', 'sent')))
       return
     }
     if (!r.ok) {
-      setPhase('error')
-      setMessage(r.error)
+      report('error', r.error)
       return
     }
-    setPhase('done')
     // Report what actually happened, including partial failures — "Nudged" with
     // a silent skip count would overstate the result.
     const { guards, detachments, skipped } = r.data
-    setMessage(
+    report(
+      'done',
       `Nudged ${detachments} ${detachments === 1 ? 'detachment' : 'detachments'} for ${guards} ${guards === 1 ? 'guard' : 'guards'}`
       + (skipped > 0 ? ` · ${skipped} skipped` : ''),
     )

@@ -4,7 +4,6 @@ import 'server-only'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
-import { addDaysPHT } from '@/lib/datetime/pht'
 import { loadDmcGuardPool, type DmcPoolGuard } from '@/lib/dmc/guard-pool'
 import { loadSoundoffAnchorRows } from '@/lib/dmc/load-soundoff-anchor-rows'
 import { soundoffFetchWindow, soundoffWorkDates, type DmcAnchorRow } from '@/lib/dmc/soundoffs-by-guard-date'
@@ -33,23 +32,52 @@ export async function loadRosteredGuards(
 }
 
 /**
- * What tells "Off" from "not recorded" on a rostered guard's empty date. null when ANY of the reads failed (logged): the grid
- * then keeps its "x" everywhere.
+ * The DAR lines of the period's dates through today (a day shift is judged the same evening; blankDays itself refuses "Off"
+ * from today on). null when the read failed (logged). Callers read these BEFORE the duty cells: see the page.
+ */
+export async function loadDarLines(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabase: any,
+  input: { detachmentIds: string[]; periodStart: string; periodEnd: string; today: string },
+): Promise<DarLine[] | null> {
+  const { detachmentIds, periodStart, periodEnd, today } = input
+  const linesTo = periodEnd < today ? periodEnd : today
+  if (linesTo < periodStart) return []
+  try {
+    return await fetchAllRows<DarLine>(() =>
+      supabase
+        .from('dar_entries')
+        .select('id, detachment_id, work_date, guard_id, draft_or_submitted')
+        // wide-scope-ok: supervisor-portal scope, max 26 detachments
+        .in('detachment_id', detachmentIds)
+        .gte('work_date', periodStart)
+        .lte('work_date', linesTo)
+        .order('work_date'))
+  } catch (e) {
+    console.error('[dmc] blank-day read failed', e)
+    return null
+  }
+}
+
+/**
+ * What tells "Off" from "not recorded" on a rostered guard's empty date, and which dates have a submitted DAR. null when ANY of
+ * the reads failed (logged; `lines` null = the DAR read did): the grid then keeps its "x" everywhere and judges no DAR-owned
+ * date short.
  */
 export async function loadBlankDayFacts(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   supabase: any,
   input: {
-    detachmentIds: string[]; guardIds: string[]; periodStart: string; periodEnd: string; today: string
+    /** loadDarLines of the sites shown. They are used even with no rostered guard: they also decide whether a DAR-owned date
+     *  is judged short. */
+    lines: DarLine[] | null
+    guardIds: string[]; periodStart: string; periodEnd: string
     /** The page's all-site sound-off rows (loadSoundoffAnchorRows) for the guards with a sound-off on screen. */
     anchorRows: readonly DmcAnchorRow[]
   },
 ): Promise<BlankDayFacts | null> {
-  const { detachmentIds, guardIds, periodStart, periodEnd, today, anchorRows } = input
-  if (guardIds.length === 0) return buildBlankDayFacts([], [], [], [])
-  // Only a day before today can read "Off".
-  const yesterday = addDaysPHT(today, -1)
-  const linesTo = periodEnd < yesterday ? periodEnd : yesterday
+  const { lines, guardIds, periodStart, periodEnd, anchorRows } = input
+  if (!lines) return null
   try {
     // Service role on purpose: row security hides a guard's record at a site outside the viewer's scope, and a hidden record
     // would read as "Off". The guard ids are rostered guards of the admitted sites; only the record's date and site are read.
@@ -57,18 +85,7 @@ export async function loadBlankDayFacts(
     const admin = createAdminClient() as any
     // A rostered guard with no sound-off on screen may still have one at another site.
     const read = new Set(anchorRows.map((r) => r.guard_id))
-    const [lines, records, starts, otherRows] = await Promise.all([
-      linesTo < periodStart
-        ? []
-        : fetchAllRows<DarLine>(() =>
-          supabase
-            .from('dar_entries')
-            .select('id, detachment_id, work_date, guard_id, draft_or_submitted')
-            // wide-scope-ok: supervisor-portal scope, max 26 detachments
-            .in('detachment_id', detachmentIds)
-            .gte('work_date', periodStart)
-            .lte('work_date', linesTo)
-            .order('work_date')),
+    const [records, starts, otherRows] = await Promise.all([
       selectAllInChunks<DutyRecord>(guardIds, (chunk) =>
         admin
           .from('dtr_entries')

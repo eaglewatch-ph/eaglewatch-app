@@ -340,7 +340,7 @@ describe('loadDtrCellDarPost — the DAR card post, behind the same gate', () =>
     loadDtrCellDarPost({ surface: 'reports-sa', detachmentId, workDate: '2026-10-01', guardId: S1 })
 
   it('returns the post for a site the SA covers', async () => {
-    expect(await ask(DET)).toEqual({ ok: true, data: { post: 'Main Gate' } })
+    expect(await ask(DET)).toEqual({ ok: true, data: { post: 'Main Gate', filed: true } })
   })
 
   // Failure caught: a post renamed after filing showing its new name on a past day's card.
@@ -349,7 +349,15 @@ describe('loadDtrCellDarPost — the DAR card post, behind the same gate', () =>
       { post_name_at_submit: 'Main Gate', detachment_posts: { post_name: 'West Gate' } },
       { post_name_at_submit: null, detachment_posts: { post_name: 'North Post' } },
     ]
-    expect(await ask(DET)).toEqual({ ok: true, data: { post: 'Main Gate, North Post' } })
+    expect(await ask(DET)).toEqual({ ok: true, data: { post: 'Main Gate, North Post', filed: true } })
+  })
+
+  // Failure caught: a line row security hides (no rows, no error) read as a filed line with no post.
+  it('tells no readable line apart from a filed line with no post name', async () => {
+    h.darRows = []
+    expect(await ask(DET)).toEqual({ ok: true, data: { post: null, filed: false } })
+    h.darRows = [{ post_name_at_submit: null, detachment_posts: null }]
+    expect(await ask(DET)).toEqual({ ok: true, data: { post: null, filed: true } })
   })
 
   // Failure caught: the card listing another guard's, day's or site's post, or an unfiled draft, beside the filed hours.

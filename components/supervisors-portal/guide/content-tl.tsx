@@ -545,7 +545,11 @@ export const TL_SECTIONS: GuideSection[] = [
           italic na <strong>Filled DS</strong> o <strong>Filled NS</strong> row
           sa taas ng bawat section ang nag-duty kumpara sa authorized bawat araw,
           halimbawa <strong>1/2</strong>: <strong>pula</strong> kapag kulang ang
-          tapos nang shift, <strong>amber</strong> kapag sobra. Lahat ng guard ng
+          tapos nang shift, <strong>amber</strong> kapag sobra. Gray muna ang
+          kulang na shift habang hindi pa na-submit ang DAR ng araw na
+          &rsquo;yon, o kapag kayang punan ang kulang ng mga naka-duty na guard
+          na walang napiling shift (i-hover ang numero para makita ang pangalan
+          nila). Lahat ng guard ng
           site ang bilang, kahit may search o filter ka. Ang{' '}
           <strong>Total</strong> column ang suma ng bawat row, at ang Grand Total
           row ang suma ng bawat araw.

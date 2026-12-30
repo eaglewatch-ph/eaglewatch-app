@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import sharp from 'sharp'
 
 let profiles: { id: string; roles: string[] }[] = []
+/** The read of uploader roles never answers. */
+let profilesHang = false
 
 vi.mock('next/cache', () => ({ unstable_cache: (fn: () => Promise<unknown>) => fn }))
 vi.mock('@/lib/supabase/admin', () => ({
@@ -9,12 +11,17 @@ vi.mock('@/lib/supabase/admin', () => ({
     storage: { from: (bucket: string) => ({ createSignedUrl: async (key: string) => (
       { data: { signedUrl: `https://signed.example.test/${bucket}/${key}` }, error: null }
     ) }) },
-    from: () => ({ select: () => ({ in: async (_column: string, ids: string[]) => ({ data: profiles.filter((p) => ids.includes(p.id)), error: null, status: 200 }) }) }),
+    from: () => ({ select: () => ({ in: async (_column: string, ids: string[]) => {
+      if (profilesHang) return new Promise<never>(() => {})
+      return { data: profiles.filter((p) => ids.includes(p.id)), error: null, status: 200 }
+    } }) }),
   }),
 }))
 
 import { buildIncidentEmailHtml } from './incident-email-template'
-import { incidentEmailMediaForPreview, incidentEmailMediaForSend, CI_EMAIL_ATTACHMENT_MAX_BYTES } from './incident-email-media'
+import {
+  incidentEmailMediaForPreview, incidentEmailMediaForSend, CI_EMAIL_ATTACHMENT_MAX_BYTES, CI_EMAIL_MEDIA_TIMEOUT_MS,
+} from './incident-email-media'
 
 const SA = '11111111-1111-4111-8111-111111111111'
 const OTHER = '22222222-2222-4222-8222-222222222222'
@@ -36,6 +43,7 @@ beforeEach(() => {
   store = {}
   fetched = []
   mostAtOnce = 0
+  profilesHang = false
   let now = 0
   profiles = [{ id: OTHER, roles: ['guard'] }, { id: ADMIN, roles: ['admin'] }]
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
@@ -51,7 +59,7 @@ beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs() })
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 
 describe('incidentEmailMediaForSend', () => {
   // Failure caught: the report's author names another person's photo, a file from another folder or an outside address in the
@@ -155,6 +163,20 @@ describe('incidentEmailMediaForSend', () => {
     expect(Date.now() - started).toBeLessThan(5_000)
     expect(media.photosMissing).toBe(1)
     expect(attachments).toHaveLength(1)
+  })
+
+  // Failure caught: the read of who uploaded a file never answers, and a send that holds the incident's claim never returns.
+  it('gives up on a staff lookup that never answers and still attaches the submitter\'s own photo', async () => {
+    const small = await image(40, 40)
+    store = { [`photos/incidents/${SA}/own.png`]: small, [`photos/incidents/${ADMIN}/staff.png`]: small }
+    profilesHang = true
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const sending = incidentEmailMediaForSend(row({ photo_urls: [`incidents/${SA}/own.png`, `incidents/${ADMIN}/staff.png`] }))
+    await vi.advanceTimersByTimeAsync(CI_EMAIL_MEDIA_TIMEOUT_MS / 4)
+    const { media, attachments } = await sending
+    expect(fetched).toEqual([`photos/incidents/${SA}/own.png`])
+    expect(attachments).toHaveLength(1)
+    expect(media).toMatchObject({ photoUrls: ['cid:incident-photo-1'], photosMissing: 1 })
   })
 
   // Failure caught: a staging deploy, which sends nothing, still reads stored files.

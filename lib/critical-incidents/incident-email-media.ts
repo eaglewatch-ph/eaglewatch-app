@@ -29,8 +29,8 @@ export type IncidentEmailMediaRow = {
 export type IncidentEmailAttachment = { filename: string; content: string; content_type: string; content_id?: string }
 
 /** The stored files of one incident that may go out with it: right bucket, right folder, uploaded by the submitter or by staff. */
-async function incidentFiles(row: IncidentEmailMediaRow) {
-  const rule = { ownerId: row.submitted_by, staffUploaderAllowed: true }
+async function incidentFiles(row: IncidentEmailMediaRow, staffLookupDeadline?: number) {
+  const rule = { ownerId: row.submitted_by, staffUploaderAllowed: true, staffLookupDeadline }
   const photoValues = (row.photo_urls ?? []).filter(Boolean)
   const formValue = row.cctv_form_url?.trim() ? row.cctv_form_url : null
   const [photos, videos, [form]] = await Promise.all([
@@ -101,8 +101,10 @@ export async function incidentEmailMediaForSend(
   row: IncidentEmailMediaRow, { notAfter }: { notAfter?: number } = {},
 ): Promise<{ media: IncidentEmailMedia; attachments: IncidentEmailAttachment[] }> {
   if (isStaging()) return { media: { photoUrls: [], photosMore: 0, photosMissing: 0, videoCount: 0, cctvForm: null }, attachments: [] }
-  const stopAt = Math.min(Date.now() + CI_EMAIL_MEDIA_TIMEOUT_MS, notAfter ?? Infinity)
-  const files = await incidentFiles(row)
+  const now = Date.now()
+  const stopAt = Math.min(now + CI_EMAIL_MEDIA_TIMEOUT_MS, notAfter ?? Infinity)
+  // The lookup of who uploaded a file gets a quarter of that time, so the files it does not decide can still be read.
+  const files = await incidentFiles(row, now + Math.max(0, stopAt - now) / 4)
   const { form } = files
 
   type Loaded = { original: Buffer | null; image: Buffer | null }

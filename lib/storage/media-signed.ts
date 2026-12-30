@@ -4,6 +4,7 @@
 import 'server-only'
 import { unstable_cache } from 'next/cache'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { withTimeout } from '@/lib/with-timeout'
 import { selectInChunksStrict } from '@/lib/supabase/chunked-in'
 import { isMediaStaff } from './media-access'
 import { photoHref } from './media-href'
@@ -43,13 +44,15 @@ export async function getHourlySignedUrl(bucket: MediaBucket, key: string, now: 
 
 /**
  * Which of these uploaders hold a staff role, whatever their account status today: a photo staff put on a report stays on it after
- * they leave. Nobody signs in through this, it only says whose file a shared report may show. A failed read names nobody.
+ * they leave. Nobody signs in through this, it only says whose file a shared report may show. A failed read names nobody, and so does
+ * one not done by `deadline` (epoch ms), when the caller has one.
  */
-async function staffUploadersAmong(ids: string[]): Promise<Set<string>> {
+async function staffUploadersAmong(ids: string[], deadline?: number): Promise<Set<string>> {
   try {
-    const rows = await selectInChunksStrict<{ id: string; roles: string[] | null }>(ids, (chunk) =>
+    const read = selectInChunksStrict<{ id: string; roles: string[] | null }>(ids, (chunk) =>
       // profile-roles-ok: the uploader of a stored file, not the caller; no access is granted to that account
       createAdminClient().from('profiles').select('id, roles').in('id', chunk))
+    const rows = await (deadline === undefined ? read : withTimeout(read, Math.max(0, deadline - Date.now()), 'uploader role read timed out'))
     return new Set(rows.filter((row) => isMediaStaff(row.roles ?? [])).map((row) => row.id))
   } catch (error) {
     console.error('[media] could not read uploader roles for a shared report', { error })
@@ -62,7 +65,7 @@ async function staffUploadersAmong(ids: string[]): Promise<Set<string>> {
  * (public link, bare name, the app's own link): the right bucket, a folder allowed for this kind of report, and an uploader who is the
  * report's submitter (or, where staff may edit the report, anyone holding a staff role). A value that is not one of our references is null.
  */
-export async function admitReportMedia({ values, bucket, allowedFolders, ownerId, staffUploaderAllowed }: {
+export async function admitReportMedia({ values, bucket, allowedFolders, ownerId, staffUploaderAllowed, staffLookupDeadline }: {
   values: readonly (string | null | undefined)[]
   /** The column's bucket, also the one a bare name is in: a link naming the other bucket is refused. */
   bucket: MediaBucket
@@ -71,6 +74,8 @@ export async function admitReportMedia({ values, bucket, allowedFolders, ownerId
   /** The report row's submitter. */
   ownerId: string | null
   staffUploaderAllowed: boolean
+  /** Epoch ms after which the read of uploader roles is given up, as a failed read. Only a caller with a time limit passes it. */
+  staffLookupDeadline?: number
 }): Promise<(MediaRef | null)[]> {
   const items = values.map((value) => {
     const ref = parseMediaRef(value, bucket)
@@ -84,7 +89,7 @@ export async function admitReportMedia({ values, bucket, allowedFolders, ownerId
   const others = staffUploaderAllowed
     ? [...new Set(items.flatMap((item) => (item && item.uploader !== ownerId ? [item.uploader] : [])))]
     : []
-  const staff = others.length > 0 ? await staffUploadersAmong(others) : new Set<string>()
+  const staff = others.length > 0 ? await staffUploadersAmong(others, staffLookupDeadline) : new Set<string>()
 
   return items.map((item) => (item && (item.uploader === ownerId || staff.has(item.uploader)) ? item.ref : null))
 }

@@ -37,7 +37,7 @@ insert into public.training_modules (id, curriculum_id, title, status, refresher
   (pg_temp.u(14), pg_temp.u(1), 'pgTAP draft', 'draft', 'full');
 insert into public.training_exams (module_id) values (pg_temp.u(12));
 insert into public.training_lessons (id, module_id, type, title)
-  select pg_temp.u(m * 10 + k), pg_temp.u(m), t, 'pgTAP lesson' from unnest(array[11, 12, 13]) m, unnest(array['video', 'guide', 'acknowledgement']) with ordinality x(t, k);
+  select pg_temp.u((m * 10 + k)::int), pg_temp.u(m), t, 'pgTAP lesson' from unnest(array[11, 12, 13]) m, unnest(array['video', 'guide', 'acknowledgement']) with ordinality x(t, k);
 insert into public.detachments (id, name, area, city) values (pg_temp.u(21), 'pgTAP reopen site A', 'NCR', 'Pgtap City'), (pg_temp.u(22), 'pgTAP reopen site B', 'NCR', 'Pgtap City');
 insert into public.employees (id, employee_type, status, guard_code, detachment_id)
   select pg_temp.u(n), 'guard', 'on_duty', 'PGT-RO-' || n, pg_temp.u(case when n = 34 then 22 else 21 end) from generate_series(31, 34) n;

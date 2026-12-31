@@ -5,9 +5,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { resetSafeRefresh, stubPing } from '@/__tests__/helpers/safe-refresh'
 import { dialogBtn } from '@/__tests__/helpers/confirm-dialog'
 
-const h = vi.hoisted(() => ({ read: vi.fn(), preview: vi.fn(), record: vi.fn(), finish: vi.fn(), refresh: vi.fn() }))
+const h = vi.hoisted(() => ({ read: vi.fn(), preview: vi.fn(), record: vi.fn(), finish: vi.fn(), refresh: vi.fn(), dates: vi.fn() }))
 vi.mock('sonner', async () => (await import('@/__tests__/helpers/sonner-mock')).sonnerMock)
-vi.mock('@/lib/doc201/originals-actions', () => ({ previewOriginals: h.preview, recordOriginalsChunk: h.record, finishOriginalsImport: h.finish }))
+vi.mock('@/lib/doc201/originals-actions', () => ({ previewOriginals: h.preview, recordOriginalsChunk: h.record, recordSheetDatesChunk: h.dates, finishOriginalsImport: h.finish }))
 vi.mock('@/lib/doc201/originals-sheet', async (orig) => ({ ...(await orig<typeof import('@/lib/doc201/originals-sheet')>()), readOriginalsWorkbook: h.read }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: h.refresh, push: vi.fn(), replace: vi.fn() }) }))
 vi.mock('@/lib/monitoring/sentry-lazy', () => ({ addBreadcrumbLazy: vi.fn() }))
@@ -98,6 +98,47 @@ describe('OriginalsImportCard', () => {
     fireEvent.click(await dialogBtn('Mark received'))
     expect(await screen.findByText(/A newer upload already updated/)).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Update the To check list' })).toBeNull()
+  })
+
+  const change = (n: number) => ({ employeeId: `e${n}`, docKey: 'nbi_clearance' as const, generation: `g${n}`, appExpiry: '2027-01-10', sheetExpiry: '2027-03-01', expired: false, guardCode: `G-${n}`, guardName: `Guard ${n}` })
+  const plan = (list: typeof toMark) => ({ toMark: list, already: [], covered: [], skipped: [], seenSync: 3 })
+  const withDates = () => h.preview.mockResolvedValueOnce({
+    ok: true, data: { ...plan([]), dates: { toChange: [change(0), change(1)], held: [] }, afterDates: plan(toMark.slice(0, 2)) },
+  })
+  const changed = async ({ items }: { items: unknown[] }) => ({ ok: true, data: { outcomes: items.map(() => 'changed') } })
+  async function changeAndMark() {
+    pickFile()
+    fireEvent.click(await screen.findByRole('button', { name: 'Change 2 dates and mark 2 originals received' }))
+    fireEvent.click(await dialogBtn('Change and mark'))
+  }
+
+  // Failure caught: an original is marked against a date that was never saved, or the retry never gets to the originals.
+  it('a stopped date save sends no originals, and "Try the rest again" then sends both', async () => {
+    withDates()
+    h.dates.mockResolvedValueOnce({ ok: true, data: { outcomes: ['changed', 'failed'] } }).mockImplementation(changed)
+    h.record.mockImplementation(marked)
+    await changeAndMark()
+    const retry = await screen.findByRole('button', { name: 'Try the rest again' })
+    expect(screen.getByText('Originals were not marked yet because some dates are not confirmed.')).toBeTruthy()
+    expect(h.record).not.toHaveBeenCalled()
+    h.preview.mockResolvedValue({ ok: true, data: plan(toMark.slice(0, 2)) })
+    fireEvent.click(retry)
+    await screen.findByText('Marked received: 2')
+    expect(h.dates.mock.calls[1][0].items.map((i: { employeeId: string }) => i.employeeId)).toEqual(['e1'])
+    expect(screen.getByText('Dates changed: 2')).toBeTruthy()
+  })
+
+  // Failure caught: the read after the dates offers a paper the person never saw, and it is marked without a confirmation.
+  it('marks only confirmed papers from the read after the dates, with their new versions', async () => {
+    withDates()
+    h.dates.mockImplementation(changed)
+    h.record.mockImplementation(marked)
+    h.preview.mockResolvedValue({ ok: true, data: plan([{ ...toMark[0], generation: 'g-new' }, toMark[5]]) })
+    await changeAndMark()
+    await screen.findByText('Checked 2 of 2')
+    expect(h.record).toHaveBeenCalledTimes(1)
+    expect(h.record.mock.calls[0][0].items).toMatchObject([{ employeeId: 'e0', generation: 'g-new' }])
+    expect(screen.getByText('Already marked or changed since the preview: 1')).toBeTruthy()
   })
 
   it('a sheet with nothing to mark can still update the To check list', async () => {

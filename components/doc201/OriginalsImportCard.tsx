@@ -2,13 +2,14 @@
 
 // "Originals received" (second card of the 201 import page): HR's tracker sheet says which original 201 papers it holds. The
 // workbook is read IN THIS BROWSER (lib/doc201/originals-sheet.ts); the server compares it with the app's documents, the
-// admin confirms, and the receipts are saved in chunks. Each run ends by updating the "To check" list of the 201 Files Audit
+// admin confirms, and the sheet's new expiry dates are saved first (#595), then the receipts, in chunks. Each run ends by updating the "To check" list of the 201 Files Audit
 // (#596); a sheet with nothing to mark can update that list on its own.
 
 import { useRef, useState } from 'react'
 import Link from 'next/link'
-import { ExternalLink } from 'lucide-react'
-import { finishOriginalsImport, previewOriginals, recordOriginalsChunk, type OriginalsOutcome } from '@/lib/doc201/originals-actions'
+import { finishOriginalsImport, previewOriginals, recordOriginalsChunk, recordSheetDatesChunk, type OriginalsOutcome, type SheetDateOutcome } from '@/lib/doc201/originals-actions'
+import type { SheetDates } from '@/lib/doc201/originals-dates'
+import SheetDatesList, { Day, documentsPath, GuardLink, SHOWN_PER_REASON } from './SheetDatesList'
 import { ORIGINALS_DOC_KEYS, OriginalsSheetError, readOriginalsWorkbook, type OriginalsRow, type OriginalsSheet } from '@/lib/doc201/originals-sheet'
 import { ORIGINALS_SKIP_LABELS, ORIGINALS_SKIP_REASONS, sameName, type OriginalsPlan, type OriginalsSkipped, type OriginalsToMark } from '@/lib/doc201/originals-plan'
 import { toSheetCheckSync } from '@/lib/doc201/sheet-checks'
@@ -19,7 +20,6 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Panel } from '@/components/ui/panel'
 import ConfirmActionDialog from '@/components/ConfirmActionDialog'
-import { PhtDate } from '@/components/datetime/PhtDate'
 import { PhtDateTime } from '@/components/datetime/PhtDateTime'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
@@ -31,7 +31,6 @@ import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 
 const CHUNK = 200
-const SHOWN_PER_REASON = 200
 const AUDIT_PATH = '/dashboard/admin/deployment/expiring-files'
 const TO_CHECK_PATH = `${AUDIT_PATH}?tab=to-check`
 const READ_FAILED = "Could not read that file. In Google Sheets use File, Download, Microsoft Excel (.xlsx)."
@@ -41,15 +40,20 @@ const CHUNK_FAILED = 'Saving failed — check your connection and try again.'
 const FINISH_REJECTED = failedText('Updating the To check list')
 
 /** `seenSync` is from the FIRST preview of the file: a To check update made since then is newer than the file. */
-type Loaded = { importId: string; fileName: string; rows: OriginalsRow[]; plan: OriginalsPlan; toCheckTabFound: boolean; seenSync: number | null }
+type Loaded = { importId: string; fileName: string; rows: OriginalsRow[]; plan: OriginalsPlan; toCheckTabFound: boolean; seenSync: number | null
+  dates: SheetDates
+  /** Every date is saved and `plan.toMark` holds the versions read after that. */
+  datesDone: boolean }
 type Phase = 'idle' | 'reading' | 'preview' | 'saving' | 'stopped' | 'done'
 /** How the To check update of one loaded file ended; `importId` keeps it off any other file. */
 type ToCheck = { importId: string } & ({ listed: number; opened: number; closed: number } | { error: string; superseded?: true })
 
 /** An item the server has answered for good; 'failed' is sent again. */
-const isFinal = (o: OriginalsOutcome | undefined) => !!o && o !== 'failed'
+const isFinal = (o: OriginalsOutcome | SheetDateOutcome | undefined) => !!o && o !== 'failed'
+const NO_DATES: SheetDates = { toChange: [], held: [] }
+/** What the person confirmed: the paper and its received date. The record version may move when its expiry is changed. */
+const confirmedKey = (i: OriginalsToMark) => `${i.employeeId}|${i.docKey}|${i.receivedOn}`
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
-const documentsPath = (employeeId: string) => `/dashboard/admin/human-resources/employees/${employeeId}?tab=documents`
 
 const CSV_COLUMNS: ColumnDef<OriginalsSkipped>[] = [
   { label: 'Reason', field: (r) => ORIGINALS_SKIP_LABELS[r.reason] },
@@ -87,14 +91,14 @@ function downloadToMark(items: OriginalsToMark[], outcomes: OriginalsOutcome[], 
   ])
 }
 
-const Day = ({ ymd }: { ymd: string | null }) => (ymd ? <PhtDate ymd={ymd} /> : <>—</>)
-
 export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?: OriginalsLastUpload }) {
   const safeRefresh = useSafeRefresh()
   const [phase, setPhase] = useState<Phase>('idle')
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   /** Aligned with loaded.plan.toMark. */
   const [outcomes, setOutcomes] = useState<OriginalsOutcome[]>([])
+  /** Aligned with loaded.dates.toChange. */
+  const [dateOutcomes, setDateOutcomes] = useState<SheetDateOutcome[]>([])
   const [error, setError] = useState<string | null>(null)
   const [confirming, setConfirming] = useState(false)
   const [finishing, setFinishing] = useState(false)
@@ -108,6 +112,7 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
     setPhase('reading')
     setLoaded(null)
     setOutcomes([])
+    setDateOutcomes([])
     setError(null)
     let sheet: OriginalsSheet
     try {
@@ -128,7 +133,11 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
         setError(res.error)
         setPhase('idle')
       } else {
-        setLoaded({ importId: crypto.randomUUID(), fileName: file.name, rows: sheet.rows, plan: res.data, toCheckTabFound: sheet.toCheckTabFound, seenSync: res.data.seenSync })
+        // With dates to change, what is shown (and confirmed) is the plan as it will be once they are in.
+        setLoaded({
+          importId: crypto.randomUUID(), fileName: file.name, rows: sheet.rows, toCheckTabFound: sheet.toCheckTabFound, seenSync: res.data.seenSync,
+          plan: res.data.afterDates ?? res.data, dates: res.data.dates ?? NO_DATES, datesDone: false,
+        })
         setPhase('preview')
       }
       if (owed) await safeRefresh()
@@ -163,14 +172,14 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
   }
 
   /**
-   * Before a retry: what the app would offer NOW. A receipt that landed on a lost response, or that HR has since undone,
-   * is no longer offered and must not be sent again. Null = could not check, so nothing may be sent.
+   * What the app would offer NOW, read before a retry and after the dates are saved: a receipt that landed on a lost response, or
+   * that HR has since undone, is no longer offered and must not be sent again. Null = could not check, so nothing may be sent.
    */
-  async function stillOffered(rows: OriginalsRow[]): Promise<Set<string> | null> {
+  async function offeredNow(rows: OriginalsRow[]): Promise<OriginalsToMark[] | null> {
     try {
       const res = await previewOriginals({ rows })
       const owed = noteServerReached()
-      if (!('error' in res)) return new Set(res.data.toMark.map(paperKey))
+      if (!('error' in res)) return res.data.toMark
       setError(res.error)
       if (owed) await safeRefresh()
     } catch (err) {
@@ -182,45 +191,86 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
     return null
   }
 
+  /** The new dates, in chunks; true when every one has a final answer. A rejected call throws to save(). */
+  async function saveDates({ importId, dates }: Loaded): Promise<boolean> {
+    const results = [...dateOutcomes]
+    const remaining = dates.toChange.map((_, i) => i).filter((i) => !isFinal(results[i]))
+    for (let at = 0; at < remaining.length; at += CHUNK) {
+      const indexes = remaining.slice(at, at + CHUNK)
+      const items = indexes.map((i) => {
+        const { employeeId, docKey, generation, appExpiry, sheetExpiry } = dates.toChange[i]
+        return { employeeId, docKey, generation, appExpiry, sheetExpiry }
+      })
+      const res = await recordSheetDatesChunk({ importId, items })
+      if ('error' in res) {
+        setError(res.error)
+        break
+      }
+      indexes.forEach((i, k) => { results[i] = res.data.outcomes[k] })
+      setDateOutcomes([...results])
+      if (res.data.outcomes.every((o) => o === 'failed')) {
+        setError(CHUNK_FAILED)
+        break
+      }
+    }
+    return dates.toChange.every((_, i) => isFinal(results[i]))
+  }
+
   async function save() {
     if (!loaded || running.current) return
     running.current = true
-    const { importId, plan, rows } = loaded
+    const { importId, rows, dates } = loaded
+    let { plan } = loaded
     const retry = phase === 'stopped'
-    const results = [...outcomes]
-    let remaining = plan.toMark.map((_, i) => i).filter((i) => !isFinal(results[i]))
+    const datesPending = dates.toChange.length > 0 && !loaded.datesDone
+    let results = [...outcomes]
     let signedOut = false
+    let complete = false
     setError(null)
     setPhase('saving')
-    if (retry) {
-      const offered = await stillOffered(rows)
-      if (!offered) {
-        running.current = false
-        setPhase('stopped')
-        return
-      }
-      for (const i of remaining) if (!offered.has(paperKey(plan.toMark[i]))) results[i] = 'already_or_changed'
-      remaining = remaining.filter((i) => !isFinal(results[i]))
-      setOutcomes([...results])
-    }
     try {
-      for (let at = 0; at < remaining.length; at += CHUNK) {
-        const indexes = remaining.slice(at, at + CHUNK)
-        const items = indexes.map((i) => {
-          const { employeeId, docKey, generation, receivedOn, expiry } = plan.toMark[i]
-          return { employeeId, docKey, generation, receivedOn, expiry }
-        })
-        const res = await recordOriginalsChunk({ importId, items })
-        if ('error' in res) {
-          setError(res.error)
-          break
-        }
-        indexes.forEach((i, k) => { results[i] = res.data.outcomes[k] })
-        setOutcomes([...results])
-        // Nothing in the chunk got through: the next one would not either.
-        if (res.data.outcomes.every((o) => o === 'failed')) {
-          setError(CHUNK_FAILED)
-          break
+      // No original goes out while a date is unconfirmed.
+      if (!datesPending || await saveDates(loaded)) {
+        // The versions moved with the dates; a plain retry asks again too. A first run without dates sends what was confirmed.
+        const offered = plan.toMark.length && (datesPending || retry) ? await offeredNow(rows) : undefined
+        if (offered === null) {
+          // A plain retry saved nothing, so there is nothing to finish.
+          if (!datesPending) {
+            setPhase('stopped')
+            return
+          }
+        } else {
+          if (datesPending) {
+            const fresh = new Map(offered?.map((i) => [confirmedKey(i), i]))
+            results = plan.toMark.map((i) => (fresh.has(confirmedKey(i)) ? undefined : 'already_or_changed')) as OriginalsOutcome[]
+            plan = { ...plan, toMark: plan.toMark.map((i) => fresh.get(confirmedKey(i)) ?? i) }
+            setLoaded({ ...loaded, plan, datesDone: true })
+          } else if (offered) {
+            const keys = new Set(offered.map(paperKey))
+            plan.toMark.forEach((i, n) => { if (!isFinal(results[n]) && !keys.has(paperKey(i))) results[n] = 'already_or_changed' })
+          }
+          setOutcomes([...results])
+          const remaining = plan.toMark.map((_, i) => i).filter((i) => !isFinal(results[i]))
+          for (let at = 0; at < remaining.length; at += CHUNK) {
+            const indexes = remaining.slice(at, at + CHUNK)
+            const items = indexes.map((i) => {
+              const { employeeId, docKey, generation, receivedOn, expiry } = plan.toMark[i]
+              return { employeeId, docKey, generation, receivedOn, expiry }
+            })
+            const res = await recordOriginalsChunk({ importId, items })
+            if ('error' in res) {
+              setError(res.error)
+              break
+            }
+            indexes.forEach((i, k) => { results[i] = res.data.outcomes[k] })
+            setOutcomes([...results])
+            // Nothing in the chunk got through: the next one would not either.
+            if (res.data.outcomes.every((o) => o === 'failed')) {
+              setError(CHUNK_FAILED)
+              break
+            }
+          }
+          complete = plan.toMark.every((_, i) => isFinal(results[i]))
         }
       }
     } catch (err) {
@@ -231,7 +281,7 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
     } finally {
       running.current = false
     }
-    setPhase(plan.toMark.every((_, i) => isFinal(results[i])) ? 'done' : 'stopped')
+    setPhase(complete ? 'done' : 'stopped')
     // Also after a run that stopped early: part of it is saved. Signed out, the call would only be refused again.
     if (!signedOut) await finish(loaded)
   }
@@ -242,6 +292,18 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
   const guards = new Set(plan?.toMark.map((i) => i.employeeId)).size
   const count = (o: OriginalsOutcome) => outcomes.filter((x) => x === o).length
   const checked = outcomes.filter(isFinal).length
+  const changes = loaded?.dates.toChange.length ?? 0
+  const datesChecked = dateOutcomes.filter(isFinal).length
+  const dateCount = (o: SheetDateOutcome) => dateOutcomes.filter((x) => x === o).length
+  const datesPending = changes > 0 && !loaded?.datesDone
+  const marking = `${plural(total, 'original')} received`
+  const saveLabel = changes === 0 ? `Mark ${marking}` : total === 0 ? `Change ${plural(changes, 'date')}` : `Change ${plural(changes, 'date')} and mark ${marking}`
+  const willMark = `${plural(total, 'original')} for ${plural(guards, 'guard')} will be marked received`
+  const confirm = changes === 0
+    ? { title: 'Mark these originals received?', description: `${willMark}. A wrong one can only be undone one at a time, on the guard's documents.`, label: 'Mark received' }
+    : total === 0
+      ? { title: 'Change these dates?', description: `${plural(changes, 'expiry date')} will be changed to the sheet's. A wrong one can only be changed back one at a time, on the guard's documents.`, label: 'Change dates' }
+      : { title: 'Change these dates and mark these originals received?', description: `${plural(changes, 'expiry date')} will be saved first, then ${willMark}. A wrong one can only be changed back one at a time, on the guard's documents.`, label: 'Change and mark' }
   const sync = phase === 'preview' && plan ? toSheetCheckSync(plan) : null
   const result = toCheck && toCheck.importId === loaded?.importId ? toCheck : null
 
@@ -249,8 +311,8 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
     <Panel title="Originals received">
       <div className="space-y-4 text-sm">
         <p className="text-muted-foreground">
-          Upload HR&apos;s 201 tracker sheet to mark which original papers HR already holds. In Google Sheets: File → Download →
-          Microsoft Excel (.xlsx). Nothing is saved until you confirm.
+          Upload HR&apos;s 201 tracker sheet to load its new expiry dates and to mark which original papers HR already holds. In
+          Google Sheets: File → Download → Microsoft Excel (.xlsx). Nothing is saved until you confirm.
         </p>
         <p className="text-muted-foreground">
           The received date is the &quot;ORIGINAL Passed&quot; date in the sheet. HR filled some of those in by counting back from
@@ -290,8 +352,9 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
                   : 'Nothing to mark: no original in this sheet is new and fits the app.'}
               </p>
             )}
+            {phase === 'preview' && changes > 0 && <p>{plural(changes, 'expiry date')} will be changed first.</p>}
             {!!sync?.rows.length && !result && (
-              <p>{plural(sync.rows.length, 'paper')} will be listed under To check once {total > 0 ? 'confirmed' : 'you update the list'}.</p>
+              <p>{plural(sync.rows.length, 'paper')} will be listed under To check once {total + changes > 0 ? 'confirmed' : 'you update the list'}.</p>
             )}
             <p className="text-muted-foreground">Neuro-Psych is not loaded: the sheet uses a different validity for it.</p>
             {!loaded.toCheckTabFound && (
@@ -299,6 +362,7 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
                 The &quot;K. To Check&quot; list was not found in this file, so originals the re-audit could not find were not checked.
               </p>
             )}
+            {phase !== 'saving' && <SheetDatesList dates={loaded.dates} outcomes={dateOutcomes} unsent={phase === 'preview' ? 'To change' : 'Not confirmed yet'} />}
             <PlanTable plan={plan} />
             {total > 0 && phase !== 'saving' && (
               <Button type="button" variant="outline" className={TAP_MD} onClick={() => downloadToMark(plan.toMark, outcomes, phase === 'preview' ? 'To mark' : 'Not confirmed yet')}>
@@ -308,10 +372,22 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
             <SkippedList skipped={plan.skipped} />
 
             <p role="status" aria-live="polite" className={cn(phase === 'preview' && 'sr-only')}>
-              {phase !== 'preview' && `Checked ${checked} of ${total}`}
+              {phase !== 'preview' && (datesPending ? `Checked ${datesChecked} of ${plural(changes, 'date')}` : `Checked ${checked} of ${total}`)}
             </p>
             {(phase === 'stopped' || phase === 'done') && (
               <div className="space-y-2">
+                {changes > 0 && (
+                  <ul className="list-disc pl-5">
+                    <li>Dates changed: {dateCount('changed')}</li>
+                    <li>Dates already the same: {dateCount('already')}</li>
+                    <li>Dates changed in the app since the preview: {dateCount('stale')}</li>
+                    <li>Dates held back: {dateCount('held')}</li>
+                    <li>Dates not confirmed yet: {changes - datesChecked}</li>
+                  </ul>
+                )}
+                {datesPending && total > 0 && (
+                  <p>Originals were not marked yet{datesChecked < changes ? ' because some dates are not confirmed' : ''}.</p>
+                )}
                 <ul className="list-disc pl-5">
                   <li>Marked received: {count('marked')}</li>
                   <li>Already marked or changed since the preview: {count('already_or_changed')}</li>
@@ -326,10 +402,8 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
             {phase === 'stopped' && (
               <Button type="button" className={TAP_MD} disabled={finishing} onClick={save}>Try the rest again</Button>
             )}
-            {phase === 'preview' && total > 0 && (
-              <Button type="button" className={TAP_MD} onClick={() => setConfirming(true)}>
-                Mark {plural(total, 'original')} received
-              </Button>
+            {phase === 'preview' && total + changes > 0 && (
+              <Button type="button" className={TAP_MD} onClick={() => setConfirming(true)}>{saveLabel}</Button>
             )}
             {finishing && <p role="status">Updating the To check list…</p>}
             {result && phase !== 'saving' && ('error' in result ? (
@@ -353,7 +427,7 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
               </div>
             ))}
             {/* Nothing to mark has no confirm step: the list alone is updated, no original is written. */}
-            {!result && total === 0 && !!sync?.scope.length && (
+            {!result && total + changes === 0 && !!sync?.scope.length && (
               <Button type="button" className={TAP_MD} disabled={finishing} onClick={() => void finish(loaded)}>Update the To check list</Button>
             )}
           </div>
@@ -362,9 +436,9 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
       <ConfirmActionDialog
         open={confirming}
         onOpenChange={setConfirming}
-        title="Mark these originals received?"
-        description={`${plural(total, 'original')} for ${plural(guards, 'guard')} will be marked received. A wrong one can only be undone one at a time, on the guard's documents.`}
-        confirmLabel="Mark received"
+        title={confirm.title}
+        description={confirm.description}
+        confirmLabel={confirm.label}
         onConfirm={() => { setConfirming(false); void save() }}
       />
     </Panel>
@@ -377,25 +451,8 @@ function LastUpload({ lastUpload }: { lastUpload: OriginalsLastUpload }) {
   return (
     <p className="break-words">
       Last upload: <PhtDateTime value={lastUpload.at} preset="medium" /> by {lastUpload.by ?? 'an unknown user'},{' '}
-      {plural(lastUpload.marked, 'original')} marked received.
+      {plural(lastUpload.marked, 'original')} marked received{lastUpload.changed > 0 && `, ${plural(lastUpload.changed, 'date')} changed`}.
     </p>
-  )
-}
-
-/** Opens in a new tab: the preview lives only in this one. No prefetch, a list can hold 200 of these. */
-function GuardLink({ employeeId, children }: { employeeId: string; children: React.ReactNode }) {
-  return (
-    <Link
-      href={documentsPath(employeeId)}
-      prefetch={false}
-      target="_blank"
-      rel="noopener noreferrer"
-      className={cn(TAP_MD, 'inline-flex items-center gap-1 text-link underline')}
-    >
-      <span>{children}</span>
-      <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-      <span className="sr-only">(opens in a new tab)</span>
-    </Link>
   )
 }
 

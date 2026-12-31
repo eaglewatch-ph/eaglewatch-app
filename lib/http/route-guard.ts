@@ -33,6 +33,11 @@ function requestHost(headers: Headers): string | null {
 export function rejectUnsafeRequest(request: Request): NextResponse | null {
   const type = request.headers.get('content-type') ?? ''
   if (!type.toLowerCase().startsWith('application/json')) return json({ error: 'Forbidden.' }, 403)
+  return rejectCrossOrigin(request)
+}
+
+/** The Origin half of rejectUnsafeRequest, for a POST with no body: 403 unless same-origin; null = allowed. */
+export function rejectCrossOrigin(request: Request): NextResponse | null {
   const origin = request.headers.get('origin')
   const host = requestHost(request.headers)
   if (!origin || !host) return json({ error: 'Forbidden.' }, 403)

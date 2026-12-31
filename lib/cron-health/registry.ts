@@ -405,13 +405,14 @@ export const manhourDriftDigest = defineHeartbeatCron({
   defaultStaleHours: 192,
 })
 
-/** DAR not-filed morning digest (Vercel cron, daily 10:30 PHT). Reports yesterday's missed DARs. */
+/** Supervisors' morning summary (Vercel cron, daily 06:30 PHT, retried 08:30 PHT). */
 export const supervisorDailySummary = defineHeartbeatCron({
   key: 'supervisor-daily-summary',
   label: 'Supervisor daily summary',
-  schedule: '30 22 * * *',
+  schedule: '30 0,22 * * *',
 })
 
+/** DAR not-filed morning digest (Vercel cron, daily 10:30 PHT). Reports yesterday's missed DARs. */
 export const darNotFiledDigest = defineHeartbeatCron({
   key: 'dar-not-filed-digest',
   label: 'DAR not-filed digest',
@@ -680,6 +681,14 @@ export const websiteLeadsTrashRetention = definePgCron({
   label: 'Website-leads trash retention',
   schedule: '0 19 * * 0',
   defaultStaleHours: 192,
+})
+
+/** Applicants line day close (pg_cron, daily 15:55 UTC = 23:55 PHT): writes the day's counts by status and closes the visits still
+ *  open. A missed night is made up by the next run; if it stops altogether, no counts are written and old phone sessions are kept. */
+export const applicantsDayClose = definePgCron({
+  key: 'applicants-day-close',
+  label: 'Applicants day close',
+  schedule: '55 15 * * *',
 })
 
 /** Weekly always-fire cron-health green-light digest (Vercel cron, Mon 10:00
@@ -1026,6 +1035,7 @@ export const MONITORED_CRONS: MonitoredCron[] = [
   guardRequestAccessLogRetention,
   cronRunDetailsRetention,
   websiteLeadsTrashRetention,
+  applicantsDayClose,
   dtrFlagsDrain,
   soundoffDtrDivergence,
   saOpenDutyNudge,

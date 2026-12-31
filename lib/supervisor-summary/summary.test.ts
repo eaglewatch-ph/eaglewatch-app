@@ -3,16 +3,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // Edges only: the sweeps' own rules are theirs to test; here each contributes whatever the case needs.
 const h = vi.hoisted(() => ({
   meta: {} as Record<string, object>, audience: [] as string[], refreshers: [] as object[], inspected: [] as { id: string }[],
+  fatigue: [] as object[], nudged: [] as { id: string }[], employees: new Map<string, object>(),
   notify: vi.fn(), release: vi.fn(),
 }))
 vi.mock('server-only', () => ({}))
 vi.mock('@/lib/doc201/read', () => ({ getDoc201Records: async () => [], getDoc201TypeMap: async () => new Map() }))
 vi.mock('@/lib/training/stuck-sweep', () => ({ loadStuckRows: async () => [], classifyStuckEnrollments: () => [] }))
 vi.mock('@/lib/training/recert-sweep', () => ({ loadRecertRows: async () => [], classifyDueRefreshers: () => h.refreshers }))
-vi.mock('@/lib/fatigue/fatigue-sweep', () => ({ loadFatiguePopulation: async () => [] }))
+vi.mock('@/lib/fatigue/fatigue-sweep', () => ({ loadFatiguePopulation: async () => h.fatigue }))
 vi.mock('@/lib/post-inspections/automation', () => ({ loadEnabledInspectionDetachments: async () => h.inspected }))
-vi.mock('@/lib/accessibility/nudge', () => ({ selectNudgeTargets: () => [] }))
-vi.mock('@/lib/accessibility/resolve', () => ({ fetchEmployeesByUserIds: async () => new Map() }))
+vi.mock('@/lib/accessibility/nudge', () => ({ selectNudgeTargets: () => h.nudged }))
+vi.mock('@/lib/accessibility/resolve', () => ({ fetchEmployeesByUserIds: async () => h.employees }))
 vi.mock('@/lib/notifications/resolve-audience', () => ({ resolveAudience: async () => h.audience }))
 vi.mock('@/lib/notifications/registry', () => {
   const meta = async (_source: string, kind: string) =>
@@ -25,6 +26,7 @@ vi.mock('@/lib/notifications/email-throttle', () => ({ releaseEmailThrottle: h.r
 import { buildSummaries, type Recipient, type SiteCounts } from './build'
 import { runSupervisorSummaryWithDeps } from './run'
 import { loadDar, loadSummaryState } from './load'
+import { loadDarSites } from './dar-sites'
 import { runGettingStarted } from './getting-started'
 
 type Row = Record<string, any>
@@ -36,13 +38,20 @@ function fakeAdmin(tables: Record<string, Row[]>, failing: string[] = [], rpc?: 
       let rows = tables[table] ?? []
       let from = 0, size = 1000
       const keep = (col: string, test: (v: any) => boolean) => { rows = rows.filter((r) => !(col in r) || test(r[col])); return query }
+      const sorted = (list: Row[], c: string) => [...list].sort((a, b) => String(a[c] ?? '').localeCompare(String(b[c] ?? '')))
+      // The one embed modelled: each site's own dar_entries, filtered, ordered and cut per site as PostgREST does.
+      const embed = (change: (entries: Row[]) => Row[]) => { rows = rows.map((r) => ({ ...r, dar_entries: change(r.dar_entries) })); return query }
       const query: any = {
-        select: () => query, not: () => query,
-        order: (c: string) => { rows = [...rows].sort((a, b) => String(a[c] ?? '').localeCompare(String(b[c] ?? ''))); return query },
+        select: (columns = '') => {
+          if (columns.includes('dar_entries!detachment_id(')) rows = rows.map((r) => ({ ...r, dar_entries: (tables.dar_entries ?? []).filter((e) => e.detachment_id === r.id) }))
+          return query
+        },
+        not: () => query,
+        order: (c: string, o?: { referencedTable?: string }) => { if (o?.referencedTable) return embed((es) => sorted(es, c)); rows = sorted(rows, c); return query },
         eq: (c: string, v: unknown) => keep(c, (x) => x === v), is: (c: string, v: unknown) => keep(c, (x) => x === v),
-        in: (c: string, v: unknown[]) => keep(c, (x) => v.includes(x)),
+        in: (c: string, v: unknown[]) => c.startsWith('dar_entries.') ? embed((es) => es.filter((e) => v.includes(e[c.slice('dar_entries.'.length)]))) : keep(c, (x) => v.includes(x)),
         lt: (c: string, v: string) => keep(c, (x) => x < v), gte: (c: string, v: string) => keep(c, (x) => x >= v), lte: (c: string, v: string) => keep(c, (x) => x <= v),
-        limit: (n: number) => { size = n; return query },
+        limit: (n: number, o?: { referencedTable?: string }) => { if (o?.referencedTable) return embed((es) => es.slice(0, n)); size = n; return query },
         range: (a: number, b: number) => { from = a; size = Math.min(b - a + 1, 1000); return query },
         then: (done: (reply: object) => unknown) => Promise.resolve(failing.includes(table)
           ? { data: null, error: { message: 'boom' }, status: 400 }
@@ -68,7 +77,7 @@ const world = (): Record<string, Row[]> => ({
   dar_entries: [entry('s1', '2027-02-26')],
   dar_escalations: [{ detachment_id: 's1', work_date: '2027-03-06' }],
 })
-const state = (tables = world(), failing: string[] = []) => loadSummaryState(fakeAdmin(tables, failing), TODAY, NOW)
+const state = (tables = world(), failing: string[] = [], lastSuccess: string | null = null) => loadSummaryState(fakeAdmin(tables, failing), TODAY, NOW, lastSuccess)
 
 const names = new Map([['s1', 'Site A'], ['s2', 'Site B'], ['s3', 'Site C'], ['s4', 'Site D']])
 const who = (over: Partial<Recipient> = {}): Recipient => ({ userId: 'u1', sites: ['s1'], ownSites: ['s1'], muted: new Set(), ...over })
@@ -100,6 +109,18 @@ describe('buildSummaries', () => {
     'counts %s over own sites only', (key) => {
       expect(buildSummaries([who({ sites: ['s1', 's2'] })], { [key]: at(['s2']) }, names, TODAY)).toEqual([])
     })
+  // Catches: a supervisor told the name of a guard outside their own sites, or names with no site when they have several.
+  it('names only own-site guards, sorted, each with its site when there are several', () => {
+    const counts: SiteCounts = { fatigue: new Map([
+      ['s1', { count: 2, people: ['Guard Two', 'Guard One'] }],
+      ['s2', { count: 1, people: ['Guard Three'] }],
+      ['s3', { count: 1, people: ['Guard Elsewhere'] }],
+    ]) }
+    const [several] = buildSummaries([who({ sites: ['s1', 's2', 's3'], ownSites: ['s1', 's2'] })], counts, names, TODAY)
+    expect(several.payload.sections[0].people).toEqual(['Guard One (Site A)', 'Guard Three (Site B)', 'Guard Two (Site A)'])
+    const [one] = buildSummaries([who()], counts, names, TODAY)
+    expect(one.payload.sections[0].people).toEqual(['Guard One', 'Guard Two'])
+  })
   // Catches: "File today's daily report" landing a covering supervisor on "Access denied" (only the dated page honours coverage).
   it('links the reminder to today\u2019s dated report page', () => {
     const [row] = buildSummaries([who()], { missed_rounds: at(['s1']), dar_today: at(['s1']) }, names, TODAY)
@@ -140,6 +161,18 @@ describe('loadSummaryState', () => {
     expect(missed.sort()).toEqual(['own', 'past'])
     expect(rows.find((r) => r.recipient_user_id === 'past')!.payload.sections.map((x) => x.key)).toEqual(['missed_dar'])
   })
+  // Catches: a count with no names behind it, or one person listed twice.
+  it('names the people behind the fatigue and accessibility counts, once per employee', async () => {
+    const run = { detachmentId: 's1', guardId: 'g1', guardName: 'Guard One' }
+    const seven = { id: 'e7', detachment_id: 's1', full_name: 'Guard Seven' }
+    h.fatigue = [run, run]
+    h.nudged = [{ id: 'own' }, { id: 'past' }, { id: 'now' }]
+    h.employees = new Map<string, object>([['own', seven], ['past', seven], ['now', { id: 'e8', detachment_id: 's1', full_name: null }]])
+    const s = await state()
+    h.fatigue = []; h.nudged = []; h.employees = new Map()
+    expect(s.counts.fatigue).toEqual(new Map([['s1', { count: 1, people: ['Guard One'] }]]))
+    expect(s.counts.accessibility).toEqual(new Map([['s1', { count: 2, people: ['Guard Seven', 'Guard'] }]]))
+  })
   // Catches: a training count reaching a supervisor the notice's custom audience leaves out, and the floor or the default muting everyone.
   it.each([
     ['custom audience without supervisors', true, [{ t: 'class_admin', c: 'deployment' }], ['past'], ['now', 'own']],
@@ -178,6 +211,20 @@ describe('loadSummaryState', () => {
     ] })
     h.inspected = []
     expect(s.counts.missed_rounds).toEqual(new Map([['s1', { count: 2 }]]))
+  })
+  // Catches: the rounds of a failed morning being in no summary, or an old record reaching back without limit.
+  it.each([
+    ['yesterday morning failed', '2027-03-05T22:31:00.000Z', 2],
+    ['a 00:30 manual run covered only up to the morning before', '2027-03-06T16:30:00.000Z', 2],
+    ['yesterday delivered', '2027-03-06T22:31:00.000Z', 1],
+    ['a month-old record reaches back 7 days', '2027-02-01T00:00:00.000Z', 4],
+  ])('missed rounds, %s', async (_name, lastSuccess, count) => {
+    h.inspected = [{ id: 's1' }]
+    const flags = ['2027-02-28T22:00:00.000Z', '2027-03-01T00:00:00.000Z', '2027-03-05T22:00:00.000Z', '2027-03-05T23:00:00.000Z', '2027-03-06T23:00:00.000Z']
+    const s = await state({ ...world(), inspection_findings: flags.map((created_at, i) =>
+      ({ id: `f${i}`, detachment_id: 's1', kind: 'missed_round', status: 'open', created_at })) }, [], lastSuccess)
+    h.inspected = []
+    expect(s.counts.missed_rounds).toEqual(new Map([['s1', { count }]]))
   })
   // Catches: missed rounds following the nudge's switch while the notice actually held back is the shift digest.
   it('mutes missed rounds with the shift digest, whose row it replaces', async () => {
@@ -227,10 +274,26 @@ describe('runSupervisorSummaryWithDeps', () => {
   it('never calls replace when a loader fails', async () => {
     const replace = vi.fn()
     await expect(runSupervisorSummaryWithDeps({
-      today: '2027-03-02', summaryEnabled: async () => true, load: async () => { throw new Error('read failed') },
+      today: '2027-03-02', summaryEnabled: async () => true, lastSuccess: async () => null, load: async () => { throw new Error('read failed') },
       replace, gettingStarted: async () => ({ sent: 0, failed: 0 }),
     })).rejects.toThrow('read failed')
     expect(replace).not.toHaveBeenCalled()
+  })
+  // Catches: the 08:30 run notifying everyone twice, or not retrying a morning that was never delivered.
+  it.each([
+    ['06:30 delivered', async () => '2027-03-01T22:31:00.000Z', 0],
+    ['this morning failed', async () => '2027-02-28T22:31:00.000Z', 1],
+    ['only a 00:30 manual run succeeded', async () => '2027-03-01T16:30:00.000Z', 1],
+    ['the record cannot be read', async () => { throw new Error('read failed') }, 1],
+  ])('second run, %s', async (_name, lastSuccess, replaced) => {
+    const replace = vi.fn()
+    const result = await runSupervisorSummaryWithDeps({
+      today: '2027-03-02', summaryEnabled: async () => true, lastSuccess,
+      load: async () => ({ recipients: [], counts: {}, siteNames: new Map() }), replace, gettingStarted: async () => ({ sent: 0, failed: 0 }),
+    })
+    expect(replace).toHaveBeenCalledTimes(replaced)
+    // A run that did nothing must not drag the duration baseline down.
+    expect('skipped' in result).toBe(replaced === 0)
   })
 })
 
@@ -239,7 +302,7 @@ describe('loadDar', () => {
   it('reads past the first 1,000 DAR rows before calling a date missed', async () => {
     const row = (work_date: string) => ({ detachment_id: 's1', work_date, draft_or_submitted: 'submitted', escalation_fired_at: null })
     const tables: Record<string, object[]> = {
-      detachments: [{ id: 's1', name: 'Site A', dar_enabled_at: null }],
+      detachments: [{ id: 's1', name: 'Site A', dar_enabled_at: null, dar_entries: [{ work_date: '2027-03-01' }] }],
       dar_escalations: [{ detachment_id: 's1', work_date: '2027-03-02' }],
       dar_entries: [...Array.from({ length: 1000 }, () => row('2027-03-01')), row('2027-03-02')],
     }
@@ -268,5 +331,27 @@ describe('loadDar', () => {
     const dar = await loadDar(admin, TODAY)
     expect(dar.missed_dar).toEqual(new Map([['s2', { count: 1, dates: ['2027-03-06'] }]]))
     expect([...dar.dar_today!.keys()]).toEqual(['s2'])
+  })
+})
+
+describe('loadDarSites', () => {
+  // Catches: a draft, or a filing from before DAR was switched back on, counting as started, so the site is never told how to start.
+  it('counts only filings made since the switch-on date', async () => {
+    const on = (id: string) => ({ ...site(id), dar_enabled_at: '2027-02-28T16:00:00.000Z' }) // 00:00 PHT on Mar 1
+    const sites = await loadDarSites(fakeAdmin({ detachments: [on('s1'), on('s2')], dar_entries: [
+      entry('s1', '2027-02-28'), entry('s2', '2027-01-10'), { ...entry('s2', '2027-03-01'), draft_or_submitted: 'draft' },
+      entry('s2', '2027-03-04'), entry('s2', '2027-03-02'),
+    ] }))
+    expect(sites.map((s) => [s.id, s.started, s.firstFiled])).toEqual([['s1', false, null], ['s2', true, '2027-03-02']])
+  })
+  // Catches: the rollout table and the morning run going back to one request per DAR site.
+  it('reads any number of ordinary sites in one request', async () => {
+    const admin = fakeAdmin({
+      detachments: [site('s1'), site('s2'), { ...site('s3'), dar_enabled_at: '2027-03-01T00:00:00.000Z' }],
+      dar_entries: [entry('s1', '2027-03-02'), entry('s3', '2027-03-02')],
+    })
+    const from = vi.spyOn(admin, 'from')
+    expect((await loadDarSites(admin)).map((s) => s.firstFiled)).toEqual(['2027-03-02', null, '2027-03-02'])
+    expect(from.mock.calls).toEqual([['detachments']])
   })
 })

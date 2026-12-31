@@ -38,6 +38,11 @@ export default async function NewDetachmentPage({
   let inquiryDefaults: Partial<Detachment> | undefined
   let bannerProps: { inquiryId: string; company: string; matchedClientName: string | null; hasClient: boolean; clientError: boolean } | null = null
   let idofSeedNumGuards: number | null = null
+  // Without an inquiry, ?client_id= presets the client (Manpower's "Add branch"). An id that is not in the list is ignored.
+  const presetDefaults: Partial<Detachment> | undefined =
+    !fromInquiry && ((clients ?? []) as { id: string }[]).some((c) => c.id === clientIdParam)
+      ? { client_id: clientIdParam }
+      : undefined
   if (fromInquiry) {
     const { data: inq } = await (supabase as any)
       .from('website_inquiries')
@@ -75,7 +80,7 @@ export default async function NewDetachmentPage({
         uniformTypePerms={uniformTypeList.perms}
         uniformTypeDegraded={uniformTypeList.degraded}
         userId={user!.id}
-        defaultValues={inquiryDefaults}
+        defaultValues={inquiryDefaults ?? presetDefaults}
         fromInquiryId={fromInquiry}
         idofSeedNumGuards={idofSeedNumGuards}
         clientDefaultRecipients={[]}

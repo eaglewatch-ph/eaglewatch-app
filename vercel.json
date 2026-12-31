@@ -117,7 +117,7 @@
     },
     {
       "path": "/api/cron/supervisor-daily-summary",
-      "schedule": "30 22 * * *"
+      "schedule": "30 0,22 * * *"
     },
     {
       "path": "/api/cron/dar-not-filed-digest",

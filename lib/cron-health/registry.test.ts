@@ -158,13 +158,15 @@ describe('MONITORED_CRONS', () => {
     // +3 pg_cron (7th-Day Duty: seven-day-reconcile, seven-day-reconcile-full, seven-day-hourly).
     // +1 heartbeat (7th-Day Duty notice delivery: every 15 min, seven-day-deliver).
     // +1 heartbeat (supervisor daily summary, 06:30 PHT).
-    expect(MONITORED_CRONS).toHaveLength(87)
+    // +1 pg_cron (applicants line: the 23:55 PHT day close, applicants-day-close).
+    expect(MONITORED_CRONS).toHaveLength(88)
     expect(MONITORED_CRONS.filter((c) => c.mode === 'heartbeat')).toHaveLength(72)
-    expect(MONITORED_CRONS.filter((c) => c.mode === 'pg_cron')).toHaveLength(15)
+    expect(MONITORED_CRONS.filter((c) => c.mode === 'pg_cron')).toHaveLength(16)
   })
   it('pg_cron jobNames match the live cron.job names exactly (mixed hyphen/underscore)', () => {
     const names = MONITORED_CRONS.filter((c) => c.mode === 'pg_cron').map((c) => (c as { jobName: string }).jobName).sort()
     expect(names).toEqual([
+      'applicants-day-close',
       'borrowed-auto-return',
       'compute_dar_roster_snapshot_nightly',
       'cron-run-details-retention',

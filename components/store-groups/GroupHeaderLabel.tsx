@@ -17,7 +17,7 @@ type Props = {
    *  so this prop — not the fieldset — is what hides the editor. */
   canEdit: boolean
   variant: 'desktop' | 'mobile'
-  /** 'dark' = white text on the blue group bar; 'light' = the slim hidden-group row. */
+  /** 'dark' = white text on a blue group bar; 'light' = dark text on a grey or white row (Manpower's group bar, the slim hidden-group row). */
   tone?: 'dark' | 'light'
 }
 
@@ -52,7 +52,10 @@ export default function GroupHeaderLabel({ group, canEdit, variant, tone = 'dark
   // A server refresh is the source of truth once it lands, unless it predates our newest write (useWriteWins).
 
   const label = `Group ${group.storeGroup}`
-  const text = tone === 'dark' ? 'text-white' : 'text-blue-900'
+  const light = tone === 'light'
+  const text = light ? 'text-foreground' : 'text-white'
+  const caps = light ? '' : ' uppercase tracking-widest'
+  const field = light ? 'border-input bg-card text-foreground' : 'border-gray-300 bg-white text-gray-900'
 
   const begin = () => { setDraft(name ?? ''); setRelDraft(reliever ?? ''); setError(null); setEditing(true) }
   const cancel = () => { setEditing(false); setError(null) }
@@ -106,7 +109,7 @@ export default function GroupHeaderLabel({ group, canEdit, variant, tone = 'dark
   )
 
   const labelEl = (
-    <span className={`text-xs font-bold uppercase tracking-widest ${text}`}>
+    <span className={`text-xs font-bold${caps} ${text}`}>
       {label}
       {name ? <span className="normal-case tracking-normal font-semibold"> · {name}</span> : null}
     </span>
@@ -120,7 +123,7 @@ export default function GroupHeaderLabel({ group, canEdit, variant, tone = 'dark
       onClick={begin}
       aria-label={`Rename ${label}`}
       title={`Rename ${label}`}
-      className={`${TAP_MD} inline-flex items-center justify-center rounded p-1 ${tone === 'dark' ? 'text-white/80 hover:text-white hover:bg-white/10' : 'text-blue-700 hover:bg-blue-100'}`}
+      className={`${TAP_MD} inline-flex items-center justify-center rounded p-1 ${light ? 'text-muted-foreground hover:text-foreground hover:bg-card' : 'text-white/80 hover:text-white hover:bg-white/10'}`}
     >
       <Pencil className="h-3.5 w-3.5" aria-hidden />
     </button>
@@ -134,7 +137,7 @@ export default function GroupHeaderLabel({ group, canEdit, variant, tone = 'dark
         onSubmit={(e) => { e.preventDefault(); save(draft) }}
         onKeyDown={(e) => { if (e.key === 'Escape' && !pending) { e.preventDefault(); cancel() } }}
       >
-        <span className={`text-xs font-bold uppercase tracking-widest ${text}`}>{label}</span>
+        <span className={`text-xs font-bold${caps} ${text}`}>{label}</span>
         <input
           aria-label={`Name for ${label}`}
           value={draft}
@@ -142,13 +145,13 @@ export default function GroupHeaderLabel({ group, canEdit, variant, tone = 'dark
           autoFocus
           disabled={pending}
           onChange={(e) => setDraft(e.target.value)}
-          className="h-7 w-48 rounded border border-gray-300 bg-white px-2 text-xs text-gray-900"
+          className={`h-7 w-48 rounded border px-2 text-xs ${field}`}
           placeholder="e.g. Iloilo"
         />
-        {relieverSelect('h-7 max-w-[14rem] rounded border border-gray-300 bg-white px-1 text-xs text-gray-900')}
-        <button type="submit" disabled={pending} className={`${TAP_MD} rounded bg-white px-2 text-xs font-semibold text-blue-700 disabled:opacity-50`}>Save</button>
-        <button type="button" disabled={pending} onClick={cancel} className={`${TAP_MD} rounded px-2 text-xs ${tone === 'dark' ? 'text-white/90' : 'text-blue-900'}`}>Cancel</button>
-        {error ? <span role="alert" className={`text-xs ${tone === 'dark' ? 'text-red-100' : 'text-red-600'}`}>{error}</span> : null}
+        {relieverSelect(`h-7 max-w-[14rem] rounded border px-1 text-xs ${field}`)}
+        <button type="submit" disabled={pending} className={`${TAP_MD} rounded px-2 text-xs font-semibold disabled:opacity-50 ${light ? 'bg-primary text-primary-foreground' : 'bg-white text-blue-700'}`}>Save</button>
+        <button type="button" disabled={pending} onClick={cancel} className={`${TAP_MD} rounded px-2 text-xs ${light ? 'text-foreground' : 'text-white/90'}`}>Cancel</button>
+        {error ? <span role="alert" className={`text-xs ${light ? 'text-danger-fg' : 'text-red-100'}`}>{error}</span> : null}
       </form>
     )
   }
@@ -171,13 +174,13 @@ export default function GroupHeaderLabel({ group, canEdit, variant, tone = 'dark
               maxLength={GROUP_NAME_MAX}
               disabled={pending}
               onChange={(e) => setDraft(e.target.value)}
-              className="h-11 w-full rounded border border-gray-300 px-3 text-base text-gray-900"
+              className={`h-11 w-full rounded border px-3 text-base ${field}`}
               placeholder="e.g. Iloilo"
             />
-            {relieverSelect('h-11 w-full rounded border border-gray-300 bg-white px-2 text-base text-gray-900')}
-            {error ? <p role="alert" className="text-sm text-red-600">{error}</p> : null}
+            {relieverSelect(`h-11 w-full rounded border px-2 text-base ${field}`)}
+            {error ? <p role="alert" className={`text-sm ${light ? 'text-danger-fg' : 'text-red-600'}`}>{error}</p> : null}
             <div className="flex gap-2">
-              <button type="submit" disabled={pending} className={`${TAP_MD} flex-1 rounded bg-blue-700 px-3 text-sm font-semibold text-white disabled:opacity-50`}>Save</button>
+              <button type="submit" disabled={pending} className={`${TAP_MD} flex-1 rounded px-3 text-sm font-semibold disabled:opacity-50 ${light ? 'bg-primary text-primary-foreground' : 'bg-blue-700 text-white'}`}>Save</button>
               <button type="button" disabled={pending} onClick={() => { setDraft(''); save('', relDraft) }} className={`${TAP_MD} rounded border px-3 text-sm`}>Clear</button>
               <button type="button" disabled={pending} onClick={cancel} className={`${TAP_MD} rounded px-3 text-sm`}>Cancel</button>
             </div>

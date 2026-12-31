@@ -49,7 +49,7 @@ export const RATE_LIMITS = {
   episode_import_batch: { limit: 30, windowSeconds: 3600 },
 
   // Module re-certification (PR2). Retake = guard self-service write (one module at a time);
-  // force-retake fans out reopenModule across many guards (and may bump the module version),
+  // one force-retake reopens a module for many guards (and may bump the module version),
   // so the admin side gets a tighter dedicated cap than the catch-all default_server_action.
   training_module_retake: { limit: 30, windowSeconds: 3600 },
   training_force_retake:  { limit: 10, windowSeconds: 3600 },

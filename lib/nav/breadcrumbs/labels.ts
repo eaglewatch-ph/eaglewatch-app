@@ -83,6 +83,7 @@ export const SEGMENT_LABELS: Record<string, string> = {
   'soundoffs-hidden-detachments': 'Sound-offs at Hidden Detachments',
   mcdonalds: "McDonald's",
   'planet-sports': 'Planet Sports',
+  'daily-time-record': 'DTR',
   'seven-day-duty': '7th-Day Duty',
   'seven-day-approvals': '7th-Day Approvals',
   'beyond-12-hours': 'Beyond 12 Hours',

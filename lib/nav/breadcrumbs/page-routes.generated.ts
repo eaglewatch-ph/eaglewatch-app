@@ -280,6 +280,7 @@ export const PAGE_ROUTES: readonly string[] = [
   '/dashboard/reports/securityassistant/inspection/other/[id]',
   '/dashboard/reports/securityassistant/inspection/other/[id]/edit',
   '/dashboard/reports/securityassistant/inspection/other/new',
+  '/dashboard/reports/securityassistant/mcdonalds/daily-time-record',
   '/dashboard/reports/securityassistant/mcdonalds/dashboard',
   '/dashboard/reports/securityassistant/mcdonalds/dtr',
   '/dashboard/reports/securityassistant/mcdonalds/dtr/dmc',

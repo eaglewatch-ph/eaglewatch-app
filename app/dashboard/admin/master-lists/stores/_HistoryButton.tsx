@@ -29,7 +29,7 @@ export default function HistoryButton({ detachmentId, branchName }: Props) {
         {...ungatedButtonProps(setOpener)}
         aria-label="View guard assignment history"
         title="View guard assignment history"
-        className={cn(TAP_ICON_MD, 'text-muted-foreground hover:text-foreground transition-colors flex items-center justify-center cursor-pointer rounded outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50')}
+        className={cn(TAP_ICON_MD, 'shrink-0 text-muted-foreground hover:text-foreground transition-colors flex items-center justify-center cursor-pointer rounded outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50')}
       >
         <History aria-hidden="true" className="size-3.5" />
       </span>

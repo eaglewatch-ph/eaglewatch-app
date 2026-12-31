@@ -249,6 +249,7 @@ export default function RequirementsEditor({ clientId, clientName, uniform, onCl
             })}
             {sameSites.size > 0 && (
               <label className={cn(TAP_MD, 'flex items-start gap-2 text-sm')}>
+                {/* tap-ok: the wrapping label is the 44px target */}
                 <input type="checkbox" className="mt-0.5 size-4" checked={follow} onChange={(e) => setFollow(e.target.checked)} />
                 <span>
                   {sameSites.size === 1 ? 'Let the 1 detachment that already has the same value' : `Let the ${sameSites.size} detachments that already have the same value`} follow this client. Nothing changes for them today.

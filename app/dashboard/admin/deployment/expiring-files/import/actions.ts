@@ -11,6 +11,7 @@ import { parseDoc201Workbook } from '@/lib/doc201/parse'
 import { bindPlanEvents, chunkCommitCalls, emptyCall } from '@/lib/doc201/commit-writes'
 import { buildEmployeeIndexes, matchRow, type Doc201EmployeeLite, type Doc201MatchOutcome } from '@/lib/doc201/match'
 import { buildSharedCodes } from '@/lib/doc201/shared-codes'
+import { latestApprovedExpiry, type Doc201ApprovedSubmission } from '@/lib/doc201/renewal'
 import { findCodeNameMismatches } from '@/lib/doc201/code-name-mismatch'
 import { findStatusDisagreements } from '@/lib/doc201/status-disagreement'
 import {
@@ -80,6 +81,7 @@ const EXPIRING_FILES_PATH = '/dashboard/admin/deployment/expiring-files'
 /** Most kept (and so tickable) rows sent to the page; the true total travels in the stats. */
 const TRACKER_ROW_CAP = 2000
 const TRACKER_CHECK_FAILED = 'Could not check the dates from HR\u2019s tracker sheet. Nothing has been saved \u2014 please try again.'
+const RENEWAL_CHECK_FAILED = 'Could not check the approved renewals. Nothing has been saved \u2014 please try again.'
 const SOURCE_REQUIRED = 'Choose where this file is from: HR\'s old system or HR\'s tracker sheet. Nothing has been saved.'
 /** An upload must say where its file is from; a stored batch reads anything else as the old system (sourceOf). */
 const isSource = (v: unknown): v is Doc201ImportSource => v === 'old_system' || v === 'tracker_sheet'
@@ -206,36 +208,35 @@ type StagedMatchStats = Pick<Doc201BatchStats, 'matchedByCode' | 'matchedByName'
   statusDisagreements?: Doc201StatusDisagreement[]
 }
 
+type RenewalMaps = {
+  pendingByKey: Map<string, { submissionId: string; proposedExpiry: string; updatedAt?: string }>
+  approvedExpiryByKey: Map<string, string>
+}
+
 // Renewal reconciliation inputs: pending submissions (to auto-confirm) and
 // approved-renewal expiries (to refuse silent downgrades). Shared by the
 // preview and commit diff calls so the preview shows conflicts before commit.
-async function loadRenewalMaps(admin: Admin): Promise<{
-  pendingByKey: Map<string, { submissionId: string; proposedExpiry: string; updatedAt?: string }>
-  approvedExpiryByKey: Map<string, string>
-}> {
-  // Ordered ascending by decided_at (nulls first) so the per-key Map.set
-  // overwrite below deterministically keeps the LATEST approved row when a
-  // guard has been through the renewal queue more than once for the same
-  // document — without this, an unordered result could leave a STALE older
-  // approved date in approvedExpiryByKey, and the no-downgrade guard's
-  // `=== existing` check would then never match (silently disarmed). Pending
-  // rows always have decided_at IS NULL so they sort first; their relative
-  // order never matters because the partial unique index allows only one
-  // pending row per (employee_id, document_type_id).
-  const { data: subs } = await (admin as any)
-    .from('doc201_renewal_submissions')
-    .select('id, employee_id, document_type_id, status, proposed_expiry, decided_at, updated_at')
-    .in('status', ['pending', 'approved'])
-    .order('decided_at', { ascending: true, nullsFirst: true })
-  const pendingByKey = new Map<string, { submissionId: string; proposedExpiry: string; updatedAt?: string }>()
-  const approvedExpiryByKey = new Map<string, string>()
-  for (const s of (subs ?? []) as any[]) {
-    const key = `${s.employee_id}:${s.document_type_id}`
-    // updated_at is kept as the text PostgREST returned: the database compares it as a timestamp (the staging fence), never as text
-    if (s.status === 'pending') pendingByKey.set(key, { submissionId: s.id, proposedExpiry: s.proposed_expiry, ...(typeof s.updated_at === 'string' ? { updatedAt: s.updated_at } : {}) })
-    else approvedExpiryByKey.set(key, s.proposed_expiry)
+// Null when the read failed: the caller must stop, or that refusal is silently off.
+async function loadRenewalMaps(admin: Admin): Promise<RenewalMaps | null> {
+  let subs: (Doc201ApprovedSubmission & { status: string; updated_at: string | null })[]
+  try {
+    subs = await fetchAllRows(() => (admin as any)
+      .from('doc201_renewal_submissions')
+      .select('id, employee_id, document_type_id, status, proposed_expiry, approved_expiry, decided_at, updated_at')
+      .in('status', ['pending', 'approved']))
+  } catch (e) {
+    console.error('[doc201 import] renewals read failed', e instanceof Error ? e : undefined)
+    return null
   }
-  return { pendingByKey, approvedExpiryByKey }
+  // The partial unique index allows one pending row per (employee_id, document_type_id), so their order never matters.
+  const pendingByKey: RenewalMaps['pendingByKey'] = new Map()
+  for (const s of subs) {
+    if (s.status !== 'pending') continue
+    // updated_at is kept as the text PostgREST returned: the database compares it as a timestamp (the staging fence), never as text
+    pendingByKey.set(`${s.employee_id}:${s.document_type_id}`, { submissionId: s.id, proposedExpiry: s.proposed_expiry, ...(typeof s.updated_at === 'string' ? { updatedAt: s.updated_at } : {}) })
+  }
+  // The date HR approved (corrected, else as proposed) of the LATEST approval: an older one would never match the record.
+  return { pendingByKey, approvedExpiryByKey: latestApprovedExpiry(subs.filter((s) => s.status === 'approved')) }
 }
 
 // Resolve raw (employeeId, documentTypeId) rows (renewal conflicts, earlier
@@ -409,6 +410,7 @@ async function buildPreviewStats(
     excludeBatchId?: string
     source: Doc201ImportSource
     trackerByKey: Map<string, { expiry: string; replacedExpiry: string | null }>
+    renewals: RenewalMaps
   },
 ): Promise<{
   stats: Doc201BatchStats
@@ -428,7 +430,7 @@ async function buildPreviewStats(
   const committedBatches = await loadCommittedBatchSummaries(admin)
   const fileDateConflict = checkFileDate(input.fileDate, committedBatches)
   const previousImportDate = await loadPreviousImportDate(admin, input.excludeBatchId)
-  const { pendingByKey, approvedExpiryByKey } = await loadRenewalMaps(admin)
+  const { pendingByKey, approvedExpiryByKey } = input.renewals
   const diff = diffDoc201({ matched: mp.matched, currentByKey, typeIdByKey, reminderDaysByType, today: input.fileDate ?? todayPHT(), previousImportDate, pendingByKey, approvedExpiryByKey, lescTypeId: lescTypeId ?? undefined, currentLicenseByEmployee: licenseByEmployee, absentOptionalColumns: input.absentOptionalColumns, source: input.source, trackerByKey: input.trackerByKey })
 
   const docLabelByTypeId = buildDocLabelByTypeId(typeIdByKey, lescTypeId)
@@ -505,10 +507,13 @@ export const parseDoc201Import = withRateLimit(null, async (
 
   const trackerByKey = await loadTrackerDates(admin, source)
   if (!trackerByKey) return { error: TRACKER_CHECK_FAILED }
+  const renewals = await loadRenewalMaps(admin)
+  if (!renewals) return { error: RENEWAL_CHECK_FAILED }
 
   const { stats, renewalConflictRows, datesMovedEarlierRows, trackerDatesKeptRows, fileDateConflict } = await buildPreviewStats(admin, {
     source,
     trackerByKey,
+    renewals,
     rows: parsed.rows,
     totalRows: parsed.totalRows,
     absentOptionalColumns: parsed.absentOptionalColumns,
@@ -580,10 +585,13 @@ export const setDoc201PreviewAsOfDate = withRateLimit(null, async (
   const source = sourceOf(batch.source)
   const trackerByKey = await loadTrackerDates(admin, source)
   if (!trackerByKey) return { error: TRACKER_CHECK_FAILED }
+  const renewals = await loadRenewalMaps(admin)
+  if (!renewals) return { error: RENEWAL_CHECK_FAILED }
 
   const { stats, renewalConflictRows, datesMovedEarlierRows, trackerDatesKeptRows, fileDateConflict } = await buildPreviewStats(admin, {
     source,
     trackerByKey,
+    renewals,
     rows: payload.rows,
     // `rowsRead` counts every data row the workbook had, which is not
     // necessarily `rows.length`. Carrying the staged figure forward keeps a
@@ -858,7 +866,9 @@ async function commitClaimedBatch(
     }
     const currentByKey = await loadCurrentRecords(admin, mp.matched.map((m) => m.employeeId), Object.values(typeIdByKey))
     const previousImportDate = await loadPreviousImportDate(admin, input.importId)
-    const { pendingByKey, approvedExpiryByKey } = await loadRenewalMaps(admin)
+    const renewals = await loadRenewalMaps(admin)
+    if (!renewals) return { error: RENEWAL_CHECK_FAILED }
+    const { pendingByKey, approvedExpiryByKey } = renewals
     const trackerByKey = await loadTrackerDates(admin, source)
     if (!trackerByKey) return { error: TRACKER_CHECK_FAILED }
     const accepted = (acceptHeld ?? []).map((a) => ({ key: `${a.employeeId}:${a.documentTypeId}`, existing: a.existing, incoming: a.incoming }))

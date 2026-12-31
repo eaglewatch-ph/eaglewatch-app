@@ -5,7 +5,9 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { storeState } from '@/lib/timesheet/store-state'
 import type { DutyIdof, Rec, StoreRead } from '@/lib/timesheet/types'
 import { toView } from '@/lib/timesheet/view'
+import { parseFilters, type ListStore } from '@/lib/timesheet/filters'
 import StoreList from '../StoreList'
+import TimesheetFilters from '../TimesheetFilters'
 
 const actions = vi.hoisted(() => ({ openStore: vi.fn(), openDay: vi.fn(), loadOneDay: vi.fn(), loadDtrCellSoundoffs: vi.fn() }))
 
@@ -113,5 +115,33 @@ describe('an opened day', () => {
     fireEvent.click(screen.getByRole('button', { name: /End of Duty/ }))
     expect(screen.getByText(/not yet submitted/)).toBeInTheDocument()
     expect(forbidden()).not.toBeInTheDocument()
+  })
+})
+
+describe('the list filters', () => {
+  const summary: ListStore['summary'] = {
+    status: 'ready', counts: { missing: 0, decide: 0, silentGuards: 0, handDays: 0, roundedDays: 0, waiting: 0 },
+    silentIds: [], counted: 1, ordered: 1,
+    guards: ['Alpha Guard'], checkedBy: null, checkedAt: null, copiedBy: null, copiedAt: null, print: 'print-0001',
+  }
+  const filters = (stores: ListStore[]) => (
+    <TimesheetFilters
+      filters={parseFilters({}, { seesAll: false })} seesAll={false} saOptions={[]} stores={stores} shown={stores.length}
+      onShow={vi.fn()} onGo={vi.fn()}
+    />
+  )
+
+  it('shows no empty counts to a viewer who only covers stores', () => {
+    const { rerender } = render(filters([store]))
+    const counts = () => [
+      screen.queryByRole('group', { name: 'Status' }),
+      screen.queryByText(/with nothing on record/),
+      screen.queryByRole('button', { name: 'Has days set by hand' }),
+    ]
+    for (const el of counts()) expect(el).not.toBeInTheDocument()
+    expect(screen.getByText('1 store shown.')).toBeInTheDocument()
+
+    rerender(filters([store, { ...store, id: 's2', summary }]))
+    for (const el of counts()) expect(el).toBeInTheDocument()
   })
 })

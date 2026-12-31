@@ -27,6 +27,8 @@ export default function TimesheetFilters({ filters, seesAll, saOptions, stores, 
 }) {
   const searchReset = useRef<(() => void) | null>(null)
   const totals = chipTotals(stores, filters)
+  // A covered store has no summary: with no other kind on the list there is nothing to count or to match.
+  const coverOnly = stores.length > 0 && stores.every((s) => !s.summary)
   const groups = groupOptions(stores)
   const saName = saOptions.find((s) => s.id === filters.sa)?.name
   const active = [
@@ -79,44 +81,50 @@ export default function TimesheetFilters({ filters, seesAll, saOptions, stores, 
               onChange={(group) => onShow({ group: group || null })}
               options={[{ value: '', label: 'All store groups' }, ...groups]}
             />
-            <Button
-              type="button"
-              variant="outline"
-              aria-pressed={filters.hand}
-              className={cn(TAP_MD, filters.hand && 'border-foreground bg-muted font-semibold')}
-              onClick={() => onShow({ hand: !filters.hand })}
-            >
-              {filters.hand && <Check aria-hidden="true" />}
-              Has days set by hand
-            </Button>
+            {!coverOnly && (
+              <Button
+                type="button"
+                variant="outline"
+                aria-pressed={filters.hand}
+                className={cn(TAP_MD, filters.hand && 'border-foreground bg-muted font-semibold')}
+                onClick={() => onShow({ hand: !filters.hand })}
+              >
+                {filters.hand && <Check aria-hidden="true" />}
+                Has days set by hand
+              </Button>
+            )}
           </>
         }
       />
 
-      <div role="group" aria-label="Status" className="flex flex-wrap gap-2">
-        {[null, ...STATUS_FILTERS].map((status) => {
-          const on = filters.status === status
-          return (
-            <Button
-              key={status ?? 'all'}
-              type="button"
-              variant="outline"
-              aria-pressed={on}
-              className={cn(TAP_MD, on && 'border-foreground bg-muted font-semibold')}
-              onClick={() => onShow({ status })}
-            >
-              {on && <Check aria-hidden="true" />}
-              {status ? STATUS_LABELS[status] : 'All'} <span className="text-muted-foreground">{status ? totals[status] : totals.all}</span>
-              <span className="sr-only">stores</span>
-            </Button>
-          )
-        })}
-      </div>
+      {!coverOnly && (
+        <>
+          <div role="group" aria-label="Status" className="flex flex-wrap gap-2">
+            {[null, ...STATUS_FILTERS].map((status) => {
+              const on = filters.status === status
+              return (
+                <Button
+                  key={status ?? 'all'}
+                  type="button"
+                  variant="outline"
+                  aria-pressed={on}
+                  className={cn(TAP_MD, on && 'border-foreground bg-muted font-semibold')}
+                  onClick={() => onShow({ status })}
+                >
+                  {on && <Check aria-hidden="true" />}
+                  {status ? STATUS_LABELS[status] : 'All'} <span className="text-muted-foreground">{status ? totals[status] : totals.all}</span>
+                  <span className="sr-only">stores</span>
+                </Button>
+              )
+            })}
+          </div>
 
-      <p className="text-sm text-muted-foreground">
-        {count(totals.missing, 'day', 'days')} with nothing on record, {count(totals.decide, 'day', 'days')} to decide,{' '}
-        {count(totals.silentGuards, 'guard', 'guards')} with no sound-off.
-      </p>
+          <p className="text-sm text-muted-foreground">
+            {count(totals.missing, 'day', 'days')} with nothing on record, {count(totals.decide, 'day', 'days')} to decide,{' '}
+            {count(totals.silentGuards, 'guard', 'guards')} with no sound-off.
+          </p>
+        </>
+      )}
 
       <p className="flex flex-wrap items-center gap-2 text-sm">
         <span>

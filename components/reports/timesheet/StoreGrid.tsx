@@ -15,7 +15,7 @@ export type OpenCell = (guardId: string, date: string, anchor: HTMLElement) => v
 
 const GROUPS = [['DS', 'Day'], ['NS', 'Night'], ['reliever', 'Reliever']] as const
 const MOVES: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }
-const NAME_CELL = 'sticky left-0 z-10 min-w-36 max-w-52 border-b border-r bg-card px-2 py-1 text-left align-top break-words'
+const NAME_CELL = 'sticky left-0 z-10 min-w-36 max-w-52 border-b border-r bg-card px-2 py-1 text-left align-middle break-words'
 const HEAD_CELL = 'sticky top-0 z-20 border-b bg-card px-1 py-1 text-xs font-medium'
 const CELL = 'border-b px-0.5 py-0.5 text-center'
 
@@ -104,7 +104,8 @@ export default function StoreGrid({ view, storeName, onOpen }: { view: StoreView
   return (
     <div className="space-y-2">
       {orders.length > 0 && <p className="text-xs text-muted-foreground">Ordered per date. {orders.join('. ')}.</p>}
-      <div className="max-h-[70dvh] overflow-auto rounded-md border">
+      {/* The scroll padding keeps a day reached by the arrow keys clear of the sticky names and dates. */}
+      <div className="max-h-[70dvh] scroll-pl-52 scroll-pt-11 overflow-auto rounded-md border">
         <table role="grid" aria-label={`Days at ${storeName}`} className="w-full border-separate border-spacing-0 text-sm" onKeyDown={move}>
           <thead>
             <tr>

@@ -39,7 +39,7 @@ export default function SaGroup({ name, stores, shown, open, onToggle, list }: {
             {t.lastChecked ? <>last checked <PhtDate instant={t.lastChecked} month="short" /></> : 'nothing checked yet'}
           </span>
           {shown.length !== stores.length && (
-            <span className="block text-sm text-muted-foreground">{shown.length} of them match the filters.</span>
+            <span className="block text-sm text-muted-foreground">{shown.length} of them {shown.length === 1 ? 'matches' : 'match'} the filters.</span>
           )}
         </span>
       </button>

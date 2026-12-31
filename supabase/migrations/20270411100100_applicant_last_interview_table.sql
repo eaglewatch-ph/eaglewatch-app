@@ -7,10 +7,11 @@ ALTER TABLE public.applicant_visits ADD COLUMN interviewed_table_no smallint CHE
 COMMENT ON COLUMN public.applicant_visits.interviewed_table_no IS
   'The table that last interviewed this visit; a second interview is not called there. table_no is only the table last called to, where the person may not have shown up.';
 
--- rows from before this column: table_no is the best record, only where the visit was really interviewed
+-- rows from before this column: table_no is the best record where the visit was interviewed or ended. A second interview counts only
+-- while still waiting: a called or not_here one has been called again since, so its table_no did not interview them.
 UPDATE public.applicant_visits
    SET interviewed_table_no = table_no
- WHERE started_at IS NOT NULL OR finished_at IS NOT NULL OR line_state IN ('with_interviewer', 'done') OR second_interview;
+ WHERE started_at IS NOT NULL OR finished_at IS NOT NULL OR line_state IN ('with_interviewer', 'done') OR (second_interview AND line_state = 'waiting');
 
 CREATE OR REPLACE FUNCTION public.applicant_call_next(p_table int)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
@@ -106,14 +107,15 @@ BEGIN
   END IF;
   UPDATE public.applicants a SET rev = a.rev + 1, updated_at = v_now WHERE a.id = v_applicant RETURNING a.rev INTO v_rev;
   -- table_no is the table last called to; interviewed_table_no is what a second interview must not go back to.
-  -- A no-show or an undone call keeps the second interview; a first request made without 'with interviewer' was interviewed at table_no.
+  -- A no-show or an undone call keeps the second interview; a first request made from 'called', without 'with interviewer', was
+  -- interviewed at table_no. From 'done' the column is already right.
   UPDATE public.applicant_visits v
      SET line_state = p_to,
          second_interview = CASE WHEN p_to <> 'waiting' THEN v.second_interview
                                  WHEN v.line_state IN ('called', 'not_here') THEN v.second_interview OR v_second
                                  ELSE v_second END,
          interviewed_table_no = CASE
-           WHEN p_to IN ('with_interviewer', 'done') OR (v_second AND NOT v.second_interview AND v.line_state IN ('called', 'done')) THEN v.table_no
+           WHEN p_to IN ('with_interviewer', 'done') OR (v_second AND NOT v.second_interview AND v.line_state = 'called') THEN v.table_no
            ELSE v.interviewed_table_no END,
          started_at = CASE p_to WHEN 'with_interviewer' THEN v_now WHEN 'waiting' THEN NULL ELSE v.started_at END,
          finished_at = CASE p_to WHEN 'done' THEN v_now WHEN 'waiting' THEN NULL ELSE v.finished_at END,
@@ -124,3 +126,19 @@ END
 $fn$;
 REVOKE ALL ON FUNCTION public.applicant_line_move(uuid, int, text, boolean) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.applicant_line_move(uuid, int, text, boolean) TO authenticated;
+
+-- a status that ends a called visit was given by the table that called: record it. Only that UPDATE's SET list is edited, in the
+-- installed body (pg_get_functiondef carries SECURITY DEFINER and search_path; CREATE OR REPLACE keeps the grants).
+DO $edit_set_stage$
+DECLARE
+  v_def text := pg_get_functiondef('public.applicant_set_stage(uuid, int, text, text, text[], uuid)'::regprocedure);
+  v_old constant text := $a$SET line_state = 'done', finished_at = v_now, updated_at = v_now$a$;
+BEGIN
+  IF (length(v_def) - length(replace(v_def, v_old, ''))) IS DISTINCT FROM length(v_old) THEN
+    RAISE EXCEPTION 'applicant last interview table: the visit update of applicant_set_stage is absent or appears more than once, nothing was touched';
+  END IF;
+  EXECUTE replace(v_def, v_old,
+    $r$SET line_state = 'done', finished_at = v_now, updated_at = v_now,
+           interviewed_table_no = CASE WHEN v.line_state = 'called' THEN v.table_no ELSE v.interviewed_table_no END$r$);
+END
+$edit_set_stage$;

@@ -19,8 +19,12 @@ vi.mock('../../_shared/slot-linking-actions', () => ({
 }))
 vi.mock('../../_shared/slot-actions', () => ({ clearSlot: (...a: unknown[]) => clearSlot(...a) }))
 vi.mock('@/lib/monitoring/sentry-lazy', () => ({ addBreadcrumbLazy: (...a: unknown[]) => addBreadcrumbLazy(...a) }))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }))
+vi.mock('sonner', async () => (await import('@/__tests__/helpers/sonner-mock')).sonnerMock)
 
 import UnlinkedSlotsSection from '../UnlinkedSlotsSection'
+import { toast } from '@/__tests__/helpers/sonner-mock'
+import { SIGNED_OUT_BODY, SIGNED_OUT_NOTE } from '@/lib/auth/signed-out'
 
 const evidence = {
   phoneMatch: true, phoneUnique: true, phoneSuspect: false, nameScore: 1, assignedInScope: false,
@@ -53,13 +57,46 @@ describe('UnlinkedSlotsSection — failure feedback is inline and consistent', (
     expect(screen.getByText('Store 1')).toBeInTheDocument()
   })
 
-  it('a rejected Clear shows the row error', async () => {
+  // Failure caught: the link landed with only the reply lost, and the list keeps offering a slot that is already linked.
+  it('a rejected single Link re-reads the list once', async () => {
+    linkSlot.mockRejectedValueOnce(new Error('Failed to fetch'))
+    await openPanel()
+    fireEvent.click(screen.getByRole('button', { name: 'Link' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Link' })).toBeEnabled())
+    expect(loadWorklist).toHaveBeenCalledTimes(2)
+    expect(screen.getByText('Link failed — reload and try again.')).toBeInTheDocument()
+  })
+
+  // Failure caught: a signed-out rejection re-reads anyway, and the read's own 401 replaces the list with a second error.
+  it('a signed-out rejected Link shows the signed-out note and does not re-read', async () => {
+    linkSlot.mockRejectedValueOnce(new Error(SIGNED_OUT_BODY))
+    await openPanel()
+    fireEvent.click(screen.getByRole('button', { name: 'Link' }))
+    expect(await screen.findByText(SIGNED_OUT_NOTE)).toBeInTheDocument()
+    expect(loadWorklist).toHaveBeenCalledTimes(1)
+  })
+
+  // Failure caught: one lost read leaves red text and no way to read again short of Hide / Review.
+  it('a lost worklist read offers Retry, and Retry reads again', async () => {
+    loadWorklist.mockRejectedValueOnce(new Error('Failed to fetch')).mockResolvedValueOnce({ ok: true, rows: [strongRow(1)] })
+    render(<UnlinkedSlotsSection initialCount={1} autoExpand={false} guardOptions={[]} />)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /typed guard name/i })) })
+    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Retry' })) })
+    expect(await screen.findByText('Store 1')).toBeInTheDocument()
+    expect(loadWorklist).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  // Failure caught: the clear landed with the reply lost and the row stays listed; or the same news shows twice.
+  it('a rejected Clear shows the row error once and re-reads the list', async () => {
     clearSlot.mockRejectedValueOnce(new Error('boom'))
     await openPanel()
     fireEvent.click(screen.getByRole('button', { name: 'Clear slot' }))
     fireEvent.click(await dialogBtn('Clear slot')) // Clear asks first (F6 G)
     expect(await screen.findByText('Clear failed — reload and try again.')).toBeInTheDocument()
     expect(addBreadcrumbLazy).toHaveBeenCalledWith('action.rejected', 'unlinked-slots:clear')
+    await waitFor(() => expect(loadWorklist).toHaveBeenCalledTimes(2))
+    expect(toast.error).not.toHaveBeenCalled()
   })
 
   it("Link passes the row's raw identity (a legacy NULL name stays null) as the compare-and-swap expectation", async () => {

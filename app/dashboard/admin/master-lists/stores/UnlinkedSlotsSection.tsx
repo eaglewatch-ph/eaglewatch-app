@@ -13,6 +13,8 @@ import type { WorklistRow } from '@/lib/slot-linking/load'
 import type { Candidate } from '@/lib/slot-linking/match-pure'
 import type { GuardOption } from '../_shared/guard-options-loader'
 import { actionFailureText } from '@/lib/ui/failure-text'
+import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 import { NO_NAME_LABEL } from '@/lib/manpower/guard-name'
@@ -266,7 +268,10 @@ export default function UnlinkedSlotsSection({ initialCount, autoExpand, guardOp
   const [expanded, setExpanded] = useState(false)
   const [rows, setRows] = useState<WorklistRow[] | null>(null)
   const [loading, setLoading] = useState(false)
-  const [loadError, setLoadError] = useState<string | null>(null)
+  // A lost or refused READ (Retry offered). `text` replaces the alert's own sentence.
+  const [loadError, setLoadError] = useState<{ text?: string } | null>(null)
+  // "Link all" refused or rejected: kept apart, so a re-read neither wipes it nor offers to Retry it.
+  const [bulkError, setBulkError] = useState<string | null>(null)
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({})
   const [busyRows, setBusyRows] = useState<Record<string, string>>({})
   const [bulk, setBulk] = useState<{ done: number; total: number } | null>(null)
@@ -283,6 +288,8 @@ export default function UnlinkedSlotsSection({ initialCount, autoExpand, guardOp
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const dirty = useRef(false)
   const bannerRef = useRef<HTMLDivElement | null>(null)
+  // Rows linked or cleared while a read is out: its answer may predate the write and must not bring them back.
+  const removedDuringLoad = useRef(new Set<string>())
 
   const flushRefresh = useCallback(() => {
     if (refreshTimer.current) {
@@ -307,12 +314,14 @@ export default function UnlinkedSlotsSection({ initialCount, autoExpand, guardOp
   const load = useCallback(async () => {
     setLoading(true)
     setLoadError(null)
+    removedDuringLoad.current.clear()
     try {
       const res = await loadWorklist()
-      if ('error' in res) setLoadError(res.error)
-      else setRows(res.rows)
+      if ('error' in res) setLoadError({ text: res.error })
+      else setRows(res.rows.filter((r) => !removedDuringLoad.current.has(r.rowId)))
     } catch (e) {
-      setLoadError(actionFailureText(e, 'Could not load the worklist. Reload and try again.'))
+      // Only a signed-out / blocked-account rejection has something better to say than "check your connection".
+      setLoadError({ text: actionFailureText(e, '') || undefined })
     } finally {
       setLoading(false)
     }
@@ -346,6 +355,7 @@ export default function UnlinkedSlotsSection({ initialCount, autoExpand, guardOp
   }, [])
 
   const removeRow = useCallback((rowId: string) => {
+    removedDuringLoad.current.add(rowId)
     setRows((prev) => (prev ?? []).filter((r) => r.rowId !== rowId))
     setResolved((n) => n + 1)
     scheduleRefresh()
@@ -365,10 +375,12 @@ export default function UnlinkedSlotsSection({ initialCount, autoExpand, guardOp
       if (isNextRedirect(e)) return // navigating away — no message
       addBreadcrumbLazy('action.rejected', 'unlinked-slots:link')
       setRowErrors((prev) => ({ ...prev, [row.rowId]: actionFailureText(e, 'Link failed — reload and try again.') }))
+      // The link may have landed with only the response lost: show what is really left and let the grid below follow.
+      if (!isSignedOutRejection(e)) { scheduleRefresh(); await load() }
     } finally {
       setBusy(row.rowId, null)
     }
-  }, [removeRow, setBusy])
+  }, [removeRow, setBusy, scheduleRefresh, load])
 
   const requestClear = useCallback((row: WorklistRow) => {
     setClearTarget(row)
@@ -380,6 +392,7 @@ export default function UnlinkedSlotsSection({ initialCount, autoExpand, guardOp
   const doClear = useCallback(async (row: WorklistRow) => {
     setBusy(row.rowId, 'clear')
     setRowErrors((e) => { const { [row.rowId]: _drop, ...rest } = e; return rest })
+    let reread = false
     try {
       // The row's typed identity is the expectation: a slot changed (or linked) since the list loaded is not deleted.
       const outcome = await clearSlot(row.detachmentId!, row.slotNumber!, {
@@ -395,19 +408,16 @@ export default function UnlinkedSlotsSection({ initialCount, autoExpand, guardOp
     } catch (e) {
       if (isNextRedirect(e)) return
       addBreadcrumbLazy('action.rejected', 'unlinked-slots:clear')
+      // Fixed text, never e.message. Said on the row only; it leaves with the row if the re-read shows the clear landed.
       setRowErrors((prev) => ({ ...prev, [row.rowId]: actionFailureText(e, 'Clear failed — reload and try again.') }))
-      // A thrown server error is redacted in production (a `digest` and boilerplate text): neutral wording.
-      // Anything else is a client-side failure ("Failed to fetch", a stale action id): fixed text, never e.message.
-      const redacted = typeof (e as { digest?: unknown })?.digest === 'string'
-      toast.error(
-        actionFailureText(e, redacted ? 'Could not clear this slot — reload and try again.'
-          : 'Clear failed — check your connection and try again.'),
-      )
+      reread = !isSignedOutRejection(e)
     } finally {
-      setBusy(row.rowId, null)
+      // Closed before the re-read, so it cannot shut a dialog opened for another row meanwhile.
       setClearOpen(false)
+      if (reread) { scheduleRefresh(); await load() }
+      setBusy(row.rowId, null)
     }
-  }, [removeRow, setBusy])
+  }, [removeRow, setBusy, scheduleRefresh, load])
 
   const doBulk = useCallback(async (strong: WorklistRow[]) => {
     const pairs = strong
@@ -421,7 +431,7 @@ export default function UnlinkedSlotsSection({ initialCount, autoExpand, guardOp
       }))
     if (pairs.length === 0) return
     setNotice(null)
-    setLoadError(null)
+    setBulkError(null)
     setBulk({ done: 0, total: pairs.length })
     let linked = 0
     let skipped = 0
@@ -434,7 +444,7 @@ export default function UnlinkedSlotsSection({ initialCount, autoExpand, guardOp
           detachmentId: c.detachmentId, slotNumber: c.slotNumber, employeeId: c.employeeId, expected: c.expected,
         })))
         if ('error' in res) {
-          setLoadError((res as { message?: string }).message ?? res.error)
+          setBulkError((res as { message?: string }).message ?? res.error)
           break
         }
         linked += res.linked
@@ -457,7 +467,7 @@ export default function UnlinkedSlotsSection({ initialCount, autoExpand, guardOp
     scheduleRefresh()
     if (rejected) {
       await load()
-      setLoadError((prev) => prev ?? actionFailureText(rejection, 'Bulk link failed — reload and try again.'))
+      setBulkError(actionFailureText(rejection, 'Bulk link failed — reload and try again.'))
       return
     }
     if (skipped > 0) {
@@ -522,8 +532,14 @@ export default function UnlinkedSlotsSection({ initialCount, autoExpand, guardOp
         </span>
       </button>
       {expanded && (
-        <fieldset disabled={readOnly} className="contents">
         <div className="bg-white border-t border-amber-200" aria-busy={loading || locked}>
+          {/* Outside the write gate: reading again is not a write. */}
+          {loadError && (
+            <div className="px-4 py-3">
+              <LoadFailedAlert what="the worklist" error={loadError.text} onRetry={() => void load()} />
+            </div>
+          )}
+        <fieldset disabled={readOnly} className="contents">
           {/* Screen-reader + at-a-glance status for every async state in here. */}
           <p aria-live="polite" className="sr-only">
             {loading ? 'Computing matches' : bulk ? `Linking ${bulk.done} of ${bulk.total}` : notice ?? ''}
@@ -559,7 +575,7 @@ export default function UnlinkedSlotsSection({ initialCount, autoExpand, guardOp
               <Spinner /> Refreshing the list…
             </p>
           )}
-          {loadError && <p className="px-4 py-3 text-sm text-red-600">{loadError}</p>}
+          {bulkError && <p role="alert" className="px-4 py-3 text-sm text-red-600">{bulkError}</p>}
           {rows && rows.length === 0 && !loading && (
             <p className="px-4 py-6 text-sm text-green-700 text-center">All typed names are linked. 🎉</p>
           )}
@@ -579,8 +595,8 @@ export default function UnlinkedSlotsSection({ initialCount, autoExpand, guardOp
               <Group title="No good match" list={noMatch}>{renderRows(noMatch)}</Group>
             </>
           )}
-        </div>
         </fieldset>
+        </div>
       )}
       <ConfirmActionDialog
         open={clearOpen}

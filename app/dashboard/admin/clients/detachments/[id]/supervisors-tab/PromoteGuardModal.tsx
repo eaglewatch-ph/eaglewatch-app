@@ -34,11 +34,9 @@ interface Props {
 }
 
 const DETAILS_NOT_SAVED = 'Promoted and added. The shift and dates were not saved. Press Edit to add them.'
-const NOT_ON_LIST = 'Promoted. Not on the list yet. Press Add supervisor.'
 
 /** The promotion stands but the second step was refused: `reason` is the refusal's own text ("Not saved. …"), without its opening words. */
-const refusedText = (isSa: boolean, reason: string) =>
-  `${isSa ? 'Promoted, but not added to the list.' : 'Promoted and added. The shift and dates were not saved.'} ${reason.replace(/^Not saved\. /, '')}`
+const refusedText = (reason: string) => `Promoted and added. The shift and dates were not saved. ${reason.replace(/^Not saved\. /, '')}`
 
 export default function PromoteGuardModal({ detachmentId, today, onClose, onPromoted }: Props) {
   const [shift, setShift] = useState('')
@@ -81,31 +79,27 @@ export default function PromoteGuardModal({ detachmentId, today, onClose, onProm
   // Warn if the guard looks actively deployed (cheap heuristic: status not 'reserve').
   const activeWarning = picked && picked.status && picked.status !== 'reserve'
 
-  /** The second step: the shift and the dates (and, for a Security Assistant, the list itself). Null when saved, else the text to show. */
+  /** The second step: the shift and the dates. Null when saved, else the text to show. */
   async function saveDetails(employeeId: string, seen: PromotedExpected | null): Promise<string | null> {
-    const unknown = targetType === 'sa' ? NOT_ON_LIST : DETAILS_NOT_SAVED
-    if (!seen) return unknown
+    if (!seen) return DETAILS_NOT_SAVED
     const values: AssignmentValues = {}
-    if (!seen.assigned) values.position = position
     if (shift && targetType !== 'sa') values.shift = shift
     if (since) {
       values.position_since = since
       if (!seen.supervisor_since) values.supervisor_since = since
     }
     if (Object.keys(values).length === 0) return null
-    const expected = seen.assigned
-      ? Object.fromEntries(Object.keys(values).map((k) => [k, seen[k as keyof typeof seen]]))
-      : { assigned: false, ...('supervisor_since' in values ? { supervisor_since: seen.supervisor_since } : {}) }
+    const expected = Object.fromEntries(Object.keys(values).map((k) => [k, seen[k as keyof PromotedExpected]]))
     try {
       const res = await saveSupervisorAssignment({ detachmentId, employeeId, expected, values })
       if (!('error' in res)) return null
       if (res.reread) await safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
-      return refusedText(targetType === 'sa', res.error)
+      return refusedText(res.error)
     } catch (e) {
       if ((e as { digest?: string } | null)?.digest?.startsWith('NEXT_REDIRECT')) throw e
       addBreadcrumbLazy('action.rejected', 'detachment-supervisors:promote-details')
       if (!isSignedOutRejection(e)) await safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
-      return unknown
+      return DETAILS_NOT_SAVED
     }
   }
 

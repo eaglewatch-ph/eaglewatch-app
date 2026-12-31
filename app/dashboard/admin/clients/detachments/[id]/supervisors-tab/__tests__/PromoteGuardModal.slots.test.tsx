@@ -209,18 +209,26 @@ describe('PromoteGuardModal — shift and dates after the promotion', () => {
     })
   })
 
-  it('adds a Security Assistant, keeping a "Supervisor since" already on file', async () => {
-    expected({ assigned: false, supervisor_since: '2020-01-01' })
+  it('saves only the date for a Security Assistant, keeping a "Supervisor since" already on file', async () => {
+    expected({ assigned: true, position: 'Security Assistant', shift: null, promotion_order_label: null, position_since: '2026-10-14', supervisor_since: '2020-01-01' })
     expect(await promote('Security Assistant')).toEqual({
-      detachmentId: 'det-1', employeeId: 'g1', expected: { assigned: false }, values: { position: 'Security Assistant', position_since: '2026-10-14' },
+      detachmentId: 'det-1', employeeId: 'g1', expected: { position_since: '2026-10-14' }, values: { position_since: '2026-10-14' },
     })
   })
 
-  // Failure caught: "Press Add supervisor" for a site that refuses a second Security Assistant there too.
-  it('says why the person was not put on the list', async () => {
-    expected({ assigned: false, supervisor_since: null })
-    m.save.mockResolvedValue({ error: 'Not saved. This site already has a Security Assistant.' })
-    await promote('Security Assistant')
-    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith('Promoted, but not added to the list. This site already has a Security Assistant.'))
+  // Failure caught: a refused second Security Assistant closing the dialog as if promoted, or going on to the second step.
+  it('shows why a Security Assistant promotion was refused and does nothing else', async () => {
+    const error = 'That store already has a Security Assistant. Pick another detachment, or remove the current one first.'
+    m.promote.mockResolvedValue({ error })
+    const onPromoted = vi.fn()
+    const onClose = vi.fn()
+    render(<PromoteGuardModal today="2026-10-14" detachmentId="det-1" onClose={onClose} onPromoted={onPromoted} />)
+    await pickGuard()
+    fireEvent.change(screen.getByLabelText('Position'), { target: { value: 'Security Assistant' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Promote' }))
+    expect(await screen.findByText(error)).toBeInTheDocument()
+    expect(m.save).not.toHaveBeenCalled()
+    expect(onPromoted).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
   })
 })

@@ -254,24 +254,25 @@ describe('the call and its refusals', () => {
     })
   })
 
-  // Failure caught: the guard left promoted (role and login changed) because the save after it refused a second Security Assistant.
-  const TAKEN = 'Not saved. This site already has a Security Assistant.'
-  it.each([
-    ['the site lists someone as Security Assistant', { data: [{ position: 'Security Assistant', employees: { employee_type: 'supervisor' } }], error: null }, TAKEN],
-    ['the site lists an SA under another position', { data: [{ position: null, employees: { employee_type: 'sa' } }], error: null }, TAKEN],
-    ['the site list cannot be read', { data: null, error: { code: '57014' } },
-      'Could not change the role, and nothing was changed. Try again, and tell an administrator if it keeps failing.'],
-  ])('promotes no one to Security Assistant when %s', async (_name, held, error) => {
-    m.after = { detachment_supervisors: held }
-    expect(await promoteGuardToSupervisor({ employeeId: 'emp-1', position: 'Security Assistant', detachmentId: 'det-1', reason: 'x' })).toEqual({ error })
-    expect(m.rpc).not.toHaveBeenCalled()
+  // Failure caught: the role change committing without the list row, leaving a promoted person off the list.
+  it('writes a Security Assistant onto the list with the promotion, asking nothing about the list first', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-03-04T20:00:00Z') }) // 2026-03-05 in Manila
+    m.after = { detachment_supervisors: { data: null, error: { code: '57014' } } } // a list read would fail the call
+    const res = await promoteGuardToSupervisor({ employeeId: 'emp-1', position: 'Security Assistant', detachmentId: 'det-1', reason: 'x' })
+    vi.useRealTimers()
+    const a = m.rpc.mock.calls[0][1]
+    expect([a.p_to_type, a.p_detachment_id, a.p_slot_position, a.p_context_detachment_id]).toEqual(['sa', 'det-1', null, null])
+    expect(res).toHaveProperty('data.expected', {
+      assigned: true, position: 'Security Assistant', shift: null, promotion_order_label: null,
+      position_since: '2026-03-05', supervisor_since: null,
+    })
   })
 
-  it('a Security Assistant promotion writes no slot, so the save that adds them joins the store group', async () => {
-    const res = await promoteGuardToSupervisor({ employeeId: 'emp-1', position: 'Security Assistant', detachmentId: 'det-1', reason: 'x' })
-    const a = m.rpc.mock.calls[0][1]
-    expect([a.p_to_type, a.p_detachment_id, a.p_slot_position, a.p_context_detachment_id]).toEqual(['sa', null, null, 'det-1'])
-    expect(res).toHaveProperty('data.expected', { assigned: false, supervisor_since: null })
+  // Failure caught: the database refusing a second Security Assistant and the dialog being told anything else.
+  it('answers a refused second Security Assistant with its own text', async () => {
+    m.rpc.mockResolvedValue({ data: null, error: { code: 'P0001', message: 'reclassify_sa_conflict: that store already has a Security Assistant' } })
+    expect(await promoteGuardToSupervisor({ employeeId: 'emp-1', position: 'Security Assistant', detachmentId: 'det-1', reason: 'x' }))
+      .toEqual({ error: 'That store already has a Security Assistant. Pick another detachment, or remove the current one first.' })
   })
 
   it('a failed "Supervisor since" read still promotes, with nothing to expect', async () => {

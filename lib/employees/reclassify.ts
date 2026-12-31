@@ -12,7 +12,6 @@ import { sectionKeyForPath } from '@/lib/admin-rbac/sections'
 import { isSystemActor } from '@/lib/system-actor'
 import { resolveAuditContext } from '@/lib/audit-log'
 import { todayPHT } from '@/lib/datetime/pht'
-import { supervisorResultText } from './supervisor-results'
 import {
   planPromotion, planDemotion, planReclassification, reasonRequired,
   mapReclassifyError, isReclassifyUncertain, reclassifyErrorToken, RECLASSIFY_FAILED_MESSAGE, RECLASSIFY_UNCONFIRMED_MESSAGE,
@@ -80,20 +79,17 @@ export interface RoleChangeData {
   accounts: RoleChangeAccount[]
 }
 
-/** `p_expected` for save_supervisor_assignment, the second step of a promotion: the person as the promotion left them.
- *  `assigned: false` = not on the site's list yet (a Security Assistant), so the second step adds them. */
-export type PromotedExpected =
-  | {
-      assigned: true
-      position: string | null
-      shift: string | null
-      promotion_order_label: string | null
-      position_since: string | null
-      supervisor_since: string | null
-    }
-  | { assigned: false; supervisor_since: string | null }
+/** `p_expected` for save_supervisor_assignment, the second step of a promotion: the person as the promotion left them on the
+ *  site's list. */
+export type PromotedExpected = {
+  assigned: true
+  position: string | null
+  shift: string | null
+  promotion_order_label: string | null
+  position_since: string | null
+  supervisor_since: string | null
+}
 
-/** `expected` is null when there is no detachment, or "Supervisor since" could not be read. */
 export type PromoteResult =
   | { ok: true; data: RoleChangeData & { expected: PromotedExpected | null } }
   | { error: string; uncertain?: true }
@@ -193,7 +189,6 @@ async function reclassifyCore(args: {
   reason?: string | null
   detachmentId?: string | null
   slotPosition?: string | null
-  contextDetachmentId?: string | null
   updateLoginAccess: boolean
   access: AdminAccess
   revalidateProfile: boolean
@@ -248,7 +243,7 @@ async function reclassifyCore(args: {
     const paths = new Set<string>([SUPERVISORS_PATH])
     if (args.revalidateProfile) paths.add(`${EMPLOYEES_PATH}/${args.employeeId}`)
     if (updateIds.length > 0) paths.add(USERS_PATH)
-    for (const id of [args.detachmentId, args.contextDetachmentId]) if (id) paths.add(`/dashboard/admin/clients/detachments/${id}`)
+    if (args.detachmentId) paths.add(`/dashboard/admin/clients/detachments/${args.detachmentId}`)
     try { for (const p of paths) revalidatePath(p) } catch { /* best effort on an error path */ }
     return { error: message, uncertain: true }
   }
@@ -281,7 +276,7 @@ async function reclassifyCore(args: {
     p_update_login_account_ids: updateIds,
     p_detachment_id: args.detachmentId ?? null,
     p_slot_position: args.slotPosition ?? null,
-    p_context_detachment_id: args.contextDetachmentId ?? null,
+    p_context_detachment_id: null,
     p_audit: audit,
   }
 
@@ -336,7 +331,6 @@ async function reclassifyCore(args: {
     ...slotsRemoved.map((r) => r.detachmentId),
     ...(slotAdded ? [slotAdded.detachmentId] : []),
     ...(args.detachmentId ? [args.detachmentId] : []),
-    ...(args.contextDetachmentId ? [args.contextDetachmentId] : []),
   ])
   for (const id of detachmentIds) paths.add(`/dashboard/admin/clients/detachments/${id}`)
   for (const path of paths) revalidatePath(path)
@@ -404,28 +398,15 @@ export async function promoteGuardToSupervisor(input: {
   await requireAdmin()
   const gate = await requireSectionEdit('clients')
   if (!gate.ok) return { error: gate.error }
-  // A supervisor's slot is written with the promotion, so both commit together. A Security Assistant gets the detachment as
-  // history context only: a slot written by the role change does not join the SA's store group, the tab's save does.
+  // The person's row on the site's list is written with the promotion, so both commit together, and a second Security Assistant
+  // is refused with nothing changed. No store-group join is owed: every old list row is deleted first, so a newly promoted
+  // person has no other site whose group this one could join.
   const targetType = input.position === 'Security Assistant' ? 'sa' : 'supervisor'
-  const slot = targetType === 'supervisor' && input.detachmentId ? input.detachmentId : null
+  const slot = input.detachmentId || null
+  // "Supervisor since" is read before the promotion, which never writes it.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const supabase = (await createClient()) as any
-  // The save that adds a Security Assistant refuses a second one at a site only after the role change has committed, so ask
-  // first, by that save's own test.
-  if (targetType === 'sa' && input.detachmentId) {
-    const listed = await supabase.from('detachment_supervisors').select('position, employees!employee_id(employee_type)')
-      .eq('detachment_id', input.detachmentId).neq('employee_id', input.employeeId)
-    if (listed.error) {
-      console.error('[reclassify] site list read failed', { employeeId: input.employeeId, code: listed.error.code })
-      return { error: RECLASSIFY_FAILED_MESSAGE }
-    }
-    const rows = (listed.data ?? []) as { position: string | null; employees: { employee_type: string | null } | null }[]
-    if (rows.some((r) => r.position === 'Security Assistant' || r.employees?.employee_type === 'sa')) {
-      return { error: supervisorResultText('save_supervisor_assignment', 'sa_taken')! }
-    }
-  }
-  // "Supervisor since" is read before the promotion, which never writes it.
-  const profile = input.detachmentId
+  const profile = slot
     ? await supabase.from('supervisor_profiles').select('start_date').eq('employee_id', input.employeeId).maybeSingle()
     : null
   if (profile?.error) console.error('[reclassify] supervisor since read failed', { employeeId: input.employeeId, code: profile.error.code })
@@ -435,7 +416,6 @@ export async function promoteGuardToSupervisor(input: {
     reason: input.reason,
     detachmentId: slot,
     slotPosition: targetType === 'supervisor' ? input.position : null,
-    contextDetachmentId: slot ? null : (input.detachmentId ?? null),
     updateLoginAccess: input.updateLoginAccess ?? false,
     access: gate.access,
     revalidateProfile: false,
@@ -443,15 +423,14 @@ export async function promoteGuardToSupervisor(input: {
     plan: (t) => planPromotion(t, targetType),
   })
   if ('error' in res) return res
-  // The rest is what reclassify_employee just wrote (every old slot deleted, a supervisor's new one inserted with no shift or
-  // wording). It is not read back: a later read could pick up another editor's change, which the second step would then overwrite.
-  let expected: PromotedExpected | null = null
-  if (profile && !profile.error) {
-    const supervisor_since: string | null = profile.data?.start_date ?? null
-    expected = slot
-      ? { assigned: true, position: input.position, shift: null, promotion_order_label: null, position_since: todayPHT(), supervisor_since }
-      : { assigned: false, supervisor_since }
-  }
+  // The rest is what reclassify_employee just wrote (every old slot deleted, the new one inserted with no shift or wording).
+  // It is not read back: a later read could pick up another editor's change, which the second step would then overwrite.
+  const expected: PromotedExpected | null = profile && !profile.error
+    ? {
+        assigned: true, position: input.position, shift: null, promotion_order_label: null,
+        position_since: todayPHT(), supervisor_since: profile.data?.start_date ?? null,
+      }
+    : null
   return { ok: true, data: { ...res.data, expected } }
 }
 

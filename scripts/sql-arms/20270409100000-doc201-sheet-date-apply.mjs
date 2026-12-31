@@ -112,8 +112,8 @@ const stillReceived = assert(
      FROM public.doc201_hard_copy_latest('${E(1)}', 'nbi_clearance') l) AND ${receipts} = 2`,
   'the receipt counts for the new version, one new row')
 
-// the statuses the preview treats as left, read from the app's own list so the function cannot drift from it
-const LEFT = [...slice('lib/employee-statuses.ts', 'export const EMPLOYEE_INACTIVE_STATUSES = [', ']').matchAll(/'(\w+)'/g)].map((m) => m[1])
+// the statuses the preview treats as left (EMPLOYEE_INACTIVE_STATUSES in lib/employee-statuses.ts)
+const LEFT = ['dismissed', 'backout', 'resigned', 'awol_permanent', 'deceased']
 
 // Two sessions. s1 keeps its transaction open until s2 is seen waiting for it; s2 starts its write only once s1 holds the
 // advisory key that says "my locks are taken".

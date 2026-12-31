@@ -104,7 +104,7 @@ export interface QueueItem {
   sendingAt?: number            // Date.now() when status became 'sending' — the lease start; absent on rows written before leases
   sendToken?: string            // random per claim (claimSending); only the holder's completeSend applies. Absent on rows written by older tabs
   savedAt: number               // Date.now() at enqueue
-  blockedAt?: number            // when an account gate last refused this row (#724): the 14-day rule counts from here, not savedAt
+  blockedAt?: number            // when an account gate last refused this row (#724): the 14-day rule counts from here, not savedAt (sound-offs excepted, see applyStale)
   label: string                 // human summary for the pending/failed list
   note?: string                 // status 'noted' only: what the hub tells the user
 }
@@ -182,14 +182,22 @@ export function nextLeaseExpiry(
   return next
 }
 
+/** When an account gate last refused this row. A row stored before `blockedAt` existed says so in `lastError` + `lastAttemptAt`. */
+function accountRefusedAt(item: QueueItem): number | undefined {
+  if (item.blockedAt !== undefined) return item.blockedAt
+  return item.lastError !== undefined && isAccountBlockQueueText(item.lastError) ? item.lastAttemptAt : undefined
+}
+
 /**
  * The 14-day rule: a waiting row that has been tried reads as too old once STALE_MS has gone by since it was saved. Time blocked
- * by the account does not count: the clock restarts from the last refusal by an account gate (`blockedAt`). A `blockedAt` ahead
- * of the clock is ignored, or a device clock set back would keep the row for good.
+ * by the account does not count: the clock restarts from the last refusal by an account gate (accountRefusedAt). A refusal ahead
+ * of the clock is ignored, or a device clock set back would keep the row for good. The ordered (sound-off) families never
+ * restart: the server dates them when they are sent, so a late send would file a day-off or a duty under the wrong day.
  */
 function applyStale(item: QueueItem): QueueItem {
   const now = Date.now()
-  const since = item.blockedAt !== undefined && item.blockedAt <= now ? item.blockedAt : item.savedAt
+  const refused = orderingFamily(item.formId) === null ? accountRefusedAt(item) : undefined
+  const since = refused !== undefined && refused <= now ? refused : item.savedAt
   if (isWaiting(item) && item.attempts > 0 && now - since > STALE_MS) {
     return { ...item, status: 'failed', lastError: item.lastError ?? 'Too old to send — please re-file.' }
   }
@@ -444,7 +452,8 @@ export async function completeSend(
           break
         case 'bump':
           store.put({ ...cur, attempts: cur.attempts + 1, status: 'pending', lastError: outcome.error, lastAttemptAt: outcome.at, retryAfterMs: outcome.retryAfterMs, sendingAt: undefined, sendToken: undefined,
-            ...(isAccountBlockQueueText(outcome.error) && { blockedAt: outcome.at }) })
+            // Otherwise keep the earlier refusal: the new lastError would hide the one an older row only has there.
+            blockedAt: isAccountBlockQueueText(outcome.error) ? outcome.at : accountRefusedAt(cur) })
           break
         case 'fail':
           store.put({ ...cur, status: 'failed', lastError: outcome.error, sendingAt: undefined, sendToken: undefined })

@@ -192,9 +192,14 @@ describe('queue', () => {
     ['an account block', 'This login is not active. Ask the office to turn it on. This report is still saved on this phone.', 'pending'],
     ['the account-unread answer', 'Could not check your account just now.', 'failed'],
     ['an ordinary refusal', 'Network — will retry.', 'failed'],
-  ])('an old report last bumped yesterday by %s reads %s -> %s', async (_name, error, status) => {
+    // The guard UIR action returns the login gate's own body, not the queue wording.
+    ['an account block the action returned itself', 'This login is not active. Ask the office to turn it on, then try again.', 'pending'],
+    // The sound-off forms are dated by the server at replay: a late send would file a day-off or a duty under the wrong day.
+    ['a block on a guard day-off or sound-off', 'Finish your required training first. This report is still saved on this phone.', 'failed', 'guard-soundoff'],
+    ['a block on an SA day-off or sound-off', 'Finish your required training first. This report is still saved on this phone.', 'failed', 'sa-soundoff'],
+  ])('an old report last bumped yesterday by %s reads %s -> %s', async (_name, error, status, formId?: string) => {
     const day = 24 * 60 * 60 * 1000
-    await idbPut('queue', { ...baseItem({ id: 'a' }), v: 1, status: 'pending', attempts: 0, savedAt: Date.now() - STALE_MS - day })
+    await idbPut('queue', { ...baseItem({ id: 'a', formId }), v: 1, status: 'pending', attempts: 0, savedAt: Date.now() - STALE_MS - day })
     const first = await claimSending('a', Date.now())
     expect(await completeSend('a', (first as { token: string }).token, () => false, { kind: 'bump', error, at: Date.now() - day })).toBe('applied')
     expect((await listQueue())[0].status).toBe(status)
@@ -202,6 +207,21 @@ describe('queue', () => {
     // A later ordinary bump keeps the restarted clock.
     const again = await claimSending('a', Date.now())
     expect(await completeSend('a', (again as { token: string }).token, () => false, { kind: 'bump', error: 'Network — will retry.', at: Date.now() })).toBe('applied')
+    expect((await listQueue())[0].status).toBe('pending')
+  })
+
+  // A row stored before `blockedAt` existed says it was account-blocked only through lastError and lastAttemptAt. It is read
+  // as stale before any runner can send it, and a stale row cannot be sent again.
+  it('an old report stored as account-blocked with no blockedAt still waits, also after an ordinary bump', async () => {
+    const day = 24 * 60 * 60 * 1000
+    await idbPut('queue', {
+      ...baseItem({ id: 'a' }), v: 1, status: 'pending', attempts: 1, savedAt: Date.now() - STALE_MS - day,
+      lastError: 'This login is not active. Ask the office to turn it on. This report is still saved on this phone.',
+      lastAttemptAt: Date.now() - 2 * day,
+    })
+    expect((await listQueue())[0].status).toBe('pending')
+    const claim = await claimSending('a', Date.now())
+    expect(await completeSend('a', (claim as { token: string }).token, () => false, { kind: 'bump', error: 'Network — will retry.', at: Date.now() })).toBe('applied')
     expect((await listQueue())[0].status).toBe('pending')
   })
 

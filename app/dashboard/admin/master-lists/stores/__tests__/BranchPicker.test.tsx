@@ -8,6 +8,7 @@ vi.mock('@/lib/store-groups/actions', () => ({ reassignStoreGroupBranch: (i: unk
 
 import BranchPicker from '../BranchPicker'
 import { ACTION_FAILED_MESSAGE } from '@/components/store-groups/action-failure'
+import { SIGNED_OUT_BODY, SIGNED_OUT_NOTE } from '@/lib/auth/signed-out'
 
 const stores = [{ id: 'n1', name: 'PS New' }, { id: 'd', name: 'PS Old' }]
 // The refresh after a swap is a probed useSafeRefresh (h34): the server answers the ping, then router.refresh() runs.
@@ -65,6 +66,17 @@ describe('BranchPicker', () => {
     // match would pass on the stale message before the rejection settles.
     await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(ACTION_FAILED_MESSAGE))
     expect(option().disabled).toBe(false)
+    // The rejected swap may have landed (lost response): one re-read. The refusal above asked for none.
+    await waitFor(() => expect(h.refresh).toHaveBeenCalledTimes(1))
+    await settleProbes()
+    expect(h.refresh).toHaveBeenCalledTimes(1)
+  })
+  it('a signed-out rejection says to sign in and does not re-read (a session-less GET would leave the page)', async () => {
+    h.reassign.mockRejectedValueOnce(new Error(SIGNED_OUT_BODY))
+    renderIt()
+    fireEvent.click(screen.getByRole('button', { name: 'Change' }))
+    fireEvent.click(screen.getByRole('button', { name: 'PS New' }))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(SIGNED_OUT_NOTE))
     await settleProbes()
     expect(h.refresh).not.toHaveBeenCalled()
   })

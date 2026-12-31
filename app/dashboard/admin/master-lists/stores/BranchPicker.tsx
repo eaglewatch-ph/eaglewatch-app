@@ -7,6 +7,9 @@ import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 import { DETACHMENT_ACTIVE_STATUSES } from '@/lib/detachment-statuses'
 import { useSafeRefresh } from '@/lib/ui/safe-refresh'
+import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
+import { actionFailureText } from '@/lib/ui/failure-text'
+import { isSignedOutRejection } from '@/lib/auth/signed-out'
 
 interface StoreOption {
   id: string
@@ -63,20 +66,23 @@ export default function BranchPicker({ detachmentId, branchName, allStores }: Pr
     setPending(true)
     setError(null)
     startTransition(async () => {
-      let swapped = false
+      let reread = false
       try {
         const res = await reassignStoreGroupBranch({ oldId: detachmentId, newId })
         if ('error' in res) { setError(res.error); return }
         setOpen(false); setSearch('')
-        swapped = true
+        reread = true
       } catch (e) {
         // A rejected action (role refusal throws) is a failure, not a hang.
         rethrowIfRedirect(e)
-        setError(ACTION_FAILED_MESSAGE)
+        addBreadcrumbLazy('action.rejected', 'branch-picker:swap')
+        setError(actionFailureText(e, ACTION_FAILED_MESSAGE))
+        // The swap may have landed with only the response lost: re-read. Not when signed out (that GET would leave the page).
+        reread = !isSignedOutRejection(e)
       } finally {
         inFlight.current = false
         setPending(false)
-        if (swapped) void safeRefresh()   // after the write is released, so it can never hold the options disabled
+        if (reread) void safeRefresh()   // after the write is released, so it can never hold the options disabled
       }
     })
   }

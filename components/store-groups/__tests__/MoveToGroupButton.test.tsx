@@ -8,6 +8,7 @@ vi.mock('@/lib/ui/safe-refresh', () => ({ useSafeRefresh: () => () => { h.refres
 vi.mock('@/lib/store-groups/actions', () => ({ moveStoreGroupBranch: (i: unknown) => h.move(i) }))
 
 import MoveToGroupButton from '../MoveToGroupButton'
+import { SIGNED_OUT_BODY, SIGNED_OUT_NOTE } from '@/lib/auth/signed-out'
 
 const targets = [
   { storeGroup: 1, name: 'Iloilo', anchorId: 'a1', memberIds: ['a1', 'a2'], members: [], relieverId: null },
@@ -76,6 +77,15 @@ describe('MoveToGroupButton', () => {
     expect((screen.getByRole('button', { name: '+ New group' }) as HTMLButtonElement).disabled).toBe(false)
     expect((screen.getByRole('button', { name: '1 · Iloilo' }) as HTMLButtonElement).disabled).toBe(false)
     expect(screen.getByRole('button', { name: 'Assign' }).getAttribute('aria-expanded')).toBe('true')
+    // The move may have landed with only the response lost: one re-read.
+    await waitFor(() => expect(h.refresh).toHaveBeenCalledTimes(1))
+  })
+  it('a signed-out rejection says to sign in and does not re-read (a session-less GET would leave the page)', async () => {
+    h.move.mockRejectedValue(new Error(SIGNED_OUT_BODY))
+    render(<MoveToGroupButton detachmentId="d" currentGroup={null} targets={targets} triggerLabel="Assign" title="Assign group" />)
+    open()
+    fireEvent.click(screen.getByRole('button', { name: '+ New group' }))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(SIGNED_OUT_NOTE))
     expect(h.refresh).not.toHaveBeenCalled()
   })
   it('a stale error is cleared when the popover closes and reopens (Escape, outside click, trigger toggle)', async () => {

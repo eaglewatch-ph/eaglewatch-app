@@ -4,6 +4,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useTransitio
 import { createPortal } from 'react-dom'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { useSafeRefresh } from '@/lib/ui/safe-refresh'
+import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
+import { actionFailureText } from '@/lib/ui/failure-text'
+import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { moveStoreGroupBranch } from '@/lib/store-groups/actions'
 import { formatGroupLabel, formatGroupPill } from '@/lib/store-groups/label'
 import type { MoveMode, MoveTarget } from '@/lib/store-groups/types'
@@ -95,21 +98,24 @@ export default function MoveToGroupButton({ detachmentId, currentGroup, targets,
     setPending(true)
     setError(null)
     startTransition(async () => {
-      let moved = false
+      let reread = false
       try {
         const res = await moveStoreGroupBranch(input)
         if ('error' in res) { setError(res.error); return }
         setOpen(false)
         setStatus(res.data.storeGroup == null ? 'Removed from group' : `Moved to ${formatGroupLabel(res.data.storeGroup, res.data.name)}`)
-        moved = true
+        reread = true
       } catch (e) {
         // Controller ruling: a rejected action (role refusal throws) is a failure, not a hang.
         rethrowIfRedirect(e)
-        setError(ACTION_FAILED_MESSAGE)
+        addBreadcrumbLazy('action.rejected', 'move-to-group:move')
+        setError(actionFailureText(e, ACTION_FAILED_MESSAGE))
+        // The move may have landed with only the response lost: re-read. Not when signed out (that GET would leave the page).
+        reread = !isSignedOutRejection(e)
       } finally {
         inFlight.current = false
         setPending(false)
-        if (moved) void safeRefresh()   // after the write is released, so it can never hold the options disabled
+        if (reread) void safeRefresh()   // after the write is released, so it can never hold the options disabled
       }
     })
   }

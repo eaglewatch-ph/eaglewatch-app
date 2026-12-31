@@ -22,10 +22,11 @@ const gate = vi.fn()
 vi.mock('@/lib/notifications/digest-cadence', async (orig) => ({ ...(await orig<typeof import('@/lib/notifications/digest-cadence')>()), digestCadenceGate: (...a: unknown[]) => gate(...a) }))
 
 const upsert = vi.fn()
+let channels: string[] = ['email']
 const sb = {
   from: (t: string) => {
     if (t === 'notification_registry') {
-      const q = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: { enabled: true, channels: ['email'] } }) }
+      const q = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: { enabled: true, channels } }) }
       return q
     }
     const q = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: { value: 'fp0' } }), upsert }
@@ -41,6 +42,7 @@ const SLOT = 'cadence:admin:manhour.idof_hours_drift_digest'
 
 beforeEach(() => {
   vi.clearAllMocks()
+  channels = ['email']
   gate.mockResolvedValue({ send: true })
   notifyAdmins.mockResolvedValue({ inAppExpected: true, inAppRowId: 'row-1', emailSent: true })
   upsert.mockResolvedValue({ error: null })
@@ -97,5 +99,25 @@ describe('manhour-drift-digest cron: delivery before the cursor (#2208)', () => 
       { key: 'manhour.drift_digest.last_fingerprint', value: 'fp1' },
       { key: 'manhour.drift_digest.last_fingerprint.emailed_occurrence', value: '' },
     ])
+  })
+})
+
+describe('manhour-drift-digest cron: the registry channels', () => {
+  it('email off, inbox on: the inbox notice still goes out, no email and no email cadence claim, then the cursor moves', async () => {
+    channels = ['in_app']
+    notifyAdmins.mockResolvedValue({ inAppExpected: true, inAppRowId: 'row-1', emailSent: false })
+    expect(await run()).toMatchObject({ fired: true })
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+    // the legacy all-admin audience ignores the registry channels, so the restriction is what keeps email out
+    expect(notifyAdmins.mock.calls[0][0].restrictChannels).toEqual(['in_app'])
+    expect(gate).not.toHaveBeenCalled()
+    expect(releaseThrottle).not.toHaveBeenCalled()
+    expect(cursorWrites()).toHaveLength(1)
+  })
+  it('no channel at all: skips without notifying or moving the cursor', async () => {
+    channels = []
+    expect(await run()).toMatchObject({ skipped: true, reason: 'no_channel' })
+    expect(notifyAdmins).not.toHaveBeenCalled()
+    expect(upsert).not.toHaveBeenCalled()
   })
 })

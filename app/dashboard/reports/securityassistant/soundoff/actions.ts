@@ -8,6 +8,7 @@ import { isDuplicateClientSubmission } from '@/lib/supabase/idempotency'
 import { userFacingDbError } from '@/lib/supabase/user-facing-error'
 import { failedText } from '@/lib/ui/failure-text'
 import { ONE_DAY_OFF_MESSAGE, isOneDayOffViolation } from '@/lib/soundoff/day-off-rule'
+import { lateSendRefusal, queuedEndNoStartMessage, queuedSave } from '@/lib/soundoff/late-send'
 import { END_START_CHANGED_MESSAGE, isEndStartChanged } from '@/lib/soundoff/end-open-start-rule'
 import { findEmployeeIdForUser, findEmployeeIdForUserRead, requireUser } from '@/lib/auth'
 import { ROLE_CHECK_RETRY } from '@/lib/soundoff/soundoff-inspection-routes'
@@ -66,6 +67,8 @@ type SubmitSAResult = {
   // The form asks once — a restart splits the day into two duties — and resubmits
   // with confirm_quick_restart=1. The guard-side twin is micro_shift (End too soon).
   quick_restart?: { id: string; submitted_at: string; shift: string | null; minutes: number }
+  // Marks the "saved on an earlier day" refusal (#761): the offline replay handler checks again before believing it.
+  late?: true
 }
 
 const LIST_PATH = '/dashboard/reports/securityassistant/soundoff'
@@ -79,6 +82,8 @@ export async function submitSASoundoff(
   _prevState: SubmitSAResult,
   formData: FormData,
 ): Promise<SubmitSAResult> {
+  // When a queued submit was saved, estimated once from the clock as the request arrived (null = filed online).
+  const savedOffline = queuedSave(formData, Date.now())
   const supabase = await createClient()
   // Local JWT verification (requireUser) instead of a supabase.auth.getUser()
   // network round-trip — a role-gated field submission, exactly the class
@@ -96,18 +101,21 @@ export async function submitSASoundoff(
   // profile.roles while their employees row is still 'guard' or 'supervisor'.
   // The idempotency probe (replayed/queued submits carry a client-minted UUID)
   // stays BEFORE dedup/open-session so a replay short-circuits cleanly.
-  const [employeeLink, existing] = await Promise.all([
+  const [employeeLink, landed] = await Promise.all([
     findEmployeeIdForUserRead(supabase, user.id),
     clientSubmissionId
       ? supabase
           .from('sa_soundoffs').select('id').eq('client_submission_id', clientSubmissionId).maybeSingle()
-          .then((r: { data: { id: string } | null }) => r.data)
-      : Promise.resolve(null),
+      : Promise.resolve({ data: null, error: null }),
   ])
-  if (existing) {
+  if (landed.data) {
     revalidatePath(LIST_PATH)
     redirect(`${LIST_PATH}?flash=sa_soundoff_submitted`)
   }
+  // A Start / Day-Off queued on an earlier day is stopped (#761), but not while it may have landed: a failed lookup stays queued.
+  const lateResult = (error: string): SubmitSAResult => (landed.error ? { ...ROLE_CHECK_RETRY } : { error, late: true })
+  const tooLate = lateSendRefusal(savedOffline, formData.get('entry_type') as string | null, 'sa', Date.now())
+  if (tooLate) return lateResult(tooLate)
   // A failed employees read is "could not verify" (retryable: retryAfter is the only result the offline replay handler keeps
   // queued), never "no employee linked" (#2096). After the replay short-circuit, so a landed submission stays a success.
   if (employeeLink.readFailed) return { ...ROLE_CHECK_RETRY }
@@ -180,7 +188,9 @@ export async function submitSASoundoff(
       // End (the common confusion: a successful End that looked missing on a
       // stale dashboard, so they try to refile). Only when there's truly no
       // Start at all do we fall back to the "file a Start first" message.
-      if (closingEnd) {
+      // A queued End (#761): that closing End is THIS duty's only when it was filed after this one was saved; an older one
+      // closed an earlier duty and this End's Start never arrived, so it must not be told "already ended" or to file a Start now.
+      if (closingEnd && (!savedOffline || (savedOffline.at !== null && Date.parse(closingEnd.submitted_at) >= savedOffline.at))) {
         return {
           already_ended: {
             id: closingEnd.id,
@@ -189,7 +199,7 @@ export async function submitSASoundoff(
           },
         }
       }
-      return { error: 'No open Start of Duty to close. File a Start of Duty first.' }
+      return { error: savedOffline ? queuedEndNoStartMessage('sa') : 'No open Start of Duty to close. File a Start of Duty first.' }
     }
     if (type === 'day_off' && openStart) {
       // Same measurable refusal signal as the guard-side day-off guard (#578);
@@ -231,6 +241,10 @@ export async function submitSASoundoff(
   if (status === 'on_duty' && !photoUrl) {
     return { error: 'A photo is required for Start/End of Duty submissions.' }
   }
+
+  // The database stamps the filing time, and midnight can pass after the check at the top (#761): judge a queued Start / Day-Off again.
+  const lateNow = lateSendRefusal(savedOffline, entryType, 'sa', Date.now())
+  if (lateNow) return lateResult(lateNow)
 
   const { error } = await supabase.from('sa_soundoffs').insert({
     sa_id:                  sa.id,

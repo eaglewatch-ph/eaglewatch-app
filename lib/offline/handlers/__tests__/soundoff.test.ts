@@ -19,6 +19,42 @@ describe('makeSoundoffHandler', () => {
     const h = makeSoundoffHandler(vi.fn(async () => ({ ok: true as const })))
     expect(await h(item(), {})).toEqual({ ok: true })
   })
+  // #761. Catches: the server not knowing a queued sound-off is from an earlier day, so it records it on the day it arrives.
+  it('tells the server when the entry was saved and how long ago, afresh on the confirm re-submit', async () => {
+    vi.useFakeTimers({ now: 10_000_000 })
+    try {
+      const sent: unknown[] = []
+      const submit = vi.fn(async (_prev: object, fd: FormData) => {
+        sent.push([fd.get('saved_ms_ago'), fd.get('saved_at')])
+        vi.setSystemTime(10_005_000) // the first answer took 5 s
+        return sent.length === 1 ? { quick_restart: {} } : { ok: true as const }
+      })
+      await makeSoundoffHandler(submit)(item({ savedAt: 4_000_000 }), {})
+      expect(sent).toEqual([['6000000', '4000000'], ['6005000', '4000000']])
+      // A clock moved back since saving: the negative age goes as it is, so the server can tell (never clamped to "just saved").
+      await makeSoundoffHandler(submit)(item({ savedAt: 17_205_000 }), {})
+      expect(sent.at(-1)).toEqual(['-7200000', '17205000'])
+    } finally { vi.useRealTimers() }
+  })
+  // #761. Catches: a retry saying "not recorded" (for good) while the first request is still saving it.
+  it('a late refusal waits and checks again after a recent attempt, and is final otherwise', async () => {
+    const refusal = 'This Start of Duty was saved yesterday, so it was not recorded.'
+    const h = makeSoundoffHandler(vi.fn(async () => ({ error: refusal, late: true as const })))
+    expect(await h(item({ attempts: 1, lastAttemptAt: Date.now() - 60_000 }), {})).toEqual({
+      ok: false, transient: true, retryAfterMs: 300_000,
+      error: 'Checking whether this was already recorded. We will try again in a few minutes.',
+    })
+    const final = { ok: false, transient: false, error: refusal }
+    expect(await h(item(), {})).toEqual(final)
+    expect(await h(item({ attempts: 2, lastAttemptAt: Date.now() - 300_000 }), {})).toEqual(final)
+  })
+  // #761. Catches: a queued End refused as already ended showing only "Sound-off failed.".
+  it('says the duty was already ended, and when', async () => {
+    const h = makeSoundoffHandler(vi.fn(async () => ({ already_ended: { id: 'e', submitted_at: '2026-05-21T22:02:00Z', shift: 'NS' } })))
+    const res = await h(item({ payload: [['entry_type', 'end']] }), {})
+    expect(res).toMatchObject({ ok: false, transient: false })
+    expect((res as { error: string }).error).toMatch(/already ended on May 22, 2026,? 6:02\s?AM/)
+  })
   it('maps a thrown redirect to /login (signed out, nothing saved) to a transient failure, not ok (#2034)', async () => {
     const h = makeSoundoffHandler(vi.fn(async () => { throw { digest: 'NEXT_REDIRECT;replace;/login;307;' } }))
     expect(await h(item(), {})).toEqual({ ok: false, transient: true, error: 'Signed out — will retry after you sign in.' })

@@ -33,7 +33,7 @@
 --     execute 'drop function if exists public.timesheet__day_refusal(uuid, jsonb, jsonb, uuid), public.timesheet__waits(jsonb, uuid, date, text[], uuid)';
 --     execute 'drop function if exists public.timesheet__on_list(jsonb, uuid, date), public.timesheet__record_value(jsonb), public.timesheet__entry(jsonb, uuid, date)';
 --     execute 'drop function if exists public.timesheet__log(uuid, text, uuid, date, uuid, uuid, date, jsonb, jsonb), public.timesheet__lock(uuid[], date, uuid[])';
---     execute 'drop function if exists public.timesheet__here_row(public.timesheet_days)';
+--     execute 'drop function if exists public.timesheet__here_waits(uuid, date, date, uuid), public.timesheet__here_row(public.timesheet_days)';
 --   end $rb$;
 --
 -- replay-ok: reads only objects earlier migrations created.
@@ -104,6 +104,25 @@ as $function$
                     and l.new ->> 'id' = p_row.id::text)
 $function$;
 revoke all on function public.timesheet__here_row(public.timesheet_days) from public, anon, authenticated, service_role;
+
+-- Whether this store holds a day a "here" answer wrote whose other half (the same batch, guard and date at another store) still waits. A refusal or a take back
+-- there puts this store's day back, so until then nothing is written or signed over it. p_guard null = any guard.
+create or replace function public.timesheet__here_waits(p_detachment uuid, p_from date, p_to date, p_guard uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+set lock_timeout = '5s'
+set statement_timeout = '15s'
+as $function$
+  select exists (select 1 from public.timesheet_days t
+                   join public.timesheet_days o on o.batch_id = t.batch_id and o.guard_id = t.guard_id and o.work_date = t.work_date
+                                               and o.detachment_id <> t.detachment_id
+                  where t.detachment_id = p_detachment and t.work_date between p_from and p_to and (p_guard is null or t.guard_id = p_guard)
+                    and cardinality(o.needs) > 0 and public.timesheet__here_row(t))
+$function$;
+revoke all on function public.timesheet__here_waits(uuid, date, date, uuid) from public, anon, authenticated, service_role;
 
 -- One guard's element of a facts list (records, days) for one date.
 create or replace function public.timesheet__entry(p_list jsonb, p_guard uuid, p_date date)
@@ -196,7 +215,8 @@ begin
   end if;
   if public.timesheet__waits(p_facts, v_guard, v_date,
        array[p_day ->> 'shift', public.timesheet__entry(p_facts -> 'days', v_guard, v_date) ->> 'shift',
-             public.timesheet__entry(p_facts -> 'records', v_guard, v_date) ->> 'shift'], p_except) then
+             public.timesheet__entry(p_facts -> 'records', v_guard, v_date) ->> 'shift'], p_except)
+     or public.timesheet__here_waits((p_facts ->> 'detachment_id')::uuid, v_date, v_date, v_guard) then
     return 'waiting';
   end if;
   return null;
@@ -422,6 +442,11 @@ begin
                      or (e ->> 'how' = 'kept' and jsonb_build_object('kind', s.j -> 'kind', 'shift', s.j -> 'shift', 'hours', s.j -> 'hours')
                                                   is distinct from jsonb_build_object('kind', e -> 'kind', 'shift', e -> 'shift', 'hours', e -> 'hours'))) then
     return jsonb_build_object('status', 'refused', 'why', 'checked');
+  end if;
+  -- Nor anything while a day here is the other half of a transfer that still waits: the room it left would be used, and a refusal brings the day back.
+  if v_facts -> 'period' ->> 'status' = 'checked'
+     and public.timesheet__here_waits(p_detachment, p_half_start, (v_facts ->> 'half_end')::date, null) then
+    return jsonb_build_object('status', 'refused', 'why', 'waiting');
   end if;
 
   for v_day in select e from jsonb_array_elements(p_days) e order by (e ->> 'guard_id')::uuid, (e ->> 'work_date')::date loop
@@ -940,8 +965,9 @@ end
 $function$;
 
 -- "Take it back": for whoever asked, and for whoever saved a day that waits for it. It decides no hours, so it takes no stamp and replies with the status alone.
--- A "here" answer writes a day at both stores under one batch: when the day that waits is put back, the other store's day goes back with it, unless
--- somebody saved it again since. Both stores are locked, in one call. A day of another store counts only with that answer's history line (timesheet__here_row).
+-- A "here" answer writes a day at both stores under one batch: when the day that waits is put back, the other store's day goes back with it (until then nothing
+-- else writes it: timesheet__here_waits). Both stores are locked, in one call. A day of another store counts only with that answer's history line
+-- (timesheet__here_row).
 create or replace function public.timesheet_take_back(p_actor uuid, p_request uuid)
 returns jsonb
 language plpgsql
@@ -983,7 +1009,7 @@ begin
   end if;
 
   -- the actor's own days that wait for THIS request (only over_order and repeat_fill make days wait)
-  -- each with itself, and with the other store's day of the same "here" answer while that one is still as the answer wrote it
+  -- each with itself, and with the other store's day of the same "here" answer
   select coalesce(array_agg(o.id), '{}') into v_ids
     from public.timesheet_days t
     join public.timesheet_days o on o.batch_id = t.batch_id and o.guard_id = t.guard_id and o.work_date = t.work_date
@@ -1126,8 +1152,7 @@ begin
           raise exception 'timesheet: the totals of the shift are required to approve it' using errcode = '22023';
         end if;
       end if;
-      -- the days that carry this need: the shift's, or the guard's fills. A refusal takes with each the other store's day of the same "here" answer,
-      -- while that one is still as the answer wrote it.
+      -- the days that carry this need: the shift's, or the guard's fills. A refusal takes with each the other store's day of the same "here" answer.
       v_ids := array(select o.id from public.timesheet_days t
                        join public.timesheet_days o on o.batch_id = t.batch_id and o.guard_id = t.guard_id and o.work_date = t.work_date
                                                    and (o.id = t.id or (p_answer = 'refuse' and public.timesheet__here_row(o)))
@@ -1318,11 +1343,7 @@ begin
   -- the facts hold the requests of this store, also the ones another store asks about it
   if exists (select 1 from jsonb_array_elements(v_facts -> 'requests') q where q ->> 'status' <> 'answered')
      or exists (select 1 from jsonb_array_elements(v_facts -> 'days') d where jsonb_array_length(d -> 'needs') > 0)
-     -- the other half of a "here" answer still waits at its store: a refusal there puts this store's day back, so nothing is signed over it
-     or exists (select 1 from public.timesheet_days t
-                  join public.timesheet_days o on o.batch_id = t.batch_id and o.guard_id = t.guard_id and o.work_date = t.work_date
-                 where t.detachment_id = p_detachment and t.work_date between p_half_start and public.timesheet_half_end(p_half_start)
-                   and cardinality(o.needs) > 0 and public.timesheet__here_row(o)) then
+     or public.timesheet__here_waits(p_detachment, p_half_start, public.timesheet_half_end(p_half_start), null) then
     return jsonb_build_object('status', 'refused', 'why', 'waiting');
   end if;
 
@@ -1644,7 +1665,7 @@ begin
       ('public.timesheet__on_list(jsonb, uuid, date)', false), ('public.timesheet__waits(jsonb, uuid, date, text[], uuid)', false),
       ('public.timesheet__day_refusal(uuid, jsonb, jsonb, uuid)', false), ('public.timesheet__value_refusal(jsonb, jsonb)', false),
       ('public.timesheet__write_day(uuid, uuid, jsonb, jsonb, jsonb, jsonb, uuid, text, uuid)', false),
-      ('public.timesheet__here_row(public.timesheet_days)', false)) v(sig, service)
+      ('public.timesheet__here_row(public.timesheet_days)', false), ('public.timesheet__here_waits(uuid, date, date, uuid)', false)) v(sig, service)
   loop
     if not exists (select 1 from pg_proc p where p.oid = to_regprocedure(f.sig) and p.prosecdef
                       and p.proconfig @> array['search_path=public, pg_temp', 'lock_timeout=5s', 'statement_timeout=15s']) then

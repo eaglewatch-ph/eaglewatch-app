@@ -1,6 +1,6 @@
 -- EW #699 PR 1: check a store's half month, open it again, mark it copied, compare stores (supabase/migrations/20270402100200_timesheet_writes.sql).
 -- Synthetic data only; everything rolls back. Each assertion names the production failure it catches.
--- One store per case, all of one client. Logins: 901 SA of every store, 905 head SA, 906 head office, 907 head office that may only look.
+-- One store per case (two for a transfer), all of one client. Logins: 901 SA of every store, 905 head SA, 906 head office, 907 head office that may only look.
 begin;
 create extension if not exists pgtap with schema extensions;
 select * from no_plan();
@@ -82,7 +82,7 @@ $$;
 set local session_replication_role = replica;
 insert into public.clients (id, name) values (pg_temp.u(801), 'pgTAP TK client');
 insert into public.timesheet_clients (client_id) values (pg_temp.u(801));
-insert into public.detachments (id, name, area, city, client_id) select pg_temp.u(s), 'pgTAP TK store ' || s, 'NCR', 'Pgtap City', pg_temp.u(801) from generate_series(1, 19) s;
+insert into public.detachments (id, name, area, city, client_id) select pg_temp.u(s), 'pgTAP TK store ' || s, 'NCR', 'Pgtap City', pg_temp.u(801) from generate_series(1, 21) s;
 insert into auth.users (id, email, aud, role) select pg_temp.u(900 + n), 'pgtap-tk-' || n || '@pgtap.invalid', 'authenticated', 'authenticated' from unnest(array[1, 5, 6, 7]) n;
 insert into public.profiles (id, email, roles, status)
 select pg_temp.u(900 + n), 'pgtap-tk-' || n || '@pgtap.invalid', r, 'active'
@@ -93,11 +93,11 @@ delete from public.admin_section_restrictions where section_key = 'reports-sa';
 insert into public.admin_section_restrictions (classification, section_key, restricted_action) values ('manhour', 'reports-sa', 'write');
 insert into public.employees (id, employee_type, full_name, user_id, status)
 select pg_temp.u(200 + n), 'sa', 'TK Person ' || n, pg_temp.u(900 + n), 'on_duty' from unnest(array[1, 5]) n;
-insert into public.detachment_supervisors (detachment_id, employee_id, position) select pg_temp.u(s), pg_temp.u(201), 'Security Assistant' from generate_series(1, 19) s;
+insert into public.detachment_supervisors (detachment_id, employee_id, position) select pg_temp.u(s), pg_temp.u(201), 'Security Assistant' from generate_series(1, 21) s;
 insert into public.sa_client_heads (employee_id, client_id) values (pg_temp.u(205), pg_temp.u(801));
 -- guard 1 is assigned to store 1 (all 15 days), guard 7 to store 7; everybody else is on a list by a record only (one day each)
 insert into public.employees (id, employee_type, full_name, detachment_id, status)
-select pg_temp.u(100 + n), 'guard', 'TK Guard ' || n, case when n in (1, 7) then pg_temp.u(n) end, 'on_duty' from generate_series(1, 30) n;
+select pg_temp.u(100 + n), 'guard', 'TK Guard ' || n, case when n in (1, 7) then pg_temp.u(n) end, 'on_duty' from generate_series(1, 33) n;
 insert into public.dtr_entries (guard_id, detachment_id, work_date, status, shift, hours_worked, source)
 select pg_temp.u(101), pg_temp.u(1), d::date, case when d::date = '2026-11-22' then 'day_off' else 'present' end, 'DS', case when d::date = '2026-11-22' then 0 else 12 end, 'manual'
   from generate_series('2026-11-16'::timestamp, '2026-11-30', interval '1 day') d
@@ -356,6 +356,37 @@ update public.timesheet_periods set checked_orders = pg_temp.orders(1, 12) where
 update public.dtr_entries set hours_worked = 11 where guard_id = pg_temp.u(127);
 select is(pg_temp.sv(901, 17, pg_temp.d(27, '2026-11-17', 11, 'new_record')), 'ok +', 'lower is taken on a shift that is over');
 select is(pg_temp.status(17), 'checked', 'and the signature stands');
+
+-- ===== a signed store whose day is part of a transfer that still waits =============================================================================================
+-- store 20 is checked at two guards and 24 hours (guards 31 and 32, guard 33 has a day off); store 21 says guard 31 worked there, above its order
+insert into public.dtr_entries (guard_id, detachment_id, work_date, status, shift, hours_worked, source)
+select pg_temp.u(g), pg_temp.u(20), '2026-11-17', s, 'DS', h, 'manual' from (values (131, 'present', 12), (132, 'present', 12), (133, 'day_off', 0)) v(g, s, h);
+select is(pg_temp.chk(901, 20, orders => pg_temp.orders(2, 24)), 'ok +', 'checked at its order');
+insert into public.timesheet_guards (detachment_id, guard_id, from_date, to_date, added_by) values (pg_temp.u(21), pg_temp.u(131), '2026-11-17', '2026-11-17', pg_temp.u(901));
+create function pg_temp.there() returns text language plpgsql as $$
+declare v_asked text;
+begin
+  v_asked := pg_temp.run(format('select public.timesheet_ask(%L, %L, %L, %L, %L, %L, %L, null, null, null, %L)', pg_temp.u(901), pg_temp.u(21), '2026-11-16',
+                                pg_temp.stamp(21), 'two_stores', pg_temp.u(131), '2026-11-17', '[]'));
+  return v_asked || pg_temp.run(format('select public.timesheet_answer(%L, %L, %L, %L, %L, %L, %L, null)', pg_temp.u(905),
+           (select id from public.timesheet_requests where detachment_id = pg_temp.u(21) and kind = 'two_stores' and status <> 'answered'),
+           pg_temp.stamp(21), pg_temp.stamp(20), 'here', pg_temp.d(31, '2026-11-17', 12.5, 'changed', 'worked', '{"over_order": true}'), '[]'));
+end
+$$;
+create function pg_temp.office(answer text) returns text language sql as $$
+  select pg_temp.run(format('select public.timesheet_answer(%L, %L, %L, null, %L, null, %L, null)', pg_temp.u(906),
+           (select id from public.timesheet_requests where detachment_id = pg_temp.u(21) and kind = 'over_order' and status <> 'answered'), pg_temp.stamp(21), answer,
+           '[{"work_date": "2026-11-17", "shift": "DS", "guards": 1, "hours": 12.5}]'))
+$$;
+select is(pg_temp.there(), 'ok +ok +', 'here, above the order: it waits');
+update public.dtr_entries set status = 'present', hours_worked = 12 where guard_id = pg_temp.u(133);
+-- catches: the room the transferred day left is used, then the refusal brings it back and the signed store is above its order
+select is(pg_temp.sv(901, 20, pg_temp.d(33, '2026-11-17', 12, 'new_record')), 'refused:waiting', 'no save while the other half waits');
+select is(pg_temp.office('refuse'), 'ok +', 'head office refuses, and the day comes back under the signature');
+select is(pg_temp.sv(901, 20, pg_temp.d(33, '2026-11-17', 12, 'new_record')), 'refused:over_order', 'the save is compared with the order again');
+select is(pg_temp.there(), 'ok +ok +', 'asked and answered again');
+select is(pg_temp.office('approve'), 'ok +', 'head office approves');
+select is(pg_temp.sv(901, 20, pg_temp.d(33, '2026-11-17', 12, 'new_record')), 'ok +', 'the day is gone for good, its room is free');
 
 -- ===== 7. who may execute ==========================================================================================================================================
 create temp table fns as select unnest(array['public.timesheet_check_store(uuid, uuid, date, text, jsonb, jsonb)', 'public.timesheet_open_again(uuid, uuid, date, text, text)',

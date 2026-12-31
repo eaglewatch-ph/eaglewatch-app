@@ -456,11 +456,14 @@ select is(pg_temp.here(62, '2026-11-18'), 'ok +ok +', 'here, 12.5');
 select is(pg_temp.tb(905, pg_temp.rid('over_order', '2026-11-18')), 'ok +', 'the head SA takes it back');
 select is(concat_ws(' | ', pg_temp.row(62, '2026-11-18'), pg_temp.row(62, '2026-11-18', 2)), 'no row | worked/9.00/kept', 'B''s 9 is back');
 select is(pg_temp.moved(62, '2026-11-18', 2), 'false/false', 'and does not read as moved');
--- catches: putting the other store's day back throws away what its SA saved in the meantime
+-- catches: B writes its "worked elsewhere" day again during the wait, the two days are no longer a pair, and the refusal leaves neither store counting the guard
 select is(pg_temp.here(63, '2026-11-21'), 'ok +ok +', 'here, 12.5');
-select is(pg_temp.sv(902, jsonb_build_array(pg_temp.d(63, '2026-11-21', 'other_store', hw => 'kept')), store => 2), 'ok +', 'B saves its day again');
+select is(pg_temp.sv(902, jsonb_build_array(pg_temp.d(63, '2026-11-21', 'other_store', hw => 'kept')), store => 2), 'refused:waiting', 'not by a save');
+select is(pg_temp.ask(902, 'sent_up', 63, '2026-11-21', store => 2), 'ok +', 'B may still ask about it');
+select is(pg_temp.ans(906, pg_temp.rid('sent_up', '2026-11-21', 63, 2), 'done', pg_temp.d(63, '2026-11-21', 'other_store', hw => 'kept')), 'refused:waiting',
+          'nor by an answer');
 select is(pg_temp.ans(906, pg_temp.rid('over_order', '2026-11-21'), 'refuse'), 'ok +', 'refused');
-select is(concat_ws(' | ', pg_temp.row(63, '2026-11-21'), pg_temp.row(63, '2026-11-21', 2)), 'no row | other_store/kept', 'what B saved since stays');
+select is(concat_ws(' | ', pg_temp.row(63, '2026-11-21'), pg_temp.row(63, '2026-11-21', 2)), 'no row | no row', 'both stores are back to their records');
 
 -- ===== 7. empty posts and "no order" ===============================================================================================================================
 create function pg_temp.ep(actor int, d date, posts int, shift text default 'DS', stamp text default null) returns text language plpgsql as $$

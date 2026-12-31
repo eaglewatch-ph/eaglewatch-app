@@ -66,6 +66,7 @@
     "test:mcdo-lock-order": "node scripts/mcdo-form/lock-order-concurrency.mjs",
     "test:doc201-digest-race": "node scripts/test-doc201-digest-race.mjs",
     "test:store-group-races": "node scripts/test-store-group-races.mjs",
+    "test:applicants-line-race": "node scripts/race/applicants-line-race.mjs",
     "test:own-end-window-race": "node scripts/race/own-end-window-race.mjs",
     "test:sub-detachment-races": "node scripts/test-sub-detachment-races.mjs",
     "test:webkit-datetime": "TZ=UTC node scripts/webkit-datetime-parity.mjs",

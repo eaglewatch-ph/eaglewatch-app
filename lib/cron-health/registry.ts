@@ -682,6 +682,14 @@ export const websiteLeadsTrashRetention = definePgCron({
   defaultStaleHours: 192,
 })
 
+/** Applicants line day close (pg_cron, daily 15:55 UTC = 23:55 PHT): writes the day's counts by status and closes the visits still
+ *  open. A missed night is made up by the next run; if it stops altogether, no counts are written and old phone sessions are kept. */
+export const applicantsDayClose = definePgCron({
+  key: 'applicants-day-close',
+  label: 'Applicants day close',
+  schedule: '55 15 * * *',
+})
+
 /** Weekly always-fire cron-health green-light digest (Vercel cron, Mon 10:00
  *  PHT — after the drift 08:30 and completeness 09:30 digests). 192h stale
  *  window (weekly cadence). Monitors itself via MONITORED_CRONS like any
@@ -1026,6 +1034,7 @@ export const MONITORED_CRONS: MonitoredCron[] = [
   guardRequestAccessLogRetention,
   cronRunDetailsRetention,
   websiteLeadsTrashRetention,
+  applicantsDayClose,
   dtrFlagsDrain,
   soundoffDtrDivergence,
   saOpenDutyNudge,

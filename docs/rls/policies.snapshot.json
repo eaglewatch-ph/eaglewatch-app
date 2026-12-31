@@ -183,6 +183,66 @@
     },
     {
       "schema": "public",
+      "table": "applicant_daily_counts",
+      "name": "applicant_daily_counts: hr read",
+      "cmd": "SELECT",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "authenticated"
+      ],
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier) AND ( SELECT can_view_admin_section('human-resources'::text) AS can_view_admin_section))",
+      "check": null
+    },
+    {
+      "schema": "public",
+      "table": "applicant_events",
+      "name": "applicant_events: hr read",
+      "cmd": "SELECT",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "authenticated"
+      ],
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier) AND ( SELECT can_view_admin_section('human-resources'::text) AS can_view_admin_section))",
+      "check": null
+    },
+    {
+      "schema": "public",
+      "table": "applicant_interviews",
+      "name": "applicant_interviews: hr read",
+      "cmd": "SELECT",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "authenticated"
+      ],
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier) AND ( SELECT can_view_admin_section('human-resources'::text) AS can_view_admin_section))",
+      "check": null
+    },
+    {
+      "schema": "public",
+      "table": "applicant_visits",
+      "name": "applicant_visits: hr read",
+      "cmd": "SELECT",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "authenticated"
+      ],
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier) AND ( SELECT can_view_admin_section('human-resources'::text) AS can_view_admin_section))",
+      "check": null
+    },
+    {
+      "schema": "public",
+      "table": "applicants",
+      "name": "applicants: hr read",
+      "cmd": "SELECT",
+      "permissive": "PERMISSIVE",
+      "roles": [
+        "authenticated"
+      ],
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier) AND ( SELECT can_view_admin_section('human-resources'::text) AS can_view_admin_section))",
+      "check": null
+    },
+    {
+      "schema": "public",
       "table": "augmentation_reports",
       "name": "aug: admin update",
       "cmd": "UPDATE",

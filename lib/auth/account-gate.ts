@@ -28,6 +28,14 @@ const QUEUE_TEXT: Record<AccountGateBody, string> = {
   [ACCOUNT_UNREAD_BODY]: 'Could not check your account just now.',
 }
 
+/**
+ * Is this queue wording one of the answers that mean the ACCOUNT blocks the report (#724)? The account-unread answer is not:
+ * nothing is known to be wrong with the account.
+ */
+export function isAccountBlockQueueText(text: string): boolean {
+  return Object.entries(QUEUE_TEXT).some(([body, shown]) => body !== ACCOUNT_UNREAD_BODY && shown === text)
+}
+
 /** The body, when `e` is the middleware's account-gate answer to a server-action call; else null. */
 export function accountGateText(e: unknown): AccountGateBody | null {
   return e instanceof Error && Object.prototype.hasOwnProperty.call(QUEUE_TEXT, e.message) ? (e.message as AccountGateBody) : null

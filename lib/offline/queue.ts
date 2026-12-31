@@ -33,6 +33,7 @@
 // a Discard). There is deliberately no time-based valve: sending the End before its Start is filed is
 // refused for good, so holding it loses nothing and keeps it retryable.
 
+import { isAccountBlockQueueText } from '@/lib/auth/account-gate'
 import { idbGetAll, idbGetAllChecked, idbGet, idbPutChecked, idbDelete, idbTransaction } from './idb'
 import { localSessionUser } from './local-session'
 import { isSignedOutLatched } from './notices'
@@ -103,6 +104,7 @@ export interface QueueItem {
   sendingAt?: number            // Date.now() when status became 'sending' — the lease start; absent on rows written before leases
   sendToken?: string            // random per claim (claimSending); only the holder's completeSend applies. Absent on rows written by older tabs
   savedAt: number               // Date.now() at enqueue
+  blockedAt?: number            // when an account gate last refused this row (#724): the 14-day rule counts from here, not savedAt
   label: string                 // human summary for the pending/failed list
   note?: string                 // status 'noted' only: what the hub tells the user
 }
@@ -180,9 +182,15 @@ export function nextLeaseExpiry(
   return next
 }
 
+/**
+ * The 14-day rule: a waiting row that has been tried reads as failed once STALE_MS has gone by since it was saved. Time blocked
+ * by the account does not count: the clock restarts from the last refusal by an account gate (`blockedAt`). A `blockedAt` ahead
+ * of the clock is ignored, or a device clock set back would keep the row for good.
+ */
 function applyStale(item: QueueItem): QueueItem {
-  if (isWaiting(item) && item.attempts > 0 &&
-      Date.now() - item.savedAt > STALE_MS) {
+  const now = Date.now()
+  const since = item.blockedAt !== undefined && item.blockedAt <= now ? item.blockedAt : item.savedAt
+  if (isWaiting(item) && item.attempts > 0 && now - since > STALE_MS) {
     return { ...item, status: 'failed', lastError: item.lastError ?? 'Too old to send — please re-file.' }
   }
   return item
@@ -435,7 +443,8 @@ export async function completeSend(
           store.put({ ...cur, status: 'noted', note: outcome.note, lastError: undefined, pendingPhotos: [], sendingAt: undefined, sendToken: undefined })
           break
         case 'bump':
-          store.put({ ...cur, attempts: cur.attempts + 1, status: 'pending', lastError: outcome.error, lastAttemptAt: outcome.at, retryAfterMs: outcome.retryAfterMs, sendingAt: undefined, sendToken: undefined })
+          store.put({ ...cur, attempts: cur.attempts + 1, status: 'pending', lastError: outcome.error, lastAttemptAt: outcome.at, retryAfterMs: outcome.retryAfterMs, sendingAt: undefined, sendToken: undefined,
+            ...(isAccountBlockQueueText(outcome.error) && { blockedAt: outcome.at }) })
           break
         case 'fail':
           store.put({ ...cur, status: 'failed', lastError: outcome.error, sendingAt: undefined, sendToken: undefined })

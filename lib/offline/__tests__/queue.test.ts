@@ -186,6 +186,25 @@ describe('queue', () => {
     expect((await idbGetAll('queue')).length).toBe(1) // surfaced, not deleted
   })
 
+  // #724: time blocked by the account does not count toward the 14 days, or a report held for a fortnight by the gate is
+  // thrown to 'failed' the day the office turns the login back on. Only a real block restarts the clock.
+  it.each([
+    ['an account block', 'This login is not active. Ask the office to turn it on. This report is still saved on this phone.', 'pending'],
+    ['the account-unread answer', 'Could not check your account just now.', 'failed'],
+    ['an ordinary refusal', 'Network — will retry.', 'failed'],
+  ])('an old report last bumped yesterday by %s reads %s -> %s', async (_name, error, status) => {
+    const day = 24 * 60 * 60 * 1000
+    await idbPut('queue', { ...baseItem({ id: 'a' }), v: 1, status: 'pending', attempts: 0, savedAt: Date.now() - STALE_MS - day })
+    const first = await claimSending('a', Date.now())
+    expect(await completeSend('a', (first as { token: string }).token, () => false, { kind: 'bump', error, at: Date.now() - day })).toBe('applied')
+    expect((await listQueue())[0].status).toBe(status)
+    if (status !== 'pending') return
+    // A later ordinary bump keeps the restarted clock.
+    const again = await claimSending('a', Date.now())
+    expect(await completeSend('a', (again as { token: string }).token, () => false, { kind: 'bump', error: 'Network — will retry.', at: Date.now() })).toBe('applied')
+    expect((await listQueue())[0].status).toBe('pending')
+  })
+
   it('subscribeQueueChange fires on mutation', async () => {
     const cb = vi.fn()
     const off = subscribeQueueChange(cb)

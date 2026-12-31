@@ -528,8 +528,8 @@ function InterviewForm({
   /** The rev the typed text started from; null = whatever is stored when saving. */
   const [base, setBase] = useState<number | null>(null)
   const [message, setMessage] = useState<string | null>(null)
-  /** Saves not confirmed, refused or answer lost: the first rev one was sent at, and each text that may have landed. */
-  const [doubt, setDoubt] = useState<{ rev: number; sent: Draft[] } | null>(null)
+  /** Saves not confirmed, refused or answer lost: the first rev one was sent at, and each save that may have landed. */
+  const [doubt, setDoubt] = useState<{ rev: number; sent: { rev: number; draft: Draft }[] } | null>(null)
 
   const unsaved = typed !== null && typed !== stored?.draft
   // until the re-read carries the set just saved, show what was saved
@@ -540,9 +540,9 @@ function InterviewForm({
   }, [unsaved, visit.id, onDraft])
 
   // Stored notes newer than an unconfirmed save are either that save, landed, or someone else's: theirs are replaced only
-  // by HR's choice.
+  // by HR's choice. A landed save is stored at exactly the rev it was sent at plus one.
   const newer = doubt && saved && saved.rev > doubt.rev ? saved : null
-  const landed = newer !== null && !!doubt?.sent.some((sent) => isStored(newer, sent))
+  const landed = newer !== null && !!doubt?.sent.some((s) => newer.rev === s.rev + 1 && isStored(newer, s.draft))
   const theirs = unsaved && !landed ? newer : null
 
   const change = (patch: Partial<Draft>) => {
@@ -584,7 +584,7 @@ function InterviewForm({
       if (refused || answer.uncertain) {
         // keep the rev that was sent: only a re-read holding what was sent moves it on
         setBase(rev)
-        setDoubt((d) => ({ rev: d?.rev ?? rev, sent: [...(d?.sent ?? []), ...(refused ? [] : [draft])] }))
+        setDoubt((d) => ({ rev: d?.rev ?? rev, sent: [...(d?.sent ?? []), ...(refused ? [] : [{ rev, draft }])] }))
       }
       // after an unconfirmed save, "changed" may only mean that it landed: do not blame someone else
       setMessage(refused && doubt ? 'Not saved yet.' : answer.text)

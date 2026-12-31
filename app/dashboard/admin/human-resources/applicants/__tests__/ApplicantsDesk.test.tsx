@@ -322,6 +322,31 @@ describe('interview notes being typed', () => {
     expect(lastSent()).toMatchObject({ rev: 2 })
   })
 
+  // would catch: a re-read matching an older lost save, so a plain Save overwrites what another device stored since
+  it('takes only the rev it sent plus one as its own save', async () => {
+    const recommend = (value: string) =>
+      fireEvent.change(screen.getByRole('combobox', { name: /^Recommendation/ }), { target: { value } })
+    actions.saveApplicantInterview.mockRejectedValue(new Error('lost'))
+    mount()
+    await click('Open number 007')
+    recommend('pass')
+    reread(notes({ impression: null, recommendation: 'pass' }))
+    await click('Save notes')
+    recommend('fail')
+    // this one landed as rev 2, and another device saved Pass again as rev 3 before the re-read
+    reread(notes({ impression: null, recommendation: 'pass', rev: 3 }))
+    await click('Save notes')
+    expect(lastSent()).toMatchObject({ rev: 1, recommendation: 'fail' })
+
+    expect(replaceButton()).not.toBeNull()
+    expect(screen.queryByRole('button', { name: 'Save notes' })).toBeNull()
+    fireEvent.submit(impression().closest('form')!)
+    await wait()
+    expect(actions.saveApplicantInterview).toHaveBeenCalledTimes(2)
+    await click('Replace saved notes with mine')
+    expect(lastSent()).toMatchObject({ rev: 3, recommendation: 'fail' })
+  })
+
   // would catch: HR's own save, lost on the way back, then reported as somebody else's or refused for ever
   it('saves on top of its own lost save, with what was typed since', async () => {
     actions.saveApplicantInterview.mockRejectedValue(new Error('lost'))

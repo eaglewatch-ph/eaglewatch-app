@@ -332,17 +332,15 @@ export default async function PlanetSportsManpowerPage() {
               <p className="text-center text-gray-400 py-10">No Planet Sports branches yet.</p>
             )}
 
-            {/* MoveToGroupButton, DutyDsCell and TempOutSection are all native
-                input/button controls with no createPortal on this page, so a disabled
-                fieldset reaches every one of them. GuardSlotCell's editor IS a portal,
-                which escapes the fieldset — it is gated by its canEdit prop. `contents`
-                keeps the layout untouched. The SA lists take it through CollapsibleSA's
-                `readOnly`, which wraps only the SA's body: a fieldset around the
-                lists would disable the SA headers too, leaving "Expand all" as the
-                only way to open an SA. DutyHoursDisplay/DutyHoursBadge's
-                ResolveDriftPopover uses createPortal(document.body) and escapes the
-                fieldset — it is gated separately via the explicit canEditMasterLists
-                prop. */}
+            {/* A disabled fieldset reaches the controls in place, never a portalled pop-up:
+                for the GuardSlotCell and DutyDsCell/DutyNsCell editors it reaches the
+                trigger only, and an open editor is gated by its canEdit prop.
+                MoveToGroupButton is portalled too and is rendered only with canEditGroups.
+                `contents` keeps the layout untouched. The SA lists take the gate through
+                CollapsibleSA's `readOnly`, which wraps only the SA's body: a fieldset
+                around the lists would disable the SA headers too, leaving "Expand all" as
+                the only way to open an SA. DutyHoursDisplay/DutyHoursBadge's
+                ResolveDriftPopover is gated by the explicit canEditMasterLists prop. */}
 
             {/* ── MOBILE CARD VIEW ── */}
             <div className="md:hidden space-y-4">
@@ -627,7 +625,7 @@ export default async function PlanetSportsManpowerPage() {
                                       </td>
                                       {dsHasPost ? (
                                         <>
-                                          <DutyDsCell detachmentId={b.id} shift="ds" start={b.duty_ds_start} end={b.duty_ds_end} derivedLabel={win.ds.rangeLabel} />
+                                          <DutyDsCell detachmentId={b.id} shift="ds" start={b.duty_ds_start} end={b.duty_ds_end} derivedLabel={win.ds.rangeLabel} canEdit={canEditMasterLists} />
                                           <DutyHoursDisplay hours={win.ds.hours} idofRates={win.ds.idofRates} source={win.ds.source}
                                             canMatchIdof={canMatchIdof} canEditWindow={canEditWin} canEditMasterLists={canEditMasterLists}
                                             resolve={{ detachmentId: b.id, detachmentName: b.name, shift: 'ds', windowStart: b.duty_ds_start, windowHours: win.ds.hours, idofHours: win.ds.idofHours ?? 0, idofRates: win.ds.idofRates, idofRows: dsRows }} />

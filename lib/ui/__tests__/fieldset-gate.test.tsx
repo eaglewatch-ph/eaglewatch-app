@@ -138,6 +138,7 @@ describe('write popovers opened by a clickable cell', () => {
 
   it('GuardSlotCell: does not open its editor inside a disabled fieldset', () => {
     render(<UndoRedoProvider><Locked>{slot}</Locked></UndoRedoProvider>)
+    expect(screen.getByRole('button', { name: /Slot 1.*Juan/ })).toBeDisabled()
     fireEvent.click(screen.getByText('Juan'))
     expect(screen.queryByRole('button', { name: /save/i })).toBeNull()
   })
@@ -152,22 +153,23 @@ describe('write popovers opened by a clickable cell', () => {
 
   const duty = (
     <table><tbody><tr>
-      <DutyDsCell detachmentId="d1" shift="ds" start="06:00" end="18:00" derivedLabel="—" />
+      <DutyDsCell detachmentId="d1" shift="ds" start="06:00" end="18:00" derivedLabel="—" canEdit />
     </tr></tbody></table>
   )
 
   it('DutyDsCell: does not open its editor inside a disabled fieldset', () => {
     render(<Locked>{duty}</Locked>)
+    expect(screen.getByRole('button', { name: /Day shift.*6AM - 6PM/ })).toBeDisabled()
     fireEvent.click(screen.getByText("6AM - 6PM"))
-    expect(screen.queryByText('Day Shift')).toBeNull()
+    expect(screen.queryByText('Day shift')).toBeNull()
   })
 
   it('DutyDsCell: editors still open it, and Escape closes it', () => {
     render(<Locked locked={false}>{duty}</Locked>)
     fireEvent.click(screen.getByText("6AM - 6PM"))
-    expect(screen.getByText('Day Shift')).toBeInTheDocument()
+    expect(screen.getByText('Day shift')).toBeInTheDocument()
     fireEvent.keyDown(document, { key: 'Escape' })
-    expect(screen.queryByText('Day Shift')).toBeNull()
+    expect(screen.queryByText('Day shift')).toBeNull()
   })
 })
 

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useTransition, useRef, useEffect, useMemo } from 'react'
+import { useState, useTransition, useRef, useEffect, useMemo, useId } from 'react'
 import { saveSlot, clearSlot, moveSlot } from './slot-actions'
 import { useUndoRedo } from './UndoRedoProvider'
 import { normalizePhone } from '@/lib/slot-linking/match-pure'
@@ -15,7 +15,9 @@ import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { toast } from 'sonner'
 import { UNSAVED_EDITS_TOAST_TEXT, noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
 import { guardNameLabel } from '@/lib/manpower/guard-name'
-import { TriangleAlert, XIcon } from 'lucide-react'
+import { ArrowLeft, Check, Link2, Phone, Search, TriangleAlert, XIcon } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 
@@ -47,6 +49,10 @@ interface Props {
 
 export const PHONES_FAILED_EDIT_NOTICE = 'Phone numbers could not be loaded — refresh to edit'
 
+// The box's button carries the content; in a table cell its ::after stretches it over the whole (also a tall or rowSpan) cell, so
+// the click target and the focus ring are the box itself. The ring is inset: the table's scroll edge cannot cut it.
+const CELL_BUTTON = 'block w-full cursor-[inherit] text-center outline-none after:absolute after:inset-0 focus-visible:after:ring-[3px] focus-visible:after:ring-inset focus-visible:after:ring-ring/50'
+
 export default function GuardSlotCell({
   detachmentId, slotNumber, guardName, guardPhone, employeeId, isReliever, guardOptions, rowSpan, mode = 'cell', phonesFailed = false,
   slotExists = false, mark = false, canEdit, canMoveToReliever,
@@ -63,8 +69,12 @@ export default function GuardSlotCell({
   const [selectedId, setSelectedId] = useState<string | null>(employeeId)
   const [clearPhone, setClearPhone] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
+  const fieldId = useId()
   // The element the open popover hangs off (the cell or the mark).
   const anchorRef = useRef<HTMLElement>(null)
+  // Neither editor has a Radix trigger, so the focus is given back to the box's button by hand.
+  const focusRef = useRef<HTMLElement | null>(null)
+  const outsideRef = useRef(false)
   const { recordOp } = useUndoRedo()
   const safeRefresh = useSafeRefresh()
 
@@ -120,6 +130,8 @@ export default function GuardSlotCell({
     setClearPhone(false)
     setManualMode(!employeeId && (!!guardName || !!guardPhone))
     anchorRef.current = trigger
+    focusRef.current = trigger.matches('button') ? trigger : trigger.querySelector('button')
+    outsideRef.current = false
     setOpened(true)
     setOpen(true)
   }
@@ -262,33 +274,35 @@ export default function GuardSlotCell({
   const editLocked = phonesFailed && hasValue
   const isLinked = !!employeeId
   const isUnlinked = hasValue && !isLinked
-  const bgCls = isUnlinked
-    ? 'bg-amber-100 hover:bg-amber-200'
-    : hasValue
-      ? (isReliever ? 'bg-cyan-100 hover:bg-cyan-200' : 'bg-emerald-100 hover:bg-emerald-200')
-      : (isReliever ? 'bg-cyan-50/30 hover:bg-cyan-50' : 'bg-white hover:bg-slate-100')
+  // Colour = meaning: typed name = warning, linked (or an unreadable slot) = success, the reliever's = info, empty = plain.
+  const toneCls = isUnlinked
+    ? 'bg-warning-bg text-warning-fg'
+    : !hasValue ? 'bg-card text-foreground'
+      : isReliever ? 'bg-info-bg text-info-fg' : 'bg-success-bg text-success-fg'
+  const hoverCls = hasValue ? 'hover:brightness-95' : 'hover:bg-muted'
 
+  const heading = mark ? 'Saved as reliever here' : `Slot ${slotNumber}${isReliever ? ' — Group reliever' : ''}`
+
+  // Spans only: a button takes phrasing content. The hidden words give the button its name (slot, then guard or "empty").
   const innerContent = (
     <>
+      <span className="sr-only">{heading}: </span>
       {hasValue ? (
         <>
-          <div className="flex items-center justify-center gap-1">
-            <span className="font-semibold text-gray-900 text-sm leading-tight">{nameText}</span>
-            {isLinked && (
-              <svg className="w-3 h-3 text-blue-500 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
-              </svg>
-            )}
-          </div>
-          {guardPhone && <div className="text-xs text-gray-600 mt-0.5 font-mono">{guardPhone}</div>}
+          <span className="flex items-center justify-center gap-1">
+            <span className="min-w-0 break-words text-sm font-semibold leading-tight">{nameText}</span>
+            {isLinked && <Link2 className="size-3 shrink-0" aria-hidden="true" />}
+          </span>
+          {guardPhone && <span className="mt-0.5 block font-mono text-xs">{guardPhone}</span>}
         </>
       ) : (
-        <span className="text-gray-400 text-lg">+</span>
+        <>
+          <span aria-hidden="true" className="block text-lg text-muted-foreground">+</span>
+          <span className="sr-only">empty</span>
+        </>
       )}
     </>
   )
-
-  const heading = mark ? 'Saved as reliever here' : `Slot ${slotNumber}${isReliever ? ' — Group Reliever' : ''}`
 
   // The sheet and the popover share the scrolling fields and the Save / Clear footer, which stays in view.
   const fields = opened && (
@@ -297,30 +311,28 @@ export default function GuardSlotCell({
         <div className="p-2">
           {/* Search */}
           <div className="relative mb-2">
-            <svg className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-4.35-4.35M17 11A6 6 0 1 1 5 11a6 6 0 0 1 12 0z" />
-            </svg>
-            <input
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+            <Input
               ref={searchRef}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search guards…"
-              className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg pl-8 pr-3 py-1.5 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-400')}
+              className={cn(TAP_MD, 'pl-8')}
             />
           </div>
 
           {/* Guard list */}
-          <div className="max-h-40 overflow-y-auto rounded-lg border border-gray-100 divide-y divide-gray-50">
+          <div className="max-h-40 divide-y overflow-y-auto rounded-lg border">
             {filtered.length > 0 ? filtered.map((g) => (
               <button
                 key={g.id}
                 type="button"
                 onClick={() => selectEmployee(g)}
-                className={cn(TAP_MD, `w-full text-left px-3 py-2 hover:bg-blue-50 transition-colors ${selectedId === g.id ? 'bg-blue-100' : ''}`)}
+                className={cn(TAP_MD, 'w-full px-3 py-2 text-left outline-none transition-colors hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50', selectedId === g.id && 'bg-info-bg')}
               >
-                <div className="text-sm font-semibold text-gray-900">{g.full_name}</div>
+                <div className="break-words text-sm font-semibold text-foreground">{g.full_name}</div>
                 {(g.guard_code || g.detachment_name) && (
-                  <div className="text-xs text-gray-400">
+                  <div className="text-xs text-muted-foreground">
                     {g.guard_code && <span className="font-mono">#{g.guard_code}</span>}
                     {g.guard_code && g.detachment_name && <span className="mx-1">·</span>}
                     {g.detachment_name}
@@ -328,85 +340,77 @@ export default function GuardSlotCell({
                 )}
               </button>
             )) : (
-              <p className="px-3 py-3 text-xs text-gray-400 text-center">No guards found</p>
+              <p className="px-3 py-3 text-center text-xs text-muted-foreground">No guards found</p>
             )}
           </div>
 
           {selectedId && (
-            <div className="mt-2 px-2 py-1.5 bg-blue-50 border border-blue-200 rounded-lg flex items-center gap-1.5">
-              <svg className="w-3.5 h-3.5 text-blue-500 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-              </svg>
-              <span className="text-xs font-medium text-blue-700 truncate">{name}</span>
+            <div className="mt-2 flex items-center gap-1.5 rounded-lg border bg-info-bg px-2 py-1.5 text-info-fg">
+              <Check className="size-3.5 shrink-0" aria-hidden="true" />
+              <span className="min-w-0 break-words text-xs font-medium">{name}</span>
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={() => setManualMode(true)}
-            className={cn(TAP_MD, 'mt-2 w-full text-xs text-gray-500 hover:text-gray-700 text-center py-1 hover:bg-gray-50 rounded-lg transition-colors')}
-          >
+          <Button type="button" variant="ghost" size="sm" onClick={() => setManualMode(true)}
+            className={cn(TAP_MD, 'mt-2 h-auto w-full whitespace-normal py-1 text-xs text-muted-foreground')}>
             Manual entry (guard not in system)
-          </button>
+          </Button>
         </div>
       ) : (
         <div className="p-3">
-          <label className="block text-xs text-gray-500 mb-1 font-medium">Name</label>
-          <input
+          <label htmlFor={`${fieldId}-name`} className="mb-1 block text-xs font-medium text-muted-foreground">Name</label>
+          <Input
+            id={`${fieldId}-name`}
             value={name}
             onChange={(e) => { setName(e.target.value); setSelectedId(null) }}
-            className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-2.5 py-1.5 text-base md:text-sm mb-2 focus:outline-none focus:ring-2 focus:ring-blue-400')}
+            className={cn(TAP_MD, 'mb-2')}
           />
-          <label className="block text-xs text-gray-500 mb-1 font-medium">Phone</label>
-          <input
+          <label htmlFor={`${fieldId}-phone`} className="mb-1 block text-xs font-medium text-muted-foreground">Phone</label>
+          <Input
+            id={`${fieldId}-phone`}
             value={phone}
             onChange={(e) => { setPhone(e.target.value); setClearPhone(false) }}
             placeholder={phonesFailed ? 'Phone unavailable — leave blank to keep' : undefined}
-            className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-2.5 py-1.5 text-base md:text-sm mb-2 focus:outline-none focus:ring-2 focus:ring-blue-400')}
+            className={cn(TAP_MD, 'mb-2')}
           />
           {phonesFailed && (
-            <label className="flex items-center gap-1.5 text-[11px] text-gray-600 mb-2">
-              <input type="checkbox" className={cn(TAP_MD, 'size-4 align-middle')} checked={clearPhone} onChange={(e) => { setClearPhone(e.target.checked); if (e.target.checked) setPhone('') }} />
+            <label className="mb-2 flex items-center gap-1.5 text-xs text-muted-foreground">
+              <input type="checkbox" className={cn(TAP_MD, 'size-4 align-middle accent-primary')} checked={clearPhone} onChange={(e) => { setClearPhone(e.target.checked); if (e.target.checked) setPhone('') }} />
               Clear phone
             </label>
           )}
           {phoneOwner && phoneOwner.id !== selectedId && (
-            <div className="text-[11px] text-blue-800 bg-blue-50 border border-blue-200 rounded-lg px-2 py-1.5 mb-2">
-              📞 This number belongs to <span className="font-semibold">{phoneOwner.full_name}</span>
+            <div className="mb-2 rounded-lg border bg-info-bg px-2 py-1.5 text-xs text-info-fg">
+              <Phone className="mr-1 inline size-3 align-[-1px]" aria-hidden="true" />
+              This number belongs to <span className="font-semibold">{phoneOwner.full_name}</span>
               {phoneOwner.guard_code && <span className="font-mono"> #{phoneOwner.guard_code}</span>}
               {phoneOwners.length > 1 && <span> (+{phoneOwners.length - 1} more with this number)</span>}
               {' — '}
-              <button
-                type="button"
-                onClick={() => selectEmployee(phoneOwner)}
-                className={cn(TAP_MD, 'text-blue-600 underline font-medium hover:text-blue-800')}
-              >
+              <Button type="button" variant="link" onClick={() => selectEmployee(phoneOwner)}
+                className={cn(TAP_MD, 'h-auto p-0 text-xs text-link underline')}>
                 link this guard
-              </button>
+              </Button>
             </div>
           )}
-          <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5 mb-2">
+          <p className="mb-2 rounded-lg border border-warning-border bg-warning-surface px-2 py-1.5 text-xs text-warning-fg">
             Typed names don&apos;t appear on rosters or exam pages — pick from the list if the guard has a record.
           </p>
-          <button
-            type="button"
-            onClick={() => { setManualMode(false); setSearch('') }}
-            className={cn(TAP_MD, 'w-full text-xs text-blue-600 hover:text-blue-800 text-center py-1 hover:bg-blue-50 rounded-lg transition-colors mb-1')}
-          >
-            ← Back to guard list
-          </button>
+          <Button type="button" variant="ghost" size="sm" onClick={() => { setManualMode(false); setSearch('') }}
+            className={cn(TAP_MD, 'mb-1 w-full text-xs text-link')}>
+            <ArrowLeft aria-hidden="true" /> Back to guard list
+          </Button>
         </div>
       )}
 
       {/* Move to slot (only for a slot that holds a guard) */}
       {!isEmptySlot && (
-        <div className="px-3 pb-2 flex items-center gap-2 flex-wrap">
-          <span className="text-xs text-gray-400">Move to:</span>
+        <div className="flex flex-wrap items-center gap-2 px-3 pb-2">
+          <span className="text-xs text-muted-foreground">Move to:</span>
           {[1, 2, 3, 4, ...(canMoveToReliever ? [5] : [])].filter((n) => n !== slotNumber).map((n) => (
-            <button key={n} type="button" disabled={isPending} onClick={() => doMove(n)}
-              className={cn(TAP_ICON_MD, 'text-xs px-2 py-0.5 bg-gray-100 hover:bg-blue-100 rounded-md transition-colors disabled:opacity-40')}>
+            <Button key={n} type="button" variant="outline" size="xs" disabled={isPending} onClick={() => doMove(n)}
+              className={TAP_ICON_MD}>
               {n === 5 ? 'Reliever' : n}
-            </button>
+            </Button>
           ))}
         </div>
       )}
@@ -415,14 +419,12 @@ export default function GuardSlotCell({
 
   const actions = opened && (
     <div className="flex gap-2 border-t p-3">
-      <button type="button" disabled={isPending} onClick={save}
-        className={cn(TAP_MD, 'flex-1 text-xs bg-blue-600 text-white rounded-lg px-2 py-1.5 hover:bg-blue-700 disabled:opacity-50 font-medium transition-colors')}>
+      <Button type="button" size="sm" disabled={isPending} onClick={save} className={cn(TAP_MD, 'flex-1')}>
         {isPending ? 'Saving…' : 'Save'}
-      </button>
-      <button type="button" disabled={isPending} onClick={clear}
-        className={cn(TAP_MD, 'text-xs bg-red-50 text-red-600 rounded-lg px-3 py-1.5 hover:bg-red-100 transition-colors')}>
+      </Button>
+      <Button type="button" variant="outline" size="sm" disabled={isPending} onClick={clear} className={cn(TAP_MD, 'text-danger-fg')}>
         Clear
-      </button>
+      </Button>
     </div>
   )
 
@@ -434,10 +436,28 @@ export default function GuardSlotCell({
     target.focus()
   }
 
+  // A real button, so the box opens from the keyboard and sits under the page's <fieldset disabled> gate. Its click bubbles to
+  // the box's onClick; the editor is its sibling, never inside it. A view-only viewer gets plain text instead: text inside a
+  // button cannot be selected, and the phone number is there to be copied.
+  const boxTitle = editLocked ? PHONES_FAILED_EDIT_NOTICE : isUnlinked ? 'Typed name — not linked to an employee record' : undefined
+  const box = (className: string) => canEdit ? (
+    <button type="button" aria-haspopup="dialog" className={cn(TAP_MD, className)} title={boxTitle} aria-disabled={editLocked || undefined}>
+      {innerContent}
+    </button>
+  ) : (
+    <span className={cn(TAP_MD, className)} title={boxTitle}>{innerContent}</span>
+  )
+
+  // After a click elsewhere the focus stays where that click put it.
+  function returnFocus(e: Event) {
+    e.preventDefault()
+    if (!outsideRef.current) focusRef.current?.focus({ preventScroll: true })
+  }
+
   // The popover is mounted only while open, the phone sheet only once the cell has been opened.
   const editor = !opened ? null : mode === 'tile' ? (
     <Sheet open={open && canEdit} onOpenChange={setOpen}>
-      <SheetContent side="bottom" aria-describedby={undefined} onOpenAutoFocus={focusEditor}
+      <SheetContent side="bottom" aria-describedby={undefined} onOpenAutoFocus={focusEditor} onCloseAutoFocus={returnFocus}
         className="max-h-[90dvh] gap-0 overflow-y-auto rounded-t-2xl text-left">
         <SheetHeader className="min-h-19 justify-center border-b pr-20">
           <SheetTitle>{heading}</SheetTitle>
@@ -454,14 +474,15 @@ export default function GuardSlotCell({
         aria-label={heading} onOpenAutoFocus={focusEditor}
         // As before: only Escape, Close or an outside click closes it, so tabbing away never drops typed input.
         onFocusOutside={(e) => e.preventDefault()}
+        onPointerDownOutside={() => { outsideRef.current = true }}
+        onCloseAutoFocus={returnFocus}
         className="flex max-h-(--radix-popover-content-available-height) flex-col overflow-y-auto rounded-xl p-0 text-left"
       >
-        <div style={{ backgroundColor: '#0F172A' }} className="flex items-center justify-between gap-2 py-1 pl-3 pr-1">
-          <span className="text-xs font-bold text-white uppercase tracking-widest">{heading}</span>
-          <button type="button" aria-label="Close" onClick={() => setOpen(false)}
-            className={cn(TAP_ICON_MD, 'inline-flex items-center justify-center rounded-md p-1.5 text-white hover:bg-white/10')}>
-            <XIcon className="size-4" aria-hidden="true" />
-          </button>
+        <div className="flex items-center justify-between gap-2 border-b py-1 pl-3 pr-1">
+          <span className="min-w-0 break-words text-sm font-semibold text-foreground">{heading}</span>
+          <Button type="button" variant="ghost" size="icon-sm" aria-label="Close" onClick={() => setOpen(false)} className={TAP_ICON_MD}>
+            <XIcon aria-hidden="true" />
+          </Button>
         </div>
         {fields}
         {actions}
@@ -479,7 +500,7 @@ export default function GuardSlotCell({
     )
     if (!canEdit) return <span className={look}>{label}</span>
     return (
-      <button type="button" className={cn(TAP_MD, look, editLocked && 'cursor-not-allowed opacity-80')}
+      <button type="button" className={cn(TAP_MD, look, 'outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50', editLocked && 'cursor-not-allowed opacity-80')}
         onClick={openPopover} title={editLocked ? PHONES_FAILED_EDIT_NOTICE : undefined} aria-disabled={editLocked || undefined}>
         {label}
         {editor}
@@ -490,18 +511,11 @@ export default function GuardSlotCell({
   if (mode === 'tile') {
     return (
       <div
-        className={`relative rounded-lg border ${
-          isUnlinked
-            ? 'bg-amber-100 border-amber-300'
-            : hasValue
-              ? (isReliever ? 'bg-cyan-100 border-cyan-300' : 'bg-emerald-100 border-emerald-300')
-              : (isReliever ? 'bg-cyan-50/50 border-cyan-200' : 'bg-gray-50 border-gray-200')
-        } ${editLocked ? 'cursor-not-allowed opacity-80' : 'cursor-pointer'} flex flex-col items-center justify-center min-h-[56px] px-2 py-2 text-center transition-colors active:opacity-70`}
+        className={cn('relative flex min-h-[56px] flex-col rounded-lg border text-center transition-colors active:opacity-70', toneCls,
+          editLocked ? 'cursor-not-allowed opacity-80' : 'cursor-pointer')}
         onClick={openPopover}
-        title={editLocked ? PHONES_FAILED_EDIT_NOTICE : isUnlinked ? 'Typed name — not linked to an employee record' : undefined}
-        aria-disabled={editLocked || undefined}
       >
-        {innerContent}
+        {box('flex w-full flex-1 cursor-[inherit] flex-col items-center justify-center rounded-lg px-2 py-2 outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50')}
         {editor}
       </div>
     )
@@ -518,13 +532,12 @@ export default function GuardSlotCell({
     // shipped FALSE twice (#1004, #1009). If a fourth call site ever renders
     // `mode="cell"` below `md`, it is 44px on the day that lands.
     <td
-      className={cn(TAP_CELL_MD, `px-3 py-2 text-center border border-gray-300 relative ${bgCls} ${editLocked ? 'cursor-not-allowed opacity-80' : 'cursor-pointer'} transition-colors`)}
+      className={cn(TAP_CELL_MD, 'relative border px-3 py-2 text-center transition-colors', toneCls, hoverCls,
+        editLocked ? 'cursor-not-allowed opacity-80' : 'cursor-pointer')}
       onClick={openPopover}
       rowSpan={rowSpan}
-      title={editLocked ? PHONES_FAILED_EDIT_NOTICE : isUnlinked ? 'Typed name — not linked to an employee record' : undefined}
-        aria-disabled={editLocked || undefined}
     >
-      {innerContent}
+      {box(canEdit ? CELL_BUTTON : 'block w-full')}
       {editor}
     </td>
   )

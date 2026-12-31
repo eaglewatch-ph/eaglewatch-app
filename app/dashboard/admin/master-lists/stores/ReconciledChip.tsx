@@ -6,6 +6,7 @@
 // mismatch on a client hydrate. Rendered on the dense Manpower rows (compact)
 // and reused by the detachment profile for the full label.
 
+import { StatusChip } from '@/components/ui/status-chip'
 import { formatPhtRelative } from '@/lib/datetime/pht'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 
@@ -32,7 +33,10 @@ export function reconciledLabels(
   }
 }
 
-/** Compact green "✓ {short}" chip; full datetime + who + relative in the tooltip. */
+// The chips sit beside the branch name, so they stay tight (px-1.5) to leave the column its width.
+const CHIP = 'gap-0.5 whitespace-nowrap px-1.5'
+
+/** Green "checked {short date}" chip; full datetime + who + relative in the tooltip. */
 export function ReconciledChip({ at, by }: { at: string | null | undefined; by?: string | null }) {
   const labels = reconciledLabels(at, by)
   if (!labels) return null
@@ -40,17 +44,13 @@ export function ReconciledChip({ at, by }: { at: string | null | undefined; by?:
     `Duty window ↔ IDOF last reconciled · ${labels.full} (${labels.relative})` +
     (labels.by ? ` · by ${labels.by}` : '')
   return (
-    <span
-      title={tip}
-      className="inline-flex items-center gap-0.5 text-[10px] font-medium text-emerald-600 whitespace-nowrap"
-    >
-      <span aria-hidden>✓</span>
-      <span className="text-gray-400">{labels.short}</span>
+    <span title={tip} className="inline-flex">
+      <StatusChip tone="success" className={CHIP}>{labels.short}</StatusChip>
     </span>
   )
 }
 
-/** Compact indigo "single post · DS/NS" chip for `status='single_post'`
+/** "Single post · DS/NS" chip for `status='single_post'`
  *  detachments — flags at a glance that the store carries only one shift, so an
  *  empty "—" in the other shift column reads as intentional, not missing data.
  *  `shift` is the shift that actually has a post (null if indeterminate). */
@@ -58,24 +58,20 @@ export function SinglePostBadge({ shift }: { shift: 'DS' | 'NS' | null }) {
   return (
     <span
       title={`Single-post detachment${shift ? ` · ${shift === 'DS' ? 'day shift only' : 'night shift only'}` : ''}`}
-      className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-indigo-700 whitespace-nowrap"
+      className="inline-flex"
     >
-      Single post{shift ? ` · ${shift}` : ''}
+      <StatusChip tone="neutral" className={CHIP}>Single post{shift ? ` · ${shift}` : ''}</StatusChip>
     </span>
   )
 }
 
-/** Compact green "✓ in sync" chip — duty windows currently match the signed
+/** Green "in sync" chip — duty windows currently match the signed
  *  IDOF (comparable + no drift) on a store that has NOT been explicitly
  *  reconciled. Rendered on the Manpower rows alongside ReconciledChip. */
 export function InSyncChip() {
   return (
-    <span
-      title="Duty windows match the signed IDOF"
-      className="inline-flex items-center gap-0.5 text-[10px] font-medium text-emerald-600 whitespace-nowrap"
-    >
-      <span aria-hidden>✓</span>
-      <span className="text-gray-400">in sync</span>
+    <span title="Duty windows match the signed IDOF" className="inline-flex">
+      <StatusChip tone="success" className={CHIP}>in sync</StatusChip>
     </span>
   )
 }

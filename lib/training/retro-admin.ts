@@ -177,13 +177,14 @@ export async function getRetroEnforcementImpact(now = new Date()): Promise<Retro
   return { mode, graceDays, scheduledHardAt, enforcedCount: enforcedCurriculumIds.size, ...aggregateRetroImpact(evals) }
 }
 
-export type RetroLockChange = { enforceCurriculumId: string } | { graceDays: number }
+export type RetroLockChange = { enforceCurriculumId: string } | { graceDays: number } | { switchToHard: true }
 
 /** How many guards hard mode locks once `change` is saved (`locked`), and how many of those are not locked under the
- *  saved settings (`newlyLocked`). One load, judged by the live gate's evaluator. THROWS when a read does not load. */
+ *  saved settings (`newlyLocked`; for a switch to hard that is all of them unless the saved mode is hard already).
+ *  One load, judged by the live gate's evaluator. THROWS when a read does not load. */
 export async function getRetroLockPreview(change: RetroLockChange, now = new Date()): Promise<{ locked: number; newlyLocked: number }> {
   const admin = createAdminClient() as any
-  const { retroGraceDays: savedGrace } = await getTrainingDashboardSettingsStrict(admin)
+  const { retroEnforcementMode: savedMode, retroGraceDays: savedGrace } = await getTrainingDashboardSettingsStrict(admin)
   const nextGrace = 'graceDays' in change ? change.graceDays : savedGrace
   const guards = await loadEnforcedGuardFacts(undefined, 'enforceCurriculumId' in change ? change.enforceCurriculumId : undefined)
   const nowMs = now.getTime()
@@ -193,9 +194,19 @@ export async function getRetroLockPreview(change: RetroLockChange, now = new Dat
       evaluateRetroGate({ mode: 'hard', employeeType: emp.employee_type, employeeStatus: emp.status ?? null, graceDays, enforced, now: nowMs }).locked
     if (!locks(nextGrace, facts)) continue
     locked++
-    if (!locks(savedGrace, facts.filter((f) => !f.notYetEnforced))) newlyLocked++
+    const lockedNow = 'switchToHard' in change ? savedMode === 'hard' : locks(savedGrace, facts.filter((f) => !f.notYetEnforced))
+    if (!lockedNow) newlyLocked++
   }
   return { locked, newlyLocked }
+}
+
+/** What a switch to hard is judged on, by id: the curricula enforced now and every exemption. `training_switch_retro_hard`
+ *  refuses when another curriculum is enforced by then, or one of these exemptions is gone. THROWS when a read does not load. */
+export async function getRetroSwitchBasis(): Promise<{ curriculumIds: string[]; exemptionIds: string[] }> {
+  const admin = createAdminClient() as any
+  const curricula = await getRetroCurricula()
+  const exemptions = await fetchAllRows<{ id: string }>(() => admin.from('training_retro_exemptions').select('id'))
+  return { curriculumIds: curricula.filter((c) => c.retroEnforced).map((c) => c.id), exemptionIds: exemptions.map((x) => x.id) }
 }
 
 export interface RetroExemptionRow {

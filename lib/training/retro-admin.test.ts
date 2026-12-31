@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import {
   aggregateRetroImpact, getAssignmentTrainingWarnings, getRetroCurricula, getRetroEnforcementImpact,
-  getRetroExemptions, getRetroLockPreview, type RetroGuardEval,
+  getRetroExemptions, getRetroLockPreview, getRetroSwitchBasis, type RetroGuardEval,
 } from './retro-admin'
 import { countGatedIncomplete } from './gate-server'
 
@@ -101,6 +101,14 @@ describe('a read that does not load', () => {
     await expect(getRetroExemptions()).rejects.toThrow()
   })
 
+  // Read as empty, the switch to hard would be judged on no curriculum and no exemption.
+  it.each(['training_curricula', 'training_retro_exemptions'])('the switch basis throws when %s is lost', async (table) => {
+    for (const [, reply] of LOST) {
+      db.replies = { [table]: reply }
+      await expect(getRetroSwitchBasis()).rejects.toThrow()
+    }
+  })
+
   // The completion-gate card showed "0 in-process guards still incomplete" beside "Hard".
   it.each(LOST)('the completion-gate counts throw on %s, never come back zero', async (_name, reply) => {
     db.replies.rpc = reply
@@ -159,6 +167,24 @@ describe('getRetroLockPreview', () => {
   it('a curriculum already enforced locks nobody more', async () => {
     db.replies = { app_settings: HARD, training_enrollments: ok([row('g', 'c2', 60, { enforced: true })]) }
     await expect(getRetroLockPreview({ enforceCurriculumId: 'c2' }, NOW)).resolves.toEqual({ locked: 1, newlyLocked: 0 })
+  })
+
+  // Nobody is locked in Soft or Off, so the switch restricts every guard past grace: counted as locked already, the box says nobody.
+  it.each([['soft', 2], ['off', 2], ['hard', 0]])('a switch to hard from %s: %i of the locked guards are newly locked', async (mode, newlyLocked) => {
+    db.replies = {
+      app_settings: ok([{ key: 'training.retro_enforcement_mode', value: mode }, { key: 'training.retro_grace_days', value: '14' }]),
+      training_enrollments: ok([row('long', 'c1', 30), row('over', 'c1', 20), row('in-grace', 'c1', 3)]),
+    }
+    await expect(getRetroLockPreview({ switchToHard: true }, NOW)).resolves.toEqual({ locked: 2, newlyLocked })
+  })
+
+  // A curriculum named as counted while not enforced would let a tick made after the count through the database check.
+  it('the switch basis names only the enforced curricula, and every exemption', async () => {
+    db.replies = {
+      training_curricula: ok([{ id: 'c1', retro_enforced: true }, { id: 'c2', retro_enforced: false }]),
+      training_retro_exemptions: ok([{ id: 'x1' }, { id: 'x2' }]),
+    }
+    await expect(getRetroSwitchBasis()).resolves.toEqual({ curriculumIds: ['c1'], exemptionIds: ['x1', 'x2'] })
   })
 
   // The box before shortening the grace period counted every locked guard as a new restriction.

@@ -403,3 +403,4 @@ full record.
 - 2026-12-31 · #693 · Supervisors: position history and one-person saves (database part) · risk high · rounds 5 · arbiter 5 (opus 1) · substitute 1 · merged · Codex 7d: 667 runs (264 high)
 - 2026-12-31 · #730 · Manpower page: standard look, pinned branch names, and Add branch opens Add Detachment (EWDS H20) · risk medium · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 673 runs (266 high)
 - 2026-12-31 · #730 · Manpower page: standard look, pinned branch names, and Add branch opens Add Detachment (EWDS H20) · risk medium · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · merged · Codex 7d: 677 runs (267 high)
+- 2026-12-31 · #722 · Offline reports stay queued, with the reason, when the account is blocked (#716) · risk high · rounds 1 · arbiter 1 · merged — prod smoke pending · Codex 7d: 679 runs (267 high)

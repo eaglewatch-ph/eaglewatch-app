@@ -15,12 +15,14 @@
 --              for an out-of-scope caller is the one identical 42501 'Not allowed', whatever the guard's streak state.
 --   CHANGE     (20270330100000) a reason that still waits cannot be corrected, or changing it loses the old one; someone who may not file there, or a decided day, gets rewritten; an
 --              approver approves words they never read (an old version), or approves the reason they wrote themself.
+--   ASKED      (20270402100000) the Yes / No after "No reliever available" being lost or stored as No, an answer landing on another reason, an already-open old page (no
+--              answer) being refused, or the new signatures coming back open to anon / beside the old ones.
 -- Users: 1 SA of A (primary on e1) · 2 SA of B · 3 supervisor-only of A · 4 admin linked to no employee · 5 admin (e5) · 6 admin whose login is an ALIAS of e1 (the SA's second login) ·
 --        7 view-only admin · 8 SA with an AMBIGUOUS login (alias of two employees) · 9 SA (primary e9, alias of e9b) · 10 admin, primary login of e9b · 11 inactive SA ·
 --        12 admin with an AMBIGUOUS login · 13 SA with an employee row but NO detachment assignment (no submit scope anywhere). The two-session race is a sql-arms spec.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(202);
+select plan(221);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27200000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('27200000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -108,7 +110,7 @@ select pg_temp.dut(n), pg_temp.e(100 + n), '2027-01-10', pg_temp.d(1), 'mcdonald
 set local session_replication_role = replica;
 insert into public.dtr_entries (guard_id, detachment_id, work_date, status)
 select pg_temp.e(g), pg_temp.d(1), ((now() at time zone 'Asia/Manila')::date - o), 'present'
-  from (values (60, 0, 5), (61, 0, 3), (62, 0, 6), (63, 3, 7), (65, 0, 4), (66, 0, 4), (67, 0, 4)) v(g, a, b), generate_series(v.a, v.b) o;
+  from (values (60, 0, 5), (61, 0, 3), (62, 0, 6), (63, 3, 7), (65, 0, 4), (66, 0, 4), (67, 0, 4), (69, 0, 4), (70, 0, 4)) v(g, a, b), generate_series(v.a, v.b) o;
 -- guard 68: a valid five-day streak at a detachment of a client the feature does not cover
 insert into public.dtr_entries (guard_id, detachment_id, work_date, status)
 select pg_temp.e(68), pg_temp.d(3), ((now() at time zone 'Asia/Manila')::date - o), 'present' from generate_series(0, 4) o;
@@ -441,6 +443,50 @@ select is(pg_temp.sta(38), 'for_approval:3', 'change: the day still waits for a 
 -- a hand-made versions array that does not start at 1 looks up NULL, which must not pass as a match
 select pg_temp.act(1);
 select is(pg_temp.sub(array[38], '[0:0]={2}'::int[], 'other', 'a change that must be refused'), 'P0409', 'change: a stale version in an array that does not start at 1 is P0409');
+
+-- ===== ASKED: "Did you ask for a reliever?" (days 22..25, advance guards 67, 69, 70) ================================================
+create function pg_temp.suba(p int[], v int[], preset text, asked boolean) returns text language plpgsql as $$
+begin perform * from public.seven_day_submit(pg_temp.ids(p), v, preset, 'a valid justification', asked); return 'ok'; exception when others then return sqlstate; end $$;
+create function pg_temp.asuba(g int, preset text, asked boolean) returns text language plpgsql as $$
+begin perform * from public.seven_day_advance_submit(pg_temp.e(g), (now() at time zone 'Asia/Manila')::date, preset, 'a valid advance reason', asked); return 'ok'; exception when others then return sqlstate; end $$;
+create function pg_temp.aresa(g int, v int, preset text, asked boolean) returns text language plpgsql as $$
+begin perform * from public.seven_day_advance_resubmit(pg_temp.req(g), v, preset, 'a valid advance reason', asked); return 'ok'; exception when others then return sqlstate; end $$;
+-- the answer on the current submission of a day / of a guard's request
+create function pg_temp.ans(n int) returns text language sql stable security definer as $$
+  select coalesce(s.reliever_asked::text, 'none') from public.seven_day_duties d join public.seven_day_submissions s on s.id = d.current_submission_id where d.id = pg_temp.dut(n) $$;
+create function pg_temp.aans(g int) returns text language sql stable security definer as $$
+  select coalesce(s.reliever_asked::text, 'none') from public.seven_day_advance_requests r join public.seven_day_submissions s on s.id = r.current_submission_id where r.id = pg_temp.req(g) $$;
+grant execute on function pg_temp.suba(int[], int[], text, boolean), pg_temp.asuba(int, text, boolean), pg_temp.aresa(int, int, text, boolean), pg_temp.ans(int), pg_temp.aans(int) to public;
+select pg_temp.act(1);
+select is(pg_temp.suba(array[22], array[1], 'no_reliever', true), 'ok', 'asked: submit takes a yes');
+select is(pg_temp.suba(array[23], array[1], 'no_reliever', false), 'ok', 'asked: submit takes a no');
+select is(pg_temp.sub(array[24], array[1], 'no_reliever'), 'ok', 'asked: a submit without the answer (an already-open old page) is taken');
+select is(pg_temp.ans(22) || ' ' || pg_temp.ans(23) || ' ' || pg_temp.ans(24), 'true false none', 'asked: each submission stores its own answer, none stays none');
+select is(pg_temp.suba(array[25], array[1], 'emergency', false), '22023', 'asked: submit refuses an answer with another reason');
+select is(pg_temp.sta(25), 'pending_sa:1', 'asked: the refused day is untouched');
+select is(pg_temp.asuba(67, 'emergency', true), '22023', 'asked: advance submit refuses an answer with another reason');
+select is(pg_temp.asuba(67, 'no_reliever', true), 'ok', 'asked: advance submit takes a yes');
+select is(pg_temp.asuba(69, 'no_reliever', false), 'ok', 'asked: advance submit takes a no');
+select is(pg_temp.asub(70, (now() at time zone 'Asia/Manila')::date, 'no_reliever'), 'ok', 'asked: an advance submit without the answer is taken');
+select is(pg_temp.aans(67) || ' ' || pg_temp.aans(69) || ' ' || pg_temp.aans(70), 'true false none', 'asked: each request stores its own answer');
+select pg_temp.act(5);
+select is(pg_temp.adec(67, 1, 'returned', 'sent back to be answered again') || pg_temp.adec(69, 1, 'returned', 'sent back to be answered again')
+  || pg_temp.adec(70, 1, 'returned', 'sent back to be answered again'), 'okokok', 'setup: the three requests are returned');
+select pg_temp.act(1);
+select is(pg_temp.aresa(67, 2, 'client_request', true), '22023', 'asked: resubmit refuses an answer with another reason');
+select is(pg_temp.aresa(67, 2, 'no_reliever', false), 'ok', 'asked: resubmit takes a no');
+select is(pg_temp.aresa(69, 2, 'no_reliever', true), 'ok', 'asked: resubmit takes a yes');
+select is(pg_temp.ares(70, 2, 'no_reliever'), 'ok', 'asked: a resubmit without the answer is taken');
+select is(pg_temp.aans(67) || ' ' || pg_temp.aans(69) || ' ' || pg_temp.aans(70), 'false true none', 'asked: the resubmission carries its own answer');
+reset role;
+-- one overload each (the old signatures are gone); anon may not run it, the session and service roles may
+select is((select string_agg(p.proname || ':' || p.pronargs || ':' || has_function_privilege('anon', p.oid, 'EXECUTE') || has_function_privilege('authenticated', p.oid, 'EXECUTE')
+    || has_function_privilege('service_role', p.oid, 'EXECUTE'), ',' order by p.proname)
+  from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('seven_day_submit', 'seven_day_advance_submit', 'seven_day_advance_resubmit')),
+  'seven_day_advance_resubmit:5:falsetruetrue,seven_day_advance_submit:5:falsetruetrue,seven_day_submit:5:falsetruetrue',
+  'asked: only the five-argument signatures exist, none open to anon');
+select is(pg_temp.st($$insert into public.seven_day_submissions (reason_preset, reason_text, submitted_by_login, reliever_asked)
+  values ('emergency', 'a valid justification', gen_random_uuid(), false)$$), '23514', 'asked: the table itself refuses an answer on another reason');
 
 select * from finish();
 rollback;

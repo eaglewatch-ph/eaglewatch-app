@@ -3,6 +3,8 @@ import { buildSoundoffPageData } from '../soundoff-page-data'
 
 // No guard PII is needed here, and the real helper would build a service-role client.
 vi.mock('@/lib/employees/pii-lookup', () => ({ loadEmployeePii: async () => new Map() }))
+const admin = vi.hoisted(() => ({ client: null as unknown }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => admin.client }))
 
 // The Day-off panel must put a store under the SAME SA the grid beside it does (D6: one canonical sa_key from SQL),
 // not under whichever 'Security Assistant' junction row happened to come last.
@@ -49,12 +51,14 @@ function fake(opts: { branches: Branch[]; junction: { detachment_id: string; emp
     })
     return proxy
   }
-  return {
+  const client = {
     from: (table: string) => chain(table),
     rpc: vi.fn(async (name: string) => name === 'load_store_groups'
       ? { data: { branches: opts.branches, names: [], relievers: [] }, error: null }
       : { data: [], error: null }),
   }
+  admin.client = client
+  return client
 }
 
 const run = (sb: unknown, extra: Record<string, unknown> = {}) => buildSoundoffPageData({

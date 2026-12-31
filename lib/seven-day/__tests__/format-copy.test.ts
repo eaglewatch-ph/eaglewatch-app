@@ -93,6 +93,20 @@ describe('formatSevenDayCopy', () => {
     expect(out[6]).toBe('Status: Returned: Add the reliever name')
   })
 
+  // Failure caught: one day's reason or reliever answer copied to management as that of every selected day.
+  it('names each day’s own reason when the selected days differ, and prints a shared one once', () => {
+    const filed = (n: number, over: Partial<SevenDaySubmission> = {}) => day(n, { status: 'for_approval', current_submission: { ...SUB, id: `sub-${n}`, reliever_asked: true, ...over } })
+    const reason = (days: SevenDayDay[]) => lines(formatSevenDayCopy(group(days), days.map((d) => d.id), ORIGIN))[5]
+    const bare = { reason_text: 'No reliever available' }
+    const words = 'No reliever available (asked for one) — Reliever called in sick, no one else free.'
+    expect(reason([filed(7, bare), filed(8, { reason_preset: 'client_request', reason_text: 'Client request', reliever_asked: null })])).toBe(
+      'Reason: day 7: No reliever available (asked for one); day 8: Client request',
+    )
+    expect(reason([filed(7, bare), filed(8, { ...bare, reliever_asked: false })])).toBe('Reason: day 7: No reliever available (asked for one); day 8: No reliever available (did not ask for one)')
+    expect(reason([filed(7), day(8), filed(9)])).toBe(`Reason: days 7, 9: ${words}; day 8: not yet given`)
+    expect(reason([filed(7), filed(8)])).toBe(`Reason: ${words}`)
+  })
+
   it('approved: names the approver and the PHT date and time', () => {
     const g = group([day(7, { status: 'approved', current_submission: SUB, current_decision: dec('approved', null) })])
     expect(lines(formatSevenDayCopy(g, ['day-7'], ORIGIN))[6]).toBe('Status: Approved by Santos, Ben Mar 8, 2027, 10:30 AM')

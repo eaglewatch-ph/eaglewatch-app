@@ -48,7 +48,7 @@ export async function exportSevenDayPayroll(clientKind: string, batchId: string,
       headers: PAYROLL_HEADERS,
       rows: rows.map((r) => [
         r.guard_name ?? '', r.guard_code ?? '', r.detachment_name ?? '', r.work_date, r.shift ?? '', r.day_number,
-        isReasonPreset(r.reason_preset) ? reasonWords(r.reason_preset, r.reason_text, ': ') : `${r.reason_preset}: ${r.reason_text}`,
+        isReasonPreset(r.reason_preset) ? reasonWords({ reason_preset: r.reason_preset, reason_text: r.reason_text }, ': ') : `${r.reason_preset}: ${r.reason_text}`,
         r.approved_by ?? '', formatPhtDateTime(new Date(r.approved_at), 'medium'),
       ]),
     }

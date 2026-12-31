@@ -220,28 +220,32 @@ export async function resolveAnchor(
   }
 }
 
-/** Anchor of rows[i] within the loaded list, by the same rule as resolveAnchor
- *  (SQL soundoff_work_date): an End anchors to the latest Start strictly before it
- *  unless an End lies strictly between the two. Decided by microsecond timestamps,
- *  never by position, so the order of tied rows does not matter. Rows must have
- *  parseable timestamps (the loader guarantees it). */
-export function anchorAt(rows: StartEndRow[], i: number): Anchor {
+/** The Start row that the End rows[i] closes, by SQL soundoff_work_date's rule: the latest Start strictly before it, unless an End
+ *  lies strictly between the two. Decided by microsecond timestamps, never by position, so the order of tied rows does not matter.
+ *  null = an orphan End, or rows[i] is not an End. Rows must have parseable timestamps (the loader guarantees it). */
+export function closedStartAt(rows: StartEndRow[], i: number): StartEndRow | null {
   const row = rows[i]
-  const own: Anchor = { workDate: phtDateOf(row.submitted_at), anchorDetachmentId: row.detachment_id }
   const t = parseMicros(row.submitted_at)
-  if (row.type !== 'end' || t === null) return own
+  if (row.type !== 'end' || t === null) return null
   let start: StartEndRow | null = null
   let startUs = -Infinity
   for (const r of rows) {
     const us = r.type === 'start' ? parseMicros(r.submitted_at) : null
     if (us !== null && us < t && us > startUs) { start = r; startUs = us }
   }
-  if (!start) return own
+  if (!start) return null
   const closed = rows.some((r) => {
     const us = r.type === 'end' ? parseMicros(r.submitted_at) : null
     return us !== null && us > startUs && us < t
   })
-  return closed ? own : { workDate: phtDateOf(start.submitted_at), anchorDetachmentId: start.detachment_id }
+  return closed ? null : start
+}
+
+/** Anchor of rows[i] within the loaded list, by the same rule as resolveAnchor: an End anchors to the Start it closes
+ *  (closedStartAt), anything else to itself. */
+export function anchorAt(rows: StartEndRow[], i: number): Anchor {
+  const row = closedStartAt(rows, i) ?? rows[i]
+  return { workDate: phtDateOf(row.submitted_at), anchorDetachmentId: row.detachment_id }
 }
 
 /** The target's anchor read from a JUDGED snapshot (the loader's rows) instead of a fresh resolveAnchor read: a judgment and the

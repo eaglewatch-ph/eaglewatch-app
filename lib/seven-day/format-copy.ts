@@ -6,7 +6,8 @@
 //   Detachment: <detachment of the first selected day>[ +N more]
 //   Straight duty: <streak_start> to <last selected day> (<n> days; 7th day: <date>, <shift or "shift unknown">)[ — start uncertain]
 //   SA: <SA name or —>
-//   Reason: <preset label> — <text>      (or "Reason: not yet given")
+//   Reason: <preset label> — <text>      (or "Reason: not yet given"). A "no reliever" label also says "(asked for one)" or "(did not ask for one)".
+//           Selected days whose words differ are each named: "day 7: <words>; days 8, 9: <words>".
 //   Status: <Pending SA | For approval | Returned: <note> | Approved by <name> <PHT datetime> | Rejected: <note> | Mixed: <k> approved[, <r> rejected][, <m> pending]>
 //   Link: <origin>/dashboard/reports/securityassistant/<client>/seven-day-duty?case=<id of first selected day>
 import { addDaysPHT, diffDaysPHT, formatShortDatePHT } from '@/lib/datetime/pht'
@@ -78,10 +79,13 @@ export function formatSevenDayCopy(group: SevenDayGroup, selectedDayIds: readonl
   const span = diffDaysPHT(group.streak_start, last.work_date) + 1
 
   const submitters = [...new Set(selected.map((d) => d.current_submission?.submitted_by_name).filter((n): n is string => !!n))]
-  const submission = selected.map((d) => d.current_submission).find((s) => s != null)
-  const reason = submission
-    ? reasonWords(submission.reason_preset, oneLine(submission.reason_text))
-    : 'not yet given'
+  // One Reason line for all selected days: days filed with different words are each named, never one day's reason for all.
+  const reasons = new Map<string, number[]>()
+  for (const { current_submission: s, day_number } of selected) {
+    const words = s ? reasonWords({ ...s, reason_text: oneLine(s.reason_text) }) : 'not yet given'
+    reasons.set(words, [...(reasons.get(words) ?? []), day_number])
+  }
+  const reason = reasons.size === 1 ? [...reasons.keys()][0] : [...reasons].map(([words, days]) => `${days.length === 1 ? 'day' : 'days'} ${days.join(', ')}: ${words}`).join('; ')
 
   const base = origin.replace(/\/+$/, '')
   return [

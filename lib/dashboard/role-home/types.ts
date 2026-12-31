@@ -12,15 +12,9 @@ export type RoleHomeRole = 'guard' | 'supervisor' | 'sa' | 'discipline_officer'
 // Grows per phase. Keys kebab-case, role-prefixed ('sup-' supervisor, 'gd-' guard, 'sa-' sa, 'do-').
 export type RoleHomeCardKey =
   | 'sup-sites-board'
-  | 'sup-coverage-health'
   | 'sup-out-guards'
-  | 'sup-pending-requests'
-  | 'sup-dar-detail'
   | 'sup-soundoff-compliance'
-  | 'sup-audits-sla'
-  | 'sup-fatigue'
   | 'sup-allowance'
-  | 'sup-expiring-docs'
   | 'sup-onboarding'
   | 'sup-day-offs'
   | 'sup-birthdays'
@@ -119,6 +113,8 @@ export type RoleHomeContext = {
   employeeId: string | null
   /** Set when a super-admin previews another subject ('view-as'). */
   previewEmployeeId?: string | null
+  /** Supervisors portal only: the page's search params, so a card's link keeps the header's pick. */
+  portalScope?: Record<string, string | undefined>
   /** Populated only on the SA home. */
   sa?: SaHomeScope
   /** Populated only on the DO home. */

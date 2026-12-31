@@ -16,6 +16,12 @@
 // client — only the computed date reaches the grid. `detachment_id` is deliberately not selected: the work-date rule
 // has no site term, so the other-site rows carry no site at all.
 //
+// The McDonald's / Planet Sports sound-off pages (soundoff-page-data.ts) use the in-window read alone
+// (loadSoundoffWindowRows, no lookback, for speed) under the same rule: guard ids from their RLS-scoped displayed
+// sound-offs only, and the outside rows only pair a Start with its End. The page says that a filing at another store
+// closes one here (guard name and shift date); no other site, time or id of those rows reaches it. A row its first read
+// did not return is read again by id with the viewer's own client, so a filing made at one of the page's own stores in
+// between is not called another store's; this read still selects no site.
 // A duty closed days late (#651) has its End past the window. loadLateClosingEnds finds it with a service-role read of the
 // same kind (same guards, all sites, same columns): its Ends only date and count. loadShownLateEnds then re-reads
 // those ids with the VIEWER's own client and keeps the detachments on screen; only its rows may be shown, never an anchor row.
@@ -40,6 +46,25 @@ export function anchorGuardIds(
   return [...new Set([...soundoffs, ...entries].map((r) => r.guard_id))]
 }
 
+/** Live sound-offs of `guardIds` at every detachment with submitted_at inside `window`, both ends inclusive.
+ *  Chunked by guard id and paged; throws on error. */
+export async function loadSoundoffWindowRows(
+  guardIds: string[],
+  window: { fromTs: string; toTs: string },
+): Promise<DmcAnchorRow[]> {
+  if (guardIds.length === 0) return []
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const supabase = createAdminClient() as any
+  return selectAllInChunks<DmcAnchorRow>([...new Set(guardIds)], (chunk) =>
+    supabase
+      .from('guard_soundoffs')
+      .select(ANCHOR_COLUMNS)
+      .in('guard_id', chunk)
+      .is('deleted_at', null)
+      .gte('submitted_at', window.fromTs)
+      .lte('submitted_at', window.toTs))
+}
+
 /** Live sound-offs of `guardIds` at every detachment with submitted_at inside `window`
  *  (use `soundoffFetchWindow`), plus their live start / end rows from LOOKBACK_DAYS before the window. SQL
  *  soundoff_work_date has no lower bound, so an End whose Start predates the window must still find it (otherwise
@@ -58,14 +83,7 @@ export async function loadSoundoffAnchorRows(
   const ids = [...new Set(guardIds)]
   const lookbackFrom = new Date(Date.parse(window.fromTs) - LOOKBACK_DAYS * 24 * 60 * 60 * 1000).toISOString()
   const [inWindow, before] = await Promise.all([
-    selectAllInChunks<DmcAnchorRow>(ids, (chunk) =>
-      supabase
-        .from('guard_soundoffs')
-        .select(ANCHOR_COLUMNS)
-        .in('guard_id', chunk)
-        .is('deleted_at', null)
-        .gte('submitted_at', window.fromTs)
-        .lte('submitted_at', window.toTs)),
+    loadSoundoffWindowRows(ids, window),
     // Day-offs never anchor an End, so the lookback reads only start / end. Disjoint from the window (lt fromTs).
     selectAllInChunks<DmcAnchorRow>(ids, (chunk) =>
       supabase

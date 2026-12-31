@@ -8,6 +8,7 @@ const fmt = (d: string): string =>
 
 export default async function BirthdaysCard({ ctx }: { ctx: RoleHomeContext }) {
   const bdays = await getBirthdaysForDetachments(ctx.detachmentIds, 7)
+  if (bdays.length === 0) return null
   const items = bdays.map((b) => ({
     id: b.id, name: b.name,
     rightLabel: b.daysUntil === 0 ? 'Today 🎂' : fmt(b.date),
@@ -16,7 +17,7 @@ export default async function BirthdaysCard({ ctx }: { ctx: RoleHomeContext }) {
   return (
     <CardShell cardKey="sup-birthdays" title="Birthdays" subtitle="this week"
       heroNum={bdays.length} severity="ok">
-      <CardItemList items={items} emptyMessage="None this week." maxVisible={5} />
+      <CardItemList items={items} maxVisible={5} />
     </CardShell>
   )
 }

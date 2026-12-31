@@ -15,7 +15,7 @@ import { StatusChip } from '@/components/ui/status-chip'
 import { PhtDate } from '@/components/datetime/PhtDate'
 import { useQuickFile } from '@/components/quick-file/use-quick-file'
 import { monthLabel } from '@/lib/ai-grammar/coaching-view'
-import { REASON_PRESET_LABELS } from '@/lib/seven-day/presets'
+import { REASON_PRESET_LABELS, reasonLabel } from '@/lib/seven-day/presets'
 import {
   NO_SA, changeText, compareSevenDay, comparisonNotes, longMonth, monthName, shareText, shortMonth, summarizeSevenDay,
   type ComparedBucket, type PreviousMonth, type SevenDayComparison, type SummaryBucket, type SummaryCase, type SummaryOutcome,
@@ -24,10 +24,12 @@ import { SEVEN_DAY_STATUS_LABELS, type SevenDayClientKind } from '@/lib/seven-da
 import { TAP_ICON_MD, TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { STATUS_TONE } from './helpers'
 
-type Dimension = 'decision' | 'reason' | 'site' | 'sa' | 'relievers'
+type Dimension = 'decision' | 'reason' | 'asked' | 'site' | 'sa' | 'relievers'
 const TOP = 10
 
 const outcomeLabel = (o: SummaryOutcome) => (o === 'mixed' ? 'Mixed' : SEVEN_DAY_STATUS_LABELS[o])
+/** A row's name where it stands alone (a button, the drawer's title): "Yes" alone says nothing. */
+const rowName = (dimension: Dimension, label: string) => (dimension === 'asked' ? `Asked for a reliever: ${label}` : label)
 
 export function SevenDaySummary({ clientKind, month, months, cases, previous, currentMonth, floor, canBorrow }: {
   clientKind: SevenDayClientKind
@@ -51,6 +53,7 @@ export function SevenDaySummary({ clientKind, month, months, cases, previous, cu
   const counts = useMemo(() => compareSevenDay(summarizeSevenDay(cases ?? []), previous.state === 'loaded' ? summarizeSevenDay(previous.cases) : null), [cases, previous])
   const bucket = open ? counts[open.dimension].find((b) => b.key === open.key) : undefined
   const before = previous.state === 'loaded' ? previous.month : null
+  const askedTotal = counts.asked.reduce((n, b) => n + b.cases.length, 0)
   // Nothing in either month: the one sentence says it all.
   const nothing = cases?.length === 0 && !counts.previousTotal
 
@@ -61,9 +64,9 @@ export function SevenDaySummary({ clientKind, month, months, cases, previous, cu
     })
   }
 
-  // `top` = the long lists (site, SA) show this many rows until "Show all"; decision and reason have a fixed set, all shown.
-  const card = (dimension: Dimension, title: string, { note, top }: { note?: string; top?: TopRows } = {}) => (
-    <Breakdown title={title} note={note} top={top} month={month} before={before} buckets={counts[dimension]} total={counts.total} onOpen={(key) => setOpen({ dimension, key })} />
+  // `top` = the long lists (site, SA) show this many rows until "Show all"; the other cards have a fixed set, all shown. `total` = what the shares are of.
+  const card = (dimension: Dimension, title: string, { note, top, total = counts.total }: { note?: string; top?: TopRows; total?: number } = {}) => (
+    <Breakdown title={title} note={note} top={top} month={month} before={before} buckets={counts[dimension]} total={total} name={(label) => rowName(dimension, label)} onOpen={(key) => setOpen({ dimension, key })} />
   )
 
   return (
@@ -105,20 +108,23 @@ export function SevenDaySummary({ clientKind, month, months, cases, previous, cu
                 {card('reason', 'Reason')}
                 {card('site', 'Site', { top: { rows: TOP, one: 'site', many: 'sites' }, note: 'A case with days at two sites counts once at each.' })}
                 {card('sa', 'Security Assistant', { top: { rows: TOP, one: 'Security Assistant', many: 'Security Assistants' }, note: 'The site’s current SA. A case counts once for each SA of its sites.' })}
+                {counts.asked.some((b) => b.cases.length > 0 || b.previous) && card('asked', 'Asked for a reliever?', {
+                  total: askedTotal, note: `Only cases with “${REASON_PRESET_LABELS.no_reliever}”. Cases filed before the form asked have no answer.`,
+                })}
               </div>
             </>
           )}
         </>
       )}
 
-      {bucket && <CasesDrawer clientKind={clientKind} month={month} bucket={bucket} onClose={() => setOpen(null)} />}
+      {open && bucket && <CasesDrawer clientKind={clientKind} month={month} title={rowName(open.dimension, bucket.label)} bucket={bucket} onClose={() => setOpen(null)} />}
     </div>
   )
 }
 
 type TopRows = { rows: number; one: string; many: string }
 
-function Breakdown({ title, note, top, month, before, buckets, total, onOpen }: {
+function Breakdown({ title, note, top, month, before, buckets, total, name, onOpen }: {
   title: string
   note?: string
   top?: TopRows
@@ -127,6 +133,7 @@ function Breakdown({ title, note, top, month, before, buckets, total, onOpen }: 
   before: string | null
   buckets: ComparedBucket[]
   total: number
+  name: (label: string) => string
   onOpen: (key: string) => void
 }) {
   const [all, setAll] = useState(false)
@@ -152,7 +159,7 @@ function Breakdown({ title, note, top, month, before, buckets, total, onOpen }: 
               <th scope="row" className="break-words py-1 pr-2 text-left font-normal">{b.label}</th>
               <td className="py-1 text-right tabular-nums">
                 {b.cases.length === 0 ? <span className="px-3">0</span> : (
-                  <Button type="button" variant="outline" size="sm" className={TAP_ICON_MD} aria-label={`${b.cases.length}, show the cases: ${b.label}`} onClick={() => onOpen(b.key)}>
+                  <Button type="button" variant="outline" size="sm" className={TAP_ICON_MD} aria-label={`${b.cases.length}, show the cases: ${name(b.label)}`} onClick={() => onOpen(b.key)}>
                     {b.cases.length}
                   </Button>
                 )}
@@ -187,6 +194,10 @@ function Breakdown({ title, note, top, month, before, buckets, total, onOpen }: 
   )
 }
 
+/** "asked in 3, did not ask in 1, no answer in 1", without the zero parts. */
+const askedWords = (s: SevenDayComparison['relievers'][number]) =>
+  [s.asked && `asked in ${s.asked}`, s.notAsked && `did not ask in ${s.notAsked}`, s.noAnswer && `no answer in ${s.noAnswer}`].filter(Boolean).join(', ')
+
 // A list, not a table: on a phone the count, the guards and the button wrap under a long site name.
 function ShortSites({ sites, before, canBorrow, onOpen }: { sites: SevenDayComparison['relievers']; before: string | null; canBorrow: boolean; onOpen: (key: string) => void }) {
   const [all, setAll] = useState(false)
@@ -203,6 +214,7 @@ function ShortSites({ sites, before, canBorrow, onOpen }: { sites: SevenDayCompa
             </Button>
             {before && s.previous !== null && <span className="tabular-nums text-muted-foreground">({monthName(before)}: {s.previous}, {changeText(s.cases.length, s.previous)})</span>}
             <span className="tabular-nums text-muted-foreground">{s.guards === 1 ? '1 guard' : `${s.guards} guards`}</span>
+            <span className="tabular-nums text-muted-foreground">{askedWords(s)}</span>
             {canBorrow && s.open && <BorrowButton siteId={s.key} siteName={s.label} />}
           </li>
         ))}
@@ -232,12 +244,12 @@ function BorrowButton({ siteId, siteName }: { siteId: string; siteName: string }
   )
 }
 
-function CasesDrawer({ clientKind, month, bucket, onClose }: { clientKind: SevenDayClientKind; month: string; bucket: SummaryBucket; onClose: () => void }) {
+function CasesDrawer({ clientKind, month, title, bucket, onClose }: { clientKind: SevenDayClientKind; month: string; title: string; bucket: SummaryBucket; onClose: () => void }) {
   return (
     <Sheet open onOpenChange={(o) => { if (!o) onClose() }}>
       <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
         <SheetHeader className="pr-16">
-          <SheetTitle className="break-words">{bucket.label}</SheetTitle>
+          <SheetTitle className="break-words">{title}</SheetTitle>
           <SheetDescription>{bucket.cases.length === 1 ? '1 case' : `${bucket.cases.length} cases`} in {monthLabel(month)}.</SheetDescription>
         </SheetHeader>
         <ul className="space-y-3 px-4 pb-6">
@@ -250,7 +262,7 @@ function CasesDrawer({ clientKind, month, bucket, onClose }: { clientKind: Seven
               </div>
               <p className="flex flex-wrap gap-x-2">{c.dates.map((d) => <PhtDate key={d} ymd={d} />)}</p>
               <p className="text-muted-foreground">{c.sites.map((s) => s.name).join(', ')}</p>
-              <p>{c.reason ? REASON_PRESET_LABELS[c.reason] : 'No reason yet'}</p>
+              <p>{c.reason ? reasonLabel(c.reason, c.relieverAsked) : 'No reason yet'}</p>
               <Link href={`/dashboard/reports/securityassistant/${clientKind}/seven-day-duty?case=${c.dutyId}`} className={`${TAP_MD} inline-flex items-center text-link underline`}>
                 Open case
               </Link>

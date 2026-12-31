@@ -3,7 +3,7 @@
 // told about a write that never landed, and the user gets a fixed sentence (never the caught text) while the
 // cell re-reads its props once.
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
-import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react'
 import { nextRedirect } from '@/__tests__/helpers/confirm-dialog'
 import { toast } from '@/__tests__/helpers/sonner-mock'
 import { resetSafeRefresh, settleProbes, stubPing } from '@/__tests__/helpers/safe-refresh'
@@ -33,7 +33,7 @@ const redacted = () => Object.assign(new Error('An error occurred in the Server 
 const renderCell = () => render(
   <GuardSlotCell
     detachmentId="det-1" slotNumber={1} guardName="Juan Cruz" guardPhone="09171234567"
-    employeeId={null} isReliever={false} guardOptions={[]} mode="tile"
+    employeeId={null} isReliever={false} guardOptions={[]} mode="tile" canEdit canMoveToReliever
   />,
 )
 const openPopover = () => { fireEvent.click(screen.getByText('Juan Cruz')); return screen.findByRole('button', { name: 'Save' }) }
@@ -330,7 +330,7 @@ describe('GuardSlotCell move — an empty cell offers no move', () => {
     render(
       <GuardSlotCell
         detachmentId="det-1" slotNumber={1} guardName={null} guardPhone={null}
-        employeeId={null} isReliever={false} guardOptions={[]} mode="tile"
+        employeeId={null} isReliever={false} guardOptions={[]} mode="tile" canEdit canMoveToReliever
       />,
     )
     fireEvent.click(screen.getByText('+'))
@@ -352,5 +352,94 @@ describe('GuardSlotCell clear — failed clear keeps the typed values', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Clear failed — check your connection and try again. It may already be cleared.'))
     expect((screen.getAllByRole('textbox')[0] as HTMLInputElement).value).toBe('Pedro Reyes')
+  })
+})
+
+const boxCell = (over: Partial<React.ComponentProps<typeof GuardSlotCell>> = {}) => (
+  <GuardSlotCell
+    detachmentId="det-1" slotNumber={1} guardName="Juan Cruz" guardPhone="09171234567"
+    employeeId={null} isReliever={false} guardOptions={[]} mode="tile" canEdit canMoveToReliever {...over}
+  />
+)
+const inTable = (el: React.ReactNode) => <table><tbody><tr>{el}</tr></tbody></table>
+
+describe('GuardSlotCell box — no card or table can clip it', () => {
+  it('tile: opens as a dialog outside the card, with Save, Clear and Close', async () => {
+    const { container } = render(boxCell())
+    await openPopover()
+    const dialog = screen.getByRole('dialog')
+    expect(container.contains(dialog)).toBe(false)
+    for (const name of ['Save', 'Clear', 'Close']) expect(within(dialog).getByRole('button', { name })).toBeTruthy()
+  })
+
+  it('cell: opens as a popover outside the table', async () => {
+    const { container } = render(inTable(boxCell({ mode: 'cell' })))
+    await openPopover()
+    const dialog = screen.getByRole('dialog')
+    expect(container.contains(dialog)).toBe(false)
+    expect(within(dialog).getByRole('button', { name: 'Close' })).toBeTruthy()
+  })
+
+  it.each(['tile', 'cell'] as const)('%s: a click inside keeps the typed text; Close closes and the click does not reopen it', async (mode) => {
+    render(mode === 'cell' ? inTable(boxCell({ mode })) : boxCell({ mode }))
+    await openPopover()
+    fireEvent.change(screen.getAllByRole('textbox')[0], { target: { value: 'Pedro Reyes' } })
+    fireEvent.click(screen.getByText('Move to:'))
+    expect((screen.getAllByRole('textbox')[0] as HTMLInputElement).value).toBe('Pedro Reyes')
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('cell: a failed save keeps the popover and what was typed', async () => {
+    saveSlot.mockRejectedValueOnce(new Error('network'))
+    render(inTable(boxCell({ mode: 'cell' })))
+    await openPopover()
+    fireEvent.change(screen.getAllByRole('textbox')[0], { target: { value: 'Pedro Reyes' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    expect((screen.getAllByRole('textbox')[0] as HTMLInputElement).value).toBe('Pedro Reyes')
+  })
+
+  it.each(['tile', 'cell'] as const)('%s: a view-only admin cannot open it (a portal escapes the disabled fieldset)', (mode) => {
+    const el = boxCell({ mode, canEdit: false })
+    render(mode === 'cell' ? inTable(el) : el)
+    fireEvent.click(screen.getByText('Juan Cruz'))
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+  })
+})
+
+describe('GuardSlotCell move to the reliever place', () => {
+  it('is not offered at a store that is not the group reliever store (it would save the guard where no page shows)', async () => {
+    render(boxCell({ canMoveToReliever: false }))
+    await openPopover()
+    expect(screen.queryByRole('button', { name: 'Reliever' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '5' })).toBeNull()
+  })
+
+  it('is offered as "Reliever" at the group reliever store and moves to place 5', async () => {
+    render(boxCell())
+    await openPopover()
+    fireEvent.click(screen.getByRole('button', { name: 'Reliever' }))
+    await waitFor(() => expect(moveSlot).toHaveBeenCalledWith('det-1', 1, 5, expect.anything()))
+  })
+})
+
+describe('GuardSlotCell mark — a reliever saved at a store whose place 5 the page does not show', () => {
+  const MARK = /Saved as reliever here: Juan Cruz/
+
+  it.each(['tile', 'cell'] as const)('%s: names the guard and opens that place, with moves to 1-4', async (mode) => {
+    render(boxCell({ mode, mark: true, slotNumber: 5, canMoveToReliever: false }))
+    fireEvent.click(screen.getByRole('button', { name: MARK }))
+    const dialog = await screen.findByRole('dialog')
+    for (const n of ['1', '2', '3', '4', 'Save', 'Clear']) expect(within(dialog).getByRole('button', { name: n })).toBeTruthy()
+    expect(within(dialog).queryByRole('button', { name: 'Reliever' })).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Clear' }))
+    await waitFor(() => expect(clearSlot).toHaveBeenCalledWith('det-1', 5, expect.anything()))
+  })
+
+  it('is plain text for a view-only admin', () => {
+    render(boxCell({ mark: true, slotNumber: 5, canEdit: false }))
+    expect(screen.getByText(MARK)).toBeTruthy()
+    expect(screen.queryByRole('button')).toBeNull()
   })
 })

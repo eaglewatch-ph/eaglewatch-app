@@ -62,6 +62,19 @@ describe('storeShiftHours — the breakdown', () => {
   })
 })
 
+describe('storeShiftHours — hasRecords', () => {
+  // Without it a site nobody has uploaded hours for is indistinguishable from one that worked none of its shifts.
+  it('is true for any counted cell, even 0 hours with a duty still open; false with none counted', () => {
+    const dates = countedDates('2026-09-14', '2026-09-15')
+    const none = storeShiftHours([LINE], [], dates, all, all, [])
+    expect(none.hasRecords).toBe(false)
+    expect(storeShiftHours([LINE], [], dates, all, all, [['2026-09-14', 'NS', 0, true]]).hasRecords).toBe(true)
+    // A cell of a shift that is not counted yet is not a record of this period's figures.
+    const lastNight = (date: string, shift: string) => !(date === '2026-09-15' && shift === 'NS')
+    expect(storeShiftHours([LINE], [], dates, all, lastNight, [['2026-09-15', 'NS', 4, true]]).hasRecords).toBe(false)
+  })
+})
+
 describe('shiftFinished — the store window end + 2 hours, PHT', () => {
   const window = (start: string | null, end: string | null) =>
     ({ duty_ds_start: start, duty_ds_end: end, duty_ns_start: start, duty_ns_end: end })

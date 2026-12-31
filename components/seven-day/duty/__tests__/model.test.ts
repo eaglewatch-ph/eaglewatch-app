@@ -1,7 +1,7 @@
 // The blocks of the 7th-Day Duty to-do list. A case in the wrong block is one tap away from a wrong reason, or is never answered.
 import { describe, expect, it } from 'vitest'
 import type { SevenDayDay, SevenDayGroup, SevenDayStatus } from '@/lib/seven-day/types'
-import { buildToDo, toDoTotals, type ToDoLists } from '../model'
+import { buildToDo, sameReason, toDoTotals, type ToDoLists } from '../model'
 
 // Synthetic data only. Today is Wed Mar 10 2027; the streak started Mar 1, so day n is Mar n.
 const TODAY = '2027-03-10'
@@ -17,7 +17,7 @@ function day(n: number, status: SevenDayStatus = 'pending_sa', over: Partial<Sev
 /** A day with a reason; `id` groups the days filed together, `given` is when. */
 function filed(n: number, id: string, given: number, status: SevenDayStatus = 'approved', over: Partial<SevenDayDay> = {}): SevenDayDay {
   return day(n, status, {
-    current_submission: { id, reason_preset: 'no_reliever', reason_text: 'No reliever available', submitted_by_login: 'sa', submitted_by_employee: null, on_behalf: false, created_at: at(given), submitted_by_name: null },
+    current_submission: { id, reason_preset: 'no_reliever', reason_text: 'No reliever available', reliever_asked: true, submitted_by_login: 'sa', submitted_by_employee: null, on_behalf: false, created_at: at(given), submitted_by_name: null },
     ...over,
   })
 }
@@ -56,6 +56,26 @@ describe('whose days', () => {
 })
 
 describe('blocks', () => {
+  // One tap would file the old reason unanswered again, or drop the answer given.
+  it('offers "same reason" for a no-reliever case only when it was answered, and carries the answer', () => {
+    const last = (reliever_asked: boolean | null) => {
+      const d = filed(7, 's1', 8)
+      return { ...d, current_submission: { ...d.current_submission!, reliever_asked } }
+    }
+    expect(where(build([last(null), day(9)]))).toBe('fresh:9')
+    const l = build([last(false), day(9)])
+    expect(where(l)).toBe('confirm:9')
+    expect(l.confirm[0].last?.reliever_asked).toBe(false)
+  })
+
+  // A change from "asked" to "did not ask" read as the same reason would leave Send off.
+  it('takes a different reliever answer as a different reason, and none as none', () => {
+    const r = { reason_preset: 'no_reliever' as const, reason_text: 'No reliever available' }
+    expect(sameReason({ ...r, reliever_asked: true }, { ...r, reliever_asked: false })).toBe(false)
+    expect(sameReason({ ...r, reliever_asked: false }, { ...r, reliever_asked: null })).toBe(false)
+    expect(sameReason(r, { ...r, reliever_asked: null })).toBe(true)
+  })
+
   it('puts a case with a returned day under Returned, with its other open days', () => {
     expect(where(build([filed(7, 's1', 8, 'returned', decided('returned', 8)), day(9)]))).toBe('returned:7,9')
   })

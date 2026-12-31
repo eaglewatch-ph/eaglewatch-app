@@ -20,6 +20,10 @@ const group = { storeGroup: 1, name: 'Iloilo', anchorId: 'd1', memberIds: ['d1']
 type Det = Props['saSections'][number]['groups'][number]['detachments'][number]
 // A neutral, fully-shaped row (no sound-offs, nothing on duty, no IDOF drift).
 const requiredZero = { total: 0, base: 0, temp: 0, actual: 0, staticCount: 0, drift: false, sourceLines: [] }
+const emptyShift: Det['dsShift'] = {
+  status: 'na', required: 0, have: 0, reported: 0, atEnd: 0, coveredByDay: 0, over: false, running: false, needsAction: false, at: null,
+  findings: [], duties: [], dayOffNames: [], dayOffIds: [],
+}
 const det: Det = {
   id: 'd1', name: 'PS Alpha',
   dsCount: 0, nsCount: 0, dsHrsLabel: '', nsHrsLabel: '',
@@ -28,6 +32,7 @@ const det: Det = {
   dsHoursPerDay: 12, nsHoursPerDay: 12, dsDriftTip: null, nsDriftTip: null,
   onDutyGuards: [], dayOffGuards: [],
   dsStartList: [], dsEndList: [], nsStartList: [], nsEndList: [],
+  dsShift: emptyShift, nsShift: emptyShift, lastNight: null,
   dsStatus: 'na', nsStatus: 'na', dsUirCount: 0, nsUirCount: 0,
   dsRequired: requiredZero, nsRequired: requiredZero,
 }
@@ -35,7 +40,7 @@ const det: Det = {
 function props(canEditGroups: boolean): Props {
   return {
     saSections: [{ saKey: 'e1', saName: 'Ana Reyes', targets: [group], groups: [{ group, detachments: [det] }] }],
-    saGroups: [], dayOffTotal: 0, today: '2026-10-02', dateValue: '2026-10-02',
+    saGroups: [], dayOffTotal: 0, today: '2026-10-02', dateValue: '2026-10-02', viewing: 'past', nowMs: 0, nextChangeAt: null,
     isAdmin: true, userIsAdminTier: false, canEditMasterLists: true,
     userId: 'u1', saDetachmentIds: ['d1'], unmatchedSoundoffs: [], hiddenActiveNoIdof: [],
     canEditGroups,

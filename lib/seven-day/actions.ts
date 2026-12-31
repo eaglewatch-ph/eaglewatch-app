@@ -8,7 +8,7 @@
 //   - the answer in fixed words (errors.ts), never database or exception text (h34); NEXT_REDIRECT is rethrown;
 //   - one audit row per write with ids, counts and enums only: never a reason or a note;
 //   - one batched revalidate at the end (both clients' tab and Non-Compliance page, the approvals list, and the guard's deviations page).
-// The bulk approve (approvers only) and the bulk filing are the same day writes, one call per case, on one loop (runCases).
+// The bulk approve and bulk return (approvers only) and the bulk filing are the same day writes, one call per case, on one loop (runCases).
 import * as Sentry from '@sentry/nextjs'
 import { revalidatePath } from 'next/cache'
 import { getAdminAccess } from '@/lib/admin-rbac/access'
@@ -27,6 +27,7 @@ import {
   SEVEN_DAY_GENERIC_ERROR,
   SEVEN_DAY_NOTE_ERROR,
   SEVEN_DAY_NOTHING_APPROVED,
+  SEVEN_DAY_NOTHING_RETURNED,
   SEVEN_DAY_NOTHING_SENT,
   SEVEN_DAY_REASON_ERROR,
   sevenDayApproveRefusal,
@@ -34,7 +35,7 @@ import {
   sevenDayFileRefusal,
 } from './errors'
 import { loadSevenDayById } from './load'
-import { isReasonPreset, isValidReasonText, reasonTextToStore } from './presets'
+import { asksForReliever, isReasonPreset, isValidReasonText, reasonTextToStore, type ReasonPreset } from './presets'
 import {
   SEVEN_DAY_MAX_BULK_CASES,
   type SevenDayAdvanceOutcome,
@@ -47,6 +48,7 @@ import {
   type SevenDayFileCase,
   type SevenDayGroup,
   type SevenDayOutcome,
+  type SevenDayReturnResult,
   type SevenDayWriteResult,
   type SevenDayWriteRow,
 } from './types'
@@ -127,6 +129,12 @@ async function withFreshDays(firstId: string, rows: SevenDayWriteRow[]): Promise
     return { ...row, day: day && day.version === row.version ? day : null }
   })
 }
+
+const isAskedValue = (v: unknown) => v === undefined || v === null || typeof v === 'boolean'
+type AskedArg = { p_reliever_asked?: boolean }
+/** The reliever answer as the database takes it: left out for another reason, and when there is none (a page opened before the question). */
+const askedArg = (preset: ReasonPreset, asked: boolean | null | undefined): AskedArg =>
+  asksForReliever(preset) && typeof asked === 'boolean' ? { p_reliever_asked: asked } : {}
 
 type DayInput = { ids: string[]; versions: number[] } | null
 
@@ -297,36 +305,60 @@ async function runCases<S extends string>(db: SevenDayDb, cases: readonly SevenD
   return results
 }
 
-/** An approver approves several cases, one seven_day_decide call each. A 42501 stops the run. */
-export async function approveSevenDayCases(cases: SevenDayApproveCase[]): Promise<SevenDayApproveResult> {
+const BULK_DECIDE = {
+  approved: { action: 'seven-day:approve-cases', nothing: SEVEN_DAY_NOTHING_APPROVED },
+  returned: { action: 'seven-day:return-cases', nothing: SEVEN_DAY_NOTHING_RETURNED },
+} as const
+
+/**
+ * The two decisions an approver makes on several cases, one seven_day_decide call each; a 42501 stops the run. `note` is null for an approval; a
+ * return's one note goes to every case and is checked before any database call. It never goes in an audit row or a breadcrumb.
+ */
+async function decideCases<S extends keyof typeof BULK_DECIDE>(
+  outcome: S,
+  cases: unknown,
+  note: string | null,
+): Promise<SevenDayWriteResult<SevenDayCaseResult<S>[]>> {
   const user = await authorize()
-  // authorize() admits SAs; approving in bulk is for approvers only.
+  // authorize() admits SAs; deciding in bulk is for approvers only.
   const [roles, access] = await Promise.all([getCurrentUserRoles(), getAdminAccess()])
   if (!canOpenSevenDayApprovals(roles, access)) throw new Error('Forbidden: approver role required')
+  const { action, nothing } = BULK_DECIDE[outcome]
   const parsed = parseCases(cases)
-  if (!parsed) return failed('seven-day:approve-cases:input', SEVEN_DAY_NOTHING_APPROVED)
+  if (!parsed) return failed(`${action}:input`, nothing)
+  if (outcome === 'returned' && !isValidReasonText(note)) return failed(`${action}:note`, `${nothing} ${SEVEN_DAY_NOTE_ERROR}`)
   const blocked = await limited(user.id)
-  if (blocked) return { error: `${SEVEN_DAY_NOTHING_APPROVED} ${blocked.error}` }
+  if (blocked) return { error: `${nothing} ${blocked.error}` }
 
   let db: SevenDayDb
   try {
     db = sevenDayDb(await createClient())
   } catch (e) {
     if (isNextControlFlowError(e)) throw e
-    return failed('seven-day:approve-cases', SEVEN_DAY_NOTHING_APPROVED)
+    return failed(action, nothing)
   }
 
   const data = await runCases(db, parsed, {
-    action: 'seven-day:approve-cases',
+    action,
     rpc: 'seven_day_decide',
-    args: (c) => ({ p_duty_ids: c.ids, p_expected_versions: c.versions, p_outcome: 'approved', p_note: null }),
-    status: 'approved',
-    outcome: 'approved',
+    args: (c) => ({ p_duty_ids: c.ids, p_expected_versions: c.versions, p_outcome: outcome, p_note: note }),
+    status: outcome,
+    outcome,
     refusal: sevenDayApproveRefusal,
-    audit: (c) => ({ action: AUDIT_ACTIONS.seven_day.decide, metadata: { dutyIds: c.ids, count: c.ids.length, outcome: 'approved' } }),
+    audit: (c) => ({ action: AUDIT_ACTIONS.seven_day.decide, metadata: { dutyIds: c.ids, count: c.ids.length, outcome } }),
     forbiddenStops: true,
   })
   return { ok: true, data }
+}
+
+/** An approver approves several cases. */
+export async function approveSevenDayCases(cases: SevenDayApproveCase[]): Promise<SevenDayApproveResult> {
+  return decideCases('approved', cases, null)
+}
+
+/** An approver returns several cases to the SA with one shared note (10..1000 characters). */
+export async function returnSevenDayCases(cases: SevenDayApproveCase[], note: string): Promise<SevenDayReturnResult> {
+  return decideCases('returned', cases, typeof note === 'string' ? note.trim() : '')
 }
 
 /**
@@ -337,11 +369,12 @@ export async function submitSevenDayCases(cases: SevenDayFileCase[]): Promise<Se
   const user = await authorize()
   const parsed = parseCases(cases)
   if (!parsed) return failed('seven-day:submit-cases:input', SEVEN_DAY_NOTHING_SENT)
-  const reasons: { preset: string; text: string }[] = []
+  const reasons: { preset: string; text: string; asked: AskedArg }[] = []
   for (const c of cases) {
+    if (!isAskedValue(c.asked)) return failed('seven-day:submit-cases:input', SEVEN_DAY_NOTHING_SENT)
     const text = isReasonPreset(c.preset) ? reasonTextToStore(c.preset, c.text) : null
     if (text === null) return failed('seven-day:submit-cases:text', `${SEVEN_DAY_NOTHING_SENT} ${SEVEN_DAY_REASON_ERROR}`)
-    reasons.push({ preset: c.preset, text })
+    reasons.push({ preset: c.preset, text, asked: askedArg(c.preset as ReasonPreset, c.asked) })
   }
   const blocked = await limited(user.id)
   if (blocked) return { error: `${SEVEN_DAY_NOTHING_SENT} ${blocked.error}` }
@@ -357,7 +390,7 @@ export async function submitSevenDayCases(cases: SevenDayFileCase[]): Promise<Se
   const data = await runCases(db, parsed, {
     action: 'seven-day:submit-cases',
     rpc: 'seven_day_submit',
-    args: (c, i) => ({ p_duty_ids: c.ids, p_expected_versions: c.versions, p_reason_preset: reasons[i].preset, p_reason_text: reasons[i].text }),
+    args: (c, i) => ({ p_duty_ids: c.ids, p_expected_versions: c.versions, p_reason_preset: reasons[i].preset, p_reason_text: reasons[i].text, ...reasons[i].asked }),
     status: 'for_approval',
     outcome: 'filed',
     refusal: sevenDayFileRefusal,
@@ -377,9 +410,10 @@ export async function submitAdvance(
   latestWorkDate: string,
   preset: string,
   text: string,
+  asked?: boolean | null,
 ): Promise<SevenDayWriteResult<SevenDayAdvanceSubmitRow>> {
   const user = await authorize()
-  if (!isUuid(guardId) || !validDate(latestWorkDate) || !isReasonPreset(preset)) return failed('seven-day:advance-submit:input')
+  if (!isUuid(guardId) || !validDate(latestWorkDate) || !isReasonPreset(preset) || !isAskedValue(asked)) return failed('seven-day:advance-submit:input')
   const reason = reasonTextToStore(preset, text)
   if (reason === null) return failed('seven-day:advance-submit:text', SEVEN_DAY_REASON_ERROR)
   const blocked = await limited(user.id)
@@ -391,6 +425,7 @@ export async function submitAdvance(
       p_latest_work_date: latestWorkDate,
       p_reason_preset: preset,
       p_reason_text: reason,
+      ...askedArg(preset, asked),
     })
     if ('code' in r) return failed('seven-day:advance-submit', sevenDayErrorText(r.code))
     const row = r.rows[0] as SevenDayAdvanceSubmitRow | undefined
@@ -415,9 +450,10 @@ export async function resubmitAdvance(
   version: number,
   preset: string,
   text: string,
+  asked?: boolean | null,
 ): Promise<SevenDayWriteResult<SevenDayAdvanceWriteRow>> {
   const user = await authorize()
-  if (!isUuid(requestId) || !validVersion(version) || !isReasonPreset(preset)) return failed('seven-day:advance-resubmit:input')
+  if (!isUuid(requestId) || !validVersion(version) || !isReasonPreset(preset) || !isAskedValue(asked)) return failed('seven-day:advance-resubmit:input')
   const reason = reasonTextToStore(preset, text)
   if (reason === null) return failed('seven-day:advance-resubmit:text', SEVEN_DAY_REASON_ERROR)
   const blocked = await limited(user.id)
@@ -429,6 +465,7 @@ export async function resubmitAdvance(
       p_expected_version: version,
       p_reason_preset: preset,
       p_reason_text: reason,
+      ...askedArg(preset, asked),
     })
     if ('code' in r) return failed('seven-day:advance-resubmit', sevenDayErrorText(r.code))
     const row = r.rows[0] as SevenDayAdvanceWriteRow | undefined

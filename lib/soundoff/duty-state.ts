@@ -2,7 +2,6 @@
 // from their sound-offs. This is the single TS encoding of the rule the SQL
 // trigger (apply_soundoff_to_dtr / soundoff_work_date) enforces on dtr_entries;
 // keep the two in sync. Consumers:
-//   • pickGuardDutyStates — SA sound-off monitor (on-duty / day-off tallies)
 //   • deriveTodaySoundoffState (lib/dashboard/role-home/fetchers/guard/soundoff-state)
 //     — the guard/SA hero card
 //   • day-offs.ts stays query-shaped but cites this module.
@@ -15,14 +14,10 @@
 //     (mechanism 2).
 //   • An 'end' — even an orphan end with no same-day start (an NS shift that
 //     ended this morning, or an SA-backfilled end) — also shields against a
-//     later 'day_off'. But an end is NOT itself an on-duty state: the monitor
-//     only puts type === 'start' rows on the on-duty list, so an end winner
-//     shows the guard as neither on-duty nor on day-off.
+//     later 'day_off'. But an end is NOT itself an on-duty state.
 //   • A 'day_off' only sticks when the guard has no worked sound-off that day.
 
 import { phtDateOf } from '@/lib/datetime/pht'
-
-export type DutyStateInput = { guard_id: string; type: string }
 
 /** PHT work-date a worked sound-off anchors to, mirroring the SQL
  *  soundoff_work_date(): a start (or day_off) belongs to its own PHT date; an
@@ -59,23 +54,4 @@ export function pickDutyWinner<T extends { type: string }>(soundoffsAsc: T[]): T
     }
   }
   return winner
-}
-
-export function pickGuardDutyStates<T extends DutyStateInput>(
-  soundoffsAsc: T[],
-): Map<string, T> {
-  // Group per guard (input is already ascending by submitted_at), then apply
-  // the shared precedence reducer so the monitor and hero can't disagree.
-  const byGuard = new Map<string, T[]>()
-  for (const so of soundoffsAsc) {
-    const arr = byGuard.get(so.guard_id)
-    if (arr) arr.push(so)
-    else byGuard.set(so.guard_id, [so])
-  }
-  const latest = new Map<string, T>()
-  for (const [guardId, rows] of byGuard) {
-    const winner = pickDutyWinner(rows)
-    if (winner) latest.set(guardId, winner)
-  }
-  return latest
 }

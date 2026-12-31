@@ -3,6 +3,7 @@ import { Fragment } from 'react'
 import { createClient } from '@/lib/supabase/server'
 import { requireSaOrAdminPage } from '@/lib/auth'
 import GuardSlotCell from '@/app/dashboard/admin/master-lists/_shared/GuardSlotCell'
+import { relieverPlace } from '@/app/dashboard/admin/master-lists/_shared/reliever-place'
 import { UndoRedoProvider, UndoRedoToolbar } from '@/app/dashboard/admin/master-lists/_shared/UndoRedoProvider'
 import { loadGuardOptions } from '@/app/dashboard/admin/master-lists/_shared/guard-options-loader'
 import { loadManpowerPhones, withSlotPhones, withTempOutPhones } from '@/lib/manpower/guard-phones'
@@ -314,10 +315,10 @@ export default async function McDonaldsManpowerPage() {
           <p className="text-center text-gray-400 py-10">No McDonald&apos;s branches yet.</p>
         )}
 
-        {/* GuardSlotCell, MoveToGroupButton, BranchPicker, DutyDsCell/DutyNsCell and
-            TempOutSection are all native input/button controls with no createPortal
-            on this page, so a disabled fieldset reaches every one of them;
-            `contents` keeps the layout untouched. The SA lists take it through
+        {/* MoveToGroupButton, BranchPicker, DutyDsCell/DutyNsCell and TempOutSection are all
+            native input/button controls with no createPortal on this page, so a disabled
+            fieldset reaches every one of them. GuardSlotCell's editor IS a portal, which
+            escapes the fieldset — it is gated by its canEdit prop. `contents` keeps the layout untouched. The SA lists take it through
             CollapsibleSA's `readOnly`, which wraps only the SA's body: a fieldset
             around the lists would disable the SA headers too, leaving "Expand all"
             as the only way to open an SA. DutyHoursDisplay/DutyHoursBadge's
@@ -369,6 +370,7 @@ export default async function McDonaldsManpowerPage() {
                         <div className="p-2">
                           <GuardSlotCell
                             detachmentId={firstBranch.id} slotNumber={5}
+                            canEdit={canEditMasterLists} canMoveToReliever
                             guardName={relieverSlot?.guard_name ?? null} guardPhone={relieverSlot?.guard_phone ?? null} slotExists={!!relieverSlot}
                             employeeId={relieverSlot?.employee_id ?? null} isReliever={true}
                             guardOptions={guardOptions} mode="tile" phonesFailed={phonesFailed}
@@ -385,6 +387,7 @@ export default async function McDonaldsManpowerPage() {
                       const nsRows = idofRowsForShift(bIdofs, 'ns', today).map((e) => ({ id: e.id, idofNumber: e.idof_number ?? null, currentHours: Number(e.hours_per_day) }))
                       const canEditWin = canEditWindowFor(b.id)
                       const bSlots = slotsByBranch.get(b.id) ?? new Map()
+                      const place = relieverPlace(b.id, branchList, bSlots.get(5))
                       const required = requiredByBranch.get(b.id) ?? 0
                       const filled = [1, 2, 3, 4].filter((n) => { const s = bSlots.get(n); return isOccupied(s) }).length
                       const vacant = required - filled
@@ -398,6 +401,15 @@ export default async function McDonaldsManpowerPage() {
                               </Link>
                               {b.status === 'single_post' && (
                                 <div className="mt-0.5"><SinglePostBadge shift={dsHasPost ? 'DS' : nsHasPost ? 'NS' : null} /></div>
+                              )}
+                              {place.savedHere && (
+                                <div className="mt-1">
+                                  <GuardSlotCell mark mode="tile" detachmentId={b.id} slotNumber={5} isReliever={false}
+                                    guardName={place.savedHere.guard_name} guardPhone={place.savedHere.guard_phone} slotExists
+                                    employeeId={place.savedHere.employee_id} guardOptions={guardOptions} phonesFailed={phonesFailed}
+                                    canEdit={canEditMasterLists} canMoveToReliever={false}
+                                  />
+                                </div>
                               )}
                               {canEditGroups && (
                                 <div className="mt-1 flex gap-1">
@@ -441,6 +453,7 @@ export default async function McDonaldsManpowerPage() {
                                   <p className="text-xs text-gray-400 font-medium text-center">Slot {n}</p>
                                   <GuardSlotCell
                                     detachmentId={b.id} slotNumber={n}
+                                    canEdit={canEditMasterLists} canMoveToReliever={place.canMoveToReliever}
                                     guardName={s?.guard_name ?? null} guardPhone={s?.guard_phone ?? null} slotExists={!!s}
                                     employeeId={s?.employee_id ?? null} isReliever={false}
                                     guardOptions={guardOptions} mode="tile" phonesFailed={phonesFailed}
@@ -533,11 +546,13 @@ export default async function McDonaldsManpowerPage() {
                             const nsRows = idofRowsForShift(bIdofs, 'ns', today).map((e) => ({ id: e.id, idofNumber: e.idof_number ?? null, currentHours: Number(e.hours_per_day) }))
                             const canEditWin = canEditWindowFor(b.id)
                             const bSlots = slotsByBranch.get(b.id) ?? new Map()
+                            const place = relieverPlace(b.id, branchList, bSlots.get(5))
                             const renderSlot = (n: number) => {
                               const s = bSlots.get(n)
                               return (
                                 <GuardSlotCell
                                   detachmentId={b.id} slotNumber={n}
+                                  canEdit={canEditMasterLists} canMoveToReliever={place.canMoveToReliever}
                                   guardName={s?.guard_name ?? null} guardPhone={s?.guard_phone ?? null} slotExists={!!s}
                                   employeeId={s?.employee_id ?? null} isReliever={false} guardOptions={guardOptions} phonesFailed={phonesFailed}
                                 />
@@ -578,6 +593,15 @@ export default async function McDonaldsManpowerPage() {
                                       </span>
                                     )}
                                   </div>
+                                  {place.savedHere && (
+                                    <div className="mt-1">
+                                      <GuardSlotCell mark detachmentId={b.id} slotNumber={5} isReliever={false}
+                                        guardName={place.savedHere.guard_name} guardPhone={place.savedHere.guard_phone} slotExists
+                                        employeeId={place.savedHere.employee_id} guardOptions={guardOptions} phonesFailed={phonesFailed}
+                                        canEdit={canEditMasterLists} canMoveToReliever={false}
+                                      />
+                                    </div>
+                                  )}
                                   {canEditGroups && (
                                     <div className="flex gap-1">
                                       <MoveToGroupButton detachmentId={b.id} currentGroup={currentGroup} targets={sa.targets} triggerLabel="Move" title="Move to another group" />
@@ -620,6 +644,7 @@ export default async function McDonaldsManpowerPage() {
                                 {idx === 0 && firstBranch && (
                                   <GuardSlotCell
                                     detachmentId={firstBranch.id} slotNumber={5}
+                                    canEdit={canEditMasterLists} canMoveToReliever
                                     guardName={relieverSlot?.guard_name ?? null} guardPhone={relieverSlot?.guard_phone ?? null} slotExists={!!relieverSlot}
                                     employeeId={relieverSlot?.employee_id ?? null} isReliever={true}
                                     guardOptions={guardOptions} rowSpan={branchList.length} phonesFailed={phonesFailed}

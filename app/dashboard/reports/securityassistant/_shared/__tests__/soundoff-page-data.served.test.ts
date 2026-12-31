@@ -6,6 +6,8 @@ const { loadEmployeePii } = vi.hoisted(() => ({
   loadEmployeePii: vi.fn(async (ids: string[]) => new Map(ids.map((id) => [id, { contact_number: '+639170000000' }]))),
 }))
 vi.mock('@/lib/employees/pii-lookup', () => ({ loadEmployeePii }))
+const admin = vi.hoisted(() => ({ client: null as unknown }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => admin.client }))
 
 // A dated sound-off grid draws the stores SERVED on that date: an auto-closed store is still on the grid for dates up to
 // its last day (and outside any closed period of a reopened store), and gone after.
@@ -21,17 +23,17 @@ const DET = (id: string, name: string, status: string, end_date: string | null) 
   id, name, city: 'Iloilo', area: null, store_group: 1, status, end_date, ds_count: 0, ns_count: 0,
   duty_ds_start: null, duty_ds_end: null, duty_ns_start: null, duty_ns_end: null, shift_cutoff_time: null,
 })
-const SOUNDOFF = (id: string, detachment_id: string) => ({
+const SOUNDOFF = (id: string, detachment_id: string, date = '2026-10-02') => ({
   id, guard_id: 'g1', detachment_id, type: 'start', shift: 'DS', hours_rendered: null, photo_url: null, photo_source: null,
-  latitude: null, longitude: null, submitted_at: '2026-10-02T09:00:00+08:00', updated_at: null, submitted_by: '',
+  latitude: null, longitude: null, submitted_at: `${date}T09:00:00+08:00`, updated_at: null, submitted_by: '',
   last_edited_by: null, edit_reason_code: null, edit_reason_detail: null, employees: { full_name: 'Guard', contact_number: null },
 })
 
-function fake(dets: ReturnType<typeof DET>[], closures: Array<{ detachment_id: string; closed_from: string; closed_to: string }> = []) {
+function fake(dets: ReturnType<typeof DET>[], closures: Array<{ detachment_id: string; closed_from: string; closed_to: string }> = [], filedOn?: string) {
   const rows: Record<string, unknown[]> = {
     detachments: dets,
     idof_entries: dets.map((d) => IDOF(d.id)),
-    guard_soundoffs: dets.map((d, i) => SOUNDOFF(`so-${i}`, d.id)),
+    guard_soundoffs: dets.map((d, i) => SOUNDOFF(`so-${i}`, d.id, filedOn)),
     detachment_closures: closures,
   }
   const chain = (table: string): unknown => {
@@ -45,12 +47,14 @@ function fake(dets: ReturnType<typeof DET>[], closures: Array<{ detachment_id: s
     })
     return proxy
   }
-  return {
+  const client = {
     from: (table: string) => chain(table),
     rpc: vi.fn(async (name: string) => name === 'load_store_groups'
       ? { data: { branches: [], names: [], relievers: [] }, error: null }
       : { data: [], error: null }),
   }
+  admin.client = client
+  return client
 }
 
 const run = (sb: unknown, dateStr: string) => buildSoundoffPageData({
@@ -68,7 +72,7 @@ describe('buildSoundoffPageData — stores served on the viewed date', () => {
   })
 
   it('drops it the day after its last day, and its sound-offs surface as unmatched', async () => {
-    const data = await run(fake(dets), '2026-10-03')
+    const data = await run(fake(dets, [], '2026-10-03'), '2026-10-03')
     expect(gridIds(data)).toEqual(['open'])
     expect(data.unmatchedSoundoffs.map((u) => [u.detachmentName, u.reason])).toEqual([['Closed Store', 'terminated']])
   })

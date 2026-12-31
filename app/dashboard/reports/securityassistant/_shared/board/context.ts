@@ -30,8 +30,8 @@ export type BoardContext = {
   uir: UirLines
   /** SA or admin tier: the incident report pages are theirs. */
   canSeeUir: boolean
-  /** Who the card lets create a Start or End: the admin tier, or an SA / supervisor at their own site, never on their own record. */
-  canFile: (storeId: string, guardId?: string) => boolean
+  /** The create action's own rule: an admin with reports-guard edit, or an SA / supervisor at their own site in an open period; never their own record. */
+  canFile: (storeId: string, shiftKey: ShiftKey, guardId?: string) => boolean
   canEditHours: (storeId: string) => boolean
   /** Admin tier or supervisor: the store name is a link. */
   isAdmin: boolean

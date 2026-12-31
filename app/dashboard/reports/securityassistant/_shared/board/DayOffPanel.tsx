@@ -3,6 +3,7 @@ import { Panel } from '@/components/ui/panel'
 import { formatPhtTimeIso } from '@/lib/datetime/pht'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 import type { PageLayout } from '@/lib/ui/page-layout'
+import { TAP_MD } from '@/lib/ui/tap-target'
 import type { SAGroup } from '../soundoff-page-data'
 
 const clock = (iso: string) => formatPhtTimeIso(iso).replace(/^0/, '')
@@ -11,7 +12,19 @@ function last(filing: { time: string; branchName: string } | null) {
   return filing ? `${filing.branchName}, ${formatPhtDateTime(filing.time, 'monthDay')} ${clock(filing.time)}` : 'None on record'
 }
 
-export function DayOffPanel({ groups, date, layout }: { groups: SAGroup[]; date: string; layout: PageLayout }) {
+type Guard = SAGroup['guards'][number]
+
+export function DayOffPanel({ groups, date, layout, opener }: {
+  groups: SAGroup[]
+  date: string
+  layout: PageLayout
+  /** Opens the guard's box; null = nothing to open for this row. */
+  opener: (guard: Guard) => (() => void) | null
+}) {
+  const name = (g: Guard) => {
+    const open = opener(g)
+    return open ? <button type="button" className={`rounded text-left font-medium hover:underline ${TAP_MD}`} onClick={open}>{g.guardName}</button> : g.guardName
+  }
   return (
     <Panel title="Confirmed day-off">
       <p className="mb-3 text-sm text-muted-foreground">{date}</p>
@@ -26,7 +39,7 @@ export function DayOffPanel({ groups, date, layout }: { groups: SAGroup[]; date:
               <ul className="space-y-2">
                 {group.guards.map((g, i) => (
                   <li key={i} className="border-t pt-2 text-xs">
-                    <p className="font-medium">{g.guardName}</p>
+                    <p className="font-medium">{name(g)}</p>
                     <p className="text-muted-foreground">{g.detachmentName}, confirmed {clock(g.submittedAt)}</p>
                     <p className="text-muted-foreground">Last Start: {last(g.lastStart)}</p>
                     <p className="text-muted-foreground">Last End: {last(g.lastEnd)}</p>
@@ -42,7 +55,7 @@ export function DayOffPanel({ groups, date, layout }: { groups: SAGroup[]; date:
                   <tbody>
                     {group.guards.map((g, i) => (
                       <tr key={i} className="border-t">
-                        <td className="px-3 py-2 font-medium">{g.guardName}</td>
+                        <td className="px-3 py-2 font-medium">{name(g)}</td>
                         <td className="px-3 py-2">{g.detachmentName}</td>
                         <td className="whitespace-nowrap px-3 py-2">{clock(g.submittedAt)}</td>
                         <td className="px-3 py-2">{last(g.lastStart)}</td>

@@ -4,6 +4,8 @@ import { addDaysPHT, phtDateOf } from '@/lib/datetime/pht'
 import { chunkIds, selectAllInChunks } from '@/lib/supabase/chunked-in'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { loadSlotPhones, slotPhoneKey } from '@/lib/manpower/guard-phones'
+import { guardNameLabel } from '@/lib/manpower/guard-name'
+import { periodLockState } from '@/lib/dtr-scope'
 import { UIR_LACKING_BELOW } from '@/lib/dmc/cell-compliance'
 import type { BoardExtras, CallGuard, UirMark } from './soundoff-board-types'
 import type { DetachmentStatus, SoundoffPageData } from './soundoff-page-data'
@@ -12,13 +14,15 @@ export type BoardExtrasArgs = {
   /** The viewer's own (cookie) client: every read here is decided by their row security or an RPC that gates itself. */
   supabase: SupabaseClient
   data: Pick<SoundoffPageData, 'saSections' | 'dateValue' | 'viewing'>
+  /** The sites a non-admin may file a Start or End at (empty or absent for the admin tier, which the period lock does not bind). */
+  ownSiteIds?: string[]
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Client = any
 
 const failed = <T>(part: string, fallback: T) => (error: unknown): T => {
-  console.error(`[soundoff-board] ${part} could not be checked`, { error })
+  console.error('[soundoff-board] a part could not be checked', { reason: part, error })
   return fallback
 }
 
@@ -146,17 +150,40 @@ async function callGuards(sb: Client, stores: DetachmentStatus[], today: string)
   return out
 }
 
+/** The group reliever is slot 5 of the group's first store, as on the Manpower page; a row = filled. */
+async function relievers(sb: Client, firstIds: string[]): Promise<Record<string, string | null>> {
+  const slots = await selectAllInChunks<{ detachment_id: string; guard_name: string | null }>(firstIds, (chunk) =>
+    sb.from('branch_guard_slots').select('id, detachment_id, guard_name').eq('slot_number', 5).in('detachment_id', chunk))
+  const by = new Map(slots.map((s) => [s.detachment_id, guardNameLabel(s.guard_name)]))
+  return Object.fromEntries(firstIds.map((id) => [id, by.get(id) ?? null]))
+}
+
+/** periodLockState (the save action's own lock), asked once per payroll batch. Anything but 'open' offers no button. */
+async function openToFile(sb: Client, siteIds: string[], date: string): Promise<NonNullable<BoardExtras['openToFile']>> {
+  const dets = await selectAllInChunks<{ id: string; batch_id: string | null }>(siteIds, (chunk) =>
+    sb.from('detachments').select('id, batch_id').in('id', chunk))
+  const batches = new Map<string | null, string[]>()
+  for (const d of dets) batches.set(d.batch_id, [...(batches.get(d.batch_id) ?? []), d.id])
+  const openOn = async (day: string) => (await Promise.all([...batches.values()].map(async (ids) =>
+    (await periodLockState(sb, ids[0], day)) === 'open' ? ids : []))).flat()
+  const [day, lastNight] = await Promise.all([openOn(date), openOn(addDaysPHT(date, -1))])
+  return { day, lastNight }
+}
+
 /** The board's side reads, once per page load. Never rejects: a part that fails is logged and reads "could not check". */
-export async function loadBoardExtras({ supabase, data }: BoardExtrasArgs): Promise<BoardExtras> {
+export async function loadBoardExtras({ supabase, data, ownSiteIds = [] }: BoardExtrasArgs): Promise<BoardExtras> {
   const sb = supabase as Client
   // A store can sit under more than one SA.
   const stores = [...new Map(data.saSections.flatMap((s) => s.groups.flatMap((g) => g.detachments)).map((d) => [d.id, d])).values()]
   // Streaks and who to call describe now, so only today's page asks.
   const today = data.viewing === 'today' && stores.length > 0
-  const [marks, days, call] = await Promise.all([
+  const firstIds = [...new Set(data.saSections.flatMap((s) => s.groups.flatMap((g) => g.detachments.slice(0, 1).map((d) => d.id))))]
+  const [marks, days, call, reliever, open] = await Promise.all([
     uirMarks(sb, stores).catch(failed('UIR marks', {})),
     today ? streaks(sb, stores.map((d) => d.id), data.dateValue).catch(failed('duty streaks', {})) : {},
     today ? callGuards(sb, stores, data.dateValue).catch(failed('guards to call', {})) : {},
+    today ? relievers(sb, firstIds).catch(failed('group relievers', {})) : {},
+    ownSiteIds.length > 0 ? openToFile(sb, ownSiteIds, data.dateValue).catch(failed('open periods', { day: [], lastNight: [] })) : undefined,
   ])
-  return { uirMarks: marks, otherReports: otherReports(stores), streaks: days, callGuards: call }
+  return { uirMarks: marks, otherReports: otherReports(stores), streaks: days, callGuards: call, relievers: reliever, openToFile: open }
 }

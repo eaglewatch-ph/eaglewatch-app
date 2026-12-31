@@ -33,12 +33,12 @@ export function StoreTable({ rows, columns, filtered, ctx }: { rows: StoreRows[]
           </tr>
         </thead>
         <tbody>
-          {rows.map(({ key, group, stores }) => (
+          {rows.map(({ key, group, reliever, stores }) => (
             <Fragment key={key}>
               {group !== undefined && (
                 <tr className="bg-muted">
                   <td colSpan={columns.length + 1} className="px-3 py-1.5">
-                    <div className="sticky left-3 w-fit"><GroupBar group={group} ctx={ctx} /></div>
+                    <div className="sticky left-3 w-fit"><GroupBar group={group} reliever={reliever} ctx={ctx} /></div>
                   </td>
                 </tr>
               )}

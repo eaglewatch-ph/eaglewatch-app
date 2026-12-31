@@ -21,7 +21,7 @@ const props = (over: Partial<SoundoffBoardProps> = {}): SoundoffBoardProps => ({
   client: 'mcdonalds', saSections: sections(store('a')), saGroups: [], dayOffTotal: 0, today: 'Wednesday, December 30, 2026',
   dateValue: '2026-12-30', viewing: 'today', nowMs: 0, nextChangeAt: null, extras: extras(), initialLayout: 'laptop',
   isAdmin: false, userIsAdminTier: false, isSA: true, canEditMasterLists: true, userId: 'u1', saDetachmentIds: ['a'],
-  ownEmployeeIds: [], hoursEditableIds: ['a'], canEditGroups: false, unmatchedSoundoffs: [], hiddenActiveNoIdof: [],
+  ownEmployeeIds: [], canEditGuardReports: true, hoursEditableIds: ['a'], canEditGroups: false, unmatchedSoundoffs: [], hiddenActiveNoIdof: [],
   ...over,
 })
 const snap = (id: string, type: 'start' | 'end', time: string) => ({
@@ -139,5 +139,36 @@ describe('incident reports filed at the store', () => {
     expect(href('1 incident report here')).toBe('/dashboard/reports/securityassistant/uir?store=a&from=2026-12-29&to=2026-12-30')
     // Tonight has none: a dash, as the old column had.
     expect(screen.getByText('Incident reports here: —')).toBeInTheDocument()
+  })
+})
+
+describe('filing for a guard', () => {
+  // FAILS IF File End is offered where the create action refuses: a closed period, or an admin without the guard-report edit.
+  it.each([
+    ['a closed period', { extras: extras({ openToFile: { day: [], lastNight: ['a'] } }) }],
+    ['an admin without the edit right', { userIsAdminTier: true, canEditGuardReports: false }],
+  ])('offers no File End in %s', (_case, over) => {
+    render(<SoundoffBoard {...props({ saSections: sections(noEnd()), ...over })} />)
+    expect(screen.queryByRole('button', { name: 'File End' })).toBeNull()
+  })
+})
+
+describe('the group bar and the day-off list', () => {
+  // FAILS IF a vacant reliever post reads like a filled one, or an unread one reads "vacant".
+  it('names the reliever, says vacant, and says nothing when not read', () => {
+    const { rerender } = render(<SoundoffBoard {...props({ extras: extras({ relievers: { a: 'Reliever Bravo' } }) })} />)
+    expect(screen.getByText('Reliever Bravo')).toBeInTheDocument()
+    rerender(<SoundoffBoard {...props({ extras: extras({ relievers: { a: null } }) })} />)
+    expect(screen.getByText('Reliever: vacant')).toBeInTheDocument()
+    rerender(<SoundoffBoard {...props()} />)
+    expect(screen.queryByText(/Reliever:/)).toBeNull()
+  })
+
+  // FAILS IF a day-off name in the list opens nothing, or another guard's box.
+  it('opens the guard box from a name in the list', () => {
+    const guards = [{ guardId: 'g7', detachmentId: 'a', dayOffId: 'off1', guardName: 'Guard Charlie', detachmentName: 'Store a', submittedAt: '2026-12-30T06:00:00+08:00', lastStart: null, lastEnd: null }]
+    render(<SoundoffBoard {...props({ saGroups: [{ saKey: 'sa1', saName: 'Sa One', guards }], dayOffTotal: 1 })} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Guard Charlie' }))
+    expect(boxes.at(-1)).toMatchObject({ target: { guardName: 'Guard Charlie', startSoundoff: null } })
   })
 })

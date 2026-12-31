@@ -115,9 +115,9 @@ export function ShiftCell({ store, shiftKey, view, ctx }: { store: DetachmentSta
   const noEnd = view.status === 'no_end' || view.findings.some((f) => f.kind === 'no_end_here')
   const openStarts = view.duties.filter((d) => d.startId && !d.end && !d.endId && !d.unmatchedStaffEndId && !d.endedElsewhere
     && (noEnd || view.findings.some((f) => f.kind === 'staff_must_end' && f.guard === d.guardName))
-    && ctx.canFile(store.id, d.guardId))
+    && ctx.canFile(store.id, shiftKey, d.guardId))
   const reliever = view.status === 'reliever_needed' || view.status === 'no_reliever'
-  const fileFor = view.needsAction && !NO_FILE_FOR.includes(view.status) && ctx.canFile(store.id)
+  const fileFor = view.needsAction && !NO_FILE_FOR.includes(view.status) && ctx.canFile(store.id, shiftKey)
   // Every report filed at this store for this shift, apart from the guards' own marks (those count one guard's, at any store).
   const filed = store.uirBy?.[shiftKey].length ?? 0
   const unlisted = ctx.extras.otherReports[store.id]?.[shiftKey] ?? 0

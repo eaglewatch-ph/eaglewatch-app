@@ -34,4 +34,4 @@ export const sections = (...stores: DetachmentStatus[]): SASection[] =>
 
 export const mark = (over: Partial<UirMark> = {}): UirMark => ({ date: '2026-12-30', count: 0, needed: 2, owed: true, ...over })
 
-export const extras = (over: Partial<BoardExtras> = {}): BoardExtras => ({ uirMarks: {}, otherReports: {}, streaks: {}, callGuards: {}, ...over })
+export const extras = (over: Partial<BoardExtras> = {}): BoardExtras => ({ uirMarks: {}, otherReports: {}, streaks: {}, callGuards: {}, openToFile: { day: ['a'], lastNight: ['a'] }, ...over })

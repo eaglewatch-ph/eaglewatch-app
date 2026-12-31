@@ -132,6 +132,10 @@ export type SAGroup = {
   saKey: string
   saName: string
   guards: {
+    /** The employee, the store and the day-off row: what the guard box opens on. */
+    guardId?: string
+    detachmentId?: string
+    dayOffId?: string
     guardName: string
     detachmentName: string
     submittedAt: string
@@ -975,6 +979,9 @@ export async function buildSoundoffPageData(
       const lastStartSO = startSOs.length ? startSOs[startSOs.length - 1] : null
       const lastEndSO   = endSOs.length   ? endSOs[endSOs.length - 1]     : null
       saGroupMap.get(key)!.guards.push({
+        guardId: so.guard_id,
+        detachmentId: detId,
+        dayOffId: so.id,
         guardName: so.employees?.full_name ?? 'Unknown',
         detachmentName: detName,
         submittedAt: so.submitted_at,

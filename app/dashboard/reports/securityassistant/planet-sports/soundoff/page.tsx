@@ -76,7 +76,7 @@ export default async function GuardDutyMonitorPage({
 
   // Read after the page data: the reports, streaks and numbers are keyed on the duties it lists.
   const [extras, initialLayout, hoursEditableIds] = await Promise.all([
-    loadBoardExtras({ supabase, data }),
+    loadBoardExtras({ supabase, data, ownSiteIds: saScopeIds }),
     getRequestLayout(),
     // The save action's own rule: the admin tier everywhere, an SA at their client's sites, nobody else.
     isAdminTier ? Promise.resolve(null)
@@ -105,6 +105,7 @@ export default async function GuardDutyMonitorPage({
         isAdmin={isAdmin}
         userIsAdminTier={isAdminTier}
         canEditMasterLists={canEditMasterLists}
+        canEditGuardReports={!isAdminTier || canEditSection(adminAccess, 'reports-guard')}
         userId={user.id}
         saDetachmentIds={saScopeIds}
         ownEmployeeIds={ownEmployeeIds}

@@ -56,6 +56,8 @@ export type SoundoffBoardProps = {
   isAdmin: boolean
   userIsAdminTier: boolean
   isSA: boolean
+  /** False = an admin-tier user whose classification denies the guard-report writes. */
+  canEditGuardReports: boolean
   /** Narrows an admin-tier user whose classification denies Master Lists writes; true for everyone else. */
   canEditMasterLists: boolean
   userId: string
@@ -176,7 +178,10 @@ export default function SoundoffBoard(props: SoundoffBoardProps) {
   const ctx: BoardContext = {
     client, viewing, dateValue, layout, extras, uir,
     canSeeUir: props.isSA || userIsAdminTier,
-    canFile: (storeId, guardId) => (userIsAdminTier || saDetachmentIds.includes(storeId)) && !(guardId && ownEmployeeIds.includes(guardId)),
+    canFile: (storeId, shiftKey, guardId) => (userIsAdminTier
+      ? props.canEditGuardReports
+      : saDetachmentIds.includes(storeId) && !!extras.openToFile?.[shiftKey === 'LAST' ? 'lastNight' : 'day'].includes(storeId))
+      && !(guardId && ownEmployeeIds.includes(guardId)),
     // The hours button follows the save action's own rule; a supervisor has none.
     canEditHours: (storeId) => (hoursEditableIds === null || hoursEditableIds.includes(storeId)) && canEditMasterLists,
     isAdmin: props.isAdmin,
@@ -199,6 +204,13 @@ export default function SoundoffBoard(props: SoundoffBoardProps) {
     } catch {
       toast.error("Couldn't copy on this device. Select the list and copy it by hand.")
     }
+  }
+
+  // A day-off name in the panel opens the same box, when its store is on the board.
+  const dayOffOpener = (guard: SAGroup['guards'][number]) => {
+    const store = guard.detachmentId ? storeById(guard.detachmentId) : undefined
+    const { guardId, guardName: name, dayOffId } = guard
+    return store && guardId ? () => setBox({ store, shiftKey: 'DS', guard: { id: guardId, name }, dayOffId, side: 'start' }) : null
   }
 
   function renderBox(request: BoxRequest) {
@@ -337,7 +349,8 @@ export default function SoundoffBoard(props: SoundoffBoardProps) {
         ) : (
           saSections.filter((sa) => saKeys.includes(sa.saKey)).map((sa) => {
             const stores = listed.filter((e) => e.saKey === sa.saKey)
-            const rows: StoreRows[] = sa.groups.map(({ group }) => ({
+            const rows: StoreRows[] = sa.groups.map(({ group, detachments }) => ({
+              reliever: extras.relievers?.[detachments[0]?.id],
               key: group ? `grp-${group.storeGroup}` : 'grp-ungrouped',
               group,
               stores: stores.filter((e) => (e.group?.storeGroup ?? null) === (group?.storeGroup ?? null)),
@@ -352,7 +365,7 @@ export default function SoundoffBoard(props: SoundoffBoardProps) {
           })
         )}
 
-        {dayOffTotal > 0 && <DayOffPanel groups={saGroups} date={today} layout={layout} />}
+        {dayOffTotal > 0 && <DayOffPanel groups={saGroups} date={today} layout={layout} opener={dayOffOpener} />}
 
         {box && renderBox(box)}
         {filing && filingAt && (

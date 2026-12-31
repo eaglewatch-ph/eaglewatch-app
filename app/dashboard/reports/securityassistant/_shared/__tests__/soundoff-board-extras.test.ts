@@ -68,3 +68,18 @@ describe('loadBoardExtras — the rest', () => {
     expect(out.callGuards['d1:DS'].map((g) => [g.guardId, g.lastWorkedThisShift])).toEqual([['g2', true], ['g1', false]])
   })
 })
+
+describe('loadBoardExtras — reliever and open periods', () => {
+  const data = { dateValue: '2026-10-07', viewing: 'today', saSections: [{ groups: [{ detachments: [store()] }] }] } as unknown as BoardExtrasArgs['data']
+  const load = (answers: Record<string, unknown[] | 'fail'>) => loadBoardExtras({ supabase: client(answers) as never, data, ownSiteIds: ['d1'] })
+
+  // FAILS IF an unreadable reliever post reads as vacant, or an unreadable period lock reads as open.
+  it('a filled post is named, an empty one is null, and a failed read says neither', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect((await load({ branch_guard_slots: [{ detachment_id: 'd1', guard_name: 'Guard Five' }] })).relievers).toEqual({ d1: 'Guard Five' })
+    expect((await load({})).relievers).toEqual({ d1: null })
+    const failed = await load({ branch_guard_slots: 'fail', detachments: 'fail' })
+    expect(failed.relievers).toEqual({})
+    expect(failed.openToFile).toEqual({ day: [], lastNight: [] })
+  })
+})

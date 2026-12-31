@@ -1,5 +1,6 @@
 // The phone layout: one card per store. Also the store title and group bar the table shares.
 import Link from 'next/link'
+import { TriangleAlert } from 'lucide-react'
 import GroupHeaderLabel from '@/components/store-groups/GroupHeaderLabel'
 import MoveToGroupButton from '@/components/store-groups/MoveToGroupButton'
 import { UNGROUPED_LABEL } from '@/lib/store-groups/label'
@@ -13,7 +14,7 @@ import { DayOffLine, ShiftCell } from './ShiftCell'
 import type { BoardContext } from './context'
 
 /** A run of stores under one bar. `group` undefined = no bar (a filtered list names the group on each store). */
-export type StoreRows = { key: string; group?: GroupRef | null; stores: ListedStore[] }
+export type StoreRows = { key: string; group?: GroupRef | null; reliever?: string | null; stores: ListedStore[] }
 
 export const shortDate = (date: string) => formatPhtDateTime(`${date}T12:00:00+08:00`, 'monthDay')
 
@@ -24,10 +25,21 @@ export function shiftTitle(key: ShiftKey, ctx: BoardContext): string {
   return `${SHIFT_NAME[key]}${when}`
 }
 
-export function GroupBar({ group, ctx }: { group: GroupRef | null; ctx: BoardContext }) {
-  return group
+/** `reliever`: null = vacant (orange, a thing to do); undefined = not read, so nothing is said. */
+export function GroupBar({ group, reliever, ctx }: { group: GroupRef | null; reliever?: string | null; ctx: BoardContext }) {
+  const label = group
     ? <GroupHeaderLabel group={group} canEdit={ctx.canEditGroups} variant={ctx.layout === 'phone' ? 'mobile' : 'desktop'} tone="light" />
     : <span className="text-xs font-bold uppercase tracking-wide">{UNGROUPED_LABEL}</span>
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      {label}
+      {reliever === null ? (
+        <span className="inline-flex items-center gap-1 rounded-full bg-todo-bg px-2 py-0.5 text-xs font-semibold text-todo-fg">
+          <TriangleAlert className="size-3" aria-hidden="true" />Reliever: vacant
+        </span>
+      ) : reliever !== undefined && <span className="text-xs">Reliever: <b>{reliever}</b></span>}
+    </div>
+  )
 }
 
 export function StoreTitle({ entry, showWhere, ctx }: { entry: ListedStore; showWhere: boolean; ctx: BoardContext }) {
@@ -84,9 +96,9 @@ function StoreCard({ entry, night, filtered, ctx }: { entry: ListedStore; night:
 export function StoreCards({ rows, night, filtered, ctx }: { rows: StoreRows[]; night: boolean; filtered: boolean; ctx: BoardContext }) {
   return (
     <div className="space-y-2">
-      {rows.map(({ key, group, stores }) => (
+      {rows.map(({ key, group, reliever, stores }) => (
         <div key={key} className="space-y-2">
-          {group !== undefined && <div className="rounded-lg bg-muted px-3 py-1.5"><GroupBar group={group} ctx={ctx} /></div>}
+          {group !== undefined && <div className="rounded-lg bg-muted px-3 py-1.5"><GroupBar group={group} reliever={reliever} ctx={ctx} /></div>}
           {stores.map((entry) => <StoreCard key={entry.store.id} entry={entry} night={night} filtered={filtered} ctx={ctx} />)}
         </div>
       ))}

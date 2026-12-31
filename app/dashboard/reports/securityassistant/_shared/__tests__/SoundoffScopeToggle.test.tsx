@@ -7,7 +7,7 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(search),
 }))
 
-import SoundoffScopeToggle from '../../../_shared/SoundoffScopeToggle'
+import SoundoffScopeToggle from '../SoundoffScopeToggle'
 
 describe('SoundoffScopeToggle', () => {
   it('renders nothing for a viewer who is not a head SA', () => {

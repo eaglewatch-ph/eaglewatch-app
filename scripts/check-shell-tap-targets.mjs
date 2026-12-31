@@ -206,7 +206,14 @@ const SA_PORTAL_FILES = [
   'app/dashboard/reports/securityassistant/mcdonalds/inspection/[id]/InspectionDeleteButton.tsx',
   'app/dashboard/reports/securityassistant/mcdonalds/manpower/page.tsx',
   'components/reports/ManpowerCollapse.tsx',
-  'app/dashboard/reports/securityassistant/mcdonalds/soundoff/DutyMonitorClient.tsx',
+  // The Sound-off board of both clients
+  'app/dashboard/reports/securityassistant/_shared/board/SoundoffBoard.tsx',
+  'app/dashboard/reports/securityassistant/_shared/board/BoardTiles.tsx',
+  'app/dashboard/reports/securityassistant/_shared/board/StoreCard.tsx',
+  'app/dashboard/reports/securityassistant/_shared/board/ShiftCell.tsx',
+  'app/dashboard/reports/securityassistant/_shared/board/GuardLine.tsx',
+  'app/dashboard/reports/securityassistant/_shared/board/DayOffPanel.tsx',
+  'app/dashboard/reports/securityassistant/_shared/board/FileForGuardDialog.tsx',
   'app/dashboard/reports/securityassistant/mcdonalds/exam-summary/ExamSummaryClient.tsx',
   // Planet Sports field surfaces
   'app/dashboard/reports/securityassistant/planet-sports/inspection/DateFilter.tsx',
@@ -220,7 +227,6 @@ const SA_PORTAL_FILES = [
   'app/dashboard/reports/securityassistant/planet-sports/inspection/det/[id]/PsDetInspectionDetail.tsx',
   'app/dashboard/reports/securityassistant/planet-sports/inspection/det/[id]/PsDetInspectionDeleteButton.tsx',
   'app/dashboard/reports/securityassistant/planet-sports/manpower/page.tsx',
-  'app/dashboard/reports/securityassistant/planet-sports/soundoff/DutyMonitorClient.tsx',
   // SA sound-off
   'app/dashboard/reports/securityassistant/soundoff/(tabs)/page.tsx',
   'app/dashboard/reports/securityassistant/soundoff/SoundoffDashboard.tsx',

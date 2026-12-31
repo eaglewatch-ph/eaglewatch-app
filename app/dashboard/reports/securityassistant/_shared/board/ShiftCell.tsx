@@ -86,7 +86,7 @@ function CallList({ store, shiftKey, ctx }: { store: DetachmentStatus; shiftKey:
             {g.lastWorkedThisShift && <span className="block text-muted-foreground">Last on this shift here</span>}
           </span>
           <Button asChild size="sm" variant={i === 0 ? 'default' : 'outline'} className={TAP_MD}>
-            <a href={`tel:${g.phone}`} aria-label={`Call ${g.name}`}><Phone aria-hidden="true" />Call</a>
+            <a href={`tel:${g.phone}`} aria-label={`Call ${g.name}`} className={TAP_MD}><Phone aria-hidden="true" />Call</a>
           </Button>
         </div>
       ))}
@@ -174,7 +174,7 @@ export function ShiftCell({ store, shiftKey, view, ctx }: { store: DetachmentSta
           ))}
           {reliever && (
             <Button asChild size="sm" variant="outline" className={TAP_MD}>
-              <Link href={`/dashboard/reports/securityassistant/${ctx.client}/manpower#store-${store.id}`}>Assign reliever</Link>
+              <Link href={`/dashboard/reports/securityassistant/${ctx.client}/manpower#store-${store.id}`} className={TAP_MD}>Assign reliever</Link>
             </Button>
           )}
           {fileFor && (

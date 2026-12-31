@@ -18,16 +18,16 @@ const CALLERS = [
   'app/dashboard/supervisors-portal/dmc/page.tsx', // renders DtrPivotTable with viewer
   'app/dashboard/reports/securityassistant/mcdonalds/dtr/page.tsx', // DtrPivotTable viewer
   'app/dashboard/reports/securityassistant/planet-sports/dtr/page.tsx', // DtrPivotTable viewer
-  'app/dashboard/reports/securityassistant/mcdonalds/soundoff/DutyMonitorClient.tsx', // renders the card itself
-  'app/dashboard/reports/securityassistant/planet-sports/soundoff/DutyMonitorClient.tsx',
+  'app/dashboard/reports/securityassistant/_shared/board/SoundoffBoard.tsx', // mounts GuardBox
+  'components/reports/dmc/GuardBox.tsx', // mounts the card
   'components/reports/dmc/DtrPivotTable.tsx',
 ]
 const read = (p: string) => readFileSync(`${process.cwd()}/${p}`, 'utf8')
 
 describe('every SoundoffCellCard caller passes `viewer`', () => {
-  it.each(CALLERS.slice(3))('%s mounts <SoundoffCellCard> with a viewer', (file) => {
+  it.each(CALLERS.slice(3, 5))('%s mounts the card (or its box) with a viewer', (file) => {
     const src = read(file)
-    const els = src.match(/<SoundoffCellCard\b[\s\S]*?\n\s*\/>/g) ?? []
+    const els = src.match(/<(SoundoffCellCard|GuardBox)\b[\s\S]*?\n\s*\/>/g) ?? []
     expect(els.length).toBeGreaterThan(0)
     for (const el of els) expect(el).toMatch(/\bviewer=/)
   })

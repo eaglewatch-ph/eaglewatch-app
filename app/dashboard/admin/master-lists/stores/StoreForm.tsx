@@ -6,7 +6,7 @@ import WeeklyScheduleGrid from '@/components/master-lists/WeeklyScheduleGrid'
 import ClientPicker from '@/components/clients/ClientPicker'
 import DetachmentPicker from '@/components/pickers/DetachmentPicker'
 import type { Store, Client, PayrollBatch } from '@/types/master-lists'
-import type { ManagedOption } from '@/lib/option-lists/types'
+import type { ManagedOption, UndoOutcome } from '@/lib/option-lists/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -77,7 +77,27 @@ export default function StoreForm({
   const [state, formAction, isPending] = useActionState(action, {})
   // The values the boxes were filled with, posted so updateStore can tell another person's change from this one. Mount
   // state: the boxes are uncontrolled, so newer defaultValues (a picker action re-renders the page) are not on screen.
-  const [opened] = useState(() => JSON.stringify(defaultValues))
+  // `merges`: each type merge made in this form's picker -> the type `opened` left for it (null: it did not move).
+  const [{ opened }, setSnapshot] = useState(() => ({ opened: defaultValues, merges: {} as Record<number, string | null> }))
+  // A type merge, or its undo, in this form's picker rewrites this store's row. Unless `opened` follows, updateStore
+  // takes the user's own change for another person's. Only the store type moves, and only off the type just replaced.
+  const onTypeMerged = (sourceId: string, targetId: string, changeId: number | null) =>
+    setSnapshot(({ opened, merges }) => {
+      const moved = opened.store_type_id === sourceId
+      return {
+        opened: moved ? { ...opened, store_type_id: targetId } : opened,
+        merges: changeId === null ? merges : { ...merges, [changeId]: moved ? sourceId : null },
+      }
+    })
+  // A merge made here goes back only if it moved `opened` (a store opened with the target stays on it). An earlier one
+  // goes back only if the undo says it restored THIS store.
+  const onTypeUndone = (changeId: number, out: UndoOutcome) =>
+    setSnapshot((snap) => {
+      const restored = storeId && out.restoredIds.stores?.includes(storeId)
+      const back = changeId in snap.merges ? snap.merges[changeId] : restored ? out.sourceId : null
+      if (!back || snap.opened.store_type_id !== out.optionId) return snap
+      return { ...snap, opened: { ...snap.opened, store_type_id: back } }
+    })
   // A Client-picker "Add client" in flight: Save waits, or the old client_id is submitted.
   const [clientAdding, setClientAdding] = useState(false)
   // A Store-type picker write (add / rename / merge / undo) in flight: Save waits, or the old store_type_id is submitted.
@@ -98,7 +118,7 @@ export default function StoreForm({
         startTransition(() => formAction(formData))
       }}
     >
-      {storeId && <input type="hidden" name="opened" value={opened} />}
+      {storeId && <input type="hidden" name="opened" value={JSON.stringify(opened)} />}
       <fieldset disabled={!canEdit} className="min-w-0 space-y-6 md:space-y-8">
       <Panel title="Basic info">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -127,7 +147,7 @@ export default function StoreForm({
             <StoreTypeCombobox id="store-type-id" name="store_type_id" ariaLabel="Store Type" placeholder="— None —" allowClear
               defaultValue={dv.store_type_id ?? ''} fallbackLabel={currentStoreTypeName} options={storeTypes} degraded={storeTypesDegraded}
               canAdd={canEditTypes} canManage={canEditTypes} boundRecord={storeId ? { table: 'stores', id: storeId } : undefined}
-              onBusyChange={setTypeBusy} />
+              onBusyChange={setTypeBusy} onMerged={onTypeMerged} onUndone={onTypeUndone} />
           </div>
           {/* A named group: the picker takes no id, and its search box and Change button swap places. */}
           <div role="group" aria-labelledby="store-detachment-label" className="space-y-1.5">

@@ -182,5 +182,5 @@ export default {
         ${status(accept, 'ok', 'service_role accept')}
         RESET ROLE;`,
       expect: 'pass' },
-  ].filter((a) => a.name.startsWith('count:')),
+  ],
 }

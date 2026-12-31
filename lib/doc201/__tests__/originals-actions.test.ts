@@ -113,8 +113,20 @@ describe('recordSheetDatesChunk', () => {
     const f = fake((table) => ({ data: table === 'document_types' ? [{ key: 'nbi_clearance', reminder_days: [60, 30, 7] }] : [] }),
       (_fn, _args, i) => (i < 4 ? { data: { status: answers[i] } } : { data: null, error: { message: 'x' } }))
     const items = [1, 2, 3, 4, 5].map((n) => ({ employeeId: emp(n), docKey: 'nbi_clearance' as const, generation: null, appExpiry: null, sheetExpiry: '2027-01-20' }))
-    expect(await recordSheetDatesChunk({ importId: IMPORT, items })).toEqual({ ok: true, data: { outcomes: ['changed', 'already', 'stale', 'held', 'failed'] } })
+    expect(await recordSheetDatesChunk({ importId: IMPORT, items, seenSync: 3 })).toEqual({ ok: true, data: { outcomes: ['changed', 'already', 'stale', 'held', 'failed'] } })
     expect(f.rpcCalls[0]).toMatchObject({ fn: 'doc201_sheet_date_apply', args: { p_reminded_thresholds: [60, 30], p_expected_generation: null, p_actor: 'u1' } })
+  })
+
+  // Failure caught: the database cannot tell an overtaken upload (its identity or what it saw is not sent), or its refusal reads
+  // as a dropped connection that "Try the rest again" repeats for ever.
+  it('sends which upload this is and what it saw, and tells an overtaken answer apart', async () => {
+    const f = fake((table) => ({ data: table === 'document_types' ? [] : [] }), () => ({ data: { status: 'superseded' } }))
+    const items = [{ employeeId: emp(1), docKey: 'nbi_clearance' as const, generation: null, appExpiry: null, sheetExpiry: '2027-01-20' }]
+    expect(await recordSheetDatesChunk({ importId: IMPORT, items, seenSync: 3 })).toEqual({ ok: true, data: { outcomes: ['superseded'] } })
+    expect(f.rpcCalls[0]).toMatchObject({ args: { p_import_id: IMPORT, p_seen_sync: 3 } })
+    expect(h.audit.mock.calls[0][0]).toMatchObject({ metadata: { superseded: 1, failed: 0 } })
+    expect(await recordSheetDatesChunk({ importId: IMPORT, items, seenSync: -1 })).toHaveProperty('error')
+    expect(f.rpcCalls).toHaveLength(1)
   })
 })
 

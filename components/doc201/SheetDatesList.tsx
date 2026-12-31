@@ -40,6 +40,7 @@ const OUTCOME_LABELS: Record<SheetDateOutcome, string> = {
   already: 'Already the same',
   stale: 'Changed in the app since the preview',
   held: 'Held back',
+  superseded: 'Not saved: a newer upload was saved',
   failed: 'Not confirmed yet',
 }
 

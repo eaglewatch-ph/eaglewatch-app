@@ -53,7 +53,7 @@ const TO_CHECK_SUPERSEDED = 'A newer upload already updated the To check list. T
 export type OriginalsItem = Pick<OriginalsToMark, 'employeeId' | 'docKey' | 'generation' | 'receivedOn' | 'expiry'>
 export type OriginalsOutcome = 'marked' | 'already_or_changed' | 'refused' | 'failed'
 export type SheetDateItem = Pick<SheetDateChange, 'employeeId' | 'docKey' | 'generation' | 'appExpiry' | 'sheetExpiry'>
-export type SheetDateOutcome = 'changed' | 'already' | 'held' | 'stale' | 'failed'
+export type SheetDateOutcome = 'changed' | 'already' | 'held' | 'stale' | 'superseded' | 'failed'
 /** The answers of doc201_sheet_date_apply that hold a date back. */
 const DATE_HELD = new Set(['pending_renewal', 'approved_renewal', 'app_right', 'before_issue', 'not_allowed'])
 
@@ -73,6 +73,7 @@ const isDocKey = (v: unknown): v is OriginalsDocKey => ORIGINALS_DOC_KEYS.includ
 const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID_RE.test(v)
 const dateOrNull = (v: unknown): v is string | null => v === null || isIsoDate(v as string)
 const textUpTo = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max
+const isSeenSync = (v: unknown): v is number | null => v === null || (Number.isSafeInteger(v) && (v as number) >= 0)
 
 function readDoc(d: any): OriginalsDoc | null {
   if (!d || !isDocKey(d.key) || !dateOrNull(d.expiry) || !dateOrNull(d.passed)) return null
@@ -238,7 +239,9 @@ async function inFlight<I, O>(items: I[], save: (item: I) => Promise<O>): Promis
   return outcomes
 }
 
-async function recordDate(admin: any, item: SheetDateItem, actor: string, thresholds: number[]): Promise<SheetDateOutcome> {
+async function recordDate(
+  admin: any, item: SheetDateItem, actor: string, thresholds: number[], upload: { importId: string; seenSync: number | null },
+): Promise<SheetDateOutcome> {
   try {
     const { data, error, status } = await admin.rpc('doc201_sheet_date_apply', {
       p_employee_id: item.employeeId,
@@ -248,11 +251,13 @@ async function recordDate(admin: any, item: SheetDateItem, actor: string, thresh
       p_sheet_expiry: item.sheetExpiry,
       p_reminded_thresholds: thresholds,
       p_actor: actor,
+      p_import_id: upload.importId,
+      p_seen_sync: upload.seenSync,
     })
     if (error || status === 0) return 'failed'
     const answer = (data as { status?: string } | null)?.status ?? ''
     if (answer === 'ok') return 'changed'
-    if (answer === 'already' || answer === 'stale') return answer
+    if (answer === 'already' || answer === 'stale' || answer === 'superseded') return answer
     return DATE_HELD.has(answer) ? 'held' : 'failed'
   } catch {
     // One item's dropped connection must not lose what the others answered.
@@ -264,11 +269,13 @@ async function recordDate(admin: any, item: SheetDateItem, actor: string, thresh
 export async function recordSheetDatesChunk(input: {
   importId: string
   items: SheetDateItem[]
+  seenSync: number | null
 }): Promise<{ ok: true; data: { outcomes: SheetDateOutcome[] } } | { error: string }> {
   const gateRes = await gateOriginals()
   if (!gateRes.ok) return { error: gateRes.error }
   const items = input?.items
-  const valid = isUuid(input?.importId) && Array.isArray(items) && items.length > 0 && items.length <= MAX_CHUNK
+  const seenSync = input?.seenSync
+  const valid = isUuid(input?.importId) && isSeenSync(seenSync) && Array.isArray(items) && items.length > 0 && items.length <= MAX_CHUNK
     && items.every((i) => !!i && isUuid(i.employeeId) && isDocKey(i.docKey) && (i.generation === null || isUuid(i.generation))
       && dateOrNull(i.appExpiry) && !(i.appExpiry !== null && i.generation === null) && isIsoDate(i.sheetExpiry))
   if (!valid) return { error: 'The list to save is not valid — upload the sheet again.' }
@@ -280,7 +287,8 @@ export async function recordSheetDatesChunk(input: {
   const today = getRequestTodayPHT()
   // The reminder tiers a new date has already crossed are stamped, so a bulk load sends no flood of notices.
   const outcomes = await inFlight(items, (item) =>
-    recordDate(admin, item, gateRes.userId, crossedReminderTiers(item.sheetExpiry, today, reminderDays.get(item.docKey) ?? [60, 30, 7], [])))
+    recordDate(admin, item, gateRes.userId, crossedReminderTiers(item.sheetExpiry, today, reminderDays.get(item.docKey) ?? [60, 30, 7], []),
+      { importId: input.importId, seenSync }))
 
   const count = (o: SheetDateOutcome) => outcomes.filter((x) => x === o).length
   await logAuditEvent({
@@ -289,7 +297,7 @@ export async function recordSheetDatesChunk(input: {
     resourceId: input.importId,
     metadata: {
       import_id: input.importId, items: items.length, changed: count('changed'), already: count('already'), held: count('held'),
-      stale: count('stale'), failed: count('failed'),
+      stale: count('stale'), superseded: count('superseded'), failed: count('failed'),
     },
   }).catch(() => {})
   return { ok: true, data: { outcomes } }
@@ -338,8 +346,7 @@ export async function finishOriginalsImport(input: { importId: string; rows: Ori
   const importId = input?.importId
   const rows = readRows(input?.rows)
   const seenSync = input?.seenSync
-  const seenValid = seenSync === null || (Number.isSafeInteger(seenSync) && seenSync >= 0)
-  if (!isUuid(importId) || !rows || !seenValid) return { error: 'The upload is not valid — upload the sheet again.' }
+  if (!isUuid(importId) || !rows || !isSeenSync(seenSync)) return { error: 'The upload is not valid — upload the sheet again.' }
 
   let data: { listed: number; opened: number; closed: number } | null = null
   let superseded = false

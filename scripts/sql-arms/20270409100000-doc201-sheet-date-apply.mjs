@@ -7,7 +7,7 @@
 // THE REAL CODE, as 20270326100000-doc201-sheet-checks.mjs takes it. The payload is the whole migration. The record write goes
 // through the REAL wrapper (20270108100300) and the REAL writer (20270227100200) under the REAL version trigger function
 // (20261109150000), and doc201_doc_keys() is the real one (20270228090000), all sliced from their files, as are the To check
-// table (20270326100000), the receipt ledger table (20261109150000) and its lock and latest-row functions (20261109150100). The
+// and sync tables (20270326100000), the receipt ledger table (20261109150000) and its lock and latest-row functions (20261109150100). The
 // fixture holds the other tables with the columns those paths touch, a resignation_letter_type_id() that finds no letter and a
 // stub of doc201_tracker_dates (20270322100100).
 import fs from 'node:fs'
@@ -26,6 +26,7 @@ const WRITER = slice('supabase/migrations/20270227100200_doc201_marker_leftovers
 const WRAPPER = slice('supabase/migrations/20270108100300_resignation_filing.sql', 'CREATE OR REPLACE FUNCTION public.doc201_manual_record_write_as(p jsonb, p_actor uuid)')
 const DOC_KEYS = slice('supabase/migrations/20270228090000_doc201_training_certificate.sql', 'CREATE OR REPLACE FUNCTION public.doc201_doc_keys()')
 const CHECKS = slice('supabase/migrations/20270326100000_doc201_sheet_checks.sql', 'CREATE TABLE IF NOT EXISTS public.doc201_sheet_checks (', '\n);')
+const SYNCS = slice('supabase/migrations/20270326100000_doc201_sheet_checks.sql', 'CREATE TABLE IF NOT EXISTS public.doc201_sheet_check_syncs (', '\n);')
 const STAMP = slice(COPY_TABLES, 'CREATE OR REPLACE FUNCTION public.edr_stamp_generation()')
 const LEDGER = slice(COPY_TABLES, 'CREATE TABLE public.doc201_hard_copy_receipts (', '\n);')
 const HC_LOCK = slice(WRITERS, 'CREATE OR REPLACE FUNCTION public.doc201_hard_copy_lock(')
@@ -37,6 +38,7 @@ const ACTOR = '95000000-0000-4000-8000-0000000000ff'
 const OTHER = '95000000-0000-4000-8000-0000000000fe'
 const NBI = '95000000-0000-4000-8000-0000000000b1'
 const DRUG = '95000000-0000-4000-8000-0000000000b2'
+const IMPORT = '95000000-0000-4000-8000-0000000000c1'
 
 const fixture = `
 -- as on Supabase: service_role passes row level security, so what is refused below is refused by the grants
@@ -65,6 +67,7 @@ ${DOC_KEYS}
 ${WRITER}
 ${WRAPPER}
 ${CHECKS}
+${SYNCS}
 ${LEDGER}
 ${HC_LOCK}
 ${HC_LATEST}
@@ -79,8 +82,9 @@ VALUES ('${E(1)}', '${NBI}', 'SYN-1', '2026-01-10', '2027-01-10', 'synthetic rem
 `
 
 const sqlValue = (v) => (v === null ? 'NULL' : `'${v}'`)
-const apply = ({ guard = 1, key = 'nbi_clearance', generation = GEN, expiry = '2027-01-10', sheet = '2027-03-01', tiers = '{}' } = {}) =>
-  `public.doc201_sheet_date_apply('${E(guard)}', '${key}', ${sqlValue(generation)}, ${sqlValue(expiry)}, '${sheet}', '${tiers}', '${ACTOR}')`
+const apply = ({ guard = 1, key = 'nbi_clearance', generation = GEN, expiry = '2027-01-10', sheet = '2027-03-01', tiers = '{}', seen = 0 } = {}) =>
+  `public.doc201_sheet_date_apply('${E(guard)}', '${key}', ${sqlValue(generation)}, ${sqlValue(expiry)}, '${sheet}', '${tiers}', '${ACTOR}', '${IMPORT}', ${sqlValue(seen)})`
+const synced = (importId) => `INSERT INTO public.doc201_sheet_check_syncs (import_id, actor) VALUES ('${importId}', '${ACTOR}');`
 const noRecord = { guard: 2, generation: null, expiry: null }
 const assert = (cond, msg) => `DO $t$ BEGIN IF (${cond}) IS NOT TRUE THEN RAISE EXCEPTION '${msg.replaceAll("'", "''")}'; END IF; END $t$;`
 const status = (call, want, msg) => assert(`(${call}) ->> 'status' = '${want}'`, msg)
@@ -181,6 +185,21 @@ export default {
         ${status(apply({ ...noRecord, generation: GEN }), 'stale', 'a record that is gone')}
         ${status(apply({ ...noRecord, guard: 3 }), 'stale', 'a guard that is gone')}
         ${nothingWritten}`,
+      expect: 'pass' },
+
+    // Failure caught: a preview left open while a newer upload was saved puts the older sheet's date back.
+    { name: 'another upload synced since the preview: superseded, nothing written',
+      setup: setup + synced(OTHER),
+      check: `
+        ${status(apply(), 'superseded', 'synced after a preview that saw none')}
+        ${status(apply({ seen: null }), 'superseded', 'a preview that could not read the syncs')}
+        ${nothingWritten}`,
+      expect: 'pass' },
+    // Failure caught: a retry of this upload is refused because of its own sync, or of one the preview already saw.
+    { name: 'a sync seen at the preview and this upload\'s own sync are allowed',
+      setup: setup + synced(OTHER) + synced(IMPORT),
+      check: `
+        ${status(apply({ seen: 1 }), 'ok', 'apply must succeed')}`,
       expect: 'pass' },
 
     // Failure caught: "the app is right" is overridden by the next upload of the same sheet.

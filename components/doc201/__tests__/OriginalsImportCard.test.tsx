@@ -161,6 +161,22 @@ describe('OriginalsImportCard', () => {
     expect(screen.getByText('Already marked or changed since the preview: 2')).toBeTruthy()
   })
 
+  // Failure caught: an upload left open while a newer one was saved sends originals against dates it may not change, or offers
+  // a retry that can only be refused again.
+  it('stops when a newer upload was saved after the preview: no originals, no retry', async () => {
+    withDates()
+    h.dates.mockResolvedValue({ ok: true, data: { outcomes: ['changed', 'superseded'] } })
+    h.finish.mockResolvedValue({ error: 'A newer upload already updated the To check list.', repainted: true, superseded: true })
+    await changeAndMark()
+    expect(await screen.findByText(/A newer upload was saved after this preview/)).toBeTruthy()
+    await screen.findByText(/A newer upload already updated/)
+    expect(h.record).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Try the rest again' })).toBeNull()
+    expect(screen.getByText('Dates changed: 1')).toBeTruthy()
+    expect(screen.getByText('Dates not confirmed yet: 1')).toBeTruthy()
+    expect(h.dates.mock.calls[0][0].seenSync).toBe(3)
+  })
+
   it('a sheet with nothing to mark can still update the To check list', async () => {
     const differs = {
       reason: 'expiry_differs', docKey: 'nbi_clearance', guardCode: 'G-7', name: 'Bravo, Current', employeeId: 'e7', appName: 'Bravo, Current', rowNo: 12,

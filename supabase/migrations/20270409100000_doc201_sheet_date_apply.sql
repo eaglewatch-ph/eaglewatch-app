@@ -4,23 +4,23 @@
 -- through doc201_manual_record_write_as (version check + history; a record is created when the app has none), the reminder tiers the
 -- new date has already crossed are stamped (a bulk load sends no flood of notices), a current 'received' receipt of the original is
 -- carried to the new record version and the doc201_tracker_dates mark is written. It refuses, writing nothing, what the sheet must
--- never overwrite: a date of an approved renewal, a pending renewal, an "app is right" answer about the same two dates, and a date on
+-- never overwrite: anything after a newer upload was saved, a date of an approved renewal, a pending renewal, an "app is right" answer about the same two dates, and a date on
 -- or before the issue date. It does not close the To check line: the sync that ends the upload does.
 --
 -- ROLLOUT. Additive. It goes live BEFORE the code merges: the upload calls this function.
 --
--- PRE-CHECK (read-only). to_regprocedure of public.doc201_sheet_date_apply(uuid,text,uuid,date,date,integer[],uuid) is null;
---   to_regclass of public.doc201_sheet_checks and of public.doc201_tracker_dates is not null.
+-- PRE-CHECK (read-only). to_regprocedure of public.doc201_sheet_date_apply(uuid,text,uuid,date,date,integer[],uuid,uuid,bigint) is null;
+--   to_regclass of public.doc201_sheet_checks, of public.doc201_sheet_check_syncs and of public.doc201_tracker_dates is not null.
 -- EFFECT (read-only). The function is SECURITY DEFINER, search_path=public, EXECUTE for service_role only.
--- BACKOUT (roll the code back first). DROP FUNCTION public.doc201_sheet_date_apply(uuid, text, uuid, date, date, integer[], uuid).
+-- BACKOUT (roll the code back first). DROP FUNCTION public.doc201_sheet_date_apply(uuid, text, uuid, date, date, integer[], uuid, uuid, bigint).
 
 -- status: 'ok' | 'already' (the record holds the sheet date: a repeat of a call that landed) | 'stale' (the record or the guard moved
--- since the preview) | 'pending_renewal' | 'approved_renewal' | 'app_right' | 'before_issue' | 'not_allowed' (not a document the
+-- since the preview) | 'superseded' (another upload synced since the preview) | 'pending_renewal' | 'approved_renewal' | 'app_right' | 'before_issue' | 'not_allowed' (not a document the
 -- tracker sheet carries). Only 'ok' writes. p_expected_generation and p_expected_expiry are what the preview read, both null = no
--- record.
+-- record. p_import_id is this upload; p_seen_sync is the highest doc201_sheet_check_syncs.id at its preview (null = not read).
 CREATE OR REPLACE FUNCTION public.doc201_sheet_date_apply(
   p_employee_id uuid, p_doc_key text, p_expected_generation uuid, p_expected_expiry date, p_sheet_expiry date,
-  p_reminded_thresholds int[], p_actor uuid)
+  p_reminded_thresholds int[], p_actor uuid, p_import_id uuid, p_seen_sync bigint)
 RETURNS jsonb
 LANGUAGE plpgsql
 VOLATILE
@@ -41,6 +41,7 @@ DECLARE
 BEGIN
   -- an expected date without a version would switch the writer's version check off
   IF p_employee_id IS NULL OR p_doc_key IS NULL OR p_sheet_expiry IS NULL OR p_reminded_thresholds IS NULL OR p_actor IS NULL
+     OR p_import_id IS NULL
      OR (p_expected_expiry IS NOT NULL AND p_expected_generation IS NULL) THEN
     RAISE EXCEPTION 'doc201_sheet_date_apply: invalid arguments' USING ERRCODE = '22023';
   END IF;
@@ -51,6 +52,13 @@ BEGIN
   SELECT t.id INTO v_type FROM public.document_types t WHERE t.key = p_doc_key;
   IF NOT FOUND THEN
     RETURN jsonb_build_object('status', 'not_allowed');
+  END IF;
+
+  -- an older upload must not put its dates back over a newer one: the sync's own key, shared and taken before any row lock, then
+  -- the sync's own rule. A sync either committed before this and is seen here, or waits for this write.
+  PERFORM pg_advisory_xact_lock_shared(hashtext('ew_doc201_sheet_checks_sync'));
+  IF EXISTS (SELECT 1 FROM public.doc201_sheet_check_syncs s WHERE s.import_id <> p_import_id AND s.id > COALESCE(p_seen_sync, 0)) THEN
+    RETURN jsonb_build_object('status', 'superseded');
   END IF;
 
   -- the accept's lock order: the open To check line (may not exist), the employee, the record, then the hard-copy ledger
@@ -154,8 +162,8 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.doc201_sheet_date_apply(uuid, text, uuid, date, date, int[], uuid) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.doc201_sheet_date_apply(uuid, text, uuid, date, date, int[], uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.doc201_sheet_date_apply(uuid, text, uuid, date, date, int[], uuid, uuid, bigint) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.doc201_sheet_date_apply(uuid, text, uuid, date, date, int[], uuid, uuid, bigint) TO service_role;
 
-COMMENT ON FUNCTION public.doc201_sheet_date_apply(uuid, text, uuid, date, date, int[], uuid) IS
-  'One paper of the tracker sheet upload (#595): the sheet''s expiry replaces the app''s (or creates the record), with the reminder tiers already crossed, the received receipt carried over and the tracker-date mark. Refuses a date of an approved renewal, a pending renewal, an "app is right" answer about the same two dates and a date on or before the issue date. Service role only.';
+COMMENT ON FUNCTION public.doc201_sheet_date_apply(uuid, text, uuid, date, date, int[], uuid, uuid, bigint) IS
+  'One paper of the tracker sheet upload (#595): the sheet''s expiry replaces the app''s (or creates the record), with the reminder tiers already crossed, the received receipt carried over and the tracker-date mark. Refuses anything once another upload synced after this preview, a date of an approved renewal, a pending renewal, an "app is right" answer about the same two dates and a date on or before the issue date. Service role only.';

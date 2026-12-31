@@ -37,6 +37,7 @@ const READ_FAILED = "Could not read that file. In Google Sheets use File, Downlo
 const PREVIEW_REJECTED = failedText('Preview')
 const SAVE_REJECTED = maybeDoneText('Saving', 'saved')
 const CHUNK_FAILED = 'Saving failed — check your connection and try again.'
+const DATES_SUPERSEDED = 'A newer upload was saved after this preview, so the rest was not saved. To use this file instead, upload it again.'
 const FINISH_REJECTED = failedText('Updating the To check list')
 
 /** `seenSync` is from the FIRST preview of the file: a To check update made since then is newer than the file. */
@@ -48,8 +49,8 @@ type Phase = 'idle' | 'reading' | 'preview' | 'saving' | 'stopped' | 'done'
 /** How the To check update of one loaded file ended; `importId` keeps it off any other file. */
 type ToCheck = { importId: string } & ({ listed: number; opened: number; closed: number } | { error: string; superseded?: true })
 
-/** An item the server has answered for good; 'failed' is sent again. */
-const isFinal = (o: OriginalsOutcome | SheetDateOutcome | undefined) => !!o && o !== 'failed'
+/** An item the server has answered for good; 'failed' is sent again. 'superseded' wrote nothing and stops the whole run. */
+const isFinal = (o: OriginalsOutcome | SheetDateOutcome | undefined) => !!o && o !== 'failed' && o !== 'superseded'
 const NO_DATES: SheetDates = { toChange: [], held: [] }
 /** A paper whose date this upload changes, as confirmed. The record version moves with the date, so it is not part of the key. */
 const confirmedKey = (i: OriginalsToMark) => `${i.employeeId}|${i.docKey}|${i.receivedOn}|${i.expiry}`
@@ -192,7 +193,7 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
   }
 
   /** The new dates, in chunks; true when every one has a final answer. A rejected call throws to save(). */
-  async function saveDates({ importId, dates }: Loaded): Promise<boolean> {
+  async function saveDates({ importId, dates, seenSync }: Loaded): Promise<boolean> {
     const results = [...dateOutcomes]
     const remaining = dates.toChange.map((_, i) => i).filter((i) => !isFinal(results[i]))
     for (let at = 0; at < remaining.length; at += CHUNK) {
@@ -201,13 +202,17 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
         const { employeeId, docKey, generation, appExpiry, sheetExpiry } = dates.toChange[i]
         return { employeeId, docKey, generation, appExpiry, sheetExpiry }
       })
-      const res = await recordSheetDatesChunk({ importId, items })
+      const res = await recordSheetDatesChunk({ importId, items, seenSync })
       if ('error' in res) {
         setError(res.error)
         break
       }
       indexes.forEach((i, k) => { results[i] = res.data.outcomes[k] })
       setDateOutcomes([...results])
+      if (res.data.outcomes.includes('superseded')) {
+        setError(DATES_SUPERSEDED)
+        break
+      }
       if (res.data.outcomes.every((o) => o === 'failed')) {
         setError(CHUNK_FAILED)
         break
@@ -299,6 +304,8 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
   const datesChecked = dateOutcomes.filter(isFinal).length
   const dateCount = (o: SheetDateOutcome) => dateOutcomes.filter((x) => x === o).length
   const datesPending = changes > 0 && !loaded?.datesDone
+  // A newer upload won: sending this file's dates again would only be refused again.
+  const overtaken = dateOutcomes.includes('superseded')
   const marking = `${plural(total, 'original')} received`
   const saveLabel = changes === 0 ? `Mark ${marking}` : total === 0 ? `Change ${plural(changes, 'date')}` : `Change ${plural(changes, 'date')} and mark ${marking}`
   const willMark = `${plural(total, 'original')} for ${plural(guards, 'guard')} will be marked received`
@@ -402,7 +409,7 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
                 </Link>
               </div>
             )}
-            {phase === 'stopped' && (
+            {phase === 'stopped' && !overtaken && (
               <Button type="button" className={TAP_MD} disabled={finishing} onClick={save}>Try the rest again</Button>
             )}
             {phase === 'preview' && total + changes > 0 && (

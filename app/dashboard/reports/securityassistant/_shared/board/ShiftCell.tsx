@@ -79,9 +79,9 @@ function CallList({ store, shiftKey, ctx }: { store: DetachmentStatus; shiftKey:
   if (guards.length === 0) return null
   return (
     <div className="space-y-1 text-xs">
-      <p className="text-muted-foreground">{ctx.viewing === 'past' ? 'Currently assigned here' : 'Assigned here'}</p>
+      <p className="text-muted-foreground">Assigned here</p>
       {[...guards].sort((a, b) => Number(b.lastWorkedThisShift) - Number(a.lastWorkedThisShift)).map((g, i) => (
-        <div key={g.guardId} className="flex items-center justify-between gap-2">
+        <div key={i} className="flex items-center justify-between gap-2">
           <span className="min-w-0 break-words">
             <span className="font-medium">{g.name}</span>
             {g.lastWorkedThisShift && <span className="block text-muted-foreground">Last on this shift here</span>}
@@ -123,7 +123,7 @@ export function ShiftCell({ store, shiftKey, view, ctx }: { store: DetachmentSta
   const unlisted = ctx.extras.otherReports[store.id]?.[shiftKey] ?? 0
   const filedText = `${filed} incident report${filed === 1 ? '' : 's'} here`
     + (unlisted > 0 ? `, ${unlisted} by ${unlisted === 1 ? 'a guard' : 'guards'} not listed` : '')
-  const filedHref = uirQueueHref(ctx.client, store.id, shiftKey === 'LAST' ? addDaysPHT(ctx.dateValue, -1) : ctx.dateValue, shiftKey !== 'DS')
+  const filedHref = uirQueueHref(ctx.client, store.id, shiftKey === 'LAST' ? addDaysPHT(ctx.dateValue, -1) : ctx.dateValue)
 
   return (
     <div className="space-y-1.5 text-left">

@@ -7,20 +7,16 @@ import {
 import { duty, filing, mark, sections, shift, store } from './fixtures'
 
 describe('uirQueueHref', () => {
-  // FAILS IF the link goes to the McDonald's queue for Planet Sports, or uses params the queue does not read.
+  // FAILS IF the link goes to the McDonald's queue for Planet Sports, uses params the queue does not read, or ends the range:
+  // a report filed or approved days after the shift would then be counted on the board and missing from the list.
   it.each([
     ['mcdonalds', '/dashboard/reports/securityassistant/uir'],
     ['planet-sports', '/dashboard/reports/securityassistant/planet-sports/uir'],
-  ] as const)('%s: its own queue, at that store, dated as the queue reads it', (client, path) => {
-    const url = new URL(uirQueueHref(client, 'post-1', '2026-12-30', false), 'http://x')
+  ] as const)('%s: its own queue, at that store, from that date on', (client, path) => {
+    const url = new URL(uirQueueHref(client, 'post-1', '2026-12-30'), 'http://x')
     expect(url.pathname).toBe(path)
-    expect(parseUirQueueParams(url.searchParams)).toMatchObject({ storeId: 'post-1', from: '2026-12-30', to: '2026-12-30' })
-  })
-
-  // FAILS IF an incident at 2:00 AM falls outside the night's link.
-  it('runs a night to the next morning, across a month end', () => {
-    const url = new URL(uirQueueHref('mcdonalds', 'post-1', '2026-12-31', true), 'http://x')
-    expect(parseUirQueueParams(url.searchParams)).toMatchObject({ from: '2026-12-31', to: '2027-01-01' })
+    expect(parseUirQueueParams(url.searchParams)).toMatchObject({ storeId: 'post-1', from: '2026-12-30' })
+    expect(url.searchParams.has('to')).toBe(false)
   })
 })
 

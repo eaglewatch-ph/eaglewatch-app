@@ -30,7 +30,8 @@ export type BoardExtras = {
   streaks: Record<string, number>
   /** Guards to call for a shift reading No Start, keyed `${storeId}:${'DS' | 'NS' | 'LAST'}` (LAST = last night). Only guards with a number. */
   callGuards: Record<string, CallGuard[]>
-  /** The group reliever by the group's first store on the page (the Manpower rule): null = vacant; no key = not read. Today only. */
+  /** The group reliever by the group's first store on the page (the Manpower rule): null = vacant; no key = not read, or the
+   *  store that holds the post is not on the page. Today only. */
   relievers?: Record<string, string | null>
   /** A non-admin's own sites whose payroll period is open, for the viewed date and the night before: where a filed Start or End is accepted. */
   openToFile?: { day: string[]; lastNight: string[] }

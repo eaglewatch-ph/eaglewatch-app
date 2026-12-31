@@ -222,6 +222,8 @@ export default function SoundoffBoard(props: SoundoffBoardProps) {
     const start = duty && !orphanEnd ? starts.find((s) => s.id === duty.startId) : undefined
     const end = duty ? ends.find((s) => s.id === (orphanEnd ?? duty.endId)) : undefined
     const range = shiftKey === 'DS' ? store.dsTimeRange : shiftKey === 'NS' ? store.nsTimeRange : store.nsHrsLabel
+    // The card files on this date, and the night before has its own payroll period.
+    const workDate = duty?.workDate ?? shiftDate(shiftKey)
     const phone = storeShifts(store).flatMap(({ key }) => assigned(store.id, key)).find((g) => g.guardId === guard.id)?.phone ?? null
     return (
       <ReusedPhotoIdsProvider ids={props.reusedPhotoIds}>
@@ -231,7 +233,7 @@ export default function SoundoffBoard(props: SoundoffBoardProps) {
             guardName: guard.name,
             detachmentId: store.id,
             detachmentName: store.name,
-            workDate: duty?.workDate ?? shiftDate(shiftKey),
+            workDate,
             flagType: null,
             startSoundoff: summary(start),
             endSoundoff: summary(end),
@@ -251,6 +253,7 @@ export default function SoundoffBoard(props: SoundoffBoardProps) {
           closesStartId={request.closesStartId}
           // The card must be told who is looking: without it every button shows and the server refuses.
           viewer={{ userId, isAdmin: userIsAdminTier, saDetachmentIds, ownEmployeeIds }}
+          canFile={ctx.canFile(store.id, workDate < dateValue ? 'LAST' : 'DS', guard.id)}
           onClose={(refresh) => { setBox(null); if (refresh) void safeRefresh({ startTransition }) }}
         />
       </ReusedPhotoIdsProvider>

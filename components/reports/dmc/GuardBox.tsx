@@ -31,11 +31,13 @@ export type GuardBoxProps = {
   viewer?: ViewerContext
   /** Which side of the duty the card opens on. */
   dutySide?: 'start' | 'end'
+  /** False = the create action would refuse this guard's day: the card offers no Create. */
+  canFile?: boolean
 }
 
 export default function GuardBox({
   target, storeId, storeName, shiftLabel, uir, client, canSeeUir, phone, initialTab = 'duty', layout,
-  revalidatePath, closesStartId, onClose, viewer, dutySide,
+  revalidatePath, closesStartId, onClose, viewer, dutySide, canFile,
 }: GuardBoxProps) {
   const [tab, setTab] = useState<string>(canSeeUir ? initialTab : 'duty')
   const cardState = useRef<CardCloseState>({ pending: false, refresh: false })
@@ -58,6 +60,7 @@ export default function GuardBox({
         initialTab={closesStartId ? 'end' : dutySide}
         viewer={viewer}
         closesStartId={closesStartId}
+        canFile={canFile}
         inBox={(state) => { cardState.current = state }}
       />
     </div>

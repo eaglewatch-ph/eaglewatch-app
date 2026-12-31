@@ -220,6 +220,7 @@ export default function SoundoffCellCard({
   showCompliance = false,
   closesStartId,
   inBox,
+  canFile,
 }: {
   target: Target
   revalidatePath: string
@@ -241,6 +242,8 @@ export default function SoundoffCellCard({
   closesStartId?: string
   // Given by GuardBox: the card is drawn inside the box, which is the dialog (no backdrop, title, focus trap, Escape or Close of its own).
   inBox?: (state: CardCloseState) => void
+  // The Sound-off board's own filing rule (open period, admin edit right): false hides Create. It can only narrow.
+  canFile?: boolean
 }) {
   // Which sides exist: known from the ids / summaries alone, so the tabs and the Pending labels
   // render before (and without) the details.
@@ -337,7 +340,7 @@ export default function SoundoffCellCard({
   const isSAForThisDetachment = !!viewer && viewer.saDetachmentIds.includes(target.detachmentId)
   // #3259: the server refuses add / edit / confirm / unconfirm / delete on a DTR cell of the viewer's own employee record (a non-admin), so those buttons are not shown.
   const ownRecord = isOwnDtrCell(viewer, target.guardId)
-  const canCreate = (!viewer || viewer.isAdmin || isSAForThisDetachment) && !ownRecord
+  const canCreate = (!viewer || viewer.isAdmin || isSAForThisDetachment) && !ownRecord && canFile !== false
   function canMutate(s: SoundoffSummary): boolean {
     if (!viewer) return true
     if (viewer.isAdmin) return true

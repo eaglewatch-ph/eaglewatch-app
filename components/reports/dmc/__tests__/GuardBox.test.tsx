@@ -71,6 +71,15 @@ describe('GuardBox File End', () => {
   })
 })
 
+describe('GuardBox Create', () => {
+  // FAILS IF a box opened from a guard's name offers a Create the save refuses (a closed period, say).
+  it('offers none when the board says the viewer may not file', () => {
+    box({ canFile: false, dutySide: 'end' })
+    expect(screen.getByText(/End of Duty not yet submitted/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Create End of Duty/ })).toBeNull()
+  })
+})
+
 describe('GuardBox File End with no answer', () => {
   // FAILS IF a lost answer takes the page to its error screen, shows exception text, or leaves a saved End unread.
   it('says so in the box and re-reads the page on close', async () => {

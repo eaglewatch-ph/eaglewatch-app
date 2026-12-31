@@ -7,7 +7,6 @@ import { shiftLabel } from '../shift-status'
 import type { Duty, ShiftView } from '@/lib/soundoff/shift-board'
 import type { GroupRef, MoveTarget } from '@/lib/store-groups/types'
 import { UIR_SECTIONS } from '@/lib/uir/sections'
-import { addDaysPHT } from '@/lib/datetime/pht'
 
 export type BoardClient = 'mcdonalds' | 'planet-sports'
 export type ShiftKey = 'LAST' | 'DS' | 'NS'
@@ -104,9 +103,10 @@ export function uirLines(entries: BoardStoreEntry[], marks: Record<string, UirMa
   return out
 }
 
-/** The client's own UIR queue, with the params it reads. `store` is the post's id. A night runs to the next morning. */
-export function uirQueueHref(client: BoardClient, storeId: string, date: string, night: boolean): string {
-  const params = new URLSearchParams({ store: storeId, from: date, to: night ? addDaysPHT(date, 1) : date })
+/** The client's own UIR queue, with the params it reads. `store` is the post's id. No `to`: a report is filed on or after its
+ *  incident date and approved after that, so all that was counted is listed however late; later reports show too. */
+export function uirQueueHref(client: BoardClient, storeId: string, date: string): string {
+  const params = new URLSearchParams({ store: storeId, from: date })
   return `${UIR_SECTIONS[client].basePath}?${params.toString()}`
 }
 

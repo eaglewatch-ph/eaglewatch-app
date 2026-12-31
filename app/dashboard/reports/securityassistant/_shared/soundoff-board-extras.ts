@@ -177,7 +177,13 @@ export async function loadBoardExtras({ supabase, data, ownSiteIds = [] }: Board
   const stores = [...new Map(data.saSections.flatMap((s) => s.groups.flatMap((g) => g.detachments)).map((d) => [d.id, d])).values()]
   // Streaks and who to call describe now, so only today's page asks.
   const today = data.viewing === 'today' && stores.length > 0
-  const firstIds = [...new Set(data.saSections.flatMap((s) => s.groups.flatMap((g) => g.detachments.slice(0, 1).map((d) => d.id))))]
+  // Manpower reads slot 5 of the store the group names, else its first by name (and that store leads its group here). Someone
+  // who sees only part of the group may not have it on the page: then no store is read, and nothing is said.
+  const firstIds = [...new Set(data.saSections.flatMap((s) => s.groups.flatMap(({ group, detachments }) => {
+    const first = detachments[0]?.id
+    const holds = !group || first === (group.relieverId ?? [...group.members].sort((a, b) => a.name.localeCompare(b.name))[0]?.id)
+    return first && holds ? [first] : []
+  })))]
   const [marks, days, call, reliever, open] = await Promise.all([
     uirMarks(sb, stores).catch(failed('UIR marks', {})),
     today ? streaks(sb, stores.map((d) => d.id), data.dateValue).catch(failed('duty streaks', {})) : {},

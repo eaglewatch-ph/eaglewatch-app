@@ -10,7 +10,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/lib/store-groups/actions', () => ({ moveStoreGroupBranch: vi.fn(), setStoreGroupName: vi.fn(), setStoreGroupReliever: vi.fn() }))
 vi.mock('@/components/reports/dmc/DmcNewSoundoffsBanner', () => ({ DmcNewSoundoffsBanner: () => null }))
 vi.mock('@/components/reports/EditShiftTimesModal', () => ({ default: () => null }))
-type Box = { target: { startSoundoff: { id: string } | null; endSoundoff: { id: string } | null }; closesStartId?: string; initialTab?: string; viewer?: { ownEmployeeIds?: string[] } }
+type Box = { target: { startSoundoff: { id: string } | null; endSoundoff: { id: string } | null }; closesStartId?: string; initialTab?: string; viewer?: { ownEmployeeIds?: string[] }; canFile?: boolean }
 const boxes: Box[] = []
 vi.mock('@/components/reports/dmc/GuardBox', () => ({ default: (props: Box) => { boxes.push(props); return null } }))
 
@@ -135,8 +135,8 @@ describe('incident reports filed at the store', () => {
   // FAILS IF a shift loses its count of the store's reports once the reporter is on a duty line, or the link opens another store or night.
   it('counts every report of the shift, says how many are by guards not listed, and links to them', () => {
     render(<SoundoffBoard {...props(data)} />)
-    expect(href('3 incident reports here, 1 by a guard not listed')).toBe('/dashboard/reports/securityassistant/uir?store=a&from=2026-12-30&to=2026-12-30')
-    expect(href('1 incident report here')).toBe('/dashboard/reports/securityassistant/uir?store=a&from=2026-12-29&to=2026-12-30')
+    expect(href('3 incident reports here, 1 by a guard not listed')).toBe('/dashboard/reports/securityassistant/uir?store=a&from=2026-12-30')
+    expect(href('1 incident report here')).toBe('/dashboard/reports/securityassistant/uir?store=a&from=2026-12-29')
     // Tonight has none: a dash, as the old column had.
     expect(screen.getByText('Incident reports here: —')).toBeInTheDocument()
   })
@@ -150,6 +150,9 @@ describe('filing for a guard', () => {
   ])('offers no File End in %s', (_case, over) => {
     render(<SoundoffBoard {...props({ saSections: sections(noEnd()), ...over })} />)
     expect(screen.queryByRole('button', { name: 'File End' })).toBeNull()
+    // Nor from the guard's name: the box is told, so its card offers no Create.
+    fireEvent.click(screen.getAllByTitle('Click to review sound-off')[0])
+    expect(boxes.at(-1)).toMatchObject({ canFile: false })
   })
 })
 

@@ -11,6 +11,8 @@ export function FileForGuardDialog({ storeName, assigned, onPick, onClose }: {
   onPick: (guard: { id: string; name: string }) => void
   onClose: () => void
 }) {
+  // A post with no employee record has nothing to open.
+  const linked = assigned.filter((g) => g.guardId)
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
       <DialogContent>
@@ -22,7 +24,7 @@ export function FileForGuardDialog({ storeName, assigned, onPick, onClose }: {
           name="guard"
           inlineResults
           searchOpts={{ statusIn: EMPLOYEE_ASSIGNABLE_STATUSES }}
-          suggestions={assigned.map((g) => ({ employeeId: g.guardId, name: g.name }))}
+          suggestions={linked.map((g) => ({ employeeId: g.guardId, name: g.name }))}
           suggestionsLabel="Assigned here"
           onChange={(guard) => { if (guard) onPick({ id: guard.id, name: guard.full_name }) }}
         />

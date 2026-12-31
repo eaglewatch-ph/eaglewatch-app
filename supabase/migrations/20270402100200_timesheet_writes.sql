@@ -8,9 +8,10 @@
 --   timesheet_ask, timesheet_take_back, timesheet_may_answer, timesheet_answer, timesheet_check_store, timesheet_open_again, timesheet_mark_copied,
 --   timesheet_set_compare_store.
 -- Internal (no grant to anyone): timesheet__lock, timesheet__log, timesheet__entry, timesheet__record_value, timesheet__on_list, timesheet__waits,
---   timesheet__day_refusal, timesheet__value_refusal, timesheet__write_day, timesheet__here_row.
+--   timesheet__day_refusal, timesheet__value_refusal, timesheet__write_day, timesheet__here_row, timesheet__here_waits.
 --
--- EVERY WRITE, in this order: the actor's level (cheap: keeps outsiders off the locks) -> the advisory lock of (store, half month), stores in uuid order ->
+-- EVERY WRITE, in this order: the actor's level (cheap: keeps outsiders off the locks) -> a save of days only: the advisory lock of its batch id, so that one id
+-- is one press (nothing else takes it) -> the advisory lock of (store, half month), stores in uuid order ->
 -- the guards FOR KEY SHARE in id order -> the stores FOR KEY SHARE in uuid order (employee, then store: the store merge's own order) -> the level AGAIN
 -- (a right can be taken away during the wait) -> timesheet__facts in ONE statement: the stamp and everything "seen" come from that one snapshot -> checks ->
 -- rows by (guard, date) -> timesheet__close_orphans -> history.
@@ -380,6 +381,9 @@ begin
     raise exception 'timesheet_save_days: 1 to 200 days, each guard and date once, none written as record' using errcode = '22023';
   end if;
 
+  -- Two saves under one id for two half months or two stores take different store locks, and both would pass the batch checks below. Always before
+  -- timesheet__lock, so the order of the locks is one way.
+  perform pg_advisory_xact_lock(hashtextextended('timesheet-batch:' || p_batch, 0));
   perform public.timesheet__lock(array[p_detachment], p_half_start, array(select (e ->> 'guard_id')::uuid from jsonb_array_elements(p_days) e));
   if not exists (select 1 from public.detachments d where d.id = p_detachment) then
     return jsonb_build_object('status', 'changed');

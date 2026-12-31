@@ -39,6 +39,8 @@ function signedInAs(opts: {
   gateRow?: Record<string, unknown> | null
   /** Replaces the whole answer of the profiles read (a failed read, no row). */
   profileRead?: Record<string, unknown>
+  /** The verified token carries the `ew_impersonator` claim: an admin viewing as this user. */
+  impersonated?: boolean
 }) {
   const supabaseResponse = NextResponse.next()
   if (opts.refreshedCookie) supabaseResponse.cookies.set('sb-access-token', 'refreshed')
@@ -46,6 +48,7 @@ function signedInAs(opts: {
   mockUpdateSession.mockResolvedValue({
     supabaseResponse,
     user: { id: 'user-1' },
+    impersonated: opts.impersonated ?? false,
     authOutage: false,
     supabase: {
       from: () => ({
@@ -247,11 +250,13 @@ function signedInCounting(opts: {
   lastAccessibilityAt?: string | null
   roles?: string[]
   status?: string
+  impersonated?: boolean
 }) {
   const profileReads = vi.fn()
   mockUpdateSession.mockResolvedValue({
     supabaseResponse: NextResponse.next(),
     user: { id: 'user-1' },
+    impersonated: opts.impersonated ?? false,
     authOutage: false,
     supabase: {
       from: () => ({
@@ -479,9 +484,15 @@ describe('a server-action POST is answered, not redirected, by the account gates
     expect(res.cookies.get(PROFILE_COOKIE_NAME)).toBeUndefined()
   })
 
+  // Catches: any session skipping the live read and the text answer by sending the backup cookie itself, with no view-as token.
+  it('a backup cookie without the view-as claim changes nothing: the account is read live and answered', async () => {
+    signedInAs({ lastAccessibilityAt: JUST_NOW, status: 'inactive', refreshedCookie: true })
+    await expectAnswer(await middleware(action(PAGE, `${await warmCookie()}; ${IMPERSONATION_BACKUP_COOKIE}=x`)), 403, LOGIN_NOT_ACTIVE_BODY)
+  })
+
   // Catches: the live read reaching an admin viewing as someone else, whose "Stop & return" action would then be refused.
   it('while viewing as someone else the cookie still stands in', async () => {
-    const reads = signedInCounting({ status: 'inactive' })
+    const reads = signedInCounting({ status: 'inactive', impersonated: true })
     const res = await middleware(action(PAGE, `${await warmCookie()}; ${IMPERSONATION_BACKUP_COOKIE}=x`))
 
     expect(reads).not.toHaveBeenCalled()
@@ -496,7 +507,7 @@ describe('a server-action POST is answered, not redirected, by the account gates
       [{ lastAccessibilityAt: JUST_NOW, gateRow: LOCKED_GATE_ROW }, PAGE, '/dashboard/training'],
       [soft, '/dashboard', '/dashboard/training'],
     ] as const) {
-      signedInAs(opts)
+      signedInAs({ ...opts, impersonated: true })
       const res = await middleware(action(path, `${name}=x`))
       expect(res.status).toBe(307)
       expect(new URL(res.headers.get('location')!).pathname).toBe(to)

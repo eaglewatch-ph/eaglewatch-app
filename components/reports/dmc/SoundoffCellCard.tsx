@@ -19,6 +19,7 @@ import TamperRiskBadge from '@/components/TamperRiskBadge'
 import { formatHM } from '@/lib/format/duration'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
+import { formatTimestampDatePHT, isNoonPhtAnchor } from '@/lib/datetime/pht'
 import { PhtDateTime } from '@/components/datetime/PhtDateTime'
 import { useCellSoundoffs } from './useCellSoundoffs'
 import { loadDtrCellDarPost } from '@/lib/dmc/soundoff-summary-action'
@@ -103,6 +104,9 @@ type IdTarget = TargetBase & {
   dayOffSoundoff?: undefined
 }
 type Target = SummaryTarget | IdTarget
+export type SoundoffCellTarget = Target
+/** What GuardBox needs to close itself safely: a write in flight, and whether the page behind must re-read. */
+export type CardCloseState = { pending: boolean; refresh: boolean }
 // The target with its summaries in hand (supplied, or loaded). Everything below the loading gate reads this.
 type ResolvedTarget = TargetBase & {
   startSoundoff: SoundoffSummary | null
@@ -214,6 +218,8 @@ export default function SoundoffCellCard({
   initialTab,
   viewer,
   showCompliance = false,
+  closesStartId,
+  inBox,
 }: {
   target: Target
   revalidatePath: string
@@ -231,6 +237,10 @@ export default function SoundoffCellCard({
   viewer?: ViewerContext
   // McDonald's DTR page only: a lazy "Store & compliance" section under the details (id-mode targets, which carry a surface).
   showCompliance?: boolean
+  // File End: the one open Start the End created here must close.
+  closesStartId?: string
+  // Given by GuardBox: the card is drawn inside the box, which is the dialog (no backdrop, title, focus trap, Escape or Close of its own).
+  inBox?: (state: CardCloseState) => void
 }) {
   // Which sides exist: known from the ids / summaries alone, so the tabs and the Pending labels
   // render before (and without) the details.
@@ -297,12 +307,13 @@ export default function SoundoffCellCard({
   // and is ignored when it already dismissed a delete confirmation above this card (those are not traps, so e.defaultPrevented says so).
   const titleId = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
-  useFocusTrap(true, dialogRef)
+  useFocusTrap(!inBox, dialogRef)
   const pendingRef = useRef(isPending)
   const closeRef = useRef<() => void>(() => {})
   useEffect(() => {
     pendingRef.current = isPending
     closeRef.current = () => onClose(closeRefresh)
+    inBox?.({ pending: isPending, refresh: closeRefresh })
   })
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -359,7 +370,8 @@ export default function SoundoffCellCard({
 
   function openCreateForActiveTab() {
     setHours('')
-    setShift('DS')
+    // File End starts on the shift of the Start it closes, so a night duty is not filed as a day one.
+    setShift(closesStartId && resolved.startSoundoff?.shift === 'NS' ? 'NS' : 'DS')
     // 'no_soundoff_submitted' is the natural reason for an SA backfill — the
     // guard didn't file, so the SA records the duty manually.
     setReasonCode('no_soundoff_submitted')
@@ -444,6 +456,7 @@ export default function SoundoffCellCard({
         hoursRendered: hrsNum,
         reasonCode,
         reasonDetail:  reasonDetail.trim() || null,
+        ...(type === 'end' && closesStartId ? { closesStartId } : {}),
       }, revalidatePath)
       if (res.error) setError(res.error)
       else { setCreating(false); onClose(true) }
@@ -483,24 +496,24 @@ export default function SoundoffCellCard({
   return (
     <div
       // tap-ok: full-screen backdrop — click-anywhere-to-close, not a discrete tap target
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onClick={() => onClose(closeRefresh)}
+      className={inBox ? undefined : 'fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4'}
+      onClick={inBox ? undefined : () => onClose(closeRefresh)}
     >
       <div
-        ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId}
-        className="bg-white outline-none rounded-xl shadow-xl w-full max-w-2xl max-h-[90dvh] overflow-y-auto"
-        onClick={(e) => e.stopPropagation()}
+        {...(inBox ? {} : { ref: dialogRef, tabIndex: -1, role: 'dialog', 'aria-modal': true, 'aria-labelledby': titleId })}
+        className={inBox ? undefined : 'bg-white outline-none rounded-xl shadow-xl w-full max-w-2xl max-h-[90dvh] overflow-y-auto'}
+        onClick={inBox ? undefined : (e) => e.stopPropagation()}
       >
-        {/* Header */}
-        <div className="px-6 py-4 border-b border-gray-200">
-          <div className="flex items-start justify-between gap-3">
+        {/* Header (in the box: the flags only, the box has the title) */}
+        {(!inBox || flags.length > 0) && <div className="px-6 py-4 border-b border-gray-200">
+          {!inBox && <div className="flex items-start justify-between gap-3">
             <div>
               <h2 id={titleId} className="text-lg font-semibold text-gray-900">{target.guardName}</h2>
               <p className="text-sm text-gray-500 mt-0.5">
                 {target.workDate} · {target.detachmentName}
               </p>
             </div>
-          </div>
+          </div>}
           {flags.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-1.5">
               {flags.map((f) => (
@@ -518,7 +531,7 @@ export default function SoundoffCellCard({
               Time over the schedule counts only when a Beyond 12 report for this shift is acknowledged by Post Deployment and Manhour.
             </p>
           )}
-        </div>
+        </div>}
 
         {target.darOwned && <DarDayBlock target={target} surface={idTarget?.surface ?? null} />}
 
@@ -579,6 +592,7 @@ export default function SoundoffCellCard({
               onStartCreate={openCreateForActiveTab}
               onCancelCreate={() => { setCreating(false); setError(null) }}
               onSaveCreate={saveCreate}
+              closes={activeTab === 'end' && closesStartId ? closesLine(closesStartId, resolved.startSoundoff) : null}
             />
           ) : (
             <>
@@ -630,7 +644,7 @@ export default function SoundoffCellCard({
 
         {/* Footer — DTR-cell-level actions (writes to dtr_entries, not soundoff).
             Hidden on the Sound-off surface where there's no backing dtr cell. */}
-        <div className="px-6 py-3 border-t border-gray-200 flex items-center justify-between gap-2 bg-gray-50 rounded-b-xl">
+        {(!inBox || target.darHref || (!hideDtrFooter && target.entryId)) && <div className="px-6 py-3 border-t border-gray-200 flex items-center justify-between gap-2 bg-gray-50 rounded-b-xl">
           <div className="flex gap-2 flex-wrap">
             {target.darHref && (
               <Link
@@ -692,14 +706,14 @@ export default function SoundoffCellCard({
               </button>
             )}
           </div>
-          <button
+          {!inBox && <button
             type="button"
             onClick={() => onClose(closeRefresh)}
             className={`${TAP_MD} text-sm px-4 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-gray-700`}
           >
             Close
-          </button>
-        </div>
+          </button>}
+        </div>}
         {/* Both confirms live inside the stopPropagation panel: portal events bubble through the
             React tree, so a dialog under the backdrop would let Cancel/Confirm/overlay clicks reach
             onClose(false) and dismiss this card. */}
@@ -1007,6 +1021,13 @@ function SoundoffPanel({
   )
 }
 
+/** Names the Start a File End will close; a staff-filed Start carries noon, not a real time. */
+function closesLine(startId: string, start: SoundoffSummary | null): string {
+  if (start?.id !== startId) return 'This End will close the open Start of this duty.'
+  if (isNoonPhtAnchor(start.submittedAt)) return `This End will close the Start of ${formatTimestampDatePHT(start.submittedAt)}, filed by staff, time not known.`
+  return `This End will close the Start filed ${formatPhtDateTime(start.submittedAt, 'medium')}.`
+}
+
 // Empty-tab body: warning + (when allowed) a Create button that reveals an
 // inline form so the SA/admin can backfill a sound-off the guard didn't file.
 // The create call goes through createGuardSoundoffAsSA — no photo / GPS, so
@@ -1060,6 +1081,7 @@ function PendingTab({
   onStartCreate,
   onCancelCreate,
   onSaveCreate,
+  closes,
 }: {
   type: 'start' | 'end'
   canCreate: boolean
@@ -1079,6 +1101,8 @@ function PendingTab({
   onStartCreate: () => void
   onCancelCreate: () => void
   onSaveCreate: () => void
+  /** File End: which Start this End will close. */
+  closes: string | null
 }) {
   const label = type === 'start' ? 'Start of Duty' : 'End of Duty'
   return (
@@ -1086,6 +1110,8 @@ function PendingTab({
       <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
         ⚠ {label} not yet submitted. The guard hasn&apos;t filed this side of the session.
       </div>
+
+      {canCreate && closes && <p className="text-sm font-medium text-foreground">{closes}</p>}
 
       {!creating && ownRecord && (
         <p className="text-xs text-muted-foreground">{SOUNDOFF_SELF_BACKFILL_REFUSED_MESSAGE}</p>

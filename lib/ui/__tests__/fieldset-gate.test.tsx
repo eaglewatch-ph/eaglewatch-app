@@ -161,15 +161,15 @@ describe('write popovers opened by a clickable cell', () => {
     render(<Locked>{duty}</Locked>)
     expect(screen.getByRole('button', { name: /Day shift.*6AM - 6PM/ })).toBeDisabled()
     fireEvent.click(screen.getByText("6AM - 6PM"))
-    expect(screen.queryByText('Day Shift')).toBeNull()
+    expect(screen.queryByText('Day shift')).toBeNull()
   })
 
   it('DutyDsCell: editors still open it, and Escape closes it', () => {
     render(<Locked locked={false}>{duty}</Locked>)
     fireEvent.click(screen.getByText("6AM - 6PM"))
-    expect(screen.getByText('Day Shift')).toBeInTheDocument()
+    expect(screen.getByText('Day shift')).toBeInTheDocument()
     fireEvent.keyDown(document, { key: 'Escape' })
-    expect(screen.queryByText('Day Shift')).toBeNull()
+    expect(screen.queryByText('Day shift')).toBeNull()
   })
 })
 

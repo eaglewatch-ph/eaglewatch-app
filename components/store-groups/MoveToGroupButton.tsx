@@ -64,6 +64,12 @@ export default function MoveToGroupButton({ detachmentId, currentGroup, targets,
       : { left, width, top: r.bottom + POPOVER_GAP })
   }, [])
 
+  // Back to the trigger, unless the focus has already moved on (a click elsewhere keeps what it clicked).
+  const refocus = useCallback(() => {
+    const at = document.activeElement
+    if (!at || at === document.body || popRef.current?.contains(at)) triggerRef.current?.focus({ preventScroll: true })
+  }, [])
+
   // Close on outside click / Escape; the popover is portalled, so a click is "inside" when it lands
   // in the trigger OR the popover. Reposition on scroll (capture, so scrolling table cards counts) and resize.
   useEffect(() => {
@@ -74,7 +80,7 @@ export default function MoveToGroupButton({ detachmentId, currentGroup, targets,
       if (triggerRef.current?.contains(t) || popRef.current?.contains(t)) return
       close()
     }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { refocus(); close() } }
     document.addEventListener('mousedown', onDoc)
     document.addEventListener('keydown', onKey)
     window.addEventListener('scroll', reposition, true)
@@ -85,7 +91,7 @@ export default function MoveToGroupButton({ detachmentId, currentGroup, targets,
       window.removeEventListener('scroll', reposition, true)
       window.removeEventListener('resize', reposition)
     }
-  }, [open, reposition])
+  }, [open, reposition, refocus])
 
   // Once mounted (and whenever its content changes) re-place using the MEASURED height, before paint.
   useLayoutEffect(() => {
@@ -102,6 +108,7 @@ export default function MoveToGroupButton({ detachmentId, currentGroup, targets,
       try {
         const res = await moveStoreGroupBranch(input)
         if ('error' in res) { setError(res.error); return }
+        refocus()
         setOpen(false)
         setStatus(res.data.storeGroup == null ? 'Removed from group' : `Moved to ${formatGroupLabel(res.data.storeGroup, res.data.name)}`)
         reread = true

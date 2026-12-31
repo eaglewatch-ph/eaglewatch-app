@@ -91,3 +91,37 @@ describe('duty cells: keyboard', () => {
     expect(screen.queryByRole('button')).toBeNull()
   })
 })
+
+describe('duty cells: pop-ups', () => {
+  it('the shift editor opens outside the table (nothing can cut or paint over it); Escape gives the focus back', async () => {
+    const { container } = render(cell('06:00', '18:00'))
+    const box = screen.getByRole('button', { name: /Day shift/ })
+    box.focus()
+    fireEvent.click(box)
+    const dialog = screen.getByRole('dialog', { name: 'Day shift' })
+    expect(container.contains(dialog)).toBe(false)
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await waitFor(() => expect(box).toHaveFocus())
+  })
+
+  it('a drifted hours cell: Cancel closes the choices (its click must not reopen them through the cell)', () => {
+    render(hoursCell())
+    fireEvent.click(screen.getByRole('button', { name: /Resolve day shift hours/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('button', { name: 'Confirm' })).toBeNull()
+  })
+
+  it('a drifted hours cell: the choices take the focus (a keyboard can reach them) and Escape gives it back', async () => {
+    const user = userEvent.setup()
+    render(hoursCell())
+    await user.tab()
+    const box = screen.getByRole('button', { name: /Resolve day shift hours/ })
+    await user.keyboard('{Enter}')
+    const dialog = await screen.findByRole('dialog')
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(box).toHaveFocus())
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+})

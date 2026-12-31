@@ -41,6 +41,16 @@ describe('BranchPicker', () => {
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(t.getAttribute('aria-expanded')).toBe('false')
   })
+  it('the picker opens outside the table it sits in (nothing can cut it); Escape gives the focus back', async () => {
+    const { container } = renderIt()
+    const trigger = screen.getByRole('button', { name: 'Change' })
+    trigger.focus()
+    fireEvent.click(trigger)
+    expect(container.contains(screen.getByRole('dialog', { name: 'Change store' }))).toBe(false)
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await waitFor(() => expect(trigger).toHaveFocus())
+  })
   it('swap calls the reassign RPC action, then refreshes', async () => {
     h.reassign.mockResolvedValue({ ok: true, data: { storeGroup: 1, name: null } })
     renderIt()

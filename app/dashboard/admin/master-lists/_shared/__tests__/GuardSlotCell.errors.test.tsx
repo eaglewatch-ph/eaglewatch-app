@@ -459,6 +459,18 @@ describe('GuardSlotCell box — keyboard', () => {
     expect(await screen.findByRole('button', { name: 'Save' })).toBeTruthy()
   })
 
+  it.each(['tile', 'cell'] as const)('%s: Escape gives the focus back to the box', async (mode) => {
+    const user = userEvent.setup()
+    render(inMode(mode))
+    await user.tab()
+    const box = screen.getByRole('button', { name: /Slot 1.*Juan Cruz/ })
+    await user.keyboard('{Enter}')
+    await screen.findByRole('button', { name: 'Save' })
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(popoverOpen()).toBe(false))
+    await waitFor(() => expect(box).toHaveFocus())
+  })
+
   it.each(['tile', 'cell'] as const)('%s: an empty slot is a button that says it is empty', async (mode) => {
     const user = userEvent.setup()
     render(inMode(mode, { guardName: null, guardPhone: null }))

@@ -1,7 +1,7 @@
 'use client'
 
-import { useState, useTransition, useRef, useEffect, useLayoutEffect, useId } from 'react'
-import { createPortal } from 'react-dom'
+import { useState, useTransition, useRef, useId } from 'react'
+import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { saveDutyShift } from './duty-actions'
 import { formatTime12, addHoursToTime, dutyWindowError, fmtHrs, isDutyIdofDrift, driftTipText, type WindowSource } from './duty-utils'
 import { matchIdofHours } from '@/app/dashboard/admin/clients/detachments/[id]/idofs/actions'
@@ -12,26 +12,6 @@ import { actionFailureText, failedText, maybeDoneText } from '@/lib/ui/failure-t
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { useSafeRefresh } from '@/lib/ui/safe-refresh'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
-
-// Close on outside click + Escape — the same pair ResolveDriftPopover below
-// handles; the shift popover has no Close button of its own.
-function useClickOutside(open: boolean, onClose: () => void) {
-  const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!open) return
-    const handler = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onClose()
-    }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    document.addEventListener('mousedown', handler)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', handler)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [open, onClose])
-  return ref
-}
 
 export interface ResolveContext {
   detachmentId: string
@@ -64,7 +44,10 @@ function DutyShiftCell({
   const [eVal, setEVal] = useState(end ?? '')
   const [err, setErr] = useState<string | null>(null)
   const [isPending, startTransition] = useTransition()
-  const popRef = useClickOutside(open, () => setOpen(false))
+  // The editor has no Radix trigger: it hangs off the cell and gives the focus back to the cell's button itself.
+  const cellRef = useRef<HTMLTableCellElement>(null)
+  const boxRef = useRef<HTMLButtonElement>(null)
+  const outsideRef = useRef(false)
   const safeRefresh = useSafeRefresh()
   // The window a rejected save tried to write. Once the refreshed stored window equals it, the save did land: the popover closes
   // and the retry prompt goes, so a retry cannot re-send the shift-change notice.
@@ -113,6 +96,8 @@ function DutyShiftCell({
     ? `${formatTime12(start)} - ${formatTime12(end)}`
     : (derivedLabel && derivedLabel !== '—' ? derivedLabel : '—')
 
+  const shiftName = shift === 'ds' ? 'Day shift' : 'Night shift'
+
   return (
     // DutyDsCell/DutyNsCell render only inside the `hidden md:block` desktop
     // table at all three call sites (this page's stores/page.tsx,
@@ -124,21 +109,30 @@ function DutyShiftCell({
     // than a a desktop-only opt-out marker because that claim has shipped FALSE twice
     // (#1004, #1009) — see RankedSection.tsx's SortHeader. If a fourth call
     // site renders this cell below `md`, it is 44px on the day that lands.
-    <td className={cn(TAP_CELL_MD, 'px-3 py-2 border border-gray-300 text-sm text-gray-900 whitespace-nowrap text-center relative cursor-pointer hover:bg-slate-100')}
+    <td ref={cellRef} className={cn(TAP_CELL_MD, 'px-3 py-2 border border-gray-300 text-sm text-gray-900 whitespace-nowrap text-center relative cursor-pointer hover:bg-slate-100')}
       // A <fieldset disabled> write gate cannot reach this clickable <td>, so
       // a view-only admin would get an editor with every control disabled.
-      onClick={(e) => { if (!open && !isInDisabledFieldset(e.currentTarget)) setOpen(true) }}>
-      <button type="button" aria-haspopup="dialog" className={cn(TAP_MD, CELL_BUTTON, 'font-medium')}>
-        <span className="sr-only">{shift === 'ds' ? 'Day shift' : 'Night shift'}: </span>
+      // The editor's own clicks bubble here through React from its portal: only the cell's DOM counts.
+      onClick={(e) => {
+        if (open || !e.currentTarget.contains(e.target as Node) || isInDisabledFieldset(e.currentTarget)) return
+        outsideRef.current = false
+        setOpen(true)
+      }}>
+      <button ref={boxRef} type="button" aria-haspopup="dialog" className={cn(TAP_MD, CELL_BUTTON, 'font-medium')}>
+        <span className="sr-only">{shiftName}: </span>
         {display}
       </button>
 
       {open && (
-        <div ref={popRef} onClick={(e) => e.stopPropagation()}
-          className="absolute z-20 left-0 top-full mt-1 w-64 bg-white rounded-lg shadow-xl border border-gray-200 p-3 text-left">
-          <div className="text-xs font-semibold text-gray-700 mb-2 uppercase">
-            {shift === 'ds' ? 'Day Shift' : 'Night Shift'}
-          </div>
+        <Popover open onOpenChange={setOpen}>
+          <PopoverAnchor virtualRef={cellRef as React.RefObject<HTMLElement>} />
+          <PopoverContent align="start" collisionPadding={8} aria-label={shiftName}
+            // Only Escape or an outside click closes it, so tabbing away never drops typed times.
+            onFocusOutside={(e) => e.preventDefault()}
+            onPointerDownOutside={() => { outsideRef.current = true }}
+            onCloseAutoFocus={(e) => { e.preventDefault(); if (!outsideRef.current) boxRef.current?.focus({ preventScroll: true }) }}
+            className="max-h-(--radix-popover-content-available-height) w-64 overflow-y-auto rounded-xl p-3 text-left">
+          <div className="text-xs font-semibold text-gray-700 mb-2">{shiftName}</div>
           <label className="block text-xs text-gray-500 mb-1">Start</label>
           <input type="time" value={sVal} onChange={(e) => { setSVal(e.target.value); setErr(null); setAttempt(null) }}
             className={cn(TAP_MD, 'w-full border border-gray-300 rounded px-2 py-1 text-base md:text-sm mb-2')} />
@@ -156,7 +150,8 @@ function DutyShiftCell({
               Clear
             </button>
           </div>
-        </div>
+          </PopoverContent>
+        </Popover>
       )}
     </td>
   )
@@ -198,6 +193,7 @@ export function DutyHoursDisplay({
   const canResolve = canEditMasterLists && drift && !!resolve && (canMatchIdof || (canEditWindow && (idofRates?.length ?? 0) === 1))
   const [open, setOpen] = useState(false)
   const triggerRef = useRef<HTMLTableCellElement | null>(null)
+  const boxRef = useRef<HTMLButtonElement>(null)
   const tip = drift ? driftTipText(hours, idofRates ?? []) : undefined
   const value = (
     <span className="inline-flex items-center gap-1 justify-center">
@@ -217,32 +213,35 @@ export function DutyHoursDisplay({
       ref={triggerRef}
       className={cn(TAP_CELL_MD, `px-3 py-2 text-center border border-gray-300 text-base font-bold relative ${drift ? 'bg-yellow-300 text-yellow-900' : 'text-gray-900'} ${canResolve ? 'cursor-pointer hover:brightness-95' : ''}`)}
       title={tip}
-      onClick={canResolve ? () => setOpen(true) : undefined}
+      // The panel's clicks (Cancel) bubble here through React from its portal and must not reopen it.
+      onClick={canResolve ? (e) => { if (e.currentTarget.contains(e.target as Node)) setOpen(true) } : undefined}
     >
       {canResolve && resolve ? (
-        <button type="button" aria-haspopup="dialog" className={cn(TAP_MD, CELL_BUTTON)}>
+        <button ref={boxRef} type="button" aria-haspopup="dialog" className={cn(TAP_MD, CELL_BUTTON)}>
           <span className="sr-only">Resolve {resolve.shift === 'ds' ? 'day' : 'night'} shift hours: </span>
           {value}
         </button>
       ) : value}
       {canResolve && open && resolve && (
         <ResolveDriftPopover ctx={resolve} canMatchIdof={canMatchIdof} canEditWindow={canEditWindow}
-          triggerRef={triggerRef as React.RefObject<HTMLElement | null>} onClose={() => setOpen(false)} />
+          anchorRef={triggerRef as React.RefObject<HTMLElement | null>} focusRef={boxRef} onClose={() => setOpen(false)} />
       )}
     </td>
   )
 }
 
 function ResolveDriftPopover({
-  ctx, canMatchIdof, canEditWindow, triggerRef, onClose,
+  ctx, canMatchIdof, canEditWindow, anchorRef, focusRef, onClose,
 }: {
   ctx: ResolveContext
   canMatchIdof: boolean
   canEditWindow: boolean
-  triggerRef: React.RefObject<HTMLElement | null>
+  anchorRef: React.RefObject<HTMLElement | null>
+  /** Gets the focus back on close (not after a click elsewhere). */
+  focusRef: React.RefObject<HTMLButtonElement | null>
   onClose: () => void
 }) {
-  const menuRef = useRef<HTMLDivElement | null>(null)
+  const outsideRef = useRef(false)
   const radioName = useId()   // unique per popover — the table renders many drift rows
   const canReshapeWindow = ctx.idofRates.length === 1
   const windowOption = canEditWindow && canReshapeWindow
@@ -253,55 +252,6 @@ function ResolveDriftPopover({
   const [reason, setReason] = useState('')
   const [err, setErr] = useState<string | null>(null)
   const [isPending, startTransition] = useTransition()
-  const [pos, setPos] = useState<{ top: number; left: number; width: number } | null>(null)
-
-  // Portal + position:fixed off the trigger's rect — escapes the table's
-  // overflow-auto clip AND the table-cell stacking quirk (an absolutely-
-  // positioned popover inside a <td> is painted under later cells regardless
-  // of z-index). Mirrors StatusInlineSelect. Right-aligned, clamped to the
-  // viewport, flips above when there's no room below (matters on mobile,
-  // where SAs work and the badge can sit low on a card).
-  useLayoutEffect(() => {
-    const place = () => {
-      const vw = window.innerWidth, vh = window.innerHeight
-      const width = Math.min(320, vw - 16)
-      const r = triggerRef.current?.getBoundingClientRect()
-      const right = r ? r.right : vw / 2 + width / 2
-      const bottom = r ? r.bottom : vh / 2
-      const topEdge = r ? r.top : vh / 2
-      const left = Math.min(Math.max(8, right - width), vw - width - 8)
-      const h = menuRef.current?.offsetHeight ?? 280
-      let top = bottom + 4
-      if (top + h > vh - 8) top = Math.max(8, topEdge - h - 4)
-      setPos({ top, left, width })
-    }
-    place()
-    window.addEventListener('scroll', place, true)
-    window.addEventListener('resize', place)
-    return () => {
-      window.removeEventListener('scroll', place, true)
-      window.removeEventListener('resize', place)
-    }
-  }, [triggerRef])
-
-  // Close on outside click + Escape (the trigger is excluded so its own click
-  // doesn't immediately re-close the panel).
-  useEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      const t = e.target as Node | null
-      if (!t) return
-      if (menuRef.current?.contains(t)) return
-      if (triggerRef.current?.contains(t)) return
-      onClose()
-    }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    document.addEventListener('mousedown', onDown)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', onDown)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [onClose, triggerRef])
 
   const newEnd = ctx.windowStart ? addHoursToTime(ctx.windowStart, ctx.idofHours) : null
   const selectedIds = ctx.idofRows.filter((r) => checked[r.id]).map((r) => r.id)
@@ -332,15 +282,21 @@ function ResolveDriftPopover({
     onClose()
   })
 
-  if (typeof document === 'undefined') return null
-
-  return createPortal(
-    <div
-      ref={menuRef}
-      style={{ position: 'fixed', top: pos?.top ?? -9999, left: pos?.left ?? -9999, width: pos?.width ?? 320 }}
-      className="z-50 bg-white rounded-lg shadow-xl border border-gray-200 p-3 text-left font-normal text-gray-900"
+  // A portal, so no table or card can clip it or paint over it; it flips above and stays in the viewport by itself.
+  return (
+    <Popover open onOpenChange={(next) => { if (!next) onClose() }}>
+    <PopoverAnchor virtualRef={anchorRef as React.RefObject<HTMLElement>} />
+    <PopoverContent align="end" collisionPadding={8} aria-label={`Resolve drift · ${shiftLabel}`}
+      onFocusOutside={(e) => e.preventDefault()}
+      onPointerDownOutside={(e) => {
+        // The cell or badge it hangs off reopens it anyway: leave it (and what was ticked) as it is.
+        if (anchorRef.current?.contains(e.target as Node)) e.preventDefault()
+        else outsideRef.current = true
+      }}
+      onCloseAutoFocus={(e) => { e.preventDefault(); if (!outsideRef.current) focusRef.current?.focus({ preventScroll: true }) }}
+      className="max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-16px)] overflow-y-auto rounded-xl p-3 text-left font-normal"
     >
-      <div className="text-xs font-semibold text-gray-700 uppercase">Resolve drift · {shiftLabel}</div>
+      <div className="text-xs font-semibold text-gray-700">Resolve drift · {shiftLabel}</div>
       <div className="text-xs text-gray-600 mt-1">
         Duty window <b className="text-gray-900">{fmtHrs(ctx.windowHours)}h</b> ≠ authorized IDOF <b className="text-gray-900">{ctx.idofRates.map((r) => `${fmtHrs(r)}h`).join(', ')}</b>. Pick the correct side:
       </div>
@@ -405,8 +361,8 @@ function ResolveDriftPopover({
           Cancel
         </button>
       </div>
-    </div>,
-    document.body,
+    </PopoverContent>
+    </Popover>
   )
 }
 
@@ -448,7 +404,7 @@ export function DutyHoursBadge({
       </button>
       {canResolve && open && resolve && (
         <ResolveDriftPopover ctx={resolve} canMatchIdof={canMatchIdof} canEditWindow={canEditWindow}
-          triggerRef={triggerRef as React.RefObject<HTMLElement | null>} onClose={() => setOpen(false)} />
+          anchorRef={triggerRef} focusRef={triggerRef} onClose={() => setOpen(false)} />
       )}
     </span>
   )

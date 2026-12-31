@@ -69,6 +69,9 @@ export default function GuardSlotCell({
   const searchRef = useRef<HTMLInputElement>(null)
   // The element the open popover hangs off (the cell or the mark).
   const anchorRef = useRef<HTMLElement>(null)
+  // Neither editor has a Radix trigger, so the focus is given back to the box's button by hand.
+  const focusRef = useRef<HTMLElement | null>(null)
+  const outsideRef = useRef(false)
   const { recordOp } = useUndoRedo()
   const safeRefresh = useSafeRefresh()
 
@@ -124,6 +127,8 @@ export default function GuardSlotCell({
     setClearPhone(false)
     setManualMode(!employeeId && (!!guardName || !!guardPhone))
     anchorRef.current = trigger
+    focusRef.current = trigger.matches('button') ? trigger : trigger.querySelector('button')
+    outsideRef.current = false
     setOpened(true)
     setOpen(true)
   }
@@ -453,10 +458,16 @@ export default function GuardSlotCell({
     </button>
   )
 
+  // After a click elsewhere the focus stays where that click put it.
+  function returnFocus(e: Event) {
+    e.preventDefault()
+    if (!outsideRef.current) focusRef.current?.focus({ preventScroll: true })
+  }
+
   // The popover is mounted only while open, the phone sheet only once the cell has been opened.
   const editor = !opened ? null : mode === 'tile' ? (
     <Sheet open={open && canEdit} onOpenChange={setOpen}>
-      <SheetContent side="bottom" aria-describedby={undefined} onOpenAutoFocus={focusEditor}
+      <SheetContent side="bottom" aria-describedby={undefined} onOpenAutoFocus={focusEditor} onCloseAutoFocus={returnFocus}
         className="max-h-[90dvh] gap-0 overflow-y-auto rounded-t-2xl text-left">
         <SheetHeader className="min-h-19 justify-center border-b pr-20">
           <SheetTitle>{heading}</SheetTitle>
@@ -473,6 +484,8 @@ export default function GuardSlotCell({
         aria-label={heading} onOpenAutoFocus={focusEditor}
         // As before: only Escape, Close or an outside click closes it, so tabbing away never drops typed input.
         onFocusOutside={(e) => e.preventDefault()}
+        onPointerDownOutside={() => { outsideRef.current = true }}
+        onCloseAutoFocus={returnFocus}
         className="flex max-h-(--radix-popover-content-available-height) flex-col overflow-y-auto rounded-xl p-0 text-left"
       >
         <div style={{ backgroundColor: '#0F172A' }} className="flex items-center justify-between gap-2 py-1 pl-3 pr-1">

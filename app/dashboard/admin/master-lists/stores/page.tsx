@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import { Fragment } from 'react'
+import { Plus } from 'lucide-react'
 import { createClient } from '@/lib/supabase/server'
 import { requireAdmin } from '@/lib/auth'
 import { logSlug } from '@/lib/monitoring/log-slug'
@@ -18,6 +19,7 @@ import type { Detachment, IdofEntry } from '@/types/master-lists'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { TAP_MD } from '@/lib/ui/tap-target'
+import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { loadStoreGroups, emptySnapshot } from '@/lib/store-groups/snapshot'
 import { resolveCanEditGroups } from '@/lib/store-groups/server'
@@ -282,15 +284,16 @@ export default async function McDonaldsPage({ searchParams }: {
         <div className="flex flex-wrap items-center justify-end gap-2">
           {/* Group change history (admins with master-lists view only; a Sheet, so the read-only fieldset never reaches it). */}
           {mcdoId && canViewSection(access, 'master-lists') ? <GroupHistoryButton clientId={mcdoId} /> : null}
-          {/* Crosses a route boundary — a fieldset around the interactive region
-              below can't reach a <Link>. Hidden outright rather than disabled;
-              the destination page is already layout-gated for a denied admin. */}
-          {canEdit && (
-            <Link href="/dashboard/admin/master-lists/stores/new"
-              className={cn(TAP_MD, 'inline-flex items-center bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-4 py-2 rounded-lg transition-colors')}>
-              + Add Branch
-            </Link>
-          )}
+          {/* A branch is a detachment, so this opens Add Detachment with McDonald's preselected. That page is guarded by the
+              CLIENTS section, not master-lists: offer the button only to someone it will let in. */}
+          {canEditSection(access, 'clients') && mcdoId ? (
+            <Button asChild className={TAP_MD}>
+              <Link href={`/dashboard/admin/clients/detachments/new?client_id=${mcdoId}`}>
+                <Plus aria-hidden="true" />
+                Add branch
+              </Link>
+            </Button>
+          ) : null}
         </div>
       </div>
 

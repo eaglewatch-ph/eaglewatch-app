@@ -409,3 +409,4 @@ full record.
 - 2026-12-31 · #725 · Staff history, import and slot tables: read rules name the admin tier · risk high · rounds 3 · arbiter 3 · awaiting-owner-merge · Codex 7d: 698 runs (275 high)
 - 2026-12-31 · #742 · Sound-off: a day guard who stayed the night fills a post still empty (#683) · risk high · rounds 7 · arbiter 7 (opus 1) · substitute 1 · awaiting-owner-merge · Codex 7d: 705 runs (279 high)
 - 2026-12-31 · #742 · Sound-off: a day guard who stayed the night fills a post still empty (#683) · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 705 runs (279 high)
+- 2026-12-31 · #737 · Supervisors guide: new pictures and printed guides for today's pages (#666) · risk high · rounds 3 · arbiter 3 · merged · Codex 7d: 705 runs (279 high)

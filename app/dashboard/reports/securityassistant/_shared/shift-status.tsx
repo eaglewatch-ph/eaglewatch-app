@@ -132,10 +132,16 @@ export function LastNightLine({ view }: { view: ShiftView | null }) {
   const open = view.duties.filter((d) => !d.end)
   const duties = [...open, ...view.duties.filter((d) => d.end)].map(lastNightDuty)
   const head = view.status === 'na' ? '' : [shiftLabel(view.status, view), ...(duties.length ? [duties.join('; ')] : [])].join(', ')
-  const lines = [head && (outside.length ? `${head}.` : head), ...outside.map((f) => findingText(f, view, true))]
+  // A day guard filling a night post explains a night the duties alone do not.
+  const covered = view.findings.filter((f) => f.kind === 'day_guard_posts')
+  const own = [head, ...covered.map((f) => findingText(f, view, true))].filter(Boolean)
+  const lines = [
+    ...own.map((line, i) => (i < own.length - 1 || outside.length ? `${line}.` : line)),
+    ...outside.map((f) => findingText(f, view, true)),
+  ]
   return (
     <span className="block text-xs font-normal text-muted-foreground">
-      Last night: {lines.filter(Boolean).join(' ')}
+      Last night: {lines.join(' ')}
     </span>
   )
 }

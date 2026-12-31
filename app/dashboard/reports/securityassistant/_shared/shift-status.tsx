@@ -84,21 +84,26 @@ export function findingText(f: Finding, view: ShiftView, isToday: boolean): stri
   }
 }
 
-/** The status chip with the findings lines under it. */
-export function ShiftStatusBlock({ view, isToday }: { view: ShiftView; isToday: boolean }) {
+/** The status word of one shift, in its tone. */
+export function ShiftChip({ view }: { view: ShiftView }) {
   const label = shiftLabel(view.status, view)
   return (
+    <StatusChip
+      tone={view.status === 'partial_on_duty' && !view.needsAction ? 'neutral' : TONE[view.status]}
+      icon={view.needsAction ? 'attention' : 'waiting'}
+      // A short status stays on one line; the few long ones may wrap instead of widening the table.
+      className={label.length <= 16 ? 'whitespace-nowrap' : undefined}
+    >
+      {label}
+    </StatusChip>
+  )
+}
+
+/** The status chip with the findings lines under it. */
+export function ShiftStatusBlock({ view, isToday }: { view: ShiftView; isToday: boolean }) {
+  return (
     <div className="flex flex-col items-center gap-1">
-      {view.status === 'na' ? <span className="text-xs text-muted-foreground">—</span> : (
-        <StatusChip
-          tone={view.status === 'partial_on_duty' && !view.needsAction ? 'neutral' : TONE[view.status]}
-          icon={view.needsAction ? 'attention' : 'waiting'}
-          // A short status stays on one line; the few long ones may wrap instead of widening the table.
-          className={label.length <= 16 ? 'whitespace-nowrap' : undefined}
-        >
-          {label}
-        </StatusChip>
-      )}
+      {view.status === 'na' ? <span className="text-xs text-muted-foreground">—</span> : <ShiftChip view={view} />}
       {view.findings.map((f, i) => (
         <span key={i} className="max-w-44 text-xs leading-tight text-muted-foreground">{findingText(f, view, isToday)}</span>
       ))}

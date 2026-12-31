@@ -15,6 +15,7 @@ import {
   shiftFeedQuery,
   type ReviewFilter,
 } from '@/lib/shift-audit/shift-change-feed'
+import { readOrderRows, shiftHours, type ShiftHours } from '@/lib/shift-audit/order-hours'
 import { loadShiftChangeFeed, type ShiftChangeFeed } from './load-shift-changes'
 import ShiftChangesTable from './ShiftChangesTable'
 
@@ -53,6 +54,23 @@ export default async function ShiftChangesPage({
 
   const paged = feed ? paginateFeed(feed.rows, filters.page) : null
 
+  // Each changed shift's new hours against the guard order: one read for this page's stores. The order is TODAY's, not the
+  // one in force when the change was saved; a failed read stays "could not check" (rates null).
+  let hourChecks: Record<string, ShiftHours[]> = {}
+  if (paged?.rows.length) {
+    const today = getRequestTodayPHT()
+    const orders = await readOrderRows(await createClient(), [...new Set(paged.rows.map((r) => r.detachmentId))], today)
+    hourChecks = Object.fromEntries(paged.rows.map((r) => [
+      r.id,
+      (['ds', 'ns'] as const)
+        .filter((shift) => r.changes.some((c) => c.field.startsWith(`duty_${shift}_`)))
+        .map((shift) => shiftHours(
+          orders && (orders.get(r.detachmentId) ?? []), shift,
+          r.newTimes[`duty_${shift}_start`] ?? null, r.newTimes[`duty_${shift}_end`] ?? null, today,
+        )),
+    ]))
+  }
+
   return (
     <div className="space-y-4">
       <div>
@@ -60,7 +78,14 @@ export default async function ShiftChangesPage({
         <p className="mt-1 text-sm text-gray-600">
           Every change to a detachment&apos;s day / night shift start and end times, across all detachments, newest first.
           Security Assistants save these directly, so this is where you review them after the fact.
+          Each new shift length is set against the guard order as it stands today.
         </p>
+        {/* The list's own gate is requireAdmin. */}
+        {access.isAdmin && (
+          <Link href="/dashboard/admin/anomalies/idof-hours-drift" className={cn(TAP_MD, 'inline-flex items-center text-sm text-link hover:underline')}>
+            See every store whose shift hours differ from the order
+          </Link>
+        )}
         {feed && (
           <p className="mt-2 text-sm font-medium text-gray-800" data-testid="shift-changes-needs-review">
             {/* A truncated scan only saw the newest changes, so its count is a floor, never the total. */}
@@ -143,7 +168,7 @@ export default async function ShiftChangesPage({
               No shift-time changes match these filters.
             </p>
           ) : (
-            <ShiftChangesTable rows={paged.rows} canReview={canReview} />
+            <ShiftChangesTable rows={paged.rows} canReview={canReview} hourChecks={hourChecks} />
           )}
 
           {paged.totalPages > 1 && (

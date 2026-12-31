@@ -9,16 +9,36 @@ import { emitSaShiftChange } from './notify'
 
 const ARGS = { detachmentId: 'det-1', changedBy: 'sa-1', shift: 'ds' as const, start: '07:00', end: '19:00' }
 
-function admin(rows: { detachments?: unknown; profiles?: unknown }, errTable?: string) {
+function admin(rows: { detachments?: unknown; profiles?: unknown; idof_entries?: Record<string, unknown>[] }, errTable?: string) {
   return {
-    from: (t: 'detachments' | 'profiles') => {
+    from: (t: 'detachments' | 'profiles' | 'idof_entries') => {
+      let ids: string[] = []
       const q: Record<string, unknown> = {}
-      q.select = () => q
-      q.eq = () => q
+      for (const chained of ['select', 'eq', 'lte', 'or', 'order']) q[chained] = () => q
+      q.in = (_col: string, v: string[]) => { ids = v; return q }
+      q.range = async () => (t === errTable
+        ? { data: null, error: { code: 'XX000' } }
+        : { data: (rows.idof_entries ?? []).filter((r) => ids.includes(r.detachment_id as string)), error: null })
       q.maybeSingle = async () => (t === errTable ? { data: null, error: { code: 'XX000' } } : { data: rows[t] ?? null, error: null })
       return q
     },
   }
+}
+
+/** One permanent order line with a post every day on one shift. */
+function order(hours: number, shift: 'ds' | 'ns' = 'ds') {
+  const counts = Object.fromEntries(['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].map((d) => [`${d}_${shift}_count`, 1]))
+  return {
+    id: `o-${shift}-${hours}`, detachment_id: 'det-1', post_type: 'permanent', request_type: 'increase',
+    start_date: '2020-01-01', end_date: null, hours_per_day: hours, ...counts,
+  }
+}
+
+/** The body sent for one save against these order lines. */
+async function bodyWith(lines: ReturnType<typeof order>[], args: Partial<Parameters<typeof emitSaShiftChange>[0]> = {}) {
+  m.admin.mockReturnValue(admin({ detachments: { name: 'Omega Ortigas' }, profiles: { full_name: 'Sally SA' }, idof_entries: lines }))
+  await emitSaShiftChange({ ...ARGS, ...args })
+  return m.notifyAdmins.mock.calls.at(-1)![0].body as string
 }
 
 beforeEach(() => {
@@ -107,6 +127,40 @@ describe('emitSaShiftChange', () => {
     m.notifyAdmins.mockRejectedValue(new Error('smtp down'))
     await expect(emitSaShiftChange(ARGS)).resolves.toBeUndefined()
     expect(spy).toHaveBeenCalledWith('[shift-notify] fan-out failed', expect.objectContaining({ detachmentId: 'det-1' }))
+    spy.mockRestore()
+  })
+})
+
+describe('emitSaShiftChange: the window against the guard order', () => {
+  const SAVED = 'Sally SA saved the day shift at Omega Ortigas as'
+
+  it('a window shorter than the order says so; one that matches adds nothing', async () => {
+    expect(await bodyWith([order(12)], { start: '07:00', end: '17:00' })).toBe(`${SAVED} 07:00–17:00. The order says 12 h, this is 10 h.`)
+    expect(await bodyWith([order(12)])).toBe(`${SAVED} 07:00–19:00.`)
+  })
+
+  it('a night window is measured across midnight, against the night order only', async () => {
+    const lines = [order(8), order(12, 'ns')]
+    const night = 'Sally SA saved the night shift at Omega Ortigas as'
+    expect(await bodyWith(lines, { shift: 'ns', start: '19:00', end: '07:00' })).toBe(`${night} 19:00–07:00.`)
+    expect(await bodyWith(lines, { shift: 'ns', start: '22:00', end: '06:30' })).toBe(`${night} 22:00–06:30. The order says 12 h, this is 8.5 h.`)
+  })
+
+  it('order lines at two rates name both', async () => {
+    expect(await bodyWith([order(8), order(12)])).toBe(`${SAVED} 07:00–19:00. The order says 8 h and 12 h, this is 12 h.`)
+  })
+
+  it('no order adds nothing; a cleared window states only the order', async () => {
+    expect(await bodyWith([])).toBe(`${SAVED} 07:00–19:00.`)
+    expect(await bodyWith([order(12)], { start: null, end: null })).toBe('Sally SA cleared the day shift at Omega Ortigas. The order says 12 h.')
+  })
+
+  it('a failed order read still sends the notice, without the sentence, and logs', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    m.admin.mockReturnValue(admin({ detachments: { name: 'Omega Ortigas' }, profiles: { full_name: 'Sally SA' } }, 'idof_entries'))
+    await emitSaShiftChange({ ...ARGS, end: '17:00' })
+    expect(m.notifyAdmins.mock.calls[0][0].body).toBe(`${SAVED} 07:00–17:00.`)
+    expect(spy).toHaveBeenCalledWith('[order-hours] order read failed', expect.anything())
     spy.mockRestore()
   })
 })

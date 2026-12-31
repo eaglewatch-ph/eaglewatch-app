@@ -118,6 +118,12 @@ const received = `INSERT INTO public.doc201_hard_copy_receipts
   (employee_id, document_type_id, doc_key, for_record_id, for_generation, action, received_on, note, recorded_by)
   SELECT employee_id, document_type_id, 'nbi_clearance', id, '${GEN}', 'received', '2026-03-02', 'synthetic note', '${OTHER}'
     FROM public.employee_document_records WHERE employee_id = '${E(1)}';`
+// and that receipt undone again
+const undone = `INSERT INTO public.doc201_hard_copy_receipts
+  (employee_id, document_type_id, doc_key, for_record_id, for_generation, action, clears_id, recorded_by)
+  SELECT employee_id, document_type_id, doc_key, for_record_id, for_generation, 'cleared', id, '${OTHER}'
+    FROM public.doc201_hard_copy_receipts;`
+const NEWER = '95000000-0000-4000-8000-000000000002'
 const stillReceived = assert(
   `(SELECT (l.action, l.received_on, l.note, l.recorded_by) = ('received', '2026-03-02'::date, 'synthetic note', '${OTHER}'::uuid)
           AND l.for_generation = ${record('generation')} AND l.for_generation <> '${GEN}'
@@ -267,6 +273,30 @@ export default {
              FROM public.doc201_hard_copy_latest('${E(1)}', 'nbi_clearance') l) AND ${receipts} = 1`, 'one received row for this version')}
         ${status(receive({ seen: 1 }), 'stale', 'a repeat finds the receipt and writes nothing')}
         ${assert(`${receipts} = 1`, 'still one row')}`,
+      expect: 'pass' },
+
+    // Failure caught: a guard who left after the preview still gets an original marked received.
+    { name: 'receipt: a guard who has left since the preview answers stale, no row written',
+      setup,
+      check: `
+        ${LEFT.map((s) => `UPDATE public.employees SET status = '${s}';
+        ${status(receive(), 'stale', s)}`).join('\n')}
+        ${assert(`${receipts} = 0`, 'no receipt')}`,
+      expect: 'pass' },
+    // Failure caught: HR receives a paper and undoes it while the preview is open, and the upload marks it received again.
+    { name: 'receipt: one entered and undone since the preview stays undone',
+      setup: setup + received + undone,
+      check: `
+        ${status(receive(), 'stale', 'undone for this version')}
+        ${assert(`${receipts} = 2`, 'no new row')}`,
+      expect: 'pass' },
+    // Failure caught: one undo blocks the upload from ever marking a later version of the paper.
+    { name: 'receipt: an undo of an older version does not block the new one',
+      setup: setup + received + undone,
+      check: `
+        UPDATE public.employee_document_records SET generation = '${NEWER}';
+        ${status(receive({ generation: NEWER }), 'ok', 'the new version takes a receipt')}
+        ${assert(`${receipts} = 3`, 'one new row')}`,
       expect: 'pass' },
 
     // Failure caught: an old call replayed with a made-up, huge sync number gets past a newer upload.

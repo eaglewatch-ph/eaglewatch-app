@@ -195,12 +195,13 @@ export function accountRefusedAt(item: QueueItem): number | undefined {
 
 /**
  * The server dates this row when it arrives: a sound-off or day-off (the ordered families), or an SP inspection without the
- * visit-date marker (readVisitFields' `versioned`), which payroll then credits by its submit time.
+ * visit-date marker (readVisitFields' `versioned`), which payroll then credits by its submit time. The last marker wins, as in
+ * the replay.
  */
 function serverDatesOnArrival(item: Pick<QueueItem, 'formId' | 'payload'>): boolean {
   if (orderingFamily(item.formId) !== null) return true
   if (item.formId !== 'sa-inspection-sp-mcdo' && item.formId !== 'sa-inspection-sp-ps') return false
-  return !(Array.isArray(item.payload) && item.payload.some(([k, v]) => k === 'visit_fields_v' && v === VISIT_FIELDS_VERSION))
+  return !(Array.isArray(item.payload) && item.payload.filter(([k]) => k === 'visit_fields_v').pop()?.[1] === VISIT_FIELDS_VERSION)
 }
 
 /**

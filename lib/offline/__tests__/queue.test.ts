@@ -283,6 +283,7 @@ describe('queue', () => {
     ['sa-inspection-sp-ps', 'lost', [['a', 'b']]],
     ['sa-inspection-sp-mcdo', 'applied', [['visit_fields_v', '1']]],
     ['sa-inspection-sp-ps', 'applied', [['visit_fields_v', '1']]],
+    ['sa-inspection-sp-mcdo', 'lost', [['visit_fields_v', '1'], ['visit_fields_v', '0']]],
   ] as Array<[string, string, Array<[string, string]>]>)('Retry on a %s over 14 days old answers %s for payload %j (#759)', async (formId, answer, payload) => {
     await idbPut('queue', { ...baseItem({ id: 'a', formId, payload }), v: 1, status: 'failed', attempts: 1, savedAt: Date.now() - STALE_MS - 1000 })
     expect(await retryFailed('a')).toBe(answer)

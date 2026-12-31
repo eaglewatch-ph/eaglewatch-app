@@ -130,10 +130,10 @@ describe('StoreForm opened store type after a merge in its picker', () => {
     <StoreForm action={action} clients={[]} storeTypes={types} batches={[]} storeId="s1" canEditTypes defaultValues={saved} />,
   )
 
-  async function merge(from: string, into: string, sourceId: string, targetId: string, changeId: number) {
-    vi.mocked(renameStoreTypeInline).mockResolvedValueOnce(
-      { ok: true, merged: true, option: { id: targetId, label: into }, from, affected: 1, changeId },
-    )
+  // `movedStoreIds`: the stores the server says this merge moved.
+  async function merge(from: string, into: string, sourceId: string, targetId: string, changeId: number, movedStoreIds = ['s1']) {
+    const res = { ok: true as const, merged: true, option: { id: targetId, label: into }, from, affected: 1, changeId, movedStoreIds }
+    vi.mocked(renameStoreTypeInline).mockResolvedValueOnce(res)
     fireEvent.click(screen.getByRole('button', { name: 'Store Type' }))
     fireEvent.click(screen.getByRole('button', { name: `Rename ${from}` }))
     const input = screen.getByRole('textbox', { name: `New name for ${from}` })
@@ -154,6 +154,17 @@ describe('StoreForm opened store type after a merge in its picker', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Store Type' }))
     fireEvent.click(screen.getByRole('option', { name: /Kiosk/ }))
     expect(await postedOpened()).toEqual({ ...saved, store_type_id: 'b' })
+    expect(action.mock.lastCall![1].get('store_type_id')).toBe('c')
+  })
+
+  // Someone else moved this store to b after the form opened; the merge of a moved only other stores. Taking b as the
+  // opened type would hide their change, and saving c would silently write over it.
+  it('keeps the opened type when the merge did not move this store', async () => {
+    form()
+    await merge('Mall', 'Drive-Thru', 'a', 'b', 10, ['s2'])
+    fireEvent.click(screen.getByRole('button', { name: 'Store Type' }))
+    fireEvent.click(screen.getByRole('option', { name: /Kiosk/ }))
+    expect(await postedOpened()).toEqual(saved)
     expect(action.mock.lastCall![1].get('store_type_id')).toBe('c')
   })
 

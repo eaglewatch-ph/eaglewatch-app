@@ -16,8 +16,8 @@ type Props = Omit<
   ManagedComboboxProps,
   'valueKind' | 'noun' | 'nounPlural' | 'usageLabel' | 'historyDescription' | 'onCreate' | 'onRename' | 'onDelete' | 'onUndo' | 'onFetchChanges' | 'onReload'
 > & {
-  /** A merge made in this picker succeeded: stores of `sourceId` are now of `targetId`. */
-  onMerged?: (sourceId: string, targetId: string, changeId: number | null) => void
+  /** A merge made in this picker succeeded: the stores in `movedStoreIds` went from `sourceId` to `targetId`. */
+  onMerged?: (sourceId: string, targetId: string, changeId: number | null, movedStoreIds: string[]) => void
   /** An undo made in this picker (toast or Recent changes) succeeded. */
   onUndone?: (changeId: number, outcome: UndoOutcome) => void
 }
@@ -42,7 +42,7 @@ export default function StoreTypeCombobox({ onMerged, onUndone, ...props }: Prop
       // Told before the result reaches the picker, so the host has it by the time the picker stops being busy.
       onRename={async (option, name) => {
         const res = await renameStoreTypeInline(option.id, name)
-        if (res.ok && res.merged) onMerged?.(option.id, res.option.id, res.changeId)
+        if (res.ok && res.merged) onMerged?.(option.id, res.option.id, res.changeId, res.movedStoreIds ?? [])
         return res
       }}
       onDelete={(option) => deleteStoreTypeInline(option.id)}

@@ -697,3 +697,51 @@ describe('a deadlock on the one insert request', () => {
     } finally { vi.useRealTimers() }
   })
 })
+
+// #761: a queued Start / Day-Off that arrives on a later Manila day is stopped, never recorded on the day it arrives.
+describe('submitGuardSoundoff — sent on a later day than it was saved', () => {
+  const HOUR = 3_600_000
+  const late = (type: string, hoursAgo: number) => {
+    const fd = dayOffForm(true)
+    fd.set('type', type)
+    fd.set('saved_ms_ago', String(hoursAgo * HOUR))
+    return fd
+  }
+  const inserted = () => fake.calls.some((c) => c.op === 'insert')
+  // Thursday 1 Oct 2026, 9:00 AM Manila.
+  beforeEach(() => { vi.useFakeTimers({ now: Date.parse('2026-10-01T09:00:00+08:00'), toFake: ['Date'] }) })
+  afterEach(() => { vi.useRealTimers() })
+
+  it.each(['start', 'day_off'])('refuses a %s saved the evening before, names when it was saved, and writes nothing', async (type) => {
+    useSubmit(null, null, true)
+    const res = await submitGuardSoundoff({}, late(type, 12)) // 9 PM the day before
+    expect(res.error).toMatch(/Sep 30, 2026.*9:00\s?PM/)
+    expect(res.error).toMatch(/ask your SA/i)
+    expect(res.retryAfter).toBeUndefined()
+    expect(inserted()).toBe(false)
+  })
+
+  it('files a Day-Off saved earlier the same day', async () => {
+    useSubmit(null, null, true)
+    expect(await submitGuardSoundoff({}, late('day_off', 8))).toEqual({ ok: true })
+    expect(inserted()).toBe(true)
+  })
+
+  it('never stops an End: it goes to the day of its Start', async () => {
+    useSubmit(null, null, true)
+    const res = await submitGuardSoundoff({}, late('end', 12))
+    expect(res.error ?? '').not.toMatch(/ask your SA/i)
+  })
+
+  it('answers ok when the late submission had already landed', async () => {
+    fake = fakeSupabase({ tables: { guard_soundoffs: { select: { data: { id: 'landed' } } } } })
+    expect(await submitGuardSoundoff({}, late('start', 12))).toEqual({ ok: true })
+  })
+
+  it('stays queued when it cannot tell whether the late submission had landed', async () => {
+    fake = fakeSupabase({ tables: { guard_soundoffs: { select: { data: null, error: { message: 'timeout', code: '57014' } } } } })
+    const res = await submitGuardSoundoff({}, late('start', 12))
+    expect(res.retryAfter).toBeGreaterThan(0)
+    expect(inserted()).toBe(false)
+  })
+})

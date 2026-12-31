@@ -18,6 +18,7 @@ import { isNextRedirect, isNetworkError, serverRetryMs, rateLimitedFlag, account
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { injectPhotoUrls } from './inject-photos'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
+import { SAVED_MS_AGO_FIELD } from '@/lib/soundoff/late-send'
 
 interface SoundoffResult {
   ok?: true
@@ -84,6 +85,7 @@ export function makeSoundoffHandler<R extends SoundoffResult>(submit: SubmitSoun
     const fd = new FormData()
     for (const [k, v] of item.payload as Array<[string, string]>) fd.set(k, v)
     fd.set('client_submission_id', item.clientSubmissionId)
+    fd.set(SAVED_MS_AGO_FIELD, String(Math.max(0, Date.now() - item.savedAt))) // a Start / Day-Off from an earlier day is refused by the action (#761)
     injectPhotoUrls(fd, item, uploadedUrls)
     try {
       // The action ignores `prev` on replay; a blank initial state is fine.

@@ -8,6 +8,7 @@ import { isDuplicateClientSubmission } from '@/lib/supabase/idempotency'
 import { userFacingDbError } from '@/lib/supabase/user-facing-error'
 import { failedText } from '@/lib/ui/failure-text'
 import { ONE_DAY_OFF_MESSAGE, isOneDayOffViolation } from '@/lib/soundoff/day-off-rule'
+import { lateSendRefusal } from '@/lib/soundoff/late-send'
 import { END_START_CHANGED_MESSAGE, isEndStartChanged } from '@/lib/soundoff/end-open-start-rule'
 import { findEmployeeIdForUser, findEmployeeIdForUserRead, requireUser } from '@/lib/auth'
 import { ROLE_CHECK_RETRY } from '@/lib/soundoff/soundoff-inspection-routes'
@@ -96,18 +97,20 @@ export async function submitSASoundoff(
   // profile.roles while their employees row is still 'guard' or 'supervisor'.
   // The idempotency probe (replayed/queued submits carry a client-minted UUID)
   // stays BEFORE dedup/open-session so a replay short-circuits cleanly.
-  const [employeeLink, existing] = await Promise.all([
+  const [employeeLink, landed] = await Promise.all([
     findEmployeeIdForUserRead(supabase, user.id),
     clientSubmissionId
       ? supabase
           .from('sa_soundoffs').select('id').eq('client_submission_id', clientSubmissionId).maybeSingle()
-          .then((r: { data: { id: string } | null }) => r.data)
-      : Promise.resolve(null),
+      : Promise.resolve({ data: null, error: null }),
   ])
-  if (existing) {
+  if (landed.data) {
     revalidatePath(LIST_PATH)
     redirect(`${LIST_PATH}?flash=sa_soundoff_submitted`)
   }
+  // A Start / Day-Off queued on an earlier day is stopped (#761), but not while it may have landed: a failed lookup stays queued.
+  const tooLate = lateSendRefusal(formData, formData.get('entry_type') as string | null, 'sa', Date.now())
+  if (tooLate) return landed.error ? { ...ROLE_CHECK_RETRY } : { error: tooLate }
   // A failed employees read is "could not verify" (retryable: retryAfter is the only result the offline replay handler keeps
   // queued), never "no employee linked" (#2096). After the replay short-circuit, so a landed submission stays a success.
   if (employeeLink.readFailed) return { ...ROLE_CHECK_RETRY }

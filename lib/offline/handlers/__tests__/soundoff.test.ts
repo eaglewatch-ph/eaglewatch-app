@@ -19,6 +19,16 @@ describe('makeSoundoffHandler', () => {
     const h = makeSoundoffHandler(vi.fn(async () => ({ ok: true as const })))
     expect(await h(item(), {})).toEqual({ ok: true })
   })
+  // #761. Catches: the server not knowing a queued sound-off is from an earlier day, so it records it on the day it arrives.
+  it('tells the server how long ago the entry was saved, on the confirm re-submit too', async () => {
+    vi.useFakeTimers({ now: 10_000_000 })
+    try {
+      const sent: unknown[] = []
+      const submit = vi.fn(async (_prev: object, fd: FormData) => { sent.push(fd.get('saved_ms_ago')); return sent.length === 1 ? { quick_restart: {} } : { ok: true as const } })
+      await makeSoundoffHandler(submit)(item({ savedAt: 4_000_000 }), {})
+      expect(sent).toEqual(['6000000', '6000000'])
+    } finally { vi.useRealTimers() }
+  })
   it('maps a thrown redirect to /login (signed out, nothing saved) to a transient failure, not ok (#2034)', async () => {
     const h = makeSoundoffHandler(vi.fn(async () => { throw { digest: 'NEXT_REDIRECT;replace;/login;307;' } }))
     expect(await h(item(), {})).toEqual({ ok: false, transient: true, error: 'Signed out — will retry after you sign in.' })

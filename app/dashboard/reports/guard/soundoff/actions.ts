@@ -20,6 +20,7 @@ import { isDuplicateClientSubmission } from '@/lib/supabase/idempotency'
 import { withDeadlockRetry } from '@/lib/dar/db-error'
 import { userFacingDbError } from '@/lib/supabase/user-facing-error'
 import { ONE_DAY_OFF_MESSAGE, isOneDayOffViolation } from '@/lib/soundoff/day-off-rule'
+import { lateSendRefusal } from '@/lib/soundoff/late-send'
 import { addDaysPHT, phtDateOf, phtDayBoundsUtc, isNoonPhtAnchor, formatPhtTimeIso } from '@/lib/datetime/pht'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
@@ -474,15 +475,19 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
   // drain completes normally. Checked BEFORE rate-limit and dedup so a replay
   // is always a no-op, even if the guard has since hit the rate limit.
   const clientSubmissionId = (formData.get('client_submission_id') as string) || null
+  const tooLate = lateSendRefusal(formData, formData.get('type') as string | null, 'guard', Date.now())
   if (clientSubmissionId) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { data: existing } = await (supabase as any)
+    const { data: existing, error: existingErr } = await (supabase as any)
       .from('guard_soundoffs')
       .select('id')
       .eq('client_submission_id', clientSubmissionId)
       .maybeSingle()
     if (existing) return { ok: true }
+    // A late one must not be called "not recorded" while it may have landed: stay queued until the lookup answers.
+    if (tooLate && existingErr) return { ...ROLE_CHECK_RETRY }
   }
+  if (tooLate) return { error: tooLate }
 
   // Rate limit: 75/hr per guard. Gate before photo upload (downstream) so
   // rejected submits don't waste storage.

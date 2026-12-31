@@ -183,7 +183,7 @@ export function nextLeaseExpiry(
 }
 
 /**
- * The 14-day rule: a waiting row that has been tried reads as failed once STALE_MS has gone by since it was saved. Time blocked
+ * The 14-day rule: a waiting row that has been tried reads as too old once STALE_MS has gone by since it was saved. Time blocked
  * by the account does not count: the clock restarts from the last refusal by an account gate (`blockedAt`). A `blockedAt` ahead
  * of the clock is ignored, or a device clock set back would keep the row for good.
  */

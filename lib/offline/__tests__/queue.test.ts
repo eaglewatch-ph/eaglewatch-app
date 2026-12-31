@@ -187,7 +187,7 @@ describe('queue', () => {
   })
 
   // #724: time blocked by the account does not count toward the 14 days, or a report held for a fortnight by the gate is
-  // thrown to 'failed' the day the office turns the login back on. Only a real block restarts the clock.
+  // written off the day the office turns the login back on. Only a real block restarts the clock.
   it.each([
     ['an account block', 'This login is not active. Ask the office to turn it on. This report is still saved on this phone.', 'pending'],
     ['the account-unread answer', 'Could not check your account just now.', 'failed'],

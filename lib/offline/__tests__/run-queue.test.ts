@@ -141,7 +141,7 @@ describe('run-queue', () => {
     expect(rows.find((r) => r.id === 'p')).toMatchObject({ status: 'failed' })
   })
 
-  // #724: with the login off, storage refuses the photo under row-level security. "Photo upload failed" sent the guard
+  // #724: with the login off, storage refuses the photo under row-level security. The plain upload text sent the guard
   // looking for signal; the queue must name the login. movement-documents' policy also checks role and path: generic text.
   it.each([
     ['photos', 'This login is not active. Ask the office to turn it on. This report is still saved on this phone.'],

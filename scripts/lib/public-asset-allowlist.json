@@ -25,14 +25,14 @@
     "reason": "print of the in-app Post Proposals admin guide (scripts/guides/render-guide-pdfs.mjs), text and tables only, rendered on a local stack (#1444) — figures unchanged since the real-data list check (0 hits, 2026-10-14); re-rendered 2026-10-19 with reworded text only (no real-data OCR re-run)"
   },
   {
-    "path": "docs/guides/2026-12-30-supervisors-portal-guide-en.pdf",
-    "sha256": "7897943a84d772929a0a8f35fb45ee9677ef432bed056d698ea08da1ea8133f1",
-    "reason": "print of the in-app Supervisors Portal guide, English (scripts/guides/render-guide-pdfs.mjs): guide text plus figures of the invented guide world only (names, sites, licence dates); OCR vs real-data lists: 0 hits, 2026-11-17 (#1444); re-rendered 2026-12-30 with recaptured DMC and roster figures of the same invented world, looked at (no real-data OCR re-run)"
+    "path": "docs/guides/2026-12-31-supervisors-portal-guide-en.pdf",
+    "sha256": "94567d661db7d6830a3fd53ce788f12e4c49b2d25b3b7d5c7b74c63762bedb5b",
+    "reason": "print of the in-app Supervisors Portal guide, English (scripts/guides/render-guide-pdfs.mjs): guide text plus figures of the invented guide world only (names, sites, licence dates); OCR vs real-data lists: 0 hits, 2026-11-17 (#1444); re-rendered 2026-12-30 with recaptured DMC and roster figures of the same invented world, looked at (no real-data OCR re-run); figures retaken and pages viewed 2026-12-31 (#666)"
   },
   {
-    "path": "docs/guides/2026-12-30-supervisors-portal-guide-tl.pdf",
-    "sha256": "7b6fd2ded882c0fa125bb5e9e61d486c1d55f96576d5423a9e3f3c1d214541e3",
-    "reason": "print of the in-app Supervisors Portal guide, Tagalog (scripts/guides/render-guide-pdfs.mjs): guide text plus figures of the invented guide world only (names, sites, licence dates); OCR vs real-data lists: 0 hits, 2026-11-17 (#1444); re-rendered 2026-12-30 with recaptured DMC and roster figures of the same invented world, looked at (no real-data OCR re-run)"
+    "path": "docs/guides/2026-12-31-supervisors-portal-guide-tl.pdf",
+    "sha256": "4a33a2a6f1cabf81a5387440ea21c0bb003089c424b848732e25f1807723c317",
+    "reason": "print of the in-app Supervisors Portal guide, Tagalog (scripts/guides/render-guide-pdfs.mjs): guide text plus figures of the invented guide world only (names, sites, licence dates); OCR vs real-data lists: 0 hits, 2026-11-17 (#1444); re-rendered 2026-12-30 with recaptured DMC and roster figures of the same invented world, looked at (no real-data OCR re-run); figures retaken and pages viewed 2026-12-31 (#666)"
   },
   {
     "path": "lib/idof-import/__tests__/fixtures/idof-history-synthetic.csv",
@@ -121,13 +121,13 @@
   },
   {
     "path": "public/guides/post-inspections/portal-form.png",
-    "sha256": "7e56c5de4f892bcffddc337302b61f6488732e1df5f9ad114e4ad18d3edaaa7c",
-    "reason": "in-app Post Inspections guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "d580261fb652cb2a0bf35d2e41d692b611d2d0f2eee6ff6dc9f1f9822b8e727f",
+    "reason": "in-app Post Inspections guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/post-inspections/portal-home.png",
-    "sha256": "778f518efdb0b1fdff1f268b9e31d023c5468f7ed739fdb2aadc2ed3274131be",
-    "reason": "in-app Post Inspections guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "7263cf82db478f5ce20b7cad5e14089312373b5e12f3df99f704bec3187863d3",
+    "reason": "in-app Post Inspections guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/post-inspections/sample-client-report.pdf",
@@ -141,128 +141,128 @@
   },
   {
     "path": "public/guides/supervisors-portal/audits-card.png",
-    "sha256": "ef68683be7ff7cec142047dbdf9a68aec55d627ead9ac2f57d50b4640b9a6ea3",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "6173233cd31ac3e91e0a16d0043e0a2b3ab4645a3294fa11c3725c736d11f8dd",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/audits-justify.png",
-    "sha256": "39111245dc7fb8428e932147e66554c4f25d398402ab5020c777c6c5a1cd2e3f",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "a115cdb05708af2bd611fed23f584e804fb40b9f800fccaf8916658ccf505157",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/dar-day.png",
-    "sha256": "c68c25491436afe48748bd5577603f6ced149b025ffb0576bedf7de352c7820e",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "79f2751f0ecb26a2d0380544aace2891d7b8d7157dcc69c12c7e4b1ba73b740e",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/dar-handover-print.png",
-    "sha256": "6872a8d53eff60e7851ba945c92c0ae39fa9a5fbf2a7512b676e208c5463f979",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "213c20d559473b946551de96867334fb28c9f94375c56407e62d63747358e85a",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/dar-landing.png",
-    "sha256": "3443f3932d6cd4a7e74d331122ea3c311dd878b00cb56a725d6f8d1ba1c005bc",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "2070bb74bc5073d8dd7df2ec2a86016956c423b29acc09b7dc6fd6dea5d5a9ef",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/dar-post-card.png",
-    "sha256": "3219e41f38d725c53adc2494fa5908eae313b972910a8a99fa22b1d11979b552",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "b57be2f078433d76914dcf3a6b58040b04505077961077af4bbe9b7702e7c7d0",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/ddo-list.png",
-    "sha256": "93b08592241fde1ff0b7467ccdbb0b0ff2154e05ad8a4416b3317ece082fb843",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "d1afd40e1016a38ebc11603d803bc0d3f036ee76ade7fa2137bd9c3acabe7bc6",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/deviation.png",
-    "sha256": "c9fc01d819b7c55f32b6075a07cf0a07397b057d814e2b9022864302748ae335",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "2f5044cbe69fb345a798819afc5b47b02b0cc205be09b89a78e83b66f675732b",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/dmc-cell-card.png",
-    "sha256": "e8ab644e800d01cd1784662728f24bd7eaebe25ea62ef2c4decb3cb880d5c3bf",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check 2026-12-30"
+    "sha256": "698600d7775f46f63ae51add1e1b7b0195ed54244a7032c9c63ed5f7d7efe950",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/dmc-night.png",
-    "sha256": "4a658ddbdf227bb5ecb12398cac2a1948d7cb64a9ec15d0a92519f6906272684",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check 2026-12-30"
+    "sha256": "70fc91116d6fb99b4528787c582886a378a4748cbc506df788b25c3b907e6824",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/dmc-pivot.png",
-    "sha256": "0908cfee7e3358a05b0d2da8e161f0030b05e98360ba462e2857500daf6991c6",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check 2026-12-30"
+    "sha256": "77fe44ab20808ec89399cb268e379c76e1c70e29a5286dce594daa11fc7aedb5",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/home-cards.png",
-    "sha256": "b9e58639ea610c6917850544c096b852a8e15d63628e30f5abf25ef485f4ec17",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "af502c42cfb92f6287007a00dd633d748ac2d2979be83ef956e21efcb82e9afd",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/home-deep-cards.png",
-    "sha256": "e55514f19ad3e4f78f1c40492f8ccbf96c5488bd2cc35614ba36fab6303e74eb",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "139c78884f82967ce9b29cbe63c0ed1633fa3cd3de7ff18384a82cfdf5275c41",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/insp-form.png",
-    "sha256": "7e56c5de4f892bcffddc337302b61f6488732e1df5f9ad114e4ad18d3edaaa7c",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "d580261fb652cb2a0bf35d2e41d692b611d2d0f2eee6ff6dc9f1f9822b8e727f",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/insp-home.png",
-    "sha256": "778f518efdb0b1fdff1f268b9e31d023c5468f7ed739fdb2aadc2ed3274131be",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "7263cf82db478f5ce20b7cad5e14089312373b5e12f3df99f704bec3187863d3",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/licences-detail.png",
-    "sha256": "227497aee15f042528ccd569191b42e238db33a664903a42ff2d0ca40ccf998a",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "00ad07bd44ecffdfc2cc55acd58ac6a50c9952448c392a358eb6cf56db313530",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/licences-no-date-detail.png",
-    "sha256": "5fe8ee91aea65adc964ab6a4eadebc7534e485dd1304fa9f3e1b8161ab344689",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "b52c4df85195ae27397a373770c65bda71d52aa05c4ba7c6b635ac1355dbacb6",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/licences-no-date.png",
-    "sha256": "23f4533d8f233d5f196ffd0e3f7502d8e1c251f50f9f95c948ae98cce7ef1c25",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "ccda1751468b30f557e27ef0bb23d617382e2a06e3bc2ab7b992178531ece9ca",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/licences.png",
-    "sha256": "855878c18a19c15c3d1f35ce967d9ec1c72d85a84be09893f4416a316e6ff41d",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "6e62d2c42a381118d6d4214756bbefbad263ed16d70a9aa34b3c76245ec6875d",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/mr-form.png",
-    "sha256": "c771483a5eb0c640efbfdbc978855e31a9d275dda696ace8566f5dbc4955bb25",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "75847e85eae423a14e4606d4ba3f929abfae9f6014ed35369a07c91d7d42ccff",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/mr-overview.png",
-    "sha256": "1be7b617ee4deff7f1d1ce443249626632dd61b23f0232f0f24a1c05b881fc35",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "2208afefe15d59b10b73d21b4c5b581fcfde27793d0526884f8903030194b1d7",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/mr-statuses.png",
-    "sha256": "f8c22d58d9c847fc5c7ec51b8edb413d7ed636d71477db536a38765d75653582",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "5f131b7d41ee7daa3264bc3c73d25669cb89d463bf7afbe2abbbf761a4719113",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/mr-tiles.png",
-    "sha256": "eb301f7f7b19cecb3ac09e144e031673dfa0d36b79f30a03cc977fb47a640b97",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "1f2722c99b919361b5fa8ed3e4e05f3c9495e00b6d6d534176b244cbab46fd1f",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/nav-header.png",
-    "sha256": "2c529e8330a14590bff5dea8f4cbc8ea7c255070852f1dd8edc5e04e5278f232",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-30 (#646)"
+    "sha256": "783e5b0ccbd95b219c63a46fda9dde4104c1599d146908c0e68db8e8fe457c24",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/nav-home-bottom.png",
-    "sha256": "127e51738a19ef28f5a404f4b25f39505c5bbd4ede39f5c0be3a2df0a9530717",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-30 (#646)"
+    "sha256": "ae24fa7a34921539ebfc4a41c45a485ca0eaf446bd316f7ccbd2ba922dc00ed4",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/nav-more-sheet.png",
@@ -276,43 +276,43 @@
   },
   {
     "path": "public/guides/supervisors-portal/post-setup-card.png",
-    "sha256": "38db4b82573a0f8e8ff00694f1caed342f497d64f09316782d9b5237c58ee551",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "c3eeb4b5bd8ce3d87cf4003ec16650dbf99518cf6889c7284aea4e65bcc9035f",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/post-setup-counter.png",
-    "sha256": "1ce2487303b820ab3c2adb7b04b49d987e1045e7a4a8dd585a1496b6e0da359e",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "97f75316167352f04fd56f2403aeb76fa6cdd70b3b517f062274139db3402fff",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/post-setup-rows.png",
-    "sha256": "ecc8beb640d5fb9c7dbbfaece6c4446f9619732507a63f44770a109632d8a1cd",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "efefa8a66dc36e6df39d0daf39e4a71fb6c9af31bf8258f53ac4a620006fdfbb",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/post-setup-seed.png",
-    "sha256": "2a05aa97c459fd0e2411c22c1000b4191d302c3cbd5a9dd1a09d50551c5ea44f",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "45540227e96a45bbe3421a3eee5fba0842ab921debfdffc71daf1487b990c85e",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/roster-actions.png",
-    "sha256": "2d81d13947749cc7f127216aa69dccc31a3b2580f52b459a3bcb40f74df2ba52",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check 2026-12-30"
+    "sha256": "f8c76a6b241b86d4d3ce4dbd1d46b738ae570b48234ba7b067e42c8a80004291",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/roster-matrix.png",
-    "sha256": "412be5b8c5c53bf55b7c726f61f272d6fd68d83c20c03efaf9588450566be3ea",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check 2026-12-30"
+    "sha256": "ca726436523d49bb0dfdff91f1113bb4d2065ea56066734ecf4bc363cb217e6d",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/roster-onduty.png",
-    "sha256": "5a5fc329c41f1b3b461059b34bb4d89f5c57ea47792d9bd90bc716e50e18e4d7",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check 2026-12-30"
+    "sha256": "9cbba9cf51cbc99650be060d7215ae64ba0ed52b9d76d069b62c49b556eedbc5",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/guides/supervisors-portal/training.png",
-    "sha256": "affdcb7309da5f5416562be439510b6bf17b9a493e612684481b42da087dcbb4",
-    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); visual check at export Gate D"
+    "sha256": "fe22aad5d604b6b376f12b1cbfbd7f80154259f5d68abba53647d66bc8ea286f",
+    "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {
     "path": "public/icons/apple-touch-icon.png",

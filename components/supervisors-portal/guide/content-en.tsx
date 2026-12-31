@@ -89,8 +89,8 @@ export const EN_SECTIONS: GuideSection[] = [
           row for it instead: open its link and look for yourself.
         </p>
         <Fig src="home-cards.png" narrow
-          alt="An older picture of the top cards on the Dashboard"
-          caption="An older picture: what these four top cards counted now shows as rows under To do." />
+          alt="The To do list on the Dashboard"
+          caption="The To do list: one row for each thing that needs you, urgent (red) first. Tap a row to go and fix it." />
         <p>
           <strong>Good to know</strong> is a grid of cards under the list.{' '}
           <strong>My Sites</strong> (a health dot per site — green fully
@@ -103,8 +103,8 @@ export const EN_SECTIONS: GuideSection[] = [
           (it comes back by itself when a new notice arrives).
         </p>
         <Fig src="home-deep-cards.png" narrow
-          alt="An older picture of the home cards grid"
-          caption="An older picture of the cards. The ones that ask you to act are now rows under To do." />
+          alt="Some of the Good to know cards on the Dashboard"
+          caption="Some of the Good to know cards, under the To do list." />
       </>
     ),
   },
@@ -123,7 +123,7 @@ export const EN_SECTIONS: GuideSection[] = [
         </p>
         <Fig src="dar-landing.png" narrow
           alt="Daily Reports landing page"
-          caption="Daily Reports: + DAR opens today's report; + Augmentation files the side report for a guard pulled in to cover." />
+          caption="Daily Reports: + DAR opens today's report; + Augmentation files the side report for a guard pulled in to cover; + Beyond 12 Hours reports a guard kept past 12 hours or a post left unmanned." />
         <p>
           Open <strong>+ DAR</strong> for your site. The top shows the day, the
           payroll batch and cut-off, and — if your site has one — a{' '}

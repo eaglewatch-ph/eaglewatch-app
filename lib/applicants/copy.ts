@@ -6,7 +6,7 @@
 import type { PositionKey } from './types'
 
 /** The wording of `consent` below. A new wording gets a new version. */
-export const CONSENT_VERSION = 'line-2026-12-v1'
+export const CONSENT_VERSION = 'line-2026-12-v2'
 
 export type ApplyCopy = {
   // applicant's page: header and start form
@@ -95,7 +95,7 @@ export const COPY: Record<'en' | 'fil', ApplyCopy> = {
     no: 'No',
     notAdult: 'You must be 18 or older to apply. Nothing was saved.',
     consent:
-      'I agree that Eagle Watch may keep my name, cell number and application details to process my job application. If I am not hired, they are deleted within 12 months after my last visit. I may ask HR to see, correct or delete them.',
+      'I agree that Eagle Watch may keep my name, cell number and application details to process my job application. I may ask HR to see, correct or delete them.',
     roomCode: 'Room code',
     roomCodeHelp: "Type today's room code. It is on the screen in the HR room, or ask HR.",
     getNumber: 'Get my number',
@@ -163,7 +163,7 @@ export const COPY: Record<'en' | 'fil', ApplyCopy> = {
     no: 'Hindi',
     notAdult: 'Kailangang 18 taong gulang pataas para makapag-apply. Walang na-save.',
     consent:
-      'Pumapayag ako na itago ng Eagle Watch ang aking pangalan, cell number at detalye ng aplikasyon para iproseso ang aking pag-a-apply. Kung hindi ako matanggap, buburahin ang mga ito sa loob ng 12 buwan mula sa huli kong pagpunta. Maaari kong hilingin sa HR na makita, itama o burahin ang mga ito.',
+      'Pumapayag ako na itago ng Eagle Watch ang aking pangalan, cell number at detalye ng aplikasyon para iproseso ang aking pag-a-apply. Maaari kong hilingin sa HR na makita, itama o burahin ang mga ito.',
     roomCode: 'Room code',
     roomCodeHelp: 'I-type ang room code ngayong araw. Nasa screen ito sa HR room, o magtanong sa HR.',
     getNumber: 'Kunin ang number ko',

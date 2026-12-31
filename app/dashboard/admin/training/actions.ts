@@ -581,24 +581,73 @@ export async function setRetroEnforcementMode(mode: 'off' | 'soft' | 'hard'): Pr
   return { ok: true }
 }
 
+type LockCounts = { locked: number; newlyLocked: number }
+/** A write that can lock guards out. `confirm` on a refusal: nothing was written, and sending these two counts back goes ahead. */
+type LockWriteResult = { ok: true } | { ok: false; error: string; confirm?: LockCounts & { savedGrace: number } }
+
+const SETTINGS_CHANGED = 'The training settings were changed by someone else just now, so nothing was changed here. Please try again.'
+
+/** Why `change` must not be written yet (`refused`), or the saved values it may be written against (`expected`), which
+ *  `training_write_retro_lock` checks again under a row lock. The SAVED mode and grace decide, never the card's copy:
+ *  in hard mode a tightening is written only when the confirmed counts are the counts true now. A read that does not
+ *  load writes nothing. `confirmed` comes from the browser, so only those exact two numbers count. */
+async function lockRefusal(
+  admin: any, change: { enforceCurriculumId: string } | { graceDays: number }, confirmed: LockCounts | undefined,
+): Promise<{ refused: Extract<LockWriteResult, { ok: false }>; expected?: undefined }
+  | { refused?: undefined; expected: { p_expected_mode: string; p_expected_grace: number } }> {
+  const { getTrainingDashboardSettingsStrict } = await import('@/lib/training/settings')
+  let saved
+  try {
+    saved = await getTrainingDashboardSettingsStrict(admin)
+  } catch (e) {
+    unstable_rethrow(e)
+    console.error('[training] saved retro settings did not load', { error: e })
+    return { refused: { ok: false, error: 'The saved settings could not be checked, so nothing was changed. Please try again.' } }
+  }
+  const expected = { p_expected_mode: saved.retroEnforcementMode, p_expected_grace: saved.retroGraceDays }
+  const tightens = 'enforceCurriculumId' in change || change.graceDays < saved.retroGraceDays
+  if (saved.retroEnforcementMode !== 'hard' || !tightens) return { expected }
+
+  const { getRetroLockPreview } = await import('@/lib/training/retro-admin')
+  let fresh: LockCounts
+  try {
+    fresh = await getRetroLockPreview(change)
+  } catch (e) {
+    unstable_rethrow(e)
+    console.error('[training] retro lock preview did not load', { error: e })
+    return { refused: { ok: false, error: 'The number of guards could not be checked, so nothing was changed. Please try again.' } }
+  }
+  if (confirmed?.locked === fresh.locked && confirmed.newlyLocked === fresh.newlyLocked) return { expected }
+  return { refused: { ok: false, error: 'Confirm this change first. Nothing was changed.', confirm: { ...fresh, savedGrace: saved.retroGraceDays } } }
+}
+
 /** Mark a curriculum enforced / not enforced. */
-export async function setCurriculumRetroEnforced(curriculumId: string, enabled: boolean): Promise<Result> {
+export async function setCurriculumRetroEnforced(curriculumId: string, enabled: boolean, confirmed?: LockCounts): Promise<LockWriteResult> {
   const g = await requireSectionEdit('training'); if (!g.ok) return g
   if (!g.access.isAdmin) return { ok: false, error: 'Admin access required.' }
-  if (!curriculumId) return { ok: false, error: 'Missing curriculum.' }
+  // The id goes into the preview's filter string, so only a real uuid is taken.
+  if (!isUuid(curriculumId)) return { ok: false, error: 'Missing curriculum.' }
+  // The write below chooses its path on this value: the string "false" would enforce.
+  if (typeof enabled !== 'boolean') return { ok: false, error: 'Invalid value.' }
 
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { ok: false, error: 'Not authenticated.' }
+  const admin: any = createAdminClient()
+  const check = enabled ? await lockRefusal(admin, { enforceCurriculumId: curriculumId }, confirmed) : null
+  if (check?.refused) return check.refused
+  // After the check: an ask writes nothing, so it spends none of the write limit.
   const limit = await gate('training_gate_settings', `user:${user.id}`, { userId: user.id, resourceType: 'training_retro_enforced' })
   if (!limit.allowed) return { ok: false, error: rateLimitError(limit, 'training_gate_settings').message }
 
-  const admin: any = createAdminClient()
-  const { error } = await admin.from('training_curricula').update({ retro_enforced: enabled }).eq('id', curriculumId)
+  const { data: written, error } = check
+    ? await admin.rpc('training_write_retro_lock', { ...check.expected, p_grace: null, p_curriculum_id: curriculumId })
+    : await admin.from('training_curricula').update({ retro_enforced: false }).eq('id', curriculumId)
   if (error) {
     console.error('[training] save curriculum retro flag failed', { curriculumId: logId(curriculumId), code: error.code })
     return { ok: false, error: userFacingDbError(error, 'Could not save the retroactive enforcement setting for this curriculum. Please try again.') }
   }
+  if (check && written !== true) return { ok: false, error: SETTINGS_CHANGED }
 
   const { logAuditEvent } = await import('@/lib/audit-log')
   await logAuditEvent({ action: 'training.curriculum_retro_enforced.change', resourceType: 'training_curricula', resourceId: curriculumId, metadata: { enabled } })
@@ -606,7 +655,7 @@ export async function setCurriculumRetroEnforced(curriculumId: string, enabled: 
 }
 
 /** Grace days before a hard retro lock engages (0–365). */
-export async function setRetroGraceDays(days: number): Promise<Result> {
+export async function setRetroGraceDays(days: number, confirmed?: LockCounts): Promise<LockWriteResult> {
   const g = await requireSectionEdit('training'); if (!g.ok) return g
   if (!g.access.isAdmin) return { ok: false, error: 'Admin access required.' }
   if (!Number.isInteger(days) || days < 0 || days > 365) return { ok: false, error: 'Grace must be a whole number of days (0–365).' }
@@ -614,20 +663,21 @@ export async function setRetroGraceDays(days: number): Promise<Result> {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { ok: false, error: 'Not authenticated.' }
+  const admin: any = createAdminClient()
+  const check = await lockRefusal(admin, { graceDays: days }, confirmed)
+  if (check.refused) return check.refused
   const limit = await gate('training_gate_settings', `user:${user.id}`, { userId: user.id, resourceType: 'training_retro_grace' })
   if (!limit.allowed) return { ok: false, error: rateLimitError(limit, 'training_gate_settings').message }
 
-  const admin: any = createAdminClient()
-  const { data: prev } = await admin.from('app_settings').select('value').eq('key', 'training.retro_grace_days').maybeSingle()
-  const { error } = await admin.from('app_settings').upsert(
-    { key: 'training.retro_grace_days', value: String(days), updated_at: new Date().toISOString() }, { onConflict: 'key' })
+  const { data: written, error } = await admin.rpc('training_write_retro_lock', { ...check.expected, p_grace: days, p_curriculum_id: null })
   if (error) {
     console.error('[training] save retro grace days failed', { code: error.code })
     return { ok: false, error: userFacingDbError(error, 'Could not save the grace period. Please try again.') }
   }
+  if (written !== true) return { ok: false, error: SETTINGS_CHANGED }
 
   const { logAuditEvent } = await import('@/lib/audit-log')
-  await logAuditEvent({ action: 'training.retro_grace_days.change', resourceType: 'app_settings', resourceId: 'training.retro_grace_days', metadata: { before: prev?.value ?? '14', after: String(days) } })
+  await logAuditEvent({ action: 'training.retro_grace_days.change', resourceType: 'app_settings', resourceId: 'training.retro_grace_days', metadata: { before: String(check.expected.p_expected_grace), after: String(days) } })
   return { ok: true }
 }
 

@@ -199,7 +199,7 @@ cells('RetroEnforcementSettingsCard.applyMode (hard, via the confirm panel)', {
 cells('RetroEnforcementSettingsCard.toggleCurriculum', {
   action: h.setCurriculumRetroEnforced,
   run: () => { retro(); fireEvent.click(screen.getByRole('checkbox')) },
-  called: () => expect(h.setCurriculumRetroEnforced).toHaveBeenCalledWith('c1', true),
+  called: () => expect(h.setCurriculumRetroEnforced).toHaveBeenCalledWith('c1', true, undefined),
   settled: () => waitFor(() => expect(screen.getByRole('checkbox')).toBeEnabled()),
   label: 'retro-curriculum', message: SAVE_MSG,
 })
@@ -210,7 +210,7 @@ cells('RetroEnforcementSettingsCard.saveGrace', {
     fireEvent.change(screen.getByLabelText('Grace period (days)'), { target: { value: '14' } })
     fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[0])
   },
-  called: () => expect(h.setRetroGraceDays).toHaveBeenCalledWith(14),
+  called: () => expect(h.setRetroGraceDays).toHaveBeenCalledWith(14, undefined),
   settled: () => waitFor(() => expect(screen.getByLabelText('Grace period (days)')).toBeEnabled()),
   label: 'retro-grace', message: SAVE_MSG,
 })
@@ -447,5 +447,122 @@ describe('confirm boxes', () => {
     rerender(<TrainingGateSettingsCard mode="soft" {...props} />)
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(h.setTrainingGateMode).not.toHaveBeenCalled()
+  })
+})
+
+// ---- Hard mode: a write that can lock guards out asks first ----------------------------------
+describe('hard mode: ticking a curriculum or shortening the grace period', () => {
+  const card = (mode: 'soft' | 'hard' = 'hard') => render(
+    <RetroEnforcementSettingsCard
+      mode={mode} graceDays={7}
+      curricula={[
+        { id: 'c1', name: 'Default track', isDefault: true, retroEnforced: false },
+        { id: 'c2', name: 'Fire safety', isDefault: false, retroEnforced: true },
+      ]}
+      impact={{ locked: 4, withinGrace: 0, compliant: 0, lockedGuards: [] }}
+      exemptions={[]} enforcedCurricula={[]} scheduledHardAt={null}
+    />,
+  )
+  const box = (name: RegExp) => screen.getByRole('checkbox', { name })
+  const graceInput = () => screen.getByLabelText('Grace period (days)')
+  const tick = () => fireEvent.click(box(/Default track/))
+  const saveGraceOf = (days: string) => {
+    fireEvent.change(graceInput(), { target: { value: days } })
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[0])
+  }
+  const RESTRICTED = 'Restricted means everything except sound-off, DTR, settings, notifications, and training is blocked until they comply.'
+
+  beforeEach(() => {
+    // mockReset drops a one-off reply an earlier case left unread.
+    h.setCurriculumRetroEnforced.mockReset().mockResolvedValue({ ok: true })
+    h.setRetroGraceDays.mockReset().mockResolvedValue({ ok: true })
+  })
+
+  // The action's reply when nothing is written until these counts come back.
+  const ask = (locked: number, newlyLocked: number, savedGrace = 7) =>
+    ({ ok: false as const, error: 'Confirm this change first. Nothing was changed.', confirm: { locked, newlyLocked, savedGrace } })
+
+  // One tick locked guards out on their next request, with no warning and no number.
+  it('ticking asks first: the box shows the counts and the confirm sends them back', async () => {
+    h.setCurriculumRetroEnforced.mockResolvedValueOnce(ask(5, 1))
+    card(); tick()
+    const open = await dialog()
+    expect(h.setCurriculumRetroEnforced.mock.calls).toEqual([['c1', true, undefined]])
+    expect(open).toHaveTextContent('1 more guard will be restricted at once, 5 in total.')
+    expect(open).toHaveTextContent(RESTRICTED)
+    // Behind the open box the page is hidden from role queries.
+    expect(screen.getByRole('checkbox', { name: /Default track/, hidden: true })).not.toBeChecked()
+    expect(h.toastSuccess).not.toHaveBeenCalled()
+    expect(h.toastError).not.toHaveBeenCalled()
+    expect(h.refresh).not.toHaveBeenCalled()
+    await confirmWith('Enforce curriculum')
+    await waitFor(() => expect(h.setCurriculumRetroEnforced).toHaveBeenLastCalledWith('c1', true, { locked: 5, newlyLocked: 1 }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  })
+
+  // The card's own copy said Soft while the saved mode had become Hard, so it wrote without asking.
+  it('a card still showing Soft opens the box when the server asks', async () => {
+    h.setCurriculumRetroEnforced.mockResolvedValueOnce(ask(5, 1))
+    card('soft'); tick()
+    expect(await dialog()).toHaveTextContent('1 more guard will be restricted at once, 5 in total.')
+    expect(h.toastError).not.toHaveBeenCalled()
+  })
+
+  // A shorter grace period did the same to everyone between the old and the new number of days.
+  it('a shorter grace period asks first, and the box shows both periods and the counts', async () => {
+    h.setRetroGraceDays.mockResolvedValueOnce(ask(4, 4))
+    card(); saveGraceOf('1')
+    const open = await dialog()
+    expect(h.setRetroGraceDays.mock.calls).toEqual([[1, undefined]])
+    expect(open).toHaveTextContent('The grace period goes from 7 days to 1 day. 4 more guards will be restricted at once, 4 in total.')
+    await confirmWith('Shorten grace period')
+    await waitFor(() => expect(h.setRetroGraceDays).toHaveBeenLastCalledWith(1, { locked: 4, newlyLocked: 4 }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  })
+
+  // The card showed 7 days after another admin had saved 14: 10 looked longer, and the box would have named the wrong period.
+  it('the box names the saved grace period, not the one the card was opened with', async () => {
+    h.setRetroGraceDays.mockResolvedValueOnce(ask(4, 2, 14))
+    card(); saveGraceOf('10')
+    expect(await dialog()).toHaveTextContent('The grace period goes from 14 days to 10 days.')
+  })
+
+  // Counts that moved while the box was open were written over, or the box closed as if the change was saved.
+  it('counts that changed before the confirm keep the box open with the new ones', async () => {
+    h.setCurriculumRetroEnforced.mockResolvedValueOnce(ask(5, 1)).mockResolvedValueOnce(ask(8, 4))
+    card(); tick(); await dialog()
+    await confirmWith('Enforce curriculum')
+    await waitFor(async () => expect(await dialog()).toHaveTextContent('4 more guards will be restricted at once, 8 in total.'))
+    expect(h.toastSuccess).not.toHaveBeenCalled()
+    await confirmWith('Enforce curriculum')
+    await waitFor(() => expect(h.setCurriculumRetroEnforced).toHaveBeenLastCalledWith('c1', true, { locked: 8, newlyLocked: 4 }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  })
+
+  // Cancel wrote anyway, or threw away what the admin had typed.
+  it.each([
+    ['ticking', tick, () => expect(box(/Default track/)).not.toBeChecked()],
+    ['a shorter grace period', () => saveGraceOf('1'), () => expect(graceInput()).toHaveValue(1)],
+  ] as const)('Cancel after %s sends nothing more', async (_name, open, kept) => {
+    h.setCurriculumRetroEnforced.mockResolvedValue(ask(3, 0))
+    h.setRetroGraceDays.mockResolvedValue(ask(3, 0))
+    card(); open()
+    expect(await dialog()).toHaveTextContent('Nobody more is restricted today (3 guards restricted in total).')
+    fireEvent.click(await dialogBtn('Cancel'))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(h.setCurriculumRetroEnforced.mock.calls.length + h.setRetroGraceDays.mock.calls.length).toBe(1)
+    kept()
+  })
+
+  // A question in front of a change that restricts nobody new is noise the admin learns to click through.
+  it.each([
+    ['ticking in Soft', 'soft', tick, () => expect(h.setCurriculumRetroEnforced).toHaveBeenCalledWith('c1', true, undefined)],
+    ['unticking in Hard', 'hard', () => fireEvent.click(box(/Fire safety/)), () => expect(h.setCurriculumRetroEnforced).toHaveBeenCalledWith('c2', false)],
+    ['a longer grace period in Hard', 'hard', () => saveGraceOf('21'), () => expect(h.setRetroGraceDays).toHaveBeenCalledWith(21, undefined)],
+  ] as const)('%s saves at once', async (_name, mode, act, wrote) => {
+    card(mode); act()
+    await waitFor(wrote)
+    await waitFor(() => expect(h.toastSuccess).toHaveBeenCalledTimes(1))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 })

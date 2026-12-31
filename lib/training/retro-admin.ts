@@ -62,33 +62,37 @@ export async function getRetroCurricula(): Promise<{ id: string; name: string; i
   return (data ?? []).map((c: any) => ({ id: c.id, name: c.name, isDefault: !!c.is_default, retroEnforced: !!c.retro_enforced }))
 }
 
+/** `notYetEnforced` marks the facts of the curriculum a preview asked for that is not enforced under the saved settings. */
 export interface EnforcedGuardFacts {
   employeeId: string
   emp: { employee_type: string | null; full_name?: string; guard_code?: string | null; status?: string | null; detachment_id?: string | null; user_id?: string | null; linked_user_ids?: string[] | null; detachments?: { name?: string } | null }
-  facts: RetroCurriculumFact[]
+  facts: (RetroCurriculumFact & { notYetEnforced?: true })[]
 }
 
 /** Shared loader: enrolled non-terminal guards on enforced (non-exempt) curricula, with
  *  their current completed cycles, grouped into RetroCurriculumFact[] per guard. Pass
  *  `employeeIds` to scope the enrollment fetch to those guards (chunked `.in()`) instead
- *  of pulling the whole enforced cohort. THROWS when any of its reads does not load: a lost exemptions read would
+ *  of pulling the whole enforced cohort. `extraCurriculumId` also loads one active curriculum that is not enforced yet.
+ *  THROWS when any of its reads does not load: a lost exemptions read would
  *  count exempt sites as not exempt, and lost completions would read as nothing overdue. */
-export async function loadEnforcedGuardFacts(employeeIds?: string[]): Promise<EnforcedGuardFacts[]> {
+export async function loadEnforcedGuardFacts(employeeIds?: string[], extraCurriculumId?: string): Promise<EnforcedGuardFacts[]> {
   const admin = createAdminClient() as any
 
   const SEL =
     'employee_id, status, assigned_at, curriculum_id, ' +
     'training_curricula!inner(id, name, retro_enforced, active), ' +
     'employees!inner(full_name, guard_code, employee_type, status, detachment_id, user_id, linked_user_ids, detachments!detachment_id(name))'
-  const base = () =>
-    admin
-      .from('training_enrollments')
-      .select(SEL)
-      .eq('training_curricula.retro_enforced', true)
+  const base = () => {
+    const rows = admin.from('training_enrollments').select(SEL)
+    const curricula = extraCurriculumId
+      ? rows.or(`retro_enforced.eq.true,id.eq.${extraCurriculumId}`, { referencedTable: 'training_curricula' })
+      : rows.eq('training_curricula.retro_enforced', true)
+    return curricula
       .eq('training_curricula.active', true)
       // Permanently-out guards are dropped below anyway; dropping them in the query keeps their rows off the
       // wire. A NULL status is KEPT (the JS test below keeps it), hence the explicit is.null arm.
       .or(`status.is.null,status.not.in.${PERMANENT_OUT_STATUS_IN_LIST}`, { referencedTable: 'employees' })
+  }
   const enrollments = employeeIds
     ? await selectAllInChunks<any>(employeeIds, (chunk) => base().in('employee_id', chunk))
     : await fetchAllRows<any>(() => base())
@@ -126,13 +130,14 @@ export async function loadEnforcedGuardFacts(employeeIds?: string[]): Promise<En
     const emp = e.employees
     if (!emp || terminal.has(emp.status ?? '') || !matchesAudience(emp.status ?? 'unknown', 'guards')) continue
     if (exempt.has(`${e.curriculum_id}:${emp.detachment_id}`)) continue
-    const entry = byEmp.get(e.employee_id) ?? { employeeId: e.employee_id, emp, facts: [] as RetroCurriculumFact[] }
+    const entry: EnforcedGuardFacts = byEmp.get(e.employee_id) ?? { employeeId: e.employee_id, emp, facts: [] }
     entry.facts.push({
       curriculumId: e.curriculum_id,
       curriculumName: e.training_curricula?.name ?? '',
       enrollmentComplete: e.status === 'complete',
       enrollmentAssignedAt: e.assigned_at ?? null,
       modules: modsByKey.get(`${e.employee_id}:${e.curriculum_id}`) ?? [],
+      ...(extraCurriculumId && !e.training_curricula?.retro_enforced ? { notYetEnforced: true as const } : {}),
     })
     byEmp.set(e.employee_id, entry)
   }
@@ -170,6 +175,27 @@ export async function getRetroEnforcementImpact(now = new Date()): Promise<Retro
     })
   }
   return { mode, graceDays, scheduledHardAt, enforcedCount: enforcedCurriculumIds.size, ...aggregateRetroImpact(evals) }
+}
+
+export type RetroLockChange = { enforceCurriculumId: string } | { graceDays: number }
+
+/** How many guards hard mode locks once `change` is saved (`locked`), and how many of those are not locked under the
+ *  saved settings (`newlyLocked`). One load, judged by the live gate's evaluator. THROWS when a read does not load. */
+export async function getRetroLockPreview(change: RetroLockChange, now = new Date()): Promise<{ locked: number; newlyLocked: number }> {
+  const admin = createAdminClient() as any
+  const { retroGraceDays: savedGrace } = await getTrainingDashboardSettingsStrict(admin)
+  const nextGrace = 'graceDays' in change ? change.graceDays : savedGrace
+  const guards = await loadEnforcedGuardFacts(undefined, 'enforceCurriculumId' in change ? change.enforceCurriculumId : undefined)
+  const nowMs = now.getTime()
+  let locked = 0, newlyLocked = 0
+  for (const { emp, facts } of guards) {
+    const locks = (graceDays: number, enforced: RetroCurriculumFact[]) =>
+      evaluateRetroGate({ mode: 'hard', employeeType: emp.employee_type, employeeStatus: emp.status ?? null, graceDays, enforced, now: nowMs }).locked
+    if (!locks(nextGrace, facts)) continue
+    locked++
+    if (!locks(savedGrace, facts.filter((f) => !f.notYetEnforced))) newlyLocked++
+  }
+  return { locked, newlyLocked }
 }
 
 export interface RetroExemptionRow {

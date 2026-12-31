@@ -427,3 +427,4 @@ full record.
 - 2026-12-31 · #743 · Hard-mode training changes ask first and say how many guards they restrict; a 7th-Day decision on a changed day is refused; two buttons wrap on a phone (#690, #691, #696) · risk high · rounds 4 · arbiter 4 · blocked · Codex 7d: 750 runs (298 high)
 - 2026-12-31 · #763 · Applicants sign-up no longer promises deletion after 12 months (#746) · risk low · rounds 1 · arbiter 0 · merged · Codex 7d: 754 runs (301 high)
 - 2026-12-31 · #750 · Offline reports survive a login just turned off; a clashing guard report is not called filed; admin summaries show in the app with e-mail off (#727, #723, #733) · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 1) · merged · Codex 7d: 764 runs (305 high)
+- 2026-12-31 · #758 · Replace an old login while linking a new one: database part (#603) · risk high · rounds 3 · arbiter 3 · awaiting-owner-merge · Codex 7d: 764 runs (305 high)

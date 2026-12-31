@@ -238,8 +238,10 @@ select set_config('request.jwt.claims', '{"sub":"a0a0a0a0-0000-4000-8000-0000000
 select is(public.set_guard_slot('d0d0d0d0-0000-4000-8000-000000000001', 20, null, null, null), 'cleared', 'SA in scope: clear allowed');
 select is(public.set_guard_slot('d0d0d0d0-0000-4000-8000-000000000001', 21, 'Sue', '0021', null), 'saved', 'SA in scope: assign allowed');
 select is(public.move_guard_slot('d0d0d0d0-0000-4000-8000-000000000001', 22, 23, null, 'S22', '0022')->>'status', 'moved', 'SA in scope: move allowed');
+reset role;   -- the history read rule names the admin tier: count as the privileged connection
 select is((select count(*)::int from public.guard_slot_history where detachment_id = 'd0d0d0d0-0000-4000-8000-000000000001'
              and changed_by = 'a0a0a0a0-0000-4000-8000-0000000000b1'), 4, 'SA in scope: history rows carry the SA as changed_by (1 remove + 1 assign + 2 swap)');
+set local role authenticated;
 
 -- linked-account SA (supervises D2, same client C1) writes D1
 select set_config('request.jwt.claims', '{"sub":"a0a0a0a0-0000-4000-8000-0000000000c1","role":"authenticated"}', true);

@@ -7,6 +7,7 @@ import { ALL_BUT_DRUG, COPY_ROWS, chaseFixtureRows } from '@/lib/doc201/__tests_
 const h = vi.hoisted(() => ({ rendered: [] as any[] }))
 vi.mock('@/lib/auth', () => ({ requireSupervisorOrAdmin: async () => ({ isAdmin: true, detachmentIds: [] }) }))
 vi.mock('@/lib/admin-rbac/require', () => ({ requireAdminSection: async () => undefined }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({}) }))
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { id: 'd1', name: 'Det One' }, error: null }) }) }) }),

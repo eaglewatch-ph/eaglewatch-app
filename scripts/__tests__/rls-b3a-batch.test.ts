@@ -26,6 +26,7 @@ const LATER_REWRITES: Record<string, string> = {
   'public.dar_supervisor_coverage.dar_cov_update': '20270117120400 (#2697)',
   'public.dar_supervisor_coverage.dar_cov_write': '20270117120400 (#2697)',
   'public.beyond_12_hours.beyond_12: read own or higher': '20270120140000 (#2300)',
+  'public.non_conforming_tags.nct: authenticated read': '20270406100000',
 }
 const rewritten = plan.units.flatMap((u: { ddl: { table: string; name: string }[] }) => u.ddl.map(key)).sort()
 

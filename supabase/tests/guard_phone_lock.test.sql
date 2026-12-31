@@ -552,14 +552,18 @@ begin
   return next is(public.link_temp_out_guard(gen_random_uuid(), pg_temp.e(21), 'X', '1', 'n', null), 'stale', p_tag || ': an unknown id: stale');
   perform pg_temp.w(2);
   return next is(pg_temp.st(format('select public.link_temp_out_guard(%L, %L, ''X'', ''1'', ''n'', null)', gen_random_uuid(), pg_temp.e(21))), 'ok', p_tag || ': department_manager (admin tier) may call it');
-  -- everyone else: the row is visible but cannot be locked (temp_out_admin_update) -> 42501, never a quiet stale
-  for n in 3..7 loop
+  -- an SA sees the row but cannot lock it (temp_out_admin_update) -> 42501, never a quiet stale
+  for n in 3..5 loop
     perform pg_temp.w(n);
     return next is(pg_temp.st(format('select public.link_temp_out_guard(%L, %L, ''X'', ''1'', ''Typed2'', null)', pg_temp.tid(p_off + 2), pg_temp.e(21))), '42501',
                    format('%s: user %s cannot link a temp-out row (42501, same denial as a direct UPDATE)', p_tag, n));
   end loop;
-  perform pg_temp.w(8);
-  return next is(pg_temp.st(format('select public.link_temp_out_guard(%L, %L, ''X'', ''1'', ''Typed2'', null)', pg_temp.tid(p_off + 2), pg_temp.e(21))), '42501', p_tag || ': plain guard cannot link a temp-out row');
+  -- guards and a supervisor do not see the row (temp_out_read): the same answer as an unknown id, and nothing written
+  for n in 6..8 loop
+    perform pg_temp.w(n);
+    return next is(public.link_temp_out_guard(pg_temp.tid(p_off + 2), pg_temp.e(21), 'X', '1', 'Typed2', null), 'stale',
+                   format('%s: user %s cannot see the temp-out row: stale', p_tag, n));
+  end loop;
   perform pg_temp.w(9);
   return next is(pg_temp.st(format('select public.link_temp_out_guard(%L, %L, ''X'', ''1'', ''Typed2'', null)', pg_temp.tid(p_off + 2), pg_temp.e(21))), '42501', p_tag || ': inactive SA cannot link a temp-out row');
   perform pg_temp.root();

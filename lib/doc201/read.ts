@@ -207,14 +207,14 @@ export async function getDoc201RenewedEvents(
 export type Doc201LastImport = {
   importedAt: string // ISO timestamp
   fileDate: string | null
-  sourceFilename: string | null
 }
 
-/** Most recent COMMITTED import batch, or null before the first import. */
+/** Most recent COMMITTED import batch, or null before the first import. A supervisor's download passes the service role
+ *  here, so it selects the two dates and nothing else. */
 export async function getDoc201LastImport(supabase: any): Promise<Doc201LastImport | null> {
   const { data, error } = await supabase
     .from('doc201_import_batches')
-    .select('imported_at, file_date, source_filename')
+    .select('imported_at, file_date')
     .eq('status', 'committed')
     .not('imported_at', 'is', null)
     .order('imported_at', { ascending: false })
@@ -228,7 +228,6 @@ export async function getDoc201LastImport(supabase: any): Promise<Doc201LastImpo
   return {
     importedAt: data.imported_at as string,
     fileDate: (data.file_date as string | null) ?? null,
-    sourceFilename: (data.source_filename as string | null) ?? null,
   }
 }
 
@@ -243,11 +242,15 @@ export async function getDoc201LastImport(supabase: any): Promise<Doc201LastImpo
  *  null) on a read error, like the readers above.
  *
  *  The Overview does NOT call this — it already holds the same batches from
- *  getCommittedBatches and runs computeDoc201Freshness on those directly. */
+ *  getCommittedBatches and runs computeDoc201Freshness on those directly.
+ *
+ *  A supervisor's page passes the service role here and a batch spans every
+ *  site, so only the two `stats` keys freshness needs are selected (column
+ *  names and counts), never the whole object. */
 export async function getDoc201Freshness(supabase: any, limit = 12): Promise<Doc201Freshness> {
   const { data, error } = await supabase
     .from('doc201_import_batches')
-    .select('imported_at, file_date, stats')
+    .select('imported_at, file_date, absent_optional_columns:stats->absentOptionalColumns, per_type:stats->perType')
     .eq('status', 'committed')
     .not('imported_at', 'is', null)
     .order('imported_at', { ascending: false })
@@ -260,8 +263,8 @@ export async function getDoc201Freshness(supabase: any, limit = 12): Promise<Doc
     ((data ?? []) as any[]).map((b) => ({
       importDate: phtDateOf(b.imported_at as string),
       fileDate: (b.file_date as string | null) ?? null,
-      absentColumns: (b.stats?.absentOptionalColumns as string[] | undefined) ?? null,
-      unrecordedColumns: unrecordedColumns(b.stats),
+      absentColumns: (b.absent_optional_columns as string[] | null | undefined) ?? null,
+      unrecordedColumns: unrecordedColumns({ perType: b.per_type }),
     })),
   )
 }

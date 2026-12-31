@@ -1834,7 +1834,7 @@
       "roles": [
         "authenticated"
       ],
-      "using": "is_active_user()",
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier))",
       "check": null
     },
     {
@@ -2038,7 +2038,7 @@
       "roles": [
         "authenticated"
       ],
-      "using": "true",
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier))",
       "check": null
     },
     {
@@ -2326,7 +2326,7 @@
       "roles": [
         "authenticated"
       ],
-      "using": "(( SELECT is_active_user() AS is_active_user) AND true)",
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier))",
       "check": null
     },
     {
@@ -2482,7 +2482,7 @@
       "roles": [
         "authenticated"
       ],
-      "using": "(( SELECT is_active_user() AS is_active_user) AND true)",
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier))",
       "check": null
     },
     {
@@ -2530,7 +2530,7 @@
       "roles": [
         "authenticated"
       ],
-      "using": "(( SELECT is_active_user() AS is_active_user) AND true)",
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier))",
       "check": null
     },
     {
@@ -2614,7 +2614,7 @@
       "roles": [
         "authenticated"
       ],
-      "using": "(( SELECT is_active_user() AS is_active_user) AND true)",
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier))",
       "check": null
     },
     {
@@ -3406,7 +3406,7 @@
       "roles": [
         "authenticated"
       ],
-      "using": "(( SELECT is_active_user() AS is_active_user) AND true)",
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier))",
       "check": null
     },
     {
@@ -4342,7 +4342,7 @@
       "roles": [
         "authenticated"
       ],
-      "using": "(( SELECT is_active_user() AS is_active_user) AND true)",
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier))",
       "check": null
     },
     {
@@ -4438,7 +4438,7 @@
       "roles": [
         "authenticated"
       ],
-      "using": "(( SELECT is_active_user() AS is_active_user) AND true)",
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier))",
       "check": null
     },
     {
@@ -4522,7 +4522,7 @@
       "roles": [
         "authenticated"
       ],
-      "using": "is_active_user()",
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier))",
       "check": null
     },
     {
@@ -4678,7 +4678,7 @@
       "roles": [
         "authenticated"
       ],
-      "using": "( SELECT is_active_user() AS is_active_user)",
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier))",
       "check": null
     },
     {
@@ -4786,7 +4786,7 @@
       "roles": [
         "authenticated"
       ],
-      "using": "( SELECT is_active_user() AS is_active_user)",
+      "using": "(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier))",
       "check": null
     },
     {
@@ -5842,7 +5842,7 @@
       "roles": [
         "authenticated"
       ],
-      "using": "(( SELECT is_active_user() AS is_active_user) AND true)",
+      "using": "(( SELECT is_active_user() AS is_active_user) AND (( SELECT is_admin_tier() AS is_admin_tier) OR (( SELECT p.roles\n   FROM profiles p\n  WHERE (p.id = ( SELECT auth.uid() AS uid))) && ARRAY['sa'::text])))",
       "check": null
     },
     {

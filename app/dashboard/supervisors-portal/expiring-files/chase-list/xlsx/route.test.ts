@@ -10,8 +10,11 @@ const h = vi.hoisted(() => ({
   access: vi.fn(),
   loader: vi.fn(),
   detLookups: [] as string[],
+  lastImport: vi.fn(async (..._a: unknown[]) => ({ fileDate: '2026-11-03', importedAt: '2026-11-04T01:00:00Z' })),
+  admin: { client: 'service-role' },
 }))
 vi.mock('@/lib/auth', () => ({ requireSupervisorOrAdmin: h.access }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => h.admin }))
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     from: () => ({
@@ -27,7 +30,7 @@ vi.mock('@/lib/supabase/server', () => ({
     rpc: async () => ({ data: (globalThis as any).__copyRows, error: null }),
   }),
 }))
-vi.mock('@/lib/doc201/read', () => ({ getDoc201LastImport: async () => ({ fileDate: '2026-11-03', importedAt: '2026-11-04T01:00:00Z' }) }))
+vi.mock('@/lib/doc201/read', () => ({ getDoc201LastImport: h.lastImport }))
 vi.mock('@/app/dashboard/admin/deployment/expiring-files/overview/queries', () => ({ loadDetachmentDocRows: h.loader }))
 
 import { GET } from './route'
@@ -45,6 +48,7 @@ beforeEach(() => {
   h.access.mockReset().mockResolvedValue({ isAdmin: false, detachmentIds: ['d1'] })
   h.loader.mockReset().mockImplementation(async () => chaseFixtureRows())
   h.detLookups.length = 0
+  h.lastImport.mockClear()
   ;(globalThis as any).__copyRows = COPY_ROWS
   ;(globalThis as any).__missingDet = false
 })
@@ -63,6 +67,13 @@ describe('supervisor portal chase-list Excel route', () => {
     expect(await res.text()).toBe('Detachment not found.')
     expect(h.detLookups).toEqual([])
     expect(h.loader).not.toHaveBeenCalled()
+    expect(h.lastImport).not.toHaveBeenCalled()
+  })
+
+  // Catches: the "data as of" line going blank for a supervisor.
+  it('reads the last import with the service role', async () => {
+    await call()
+    expect(h.lastImport.mock.calls).toEqual([[h.admin]])
   })
 
   it('lets an admin download any existing detachment, and 404s one that does not exist', async () => {

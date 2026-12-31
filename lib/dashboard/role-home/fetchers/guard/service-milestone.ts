@@ -4,18 +4,14 @@
 // computed (findEmployeeIdForUser — real guards; admin ?as= preview for
 // admin viewers) — never a client-supplied id, and never a broader query.
 //
-// Uses the caller's own session-scoped client (same as every sibling
-// guard-home fetcher — see streak.ts, soundoff-state.ts), NOT the
-// service-role admin client: verified live that a guard-authenticated
-// session can read (a) their own v_guard_experience_days row and (b) their
-// own open employment episode under the existing RLS (both tables carry a
-// blanket "any active authenticated user" SELECT policy — CLAUDE.md #6/#9
-// still forbids `lib/supabase/admin.ts` reaching the browser, which this
-// avoids entirely by not needing it). experience_milestone_awards needed a
-// narrowly-scoped self-read RLS policy (migration
-// 20260726180000_experience_milestone_awards_guard_self_read.sql) — a guard
-// may read ONLY their own row, and ONLY status='awarded' rows (never
-// 'prepared'/'skipped') — live-verified before this fetcher was written.
+// The experience view and the open employment episode are read with the service
+// role (the read rules of the episodes table name the admin tier), each narrowed
+// to the one employeeId; the caller's gate is the only gate on those two reads.
+// experience_milestone_awards stays on the caller's session client, where its
+// self-read RLS policy applies (migration
+// 20260726180000_experience_milestone_awards_guard_self_read.sql): a guard reads
+// ONLY their own row, and ONLY status='awarded' rows (never
+// 'prepared'/'skipped').
 //
 // ─── DECISION 2026-08-27 — this card means EAGLE WATCH TENURE ───────────────
 // It reads `ew_days` and MUST NOT be changed to `ew_days + outside_days`.
@@ -47,6 +43,7 @@
 // in a SEPARATE card titled with the other term ("Years of Experience"), so
 // both numbers can be true at once.
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { DAYS_PER_YEAR } from '@/lib/experience/constants'
 import { anniversaryYears } from '@/lib/experience/selectors'
 import { nextMilestone, type NextMilestone } from '@/lib/experience/milestone-progress'
@@ -78,12 +75,13 @@ export async function getGuardServiceSnapshot(
   const today = getRequestTodayPHT()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const sb = supabase as any
+  const admin = createAdminClient()
   const [expRes, episodeRes, awardsRes] = await Promise.all([
-    sb.from('v_guard_experience_days')
+    admin.from('v_guard_experience_days')
       .select('ew_days, has_usable_start')
       .eq('employee_id', employeeId)
       .maybeSingle(),
-    sb.from('employee_employment_episodes')
+    admin.from('employee_employment_episodes')
       .select('start_date')
       .eq('employee_id', employeeId)
       .is('exit_reason', null)

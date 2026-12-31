@@ -494,6 +494,43 @@ select is((select concat_ws(' ', p.no_order, p.no_order_by = pg_temp.u(901), p.s
 select is(pg_temp.no(901, null, null), 'ok +', 'and clears it');
 select is((select num_nulls(p.no_order, p.no_order_reason, p.no_order_by, p.no_order_at) from public.timesheet_periods p where p.half_start = '2026-11-16'), 4, 'all four');
 
+-- ===== a batch id shared by two plain saves is not one "here" answer ================================================================================================
+-- The half month before, so that B (store 2) has nothing else in it. A save takes its batch from the caller, so the rows and their history lines are given the
+-- same batch here by hand: two days that were never halves of one answer.
+create function pg_temp.share(batch int, other int) returns void language sql as $$
+  update public.timesheet_days set batch_id = pg_temp.u($2) where batch_id = pg_temp.u($1);
+  update public.timesheet_log set batch_id = pg_temp.u($2) where batch_id = pg_temp.u($1);
+$$;
+create function pg_temp.kept_b(g int, d date) returns text language sql as $$
+  select concat_ws(' ', pg_temp.row(g, d, 2),
+    (select concat_ws(' ', t.version, p.status) from public.timesheet_days t
+       left join public.timesheet_periods p on p.detachment_id = t.detachment_id and p.half_start = '2026-10-16'
+      where t.detachment_id = pg_temp.u(2) and t.guard_id = pg_temp.u(100 + g) and t.work_date = d))
+$$;
+insert into public.timesheet_guards (detachment_id, guard_id, from_date, to_date, added_by)
+select pg_temp.u(2), pg_temp.u(100 + g), d::date, d::date, pg_temp.u(902) from (values (70, '2026-10-26'), (71, '2026-10-27'), (72, '2026-10-28')) v(g, d);
+select is(pg_temp.sv(902, jsonb_build_array(pg_temp.d(70, '2026-10-26', 'day_off')), batch => 611, store => 2)
+          || pg_temp.sv(902, jsonb_build_array(pg_temp.d(71, '2026-10-27', 'day_off')), batch => 612, store => 2)
+          || pg_temp.sv(901, jsonb_build_array(pg_temp.hi(72, '2026-10-28')), pg_temp.over('2026-10-28'), batch => 615)
+          || pg_temp.sv(902, jsonb_build_array(pg_temp.d(72, '2026-10-28', 'other_store', hw => 'kept')), batch => 616, store => 2), 'ok +ok +ok +ok +',
+          'two days off and one worked elsewhere at B; that last guard waits at A for office');
+select pg_temp.share(615, 616);
+-- catches: a store cannot be checked because a day elsewhere that only shares a batch id waits
+select is(pg_temp.run(format('select public.timesheet_check_store(%L, %L, %L, %L, %L, %L)', pg_temp.u(902), pg_temp.u(2), '2026-10-16',
+                             pg_temp.stamp(pg_temp.u(2), '2026-10-16'), '[]', '{}')), 'ok +', 'B is checked: that wait is not its own');
+select is(pg_temp.sv(901, jsonb_build_array(pg_temp.hi(70, '2026-10-26', hw => 'changed')), pg_temp.over('2026-10-26'), batch => 613)
+          || pg_temp.sv(901, jsonb_build_array(pg_temp.hi(71, '2026-10-27', hw => 'changed')), pg_temp.over('2026-10-27'), batch => 614), 'ok +ok +',
+          'two days at A above the order wait');
+select pg_temp.share(613, 611);
+select pg_temp.share(614, 612);
+-- catches: taking back or refusing the wait at A removes a day of B, also of a checked B, with no look at the actor's level there
+select is(pg_temp.tb(901, pg_temp.rid('over_order', '2026-10-26')), 'ok +', 'the SA of A takes the wait back');
+select is(concat_ws(' | ', pg_temp.row(70, '2026-10-26'), pg_temp.kept_b(70, '2026-10-26')), 'no row | day_off/filled 1 checked',
+          'A''s day is put back, B''s day and its check stay');
+select is(pg_temp.ans(906, pg_temp.rid('over_order', '2026-10-27'), 'refuse'), 'ok +', 'head office refuses the other');
+select is(concat_ws(' | ', pg_temp.row(71, '2026-10-27'), pg_temp.kept_b(71, '2026-10-27')), 'no row | day_off/filled 1 checked',
+          'the same for a refusal');
+
 -- ===== 8. who may execute ==========================================================================================================================================
 create temp table fns as select unnest(array['public.timesheet_set_empty_posts(uuid, uuid, date, text, date, text, integer, text, text)',
   'public.timesheet_set_no_order(uuid, uuid, date, text, numeric, numeric, text)',

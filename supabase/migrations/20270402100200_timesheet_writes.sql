@@ -8,7 +8,7 @@
 --   timesheet_ask, timesheet_take_back, timesheet_may_answer, timesheet_answer, timesheet_check_store, timesheet_open_again, timesheet_mark_copied,
 --   timesheet_set_compare_store.
 -- Internal (no grant to anyone): timesheet__lock, timesheet__log, timesheet__entry, timesheet__record_value, timesheet__on_list, timesheet__waits,
---   timesheet__day_refusal, timesheet__value_refusal, timesheet__write_day.
+--   timesheet__day_refusal, timesheet__value_refusal, timesheet__write_day, timesheet__here_row.
 --
 -- EVERY WRITE, in this order: the actor's level (cheap: keeps outsiders off the locks) -> the advisory lock of (store, half month), stores in uuid order ->
 -- the guards FOR KEY SHARE in id order -> the stores FOR KEY SHARE in uuid order (employee, then store: the store merge's own order) -> the level AGAIN
@@ -32,6 +32,7 @@
 --     execute 'drop function if exists public.timesheet__day_refusal(uuid, jsonb, jsonb, uuid), public.timesheet__waits(jsonb, uuid, date, text[], uuid)';
 --     execute 'drop function if exists public.timesheet__on_list(jsonb, uuid, date), public.timesheet__record_value(jsonb), public.timesheet__entry(jsonb, uuid, date)';
 --     execute 'drop function if exists public.timesheet__log(uuid, text, uuid, date, uuid, uuid, date, jsonb, jsonb), public.timesheet__lock(uuid[], date, uuid[])';
+--     execute 'drop function if exists public.timesheet__here_row(public.timesheet_days)';
 --   end $rb$;
 --
 -- replay-ok: reads only objects earlier migrations created.
@@ -85,6 +86,23 @@ as $function$
   values (p_actor, p_action, p_detachment, p_half_start, p_batch, p_guard, p_date, p_old, p_new)
 $function$;
 revoke all on function public.timesheet__log(uuid, text, uuid, date, uuid, uuid, date, jsonb, jsonb) from public, anon, authenticated, service_role;
+
+-- Whether this row, under the batch it has now, was written by a "here" answer: its history line says so. A day of another store is the other half of one only
+-- then. A shared batch id alone is not enough, a save takes its batch from the caller.
+create or replace function public.timesheet__here_row(p_row public.timesheet_days)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+set lock_timeout = '5s'
+set statement_timeout = '15s'
+as $function$
+  select exists (select 1 from public.timesheet_log l
+                  where l.batch_id = p_row.batch_id and l.guard_id = p_row.guard_id and l.work_date = p_row.work_date and l.action = 'answer:here'
+                    and l.new ->> 'id' = p_row.id::text)
+$function$;
+revoke all on function public.timesheet__here_row(public.timesheet_days) from public, anon, authenticated, service_role;
 
 -- One guard's element of a facts list (records, days) for one date.
 create or replace function public.timesheet__entry(p_list jsonb, p_guard uuid, p_date date)
@@ -373,9 +391,13 @@ begin
   -- The same press again (a slow phone, a retry): the first answer, nothing written.
   select count(*), count(*) filter (where jsonb_array_length(l.new -> 'needs') > 0) into v_saved, v_waiting
     from public.timesheet_log l
-   where l.batch_id = p_batch and l.action = 'save' and l.actor = p_actor and l.detachment_id = p_detachment;
+   where l.batch_id = p_batch and l.action = 'save' and l.actor = p_actor and l.detachment_id = p_detachment and l.half_start = p_half_start;
   if v_saved > 0 then
     return jsonb_build_object('status', 'ok', 'saved', v_saved, 'waiting', v_waiting, 'batch', p_batch);
+  end if;
+  -- any other use of the id (another store, person, half month or action) is not a retry
+  if exists (select 1 from public.timesheet_log l where l.batch_id = p_batch) then
+    raise exception 'timesheet_save_days: a batch belongs to one press' using errcode = '22023';
   end if;
 
   v_facts := public.timesheet__facts(p_detachment, p_half_start);
@@ -915,7 +937,7 @@ $function$;
 
 -- "Take it back": for whoever asked, and for whoever saved a day that waits for it. It decides no hours, so it takes no stamp and replies with the status alone.
 -- A "here" answer writes a day at both stores under one batch: when the day that waits is put back, the other store's day goes back with it, unless
--- somebody saved it again since. Both stores are locked, in one call.
+-- somebody saved it again since. Both stores are locked, in one call. A day of another store counts only with that answer's history line (timesheet__here_row).
 create or replace function public.timesheet_take_back(p_actor uuid, p_request uuid)
 returns jsonb
 language plpgsql
@@ -943,7 +965,7 @@ begin
   v_stores := array[v_q.detachment_id, v_q.other_detachment_id] || array(
     select o.detachment_id from public.timesheet_days t
       join public.timesheet_days o on o.batch_id = t.batch_id and o.guard_id = t.guard_id and o.work_date = t.work_date
-     where t.detachment_id = v_q.detachment_id and v_q.kind = any (t.needs));
+     where t.detachment_id = v_q.detachment_id and v_q.kind = any (t.needs) and public.timesheet__here_row(o));
   perform public.timesheet__lock(v_stores, v_q.half_start,
     v_q.guard_id || array(select t.guard_id from public.timesheet_days t where t.detachment_id = v_q.detachment_id and v_q.kind = any (t.needs)));
   select * into v_now from public.timesheet_requests q where q.id = p_request for update;
@@ -957,10 +979,11 @@ begin
   end if;
 
   -- the actor's own days that wait for THIS request (only over_order and repeat_fill make days wait)
-  -- each with itself, and with the other store's day of the same answer while that one is still as the answer wrote it
+  -- each with itself, and with the other store's day of the same "here" answer while that one is still as the answer wrote it
   select coalesce(array_agg(o.id), '{}') into v_ids
     from public.timesheet_days t
     join public.timesheet_days o on o.batch_id = t.batch_id and o.guard_id = t.guard_id and o.work_date = t.work_date
+                                and (o.id = t.id or public.timesheet__here_row(o))
    where t.detachment_id = v_now.detachment_id and t.work_date between v_now.half_start and public.timesheet_half_end(v_now.half_start)
      and t.saved_by = p_actor and v_now.kind = any (t.needs)
      and case v_now.kind when 'over_order' then t.work_date = v_now.work_date and t.shift = v_now.shift else t.guard_id = v_now.guard_id end;
@@ -1053,7 +1076,7 @@ begin
     v_stores := v_stores || array(
       select o.detachment_id from public.timesheet_days t
         join public.timesheet_days o on o.batch_id = t.batch_id and o.guard_id = t.guard_id and o.work_date = t.work_date
-       where t.detachment_id = v_q.detachment_id and v_q.kind = any (t.needs));
+       where t.detachment_id = v_q.detachment_id and v_q.kind = any (t.needs) and public.timesheet__here_row(o));
   end if;
   perform public.timesheet__lock(v_stores, v_q.half_start, array[v_q.guard_id, (p_day ->> 'guard_id')::uuid]);
   select * into v_now from public.timesheet_requests q where q.id = p_request for update;
@@ -1103,7 +1126,7 @@ begin
       -- while that one is still as the answer wrote it.
       v_ids := array(select o.id from public.timesheet_days t
                        join public.timesheet_days o on o.batch_id = t.batch_id and o.guard_id = t.guard_id and o.work_date = t.work_date
-                                                   and (p_answer = 'refuse' or o.id = t.id)
+                                                   and (o.id = t.id or (p_answer = 'refuse' and public.timesheet__here_row(o)))
                       where t.detachment_id = v_now.detachment_id and v_now.kind = any (t.needs)
                         and t.work_date between v_now.half_start and public.timesheet_half_end(v_now.half_start)
                         and case v_now.kind when 'over_order' then t.work_date = v_now.work_date and t.shift = v_now.shift else t.guard_id = v_now.guard_id end);
@@ -1295,7 +1318,7 @@ begin
      or exists (select 1 from public.timesheet_days t
                   join public.timesheet_days o on o.batch_id = t.batch_id and o.guard_id = t.guard_id and o.work_date = t.work_date
                  where t.detachment_id = p_detachment and t.work_date between p_half_start and public.timesheet_half_end(p_half_start)
-                   and cardinality(o.needs) > 0) then
+                   and cardinality(o.needs) > 0 and public.timesheet__here_row(o)) then
     return jsonb_build_object('status', 'refused', 'why', 'waiting');
   end if;
 
@@ -1616,7 +1639,8 @@ begin
       ('public.timesheet__entry(jsonb, uuid, date)', false), ('public.timesheet__record_value(jsonb)', false),
       ('public.timesheet__on_list(jsonb, uuid, date)', false), ('public.timesheet__waits(jsonb, uuid, date, text[], uuid)', false),
       ('public.timesheet__day_refusal(uuid, jsonb, jsonb, uuid)', false), ('public.timesheet__value_refusal(jsonb, jsonb)', false),
-      ('public.timesheet__write_day(uuid, uuid, jsonb, jsonb, jsonb, jsonb, uuid, text, uuid)', false)) v(sig, service)
+      ('public.timesheet__write_day(uuid, uuid, jsonb, jsonb, jsonb, jsonb, uuid, text, uuid)', false),
+      ('public.timesheet__here_row(public.timesheet_days)', false)) v(sig, service)
   loop
     if not exists (select 1 from pg_proc p where p.oid = to_regprocedure(f.sig) and p.prosecdef
                       and p.proconfig @> array['search_path=public, pg_temp', 'lock_timeout=5s', 'statement_timeout=15s']) then

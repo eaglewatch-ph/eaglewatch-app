@@ -147,6 +147,12 @@ select is(pg_temp.sv(901, 1, jsonb_build_array(pg_temp.d(1, '2026-11-18', hw => 
 select is(pg_temp.sv(901, 1, jsonb_build_array(pg_temp.d(1, '2026-11-17', hw => 'changed', x => '{"expect_version": null}'))), 'changed',
           'nor does a page that showed no saved day where there is one');
 
+-- catches: a batch id used again answers "ok" for hours that were never written, or ties two unrelated presses together
+select is(pg_temp.sv(902, 2, jsonb_build_array(pg_temp.d(41, '2026-11-17', hw => 'filled')), batch => 501), '22023', 'the id of a press at another store');
+select is(pg_temp.sv(905, 1, jsonb_build_array(pg_temp.d(7, '2026-11-18', hw => 'filled')), batch => 501), '22023', 'of another person''s press at this store');
+select is(pg_temp.sv(901, 1, jsonb_build_array(pg_temp.d(7, '2026-11-02', hw => 'filled')), batch => 501, half => '2026-11-01'), '22023',
+          'of a press in another half month');
+
 -- ===== 2. who may not ==============================================================================================================================================
 select is(pg_temp.sv(902, 1, jsonb_build_array(pg_temp.d(2, '2026-11-17'))), '42501', 'another store''s SA');
 select is(pg_temp.sv(910, 1, jsonb_build_array(pg_temp.d(2, '2026-11-17'))), '42501', 'a supervisor on the store');

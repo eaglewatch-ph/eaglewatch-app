@@ -47,6 +47,7 @@ export const REDACTED_CUSTOM_CODES: ReadonlySet<string> = new Set<string>([
   'EWR02', // same trigger (20270115100000 #2713, 20270122100100 #2782): an UPDATE re-pointing a claim to another sound-off or clearing its link while the sound-off exists — no app code updates soundoff_id, so it only reaches a direct API write and is redacted
   'EWI01', // begin_roster_import_run (20270216100100): the previous roster import run did not finish ok — called only by the owner's import runner with the service role, which prints its own plain message (scripts/reseed_import_run.py); no app code or user session reaches it
   'EWR03', // guard_soundoffs_end_report (20270126110100, R1-B1/B2/B3): a self-filed End whose hours need a report carried no usable one (end_report_missing), or the report written with the End failed (end_report_failed) — submitGuardSoundoffImpl maps both to fixed sentences (isEndReportMissingViolation / isEndReportFailedViolation)
+  'EWH01', // supervisor tab writes (20270328110100): a refusal raised to undo a partly written save — caught in the same function and returned as its {result} word; it never reaches a client
 ])
 
 // Custom SQLSTATEs with their OWN fixed-text mapper (the exception text is developer-facing): the storage retirement protocol's

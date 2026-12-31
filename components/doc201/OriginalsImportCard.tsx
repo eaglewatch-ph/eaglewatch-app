@@ -40,8 +40,8 @@ const CHUNK_FAILED = 'Saving failed — check your connection and try again.'
 const SUPERSEDED = 'A newer upload was saved after this preview, so the rest was not saved. To use this file instead, upload it again.'
 const FINISH_REJECTED = failedText('Updating the To check list')
 
-/** `seenSync` is from the FIRST preview of the file: a To check update made since then is newer than the file. */
-type Loaded = { importId: string; fileName: string; rows: OriginalsRow[]; plan: OriginalsPlan; toCheckTabFound: boolean; seenSync: number | null
+/** `uploadToken` is from the FIRST preview of the file: a To check update made since then is newer than the file. */
+type Loaded = { importId: string; uploadToken: string; fileName: string; rows: OriginalsRow[]; plan: OriginalsPlan; toCheckTabFound: boolean
   dates: SheetDates
   /** Every date is saved and `plan.toMark` holds the versions read after that. */
   datesDone: boolean }
@@ -139,7 +139,7 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
       } else {
         // With dates to change, what is shown (and confirmed) is the plan as it will be once they are in.
         setLoaded({
-          importId: crypto.randomUUID(), fileName: file.name, rows: sheet.rows, toCheckTabFound: sheet.toCheckTabFound, seenSync: res.data.seenSync,
+          importId: res.data.importId, uploadToken: res.data.uploadToken, fileName: file.name, rows: sheet.rows, toCheckTabFound: sheet.toCheckTabFound,
           plan: res.data.afterDates ?? res.data, dates: res.data.dates ?? NO_DATES, datesDone: false,
         })
         setPhase('preview')
@@ -158,11 +158,11 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
    * The end of a run: the server updates the To check list (#596) and repaints once (h21); only when that does not happen is the
    * page refreshed here.
    */
-  async function finish({ importId, rows, seenSync }: Loaded) {
+  async function finish({ importId, uploadToken, rows }: Loaded) {
     setFinishing(true)
     const settle = (result: ToCheck) => { setToCheck(result); setFinishing(false) }
     try {
-      const res = await finishOriginalsImport({ importId, rows, seenSync })
+      const res = await finishOriginalsImport({ uploadToken, rows })
       const owed = noteServerReached()
       settle('error' in res ? { importId, error: res.error, superseded: res.superseded } : { importId, ...res.data })
       // A refusal repaints nothing; a failed update already has.
@@ -196,7 +196,7 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
   }
 
   /** The new dates, in chunks; true when every one has a final answer. A rejected call throws to save(). */
-  async function saveDates({ importId, dates, seenSync }: Loaded): Promise<boolean> {
+  async function saveDates({ uploadToken, dates }: Loaded): Promise<boolean> {
     const results = [...dateOutcomes]
     const remaining = dates.toChange.map((_, i) => i).filter((i) => !isFinal(results[i]))
     for (let at = 0; at < remaining.length; at += CHUNK) {
@@ -205,7 +205,7 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
         const { employeeId, docKey, generation, appExpiry, sheetExpiry } = dates.toChange[i]
         return { employeeId, docKey, generation, appExpiry, sheetExpiry }
       })
-      const res = await recordSheetDatesChunk({ importId, items, seenSync })
+      const res = await recordSheetDatesChunk({ uploadToken, items })
       if ('error' in res) {
         setError(res.error)
         break
@@ -231,7 +231,7 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
   async function save() {
     if (!loaded || running.current) return
     running.current = true
-    const { importId, rows, dates, seenSync } = loaded
+    const { uploadToken, rows, dates } = loaded
     let { plan } = loaded
     const retry = phase === 'stopped'
     const datesPending = dates.toChange.length > 0 && !loaded.datesDone
@@ -272,7 +272,7 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
               const { employeeId, docKey, generation, receivedOn, expiry } = plan.toMark[i]
               return { employeeId, docKey, generation, receivedOn, expiry }
             })
-            const res = await recordOriginalsChunk({ importId, items, seenSync })
+            const res = await recordOriginalsChunk({ uploadToken, items })
             if ('error' in res) {
               setError(res.error)
               break

@@ -18,11 +18,14 @@ const toMark = Array.from({ length: 250 }, (_, n) => ({
   employeeId: `e${n}`, docKey: 'nbi_clearance' as const, generation: `g${n}`, receivedOn: '2026-03-10', expiry: '2027-03-01', guardCode: `G-${n}`, guardName: `Guard ${n}`,
 }))
 
+/** What the file's first preview hands out; a later read's is ignored. */
+const UPLOAD = { importId: 'upload-1', uploadToken: 'token-first' }
+
 beforeEach(() => {
   vi.clearAllMocks()
   stubPing()
   h.read.mockResolvedValue({ rows: [], toCheckTabFound: true, guardRows: 0 })
-  h.preview.mockResolvedValue({ ok: true, data: { toMark, already: [], covered: [], skipped: [], seenSync: 3 } })
+  h.preview.mockResolvedValue({ ok: true, data: { toMark, already: [], covered: [], skipped: [], ...UPLOAD } })
   h.finish.mockResolvedValue({ ok: true, data: { listed: 0, opened: 0, closed: 0 } })
 })
 afterEach(() => { cleanup(); resetSafeRefresh(); vi.unstubAllGlobals() })
@@ -49,13 +52,13 @@ describe('OriginalsImportCard', () => {
     const retry = await saveAll()
     // Meanwhile: e200 was undone (no longer offered), e201 has a new document version.
     const fresh = toMark.filter((i) => i.employeeId !== 'e200').map((i) => (i.employeeId === 'e201' ? { ...i, generation: 'g-new' } : i))
-    h.preview.mockResolvedValue({ ok: true, data: { toMark: fresh, already: [], covered: [], skipped: [], seenSync: 9 } })
+    h.preview.mockResolvedValue({ ok: true, data: { toMark: fresh, already: [], covered: [], skipped: [], importId: 'upload-2', uploadToken: 'token-later' } })
     fireEvent.click(retry)
     await screen.findByText('Checked 250 of 250')
-    // The To check update still says what this file's FIRST preview saw: a sync made since then is newer than the file.
+    // Every call is still the upload of this file's FIRST preview: a sync made since then is newer than the file.
     await waitFor(() => expect(h.finish).toHaveBeenCalledTimes(2))
-    expect(h.finish.mock.calls.map((c) => c[0].seenSync)).toEqual([3, 3])
-    expect(h.record.mock.calls.map((c) => c[0].seenSync)).toEqual([3, 3, 3])
+    expect(h.finish.mock.calls.map((c) => c[0].uploadToken)).toEqual(['token-first', 'token-first'])
+    expect(h.record.mock.calls.map((c) => c[0].uploadToken)).toEqual(['token-first', 'token-first', 'token-first'])
     expect(sent(2)).toEqual(toMark.slice(202).map((i) => i.employeeId))
     expect(screen.getByText('Already marked or changed since the preview: 2')).toBeTruthy()
   })
@@ -102,7 +105,7 @@ describe('OriginalsImportCard', () => {
   })
 
   const change = (n: number) => ({ employeeId: `e${n}`, docKey: 'nbi_clearance' as const, generation: `g${n}`, appExpiry: '2027-01-10', sheetExpiry: '2027-03-01', expired: false, guardCode: `G-${n}`, guardName: `Guard ${n}` })
-  const plan = (list: typeof toMark) => ({ toMark: list, already: [], covered: [], skipped: [], seenSync: 3 })
+  const plan = (list: typeof toMark) => ({ toMark: list, already: [], covered: [], skipped: [], ...UPLOAD })
   const withDates = () => h.preview.mockResolvedValueOnce({
     ok: true, data: { ...plan([]), dates: { toChange: [change(0), change(1)], held: [] }, afterDates: plan(toMark.slice(0, 2)) },
   })
@@ -210,7 +213,7 @@ describe('OriginalsImportCard', () => {
     expect(screen.queryByRole('button', { name: 'Try the rest again' })).toBeNull()
     expect(screen.getByText('Dates changed: 1')).toBeTruthy()
     expect(screen.getByText('Dates not confirmed yet: 1')).toBeTruthy()
-    expect(h.dates.mock.calls[0][0].seenSync).toBe(3)
+    expect(h.dates.mock.calls[0][0].uploadToken).toBe('token-first')
   })
 
   it('a sheet with nothing to mark can still update the To check list', async () => {

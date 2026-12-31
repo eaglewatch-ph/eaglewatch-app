@@ -7,6 +7,7 @@
 // overtaken upload and then calls doc201_record_hard_copy, the writer behind the one-by-one "hard copy received" button, so its
 // lock, generation compare-and-swap and date checks all apply.
 
+import { createHmac, randomUUID, timingSafeEqual } from 'crypto'
 import * as Sentry from '@sentry/nextjs'
 import { revalidatePath } from 'next/cache'
 import { requireDocumentEdit } from '@/lib/admin-rbac/document-edit'
@@ -74,7 +75,37 @@ const isDocKey = (v: unknown): v is OriginalsDocKey => ORIGINALS_DOC_KEYS.includ
 const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID_RE.test(v)
 const dateOrNull = (v: unknown): v is string | null => v === null || isIsoDate(v as string)
 const textUpTo = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max
-const isSeenSync = (v: unknown): v is number | null => v === null || (Number.isSafeInteger(v) && (v as number) >= 0)
+
+/** One upload: its number and the latest To check sync its preview saw (null = not read). */
+type Upload = { importId: string; seenSync: number | null }
+
+// The upload is bound to the preview that gave it: signed here for the person who previewed, so an older upload cannot say it saw
+// a newer sync.
+function uploadSignature(importId: string, seen: string, userId: string): string {
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY
+  if (!key) throw new Error('doc201 originals: no signing key')
+  return createHmac('sha256', key).update(`doc201-sheet-upload|${importId}|${seen}|${userId}`).digest('hex')
+}
+
+function signUpload({ importId, seenSync }: Upload, userId: string): string {
+  const seen = seenSync === null ? '' : String(seenSync)
+  return `${importId}|${seen}|${uploadSignature(importId, seen, userId)}`
+}
+
+/** The upload of a token signed here for this user; null for anything else. */
+function readUpload(token: unknown, userId: string): Upload | null {
+  const parts = typeof token === 'string' ? token.split('|') : []
+  if (parts.length !== 3) return null
+  const [importId, seen, signature] = parts
+  try {
+    const given = Buffer.from(signature)
+    const expected = Buffer.from(uploadSignature(importId, seen, userId))
+    if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null
+  } catch {
+    return null
+  }
+  return { importId, seenSync: seen === '' ? null : Number(seen) }
+}
 
 function readDoc(d: any): OriginalsDoc | null {
   if (!d || !isDocKey(d.key) || !dateOrNull(d.expiry) || !dateOrNull(d.passed)) return null
@@ -180,7 +211,7 @@ async function latestSync(): Promise<number | null> {
 }
 
 export async function previewOriginals(input: { rows: OriginalsRow[] }): Promise<
-  { ok: true; data: OriginalsPlan & { dates: SheetDates; afterDates: OriginalsPlan | null; seenSync: number | null } } | { error: string }
+  { ok: true; data: OriginalsPlan & { dates: SheetDates; afterDates: OriginalsPlan | null; importId: string; uploadToken: string } } | { error: string }
 > {
   const gateRes = await gateOriginals()
   if (!gateRes.ok) return { error: gateRes.error }
@@ -190,7 +221,9 @@ export async function previewOriginals(input: { rows: OriginalsRow[] }): Promise
   try {
     // Read before the plan: a sync that lands while the plan is read counts as newer than this file.
     const seenSync = await latestSync()
-    return { ok: true, data: { ...(await previewFromApp(rows)), seenSync } }
+    const importId = randomUUID()
+    const uploadToken = signUpload({ importId, seenSync }, gateRes.userId)
+    return { ok: true, data: { ...(await previewFromApp(rows)), importId, uploadToken } }
   } catch (err) {
     console.error('[doc201 originals] preview read failed', err instanceof Error ? err : undefined)
     Sentry.addBreadcrumb({ category: 'action.rejected', message: 'doc201-originals:preview', level: 'error' })
@@ -199,7 +232,7 @@ export async function previewOriginals(input: { rows: OriginalsRow[] }): Promise
 }
 
 async function recordOne(
-  admin: any, item: OriginalsItem, actor: string, today: string, upload: { importId: string; seenSync: number | null },
+  admin: any, item: OriginalsItem, actor: string, today: string, upload: Upload,
 ): Promise<OriginalsOutcome> {
   // Expired since the preview (past midnight): the preview's own 'expired' rule; the writer does not check it.
   if (item.expiry < today) return 'refused'
@@ -242,7 +275,7 @@ async function inFlight<I, O>(items: I[], save: (item: I) => Promise<O>): Promis
 }
 
 async function recordDate(
-  admin: any, item: SheetDateItem, actor: string, thresholds: number[], upload: { importId: string; seenSync: number | null },
+  admin: any, item: SheetDateItem, actor: string, thresholds: number[], upload: Upload,
 ): Promise<{ outcome: SheetDateOutcome; generation: string | null }> {
   const no = (outcome: SheetDateOutcome) => ({ outcome, generation: null })
   try {
@@ -272,18 +305,17 @@ async function recordDate(
 
 /** The new dates, saved before any original. No repaint here: finishOriginalsImport does it once. */
 export async function recordSheetDatesChunk(input: {
-  importId: string
+  uploadToken: string
   items: SheetDateItem[]
-  seenSync: number | null
 }): Promise<{ ok: true; data: { outcomes: SheetDateOutcome[]; generations: (string | null)[] } } | { error: string }> {
   const gateRes = await gateOriginals()
   if (!gateRes.ok) return { error: gateRes.error }
   const items = input?.items
-  const seenSync = input?.seenSync
-  const valid = isUuid(input?.importId) && isSeenSync(seenSync) && Array.isArray(items) && items.length > 0 && items.length <= MAX_CHUNK
+  const upload = readUpload(input?.uploadToken, gateRes.userId)
+  const valid = Array.isArray(items) && items.length > 0 && items.length <= MAX_CHUNK
     && items.every((i) => !!i && isUuid(i.employeeId) && isDocKey(i.docKey) && (i.generation === null || isUuid(i.generation))
       && dateOrNull(i.appExpiry) && !(i.appExpiry !== null && i.generation === null) && isIsoDate(i.sheetExpiry))
-  if (!valid) return { error: 'The list to save is not valid — upload the sheet again.' }
+  if (!upload || !valid) return { error: 'The list to save is not valid — upload the sheet again.' }
 
   const admin = createAdminClient() as any
   const { data: types, error } = await admin.from('document_types').select('key, reminder_days').in('key', [...ORIGINALS_DOC_KEYS])
@@ -293,16 +325,16 @@ export async function recordSheetDatesChunk(input: {
   // The reminder tiers a new date has already crossed are stamped, so a bulk load sends no flood of notices.
   const answers = await inFlight(items, (item) =>
     recordDate(admin, item, gateRes.userId, crossedReminderTiers(item.sheetExpiry, today, reminderDays.get(item.docKey) ?? [60, 30, 7], []),
-      { importId: input.importId, seenSync }))
+      upload))
   const outcomes = answers.map((a) => a.outcome)
 
   const count = (o: SheetDateOutcome) => outcomes.filter((x) => x === o).length
   await logAuditEvent({
     action: 'doc201.sheet_dates.chunk',
     resourceType: 'employee_document_records',
-    resourceId: input.importId,
+    resourceId: upload.importId,
     metadata: {
-      import_id: input.importId, items: items.length, changed: count('changed'), already: count('already'), held: count('held'),
+      import_id: upload.importId, items: items.length, changed: count('changed'), already: count('already'), held: count('held'),
       stale: count('stale'), superseded: count('superseded'), failed: count('failed'),
     },
   }).catch(() => {})
@@ -310,29 +342,28 @@ export async function recordSheetDatesChunk(input: {
 }
 
 export async function recordOriginalsChunk(input: {
-  importId: string
+  uploadToken: string
   items: OriginalsItem[]
-  seenSync: number | null
 }): Promise<{ ok: true; data: { outcomes: OriginalsOutcome[] } } | { error: string }> {
   const gateRes = await gateOriginals()
   if (!gateRes.ok) return { error: gateRes.error }
   const today = getRequestTodayPHT()
   const items = input?.items
-  const seenSync = input?.seenSync
-  const valid = isUuid(input?.importId) && isSeenSync(seenSync) && Array.isArray(items) && items.length > 0 && items.length <= MAX_CHUNK
+  const upload = readUpload(input?.uploadToken, gateRes.userId)
+  const valid = Array.isArray(items) && items.length > 0 && items.length <= MAX_CHUNK
     && items.every((i) => !!i && isUuid(i.employeeId) && isDocKey(i.docKey) && isUuid(i.generation) && isIsoDate(i.receivedOn) && i.receivedOn <= today && isIsoDate(i.expiry))
-  if (!valid) return { error: 'The list to save is not valid — upload the sheet again.' }
+  if (!upload || !valid) return { error: 'The list to save is not valid — upload the sheet again.' }
 
   const admin = createAdminClient()
-  const outcomes = await inFlight(items, (item) => recordOne(admin, item, gateRes.userId, today, { importId: input.importId, seenSync }))
+  const outcomes = await inFlight(items, (item) => recordOne(admin, item, gateRes.userId, today, upload))
 
   const count = (o: OriginalsOutcome) => outcomes.filter((x) => x === o).length
   await logAuditEvent({
     action: 'doc201.originals_import.chunk',
     resourceType: 'doc201_hard_copy_receipts',
-    resourceId: input.importId,
+    resourceId: upload.importId,
     metadata: {
-      import_id: input.importId, items: items.length, marked: count('marked'), already_or_changed: count('already_or_changed'),
+      import_id: upload.importId, items: items.length, marked: count('marked'), already_or_changed: count('already_or_changed'),
       refused: count('refused'), superseded: count('superseded'), failed: count('failed'),
     },
   }).catch(() => {})
@@ -346,15 +377,15 @@ export async function recordOriginalsChunk(input: {
  * A sync answering 'moved' wrote nothing (a paper not listed as differing, open line or not, was edited after the plan): plan
  * again, SYNC_CALLS calls in all.
  */
-export async function finishOriginalsImport(input: { importId: string; rows: OriginalsRow[]; seenSync: number | null }): Promise<
+export async function finishOriginalsImport(input: { uploadToken: string; rows: OriginalsRow[] }): Promise<
   { ok: true; data: { listed: number; opened: number; closed: number } } | { error: string; repainted?: true; superseded?: true }
 > {
   const gateRes = await gateOriginals()
   if (!gateRes.ok) return { error: gateRes.error }
-  const importId = input?.importId
+  const upload = readUpload(input?.uploadToken, gateRes.userId)
   const rows = readRows(input?.rows)
-  const seenSync = input?.seenSync
-  if (!isUuid(importId) || !rows || !isSeenSync(seenSync)) return { error: 'The upload is not valid — upload the sheet again.' }
+  if (!upload || !rows) return { error: 'The upload is not valid — upload the sheet again.' }
+  const { importId, seenSync } = upload
 
   let data: { listed: number; opened: number; closed: number } | null = null
   let superseded = false

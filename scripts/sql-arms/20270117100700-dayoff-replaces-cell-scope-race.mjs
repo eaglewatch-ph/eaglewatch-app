@@ -19,6 +19,9 @@
 //   CONTROL B1 + B2 (the guard-day lock and FOR UPDATE removed from the Start and End branches): the same interleavings complete the cell and write NO record.
 //   C1-C2 (#676, one session) the check at the end of 20270331100000 (the REAL block and history table) over lines written before the migration: an old refusal about a hand-edited record stops it
 //     (C1), ordinary history does not (C2), and neither changes a row.
+//   D1  (#676, the REAL block of 20270331100100) a refusal in the old log format is still uncommitted: s1 writes its line; s2 runs the check, waits, s1 commits -> the check refuses and counts it.
+//   CONTROL D1 (the wait removed): the same interleaving lets the check pass while the old line is still coming, so the wait is what catches it.
+//   D2  (#676, one session) lines in the new format, and old ones that no refusal can repeat any more, do not stop it.
 // Nothing is timed by sleeping: every wait is "until blocked" / "until finished", bounded; a race that did not happen fails the arm.
 import { slice, id, asService, asPostgres, assert } from './lib/kit.mjs'
 
@@ -178,6 +181,32 @@ CREATE TABLE public.dtr_before AS TABLE public.dtr_entries;`
 const same = (table, copy) => assert(`NOT EXISTS (TABLE public.${table} EXCEPT TABLE public.${copy}) AND NOT EXISTS (TABLE public.${copy} EXCEPT TABLE public.${table})`, `${table} must be unchanged`)
 const UNCHANGED = `${same('dtr_source_conflicts', 'log_before')} ${same('dtr_entries', 'dtr_before')}`
 
+// D1 / D2 (#676): the check of 20270331100100, which first waits until every older transaction has ended
+const CHECK_MIG = 'supabase/migrations/20270331100100_typed_hours_kept_check.sql'
+const DRAIN = slice(CHECK_MIG, 'DO $drain$', 'END $drain$;')
+const DRAIN_WAIT = /  WHILE pg_snapshot_xmin[\s\S]*?  END LOOP;\n/
+if (!DRAIN_WAIT.test(DRAIN)) throw new Error('control: the wait is not in the check of 20270331100100')
+const noWait = DRAIN.replace(DRAIN_WAIT, '')
+// a refusal line about the record of `day` as it stands now: the hours and the version the old or the new logger stores
+const OLD_FORMAT = ['hours_worked', 'updated_at']
+const NEW_FORMAT = ['COALESCE(hours_rendered, hours_worked)', 'GREATEST(updated_at, manually_edited_at)']
+const refusal = (day, [hours, version]) => `INSERT INTO public.dtr_source_conflicts (guard_id, work_date, from_source, to_source, resolution, was_manually_edited, prior_hours_worked, prior_updated_at, prior_status, new_hours_worked, new_status)
+  SELECT guard_id, work_date, source, 'soundoff', 'kept_prior', manually_edited_at IS NOT NULL, ${hours}, ${version}, status, 0, 'day_off' FROM public.dtr_entries WHERE guard_id = '${G}' AND work_date = '${day}';`
+// s1 commits once the check is seen waiting, or has already finished (the control)
+const WAIT_CHECK = `DO $w$ DECLARE i int; BEGIN
+  FOR i IN 1..100 LOOP
+    PERFORM pg_stat_clear_snapshot();
+    IF EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.application_name = 'race_s2' AND a.wait_event = 'PgSleep' AND a.query LIKE '%$drain$%')
+       OR EXISTS (SELECT 1 FROM public.race_results WHERE session = 's2') THEN RETURN; END IF;
+    PERFORM pg_sleep(0.1);
+  END LOOP;
+  RAISE EXCEPTION 'race did not happen: the check neither waited nor finished';
+END $w$;`
+const drainRace = (block) => ({
+  setup: historyBefore(record(DAY, 'now()')),
+  race: { s1: `BEGIN; ${tryDo('s1', refusal(DAY, OLD_FORMAT))} ${WAIT_CHECK} COMMIT;`, s2: `${GATE_SLEEPING} ${tryDo('s2', `EXECUTE $sql$${block}$sql$;`)}` },
+})
+
 export default {
   fixture,
   payload: PAYLOAD,
@@ -262,6 +291,28 @@ export default {
       name: 'C2 (#676): an old refusal on a never-edited record, a refused DAR and an overwritten line do not stop the migration, which changes nothing',
       setup: historyBefore(record(DAY, 'NULL'), line(DAY, 'soundoff', 'kept_prior', false), record(DAY2, 'now()'), line(DAY2, 'dar', 'kept_prior', true), line(DAY2, 'soundoff', 'overwritten', true)),
       payload: GUARD,
+      check: UNCHANGED,
+      expect: 'pass',
+    },
+    // FAILS IF the second check looks before a refusal that was already running has ended: its old-format line would then go unseen and a repeat be logged twice
+    {
+      name: 'D1 RACE (#676): the check of 20270331100100 runs while an old-format refusal is uncommitted -> it waits for it and refuses',
+      ...drainRace(DRAIN),
+      check: `${asPostgres} ${outcome('s1')} ${assert(`(SELECT outcome LIKE 'refused:P0001:%: 1 refused%' FROM public.race_results WHERE session = 's2')`, 'D1: the check must have waited and counted the line')}`,
+      expect: 'pass',
+    },
+    {
+      name: 'CONTROL D1 (the wait removed): the same interleaving lets the check pass although the old-format line is there afterwards',
+      ...drainRace(noWait),
+      check: `${asPostgres} ${outcome('s1')} ${outcome('s2')} ${assert('(SELECT count(*) = 1 FROM public.dtr_source_conflicts)', 'control D1: the old-format line must be there')}`,
+      expect: 'pass',
+    },
+    // FAILS IF refusals the new logger wrote between the two migrations stop the second one
+    {
+      name: 'D2 (#676): a new-format refusal, and an old-format one whose record was written since, do not stop the check, which changes nothing',
+      setup: historyBefore(record(DAY, 'now()'), refusal(DAY, NEW_FORMAT), record(DAY2, 'now()'), refusal(DAY2, OLD_FORMAT),
+        `UPDATE public.dtr_entries SET updated_at = now() + interval '1 minute' WHERE work_date = '${DAY2}';`),
+      payload: DRAIN,
       check: UNCHANGED,
       expect: 'pass',
     },

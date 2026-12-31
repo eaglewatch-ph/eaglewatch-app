@@ -4,12 +4,13 @@
 // .print-root/.no-print isolation pattern (app/globals.css)
 // so printing yields just the poster card, ready to tape by the HR desk.
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useResetTimer } from '@/lib/hooks/use-reset-timer'
 import Image from 'next/image'
 import { Printer, Download, Copy, Check, Wifi } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
+import { printPoster } from './print-poster'
 
 function CopyButton({ value, what }: { value: string; what: string }) {
   const [copied, setCopied] = useState(false)
@@ -46,6 +47,7 @@ export default function WifiQrPanel({
   svg: string
   pngDataUrl: string
 }) {
+  const cardRef = useRef<HTMLDivElement>(null)
   return (
     <div className="mx-auto max-w-3xl p-6">
       <div className="no-print mb-6 flex flex-wrap items-center justify-between gap-3">
@@ -67,7 +69,7 @@ export default function WifiQrPanel({
           </a>
           <button
             type="button"
-            onClick={() => window.print()}
+            onClick={() => printPoster(cardRef.current)}
             className={cn(TAP_MD, 'inline-flex items-center gap-1.5 rounded-md bg-purple-600 px-3 py-2 text-sm font-medium text-white hover:bg-purple-700')}
           >
             <Printer className="h-4 w-4" /> Print poster
@@ -75,7 +77,7 @@ export default function WifiQrPanel({
         </div>
       </div>
 
-      <div className="print-root mx-auto max-w-lg rounded-2xl border-2 border-gray-900 bg-white p-8 text-center shadow-sm">
+      <div ref={cardRef} data-poster="wifi" className="print-root mx-auto max-w-lg rounded-2xl border-2 border-gray-900 bg-white p-8 text-center shadow-sm">
         <Image src="/logo.png" alt="Eagle Watch" width={72} height={72} className="mx-auto object-contain" />
         <h2 className="mt-3 text-2xl font-extrabold tracking-tight text-gray-900">EWI Office Wi-Fi</h2>
         <p className="mt-1 text-sm font-medium text-gray-600">Free Wi-Fi for guards &amp; visitors</p>
@@ -107,15 +109,6 @@ export default function WifiQrPanel({
 
         <p className="mt-5 text-xs text-gray-400">Eagle Watch Integrated Security Agency, Inc.</p>
       </div>
-
-      <style>{`
-        @media print {
-          @page { margin: 14mm; }
-          /* Isolation from the app chrome is the shared .print-root rule in
-             app/globals.css; the card keeps its own width, centred. */
-          .print-root { right: 0; margin: 0 auto !important; box-shadow: none !important; }
-        }
-      `}</style>
     </div>
   )
 }

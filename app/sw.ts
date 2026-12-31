@@ -28,6 +28,8 @@ import { COLD_OPEN_FORM_PATHS, SHELL_CACHE_NAME } from "../lib/offline/cold-open
 import { handshake } from "../lib/offline/sw-handshake";
 // Also relative and import-free: the matcher for the Guard Guide's saved-copy fallback.
 import { guideFallbackMatcher } from "../lib/guard-guide/paths";
+// Also relative and import-free: which failed navigations get the /offline page (not /apply).
+import { offlineFallbackMatcher } from "../lib/offline/sw-offline-fallback";
 // Also relative and import-free: what the image cache takes (never /media/).
 import { dropCachedStoredMedia, isStaticImagePath, STATIC_IMAGE_CACHE } from "../lib/offline/sw-static-images";
 
@@ -248,9 +250,7 @@ const serwist = new Serwist({
       },
       {
         url: "/offline",
-        matcher: ({ request }: { request: Request }) =>
-          request.destination === "document" ||
-          request.mode === "navigate",
+        matcher: offlineFallbackMatcher,
       },
     ],
   },

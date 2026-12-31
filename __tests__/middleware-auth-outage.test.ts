@@ -102,6 +102,16 @@ describe('middleware auth-outage fail-fast', () => {
     expect(res.status).not.toBe(307)
     expect(res.headers.get('location')).toBeNull()
   })
+
+  // Catches: the applicant's phone or the room screen showing the sign-in outage page, though neither signs in;
+  // and a prefix match that would open a neighbouring path.
+  it('lets /apply and the room screen through, but not /applyx', async () => {
+    for (const path of ['/apply', '/apply/screen']) {
+      expect((await middleware(makeReq(path))).status, path).toBe(200)
+    }
+    expect(mockUpdateSession).not.toHaveBeenCalled()
+    expect((await middleware(makeReq('/applyx'))).status).toBe(503)
+  })
 })
 
 describe('middleware signed-out behavior (unchanged)', () => {
@@ -361,7 +371,7 @@ describe('middleware staging gate', () => {
 
   it('RF3: an anonymous request to a path that is sessionless on live (client portal, share link) is redirected to /login, not served', async () => {
     // Catches: anonymous access to token-gated data routes on a copy of live data.
-    for (const path of ['/client-portal/dmc/abc', '/ci/share/x', '/applicant-status', '/notifications/unsubscribe?token=a']) {
+    for (const path of ['/client-portal/dmc/abc', '/ci/share/x', '/applicant-status', '/apply', '/apply/screen', '/notifications/unsubscribe?token=a']) {
       const res = await middleware(makeReq(path))
       expect(res.status, path).toBe(307)
       expect(res.headers.get('location'), path).toBe('http://localhost/login')

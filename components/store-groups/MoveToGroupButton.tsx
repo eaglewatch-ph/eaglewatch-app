@@ -104,7 +104,8 @@ export default function MoveToGroupButton({ detachmentId, currentGroup, targets,
   }, [open, reposition, error, targets.length])
 
   // The portal sits at the end of <body>, a long way from the trigger for a keyboard: the first choice takes the focus,
-  // once the panel is placed (a hidden one cannot be focused).
+  // once the panel is placed. Until then it is see-through, not `visibility: hidden`: the buttons' own CSS transition would
+  // hold that value for a moment longer, and a hidden button refuses the focus.
   const placed = open && coords !== null
   useEffect(() => {
     if (placed) popRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true })
@@ -161,7 +162,7 @@ export default function MoveToGroupButton({ detachmentId, currentGroup, targets,
           ref={popRef}
           role="dialog"
           aria-label={title}
-          style={{ position: 'fixed', left: coords?.left ?? GUTTER, width: coords?.width ?? POPOVER_WIDTH, top: coords?.top, bottom: coords?.bottom, maxHeight: coords?.maxHeight, visibility: coords ? 'visible' : 'hidden' }}
+          style={{ position: 'fixed', left: coords?.left ?? GUTTER, width: coords?.width ?? POPOVER_WIDTH, top: coords?.top, bottom: coords?.bottom, maxHeight: coords?.maxHeight, opacity: coords ? 1 : 0 }}
           className="z-50 space-y-2 overflow-y-auto rounded-xl border bg-popover p-2 text-popover-foreground shadow-md"
         >
           {targets.length > 0 ? (

@@ -4,7 +4,7 @@
 //
 // HR adds someone who has no phone. Mounted per opening, so each opening has its own request id: a retry after a lost
 // answer reuses it and gets the first answer back instead of a second number. The database compares what was sent, so
-// until it answers, the retry sends exactly the same and the form is locked.
+// until it answers, the retry sends exactly the same and the form is locked, as it is while a request is on its way.
 
 import { useState } from 'react'
 import { toast } from 'sonner'
@@ -72,10 +72,10 @@ export default function AddApplicantDialog({
           className="space-y-3"
           onSubmit={(e) => {
             e.preventDefault()
-            if (ready) void add(null)
+            if (pending || ready) void add(null)
           }}
         >
-          <fieldset disabled={!!pending} className="min-w-0 space-y-3">
+          <fieldset disabled={busy || !!pending} className="min-w-0 space-y-3">
             <label className="flex flex-col gap-1 text-sm font-medium">
               First name
               <Input value={person.firstName} maxLength={60} autoComplete="off" className={TAP_MD} onChange={(e) => edit({ firstName: e.target.value })} />
@@ -152,7 +152,7 @@ export default function AddApplicantDialog({
               </Button>
             ) : (
               !matches && (
-                <Button type="submit" className={TAP_MD} disabled={busy || !ready}>
+                <Button type="submit" className={TAP_MD} disabled={busy || !(pending || ready)}>
                   {pending ? 'Try again' : 'Add to the line'}
                 </Button>
               )

@@ -200,6 +200,38 @@ describe('a lost answer to "Add applicant"', () => {
   })
 })
 
+/** The dialog with a sendable applicant typed in. */
+const fillAddDialog = async () => {
+  await click('Add applicant')
+  fireEvent.change(screen.getByRole('textbox', { name: 'First name' }), { target: { value: 'Sample' } })
+  fireEvent.change(screen.getByRole('textbox', { name: 'Last name' }), { target: { value: 'Applicant' } })
+  fireEvent.click(screen.getByRole('checkbox', { name: '18 or older' }))
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Read and agreed to the privacy notice' }))
+}
+
+describe('"Add applicant" on its way', () => {
+  // would catch: an edit made while the request is out leaving a locked form whose retry is disabled, so the only way out
+  // is to close it and lose the request id
+  it('locks the form, and the retry of a lost answer is never blocked', async () => {
+    let lose: (reason: Error) => void = () => {}
+    actions.addApplicant.mockImplementationOnce(() => new Promise((_, reject) => { lose = reject }))
+    actions.addApplicant.mockResolvedValue({ ok: true, data: { result: 'ok', applicantId: 'person-2', visitId: 'visit-9', number: 9, day: TODAY, rev: 1 } })
+    mount()
+    await fillAddDialog()
+    await click('Add to the line')
+    const firstName = screen.getByRole('textbox', { name: 'First name' })
+    const locked = firstName.matches(':disabled')
+    fireEvent.change(firstName, { target: { value: '' } }) // an edit that got through anyway
+    await act(async () => lose(new Error('lost')))
+    await wait()
+    await click('Try again')
+
+    expect(actions.addApplicant).toHaveBeenCalledTimes(2)
+    expect(actions.addApplicant.mock.calls[1]).toEqual(actions.addApplicant.mock.calls[0])
+    expect(locked).toBe(true)
+  })
+})
+
 const notes = (over: object = {}) => ({
   id: 'set-1', visitId: 'visit-1', visitDate: TODAY, mine: true, interviewerName: 'Sample Interviewer', training: null,
   impression: 'Saved on the other device', topSubjects: [], recommendation: null, uniformComplete: null, rev: 1,
@@ -259,6 +291,61 @@ describe('interview notes being typed', () => {
     actions.saveApplicantInterview.mockResolvedValue({ ok: true, data: { result: 'ok', rev: 2 } })
     await click('Replace saved notes with mine')
     expect(actions.saveApplicantInterview).toHaveBeenLastCalledWith(expect.objectContaining({ rev: 1, impression: 'Mine' }))
+  })
+
+  const reread = (...interviews: object[]) => actions.loadApplicantFile.mockResolvedValue({ ok: true, data: { ...file, interviews } })
+  const lastSent = () => actions.saveApplicantInterview.mock.calls.at(-1)![0]
+  const replaceButton = () => screen.queryByRole('button', { name: 'Replace saved notes with mine' })
+
+  // would catch: a Save after a lost answer replacing another device's notes that HR never saw
+  it('shows different stored notes after a lost answer, on a save and on a replace', async () => {
+    actions.saveApplicantInterview.mockRejectedValue(new Error('lost'))
+    mount()
+    await click('Open number 007')
+    typeImpression('Mine')
+    reread(notes())
+    await click('Save notes')
+
+    expect(screen.getByText(/Saved on the other device/)).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Save notes' })).toBeNull()
+
+    // the replace itself is lost and did not land: theirs are still stored, so still shown and still to be chosen
+    await click('Replace saved notes with mine')
+    expect(lastSent()).toMatchObject({ rev: 1, impression: 'Mine' })
+    expect(replaceButton()).not.toBeNull()
+
+    // and when a lost replace did land, there is nothing left to choose
+    reread(notes({ rev: 2, impression: 'Mine' }))
+    await click('Replace saved notes with mine')
+    expect(replaceButton()).toBeNull()
+    await click('Save notes')
+    expect(lastSent()).toMatchObject({ rev: 2 })
+  })
+
+  // would catch: HR's own save, lost on the way back, then reported as somebody else's or refused for ever
+  it('saves on top of its own lost save, with what was typed since', async () => {
+    actions.saveApplicantInterview.mockRejectedValue(new Error('lost'))
+    mount()
+    await click('Open number 007')
+    typeImpression(' Mine ')
+    await click('Save notes') // did not land: no stored notes
+    await click('Save notes')
+    expect(lastSent()).toMatchObject({ rev: 0 })
+
+    // this one did, and the re-read after it fails
+    actions.loadApplicantFile.mockResolvedValue({ error: 'no file' })
+    await click('Save notes')
+    typeImpression('Mine and more')
+    actions.saveApplicantInterview.mockResolvedValue({ ok: true, data: { result: 'changed' } })
+    reread(notes({ impression: 'Mine' }))
+    await click('Save notes')
+
+    expect(screen.queryByText(/Someone else/)).toBeNull()
+    expect(replaceButton()).toBeNull()
+    actions.saveApplicantInterview.mockResolvedValue({ ok: true, data: { result: 'ok', rev: 2 } })
+    await click('Save notes')
+    expect(lastSent()).toMatchObject({ rev: 1, impression: 'Mine and more' })
+    expect(screen.getByText('Notes saved.')).toBeDefined()
   })
 
   // would catch: keystrokes made while the save was on its way thrown away, with no warning on closing

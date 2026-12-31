@@ -504,6 +504,13 @@ const draftOf = (set?: FileInterview): Draft => ({
 
 const SAVED = 'Notes saved.'
 
+/** Whether a stored set is what sending this draft stores (the action trims, and drops empty subjects). */
+const isStored = (set: FileInterview, sent: Draft): boolean => {
+  const subjects = sent.subjects.map((s) => s.trim()).filter(Boolean)
+  const asStored = { ...sent, training: sent.training.trim(), subjects: [0, 1, 2].map((i) => subjects[i] ?? ''), impression: sent.impression.trim() }
+  return JSON.stringify(draftOf(set)) === JSON.stringify(asStored)
+}
+
 /** The caller's own notes on one visit. What is typed lives here and is never overwritten by a re-read of the file. */
 function InterviewForm({
   visit, saved, run, busy, onDraft, onAnswered,
@@ -521,8 +528,8 @@ function InterviewForm({
   /** The rev the typed text started from; null = whatever is stored when saving. */
   const [base, setBase] = useState<number | null>(null)
   const [message, setMessage] = useState<string | null>(null)
-  /** The rev a save was refused at because other notes are stored; null = no such refusal. */
-  const [refused, setRefused] = useState<number | null>(null)
+  /** Saves not confirmed, refused or answer lost: the first rev one was sent at, and each text that may have landed. */
+  const [doubt, setDoubt] = useState<{ rev: number; sent: Draft[] } | null>(null)
 
   const unsaved = typed !== null && typed !== stored?.draft
   // until the re-read carries the set just saved, show what was saved
@@ -532,14 +539,17 @@ function InterviewForm({
     onDraft(unsaved ? visit.id : null)
   }, [unsaved, visit.id, onDraft])
 
-  /** The stored notes that refused this draft, once the re-read has brought them: replacing them is HR's choice. */
-  const theirs = unsaved && refused !== null && saved && saved.rev > refused ? saved : null
+  // Stored notes newer than an unconfirmed save are either that save, landed, or someone else's: theirs are replaced only
+  // by HR's choice.
+  const newer = doubt && saved && saved.rev > doubt.rev ? saved : null
+  const landed = newer !== null && !!doubt?.sent.some((sent) => isStored(newer, sent))
+  const theirs = unsaved && !landed ? newer : null
 
   const change = (patch: Partial<Draft>) => {
     if (!unsaved) {
-      // a fresh edit starts from what the boxes show now, not from an earlier refusal
       setBase(Math.max(saved?.rev ?? 0, stored?.rev ?? 0))
-      setRefused(null)
+      // the boxes already show the newer notes, so there is nothing left to settle
+      if (newer) setDoubt(null)
     }
     setTyped({ ...shown, ...patch })
     setMessage(null)
@@ -549,7 +559,7 @@ function InterviewForm({
   async function save(over?: number) {
     const draft = shown
     const before = typed
-    const rev = over ?? (unsaved ? base : null) ?? Math.max(saved?.rev ?? 0, stored?.rev ?? 0)
+    const rev = over ?? (unsaved ? (landed ? newer?.rev : base) : null) ?? Math.max(saved?.rev ?? 0, stored?.rev ?? 0)
     const answer = await run({ verb: 'Save', done: 'saved' }, () =>
       saveApplicantInterview({
         visitId: visit.id,
@@ -567,19 +577,17 @@ function InterviewForm({
       setTyped((now) => (now === before ? draft : now))
       setStored({ draft, rev: answer.data.rev })
       setBase(answer.data.rev)
-      setRefused(null)
+      setDoubt(null)
       setMessage(SAVED)
     } else {
-      if (answer.refusal?.result === 'changed') {
-        // someone else saved: keep refusing this draft until HR has seen theirs and chosen to replace them
+      const refused = answer.refusal?.result === 'changed'
+      if (refused || answer.uncertain) {
+        // keep the rev that was sent: only a re-read holding what was sent moves it on
         setBase(rev)
-        setRefused(rev)
-      } else if (answer.uncertain) {
-        // the answer was lost: the next save goes on top of what the re-read finds
-        setBase(null)
-        setRefused(null)
+        setDoubt((d) => ({ rev: d?.rev ?? rev, sent: [...(d?.sent ?? []), ...(refused ? [] : [draft])] }))
       }
-      setMessage(answer.text)
+      // after an unconfirmed save, "changed" may only mean that it landed: do not blame someone else
+      setMessage(refused && doubt ? 'Not saved yet.' : answer.text)
     }
     onAnswered()
   }

@@ -45,7 +45,7 @@ async function readScreen(key: string): Promise<Extract<ScreenReply, { ok: true 
 }
 
 // authz-ok: public-by-design — the screen key is the credential (checked by the database) and it opens only what the TV
-// shows; per-IP rate limit (gate) on typing one.
+// shows; per-IP rate limit (gate) on typing one, refusing when the limiter cannot count (it guards the key).
 export async function POST(req: NextRequest) {
   try {
     const body = (await req.json().catch(() => null)) as { key?: unknown } | null
@@ -53,7 +53,7 @@ export async function POST(req: NextRequest) {
     const key = typeof body?.key === 'string' ? body.key.trim().toLowerCase() : ''
     if (!KEY_SHAPE.test(key)) return badKey()
 
-    const limit = await gate('apply_screen_key', `ip:${getClientIp(req) ?? 'unknown'}`)
+    const limit = await gate('apply_screen_key', `ip:${getClientIp(req) ?? 'unknown'}`, { failClosed: true })
     if (!limit.allowed) return applyJson({ ok: false, error: 'rate_limited' }, 429)
 
     const screen = await readScreen(key)
@@ -68,7 +68,7 @@ export async function POST(req: NextRequest) {
 }
 
 // authz-ok: public-by-design — answers only a screen key held in the httpOnly cookie, checked by the database; per-IP
-// rate limit (gate), since a caller can send any cookie. A refusal leaves the cookie alone.
+// rate limit (gate, failing closed), since a caller can send any cookie. A refusal leaves the cookie alone.
 export async function GET(req: NextRequest) {
   try {
     const key = req.cookies.get(SCREEN_COOKIE)?.value
@@ -76,7 +76,7 @@ export async function GET(req: NextRequest) {
     if (!key) return applyJson({ ok: false, error: 'bad_key' }, 404)
     if (!KEY_SHAPE.test(key)) return badKey()
 
-    const limit = await gate('apply_screen_read', `ip:${getClientIp(req) ?? 'unknown'}`)
+    const limit = await gate('apply_screen_read', `ip:${getClientIp(req) ?? 'unknown'}`, { failClosed: true })
     if (!limit.allowed) return applyJson({ ok: false, error: 'rate_limited' }, 429)
 
     const screen = await readScreen(key)

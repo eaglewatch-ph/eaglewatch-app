@@ -3,8 +3,11 @@ import { NextRequest, type NextResponse } from 'next/server'
 
 // A small limiter that really counts, under the real gate() and the real limits.
 const buckets = new Map<string, number>()
+let limiterDown = false
 vi.mock('@/lib/rate-limit/check', () => ({
-  checkRateLimit: async ({ key, limit }: { key: string; limit: number }) => {
+  checkRateLimit: async ({ key, limit, failClosed }: { key: string; limit: number; failClosed?: boolean }) => {
+    // as the real one: a store that cannot confirm allows, unless the caller said to fail closed
+    if (limiterDown) return failClosed ? { allowed: false, retryAfter: 60, limit } : { allowed: true, remaining: limit }
     const count = (buckets.get(key) ?? 0) + 1
     buckets.set(key, count)
     return count > limit ? { allowed: false, retryAfter: 60, limit } : { allowed: true, remaining: limit - count }
@@ -24,7 +27,10 @@ const sessions = new Map<string, { id: string; name: string; number: number }>()
 let screenKey = 'abcd2345'
 let databaseDown = false
 
+const asked: string[] = []
+
 async function rpc(fn: string, args: Record<string, string>) {
+  asked.push(fn)
   if (databaseDown) return { data: null, error: { code: '57014' } }
   const session = sessions.get(args.p_token_hash)
   const ok = (data: unknown) => ({ data, error: null })
@@ -99,6 +105,8 @@ beforeEach(() => {
   mockAudit.mockClear()
   screenKey = 'abcd2345'
   databaseDown = false
+  limiterDown = false
+  asked.length = 0
 })
 
 describe('limits on one WIFI', () => {
@@ -196,6 +204,18 @@ describe('phone replies', () => {
 })
 
 describe('room screen', () => {
+  // Catches: a fault in the limiter opening unlimited guessing of the screen key.
+  it('does not check a key while the limiter cannot confirm, and keeps the cookie', async () => {
+    limiterDown = true
+    const typed = await openScreen(request('screen', { body: { key: screenKey } }))
+    const polled = await screen(request('screen', { cookie: `ewi_apply_screen=${screenKey}` }))
+    for (const res of [typed, polled]) {
+      expect(res.status).toBe(429)
+      expect(res.headers.get('set-cookie')).toBeNull()
+    }
+    expect(asked).not.toContain('applicant_screen_state')
+  })
+
   // Catches: screen keys guessed by sending cookies, or a limit so tight that the TVs in the office are refused.
   it('limits the cookie read per IP, well above what the screens ask', async () => {
     const ask = (key: string) => screen(request('screen', { cookie: `ewi_apply_screen=${key}` }))

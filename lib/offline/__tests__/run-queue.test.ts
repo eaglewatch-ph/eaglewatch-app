@@ -1435,9 +1435,9 @@ describe('run-queue: a queued Start after the phone clock went back (#761)', () 
     return s
   }
   const start = (over: Partial<NewItem> = {}) => item({ id: 'a', payload: [['type', 'start']], ...over })
-  const sendAt = async (at: number, upload: Parameters<typeof runQueueOnce>[0] = { upload: okUpload }) => {
+  const sendAt = async (at: number, deps: Parameters<typeof runQueueOnce>[0] = { upload: okUpload }) => {
     vi.setSystemTime(at)
-    await runQueueOnce(upload)
+    await runQueueOnce(deps)
   }
   const row = async () => (await listQueue())[0]
   const refused = { status: 'failed', lastError: expect.stringContaining('clock changed') }
@@ -1459,7 +1459,7 @@ describe('run-queue: a queued Start after the phone clock went back (#761)', () 
     const s = server()
     const photo: PendingPhoto = { field: 'photo_url', multiple: false, bucket: 'photos', folder: 'uir', name: 'p.jpg', blob: new Blob(['x']) }
     await enqueue(start({ pendingPhotos: [photo] }))
-    await sendAt(saved, { upload: async (file, opts) => { vi.setSystemTime(saved - 3 * MIN); return okUpload(file, opts) } })
+    await sendAt(saved, { upload: async () => { vi.setSystemTime(saved - 3 * MIN); return okUpload() } })
     expect(await row()).toMatchObject(refused)
     vi.setSystemTime(saved + 4 * MIN)
     expect(await retryFailed('a')).toBe('applied')

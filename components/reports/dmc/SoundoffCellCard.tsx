@@ -447,19 +447,27 @@ export default function SoundoffCellCard({
       return
     }
     startTransition(async () => {
-      const res = await createGuardSoundoffAsSA({
-        guardId:       target.guardId,
-        detachmentId:  target.detachmentId,
-        workDate:      target.workDate,
-        type,
-        shift,
-        hoursRendered: hrsNum,
-        reasonCode,
-        reasonDetail:  reasonDetail.trim() || null,
-        ...(type === 'end' && closesStartId ? { closesStartId } : {}),
-      }, revalidatePath)
-      if (res.error) setError(res.error)
-      else { setCreating(false); onClose(true) }
+      try {
+        const res = await createGuardSoundoffAsSA({
+          guardId:       target.guardId,
+          detachmentId:  target.detachmentId,
+          workDate:      target.workDate,
+          type,
+          shift,
+          hoursRendered: hrsNum,
+          reasonCode,
+          reasonDetail:  reasonDetail.trim() || null,
+          ...(type === 'end' && closesStartId ? { closesStartId } : {}),
+        }, revalidatePath)
+        if (res.error) setError(res.error)
+        else { setCreating(false); onClose(true) }
+      } catch (e) {
+        if (isNextRedirect(e)) return
+        addBreadcrumbLazy('action.rejected', 'dmc:create-soundoff')
+        // A lost answer can follow a saved row: the page re-reads when the card closes.
+        setDirty(true)
+        setError(actionFailureText(e, maybeDoneText('Save', 'filed')))
+      }
     })
   }
 

@@ -29,13 +29,14 @@ const reports = (n: number) => `${n} UIR${n === 1 ? '' : 's'}`
 const days = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`
 
 /** Grid input. Only a day that owed reports and fell short is drawn red; a day with no count stays blank, never "0". */
-function calendar(rows: GuardUirDay[]) {
+function calendar(rows: GuardUirDay[], today: string) {
   const cells = new Map<string, MissedDayCell>()
   const marks = new Map<string, DayMark>()
   for (const d of rows) {
     const label = dayMonthYmd(d.date) ?? d.date
     if (d.kind === 'off') marks.set(d.date, { text: 'Off', label: `${label}: day off, no UIR needed`, tone: 'off' })
-    else if (d.kind === 'none') marks.set(d.date, { text: '–', label: `${label}: nothing on record at your stores`, tone: 'plain' })
+    // The read covers the whole month: a day still to come stays blank.
+    else if (d.kind === 'none') { if (d.date <= today) marks.set(d.date, { text: '–', label: `${label}: nothing on record at your stores`, tone: 'plain' }) }
     else if (d.count === null) continue
     else if (d.count >= 2 || (d.short && d.owed === true)) {
       cells.set(d.date, { report_date: d.date, duty_guards: 1, zero_guards: d.count === 0 ? 1 : 0, one_guards: d.count === 1 ? 1 : 0 })
@@ -54,7 +55,8 @@ function summary(rows: GuardUirDay[]): string[] {
   // A client that owes no reports gets counts only.
   if (duty.some((d) => d.owed === true)) lines.push(`${days(short.length, 'short day')}: ${none} with none, ${short.length - none} with one`)
   if (off > 0) lines.push(`${days(off, 'day')} off, no UIR needed`)
-  if (unchecked > 0) lines.push(`${days(unchecked, 'duty day')} could not be checked`)
+  // No count: still open, or not counted. Said so, never shown as none filed.
+  if (unchecked > 0) lines.push(`${days(unchecked, 'duty day')} with no count`)
   return lines
 }
 
@@ -68,7 +70,8 @@ export default function GuardUirTab({ guardId, storeId, date, uir, client, shift
   shiftLabel: string
   phone: string | null
 }) {
-  const thisMonth = useToday().slice(0, 7)
+  const today = useToday()
+  const thisMonth = today.slice(0, 7)
   const [month, setMonth] = useState(date.slice(0, 7))
   const [attempt, setAttempt] = useState(0)
   const [loaded, setLoaded] = useState<Loaded | null>(null)
@@ -96,7 +99,7 @@ export default function GuardUirTab({ guardId, storeId, date, uir, client, shift
   const dutyDay = data?.days.find((d) => d.date === date)
   const from = `${month}-01`
   const to = addDaysPHT(addMonthsPHT(from, 1), -1)
-  const grid = data ? calendar(data.days) : null
+  const grid = data ? calendar(data.days, today) : null
 
   return (
     <div className="space-y-3 px-4 py-4 text-sm text-foreground">

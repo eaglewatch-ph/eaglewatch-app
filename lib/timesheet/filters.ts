@@ -26,8 +26,9 @@ export type ListStore = {
   id: string
   name: string
   area: string | null
+  /** The group's number, as text: the address and the filter compare it as text. */
   storeGroup: string | null
-  storeGroupName: string | null
+  storeGroupLabel: string | null
   type: StoreRow['type']
   compare: boolean
   /** The other SAs of a store that has more than one. */
@@ -125,6 +126,12 @@ export function filtersToParams(f: Filters): URLSearchParams {
 /** Area, type and group: what the chip counts and the gap line follow, with the half month and the SA the server already applied. */
 export const matchesBase = (store: ListStore, f: Filters): boolean =>
   (!f.area || store.area === f.area) && (!f.type || store.type === f.type) && (!f.group || store.storeGroup === f.group)
+
+/** The store groups on the list, by number. */
+export function groupOptions(stores: ListStore[]): { value: string; label: string }[] {
+  const labels = new Map(stores.flatMap((s) => (s.storeGroup ? [[s.storeGroup, s.storeGroupLabel ?? s.storeGroup] as const] : [])))
+  return [...labels].map(([value, label]) => ({ value, label })).sort((a, b) => Number(a.value) - Number(b.value))
+}
 
 export function matchesAll(store: ListStore, f: Filters): boolean {
   const q = f.q.trim().toLowerCase()

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chipTotals, filtersToParams, parseFilters, type Filters, type StoreSummary } from '../filters'
+import { chipTotals, filtersToParams, groupOptions, matchesBase, parseFilters, type Filters, type StoreSummary } from '../filters'
 import { buildList, defaultHalf, listedStores, waitingItems } from '../list'
 import { storeState } from '../store-state'
 import type { Rec, StoreRead, StoreRow } from '../types'
@@ -40,6 +40,14 @@ describe('the list of stores', () => {
     const counts = (q: string) => chipTotals(group.stores, parseFilters(new URLSearchParams({ q, status: 'ready' }), ALL))
     expect(counts('Store s1')).toEqual(counts(''))
     expect([counts('').all, counts('').to_settle, counts('').ready, counts('').missing]).toEqual([2, 1, 1, 4])
+  })
+
+  it('filters on the store group, a number in the database and text in the address, and lists groups by number', () => {
+    const rows = [row('s1', { store_group: 10 }), row('s2', { store_group: 9, store_group_name: 'North' }), row('s3')]
+    const [{ stores }] = buildList(rows, new Map(), ALL)
+    expect(groupOptions(stores)).toEqual([{ value: '9', label: 'Group 9 · North' }, { value: '10', label: 'Group 10' }])
+    const filters = parseFilters(new URLSearchParams({ group: '9' }), ALL)
+    expect(stores.filter((s) => matchesBase(s, filters)).map((s) => s.id)).toEqual(['s2'])
   })
 
   it('does not open every store for an SA who has none', () => {

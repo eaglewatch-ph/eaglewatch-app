@@ -7,7 +7,7 @@ import FilterBar from '@/components/admin/queue-page/FilterBar'
 import SearchableSelect from '@/components/SearchableSelect'
 import { Button } from '@/components/ui/button'
 import {
-  AREAS, chipTotals, STATUS_FILTERS, STATUS_LABELS, STORE_TYPES, TYPE_LABELS, type Filters, type ListStore,
+  AREAS, chipTotals, groupOptions, STATUS_FILTERS, STATUS_LABELS, STORE_TYPES, TYPE_LABELS, type Filters, type ListStore,
 } from '@/lib/timesheet/filters'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
@@ -27,14 +27,13 @@ export default function TimesheetFilters({ filters, seesAll, saOptions, stores, 
 }) {
   const searchReset = useRef<(() => void) | null>(null)
   const totals = chipTotals(stores, filters)
-  const groups = [...new Map(stores.flatMap((s) => (s.storeGroup ? [[s.storeGroup, s.storeGroupName ?? s.storeGroup] as const] : [])))]
-    .sort((a, b) => a[1].localeCompare(b[1]))
+  const groups = groupOptions(stores)
   const saName = saOptions.find((s) => s.id === filters.sa)?.name
   const active = [
     saName,
     filters.area,
     filters.type && TYPE_LABELS[filters.type],
-    filters.group && (groups.find(([id]) => id === filters.group)?.[1] ?? filters.group),
+    filters.group && (groups.find((g) => g.value === filters.group)?.label ?? filters.group),
     filters.hand && 'Has days set by hand',
   ].filter((x): x is string => !!x)
   const named = [...active, filters.status && STATUS_LABELS[filters.status], filters.q && `search “${filters.q}”`].filter(Boolean)
@@ -78,7 +77,7 @@ export default function TimesheetFilters({ filters, seesAll, saOptions, stores, 
               placeholder="All store groups"
               value={filters.group ?? ''}
               onChange={(group) => onShow({ group: group || null })}
-              options={[{ value: '', label: 'All store groups' }, ...groups.map(([value, label]) => ({ value, label }))]}
+              options={[{ value: '', label: 'All store groups' }, ...groups]}
             />
             <Button
               type="button"

@@ -2,6 +2,7 @@
 //
 // The list of stores, built on the server from the store rows and each store's worked-out state. Pure. Everything sent on is built field
 // by field, and everything starts from the stores served in the half month.
+import { formatGroupLabel } from '@/lib/store-groups/label'
 import { UNASSIGNED, type ListStore, type SaGroupRow, type StoreSummary, type Viewer, type WaitingItem } from './filters'
 import { halfOf, prevHalf } from './half-month'
 import { servedStores, type StoreState } from './store-state'
@@ -33,8 +34,8 @@ function listStore(row: StoreRow, summaries: Map<string, StoreSummary>): ListSto
     id: row.id,
     name: row.name,
     area: row.area,
-    storeGroup: row.store_group,
-    storeGroupName: row.store_group_name,
+    storeGroup: row.store_group === null ? null : String(row.store_group),
+    storeGroupLabel: row.store_group === null ? null : formatGroupLabel(row.store_group, row.store_group_name),
     type: row.type,
     compare: !covered && row.compare,
     also: covered ? [] : row.sas.slice(1).map(saName),

@@ -51,7 +51,7 @@ function view() {
 }
 
 const store = {
-  id: 's1', name: 'Sample Store North', area: 'NCR', storeGroup: null, storeGroupName: null, type: 'company' as const, compare: false,
+  id: 's1', name: 'Sample Store North', area: 'NCR', storeGroup: null, storeGroupLabel: null, type: 'company' as const, compare: false,
   also: [], coverDates: null, summary: null,
 }
 const open = () => render(<StoreList stores={[store]} half={D} openId="s1" onOpen={vi.fn()} />)

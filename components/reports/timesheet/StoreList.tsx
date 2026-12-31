@@ -139,7 +139,7 @@ function StoreRowCard({ store, half, openId, onOpen }: StoreListProps & { store:
         <>
           <p className="break-words text-sm">{facts(summary)}</p>
           <p className="break-words text-xs text-muted-foreground">
-            {[store.area, TYPE_LABELS[store.type], store.storeGroupName, store.also.length ? `Also ${store.also.join(', ')}` : null]
+            {[store.area, TYPE_LABELS[store.type], store.storeGroupLabel, store.also.length ? `Also ${store.also.join(', ')}` : null]
               .filter(Boolean)
               .join(' · ')}
           </p>

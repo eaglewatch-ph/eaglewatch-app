@@ -195,7 +195,7 @@ export type StoreRow = {
   id: string
   name: string
   area: string | null
-  store_group: string | null
+  store_group: number | null
   store_group_name: string | null
   type: 'roving' | 'franchise' | 'company'
   sas: { employee_id: string; name: string | null }[]

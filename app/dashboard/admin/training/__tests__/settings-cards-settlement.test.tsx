@@ -48,6 +48,9 @@ function render(ui: ReactElement) {
   return { ...view, rerender: (next: ReactElement) => view.rerender(<RefreshGate>{next}</RefreshGate>) }
 }
 
+// The action's reply when nothing is written until these counts come back.
+const ask = (locked: number, newlyLocked: number, savedGrace = 7) =>
+  ({ ok: false as const, error: 'Confirm this change first. Nothing was changed.', confirm: { locked, newlyLocked, savedGrace } })
 const RAW = 'network-drop-xyz'
 const SAVE_MSG = 'Save failed — check your connection and try again. The setting may already be saved.'
 const ADD_MSG = 'Add failed — check your connection and try again. The exemption may already be added.'
@@ -188,12 +191,12 @@ cells('RetroEnforcementSettingsCard.applyMode (soft)', {
 cells('RetroEnforcementSettingsCard.applyMode (hard, via the confirm panel)', {
   action: h.setRetroEnforcementMode,
   run: async () => {
+    h.setRetroEnforcementMode.mockResolvedValueOnce(ask(3, 3)) // the first click asks; the cell's reply answers the confirm
     retro()
     fireEvent.click(screen.getByRole('button', { name: 'Hard' }))
-    expect(h.setRetroEnforcementMode).not.toHaveBeenCalled()
     await confirmWith('Turn on hard enforcement')
   },
-  called: () => expect(h.setRetroEnforcementMode).toHaveBeenCalledWith('hard'),
+  called: () => expect(h.setRetroEnforcementMode).toHaveBeenLastCalledWith('hard', { locked: 3, newlyLocked: 3 }),
   settled: retroSettled, label: 'retro-mode', message: SAVE_MSG,
 })
 cells('RetroEnforcementSettingsCard.toggleCurriculum', {
@@ -298,7 +301,7 @@ describe('mode toggles follow the refreshed mode prop', () => {
   })
 
   it('RetroEnforcementSettingsCard: reject → new mode prop → toggle follows, confirm panel closes', async () => {
-    h.setRetroEnforcementMode.mockRejectedValue(new Error(RAW))
+    h.setRetroEnforcementMode.mockResolvedValueOnce(ask(3, 3)).mockRejectedValue(new Error(RAW))
     const view = (mode: 'off' | 'soft' | 'hard') => (
       <RetroEnforcementSettingsCard
         mode={mode} graceDays={7}
@@ -310,7 +313,7 @@ describe('mode toggles follow the refreshed mode prop', () => {
     const { rerender } = render(view('off'))
     fireEvent.click(screen.getByRole('button', { name: 'Hard' }))
     await confirmWith('Turn on hard enforcement')
-    await waitFor(() => expect(h.setRetroEnforcementMode).toHaveBeenCalledWith('hard'))
+    await waitFor(() => expect(h.setRetroEnforcementMode).toHaveBeenLastCalledWith('hard', { locked: 3, newlyLocked: 3 }))
     await retroSettled()
     expect(h.refresh).toHaveBeenCalledTimes(1)
     expect(screen.getByRole('button', { name: 'Off' })).toHaveAttribute('aria-pressed', 'true')
@@ -414,7 +417,6 @@ describe('confirm boxes', () => {
   // Cancel wrote anyway: guards were locked out, or a switch to hard was scheduled, by a box the admin closed.
   it.each([
     ['the hard completion gate', () => { gate(); fireEvent.click(screen.getByRole('button', { name: 'Hard' })) }, h.setTrainingGateMode],
-    ['hard enforcement', () => { retro(); fireEvent.click(screen.getByRole('button', { name: 'Hard' })) }, h.setRetroEnforcementMode],
     ['a scheduled switch', () => {
       retro()
       fireEvent.change(screen.getByLabelText(/Automatic switch to hard on/), { target: { value: '2026-11-01' } })
@@ -477,10 +479,6 @@ describe('hard mode: ticking a curriculum or shortening the grace period', () =>
     h.setCurriculumRetroEnforced.mockReset().mockResolvedValue({ ok: true })
     h.setRetroGraceDays.mockReset().mockResolvedValue({ ok: true })
   })
-
-  // The action's reply when nothing is written until these counts come back.
-  const ask = (locked: number, newlyLocked: number, savedGrace = 7) =>
-    ({ ok: false as const, error: 'Confirm this change first. Nothing was changed.', confirm: { locked, newlyLocked, savedGrace } })
 
   // One tick locked guards out on their next request, with no warning and no number.
   it('ticking asks first: the box shows the counts and the confirm sends them back', async () => {
@@ -564,5 +562,68 @@ describe('hard mode: ticking a curriculum or shortening the grace period', () =>
     await waitFor(wrote)
     await waitFor(() => expect(h.toastSuccess).toHaveBeenCalledTimes(1))
     expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+})
+
+describe('hard mode: switching the mode to Hard', () => {
+  // The page loaded with 4 locked guards and a 7-day period.
+  const card = () => render(
+    <RetroEnforcementSettingsCard
+      mode="off" graceDays={7}
+      curricula={[{ id: 'c1', name: 'Default track', isDefault: true, retroEnforced: true }]}
+      impact={{ locked: 4, withinGrace: 0, compliant: 0, lockedGuards: [] }}
+      exemptions={[]} enforcedCurricula={[]} scheduledHardAt={null}
+    />,
+  )
+  // `hidden`: behind the open box the page is hidden from role queries.
+  const pressed = (name: 'Off' | 'Hard') => screen.getByRole('button', { name, hidden: true }).getAttribute('aria-pressed')
+  const pickHard = () => fireEvent.click(screen.getByRole('button', { name: 'Hard' }))
+
+  beforeEach(() => { h.setRetroEnforcementMode.mockReset().mockResolvedValue({ ok: true }) })
+
+  // The box named the page-load number while more guards had gone past the grace period since.
+  it('asks with the server’s number and period, keeps the old mode, and the confirm sends the counts back', async () => {
+    h.setRetroEnforcementMode.mockResolvedValueOnce(ask(9, 9, 14))
+    card(); pickHard()
+    const open = await dialog()
+    expect(h.setRetroEnforcementMode.mock.calls).toEqual([['hard', undefined]])
+    expect(open).toHaveTextContent('9 guards are already past the 14-day grace period and will be restricted at once: everything except sound-off, DTR, settings, notifications, and training is blocked until they comply.')
+    expect([pressed('Off'), pressed('Hard')]).toEqual(['true', 'false'])
+    expect(h.toastSuccess).not.toHaveBeenCalled()
+    expect(h.refresh).not.toHaveBeenCalled()
+    await confirmWith('Turn on hard enforcement')
+    await waitFor(() => expect(h.setRetroEnforcementMode).toHaveBeenLastCalledWith('hard', { locked: 9, newlyLocked: 9 }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect([pressed('Off'), pressed('Hard')]).toEqual(['false', 'true'])
+  })
+
+  // A box reading "0 guards ... will be restricted" tells the admin nothing about what Hard does from tomorrow.
+  it('with nobody past the period it still asks, and says what happens from then on', async () => {
+    h.setRetroEnforcementMode.mockResolvedValueOnce(ask(0, 0))
+    card(); pickHard()
+    expect(await dialog()).toHaveTextContent('No guard is past the 7-day grace period today, so nobody is restricted at once. From then on,')
+  })
+
+  // Counts that moved while the box was open were written over, or the box closed as if Hard was on.
+  it('counts that changed before the confirm keep the box open with the new ones', async () => {
+    h.setRetroEnforcementMode.mockResolvedValueOnce(ask(5, 5)).mockResolvedValueOnce(ask(8, 8))
+    card(); pickHard(); await dialog()
+    await confirmWith('Turn on hard enforcement')
+    await waitFor(async () => expect(await dialog()).toHaveTextContent('8 guards are already past the 7-day grace period'))
+    expect([pressed('Off'), pressed('Hard')]).toEqual(['true', 'false'])
+    expect(h.toastSuccess).not.toHaveBeenCalled()
+    await confirmWith('Turn on hard enforcement')
+    await waitFor(() => expect(h.setRetroEnforcementMode).toHaveBeenLastCalledWith('hard', { locked: 8, newlyLocked: 8 }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  })
+
+  // Cancel switched anyway, or left the toggle showing Hard.
+  it('Cancel sends nothing more and keeps the old mode', async () => {
+    h.setRetroEnforcementMode.mockResolvedValueOnce(ask(5, 5))
+    card(); pickHard()
+    fireEvent.click(await dialogBtn('Cancel'))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(h.setRetroEnforcementMode).toHaveBeenCalledTimes(1)
+    expect([pressed('Off'), pressed('Hard')]).toEqual(['true', 'false'])
   })
 })

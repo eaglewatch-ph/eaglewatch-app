@@ -30,14 +30,29 @@ const MODES: { value: Mode; label: string; hint: string }[] = [
 ]
 
 // A change waiting on its confirm box, with what the server says it would lock.
-type LockChange = { kind: 'curriculum'; id: string; name: string } | { kind: 'grace'; days: number }
-type PendingLock = LockChange & { locked: number; newlyLocked: number; savedGrace: number }
+type LockChange = { kind: 'mode' } | { kind: 'curriculum'; id: string; name: string } | { kind: 'grace'; days: number }
+type LockCounts = { locked: number; newlyLocked: number }
+type PendingLock = LockChange & LockCounts & { savedGrace: number }
 
 const dayCount = (n: number) => `${n} day${n === 1 ? '' : 's'}`
+
+const BLOCKED_UNTIL = 'everything except sound-off, DTR, settings, notifications, and training is blocked until they comply.'
 
 function lockSummary({ locked, newlyLocked }: PendingLock) {
   if (newlyLocked === 0) return `Nobody more is restricted today (${locked} guard${locked === 1 ? '' : 's'} restricted in total).`
   return `${newlyLocked} more guard${newlyLocked === 1 ? '' : 's'} will be restricted at once, ${locked} in total.`
+}
+
+function hardSummary({ locked, savedGrace }: PendingLock) {
+  if (locked === 0) return `No guard is past the ${savedGrace}-day grace period today, so nobody is restricted at once. From then on, for a guard who goes past it, ${BLOCKED_UNTIL}`
+  return `${locked} guard${locked === 1 ? ' is' : 's are'} already past the ${savedGrace}-day grace period and will be restricted at once: ${BLOCKED_UNTIL}`
+}
+
+function lockBox(p: PendingLock): { title: string; text: string; confirmLabel: string } {
+  if (p.kind === 'mode') return { title: 'Turn on hard enforcement?', text: hardSummary(p), confirmLabel: 'Turn on hard enforcement' }
+  const text = `${lockSummary(p)} Restricted means ${BLOCKED_UNTIL}`
+  if (p.kind === 'curriculum') return { title: `Enforce “${p.name}”?`, text, confirmLabel: 'Enforce curriculum' }
+  return { title: 'Shorten the grace period?', text: `The grace period goes from ${dayCount(p.savedGrace)} to ${dayCount(p.days)}. ${text}`, confirmLabel: 'Shorten grace period' }
 }
 
 export interface RetroCurriculumRow { id: string; name: string; isDefault: boolean; retroEnforced: boolean }
@@ -54,7 +69,6 @@ export function RetroEnforcementSettingsCard({
   const [grace, setGrace] = useState<number>(graceDays)
   const [schedDate, setSchedDate] = useState(scheduledHardAt ? scheduledHardAt.slice(0, 10) : '')
   const savedSchedDate = scheduledHardAt ? scheduledHardAt.slice(0, 10) : ''
-  const [pendingHard, setPendingHard] = useState(false)
   const [pendingSchedule, setPendingSchedule] = useState(false)
   const [pendingLock, setPendingLock] = useState<PendingLock | null>(null)
   const [isSaving, startTransition] = useTransition()
@@ -64,7 +78,6 @@ export function RetroEnforcementSettingsCard({
   if (mode !== seenMode) {
     setSeenMode(mode)
     setCurrent(mode)
-    setPendingHard(false)
     setPendingSchedule(false)
     setPendingLock(null)
   }
@@ -96,23 +109,24 @@ export function RetroEnforcementSettingsCard({
       } finally {
         if (repaint) await safeRefresh({ ...(typed ? { message: UNSAVED_EDITS_TOAST_TEXT } : {}), startTransition })
         // Closed inside the transition: the box stays up, locked, until the new values land.
-        startTransition(() => { setPendingHard(false); setPendingSchedule(false); setPendingLock(asked) })
+        startTransition(() => { setPendingSchedule(false); setPendingLock(asked) })
       }
     })
   }
-  function applyMode(next: Mode) {
-    save('retro-mode', () => setRetroEnforcementMode(next), () => {
-      setCurrent(next); toast.success(`Re-certification enforcement set to ${next}.`)
-    })
-  }
-  function onSelect(next: Mode) {
-    if (next === current) return
-    if (next === 'hard') { setPendingHard(true); return }
-    setPendingHard(false); applyMode(next)
+  const modeSaved = (next: Mode) => () => {
+    setCurrent(next); toast.success(`Re-certification enforcement set to ${next}.`)
   }
   // The server decides whether a change needs confirming, from the saved mode and grace: this card's copy can be old.
   // `confirmed`: the counts the box showed.
-  function enforceCurriculum(change: Extract<LockChange, { kind: 'curriculum' }>, confirmed?: { locked: number; newlyLocked: number }) {
+  function switchToHard(confirmed?: LockCounts) {
+    save('retro-mode', () => setRetroEnforcementMode('hard', confirmed), modeSaved('hard'), false, { kind: 'mode' })
+  }
+  function onSelect(next: Mode) {
+    if (next === current) return
+    if (next === 'hard') switchToHard()
+    else save('retro-mode', () => setRetroEnforcementMode(next), modeSaved(next))
+  }
+  function enforceCurriculum(change: Extract<LockChange, { kind: 'curriculum' }>, confirmed?: LockCounts) {
     save('retro-curriculum', () => setCurriculumRetroEnforced(change.id, true, confirmed), () => {
       toast.success('Curriculum enforced.')
     }, false, change)
@@ -121,13 +135,14 @@ export function RetroEnforcementSettingsCard({
     if (enabled) enforceCurriculum({ kind: 'curriculum', id, name })
     else save('retro-curriculum', () => setCurriculumRetroEnforced(id, false), () => { toast.success('Curriculum no longer enforced.') })
   }
-  function writeGrace(days: number, confirmed?: { locked: number; newlyLocked: number }) {
+  function writeGrace(days: number, confirmed?: LockCounts) {
     save('retro-grace', () => setRetroGraceDays(days, confirmed), () => {
       toast.success(`Grace set to ${dayCount(days)}.`)
     }, true, { kind: 'grace', days })
   }
   function confirmLock({ locked, newlyLocked, ...change }: PendingLock) {
-    if (change.kind === 'curriculum') enforceCurriculum(change, { locked, newlyLocked })
+    if (change.kind === 'mode') switchToHard({ locked, newlyLocked })
+    else if (change.kind === 'curriculum') enforceCurriculum(change, { locked, newlyLocked })
     else writeGrace(change.days, { locked, newlyLocked })
   }
   function saveSchedule() {
@@ -225,16 +240,6 @@ export function RetroEnforcementSettingsCard({
           panel, which also surfaces the server-side roster cap honestly. */}
       <RetroLockPreviewPanel lockedGuards={impact.lockedGuards} lockedTotal={impact.locked} />
 
-      <ConfirmActionDialog
-        open={pendingHard} onOpenChange={setPendingHard}
-        title="Turn on hard enforcement?"
-        description={<>
-          {impact.locked} guard{impact.locked === 1 ? ' is' : 's are'} already past the {graceDays}-day grace period and will be
-          restricted at once: everything except sound-off, DTR, settings, notifications, and training is blocked until they comply.
-        </>}
-        confirmLabel="Turn on hard enforcement" confirmVariant="destructive" pending={isSaving} pendingLabel="Applying…"
-        onConfirm={() => applyMode('hard')}
-      />
       {pendingSchedule && (
         <ConfirmActionDialog
           open onOpenChange={setPendingSchedule}
@@ -252,13 +257,9 @@ export function RetroEnforcementSettingsCard({
       {pendingLock && (
         <ConfirmActionDialog
           open onOpenChange={() => setPendingLock(null)}
-          title={pendingLock.kind === 'curriculum' ? `Enforce “${pendingLock.name}”?` : 'Shorten the grace period?'}
-          description={<>
-            {pendingLock.kind === 'grace' && `The grace period goes from ${dayCount(pendingLock.savedGrace)} to ${dayCount(pendingLock.days)}. `}
-            {lockSummary(pendingLock)}{' '}
-            Restricted means everything except sound-off, DTR, settings, notifications, and training is blocked until they comply.
-          </>}
-          confirmLabel={pendingLock.kind === 'curriculum' ? 'Enforce curriculum' : 'Shorten grace period'}
+          title={lockBox(pendingLock).title}
+          description={lockBox(pendingLock).text}
+          confirmLabel={lockBox(pendingLock).confirmLabel}
           confirmVariant="destructive" pending={isSaving} pendingLabel="Applying…"
           onConfirm={() => confirmLock(pendingLock)}
         />

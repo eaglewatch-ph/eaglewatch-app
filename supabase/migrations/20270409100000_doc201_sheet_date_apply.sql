@@ -4,8 +4,9 @@
 -- through doc201_manual_record_write_as (version check + history; a record is created when the app has none), the reminder tiers the
 -- new date has already crossed are stamped (a bulk load sends no flood of notices), a current 'received' receipt of the original is
 -- carried to the new record version and the doc201_tracker_dates mark is written. It refuses, writing nothing, what the sheet must
--- never overwrite: anything after a newer upload was saved, a date of an approved renewal, a pending renewal, an "app is right" answer about the same two dates, and a date on
--- or before the issue date. It does not close the To check line: the sync that ends the upload does.
+-- never overwrite: anything after a newer upload was saved, a guard who has left, a date of an approved renewal, a pending
+-- renewal, an "app is right" answer about the same two dates, and a date on or before the issue date. It does not close the To
+-- check line: the sync that ends the upload does.
 --
 -- ROLLOUT. Additive. It goes live BEFORE the code merges: the upload calls this function.
 --
@@ -15,9 +16,10 @@
 -- BACKOUT (roll the code back first). DROP FUNCTION public.doc201_sheet_date_apply(uuid, text, uuid, date, date, integer[], uuid, uuid, bigint).
 
 -- status: 'ok' | 'already' (the record holds the sheet date: a repeat of a call that landed) | 'stale' (the record or the guard moved
--- since the preview) | 'superseded' (another upload synced since the preview) | 'pending_renewal' | 'approved_renewal' | 'app_right' | 'before_issue' | 'not_allowed' (not a document the
--- tracker sheet carries). Only 'ok' writes. p_expected_generation and p_expected_expiry are what the preview read, both null = no
--- record. p_import_id is this upload; p_seen_sync is the highest doc201_sheet_check_syncs.id at its preview (null = not read).
+-- since the preview) | 'superseded' (another upload synced since the preview) | 'pending_renewal' | 'approved_renewal' |
+-- 'app_right' | 'before_issue' | 'not_allowed' (not a document the tracker sheet carries). Only 'ok' writes.
+-- p_expected_generation and p_expected_expiry are what the preview read, both null = no record. p_import_id is this upload;
+-- p_seen_sync is the highest doc201_sheet_check_syncs.id at its preview (null = not read).
 CREATE OR REPLACE FUNCTION public.doc201_sheet_date_apply(
   p_employee_id uuid, p_doc_key text, p_expected_generation uuid, p_expected_expiry date, p_sheet_expiry date,
   p_reminded_thresholds int[], p_actor uuid, p_import_id uuid, p_seen_sync bigint)
@@ -36,6 +38,7 @@ DECLARE
   v_exists   boolean;
   v_approved date;
   v_receipt  record;
+  v_status   text;
   v_row      jsonb;
   v_result   jsonb;
 BEGIN
@@ -61,15 +64,12 @@ BEGIN
     RETURN jsonb_build_object('status', 'superseded');
   END IF;
 
-  -- the accept's lock order: the open To check line (may not exist), the employee, the record, then the hard-copy ledger
+  -- locks: the open To check line (may not exist), the record (the writers' order: record first), this paper's renewals, the
+  -- guard, then the hard-copy ledger
   SELECT c.decision, c.sheet_expiry, c.app_expiry INTO v_line
     FROM public.doc201_sheet_checks c
    WHERE c.employee_id = p_employee_id AND c.doc_key = p_doc_key AND c.closed_at IS NULL
      FOR UPDATE;
-  PERFORM 1 FROM public.employees e WHERE e.id = p_employee_id FOR KEY SHARE;
-  IF NOT FOUND THEN
-    RETURN jsonb_build_object('status', 'stale');
-  END IF;
   SELECT r.id, r.document_number, r.issue_date, r.expiry_date, r.remarks, r.generation INTO v_record
     FROM public.employee_document_records r
    WHERE r.employee_id = p_employee_id AND r.document_type_id = v_type
@@ -82,6 +82,21 @@ BEGIN
   IF v_exists IS DISTINCT FROM (p_expected_generation IS NOT NULL)
      OR v_record.generation IS DISTINCT FROM p_expected_generation
      OR v_record.expiry_date IS DISTINCT FROM p_expected_expiry THEN
+    RETURN jsonb_build_object('status', 'stale');
+  END IF;
+  -- a reopen or an approval's claim changes one of these rows, so it waits for this write
+  PERFORM 1 FROM public.doc201_renewal_submissions s
+    WHERE s.employee_id = p_employee_id AND s.document_type_id = v_type
+    ORDER BY s.id
+      FOR SHARE;
+  -- the guard, FOR UPDATE: a new renewal's foreign key check takes KEY SHARE, so it has committed (and is seen below) or waits
+  -- for this write; the status cannot change either. Some writers take the guard before the record or a renewal and would now
+  -- wait on us while we wait on them: from here this call gives up (the item is sent again) before deadlock detection (1 s)
+  -- can pick the other side.
+  PERFORM set_config('lock_timeout', '500ms', true);
+  SELECT e.status INTO v_status FROM public.employees e WHERE e.id = p_employee_id FOR UPDATE;
+  -- the statuses the preview treats as left (EMPLOYEE_INACTIVE_STATUSES)
+  IF NOT FOUND OR v_status = ANY (ARRAY['dismissed', 'backout', 'resigned', 'awol_permanent', 'deceased']) THEN
     RETURN jsonb_build_object('status', 'stale');
   END IF;
   IF EXISTS (SELECT 1 FROM public.doc201_renewal_submissions s
@@ -166,4 +181,4 @@ REVOKE ALL ON FUNCTION public.doc201_sheet_date_apply(uuid, text, uuid, date, da
 GRANT EXECUTE ON FUNCTION public.doc201_sheet_date_apply(uuid, text, uuid, date, date, int[], uuid, uuid, bigint) TO service_role;
 
 COMMENT ON FUNCTION public.doc201_sheet_date_apply(uuid, text, uuid, date, date, int[], uuid, uuid, bigint) IS
-  'One paper of the tracker sheet upload (#595): the sheet''s expiry replaces the app''s (or creates the record), with the reminder tiers already crossed, the received receipt carried over and the tracker-date mark. Refuses anything once another upload synced after this preview, a date of an approved renewal, a pending renewal, an "app is right" answer about the same two dates and a date on or before the issue date. Service role only.';
+  'One paper of the tracker sheet upload (#595): the sheet''s expiry replaces the app''s (or creates the record), with the reminder tiers already crossed, the received receipt carried over and the tracker-date mark. Refuses anything once another upload synced after this preview, a guard who has left, a date of an approved renewal, a pending renewal, an "app is right" answer about the same two dates and a date on or before the issue date. Service role only.';

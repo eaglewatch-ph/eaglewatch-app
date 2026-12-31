@@ -2,7 +2,7 @@
 // replay-ok: Disposable SQL test fixture with synthetic rows, not a migration generator.
 //
 // One upload of HR's tracker sheet loads its new expiry dates (migration 20270409100000_doc201_sheet_date_apply.sql, #595):
-// what doc201_sheet_date_apply writes, what it refuses, and who may call it.
+// what doc201_sheet_date_apply writes, what it refuses, who may call it and, in two sessions, what waits for it.
 //
 // THE REAL CODE, as 20270326100000-doc201-sheet-checks.mjs takes it. The payload is the whole migration. The record write goes
 // through the REAL wrapper (20270108100300) and the REAL writer (20270227100200) under the REAL version trigger function
@@ -43,7 +43,7 @@ const IMPORT = '95000000-0000-4000-8000-0000000000c1'
 const fixture = `
 -- as on Supabase: service_role passes row level security, so what is refused below is refused by the grants
 ALTER ROLE service_role BYPASSRLS;
-CREATE TABLE public.employees (id uuid PRIMARY KEY, license_expiry_date date, license_generation uuid);
+CREATE TABLE public.employees (id uuid PRIMARY KEY, status text, license_expiry_date date, license_generation uuid);
 CREATE TABLE public.document_types (id uuid PRIMARY KEY, key text NOT NULL UNIQUE, requires_expiry boolean NOT NULL DEFAULT true);
 CREATE TABLE public.employee_document_records (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), employee_id uuid NOT NULL REFERENCES public.employees(id) ON DELETE CASCADE,
@@ -53,8 +53,8 @@ CREATE TABLE public.employee_document_records (
   reminded_thresholds int[] NOT NULL DEFAULT '{}', guard_last_nudged_at timestamptz, pending_renewal_id uuid, UNIQUE (employee_id, document_type_id));
 CREATE TABLE public.employee_document_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), batch_id uuid, submission_id uuid,
   employee_id uuid, document_type_id uuid, kind text, old_expiry date, new_expiry date, new_issue_date date, created_at timestamptz NOT NULL DEFAULT now());
-CREATE TABLE public.doc201_renewal_submissions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), employee_id uuid NOT NULL,
-  document_type_id uuid NOT NULL, status text NOT NULL, proposed_expiry date NOT NULL, approved_expiry date, claim_id uuid, decided_at timestamptz);
+CREATE TABLE public.doc201_renewal_submissions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  employee_id uuid NOT NULL REFERENCES public.employees(id) ON DELETE CASCADE, document_type_id uuid NOT NULL, status text NOT NULL, proposed_expiry date NOT NULL, approved_expiry date, claim_id uuid, decided_at timestamptz);
 -- stub of 20270322100100 (#593)
 CREATE TABLE public.doc201_tracker_dates (employee_id uuid NOT NULL REFERENCES public.employees(id) ON DELETE CASCADE,
   document_type_id uuid NOT NULL REFERENCES public.document_types(id), expiry date NOT NULL, replaced_expiry date, batch_id uuid,
@@ -76,7 +76,7 @@ ${HC_LATEST}
 // guard 1 has an NBI clearance (issued 2026-01-10, expires 2027-01-10, a scan); guard 2 has none
 const setup = `
 INSERT INTO public.document_types (id, key) VALUES ('${NBI}', 'nbi_clearance'), ('${DRUG}', 'drug_test');
-INSERT INTO public.employees (id) VALUES ('${E(1)}'), ('${E(2)}');
+INSERT INTO public.employees (id, status) VALUES ('${E(1)}', 'deployed'), ('${E(2)}', 'deployed');
 INSERT INTO public.employee_document_records (employee_id, document_type_id, document_number, issue_date, expiry_date, remarks, file_path, generation, reminded_thresholds)
 VALUES ('${E(1)}', '${NBI}', 'SYN-1', '2026-01-10', '2027-01-10', 'synthetic remark', 'synthetic/scan.pdf', '${GEN}', '{60}');
 `
@@ -111,6 +111,32 @@ const stillReceived = assert(
           AND l.for_generation = ${record('generation')} AND l.for_generation <> '${GEN}'
      FROM public.doc201_hard_copy_latest('${E(1)}', 'nbi_clearance') l) AND ${receipts} = 2`,
   'the receipt counts for the new version, one new row')
+
+// the statuses the preview treats as left, read from the app's own list so the function cannot drift from it
+const LEFT = [...slice('lib/employee-statuses.ts', 'export const EMPLOYEE_INACTIVE_STATUSES = [', ']').matchAll(/'(\w+)'/g)].map((m) => m[1])
+
+// Two sessions. s1 keeps its transaction open until s2 is seen waiting for it; s2 starts its write only once s1 holds the
+// advisory key that says "my locks are taken".
+const HOLDING = 595001
+const waitForS2 = `DO $w$ DECLARE i int; BEGIN
+  FOR i IN 1..300 LOOP
+    PERFORM pg_stat_clear_snapshot();
+    IF EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.application_name = 'race_s2'
+               AND pg_backend_pid() = ANY (pg_blocking_pids(a.pid))) THEN RETURN; END IF;
+    PERFORM pg_sleep(0.02);
+  END LOOP;
+  RAISE EXCEPTION 'race did not happen: s2 never waited for s1';
+END $w$;`
+const afterS1 = (sql) => `DO $g$ DECLARE i int; BEGIN
+  FOR i IN 1..100 LOOP
+    PERFORM pg_stat_clear_snapshot();
+    IF EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted AND objid = ${HOLDING}) THEN RETURN; END IF;
+    PERFORM pg_sleep(0.1);
+  END LOOP;
+  RAISE EXCEPTION 'race setup: s1 never took its locks';
+END $g$;
+${sql}`
+const applyThenHold = `BEGIN; ${status(apply(), 'ok', 'apply must succeed')} SELECT pg_advisory_xact_lock(${HOLDING}); ${waitForS2} COMMIT;`
 
 const refused = (role) => `
 SET ROLE ${role};
@@ -245,6 +271,47 @@ export default {
         VALUES ('${E(1)}', '${NBI}', 'approved', '2027-02-02', '${OTHER}', now());`,
       check: `
         ${status(apply(), 'pending_renewal', 'held')}
+        ${nothingWritten}`,
+      expect: 'pass' },
+
+    // Failure caught: a renewal a guard files (or HR reopens) while the date is being written lands before the write commits,
+    // so the date changes under a renewal nobody has decided.
+    { name: 'a new renewal waits for the date write to commit',
+      setup,
+      race: {
+        s1: applyThenHold,
+        s2: afterS1(`INSERT INTO public.doc201_renewal_submissions (employee_id, document_type_id, status, proposed_expiry)
+          VALUES ('${E(1)}', '${NBI}', 'pending', '2027-02-02');`),
+      },
+      check: assert(`${record('expiry_date')} = '2027-03-01' AND (SELECT count(*) FROM public.doc201_renewal_submissions) = 1`, 'both are in, the date first'),
+      expect: 'pass' },
+    { name: 'a reopened renewal waits for the date write to commit',
+      setup: setup + `INSERT INTO public.doc201_renewal_submissions (employee_id, document_type_id, status, proposed_expiry)
+        VALUES ('${E(1)}', '${NBI}', 'rejected', '2027-02-02');`,
+      race: { s1: applyThenHold, s2: afterS1(`UPDATE public.doc201_renewal_submissions SET status = 'pending';`) },
+      check: assert(`${record('expiry_date')} = '2027-03-01' AND (SELECT status FROM public.doc201_renewal_submissions) = 'pending'`, 'both are in'),
+      expect: 'pass' },
+
+    // Failure caught: an approval (it takes the guard's row, then the record) and the date write wait for each other and the
+    // database kills the approval. The date write must be the one that gives up.
+    { name: 'the date write gives up rather than deadlock a writer that holds the guard and wants the record',
+      setup,
+      race: {
+        s1: `BEGIN; SELECT 1 FROM public.employees WHERE id = '${E(1)}' FOR KEY SHARE; SELECT pg_advisory_xact_lock(${HOLDING});
+          ${waitForS2}
+          SELECT 1 FROM public.employee_document_records WHERE employee_id = '${E(1)}' FOR NO KEY UPDATE; COMMIT;`,
+        s2: afterS1(`SELECT ${apply()};`),
+      },
+      check: nothingWritten,
+      expectError: 'canceling statement due to lock timeout' },
+
+    // Failure caught: a guard who left after the preview gets a date written (or a record created).
+    { name: 'a guard who has left since the preview answers stale and gets nothing written',
+      setup,
+      check: `
+        ${LEFT.map((s) => `UPDATE public.employees SET status = '${s}';
+        ${status(apply(), 'stale', s)}
+        ${status(apply(noRecord), 'stale', `${s}, no record`)}`).join('\n')}
         ${nothingWritten}`,
       expect: 'pass' },
 

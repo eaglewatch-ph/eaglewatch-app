@@ -188,7 +188,9 @@ export default function RequirementsEditor({ clientId, clientName, uniform, onCl
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) requestClose() }}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl"
+        // The dialog hears Escape before the uniform picker does: with its list open, Escape closes only the list.
+        onEscapeKeyDown={(e) => { if (document.querySelector('[role="dialog"] [role="listbox"]')) e.preventDefault() }}>
         <DialogHeader>
           <DialogTitle className="break-words pr-10 leading-snug">{clientName}: client requirements</DialogTitle>
           <DialogDescription>Its detachments follow these unless they have their own value.</DialogDescription>

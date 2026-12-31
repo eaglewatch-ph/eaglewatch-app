@@ -87,6 +87,13 @@ describe('onduty-guard-code-digest cron: the registry channels (#733)', () => {
     expect(notifyAdmins.mock.calls[0][0].restrictChannels).toEqual(['in_app'])
     expect(cursorWrites()).toHaveLength(1)
   })
+  // Catches: a notifier still working from an older registry copy sends nothing, and the cursor moves past the notice anyway.
+  it('email off and the notifier has no inbox channel: skips without moving the cursor', async () => {
+    channels = ['in_app']
+    notifyAdmins.mockResolvedValue({ inAppExpected: false, inAppRowId: null, emailSent: false })
+    expect(await run()).toEqual({ skipped: true, reason: 'no_channel' })
+    expect(cursorWrites()).toHaveLength(0)
+  })
   // Catches: the cursor moving past a notice that had no channel to go out on.
   it('no channel at all: skips without notifying or moving the cursor', async () => {
     channels = []

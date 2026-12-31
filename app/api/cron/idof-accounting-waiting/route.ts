@@ -74,6 +74,8 @@ export const GET = withCronHealth(idofAccountingWaiting, async (sb) => {
   // notifyAdmins swallows a failed admin_notifications insert; don't report
   // fired when the reminder was never delivered.
   assertAdminNoticeDelivered(res, 'idof_accounting_waiting')
+  // Email off and no inbox channel in the notifier's copy of the registry: nothing was delivered, so do not report fired.
+  if (!emailOn && !res.inAppExpected) return { skipped: true, reason: 'no_channel' }
 
   return { fired: true, count: total }
 })

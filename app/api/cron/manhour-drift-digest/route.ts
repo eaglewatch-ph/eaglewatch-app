@@ -70,6 +70,8 @@ export const GET = withCronHealth(manhourDriftDigest, async (sb) => {
     await releaseCadenceWhenNoEmail('admin', KIND, gate, res)
     // notifyAdmins swallows a failed admin_notifications insert; don't advance the cursor when the digest was never delivered (#2208).
     assertAdminNoticeDelivered(res, 'manhour_drift_digest')
+    // Email off and no inbox channel in the notifier's copy of the registry: nothing was delivered, so leave the cursor.
+    if (!emailOn && !res.inAppExpected) return { skipped: true, reason: 'no_channel' }
     // A held slot is another run's claim, not a delivery: with no channel left for this run, skip without advancing the cursor (#3196).
     if (heldWithoutChannel(res, gate, occ)) return { skipped: true, reason: 'cadence_held' }
   }

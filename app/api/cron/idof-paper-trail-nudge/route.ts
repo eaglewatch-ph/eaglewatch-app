@@ -94,6 +94,8 @@ export const GET = withCronHealth(idofPaperTrailNudge, async (sb) => {
     await occ.record(res)
     // notifyAdmins swallows a failed admin_notifications insert; don't advance the cursor when the digest was never delivered (#2208).
     assertAdminNoticeDelivered(res, 'idof_paper_trail_nudge')
+    // Email off and no inbox channel in the notifier's copy of the registry: nothing was delivered, so leave the cursor.
+    if (!emailOn && !res.inAppExpected) return { skipped: true, reason: 'no_channel' }
   }
   // One upsert moves the cursor AND resets the emailed marker, so a marker never outlives its cursor generation.
   await advanceCursorAndClearMarker(sb, FP_KEY, decision.fingerprint, emailedMarkerKey(FP_KEY))

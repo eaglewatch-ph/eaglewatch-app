@@ -81,6 +81,8 @@ export const GET = withCronHealth(slotLinkRematchDigest, async (sb) => {
     await occ.record(res)
     // notifyAdmins swallows a failed admin_notifications insert; don't advance the cursor when the digest was never delivered (#2208).
     assertAdminNoticeDelivered(res, 'slot_link_rematch_digest')
+    // Email off and no inbox channel in the notifier's copy of the registry: nothing was delivered, so leave the cursor.
+    if (!emailOn && !res.inAppExpected) return { skipped: true, reason: 'no_channel' }
   }
   // Advance the cursor on every successful run (fired or not) so steady-state
   // stays silent and any later newly-strong row re-fires.

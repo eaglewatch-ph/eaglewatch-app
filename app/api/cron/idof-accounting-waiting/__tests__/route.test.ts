@@ -55,6 +55,12 @@ describe('idof-accounting-waiting route', () => {
     // the legacy all-admin audience ignores the registry channels, so the restriction is what keeps email out
     expect(h.notifyAdmins.mock.calls[0][0].restrictChannels).toEqual(['in_app'])
   })
+  // Catches: a notifier still working from an older registry copy sends nothing, and the run reports the reminder as fired.
+  it('email off and the notifier has no inbox channel ⇒ skipped, not fired', async () => {
+    h.reg = { data: { enabled: true, channels: ['in_app'] }, error: null }
+    h.notifyAdmins.mockResolvedValue({ inAppExpected: false, inAppRowId: null, emailSent: false })
+    expect(await run()).toEqual({ skipped: true, reason: 'no_channel' })
+  })
   it('no channel at all ⇒ skipped no_channel', async () => {
     h.reg = { data: { enabled: true, channels: [] }, error: null }
     expect(await run()).toEqual({ skipped: true, reason: 'no_channel' })

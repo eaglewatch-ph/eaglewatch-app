@@ -17,8 +17,8 @@
 //   B1  (#676) a hand-edited cell with no hours is still uncommitted: s1 INSERTs it; s2 files an End, waits, s1 commits -> the End completes the cell AND one `overwritten` record is written.
 //   B2  (#676) a committed cell with a Start and no hours is being hand-edited (uncommitted): s2 files a Start, waits, s1 commits -> one `overwritten` record.
 //   CONTROL B1 + B2 (the guard-day lock and FOR UPDATE removed from the Start and End branches): the same interleavings complete the cell and write NO record.
-//   C1-C4 (#676, one session) a Day-Off refused before the migration left a row in the old logger's shape (raw updated_at and hours); the conversion at the end of 20270331100000 runs over it,
-//     then the same Day-Off is refused again by the new logger. These arms also run the REAL logger, history record function and history table.
+//   C1-C2 (#676, one session) the check at the end of 20270331100000 (the REAL block and history table) over lines written before the migration: an old refusal about a hand-edited record stops it
+//     (C1), ordinary history does not (C2), and neither changes a row.
 // Nothing is timed by sleeping: every wait is "until blocked" / "until finished", bounded; a race that did not happen fails the arm.
 import { slice, id, asService, asPostgres, assert } from './lib/kit.mjs'
 
@@ -158,32 +158,25 @@ const historyIs = (filled, records, msg) => `${asPostgres} ${outcome('s1')} ${ou
   ${assert(`(SELECT manually_edited_at IS NOT NULL AND ${filled} FROM public.dtr_entries WHERE guard_id = '${G}' AND work_date = '${DAY}')`, `${msg}: the report must have completed the hand-edited cell`)}
   ${assert(`(SELECT count(*) = ${records} AND count(*) FILTER (WHERE resolution = 'overwritten') = ${records} FROM public.history_records)`, `${msg}: expected ${records} overwritten record(s)`)}`
 
-// C1-C4 (#676): refusals logged before the migration. The record is hand-edited at 10:00: clock hours 10, typed hours 8.
+// C1 / C2 (#676, one session): the check at the end of 20270331100000, run over history lines written before the migration
 const CONFLICTS_MIG = 'supabase/migrations/20260914170100_dtr_source_conflicts_and_schedule_flag.sql'
-const LOGGER = slice(LIVE_MIG, 'CREATE OR REPLACE FUNCTION public.dtr_log_soundoff_refusal(', '$function$;')
-const CONVERT = slice(LIVE_MIG, 'DO $convert$', 'END $convert$;')
-// updatedAt = the record's updated_at; loggedAt = when the old logger refused the Day-Off (it stored the raw updated_at and hours)
-const loggedBefore = (updatedAt, loggedAt) => `
+const GUARD = slice(LIVE_MIG, 'DO $guard$', 'END $guard$;')
+const DAY2 = '2026-07-21'
+const record = (day, editedAt) => `INSERT INTO public.dtr_entries (guard_id, store_id, detachment_id, work_date, status, source, hours_worked, hours_rendered, manually_edited_at)
+  VALUES ('${G}', '${S1}', '${P1}', '${day}', 'present', 'soundoff', 10, 8, ${editedAt});`
+const line = (day, toSource, resolution, wasEdited) => `INSERT INTO public.dtr_source_conflicts (guard_id, work_date, from_source, to_source, resolution, was_manually_edited)
+  VALUES ('${G}', '${day}', 'soundoff', '${toSource}', '${resolution}', ${wasEdited});`
+// the history table of the real migration, the rows, and a copy of both tables as they were before the check ran
+const historyBefore = (...rows) => `
 CREATE TABLE public.employees (id uuid PRIMARY KEY);
 CREATE TABLE public.detachments (id uuid PRIMARY KEY);
 INSERT INTO public.employees VALUES ('${G}');
-INSERT INTO public.detachments VALUES ('${P1}');
-ALTER TABLE public.dtr_entries ADD COLUMN source_conflict_at timestamptz;
 ${slice(CONFLICTS_MIG, 'CREATE TABLE IF NOT EXISTS public.dtr_source_conflicts (', ');')}
-${slice(CONFLICTS_MIG, 'CREATE OR REPLACE FUNCTION public.dtr_record_source_conflict(', '$$;')}
-INSERT INTO public.dtr_entries (guard_id, store_id, detachment_id, work_date, status, source, hours_worked, hours_rendered, updated_at, manually_edited_at)
-  VALUES ('${G}', '${S1}', '${P1}', '${DAY}', 'present', 'soundoff', 10, 8, '${DAY} ${updatedAt}+08', '${DAY} 10:00+08');
-INSERT INTO public.dtr_source_conflicts (guard_id, work_date, detachment_id, from_source, to_source, resolution, was_manually_edited, prior_hours_worked, prior_status, prior_updated_at, new_hours_worked, new_status, created_at)
-  SELECT guard_id, work_date, detachment_id, source, 'soundoff', 'kept_prior', true, hours_worked, status, updated_at, 0, 'day_off', '${DAY} ${loggedAt}+08' FROM public.dtr_entries;`
-// the history as "kept hours @ record version", after the same Day-Off is refused once more
-const refusedAgain = (updatedAt, loggedAt, rows, msg) => ({
-  setup: loggedBefore(updatedAt, loggedAt),
-  payload: `${PAYLOAD}\n${LOGGER}\n${CONVERT}`,
-  inject: `${asService} DO $r$ BEGIN ${fileDayOff} END $r$;`,
-  check: `${asPostgres} ${assert(`(SELECT array_agg(prior_hours_worked::int || '@' || to_char(prior_updated_at AT TIME ZONE 'Asia/Manila', 'HH24:MI') ORDER BY prior_updated_at)
-    = ARRAY[${rows.map((r) => `'${r}'`).join(', ')}] FROM public.dtr_source_conflicts)`, msg)}`,
-  expect: 'pass',
-})
+${rows.join('\n')}
+CREATE TABLE public.log_before AS TABLE public.dtr_source_conflicts;
+CREATE TABLE public.dtr_before AS TABLE public.dtr_entries;`
+const same = (table, copy) => assert(`NOT EXISTS (TABLE public.${table} EXCEPT TABLE public.${copy}) AND NOT EXISTS (TABLE public.${copy} EXCEPT TABLE public.${table})`, `${table} must be unchanged`)
+const UNCHANGED = `${same('dtr_source_conflicts', 'log_before')} ${same('dtr_entries', 'dtr_before')}`
 
 export default {
   fixture,
@@ -254,24 +247,23 @@ export default {
       check: historyIs(STARTED, 0, 'control B2'),
       expect: 'pass',
     },
-    // C1 / C2 FAIL IF a refusal logged before the migration is logged a second time when the same Day-Off is filed again after it
+    // FAILS IF the migration goes on over an old refusal about a hand-edited record (what was kept then cannot be told for sure now). Each line is caught by only one half of the condition:
+    // the record was hand-edited after the refusal, or the line says hand-edited and its record is gone
     {
-      name: 'C1 (#676): a refusal logged before the migration, after the hand edit, is not logged again, and its row now holds the typed hours',
-      ...refusedAgain('09:00', '11:00', ['8@10:00'], 'C1: expected one row, converted to the typed hours'),
+      name: 'C1 (#676): old refusals about hand-edited records stop the migration, and the history and the records stay as they were',
+      setup: historyBefore(record(DAY, 'now()'), line(DAY, 'soundoff', 'kept_prior', false), line(DAY2, 'soundoff', 'kept_prior', true)),
+      // the block raises: run it through EXECUTE and catch, so the same session can still check the tables (expectError would end it)
+      payload: tryDo('mig', `EXECUTE $sql$${GUARD}$sql$;`),
+      check: `${assert(`(SELECT outcome LIKE 'refused:P0001:%: 2 refused%' FROM public.race_results WHERE session = 'mig')`, 'C1: the check must refuse and count both lines')} ${UNCHANGED}`,
+      expect: 'pass',
     },
+    // FAILS IF ordinary history stops the migration
     {
-      name: 'C2 (#676): the same when the record was written after the hand edit (updated_at later than manually_edited_at), so only the hours differ',
-      ...refusedAgain('10:30', '11:00', ['8@10:30'], 'C2: expected one row, converted to the typed hours'),
-    },
-    // C3 / C4 FAIL IF the conversion rewrites a row that may have been logged over an earlier version of the record: the history would claim the typed hours were kept, and the disagreement
-    // over the typed hours would never be logged
-    {
-      name: 'C3 (#676): a row logged within a minute after the hand edit (it may have raced it) stays as it was and the new refusal is logged',
-      ...refusedAgain('09:00', '10:00:30', ['10@09:00', '8@10:00'], 'C3: expected the old row unchanged plus the new refusal'),
-    },
-    {
-      name: 'C4 (#676): a row logged before the hand edit stays as it was and the new refusal is logged',
-      ...refusedAgain('09:00', '09:30', ['10@09:00', '8@10:00'], 'C4: expected the old row unchanged plus the new refusal'),
+      name: 'C2 (#676): an old refusal on a never-edited record, a refused DAR and an overwritten line do not stop the migration, which changes nothing',
+      setup: historyBefore(record(DAY, 'NULL'), line(DAY, 'soundoff', 'kept_prior', false), record(DAY2, 'now()'), line(DAY2, 'dar', 'kept_prior', true), line(DAY2, 'soundoff', 'overwritten', true)),
+      payload: GUARD,
+      check: UNCHANGED,
+      expect: 'pass',
     },
   ],
 }

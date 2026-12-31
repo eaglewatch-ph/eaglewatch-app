@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useTransition, type TransitionStartFunction } from 'react'
+import { useId, useState, useTransition, type TransitionStartFunction } from 'react'
 import { toast } from 'sonner'
 import ConfirmActionDialog from '@/components/ConfirmActionDialog'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
@@ -42,6 +42,13 @@ interface Props {
   /** The phone read failed (guard phones come from a gated RPC): every phone is unknown, so the edit form must keep the
    *  stored phone unless the user types a new one or presses "Clear phone" (never submit the unknown as a clear). */
   phonesFailed?: boolean
+}
+
+// Both dates are YYYY-MM-DD from a date input, so text order is day order. A blank side is open-ended.
+const endsBeforeStart = (start: string, end: string) => !!start && !!end && end < start
+
+function EndBeforeStartNote({ id }: { id: string }) {
+  return <p id={id} role="alert" className="mt-1 text-xs text-danger-fg">The end date is before the start date.</p>
 }
 
 function InlineGuardPicker({ guardOptions, onPick, disabled }: {
@@ -103,9 +110,12 @@ function EditRow({ row, saForStore, guardOptions, isPending, startTransition, on
   const [endDate, setEndDate] = useState(row.end_date ?? '')
   const [error, setError] = useState<string | null>(null)
   const safeRefresh = useSafeRefresh()
+  const endNoteId = useId()
+  const badDates = endsBeforeStart(startDate, endDate)
 
   const save = () => {
-    if (!name.trim()) return
+    if (!name.trim() || badDates) return
+    setError(null)
     startTransition(async () => {
       try {
         // undefined = keep the stored phone (it could not be read, so it is not ours to overwrite); null = clear it.
@@ -168,16 +178,18 @@ function EditRow({ row, saForStore, guardOptions, isPending, startTransition, on
       </td>
       <td className="px-3 py-2 border border-gray-300">
         <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)}
+          aria-invalid={badDates || undefined} aria-describedby={badDates ? endNoteId : undefined}
           className={cn(TAP_MD, 'w-full border border-gray-300 rounded px-2 py-1 text-base md:text-sm')} />
+        {badDates && <EndBeforeStartNote id={endNoteId} />}
       </td>
       <td className="px-3 py-2 border border-gray-300 text-center">
         <div className="flex gap-1 justify-center">
-          <button type="button" disabled={isPending} onClick={save}
+          <button type="button" disabled={isPending || !name.trim() || badDates} onClick={save}
             className={cn(TAP_MD, 'text-xs bg-blue-600 text-white rounded px-2 py-1 hover:bg-blue-700 disabled:opacity-50')}>Save</button>
           <button type="button" disabled={isPending} onClick={remove}
             className={cn(TAP_MD, 'text-xs bg-red-50 text-red-600 rounded px-2 py-1 hover:bg-red-100')}>Delete</button>
-          <button type="button" onClick={onClose}
-            className={cn(TAP_MD, 'text-xs text-gray-500 hover:text-gray-700 px-2 py-1')}>Cancel</button>
+          <button type="button" disabled={isPending} onClick={onClose}
+            className={cn(TAP_MD, 'text-xs text-gray-500 hover:text-gray-700 px-2 py-1 disabled:opacity-50')}>Cancel</button>
         </div>
         {error && <p className="text-[10px] text-red-600 mt-1">{error}</p>}
       </td>
@@ -202,9 +214,11 @@ function AddForm({ saForStore, stores, guardOptions, isPending, startTransition,
   const [endDate, setEndDate] = useState('')
   const [addError, setAddError] = useState<string | null>(null)
   const safeRefresh = useSafeRefresh()
+  const endNoteId = useId()
+  const badDates = endsBeforeStart(startDate, endDate)
 
   const save = () => {
-    if (!name.trim()) return
+    if (!name.trim() || badDates) return
     setAddError(null)
     startTransition(async () => {
       try {
@@ -263,14 +277,16 @@ function AddForm({ saForStore, stores, guardOptions, isPending, startTransition,
       </td>
       <td className="px-3 py-2 border border-gray-300">
         <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)}
+          aria-invalid={badDates || undefined} aria-describedby={badDates ? endNoteId : undefined}
           className={cn(TAP_MD, 'w-full border border-gray-300 rounded px-2 py-1 text-base md:text-sm')} />
+        {badDates && <EndBeforeStartNote id={endNoteId} />}
       </td>
       <td className="px-3 py-2 border border-gray-300 text-center">
         <div className="flex gap-1 justify-center">
-          <button type="button" disabled={isPending || !name.trim()} onClick={save}
+          <button type="button" disabled={isPending || !name.trim() || badDates} onClick={save}
             className={cn(TAP_MD, 'text-xs bg-blue-600 text-white rounded px-2 py-1 hover:bg-blue-700 disabled:opacity-50')}>Save</button>
-          <button type="button" onClick={onClose}
-            className={cn(TAP_MD, 'text-xs text-gray-500 hover:text-gray-700 px-2 py-1')}>Cancel</button>
+          <button type="button" disabled={isPending} onClick={onClose}
+            className={cn(TAP_MD, 'text-xs text-gray-500 hover:text-gray-700 px-2 py-1 disabled:opacity-50')}>Cancel</button>
         </div>
         {addError && <p className="text-[10px] text-red-600 mt-1">{addError}</p>}
       </td>
@@ -365,8 +381,9 @@ export default function TempOutSection({ rows, stores, guardOptions, readOnly = 
                 <td className="px-3 py-2 border border-gray-300 text-sm text-gray-700">{r.end_date ?? '—'}</td>
                 {!readOnly && (
                   <td className="px-3 py-2 border border-gray-300 text-center">
-                    <button type="button" onClick={() => { setEditId(r.id); setShowAdd(false) }}
-                      className={cn(TAP_MD, 'text-xs text-blue-600 hover:text-blue-800 font-medium')}>Edit</button>
+                    {/* Locked while a save runs: opening another form would unmount the one that has to show a failure. */}
+                    <button type="button" disabled={isPending} onClick={() => { setEditId(r.id); setShowAdd(false) }}
+                      className={cn(TAP_MD, 'text-xs text-blue-600 hover:text-blue-800 font-medium disabled:opacity-50')}>Edit</button>
                   </td>
                 )}
               </tr>
@@ -383,8 +400,8 @@ export default function TempOutSection({ rows, stores, guardOptions, readOnly = 
       </table>
       {!readOnly && !showAdd && (
         <div className="px-3 py-2 border-t border-gray-200 bg-gray-50">
-          <button type="button" onClick={() => { setShowAdd(true); setEditId(null) }}
-            className={cn(TAP_MD, 'text-sm text-blue-600 hover:text-blue-800 font-medium')}>
+          <button type="button" disabled={isPending} onClick={() => { setShowAdd(true); setEditId(null) }}
+            className={cn(TAP_MD, 'text-sm text-blue-600 hover:text-blue-800 font-medium disabled:opacity-50')}>
             + Add Temporary Out Guard
           </button>
         </div>

@@ -226,9 +226,19 @@ export async function middleware(request: NextRequest) {
   // Scoped to /dashboard on purpose: /login and /pending branch on the
   // off-nominal states (pending, needs-setup) that are NEVER cached, so they
   // always read live and are low-volume anyway.
-  const profileVerdict = pathname.startsWith('/dashboard')
+  const cachedVerdict = pathname.startsWith('/dashboard')
     ? await verifyProfileCookie(request.cookies.get(PROFILE_COOKIE_NAME)?.value, user.id, now)
     : null
+
+  // A server-action POST must not be redirected by the account gates below: it gets a text answer (lib/auth/account-gate.ts).
+  // Except while an admin views as someone else: "Stop & return to Super Admin" is itself an action, and the pages the
+  // redirects land on carry it, so a refusal would trap the admin in the other account.
+  const answersAction = isServerActionPost(request) && readBackupCookie(request.cookies.getAll()) === null
+
+  // Such an action never stands on the cached verdict: inside its 60s a login just turned off would skip the gates here,
+  // the action's own role gate would refuse with no retry, and a queued offline report would be failed for good (#727).
+  // It costs one profiles read per action. Page loads, soft navigations and prefetches keep the cookie.
+  const profileVerdict = answersAction ? null : cachedVerdict
 
   // Admins don't have an employees row, so the accessibility form (which
   // requires an employee link) would bounce them back to /pending and create
@@ -291,11 +301,6 @@ export async function middleware(request: NextRequest) {
     // user who passed both of these, and a user who fails either is never
     // cached, so becoming active / filing the form / filing the report all take
     // effect on the very next request.
-    // A server-action POST must not be redirected by the gates below: it gets a text answer (lib/auth/account-gate.ts).
-    // Except while an admin views as someone else: "Stop & return to Super Admin" is itself an action, and the pages the
-    // redirects land on carry it, so a refusal would trap the admin in the other account.
-    const answersAction = isServerActionPost(request) && readBackupCookie(request.cookies.getAll()) === null
-
     if (!profileVerdict) {
       if (!profile || profile.status !== 'active') {
         if (answersAction) {
@@ -324,7 +329,9 @@ export async function middleware(request: NextRequest) {
 
       // Everything above passed, so this user is fully clear and safe to cache.
       // Nothing below this point re-reads the profile.
-      mintedProfileCookie = await signProfileCookie(user.id, { isAdmin }, now)
+      // Not while the cookie sent is still valid (an action's live read): a cookie set here makes Next re-render the
+      // page on the action's answer.
+      mintedProfileCookie = cachedVerdict ? null : await signProfileCookie(user.id, { isAdmin }, now)
     }
 
     // Training completion gate (Plan 6). Runs ONLY for non-admin guards on

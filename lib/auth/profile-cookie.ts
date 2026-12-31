@@ -17,7 +17,9 @@
 //   owes the setup form, or still owes an accessibility report is never
 //   written to the cookie — so activating an account, submitting the form and
 //   filing a report all take effect on the very NEXT request. Only the reverse
-//   (deactivating someone mid-session) can lag, by at most the TTL.
+//   (deactivating someone mid-session) can lag, by at most the TTL, and only
+//   for page requests: a server-action POST reads the account live (#727),
+//   except while an admin views as someone else.
 // - Authorization does not rest on this. Every admin page and every gated
 //   server action re-reads `profiles` live through getAdminAccess(); middleware
 //   is a redirect convenience, not the authorization boundary. The worst a

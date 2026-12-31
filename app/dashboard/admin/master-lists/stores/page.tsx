@@ -20,6 +20,9 @@ import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { Button } from '@/components/ui/button'
+import { PageHeading } from '@/components/ui/page-heading'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { EmptyState } from '@/components/ui/empty-state'
 import { cn } from '@/lib/utils'
 import { loadStoreGroups, emptySnapshot } from '@/lib/store-groups/snapshot'
 import { resolveCanEditGroups } from '@/lib/store-groups/server'
@@ -162,19 +165,37 @@ export default async function McDonaldsPage({ searchParams }: {
     noteError('authorized headcount (IDOF)', e as { message?: string; code?: string })
   }
 
+  // Both returns below share the heading.
+  const heading = (
+    <PageHeading
+      title="Manpower"
+      caption="Branch manpower and deployment monitoring."
+      // Group change history (admins with master-lists view only; a Sheet, so the read-only fieldset never reaches it).
+      secondary={mcdoId && canViewSection(access, 'master-lists') ? <GroupHistoryButton clientId={mcdoId} /> : null}
+      // A branch is a detachment, so this opens Add Detachment with McDonald's preselected. That page is guarded by the
+      // CLIENTS section, not master-lists: offer the button only to someone it will let in.
+      action={canEditSection(access, 'clients') && mcdoId ? (
+        <Button asChild className={TAP_MD}>
+          <Link href={`/dashboard/admin/clients/detachments/new?client_id=${mcdoId}`}>
+            <Plus aria-hidden="true" />
+            Add branch
+          </Link>
+        </Button>
+      ) : null}
+    />
+  )
+
   // A partial page is worse than none (missing branches read as "no guards needed", a missing slot
   // list reads as vacancies), so a failed critical read replaces the page body with an error panel.
   if (loadErrors.length > 0) {
     return (
       <div className="max-w-full">
         <div className="px-4 py-4 md:px-6 md:py-6 space-y-5">
-          <div>
-            <h1 className="text-xl font-bold text-gray-900">Manpower</h1>
-            <p className="text-sm text-gray-500 mt-0.5">Branch manpower and deployment monitoring.</p>
-          </div>
-          <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
-            Could not load Manpower data right now (failed: {loadErrors.join(', ')}). Reload the page; if it keeps failing, tell an administrator.
-          </div>
+          {heading}
+          <LoadFailedAlert
+            what="Manpower data"
+            error={`Could not load Manpower data right now (failed: ${loadErrors.join(', ')}). Reload the page; if it keeps failing, tell an administrator.`}
+          />
         </div>
       </div>
     )
@@ -281,27 +302,7 @@ export default async function McDonaldsPage({ searchParams }: {
   return (
     <div className="max-w-full">
       <div className="px-4 py-4 md:px-6 md:py-6 space-y-5">
-      {/* Header */}
-      <div className="flex items-start justify-between">
-        <div>
-          <h1 className="text-xl font-bold text-gray-900">Manpower</h1>
-          <p className="text-sm text-gray-500 mt-0.5">Branch manpower and deployment monitoring.</p>
-        </div>
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          {/* Group change history (admins with master-lists view only; a Sheet, so the read-only fieldset never reaches it). */}
-          {mcdoId && canViewSection(access, 'master-lists') ? <GroupHistoryButton clientId={mcdoId} /> : null}
-          {/* A branch is a detachment, so this opens Add Detachment with McDonald's preselected. That page is guarded by the
-              CLIENTS section, not master-lists: offer the button only to someone it will let in. */}
-          {canEditSection(access, 'clients') && mcdoId ? (
-            <Button asChild className={TAP_MD}>
-              <Link href={`/dashboard/admin/clients/detachments/new?client_id=${mcdoId}`}>
-                <Plus aria-hidden="true" />
-                Add branch
-              </Link>
-            </Button>
-          ) : null}
-        </div>
-      </div>
+      {heading}
 
       {!canEdit && (
         <ReadOnlyNotice>
@@ -311,7 +312,7 @@ export default async function McDonaldsPage({ searchParams }: {
 
       {loadedSnapshot === null && <GroupsUnavailableNotice />}
       {degraded.length > 0 && (
-        <p role="status" className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900">
+        <p role="status" className="rounded-lg border border-warning-border bg-warning-bg px-4 py-3 text-sm font-semibold text-warning-fg">
           Some data could not be loaded right now and is shown empty or incomplete: {degraded.join(', ')}. Reload the page to retry.
         </p>
       )}
@@ -355,7 +356,7 @@ export default async function McDonaldsPage({ searchParams }: {
         </div>
 
         {branches.length === 0 && (
-          <p className="text-center text-gray-400 py-10">No McDonald&apos;s branches yet.</p>
+          <EmptyState kind="nothing-yet" message="No McDonald's branches yet." />
         )}
 
         {/* ── MOBILE CARD VIEW (hidden on md+) ── */}
@@ -712,7 +713,7 @@ export default async function McDonaldsPage({ searchParams }: {
 import HistoryButtonClient from './_HistoryButton'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 
-export const metadata = { title: 'Stores' }
+export const metadata = { title: 'Manpower' }
 
 function HistoryButton({ detachmentId, branchName }: { detachmentId: string; branchName: string }) {
   return <HistoryButtonClient detachmentId={detachmentId} branchName={branchName} />

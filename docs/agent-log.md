@@ -414,3 +414,4 @@ full record.
 - 2026-12-31 · #725 · Staff history, import and slot tables: read rules name the admin tier · risk high · rounds 3 · arbiter 3 · merged · Codex 7d: 709 runs (281 high)
 - 2026-12-31 · #717 · McDonald's DTR page, step 1 of 3: the timesheet database (#699) · risk high · rounds 5 · arbiter 5 · merged — prod smoke pending · Codex 7d: 714 runs (283 high)
 - 2026-12-31 · #747 · Head office gets the Monday hours list again, and shift changes say when they differ from the order · risk medium · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 717 runs (285 high)
+- 2026-12-31 · #744 · Applicants line: phone sign-up, room screen and HR's Applicants page · risk high · rounds 4 · arbiter 4 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 724 runs (287 high)

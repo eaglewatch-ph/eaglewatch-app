@@ -5,7 +5,7 @@ import 'fake-indexeddb/auto'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
   QUEUE_VERSION, enqueue, listQueue, countPending, claimSending, completeSend,
-  dequeue, clearFailed, subscribeQueueChange, STALE_MS, isWaiting,
+  dequeue, clearFailed, subscribeQueueChange, STALE_MS, isWaiting, reclaimIfExpired,
   SENDING_LEASE_MS, isSendingLeaseExpired, sendingSince, nextLeaseExpiry,
   OfflineQueueError, _resetQueueRetryStreakForTests, noteSaveSucceeded, RETRY_STREAK_WINDOW_MS, type QueueItem,
 } from '@/lib/offline/queue'
@@ -222,6 +222,19 @@ describe('queue', () => {
     expect((await listQueue())[0].status).toBe('pending')
     const claim = await claimSending('a', Date.now())
     expect(await completeSend('a', (claim as { token: string }).token, () => false, { kind: 'bump', error: 'Network — will retry.', at: Date.now() })).toBe('applied')
+    expect((await listQueue())[0].status).toBe('pending')
+  })
+
+  // A send an older tab left in 'sending' goes back to 'pending' through the reclaim, which writes its own lastError.
+  it('reclaiming an old account-blocked row stored as sending with no blockedAt keeps it waiting', async () => {
+    const day = 24 * 60 * 60 * 1000
+    const now = Date.now()
+    await idbPut('queue', {
+      ...baseItem({ id: 'a' }), v: 1, status: 'sending', attempts: 1, savedAt: now - STALE_MS - day,
+      lastError: 'This login is not active. Ask the office to turn it on. This report is still saved on this phone.',
+      lastAttemptAt: now - 2 * day, sendingAt: now - SENDING_LEASE_MS - 1000,
+    })
+    expect(await reclaimIfExpired('a', 'Sending was interrupted.', now, now)).toBe('applied')
     expect((await listQueue())[0].status).toBe('pending')
   })
 

@@ -534,6 +534,7 @@ export async function reclaimIfExpired(id: string, error: string, now: number, s
       store.put({
         ...cur, status: 'pending', lastError: error, lastAttemptAt: Math.min(sendingSince(cur), stampCeiling),
         attempts: first ? cur.attempts : cur.attempts + 1, retryAfterMs: undefined, sendingAt: undefined, sendToken: undefined,
+        blockedAt: accountRefusedAt(cur), // read from the row as stored: the new lastError and lastAttemptAt would hide an older row's refusal
       })
       done('applied')
     }

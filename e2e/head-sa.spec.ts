@@ -152,27 +152,27 @@ test.describe.serial('2-4. the head SA sees and acts on a branch it is not assig
     await expect(all).toBeVisible()
     await expect(all).toHaveAttribute('aria-current', 'page')
     // Anchors that are in the DOM even while every SA section is collapsed, so "narrowed" can never pass vacuously:
-    // the SA filter lists one <option> per SA section, and the Branches tile counts the branches in scope.
-    const peerSaOption = page.locator('select option', { hasText: PEER_SA })
-    const branchesTile = page.getByText('Branches', { exact: true }).first().locator('..')
+    // each SA section has its own line button, and the Stores tile counts the branches in scope.
+    const peerSaLine = page.getByRole('button', { name: PEER_SA })
+    const branchesTile = page.getByText('Stores', { exact: true }).first().locator('..')
     try {
       await expandAll(page)
       await expect(seen(page, PEER_BRANCH)).toBeVisible()
-      await expect(peerSaOption).toHaveCount(1)
-      await expect(branchesTile).toHaveText(/^[1-9]\d*Branches$/)
+      await expect(peerSaLine).toHaveCount(1)
+      await expect(branchesTile).toHaveText(/^[1-9]\d*Stores$/)
 
       // "My stores" = own assignments only (the E2E SA has none): no peer SA section, no branches at all.
       await mine.click()
       await expect(page).toHaveURL(/[?&]mine=1/)
       await expect(page.getByRole('navigation', { name: 'Stores shown' }).getByRole('link', { name: 'My stores' })).toHaveAttribute('aria-current', 'page')
-      await expect(peerSaOption).toHaveCount(0)
-      await expect(branchesTile).toHaveText('0Branches')
+      await expect(peerSaLine).toHaveCount(0)
+      await expect(branchesTile).toHaveText('0Stores')
       await expect(page.getByText(PEER_BRANCH)).toHaveCount(0)
 
       // "All McDonald's" brings it back.
       await page.getByRole('navigation', { name: 'Stores shown' }).getByRole('link', { name: "All McDonald's" }).click()
       await expect(page).not.toHaveURL(/[?&]mine=1/)
-      await expect(peerSaOption).toHaveCount(1)
+      await expect(peerSaLine).toHaveCount(1)
       await expandAll(page)
       await expect(seen(page, PEER_BRANCH)).toBeVisible()
     } catch (e) {

@@ -119,8 +119,10 @@ describe('createStore / updateStore refuse bad fields without writing', () => {
 describe('updateStore: someone else saved while the form was open', () => {
   const opened = {
     id: 's1', name: 'Synthetic Store', area: 'North', client_id: null, store_type_id: null, detachment_id: 'd1', batch_id: null,
-    ds_count: 1, ns_count: 1, augment_count: 0, auth_ds_mon: 8, status: 'active', client_email_recipients: [ROW_EMAIL],
-    remarks: null, created_at: '2026-01-01T00:00:00+00:00', updated_at: '2027-01-01T00:00:00+00:00',
+    ds_count: 1, ns_count: 1, augment_count: 0,
+    auth_ds_mon: 8, auth_ds_tue: 8, auth_ds_wed: 8, auth_ds_thu: 8, auth_ds_fri: 8, auth_ds_sat: 8, auth_ds_sun: 8,
+    auth_ns_mon: 8, auth_ns_tue: 8, auth_ns_wed: 8, auth_ns_thu: 8, auth_ns_fri: 8, auth_ns_sat: 8, auth_ns_sun: 8,
+    status: 'active', client_email_recipients: [ROW_EMAIL], remarks: null, created_at: '2026-01-01T00:00:00+00:00', updated_at: '2027-01-01T00:00:00+00:00',
   }
   const LATER = '2027-01-01T00:05:00+00:00'
   let stored: Record<string, unknown>
@@ -171,10 +173,21 @@ describe('updateStore: someone else saved while the form was open', () => {
     expect(redirect).not.toHaveBeenCalled()
   })
 
-  // A broken `opened` skipped the comparison, so a stale form silently put the other person's Area back.
-  it.each(['{', '', 'null', '[]'])('refuses a save whose opened values cannot be read (%j)', async (broken) => {
-    stored = { ...stored, area: 'South', updated_at: LATER }
-    const fd = posted({ remarks: 'mine' })
+  // A broken or partial `opened` could not show the other change (a missing count read as 0), so a stale form silently
+  // put 5 guards back over someone else's 0.
+  const five = { ...opened, ds_count: 5 }
+  it.each([
+    ['not JSON', '{'],
+    ['empty', ''],
+    ['null', 'null'],
+    ['a list', '[]'],
+    ['an empty object', '{}'],
+    ['a row without ds_count', JSON.stringify({ ...five, ds_count: undefined })],
+    ['a count as text', JSON.stringify({ ...five, ds_count: '5' })],
+    ['recipients as text', JSON.stringify({ ...five, client_email_recipients: ROW_EMAIL })],
+  ])('refuses a save whose opened values cannot be read (%s)', async (_n, broken) => {
+    stored = { ...stored, ds_count: 0, updated_at: LATER }
+    const fd = posted({}, five)
     fd.set('opened', broken)
     const result = await updateStore('s1', {}, fd)
     expect(result.error).toBe("This page could not check for other people's changes. Nothing was saved. Open the store again and retry.")

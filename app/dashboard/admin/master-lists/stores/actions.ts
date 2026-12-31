@@ -65,15 +65,25 @@ const FIELD_LABELS: [field: string, label: string][] = [
   ['client_email_recipients', 'Client email recipients'], ['remarks', 'Remarks'],
 ]
 
+// Whether `value` is what the stores row holds in `field`: whole counts, a list of recipients, name, area and status as
+// text, the rest text or null. A missing key never is.
+function isRowValue(field: string, value: unknown): boolean {
+  if (NUMBER_FIELDS.some(([f]) => f === field)) return Number.isInteger(value)
+  if (field === 'client_email_recipients') return Array.isArray(value) && value.every((v) => typeof v === 'string')
+  return typeof value === 'string' || (value === null && !['name', 'area', 'status'].includes(field))
+}
+
 // The values the edit form was opened with. Null (nothing to compare) when no `opened` field is posted: a page opened
-// before the form sent it. 'unreadable' when the field is there but holds no row: that save cannot be checked.
+// before the form sent it. 'unreadable' when the field is there but does not hold every form field of a row: a missing
+// one would read as blank or 0 and hide another person's change, so that save cannot be checked.
 function openedValues(fd: FormData): Record<string, unknown> | null | 'unreadable' {
   const posted = fd.get('opened')
   if (posted === null) return null
   try {
-    const row: unknown = JSON.parse(String(posted))
-    if (!row || typeof row !== 'object' || Array.isArray(row)) return 'unreadable'
-    return formValues((field) => (row as Record<string, unknown>)[field])
+    const row = JSON.parse(String(posted)) as Record<string, unknown> | null
+    const read = (field: string) => row?.[field]
+    if (!FIELD_LABELS.every(([field]) => isRowValue(field, read(field)))) return 'unreadable'
+    return formValues(read)
   } catch {
     return 'unreadable'
   }

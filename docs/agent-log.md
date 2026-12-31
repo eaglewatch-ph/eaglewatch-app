@@ -430,3 +430,4 @@ full record.
 - 2026-12-31 · #758 · Replace an old login while linking a new one: database part (#603) · risk high · rounds 3 · arbiter 3 · awaiting-owner-merge · Codex 7d: 764 runs (305 high)
 - 2026-12-31 · #743 · Hard-mode training changes ask first and say how many guards they restrict; a 7th-Day decision on a changed day is refused; two buttons wrap on a phone (#690, #691, #696) · risk high · rounds 6 · arbiter 6 · awaiting-owner-merge · Codex 7d: 769 runs (308 high)
 - 2026-12-31 · #765 · Applicants line: a missed call no longer sends a second interview back to the first interviewer (#721) · risk high · rounds 2 · arbiter 2 · merged · Codex 7d: 778 runs (314 high)
+- 2026-12-31 · #758 · Replace an old login while linking a new one: database part (#603) · risk high · rounds 3 · arbiter 3 · merged · Codex 7d: 778 runs (314 high)

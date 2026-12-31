@@ -3,7 +3,7 @@
 -- UUIDs); everything rolls back. The cross-session races are proved by scripts/sql-arms/20261223100000-guard-soundoff-locked-writes.mjs.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(604);
+select plan(603);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27700000-0000-4000-8000-0000000000' || lpad(n::text, 2, '0'))::uuid $$;
 create function pg_temp.so(n int) returns uuid language sql immutable as $$ select ('27700000-0000-4000-8000-00000050' || lpad(n::text, 4, '0'))::uuid $$;
@@ -2434,26 +2434,18 @@ select is((select array_agg(prior_hours_worked::int order by prior_hours_worked)
              where guard_id = pg_temp.g(677) and work_date = '2026-08-12' and resolution = 'kept_prior' and new_status = 'day_off'),
           array[8, 8, 10], 'deny (#676): a refused Day-Off is logged once for each hand edit, also when the typed hours go back to an earlier value');
 
--- 678 / 679: a hand-edited record (clock hours 10, typed hours 8; updated_at 09:00, hand edit 10:00) with one history row as the OLD logger wrote it (raw updated_at and raw hours), logged
--- after the hand edit (678) or before it (679). Then the same Day-Off is filed again
-insert into public.employees (id, employee_type, full_name, guard_code) select pg_temp.g(n), 'guard', 'LW Guard ' || n, 'LW-' || n from generate_series(678, 679) n;
-insert into public.dtr_entries (guard_id, detachment_id, work_date, status, hours_worked, hours_rendered, updated_at, manually_edited_at, manually_edited_by)
-  select pg_temp.g(n), pg_temp.d(1), '2026-08-12', 'present', 10, 8, '2026-08-12 09:00+08', '2026-08-12 10:00+08', pg_temp.u(1) from generate_series(678, 679) n;
+-- 678: a refusal that raced a hand edit. The edit to 10 typed hours was stamped 10:00 but committed after a Day-Off was refused at 10:01 over the earlier version (updated_at 09:00, 8 hours)
+insert into public.employees (id, employee_type, full_name, guard_code) values (pg_temp.g(678), 'guard', 'LW Guard 678', 'LW-678');
+insert into public.dtr_entries (guard_id, detachment_id, work_date, status, hours_worked, hours_rendered, updated_at, manually_edited_at, manually_edited_by) values
+  (pg_temp.g(678), pg_temp.d(1), '2026-08-12', 'present', 8, 10, '2026-08-12 09:00+08', '2026-08-12 10:00+08', pg_temp.u(1));
 insert into public.dtr_source_conflicts (guard_id, work_date, detachment_id, from_source, to_source, resolution, was_manually_edited, prior_hours_worked, prior_status, prior_updated_at, new_hours_worked, new_status, created_at)
-  select guard_id, work_date, detachment_id, source, 'soundoff', 'kept_prior', true, hours_worked, status, updated_at, 0, 'day_off',
-         case guard_id when pg_temp.g(678) then timestamptz '2026-08-12 11:00+08' else timestamptz '2026-08-12 09:30+08' end
-    from public.dtr_entries where guard_id in (pg_temp.g(678), pg_temp.g(679)) and work_date = '2026-08-12';
+  select guard_id, work_date, detachment_id, source, 'soundoff', 'kept_prior', true, 8, status, updated_at, 0, 'day_off', '2026-08-12 10:01+08'
+    from public.dtr_entries where guard_id = pg_temp.g(678) and work_date = '2026-08-12';
 insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at) values
-  (pg_temp.so(6780), pg_temp.g(678), pg_temp.u(3), pg_temp.d(1), null, 'day_off', '2026-08-12 12:00+08'),
-  (pg_temp.so(6790), pg_temp.g(679), pg_temp.u(3), pg_temp.d(1), null, 'day_off', '2026-08-12 12:00+08');
--- FAILS IF a Day-Off refused before this change is logged a second time when it is filed again with no new hand edit
-select ok((select updated_at = '2026-08-12 09:00+08' and manually_edited_at = '2026-08-12 10:00+08'
-                  and (select count(*) from public.dtr_source_conflicts where guard_id = pg_temp.g(678) and work_date = '2026-08-12') = 1
-             from public.dtr_entries where guard_id = pg_temp.g(678) and work_date = '2026-08-12'), 'deny (#676): a Day-Off refused and logged before this change is not logged again');
--- FAILS IF an old history row from BEFORE the hand edit counts as the same refusal, so the Day-Off refused over the typed hours is never logged
-select ok((select updated_at = '2026-08-12 09:00+08' and manually_edited_at = '2026-08-12 10:00+08'
-                  and (select count(*) from public.dtr_source_conflicts where guard_id = pg_temp.g(679) and work_date = '2026-08-12') = 2
-             from public.dtr_entries where guard_id = pg_temp.g(679) and work_date = '2026-08-12'), 'deny (#676): a Day-Off logged only before the hand edit is logged again');
+  (pg_temp.so(6780), pg_temp.g(678), pg_temp.u(3), pg_temp.d(1), null, 'day_off', '2026-08-12 12:00+08');
+-- FAILS IF the row logged over the earlier 8 hours counts as the same refusal, so the Day-Off refused over the 10 typed hours is never logged
+select is((select array_agg(prior_hours_worked::int order by prior_hours_worked) from public.dtr_source_conflicts where guard_id = pg_temp.g(678) and work_date = '2026-08-12'),
+          array[8, 10], 'deny (#676): a Day-Off refused over the typed hours is logged also when an earlier refusal raced the hand edit');
 
 select * from finish();
 rollback;

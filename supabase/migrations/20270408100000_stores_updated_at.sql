@@ -2,7 +2,7 @@
 --
 -- WHY: two people could have Edit store open for one store, and the later save wrote every field of its form over the earlier change. updateStore now compares the row with the
 -- values the form was opened with, then writes only while updated_at is still the one it compared. So every update of a stores row, from any path, has to move it.
--- The app works before this is applied: with no updated_at on the row it writes without that filter.
+-- Apply this before the code that needs it goes live: Edit store refuses to save while the column is missing.
 -- public.touch_updated_at() is not reused: it stamps now(), the transaction's start, not the moment of the write.
 -- ROLLBACK: remove the trigger trg_stores_set_updated_at and the function public.stores_touch_updated_at(); the column can stay.
 

@@ -171,14 +171,26 @@ describe('updateStore: someone else saved while the form was open', () => {
     expect(redirect).not.toHaveBeenCalled()
   })
 
-  // The code can be live before the migration: filtering on a column that is not there would fail every save.
-  it('still saves a row that has no updated_at yet', async () => {
+  // A broken `opened` skipped the comparison, so a stale form silently put the other person's Area back.
+  it.each(['{', '', 'null', '[]'])('refuses a save whose opened values cannot be read (%j)', async (broken) => {
+    stored = { ...stored, area: 'South', updated_at: LATER }
+    const fd = posted({ remarks: 'mine' })
+    fd.set('opened', broken)
+    const result = await updateStore('s1', {}, fd)
+    expect(result.error).toBe("This page could not check for other people's changes. Nothing was saved. Open the store again and retry.")
+    expect(h.update).not.toHaveBeenCalled()
+    expect(redirect).not.toHaveBeenCalled()
+  })
+
+  // Before the migration there is no row version: a write filtered on the id alone silently undid a save made in between.
+  it('refuses to save a row that has no updated_at yet', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
     const before: Record<string, unknown> = { ...opened }
     delete before.updated_at
     stored = { ...before }
-    await updateStore('s1', {}, posted({ remarks: 'mine' }, before))
-    expect(h.update.mock.calls[0][1]).toEqual({ id: 's1' })
-    expect(stored).toMatchObject({ remarks: 'mine' })
-    expect(redirect).toHaveBeenCalled()
+    const result = await updateStore('s1', {}, posted({ remarks: 'mine' }, before))
+    expect(result.error).toBe("Stores can't be edited for a few minutes while the app is being updated. Nothing was saved, and what you typed is still here. Please try again shortly.")
+    expect(h.update).not.toHaveBeenCalled()
+    expect(redirect).not.toHaveBeenCalled()
   })
 })

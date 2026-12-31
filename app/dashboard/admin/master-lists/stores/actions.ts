@@ -65,14 +65,17 @@ const FIELD_LABELS: [field: string, label: string][] = [
   ['client_email_recipients', 'Client email recipients'], ['remarks', 'Remarks'],
 ]
 
-// The values the edit form was opened with. Null (nothing to compare) for a page opened before the form posted them.
-function openedValues(fd: FormData): Record<string, unknown> | null {
+// The values the edit form was opened with. Null (nothing to compare) when no `opened` field is posted: a page opened
+// before the form sent it. 'unreadable' when the field is there but holds no row: that save cannot be checked.
+function openedValues(fd: FormData): Record<string, unknown> | null | 'unreadable' {
+  const posted = fd.get('opened')
+  if (posted === null) return null
   try {
-    const row: unknown = JSON.parse(String(fd.get('opened')))
-    if (!row || typeof row !== 'object') return null
+    const row: unknown = JSON.parse(String(posted))
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return 'unreadable'
     return formValues((field) => (row as Record<string, unknown>)[field])
   } catch {
-    return null
+    return 'unreadable'
   }
 }
 
@@ -115,6 +118,7 @@ export async function updateStore(
   const parsed = parseFormData(formData)
   if ('error' in parsed) return parsed
   const opened = openedValues(formData)
+  if (opened === 'unreadable') return { error: "This page could not check for other people's changes. Nothing was saved. Open the store again and retry." }
   const supabase = await createClient()
 
   const readRow = async () => {
@@ -133,6 +137,12 @@ export async function updateStore(
     if (read.error) return notSaved(read.error)
     const { row } = read
     if (!row) return notFound()
+    // No updated_at = its migration is not applied yet. A write with no row version could undo another save: refuse it.
+    const seenAt = row.updated_at as string | undefined
+    if (!seenAt) {
+      console.error('[stores] the store has no updated_at to save against', { storeId: logId(id) })
+      return { error: "Stores can't be edited for a few minutes while the app is being updated. Nothing was saved, and what you typed is still here. Please try again shortly." }
+    }
     const changed = opened ? conflictingFields(opened, row, parsed.values) : []
     if (changed.length) {
       return {
@@ -140,12 +150,9 @@ export async function updateStore(
         error: `Someone changed this store after you opened it: ${changed.join(', ')}. Nothing was saved, and what you typed is still here. Open the store in a new tab to see the new values.`,
       }
     }
-    // Write only over the row just compared. No updated_at = the column is not there yet (the code can be live first).
-    let update = supabase.from('stores').update(parsed.values as never).eq('id', id)
-    const seenAt = row.updated_at as string | undefined
-    if (seenAt) update = update.eq('updated_at', seenAt)
+    // Write only over the row just compared.
     // .select('id'): an update that matched no row (removed, or refused by RLS) returns no error and is not a save.
-    const { data: updated, error } = await update.select('id')
+    const { data: updated, error } = await supabase.from('stores').update(parsed.values as never).eq('id', id).eq('updated_at', seenAt).select('id')
     if (error) {
       console.error('[stores] could not update the store', { storeId: logId(id), code: error.code })
       return notSaved(error)

@@ -86,8 +86,8 @@ export interface Database {
       }
       stores: {
         Row: AsRow<Store>
-        Insert: AsRow<Omit<Store, 'id' | 'created_at'>>
-        Update: AsRow<Partial<Omit<Store, 'id' | 'created_at'>>>
+        Insert: AsRow<Omit<Store, 'id' | 'created_at' | 'updated_at'>>
+        Update: AsRow<Partial<Omit<Store, 'id' | 'created_at' | 'updated_at'>>>
         Relationships: []
       }
       employees: {

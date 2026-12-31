@@ -75,7 +75,7 @@
   "app/dashboard/admin/clients/detachments/DetachmentCommandDrawer.tsx": 69,
   "app/dashboard/admin/clients/detachments/DetachmentContactsStrip.tsx": 13,
   "app/dashboard/admin/clients/detachments/DetachmentExpandedPanel.tsx": 22,
-  "app/dashboard/admin/clients/detachments/DetachmentForm.tsx": 146,
+  "app/dashboard/admin/clients/detachments/DetachmentForm.tsx": 119,
   "app/dashboard/admin/clients/detachments/DetachmentRowActions.tsx": 9,
   "app/dashboard/admin/clients/detachments/DetachmentSecondaryFilters.tsx": 7,
   "app/dashboard/admin/clients/detachments/DetachmentsClient.tsx": 5,

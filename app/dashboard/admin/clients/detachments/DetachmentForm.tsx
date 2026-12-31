@@ -27,6 +27,8 @@ import { useDetachmentFormDirtyListener, announceDetachmentFormSaved } from '@/l
 import { addDaysPHT } from '@/lib/datetime/pht'
 import type { DetachmentFormState } from '@/lib/detachments/lifecycle-form'
 import { RadioRow, REOPEN_MISTAKE_LABEL, REOPEN_REOPENED_LABEL } from './reopen-radio'
+import ClientRequirementsFields, { useRequirementDefaults, useRequirementDraft } from './ClientRequirementsFields'
+import { OPENED_FIELD } from '@/lib/client-requirements/parse'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { MCDO_CLIENT_ID } from '@/lib/mcdo-stores/constants'
 import { CLASSIFICATION_LABELS, type ReconClassification } from '@/app/dashboard/reports/securityassistant/mcdonalds/stores/reconcile/types'
@@ -77,40 +79,12 @@ const TABS: { id: string; label: string; count?: number }[] = [
   { id: 'manhours',     label: 'Authorized Manhours' },
   { id: 'dar',          label: 'Timekeeping & DAR' },
   { id: 'supervisors',  label: 'Supervisors' },
-  { id: 'requirements', label: 'Requirements' },
+  { id: 'requirements', label: 'Client requirements' },
   { id: 'deployment',   label: 'Deployment' },
   { id: 'dmc-billing',  label: 'Documents & Billing' },
 ]
 
 /** ARIA + lookup attributes for one tab body (the invalid-field jump finds a field's tab through data-tab-panel). */
-// Lady guard flag + LG height. The LG height input shows only while the flag is ticked, but its value stays in the form as a hidden
-// input when the flag is off, so an unrelated save never clears a stored LG height.
-function LadyGuardFields({ defaultRequired, defaultHeight }: { defaultRequired: boolean; defaultHeight: string }) {
-  const [required, setRequired] = useState(defaultRequired)
-  const [height, setHeight] = useState(defaultHeight)
-  return (
-    <>
-      <div className="flex items-center gap-2 pt-6">
-        {/* tap-ok: native checkbox — the sibling <label htmlFor> below carries TAP_MD and forwards the tap */}
-        <input type="checkbox" id="lady_guard_required" name="lady_guard_required" checked={required}
-          onChange={(e) => setRequired(e.target.checked)}
-          className="h-4 w-4 rounded border-gray-300 text-blue-600" />
-        <label htmlFor="lady_guard_required" className={cn(TAP_MD, 'flex items-center text-sm font-medium text-gray-700')}>Lady guard required</label>
-      </div>
-      {required ? (
-        <div>
-          <label htmlFor="lg_height_req" className="block text-sm font-medium text-gray-700 mb-1">Height (LG)</label>
-          <input type="text" id="lg_height_req" name="lg_height_req" value={height} onChange={(e) => setHeight(e.target.value)}
-            placeholder="e.g. 5'3&quot; and above"
-            className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')} />
-        </div>
-      ) : (
-        <input type="hidden" name="lg_height_req" value={height} />
-      )}
-    </>
-  )
-}
-
 const panelProps = (id: string) => ({
   id: `panel-${id}`, role: 'tabpanel' as const, 'aria-labelledby': `tab-${id}`, 'data-tab-panel': id,
 })
@@ -355,6 +329,9 @@ export default function DetachmentForm({
   // A City / Uniform Type picker write (add / rename / merge / undo) in flight: Save waits, or the old value is submitted.
   const [cityBusy, setCityBusy] = useState(false)
   const [uniformTypeBusy, setUniformTypeBusy] = useState(false)
+  // The requirement fields: what the form opened with moves with every save that returns the stored values (hidden input below).
+  const requirements = useRequirementDraft(dv as Record<string, unknown>, state.requirements)
+  const requirementDefaults = useRequirementDefaults(clientId)
   const [statusTouched, setStatusTouched] = useState(false)
   const [status, setStatus] = useState<string>(
     dv.status ?? (!isEditing && dominantSet.has(dv.client_id ?? '') ? 'single_post' : 'operational'),
@@ -480,6 +457,7 @@ export default function DetachmentForm({
     if (photoState.pending) { setUploadError('Photo is still uploading — wait a moment.'); return }
     const fd = new FormData(e.currentTarget)
     submittedRev.current = editRev.current
+    requirements.markSent(fd)
     startTransition(() => { formAction(fd) })
   }
 
@@ -492,6 +470,7 @@ export default function DetachmentForm({
             <input type="hidden" name="initial_status" value={base.status} />
             <input type="hidden" name="initial_start_date" value={base.startDate ?? ''} />
             <input type="hidden" name="initial_end_date" value={base.endDate ?? ''} />
+            <input type="hidden" name={OPENED_FIELD} value={JSON.stringify(requirements.opened)} />
           </>
         )}
         <TabNav activeTab={activeTab} onChange={selectTab} sticky
@@ -1067,7 +1046,7 @@ export default function DetachmentForm({
           </div>
         )}
 
-        {/* Tab 6: Requirements */}
+        {/* Tab 6: Client requirements */}
         <div {...panelProps('requirements')} className={activeTab !== 'requirements' ? 'hidden' : 'space-y-4'}>
           <p className="text-xs text-gray-500">Used to screen applicants for this site (inherits the client&apos;s values when blank).</p>
           {sheetDifferenceCount > 0 && (
@@ -1076,113 +1055,29 @@ export default function DetachmentForm({
               <a href="/dashboard/admin/clients/detachments/maintenance/master-sheet?tab=differences" className={cn(TAP_MD, 'inline-flex items-center underline')}>view</a>
             </p>
           )}
+          <ClientRequirementsFields
+            own={requirements.own}
+            onChange={requirements.change}
+            defaults={requirementDefaults.values}
+            defaultsState={requirementDefaults.state}
+            loadError={requirementDefaults.error}
+            onRetry={requirementDefaults.retry}
+            clientId={clientId}
+            clientName={selectedClientName}
+            companyChanged={clientId !== (dv.client_id ?? '')}
+            detachmentId={dv.id}
+            uniformOptions={uniformTypeOptions}
+            uniformPerms={uniformTypePerms}
+            uniformDegraded={uniformTypeDegraded}
+            onUniformBusyChange={setUniformTypeBusy}
+            onDirty={markDirty}
+          />
           <ScreeningCriteriaFields scopeLabel="detachment" own={detachmentScreening ?? null} inherited={clientScreening ?? null} />
           {trainingTracksSlot}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Min. Years Experience</label>
-              <input
-                type="number"
-                name="min_years_experience"
-                min="0"
-                step="0.5"
-                defaultValue={dv.min_years_experience ?? ''}
-                placeholder="No minimum"
-                className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')}
-              />
-              <p className="mt-1 text-xs text-gray-500">
-                Guards posted here below this total experience (EW + outside) are flagged in the Below-site-minimum anomaly and on the Placement / Guard Fit map.
-              </p>
-            </div>
-            <div>
-              <label htmlFor="height_req" className="block text-sm font-medium text-gray-700 mb-1">Height (SG)</label>
-              <input type="text" id="height_req" name="height_req" defaultValue={dv.height_req ?? ''}
-                placeholder="e.g. 5'4&quot; and above"
-                className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')} />
-            </div>
-            <LadyGuardFields defaultRequired={dv.lady_guard_required ?? false} defaultHeight={dv.lg_height_req ?? ''} />
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Education Requirement</label>
-              <input type="text" name="education_req" defaultValue={dv.education_req ?? ''}
-                placeholder="e.g. College level"
-                className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')} />
-              <p className="text-xs text-gray-500 mt-1">Kept on the detachment record only — applicant screening uses the minimum education above.</p>
-            </div>
-            <div>
-              <label htmlFor="detachment-uniform-type" className="block text-sm font-medium text-gray-700 mb-1">Uniform Type</label>
-              <OptionListCombobox
-                listKey="uniform_type"
-                id="detachment-uniform-type"
-                boundRecord={dv.id ? { table: 'detachments', id: dv.id } : undefined}
-                name="uniform_type"
-                ariaLabel="Uniform Type"
-                placeholder="— None —"
-                defaultValue={dv.uniform_type ?? ''}
-                options={uniformTypeOptions}
-                canAdd={uniformTypePerms.canAdd}
-                canManage={uniformTypePerms.canManage}
-                degraded={uniformTypeDegraded}
-                onBusyChange={setUniformTypeBusy}
-              onChange={markDirty}
-              />
-            </div>
-            <div className="flex items-center gap-2 pt-6">
-              {/* tap-ok: native checkbox — the sibling <label htmlFor> below carries TAP_MD and forwards the tap */}
-              <input type="checkbox" id="iot_required" name="iot_required"
-                defaultChecked={dv.iot_required ?? false}
-                className="h-4 w-4 rounded border-gray-300 text-blue-600" />
-              <label htmlFor="iot_required" className={cn(TAP_MD, 'flex items-center text-sm font-medium text-gray-700')}>IOT Required</label>
-            </div>
-            {/* Yes / No / not set: the sheet import never guesses, so "not set" must survive a save (a checkbox cannot say it) */}
-            <div>
-              <label htmlFor="ppe_exposed" className="block text-sm font-medium text-gray-700 mb-1">PPE / exposed post</label>
-              <select id="ppe_exposed" name="ppe_exposed" defaultValue={dv.ppe_exposed == null ? '' : String(dv.ppe_exposed)}
-                className={cn(TAP_SELECT_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm')}>
-                <option value="">Not set</option>
-                <option value="true">Yes</option>
-                <option value="false">No</option>
-              </select>
-            </div>
-            <div>
-              <label htmlFor="ojt_allowance" className="block text-sm font-medium text-gray-700 mb-1">OJT allowance</label>
-              <select id="ojt_allowance" name="ojt_allowance" defaultValue={dv.ojt_allowance == null ? '' : String(dv.ojt_allowance)}
-                className={cn(TAP_SELECT_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm')}>
-                <option value="">Not set</option>
-                <option value="true">Yes</option>
-                <option value="false">No</option>
-              </select>
-            </div>
-          </div>
-          <div>
-            <label htmlFor="additional_req" className="block text-sm font-medium text-gray-700 mb-1">Additional requirements interview</label>
-            <textarea id="additional_req" name="additional_req" rows={3} defaultValue={dv.additional_req ?? ''}
-              className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')} />
-          </div>
-          <div>
-            <label htmlFor="final_interview_by" className="block text-sm font-medium text-gray-700 mb-1">Final interview by</label>
-            <input type="text" id="final_interview_by" name="final_interview_by" defaultValue={dv.final_interview_by ?? ''}
-              className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')} />
-          </div>
         </div>
 
         {/* Tab 7: Deployment */}
         <div {...panelProps('deployment')} className={activeTab !== 'deployment' ? 'hidden' : 'space-y-4'}>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">OJT Days</label>
-              <input type="number" name="ojt_days" min="0" defaultValue={dv.ojt_days ?? ''}
-                className={cn(TAP_MD, 'w-full border border-gray-300 rounded-lg px-3 py-2 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500')} />
-            </div>
-            <div className="flex items-center gap-2 pt-6">
-              {/* tap-ok: native checkbox — the sibling <label htmlFor> below carries TAP_MD and forwards the tap */}
-              <input type="checkbox" id="final_interview_done" name="final_interview_done"
-                defaultChecked={dv.final_interview_done ?? false}
-                className="h-4 w-4 rounded border-gray-300 text-blue-600" />
-              <label htmlFor="final_interview_done" className={cn(TAP_MD, 'flex items-center text-sm font-medium text-gray-700')}>
-                Final Interview Done
-              </label>
-            </div>
-          </div>
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Remarks</label>
             <textarea name="remarks" rows={3} defaultValue={dv.remarks ?? ''}

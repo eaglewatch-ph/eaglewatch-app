@@ -112,11 +112,19 @@ const firstWindowRace = {
   s1: `BEGIN;\nINSERT INTO public.app_settings (key, value) VALUES ('${WINDOW}', '30');\n${wait}\nCOMMIT;`,
   s2: ruleRace.s2,
 }
+// another admin is changing the saved window while the clear arrives: the row is there to lock
+const windowChangeRace = {
+  s1: `BEGIN;\nUPDATE public.app_settings SET value = '30' WHERE key = '${WINDOW}';\n${wait}\nCOMMIT;`,
+  s2: ruleRace.s2,
+}
 const result = (s) => `(SELECT outcome FROM public.race_results WHERE session = '${s}')`
 
 const LOCK = 'LOCK TABLE public.training_cadence_overrides IN SHARE ROW EXCLUSIVE MODE;'
 if (!MIGRATION.includes(LOCK)) throw new Error('control: the override table lock was not found in the migration')
 const NO_LOCK = MIGRATION.replace(LOCK, '')
+const WINDOW_LOCK = `WHERE s.key = '${WINDOW}' FOR SHARE;`
+if (MIGRATION.split(WINDOW_LOCK).length !== 2) throw new Error('control: the window row lock was not found once in the migration')
+const NO_WINDOW_LOCK = MIGRATION.replace(WINDOW_LOCK, `WHERE s.key = '${WINDOW}';`)
 
 export default {
   fixture,
@@ -199,6 +207,22 @@ export default {
       check: `${assert(`${result('wait')} = 'blocked'`, 'window race: the clear did not wait')}
         ${assert(`${result('s2')} = 'changed'`, 'window race: s2 did not answer changed')}
         ${assert(`${there(O_SITE)}`, 'window race: the setting was deleted')}`,
+      expect: 'pass',
+    },
+    {
+      name: 'RACE the saved due-soon window being changed: the clear waits for it, then answers changed and the setting stays',
+      race: windowChangeRace,
+      check: `${assert(`${result('wait')} = 'blocked'`, 'window change race: the clear did not wait')}
+        ${assert(`${result('s2')} = 'changed'`, 'window change race: s2 did not answer changed')}
+        ${assert(`${there(O_SITE)}`, 'window change race: the setting was deleted')}`,
+      expect: 'pass',
+    },
+    {
+      name: 'RACE CONTROL (the window row lock cut out): the clear does not wait and deletes against the window being changed (the bug)',
+      payload: NO_WINDOW_LOCK,
+      race: windowChangeRace,
+      check: `${assert(`${result('wait')} = 'done'`, 'window control: the clear waited')}
+        ${assert(`${result('s2')} = 'cleared'`, 'window control: s2 did not clear')}`,
       expect: 'pass',
     },
     {

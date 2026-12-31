@@ -34,14 +34,14 @@ const SINCE_KEY = 'idof.paper_trail_nudge.since'
 const DEFAULT_PAPER_TRAIL_SINCE = '2026-07-06'
 
 export const GET = withCronHealth(idofPaperTrailNudge, async (sb) => {
-  // Owner kill-switch + Email channel toggle — skip without advancing the cursor.
+  // Owner kill-switch, or no channel left at all: skip without advancing the cursor. The Email toggle alone never skips.
   const { data: reg } = await sb
     .from('notification_registry').select('enabled, channels')
     .eq('source', 'admin').eq('key', KIND).maybeSingle()
   if (!reg || reg.enabled !== true) return { skipped: true, reason: 'disabled' }
-  if (!(Array.isArray(reg.channels) && reg.channels.includes('email'))) {
-    return { skipped: true, reason: 'email_channel_off' }
-  }
+  const channels: unknown[] = Array.isArray(reg.channels) ? reg.channels : []
+  const emailOn = channels.includes('email')
+  if (!emailOn && !channels.includes('in_app')) return { skipped: true, reason: 'no_channel' }
 
   const cutoff = addDaysPHT(todayPHT(), -7) // entries created on/before this date
 
@@ -86,13 +86,16 @@ export const GET = withCronHealth(idofPaperTrailNudge, async (sb) => {
       allFailed: 'queue',
       type: KIND, priority: 'low', title, body,
       payload: { count: decision.count, fingerprint: decision.fingerprint },
-      restrictChannels: occ.restrictChannels,
+      // Email channel off: inbox only. The restriction matters: the legacy all-admin path ignores registry channels.
+      restrictChannels: occ.restrictChannels ?? (emailOn ? undefined : ['in_app']),
       // Stable per PHT day (#1995): a same-day retry reuses each recipient's provider key.
       idempotencyBase: `${KIND}:${todayPHT()}`,
     })
     await occ.record(res)
     // notifyAdmins swallows a failed admin_notifications insert; don't advance the cursor when the digest was never delivered (#2208).
     assertAdminNoticeDelivered(res, 'idof_paper_trail_nudge')
+    // Email off and no inbox channel in the notifier's copy of the registry: nothing was delivered, so leave the cursor.
+    if (!emailOn && !res.inAppExpected) return { skipped: true, reason: 'no_channel' }
   }
   // One upsert moves the cursor AND resets the emailed marker, so a marker never outlives its cursor generation.
   await advanceCursorAndClearMarker(sb, FP_KEY, decision.fingerprint, emailedMarkerKey(FP_KEY))

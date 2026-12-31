@@ -46,6 +46,14 @@ describe('updateSession local JWT verification', () => {
     })
   })
 
+  // Failure caught: the middleware's view-as exception never (or always) applying because the verified claim is not passed on.
+  it('reports the ew_impersonator claim of the verified token as impersonated, and its absence as not', async () => {
+    mockGetClaims.mockResolvedValue({ data: { claims: { sub: 'user-1', ew_impersonator: 'admin-1' } }, error: null })
+    expect((await updateSession(makeReq())).impersonated).toBe(true)
+    mockGetClaims.mockResolvedValue({ data: { claims: { sub: 'user-1' } }, error: null })
+    expect((await updateSession(makeReq())).impersonated).toBe(false)
+  })
+
   it('returns a null user (not an outage) when signed out', async () => {
     mockGetClaims.mockResolvedValue({ data: null, error: null })
     const { user, authOutage } = await updateSession(makeReq())

@@ -90,15 +90,16 @@ vi.mock('@/lib/supabase/admin', () => ({
       const row = h.cadenceRows.find((r) => r.id === args.p_override_id)
       if (!row) return { data: 'changed', error: null }
       const byId = (list: any[]) => [...list].sort((a, b) => String(a.id).localeCompare(String(b.id)))
-      const sent = args.p_rules as { client_id: unknown; modules: unknown[]; overrides: unknown[] }
+      const sent = args.p_rules as { client_id: unknown; due_soon_value: unknown; modules: unknown[]; overrides: unknown[] }
       const site = (h.cadenceReads.detachments as any[] | undefined)?.find((d) => d.id === row.detachment_id)
       const live = {
         client_id: row.detachment_id ? site?.client_id ?? null : row.client_id,
+        due_soon_value: (h.cadenceReads.app_settings as any[] | undefined)?.[0]?.value ?? null,
         modules: byId((h.cadenceReads.training_modules as any[]).map((m) => ({ id: m.id, value: m.refresher_interval_value, unit: m.refresher_interval_unit }))),
         overrides: byId(h.cadenceRows.map((o) => ({ id: o.id, module_id: o.module_id, detachment_id: o.detachment_id, client_id: o.client_id,
           mode: o.mode, value: o.refresher_interval_value, unit: o.refresher_interval_unit }))),
       }
-      if (!isDeepStrictEqual(live, { client_id: sent.client_id, modules: byId(sent.modules), overrides: byId(sent.overrides) })) return { data: 'changed', error: null }
+      if (!isDeepStrictEqual(live, { client_id: sent.client_id, due_soon_value: sent.due_soon_value, modules: byId(sent.modules), overrides: byId(sent.overrides) })) return { data: 'changed', error: null }
       h.cadenceRows = h.cadenceRows.filter((r) => r !== row)
       return { data: 'cleared', error: null }
     },
@@ -273,6 +274,19 @@ describe('clearing a refresher setting that may have changed since its preview',
     h.beforeClear = () => { h.cadenceRows = h.cadenceRows.map((r) => (r.id === client.id ? saved : r)) }
     await expect(actions.clearAssignmentCadence({ curriculumId: 'c-1', detachmentId: 'd-1', expected: shown.data!.expected })).resolves.toEqual(changed)
     expect(h.cadenceRows).toEqual([site, saved])
+    expect(logAuditEvent).not.toHaveBeenCalled()
+  })
+
+  // Catches the due-soon window being saved between the re-read and the clear: the box counted due-soon guards with the old one.
+  it('the due-soon window changed after the re-read, before the clear: refused, row kept, no audit event', async () => {
+    const row = { ...stored, module_id: null }
+    h.cadenceRows = [row]
+    h.cadenceReads.app_settings = [{ value: '14' }]
+    const actions = await import('../actions')
+    const expected = await preview(null)
+    h.beforeClear = () => { h.cadenceReads.app_settings = [{ value: '30' }] }
+    await expect(actions.clearAssignmentCadence({ curriculumId: 'c-1', clientId: 'cl-1', expected })).resolves.toEqual(changed)
+    expect(h.cadenceRows).toEqual([row])
     expect(logAuditEvent).not.toHaveBeenCalled()
   })
 

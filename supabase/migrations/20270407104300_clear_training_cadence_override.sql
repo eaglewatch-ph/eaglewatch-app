@@ -2,14 +2,21 @@
 --
 -- Clearing one refresher setting (training_cadence_overrides): the last check and the delete in one database step.
 --
--- WHY. The admin confirms a box that says what resumes once the setting is gone, and that comes from OTHER rows: the module defaults, the other override rows
--- and the target's client. The app re-read them and then sent a separate DELETE, so a rule saved between the two was not seen: the box could say no guard is
--- affected and the clear still make guards overdue.
+-- WHY. The admin confirms a box that says what resumes once the setting is gone and how many guards that touches, and both come from OTHER rows. The app
+-- re-read them and then sent a separate DELETE, so a rule saved between the two was not seen: the box could say no guard is affected and the clear still make
+-- guards overdue.
+--
+-- INPUTS of the box's counts (all of them):
+--   held still and compared here: the module defaults, the override rows, the target site's client, the due-soon window (app_settings).
+--   left out on purpose: live completions (a guard finishing a module or being reopened), guards' site and status, and the clock. They move by themselves all
+--   day, are not refresher rules, and at worst shift a count by the guards who changed at that moment. Also left out: which sites belong to a client-wide
+--   target (an admin's site edit, not a refresher rule; it shifts a count by the guards of the site that moved).
 --
 -- public.clear_training_cadence_override(p_override_id, p_curriculum_id, p_rules) RETURNS text: 'cleared' | 'changed'.
--- p_rules is what the box was computed from: { client_id, modules: [{id, value, unit}], overrides: [{id, module_id, detachment_id, client_id, mode, value, unit}] }.
--- It holds the refresher rules still (site row, training_modules, training_cadence_overrides), compares them with the live rows and deletes the override only
--- when nothing differs. SECURITY INVOKER, service role only.
+-- p_rules is what the box was computed from: { client_id, due_soon_value, modules: [{id, value, unit}],
+--   overrides: [{id, module_id, detachment_id, client_id, mode, value, unit}] }. due_soon_value is the stored text, null when no row; the app parses it.
+-- It holds those inputs still (site row, training_modules, training_cadence_overrides, the window's app_settings row), compares them with the live rows and
+-- deletes the override only when nothing differs. SECURITY INVOKER, service role only.
 --
 -- The app calls the function, so this file goes live before the code that uses it.
 --
@@ -27,10 +34,12 @@ AS $function$
 DECLARE
   v_det    uuid;
   v_client uuid;
+  v_window text;
   v_rows   bigint;
 BEGIN
-  -- Lock order: the site row, then training_modules, then training_cadence_overrides. The site merge function locks the site row first and then writes the
-  -- overrides, and deleting a module cascades from training_modules to the overrides, so this order cannot deadlock with either.
+  -- Lock order: the site row, then training_modules, then training_cadence_overrides, then the window's app_settings row. The site merge function locks the site
+  -- row first and then writes the overrides, and deleting a module cascades from training_modules to the overrides, so this order cannot deadlock with either.
+  -- Saving the window writes app_settings alone.
   SELECT o.detachment_id, o.client_id INTO v_det, v_client
     FROM public.training_cadence_overrides o WHERE o.id = p_override_id AND o.curriculum_id = p_curriculum_id;
   IF NOT FOUND THEN
@@ -42,10 +51,20 @@ BEGIN
 
   LOCK TABLE public.training_modules IN SHARE MODE;
   LOCK TABLE public.training_cadence_overrides IN SHARE ROW EXCLUSIVE MODE;
+  SELECT s.value INTO v_window FROM public.app_settings s WHERE s.key = 'training.refresher_due_soon_days' FOR SHARE;
+  -- No row cannot be row-locked, and the first save inserts it: hold the table and look again.
+  IF NOT FOUND THEN
+    LOCK TABLE public.app_settings IN SHARE MODE;
+    SELECT s.value INTO v_window FROM public.app_settings s WHERE s.key = 'training.refresher_due_soon_days';
+  END IF;
 
   -- This function must stay VOLATILE: under READ COMMITTED each statement then takes a fresh snapshot, so the comparison below sees whatever was committed
   -- while the locks were awaited.
   IF jsonb_typeof(p_rules -> 'modules') IS DISTINCT FROM 'array' OR jsonb_typeof(p_rules -> 'overrides') IS DISTINCT FROM 'array' THEN
+    RETURN 'changed';
+  END IF;
+  -- A missing key is not "no window saved": only a JSON null says that.
+  IF NOT (p_rules ? 'due_soon_value') OR (p_rules ->> 'due_soon_value') IS DISTINCT FROM v_window THEN
     RETURN 'changed';
   END IF;
   IF v_client IS DISTINCT FROM (p_rules ->> 'client_id')::uuid
@@ -78,7 +97,7 @@ BEGIN
 END;
 $function$;
 COMMENT ON FUNCTION public.clear_training_cadence_override(uuid, uuid, jsonb) IS
-  'Deletes one refresher setting only if the refresher rules its confirm box was computed from are still the stored ones: cleared | changed. Service role only.';
+  'Deletes one refresher setting only if the refresher rules and due-soon window its confirm box was computed from are still the stored ones: cleared | changed. Service role only.';
 REVOKE EXECUTE ON FUNCTION public.clear_training_cadence_override(uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.clear_training_cadence_override(uuid, uuid, jsonb) TO service_role;
 

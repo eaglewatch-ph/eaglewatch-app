@@ -4,16 +4,18 @@
 // refresher setting: it deletes only while the rules the confirm box was computed from are still the stored ones. Arms: its allow and deny rules, each change it
 // must see, and the two-session proof that a rule being saved is waited for and then seen. The CONTROL arm cuts the lock out and shows the bug come back.
 //
-// THE WORLD is a mini-schema. The overrides table, its unique index and its grants are cut verbatim out of their migration; the other tables carry only the
-// columns the function reads. service_role bypasses RLS, as on Supabase, and holds only table grants.
+// THE WORLD is a mini-schema. The overrides table, its unique index and its grants, and the app_settings table, are cut verbatim out of their migrations; the
+// other tables carry only the columns the function reads. service_role bypasses RLS, as on Supabase, and holds only table grants.
 import fs from 'node:fs'
 import { id, assert, slice } from './lib/kit.mjs'
 
 const M = (name) => `supabase/migrations/${name}.sql`
 const MIGRATION = fs.readFileSync(M('20270407104300_clear_training_cadence_override'), 'utf8')
 const TABLE = M('20260624160001_training_cadence_overrides')
+const SETTINGS = M('002_master_lists')
 
 const CL1 = id(1), CL2 = id(2), SITE = id(11), CUR = id(21), OTHER = id(22), M1 = id(31), M2 = id(32), MX = id(33)
+const WINDOW = 'training.refresher_due_soon_days'
 // The site's own setting, the client's track and module settings, and one of another track.
 const O_SITE = id(41), O_CLIENT = id(42), O_MOD = id(43), O_OTHER = id(44), O_NEW = id(45)
 
@@ -22,6 +24,7 @@ const never = (ov, cur, site, client) =>
 
 // what the app sends: the rules as read, here in reverse id order (the comparison must not depend on it)
 const rules = (client) => `jsonb_build_object('client_id', '${client}',
+  'due_soon_value', (SELECT value FROM public.app_settings WHERE key = '${WINDOW}'),
   'modules', (SELECT jsonb_agg(jsonb_build_object('id', id, 'value', refresher_interval_value, 'unit', refresher_interval_unit) ORDER BY id DESC)
                 FROM public.training_modules WHERE curriculum_id = '${CUR}'),
   'overrides', (SELECT jsonb_agg(jsonb_build_object('id', id, 'module_id', module_id, 'detachment_id', detachment_id, 'client_id', client_id,
@@ -39,9 +42,11 @@ CREATE TABLE public.training_modules (id uuid PRIMARY KEY, curriculum_id uuid NO
   refresher_interval_value integer, refresher_interval_unit text);
 ${slice(TABLE, 'create table if not exists public.training_cadence_overrides', 'nulls not distinct;')}
 ALTER TABLE public.training_cadence_overrides ENABLE ROW LEVEL SECURITY;
+${slice(SETTINGS, 'CREATE TABLE IF NOT EXISTS public.app_settings (', ');')}
+ALTER TABLE public.app_settings ENABLE ROW LEVEL SECURITY;
 ${slice(TABLE, 'grant select, insert, update, delete on public.training_cadence_overrides to authenticated;', 'grant all on public.training_cadence_overrides to service_role;')}
 ALTER ROLE service_role BYPASSRLS;
-GRANT ALL ON public.detachments, public.training_modules TO service_role;
+GRANT ALL ON public.detachments, public.training_modules, public.app_settings TO service_role;
 GRANT SELECT, INSERT ON public.race_results TO service_role;
 GRANT SELECT ON public.seen TO service_role;
 `
@@ -56,6 +61,7 @@ ${never(O_CLIENT, CUR, 'NULL', `'${CL1}'`)}
 INSERT INTO public.training_cadence_overrides (id, curriculum_id, module_id, client_id, mode, refresher_interval_value, refresher_interval_unit)
   VALUES ('${O_MOD}', '${CUR}', '${M1}', '${CL1}', 'interval', 3, 'months');
 ${never(O_OTHER, OTHER, `'${SITE}'`, 'NULL')}
+INSERT INTO public.app_settings (key, value) VALUES ('${WINDOW}', '14');
 INSERT INTO public.seen VALUES ('rules', ${rules(CL1)});
 `
 
@@ -96,6 +102,15 @@ const saveClientRule = `UPDATE public.training_cadence_overrides SET mode = 'int
 const ruleRace = {
   s1: `BEGIN;\n${saveClientRule}\n${wait}\nCOMMIT;`,
   s2: `${gate}\nSET ROLE service_role;\n${record('s2', call())}`,
+}
+// no window saved: the box was computed from no row
+const noWindow = `DELETE FROM public.app_settings WHERE key = '${WINDOW}';`
+const sentNoWindow = `${noWindow}
+UPDATE public.seen SET j = jsonb_set(j, '{due_soon_value}', 'null') WHERE name = 'rules';`
+// another admin is saving the window for the first time while the clear arrives: there is no row to lock yet
+const firstWindowRace = {
+  s1: `BEGIN;\nINSERT INTO public.app_settings (key, value) VALUES ('${WINDOW}', '30');\n${wait}\nCOMMIT;`,
+  s2: ruleRace.s2,
 }
 const result = (s) => `(SELECT outcome FROM public.race_results WHERE session = '${s}')`
 
@@ -148,12 +163,22 @@ export default {
       expect: 'pass',
     },
     { name: 'CHANGED: the site moved to another client', setup: `UPDATE public.detachments SET client_id = '${CL2}' WHERE id = '${SITE}';`, check: refused('moved'), expect: 'pass' },
+    { name: 'CHANGED: the due-soon window', setup: `UPDATE public.app_settings SET value = '30' WHERE key = '${WINDOW}';`, check: refused('window'), expect: 'pass' },
+    {
+      name: 'ALLOW: no due-soon window saved, then or now, clears',
+      setup: sentNoWindow,
+      check: `${answers(call(), 'cleared', 'no window')}
+        ${assert(`NOT ${there(O_SITE)} AND ${rows} = 3`, 'no window: not exactly the one row')}`,
+      expect: 'pass',
+    },
     { name: 'CHANGED: the row is already gone', setup: `DELETE FROM public.training_cadence_overrides WHERE id = '${O_SITE}';`, check: refused('gone', 3), expect: 'pass' },
     {
       name: 'CHANGED: rules that are missing or not lists never clear',
       check: `${answers(call(O_SITE, 'NULL'), 'changed', 'null rules')}
         ${answers(call(O_SITE, `${SENT} - 'modules'`), 'changed', 'no modules')}
         ${answers(call(O_SITE, `jsonb_set(${SENT}, '{overrides}', '{}')`), 'changed', 'overrides not a list')}
+        ${noWindow}
+        ${answers(call(O_SITE, `${SENT} - 'due_soon_value'`), 'changed', 'no window key, no window row')}
         ${assert(`${rows} = 4`, 'malformed: a row was deleted')}`,
       expect: 'pass',
     },
@@ -165,6 +190,15 @@ export default {
       check: `${assert(`${result('wait')} = 'blocked'`, 'rule race: the clear did not wait')}
         ${assert(`${result('s2')} = 'changed'`, 'rule race: s2 did not answer changed')}
         ${assert(`${there(O_SITE)}`, 'rule race: the setting was deleted')}`,
+      expect: 'pass',
+    },
+    {
+      name: 'RACE the first due-soon window being saved: the clear waits for it, then answers changed and the setting stays',
+      setup: sentNoWindow,
+      race: firstWindowRace,
+      check: `${assert(`${result('wait')} = 'blocked'`, 'window race: the clear did not wait')}
+        ${assert(`${result('s2')} = 'changed'`, 'window race: s2 did not answer changed')}
+        ${assert(`${there(O_SITE)}`, 'window race: the setting was deleted')}`,
       expect: 'pass',
     },
     {

@@ -758,7 +758,7 @@ async function writeCadenceRow(admin: any, row: CadenceRow): Promise<{ ok: true 
 }
 
 /** What clearing one target's override (track-level when moduleId is null) would change right now, with the row it
- *  would remove, and the refresher rules that was computed from (server only: never returned to the browser).
+ *  would remove, and the rules and due-soon window that was computed from (server only: never returned to the browser).
  *  null: that row is gone. THROWS when a read does not load. */
 async function readCadenceClear(
   admin: any,
@@ -767,23 +767,24 @@ async function readCadenceClear(
   const { loadCadenceClearCohort } = await import('@/lib/training/recert-admin')
   const { summarizeCadenceClear } = await import('@/lib/training/cadence-preview')
   const { buildCadenceContext } = await import('@/lib/training/cadence-context')
-  const { getRefresherDueSoonDaysStrict } = await import('@/lib/training/settings')
+  const { readRefresherDueSoonValueStrict, parseDueSoonDays } = await import('@/lib/training/settings')
   const { curriculumId, moduleId, detachmentId, clientId } = key
-  const [cohort, dueSoonDays] = await Promise.all([
+  const [cohort, dueSoonValue] = await Promise.all([
     loadCadenceClearCohort(admin, { curriculumId, detachmentId, clientId }),
-    getRefresherDueSoonDaysStrict(admin),
+    readRefresherDueSoonValueStrict(admin),
   ])
   const row = cohort.overrides.find((o) => o.module_id === moduleId
     && (detachmentId ? o.detachment_id === detachmentId : o.client_id === clientId))
   if (!row) return null
   const impact = summarizeCadenceClear({
-    ...cohort, curriculumId, moduleId, detachmentId, buildContext: buildCadenceContext, now: Date.now(), dueSoonDays,
+    ...cohort, curriculumId, moduleId, detachmentId, buildContext: buildCadenceContext, now: Date.now(), dueSoonDays: parseDueSoonDays(dueSoonValue),
   })
   return {
     expected: { id: row.id, mode: row.mode, value: row.refresher_interval_value, unit: row.refresher_interval_unit, impact },
     // The shape clear_training_cadence_override compares with the live rows.
     rules: {
       client_id: cohort.clientId,
+      due_soon_value: dueSoonValue,
       modules: cohort.modules,
       overrides: cohort.overrides.map((o) => ({ id: o.id, module_id: o.module_id, detachment_id: o.detachment_id, client_id: o.client_id,
         mode: o.mode, value: o.refresher_interval_value, unit: o.refresher_interval_unit })),
@@ -829,7 +830,7 @@ async function deleteCadenceRow(
     console.error('[training] clear cadence re-read failed', { curriculumId: logId(key.curriculumId) }, e)
     return { ok: false, error: 'The setting could not be checked again. Nothing was cleared. Try again.' }
   }
-  // The locks cover the refresher rules only: a guard finishing a module or changing site at that moment can still shift a count.
+  // The locks cover the refresher rules and the due-soon window: a guard finishing a module or changing site at that moment can still shift a count.
   const { data, error } = await admin.rpc('clear_training_cadence_override', {
     p_override_id: expected.id, p_curriculum_id: key.curriculumId, p_rules: rules,
   })

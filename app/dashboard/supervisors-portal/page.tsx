@@ -4,6 +4,7 @@ import { requireSupervisorOrAdminPage } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
 import { resolveRosterScope } from '@/lib/supervisors-portal/scope'
 import { getTodoRows } from '@/lib/supervisors-portal/home-cards'
+import { resolveAuditSites } from '@/lib/dashboard/role-home/fetchers/audits'
 import TodoList from '@/components/supervisors-portal/TodoList'
 import { Skeleton } from '@/components/ui/skeleton'
 import { RoleHomeHeader } from '@/components/dashboard/role-home/RoleHomeHeader'
@@ -65,6 +66,29 @@ export default async function SupervisorsPortalHome({
   )
 
   if (scopeIds.length === 0) {
+    // Sites covered for someone else (issue #710) take manhour audits only, so no covered id goes to any other reader.
+    // A failed read keeps this view, where the to-do row says it could not check.
+    if (!access.isAdmin && access.employeeId) {
+      const auditSites = await resolveAuditSites({ access, params }).catch((error) => {
+        console.error('[portal-home] audit sites read failed', { error })
+        return null
+      })
+      if (auditSites === null || auditSites.length > 0) {
+        return (
+          <div className="mx-auto w-full max-w-2xl p-4 sm:p-6 space-y-4">
+            <h1 className="text-lg font-bold text-foreground">Dashboard</h1>
+            {reasonsToFile}
+            <p className="text-sm text-muted-foreground">These are sites you are covering, so only manhour audits show here for them.</p>
+            <section className="space-y-2">
+              <h2 className="text-sm font-semibold text-foreground">To do</h2>
+              <Suspense fallback={<Skeleton className="h-24 w-full" />}>
+                <TodoSection scopeIds={[]} options={{ access, headerScope: params, only: ['audits'] }} />
+              </Suspense>
+            </section>
+          </div>
+        )
+      }
+    }
     return (
       <div className="mx-auto w-full max-w-2xl p-4 sm:p-6 space-y-4">
         <h1 className="text-lg font-bold text-gray-900">Dashboard</h1>

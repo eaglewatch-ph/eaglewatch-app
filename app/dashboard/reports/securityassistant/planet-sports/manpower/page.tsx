@@ -221,7 +221,7 @@ export default async function PlanetSportsManpowerPage() {
   const saList = groupForManpower(branches, groupSnapshot, saNameById, 'No SA Assigned')
 
   // Numbers only for guards of the clients this caller may edit (#2448); the admin tier gets all.
-  const { options: guardOptions, pickerPhonesFailed } = await loadGuardOptions(supabase)
+  const { options: guardOptions, pickerPhonesFailed, rosterFailed } = await loadGuardOptions(supabase)
 
 
   const totalBranches = branches.length
@@ -285,10 +285,10 @@ export default async function PlanetSportsManpowerPage() {
           <div className="flex flex-wrap items-center justify-end gap-2">
             {/* Group change history (admins with master-lists view only; a Sheet, so the read-only fieldset never reaches it). */}
             {access.isAdmin && clientId && canViewSection(adminAccess, 'master-lists') ? <GroupHistoryButton clientId={clientId} /> : null}
-            {/* Same gate as Master Lists > Stores: a view-only admin would land on
-                a form with every field disabled. */}
-            {canEditMasterLists && (
-              <Link href="/dashboard/admin/master-lists/stores/new"
+            {/* A branch is a detachment, so this opens Add Detachment with the client preselected. That page is guarded by
+                the CLIENTS section; adminAccess is null for an SA, who cannot open it. */}
+            {canEditSection(adminAccess, 'clients') && clientId && (
+              <Link href={`/dashboard/admin/clients/detachments/new?client_id=${clientId}`}
                 className={`inline-flex items-center bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-4 py-2 rounded-lg transition-colors ${TAP_ALWAYS}`}>
                 + Add Branch
               </Link>
@@ -299,6 +299,11 @@ export default async function PlanetSportsManpowerPage() {
         <UnlinkedSlotsBanner count={unlinkedInScope} />
 
         {loadedSnapshot === null && <GroupsUnavailableNotice />}
+        {rosterFailed && (
+          <p role="status" className="rounded-xl border border-warning-border bg-warning-surface px-4 py-3 text-sm font-semibold text-warning-fg-strong">
+            Some data could not be loaded right now and is shown empty or incomplete: guard list (the guard search may miss people). Reload the page to retry.
+          </p>
+        )}
         {pickerPhonesFailed && (
           <p role="status" className="rounded-xl border border-warning-border bg-warning-surface px-4 py-3 text-sm font-semibold text-warning-fg-strong">
             Phone matching is unavailable right now: pick guards by name. Reload the page to retry.

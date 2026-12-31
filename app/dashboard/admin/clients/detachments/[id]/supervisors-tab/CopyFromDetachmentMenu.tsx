@@ -1,54 +1,80 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useState } from 'react'
 import DetachmentPicker from '@/components/pickers/DetachmentPicker'
 import type { DetachmentSearchResult } from '@/lib/detachment-search'
-import { copyFromDetachment, type CopyPreviewRow } from './actions'
+import type { ComputedSupervisorRow } from '@/lib/allowance/compute'
+import { actionFailureText, loadFailedText } from '@/lib/ui/failure-text'
+import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
+import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import { useSafeRefresh } from '@/lib/ui/safe-refresh'
+import { loadCopySource } from './load-actions'
+import { saveSupervisorAmounts, type AmountRow } from './mutations'
+import { useRecordWrite } from '@/lib/ui/use-record-write'
 import { cn } from '@/lib/utils'
 import { TAP_MD, TAP_ICON_MD } from '@/lib/ui/tap-target'
 
 interface Props {
   targetDetachmentId: string
+  /** The people on this detachment, with the amounts on screen. */
+  rows: ComputedSupervisorRow[]
   onClose: () => void
-  onSuccess: () => void
 }
 
 type Step = 'pick' | 'confirm' | 'done'
 
-export default function CopyFromDetachmentMenu({ targetDetachmentId, onClose, onSuccess }: Props) {
+export default function CopyFromDetachmentMenu({ targetDetachmentId, rows, onClose }: Props) {
   const [step, setStep] = useState<Step>('pick')
   const [selected, setSelected] = useState<DetachmentSearchResult | null>(null)
-  const [resultMsg, setResultMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
-  const [previewRows, setPreviewRows] = useState<CopyPreviewRow[]>([])
-  const [, startTransition] = useTransition()
+  const [previewRows, setPreviewRows] = useState<(AmountRow & { name: string })[]>([])
+  const [loading, setLoading] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [copied, setCopied] = useState<string | null>(null)
+  const { write, pending, error, setError } = useRecordWrite()
+  const safeRefresh = useSafeRefresh()
+  const shownError = loadError ?? error
 
   function handlePick(det: DetachmentSearchResult | null) {
     setSelected(det)
-    setResultMsg(null)
+    setLoadError(null)
+    setError(null)
+  }
+
+  async function handleNext() {
+    if (!selected) return
+    if (selected.id === targetDetachmentId) { setLoadError('Source and target detachment must be different.'); return }
+    setLoadError(null)
+    setLoading(true)
+    try {
+      const source = await loadCopySource(targetDetachmentId, selected.id)
+      if (source.length === 0) { setLoadError('No matching supervisor roles between the two detachments.'); return }
+      const here = new Map(rows.map((r) => [r.employee_id, r]))
+      // What the preview showed is what the save compares against.
+      setPreviewRows(source.map((r) => ({
+        ...r,
+        name: here.get(r.employee_id)?.full_name ?? '—',
+        expected_client_subsidized: here.get(r.employee_id)?.client_subsidized ?? null,
+        expected_agency_subsidized: here.get(r.employee_id)?.agency_subsidized ?? null,
+      })))
+      setStep('confirm')
+    } catch (e) {
+      addBreadcrumbLazy('action.rejected', 'detachment-supervisors:copy-source')
+      setLoadError(actionFailureText(e, loadFailedText('the amounts to copy')))
+      if (!isSignedOutRejection(e)) void safeRefresh()
+    } finally {
+      setLoading(false)
+    }
   }
 
   function handleConfirm() {
-    if (!selected) return
-    setResultMsg(null)
-    startTransition(async () => {
-      const result = await copyFromDetachment({
-        target_detachment_id: targetDetachmentId,
-        source_detachment_id: selected.id,
-      })
-      if ('error' in result) {
-        setResultMsg({ kind: 'error', text: result.error })
-      } else {
-        setPreviewRows(result.preview)
-        setResultMsg({
-          kind: 'ok',
-          text: `Copied allowance values for ${result.updated} supervisor${result.updated !== 1 ? 's' : ''} from "${selected.name}".`,
-        })
-        setStep('done')
-        setTimeout(() => {
-          onSuccess()
-          onClose()
-        }, 2000)
-      }
+    const amounts = previewRows.map((r) => ({
+      employee_id: r.employee_id, client_subsidized: r.client_subsidized, agency_subsidized: r.agency_subsidized,
+      expected_client_subsidized: r.expected_client_subsidized, expected_agency_subsidized: r.expected_agency_subsidized,
+    }))
+    write(() => saveSupervisorAmounts(targetDetachmentId, amounts), () => {
+      setCopied(`Copied allowance values for ${amounts.length} supervisor${amounts.length !== 1 ? 's' : ''} from "${selected!.name}".`)
+      setStep('done')
+      setTimeout(onClose, 2000)
     })
   }
 
@@ -84,11 +110,7 @@ export default function CopyFromDetachmentMenu({ targetDetachmentId, onClose, on
                 onChange={handlePick}
                 recentKey="assignment"
               />
-              {resultMsg && (
-                <p className={`text-sm font-medium ${resultMsg.kind === 'ok' ? 'text-green-700' : 'text-red-700'}`}>
-                  {resultMsg.text}
-                </p>
-              )}
+              {shownError && <p role="alert" className="text-sm font-medium text-danger-fg">{shownError}</p>}
             </>
           )}
 
@@ -100,45 +122,31 @@ export default function CopyFromDetachmentMenu({ targetDetachmentId, onClose, on
               <p className="text-sm text-gray-500">
                 This will overwrite <strong>Client Subsidized</strong> and <strong>Agency Subsidized</strong> for matching supervisors. Count and standard overrides are preserved. The operation is audited.
               </p>
-              {resultMsg && (
-                <p className={`text-sm font-medium ${resultMsg.kind === 'ok' ? 'text-green-700' : 'text-red-700'}`}>
-                  {resultMsg.text}
-                </p>
-              )}
+              <div className="overflow-x-auto border rounded-lg">
+                <table className="min-w-full text-xs">
+                  <thead className="bg-muted text-muted-foreground">
+                    <tr>
+                      <th className="text-left px-3 py-2">Supervisor</th>
+                      <th className="text-right px-3 py-2">Client</th>
+                      <th className="text-right px-3 py-2">Agency</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {previewRows.map((r) => (
+                      <tr key={r.employee_id}>
+                        <td className="px-3 py-1.5">{r.name}</td>
+                        <td className="px-3 py-1.5 text-right">{r.client_subsidized ?? '—'}</td>
+                        <td className="px-3 py-1.5 text-right">{r.agency_subsidized ?? '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {shownError && <p role="alert" className="text-sm font-medium text-danger-fg">{shownError}</p>}
             </>
           )}
 
-          {step === 'done' && (
-            <>
-              {resultMsg && (
-                <p className={`text-sm font-medium ${resultMsg.kind === 'ok' ? 'text-green-700' : 'text-red-700'}`}>
-                  {resultMsg.text}
-                </p>
-              )}
-              {previewRows.length > 0 && (
-                <div className="overflow-x-auto border border-gray-200 rounded-lg">
-                  <table className="min-w-full text-xs">
-                    <thead className="bg-gray-50 text-gray-600">
-                      <tr>
-                        <th className="text-left px-3 py-2">Supervisor</th>
-                        <th className="text-right px-3 py-2">Client</th>
-                        <th className="text-right px-3 py-2">Agency</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-100">
-                      {previewRows.map((r) => (
-                        <tr key={r.target_employee_id}>
-                          <td className="px-3 py-1.5 text-gray-800">{r.target_name}</td>
-                          <td className="px-3 py-1.5 text-right">{r.client ?? <span className="text-gray-400">—</span>}</td>
-                          <td className="px-3 py-1.5 text-right">{r.agency ?? <span className="text-gray-400">—</span>}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </>
-          )}
+          {step === 'done' && <p role="status" className="text-sm font-medium text-success-fg">{copied}</p>}
         </div>
 
         {/* Footer */}
@@ -155,8 +163,8 @@ export default function CopyFromDetachmentMenu({ targetDetachmentId, onClose, on
                 </button>
                 <button
                   type="button"
-                  onClick={() => { if (selected) setStep('confirm') }}
-                  disabled={!selected}
+                  onClick={handleNext}
+                  disabled={!selected || loading}
                   className={cn(TAP_MD, 'px-4 py-2 text-sm font-medium text-blue-700 border border-blue-200 rounded-lg hover:bg-blue-50 disabled:opacity-40')}
                 >
                   Next
@@ -167,7 +175,7 @@ export default function CopyFromDetachmentMenu({ targetDetachmentId, onClose, on
               <>
                 <button
                   type="button"
-                  onClick={() => setStep('pick')}
+                  onClick={() => { setError(null); setStep('pick') }}
                   className={cn(TAP_MD, 'px-4 py-2 text-sm text-gray-600 hover:text-gray-800 border border-gray-200 rounded-lg hover:bg-gray-50')}
                 >
                   Back
@@ -175,6 +183,7 @@ export default function CopyFromDetachmentMenu({ targetDetachmentId, onClose, on
                 <button
                   type="button"
                   onClick={handleConfirm}
+                  disabled={pending}
                   className={cn(TAP_MD, 'px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700')}
                 >
                   Copy values

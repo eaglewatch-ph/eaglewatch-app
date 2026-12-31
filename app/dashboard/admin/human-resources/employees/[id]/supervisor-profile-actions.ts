@@ -14,19 +14,25 @@ import { logAuditEvent, AUDIT_ACTIONS } from '@/lib/audit-log'
 import { isLicenseChanged } from '@/lib/doc201/license-changed'
 import { isDefiniteRefusal } from '@/lib/supabase/idempotency'
 import { writeFailure } from '@/lib/supabase/action-failure'
+import { supervisorResultText } from '@/lib/employees/supervisor-results'
 
 // `licenseBaseline` (key present, value may be null = no licence): the licence expiry now on file. Returned on success
 // AND when a later write failed after the licence was written, so the form can advance its frozen original and a retry
 // compares against what is really stored. Absent when nothing about the licence is known to have changed.
 // `licenseChangedElsewhere`: set with `licenseBaseline` on an untouched-licence save when the on-file value differs from the
 // form's frozen original (an import / renewal moved it after the page opened): the form shows a notice and repaints the field.
-type Result = { ok?: true; error?: string; licenseBaseline?: string | null; licenseChangedElsewhere?: true }
+// `sinceBaseline` / `orderDateBaseline`: that date as now on file, after this save changed it.
+type Result = {
+  ok?: true; error?: string; licenseBaseline?: string | null; licenseChangedElsewhere?: true
+  sinceBaseline?: string | null; orderDateBaseline?: string | null
+}
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 const LICENSE_CHANGED = 'The licence expiry changed since you opened this page. Refresh and try again.'
 const LICENSE_SAVE_FAILED = 'Could not save the License Expiry — try again.'
 const PROFILE_SAVE_FAILED = 'Could not save the supervisor profile — try again.'
 const TRAINING_SAVE_FAILED = 'Could not save the trainings — try again.'
+const PAGE_OUT_OF_DATE = 'This page is out of date. Nothing was saved. Reload the page and try again.'
 
 function dateOrNull(fd: FormData, key: string): string | null {
   const v = (fd.get(key) as string | null)?.trim()
@@ -75,6 +81,11 @@ export async function upsertSupervisorProfile(
   const licenseExpiryDate = dateOrNull(formData, 'license_expiry_date')
   if (!formData.has('license_expiry_date_original')) return { error: LICENSE_CHANGED }
   const licenseOriginal = dateOrNull(formData, 'license_expiry_date_original')
+  // "Supervisor since" and the promotion order date are written only when the form changed them, against the value it was
+  // opened with (`*_original`), so a page left open cannot undo a newer date.
+  if (['start_date', 'promotion_order_date'].some((k) => formData.has(k) && !formData.has(`${k}_original`))) {
+    return { error: PAGE_OUT_OF_DATE }
+  }
   if ((licenseExpiryDate !== null && !ISO_DATE.test(licenseExpiryDate)) || (licenseOriginal !== null && !ISO_DATE.test(licenseOriginal))) {
     return { error: 'Enter the License Expiry as a valid date.' }
   }
@@ -121,6 +132,23 @@ export async function upsertSupervisorProfile(
     }
   }
 
+  const since = dateOrNull(formData, 'start_date')
+  const sinceOriginal = dateOrNull(formData, 'start_date_original')
+  let dateResult: Pick<Result, 'sinceBaseline' | 'orderDateBaseline'> = {}
+  if (since !== sinceOriginal) {
+    const { data, error: sinceError } = await (supabase as any)
+      .rpc('set_supervisor_since', { p_rows: [{ employee_id: employeeId, expected: sinceOriginal, date: since }] })
+    if (sinceError) {
+      console.error('[supervisor-profile] could not save "Supervisor since"', { employeeId, error: sinceError })
+      return { error: PROFILE_SAVE_FAILED, ...licenseResult }
+    }
+    const refused = supervisorResultText('set_supervisor_since', data?.[0]?.result)
+    if (refused) return { error: refused, ...licenseResult }
+    dateResult = { sinceBaseline: since }
+  }
+  const orderDate = dateOrNull(formData, 'promotion_order_date')
+  const orderDateChanged = orderDate !== dateOrNull(formData, 'promotion_order_date_original')
+
   const { data: { user } } = await supabase.auth.getUser()
 
   const payload = {
@@ -128,8 +156,7 @@ export async function upsertSupervisorProfile(
     license_type: textOrNull(formData, 'license_type'),
     screening_start_date: dateOrNull(formData, 'screening_start_date'),
     screening_date: dateOrNull(formData, 'screening_date'),
-    start_date: dateOrNull(formData, 'start_date'),
-    promotion_order_date: dateOrNull(formData, 'promotion_order_date'),
+    ...(orderDateChanged ? { promotion_order_date: orderDate } : {}),
     screening_remarks: textOrNull(formData, 'screening_remarks'),
     updated_at: new Date().toISOString(),
     updated_by: user?.id ?? null,
@@ -138,7 +165,8 @@ export async function upsertSupervisorProfile(
   const { error } = await (supabase as any)
     .from('supervisor_profiles')
     .upsert(payload, { onConflict: 'employee_id' })
-  if (error) return { error: PROFILE_SAVE_FAILED, ...licenseResult }
+  if (error) return { error: PROFILE_SAVE_FAILED, ...licenseResult, ...dateResult }
+  if (orderDateChanged) dateResult = { ...dateResult, orderDateBaseline: orderDate }
 
   // Free-form training list — delete-then-insert per submit. Skips
   // rows with an empty name.
@@ -158,14 +186,14 @@ export async function upsertSupervisorProfile(
     .from('employee_training_entries')
     .delete()
     .eq('employee_id', employeeId)
-  if (delErr) return { error: TRAINING_SAVE_FAILED, ...licenseResult }
+  if (delErr) return { error: TRAINING_SAVE_FAILED, ...licenseResult, ...dateResult }
   if (trainingRows.length > 0) {
     const { error: trnErr } = await (supabase as any)
       .from('employee_training_entries')
       .insert(trainingRows)
-    if (trnErr) return { error: TRAINING_SAVE_FAILED, ...licenseResult }
+    if (trnErr) return { error: TRAINING_SAVE_FAILED, ...licenseResult, ...dateResult }
   }
 
   revalidatePath(`/dashboard/admin/human-resources/employees/${employeeId}`)
-  return { ok: true, ...licenseResult }
+  return { ok: true, ...licenseResult, ...dateResult }
 }

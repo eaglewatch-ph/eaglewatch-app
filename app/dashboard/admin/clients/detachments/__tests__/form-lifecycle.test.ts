@@ -69,8 +69,6 @@ const newFd = (o: Record<string, string>) => {
   for (const [k, v] of Object.entries(SETUP)) f.set(k, v)
   return f
 }
-// The supervisor path only runs when the Supervisors tab posted its roster marker (#3487).
-const withRoster = (f: FormData) => { f.set('supervisors_loaded', '1'); return f }
 const row = (over: Record<string, unknown> = {}) => ({
   name: 'Alpha', client_id: null, status: 'operational', start_date: null, end_date: null,
   contact_number: null, dmc_signatory_phone: null, geocode_source: 'manual', ...over,
@@ -267,21 +265,6 @@ describe('updateDetachment lifecycle (P5)', () => {
         initial_status: 'terminated', initial_start_date: '', initial_end_date: '2026-10-01' }))
       expect(b.error).toMatch(/^The status and dates were saved, but the other changes were not: /)
       expect(b.lifecycle).toEqual({ status: 'operational', startDate: null, endDate: null })
-    })
-
-    it('supervisor verification failure after a saved lifecycle returns the lifecycle too', async () => {
-      mocks.supRows.mockResolvedValue({ data: null, error: { message: 'x' } })
-      const r = await updateDetachment(ID, {}, withRoster(first()))
-      expect(r.error).toMatch(/could not be verified/)
-      expect(r.lifecycle).toEqual(committed)
-    })
-
-    it('supervisor sync failure after a saved lifecycle returns the lifecycle too', async () => {
-      mocks.rpc.mockImplementation(async (fn: string) =>
-        fn === 'save_detachment_lifecycle' ? rpcSaved() : { data: null, error: { message: 'sync down' } })
-      const r = await updateDetachment(ID, {}, withRoster(first()))
-      expect(r.error).toMatch(/Could not save supervisor assignments/)
-      expect(r.lifecycle).toEqual(committed)
     })
 
     it('screening failure after a saved lifecycle returns the lifecycle too', async () => {

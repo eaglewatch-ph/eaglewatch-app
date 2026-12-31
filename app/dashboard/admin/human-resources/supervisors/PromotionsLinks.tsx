@@ -1,22 +1,17 @@
 'use client'
-// The Promotions tab's direction links. Client-side so they build on a filter that is still loading.
+// The Promotions and changes tab's kind links. Client-side so they build on a filter that is still loading.
 import ParamLink from '@/components/admin/list/ParamLink'
 import { buttonVariants } from '@/components/ui/button'
-import type { ReclassifyDirectionFilter } from '@/lib/employees/reclassify-pure'
+import { CHANGE_FILTERS, type ChangeFilter } from './changes-list'
 import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
 
-const DIRECTIONS: { value?: ReclassifyDirectionFilter; label: string }[] = [
-  { label: 'All' },
-  { value: 'promote', label: 'Promotions' },
-  { value: 'demote', label: 'Demotions' },
-  { value: 'lateral', label: 'Role changes' },
-]
+const KINDS: { value?: ChangeFilter; label: string }[] = [{ label: 'All' }, ...CHANGE_FILTERS]
 
-export function PromotionsDirectionLinks({ direction }: { direction?: ReclassifyDirectionFilter }) {
+export function PromotionsKindLinks({ kind, noReason }: { kind?: ChangeFilter; noReason: number }) {
   return (
     <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter by kind of change">
-      {DIRECTIONS.map(({ value, label }) => (
+      {KINDS.map(({ value, label }) => (
         <ParamLink
           key={label}
           mutate={(sp) => {
@@ -25,10 +20,11 @@ export function PromotionsDirectionLinks({ direction }: { direction?: Reclassify
             else sp.delete('dir')
             sp.delete('page')
           }}
-          aria-current={direction === value ? 'page' : undefined}
-          className={cn(buttonVariants({ variant: direction === value ? 'default' : 'outline', size: 'sm' }), TAP_MD)}
+          aria-current={kind === value ? 'page' : undefined}
+          className={cn(buttonVariants({ variant: kind === value ? 'default' : 'outline', size: 'sm' }), TAP_MD)}
         >
           {label}
+          {value === 'no_reason' && <span className="tabular-nums">{noReason.toLocaleString('en-PH')}</span>}
         </ParamLink>
       ))}
     </div>

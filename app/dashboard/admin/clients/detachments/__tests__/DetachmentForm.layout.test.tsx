@@ -87,11 +87,30 @@ describe('DetachmentForm — layout', () => {
     ['ddo_email_paused', 'dmc-billing'], ['ddo_auto_email_enabled', 'dmc-billing'], ['ddo_email_day', 'dmc-billing'],
     ['ddo_shift_hours', 'dmc-billing'], ['dmc_signatory_name', 'dmc-billing'], ['reliever_ratio', 'manhours'],
     ['min_years_experience', 'requirements'], ['batch_id', 'dar'], ['shift_cutoff_time', 'dar'],
-    ['supervisor_day_off', 'supervisors'], ['primary_contact', 'basic'], ['client_email_recipients', 'basic'],
+    ['primary_contact', 'basic'], ['client_email_recipients', 'basic'],
     ['name', 'basic'], ['area', 'basic'], ['ojt_days', 'deployment'], ['remarks', 'deployment'],
   ])('%s lives on the %s tab', (name, tab) => {
     const { container } = renderForm({ defaultValues: { id: 'det-1', client_id: 'globe' } })
     expect(panelOf(container, name)).toBe(tab)
+  })
+
+  it('Add Detachment keeps the day-off with the form', () => {
+    const { container } = renderForm()
+    expect(panelOf(container, 'supervisor_day_off')).toBe('supervisors')
+  })
+
+  // Failure caught: the tab's own controls posting with Save Detachment, or Enter in one of them submitting the whole form.
+  it('on a saved detachment the Supervisors tab is outside the form, which posts no day-off', () => {
+    const { form } = renderForm({
+      defaultValues: { id: 'det-1', client_id: 'globe' }, supervisorsTabSlot: <input name="tab_field" defaultValue="x" data-testid="tab-slot" />,
+    })
+    const slot = screen.getByTestId('tab-slot')
+    expect(form.contains(slot)).toBe(false)
+    expect(new FormData(form).get('supervisor_day_off')).toBeNull()
+    expect(form.querySelector('input[name="supervisor_day_off"]')).toBeNull()
+    expect(slot.closest('[data-tab-panel]')).toHaveClass('hidden')
+    fireEvent.click(screen.getByRole('tab', { name: /Supervisors/ }))
+    expect(slot.closest('[data-tab-panel]')).not.toHaveClass('hidden')
   })
 
   it('every form-kind remediation field lives on the tab REMEDIATION_FIELD_TAB names (the jump list opens it)', () => {
@@ -122,7 +141,7 @@ describe('DetachmentForm — layout', () => {
     expect(fd.get('shift_cutoff_time')).toBe('06:00')
     expect(fd.get('batch_id')).toBe('b1')
     expect(fd.get('primary_contact')).toBe('Front desk')
-    expect(fd.getAll('supervisor_day_off')).toEqual(['monday'])
+    expect(fd.getAll('supervisor_day_off')).toEqual([]) // saved on its own, on the Supervisors tab
     expect(fd.get('ddo_email_paused')).toBe('pause')
     // The grouping fields moved to the Sub-detachments tab: a missing parent would read as "unlink" on save.
     expect(fd.get('parent_detachment_id')).toBe('main-1')
@@ -146,13 +165,6 @@ describe('DetachmentForm — layout', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Deployment' }))
     fireEvent.click(screen.getByRole('button', { name: 'Add recipients' }))
     expect(screen.getByRole('tab', { name: 'Basic Info' })).toHaveAttribute('aria-selected', 'true')
-  })
-
-  it('a warning about a departed supervisor offers no email-field button', () => {
-    const warning = "Synthetic Gone is marked permanently out, so they were not put back on this store's Supervisors list. Reload the page to see the current list."
-    renderForm({ defaultValues: { id: 'det-1' }, initialWarning: warning })
-    expect(screen.getByText(warning)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Add recipients' })).toBeNull()
   })
 
   it('supervisor day-off ticks are 44 px pills (phone tap targets)', () => {

@@ -61,13 +61,15 @@ async function loadAll(detachmentId: string, asOf: string) {
 
 export async function computeAllowanceForDetachment(input: ComputeForDetachmentInput): Promise<{
   rows: ComputedSupervisorRow[]; headcount: DetachmentHeadcount; tiers: TierRow[]; headcountScope: HeadcountScope
+  /** The allowance rows as stored, by allowanceKey: also there for someone `rows` has no line for. */
+  storedByKey: LoadedPoolScope['storedByKey']
 }> {
   const { detachmentId } = input
   const asOf = input.asOfDate ?? getRequestTodayPHT()
   const [loaded, tiers, supportRates] = await loadAll(detachmentId, asOf)
   // `tiers` is returned as well as used: the Supervisors tab renders the active tier version next to the rows.
   return {
-    rows: buildRows(loaded, detachmentId, tiers, supportRates), tiers,
+    rows: buildRows(loaded, detachmentId, tiers, supportRates), tiers, storedByKey: loaded.storedByKey,
     headcount: loaded.scope.ownHeadcount(detachmentId), headcountScope: loaded.scope.headcountScope(detachmentId),
   }
 }

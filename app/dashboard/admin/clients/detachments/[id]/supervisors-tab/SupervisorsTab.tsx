@@ -11,7 +11,7 @@
 //
 // Now it is a client panel that asks for its data the first time its tab is
 // actually shown. `renderKey` changes on every server render of the page, which
-// is what makes a change elsewhere (upsertAllowance and friends all call
+// is what makes a change elsewhere (the tab's writes call
 // revalidatePath) refresh this panel the way a server component would have:
 // visible → refetch now, hidden → refetch on next open.
 'use client'
@@ -20,9 +20,9 @@ import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useTabActive } from '@/components/master-lists/TabActive'
-import SupervisorsTable from './SupervisorsTable'
-import AllowanceTable from './AllowanceTable'
-import AllowanceAuditPanel from './AllowanceAuditPanel'
+import PeopleTable from './PeopleTable'
+import ChangesList from './ChangesList'
+import DayOffCard from './DayOffCard'
 import { loadSupervisorsTab } from './load-actions'
 import type { SupervisorsTabData } from './data'
 import { cn } from '@/lib/utils'
@@ -35,9 +35,11 @@ interface Props {
   detachmentId: string
   /** Regenerated on every server render of the page — see the note above. */
   renderKey: string
+  /** Edit right on Clients. */
+  canEdit: boolean
 }
 
-export default function SupervisorsTab({ detachmentId, renderKey }: Props) {
+export default function SupervisorsTab({ detachmentId, renderKey, canEdit }: Props) {
   const active = useTabActive()
   const [data, setData] = useState<SupervisorsTabData | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -122,22 +124,11 @@ export default function SupervisorsTab({ detachmentId, renderKey }: Props) {
           )}
         </p>
       )}
-      <SupervisorsTable
-        detachmentId={detachmentId}
-        options={data.supervisors}
-        defaultAssigned={data.assignedSupervisors}
-        postedUnassigned={data.postedUnassigned}
-        today={data.today}
-      />
-      <AllowanceTable
-        rows={data.rows}
-        headcount={data.headcount}
-        headcountScope={data.headcountScope}
-        tiers={data.tiers}
-        detachmentId={detachmentId}
-        headChips={data.headChips}
-      />
-      <AllowanceAuditPanel entries={data.audit} />
+      <PeopleTable detachmentId={detachmentId} data={data} canEdit={canEdit} />
+      <div className="grid gap-4 md:grid-cols-2">
+        <DayOffCard detachmentId={detachmentId} dayOff={data.dayOff} canEdit={canEdit} />
+        <ChangesList changes={data.changes} audit={data.audit} />
+      </div>
     </div>
   )
 }

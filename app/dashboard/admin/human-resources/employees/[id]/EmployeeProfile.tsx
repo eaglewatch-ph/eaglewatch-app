@@ -1003,6 +1003,7 @@ function EmploymentTab({
   emp,
   episodes,
   reclassifications = [],
+  reclassificationsFailed = false,
   priorEmployment = [],
   serviceAwards = [],
   canEditHr = false,
@@ -1012,6 +1013,10 @@ function EmploymentTab({
   /** null = the read failed (the section says so); [] = none on file. */
   episodes: EpisodeWithContext[] | null
   reclassifications?: ReclassificationEntry[]
+  /** The role changes read failed: the history card says so. */
+  reclassificationsFailed?: boolean
+  /** Server-rendered position history for the supervisor tab; null without the right to view it. */
+  positionHistory?: React.ReactNode
   /** null = the read failed (the card says so); [] = none on file. */
   priorEmployment?: PriorEmploymentRow[] | null
   serviceAwards?: ServiceAwardRow[]
@@ -1055,6 +1060,8 @@ function EmploymentTab({
             </SectionCard>
           </div>
         )}
+
+        {reclassificationsFailed && <LoadFailedAlert what="the reclassification history" />}
 
         {reclassifications.length > 0 && (
           <SectionCard title="Reclassification History">
@@ -1471,6 +1478,8 @@ export default function EmployeeProfile({
   disciplineCases12moFailed = false,
   episodes = [],
   reclassifications = [],
+  reclassificationsFailed = false,
+  positionHistory,
   priorEmployment = [],
   serviceAwards = [],
   canEditHr = false,
@@ -1619,6 +1628,10 @@ export default function EmployeeProfile({
   episodes?: EpisodeWithContext[] | null
   /** Promote/demote events from `employee_classification_changes`, newest first. */
   reclassifications?: ReclassificationEntry[]
+  /** The role changes read failed: the history card says so. */
+  reclassificationsFailed?: boolean
+  /** Server-rendered position history for the supervisor tab; null without the right to view it. */
+  positionHistory?: React.ReactNode
   /** Prior (outside-EW) employment rows for the Employment-tab card. Guard-only;
    *  empty for non-guards. */
   priorEmployment?: PriorEmploymentRow[] | null
@@ -1939,6 +1952,7 @@ export default function EmployeeProfile({
           emp={emp}
           episodes={episodes}
           reclassifications={reclassifications}
+          reclassificationsFailed={reclassificationsFailed}
           priorEmployment={priorEmployment}
           serviceAwards={serviceAwards}
           canEditHr={canEditHr}
@@ -1973,6 +1987,7 @@ export default function EmployeeProfile({
             canEdit={canEditHr}
             today={today}
           />
+          {positionHistory}
         </div>
       )}
       {activeTab === 'Training' && (

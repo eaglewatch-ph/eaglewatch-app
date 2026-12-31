@@ -405,13 +405,14 @@ export const manhourDriftDigest = defineHeartbeatCron({
   defaultStaleHours: 192,
 })
 
-/** DAR not-filed morning digest (Vercel cron, daily 10:30 PHT). Reports yesterday's missed DARs. */
+/** Supervisors' morning summary (Vercel cron, daily 06:30 PHT, retried 08:30 PHT). */
 export const supervisorDailySummary = defineHeartbeatCron({
   key: 'supervisor-daily-summary',
   label: 'Supervisor daily summary',
-  schedule: '30 22 * * *',
+  schedule: '30 0,22 * * *',
 })
 
+/** DAR not-filed morning digest (Vercel cron, daily 10:30 PHT). Reports yesterday's missed DARs. */
 export const darNotFiledDigest = defineHeartbeatCron({
   key: 'dar-not-filed-digest',
   label: 'DAR not-filed digest',

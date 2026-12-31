@@ -40,8 +40,8 @@ describe('DarRolloutSection "Not started"', () => {
   // Catches: a site that files every day but has no deadline (so the last-filed RPC leaves it out) reading "Not started".
   it('does not call a filing site "Not started" when the RPC has no row for it', async () => {
     const tables: Record<string, object[]> = {
-      detachments: [{ id: 's1', name: 'Site A', dar_enabled_at: null }],
-      dar_entries: [{ work_date: '2026-01-14' }],
+      // The earliest filing arrives embedded in the site's own row.
+      detachments: [{ id: 's1', name: 'Site A', dar_enabled_at: null, dar_entries: [{ work_date: '2026-01-14' }] }],
       detachment_supervisors: [],
     }
     getAdminAccess.mockResolvedValue({ userId: 'u1' })

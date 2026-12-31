@@ -411,3 +411,4 @@ full record.
 - 2026-12-31 · #742 · Sound-off: a day guard who stayed the night fills a post still empty (#683) · risk low · rounds 2 · arbiter 0 · awaiting-owner-merge · Codex 7d: 705 runs (279 high)
 - 2026-12-31 · #737 · Supervisors guide: new pictures and printed guides for today's pages (#666) · risk high · rounds 3 · arbiter 3 · merged · Codex 7d: 705 runs (279 high)
 - 2026-12-31 · #726 · Edit store refuses a save that would undo another person's change (#714) · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 1) · merged — prod smoke pending · Codex 7d: 707 runs (279 high)
+- 2026-12-31 · #725 · Staff history, import and slot tables: read rules name the admin tier · risk high · rounds 3 · arbiter 3 · merged · Codex 7d: 709 runs (281 high)

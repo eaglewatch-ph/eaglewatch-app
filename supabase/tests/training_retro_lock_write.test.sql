@@ -41,6 +41,18 @@ select throws_ok($$ select public.training_write_retro_lock('hard', 10, 5, '3290
 select throws_ok($$ select public.training_write_retro_lock('hard', 10, null, null) $$, '22023', null, 'neither write is refused');
 select throws_ok($$ select public.training_write_retro_lock('hard', 10, 366, null) $$, '22023', null, 'a period over 365 days is refused');
 
+-- a stale page or a forged id: reported as written, it left an audit row for a change that never happened
+select throws_ok($$ select public.training_write_retro_lock('hard', 10, null, '32900000-0000-4000-8000-0000000000ff') $$, 'P0002', null, 'a curriculum that does not exist is refused');
+
+-- a missing row cannot be locked, so a first save of the mode could land between the check and the write
+delete from public.app_settings where key = 'training.retro_enforcement_mode';
+select is(public.training_write_retro_lock('soft', 10, 5, null), true, 'a missing mode row reads as soft');
+select is(
+  (select string_agg(key || '=' || value, ' ' order by key) from public.app_settings
+    where key in ('training.retro_enforcement_mode', 'training.retro_grace_days')),
+  'training.retro_enforcement_mode=soft training.retro_grace_days=5',
+  'both settings rows exist after the call, so there is a row to lock');
+
 reset role;
 -- a session role reaching it would change who is locked out without the action's admin check
 set local role authenticated;

@@ -157,6 +157,20 @@ describe('EditShiftTimesModal — the guard order and Clear', () => {
     await waitFor(() => expect(saveDutyShift).toHaveBeenCalledWith('det-1', 'ns', '19:00', '05:00', { revalidate: false }))
   })
 
+  // FAILS IF Enter on Clear or Cancel saves the typed hours instead of doing what the button says.
+  it('Enter saves only from a time input', async () => {
+    saveDutyShift.mockResolvedValue(undefined)
+    night()
+    const end = screen.getByDisplayValue('07:00')
+    fireEvent.change(end, { target: { value: '05:00' } })
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Clear' }), { key: 'Enter' })
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Cancel' }), { key: 'Enter' })
+    expect(saveDutyShift).not.toHaveBeenCalled()
+    fireEvent.keyDown(end, { key: 'Enter' })
+    await waitFor(() => expect(saveDutyShift).toHaveBeenCalledTimes(1))
+    expect(saveDutyShift).toHaveBeenCalledWith('det-1', 'ns', '19:00', '05:00', { revalidate: false })
+  })
+
   // FAILS IF Clear wipes a store's hours on one tap, or sends empty strings the database refuses.
   it('Clear asks first, then saves both times as empty', async () => {
     saveDutyShift.mockResolvedValue(undefined)

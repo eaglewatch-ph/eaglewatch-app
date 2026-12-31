@@ -10,7 +10,8 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/lib/store-groups/actions', () => ({ moveStoreGroupBranch: vi.fn(), setStoreGroupName: vi.fn(), setStoreGroupReliever: vi.fn() }))
 vi.mock('@/components/reports/dmc/DmcNewSoundoffsBanner', () => ({ DmcNewSoundoffsBanner: () => null }))
 vi.mock('@/components/reports/EditShiftTimesModal', () => ({ default: () => null }))
-type Box = { target: { startSoundoff: { id: string } | null; endSoundoff: { id: string } | null }; closesStartId?: string; initialTab?: string; viewer?: { ownEmployeeIds?: string[] }; canFile?: boolean }
+vi.mock('../FileForGuardDialog', () => ({ FileForGuardDialog: ({ onPick }: { onPick: (g: { id: string; name: string }) => void }) => <button type="button" onClick={() => onPick({ id: 'g9', name: 'Guard Picked' })}>pick guard</button> }))
+type Box = { target: { startSoundoff: { id: string } | null; endSoundoff: { id: string } | null }; closesStartId?: string; initialTab?: string; formShift?: string; uirShort?: boolean; viewer?: { ownEmployeeIds?: string[] }; canFile?: boolean }
 const boxes: Box[] = []
 vi.mock('@/components/reports/dmc/GuardBox', () => ({ default: (props: Box) => { boxes.push(props); return null } }))
 
@@ -45,6 +46,25 @@ describe('File End', () => {
     expect(boxes.at(-1)).toMatchObject({ closesStartId: 's2', target: { startSoundoff: { id: 's2' }, endSoundoff: null } })
   })
 
+  // FAILS IF an End created from a guard's line is stamped from the date, so it can close the guard's other (later) Start.
+  it('a guard line opened on an open duty names its Start too', () => {
+    render(<SoundoffBoard {...props({ saSections: sections(noEnd()) })} />)
+    fireEvent.click(screen.getAllByTitle('Click to review sound-off')[1])
+    expect(boxes.at(-1)).toMatchObject({ closesStartId: 's1', target: { startSoundoff: { id: 's1' }, endSoundoff: null } })
+  })
+
+  // FAILS IF "File for a guard" on a night cell opens a day-shift form, so a night duty is filed as a day one.
+  it.each([
+    ['the night cell', 'nsShift', 'NS'],
+    ['the last night cell', 'lastNight', 'NS'],
+    ['the day cell', 'dsShift', 'DS'],
+  ] as const)('File for a guard from %s: the form starts on its shift', (_case, key, expected) => {
+    render(<SoundoffBoard {...props({ saSections: sections(store('a', { [key]: shift('no_start', { needsAction: true }) })) })} />)
+    fireEvent.click(screen.getByRole('button', { name: 'File for a guard' }))
+    fireEvent.click(screen.getByRole('button', { name: 'pick guard' }))
+    expect(boxes.at(-1)).toMatchObject({ formShift: expected, target: { guardId: 'g9' } })
+  })
+
   // FAILS IF the board offers what the server refuses: filing on the viewer's own record.
   it('is not offered on the viewer\'s own duty, and the card is told who is looking', () => {
     render(<SoundoffBoard {...props({ saSections: sections(noEnd()), ownEmployeeIds: ['g1'] })} />)
@@ -56,6 +76,18 @@ describe('File End', () => {
 
 describe('who sees what', () => {
   const data = { saSections: sections(noEnd()), extras: extras({ uirMarks: { s1: mark() } }) }
+
+  // FAILS IF the "No UIR" chip opens a tab that does not know the board already calls the day short, or a duty still running is called short.
+  it('hands the box the verdict its chip shows', () => {
+    const view = render(<SoundoffBoard {...props(data)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'No UIR, Guard Alpha: open incident report history' }))
+    expect(boxes.at(-1)).toMatchObject({ uirShort: true })
+    view.unmount()
+    const running = store('a', { dsShift: shift('on_duty', { running: true, duties: [duty()] }), dsStartList: [snap('s1', 'start', '2026-12-30T06:45:00+08:00')] })
+    render(<SoundoffBoard {...props({ saSections: sections(running), extras: data.extras })} />)
+    fireEvent.click(screen.getByRole('button', { name: /open incident report history/ }))
+    expect(boxes.at(-1)).toMatchObject({ uirShort: false })
+  })
 
   it('an SA edits the hours and opens the report history from the mark', () => {
     render(<SoundoffBoard {...props(data)} />)

@@ -60,7 +60,7 @@ function summary(rows: GuardUirDay[]): string[] {
   return lines
 }
 
-export default function GuardUirTab({ guardId, storeId, date, uir, client, shiftLabel, phone }: {
+export default function GuardUirTab({ guardId, storeId, date, uir, client, shiftLabel, phone, boardShort }: {
   guardId: string
   storeId: string
   /** The duty's UIR date: the month it opens on. */
@@ -69,6 +69,8 @@ export default function GuardUirTab({ guardId, storeId, date, uir, client, shift
   client: 'mcdonalds' | 'planet-sports'
   shiftLabel: string
   phone: string | null
+  /** The board's verdict on `date`: short, its duty over. */
+  boardShort?: boolean
 }) {
   const today = useToday()
   const thisMonth = today.slice(0, 7)
@@ -96,10 +98,12 @@ export default function GuardUirTab({ guardId, storeId, date, uir, client, shift
   }, [guardId, storeId, date, month, key])
 
   const data = current?.data ?? null
-  const dutyDay = data?.days.find((d) => d.date === date)
+  // The board takes a duty as over two hours after its scheduled end; the month read only has the sound-offs and waits longer. On the opened date the board's verdict stands.
+  const monthDays = data?.days.map((d) => (boardShort && uir && d.date === date && d.owed === true && d.count !== null && d.count < uir.needed ? { ...d, short: true } : d)) ?? []
+  const dutyDay = monthDays.find((d) => d.date === date)
   const from = `${month}-01`
   const to = addDaysPHT(addMonthsPHT(from, 1), -1)
-  const grid = data ? calendar(data.days, today) : null
+  const grid = data ? calendar(monthDays, today) : null
 
   return (
     <div className="space-y-3 px-4 py-4 text-sm text-foreground">
@@ -139,7 +143,7 @@ export default function GuardUirTab({ guardId, storeId, date, uir, client, shift
       {current?.error && <LoadFailedAlert what="the UIR month" error={current.error} onRetry={() => setAttempt((n) => n + 1)} />}
       {data && grid && (
         <>
-          {summary(data.days).map((line) => <p key={line} className="text-muted-foreground">{line}</p>)}
+          {summary(monthDays).map((line) => <p key={line} className="text-muted-foreground">{line}</p>)}
           {/* The shared grid writes its day numbers smaller than this box allows. */}
           <div className="[&_span]:text-xs">
             <MissedDaysMonthGrid from={from} to={to} lastCountable={to} days={grid.cells} marks={grid.marks} mode="guard" />

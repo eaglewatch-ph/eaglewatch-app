@@ -221,6 +221,7 @@ export default function SoundoffCellCard({
   closesStartId,
   inBox,
   canFile,
+  formShift,
 }: {
   target: Target
   revalidatePath: string
@@ -244,6 +245,8 @@ export default function SoundoffCellCard({
   inBox?: (state: CardCloseState) => void
   // The Sound-off board's own filing rule (open period, admin edit right): false hides Create. It can only narrow.
   canFile?: boolean
+  // The board shift the box was opened from: what a new filing starts on.
+  formShift?: 'DS' | 'NS'
 }) {
   // Which sides exist: known from the ids / summaries alone, so the tabs and the Pending labels
   // render before (and without) the details.
@@ -373,8 +376,8 @@ export default function SoundoffCellCard({
 
   function openCreateForActiveTab() {
     setHours('')
-    // File End starts on the shift of the Start it closes, so a night duty is not filed as a day one.
-    setShift(closesStartId && resolved.startSoundoff?.shift === 'NS' ? 'NS' : 'DS')
+    // File End starts on the shift of the Start it closes, any other filing on the board shift it was opened from: a night duty is not filed as a day one.
+    setShift(closesStartId && resolved.startSoundoff ? (resolved.startSoundoff.shift === 'NS' ? 'NS' : 'DS') : formShift ?? 'DS')
     // 'no_soundoff_submitted' is the natural reason for an SA backfill — the
     // guard didn't file, so the SA records the duty manually.
     setReasonCode('no_soundoff_submitted')

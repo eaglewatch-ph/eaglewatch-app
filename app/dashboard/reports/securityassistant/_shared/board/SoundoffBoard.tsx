@@ -224,6 +224,9 @@ export default function SoundoffBoard(props: SoundoffBoardProps) {
     const range = shiftKey === 'DS' ? store.dsTimeRange : shiftKey === 'NS' ? store.nsTimeRange : store.nsHrsLabel
     // The card files on this date, and the night before has its own payroll period.
     const workDate = duty?.workDate ?? shiftDate(shiftKey)
+    const mark = duty ? extras.uirMarks[dutyKey(duty)] ?? null : null
+    // The chip's verdict for this guard's day (one of his duty lines carries it): the box's UIR tab must not say otherwise.
+    const uirShort = !!mark && [...uir.values()].some((l) => l.short && l.guardId === guard.id && l.mark.date === mark.date)
     const phone = storeShifts(store).flatMap(({ key }) => assigned(store.id, key)).find((g) => g.guardId === guard.id)?.phone ?? null
     return (
       <ReusedPhotoIdsProvider ids={props.reusedPhotoIds}>
@@ -242,7 +245,8 @@ export default function SoundoffBoard(props: SoundoffBoardProps) {
           storeId={store.id}
           storeName={store.name}
           shiftLabel={`${SHIFT_NAME[shiftKey]}${range && range !== '—' ? ` · ${range}` : ''}`}
-          uir={duty ? extras.uirMarks[dutyKey(duty)] ?? null : null}
+          uir={mark}
+          uirShort={uirShort}
           client={client}
           canSeeUir={ctx.canSeeUir}
           phone={phone}
@@ -250,7 +254,9 @@ export default function SoundoffBoard(props: SoundoffBoardProps) {
           dutySide={side}
           layout={layout}
           revalidatePath={revalidatePath}
-          closesStartId={request.closesStartId}
+          // Any box on an open duty names its Start, so its Create End cannot close another one.
+          closesStartId={request.closesStartId ?? (start && !end ? start.id : undefined)}
+          formShift={shiftKey === 'DS' ? 'DS' : 'NS'}
           // The card must be told who is looking: without it every button shows and the server refuses.
           viewer={{ userId, isAdmin: userIsAdminTier, saDetachmentIds, ownEmployeeIds }}
           canFile={ctx.canFile(store.id, workDate < dateValue ? 'LAST' : 'DS', guard.id)}

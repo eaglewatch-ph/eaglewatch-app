@@ -73,14 +73,14 @@ function dutyOver(view: ShiftView, duty: Duty): boolean {
     || view.findings.some((f) => f.kind === 'no_end_here')
 }
 
-export type UirLines = Map<string, UirLine & { mark: UirMark }>
+export type UirLines = Map<string, UirLine & { mark: UirMark; guardId: string }>
 
 /**
  * The mark of each duty line that carries one, by `dutyKey`. Reports count per guard and date, so a guard with two duties of
  * one date is marked once: on the duty still open, else on his first. He is "over" only when all of them are.
  */
 export function uirLines(entries: BoardStoreEntry[], marks: Record<string, UirMark>): UirLines {
-  const byGuardDay = new Map<string, { key: string; over: boolean; mark: UirMark }[]>()
+  const byGuardDay = new Map<string, { key: string; guardId: string; over: boolean; mark: UirMark }[]>()
   for (const { store } of entries) {
     for (const { view } of storeShifts(store)) {
       for (const duty of view.duties) {
@@ -89,7 +89,7 @@ export function uirLines(entries: BoardStoreEntry[], marks: Record<string, UirMa
         if (!mark) continue
         const id = `${duty.guardId}|${mark.date}`
         const list = byGuardDay.get(id) ?? []
-        list.push({ key, over: dutyOver(view, duty), mark })
+        list.push({ key, guardId: duty.guardId, over: dutyOver(view, duty), mark })
         byGuardDay.set(id, list)
       }
     }
@@ -98,7 +98,7 @@ export function uirLines(entries: BoardStoreEntry[], marks: Record<string, UirMa
   for (const duties of byGuardDay.values()) {
     const carrier = duties.find((d) => !d.over) ?? duties[0]
     const line = uirLine(carrier.mark, duties.every((d) => d.over))
-    if (line) out.set(carrier.key, { ...line, mark: carrier.mark })
+    if (line) out.set(carrier.key, { ...line, mark: carrier.mark, guardId: carrier.guardId })
   }
   return out
 }

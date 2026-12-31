@@ -48,7 +48,7 @@ async function fileEnd() {
 describe('GuardBox File End', () => {
   // FAILS IF the id is dropped (the End lands at noon, or on another Start) or a night duty is filed as a day one.
   it('names the Start it closes and sends its id with its shift', async () => {
-    box({ closesStartId: 's-start' })
+    box({ closesStartId: 's-start', dutySide: 'end' })
     expect(screen.getByText('This End will close the Start filed Dec 29, 2026, 6:58 PM.')).toBeInTheDocument()
     await fileEnd()
     expect(createGuardSoundoffAsSA.mock.calls[0][0]).toMatchObject({ type: 'end', shift: 'NS', closesStartId: 's-start' })
@@ -59,7 +59,7 @@ describe('GuardBox File End', () => {
   it('stays open while the End is being saved, and shows a refusal as it is', async () => {
     const answer = deferred<{ error: string }>()
     createGuardSoundoffAsSA.mockReturnValue(answer.promise)
-    box({ closesStartId: 's-start' })
+    box({ closesStartId: 's-start', dutySide: 'end' })
     await fileEnd()
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
@@ -80,11 +80,23 @@ describe('GuardBox Create', () => {
   })
 })
 
+describe('GuardBox File for a guard', () => {
+  // FAILS IF the form ignores the board's shift, so a Start filed from a night cell is saved as a day one.
+  it('starts the form on the shift the board passed', async () => {
+    box({ target: { ...props.target, startSoundoff: null }, formShift: 'NS', dutySide: 'start' })
+    fireEvent.click(screen.getByRole('button', { name: /Create Start of Duty/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create Start of Duty' }))
+    await waitFor(() => expect(createGuardSoundoffAsSA).toHaveBeenCalled())
+    expect(createGuardSoundoffAsSA.mock.calls[0][0]).toMatchObject({ type: 'start', shift: 'NS' })
+    await waitFor(() => expect(onClose).toHaveBeenCalledWith(true))
+  })
+})
+
 describe('GuardBox File End with no answer', () => {
   // FAILS IF a lost answer takes the page to its error screen, shows exception text, or leaves a saved End unread.
   it('says so in the box and re-reads the page on close', async () => {
     createGuardSoundoffAsSA.mockRejectedValue(new Error('boom'))
-    box({ closesStartId: 's-start' })
+    box({ closesStartId: 's-start', dutySide: 'end' })
     await fileEnd()
     expect(await screen.findByText(/check/i, { selector: 'div.text-red-700' })).not.toHaveTextContent('boom')
     // The box ignores Close until the save's transition settles.
@@ -116,6 +128,14 @@ describe('GuardBox UIR tab', () => {
     expect(screen.getByLabelText('30 Dec: nothing on record at your stores')).toHaveTextContent('–')
     expect(screen.getByText(/No UIR for/)).toBeInTheDocument()
     expect(screen.queryByLabelText(/^31 Dec/)).toBeNull() // still to come
+  })
+
+  // FAILS IF the board's "No UIR" opens a tab with no warning because the month read still takes the duty as open.
+  it('keeps the board\'s short verdict on the opened date', async () => {
+    loadGuardUirMonth.mockResolvedValue(month([day('2026-12-29', { count: 0, short: false })]))
+    box({ initialTab: 'uir', uirShort: true })
+    expect(await screen.findByText(/No UIR for/)).toBeInTheDocument()
+    expect(screen.getByText('1 short day: 1 with none, 0 with one')).toBeInTheDocument()
   })
 
   // FAILS IF a store that owes no reports is warned about.

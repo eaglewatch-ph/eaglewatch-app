@@ -117,7 +117,7 @@ export default function EditShiftTimesModal({
     <>
       <div
         className="px-5 py-4 space-y-4"
-        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); handleSave() } }}
+        onKeyDown={(e) => { if (e.key === 'Enter' && e.target instanceof HTMLInputElement) { e.preventDefault(); e.stopPropagation(); handleSave() } }}
       >
         <div className="grid grid-cols-2 gap-3">
           <div>

@@ -25,6 +25,10 @@ export type GuardBoxProps = {
   revalidatePath: string
   /** File End on ONE open Start: its sound-off id. */
   closesStartId?: string
+  /** The shift a new filing starts on: the board shift the box was opened from. */
+  formShift?: 'DS' | 'NS'
+  /** The board already calls this guard's day short: the UIR tab says so too. */
+  uirShort?: boolean
   /** refresh = the page behind must re-read (something was saved, or the card could not load). */
   onClose: (refresh: boolean) => void
   /** Who is looking, for the card's buttons. */
@@ -37,7 +41,7 @@ export type GuardBoxProps = {
 
 export default function GuardBox({
   target, storeId, storeName, shiftLabel, uir, client, canSeeUir, phone, initialTab = 'duty', layout,
-  revalidatePath, closesStartId, onClose, viewer, dutySide, canFile,
+  revalidatePath, closesStartId, onClose, viewer, dutySide, canFile, formShift, uirShort,
 }: GuardBoxProps) {
   const [tab, setTab] = useState<string>(canSeeUir ? initialTab : 'duty')
   const cardState = useRef<CardCloseState>({ pending: false, refresh: false })
@@ -57,9 +61,10 @@ export default function GuardBox({
         revalidatePath={revalidatePath}
         onClose={onClose}
         hideDtrFooter
-        initialTab={closesStartId ? 'end' : dutySide}
+        initialTab={dutySide}
         viewer={viewer}
         closesStartId={closesStartId}
+        formShift={formShift}
         canFile={canFile}
         inBox={(state) => { cardState.current = state }}
       />
@@ -88,7 +93,7 @@ export default function GuardBox({
             {/* Stays mounted, so a half-typed edit survives a look at the UIR tab. */}
             <TabsContent value="duty" forceMount className="data-[state=inactive]:hidden">{card}</TabsContent>
             <TabsContent value="uir">
-              <GuardUirTab guardId={target.guardId} storeId={storeId} date={uir?.date ?? target.workDate} uir={uir} client={client} shiftLabel={shiftLabel} phone={phone} />
+              <GuardUirTab guardId={target.guardId} storeId={storeId} date={uir?.date ?? target.workDate} uir={uir} client={client} shiftLabel={shiftLabel} phone={phone} boardShort={uirShort} />
             </TabsContent>
           </Tabs>
         ) : card}

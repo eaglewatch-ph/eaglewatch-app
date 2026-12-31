@@ -447,12 +447,13 @@ export default function GuardMovementClient(props: Props) {
         transition: bulkTransitionMovements,
         labelFor: bulkRowLabel,
       })
-      if (r.ok && r.signedOut) {
-        // A chunk was rejected as signed out: a re-read (the page GET or the resolver) would be redirected to /login and drop the selection and
-        // anything typed, so nothing is refreshed. Nothing touched (no applied rows, no warnings): a plain failure keeps the dialog's text.
+      const turnedAway = r.ok ? r.gated ?? (r.signedOut ? SIGNED_OUT_NOTE : undefined) : undefined
+      if (r.ok && turnedAway) {
+        // A chunk was turned away (signed out or account gate): a re-read (the page GET or the resolver) would leave the page and drop the
+        // selection and anything typed, so nothing is refreshed. Nothing touched (no applied rows, no warnings): a plain failure keeps the dialog's text.
         // Earlier chunks touched rows (applied, or parked / follow-up / unknown warnings): the result stays on screen and the note comes as a toast.
-        if (!r.touched) return { ok: false as const, error: SIGNED_OUT_NOTE }
-        toast.error(SIGNED_OUT_NOTE, { duration: 5000 })
+        if (!r.touched) return { ok: false as const, error: turnedAway }
+        toast.error(turnedAway, { duration: 5000 })
         return r
       }
       if (r.ok && r.rejected) {

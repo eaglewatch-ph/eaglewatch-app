@@ -77,7 +77,8 @@ import {
   isSendingLeaseExpired, nextLeaseExpiry, sendingSince, SENDING_LEASE_MS,
   type QueueItem, type PendingPhoto, type SendOutcome, type CompleteAnswer,
 } from './queue'
-import { getQueueHandler, type ReplayContext, type ReplayResult } from './queue-handlers'
+import { accountGateResult, getQueueHandler, type ReplayContext, type ReplayResult } from './queue-handlers'
+import { LOGIN_NOT_ACTIVE_BODY } from '@/lib/auth/account-gate'
 import { backoffMs, MAX_BACKOFF_MS, storedEligibleAt, waitMs } from './retry-schedule'
 import { idbGet, idbPut } from './idb'
 import { localSessionUser } from './local-session'
@@ -290,7 +291,7 @@ function blobToFile(p: PendingPhoto): File {
 
 type UploadResult =
   | { ok: true; urls: Record<string, string[]> }
-  | { ok: false; permanentError?: string; /** the account changed: nothing more was uploaded */ stopped?: true; /** the row is no longer ours */ lost?: true }
+  | { ok: false; permanentError?: string; /** the account changed: nothing more was uploaded */ stopped?: true; /** the row is no longer ours */ lost?: true; /** storage refused the upload because the login is not active (#724) */ loginOff?: true }
 
 /**
  * Upload the row's photos in order, skipping every photo that already uploaded (a usable stored checkpoint, or this
@@ -314,7 +315,12 @@ async function uploadPending(item: QueueItem, a: Attempt, upload: UploadFn, now:
     // Storage refused the file for its size/type: the same blob never succeeds, so fail the item instead of retrying forever.
     // `accountMismatch` (the browser session / server token is another account's) is NOT a rejection: the row stays pending
     // and is retried with backoff; the owner watch above hands it back untouched when the cookie itself swaps accounts.
-    if (!res.ok) return res.rejected ? { ok: false, permanentError: res.error } : { ok: false }
+    // On photos / videos the insert policy for our paths is is_active_user() + the bucket, so a row-level-security refusal means the
+    // login is not active. movement-documents' policy also checks role and path: its refusal stays a plain upload failure.
+    if (!res.ok) {
+      if (res.rejected) return { ok: false, permanentError: res.error }
+      return res.denied && (p.bucket === 'photos' || p.bucket === 'videos') ? { ok: false, loginOff: true } : { ok: false }
+    }
     const at = now()
     const answer = await checkpointPhoto(item.id, a.token, () => epochIsCurrent(a.epoch), i, { field: p.field, name: p.name, count: item.pendingPhotos.length }, res.url, at)
     if (answer === 'applied') uploadedMemory.get(item.id)?.delete(i)
@@ -642,7 +648,13 @@ async function sendPending(
     }
     if (threw) { await bump(threw.error instanceof Error ? threw.error.message : 'Upload error — will retry.'); continue }
     if (!up.ok && up.permanentError) { await finish(attempt, { kind: 'fail', error: up.permanentError }); continue }
-    if (!up.ok) { await bump('Photo upload failed — will retry.'); continue }
+    if (!up.ok) {
+      // The same answer the handler would get from the middleware for this account: same sentence, same 60 s wait.
+      const gated = up.loginOff ? accountGateResult(new Error(LOGIN_NOT_ACTIVE_BODY)) : null
+      if (gated) await applyReplay(attempt, { kind: 'result', result: gated }, now, deps)
+      else await bump('Photo upload failed — will retry.')
+      continue
+    }
 
     // Restart the lease from the dispatch: a long upload may have left the claim's stamp minutes behind, and after a
     // handler timeout the lease (5 min) is the whole hold. A 'lost' answer means the row is no longer ours: do not dispatch.

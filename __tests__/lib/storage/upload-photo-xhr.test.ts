@@ -102,6 +102,19 @@ describe('uploadWithProgress', () => {
     expect(res).not.toHaveProperty('network')
   })
 
+  it("flags storage's row-level-security refusal as denied, and not an expired token's 403 (#724)", async () => {
+    const answer = async (message: string) => {
+      const p = uploadWithProgress(file(), { bucket: 'photos', path: 'p.jpg' })
+      await settle()
+      FakeXHR.last.status = 400
+      FakeXHR.last.responseText = JSON.stringify({ statusCode: '403', error: 'Unauthorized', message })
+      FakeXHR.last.onload!()
+      return p
+    }
+    expect(await answer('new row violates row-level security policy')).toMatchObject({ ok: false, denied: true })
+    expect(await answer('jwt expired')).not.toHaveProperty('denied')
+  })
+
   it('aborts when the signal fires', async () => {
     const ac = new AbortController()
     const p = uploadWithProgress(file(), { bucket: 'photos', path: 'p.jpg', signal: ac.signal })

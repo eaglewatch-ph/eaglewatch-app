@@ -941,8 +941,8 @@ function DeviationTable({
             })}
             {/* Grand total — across every detachment in this table. */}
             {blocks.length > 0 && (
-              <tr className="bg-slate-200/70">
-                <th scope="row" className={`sticky left-0 z-20 bg-slate-200/70 px-3 py-2.5 text-left text-[11px] font-bold text-slate-900 uppercase tracking-wider whitespace-normal sm:whitespace-nowrap border-t-2 border-slate-400 border-b border-slate-300 shadow-[8px_0_8px_-8px_rgba(15,23,42,0.18)] ${STICKY_COL_W}`}>
+              <tr className="bg-slate-200">
+                <th scope="row" className={`sticky left-0 z-20 bg-slate-200 px-3 py-2.5 text-left text-[11px] font-bold text-slate-900 uppercase tracking-wider whitespace-normal sm:whitespace-nowrap border-t-2 border-slate-400 border-b border-slate-300 shadow-[8px_0_8px_-8px_rgba(15,23,42,0.18)] ${STICKY_COL_W}`}>
                   Grand Total <span className="text-slate-600 font-medium normal-case tracking-normal">({blocks.length})</span>
                 </th>
                 <TotalsCells agg={grandAgg} gap={shownGap(blocks, showDS, showNS)} kind="grand" showDS={showDS} showNS={showNS} showDevColumn={showDevColumn} showDrift={showDrift} />

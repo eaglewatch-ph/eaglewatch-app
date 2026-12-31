@@ -3,7 +3,7 @@
 import { photoAlreadyUsed } from '@/lib/storage/media-duplicates'
 import { safeExtension } from '@/lib/storage/safe-extension'
 import { redirect } from 'next/navigation'
-import { throwSignedOut, isSignedOutRejection } from '@/lib/auth/signed-out'
+import { throwSignedOut, isSignedOut } from '@/lib/auth/signed-out'
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient, hasAdminClient } from '@/lib/supabase/admin'
@@ -320,7 +320,7 @@ export async function submitGuardSoundoff(
       throw e
     }
     // Signed out is not a submission failure: let it reach the client, which keeps the form and the queue (#2034).
-    if (isSignedOutRejection(e)) throw e
+    if (isSignedOut(e)) throw e
     const msg = e instanceof Error ? e.message : 'Could not submit. Please try again.'
     return { error: `Submission failed: ${msg}` }
   }

@@ -141,6 +141,23 @@ describe('run-queue', () => {
     expect(rows.find((r) => r.id === 'p')).toMatchObject({ status: 'failed' })
   })
 
+  // #724: with the login off, storage refuses the photo under row-level security. The plain upload text sent the guard
+  // looking for signal; the queue must name the login. movement-documents' policy also checks role and path: generic text.
+  it.each([
+    ['photos', 'This login is not active. Ask the office to turn it on. This report is still saved on this phone.'],
+    ['videos', 'This login is not active. Ask the office to turn it on. This report is still saved on this phone.'],
+    ['movement-documents', 'Photo upload failed — will retry.'],
+  ] as const)('a denied upload to %s stays queued with its reason, handler not called', async (bucket, reason) => {
+    const h: QueueHandler = vi.fn(async () => ({ ok: true as const }))
+    registerQueueHandler('f1', h)
+    const deniedUpload = vi.fn(async () => ({ ok: false as const, error: 'Upload failed (400).', denied: true as const }))
+    const photo: PendingPhoto = { field: 'photo_url', multiple: false, bucket, folder: 'uir', name: 'p.jpg', blob: new Blob(['x']) }
+    await enqueue(item({ id: 'a', pendingPhotos: [photo] }))
+    await runQueueOnce({ upload: deniedUpload })
+    expect(await listQueue()).toMatchObject([{ id: 'a', status: 'pending', lastError: reason }])
+    expect(h).not.toHaveBeenCalled()
+  })
+
   it('an unknown formId fails with a plain-English message, without uploading', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const photo: PendingPhoto = { field: 'photo_url', multiple: false, bucket: 'photos', folder: 'uir', name: 'p.jpg', blob: new Blob(['x']) }

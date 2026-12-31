@@ -12,7 +12,7 @@ import { analyzeFile } from '@/__tests__/helpers/action-calls'
 // push-only caller leaves Back/Forward stale unless the action revalidated).
 
 const FILE = 'app/dashboard/admin/training/actions.ts'
-const NO_REVALIDATE_EVER = ['createAudioUploadUrl', 'getLessonAudioSignedUrl', 'getExamQuestions', 'previewCadenceImpact', 'previewRetroLock']
+const NO_REVALIDATE_EVER = ['createAudioUploadUrl', 'getLessonAudioSignedUrl', 'getExamQuestions', 'previewCadenceImpact']
 const KEEP = ['forceRetakeModule', 'createCurriculum']
 const DROP = ['createModule', 'updateModule', 'addLesson', 'deleteLesson', 'setLessonAudio', 'setLessonVideoUrl', 'importExam', 'setModuleStatus',
   'addCurriculumAssignment', 'removeCurriculumAssignment', 'updateCurriculum',
@@ -38,6 +38,8 @@ describe('admin training actions — single render per click', () => {
 const h = vi.hoisted(() => ({
   revalidatePath: vi.fn(),
   getRetroLockPreview: vi.fn(async () => ({ locked: 5, newlyLocked: 2 })),
+  savedSettings: vi.fn(async () => ({ retroEnforcementMode: 'soft', retroGraceDays: 14 })),
+  upserts: [] as Record<string, unknown>[],
   lessonUpdates: [] as unknown[],
   lessonFilters: [] as unknown[][],
   inserts: [] as Record<string, unknown>[],
@@ -59,7 +61,7 @@ vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: vi.fn(() => ({
     from: () => ({
       select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { value: 'soft' } }), order: () => ({ limit: () => ({ maybeSingle: async () => ({ data: null }) }) }) }) }),
-      upsert: async () => ({ error: null }),
+      upsert: async (row: Record<string, unknown>) => { h.upserts.push(row); return { error: null } },
       update: (patch: unknown) => {
         h.lessonUpdates.push(patch)
         return {
@@ -78,6 +80,9 @@ vi.mock('@/lib/audit-log', () => ({
   resolveAuditContext: vi.fn(async () => ({ actor: { id: 'u-1', email: 'admin@example.test', role: 'admin' }, ip: '203.0.113.7', userAgent: 'vitest' })),
 }))
 vi.mock('@/lib/training/retro-admin', () => ({ getRetroLockPreview: h.getRetroLockPreview }))
+vi.mock('@/lib/training/settings', async (original) => ({
+  ...(await original<typeof import('@/lib/training/settings')>()), getTrainingDashboardSettingsStrict: h.savedSettings,
+}))
 
 describe('admin training actions — behaviour', () => {
   beforeEach(() => h.revalidatePath.mockClear())
@@ -268,6 +273,118 @@ describe('setModuleStatus publish check', () => {
   })
 })
 
+// A write that can lock guards out: the SAVED mode and grace decide whether it needs a confirmation, not the card's page-load copy.
+describe('a change that tightens the lock in hard mode', () => {
+  const ID = '32800000-0000-4000-8000-0000000000c1'
+  const saved = (retroEnforcementMode: 'off' | 'soft' | 'hard', retroGraceDays = 14) =>
+    h.savedSettings.mockResolvedValue({ retroEnforcementMode, retroGraceDays })
+  const enforce = async (confirmed?: unknown) => (await import('../actions')).setCurriculumRetroEnforced(ID, true, confirmed as never)
+  const shorten = async (days: number, confirmed?: unknown) => (await import('../actions')).setRetroGraceDays(days, confirmed as never)
+  const writes = () => [...h.lessonUpdates, ...h.upserts]
+  const ASK = (savedGrace: number) => ({ ok: false, error: expect.stringMatching(/nothing was changed/i), confirm: { locked: 5, newlyLocked: 2, savedGrace } })
+
+  beforeEach(() => {
+    h.lessonUpdates.length = 0
+    h.upserts.length = 0
+    h.getRetroLockPreview.mockClear()
+    saved('hard')
+    vi.mocked(logAuditEvent).mockClear()
+  })
+
+  // A card opened in Soft, before the scheduled switch, locked guards on one tick with no box.
+  it('enforcing a curriculum without confirmed counts writes nothing and asks', async () => {
+    await expect(enforce()).resolves.toEqual(ASK(14))
+    expect(h.getRetroLockPreview).toHaveBeenCalledWith({ enforceCurriculumId: ID })
+    expect(writes()).toEqual([])
+    expect(logAuditEvent).not.toHaveBeenCalled()
+  })
+
+  // Another admin raised the period; the stale card took the new value for a longer one.
+  it('a period below the SAVED one writes nothing and asks, with the saved period', async () => {
+    saved('hard', 21)
+    await expect(shorten(10)).resolves.toEqual(ASK(21))
+    expect(h.getRetroLockPreview).toHaveBeenCalledWith({ graceDays: 10 })
+    expect(writes()).toEqual([])
+    expect(logAuditEvent).not.toHaveBeenCalled()
+  })
+
+  // The box showed one number and the write restricted another; a value that only looks like the counts is no confirmation.
+  it.each([
+    ['fewer newly restricted', { locked: 5, newlyLocked: 0 }],
+    ['another total', { locked: 3, newlyLocked: 2 }],
+    ['text for numbers', { locked: '5', newlyLocked: '2' }],
+    ['no object', true],
+    ['null', null],
+  ])('confirmed counts that differ (%s) write nothing and return the fresh ones', async (_name, confirmed) => {
+    await expect(enforce(confirmed)).resolves.toEqual(ASK(14))
+    await expect(shorten(3, confirmed)).resolves.toEqual(ASK(14))
+    expect(writes()).toEqual([])
+  })
+
+  it('writes and audits once the confirmed counts are the fresh ones', async () => {
+    const counts = { locked: 5, newlyLocked: 2 }
+    await expect(enforce(counts)).resolves.toEqual({ ok: true })
+    await expect(shorten(3, counts)).resolves.toEqual({ ok: true })
+    expect(h.lessonUpdates).toEqual([{ retro_enforced: true }])
+    expect(h.upserts).toEqual([expect.objectContaining({ key: 'training.retro_grace_days', value: '3' })])
+    expect(logAuditEvent).toHaveBeenCalledTimes(2)
+  })
+
+  // A question in front of a change that restricts nobody new is noise.
+  it.each([
+    ['a longer period', 'hard', () => shorten(21)],
+    ['the same period', 'hard', () => shorten(14)],
+    ['unticking', 'hard', async () => (await import('../actions')).setCurriculumRetroEnforced(ID, false)],
+    ['ticking in Soft', 'soft', () => enforce()],
+    ['a shorter period in Off', 'off', () => shorten(0)],
+  ] as const)('%s writes at once', async (_name, mode, act) => {
+    saved(mode)
+    await expect(act()).resolves.toEqual({ ok: true })
+    expect(writes()).toHaveLength(1)
+    expect(h.getRetroLockPreview).not.toHaveBeenCalled()
+  })
+
+  // A lost settings read taken as the defaults (Soft) let the change through unasked.
+  it.each([['enforcing', () => enforce()], ['a new grace period', () => shorten(3)]] as const)(
+    '%s writes nothing when the saved settings do not load', async (_name, act) => {
+      const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      h.savedSettings.mockRejectedValueOnce(new Error('The training settings did not load'))
+      await expect(act()).resolves.toEqual({ ok: false, error: 'The saved settings could not be checked, so nothing was changed. Please try again.' })
+      expect(writes()).toEqual([])
+      spy.mockRestore()
+    })
+
+  it.each([['enforcing', () => enforce()], ['a shorter period', () => shorten(3)]] as const)(
+    '%s writes nothing when the count does not load', async (_name, act) => {
+      const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      h.getRetroLockPreview.mockRejectedValueOnce(new Error('boom'))
+      await expect(act()).resolves.toEqual({ ok: false, error: 'The number of guards could not be checked, so nothing was changed. Please try again.' })
+      expect(writes()).toEqual([])
+      spy.mockRestore()
+    })
+
+  // The id is written into a filter string: anything but a uuid could rewrite which enrolments are read.
+  it('refuses a curriculum id that is not a uuid: nothing is read or written', async () => {
+    const { setCurriculumRetroEnforced } = await import('../actions')
+    await expect(setCurriculumRetroEnforced('x),retro_enforced.eq.false', true)).resolves.toEqual({ ok: false, error: 'Missing curriculum.' })
+    expect(h.getRetroLockPreview).not.toHaveBeenCalled()
+    expect(writes()).toEqual([])
+  })
+
+  // The count reads every guard's training with the service-role client, so it stays behind the writes' own gate.
+  it.each([
+    ['without training edit', { ok: false, error: 'No edit access.' }],
+    ['with training edit but not an admin', { ok: true, access: { isAdmin: false } }],
+  ])('refuses a caller %s: nothing is read or written', async (_name, gateReply) => {
+    vi.mocked(requireSectionEdit).mockResolvedValueOnce(gateReply as never)
+    const res = await enforce()
+    expect(res.ok).toBe(false)
+    expect(res).not.toHaveProperty('confirm')
+    expect(h.getRetroLockPreview).not.toHaveBeenCalled()
+    expect(writes()).toEqual([])
+  })
+})
+
 describe('forceRetakeModule', () => {
   const OP = '32800000-0000-4000-8000-000000000051'
   async function retake(reply: { data: { reopened: number; replayed: boolean } | null; error: { code: string; message: string } | null }, operationId = OP) {
@@ -331,35 +448,5 @@ describe('forceRetakeModule', () => {
     expect(logAuditEvent).not.toHaveBeenCalled()
     expect(h.revalidatePath).not.toHaveBeenCalled()
     spy.mockRestore()
-  })
-})
-
-// The preview counts every guard's training with the service-role client, so the action holds the gate of the two writes.
-describe('previewRetroLock', () => {
-  beforeEach(() => h.getRetroLockPreview.mockClear())
-
-  it('answers an admin with training edit with the counts', async () => {
-    const { previewRetroLock } = await import('../actions')
-    await expect(previewRetroLock({ graceDays: 3 })).resolves.toEqual({ ok: true, locked: 5, newlyLocked: 2 })
-    expect(h.getRetroLockPreview).toHaveBeenCalledWith({ graceDays: 3 })
-  })
-
-  it.each([
-    ['without training edit', { ok: false, error: 'No edit access.' }],
-    ['with training edit but not an admin', { ok: true, access: { isAdmin: false } }],
-  ])('refuses a caller %s: nothing is read', async (_name, gateReply) => {
-    vi.mocked(requireSectionEdit).mockResolvedValueOnce(gateReply as never)
-    const { previewRetroLock } = await import('../actions')
-    const res = await previewRetroLock({ graceDays: 3 })
-    expect(res.ok).toBe(false)
-    expect(h.getRetroLockPreview).not.toHaveBeenCalled()
-  })
-
-  // The id is written into a filter string: anything but a uuid could rewrite which enrolments are read.
-  it('refuses a curriculum id that is not a uuid: nothing is read', async () => {
-    const { previewRetroLock } = await import('../actions')
-    const res = await previewRetroLock({ enforceCurriculumId: 'x),retro_enforced.eq.false' })
-    expect(res).toEqual({ ok: false, error: 'Missing curriculum.' })
-    expect(h.getRetroLockPreview).not.toHaveBeenCalled()
   })
 })

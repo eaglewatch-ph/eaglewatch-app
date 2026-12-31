@@ -580,19 +580,58 @@ export async function setRetroEnforcementMode(mode: 'off' | 'soft' | 'hard'): Pr
   return { ok: true }
 }
 
+type LockCounts = { locked: number; newlyLocked: number }
+/** A write that can lock guards out. `confirm` on a refusal: nothing was written, and sending these two counts back goes ahead. */
+type LockWriteResult = { ok: true } | { ok: false; error: string; confirm?: LockCounts & { savedGrace: number } }
+
+/** Why `change` must not be written yet, or null when it may. The SAVED mode and grace decide, never the card's copy:
+ *  in hard mode a tightening is written only when the confirmed counts are the counts true now. A read that does not
+ *  load writes nothing. `confirmed` comes from the browser, so only those exact two numbers count. */
+async function lockRefusal(
+  admin: any, change: { enforceCurriculumId: string } | { graceDays: number }, confirmed: LockCounts | undefined,
+): Promise<Extract<LockWriteResult, { ok: false }> | null> {
+  const { getTrainingDashboardSettingsStrict } = await import('@/lib/training/settings')
+  let saved
+  try {
+    saved = await getTrainingDashboardSettingsStrict(admin)
+  } catch (e) {
+    unstable_rethrow(e)
+    console.error('[training] saved retro settings did not load', { error: e })
+    return { ok: false, error: 'The saved settings could not be checked, so nothing was changed. Please try again.' }
+  }
+  const tightens = 'enforceCurriculumId' in change || change.graceDays < saved.retroGraceDays
+  if (saved.retroEnforcementMode !== 'hard' || !tightens) return null
+
+  const { getRetroLockPreview } = await import('@/lib/training/retro-admin')
+  let fresh: LockCounts
+  try {
+    fresh = await getRetroLockPreview(change)
+  } catch (e) {
+    unstable_rethrow(e)
+    console.error('[training] retro lock preview did not load', { error: e })
+    return { ok: false, error: 'The number of guards could not be checked, so nothing was changed. Please try again.' }
+  }
+  if (confirmed?.locked === fresh.locked && confirmed.newlyLocked === fresh.newlyLocked) return null
+  return { ok: false, error: 'Confirm this change first. Nothing was changed.', confirm: { ...fresh, savedGrace: saved.retroGraceDays } }
+}
+
 /** Mark a curriculum enforced / not enforced. */
-export async function setCurriculumRetroEnforced(curriculumId: string, enabled: boolean): Promise<Result> {
+export async function setCurriculumRetroEnforced(curriculumId: string, enabled: boolean, confirmed?: LockCounts): Promise<LockWriteResult> {
   const g = await requireSectionEdit('training'); if (!g.ok) return g
   if (!g.access.isAdmin) return { ok: false, error: 'Admin access required.' }
-  if (!curriculumId) return { ok: false, error: 'Missing curriculum.' }
+  // The id goes into the preview's filter string, so only a real uuid is taken.
+  if (!isUuid(curriculumId)) return { ok: false, error: 'Missing curriculum.' }
 
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { ok: false, error: 'Not authenticated.' }
+  const admin: any = createAdminClient()
+  const refused = enabled ? await lockRefusal(admin, { enforceCurriculumId: curriculumId }, confirmed) : null
+  if (refused) return refused
+  // After the check: an ask writes nothing, so it spends none of the write limit.
   const limit = await gate('training_gate_settings', `user:${user.id}`, { userId: user.id, resourceType: 'training_retro_enforced' })
   if (!limit.allowed) return { ok: false, error: rateLimitError(limit, 'training_gate_settings').message }
 
-  const admin: any = createAdminClient()
   const { error } = await admin.from('training_curricula').update({ retro_enforced: enabled }).eq('id', curriculumId)
   if (error) {
     console.error('[training] save curriculum retro flag failed', { curriculumId: logId(curriculumId), code: error.code })
@@ -605,7 +644,7 @@ export async function setCurriculumRetroEnforced(curriculumId: string, enabled: 
 }
 
 /** Grace days before a hard retro lock engages (0–365). */
-export async function setRetroGraceDays(days: number): Promise<Result> {
+export async function setRetroGraceDays(days: number, confirmed?: LockCounts): Promise<LockWriteResult> {
   const g = await requireSectionEdit('training'); if (!g.ok) return g
   if (!g.access.isAdmin) return { ok: false, error: 'Admin access required.' }
   if (!Number.isInteger(days) || days < 0 || days > 365) return { ok: false, error: 'Grace must be a whole number of days (0–365).' }
@@ -613,10 +652,12 @@ export async function setRetroGraceDays(days: number): Promise<Result> {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { ok: false, error: 'Not authenticated.' }
+  const admin: any = createAdminClient()
+  const refused = await lockRefusal(admin, { graceDays: days }, confirmed)
+  if (refused) return refused
   const limit = await gate('training_gate_settings', `user:${user.id}`, { userId: user.id, resourceType: 'training_retro_grace' })
   if (!limit.allowed) return { ok: false, error: rateLimitError(limit, 'training_gate_settings').message }
 
-  const admin: any = createAdminClient()
   const { data: prev } = await admin.from('app_settings').select('value').eq('key', 'training.retro_grace_days').maybeSingle()
   const { error } = await admin.from('app_settings').upsert(
     { key: 'training.retro_grace_days', value: String(days), updated_at: new Date().toISOString() }, { onConflict: 'key' })
@@ -628,30 +669,6 @@ export async function setRetroGraceDays(days: number): Promise<Result> {
   const { logAuditEvent } = await import('@/lib/audit-log')
   await logAuditEvent({ action: 'training.retro_grace_days.change', resourceType: 'app_settings', resourceId: 'training.retro_grace_days', metadata: { before: prev?.value ?? '14', after: String(days) } })
   return { ok: true }
-}
-
-/** What a change on the enforcement card would lock, for its confirm box. A read (no write, no audit) behind the same
- *  gate as the two writes it previews. */
-export async function previewRetroLock(
-  change: { enforceCurriculumId: string } | { graceDays: number },
-): Promise<{ ok: true; locked: number; newlyLocked: number } | { ok: false; error: string }> {
-  const g = await requireSectionEdit('training'); if (!g.ok) return g
-  if (!g.access.isAdmin) return { ok: false, error: 'Admin access required.' }
-  // The id goes into a filter string, so only a real uuid is read with.
-  if ('enforceCurriculumId' in change) {
-    if (!isUuid(change.enforceCurriculumId)) return { ok: false, error: 'Missing curriculum.' }
-  } else if (!Number.isInteger(change.graceDays) || change.graceDays < 0 || change.graceDays > 365) {
-    return { ok: false, error: 'Grace must be a whole number of days (0–365).' }
-  }
-
-  const { getRetroLockPreview } = await import('@/lib/training/retro-admin')
-  try {
-    return { ok: true, ...(await getRetroLockPreview(change)) }
-  } catch (e) {
-    unstable_rethrow(e)
-    console.error('[training] retro lock preview did not load', { error: e })
-    return { ok: false, error: 'The number of guards could not be checked, so nothing was changed. Please try again.' }
-  }
 }
 
 /** Owner-tunable "due soon" window: how many days before a refresher's due date it starts

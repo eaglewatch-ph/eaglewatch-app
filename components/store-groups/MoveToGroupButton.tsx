@@ -196,7 +196,8 @@ export default function MoveToGroupButton({ detachmentId, currentGroup, targets,
               Remove from group
             </Button>
           ) : null}
-          {error ? <p role="alert" className="text-xs text-danger-fg">{error}</p> : null}
+          {/* Stays at the bottom edge while a long menu scrolls, so the reason shows wherever the tapped choice is. */}
+          {error ? <p role="alert" className="sticky -bottom-2 -mx-2 -mb-2 bg-popover px-2 pb-2 pt-1 text-xs text-danger-fg">{error}</p> : null}
         </div>,
         document.body,
       ) : null}

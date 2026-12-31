@@ -54,6 +54,21 @@ select is(
   'both settings rows exist after the call, so there is a row to lock');
 
 reset role;
+-- a delete landing between the seeding insert and the lock leaves one row unlocked, so a save of the mode would not
+-- wait. The trigger stands in for that delete: it drops the seeding of the mode row.
+delete from public.app_settings where key = 'training.retro_enforcement_mode';
+create function pg_temp.skip_mode() returns trigger language plpgsql as $$
+begin
+  if new.key = 'training.retro_enforcement_mode' then return null; end if;
+  return new;
+end $$;
+create trigger proof_skip_mode before insert on public.app_settings for each row execute function pg_temp.skip_mode();
+set local role service_role;
+select is(public.training_write_retro_lock('soft', 5, 3, null), false, 'a setting that cannot be locked refuses the write');
+select is(pg_temp.grace(), '5', 'that refusal leaves the grace period alone');
+reset role;
+drop trigger proof_skip_mode on public.app_settings;
+
 -- a session role reaching it would change who is locked out without the action's admin check
 set local role authenticated;
 select throws_ok($$ select public.training_write_retro_lock('hard', 10, 0, null) $$, '42501', null, 'authenticated cannot execute it');

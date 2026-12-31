@@ -35,7 +35,10 @@ vi.mock('@/lib/ai-grammar/record-filing', () => ({
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     from: () => ({
-      select: () => ({ eq: () => ({ maybeSingle: async () => { order.push('probe'); dbCalls.push('probe'); return { data: (s.existingRow as unknown) ?? null } } }) }),
+      select: () => {
+        const query = { eq: () => query, maybeSingle: async () => { order.push('probe'); dbCalls.push('probe'); return { data: (s.existingRow as unknown) ?? null } } }
+        return query
+      },
       insert: (payload: Record<string, unknown>) => {
         insertedPayloads.push(payload)
         const result = { data: null, error: s.insertError ?? null }

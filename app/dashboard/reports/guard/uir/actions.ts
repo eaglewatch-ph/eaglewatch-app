@@ -52,7 +52,7 @@ export async function submitGuardUIR(
   const [existing, g] = await Promise.all([
     clientSubmissionId
       ? supabase
-          .from('guard_uirs').select('id').eq('client_submission_id', clientSubmissionId).maybeSingle()
+          .from('guard_uirs').select('id').eq('client_submission_id', clientSubmissionId).eq('submitted_by', user.id).maybeSingle()
           .then((r) => r.data)
       : Promise.resolve(null),
     gateGuardUirFiling(),
@@ -154,10 +154,20 @@ export async function submitGuardUIR(
     : await insertQuery
 
   if (insertErr) {
-    // A racing replay (same id) lost the unique index → the report exists; treat as success.
+    // A racing replay (same id) lost the unique index → the report exists; treat as success. Success ONLY if the row holding this
+    // client id is this caller's own (the SELECT policy also admits rows this account did not file, so visible is not proof THIS filing
+    // saved). An unreadable answer is retryable; no own row is a permanent refusal (no retryAfter: the replay keeps the draft).
     if (isDuplicateClientSubmission(insertErr)) {
-      revalidatePath(LIST_PATH)
-      redirect(`${LIST_PATH}?flash=uir_submitted`)
+      const usedByAnother = { error: 'This report could not be saved because its form ID is already used by another filing. Open a new report form and file it again.' }
+      if (!clientSubmissionId) return usedByAnother
+      const { data: own, error: ownReadError } = await supabase
+        .from('guard_uirs').select('id').eq('client_submission_id', clientSubmissionId).eq('submitted_by', user.id).maybeSingle()
+      if (ownReadError) return { error: 'Could not confirm whether this report was already saved. Please try again.', retryAfter: 30 }
+      if (own) {
+        revalidatePath(LIST_PATH)
+        redirect(`${LIST_PATH}?flash=uir_submitted`)
+      }
+      return usedByAnother
     }
     // Any other unique index (a colliding uir_ref, #723) means nothing was saved.
     if ((insertErr as { code?: string }).code === '23505') return { error: 'Your report was not saved. Please try again.' }

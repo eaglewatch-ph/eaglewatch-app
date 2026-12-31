@@ -35,7 +35,22 @@ vi.mock('@/lib/ai-grammar/record-filing', () => ({
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     from: () => ({
-      select: () => ({ eq: () => ({ maybeSingle: async () => { order.push('probe'); dbCalls.push('probe'); return { data: (s.existingRow as unknown) ?? null } } }) }),
+      // The id probe, and (after a clash) the re-read of it. A row carrying submitted_by is hidden from a query filtering on someone else.
+      select: () => {
+        const filters: Record<string, unknown> = {}
+        const query = {
+          eq: (col: string, val: unknown) => { filters[col] = val; return query },
+          maybeSingle: async () => {
+            const step = order.includes('insert') ? 'reread' : 'probe'
+            order.push(step); dbCalls.push(step)
+            if (step === 'reread' && s.rereadError) return { data: null, error: s.rereadError }
+            const row = ((step === 'reread' ? s.rowAfterInsert : undefined) ?? s.existingRow ?? null) as { submitted_by?: string } | null
+            const hidden = row?.submitted_by && filters.submitted_by && row.submitted_by !== filters.submitted_by
+            return { data: hidden ? null : row, error: null }
+          },
+        }
+        return query
+      },
       insert: (payload: Record<string, unknown>) => {
         insertedPayloads.push(payload)
         const result = { data: null, error: s.insertError ?? null }
@@ -188,8 +203,27 @@ describe('submitGuardUIR — gate + recorder wiring', () => {
 
   it('does not record on a racing-replay duplicate (23505 redirect)', async () => {
     s.insertError = { message: 'duplicate key value violates unique constraint "guard_uirs_client_submission_id_key"', code: '23505' }
-    const form = fd({ ...minimalFields, __grammar_token: 'tok-1', __grammar_decisions: '[]' })
+    s.rowAfterInsert = { id: 'uir-1', submitted_by: 'u1' }
+    const form = fd({ ...minimalFields, client_submission_id: 'csid-1', __grammar_token: 'tok-1', __grammar_decisions: '[]' })
     await expect(submitGuardUIR({}, form)).rejects.toMatchObject(REDIRECT)
+    expect(order).not.toContain('record')
+  })
+
+  // failure caught: a form ID held by another person's report (visible to this account) read as "already filed", so nothing was saved and the draft was dropped
+  it("a client_submission_id held by someone else's report is an error, never a success", async () => {
+    s.insertError = { message: 'duplicate key value violates unique constraint "guard_uirs_client_submission_id_key"', code: '23505' }
+    s.existingRow = { id: 'uir-2', submitted_by: 'u2' }
+    const res = await submitGuardUIR({}, fd({ ...minimalFields, client_submission_id: 'csid-1' }))
+    expect(res).toEqual({ error: 'This report could not be saved because its form ID is already used by another filing. Open a new report form and file it again.' })
+    expect(order).not.toContain('record')
+  })
+
+  // failure caught: an unreadable re-read answered as success (the report may be missing) or as permanent (a queued report that did land is shown failed)
+  it('a clash whose re-read fails is retryable, never a success', async () => {
+    s.insertError = { message: 'duplicate key value violates unique constraint "guard_uirs_client_submission_id_key"', code: '23505' }
+    s.rereadError = { message: 'db down' }
+    const res = await submitGuardUIR({}, fd({ ...minimalFields, client_submission_id: 'csid-1' }))
+    expect(res).toEqual({ error: 'Could not confirm whether this report was already saved. Please try again.', retryAfter: 30 })
     expect(order).not.toContain('record')
   })
 

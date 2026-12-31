@@ -218,28 +218,25 @@ export async function addPositionPeriod(detachmentId: string, input: AddPeriodIn
 
 // ─── Supervisor day-off ──────────────────────────────────────────────────────
 
-/** `days` empty = not set. */
-export async function saveSupervisorDayOff(detachmentId: string, days: SupervisorDayOff[]): Promise<MutationResult> {
+/** `days` empty = not set. `seen` is what the card showed: nothing else is written over. */
+export async function saveSupervisorDayOff(detachmentId: string, days: SupervisorDayOff[], seen: SupervisorDayOff[] | null): Promise<MutationResult> {
   await gateEdit()
-  if (!Array.isArray(days) || days.some((d) => !SUPERVISOR_DAY_OFF_VALUES.includes(d))) return { error: 'Choose the day-off from the list.' }
+  const listed = (list: unknown) => Array.isArray(list) && list.every((d) => SUPERVISOR_DAY_OFF_VALUES.includes(d))
+  if (!listed(days) || (seen !== null && !listed(seen))) return { error: 'Choose the day-off from the list.' }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const supabase = (await createClient()) as any
-  const failed: MutationFailure = { error: SUPERVISOR_RETRY_TEXT, reread: true }
-  const before = await supabase.from('detachments').select('supervisor_day_off').eq('id', detachmentId).maybeSingle()
-  if (before.error || !before.data) {
-    console.error('[supervisors-tab] day-off read failed', { detachmentId, error: before.error })
-    return failed
-  }
   const value = days.length > 0 ? days : null
+  const update = supabase.from('detachments').update({ supervisor_day_off: value }).eq('id', detachmentId)
   // A write the database filtered out returns no row and no error.
-  const saved = await supabase.from('detachments').update({ supervisor_day_off: value }).eq('id', detachmentId).select('id').maybeSingle()
-  if (saved.error || !saved.data) {
+  const guarded = seen === null ? update.is('supervisor_day_off', null) : update.eq('supervisor_day_off', `{${seen.join(',')}}`)
+  const saved = await guarded.select('id').maybeSingle()
+  if (saved.error) {
     console.error('[supervisors-tab] day-off not saved', { detachmentId, error: saved.error })
-    return failed
+    return { error: SUPERVISOR_RETRY_TEXT, reread: true }
   }
-  const old: SupervisorDayOff[] | null = before.data.supervisor_day_off ?? null
-  if (JSON.stringify(old) !== JSON.stringify(value)) {
-    await audit(detachmentId, { fields: ['supervisor_day_off'], changes: [{ field: 'supervisor_day_off', before: old, after: value }] })
+  if (!saved.data) return supervisorFailure('save_supervisor_assignment', 'stale')!
+  if (JSON.stringify(seen) !== JSON.stringify(value)) {
+    await audit(detachmentId, { fields: ['supervisor_day_off'], changes: [{ field: 'supervisor_day_off', before: seen, after: value }] })
   }
   revalidatePath(pagePath(detachmentId))
   return { ok: true }

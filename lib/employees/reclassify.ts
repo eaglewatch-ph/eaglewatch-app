@@ -11,6 +11,8 @@ import { getAdminAccess, canViewSection, canEditSection, type AdminAccess } from
 import { sectionKeyForPath } from '@/lib/admin-rbac/sections'
 import { isSystemActor } from '@/lib/system-actor'
 import { resolveAuditContext } from '@/lib/audit-log'
+import { todayPHT } from '@/lib/datetime/pht'
+import { supervisorResultText } from './supervisor-results'
 import {
   planPromotion, planDemotion, planReclassification, reasonRequired,
   mapReclassifyError, isReclassifyUncertain, reclassifyErrorToken, RECLASSIFY_FAILED_MESSAGE, RECLASSIFY_UNCONFIRMED_MESSAGE,
@@ -91,7 +93,7 @@ export type PromotedExpected =
     }
   | { assigned: false; supervisor_since: string | null }
 
-/** `expected` is null when there is no detachment, or what the promotion left could not be read. */
+/** `expected` is null when there is no detachment, or "Supervisor since" could not be read. */
 export type PromoteResult =
   | { ok: true; data: RoleChangeData & { expected: PromotedExpected | null } }
   | { error: string; uncertain?: true }
@@ -406,6 +408,27 @@ export async function promoteGuardToSupervisor(input: {
   // history context only: a slot written by the role change does not join the SA's store group, the tab's save does.
   const targetType = input.position === 'Security Assistant' ? 'sa' : 'supervisor'
   const slot = targetType === 'supervisor' && input.detachmentId ? input.detachmentId : null
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const supabase = (await createClient()) as any
+  // The save that adds a Security Assistant refuses a second one at a site only after the role change has committed, so ask
+  // first, by that save's own test.
+  if (targetType === 'sa' && input.detachmentId) {
+    const listed = await supabase.from('detachment_supervisors').select('position, employees!employee_id(employee_type)')
+      .eq('detachment_id', input.detachmentId).neq('employee_id', input.employeeId)
+    if (listed.error) {
+      console.error('[reclassify] site list read failed', { employeeId: input.employeeId, code: listed.error.code })
+      return { error: RECLASSIFY_FAILED_MESSAGE }
+    }
+    const rows = (listed.data ?? []) as { position: string | null; employees: { employee_type: string | null } | null }[]
+    if (rows.some((r) => r.position === 'Security Assistant' || r.employees?.employee_type === 'sa')) {
+      return { error: supervisorResultText('save_supervisor_assignment', 'sa_taken')! }
+    }
+  }
+  // "Supervisor since" is read before the promotion, which never writes it.
+  const profile = input.detachmentId
+    ? await supabase.from('supervisor_profiles').select('start_date').eq('employee_id', input.employeeId).maybeSingle()
+    : null
+  if (profile?.error) console.error('[reclassify] supervisor since read failed', { employeeId: input.employeeId, code: profile.error.code })
   const res = await reclassifyCore({
     employeeId: input.employeeId,
     toType: targetType,
@@ -420,38 +443,16 @@ export async function promoteGuardToSupervisor(input: {
     plan: (t) => planPromotion(t, targetType),
   })
   if ('error' in res) return res
-  const expected = input.detachmentId ? await readPromotedExpected(input.employeeId, input.detachmentId, !!slot) : null
+  // The rest is what reclassify_employee just wrote (every old slot deleted, a supervisor's new one inserted with no shift or
+  // wording). It is not read back: a later read could pick up another editor's change, which the second step would then overwrite.
+  let expected: PromotedExpected | null = null
+  if (profile && !profile.error) {
+    const supervisor_since: string | null = profile.data?.start_date ?? null
+    expected = slot
+      ? { assigned: true, position: input.position, shift: null, promotion_order_label: null, position_since: todayPHT(), supervisor_since }
+      : { assigned: false, supervisor_since }
+  }
   return { ok: true, data: { ...res.data, expected } }
-}
-
-/** Reads back what the promotion left. Null on any failed read: the promotion has committed, so this never fails the call. */
-async function readPromotedExpected(employeeId: string, detachmentId: string, hasSlot: boolean): Promise<PromotedExpected | null> {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const supabase = (await createClient()) as any
-  const profile = await supabase.from('supervisor_profiles').select('start_date').eq('employee_id', employeeId).maybeSingle()
-  const [row, period] = hasSlot
-    ? await Promise.all([
-        supabase.from('detachment_supervisors').select('position, shift, promotion_order_label')
-          .eq('detachment_id', detachmentId).eq('employee_id', employeeId).maybeSingle(),
-        supabase.from('supervisor_position_history').select('started_on')
-          .eq('detachment_id', detachmentId).eq('employee_id', employeeId).is('ended_on', null).maybeSingle(),
-      ])
-    : [null, null]
-  const failed = [profile, row, period].find((r) => r && (r.error || r.status === 0))
-  if (failed || (hasSlot && !row.data)) {
-    console.error('[reclassify] promoted record read failed', { employeeId, code: failed?.error?.code })
-    return null
-  }
-  const supervisor_since: string | null = profile.data?.start_date ?? null
-  if (!hasSlot) return { assigned: false, supervisor_since }
-  return {
-    assigned: true,
-    position: row.data.position ?? null,
-    shift: row.data.shift ?? null,
-    promotion_order_label: row.data.promotion_order_label ?? null,
-    position_since: period.data?.started_on ?? null,
-    supervisor_since,
-  }
 }
 
 export async function demoteSupervisorToGuard(input: {

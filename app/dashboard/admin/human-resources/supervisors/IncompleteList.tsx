@@ -73,12 +73,17 @@ export default function IncompleteList({ people, canEdit }: { people: Incomplete
         const res = await saveIncompleteDates(typed)
         if ('error' in res) { setFailure(res.error); return }
         const refused = Object.fromEntries(Object.entries(res.results).filter((e): e is [string, string] => e[1] !== null))
-        setErrors(refused)
+        // A refusal stays, with its row, until that date is sent again.
+        setErrors((old) => ({ ...Object.fromEntries(Object.entries(old).filter(([key]) => !(key in res.results))), ...refused }))
         // A refused row keeps what was typed. It drops the value it expected, so that a second Save, after the refresh has
-        // shown what is on file now, compares with that.
+        // shown what is on file now, compares with that. A date retyped while the save ran stays, against the one just saved.
+        const sent = new Map<string, string>([
+          ...typed.since.map((r) => [`since:${r.employeeId}`, r.date] as const),
+          ...typed.positions.map((r) => [`position:${r.periodId}`, r.date] as const),
+        ])
         setDrafts((d) => Object.fromEntries(Object.entries(d)
-          .filter(([key]) => res.results[key] !== null)
-          .map(([key, draft]) => [key, refused[key] ? { value: draft.value } : draft])))
+          .filter(([key, draft]) => !(res.results[key] === null && draft.value === sent.get(key)))
+          .map(([key, draft]) => [key, refused[key] ? { value: draft.value } : res.results[key] === null ? { value: draft.value, expected: sent.get(key) } : draft])))
         if (Object.keys(refused).length > 0) await safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
       } catch (e) {
         addBreadcrumbLazy('action.rejected', 'supervisors:incomplete-dates')
@@ -194,8 +199,10 @@ export default function IncompleteList({ people, canEdit }: { people: Incomplete
 
   const q = search.trim().toLowerCase()
   const match = FILTERS.find((f) => f.value === filter)!.match
-  const shown = people.filter((p) => match(p)
-    && (!q || [p.name, p.code, ...p.sites.map((s) => s.detachmentName)].some((v) => v?.toLowerCase().includes(q))))
+  // A row with a refused date is shown whatever the filter: the next Save sends what it holds.
+  const held = (p: IncompletePerson) => [sinceKey(p), ...p.sites.map(siteKey)].some((key) => errors[key] && drafts[key])
+  const shown = people.filter((p) => held(p) || (match(p)
+    && (!q || [p.name, p.code, ...p.sites.map((s) => s.detachmentName)].some((v) => v?.toLowerCase().includes(q)))))
   const typed = typedDates()
   const count = typed.since.length + typed.positions.length
 

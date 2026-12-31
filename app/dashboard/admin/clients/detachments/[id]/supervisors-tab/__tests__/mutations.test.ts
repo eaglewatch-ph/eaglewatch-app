@@ -4,6 +4,10 @@ const m = vi.hoisted(() => ({
   allowed: true,
   rpc: vi.fn(),
   revalidate: vi.fn(),
+  /** The day-off update: what it writes, its filters and the row it answers. */
+  update: vi.fn(),
+  filter: vi.fn(),
+  moved: vi.fn(),
 }))
 vi.mock('next/cache', () => ({ revalidatePath: m.revalidate }))
 vi.mock('@/lib/auth', () => ({ requireAdmin: vi.fn(async () => undefined) }))
@@ -11,9 +15,19 @@ vi.mock('@/lib/admin-rbac/require', () => ({
   requireSectionEdit: vi.fn(async () => (m.allowed ? { ok: true } : { ok: false, error: 'read-only' })),
 }))
 vi.mock('@/lib/audit-log', () => ({ logAuditEvent: vi.fn(), AUDIT_ACTIONS: { detachment: { update: 'u' } } }))
-vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(async () => ({ rpc: m.rpc })) }))
+vi.mock('@/lib/supabase/server', () => ({
+  createClient: vi.fn(async () => ({
+    rpc: m.rpc,
+    from: () => {
+      const read = { eq: () => read, maybeSingle: async () => ({ data: { supervisor_day_off: ['friday'] }, error: null }) }
+      const write = { eq: (...a: unknown[]) => { m.filter('eq', ...a); return write }, is: (...a: unknown[]) => { m.filter('is', ...a); return write }, select: () => ({ maybeSingle: m.moved }) }
+      return { select: () => read, update: (values: unknown) => { m.update(values); return write } }
+    },
+  })),
+}))
 
-import { correctPositionPeriods, removeSupervisorAssignment, saveSupervisorAssignment } from '../mutations'
+import { correctPositionPeriods, removeSupervisorAssignment, saveSupervisorAssignment, saveSupervisorDayOff } from '../mutations'
+import { logAuditEvent } from '@/lib/audit-log'
 import { SUPERVISOR_RETRY_TEXT, supervisorResultText } from '@/lib/employees/supervisor-results'
 
 const save = () => saveSupervisorAssignment({ detachmentId: 'd1', employeeId: 'e1', expected: { shift: 'DS' }, values: { shift: 'NS' } })
@@ -22,6 +36,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   m.allowed = true
   m.rpc.mockResolvedValue({ data: { result: 'saved' }, error: null })
+  m.moved.mockResolvedValue({ data: { id: 'd1' }, error: null })
 })
 
 describe('Supervisors tab writes', () => {
@@ -59,5 +74,19 @@ describe('Supervisors tab writes', () => {
     ])
     expect((m.rpc.mock.calls[0][1] as { p_rows: { id: number }[] }).p_rows.map((p) => p.id)).toEqual([1])
     expect(r).toEqual({ ok: true, data: { failed: [], reread: false } })
+  })
+
+  // Failure caught: a card opened earlier undoing another editor's days, with a "before" in the history it never had.
+  it('writes the day-off only over the days the card showed, and records those as before', async () => {
+    expect(await saveSupervisorDayOff('d1', ['sunday'], ['monday', 'tuesday'])).toEqual({ ok: true })
+    expect(m.filter.mock.calls).toEqual([['eq', 'id', 'd1'], ['eq', 'supervisor_day_off', '{monday,tuesday}']])
+    expect(vi.mocked(logAuditEvent).mock.calls[0][0].metadata).toMatchObject({ changes: [{ before: ['monday', 'tuesday'], after: ['sunday'] }] })
+
+    vi.clearAllMocks()
+    m.moved.mockResolvedValue({ data: null, error: null })
+    expect(await saveSupervisorDayOff('d1', ['sunday'], null)).toEqual({ error: supervisorResultText('save_supervisor_assignment', 'stale'), reread: true })
+    expect(m.filter.mock.calls[1]).toEqual(['is', 'supervisor_day_off', null])
+    expect(logAuditEvent).not.toHaveBeenCalled()
+    expect(m.revalidate).not.toHaveBeenCalled()
   })
 })

@@ -3,8 +3,10 @@
 --   detachment_supervisors, detachment_supervisor_allowance: session roles read them; they no longer insert, update or delete rows directly (the four write
 --     policies and the grants go). The read policies and SELECT grants are not touched. service_role and the SECURITY DEFINER writers are not affected.
 --   apply_supervisor_allowance: the allowance step of the per-person functions; only its owner executes it.
---   sync_detachment_supervisors: saves the first list of a new detachment. A signed-in caller is refused when the detachment already has a list; the check runs
---     after the store_group_renumber advisory lock, so of two first saves only one passes. service_role is as before.
+--   sync_detachment_supervisors: saves the first list of a new detachment. A signed-in caller is refused when the detachment already has a list, or when a
+--     row names someone who cannot be added (not found, permanently out, neither a supervisor or SA by type nor a Safety Marshal or CCTV by job title) or a
+--     position other than the seven; both checks run after the store_group_renumber advisory lock, so of two first saves only one passes. service_role is as
+--     before.
 --
 -- Apply after the app that saves through the per-person functions is deployed.
 --
@@ -14,11 +16,12 @@
 --     "... admin_delete") and FOR ALL on detachment_supervisor_allowance ("dsa: admin write"), TO authenticated, with the USING / WITH CHECK clauses of
 --     20270328110200_supervisor_write_policies.sql;
 --   GRANT EXECUTE ON FUNCTION public.apply_supervisor_allowance(uuid, uuid, text, text, integer, text) TO authenticated, service_role;
---   sync_detachment_supervisors: CREATE OR REPLACE it (same signature, grants, SECURITY DEFINER and SET search_path) with its live body minus the block that
---     begins "IF NOT v_service AND EXISTS".
+--   sync_detachment_supervisors: CREATE OR REPLACE it (same signature, grants, SECURITY DEFINER and SET search_path) with its live body minus the two
+--     blocks that begin "IF NOT v_service AND EXISTS".
 
 -- ---- 1. the first list only ------------------------------------------------------------------------------------------------------------------------------------
--- Patched in place on the live body: only the check after the lock is added.
+-- Patched in place on the live body: only the two checks after the lock are added. Rows are read as the function's own insert reads them, and who can be
+-- added and which positions exist are those of save_supervisor_assignment (20270328110100).
 DO $patch$
 DECLARE
   v_src    text;
@@ -28,6 +31,16 @@ DECLARE
     || '  -- a signed-in caller saves the first list only; checked under the lock, so of two first saves one passes' || chr(10)
     || '  IF NOT v_service AND EXISTS (SELECT 1 FROM public.detachment_supervisors ds WHERE ds.detachment_id = p_detachment_id) THEN' || chr(10)
     || '    RAISE EXCEPTION ''This detachment already has a supervisor list. Supervisors are saved one person at a time.'' USING ERRCODE = ''EWT01'';' || chr(10)
+    || '  END IF;' || chr(10)
+    || '  IF NOT v_service AND EXISTS (' || chr(10)
+    || '    SELECT 1 FROM jsonb_array_elements(coalesce(p_rows, ''[]''::jsonb)) AS t(elem)' || chr(10)
+    || '      LEFT JOIN public.employees e ON e.id = (t.elem->>''employee_id'')::uuid' || chr(10)
+    || '     WHERE t.elem->>''employee_id'' IS NOT NULL' || chr(10)
+    || '       AND (e.id IS NULL OR public.is_permanent_out_status(e.status)' || chr(10)
+    || '            OR NOT (coalesce(e.employee_type IN (''supervisor'', ''sa''), false) OR coalesce(e.position IN (''Safety Marshal'', ''CCTV''), false))' || chr(10)
+    || '            OR nullif(t.elem->>''position'', '''') <> ALL (ARRAY[''Detachment Commander'', ''Assistant Detachment Commander'', ''Supervisor'',' || chr(10)
+    || '                 ''Supervisor Reliever'', ''Safety Marshal'', ''CCTV'', ''Security Assistant'']))) THEN' || chr(10)
+    || '    RAISE EXCEPTION ''Not saved. Only a supervisor, a Security Assistant, a Safety Marshal or CCTV who is still with Eaglewatch can be added, in a position from the list.'' USING ERRCODE = ''EWT01'';' || chr(10)
     || '  END IF;' || chr(10);
 BEGIN
   SELECT p.prosrc INTO v_src FROM pg_proc p WHERE p.oid = 'public.sync_detachment_supervisors(uuid,jsonb)'::regprocedure;

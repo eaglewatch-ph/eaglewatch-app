@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import DetachmentPicker from '@/components/pickers/DetachmentPicker'
 import type { DetachmentSearchResult } from '@/lib/detachment-search'
 import type { ComputedSupervisorRow } from '@/lib/allowance/compute'
@@ -33,8 +33,11 @@ export default function CopyFromDetachmentMenu({ targetDetachmentId, rows, onClo
   const { write, pending, error, setError } = useRecordWrite()
   const safeRefresh = useSafeRefresh()
   const shownError = loadError ?? error
+  /** The site picked now: an answer asked for another one is dropped. */
+  const pickedId = useRef<string | null>(null)
 
   function handlePick(det: DetachmentSearchResult | null) {
+    pickedId.current = det?.id ?? null
     setSelected(det)
     setLoadError(null)
     setError(null)
@@ -46,9 +49,12 @@ export default function CopyFromDetachmentMenu({ targetDetachmentId, rows, onClo
     setLoadError(null)
     setLoading(true)
     try {
-      const source = await loadCopySource(targetDetachmentId, selected.id)
-      if (source.length === 0) { setLoadError('No matching supervisor roles between the two detachments.'); return }
+      const answer = await loadCopySource(targetDetachmentId, selected.id)
+      if (pickedId.current !== selected.id) return
       const here = new Map(rows.map((r) => [r.employee_id, r]))
+      // Only the people the list shows are copied to.
+      const source = answer.filter((r) => here.has(r.employee_id))
+      if (source.length === 0) { setLoadError('No matching supervisor roles between the two detachments.'); return }
       // What the preview showed is what the save compares against.
       setPreviewRows(source.map((r) => ({
         ...r,
@@ -59,7 +65,7 @@ export default function CopyFromDetachmentMenu({ targetDetachmentId, rows, onClo
       setStep('confirm')
     } catch (e) {
       addBreadcrumbLazy('action.rejected', 'detachment-supervisors:copy-source')
-      setLoadError(actionFailureText(e, loadFailedText('the amounts to copy')))
+      if (pickedId.current === selected.id) setLoadError(actionFailureText(e, loadFailedText('the amounts to copy')))
       if (!isSignedOutRejection(e)) void safeRefresh()
     } finally {
       setLoading(false)

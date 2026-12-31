@@ -110,4 +110,21 @@ describe('filling the agency amount to reach the standard', () => {
     fireEvent.click(button)
     expect(value('Agency pays')).toBe('')
   })
+
+  // Failure caught: an emptied override still grading and filling against the old amount, which the same Save clears.
+  it('offers no fill once a stored override is emptied: the standard is worked out after saving', () => {
+    mount({ position: 'CCTV', standard: '2000', standard_override: '2000', client_subsidized: '500', total_actual: 500, excess_lacking: -1500 })
+    expect(fill()).toBeInTheDocument()
+    type('Standard amount for this site', '')
+    expect(screen.queryByRole('button', { name: 'Fill in the agency amount to reach the standard' })).toBeNull()
+    expect(screen.getByText('The standard is worked out after saving.')).toBeInTheDocument()
+  })
+
+  // Failure caught: the panel reading an amount with a word in it as none, while the list reads the number in it.
+  it('reads a typed amount as the saved allowance is read', () => {
+    mount({ handled: 24, standard: '3000' })
+    type('Client pays', 'PHP 1,000')
+    fireEvent.click(fill())
+    expect(value('Agency pays')).toBe('2000')
+  })
 })

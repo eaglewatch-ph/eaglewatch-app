@@ -19,7 +19,7 @@ const m = vi.hoisted(() => ({
   /** Login accounts that have no profiles row (requireUserEditPermission throws 'Target user not found' for them). */
   missingProfiles: new Set<string>(),
   usersEdit: true,
-  /** What the reads after a promotion answer, per table. */
+  /** What the reads around a promotion answer, per table. */
   after: {} as Record<string, { data: unknown; error: { code: string } | null }>,
   rpc: vi.fn(),
   /** What resolveAuditContext returns (the session actor + client hints). */
@@ -66,7 +66,7 @@ vi.mock('@/lib/supabase/server', () => ({
     from: (table: string) => {
       const b: Record<string, unknown> = {}
       let eqValue: unknown
-      for (const f of ['select', 'in', 'is']) b[f] = () => b
+      for (const f of ['select', 'in', 'is', 'neq']) b[f] = () => b
       b.eq = (_col: string, v: unknown) => { eqValue = v; return b }
       b.maybeSingle = async () => (table in m.after
         ? m.after[table]
@@ -75,7 +75,7 @@ vi.mock('@/lib/supabase/server', () => ({
             error: null,
           })
       b.then = (resolve: (v: unknown) => unknown) =>
-        resolve({ data: table === 'profiles' ? [{ id: 'acc-1', email: 'a@example.com' }, { id: 'acc-2', email: 'b@example.com' }] : [], error: null })
+        resolve(m.after[table] ?? { data: table === 'profiles' ? [{ id: 'acc-1', email: 'a@example.com' }, { id: 'acc-2', email: 'b@example.com' }] : [], error: null })
       return b
     },
   }),
@@ -234,13 +234,16 @@ describe('login accounts', () => {
 })
 
 describe('the call and its refusals', () => {
+  // Failure caught: another editor's shift, saved right after the promotion, being taken as what the promoter saw and overwritten.
   it('Supervisors-tab promote writes the slot with the promotion for a supervisor position and returns what the second step expects', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-03-04T20:00:00Z') }) // 2026-03-05 in Manila
     m.after = {
       supervisor_profiles: { data: { start_date: '2024-02-01' }, error: null },
-      detachment_supervisors: { data: { position: 'Detachment Commander', shift: null, promotion_order_label: null }, error: null },
+      detachment_supervisors: { data: { position: 'Detachment Commander', shift: 'NS', promotion_order_label: null }, error: null },
       supervisor_position_history: { data: { started_on: '2026-03-05' }, error: null },
     }
     const res = await promoteGuardToSupervisor({ employeeId: 'emp-1', position: 'Detachment Commander', detachmentId: 'det-1', reason: ' x ' })
+    vi.useRealTimers()
     const a = m.rpc.mock.calls[0][1]
     expect([a.p_to_type, a.p_detachment_id, a.p_slot_position, a.p_context_detachment_id]).toEqual(['supervisor', 'det-1', 'Detachment Commander', null])
     expect(a.p_reason).toBe('x')
@@ -251,6 +254,19 @@ describe('the call and its refusals', () => {
     })
   })
 
+  // Failure caught: the guard left promoted (role and login changed) because the save after it refused a second Security Assistant.
+  const TAKEN = 'Not saved. This site already has a Security Assistant.'
+  it.each([
+    ['the site lists someone as Security Assistant', { data: [{ position: 'Security Assistant', employees: { employee_type: 'supervisor' } }], error: null }, TAKEN],
+    ['the site lists an SA under another position', { data: [{ position: null, employees: { employee_type: 'sa' } }], error: null }, TAKEN],
+    ['the site list cannot be read', { data: null, error: { code: '57014' } },
+      'Could not change the role, and nothing was changed. Try again, and tell an administrator if it keeps failing.'],
+  ])('promotes no one to Security Assistant when %s', async (_name, held, error) => {
+    m.after = { detachment_supervisors: held }
+    expect(await promoteGuardToSupervisor({ employeeId: 'emp-1', position: 'Security Assistant', detachmentId: 'det-1', reason: 'x' })).toEqual({ error })
+    expect(m.rpc).not.toHaveBeenCalled()
+  })
+
   it('a Security Assistant promotion writes no slot, so the save that adds them joins the store group', async () => {
     const res = await promoteGuardToSupervisor({ employeeId: 'emp-1', position: 'Security Assistant', detachmentId: 'det-1', reason: 'x' })
     const a = m.rpc.mock.calls[0][1]
@@ -258,7 +274,7 @@ describe('the call and its refusals', () => {
     expect(res).toHaveProperty('data.expected', { assigned: false, supervisor_since: null })
   })
 
-  it('a failed read after the promotion still answers ok, with nothing to expect', async () => {
+  it('a failed "Supervisor since" read still promotes, with nothing to expect', async () => {
     m.after = { supervisor_profiles: { data: null, error: { code: '57014' } } }
     const res = await promoteGuardToSupervisor({ employeeId: 'emp-1', position: 'Supervisor', detachmentId: 'det-1', reason: 'x' })
     expect(res).toHaveProperty('ok', true)

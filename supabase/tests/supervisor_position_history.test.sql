@@ -512,10 +512,10 @@ select is(pg_temp.run(1, format('select public.apply_supervisor_allowance(%L, %L
 select is((select client_subsidized || '/' || (effective_to is null) from public.detachment_supervisor_allowance where detachment_id = pg_temp.u(240)), 'pgTAP rate/true',
           'and the saved amount stands');
 
--- one Supervisor saved as a detachment's whole list (NULL = an empty list)
-create function pg_temp.first(p_user int, p_site int, p_emp int) returns text language sql as $$
+-- one person saved as a detachment's whole list (NULL = an empty list)
+create function pg_temp.first(p_user int, p_site int, p_emp int, p_position text default 'Supervisor') returns text language sql as $$
   select pg_temp.run(p_user, format('select public.sync_detachment_supervisors(%L, %L)::text', pg_temp.u(p_site),
-    case when p_emp is null then '[]'::jsonb else jsonb_build_array(jsonb_build_object('employee_id', pg_temp.u(p_emp), 'position', 'Supervisor')) end)) $$;
+    case when p_emp is null then '[]'::jsonb else jsonb_build_array(jsonb_build_object('employee_id', pg_temp.u(p_emp), 'position', p_position)) end)) $$;
 create function pg_temp.listed(p_site int) returns text language sql as $$
   select coalesce(string_agg(right(employee_id::text, 3), ',' order by employee_id), '') from public.detachment_supervisors where detachment_id = pg_temp.u(p_site) $$;
 -- catches: Add Detachment unable to save the first list of a new detachment
@@ -525,6 +525,15 @@ select is(pg_temp.first(1, 239, 152) || ' ' || pg_temp.first(1, 239, null) || ' 
           'a second list from a signed-in caller is refused and nothing changes');
 -- catches: the refusal reaching service_role, whose scripts replace a list
 select is(pg_temp.first(0, 239, 152) || pg_temp.listed(239), '152', 'service_role replaces a list as before');
+-- catches: a first list taking someone the per-person save refuses: a guard, someone who left, an unknown person or an unknown position
+select is(pg_temp.first(1, 226, 161) || ' ' || pg_temp.first(1, 226, 122) || ' ' || pg_temp.first(1, 226, 999) || ' ' || pg_temp.first(1, 226, 153, 'pgTAP position')
+            || ' ' || pg_temp.listed(226),
+          'SQLSTATE EWT01 SQLSTATE EWT01 SQLSTATE EWT01 SQLSTATE EWT01 ', 'a first list with someone who cannot be added is refused and nothing is saved');
+-- catches: Add Detachment losing a support role that is a guard by type, or a person saved without a position
+select is(pg_temp.first(1, 226, 162, 'Safety Marshal') || pg_temp.listed(226) || ' ' || pg_temp.first(1, 227, 153, null) || pg_temp.listed(227), '162 153',
+          'a support role by job title, and a row without a position, are saved');
+-- catches: the eligibility check reaching service_role
+select is(pg_temp.first(0, 227, 161) || pg_temp.listed(227), '161', 'service_role is not checked');
 
 -- ===== "Supervisor since" and the rest of the profile ==================================================================================================================
 create function pg_temp.prof(p_user int, p_op text, p_emp int) returns text language sql as $$

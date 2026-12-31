@@ -15,6 +15,7 @@ import EmployeeStatusPill from '@/components/status/EmployeeStatusPill'
 import { formatAllowance } from '@/lib/allowance/format'
 import { POSITION_SHORT, type Position } from '@/lib/allowance/types'
 import { standardToNumber } from '@/lib/allowance/status-rule'
+import { parseAmount } from '@/lib/allowance/compute-pure'
 import { supervisorResultText } from '@/lib/employees/supervisor-results'
 import { tenureText } from '@/lib/employees/supervisor-periods'
 import { actionFailureText } from '@/lib/ui/failure-text'
@@ -72,10 +73,6 @@ const startValues = (row: PersonRow | null, preset: SupervisorOption | undefined
   standard: row?.stored?.standard_override ?? '',
 })
 
-const money = (text: string): number | null => {
-  const n = Number(text.replace(/[,\s₱]/g, ''))
-  return text.trim() && Number.isFinite(n) ? n : null
-}
 const centavos = (n: number) => Math.round(n * 100) / 100
 const orNull = (text: string): string | null => text.trim() || null
 
@@ -138,13 +135,15 @@ export default function SupervisorPanel({ detachmentId, detachmentName, today, r
   const computed = seen?.computed ?? null
   const countedOn = computed?.pool?.kind === 'counted-on-main' ? computed.pool : null
   const included = computed?.pool?.kind === 'main-pooled' ? computed.pool.included_total : 0
-  // The standard shown was worked out for the saved position and shift.
+  // The standard shown was worked out for the saved position and shift, and from a stored override: once that one's box is
+  // emptied, the new standard is only known after saving.
+  const overrideEmptied = isSupport(position) && !!initial.standard && !values.standard.trim()
   const standardText = isSupport(position)
-    ? values.standard.trim() || (position === initial.position ? computed?.standard ?? null : null)
+    ? values.standard.trim() || (position === initial.position && !overrideEmptied ? computed?.standard ?? null : null)
     : position === initial.position && shift === initial.shift ? computed?.standard ?? null : null
   const standard = standardToNumber(standardText)
-  const client = money(values.client)
-  const agency = money(values.agency)
+  const client = parseAmount(values.client)
+  const agency = parseAmount(values.agency)
   const total = client === null && agency === null && !included ? null : centavos((client ?? 0) + (agency ?? 0) + included)
   const excess = total !== null && standard !== null ? centavos(total - standard) : null
   const chip = countedOn ? null : allowanceChip(position, total, excess, standardText)
@@ -281,7 +280,6 @@ export default function SupervisorPanel({ detachmentId, detachmentName, today, r
                   {adding ? 'In this position from which date?' : initial.position ? `Changed from ${initial.position}. From which date?` : 'New position. From which date?'}
                 </Label>
                 <Input id="person-position-date" type="date" value={positionDate} max={today} onChange={(e) => setPositionDate(e.target.value)} className={cn(TAP_MD, 'bg-background')} />
-                <p className="text-xs text-muted-foreground">Prints on the order as &quot;In this position since&quot;.</p>
                 {positionChanged && (
                   <>
                     <Label htmlFor="person-reason">Reason (required)</Label>
@@ -356,7 +354,7 @@ export default function SupervisorPanel({ detachmentId, detachmentName, today, r
               <p className="text-xs text-muted-foreground">
                 {countedOn ? `Counted on ${countedOn.mainName}`
                   : position === 'Supervisor Reliever' ? 'Standard: pro-rated'
-                  : standardText === null ? (adding || position !== initial.position || shift !== initial.shift ? 'The standard is worked out after saving.' : 'Standard —')
+                  : standardText === null ? (adding || position !== initial.position || shift !== initial.shift || overrideEmptied ? 'The standard is worked out after saving.' : 'Standard —')
                   : `Standard ${formatAllowance(standardText)}${computed && computed.handled !== null && computed.handled >= 0 && !isSupport(position) ? ` for ${computed.handled} guards` : ''}`}
                 {computed && !countedOn && standardText !== null && (
                   <> · <button type="button" onClick={() => onWhy(computed.employee_id)} className={cn(TAP_MD, 'text-link underline')}>why?</button></>

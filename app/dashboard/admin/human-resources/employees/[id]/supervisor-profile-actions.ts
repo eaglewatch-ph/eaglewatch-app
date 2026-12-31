@@ -32,6 +32,8 @@ const LICENSE_CHANGED = 'The licence expiry changed since you opened this page. 
 const LICENSE_SAVE_FAILED = 'Could not save the License Expiry — try again.'
 const PROFILE_SAVE_FAILED = 'Could not save the supervisor profile — try again.'
 const TRAINING_SAVE_FAILED = 'Could not save the trainings — try again.'
+const ORDER_DATE_CHANGED = 'The Promotion Order Creation Date was changed elsewhere and was not saved. Reload the page and check it. The other fields were saved.'
+const ORDER_DATE_SAVE_FAILED = 'Could not save the Promotion Order Creation Date — try again. The other fields were saved.'
 const PAGE_OUT_OF_DATE = 'This page is out of date. Nothing was saved. Reload the page and try again.'
 
 function dateOrNull(fd: FormData, key: string): string | null {
@@ -147,7 +149,7 @@ export async function upsertSupervisorProfile(
     dateResult = { sinceBaseline: since }
   }
   const orderDate = dateOrNull(formData, 'promotion_order_date')
-  const orderDateChanged = orderDate !== dateOrNull(formData, 'promotion_order_date_original')
+  const orderOriginal = dateOrNull(formData, 'promotion_order_date_original')
 
   const { data: { user } } = await supabase.auth.getUser()
 
@@ -156,7 +158,6 @@ export async function upsertSupervisorProfile(
     license_type: textOrNull(formData, 'license_type'),
     screening_start_date: dateOrNull(formData, 'screening_start_date'),
     screening_date: dateOrNull(formData, 'screening_date'),
-    ...(orderDateChanged ? { promotion_order_date: orderDate } : {}),
     screening_remarks: textOrNull(formData, 'screening_remarks'),
     updated_at: new Date().toISOString(),
     updated_by: user?.id ?? null,
@@ -166,7 +167,19 @@ export async function upsertSupervisorProfile(
     .from('supervisor_profiles')
     .upsert(payload, { onConflict: 'employee_id' })
   if (error) return { error: PROFILE_SAVE_FAILED, ...licenseResult, ...dateResult }
-  if (orderDateChanged) dateResult = { ...dateResult, orderDateBaseline: orderDate }
+  // The promotion order date is written on its own, and only over the value the form was opened with. A refusal is answered
+  // after the trainings, so that its text stays true.
+  let orderRefusal: string | null = null
+  if (orderDate !== orderOriginal) {
+    const update = (supabase as any).from('supervisor_profiles').update({ promotion_order_date: orderDate }).eq('employee_id', employeeId)
+    const guarded = orderOriginal === null ? update.is('promotion_order_date', null) : update.eq('promotion_order_date', orderOriginal)
+    const { data: moved, error: orderError } = await guarded.select('employee_id').maybeSingle()
+    if (orderError) {
+      console.error('[supervisor-profile] could not save the promotion order date', { employeeId, error: orderError })
+      orderRefusal = ORDER_DATE_SAVE_FAILED
+    } else if (!moved) orderRefusal = ORDER_DATE_CHANGED
+    else dateResult = { ...dateResult, orderDateBaseline: orderDate }
+  }
 
   // Free-form training list — delete-then-insert per submit. Skips
   // rows with an empty name.
@@ -195,5 +208,6 @@ export async function upsertSupervisorProfile(
   }
 
   revalidatePath(`/dashboard/admin/human-resources/employees/${employeeId}`)
+  if (orderRefusal) return { error: orderRefusal, ...licenseResult, ...dateResult }
   return { ok: true, ...licenseResult, ...dateResult }
 }

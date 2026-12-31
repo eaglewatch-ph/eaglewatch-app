@@ -691,6 +691,9 @@ const ALLOWLIST: ReadonlySet<string> = new Set([
   // The McDonald's DTR cell's "Store & compliance" section: same gate and scope as the sound-off card above (lib/dmc/cell-scope.ts),
   // reads for ONE (guard, date) cell, one call per card open.
   'lib/dmc/cell-compliance-action.ts',
+  // The Sound-off board's guard box, UIR tab: READ-ONLY, one guard's one month, one call per tab open or month change. Same gate and
+  // scope as the two above (lib/dmc/cell-scope.ts) plus requireSaOrAdmin(); input ids and dates are validated first.
+  'lib/dmc/guard-uir-month-action.ts',
 
   // Cmd-K people/site search for supervisors and SAs: requireSAScope() + the caller's own
   // detachments (server-resolved), reads only, one debounced call per palette keystroke

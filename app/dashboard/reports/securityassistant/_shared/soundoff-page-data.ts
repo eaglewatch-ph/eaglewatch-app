@@ -123,7 +123,8 @@ export type DetachmentStatus = {
   nsRequired: RequiredBreakdown
 }
 
-export type GroupSection = { group: GroupRef | null; detachments: DetachmentStatus[] }   // null = Ungrouped
+/** group null = Ungrouped; then `firstId` = the store that leads this SA's Ungrouped list on Manpower (absent = not known). */
+export type GroupSection = { group: GroupRef | null; detachments: DetachmentStatus[]; firstId?: string }
 export type SASection = { saKey: string; saName: string; groups: GroupSection[]; targets: MoveTarget[] }
 
 export type SAGroup = {
@@ -936,6 +937,11 @@ export async function buildSoundoffPageData(
     groupSnapshot = g.snapshot
     if (g.failed) groupsUnavailable = true
   }
+  // Manpower keeps the Ungrouped reliever on the first store by name among ALL the SA's active ungrouped stores. A store the viewer
+  // cannot see stays in the running; one they can see that is not drawn has no requirement, so Manpower does not draw it either.
+  const firstUngrouped = (saKey: string) => groupSnapshot.branches
+    .filter((b) => b.saKey === saKey && b.storeGroup == null && isActiveStatus(b.status) && (detStatusMap.has(b.id) || !detMetaById.has(b.id)))
+    .sort((a, b) => a.name.localeCompare(b.name))[0]?.id
   const saSections: SASection[] = !includeGroups ? [] : groupForManpower(
     [...detStatusMap.values()], groupSnapshot, saNameById, 'No SA Assigned', { includeHidden: false },
   ).map((sa) => {
@@ -944,8 +950,10 @@ export async function buildSoundoffPageData(
     return {
       saKey: sa.saKey,
       saName: sa.saLabel,
-      groups: sa.buckets.flatMap((bk) =>
-        bk.kind === 'hidden' ? [] : [{ group: bk.kind === 'group' ? bk.ref : null, detachments: bk.branches }]),
+      groups: sa.buckets.flatMap((bk): GroupSection[] =>
+        bk.kind === 'hidden' ? []
+          : bk.kind === 'group' ? [{ group: bk.ref, detachments: bk.branches }]
+          : [{ group: null, detachments: bk.branches, firstId: firstUngrouped(sa.saKey) }]),
       // A target that is also a drawn group keeps the SAME object, so the RSC payload writes it once (identity dedupe).
       // The rest are slimmed: MoveToGroupButton never reads a target's members / relieverId, and only the groups not
       // drawn here (includeHidden: false) would otherwise ship their full member list through `targets` alone.

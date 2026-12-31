@@ -70,7 +70,7 @@ describe('loadBoardExtras — the rest', () => {
 })
 
 describe('loadBoardExtras — reliever and open periods', () => {
-  const data = { dateValue: '2026-10-07', viewing: 'today', saSections: [{ groups: [{ detachments: [store()] }] }] } as unknown as BoardExtrasArgs['data']
+  const data = { dateValue: '2026-10-07', viewing: 'today', saSections: [{ groups: [{ detachments: [store()], firstId: 'd1' }] }] } as unknown as BoardExtrasArgs['data']
   const load = (answers: Record<string, unknown[] | 'fail'>) => loadBoardExtras({ supabase: client(answers) as never, data, ownSiteIds: ['d1'] })
 
   // FAILS IF someone who sees part of a group reads "vacant" (or a name) off a store that does not hold the group's reliever.
@@ -83,6 +83,13 @@ describe('loadBoardExtras — reliever and open periods', () => {
     expect(await of(null)).toEqual({})
     // The store the group names as its reliever's is read, first by name or not.
     expect(await of('d1')).toEqual({ d1: null })
+    // Ungrouped: the SA's first store by name is out of sight, or not known at all.
+    const ungrouped = async (firstId?: string) => (await loadBoardExtras({
+      supabase: client({}) as never,
+      data: { ...data, saSections: [{ groups: [{ group: null, detachments: [store()], firstId }] }] } as never,
+    })).relievers
+    expect(await ungrouped('d0')).toEqual({})
+    expect(await ungrouped()).toEqual({})
   })
 
   // FAILS IF an unreadable reliever post reads as vacant, or an unreadable period lock reads as open.

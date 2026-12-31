@@ -397,6 +397,15 @@ describe('a change that tightens the lock in hard mode', () => {
     expect(writes()).toEqual([])
   })
 
+  // The string "false" is truthy: it enforced the curriculum, and the audit row said "false".
+  it('refuses a tick value that is not a boolean: nothing is written', async () => {
+    saved('soft')
+    const { setCurriculumRetroEnforced } = await import('../actions')
+    await expect(setCurriculumRetroEnforced(ID, 'false' as never)).resolves.toEqual({ ok: false, error: 'Invalid value.' })
+    expect(writes()).toEqual([])
+    expect(logAuditEvent).not.toHaveBeenCalled()
+  })
+
   // The count reads every guard's training with the service-role client, so it stays behind the writes' own gate.
   it.each([
     ['without training edit', { ok: false, error: 'No edit access.' }],

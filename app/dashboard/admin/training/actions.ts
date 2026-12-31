@@ -626,6 +626,8 @@ export async function setCurriculumRetroEnforced(curriculumId: string, enabled: 
   if (!g.access.isAdmin) return { ok: false, error: 'Admin access required.' }
   // The id goes into the preview's filter string, so only a real uuid is taken.
   if (!isUuid(curriculumId)) return { ok: false, error: 'Missing curriculum.' }
+  // The write below chooses its path on this value: the string "false" would enforce.
+  if (typeof enabled !== 'boolean') return { ok: false, error: 'Invalid value.' }
 
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()

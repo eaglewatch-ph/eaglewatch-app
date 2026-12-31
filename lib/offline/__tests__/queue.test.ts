@@ -236,6 +236,7 @@ describe('queue', () => {
     })
     expect(await reclaimIfExpired('a', 'Sending was interrupted.', now, now)).toBe('applied')
     expect((await listQueue())[0].status).toBe('pending')
+    expect((await listQueue())[0].blockedAt).toBe(now - 2 * day)
   })
 
   it('subscribeQueueChange fires on mutation', async () => {

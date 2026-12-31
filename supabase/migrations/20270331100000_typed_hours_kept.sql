@@ -290,7 +290,7 @@ BEGIN
   -- only). A new hand edit (8 -> 10 -> 8) and a later write of the record (an accepted Start) each make a new version
   v_cur.updated_at := GREATEST(v_cur.updated_at, v_cur.manually_edited_at);
   -- A repeat only if the record's version and what was kept are both the same. A row of the logger before this migration (raw updated_at and hours) on a hand-edited record cannot exist when this
-  -- logger starts: the check at the end of this file stops the migration if there is one
+  -- logger starts: the check at the end of this file stops the migration if there is one. (A refusal already running while this file applies can still add one: at worst one duplicate line.)
   IF EXISTS (
     SELECT 1 FROM public.dtr_source_conflicts c
      WHERE c.guard_id = v_cur.guard_id AND c.work_date = v_cur.work_date

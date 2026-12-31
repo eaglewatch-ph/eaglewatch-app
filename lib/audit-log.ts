@@ -604,6 +604,17 @@ export const AUDIT_ACTIONS = {
     delete: 'store_type.delete',
     undo:   'store_type.undo',
   },
+  // HR's applicants line. Metadata: ids and fixed words only, never a name, cell number, room code or screen key.
+  applicant: {
+    add:       'applicant.add',
+    call:      'applicant.call',
+    line_move: 'applicant.line_move',
+    stage:     'applicant.stage',
+    interview: 'applicant.interview_save',
+    details:   'applicant.details_update',
+    settings:  'applicant.line_settings_save',
+    opened:    'applicant.opened',
+  },
 } as const
 
 type LogInput = {

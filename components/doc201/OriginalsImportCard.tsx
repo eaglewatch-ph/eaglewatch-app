@@ -420,7 +420,7 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
               <div className="space-y-2">
                 <Alert variant="destructive">
                   <AlertDescription>
-                    {total > 0 ? 'The originals result stands, but the' : 'The'} To check list was not updated. {result.error}
+                    {checked > 0 ? 'The originals result stands, but the' : 'The'} To check list was not updated. {result.error}
                   </AlertDescription>
                 </Alert>
                 {/* A newer upload won: sending this file again would only be refused again. */}

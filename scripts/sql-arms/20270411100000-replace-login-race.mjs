@@ -1,7 +1,7 @@
 // scripts/sql-arms/20270411100000-replace-login-race.mjs
 // replay-ok: Disposable SQL test fixture with synthetic rows, not a migration generator.
 //
-// replace_employee_login against offboarding (20270411100000): what two overlapping sessions leave behind. The sequential cases are
+// replace_employee_login against offboarding and other writes in flight (20270411100000): what two overlapping sessions leave behind. The sequential cases are
 // supabase/tests/replace_employee_login.test.sql. Real text of the migration, the offboarding trigger, the links_version trigger, the
 // rehire helper it edits and the permission helpers, over a minimal fixture. Nothing is timed by sleeping: every wait is "until blocked"
 // or "until finished", bounded, and a race that did not happen fails the arm.
@@ -12,6 +12,10 @@
 //   2  REPLACE FIRST. Catches: an offboarding that reads the row as it was before the swap and leaves the new login on.
 //   3  CROSSED LOCKS (offboarding holds the employee row, the replace holds the profiles). Catches: a half-written result of the 40P01:
 //      exactly one side dies and the committed state is wholly the other's.
+//   4  THIRD LOGIN BEING TURNED ON (linked, activation not committed). Catches: a replace that counts it while still off and leaves two
+//      other working logins. It waits, answers refused/other_logins and writes nothing.
+//   5  OLD LOGIN'S AUTH ROW CHANGING (email_change_sent_at not committed). Catches: a replace that judges the old row and turns off a
+//      login that "Turn the login back on" then refuses. It waits, answers refused/self_signup and writes nothing.
 import fs from 'node:fs'
 
 const MIG = fs.readFileSync('supabase/migrations/20270411100000_replace_employee_login.sql', 'utf8')
@@ -130,6 +134,7 @@ CREATE FUNCTION fx.world() RETURNS text LANGUAGE sql AS $f$
 const assert = (cond, msg) => `DO $t$ BEGIN IF (${cond}) IS NOT TRUE THEN RAISE EXCEPTION '${msg}: %', fx.world(); END IF; END $t$;`
 const answer = (step) => `(SELECT detail::jsonb ->> 'status' FROM fx.out WHERE step = '${step}')`
 const outcome = (step) => `(SELECT outcome FROM fx.out WHERE step = '${step}')`
+const answerWithDetail = (step) => `(SELECT concat_ws('/', detail::jsonb ->> 'status', detail::jsonb ->> 'detail') FROM fx.out WHERE step = '${step}')`
 const UNTOUCHED_BY_REPLACE = 'resigned 1 2 inactive inactive 0 0'
 
 // the offboarding is in flight (uncommitted) when the replace arrives
@@ -140,6 +145,16 @@ SELECT fx.exec('off', fx.offboard_sql());
 SELECT fx.send('rep', 'rep', fx.replace_sql());
 SELECT fx.wait_blocked('rep', 'off');
 SELECT fx.exec('off', 'COMMIT');
+SELECT fx.finish('rep', 'rep');`
+
+// another session's write is in flight (uncommitted) when the replace arrives
+const writeFirst = (holder, write) => `
+SELECT fx.conn('${holder}'); SELECT fx.conn('rep');
+SELECT fx.exec('${holder}', 'BEGIN');
+SELECT fx.exec('${holder}', ${write});
+SELECT fx.send('rep', 'rep', fx.replace_sql());
+SELECT fx.wait_blocked('rep', '${holder}');
+SELECT fx.exec('${holder}', 'COMMIT');
 SELECT fx.finish('rep', 'rep');`
 
 export default {
@@ -208,6 +223,25 @@ SELECT fx.exec('off', 'COMMIT');
 SELECT fx.exec('rep', 'COMMIT');
 ${assert(`(SELECT count(*) FROM fx.out WHERE outcome = '40P01') = 1 AND (SELECT count(*) FROM fx.out WHERE outcome = 'ok') = 1`, 'crossed locks: exactly one side must die 40P01')}
 ${assert(`fx.world() = CASE WHEN ${outcome('off')} = 'ok' THEN '${UNTOUCHED_BY_REPLACE}' ELSE 'on_duty 2 1 inactive active 1 1' END`, 'crossed locks: the committed state must be wholly one side')}`,
+      expect: 'pass' },
+
+    { name: 'THIRD LOGIN BEING TURNED ON: the replace waits, answers other_logins and writes nothing',
+      // login 3 was linked before the fresh link, so its link must not move the version the call expects
+      setup: `
+INSERT INTO auth.users (id, email) VALUES (fx.a(3), 'login3@example.invalid');
+INSERT INTO public.profiles (id, status, roles) VALUES (fx.a(3), 'inactive', '{guard}');
+ALTER TABLE public.employees DISABLE TRIGGER trg_employees_links_version;
+UPDATE public.employees SET linked_user_ids = ARRAY[fx.a(2), fx.a(3)] WHERE id = fx.e(1);
+ALTER TABLE public.employees ENABLE TRIGGER trg_employees_links_version;`,
+      check: `${writeFirst('act', `format('UPDATE public.profiles SET status = ''active'' WHERE id = %L', fx.a(3))`)}
+${assert(`${outcome('rep')} = 'ok' AND ${answerWithDetail('rep')} = 'refused/other_logins'`, 'third login: the replace must be refused')}
+${assert(`fx.world() = 'on_duty 1 2,3 active active 0 0'`, 'third login: the replace wrote nothing')}`,
+      expect: 'pass' },
+
+    { name: 'AUTH ROW CHANGING: the replace waits, answers self_signup and writes nothing',
+      check: `${writeFirst('auth', `format('UPDATE auth.users SET email_change_sent_at = now() WHERE id = %L', fx.a(1))`)}
+${assert(`${outcome('rep')} = 'ok' AND ${answerWithDetail('rep')} = 'refused/self_signup'`, 'auth row: the replace must be refused')}
+${assert(`fx.world() = 'on_duty 1 2 active active 0 0'`, 'auth row: the replace wrote nothing')}`,
       expect: 'pass' },
   ],
 }

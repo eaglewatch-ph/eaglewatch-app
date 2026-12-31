@@ -2,13 +2,13 @@
 --
 -- Under test: public.replace_employee_login(...), the marker table public.employee_replaced_logins with its two closing triggers, and the
 -- skip in public._restore_rehired_logins. Every replace starts from a link made by the real link_account_to_employee, so the
--- "previewed links_version + 1" binding is pinned against what the link really does. The cross-session proof (replace against offboarding) is
+-- "previewed links_version + 1" binding is pinned against what the link really does. The cross-session proofs (offboarding and other writes in flight) are
 -- scripts/sql-arms/20270411100000-replace-login-race.mjs.
 --
 -- Synthetic fixtures only (.invalid addresses, fixed UUIDs); everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(86);
+select plan(90);
 
 -- ---- helpers -------------------------------------------------------------------------------------------------------------------
 create function pg_temp.a(n int) returns uuid language sql immutable as $f$ select ('d1d1d1d1-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $f$;
@@ -178,6 +178,13 @@ select throws_ok($$ select pg_temp.rep(30, 31, 30, '{"links_version":"1"}') $$, 
 select is(pg_temp.undo(1, 1), 'ok', 'undo: the profile''s turn-on button');
 select is(pg_temp.pstatus(1) || ' ' || pg_temp.open(1) || ' ' || pg_temp.markers(1), 'active 0 1', 'undo: the login is on and its marker closed');
 select is(pg_temp.slots(1), pg_temp.want(2, array[1]), 'undo does not swap the main slot back');
+
+-- additional slot: no swap moves the version, so the marker is what says the link was used
+select is(pg_temp.world(80, 80, 81, 'alias'), 'ok', 'fixture: replace, undo, the same call again');
+select is(pg_temp.rep(80, 81, 80), 'ok', 'fixture: replaced');
+select is(pg_temp.undo(80, 80), 'ok', 'fixture: turned back on');
+select is(pg_temp.no(80, 81, 80) || ' ' || pg_temp.pstatus(80) || ' ' || pg_temp.open(80), 'changed/links_version active 0',
+          'a repeated call after the undo writes nothing: one link, one replacement');
 
 select is(pg_temp.world(40, 40, 41), 'ok', 'fixture: Admin Classifications');
 select is(pg_temp.rep(40, 41, 40), 'ok', 'fixture: replaced');

@@ -14,6 +14,7 @@
 --        changed (employee_type, links_version, old_roles, new_roles)
 --        refused (same_login, admin_account, own_login, roles, other_holder, other_logins, self_signup, unverified)
 --      Every answer but ok writes nothing.
+--      One link can be used for one replacement: a second call on the same links_version answers changed, also after an undo.
 --   3. Triggers close a marker when the old login becomes active by any route, or the old or the replacing login leaves the employee.
 --   4. public._restore_rehired_logins skips a login with an open marker (edited in place on the live body).
 -- Safe to apply before any app code: nothing calls the function yet and no marker exists.
@@ -31,6 +32,7 @@ CREATE TABLE IF NOT EXISTS public.employee_replaced_logins (
   replaced_by_account_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
   replaced_at            timestamptz NOT NULL DEFAULT now(),
   replaced_by            uuid REFERENCES public.profiles(id) ON DELETE SET NULL,
+  links_version          bigint NOT NULL,   -- the employee's version this replacement used
   closed_at              timestamptz
 );
 
@@ -50,8 +52,9 @@ GRANT SELECT ON TABLE public.employee_replaced_logins TO service_role;
 
 -- admin-tier-ok: replace_employee_login — the 'admin' literal is the audit row's actor_role label; the tier check is has_admin_tier_role
 
--- Gates and lock order follow turn_login_back_on: K shared -> the actor's and both logins' profiles (id order) -> the employee row, locked in id
--- order with every record that holds either login. Offboarding, rehire and the accessibility trigger lock the other way round: a 40P01 rolls the
+-- Gates and lock order follow turn_login_back_on: K shared -> the profiles of the actor, both logins and every login on the record (one
+-- statement, id order) -> the employee row, locked in id order with every record that holds either login -> the old login's Auth row (FOR SHARE,
+-- as guard_profile_activation_self_signup). Offboarding, rehire and the accessibility trigger lock employee before profiles: a 40P01 rolls the
 -- whole call back.
 -- active-gate-ok: replace_employee_login — an explicit-actor function reachable only by the service role; it requires the actor's profile to be active and admin tier under the profiles lock
 CREATE OR REPLACE FUNCTION public.replace_employee_login(
@@ -85,6 +88,7 @@ DECLARE
   v_marker     boolean;
   v_on         integer;
   v_swap       boolean;
+  v_logins     uuid[];
 BEGIN
   IF p_actor_id IS NULL OR p_old IS NULL OR p_new IS NULL OR p_employee_id IS NULL THEN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'replace_login_args_invalid';
@@ -110,9 +114,12 @@ BEGIN
   -- K: a pending Human Resources restriction is waited for, and a later one waits for this commit (20270206100000).
   PERFORM pg_advisory_xact_lock_shared(hashtextextended('website_leads_edit_right', 0));
 
+  -- read without a lock, to know which profiles to lock; checked again under the employee lock
+  SELECT array_append(linked_user_ids, user_id) INTO v_logins FROM public.employees WHERE id = p_employee_id;
+
   FOR v_pr IN
     SELECT id, status, roles, admin_classifications, email FROM public.profiles
-     WHERE id IN (p_actor_id, p_old, p_new) ORDER BY id FOR NO KEY UPDATE
+     WHERE id IN (p_actor_id, p_old, p_new) OR id = ANY(v_logins) ORDER BY id FOR NO KEY UPDATE
   LOOP
     IF v_pr.id = p_actor_id THEN v_a_status := v_pr.status; v_a_roles := v_pr.roles; v_a_cls := v_pr.admin_classifications; v_a_email := v_pr.email; v_have_actor := true; END IF;
     IF v_pr.id = p_old THEN v_o_status := v_pr.status; v_o_roles := v_pr.roles; v_have_old := true; END IF;
@@ -154,7 +161,13 @@ BEGIN
   -- previewed version + 1 = the fresh link and nothing else touched the employee's logins or addresses
   v_changed := CASE
     WHEN v_t.employee_type IS DISTINCT FROM (p_expect ->> 'employee_type') THEN 'employee_type'
-    WHEN v_t.links_version IS DISTINCT FROM (p_expect ->> 'links_version')::bigint + 1 THEN 'links_version'
+    WHEN v_t.links_version IS DISTINCT FROM (p_expect ->> 'links_version')::bigint + 1
+      -- this link was used already (an undo of an additional-slot replacement leaves the version where it was)
+      OR EXISTS (SELECT 1 FROM public.employee_replaced_logins m
+                  WHERE m.employee_id = p_employee_id AND m.links_version = v_t.links_version)
+      -- a login joined the record after the profiles were locked
+      OR EXISTS (SELECT 1 FROM unnest(array_append(v_t.linked_user_ids, v_t.user_id)) AS x
+                  WHERE x IS NOT NULL AND x NOT IN (p_actor_id, p_old, p_new) AND NOT COALESCE(x = ANY(v_logins), false)) THEN 'links_version'
     ELSE NULL
   END;
   IF v_changed IS NOT NULL THEN
@@ -202,7 +215,9 @@ BEGIN
   END IF;
 
   -- Could it be turned back on today? As guard_profile_activation_self_signup decides it: no Auth row = yes; else only a marker that is FALSE.
-  IF EXISTS (SELECT 1 FROM auth.users u WHERE u.id = p_old) THEN
+  -- FOR SHARE first, as there: an Auth update still in flight is waited for, then judged.
+  PERFORM 1 FROM auth.users u WHERE u.id = p_old FOR SHARE;
+  IF FOUND THEN
     v_marker := public.auth_login_is_self_signup_by_id(p_old);
     IF v_marker IS NULL THEN
       RETURN jsonb_build_object('status', 'refused', 'detail', 'unverified');
@@ -230,8 +245,8 @@ BEGIN
   UPDATE public.employee_replaced_logins SET replaced_by_account_id = p_new
    WHERE employee_id = p_employee_id AND replaced_by_account_id = p_old AND closed_at IS NULL;
 
-  INSERT INTO public.employee_replaced_logins (employee_id, account_id, replaced_by_account_id, replaced_by)
-  VALUES (p_employee_id, p_old, p_new, p_actor_id);
+  INSERT INTO public.employee_replaced_logins (employee_id, account_id, replaced_by_account_id, replaced_by, links_version)
+  VALUES (p_employee_id, p_old, p_new, p_actor_id, v_t.links_version);
 
   INSERT INTO public.audit_log (actor_id, actor_email, actor_role, action, resource_type, resource_id, metadata)
   VALUES (p_actor_id, v_a_email,

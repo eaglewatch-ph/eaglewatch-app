@@ -405,6 +405,19 @@ describe('supervisor DMC page — rostered guards and "Off"', () => {
     expect(guards()[0].days['2026-11-30'].soundoffIds).toEqual({ start: 's-1', end: 'e-1', dayOff: null })
   })
 
+  // Failure: no End link when the late End is all the guard has at the site shown: the Start is at another site, so no
+  // sound-off is on screen and only the DTR entry names the guard (#682).
+  it('finds the late End of a guard whose only record on screen is the DTR entry', async () => {
+    const start = { id: 's-1', guard_id: 'g-1', type: 'start', submitted_at: '2026-11-30T19:00:00+08:00' }
+    const end = { id: 'e-1', guard_id: 'g-1', type: 'end', submitted_at: '2026-12-03T08:00:00+08:00' }
+    state.session.dtr_entries = [{ id: 'd-1', guard_id: 'g-1', detachment_id: 'det-1', work_date: '2026-11-30', status: 'present', time_in: null, time_out: end.submitted_at, employees: { full_name: 'Guard One' } }]
+    state.session.guard_soundoffs = [{ ...start, detachment_id: 'det-other' }, { ...end, detachment_id: 'det-1' }]
+    state.admin.guard_soundoffs = [end]
+    state.anchorRows = [start]
+    await render({ det: 'det-1', periodStart: '2026-11-16', periodEnd: '2026-11-30' })
+    expect(guards()[0].days['2026-11-30'].soundoffIds).toEqual({ start: null, end: 'e-1', dayOff: null })
+  })
+
   const seed = () => {
     state.pool = [rostered('g-1', 'Guard One'), rostered('g-3', 'Guard Three')]
     state.session.employees = [{ id: 'g-1', start_date: null }, { id: 'g-3', start_date: '2026-12-03' }]

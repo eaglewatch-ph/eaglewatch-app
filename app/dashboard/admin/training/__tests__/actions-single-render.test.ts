@@ -1,8 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { requireAdminSectionEdit } from '@/lib/admin-rbac/require'
+import { isDeepStrictEqual } from 'node:util'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { requireAdminSectionEdit, requireSectionEdit } from '@/lib/admin-rbac/require'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { logAuditEvent, resolveAuditContext } from '@/lib/audit-log'
 import { analyzeFile } from '@/__tests__/helpers/action-calls'
+import type { CadenceExpected } from '@/lib/training/cadence-write'
 
 // Admin Training writes must not revalidatePath: every caller router.refresh()es
 // on every path where the write may have landed (ModuleEditor, CurriculumAssignmentPanel,
@@ -12,7 +14,7 @@ import { analyzeFile } from '@/__tests__/helpers/action-calls'
 // push-only caller leaves Back/Forward stale unless the action revalidated).
 
 const FILE = 'app/dashboard/admin/training/actions.ts'
-const NO_REVALIDATE_EVER = ['createAudioUploadUrl', 'getLessonAudioSignedUrl', 'getExamQuestions', 'previewCadenceImpact']
+const NO_REVALIDATE_EVER = ['createAudioUploadUrl', 'getLessonAudioSignedUrl', 'getExamQuestions', 'previewCadenceImpact', 'previewCadenceClear']
 const KEEP = ['forceRetakeModule', 'createCurriculum']
 const DROP = ['createModule', 'updateModule', 'addLesson', 'deleteLesson', 'setLessonAudio', 'setLessonVideoUrl', 'importExam', 'setModuleStatus',
   'addCurriculumAssignment', 'removeCurriculumAssignment', 'updateCurriculum',
@@ -40,6 +42,11 @@ const h = vi.hoisted(() => ({
   lessonUpdates: [] as unknown[],
   lessonFilters: [] as unknown[][],
   inserts: [] as Record<string, unknown>[],
+  cadenceRows: [] as Record<string, unknown>[],
+  // The other tables a refresher clear reads, by name; training_cadence_overrides is read from cadenceRows.
+  cadenceReads: {} as Record<string, unknown[]>,
+  // Runs when the clear call reaches the database: after the action's re-read, before anything is compared or deleted.
+  beforeClear: null as null | (() => void),
   lessonUpdateResult: { data: { id: 'l-1' }, error: null } as { data: { id: string } | null; error: { message: string; code?: string } | null },
 }))
 vi.mock('next/cache', () => ({ revalidatePath: h.revalidatePath }))
@@ -56,8 +63,14 @@ vi.mock('@/lib/supabase/server', () => ({
 }))
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: vi.fn(() => ({
-    from: () => ({
-      select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { value: 'soft' } }), order: () => ({ limit: () => ({ maybeSingle: async () => ({ data: null }) }) }) }) }),
+    from: (table: string) => ({
+      select: () => {
+        const rows = table === 'training_cadence_overrides' ? h.cadenceRows : h.cadenceReads[table]
+        if (!rows) return { eq: () => ({ maybeSingle: async () => ({ data: { value: 'soft' } }), order: () => ({ limit: () => ({ maybeSingle: async () => ({ data: null }) }) }) }) }
+        const q: any = { eq: () => q, is: () => q, not: () => q, in: () => q, order: () => q,
+          range: async () => ({ data: rows, error: null }), maybeSingle: async () => ({ data: rows[0] ?? null, error: null }) }
+        return q
+      },
       upsert: async () => ({ error: null }),
       update: (patch: unknown) => {
         h.lessonUpdates.push(patch)
@@ -70,6 +83,25 @@ vi.mock('@/lib/supabase/admin', () => ({
       },
       insert: (row: Record<string, unknown>) => { h.inserts.push(row); return { select: () => ({ single: async () => ({ data: { id: 'c-1' }, error: null }) }) } },
     }),
+    // clear_training_cadence_override: deletes the row by id only while the rules sent are still the stored ones.
+    rpc: async (_fn: string, args: { p_override_id: string; p_rules: unknown }) => {
+      h.beforeClear?.()
+      const row = h.cadenceRows.find((r) => r.id === args.p_override_id)
+      if (!row) return { data: 'changed', error: null }
+      const byId = (list: any[]) => [...list].sort((a, b) => String(a.id).localeCompare(String(b.id)))
+      const sent = args.p_rules as { client_id: unknown; due_soon_value: unknown; modules: unknown[]; overrides: unknown[] }
+      const site = (h.cadenceReads.detachments as any[] | undefined)?.find((d) => d.id === row.detachment_id)
+      const live = {
+        client_id: row.detachment_id ? site?.client_id ?? null : row.client_id,
+        due_soon_value: (h.cadenceReads.app_settings as any[] | undefined)?.[0]?.value ?? null,
+        modules: byId((h.cadenceReads.training_modules as any[]).map((m) => ({ id: m.id, value: m.refresher_interval_value, unit: m.refresher_interval_unit }))),
+        overrides: byId(h.cadenceRows.map((o) => ({ id: o.id, module_id: o.module_id, detachment_id: o.detachment_id, client_id: o.client_id,
+          mode: o.mode, value: o.refresher_interval_value, unit: o.refresher_interval_unit }))),
+      }
+      if (!isDeepStrictEqual(live, { client_id: sent.client_id, due_soon_value: sent.due_soon_value, modules: byId(sent.modules), overrides: byId(sent.overrides) })) return { data: 'changed', error: null }
+      h.cadenceRows = h.cadenceRows.filter((r) => r !== row)
+      return { data: 'cleared', error: null }
+    },
   })),
 }))
 vi.mock('@/lib/audit-log', () => ({
@@ -195,6 +227,113 @@ describe('createAudioUploadUrl ids', () => {
     expect(res).toEqual({ ok: false, error: 'Could not start the upload. Refresh the page and try again.' })
     expect(JSON.stringify(spy.mock.calls)).not.toContain('secret')
     spy.mockRestore()
+  })
+})
+
+// A confirm box opened on one setting must not delete one saved since: finished modules could turn overdue with no warning.
+describe('clearing a refresher setting that may have changed since its preview', () => {
+  const stored = {
+    id: 'o-1', curriculum_id: 'c-1', detachment_id: null, client_id: 'cl-1',
+    mode: 'interval', refresher_interval_value: 6, refresher_interval_unit: 'months',
+  }
+  const changed = { ok: false, error: 'This refresher setting, or what clearing it would do, changed after you opened the box. Nothing was cleared. Check it and try again.' }
+  const moduleDefault = { id: 'm-1', refresher_interval_value: null as number | null, refresher_interval_unit: null as string | null }
+  const clears = [
+    ['the track setting', null, async (expected: CadenceExpected) =>
+      (await import('../actions')).clearAssignmentCadence({ curriculumId: 'c-1', clientId: 'cl-1', expected })],
+    ['a module setting', 'm-1', async (expected: CadenceExpected) =>
+      (await import('../actions')).clearModuleCadence({ curriculumId: 'c-1', moduleId: 'm-1', clientId: 'cl-1', expected })],
+  ] as const
+  /** What the box was opened on: the real preview of the stored rows. */
+  async function preview(moduleId: string | null) {
+    const res = await (await import('../actions')).previewCadenceClear({ curriculumId: 'c-1', moduleId, clientId: 'cl-1' })
+    if (!res.ok) throw new Error(res.error)
+    return res.data!.expected
+  }
+  beforeEach(() => {
+    vi.mocked(logAuditEvent).mockClear()
+    h.cadenceReads = {
+      detachments: [{ id: 'd-1' }],
+      training_modules: [moduleDefault],
+      training_module_completions: [{ employee_id: 'e-1', module_id: 'm-1', completed_at: '2020-01-01T00:00:00Z', employees: { detachment_id: 'd-1' } }],
+      app_settings: [],
+    }
+  })
+  afterEach(() => { h.cadenceReads = {}; h.beforeClear = null })
+
+  // Catches a rule saved between the re-read and the clear: the box said no guard is affected, clearing makes one overdue.
+  it('a client rule changed after the re-read, before the clear: refused, row kept, no audit event', async () => {
+    const never = { mode: 'never', refresher_interval_value: null, refresher_interval_unit: null }
+    const site = { ...stored, ...never, id: 'o-site', module_id: null, detachment_id: 'd-1', client_id: null }
+    const client = { ...stored, ...never, module_id: null }
+    h.cadenceRows = [site, client]
+    h.cadenceReads.detachments = [{ id: 'd-1', client_id: 'cl-1' }]
+    const actions = await import('../actions')
+    const shown = await actions.previewCadenceClear({ curriculumId: 'c-1', detachmentId: 'd-1' })
+    if (!shown.ok) throw new Error(shown.error)
+    const saved = { ...client, mode: 'interval', refresher_interval_value: 1, refresher_interval_unit: 'months' }
+    h.beforeClear = () => { h.cadenceRows = h.cadenceRows.map((r) => (r.id === client.id ? saved : r)) }
+    await expect(actions.clearAssignmentCadence({ curriculumId: 'c-1', detachmentId: 'd-1', expected: shown.data!.expected })).resolves.toEqual(changed)
+    expect(h.cadenceRows).toEqual([site, saved])
+    expect(logAuditEvent).not.toHaveBeenCalled()
+  })
+
+  // Catches the due-soon window being saved between the re-read and the clear: the box counted due-soon guards with the old one.
+  it('the due-soon window changed after the re-read, before the clear: refused, row kept, no audit event', async () => {
+    const row = { ...stored, module_id: null }
+    h.cadenceRows = [row]
+    h.cadenceReads.app_settings = [{ value: '14' }]
+    const actions = await import('../actions')
+    const expected = await preview(null)
+    h.beforeClear = () => { h.cadenceReads.app_settings = [{ value: '30' }] }
+    await expect(actions.clearAssignmentCadence({ curriculumId: 'c-1', clientId: 'cl-1', expected })).resolves.toEqual(changed)
+    expect(h.cadenceRows).toEqual([row])
+    expect(logAuditEvent).not.toHaveBeenCalled()
+  })
+
+  describe.each(clears)('%s', (_name, moduleId, clear) => {
+    it.each([
+      ['mode', { mode: 'never', refresher_interval_value: null, refresher_interval_unit: null }],
+      ['number', { refresher_interval_value: 12 }],
+      ['unit', { refresher_interval_unit: 'days' }],
+    ])('a changed %s: not deleted, no audit event', async (_what, change) => {
+      h.cadenceRows = [{ ...stored, module_id: moduleId }]
+      const expected = await preview(moduleId)
+      const row = { ...stored, module_id: moduleId, ...change }
+      h.cadenceRows = [row]
+      await expect(clear(expected)).resolves.toEqual(changed)
+      expect(h.cadenceRows).toEqual([row])
+      expect(logAuditEvent).not.toHaveBeenCalled()
+    })
+
+    // Catches a setting removed and saved again with the same values being deleted by a box opened on the old one.
+    it('an identical row with another id: not deleted, no audit event', async () => {
+      h.cadenceRows = [{ ...stored, module_id: moduleId }]
+      const expected = await preview(moduleId)
+      const row = { ...stored, id: 'o-2', module_id: moduleId }
+      h.cadenceRows = [row]
+      await expect(clear(expected)).resolves.toEqual(changed)
+      expect(h.cadenceRows).toEqual([row])
+      expect(logAuditEvent).not.toHaveBeenCalled()
+    })
+
+    // Catches a clear going through after the rule that resumes changed: the box said no guard is affected, one becomes overdue.
+    it('the same row but a changed fallback rule: not deleted, no audit event', async () => {
+      const row = { ...stored, module_id: moduleId, mode: 'never', refresher_interval_value: null, refresher_interval_unit: null }
+      h.cadenceRows = [row]
+      const expected = await preview(moduleId)
+      h.cadenceReads.training_modules = [{ ...moduleDefault, refresher_interval_value: 1, refresher_interval_unit: 'months' }]
+      await expect(clear(expected)).resolves.toEqual(changed)
+      expect(h.cadenceRows).toEqual([row])
+      expect(logAuditEvent).not.toHaveBeenCalled()
+    })
+
+    it('unchanged: deleted and audited', async () => {
+      h.cadenceRows = [{ ...stored, module_id: moduleId }]
+      await expect(clear(await preview(moduleId))).resolves.toEqual({ ok: true })
+      expect(h.cadenceRows).toEqual([])
+      expect(logAuditEvent).toHaveBeenCalledTimes(1)
+    })
   })
 })
 
@@ -329,5 +468,17 @@ describe('forceRetakeModule', () => {
     expect(logAuditEvent).not.toHaveBeenCalled()
     expect(h.revalidatePath).not.toHaveBeenCalled()
     spy.mockRestore()
+  })
+})
+
+// The preview returns cohort counts read with the service-role client, so the training edit gate has to stand in front of it.
+describe('previewCadenceClear gate', () => {
+  it('refuses a caller without training edit: no service-role read', async () => {
+    vi.mocked(requireSectionEdit).mockResolvedValueOnce({ ok: false, error: 'You do not have edit access to Training.' } as never)
+    vi.mocked(createAdminClient).mockClear()
+    const { previewCadenceClear } = await import('../actions')
+    const res = await previewCadenceClear({ curriculumId: 'c-1', clientId: 'cl-1' })
+    expect(res).toEqual({ ok: false, error: 'You do not have edit access to Training.' })
+    expect(createAdminClient).not.toHaveBeenCalled()
   })
 })

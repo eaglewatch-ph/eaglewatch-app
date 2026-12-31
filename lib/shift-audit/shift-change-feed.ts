@@ -224,6 +224,8 @@ export type ShiftChangeRow = {
   reviewable: boolean
   review: ShiftReview | null
   changes: FieldChange[]
+  /** The four shift times as they stood after this change (the audit row's new_row). */
+  newTimes: Record<string, string | null>
 }
 
 export function rowNeedsReview(r: Pick<ShiftChangeRow, 'reviewable' | 'review'>): boolean {
@@ -273,6 +275,7 @@ export function buildShiftChangeRows(args: {
       reviewable,
       review,
       changes: diffShiftFields(r),
+      newTimes: r.new_row ?? {},
     })
   }
   return out

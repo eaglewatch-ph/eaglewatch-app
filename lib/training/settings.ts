@@ -91,7 +91,7 @@ export async function getTrainingDashboardSettingsStrict(sb: any): Promise<Train
 
 const readDueSoonRow = (sb: any) => sb.from('app_settings').select('value').eq('key', 'training.refresher_due_soon_days').maybeSingle()
 
-function parseDueSoonDays(value: unknown): number {
+export function parseDueSoonDays(value: unknown): number {
   const v = Number.parseInt((value ?? '') as string, 10)
   return Number.isFinite(v)
     ? clamp(v, REFRESHER_DUE_SOON_DAYS_MIN, REFRESHER_DUE_SOON_DAYS_MAX)
@@ -106,10 +106,15 @@ export async function getRefresherDueSoonDays(sb: any): Promise<number> {
   return parseDueSoonDays(data?.value)
 }
 
-/** For a screen that lists states: a read that does not load THROWS, because the default window would show wrong Due soon rows. */
-export async function getRefresherDueSoonDaysStrict(sb: any): Promise<number> {
+/** The window as stored, null when unset. A read that does not load THROWS. */
+export async function readRefresherDueSoonValueStrict(sb: any): Promise<string | null> {
   const { data, error, status } = await readDueSoonRow(sb)
   // An error-less status 0 reply is a network failure, not an unset value.
   if (error || status === 0) throw new Error('The due-soon window did not load', { cause: error })
-  return parseDueSoonDays(data?.value)
+  return data?.value ?? null
+}
+
+/** For a screen that lists states: a read that does not load THROWS, because the default window would show wrong Due soon rows. */
+export async function getRefresherDueSoonDaysStrict(sb: any): Promise<number> {
+  return parseDueSoonDays(await readRefresherDueSoonValueStrict(sb))
 }

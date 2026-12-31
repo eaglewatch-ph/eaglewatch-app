@@ -246,6 +246,16 @@ export const NAV_SECTIONS: NavSection[] = [
       },
       {
         kind: 'group',
+        label: 'Recruitment',
+        dotColor: 'bg-cyan-500',
+        // Lives under the Human Resources URL, so the human-resources section gates it.
+        paths: ['/dashboard/admin/human-resources/applicants'],
+        items: [
+          { label: 'Applicants', href: '/dashboard/admin/human-resources/applicants', icon: 'users', gated: true, palette: { keywords: ['recruitment', 'applicant line', 'walk-in', 'interview'] } },
+        ],
+      },
+      {
+        kind: 'group',
         label: 'Deployment',
         dotColor: 'bg-teal-500',
         paths: [

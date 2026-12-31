@@ -147,12 +147,12 @@ select is(pg_temp.no(903, 31, 30), 'refused/admin_account', 'an admin-tier login
 select is(pg_temp.no(30, 31, 30, jsonb_build_object('employee_type', 'office')), 'changed/employee_type', 'another employee type than the admin saw');
 select is(pg_temp.no(30, 31, 30, '{"old_roles":["guard","sa"]}'), 'changed/old_roles', 'the old login''s roles are not what the admin saw');
 select is(pg_temp.no(30, 31, 30, '{"new_roles":["guard","sa"]}'), 'changed/new_roles', 'the new login''s roles are not what was written');
-select is(pg_temp.no(30, 31, 30, jsonb_build_object('links_version', (select v - 1 from t_v where e = 30))), 'changed/links_version', 'another previewed version');
+select is(pg_temp.no(30, 31, 30, jsonb_build_object('links_version', (select v + 1 from t_v where e = 30))), 'changed/links_version', 'another previewed version');
 select is(pg_temp.no(904, 31, 30), 'not_linked/old', 'a login that is not on this employee');
 select is(pg_temp.no(30, 904, 30), 'not_linked/new', 'a new login that is not on this employee');
 update public.profiles set status = 'inactive' where id = pg_temp.a(31);
 select is(pg_temp.no(30, 31, 30), 'not_on/new', 'the new login is not active');
-update public.profiles set status = 'active', roles = array['guard', 'sa'] where id = pg_temp.a(31);
+update public.profiles set status = 'active', roles = array['guard', 'supervisor'] where id = pg_temp.a(31);
 select is(pg_temp.no(30, 31, 30), 'refused/roles', 'different roles: undo would not give the same screens');
 update public.profiles set roles = array['guard'] where id = pg_temp.a(31);
 update auth.users set confirmation_sent_at = now(), encrypted_password = 'synthetic' where id = pg_temp.a(30);
@@ -213,6 +213,7 @@ select is((select count(*)::int from u), 1, 'HR save that removes the replaced l
 with u as (update public.employees set linked_user_ids = array[pg_temp.a(50)] where id = pg_temp.e(53) returning id)
 select is((select count(*)::int from u), 1, 'HR save of link columns where there is no marker writes the row');
 reset role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 select is(pg_temp.open(50), 0, 'the marker closed although the writer has no rights on the table');
 
 -- ===== the swap closes no marker ===========================================================================================

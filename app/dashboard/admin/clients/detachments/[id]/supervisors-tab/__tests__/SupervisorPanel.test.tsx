@@ -1,13 +1,14 @@
 import { describe, it, expect, afterEach, vi, beforeEach } from 'vitest'
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
 
 const refresh = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/ui/safe-refresh', () => ({ useSafeRefresh: () => refresh, noteServerReached: () => false, UNSAVED_EDITS_TOAST_TEXT: '' }))
-vi.mock('../mutations', () => ({ saveSupervisorAssignment: vi.fn(), removeSupervisorAssignment: vi.fn() }))
+vi.mock('../mutations', () => ({ saveSupervisorAssignment: vi.fn(), removeSupervisorAssignment: vi.fn(), saveSupervisorDayOff: vi.fn() }))
 vi.mock('../load-actions', () => ({ readSupervisorSince: vi.fn() }))
 
 import SupervisorPanel from '../SupervisorPanel'
-import { removeSupervisorAssignment, saveSupervisorAssignment } from '../mutations'
+import DayOffCard from '../DayOffCard'
+import { removeSupervisorAssignment, saveSupervisorAssignment, saveSupervisorDayOff } from '../mutations'
 import { buildPersonRows } from '../supervisor-rows'
 import type { RowPoolInfo } from '@/lib/allowance/pool-scope'
 import type { ComputedSupervisorRow } from '@/lib/allowance/compute'
@@ -67,6 +68,22 @@ describe('saving one person', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(screen.getByRole('alert')).toHaveTextContent('Give a reason')
     expect(saveSupervisorAssignment).not.toHaveBeenCalled()
+  })
+})
+
+describe('the day-off card', () => {
+  // Failure caught: a day ticked, or an edit reopened, while the save ran being dropped by the answer for the earlier one.
+  it('cannot be changed or cancelled while its save runs', async () => {
+    let answer!: (result: { ok: true }) => void
+    vi.mocked(saveSupervisorDayOff).mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+    render(<DayOffCard detachmentId="omega" dayOff={null} canEdit />)
+    fireEvent.click(screen.getByRole('button', { name: 'Change' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Sat' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Sun' })).toBeDisabled())
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+    await act(async () => answer({ ok: true }))
   })
 })
 

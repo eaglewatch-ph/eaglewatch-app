@@ -49,6 +49,43 @@ describe('Incomplete info', () => {
     expect(box().value).toBe('2020-01-03')
   })
 
+  // Caught: a position date another editor saved first hiding the refusal for good, the warning on and no way to clear it.
+  it('shows a refused position date beside the one on file until it is discarded', async () => {
+    save.mockReset()
+    save.mockResolvedValue({ ok: true, results: { 'position:11': 'Not saved. This was changed since you opened the page.' } })
+    const view = render(<IncompleteList people={[person('e1', 'Person One')]} canEdit />)
+    const table = () => within(screen.getByRole('table'))
+    fireEvent.change(table().getByLabelText('In this position since at Sample Site, Person One'), { target: { value: '2024-04-01' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save dates' }))
+    await table().findByRole('alert')
+    const p = person('e1', 'Person One')
+    view.rerender(<IncompleteList people={[{ ...p, supervisorSince: '2021-01-01', sites: [{ ...p.sites[0], positionSince: '2024-05-05' }] }]} canEdit />)
+
+    expect(table().getByRole('alert').textContent).toContain('changed since')
+    expect(table().getByText(/You typed/).textContent).toContain('2024')
+    expect(table().getByText(/You typed/).textContent).toContain('Apr')
+    fireEvent.click(table().getByRole('button', { name: 'Discard my date' }))
+
+    expect(screen.queryByText('Person One')).toBeNull()
+    expect(screen.queryByText(/Some dates were not saved/)).toBeNull()
+    expect(save).toHaveBeenCalledTimes(1)
+  })
+
+  // Caught: the warning staying on for a refusal whose period another editor closed, with nothing left to discard.
+  it('drops the warning when the refused period is no longer listed', async () => {
+    save.mockReset()
+    save.mockResolvedValue({ ok: true, results: { 'position:11': 'Not saved. This was changed since you opened the page.' } })
+    const view = render(<IncompleteList people={[person('e1', 'Person One')]} canEdit />)
+    const table = () => within(screen.getByRole('table'))
+    fireEvent.change(table().getByLabelText('In this position since at Sample Site, Person One'), { target: { value: '2024-04-01' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save dates' }))
+    await table().findByRole('alert')
+    const p = person('e1', 'Person One')
+    view.rerender(<IncompleteList people={[{ ...p, sites: [{ ...p.sites[0], periodId: 99, positionSince: '2024-05-05' }] }]} canEdit />)
+
+    expect(screen.queryByText(/Some dates were not saved/)).toBeNull()
+  })
+
   // Caught: a date retyped while the save ran being dropped by the answer for the earlier one.
   it('locks the date boxes while the save runs', async () => {
     let answer!: (value: unknown) => void

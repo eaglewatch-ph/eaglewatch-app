@@ -88,6 +88,13 @@ export default function IncompleteList({ people, canEdit }: { people: Incomplete
     })
   }
 
+  /** Gives up a refused date: what is on file stands. */
+  function discard(key: string) {
+    const without = <T,>(all: Record<string, T>) => Object.fromEntries(Object.entries(all).filter(([k]) => k !== key))
+    setDrafts(without)
+    setErrors(without)
+  }
+
   const dateBox = (p: IncompletePerson, key: string, label: string, current?: string | null) => (
     <Input
       type="date"
@@ -99,7 +106,12 @@ export default function IncompleteList({ people, canEdit }: { people: Incomplete
       className={cn(TAP_MD, 'w-44 text-base md:text-sm', errors[key] && 'border-danger-fg')}
     />
   )
-  const refusal = (key: string) => errors[key] && <p role="alert" className="mt-1 max-w-64 text-xs text-danger-fg">{errors[key]}</p>
+  const refusal = (key: string) => errors[key] && (
+    <div className="mt-1 max-w-64">
+      <p role="alert" className="text-xs text-danger-fg">{errors[key]}</p>
+      <Button type="button" variant="link" size="sm" className={TAP_MD} disabled={pending} onClick={() => discard(key)}>Discard my date</Button>
+    </div>
+  )
 
   function sinceCell(p: IncompletePerson) {
     const key = sinceKey(p)
@@ -134,7 +146,16 @@ export default function IncompleteList({ people, canEdit }: { people: Incomplete
         {p.sites.map((s) => (
           <div key={s.detachmentId}>
             {p.sites.length > 1 && <p className="text-xs text-muted-foreground">{s.detachmentName}</p>}
-            {s.periodId === null ? '—' : s.positionSince ? <PhtDate ymd={s.positionSince} /> : (
+            {s.periodId === null ? '—' : s.positionSince ? (
+              <>
+                <PhtDate ymd={s.positionSince} />
+                {/* Someone else filled it first: a date on file is not edited here, so the refused one is only shown. */}
+                {errors[siteKey(s)] && drafts[siteKey(s)]?.value && (
+                  <p className="mt-1 text-xs text-muted-foreground">You typed <PhtDate ymd={drafts[siteKey(s)].value} /></p>
+                )}
+                {refusal(siteKey(s))}
+              </>
+            ) : (
               <>
                 {dateBox(p, siteKey(s), `In this position since at ${s.detachmentName}`)}
                 {canEdit && since && (
@@ -199,6 +220,8 @@ export default function IncompleteList({ people, canEdit }: { people: Incomplete
   const held = (p: IncompletePerson) => [sinceKey(p), ...p.sites.map(siteKey)].some((key) => errors[key] && drafts[key])
   const shown = people.filter((p) => held(p) || (match(p)
     && (!q || [p.name, p.code, ...p.sites.map((s) => s.detachmentName)].some((v) => v?.toLowerCase().includes(q)))))
+  // A refusal whose period or person is no longer listed has nowhere to show, so it does not hold the warning up.
+  const unsaved = people.some((p) => [sinceKey(p), ...p.sites.map(siteKey)].some((key) => errors[key]))
   const typed = typedDates()
   const count = typed.since.length + typed.positions.length
 
@@ -216,7 +239,7 @@ export default function IncompleteList({ people, canEdit }: { people: Incomplete
         {canEdit && <Button type="button" className={TAP_MD} disabled={pending || count === 0} onClick={save}>{pending ? 'Saving…' : 'Save dates'}</Button>}
       </div>
       {failure && <p role="alert" className="text-sm text-danger-fg">{failure}</p>}
-      {Object.keys(errors).length > 0 && <p className="text-sm text-danger-fg">Some dates were not saved. What you typed is still here.</p>}
+      {unsaved && <p className="text-sm text-danger-fg">Some dates were not saved. What you typed is still here.</p>}
       <ResponsiveTable
         columns={columns}
         rows={shown}

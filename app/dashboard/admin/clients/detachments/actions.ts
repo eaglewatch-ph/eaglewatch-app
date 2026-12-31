@@ -376,7 +376,7 @@ async function checkNewRoster(
   if (departed.length > 0) {
     return `Supervisors tab: ${departed.join(', ')} ${departed.length === 1 ? 'is' : 'are'} marked permanently out. Remove them from the list and save again.`
   }
-  // The database allows one Security Assistant EMPLOYEE per detachment, whatever position they are given here.
+  // One Security Assistant per detachment: by employee type, whatever position they are given here, or by position.
   const types = new Map(people.map((p) => [p.id, p.employee_type]))
   return rosterProblem(roster.map((r) => ({ ...r, employee_type: types.get(r.employee_id) })), required)
 }

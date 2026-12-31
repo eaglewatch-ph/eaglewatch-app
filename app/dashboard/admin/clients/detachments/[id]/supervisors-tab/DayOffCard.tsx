@@ -46,9 +46,10 @@ export default function DayOffCard({ detachmentId, dayOff, canEdit }: { detachme
         <form onSubmit={save} className="space-y-2">
           <div className="flex flex-wrap gap-2" role="group" aria-label="Supervisor day-off">
             {DAYS.map((d) => (
-              <label key={d.value} className={cn(TAP_MD, 'inline-flex min-w-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-full border px-3 text-sm has-[:checked]:bg-info-bg')}>
+              <label key={d.value} className={cn(TAP_MD, 'inline-flex min-w-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-full border px-3 text-sm has-[:checked]:bg-info-bg has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50')}>
                 {/* tap-ok: the wrapping label (TAP_MD) is the real tap target */}
-                <input type="checkbox" checked={edit.picked.includes(d.value)}
+                {/* Locked while a save runs: its answer closes the edit. */}
+                <input type="checkbox" checked={edit.picked.includes(d.value)} disabled={pending}
                   onChange={(e) => setEdit({ ...edit, picked: e.target.checked ? [...edit.picked, d.value] : edit.picked.filter((v) => v !== d.value) })} />
                 {d.label}
               </label>
@@ -57,7 +58,7 @@ export default function DayOffCard({ detachmentId, dayOff, canEdit }: { detachme
           <p className="text-xs text-muted-foreground">Pick one or more. Empty = unset.</p>
           <div className="flex gap-2">
             <Button type="submit" size="sm" disabled={pending} className={TAP_MD}>{pending ? 'Saving…' : 'Save'}</Button>
-            <Button type="button" variant="outline" size="sm" className={TAP_MD} onClick={() => setEdit(null)}>Cancel</Button>
+            <Button type="button" variant="outline" size="sm" className={TAP_MD} disabled={pending} onClick={() => setEdit(null)}>Cancel</Button>
           </div>
           {error && <p role="alert" className="text-sm text-danger-fg">{error}</p>}
         </form>

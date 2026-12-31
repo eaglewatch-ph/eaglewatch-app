@@ -534,6 +534,17 @@ select is(pg_temp.first(1, 226, 162, 'Safety Marshal') || pg_temp.listed(226) ||
           'a support role by job title, and a row without a position, are saved');
 -- catches: the eligibility check reaching service_role
 select is(pg_temp.first(0, 227, 161) || pg_temp.listed(227), '161', 'service_role is not checked');
+-- two rows of a first list, the first one a Security Assistant
+create function pg_temp.pair(p_site int, p_a int, p_b int, p_b_position text default 'Security Assistant') returns text language sql as $$
+  select pg_temp.run(1, format('select public.sync_detachment_supervisors(%L, %L)::text', pg_temp.u(p_site), jsonb_build_array(
+    jsonb_build_object('employee_id', pg_temp.u(p_a), 'position', 'Security Assistant'),
+    jsonb_build_object('employee_id', pg_temp.u(p_b), 'position', p_b_position)))) $$;
+-- catches: a first list naming two Security Assistants (by position, or one by type), which the per-person save refuses
+select is(pg_temp.pair(228, 152, 153) || ' ' || pg_temp.pair(228, 152, 132, 'Supervisor') || ' ' || pg_temp.listed(228),
+          'SQLSTATE EWT01 SQLSTATE EWT01 ', 'a first list with two Security Assistants is refused and nothing is saved');
+-- catches: the same person listed twice being counted as two, or one Security Assistant beside a supervisor being refused
+select is(pg_temp.pair(228, 152, 152) || pg_temp.listed(228) || ' ' || pg_temp.pair(229, 152, 153, 'Supervisor') || pg_temp.listed(229), '152 152,153',
+          'the same person listed twice counts once, and one Security Assistant passes');
 
 -- ===== "Supervisor since" and the rest of the profile ==================================================================================================================
 create function pg_temp.prof(p_user int, p_op text, p_emp int) returns text language sql as $$

@@ -270,9 +270,13 @@ describe('createDetachment — first manhours line and supervisors', () => {
     nothingWritten()
   })
 
-  it('refuses a second Security Assistant employee, which the database trigger would reject after the insert', async () => {
-    m.results['employees.select'] = { data: [{ id: 'sa-1', employee_type: 'sa' }, { id: 'sa-2', employee_type: 'sa' }], error: null }
-    const fd = appended(form({ ...SETUP, supervisor_ids: null, supervisor_positions: null }), [['sa-1', 'Security Assistant'], ['sa-2', 'Supervisor']])
+  // By position too: the per-person save refuses a second one, and the first list must not get past it.
+  it.each([
+    ['employee type', 'sa', 'Supervisor'],
+    ['position', 'supervisor', 'Security Assistant'],
+  ])('refuses a second Security Assistant by %s before any write', async (_by, type, secondPosition) => {
+    m.results['employees.select'] = { data: [{ id: 'sa-1', employee_type: type }, { id: 'sa-2', employee_type: type }], error: null }
+    const fd = appended(form({ ...SETUP, supervisor_ids: null, supervisor_positions: null }), [['sa-1', 'Security Assistant'], ['sa-2', secondPosition]])
     expect((await createDetachment({}, fd)).error).toMatch(/only one Security Assistant/)
     expect(m.inserts).toEqual([])
   })

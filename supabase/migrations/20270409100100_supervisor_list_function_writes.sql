@@ -3,10 +3,10 @@
 --   detachment_supervisors, detachment_supervisor_allowance: session roles read them; they no longer insert, update or delete rows directly (the four write
 --     policies and the grants go). The read policies and SELECT grants are not touched. service_role and the SECURITY DEFINER writers are not affected.
 --   apply_supervisor_allowance: the allowance step of the per-person functions; only its owner executes it.
---   sync_detachment_supervisors: saves the first list of a new detachment. A signed-in caller is refused when the detachment already has a list, or when a
---     row names someone who cannot be added (not found, permanently out, neither a supervisor or SA by type nor a Safety Marshal or CCTV by job title) or a
---     position other than the seven; both checks run after the store_group_renumber advisory lock, so of two first saves only one passes. service_role is as
---     before.
+--   sync_detachment_supervisors: saves the first list of a new detachment. A signed-in caller is refused when the detachment already has a list, when a row
+--     names someone who cannot be added (not found, permanently out, neither a supervisor or SA by type nor a Safety Marshal or CCTV by job title) or a
+--     position other than the seven, or when the list names more than one Security Assistant (by employee type or by position); the checks run after the
+--     store_group_renumber advisory lock, so of two first saves only one passes. service_role is as before.
 --
 -- Apply after the app that saves through the per-person functions is deployed.
 --
@@ -16,12 +16,12 @@
 --     "... admin_delete") and FOR ALL on detachment_supervisor_allowance ("dsa: admin write"), TO authenticated, with the USING / WITH CHECK clauses of
 --     20270328110200_supervisor_write_policies.sql;
 --   GRANT EXECUTE ON FUNCTION public.apply_supervisor_allowance(uuid, uuid, text, text, integer, text) TO authenticated, service_role;
---   sync_detachment_supervisors: CREATE OR REPLACE it (same signature, grants, SECURITY DEFINER and SET search_path) with its live body minus the two
---     blocks that begin "IF NOT v_service AND EXISTS".
+--   sync_detachment_supervisors: CREATE OR REPLACE it (same signature, grants, SECURITY DEFINER and SET search_path) with its live body minus the three
+--     blocks that begin "IF NOT v_service AND".
 
 -- ---- 1. the first list only ------------------------------------------------------------------------------------------------------------------------------------
--- Patched in place on the live body: only the two checks after the lock are added. Rows are read as the function's own insert reads them, and who can be
--- added and which positions exist are those of save_supervisor_assignment (20270328110100).
+-- Patched in place on the live body: only the three checks after the lock are added. Rows are read as the function's own insert reads them; who can be
+-- added, which positions exist and who counts as a Security Assistant are those of save_supervisor_assignment (20270328110100).
 DO $patch$
 DECLARE
   v_src    text;
@@ -41,6 +41,16 @@ DECLARE
     || '            OR nullif(t.elem->>''position'', '''') <> ALL (ARRAY[''Detachment Commander'', ''Assistant Detachment Commander'', ''Supervisor'',' || chr(10)
     || '                 ''Supervisor Reliever'', ''Safety Marshal'', ''CCTV'', ''Security Assistant'']))) THEN' || chr(10)
     || '    RAISE EXCEPTION ''Not saved. Only a supervisor, a Security Assistant, a Safety Marshal or CCTV who is still with Eaglewatch can be added, in a position from the list.'' USING ERRCODE = ''EWT01'';' || chr(10)
+    || '  END IF;' || chr(10)
+    || '  IF NOT v_service AND (' || chr(10)
+    || '    SELECT count(*) FROM (' || chr(10)
+    || '      SELECT DISTINCT ON ((t.elem->>''employee_id'')::uuid) (t.elem->>''employee_id'')::uuid AS employee_id, t.elem->>''position'' AS position' || chr(10)
+    || '        FROM jsonb_array_elements(coalesce(p_rows, ''[]''::jsonb)) WITH ORDINALITY AS t(elem, ord)' || chr(10)
+    || '       WHERE t.elem->>''employee_id'' IS NOT NULL' || chr(10)
+    || '       ORDER BY (t.elem->>''employee_id'')::uuid, t.ord) x' || chr(10)
+    || '      JOIN public.employees e ON e.id = x.employee_id' || chr(10)
+    || '     WHERE e.employee_type = ''sa'' OR x.position = ''Security Assistant'') > 1 THEN' || chr(10)
+    || '    RAISE EXCEPTION ''Not saved. A detachment can have only one Security Assistant.'' USING ERRCODE = ''EWT01'';' || chr(10)
     || '  END IF;' || chr(10);
 BEGIN
   SELECT p.prosrc INTO v_src FROM pg_proc p WHERE p.oid = 'public.sync_detachment_supervisors(uuid,jsonb)'::regprocedure;

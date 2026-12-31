@@ -13,6 +13,7 @@ export type UirMark = {
 }
 
 export type CallGuard = {
+  /** '' = the post is not linked to an employee record (nothing to open). */
   guardId: string
   name: string
   phone: string
@@ -24,7 +25,7 @@ export type BoardExtras = {
   /** Keyed by the duty's `startId`, or its `endId` when no Start is known. */
   uirMarks: Record<string, UirMark>
   /** Reports filed at the store during the shift by guards who have no duty line there. Keyed by store id; a store without any is left out. */
-  otherReports: Record<string, { DS: number; NS: number }>
+  otherReports: Record<string, { DS: number; NS: number; LAST?: number }>
   /** Guards on day 5 or 6 in a row, by guard id. */
   streaks: Record<string, number>
   /** Guards to call for a shift reading No Start, keyed `${storeId}:${'DS' | 'NS' | 'LAST'}` (LAST = last night). Only guards with a number. */

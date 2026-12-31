@@ -117,6 +117,8 @@ export type DetachmentStatus = {
   lastNight: ShiftView | null
   dsUirCount: number
   nsUirCount: number
+  /** The reporter (guard id) of each report filed at this store in a shift's window; LAST = the night before the viewed date. */
+  uirBy?: { DS: (string | null)[]; NS: (string | null)[]; LAST: (string | null)[] }
   dsRequired: RequiredBreakdown
   nsRequired: RequiredBreakdown
 }
@@ -235,7 +237,6 @@ export async function buildSoundoffPageData(
   // codebase still uses the older UTC-bound pattern; revisit if those pages
   // surface the same off-by-eight-hours symptom.
   const dateStart = `${dateStr}T00:00:00+08:00`
-  const dateEnd   = `${dateStr}T23:59:59+08:00`
   // Sound-offs are read from the day before (last night) to the end of the day after (a night's End), end exclusive.
   const prevDate = addDaysPHT(dateStr, -1)
   const windowStart = `${prevDate}T00:00:00+08:00`
@@ -493,10 +494,10 @@ export async function buildSoundoffPageData(
   const uirsRead = early(selectAllInChunks<unknown>(allDetachmentIds, (chunk) =>
     supabase
       .from('guard_uirs')
-      .select('id, detachment_id, incident_date')
+      .select('id, guard_id, detachment_id, incident_date')
       .in('detachment_id', chunk)
-      .gte('incident_date', dateStart)
-      .lte('incident_date', dateEnd)
+      .gte('incident_date', windowStart)
+      .lt('incident_date', windowEnd)
       .is('deleted_at', null)))
   const saAssignmentsRead = early(selectAllInChunks<unknown>(allDetachmentIds, (chunk) =>
     supabase
@@ -732,33 +733,32 @@ export async function buildSoundoffPageData(
     if (r.user_id) editorNameById.set(r.user_id, r.full_name ?? '')
   }
 
-  type UirHit = { detachment_id: string; incident_date: string }
-  const allUirs: UirHit[] = (uirsData ?? []) as UirHit[]
-  function phtHour(iso: string): number {
-    return new Date(new Date(iso).getTime() + 8 * 3600 * 1000).getUTCHours()
+  type UirHit = { guard_id?: string | null; detachment_id: string; incident_date: string }
+  const inWindow = (at: number, day: string, start: string | null, end: string | null): boolean => {
+    if (!start || !end) return false
+    const instant = (on: string, time: string) => Date.parse(`${on}T${time.slice(0, 5)}:00+08:00`)
+    const s = instant(day, start)
+    const e = instant(day, end)
+    return at >= s && at < (e <= s ? instant(addDaysPHT(day, 1), end) : e)
   }
-  function parseHour(t: string | null): number | null {
-    if (!t) return null
-    const m = /^(\d{1,2}):/.exec(t)
-    return m ? parseInt(m[1], 10) : null
-  }
-  function inShift(hour: number, startH: number | null, endH: number | null): boolean {
-    if (startH === null || endH === null) return false
-    if (endH <= startH) return hour >= startH || hour < endH
-    return hour >= startH && hour < endH
-  }
-  const uirCountByDetShift = new Map<string, { ds: number; ns: number }>()
-  for (const det of detachments) uirCountByDetShift.set(det.id, { ds: 0, ns: 0 })
-  for (const u of allUirs) {
-    const det = detachments.find((d) => d.id === u.detachment_id)
-    if (!det) continue
-    const h = phtHour(u.incident_date)
-    const dsStart = parseHour(det.duty_ds_start), dsEnd = parseHour(det.duty_ds_end)
-    const nsStart = parseHour(det.duty_ns_start), nsEnd = parseHour(det.duty_ns_end)
-    const slot = uirCountByDetShift.get(u.detachment_id)!
-    if (inShift(h, dsStart, dsEnd)) slot.ds++
-    else if (inShift(h, nsStart, nsEnd)) slot.ns++
-    else slot.ds++
+  // A night runs to the next morning, so a 2 AM report belongs to the night before (where the store had one). A report outside
+  // both shifts counts under Day of its own date.
+  const uirBy = new Map(detachments.map((d) => [d.id, { DS: [] as (string | null)[], NS: [] as (string | null)[], LAST: [] as (string | null)[] }]))
+  for (const u of (uirsData ?? []) as UirHit[]) {
+    const det = detById.get(u.detachment_id)
+    const slot = uirBy.get(u.detachment_id)
+    if (!det || !slot) continue
+    const at = Date.parse(u.incident_date)
+    const day = phtDateOf(u.incident_date)
+    const hadNight = (date: string) => requiredOn(det, date).NS > 0
+      || ((date === dateStr ? board.stores.get(det.id)?.night : date === prevDate ? board.stores.get(det.id)?.lastNight : null)?.duties.length ?? 0) > 0
+    const nightOf = inWindow(at, day, det.duty_ds_start, det.duty_ds_end)
+      ? null
+      : [day, addDaysPHT(day, -1)].find((n) => inWindow(at, n, det.duty_ns_start, det.duty_ns_end) && hadNight(n)) ?? null
+    const reporter = u.guard_id ?? null
+    if (nightOf === dateStr) slot.NS.push(reporter)
+    else if (nightOf === prevDate) slot.LAST.push(reporter)
+    else if (nightOf === null && day === dateStr) slot.DS.push(reporter)
   }
 
   const rowById = new Map(allSoundoffs.map((r) => [r.id, r]))
@@ -872,7 +872,7 @@ export async function buildSoundoffPageData(
     const dsTimeRange = dsCountAuth > 0 ? win.ds.rangeLabel : '—'
     const nsTimeRange = nsCountAuth > 0 ? win.ns.rangeLabel : '—'
 
-    const uirCounts = uirCountByDetShift.get(d.id) ?? { ds: 0, ns: 0 }
+    const reports = uirBy.get(d.id)!
     const onDutyHere = cardDuties({ lastNight: shifts.lastNight, dsShift: shifts.day, nsShift: shifts.night }, viewing)
       .map(({ shift, duty }) => ({ name: duty.guardName, startTime: duty.start?.at ?? null, shift }))
     // Guards on duty while the shift can still be worked; guards who reported once it is over.
@@ -898,8 +898,9 @@ export async function buildSoundoffPageData(
       dayOffList: listOf(shifts.day.dayOffIds),
       dsStatus: shifts.day.status, nsStatus: shifts.night.status,
       dsShift: shifts.day, nsShift: shifts.night, lastNight: shifts.lastNight,
-      dsUirCount: uirCounts.ds,
-      nsUirCount: uirCounts.ns,
+      dsUirCount: reports.DS.length,
+      nsUirCount: reports.NS.length,
+      uirBy: reports,
       // The manual per-date augmentation overlay is retired — IDOF temporary
       // lines now flow entirely through `temp` (total = base + temp).
       dsRequired: {

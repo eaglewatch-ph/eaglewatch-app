@@ -403,7 +403,7 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
               <Button type="button" className={TAP_MD} disabled={finishing} onClick={save}>Try the rest again</Button>
             )}
             {phase === 'preview' && total + changes > 0 && (
-              <Button type="button" className={TAP_MD} onClick={() => setConfirming(true)}>{saveLabel}</Button>
+              <Button type="button" className={cn(TAP_MD, 'h-auto whitespace-normal')} onClick={() => setConfirming(true)}>{saveLabel}</Button>
             )}
             {finishing && <p role="status">Updating the To check list…</p>}
             {result && phase !== 'saving' && ('error' in result ? (

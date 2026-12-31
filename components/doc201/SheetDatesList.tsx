@@ -2,6 +2,7 @@
 
 // The new expiry dates of the "Originals received" upload: the ones it will load and the ones it holds back, with the reason.
 
+import { Fragment } from 'react'
 import Link from 'next/link'
 import { ExternalLink } from 'lucide-react'
 import type { SheetDateOutcome } from '@/lib/doc201/originals-actions'
@@ -61,7 +62,7 @@ function Group({ title, rows }: { title: string; rows: (SheetDateChange | SheetD
             <GuardLink employeeId={r.employeeId}><span className="font-medium">{r.guardCode || 'No code'} {r.guardName}</span></GuardLink>
             {' '}· {DOC201_DOC_SHORT_LABELS[r.docKey]} · app date <Day ymd={r.appExpiry} /> · sheet date <Day ymd={r.sheetExpiry} />
             {'reason' in r && r.otherSheetExpiry && <> and <Day ymd={r.otherSheetExpiry} /></>}
-            {!('reason' in r) && badges(r).map((b) => <span key={b} className="ml-1 rounded border px-1 text-xs">{b}</span>)}
+            {!('reason' in r) && badges(r).map((b) => <Fragment key={b}>{' '}<span className="rounded border px-1 text-xs">{b}</span></Fragment>)}
           </li>
         ))}
       </ul>

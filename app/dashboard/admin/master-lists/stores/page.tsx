@@ -529,7 +529,7 @@ export default async function McDonaldsPage({ searchParams }: {
                     <tr className="bg-card">
                       {/* The Branch column stays pinned while the table scrolls sideways. The inset line stands in for the
                           collapsed border, which does not travel with a pinned cell. */}
-                      <TableHead className="sticky left-0 z-10 border bg-card shadow-[inset_-1px_0_0_var(--color-border)] min-w-[160px]">Branch</TableHead>
+                      <TableHead className="sticky -left-px z-10 border bg-card shadow-[inset_-1px_0_0_var(--color-border)] min-w-[160px]">Branch</TableHead>
                       <TableHead className="border text-center min-w-[140px]">Day shift</TableHead>
                       <TableHead className="border text-center w-20">Day hours</TableHead>
                       <TableHead className="border text-center min-w-[140px]">Night shift</TableHead>
@@ -601,7 +601,7 @@ export default async function McDonaldsPage({ searchParams }: {
                               <tr key={b.id} className="group/row hover:bg-muted/50">
                                 {/* Opaque (also on hover) so the scrolled columns pass under it. A row with an open picker is raised,
                                     or the pinned cells of the rows below would paint over its list. */}
-                                <td className="sticky left-0 z-10 has-aria-expanded:z-20 border bg-card group-hover/row:bg-[color-mix(in_oklab,var(--color-muted)_50%,var(--color-card))] shadow-[inset_-1px_0_0_var(--color-border)] px-3 py-2">
+                                <td className="sticky -left-px z-10 has-aria-expanded:z-20 border bg-card group-hover/row:bg-[color-mix(in_oklab,var(--color-muted)_50%,var(--color-card))] shadow-[inset_-1px_0_0_var(--color-border)] px-3 py-2">
                                   <div className="flex flex-wrap items-center gap-1.5 mb-1">
                                     {/* `TAP_MD` is INERT here: this is the `hidden md:block` desktop
                                         table (the `md:hidden` card above carries the phone's own

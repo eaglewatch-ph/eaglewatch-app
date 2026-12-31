@@ -78,9 +78,9 @@ export default async function McDonaldsPage({ searchParams }: {
   // list ("No McDonald's branches yet"), which is the wrong thing to tell a manager mid-outage.
   //
   // Two tiers. `loadErrors` = reads the page cannot be drawn truthfully without (the client lookup,
-  // the branch list, the guard slots): any failure replaces the page with an error panel, because a
+  // the branch list, the guard slots, the IDOF ledger): any failure replaces the page with an error panel, because a
   // partial grid reads as "no guards needed". `degraded` = reads that only feed one side section
-  // (unlinked-slot counts, SA names, the temporary-out list): log, render that section empty, and say
+  // (unlinked-slot counts, SA names, the temporary-out list, the guard picker's list): log, render that section empty, and say
   // so in an amber note instead of taking the whole page down.
   const loadErrors: string[] = []
   const degraded: string[] = []
@@ -148,6 +148,20 @@ export default async function McDonaldsPage({ searchParams }: {
   const unlinkedTempOuts = countUnlinked(withTempOutPhones((unlinkedTempOutRows ?? []) as { id: string; guard_name: string | null }[], tempOutPhones))
   const unlinkedCount = unlinkedSlots + unlinkedTempOuts
 
+  const branches = (branchesData ?? []) as unknown as Branch[]
+  // 223 McDonald's detachments — chunk the `.in()` filter so the query string
+  // stays inside what Vercel will forward intact. A truncated URL here returns
+  // a partial IDOF ledger with no error, under-reporting authorized headcount
+  // across the whole masterlist. It throws rather than returning a short list, and it is a critical read:
+  // without it the required counts are wrong. No branches (not loaded, or none) = no read.
+  let idofs: IdofEntry[] = []
+  try {
+    idofs = await selectAllInChunks<IdofEntry>(branches.map((b) => b.id), (chunk) =>
+      supabase.from('idof_entries').select('*').in('detachment_id', chunk))
+  } catch (e) {
+    noteError('authorized headcount (IDOF)', e as { message?: string; code?: string })
+  }
+
   // A partial page is worse than none (missing branches read as "no guards needed", a missing slot
   // list reads as vacancies), so a failed critical read replaces the page body with an error panel.
   if (loadErrors.length > 0) {
@@ -166,15 +180,6 @@ export default async function McDonaldsPage({ searchParams }: {
     )
   }
 
-  const mcdoDetachmentIds = ((branchesData ?? []) as unknown as Branch[]).map((b) => b.id)
-  // 223 McDonald's detachments — chunk the `.in()` filter so the query string
-  // stays inside what Vercel will forward intact. A truncated URL here returns
-  // a partial IDOF ledger with no error, under-reporting authorized headcount
-  // across the whole masterlist.
-  const idofs = await selectAllInChunks<IdofEntry>(mcdoDetachmentIds, (chunk) =>
-    supabase.from('idof_entries').select('*').in('detachment_id', chunk))
-
-  const branches = (branchesData ?? []) as unknown as Branch[]
   const slots = withSlotPhones((allSlots ?? []) as unknown as Omit<Slot, 'guard_phone'>[], slotPhones) as Slot[]
 
   const slotsByBranch = new Map<string, Map<number, Slot>>()
@@ -235,7 +240,8 @@ export default async function McDonaldsPage({ searchParams }: {
   const saList = groupForManpower(branches, groupSnapshot, saNameById, 'Unassigned')
 
   // Load guard options for dropdown
-  const { options: guardOptions, pickerPhonesFailed } = await loadGuardOptions(supabase)
+  const { options: guardOptions, pickerPhonesFailed, rosterFailed } = await loadGuardOptions(supabase)
+  if (rosterFailed) degraded.push('guard list (the guard search may miss people)')
   // Notice only: picks stay correct (the server resolves the typed number), so this does not feed `phonesFailed`, which locks editing.
   if (pickerPhonesFailed) degraded.push('guard phone matching (pick guards by name)')
 

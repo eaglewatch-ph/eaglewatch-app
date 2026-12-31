@@ -1,7 +1,10 @@
 'use client'
 
 import { useState, useTransition, useRef, useId } from 'react'
+import { TriangleAlert } from 'lucide-react'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { saveDutyShift } from './duty-actions'
 import { formatTime12, addHoursToTime, dutyWindowError, fmtHrs, isDutyIdofDrift, driftTipText, type WindowSource } from './duty-utils'
 import { matchIdofHours } from '@/app/dashboard/admin/clients/detachments/[id]/idofs/actions'
@@ -109,7 +112,7 @@ function DutyShiftCell({
     // than a a desktop-only opt-out marker because that claim has shipped FALSE twice
     // (#1004, #1009) — see RankedSection.tsx's SortHeader. If a fourth call
     // site renders this cell below `md`, it is 44px on the day that lands.
-    <td ref={cellRef} className={cn(TAP_CELL_MD, 'px-3 py-2 border border-gray-300 text-sm text-gray-900 whitespace-nowrap text-center relative cursor-pointer hover:bg-slate-100')}
+    <td ref={cellRef} className={cn(TAP_CELL_MD, 'relative cursor-pointer whitespace-nowrap border px-3 py-2 text-center text-sm text-foreground hover:bg-muted')}
       // A <fieldset disabled> write gate cannot reach this clickable <td>, so
       // a view-only admin would get an editor with every control disabled.
       // The editor's own clicks bubble here through React from its portal: only the cell's DOM counts.
@@ -132,23 +135,21 @@ function DutyShiftCell({
             onPointerDownOutside={() => { outsideRef.current = true }}
             onCloseAutoFocus={(e) => { e.preventDefault(); if (!outsideRef.current) boxRef.current?.focus({ preventScroll: true }) }}
             className="max-h-(--radix-popover-content-available-height) w-64 overflow-y-auto rounded-xl p-3 text-left">
-          <div className="text-xs font-semibold text-gray-700 mb-2">{shiftName}</div>
-          <label className="block text-xs text-gray-500 mb-1">Start</label>
-          <input type="time" value={sVal} onChange={(e) => { setSVal(e.target.value); setErr(null); setAttempt(null) }}
-            className={cn(TAP_MD, 'w-full border border-gray-300 rounded px-2 py-1 text-base md:text-sm mb-2')} />
-          <label className="block text-xs text-gray-500 mb-1">End</label>
-          <input type="time" value={eVal} onChange={(e) => { setEVal(e.target.value); setErr(null); setAttempt(null) }}
-            className={cn(TAP_MD, 'w-full border border-gray-300 rounded px-2 py-1 text-base md:text-sm mb-3')} />
-          {err && <p role="alert" className="text-xs text-red-700 mb-2">{err}</p>}
+          <div className="mb-2 text-sm font-semibold">{shiftName}</div>
+          <label className="mb-1 block text-xs text-muted-foreground">Start</label>
+          <Input type="time" value={sVal} onChange={(e) => { setSVal(e.target.value); setErr(null); setAttempt(null) }}
+            className={cn(TAP_MD, 'mb-2')} />
+          <label className="mb-1 block text-xs text-muted-foreground">End</label>
+          <Input type="time" value={eVal} onChange={(e) => { setEVal(e.target.value); setErr(null); setAttempt(null) }}
+            className={cn(TAP_MD, 'mb-3')} />
+          {err && <p role="alert" className="mb-2 whitespace-normal text-xs text-danger-fg">{err}</p>}
           <div className="flex gap-2">
-            <button type="button" disabled={isPending} onClick={save}
-              className={cn(TAP_MD, 'flex-1 text-xs bg-blue-600 text-white rounded px-2 py-1 hover:bg-blue-700 disabled:opacity-50')}>
+            <Button type="button" size="sm" disabled={isPending} onClick={save} className={cn(TAP_MD, 'flex-1')}>
               {isPending ? 'Saving…' : 'Save'}
-            </button>
-            <button type="button" disabled={isPending} onClick={clear}
-              className={cn(TAP_MD, 'text-xs bg-red-50 text-red-600 rounded px-2 py-1 hover:bg-red-100')}>
+            </Button>
+            <Button type="button" variant="outline" size="sm" disabled={isPending} onClick={clear} className={cn(TAP_MD, 'text-danger-fg')}>
               Clear
-            </button>
+            </Button>
           </div>
           </PopoverContent>
         </Popover>
@@ -181,7 +182,7 @@ export function DutyHoursDisplay({
   // (all inside the section, or dormant) are unchanged.
   canEditMasterLists?: boolean
 }) {
-  // Q1 (locked): the Hrs cell is yellow ONLY on duty↔IDOF drift — this
+  // Q1 (locked): the Hrs cell is marked (the warning colour and icon) ONLY on duty↔IDOF drift — this
   // deliberately REPLACES the old `hours < 12` short-hours yellow (a crude
   // proxy that flagged ~28 stores; only ~13 actually drift). Drift is the real
   // signal, and this keeps the desktop cell consistent with the mobile badge.
@@ -189,7 +190,7 @@ export function DutyHoursDisplay({
   // A multi-rate shift can only be resolved via the per-row IDOF direction
   // (one window can't represent two rates). So a window-only editor (e.g. an
   // SA without IDOF write) gets NO resolve affordance on a multi-rate drift —
-  // the cell still shows the yellow drift signal + tooltip, just no dead popover.
+  // the cell still shows the drift signal + tooltip, just no dead popover.
   const canResolve = canEditMasterLists && drift && !!resolve && (canMatchIdof || (canEditWindow && (idofRates?.length ?? 0) === 1))
   const [open, setOpen] = useState(false)
   const triggerRef = useRef<HTMLTableCellElement | null>(null)
@@ -198,7 +199,7 @@ export function DutyHoursDisplay({
   const value = (
     <span className="inline-flex items-center gap-1 justify-center">
       {hours > 0 ? fmtHrs(hours) : '—'}
-      {drift && <span aria-hidden className="text-[11px] leading-none">⚠</span>}
+      {drift && <TriangleAlert className="size-3.5 shrink-0" aria-hidden="true" />}
     </span>
   )
   return (
@@ -211,7 +212,7 @@ export function DutyHoursDisplay({
     // the trigger cell above and RankedSection.tsx's SortHeader.
     <td
       ref={triggerRef}
-      className={cn(TAP_CELL_MD, `px-3 py-2 text-center border border-gray-300 text-base font-bold relative ${drift ? 'bg-yellow-300 text-yellow-900' : 'text-gray-900'} ${canResolve ? 'cursor-pointer hover:brightness-95' : ''}`)}
+      className={cn(TAP_CELL_MD, 'relative border px-3 py-2 text-center text-base font-bold', drift ? 'bg-warning-bg text-warning-fg' : 'text-foreground', canResolve && 'cursor-pointer hover:brightness-95')}
       title={tip}
       // The panel's clicks (Cancel) bubble here through React from its portal and must not reopen it.
       onClick={canResolve ? (e) => { if (e.currentTarget.contains(e.target as Node)) setOpen(true) } : undefined}
@@ -296,20 +297,20 @@ function ResolveDriftPopover({
       onCloseAutoFocus={(e) => { e.preventDefault(); if (!outsideRef.current) focusRef.current?.focus({ preventScroll: true }) }}
       className="max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-16px)] overflow-y-auto rounded-xl p-3 text-left font-normal"
     >
-      <div className="text-xs font-semibold text-gray-700">Resolve drift · {shiftLabel}</div>
-      <div className="text-xs text-gray-600 mt-1">
-        Duty window <b className="text-gray-900">{fmtHrs(ctx.windowHours)}h</b> ≠ authorized IDOF <b className="text-gray-900">{ctx.idofRates.map((r) => `${fmtHrs(r)}h`).join(', ')}</b>. Pick the correct side:
+      <div className="text-sm font-semibold">Resolve drift · {shiftLabel}</div>
+      <div className="mt-1 text-xs text-muted-foreground">
+        Duty window <b className="text-foreground">{fmtHrs(ctx.windowHours)}h</b> ≠ authorized IDOF <b className="text-foreground">{ctx.idofRates.map((r) => `${fmtHrs(r)}h`).join(', ')}</b>. Pick the correct side:
       </div>
 
       {windowOption && (
-        <label className={`flex gap-2 items-start border rounded-md p-2 mt-2 text-xs cursor-pointer ${dir === 'window' ? 'border-blue-300 bg-blue-50' : 'border-gray-200'}`}>
+        <label className={cn('mt-2 flex cursor-pointer items-start gap-2 rounded-md border p-2 text-xs', dir === 'window' && 'border-info-fg/40 bg-info-bg')}>
           {/* tap-ok: wrapped by this label's own multi-line p-2 card (title +
               description, comfortably >44px tall) — the whole card is the tap
               target, not the 16px dot */}
-          <input type="radio" name={radioName} checked={dir === 'window'} onChange={() => setDir('window')} className="mt-0.5" />
+          <input type="radio" name={radioName} checked={dir === 'window'} onChange={() => setDir('window')} className="mt-0.5 accent-primary" />
           <span>
             <b>Set duty window → {fmtHrs(ctx.idofHours)}h</b>
-            <span className="block text-gray-500">
+            <span className="block text-muted-foreground">
               {ctx.windowStart && newEnd
                 ? `${formatTime12(ctx.windowStart)} – ${formatTime12(newEnd)} (keeps the start)`
                 : 'No explicit window to adjust.'}
@@ -318,25 +319,25 @@ function ResolveDriftPopover({
         </label>
       )}
       {canEditWindow && !canReshapeWindow && (
-        <div className="border border-gray-200 rounded-md p-2 mt-2 text-[11px] text-gray-500">
+        <div className="mt-2 rounded-md border p-2 text-xs text-muted-foreground">
           Multiple IDOF rates ({ctx.idofRates.map((r) => `${fmtHrs(r)}h`).join(', ')}) — one duty window can&apos;t match them. Use <b>Set IDOF → {fmtHrs(ctx.windowHours)}h</b> below, or split the window manually.
         </div>
       )}
 
       {canMatchIdof && (
-        <label className={`flex gap-2 items-start border rounded-md p-2 mt-2 text-xs cursor-pointer ${dir === 'idof' ? 'border-orange-300 bg-orange-50' : 'border-gray-200'}`}>
+        <label className={cn('mt-2 flex cursor-pointer items-start gap-2 rounded-md border p-2 text-xs', dir === 'idof' && 'border-warning-border bg-warning-surface')}>
           {/* tap-ok: wrapped by this label's own multi-line p-2 card (title +
               description, comfortably >44px tall) — the whole card is the tap
               target, not the 16px dot */}
-          <input type="radio" name={radioName} checked={dir === 'idof'} onChange={() => setDir('idof')} className="mt-0.5" />
+          <input type="radio" name={radioName} checked={dir === 'idof'} onChange={() => setDir('idof')} className="mt-0.5 accent-primary" />
           <span className="w-full">
-            <b>Set IDOF → {fmtHrs(ctx.windowHours)}h</b> <span className="text-[10px] font-semibold text-red-700">signed record</span>
-            <span className="block text-gray-500">Written to the audit log; changes billing &amp; deviation.</span>
+            <b>Set IDOF → {fmtHrs(ctx.windowHours)}h</b> <span className="text-xs font-semibold text-danger-fg">signed record</span>
+            <span className="block text-muted-foreground">Written to the audit log; changes billing &amp; deviation.</span>
             {dir === 'idof' && ctx.idofRows.map((r) => (
-              <label key={r.id} className={cn(TAP_MD, 'flex items-center gap-1.5 mt-1 text-[11px] text-gray-700')}>
+              <label key={r.id} className={cn(TAP_MD, 'mt-1 flex items-center gap-1.5 text-xs text-foreground')}>
                 {/* tap-ok: native checkbox wrapped by this <label>, which
                     carries TAP_MD — the label IS the 44px row */}
-                <input type="checkbox" checked={!!checked[r.id]} onChange={(e) => setChecked((c) => ({ ...c, [r.id]: e.target.checked }))} />
+                <input type="checkbox" className="accent-primary" checked={!!checked[r.id]} onChange={(e) => setChecked((c) => ({ ...c, [r.id]: e.target.checked }))} />
                 IDOF #{r.idofNumber ?? '—'} · {fmtHrs(r.currentHours)}h → {fmtHrs(ctx.windowHours)}h
               </label>
             ))}
@@ -345,21 +346,19 @@ function ResolveDriftPopover({
       )}
 
       {dir === 'idof' && (
-        <input
+        <Input
           value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason (optional)"
-          className={cn(TAP_MD, 'w-full border border-gray-300 rounded px-2 py-1 text-base md:text-xs mt-2')}
+          className={cn(TAP_MD, 'mt-2 md:text-xs')}
         />
       )}
-      {err && <div className="text-[11px] text-red-600 mt-2">{err}</div>}
-      <div className="flex gap-2 mt-3">
-        <button type="button" disabled={isPending} onClick={submit}
-          className={cn(TAP_MD, 'flex-1 text-xs bg-blue-600 text-white rounded px-2 py-1 hover:bg-blue-700 disabled:opacity-50')}>
+      {err && <div role="alert" className="mt-2 text-xs text-danger-fg">{err}</div>}
+      <div className="mt-3 flex gap-2">
+        <Button type="button" size="sm" disabled={isPending} onClick={submit} className={cn(TAP_MD, 'flex-1')}>
           {isPending ? 'Saving…' : 'Confirm'}
-        </button>
-        <button type="button" disabled={isPending} onClick={onClose}
-          className={cn(TAP_MD, 'text-xs bg-gray-100 text-gray-700 rounded px-2 py-1 hover:bg-gray-200')}>
+        </Button>
+        <Button type="button" variant="outline" size="sm" disabled={isPending} onClick={onClose} className={TAP_MD}>
           Cancel
-        </button>
+        </Button>
       </div>
     </PopoverContent>
     </Popover>
@@ -367,7 +366,7 @@ function ResolveDriftPopover({
 }
 
 /** Inline (span-based) Hrs badge for the mobile manpower cards — same drift
- *  highlight + resolve popover as the desktop DutyHoursDisplay cell. */
+ *  mark + resolve popover as the desktop DutyHoursDisplay cell. */
 export function DutyHoursBadge({
   hours, idofRates, source, resolve, canMatchIdof = false, canEditWindow = false, canEditMasterLists = true,
 }: {
@@ -388,7 +387,7 @@ export function DutyHoursBadge({
   // A multi-rate shift can only be resolved via the per-row IDOF direction
   // (one window can't represent two rates). So a window-only editor (e.g. an
   // SA without IDOF write) gets NO resolve affordance on a multi-rate drift —
-  // the cell still shows the yellow drift signal + tooltip, just no dead popover.
+  // the cell still shows the drift signal + tooltip, just no dead popover.
   const canResolve = canEditMasterLists && drift && !!resolve && (canMatchIdof || (canEditWindow && (idofRates?.length ?? 0) === 1))
   const tip = drift ? driftTipText(hours, idofRates ?? []) : undefined
   return (
@@ -398,9 +397,10 @@ export function DutyHoursBadge({
         type="button"
         title={tip}
         onClick={canResolve ? () => setOpen(true) : undefined}
-        className={cn(TAP_MD, `${drift ? 'bg-yellow-300 text-yellow-900 px-1.5 rounded font-semibold' : 'text-gray-400'} ${canResolve ? 'cursor-pointer' : 'cursor-default'}`)}
+        className={cn(TAP_MD, 'inline-flex items-center gap-1 rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+          drift ? 'bg-warning-bg px-1.5 font-semibold text-warning-fg' : 'text-muted-foreground', canResolve ? 'cursor-pointer' : 'cursor-default')}
       >
-        {fmtHrs(hours)}h{drift && ' ⚠'}
+        {fmtHrs(hours)}h{drift && <TriangleAlert className="size-3 shrink-0" aria-hidden="true" />}
       </button>
       {canResolve && open && resolve && (
         <ResolveDriftPopover ctx={resolve} canMatchIdof={canMatchIdof} canEditWindow={canEditWindow}

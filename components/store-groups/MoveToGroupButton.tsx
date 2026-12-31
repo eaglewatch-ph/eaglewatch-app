@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useTransition } from 'react'
 import { createPortal } from 'react-dom'
+import { Button } from '@/components/ui/button'
 import { TAP_MD } from '@/lib/ui/tap-target'
+import { cn } from '@/lib/utils'
 import { useSafeRefresh } from '@/lib/ui/safe-refresh'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { actionFailureText } from '@/lib/ui/failure-text'
@@ -127,23 +129,22 @@ export default function MoveToGroupButton({ detachmentId, currentGroup, targets,
     })
   }
 
-  const pill = (isCurrent: boolean) =>
-    `${TAP_MD} rounded-full border px-2.5 text-xs font-semibold ${isCurrent ? 'border-blue-600 bg-blue-600 text-white' : 'border-gray-300 text-gray-700 hover:border-blue-400'} disabled:opacity-60`
-
   return (
     // `relative` holds the sr-only status below: without it the label is placed against the page and stretches the document.
     <span className="relative inline-block">
-      <button
+      <Button
         ref={triggerRef}
         type="button"
+        variant="outline"
+        size="xs"
         onClick={() => { setError(null); setOpen((v) => !v) }}
         aria-expanded={open}
         aria-haspopup="dialog"
         title={title}
-        className={`${TAP_MD} rounded border border-gray-300 px-2 text-xs text-gray-700 hover:bg-gray-50`}
+        className={TAP_MD}
       >
         {triggerLabel}
-      </button>
+      </Button>
       <span role="status" aria-live="polite" className="sr-only">{status}</span>
       {open && typeof document !== 'undefined' ? createPortal(
         <div
@@ -151,38 +152,40 @@ export default function MoveToGroupButton({ detachmentId, currentGroup, targets,
           role="dialog"
           aria-label={title}
           style={{ position: 'fixed', left: coords?.left ?? GUTTER, width: coords?.width ?? POPOVER_WIDTH, top: coords?.top, bottom: coords?.bottom, visibility: coords ? 'visible' : 'hidden' }}
-          className="z-50 space-y-2 rounded-lg border border-gray-200 bg-white p-2 shadow-lg"
+          className="z-50 space-y-2 rounded-xl border bg-popover p-2 text-popover-foreground shadow-md"
         >
           {targets.length > 0 ? (
             <div className="flex flex-wrap gap-1">
               {targets.map((t) => {
                 const isCurrent = t.storeGroup === currentGroup
                 return (
-                  <button
+                  <Button
                     key={t.storeGroup}
                     type="button"
+                    variant={isCurrent ? 'default' : 'outline'}
+                    size="sm"
                     disabled={pending || isCurrent}
                     aria-current={isCurrent ? 'true' : undefined}
                     onClick={() => run({ detachmentId, mode: 'join', anchorId: t.anchorId, seenMembers: t.memberIds })}
-                    className={pill(isCurrent)}
+                    className={cn(TAP_MD, 'h-auto max-w-full whitespace-normal break-words rounded-full py-1 text-xs')}
                   >
                     {formatGroupPill(t.storeGroup, t.name)}
-                  </button>
+                  </Button>
                 )
               })}
             </div>
           ) : null}
-          <button type="button" disabled={pending} onClick={() => run({ detachmentId, mode: 'new' })}
-            className={`${TAP_MD} w-full rounded border border-dashed border-gray-300 text-xs text-gray-700 disabled:opacity-60`}>
+          <Button type="button" variant="outline" size="sm" disabled={pending} onClick={() => run({ detachmentId, mode: 'new' })}
+            className={cn(TAP_MD, 'w-full border-dashed text-xs')}>
             + New group
-          </button>
+          </Button>
           {currentGroup != null ? (
-            <button type="button" disabled={pending} onClick={() => run({ detachmentId, mode: 'remove' })}
-              className={`${TAP_MD} w-full rounded text-xs text-red-600 hover:bg-red-50 disabled:opacity-60`}>
+            <Button type="button" variant="outline" size="sm" disabled={pending} onClick={() => run({ detachmentId, mode: 'remove' })}
+              className={cn(TAP_MD, 'w-full text-xs text-danger-fg')}>
               Remove from group
-            </button>
+            </Button>
           ) : null}
-          {error ? <p role="alert" className="text-xs text-red-600">{error}</p> : null}
+          {error ? <p role="alert" className="text-xs text-danger-fg">{error}</p> : null}
         </div>,
         document.body,
       ) : null}

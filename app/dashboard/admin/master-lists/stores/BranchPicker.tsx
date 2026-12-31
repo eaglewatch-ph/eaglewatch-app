@@ -2,6 +2,8 @@
 
 import { useState, useTransition, useRef } from 'react'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { reassignStoreGroupBranch } from '@/lib/store-groups/actions'
 import { ACTION_FAILED_MESSAGE, rethrowIfRedirect } from '@/components/store-groups/action-failure'
 import { TAP_MD } from '@/lib/ui/tap-target'
@@ -78,41 +80,38 @@ export default function BranchPicker({ detachmentId, branchName, allStores }: Pr
   return (
     <Popover open={open} onOpenChange={(next) => { setOpen(next); if (!next) { setSearch(''); setError(null) } }}>
       <PopoverTrigger asChild>
-        <button type="button"
-          onClick={(e) => e.stopPropagation()}
-          title="Change store"
-          className={cn(TAP_MD, 'text-xs font-medium px-2 py-0.5 rounded border border-gray-300 bg-gray-50 text-gray-600 hover:bg-blue-50 hover:border-blue-400 hover:text-blue-700')}>
+        <Button type="button" variant="outline" size="xs" title="Change store" onClick={(e) => e.stopPropagation()} className={TAP_MD}>
           Change
-        </button>
+        </Button>
       </PopoverTrigger>
 
       {/* A portal, so the table cannot cut it or paint over it. */}
       <PopoverContent align="start" collisionPadding={8} aria-label="Change store" onClick={(e) => e.stopPropagation()}
         className="max-h-(--radix-popover-content-available-height) overflow-y-auto rounded-xl p-2 text-left">
-        <div className="text-xs font-semibold text-gray-700 mb-2 px-1">
+        <div className="mb-2 break-words px-1 text-sm font-semibold">
           Replace &quot;{branchName}&quot; with:
         </div>
-        <input
+        <Input
           value={search} onChange={(e) => setSearch(e.target.value)}
           placeholder="Search stores…"
-          className={cn(TAP_MD, 'w-full border border-gray-300 rounded px-2 py-1.5 text-base md:text-sm mb-2')}
+          className={cn(TAP_MD, 'mb-2')}
         />
         <div className="max-h-48 overflow-y-auto">
           {filtered.map((s) => (
             <button key={s.id} type="button" disabled={pending}
               onClick={() => doSwap(s.id)}
-              className={cn(TAP_MD, 'w-full text-left px-2 py-1.5 text-sm hover:bg-blue-50 rounded flex justify-between items-center disabled:opacity-60')}>
-              <span className="font-medium text-gray-900">{s.name}</span>
+              className={cn(TAP_MD, 'flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-sm outline-none hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50 disabled:opacity-60')}>
+              <span className="min-w-0 break-words font-medium text-foreground">{s.name}</span>
               {s.sa_name_raw && (
-                <span className="text-xs text-gray-400 ml-2">{s.sa_name_raw}</span>
+                <span className="ml-2 text-xs text-muted-foreground">{s.sa_name_raw}</span>
               )}
             </button>
           ))}
           {filtered.length === 0 && (
-            <div className="text-xs text-gray-400 text-center py-3">No matching stores</div>
+            <div className="py-3 text-center text-xs text-muted-foreground">No matching stores</div>
           )}
         </div>
-        {error ? <p role="alert" className="px-2 pb-2 pt-1 text-xs text-red-600">{error}</p> : null}
+        {error ? <p role="alert" className="px-2 pb-2 pt-1 text-xs text-danger-fg">{error}</p> : null}
       </PopoverContent>
     </Popover>
   )

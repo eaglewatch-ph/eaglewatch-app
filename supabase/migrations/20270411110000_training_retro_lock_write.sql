@@ -7,9 +7,11 @@
 --   * Why the lock: it holds both app_settings rows until the write commits. Every other writer of these two rows is a
 --     plain UPDATE / UPSERT on the row, so it waits. The values are read AFTER the lock, in a later statement, so a save
 --     that this call waited for is seen (READ COMMITTED).
---   * A missing row reads as the live gate reads it (training_gate_inputs): mode 'soft', grace 14.
---   * Exactly one of p_grace (0 to 365) and p_curriculum_id is given. Returns false, writing nothing, when either saved
---     value is no longer the expected one.
+--   * A missing row cannot be locked, so both rows are first written, when absent, with what the live gate reads for a
+--     missing row (training_gate_inputs: mode 'soft', grace 14). A first save made at the same time waits for this call,
+--     or this call waits for it and reads it.
+--   * Exactly one of p_grace (0 to 365) and p_curriculum_id is given. Returns false, changing no setting and no
+--     curriculum, when either saved value is no longer the expected one. An unknown curriculum raises P0002.
 --
 -- SECURITY INVOKER, search_path pinned. Only the service role calls it (setRetroGraceDays and setCurriculumRetroEnforced,
 -- after their own checks); no session role may execute it.
@@ -28,6 +30,11 @@ BEGIN
   IF p_grace NOT BETWEEN 0 AND 365 THEN
     RAISE EXCEPTION 'The grace period must be 0 to 365 days' USING ERRCODE = '22023';
   END IF;
+
+  -- the defaults of a missing row, so there is a row to lock; same key order as the lock
+  INSERT INTO public.app_settings (key, value)
+  VALUES ('training.retro_enforcement_mode', 'soft'), ('training.retro_grace_days', '14')
+  ON CONFLICT (key) DO NOTHING;
 
   -- one fixed order, so two callers cannot deadlock
   PERFORM 1 FROM public.app_settings s
@@ -52,6 +59,10 @@ BEGIN
     ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;
   ELSE
     UPDATE public.training_curricula SET retro_enforced = true WHERE id = p_curriculum_id;
+    -- not "false": that answer means the settings changed
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'No such curriculum' USING ERRCODE = 'P0002';
+    END IF;
   END IF;
   RETURN true;
 END

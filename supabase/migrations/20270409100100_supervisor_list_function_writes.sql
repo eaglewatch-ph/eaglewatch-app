@@ -6,7 +6,8 @@
 --   sync_detachment_supervisors: saves the first list of a new detachment. A signed-in caller is refused when the detachment already has a list, when a row
 --     names someone who cannot be added (not found, permanently out, neither a supervisor or SA by type nor a Safety Marshal or CCTV by job title) or a
 --     position other than the seven, or when the list names more than one Security Assistant (by employee type or by position); the checks run after the
---     store_group_renumber advisory lock, so of two first saves only one passes. service_role is as before.
+--     store_group_renumber advisory lock and a lock on the detachment row, so of two first saves only one passes and a promotion to the same detachment
+--     waits. service_role gets no refusal.
 --
 -- Apply after the app that saves through the per-person functions is deployed.
 --
@@ -16,18 +17,21 @@
 --     "... admin_delete") and FOR ALL on detachment_supervisor_allowance ("dsa: admin write"), TO authenticated, with the USING / WITH CHECK clauses of
 --     20270328110200_supervisor_write_policies.sql;
 --   GRANT EXECUTE ON FUNCTION public.apply_supervisor_allowance(uuid, uuid, text, text, integer, text) TO authenticated, service_role;
---   sync_detachment_supervisors: CREATE OR REPLACE it (same signature, grants, SECURITY DEFINER and SET search_path) with its live body minus the three
---     refusals between the store_group_renumber lock and "v_gapless :=" (ERRCODE EWT01). The authorization check above the lock stays.
+--   sync_detachment_supervisors: CREATE OR REPLACE it (same signature, grants, SECURITY DEFINER and SET search_path) with its live body minus the row
+--     lock and the three refusals (ERRCODE EWT01) between the store_group_renumber lock and "v_gapless :=". The authorization check above the lock stays.
 
 -- ---- 1. the first list only ------------------------------------------------------------------------------------------------------------------------------------
--- Patched in place on the live body: only the three checks after the lock are added. Rows are read as the function's own insert reads them; who can be
--- added, which positions exist and who counts as a Security Assistant are those of save_supervisor_assignment (20270328110100).
+-- Patched in place on the live body: only the row lock and the three checks after the advisory lock are added. Rows are read as the function's own
+-- insert reads them; who can be added, which positions exist and who counts as a Security Assistant are those of save_supervisor_assignment
+-- (20270328110100).
 DO $patch$
 DECLARE
   v_src    text;
   v_cnt    int;
   v_anchor constant text := '  PERFORM pg_advisory_xact_lock(hashtext(''store_group_renumber''));' || chr(10);
   v_new    constant text := v_anchor
+    || '  -- every caller locks the detachment row, so a promotion to this detachment is saved before this save or waits for it' || chr(10)
+    || '  PERFORM 1 FROM public.detachments d WHERE d.id = p_detachment_id FOR NO KEY UPDATE;' || chr(10)
     || '  -- a signed-in caller saves the first list only; checked under the lock, so of two first saves one passes' || chr(10)
     || '  IF NOT v_service AND EXISTS (SELECT 1 FROM public.detachment_supervisors ds WHERE ds.detachment_id = p_detachment_id) THEN' || chr(10)
     || '    RAISE EXCEPTION ''This detachment already has a supervisor list. Supervisors are saved one person at a time.'' USING ERRCODE = ''EWT01'';' || chr(10)

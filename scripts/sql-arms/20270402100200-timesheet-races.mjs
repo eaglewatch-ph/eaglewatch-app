@@ -169,7 +169,7 @@ END $e$;`
 
 // ── forcing the interleaving ─────────────────────────────────────────────────
 // Every forced wait below polls this often, 0.1 s apart (about 30 s). A loop ends as soon as what it waits for is seen, so a normal run is no slower; the window
-// is only for a session that starts late on a busy machine. It stays under the runner's 60 s cap per session.
+// is only for a session that starts late on a busy machine. The session cap (sessionTimeoutMs, at the end) is raised to fit two such waits in a row.
 const POLLS = 300
 // the other session starts only once the first one sits in a wait loop of this file (pg_sleep)
 const sleeping = (who) => `DO $g$ DECLARE i int; BEGIN
@@ -466,4 +466,6 @@ export default {
   template,
   payload: WRITES,
   arms,
+  // a session can wait through two windows in a row (its own start and the other session's); the runner's 60 s cap would kill it first and hide what it was doing
+  sessionTimeoutMs: 120_000,
 }

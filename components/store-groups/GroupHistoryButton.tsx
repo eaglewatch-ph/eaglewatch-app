@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { History } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { loadGroupHistory } from '@/lib/store-groups/history-actions'
@@ -25,27 +26,26 @@ export default function GroupHistoryButton({ clientId }: { clientId: string }) {
 
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)}
-        className={`${TAP_MD} inline-flex items-center gap-1 rounded border border-gray-300 px-2 text-xs text-gray-700 hover:bg-gray-50`}>
-        <History className="h-3.5 w-3.5" aria-hidden /> Group changes
-      </button>
+      <Button type="button" variant="outline" className={TAP_MD} onClick={() => setOpen(true)}>
+        <History aria-hidden="true" /> Group changes
+      </Button>
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent side="right" className="w-full overflow-y-auto sm:w-[480px]">
           <SheetHeader>
             <SheetTitle>Group changes</SheetTitle>
             <SheetDescription>Group numbers, names and relievers changed for this client, newest first.</SheetDescription>
           </SheetHeader>
-          {failed ? <p role="alert" className="text-sm text-red-600">Couldn&apos;t load group changes. Try again.</p>
-            : runs == null ? <p className="text-sm text-gray-500">Loading…</p>
-            : runs.length === 0 ? <p className="text-sm text-gray-500">No group changes yet.</p>
+          {failed ? <p role="alert" className="text-sm text-danger-fg">Couldn&apos;t load group changes. Try again.</p>
+            : runs == null ? <p className="text-sm text-muted-foreground">Loading…</p>
+            : runs.length === 0 ? <p className="text-sm text-muted-foreground">No group changes yet.</p>
             : (
               <>
-                {truncated && <p className="mb-2 text-xs text-gray-500">Showing the latest changes only</p>}
+                {truncated && <p className="mb-2 text-xs text-muted-foreground">Showing the latest changes only</p>}
                 <ol className="space-y-3">
                   {runs.map((r) => (
-                    <li key={r.runId} className="rounded border border-gray-200 p-2">
-                      <p className="text-xs text-gray-500">{r.at} · {r.source} · {r.actor}</p>
-                      <ul className="mt-1 list-disc pl-4 text-sm text-gray-800">
+                    <li key={r.runId} className="rounded border p-2">
+                      <p className="text-xs text-muted-foreground">{r.at} · {r.source} · {r.actor}</p>
+                      <ul className="mt-1 list-disc pl-4 text-sm text-foreground">
                         {r.lines.map((l, i) => <li key={i}>{l}</li>)}
                       </ul>
                     </li>

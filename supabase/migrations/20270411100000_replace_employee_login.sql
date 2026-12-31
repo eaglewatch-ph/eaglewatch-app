@@ -53,9 +53,10 @@ GRANT SELECT ON TABLE public.employee_replaced_logins TO service_role;
 -- admin-tier-ok: replace_employee_login — the 'admin' literal is the audit row's actor_role label; the tier check is has_admin_tier_role
 
 -- Gates and lock order follow turn_login_back_on: K shared -> the profiles of the actor, both logins and every login on the record (one
--- statement, id order) -> the employee row, locked in id order with every record that holds either login -> the old login's Auth row (FOR SHARE,
--- as guard_profile_activation_self_signup). Offboarding, rehire and the accessibility trigger lock employee before profiles: a 40P01 rolls the
--- whole call back.
+-- statement, id order) -> the employee row, locked in id order with every record that holds either login -> the old login's Auth row (FOR UPDATE)
+-- -> its identities (FOR SHARE). FOR UPDATE, not the FOR SHARE of guard_profile_activation_self_signup: a new identity takes only FOR KEY SHARE on
+-- the Auth row (foreign key), which FOR SHARE lets through. Offboarding, rehire and the accessibility trigger lock employee before profiles: a
+-- 40P01 rolls the whole call back.
 -- active-gate-ok: replace_employee_login — an explicit-actor function reachable only by the service role; it requires the actor's profile to be active and admin tier under the profiles lock
 CREATE OR REPLACE FUNCTION public.replace_employee_login(
   p_actor_id    uuid,
@@ -215,9 +216,11 @@ BEGIN
   END IF;
 
   -- Could it be turned back on today? As guard_profile_activation_self_signup decides it: no Auth row = yes; else only a marker that is FALSE.
-  -- FOR SHARE first, as there: an Auth update still in flight is waited for, then judged.
-  PERFORM 1 FROM auth.users u WHERE u.id = p_old FOR SHARE;
+  -- Locks first: an Auth or identity write still in flight is waited for, then judged. FOR UPDATE, not FOR SHARE: a new identity takes only
+  -- FOR KEY SHARE on the Auth row (foreign key), which FOR SHARE lets through. The identity rows carry the lock for an UPDATE or DELETE of one.
+  PERFORM 1 FROM auth.users u WHERE u.id = p_old FOR UPDATE;
   IF FOUND THEN
+    PERFORM 1 FROM auth.identities i WHERE i.user_id = p_old ORDER BY i.id FOR SHARE;
     v_marker := public.auth_login_is_self_signup_by_id(p_old);
     IF v_marker IS NULL THEN
       RETURN jsonb_build_object('status', 'refused', 'detail', 'unverified');

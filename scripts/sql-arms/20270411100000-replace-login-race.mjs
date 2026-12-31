@@ -16,6 +16,10 @@
 //      other working logins. It waits, answers refused/other_logins and writes nothing.
 //   5  OLD LOGIN'S AUTH ROW CHANGING (email_change_sent_at not committed). Catches: a replace that judges the old row and turns off a
 //      login that "Turn the login back on" then refuses. It waits, answers refused/self_signup and writes nothing.
+//   6  OLD LOGIN'S IDENTITY CHANGING (a Google identity's address not committed). Catches: the same, judged on the identity as it
+//      was: the Auth row lock alone does not wait for it. It waits, answers refused/self_signup and writes nothing.
+//   7  OLD LOGIN GETTING AN IDENTITY (the insert not committed). Catches: a replace whose Auth row lock lets the foreign key's
+//      KEY SHARE through and never sees the new identity. It waits, answers refused/self_signup and writes nothing.
 import fs from 'node:fs'
 
 const MIG = fs.readFileSync('supabase/migrations/20270411100000_replace_employee_login.sql', 'utf8')
@@ -242,6 +246,21 @@ ${assert(`fx.world() = 'on_duty 1 2,3 active active 0 0'`, 'third login: the rep
       check: `${writeFirst('auth', `format('UPDATE auth.users SET email_change_sent_at = now() WHERE id = %L', fx.a(1))`)}
 ${assert(`${outcome('rep')} = 'ok' AND ${answerWithDetail('rep')} = 'refused/self_signup'`, 'auth row: the replace must be refused')}
 ${assert(`fx.world() = 'on_duty 1 2 active active 0 0'`, 'auth row: the replace wrote nothing')}`,
+      expect: 'pass' },
+
+    { name: 'OLD LOGIN\'S IDENTITY CHANGING: the replace waits, answers self_signup and writes nothing',
+      // a Google identity on the login's own address: not a self sign-up until the address moves
+      setup: `
+INSERT INTO auth.identities (user_id, provider, identity_data) VALUES (fx.a(1), 'google', jsonb_build_object('email', 'login1@example.invalid'));`,
+      check: `${writeFirst('idupd', `format('UPDATE auth.identities SET identity_data = jsonb_build_object(''email'', ''other@example.invalid'') WHERE user_id = %L', fx.a(1))`)}
+${assert(`${outcome('rep')} = 'ok' AND ${answerWithDetail('rep')} = 'refused/self_signup'`, 'identity change: the replace must be refused')}
+${assert(`fx.world() = 'on_duty 1 2 active active 0 0'`, 'identity change: the replace wrote nothing')}`,
+      expect: 'pass' },
+
+    { name: 'OLD LOGIN GETTING AN IDENTITY: the replace waits, answers self_signup and writes nothing',
+      check: `${writeFirst('idins', `format('INSERT INTO auth.identities (user_id, provider, identity_data) VALUES (%L, ''google'', jsonb_build_object(''email'', ''other@example.invalid''))', fx.a(1))`)}
+${assert(`${outcome('rep')} = 'ok' AND ${answerWithDetail('rep')} = 'refused/self_signup'`, 'new identity: the replace must be refused')}
+${assert(`fx.world() = 'on_duty 1 2 active active 0 0'`, 'new identity: the replace wrote nothing')}`,
       expect: 'pass' },
   ],
 }

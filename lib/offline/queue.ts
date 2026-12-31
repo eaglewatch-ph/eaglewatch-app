@@ -43,6 +43,9 @@ export const QUEUE_VERSION = 1
 /** A queue item older than this AND already attempted is surfaced as failed, not retried forever. */
 export const STALE_MS = 14 * 24 * 60 * 60 * 1000 // 14 days
 
+/** Shown for a sound-off or day-off the 14-day rule failed. Filing it again would date it today, so it never suggests that. */
+export const TOO_OLD_MESSAGE = 'This waited more than 14 days, so it can no longer be sent. Tell the office about it, then tap Discard.'
+
 /**
  * How long a row may sit in 'sending' before we assume the tab that claimed it
  * is gone (closed, phone asleep, crashed) and reclaim it. Longer than the
@@ -105,6 +108,7 @@ export interface QueueItem {
   sendToken?: string            // random per claim (claimSending); only the holder's completeSend applies. Absent on rows written by older tabs
   savedAt: number               // Date.now() at enqueue
   blockedAt?: number            // when an account gate last refused this row (#724): the 14-day rule counts from here, not savedAt (sound-offs excepted, see applyStale)
+  retriedAt?: number            // when the user last tapped Retry (#759): the 14-day rule counts from here too (sound-offs excepted, see applyStale)
   label: string                 // human summary for the pending/failed list
   note?: string                 // status 'noted' only: what the hub tells the user
 }
@@ -189,17 +193,26 @@ function accountRefusedAt(item: QueueItem): number | undefined {
 }
 
 /**
+ * A sound-off or day-off (the ordered families) saved more than STALE_MS ago. The server dates these when they arrive, so a late
+ * send would file a day-off or a duty under the wrong day: their 14 days never restart, and Retry is not offered or applied.
+ */
+export function isTooOldToSend(item: Pick<QueueItem, 'formId' | 'savedAt'>, now: number): boolean {
+  return orderingFamily(item.formId) !== null && now - item.savedAt > STALE_MS
+}
+
+/**
  * The 14-day rule: a waiting row that has been tried reads as too old once STALE_MS has gone by since it was saved. Time blocked
- * by the account does not count: the clock restarts from the last refusal by an account gate (accountRefusedAt). A refusal ahead
- * of the clock is ignored, or a device clock set back would keep the row for good. The ordered (sound-off) families never
- * restart: the server dates them when they are sent, so a late send would file a day-off or a duty under the wrong day.
+ * by the account does not count, and Retry starts the 14 days again: they run from the latest of savedAt, the last refusal by an
+ * account gate (accountRefusedAt) and the last Retry (retriedAt). A stamp ahead of the clock is ignored, or a device clock set
+ * back would keep the row for good. The ordered (sound-off) families never restart (isTooOldToSend).
  */
 function applyStale(item: QueueItem): QueueItem {
   const now = Date.now()
-  const refused = orderingFamily(item.formId) === null ? accountRefusedAt(item) : undefined
-  const since = refused !== undefined && refused <= now ? refused : item.savedAt
+  const ordered = orderingFamily(item.formId) !== null
+  const restarts = ordered ? [] : [accountRefusedAt(item), item.retriedAt]
+  const since = Math.max(item.savedAt, ...restarts.filter((t): t is number => t !== undefined && t <= now))
   if (isWaiting(item) && item.attempts > 0 && now - since > STALE_MS) {
-    return { ...item, status: 'failed', lastError: item.lastError ?? 'Too old to send — please re-file.' }
+    return { ...item, status: 'failed', lastError: ordered ? TOO_OLD_MESSAGE : item.lastError ?? 'Too old to send — please re-file.' }
   }
   return item
 }
@@ -543,15 +556,22 @@ export async function reclaimIfExpired(id: string, error: string, now: number, s
   return res ?? 'failed'
 }
 
-/** Failed -> pending for the user's Retry, in one transaction that applies only while the stored row is still 'failed' (a claim racing it is never overwritten). Same fields as a counted attempt with lastAttemptAt 0 (never inside a backoff window). */
+/**
+ * Failed -> pending for the user's Retry, in one transaction that applies only while the stored row reads as failed (stored
+ * 'failed', or too old by applyStale). A live claim is never overwritten, and a row too old to send (isTooOldToSend) is not
+ * touched. Same fields as a counted attempt with lastAttemptAt 0 (never inside a backoff window), plus retriedAt.
+ */
 export async function retryFailed(id: string): Promise<CompleteAnswer> {
   const res = await idbTransaction<'applied' | 'lost'>(['queue'], (tx, done) => {
     const store = tx.objectStore('queue')
     const get = store.get(id)
     get.onsuccess = () => {
       const cur = get.result as QueueItem | undefined
-      if (!cur || cur.status !== 'failed') { done('lost'); return }
-      store.put({ ...cur, attempts: cur.attempts + 1, status: 'pending', lastError: 'Retrying…', lastAttemptAt: 0, retryAfterMs: undefined, sendingAt: undefined, sendToken: undefined })
+      const now = Date.now()
+      // An old row mid-send reads as failed too: it is only ours once its sender's lease has run out.
+      const live = cur?.status === 'sending' && !isSendingLeaseExpired(cur, now)
+      if (!cur || live || applyStale(cur).status !== 'failed' || isTooOldToSend(cur, now)) { done('lost'); return }
+      store.put({ ...cur, attempts: cur.attempts + 1, status: 'pending', lastError: 'Retrying…', lastAttemptAt: 0, retriedAt: now, retryAfterMs: undefined, sendingAt: undefined, sendToken: undefined })
       done('applied')
     }
   })

@@ -7,7 +7,7 @@ import {
   runQueueOnce, backoffMs, DRAIN_LOCK_NAME, LOCK_HELD_RECHECK_MS,
   _resetRunQueueMemoryForTests, _runQueueMemorySizeForTests,
 } from '@/lib/offline/run-queue'
-import { enqueue, listQueue, retryFailed, SENDING_LEASE_MS, type QueueItem, type PendingPhoto } from '@/lib/offline/queue'
+import { enqueue, listQueue, retryFailed, SENDING_LEASE_MS, STALE_MS, type QueueItem, type PendingPhoto } from '@/lib/offline/queue'
 import { registerQueueHandler, _clearHandlersForTests, type QueueHandler } from '@/lib/offline/queue-handlers'
 import { UNKNOWN_FORM_MESSAGE } from '@/lib/offline/retired-forms'
 import { idbClear, idbGet, idbPut, idbTransaction, _resetOfflineDBForTests, openOfflineDB } from '@/lib/offline/idb'
@@ -156,6 +156,18 @@ describe('run-queue', () => {
     await runQueueOnce({ upload: deniedUpload })
     expect(await listQueue()).toMatchObject([{ id: 'a', status: 'pending', lastError: reason }])
     expect(h).not.toHaveBeenCalled()
+  })
+
+  // #759: a report the 14-day rule failed stays stored 'pending', so Retry answered 'lost' and did nothing; one stored
+  // 'failed' went back to 'pending' and was read as too old again, never sent.
+  it.each(['pending', 'failed'] as const)('Retry sends a report over 14 days old that was stored %s (#759)', async (status) => {
+    const h: QueueHandler = vi.fn(async () => ({ ok: true as const }))
+    registerQueueHandler('f1', h)
+    await idbPut('queue', { ...item({ id: 'a' }), v: 1, status, attempts: 1, savedAt: Date.now() - STALE_MS - 60_000 })
+    expect(await retryFailed('a')).toBe('applied')
+    await runQueueOnce({ upload: okUpload })
+    expect(h).toHaveBeenCalledOnce()
+    expect(await listQueue()).toEqual([])
   })
 
   it('an unknown formId fails with a plain-English message, without uploading', async () => {

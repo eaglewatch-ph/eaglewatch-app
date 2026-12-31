@@ -7,7 +7,7 @@ import {
   QUEUE_VERSION, enqueue, listQueue, countPending, claimSending, completeSend,
   dequeue, clearFailed, subscribeQueueChange, STALE_MS, isWaiting, reclaimIfExpired,
   SENDING_LEASE_MS, isSendingLeaseExpired, sendingSince, nextLeaseExpiry,
-  OfflineQueueError, _resetQueueRetryStreakForTests, noteSaveSucceeded, RETRY_STREAK_WINDOW_MS, type QueueItem,
+  retryFailed, OfflineQueueError, _resetQueueRetryStreakForTests, noteSaveSucceeded, RETRY_STREAK_WINDOW_MS, type QueueItem,
 } from '@/lib/offline/queue'
 import type { LocalSession } from '@/lib/offline/local-session'
 import { markSignedOutLatch, resetSignedOutLatchForTests } from '@/lib/offline/notices'
@@ -237,6 +237,33 @@ describe('queue', () => {
     expect(await reclaimIfExpired('a', 'Sending was interrupted.', now, now)).toBe('applied')
     expect((await listQueue())[0].status).toBe('pending')
     expect((await listQueue())[0].blockedAt).toBe(now - 2 * day)
+  })
+
+  // #759: Retry writes the tap time, or the row it just revived is read as too old again at once.
+  it('after Retry the 14 days run again from the tap (#759)', async () => {
+    await idbPut('queue', { ...baseItem({ id: 'a' }), v: 1, status: 'failed', attempts: 1, savedAt: Date.now() - 2 * STALE_MS })
+    const tapped = Date.now()
+    vi.useFakeTimers({ toFake: ['Date'], now: tapped })
+    try {
+      expect(await retryFailed('a')).toBe('applied')
+      vi.setSystemTime(tapped + STALE_MS - 1000)
+      expect((await listQueue())[0].status).toBe('pending')
+      vi.setSystemTime(tapped + STALE_MS + 1000)
+      expect((await listQueue())[0].status).toBe('failed')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // An old row mid-send also reads as failed: Retry must not take it from the tab sending it (a double send), but
+  // must revive it once that tab's lease has run out.
+  it('Retry never takes an old row from a live send, only from one whose lease ran out (#759)', async () => {
+    const row = { ...baseItem({ id: 'a' }), v: 1, status: 'sending', attempts: 1, savedAt: Date.now() - 2 * STALE_MS, sendingAt: Date.now(), sendToken: 't' }
+    await idbPut('queue', row)
+    expect(await retryFailed('a')).toBe('lost')
+    expect(await idbGetAll('queue')).toEqual([row])
+    await idbPut('queue', { ...row, sendingAt: Date.now() - SENDING_LEASE_MS - 1000 })
+    expect(await retryFailed('a')).toBe('applied')
   })
 
   it('subscribeQueueChange fires on mutation', async () => {

@@ -1,0 +1,252 @@
+// scripts/sql-arms/20270409100000-doc201-sheet-date-apply.mjs
+// replay-ok: Disposable SQL test fixture with synthetic rows, not a migration generator.
+//
+// One upload of HR's tracker sheet loads its new expiry dates (migration 20270409100000_doc201_sheet_date_apply.sql, #595):
+// what doc201_sheet_date_apply writes, what it refuses, and who may call it.
+//
+// THE REAL CODE, as 20270326100000-doc201-sheet-checks.mjs takes it. The payload is the whole migration. The record write goes
+// through the REAL wrapper (20270108100300) and the REAL writer (20270227100200) under the REAL version trigger function
+// (20261109150000), and doc201_doc_keys() is the real one (20270228090000), all sliced from their files, as are the To check
+// table (20270326100000), the receipt ledger table (20261109150000) and its lock and latest-row functions (20261109150100). The
+// fixture holds the other tables with the columns those paths touch, a resignation_letter_type_id() that finds no letter and a
+// stub of doc201_tracker_dates (20270322100100).
+import fs from 'node:fs'
+
+const MIG = 'supabase/migrations/20270409100000_doc201_sheet_date_apply.sql'
+const slice = (file, head, close = '\n$$;') => {
+  const sql = fs.readFileSync(file, 'utf8')
+  const start = sql.indexOf(head)
+  const end = sql.indexOf(close, start) + close.length
+  if (start < 0 || end < start) throw new Error(`${head} was not found in ${file}`)
+  return sql.slice(start, end)
+}
+const COPY_TABLES = 'supabase/migrations/20261109150000_doc201_copy_tables.sql'
+const WRITERS = 'supabase/migrations/20261109150100_doc201_copy_writers.sql'
+const WRITER = slice('supabase/migrations/20270227100200_doc201_marker_leftovers.sql', 'CREATE OR REPLACE FUNCTION public.doc201_manual_record_write(p jsonb)')
+const WRAPPER = slice('supabase/migrations/20270108100300_resignation_filing.sql', 'CREATE OR REPLACE FUNCTION public.doc201_manual_record_write_as(p jsonb, p_actor uuid)')
+const DOC_KEYS = slice('supabase/migrations/20270228090000_doc201_training_certificate.sql', 'CREATE OR REPLACE FUNCTION public.doc201_doc_keys()')
+const CHECKS = slice('supabase/migrations/20270326100000_doc201_sheet_checks.sql', 'CREATE TABLE IF NOT EXISTS public.doc201_sheet_checks (', '\n);')
+const STAMP = slice(COPY_TABLES, 'CREATE OR REPLACE FUNCTION public.edr_stamp_generation()')
+const LEDGER = slice(COPY_TABLES, 'CREATE TABLE public.doc201_hard_copy_receipts (', '\n);')
+const HC_LOCK = slice(WRITERS, 'CREATE OR REPLACE FUNCTION public.doc201_hard_copy_lock(')
+const HC_LATEST = slice(WRITERS, 'CREATE OR REPLACE FUNCTION public.doc201_hard_copy_latest(')
+
+const E = (n) => `e5950000-0000-4000-8000-00000000000${n}`
+const GEN = '95000000-0000-4000-8000-000000000001'
+const ACTOR = '95000000-0000-4000-8000-0000000000ff'
+const OTHER = '95000000-0000-4000-8000-0000000000fe'
+const NBI = '95000000-0000-4000-8000-0000000000b1'
+const DRUG = '95000000-0000-4000-8000-0000000000b2'
+
+const fixture = `
+-- as on Supabase: service_role passes row level security, so what is refused below is refused by the grants
+ALTER ROLE service_role BYPASSRLS;
+CREATE TABLE public.employees (id uuid PRIMARY KEY, license_expiry_date date, license_generation uuid);
+CREATE TABLE public.document_types (id uuid PRIMARY KEY, key text NOT NULL UNIQUE, requires_expiry boolean NOT NULL DEFAULT true);
+CREATE TABLE public.employee_document_records (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), employee_id uuid NOT NULL REFERENCES public.employees(id) ON DELETE CASCADE,
+  document_type_id uuid NOT NULL REFERENCES public.document_types(id), document_number text, issue_date date, expiry_date date, remarks text,
+  file_path text, file_name text, file_size int, mime_type text, created_by uuid, updated_by uuid, updated_at timestamptz NOT NULL DEFAULT now(),
+  generation uuid NOT NULL DEFAULT gen_random_uuid(), file_generation uuid, file_license_generation uuid,
+  reminded_thresholds int[] NOT NULL DEFAULT '{}', guard_last_nudged_at timestamptz, pending_renewal_id uuid, UNIQUE (employee_id, document_type_id));
+CREATE TABLE public.employee_document_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), batch_id uuid, submission_id uuid,
+  employee_id uuid, document_type_id uuid, kind text, old_expiry date, new_expiry date, new_issue_date date, created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE public.doc201_renewal_submissions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), employee_id uuid NOT NULL,
+  document_type_id uuid NOT NULL, status text NOT NULL, proposed_expiry date NOT NULL, approved_expiry date, claim_id uuid, decided_at timestamptz);
+-- stub of 20270322100100 (#593)
+CREATE TABLE public.doc201_tracker_dates (employee_id uuid NOT NULL REFERENCES public.employees(id) ON DELETE CASCADE,
+  document_type_id uuid NOT NULL REFERENCES public.document_types(id), expiry date NOT NULL, replaced_expiry date, batch_id uuid,
+  marked_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (employee_id, document_type_id));
+CREATE FUNCTION public.resignation_letter_type_id() RETURNS uuid LANGUAGE sql STABLE AS $f$ SELECT NULL::uuid $f$;
+${STAMP}
+CREATE TRIGGER trg_edr_generation BEFORE INSERT OR UPDATE OF expiry_date, document_type_id, issue_date, file_path, generation, file_generation
+  ON public.employee_document_records FOR EACH ROW EXECUTE FUNCTION public.edr_stamp_generation();
+${DOC_KEYS}
+${WRITER}
+${WRAPPER}
+${CHECKS}
+${LEDGER}
+${HC_LOCK}
+${HC_LATEST}
+`
+
+// guard 1 has an NBI clearance (issued 2026-01-10, expires 2027-01-10, a scan); guard 2 has none
+const setup = `
+INSERT INTO public.document_types (id, key) VALUES ('${NBI}', 'nbi_clearance'), ('${DRUG}', 'drug_test');
+INSERT INTO public.employees (id) VALUES ('${E(1)}'), ('${E(2)}');
+INSERT INTO public.employee_document_records (employee_id, document_type_id, document_number, issue_date, expiry_date, remarks, file_path, generation, reminded_thresholds)
+VALUES ('${E(1)}', '${NBI}', 'SYN-1', '2026-01-10', '2027-01-10', 'synthetic remark', 'synthetic/scan.pdf', '${GEN}', '{60}');
+`
+
+const sqlValue = (v) => (v === null ? 'NULL' : `'${v}'`)
+const apply = ({ guard = 1, key = 'nbi_clearance', generation = GEN, expiry = '2027-01-10', sheet = '2027-03-01', tiers = '{}' } = {}) =>
+  `public.doc201_sheet_date_apply('${E(guard)}', '${key}', ${sqlValue(generation)}, ${sqlValue(expiry)}, '${sheet}', '${tiers}', '${ACTOR}')`
+const noRecord = { guard: 2, generation: null, expiry: null }
+const assert = (cond, msg) => `DO $t$ BEGIN IF (${cond}) IS NOT TRUE THEN RAISE EXCEPTION '${msg.replaceAll("'", "''")}'; END IF; END $t$;`
+const status = (call, want, msg) => assert(`(${call}) ->> 'status' = '${want}'`, msg)
+const record = (col, n = 1) => `(SELECT ${col} FROM public.employee_document_records WHERE employee_id = '${E(n)}')`
+const events = '(SELECT count(*) FROM public.employee_document_events)'
+const marks = '(SELECT count(*) FROM public.doc201_tracker_dates)'
+const receipts = '(SELECT count(*) FROM public.doc201_hard_copy_receipts)'
+const nothingWritten = `
+${assert(`${record('expiry_date')} = '2027-01-10' AND ${record('generation')} = '${GEN}' AND ${record('reminded_thresholds')} = '{60}'`, 'the record must be unchanged')}
+${assert(`(SELECT count(*) FROM public.employee_document_records) = 1 AND ${events} = 0 AND ${marks} = 0`, 'no record, history entry or mark')}`
+const openLine = (sheet, app, decision) => `INSERT INTO public.doc201_sheet_checks
+  (employee_id, document_type_id, doc_key, reason, sheet_expiry, app_expiry, import_id, decision)
+  VALUES ('${E(1)}', '${NBI}', 'nbi_clearance', 'expiry_differs', '${sheet}', '${app}', '${OTHER}', ${sqlValue(decision)});`
+const approval = (proposed, approved, decidedAt) => `INSERT INTO public.doc201_renewal_submissions
+  (employee_id, document_type_id, status, proposed_expiry, approved_expiry, decided_at)
+  VALUES ('${E(1)}', '${NBI}', 'approved', '${proposed}', ${sqlValue(approved)}, '${decidedAt}');`
+// the original of guard 1's NBI, marked received for the record version GEN
+const received = `INSERT INTO public.doc201_hard_copy_receipts
+  (employee_id, document_type_id, doc_key, for_record_id, for_generation, action, received_on, note, recorded_by)
+  SELECT employee_id, document_type_id, 'nbi_clearance', id, '${GEN}', 'received', '2026-03-02', 'synthetic note', '${OTHER}'
+    FROM public.employee_document_records WHERE employee_id = '${E(1)}';`
+const stillReceived = assert(
+  `(SELECT (l.action, l.received_on, l.note, l.recorded_by) = ('received', '2026-03-02'::date, 'synthetic note', '${OTHER}'::uuid)
+          AND l.for_generation = ${record('generation')} AND l.for_generation <> '${GEN}'
+     FROM public.doc201_hard_copy_latest('${E(1)}', 'nbi_clearance') l) AND ${receipts} = 2`,
+  'the receipt counts for the new version, one new row')
+
+const refused = (role) => `
+SET ROLE ${role};
+DO $t$
+BEGIN
+  PERFORM ${apply()};
+  RAISE EXCEPTION '${role} was not refused';
+EXCEPTION WHEN insufficient_privilege THEN NULL;
+END $t$;
+RESET ROLE;
+${nothingWritten}`
+
+export default {
+  fixture,
+  payload: fs.readFileSync(MIG, 'utf8'),
+  arms: [
+    // Failure caught: the new date is written without its history entry or tracker mark, floods reminders, or drops the scan.
+    { name: 'update: the sheet date, history, tracker mark and reminder tiers are written; number, issue date, remarks and scan are kept',
+      setup,
+      check: `
+        ${openLine('2027-03-01', '2027-01-10', null)}
+        ${status(apply({ tiers: '{60,30}' }), 'ok', 'apply must succeed')}
+        ${assert(`${record('expiry_date')} = '2027-03-01' AND ${record('generation')} <> '${GEN}' AND ${record('reminded_thresholds')} = '{60,30}'`, 'the record takes the sheet date, a new version and the crossed tiers')}
+        ${assert(`${record('document_number')} = 'SYN-1' AND ${record('issue_date')} = '2026-01-10' AND ${record('remarks')} = 'synthetic remark' AND ${record('file_path')} = 'synthetic/scan.pdf' AND ${record('updated_by')} = '${ACTOR}'`, 'the rest is kept')}
+        ${assert(`(SELECT count(*) FROM public.employee_document_events WHERE kind = 'manual_edit' AND old_expiry = '2027-01-10' AND new_expiry = '2027-03-01') = 1`, 'one history entry')}
+        ${assert(`(SELECT count(*) FROM public.doc201_tracker_dates WHERE employee_id = '${E(1)}' AND expiry = '2027-03-01' AND replaced_expiry = '2027-01-10' AND batch_id IS NULL) = 1`, 'the date is marked')}
+        ${assert(`(SELECT closed_at IS NULL FROM public.doc201_sheet_checks)`, 'the To check line is left to the sync')}
+        ${assert(`${receipts} = 0`, 'no receipt for a paper that had none')}`,
+      expect: 'pass' },
+
+    // Failure caught: a paper the app does not hold cannot take the sheet date, or is created without its history or tiers.
+    { name: 'insert: a guard with no record gets one, with history, tracker mark and reminder tiers',
+      setup,
+      check: `
+        ${status(apply({ ...noRecord, tiers: '{-1}', sheet: '2026-06-01' }), 'ok', 'apply must succeed')}
+        ${assert(`${record('expiry_date', 2)} = '2026-06-01' AND ${record('reminded_thresholds', 2)} = '{-1}' AND ${record('created_by', 2)} = '${ACTOR}' AND ${record('updated_by', 2)} = '${ACTOR}' AND ${record('file_path', 2)} IS NULL`, 'the record is created, with no file')}
+        ${assert(`(SELECT count(*) FROM public.employee_document_events WHERE kind = 'manual_edit' AND old_expiry IS NULL AND new_expiry = '2026-06-01') = 1`, 'one history entry')}
+        ${assert(`(SELECT count(*) FROM public.doc201_tracker_dates WHERE employee_id = '${E(2)}' AND expiry = '2026-06-01' AND replaced_expiry IS NULL) = 1`, 'the date is marked')}`,
+      expect: 'pass' },
+
+    // Failure caught: changing the date silently un-receives an original HR holds.
+    { name: 'a received original stays received after its date changes',
+      setup: setup + received,
+      check: `
+        ${status(apply(), 'ok', 'apply must succeed')}
+        ${stillReceived}`,
+      expect: 'pass' },
+    { name: 'a received original stays received when the new date is already past',
+      setup: setup + received,
+      check: `
+        ${status(apply({ sheet: '2026-02-01', tiers: '{-1}' }), 'ok', 'apply must succeed')}
+        ${stillReceived}`,
+      expect: 'pass' },
+
+    // Failure caught: a retry after a lost answer writes a second history entry, or reports the saved date as changed by someone.
+    { name: 'a repeat of a call that landed answers already and writes nothing',
+      setup: setup + received,
+      check: `
+        ${status(apply(), 'ok', 'apply must succeed')}
+        CREATE TABLE public.before AS SELECT * FROM public.employee_document_records;
+        ${status(apply(), 'already', 'the same call again, with the old version')}
+        ${assert(`NOT EXISTS (SELECT * FROM public.employee_document_records EXCEPT SELECT * FROM public.before) AND ${events} = 1 AND ${receipts} = 2 AND ${marks} = 1`, 'a repeat writes nothing')}`,
+      expect: 'pass' },
+
+    // Failure caught: a date edited after the preview is overwritten.
+    { name: 'a record that moved since the preview answers stale and writes nothing',
+      setup,
+      check: `
+        ${status(apply({ generation: '95000000-0000-4000-8000-000000000009' }), 'stale', 'another version')}
+        ${status(apply({ expiry: '2027-01-09' }), 'stale', 'another date')}
+        ${status(apply({ generation: null, expiry: null }), 'stale', 'a record the preview did not see')}
+        ${status(apply({ ...noRecord, generation: GEN }), 'stale', 'a record that is gone')}
+        ${status(apply({ ...noRecord, guard: 3 }), 'stale', 'a guard that is gone')}
+        ${nothingWritten}`,
+      expect: 'pass' },
+
+    // Failure caught: "the app is right" is overridden by the next upload of the same sheet.
+    { name: '"the app is right" about these two dates holds the paper',
+      setup,
+      check: `
+        ${openLine('2027-03-01', '2027-01-10', 'app_right')}
+        ${status(apply(), 'app_right', 'held')}
+        ${nothingWritten}`,
+      expect: 'pass' },
+    { name: 'the same answer does not hold another sheet date',
+      setup,
+      check: `
+        ${openLine('2027-03-01', '2027-01-10', 'app_right')}
+        ${status(apply({ sheet: '2027-04-01' }), 'ok', 'HR has a new date: it is loaded')}`,
+      expect: 'pass' },
+
+    // Failure caught: the sheet overwrites a date HR approved on a scan, because the proposed date is compared, or only for an
+    // earlier sheet date, or an older approval is read.
+    { name: 'the date of the latest approved renewal (as corrected on approval) is kept against a later and an earlier sheet date',
+      setup: setup + approval('2026-09-09', null, '2026-01-01T00:00:00Z') + approval('2027-02-02', '2027-01-10', '2026-02-01T00:00:00Z'),
+      check: `
+        ${status(apply({ sheet: '2027-03-01' }), 'approved_renewal', 'a later sheet date')}
+        ${status(apply({ sheet: '2026-12-01' }), 'approved_renewal', 'an earlier sheet date')}
+        ${nothingWritten}`,
+      expect: 'pass' },
+    { name: 'a record that no longer holds the approved date takes the sheet date',
+      setup: setup + approval('2027-01-10', null, '2026-01-01T00:00:00Z') + approval('2027-01-10', '2027-05-05', '2026-02-01T00:00:00Z'),
+      check: `
+        ${status(apply(), 'ok', 'only the latest approval counts')}`,
+      expect: 'pass' },
+
+    // Failure caught: the date changes under a renewal HR has not decided, or one being applied right now.
+    { name: 'a renewal waiting for review holds the paper',
+      setup: setup + `INSERT INTO public.doc201_renewal_submissions (employee_id, document_type_id, status, proposed_expiry)
+        VALUES ('${E(1)}', '${NBI}', 'pending', '2027-02-02');`,
+      check: `
+        ${status(apply(), 'pending_renewal', 'held')}
+        ${nothingWritten}`,
+      expect: 'pass' },
+    { name: 'an approval still being applied holds the paper',
+      setup: setup + `INSERT INTO public.doc201_renewal_submissions (employee_id, document_type_id, status, proposed_expiry, claim_id, decided_at)
+        VALUES ('${E(1)}', '${NBI}', 'approved', '2027-02-02', '${OTHER}', now());`,
+      check: `
+        ${status(apply(), 'pending_renewal', 'held')}
+        ${nothingWritten}`,
+      expect: 'pass' },
+
+    // Failure caught: a document is made to expire on or before the day it was issued.
+    { name: 'a sheet date on or before the issue date is not written',
+      setup,
+      check: `
+        ${status(apply({ sheet: '2026-01-10' }), 'before_issue', 'held')}
+        ${nothingWritten}`,
+      expect: 'pass' },
+
+    // Failure caught: a signed-in user rewrites any guard's dates directly, or the app's own role cannot.
+    { name: 'grants: anon is refused', setup, check: refused('anon'), expect: 'pass' },
+    { name: 'grants: authenticated is refused', setup, check: refused('authenticated'), expect: 'pass' },
+    { name: 'grants: service_role is allowed',
+      setup,
+      check: `
+        SET ROLE service_role;
+        ${status(apply(), 'ok', 'service_role must be allowed')}
+        RESET ROLE;
+        ${assert(`${record('expiry_date')} = '2027-03-01'`, 'and the date is written')}`,
+      expect: 'pass' },
+  ],
+}

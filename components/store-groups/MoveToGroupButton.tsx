@@ -163,7 +163,8 @@ export default function MoveToGroupButton({ detachmentId, currentGroup, targets,
           role="dialog"
           aria-label={title}
           style={{ position: 'fixed', left: coords?.left ?? GUTTER, width: coords?.width ?? POPOVER_WIDTH, top: coords?.top, bottom: coords?.bottom, maxHeight: coords?.maxHeight, opacity: coords ? 1 : 0 }}
-          className="z-50 space-y-2 overflow-y-auto rounded-xl border bg-popover p-2 text-popover-foreground shadow-md"
+          // While the error covers the bottom edge, a choice scrolled to by the keyboard stops above it: three lines of it, its padding and the focus ring.
+          className={cn('z-50 space-y-2 overflow-y-auto rounded-xl border bg-popover p-2 text-popover-foreground shadow-md', error && 'scroll-pb-16')}
         >
           {targets.length > 0 ? (
             <div className="flex flex-wrap gap-1">

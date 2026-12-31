@@ -312,6 +312,40 @@ describe('shift board: a night covered by the day guard', () => {
     expect(night.status).toBe('no_start')
     expect(kinds(night)).not.toContain('day_guard_until')
   })
+
+  const nightB = (endAt = '07:02', hours = 12) => [start('B', 'NS', iso(D, '18:50')), end('B', 'NS', iso(D1, endAt), hours)]
+
+  it('a day guard who stayed fills the post the night guard does not', () => {
+    const rows = [...allDay('A'), ...nightB()]
+    // The next day with the window judged, then days later with no time claim.
+    for (const now of [iso(D1, '12:00'), iso(D3, '12:00')]) {
+      const { night } = look(D, now, rows, { ns: 2 })
+      expect(night).toMatchObject({ status: 'completed', needsAction: false, reported: 1, coveredByDay: 1 })
+      expect(finding(night, 'day_guard_posts')).toMatchObject({ posts: 1 })
+      expect(also(night)).toEqual([])
+    }
+    expect(look(D, iso(D1, '12:00'), rows, { ns: 3 }).night)
+      .toMatchObject({ status: 'short_reported', needsAction: true, reported: 1, coveredByDay: 1 })
+  })
+
+  it('a day guard who also filed for the night is not counted twice', () => {
+    // The night Start comes after the day End: one filed inside the day duty would take that End as its own.
+    const rows = [
+      start('A', 'DS', iso(D, '07:00')), end('A', 'DS', iso(D1, '06:05'), 24),
+      start('A', 'NS', iso(D1, '06:10')), end('A', 'NS', iso(D1, '07:05')),
+    ]
+    for (const now of [iso(D1, '12:00'), iso(D3, '12:00')]) {
+      expect(look(D, now, rows, { ns: 2 }).night).toMatchObject({ status: 'short_reported', reported: 1, coveredByDay: 0 })
+    }
+  })
+
+  it('a day guard who stayed fills the post of a night guard who left early', () => {
+    const rows = [...allDay('A'), ...nightB('04:00', 9)]
+    expect(look(D, iso(D1, '12:00'), rows, { ns: 2 }).night).toMatchObject({ status: 'short_at_end', atEnd: 0, coveredByDay: 1 })
+    const { night } = look(D, iso(D1, '12:00'), rows)
+    expect(night).toMatchObject({ status: 'completed', needsAction: false, coveredByDay: 1 })
+    expect(kinds(night)).toContain('left_early')
+  })
 })
 
 describe('shift board: late in whole minutes, as the DMC', () => {

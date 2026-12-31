@@ -87,6 +87,7 @@ export type Finding =
   | { kind: 'earlier_open'; guard: string }
   | { kind: 'day_guard_until'; at: string }
   | { kind: 'day_guard_on' }
+  | { kind: 'day_guard_posts'; posts: number }
   | { kind: 'no_end_here' }
   | { kind: 'day_off'; names: string[] }
   | { kind: 'closes_other_store'; guard: string }
@@ -101,7 +102,7 @@ export type ShiftView = {
   reported: number
   /** Distinct guards still there 60 minutes before the shift's end. */
   atEnd: number
-  /** Distinct day guards who covered a night nobody reported for; else 0. */
+  /** Night posts empty at the end that a day guard filled by staying; 0 while the shift runs. */
   coveredByDay: number
   over: boolean
   running: boolean
@@ -353,7 +354,7 @@ type ShiftArgs = {
   served: boolean
   hours: ShiftHours | null
   duties: PairedDuty[]
-  /** The same date's day duties, for a night shift nobody reported for. */
+  /** The same date's day duties, for a night shift: a guard who stayed fills an empty post. */
   dayDuties: PairedDuty[]
   dayHours: ShiftHours | null
   dayOffNames: string[]
@@ -478,10 +479,11 @@ function shiftView(a: ShiftArgs): ShiftView {
   const dayLeft = a.dayDuties.filter((d) => d.end).map((d) => ({
     guardId: d.guardId, at: (dayWindow ? leftOf(d, dayWindow).left?.at : leftByClaim(d)) ?? null,
   }))
-  // Each day guard who stayed the night covers one post.
-  const coveredByDay = !nightNobody ? 0 : new Set((claims
+  // Each day guard who stayed the night fills one post still empty at its end; a guard who reported for the night is not counted again.
+  const stayed = a.shift !== 'NS' ? [] : (claims
     ? dayLeft.filter((d) => d.at !== null && d.at >= claims.e - NEAR_END_MS)
-    : a.dayDuties.filter((d) => (d.end?.hoursRendered ?? 0) >= COVER_CLAIM_HOURS)).map((d) => d.guardId)).size
+    : a.dayDuties.filter((d) => (d.end?.hoursRendered ?? 0) >= COVER_CLAIM_HOURS)).map((d) => d.guardId)
+  const coveredByDay = Math.min(new Set(stayed.filter((id) => !reportedGuards.has(id))).size, Math.max(0, required - atEnd))
 
   // The lines that explain a shift with guards missing.
   const explain = (status: ShiftStatus) => {
@@ -529,21 +531,22 @@ function shiftView(a: ShiftArgs): ShiftView {
   }
 
   // The shift is over, or no time claim is made: the first match is the status, the others stay as lines under it.
+  const short = reported > 0 && reported + coveredByDay < required
   const status: ShiftStatus = orphans.length > 0 ? (orphans.some(uncheckedEnd) ? 'end_unchecked' : 'start_missing')
     : reported === 0 ? (coveredByDay >= required ? 'covered_by_day' : coveredByDay > 0 ? 'short_reported' : dayOff ? 'no_reliever' : 'no_start')
-    : reported < required ? 'short_reported'
-    : claims && atEnd < required ? (required > 1 ? 'short_at_end' : 'ended_early')
+    : short ? 'short_reported'
+    : claims && atEnd + coveredByDay < required ? (required > 1 ? 'short_at_end' : 'ended_early')
     : open.length > 0 ? openStatus()
     : 'completed'
 
-  const short = reported > 0 && reported < required
   if (short && status !== 'short_reported') findings.push({ kind: 'also', status: 'short_reported' })
   if (open.length > 0) {
     const state = openStatus()
     if (state !== status) findings.push({ kind: 'also', status: state })
     flagOpen(state)
   }
-  if (status !== 'covered_by_day' && (reported < required || NEEDS_ACTION.has(status))) explain(status)
+  if (reported > 0 && coveredByDay > 0) findings.push({ kind: 'day_guard_posts', posts: coveredByDay })
+  if (status !== 'covered_by_day' && (reported + coveredByDay < required || NEEDS_ACTION.has(status))) explain(status)
   return view(status, { needsAction: NEEDS_ACTION.has(status) || short, coveredByDay })
 }
 

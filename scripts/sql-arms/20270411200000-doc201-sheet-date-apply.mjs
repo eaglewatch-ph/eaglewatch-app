@@ -1,7 +1,7 @@
-// scripts/sql-arms/20270409100000-doc201-sheet-date-apply.mjs
+// scripts/sql-arms/20270411200000-doc201-sheet-date-apply.mjs
 // replay-ok: Disposable SQL test fixture with synthetic rows, not a migration generator.
 //
-// One upload of HR's tracker sheet loads its new expiry dates (migration 20270409100000_doc201_sheet_date_apply.sql, #595):
+// One upload of HR's tracker sheet loads its new expiry dates (migration 20270411200000_doc201_sheet_date_apply.sql, #595):
 // what doc201_sheet_date_apply writes, what it refuses, who may call it and, in two sessions, what waits for it; and the same for
 // doc201_sheet_original_receive, the upload's receipt of an original.
 //
@@ -14,7 +14,7 @@
 // stub of doc201_tracker_dates (20270322100100).
 import fs from 'node:fs'
 
-const MIG = 'supabase/migrations/20270409100000_doc201_sheet_date_apply.sql'
+const MIG = 'supabase/migrations/20270411200000_doc201_sheet_date_apply.sql'
 const slice = (file, head, close = '\n$$;') => {
   const sql = fs.readFileSync(file, 'utf8')
   const start = sql.indexOf(head)

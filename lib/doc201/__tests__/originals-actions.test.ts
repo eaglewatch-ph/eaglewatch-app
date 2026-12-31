@@ -73,6 +73,23 @@ async function previewOf(papers: Paper[], seen: number | null = 0) {
   return { ...res.data, rows }
 }
 const guards = (count: number) => Array.from({ length: count }, (_, n) => ({ n: n + 1 }))
+type Preview = Awaited<ReturnType<typeof previewOf>>
+type Settled = { employeeId: string; docKey: string; signature: string }
+/** The card's read after the dates: what it answers to this list of the upload's date papers. */
+async function prove({ rows, uploadToken }: Preview, papers: Settled[]) {
+  fake()
+  const res = await previewOriginals({ rows, datesProof: { uploadToken, papers } })
+  if (!('ok' in res)) throw new Error(res.error)
+  return res.data.datesDone
+}
+/** Saves every date of the preview, then sends the proof of it. */
+async function settle(p: Preview) {
+  fake(undefined, () => ({ data: { status: 'ok', generation: SUBMISSION } }))
+  const saved = await recordSheetDatesChunk({ uploadToken: p.uploadToken, items: p.dates.toChange })
+  if (!('ok' in saved)) throw new Error(saved.error)
+  const papers = p.dates.toChange.map(({ employeeId, docKey }, i) => ({ employeeId, docKey, signature: saved.data.settledSignatures[i]! }))
+  return { saved: saved.data, datesDone: await prove(p, papers) }
+}
 const NOT_VALID = { error: expect.stringContaining('upload the sheet again') }
 
 beforeEach(() => {
@@ -92,7 +109,7 @@ describe('who may use them', () => {
     deny()
     const f = fake()
     expect(await previewOriginals({ rows: [row] })).toEqual({ error: 'Read-only' })
-    expect(await recordOriginalsChunk({ uploadToken: 'x', items: [item(1)] })).toEqual({ error: 'Read-only' })
+    expect(await recordOriginalsChunk({ uploadToken: 'x', datesDone: 'x', items: [item(1)] })).toEqual({ error: 'Read-only' })
     expect(await finishOriginalsImport({ uploadToken: 'x', rows: [row] })).toEqual({ error: 'Read-only' })
     expect(await loadReceivePapers({ employeeId: emp(1) })).toEqual({ error: 'Read-only' })
     expect(await recordHardCopies({ employeeId: emp(1), receivedOn: '2026-12-29', items: [paper('nbi_clearance')] })).toEqual({ error: 'Read-only' })
@@ -127,9 +144,9 @@ describe('previewOriginals', () => {
   // Without the number seen at preview the database cannot tell an old upload's retry from a new upload.
   it('gives an upload that carries the sheet sync it saw to the database, and still previews when that cannot be read', async () => {
     for (const seen of [7, 0, null]) {
-      const { importId, uploadToken, toMark } = await previewOf([{ n: 1 }], seen)
+      const { importId, uploadToken, datesDone, toMark } = await previewOf([{ n: 1 }], seen)
       const f = fake()
-      await recordOriginalsChunk({ uploadToken, items: toMark })
+      await recordOriginalsChunk({ uploadToken, datesDone, items: toMark })
       expect(f.rpcCalls[0].args).toMatchObject({ p_import_id: importId, p_seen_sync: seen })
     }
   })
@@ -148,17 +165,19 @@ describe('previewOriginals', () => {
 // Failure caught: an older upload sends the number of a newer sync as its own, and writes what the newer sheet left out.
 describe('the upload a preview gave', () => {
   const papers = [{ n: 1 }, { n: 2, generation: null }]
-  type Offered = Awaited<ReturnType<typeof previewOf>>
+  type Offered = Preview & { done: string | null }
   it.each([
     ['recordSheetDatesChunk', (p: Offered, uploadToken: string) => recordSheetDatesChunk({ uploadToken, items: p.dates.toChange })],
-    ['recordOriginalsChunk', (p: Offered, uploadToken: string) => recordOriginalsChunk({ uploadToken, items: p.toMark })],
+    ['recordOriginalsChunk', (p: Offered, uploadToken: string) => recordOriginalsChunk({ uploadToken, datesDone: p.done, items: p.toMark })],
     ['finishOriginalsImport', (p: Offered, uploadToken: string) => finishOriginalsImport({ uploadToken, rows: p.rows })],
   ])("%s refuses a changed sync number, another user's token and a malformed one, with no database call", async (_n, call) => {
-    const mine = await previewOf(papers, 3)
+    const preview = await previewOf(papers, 3)
+    const mine = { ...preview, done: (await settle(preview)).datesDone }
     const { uploadToken } = mine
     h.documentEdit.mockResolvedValue({ ok: true, userId: 'u2' })
     const theirs = (await previewOf(papers, 3)).uploadToken
     h.documentEdit.mockResolvedValue({ ok: true, userId: 'u1' })
+    h.audit.mockClear()
     const f = fake()
     for (const bad of [uploadToken.replace('|3|', '|4|'), theirs, '', 'x', `${uploadToken}|x`, uploadToken.slice(0, -1)]) {
       expect(await call(mine, bad)).toEqual(NOT_VALID)
@@ -173,12 +192,14 @@ describe('the upload a preview gave', () => {
   it("refuses one upload's items and rows with another's token, and a swapped record version, with no database call", async () => {
     const a = await previewOf(papers)
     const b = await previewOf([{ n: 3 }])
+    const { datesDone } = await settle(a)
+    h.audit.mockClear()
     const f = fake()
     expect(await recordSheetDatesChunk({ uploadToken: b.uploadToken, items: a.dates.toChange })).toEqual(NOT_VALID)
-    expect(await recordOriginalsChunk({ uploadToken: b.uploadToken, items: a.toMark })).toEqual(NOT_VALID)
+    expect(await recordOriginalsChunk({ uploadToken: b.uploadToken, datesDone: b.datesDone, items: a.toMark })).toEqual(NOT_VALID)
     expect(await finishOriginalsImport({ uploadToken: b.uploadToken, rows: a.rows })).toEqual(NOT_VALID)
     const swapped = { ...a.toMark[0], generation: SUBMISSION }
-    expect(await recordOriginalsChunk({ uploadToken: a.uploadToken, items: [swapped] })).toEqual(NOT_VALID)
+    expect(await recordOriginalsChunk({ uploadToken: a.uploadToken, datesDone, items: [swapped] })).toEqual(NOT_VALID)
     expect(f.chains).toEqual([])
     expect(f.rpcCalls).toEqual([])
     expect(h.audit).not.toHaveBeenCalled()
@@ -186,15 +207,49 @@ describe('the upload a preview gave', () => {
 
   // Failure caught: the original of a date this upload saves can never be marked, or is marked at a version nobody saved.
   it('gives no version signature for a paper whose date is to change: the date save gives the one that is then accepted', async () => {
-    const { uploadToken, dates, afterDates } = await previewOf([{ n: 2, generation: null }])
+    const preview = await previewOf([{ n: 2, generation: null }])
+    const { uploadToken, afterDates } = preview
     expect(afterDates?.toMark).toMatchObject([{ employeeId: emp(2), versionSignature: null }])
-    fake(undefined, () => ({ data: { status: 'ok', generation: SUBMISSION } }))
-    const saved = await recordSheetDatesChunk({ uploadToken, items: dates.toChange })
-    if (!('ok' in saved)) throw new Error(saved.error)
+    const { saved, datesDone } = await settle(preview)
     const f = fake()
-    const original = { ...afterDates!.toMark[0], generation: saved.data.generations[0]!, versionSignature: saved.data.versionSignatures[0] }
-    expect(await recordOriginalsChunk({ uploadToken, items: [original] })).toEqual({ ok: true, data: { outcomes: ['marked'] } })
+    const original = { ...afterDates!.toMark[0], generation: saved.generations[0]!, versionSignature: saved.versionSignatures[0] }
+    expect(await recordOriginalsChunk({ uploadToken, datesDone, items: [original] })).toEqual({ ok: true, data: { outcomes: ['marked'] } })
     expect(f.rpcCalls[0].args).toMatchObject({ p_expected_generation: SUBMISSION })
+  })
+})
+
+// Failure caught: a hand-made call records paper B's original while paper A's date is still unsettled.
+describe('dates before originals', () => {
+  it('accepts no receipt until every date of the upload has a final answer', async () => {
+    // Papers 1 and 3 have a date to change; paper 2 already matches and is offered at once.
+    const p = await previewOf([{ n: 1, generation: null }, { n: 2 }, { n: 3, generation: null }])
+    const [a, c] = p.dates.toChange
+    const paperB = p.toMark
+    expect(paperB).toMatchObject([{ employeeId: emp(2), versionSignature: expect.any(String) }])
+    const other = await previewOf([{ n: 4 }])
+    const receive = async (datesDone: string | null) => {
+      const f = fake()
+      const res = await recordOriginalsChunk({ uploadToken: p.uploadToken, datesDone, items: paperB })
+      return { res, calls: f.rpcCalls.length }
+    }
+    const refused = { res: NOT_VALID, calls: 0 }
+    const save = async (items: typeof p.dates.toChange, ...statuses: string[]) => {
+      fake(undefined, (_fn, _args, i) => (statuses[i] === 'error' ? { data: null, error: { message: 'x' } } : { data: { status: statuses[i] } }))
+      const res = await recordSheetDatesChunk({ uploadToken: p.uploadToken, items })
+      if (!('ok' in res)) throw new Error(res.error)
+      return items.map(({ employeeId, docKey }, i) => ({ employeeId, docKey, signature: res.data.settledSignatures[i]! }))
+    }
+
+    expect(await receive(p.datesDone)).toEqual(refused)
+    // Another upload's proof of completion is not this one's.
+    expect(await receive(other.datesDone)).toEqual(refused)
+    const [failedA, settledC] = await save([a, c], 'error', 'stale')
+    expect(failedA.signature).toBeNull()
+    // A left out of the list, and A listed with its failed answer.
+    for (const papers of [[settledC], [failedA, settledC]]) expect(await receive(await prove(p, papers))).toEqual(refused)
+    // A held date is a final answer too.
+    const [settledA] = await save([a], 'app_right')
+    expect(await receive(await prove(p, [settledA, settledC]))).toEqual({ res: { ok: true, data: { outcomes: ['marked'] } }, calls: 1 })
   })
 })
 
@@ -210,6 +265,7 @@ describe('recordSheetDatesChunk', () => {
       ok: true, data: {
         outcomes: ['changed', 'already', 'stale', 'held', 'failed'], generations: [GEN, null, null, null, null],
         versionSignatures: [expect.any(String), null, null, null, null],
+        settledSignatures: [...Array(4).fill(expect.any(String)), null],
       },
     })
     expect(f.rpcCalls[0]).toMatchObject({ fn: 'doc201_sheet_date_apply', args: { p_reminded_thresholds: [60, 30], p_expected_generation: null, p_actor: 'u1' } })
@@ -221,7 +277,7 @@ describe('recordSheetDatesChunk', () => {
     const { importId, uploadToken, dates } = await previewOf([{ n: 1, generation: null, expiry: '2027-01-20' }], 3)
     const f = fake((table) => ({ data: table === 'document_types' ? [] : [] }), () => ({ data: { status: 'superseded' } }))
     expect(await recordSheetDatesChunk({ uploadToken, items: dates.toChange })).toEqual({
-      ok: true, data: { outcomes: ['superseded'], generations: [null], versionSignatures: [null] },
+      ok: true, data: { outcomes: ['superseded'], generations: [null], versionSignatures: [null], settledSignatures: [null] },
     })
     expect(f.rpcCalls[0]).toMatchObject({ args: { p_import_id: importId, p_seen_sync: 3 } })
     expect(h.audit.mock.calls[0][0]).toMatchObject({ metadata: { superseded: 1, failed: 0 } })
@@ -230,7 +286,7 @@ describe('recordSheetDatesChunk', () => {
 
 describe('recordOriginalsChunk', () => {
   it('one item failing does not lose the others, and each RPC answer is told apart', async () => {
-    const { importId, uploadToken, toMark } = await previewOf(guards(6), 3)
+    const { importId, uploadToken, datesDone, toMark } = await previewOf(guards(6), 3)
     const f = fake(undefined, (_fn, args) => {
       if (args.p_employee_id === emp(2)) throw new Error('socket hang up')
       if (args.p_employee_id === emp(3)) return { data: { status: 'stale' } }
@@ -238,7 +294,7 @@ describe('recordOriginalsChunk', () => {
       if (args.p_employee_id === emp(5)) return { data: null, error: { message: 'x' } }
       return { data: { status: 'ok', receipt_id: 7 } }
     })
-    const res = await recordOriginalsChunk({ uploadToken, items: toMark })
+    const res = await recordOriginalsChunk({ uploadToken, datesDone, items: toMark })
     expect(res).toEqual({ ok: true, data: { outcomes: ['marked', 'failed', 'already_or_changed', 'refused', 'failed', 'marked'] } })
     expect(f.rpcCalls[0]).toEqual({
       fn: 'doc201_sheet_original_receive',
@@ -253,18 +309,18 @@ describe('recordOriginalsChunk', () => {
 
   // Failure caught: an overtaken upload's refusal reads as a paper the writer refused.
   it('tells an overtaken answer apart', async () => {
-    const { uploadToken, toMark } = await previewOf([{ n: 1 }], null)
+    const { uploadToken, datesDone, toMark } = await previewOf([{ n: 1 }], null)
     fake(undefined, () => ({ data: { status: 'superseded' } }))
-    expect(await recordOriginalsChunk({ uploadToken, items: toMark })).toEqual({ ok: true, data: { outcomes: ['superseded'] } })
+    expect(await recordOriginalsChunk({ uploadToken, datesDone, items: toMark })).toEqual({ ok: true, data: { outcomes: ['superseded'] } })
     expect(h.audit.mock.calls[0][0]).toMatchObject({ metadata: { superseded: 1, refused: 0, marked: 0 } })
   })
 
   it('a document that expired since the preview is refused without reaching the writer', async () => {
     h.today = '2026-12-28'
-    const { uploadToken, toMark } = await previewOf([{ n: 1, expiry: '2026-12-28' }, { n: 2, expiry: '2026-12-29' }])
+    const { uploadToken, datesDone, toMark } = await previewOf([{ n: 1, expiry: '2026-12-28' }, { n: 2, expiry: '2026-12-29' }])
     h.today = '2026-12-29'
     const f = fake()
-    const res = await recordOriginalsChunk({ uploadToken, items: toMark })
+    const res = await recordOriginalsChunk({ uploadToken, datesDone, items: toMark })
     expect(res).toEqual({ ok: true, data: { outcomes: ['refused', 'marked'] } })
     expect(f.rpcCalls.map((c) => c.args.p_employee_id)).toEqual([emp(2)])
   })
@@ -276,11 +332,11 @@ describe('recordOriginalsChunk', () => {
     ['a received date in the future', [{ n: 1 }, { n: 2, passed: '2026-12-30' }], (items: any[]) => items],
   ])('%s is refused before anything is written', async (_n, papers, send) => {
     h.today = '2026-12-30'
-    const { uploadToken, toMark } = await previewOf(papers)
+    const { uploadToken, datesDone, toMark } = await previewOf(papers)
     expect(toMark).toHaveLength(papers.length)
     h.today = '2026-12-29'
     const f = fake()
-    expect(await recordOriginalsChunk({ uploadToken, items: send(toMark) })).toHaveProperty('error')
+    expect(await recordOriginalsChunk({ uploadToken, datesDone, items: send(toMark) })).toHaveProperty('error')
     expect(f.rpcCalls).toEqual([])
   })
 })

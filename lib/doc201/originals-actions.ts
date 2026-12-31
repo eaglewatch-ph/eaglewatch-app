@@ -56,7 +56,10 @@ const TO_CHECK_SUPERSEDED = 'A newer upload already updated the To check list. T
 export type SignedOriginal = OriginalsToMark & { signature: string; versionSignature: string | null }
 export type SignedPlan = Omit<OriginalsPlan, 'toMark'> & { toMark: SignedOriginal[] }
 export type SignedDates = Omit<SheetDates, 'toChange'> & { toChange: (SheetDateChange & { signature: string })[] }
-export type OriginalsPreview = SignedPlan & { dates: SignedDates; afterDates: SignedPlan | null; importId: string; uploadToken: string }
+/** `datesDone` is what recordOriginalsChunk asks for: null while the upload has a date without a final answer. */
+export type OriginalsPreview = SignedPlan & { dates: SignedDates; afterDates: SignedPlan | null; importId: string; uploadToken: string; datesDone: string | null }
+/** Every date the upload offered, in order, each with the signature its final answer got. */
+export type DatesProof = { uploadToken: string; papers: { employeeId: string; docKey: string; signature: string }[] }
 export type OriginalsItem = Pick<SignedOriginal, 'employeeId' | 'docKey' | 'generation' | 'receivedOn' | 'expiry' | 'signature' | 'versionSignature'>
 export type OriginalsOutcome = 'marked' | 'already_or_changed' | 'refused' | 'superseded' | 'failed'
 export type SheetDateItem = Pick<SignedDates['toChange'][number], 'employeeId' | 'docKey' | 'generation' | 'appExpiry' | 'sheetExpiry' | 'signature'>
@@ -81,11 +84,11 @@ const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID_RE.tes
 const dateOrNull = (v: unknown): v is string | null => v === null || isIsoDate(v as string)
 const textUpTo = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max
 
-/** One upload: its number, the latest To check sync its preview saw (null = not read) and the hash of its rows. */
-type Upload = { importId: string; seenSync: number | null; rowsHash: string }
+/** One upload: its number, the latest To check sync its preview saw (null = not read) and the hashes of its rows and date papers. */
+type Upload = { importId: string; seenSync: number | null; rowsHash: string; datesHash: string }
 
-// The upload is bound to the preview that gave it, signed here for the person who previewed: the token covers the sync it saw and
-// its rows, and each paper it offers is signed under its import id. So an older upload cannot say it saw a newer sync, or save its
+// The upload is bound to the preview that gave it, signed here for the person who previewed: the token covers the sync it saw, its
+// rows and the papers whose date it offers to change, and each paper it offers is signed under its import id. So an older upload cannot say it saw a newer sync, or save its
 // rows and papers under a newer upload's number. A paper's record version is signed apart: the date save makes new ones.
 function sign(parts: string[]): string {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY
@@ -105,7 +108,13 @@ function isSigned(given: unknown, parts: string[]): boolean {
   }
 }
 
-const uploadParts = (importId: string, seen: string, rowsHash: string, userId: string) => ['doc201-sheet-upload', importId, seen, rowsHash, userId]
+const uploadParts = (importId: string, seen: string, rowsHash: string, datesHash: string, userId: string) =>
+  ['doc201-sheet-upload', importId, seen, rowsHash, datesHash, userId]
+/** A date of this upload got a final answer. */
+const settledParts = (importId: string, userId: string, i: { employeeId: string; docKey: string }) =>
+  ['doc201-sheet-settled', importId, userId, i.employeeId, i.docKey]
+/** Every date of this upload got one, or it has none. */
+const datesDoneParts = (importId: string, userId: string) => ['doc201-sheet-dates-done', importId, userId]
 const dateParts = (importId: string, userId: string, i: Omit<SheetDateItem, 'signature'>) =>
   ['doc201-sheet-date', importId, userId, i.employeeId, i.docKey, i.generation ?? '', i.appExpiry ?? '', i.sheetExpiry]
 const originalParts = (importId: string, userId: string, i: Pick<OriginalsItem, 'employeeId' | 'docKey' | 'receivedOn' | 'expiry'>) =>
@@ -115,25 +124,36 @@ const versionParts = (importId: string, userId: string, i: { employeeId: string;
 
 /** Of the rows as readRows rebuilds them. */
 const hashRows = (rows: OriginalsRow[]) => createHash('sha256').update(JSON.stringify(rows)).digest('hex')
+/** Which papers have a date to change, in order. */
+const hashDated = (papers: { employeeId: string; docKey: string }[]) =>
+  createHash('sha256').update(JSON.stringify(papers.map((p) => [p.employeeId, p.docKey]))).digest('hex')
 
-function signUpload({ importId, seenSync, rowsHash }: Upload, userId: string): string {
+function signUpload({ importId, seenSync, rowsHash, datesHash }: Upload, userId: string): string {
   const seen = seenSync === null ? '' : String(seenSync)
-  return `${importId}|${seen}|${rowsHash}|${sign(uploadParts(importId, seen, rowsHash, userId))}`
+  return `${importId}|${seen}|${rowsHash}|${datesHash}|${sign(uploadParts(importId, seen, rowsHash, datesHash, userId))}`
 }
 
 /** The upload of a token signed here for this user; null for anything else. */
 function readUpload(token: unknown, userId: string): Upload | null {
   const parts = typeof token === 'string' ? token.split('|') : []
-  if (parts.length !== 4) return null
-  const [importId, seen, rowsHash, signature] = parts
-  if (!isSigned(signature, uploadParts(importId, seen, rowsHash, userId))) return null
-  return { importId, seenSync: seen === '' ? null : Number(seen), rowsHash }
+  if (parts.length !== 5) return null
+  const [importId, seen, rowsHash, datesHash, signature] = parts
+  if (!isSigned(signature, uploadParts(importId, seen, rowsHash, datesHash, userId))) return null
+  return { importId, seenSync: seen === '' ? null : Number(seen), rowsHash, datesHash }
+}
+
+/** `datesDone` of the proof's upload, when the list is exactly its date papers and each got a final answer; else null. */
+function proveDates(proof: DatesProof, userId: string): string | null {
+  const upload = readUpload(proof.uploadToken, userId)
+  const papers = proof.papers
+  if (!upload || !Array.isArray(papers) || !papers.every(Boolean) || hashDated(papers) !== upload.datesHash) return null
+  return papers.every((p) => isSigned(p.signature, settledParts(upload.importId, userId, p))) ? sign(datesDoneParts(upload.importId, userId)) : null
 }
 
 /** The preview with everything it offers to save signed. */
 function signOffered(
   { dates, afterDates, ...plan }: OriginalsPlan & { dates: SheetDates; afterDates: OriginalsPlan | null }, importId: string, userId: string,
-): Omit<OriginalsPreview, 'importId' | 'uploadToken'> {
+): Omit<OriginalsPreview, 'importId' | 'uploadToken' | 'datesDone'> {
   const paperOf = (p: { employeeId: string; docKey: string }) => `${p.employeeId}|${p.docKey}`
   const dated = new Set(dates.toChange.map(paperOf))
   const signed = (p: OriginalsPlan): SignedPlan => ({
@@ -254,7 +274,13 @@ async function latestSync(): Promise<number | null> {
   return error ? null : Number(data?.id ?? 0)
 }
 
-export async function previewOriginals(input: { rows: OriginalsRow[] }): Promise<{ ok: true; data: OriginalsPreview } | { error: string }> {
+/**
+ * The preview of the rows. With `datesProof` (the read after the dates are saved), `datesDone` answers for the upload of the proof's
+ * token, not for this read's.
+ */
+export async function previewOriginals(input: { rows: OriginalsRow[]; datesProof?: DatesProof }): Promise<
+  { ok: true; data: OriginalsPreview } | { error: string }
+> {
   const gateRes = await gateOriginals()
   if (!gateRes.ok) return { error: gateRes.error }
   const rows = readRows(input?.rows)
@@ -264,8 +290,12 @@ export async function previewOriginals(input: { rows: OriginalsRow[] }): Promise
     // Read before the plan: a sync that lands while the plan is read counts as newer than this file.
     const seenSync = await latestSync()
     const importId = randomUUID()
-    const uploadToken = signUpload({ importId, seenSync, rowsHash: hashRows(rows) }, gateRes.userId)
-    return { ok: true, data: { ...signOffered(await previewFromApp(rows), importId, gateRes.userId), importId, uploadToken } }
+    const plan = await previewFromApp(rows)
+    const uploadToken = signUpload({ importId, seenSync, rowsHash: hashRows(rows), datesHash: hashDated(plan.dates.toChange) }, gateRes.userId)
+    // No date to change: nothing for this upload's originals to wait for.
+    const datesDone = input.datesProof ? proveDates(input.datesProof, gateRes.userId)
+      : plan.dates.toChange.length ? null : sign(datesDoneParts(importId, gateRes.userId))
+    return { ok: true, data: { ...signOffered(plan, importId, gateRes.userId), importId, uploadToken, datesDone } }
   } catch (err) {
     console.error('[doc201 originals] preview read failed', err instanceof Error ? err : undefined)
     Sentry.addBreadcrumb({ category: 'action.rejected', message: 'doc201-originals:preview', level: 'error' })
@@ -349,7 +379,9 @@ async function recordDate(
 export async function recordSheetDatesChunk(input: {
   uploadToken: string
   items: SheetDateItem[]
-}): Promise<{ ok: true; data: { outcomes: SheetDateOutcome[]; generations: (string | null)[]; versionSignatures: (string | null)[] } } | { error: string }> {
+}): Promise<
+  { ok: true; data: { outcomes: SheetDateOutcome[]; generations: (string | null)[]; versionSignatures: (string | null)[]; settledSignatures: (string | null)[] } } | { error: string }
+> {
   const gateRes = await gateOriginals()
   if (!gateRes.ok) return { error: gateRes.error }
   const items = input?.items
@@ -387,12 +419,15 @@ export async function recordSheetDatesChunk(input: {
       outcomes,
       generations: answers.map((a) => a.generation),
       versionSignatures: answers.map((a, n) => (a.generation ? sign(versionParts(upload.importId, gateRes.userId, items[n], a.generation)) : null)),
+      // 'failed' may not have been saved and 'superseded' was not: neither settles the date.
+      settledSignatures: outcomes.map((o, n) => (o === 'failed' || o === 'superseded' ? null : sign(settledParts(upload.importId, gateRes.userId, items[n])))),
     },
   }
 }
 
 export async function recordOriginalsChunk(input: {
   uploadToken: string
+  datesDone: string | null
   items: OriginalsItem[]
 }): Promise<{ ok: true; data: { outcomes: OriginalsOutcome[] } } | { error: string }> {
   const gateRes = await gateOriginals()
@@ -404,7 +439,10 @@ export async function recordOriginalsChunk(input: {
     && items.every((i) => !!i && isUuid(i.employeeId) && isDocKey(i.docKey) && isUuid(i.generation) && isIsoDate(i.receivedOn) && i.receivedOn <= today && isIsoDate(i.expiry)
       && !!upload && isSigned(i.signature, originalParts(upload.importId, gateRes.userId, i))
       && isSigned(i.versionSignature, versionParts(upload.importId, gateRes.userId, i, i.generation)))
-  if (!upload || !valid) return { error: 'The list to save is not valid — upload the sheet again.' }
+  // Dates first: no receipt of an upload until every date it offered has a final answer.
+  if (!upload || !valid || !isSigned(input?.datesDone, datesDoneParts(upload.importId, gateRes.userId))) {
+    return { error: 'The list to save is not valid — upload the sheet again.' }
+  }
 
   const admin = createAdminClient()
   const outcomes = await inFlight(items, (item) => recordOne(admin, item, gateRes.userId, today, upload))

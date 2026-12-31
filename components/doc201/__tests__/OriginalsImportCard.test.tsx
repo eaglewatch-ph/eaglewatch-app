@@ -22,7 +22,7 @@ const toMark = Array.from({ length: 250 }, (_, n) => ({
 const resigned = (i: (typeof toMark)[number]) => ({ ...i, signature: `later-${i.signature}`, versionSignature: `later-${i.versionSignature}` })
 
 /** What the file's first preview hands out; a later read's is ignored. */
-const UPLOAD = { importId: 'upload-1', uploadToken: 'token-first' }
+const UPLOAD = { importId: 'upload-1', uploadToken: 'token-first', datesDone: 'done-first' as string | null }
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -55,13 +55,15 @@ describe('OriginalsImportCard', () => {
     const retry = await saveAll()
     // Meanwhile: e200 was undone (no longer offered), e201 has a new document version.
     const fresh = toMark.filter((i) => i.employeeId !== 'e200').map((i) => (i.employeeId === 'e201' ? { ...i, generation: 'g-new' } : i)).map(resigned)
-    h.preview.mockResolvedValue({ ok: true, data: { toMark: fresh, already: [], covered: [], skipped: [], importId: 'upload-2', uploadToken: 'token-later' } })
+    h.preview.mockResolvedValue({ ok: true, data: { toMark: fresh, already: [], covered: [], skipped: [], importId: 'upload-2', uploadToken: 'token-later', datesDone: 'done-later' } })
     fireEvent.click(retry)
     await screen.findByText('Checked 250 of 250')
     // Every call is still the upload of this file's FIRST preview: a sync made since then is newer than the file.
     await waitFor(() => expect(h.finish).toHaveBeenCalledTimes(2))
     expect(h.finish.mock.calls.map((c) => c[0].uploadToken)).toEqual(['token-first', 'token-first'])
     expect(h.record.mock.calls.map((c) => c[0].uploadToken)).toEqual(['token-first', 'token-first', 'token-first'])
+    // A sheet without dates: the first preview's proof that none is outstanding, on the retry too.
+    expect(h.record.mock.calls.map((c) => c[0].datesDone)).toEqual(['done-first', 'done-first', 'done-first'])
     expect(sent(2)).toEqual(toMark.slice(202).map((i) => i.employeeId))
     expect(h.record.mock.calls[2][0].items[0]).toMatchObject({ signature: 'signed-202', versionSignature: 'signed-g202' })
     expect(screen.getByText('Already marked or changed since the preview: 2')).toBeTruthy()
@@ -112,15 +114,16 @@ describe('OriginalsImportCard', () => {
   const unversioned = (list: typeof toMark, ...dated: number[]) => list.map((i, n) => (dated.includes(n) ? { ...i, versionSignature: null } : i))
   const plan = (list: typeof toMark) => ({ toMark: list, already: [], covered: [], skipped: [], ...UPLOAD })
   const withDates = () => h.preview.mockResolvedValueOnce({
-    ok: true, data: { ...plan([]), dates: { toChange: [change(0), change(1)], held: [] }, afterDates: plan(unversioned(toMark.slice(0, 2), 0, 1)) },
+    ok: true, data: { ...plan([]), datesDone: null, dates: { toChange: [change(0), change(1)], held: [] }, afterDates: plan(unversioned(toMark.slice(0, 2), 0, 1)) },
   })
   /** Every date is saved, each at a new version: `g0` becomes `g0-new`. */
   const changed = async ({ items }: { items: { generation: string }[] }) => ({
-    ok: true, data: { outcomes: items.map(() => 'changed'), generations: items.map((i) => `${i.generation}-new`), versionSignatures: items.map((i) => `signed-${i.generation}-new`) },
+    ok: true, data: { outcomes: items.map(() => 'changed'), generations: items.map((i) => `${i.generation}-new`), versionSignatures: items.map((i) => `signed-${i.generation}-new`), settledSignatures: items.map((i) => `settled-${i.generation}`) },
   })
   /** One answer per date: 'changed' made version `<g>-new`, anything else made none. */
   const answered = (...outcomes: string[]) => ({ ok: true, data: {
     outcomes, generations: outcomes.map((o, n) => (o === 'changed' ? `g${n}-new` : null)), versionSignatures: outcomes.map((o, n) => (o === 'changed' ? `signed-g${n}-new` : null)),
+    settledSignatures: outcomes.map((o, n) => (o === 'failed' || o === 'superseded' ? null : `settled-g${n}`)),
   } })
   async function changeAndMark() {
     pickFile()
@@ -137,13 +140,29 @@ describe('OriginalsImportCard', () => {
     const retry = await screen.findByRole('button', { name: 'Try the rest again' })
     expect(screen.getByText('Originals were not marked yet because some dates are not confirmed.')).toBeTruthy()
     expect(h.record).not.toHaveBeenCalled()
-    h.preview.mockResolvedValue({ ok: true, data: plan(toMark.slice(0, 2).map((i) => ({ ...i, generation: `${i.generation}-new` }))) })
+    h.preview.mockResolvedValue({ ok: true, data: { ...plan(toMark.slice(0, 2).map((i) => ({ ...i, generation: `${i.generation}-new` }))), datesDone: 'done-proven' } })
     fireEvent.click(retry)
     // e0's version was made before the stop and is still the one it is sent at.
     await screen.findByText('Marked received: 2')
     expect(h.dates.mock.calls[1][0].items.map((i: { employeeId: string }) => i.employeeId)).toEqual(['e1'])
     expect(h.record.mock.calls[0][0].items.map((i: { versionSignature: string }) => i.versionSignature)).toEqual(['signed-g0-new', 'signed-g1-new'])
     expect(screen.getByText('Dates changed: 2')).toBeTruthy()
+    // The proof of both dates, e0's from before the stop; the receipts carry what the server answered to it.
+    expect(h.preview.mock.calls.at(-1)![0].datesProof).toEqual({ uploadToken: 'token-first', papers: [0, 1].map((n) => ({ employeeId: `e${n}`, docKey: 'nbi_clearance', signature: `settled-g${n}` })) })
+    expect(h.record.mock.calls[0][0].datesDone).toBe('done-proven')
+  })
+
+  // Failure caught: the proof got after the dates is lost with a stopped run, and the server refuses every retry.
+  it('keeps the proof of the dates for a plain retry of the originals', async () => {
+    withDates()
+    h.dates.mockImplementation(changed)
+    h.record.mockRejectedValueOnce(new Error('lost')).mockImplementation(marked)
+    const offered = plan(toMark.slice(0, 2).map((i) => ({ ...i, generation: `${i.generation}-new` })))
+    h.preview.mockResolvedValueOnce({ ok: true, data: { ...offered, datesDone: 'done-proven' } }).mockResolvedValue({ ok: true, data: { ...offered, datesDone: 'done-later' } })
+    await changeAndMark()
+    fireEvent.click(await screen.findByRole('button', { name: 'Try the rest again' }))
+    await screen.findByText('Marked received: 2')
+    expect(h.record.mock.calls.map((c) => c[0].datesDone)).toEqual(['done-proven', 'done-proven'])
   })
 
   // Failure caught: the read after the dates offers a paper the person never saw, and it is marked without a confirmation.

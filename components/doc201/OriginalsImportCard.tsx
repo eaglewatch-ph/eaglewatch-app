@@ -7,7 +7,7 @@
 
 import { useRef, useState } from 'react'
 import Link from 'next/link'
-import { finishOriginalsImport, previewOriginals, recordOriginalsChunk, recordSheetDatesChunk, type OriginalsOutcome, type SheetDateOutcome, type SignedDates, type SignedPlan } from '@/lib/doc201/originals-actions'
+import { finishOriginalsImport, previewOriginals, recordOriginalsChunk, recordSheetDatesChunk, type DatesProof, type OriginalsOutcome, type SheetDateOutcome, type SignedDates, type SignedPlan } from '@/lib/doc201/originals-actions'
 import SheetDatesList, { Day, documentsPath, GuardLink, SHOWN_PER_REASON } from './SheetDatesList'
 import { ORIGINALS_DOC_KEYS, OriginalsSheetError, readOriginalsWorkbook, type OriginalsRow, type OriginalsSheet } from '@/lib/doc201/originals-sheet'
 import { ORIGINALS_SKIP_LABELS, ORIGINALS_SKIP_REASONS, sameName, type OriginalsPlan, type OriginalsSkipped, type OriginalsToMark } from '@/lib/doc201/originals-plan'
@@ -46,7 +46,9 @@ const FINISH_REJECTED = failedText('Updating the To check list')
 type Loaded = { importId: string; uploadToken: string; fileName: string; rows: OriginalsRow[]; plan: SignedPlan; toCheckTabFound: boolean
   dates: SignedDates
   /** Every date is saved and `plan.toMark` holds the versions read after that. */
-  datesDone: boolean }
+  datesDone: boolean
+  /** The server's word that no date of this upload is outstanding; it takes no original without it. */
+  datesSignature: string | null }
 type Phase = 'idle' | 'reading' | 'preview' | 'saving' | 'stopped' | 'done'
 /** How the To check update of one loaded file ended; `importId` keeps it off any other file. */
 type ToCheck = { importId: string } & ({ listed: number; opened: number; closed: number } | { error: string; superseded?: true })
@@ -109,6 +111,8 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
   const running = useRef(false)
   /** The record version each date save of this file made, with its signature (by paper), kept across a stop and "Try the rest again". */
   const savedVersions = useRef(new Map<string, { generation: string; versionSignature: string }>())
+  /** The signature of each date of this file that got a final answer (by paper), kept the same way. */
+  const settledDates = useRef(new Map<string, string>())
 
   async function onPick(e: React.ChangeEvent<HTMLInputElement>) {
     const input = e.currentTarget
@@ -119,6 +123,7 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
     setOutcomes([])
     setDateOutcomes([])
     savedVersions.current.clear()
+    settledDates.current.clear()
     setError(null)
     let sheet: OriginalsSheet
     try {
@@ -142,7 +147,7 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
         // With dates to change, what is shown (and confirmed) is the plan as it will be once they are in.
         setLoaded({
           importId: res.data.importId, uploadToken: res.data.uploadToken, fileName: file.name, rows: sheet.rows, toCheckTabFound: sheet.toCheckTabFound,
-          plan: res.data.afterDates ?? res.data, dates: res.data.dates ?? NO_DATES, datesDone: false,
+          plan: res.data.afterDates ?? res.data, dates: res.data.dates ?? NO_DATES, datesDone: false, datesSignature: res.data.datesDone,
         })
         setPhase('preview')
       }
@@ -181,11 +186,11 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
    * What the app would offer NOW, read before a retry and after the dates are saved: a receipt that landed on a lost response, or
    * that HR has since undone, is no longer offered and must not be sent again. Null = could not check, so nothing may be sent.
    */
-  async function offeredNow(rows: OriginalsRow[]): Promise<OriginalsToMark[] | null> {
+  async function offeredNow(rows: OriginalsRow[], datesProof?: DatesProof): Promise<{ toMark: OriginalsToMark[]; datesDone: string | null } | null> {
     try {
-      const res = await previewOriginals({ rows })
+      const res = await previewOriginals({ rows, datesProof })
       const owed = noteServerReached()
-      if (!('error' in res)) return res.data.toMark
+      if (!('error' in res)) return res.data
       setError(res.error)
       if (owed) await safeRefresh()
     } catch (err) {
@@ -214,6 +219,8 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
       }
       indexes.forEach((i, k) => {
         results[i] = res.data.outcomes[k]
+        const settled = res.data.settledSignatures[k]
+        if (settled) settledDates.current.set(paperOf(dates.toChange[i]), settled)
         const generation = res.data.generations[k]
         const versionSignature = res.data.versionSignatures[k]
         if (generation && versionSignature) savedVersions.current.set(paperOf(dates.toChange[i]), { generation, versionSignature })
@@ -247,7 +254,11 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
       // No original goes out while a date is unconfirmed.
       if (!datesPending || await saveDates(loaded)) {
         // The versions moved with the dates; a plain retry asks again too. A first run without dates sends what was confirmed.
-        const offered = plan.toMark.length && (datesPending || retry) ? await offeredNow(rows) : undefined
+        // After the dates, the same read trades their settled signatures for the one the originals need.
+        const datesProof = datesPending
+          ? { uploadToken, papers: dates.toChange.map((d) => ({ employeeId: d.employeeId, docKey: d.docKey, signature: settledDates.current.get(paperOf(d))! })) }
+          : undefined
+        const offered = plan.toMark.length && (datesPending || retry) ? await offeredNow(rows, datesProof) : undefined
         if (offered === null) {
           // A plain retry saved nothing, so there is nothing to finish.
           if (!datesPending) {
@@ -255,17 +266,19 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
             return
           }
         } else {
+          // Only the first preview's or the proof's answer: a plain retry's read answers for itself, not for this upload.
+          const datesSignature = datesPending ? offered?.datesDone ?? null : loaded.datesSignature
           if (datesPending) {
             // A paper whose date this upload saved is sent only at the version that save made; every other one, a date that
             // answered 'already' included, only at the version confirmed. One moved by someone else is not sent.
             // No version signature = a date this upload did not save: never sent. The read only says what is still offered.
             const toMark = plan.toMark.map((i) => ({ ...i, ...savedVersions.current.get(paperOf(i)) }))
-            const keys = new Set(offered?.map(paperKey))
+            const keys = new Set(offered?.toMark.map(paperKey))
             results = toMark.map((i) => (i.versionSignature && keys.has(paperKey(i)) ? undefined : 'already_or_changed')) as OriginalsOutcome[]
             plan = { ...plan, toMark }
-            setLoaded({ ...loaded, plan, datesDone: true })
+            setLoaded({ ...loaded, plan, datesDone: true, datesSignature })
           } else if (offered) {
-            const keys = new Set(offered.map(paperKey))
+            const keys = new Set(offered.toMark.map(paperKey))
             plan.toMark.forEach((i, n) => { if (!isFinal(results[n]) && !keys.has(paperKey(i))) results[n] = 'already_or_changed' })
           }
           setOutcomes([...results])
@@ -276,7 +289,7 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
               const { employeeId, docKey, generation, receivedOn, expiry, signature, versionSignature } = plan.toMark[i]
               return { employeeId, docKey, generation, receivedOn, expiry, signature, versionSignature }
             })
-            const res = await recordOriginalsChunk({ uploadToken, items })
+            const res = await recordOriginalsChunk({ uploadToken, datesDone: datesSignature, items })
             if ('error' in res) {
               setError(res.error)
               break

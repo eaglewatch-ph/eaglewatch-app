@@ -25,10 +25,10 @@ import {
   DEPARTMENT_DIGEST_KIND, DIGEST_KIND, ensureDigestWeek, type DigestWeekRow,
 } from '@/lib/deployment-stats/weekly-digest-send'
 import { sendEmail, type SendEmailResult } from '@/lib/notifications/email'
+import { readOwnProfileEmail } from '@/lib/own-profile-email'
 import { claimEmailThrottle, releaseEmailThrottle, throttleClaimKey } from '@/lib/notifications/email-throttle'
 import { gate, rateLimitError } from '@/lib/rate-limit/wrap'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { createClient } from '@/lib/supabase/server'
 
 const EMAIL_KIND = 'deployment_stats.digest_send_now'
 const RESOURCE_TYPE = 'deployment_stat_digest_weeks'
@@ -63,13 +63,9 @@ export async function sendMyDigestNow(): Promise<SendMyDigestNowResult> {
     console.error('[deployment-stats] send digest now: no week')
     return { error: TEXT.failed }
   }
-  const sb = await createClient()
-  const { data: profile, error: profileErr } = await sb.from('profiles').select('email').eq('id', access.userId).maybeSingle()
-  if (profileErr) {
-    console.error('[deployment-stats] send digest now: profile read failed', profileErr)
-    return { error: TEXT.failed }
-  }
-  const to = (profile as { email: string | null } | null)?.email?.trim()
+  const own = await readOwnProfileEmail(access.userId)
+  if ('failed' in own) return { error: TEXT.failed }
+  const to = own.email
   if (!to) return { error: TEXT.noAddress }
 
   const claimKey = throttleClaimKey('admin', EMAIL_KIND, to)

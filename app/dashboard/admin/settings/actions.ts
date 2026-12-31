@@ -14,6 +14,7 @@ import { ageHoursSince } from '@/lib/ai-grammar/batch-age'
 import { requireSettingsEditAction, requireSuperAdminAction } from '@/lib/admin-rbac/require'
 import { logAuditEvent, AUDIT_ACTIONS, resolveAuditContext } from '@/lib/audit-log'
 import { getAdminContext } from '@/lib/auth'
+import { readOwnProfileEmail } from '@/lib/own-profile-email'
 import { sendEmail } from '@/lib/notifications/email'
 import { buildDisciplineNudgeDigestEmail } from '@/lib/notifications/templates'
 import { TEST_BANNER } from '@/lib/notifications/test-email'
@@ -385,7 +386,10 @@ export async function sendDisciplineNudgeTestEmail(): Promise<{ ok?: true; sentT
     if (!process.env.RESEND_API_KEY)
       return { error: 'Email provider not configured (RESEND_API_KEY missing).' }
 
-    const { userId, email } = await getAdminContext()
+    const { userId } = await getAdminContext()
+    const own = await readOwnProfileEmail(userId)
+    if ('failed' in own) return { error: "Couldn't read your email address. Nothing was sent. Try again." }
+    const email = own.email
     if (!email) return { error: 'Your account has no email address on file.' }
 
     const sample = [

@@ -252,7 +252,6 @@ export const requireAdmin = cache(async (): Promise<void> => {
 
 export type AdminContext = {
   userId: string
-  email: string
   isSuperAdmin: boolean
 }
 
@@ -269,7 +268,6 @@ export async function getAdminContext(): Promise<AdminContext> {
   }
   return {
     userId: user.id,
-    email: profile!.email ?? user.email ?? '',
     isSuperAdmin: hasSuperAdminRole(roles),
   }
 }

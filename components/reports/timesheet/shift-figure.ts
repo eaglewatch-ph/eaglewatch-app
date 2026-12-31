@@ -1,7 +1,7 @@
 // One date and shift against the order, for the two bottom rows of the grid and the phone's list. A day still to come shows nothing:
 // a blank is never 0.
 import type { ShiftState } from '@/lib/timesheet/store-state'
-import type { FullView, ViewRequest } from '@/lib/timesheet/view'
+import type { FullView, ShiftNotes, ShiftNumbers, ViewRequest } from '@/lib/timesheet/view'
 
 const guards = (n: number) => `${n} ${n === 1 ? 'guard' : 'guards'}`
 
@@ -9,7 +9,7 @@ const guards = (n: number) => `${n} ${n === 1 ? 'guard' : 'guards'}`
  * `hours`: on record or saved and waiting for nobody. `flag`: the shortage or excess as a number. `waits`: who answers, one per request
  * of the shift that names no guard.
  */
-export function shiftFigure(view: FullView, s: ShiftState): { hours: number | null; flag: string | null; waits: ViewRequest['by'][] } {
+export function shiftFigure(view: ShiftNotes, s: ShiftNumbers): { hours: number | null; flag: string | null; waits: ViewRequest['by'][] } {
   const same = (x: { date: string | null; shift: string | null }) => x.date === s.date && x.shift === s.shift
   const hours = s.claimed + s.waiting
   const above = s.limitHours === null ? 0 : hours - s.limitHours

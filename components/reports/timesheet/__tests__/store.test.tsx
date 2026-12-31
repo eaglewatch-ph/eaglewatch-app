@@ -6,6 +6,7 @@ import { storeState } from '@/lib/timesheet/store-state'
 import type { DutyIdof, Rec, StoreRead } from '@/lib/timesheet/types'
 import { toView } from '@/lib/timesheet/view'
 import { parseFilters, type ListStore } from '@/lib/timesheet/filters'
+import OneDayView from '../OneDayView'
 import StoreList from '../StoreList'
 import TimesheetFilters from '../TimesheetFilters'
 
@@ -185,5 +186,29 @@ describe('the list filters', () => {
 
     rerender(filters([store, { ...store, id: 's2', summary }]))
     for (const el of counts()) expect(el).toBeInTheDocument()
+  })
+})
+
+describe('One day', () => {
+  const south = { ...store, id: 's2', name: 'Sample Store South' }
+  const onDay = (stores: ListStore[]) => <OneDayView half={D} date={D} stores={stores} onDate={vi.fn()} />
+  const heading = (name: string) => screen.queryByRole('heading', { name })
+
+  it('reads only the stores not read yet, and nothing when the filters narrow', async () => {
+    actions.loadOneDay.mockImplementation(async (_half: string, date: string, ids: string[]) => ({
+      ok: true,
+      data: ids.map((id) => ({ id, level: 'sa', date, lines: [], names: {}, shifts: [], items: [], requests: [] })),
+    }))
+    const { rerender } = render(onDay([store]))
+    await screen.findByRole('heading', { name: 'Sample Store North' })
+
+    rerender(onDay([store, south]))
+    await screen.findByRole('heading', { name: 'Sample Store South' })
+    rerender(onDay([south]))
+    expect(heading('Sample Store North')).not.toBeInTheDocument()
+    rerender(onDay([store, south]))
+    expect(heading('Sample Store North')).toBeInTheDocument()
+
+    expect(actions.loadOneDay.mock.calls.map((call) => call[2])).toEqual([['s1'], ['s2']])
   })
 })

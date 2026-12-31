@@ -139,16 +139,54 @@ export function toView(read: StoreRead, state: StoreState): StoreView {
   }
 }
 
-/** The same store narrowed to one date, for the One day view. */
-export function onDate(view: StoreView, date: string): StoreView {
+// ---------------------------------------------------------------------------------------------------------------------------------------
+// One date of a store, for the One day view. Its own allowlist: what that view and the opened day use, and nothing of the half month.
+
+export type ShiftNumbers = Pick<
+  ShiftState,
+  'date' | 'shift' | 'orderedHours' | 'limitHours' | 'claimed' | 'waiting' | 'short' | 'over'
+>
+/** What beside the numbers says how a shift stands: its open items, and the requests that name no guard. */
+export type ShiftNotes = {
+  items: Pick<OpenItem, 'kind' | 'date' | 'shift'>[]
+  requests: Pick<ViewRequest, 'guardId' | 'date' | 'shift' | 'by'>[]
+}
+
+export type OneDayLine = { guardId: string; day: ViewDay; unclear: boolean }
+
+type OneDayShared = { id: string; date: string; lines: OneDayLine[]; names: Record<string, string> }
+
+export type OneDayStore =
+  | (OneDayShared & { level: 'cover' })
+  | (OneDayShared & ShiftNotes & { level: Exclude<StoreLevel, 'cover'>; shifts: ShiftNumbers[] })
+
+const SHIFT_ITEMS: ReadonlySet<OpenItem['kind']> = new Set(['shift_short', 'shift_over', 'shift_hours'])
+
+/** null: the store's view does not hold the date (a covering SA who does not cover it). */
+export function toOneDay(view: StoreView, date: string): OneDayStore | null {
   const at = view.dates.indexOf(date)
-  const keep = at < 0 ? [] : [at]
-  const narrowed = { ...view, dates: keep.map((i) => view.dates[i]), lines: view.lines.map((l) => lineOf(l, keep)) }
-  if (narrowed.level === 'cover') return narrowed
+  if (at < 0) return null
+  const lines = view.lines
+    .map((l): OneDayLine => ({ guardId: l.guardId, day: l.days[at], unclear: l.unclear }))
+    .filter((l) => l.day.mark !== 'blank')
+  const names = Object.fromEntries(lines.flatMap((l) => (l.guardId in view.names ? [[l.guardId, view.names[l.guardId]]] : [])))
+  const shared = { id: view.id, date, lines, names }
+  if (view.level === 'cover') return { ...shared, level: view.level }
   return {
-    ...narrowed,
-    shifts: narrowed.shifts.filter((s) => s.date === date),
-    items: narrowed.items.filter((i) => i.date === null || i.date === date),
+    ...shared,
+    level: view.level,
+    shifts: view.shifts
+      .filter((s) => s.date === date)
+      .map((s) => ({
+        date: s.date, shift: s.shift, orderedHours: s.orderedHours, limitHours: s.limitHours, claimed: s.claimed, waiting: s.waiting,
+        short: s.short, over: s.over,
+      })),
+    items: view.items
+      .filter((i) => i.date === date && SHIFT_ITEMS.has(i.kind))
+      .map((i) => ({ kind: i.kind, date: i.date, shift: i.shift })),
+    requests: view.requests
+      .filter((q) => q.date === date && !q.guardId)
+      .map((q) => ({ guardId: q.guardId, date: q.date, shift: q.shift, by: q.by })),
   }
 }
 

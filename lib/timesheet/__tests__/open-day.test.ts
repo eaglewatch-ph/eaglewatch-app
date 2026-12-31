@@ -1,7 +1,8 @@
 // openDay: who may open a day, and that no sound-off is looked up before that is settled. The sound-off lookups use the service role,
-// so a store or a guard taken from the browser as is would show a viewer somebody else's photos and places.
+// so a store or a guard taken from the browser as is would show a viewer somebody else's photos and places. loadOneDay takes store ids
+// from the browser too.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { openDay } from '@/app/dashboard/reports/securityassistant/mcdonalds/daily-time-record/actions'
+import { loadOneDay, openDay } from '@/app/dashboard/reports/securityassistant/mcdonalds/daily-time-record/actions'
 import type { StoreRead } from '../types'
 
 const ACTOR = '99999999-0000-4000-8000-000000000001'
@@ -89,5 +90,36 @@ describe('openDay', () => {
 
     expect(await openDay(STORE, GUARD, D)).toMatchObject({ ok: true })
     expect(db.anchorRows).toHaveBeenCalledWith([GUARD], expect.anything())
+  })
+})
+
+describe('loadOneDay', () => {
+  const NOT_MINE = 'aaaaaaaa-0000-4000-8000-000000000002'
+  const listed = () =>
+    db.rpc.mockImplementation(async (fn: string) => {
+      if (fn === 'timesheet_stores') return { data: [{ id: STORE, served: true }], error: null }
+      if (fn === 'timesheet_read') return { data: [read], error: null }
+      throw new Error(`unexpected function ${fn}`)
+    })
+  const storesRead = () => db.rpc.mock.calls.filter(([fn]) => fn === 'timesheet_read').map(([, args]) => args.p_detachments)
+
+  it("reads a store on the actor's list and never one that is not on it", async () => {
+    listed()
+    expect(await loadOneDay(D, D, [NOT_MINE])).toEqual({ ok: true, data: [] })
+    expect(storesRead()).toEqual([])
+
+    expect(await loadOneDay(D, D, [NOT_MINE, STORE])).toMatchObject({ ok: true, data: [{ id: STORE }] })
+    expect(storesRead()).toEqual([[STORE]])
+  })
+
+  it.each<[string, unknown]>([
+    ['nothing', undefined],
+    ['an empty list', []],
+    ['text that is not an id', [STORE, 'all']],
+    ['more stores than a list holds', Array.from({ length: 501 }, () => STORE)],
+  ])('reads nothing when it is asked for %s', async (_what, ids) => {
+    listed()
+    expect(await loadOneDay(D, D, ids as string[])).toEqual({ error: 'Reload the page and try again.' })
+    expect(db.rpc).not.toHaveBeenCalled()
   })
 })

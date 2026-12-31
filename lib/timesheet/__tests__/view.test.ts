@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { storeState } from '../store-state'
 import type { DutyIdof, Elsewhere, OpenRequest, Rec, RosterSpan, SavedDay, StoreFacts, StoreRead } from '../types'
-import { toDayDetail, toView } from '../view'
+import { toDayDetail, toOneDay, toView } from '../view'
 
 const NOW = '2026-12-20T00:00:00+08:00'
 const D = '2026-12-01'
@@ -106,5 +106,46 @@ describe('toView: what reaches the browser', () => {
     for (const secret of ['orders/letter-0001.pdf', 'Client letter text', 'stamp-0001', 'g-kept', 'Reason kept on file', 'checked_orders']) {
       expect(json).not.toContain(secret)
     }
+  })
+})
+
+describe('toOneDay: what of one date reaches the browser', () => {
+  const NEXT = '2026-12-02'
+  const asked = (id: string, over: Partial<OpenRequest> = {}): OpenRequest => ({
+    id, detachment_id: 's1', half_start: D, kind: 'over_order', guard_id: null, work_date: D, shift: 'DS', other_detachment_id: null,
+    status: 'open', with_days: false, reason: null, note: `note of ${id}`, asked_by: 'u1', asked_at: NOW, answer: null,
+    answered_by: null, answered_at: null, guards: null, hours: null, ...over,
+  })
+
+  it('does not send the half month, another date or a guard\'s request with one date', () => {
+    const r = read(
+      {
+        served: [D, NEXT], roster: [span('g1', D, NEXT), span('g-later', NEXT, NEXT)], records: [rec('g1')],
+        requests: [asked('q-shift'), asked('q-guard', { guard_id: 'g1', kind: 'sent_up' }), asked('q-next', { work_date: NEXT })],
+      },
+      {
+        names: { g1: 'Guard One', 'g-later': 'Later Guard' }, usual_shift: { g1: 'DS' }, offers: [{ guard_id: 'g1', name: 'Guard One', slot: 1 }],
+        answers: { 'q-shift': { may: true, by: 'office', take_back: false } },
+      },
+    )
+    const day = toOneDay(view(r), D)!
+    expect(Object.keys(day).sort()).toEqual(['date', 'id', 'items', 'level', 'lines', 'names', 'requests', 'shifts'])
+    expect(day.lines.map((l) => [l.guardId, l.day.mark])).toEqual([['g1', 'waiting']])
+    expect(day.names).toEqual({ g1: 'Guard One' })
+    expect(day).toMatchObject({ requests: [{ guardId: null, date: D, shift: 'DS', by: 'office' }] })
+    if (day.level === 'cover') throw new Error('a full view is expected')
+    expect(day.requests).toHaveLength(1)
+    expect([...day.shifts, ...day.items].map((x) => x.date)).toEqual([D])
+    const json = JSON.stringify(day)
+    for (const other of [NEXT, 'g-later', 'note of']) expect(json).not.toContain(other)
+  })
+
+  it('gives a covering SA no shift, item or request, and nothing of a date not covered', () => {
+    const r = read(
+      { served: [D], roster: [span('g1', D, D)], requests: [asked('q-shift')] },
+      { level: 'cover', can_write: false, stamp: null, names: { g1: 'Guard One' } },
+    )
+    expect(Object.keys(toOneDay(view(r), D)!).sort()).toEqual(['date', 'id', 'level', 'lines', 'names'])
+    expect(toOneDay(view(r), NEXT)).toBeNull()
   })
 })

@@ -12,7 +12,7 @@ import { addDaysPHT, formatShortDatePHT } from '@/lib/datetime/pht'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import type { ListStore } from '@/lib/timesheet/filters'
 import { halfDates } from '@/lib/timesheet/half-month'
-import type { StoreView } from '@/lib/timesheet/view'
+import type { OneDayStore } from '@/lib/timesheet/view'
 import { useIsMobile } from '@/lib/use-is-mobile'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { TAP_ICON_MD } from '@/lib/ui/tap-target'
@@ -21,11 +21,9 @@ import DayPanel from './DayPanel'
 import { shiftFigure } from './shift-figure'
 import { SHIFT_WORDS, shiftWaitWords } from './ToSettle'
 
-type Picked = { view: StoreView; storeName: string; guardId: string; anchor: HTMLElement }
+type Picked = { view: OneDayStore; storeName: string; guardId: string; anchor: HTMLElement }
 
-function StoreOnDay({ view, storeName, onPick }: { view: StoreView; storeName: string; onPick: (picked: Picked) => void }) {
-  const date = view.dates[0]
-  const lines = view.lines.filter((l) => l.days[0].mark !== 'blank')
+function StoreOnDay({ view, storeName, onPick }: { view: OneDayStore; storeName: string; onPick: (picked: Picked) => void }) {
   return (
     <Panel title={view.level === 'cover' ? `${storeName} (covered, read only)` : storeName} className="space-y-2 text-sm">
       {view.level !== 'cover' &&
@@ -36,16 +34,16 @@ function StoreOnDay({ view, storeName, onPick }: { view: StoreView; storeName: s
             .join(', ')
           return words ? <p key={s.shift}>{SHIFT_WORDS[s.shift]}: {words}</p> : null
         })}
-      {!lines.length && <p className="text-muted-foreground">No guard on this store that day.</p>}
+      {!view.lines.length && <p className="text-muted-foreground">No guard on this store that day.</p>}
       <ul className="space-y-2">
-        {lines.map((line) => {
+        {view.lines.map((line) => {
           const name = view.names[line.guardId] ?? 'Name not on file'
           return (
             <li key={line.guardId}>
               <DayRow
                 label={line.unclear ? `${name} (the app is not sure this guard is here)` : name}
-                name={`${name}, ${formatShortDatePHT(date)}`}
-                day={line.days[0]}
+                name={`${name}, ${formatShortDatePHT(view.date)}`}
+                day={line.day}
                 onOpen={(anchor) => onPick({ view, storeName, guardId: line.guardId, anchor })}
               />
             </li>
@@ -56,22 +54,38 @@ function StoreOnDay({ view, storeName, onPick }: { view: StoreView; storeName: s
   )
 }
 
-/** Keyed on half month and date by the page, so each date starts from nothing. */
+/**
+ * Keyed on half month and date by the page, so each date starts from nothing. It reads only the stores the filters leave that are not
+ * read yet, one read at a time: a filter change never reads a store twice.
+ */
 function Stores({ half, date, stores }: { half: string; date: string; stores: ListStore[] }) {
-  const [views, setViews] = useState<StoreView[] | null>(null)
+  /** By id, every store asked for. null: nothing to show for it. */
+  const [read, setRead] = useState<ReadonlyMap<string, OneDayStore | null>>(new Map())
+  /** The ids being read, joined; empty when no read is running. */
+  const [asking, setAsking] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [picked, setPicked] = useState<Picked | null>(null)
   const phone = useIsMobile()
 
+  const missing = stores.flatMap((store) => (read.has(store.id) ? [] : [store.id])).join()
+  // Ask for what is missing. A read that did not load is given up as soon as the filters ask for something else.
+  if (asking ? error !== null && missing !== asking : missing) {
+    setError(null)
+    setAsking(missing)
+  }
+
   useEffect(() => {
+    if (!asking) return
     let dropped = false
     void (async () => {
       try {
-        const result = await loadOneDay(half, date)
+        const ids = asking.split(',')
+        const result = await loadOneDay(half, date, ids)
         if (dropped) return
-        if ('error' in result) setError(result.error)
-        else setViews(result.data)
+        if ('error' in result) return setError(result.error)
+        setRead((was) => new Map([...was, ...ids.map((id) => [id, null] as const), ...result.data.map((v) => [v.id, v] as const)]))
+        setAsking('')
       } catch (e) {
         addBreadcrumbLazy('action.rejected', 'timesheet:one-day')
         // signed-out-ok: nothing is read again here; the signed-out note replaces the retry wording
@@ -79,23 +93,26 @@ function Stores({ half, date, stores }: { half: string; date: string; stores: Li
       }
     })()
     return () => { dropped = true }
-  }, [half, date, attempt])
+  }, [half, date, asking, attempt])
 
   const retry = useCallback(() => {
     setError(null)
     setAttempt((n) => n + 1)
   }, [])
 
-  if (error) return <LoadFailedAlert what="this day" error={error} onRetry={retry} />
-  if (!views) return <p role="status" className="text-sm text-muted-foreground">Loading the stores…</p>
-  const byId = new Map(views.map((v) => [v.id, v]))
   const shown = stores.flatMap((store) => {
-    const view = byId.get(store.id)
+    const view = read.get(store.id)
     return view ? [{ store, view }] : []
   })
-  if (!shown.length) return <p className="text-sm text-muted-foreground">No store to show for this day.</p>
   return (
     <div className="space-y-4">
+      {error ? (
+        <LoadFailedAlert what="this day" error={error} onRetry={retry} />
+      ) : missing ? (
+        <p role="status" className="text-sm text-muted-foreground">Loading the stores…</p>
+      ) : (
+        !shown.length && <p className="text-sm text-muted-foreground">No store to show for this day.</p>
+      )}
       {shown.map(({ store, view }) => <StoreOnDay key={store.id} view={view} storeName={store.name} onPick={setPicked} />)}
       {picked && (
         <DayPanel

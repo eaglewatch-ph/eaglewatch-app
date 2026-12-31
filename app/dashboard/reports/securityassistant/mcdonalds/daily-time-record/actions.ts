@@ -17,7 +17,7 @@ import {
 } from '@/lib/timesheet/load'
 import { servedStores, storeState } from '@/lib/timesheet/store-state'
 import type { StoreRead } from '@/lib/timesheet/types'
-import { onDate, toDayDetail, toDayHistory, toView, type DayReply, type StoreView } from '@/lib/timesheet/view'
+import { toDayDetail, toDayHistory, toOneDay, toView, type DayReply, type OneDayStore, type StoreView } from '@/lib/timesheet/view'
 import { isUuid } from '@/lib/uuid'
 
 type Result<T> = { ok: true; data: T } | { error: string }
@@ -27,6 +27,8 @@ const NOT_LISTED = 'That store is not on your list.'
 const DID_NOT_LOAD = 'The store did not load. Try again.'
 const DAY_DID_NOT_LOAD = 'The day did not load. Try again.'
 const CANNOT_OPEN = "You can't open this day."
+/** More stores than one viewer's list holds. */
+const MAX_ASKED = 500
 
 /** A denied role throws; a denied section is returned. */
 async function gatedActor(): Promise<{ actor: string } | { error: string }> {
@@ -53,19 +55,23 @@ export const openStore = withRateLimit(
   },
 )
 
+/** One date of the asked stores. Of the ids from the browser only those on the actor's list are read; the others are left out. */
 export const loadOneDay = withRateLimit(
   null,
-  async (_user, halfStart: string, date: string): Promise<Result<StoreView[]>> => {
+  async (_user, halfStart: string, date: string, storeIds: string[]): Promise<Result<OneDayStore[]>> => {
     const gate = await gatedActor()
     if ('error' in gate) return gate
     if (typeof halfStart !== 'string' || !isHalfStart(halfStart) || !halfDates(halfStart).includes(date)) return { error: RELOAD }
+    if (!Array.isArray(storeIds) || !storeIds.length || storeIds.length > MAX_ASKED || !storeIds.every(isUuid)) return { error: RELOAD }
     try {
-      const ids = servedStores(await loadTimesheetStores(gate.actor, halfStart)).map((r) => r.id)
+      const asked = new Set(storeIds)
+      const ids = servedStores(await loadTimesheetStores(gate.actor, halfStart)).flatMap((r) => (asked.has(r.id) ? [r.id] : []))
+      if (!ids.length) return { ok: true, data: [] }
       const reads = await loadTimesheetReads(gate.actor, ids, halfStart)
       // A store the list has and the reads do not is a read that did not load, not a store with nothing to show.
       if (reads.length !== ids.length) return { error: DAY_DID_NOT_LOAD }
       const now = new Date().toISOString()
-      return { ok: true, data: reads.map((read) => onDate(viewOf(read, now), date)).filter((v) => v.dates.length) }
+      return { ok: true, data: reads.flatMap((read) => toOneDay(viewOf(read, now), date) ?? []) }
     } catch (error) {
       console.error('[timesheet] one day did not load', { error })
       return { error: DAY_DID_NOT_LOAD }

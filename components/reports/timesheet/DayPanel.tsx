@@ -117,7 +117,7 @@ function History({ rows }: { rows: DayHistory[] }) {
 }
 
 export type DayPanelProps = {
-  view: StoreView
+  view: Pick<StoreView, 'id' | 'names'>
   storeName: string
   guardId: string
   date: string

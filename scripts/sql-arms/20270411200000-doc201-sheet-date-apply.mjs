@@ -3,7 +3,7 @@
 //
 // One upload of HR's tracker sheet loads its new expiry dates (migration 20270411200000_doc201_sheet_date_apply.sql, #595):
 // what doc201_sheet_date_apply writes, what it refuses, who may call it and, in two sessions, what waits for it; and the same for
-// doc201_sheet_original_receive, the upload's receipt of an original.
+// doc201_sheet_original_receive, the upload's receipt of an original, after which that upload writes no more dates.
 //
 // THE REAL CODE, as 20270326100000-doc201-sheet-checks.mjs takes it. The payload is the whole migration. The record write goes
 // through the REAL wrapper (20270108100300) and the REAL writer (20270227100200) under the REAL version trigger function
@@ -44,6 +44,8 @@ const OTHER = '95000000-0000-4000-8000-0000000000fe'
 const NBI = '95000000-0000-4000-8000-0000000000b1'
 const DRUG = '95000000-0000-4000-8000-0000000000b2'
 const IMPORT = '95000000-0000-4000-8000-0000000000c1'
+const IMPORT_2 = '95000000-0000-4000-8000-0000000000c2'
+const GEN_2 = '95000000-0000-4000-8000-000000000003'
 
 const fixture = `
 -- as on Supabase: service_role passes row level security, so what is refused below is refused by the grants
@@ -81,6 +83,8 @@ ${HC_LATEST}
 ${STUB}
 ${HC_CURRENT}
 ${HC_WRITER}
+-- as on Supabase: a new public table is born with every privilege, so only the migration's own REVOKE closes what it creates
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
 `
 
 // guard 1 has an NBI clearance (issued 2026-01-10, expires 2027-01-10, a scan); guard 2 has none
@@ -92,10 +96,10 @@ VALUES ('${E(1)}', '${NBI}', 'SYN-1', '2026-01-10', '2027-01-10', 'synthetic rem
 `
 
 const sqlValue = (v) => (v === null ? 'NULL' : `'${v}'`)
-const apply = ({ guard = 1, key = 'nbi_clearance', generation = GEN, expiry = '2027-01-10', sheet = '2027-03-01', tiers = '{}', seen = 0 } = {}) =>
-  `public.doc201_sheet_date_apply('${E(guard)}', '${key}', ${sqlValue(generation)}, ${sqlValue(expiry)}, '${sheet}', '${tiers}', '${ACTOR}', '${IMPORT}', ${sqlValue(seen)})`
-const receive = ({ generation = GEN, seen = 0 } = {}) =>
-  `public.doc201_sheet_original_receive('${E(1)}', 'nbi_clearance', '2026-03-02', 'synthetic note', '${generation}', '2026-12-29', '${ACTOR}', '${IMPORT}', ${sqlValue(seen)})`
+const apply = ({ guard = 1, key = 'nbi_clearance', generation = GEN, expiry = '2027-01-10', sheet = '2027-03-01', tiers = '{}', seen = 0, importId = IMPORT } = {}) =>
+  `public.doc201_sheet_date_apply('${E(guard)}', '${key}', ${sqlValue(generation)}, ${sqlValue(expiry)}, '${sheet}', '${tiers}', '${ACTOR}', '${importId}', ${sqlValue(seen)})`
+const receive = ({ guard = 1, generation = GEN, seen = 0 } = {}) =>
+  `public.doc201_sheet_original_receive('${E(guard)}', 'nbi_clearance', '2026-03-02', 'synthetic note', '${generation}', '2026-12-29', '${ACTOR}', '${IMPORT}', ${sqlValue(seen)})`
 const synced = (importId) => `INSERT INTO public.doc201_sheet_check_syncs (import_id, actor) VALUES ('${importId}', '${ACTOR}');`
 const noRecord = { guard: 2, generation: null, expiry: null }
 const assert = (cond, msg) => `DO $t$ BEGIN IF (${cond}) IS NOT TRUE THEN RAISE EXCEPTION '${msg.replaceAll("'", "''")}'; END IF; END $t$;`
@@ -133,6 +137,22 @@ const stillReceived = assert(
 // the statuses the preview treats as left (EMPLOYEE_INACTIVE_STATUSES in lib/employee-statuses.ts)
 const LEFT = ['dismissed', 'backout', 'resigned', 'awol_permanent', 'deceased']
 
+// a second paper of the same upload: guard 2's NBI clearance, with no date to change
+const paperB = `INSERT INTO public.employee_document_records (employee_id, document_type_id, issue_date, expiry_date, generation)
+  VALUES ('${E(2)}', '${NBI}', '2026-01-10', '2027-01-10', '${GEN_2}');`
+const tableRefused = (role, sql) => `
+SET ROLE ${role};
+DO $t$
+BEGIN
+  ${sql};
+  RAISE EXCEPTION '${role} was not refused';
+EXCEPTION WHEN insufficient_privilege THEN NULL;
+END $t$;
+RESET ROLE;`
+const READ_STARTS = 'PERFORM 1 FROM public.doc201_sheet_upload_originals'
+const WRITE_STARTS = `INSERT INTO public.doc201_sheet_upload_originals (import_id, actor) VALUES ('${IMPORT_2}', '${ACTOR}')`
+const DELETE_STARTS = 'DELETE FROM public.doc201_sheet_upload_originals'
+
 // Two sessions. s1 keeps its transaction open until s2 is seen waiting for it; s2 starts its write only once s1 holds the
 // advisory key that says "my locks are taken".
 const HOLDING = 595001
@@ -155,6 +175,14 @@ const afterS1 = (sql) => `DO $g$ DECLARE i int; BEGIN
 END $g$;
 ${sql}`
 const applyThenHold = `BEGIN; ${status(apply(), 'ok', 'apply must succeed')} SELECT pg_advisory_xact_lock(${HOLDING}); ${waitForS2} COMMIT;`
+// s1 stays open until the record s2 creates is committed: it never is when s2 has to wait for s1
+const waitForRecord2 = `DO $w$ DECLARE i int; BEGIN
+  FOR i IN 1..300 LOOP
+    IF EXISTS (SELECT 1 FROM public.employee_document_records WHERE employee_id = '${E(2)}') THEN RETURN; END IF;
+    PERFORM pg_sleep(0.02);
+  END LOOP;
+  RAISE EXCEPTION 's2 did not finish while s1 was still open';
+END $w$;`
 
 const refused = (role, call = apply()) => `
 SET ROLE ${role};
@@ -327,6 +355,54 @@ export default {
       check: assert(`${receipts} = 0`, 'no receipt'),
       expect: 'pass' },
 
+    // Failure caught: a date answered "held" counts as settled, so another paper's original is recorded; the renewal is then
+    // rejected (the record version does not move), the same signed date item is sent again and written after the originals.
+    { name: 'a held date sent again after the upload recorded an original answers stale and writes nothing',
+      setup: setup + paperB + `INSERT INTO public.doc201_renewal_submissions (employee_id, document_type_id, status, proposed_expiry)
+        VALUES ('${E(1)}', '${NBI}', 'pending', '2027-02-02');`,
+      check: `
+        ${status(apply(), 'pending_renewal', 'held')}
+        ${status(receive({ guard: 2, generation: GEN_2 }), 'ok', 'the other paper is received')}
+        UPDATE public.doc201_renewal_submissions SET status = 'rejected';
+        ${status(apply(), 'stale', 'the same item sent again')}
+        ${assert(`${record('expiry_date')} = '2027-01-10' AND ${record('generation')} = '${GEN}' AND ${record('reminded_thresholds')} = '{60}'`, 'the held paper is unchanged')}
+        ${assert(`${events} = 0 AND ${marks} = 0`, 'no history entry or mark')}`,
+      expect: 'pass' },
+    // Failure caught: one upload's originals close every later upload's dates.
+    { name: "another upload's dates are not closed by it",
+      setup,
+      check: `
+        ${status(receive(), 'ok', 'the receipt must be written')}
+        ${status(apply({ importId: IMPORT_2 }), 'ok', 'another upload still loads its dates')}`,
+      expect: 'pass' },
+    // Failure caught: the dates of one upload run one at a time, and a full chunk runs into the lock time limit.
+    { name: 'dates of one upload do not wait for each other',
+      setup,
+      race: {
+        s1: `BEGIN; ${status(apply(), 'ok', 'apply must succeed')} SELECT pg_advisory_xact_lock(${HOLDING}); ${waitForRecord2} COMMIT;`,
+        s2: afterS1(status(apply(noRecord), 'ok', 'the second date is written meanwhile')),
+      },
+      check: assert(`${record('expiry_date')} = '2027-03-01' AND ${record('expiry_date', 2)} = '2027-03-01'`, 'both are in'),
+      expect: 'pass' },
+    // Failure caught: an original is recorded while a date of the same upload is still being written.
+    { name: 'an original waits for a date of the same upload still in flight',
+      setup,
+      race: {
+        s1: `BEGIN; ${status(apply(noRecord), 'ok', 'apply must succeed')} SELECT pg_advisory_xact_lock(${HOLDING}); ${waitForS2} COMMIT;`,
+        s2: afterS1(status(receive(), 'ok', 'then the receipt is written')),
+      },
+      check: assert(`${record('expiry_date', 2)} = '2027-03-01' AND ${receipts} = 1`, 'both are in, the date first'),
+      expect: 'pass' },
+    // Failure caught: a date arriving while the first original is still being written sees none and is written after it.
+    { name: 'a date that waited behind the first original answers stale',
+      setup,
+      race: {
+        s1: `BEGIN; ${status(receive(), 'ok', 'the receipt must be written')} SELECT pg_advisory_xact_lock(${HOLDING}); ${waitForS2} COMMIT;`,
+        s2: afterS1(status(apply(noRecord), 'stale', 'the original that was in progress is seen')),
+      },
+      check: assert(`(SELECT count(*) FROM public.employee_document_records) = 1 AND ${events} = 0 AND ${receipts} = 1`, 'no date, one receipt'),
+      expect: 'pass' },
+
     // Failure caught: "the app is right" is overridden by the next upload of the same sheet.
     { name: '"the app is right" about these two dates holds the paper',
       setup,
@@ -443,6 +519,18 @@ export default {
         ${status(receive(), 'ok', 'service_role must be allowed')}
         RESET ROLE;
         ${assert(`${receipts} = 1`, 'and the receipt is written')}`,
+      expect: 'pass' },
+    // Failure caught: a signed-in user deletes an upload's row and reopens its dates, or writes one and closes another upload's.
+    { name: 'grants: no session role reads or writes which uploads started recording originals',
+      setup,
+      check: `
+        SELECT ${receive()};
+        ${['anon', 'authenticated'].map((role) => [READ_STARTS, WRITE_STARTS, DELETE_STARTS].map((sql) => tableRefused(role, sql)).join('')).join('')}
+        ${tableRefused('service_role', WRITE_STARTS)}
+        ${tableRefused('service_role', DELETE_STARTS)}
+        SET ROLE service_role;
+        ${assert(`(SELECT count(*) FROM public.doc201_sheet_upload_originals WHERE import_id = '${IMPORT}' AND actor = '${ACTOR}') = 1`, 'service_role reads the one row the receipt made')}
+        RESET ROLE;`,
       expect: 'pass' },
   ],
 }

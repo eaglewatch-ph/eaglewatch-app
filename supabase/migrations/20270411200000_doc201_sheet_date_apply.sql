@@ -10,21 +10,41 @@
 -- doc201_sheet_original_receive: the upload marks ONE original received through doc201_record_hard_copy, unless a newer upload was
 -- saved after its preview (same rule as the dates, checked in the same transaction as the write), the guard has left, or a receipt
 -- of this version has been undone.
+-- doc201_sheet_upload_originals: one row per upload that has started recording originals. From then on the upload writes no date: a
+-- signed date item that answered "held" stays replayable, and its hold can go away without the record version moving.
+-- LOCKS, both functions: the sync's key, then this upload's key (shared for a date, exclusive for the first original), then rows.
 --
 -- ROLLOUT. Additive. It goes live BEFORE the code merges: the upload calls these functions.
 --
 -- PRE-CHECK (read-only). to_regprocedure of public.doc201_sheet_date_apply(uuid,text,uuid,date,date,integer[],uuid,uuid,bigint) and of
 --   public.doc201_sheet_original_receive(uuid,text,date,text,uuid,date,uuid,uuid,bigint) is null; to_regprocedure of
 --   public.doc201_record_hard_copy(uuid,text,text,date,text,uuid,bigint,bigint,uuid,date,uuid), and to_regclass of
---   public.doc201_sheet_checks, of public.doc201_sheet_check_syncs and of public.doc201_tracker_dates, is not null.
--- EFFECT (read-only). Both functions are SECURITY DEFINER, search_path=public, EXECUTE for service_role only.
+--   public.doc201_sheet_checks, of public.doc201_sheet_check_syncs and of public.doc201_tracker_dates, is not null; to_regclass of
+--   public.doc201_sheet_upload_originals is null.
+-- EFFECT (read-only). Both functions are SECURITY DEFINER, search_path=public, EXECUTE for service_role only. The table has RLS on,
+--   no policy, and no privilege but SELECT for service_role.
 -- BACKOUT (roll the code back first). DROP FUNCTION public.doc201_sheet_date_apply(uuid, text, uuid, date, date, integer[], uuid, uuid, bigint);
---   DROP FUNCTION public.doc201_sheet_original_receive(uuid, text, date, text, uuid, date, uuid, uuid, bigint).
+--   DROP FUNCTION public.doc201_sheet_original_receive(uuid, text, date, text, uuid, date, uuid, uuid, bigint);
+--   DROP TABLE public.doc201_sheet_upload_originals.
+
+-- table-grant-ok: doc201_sheet_upload_originals — no session role holds any privilege and there is no policy: service_role may only read it, and only the SECURITY DEFINER functions below write it.
+CREATE TABLE IF NOT EXISTS public.doc201_sheet_upload_originals (
+  import_id  uuid        PRIMARY KEY,
+  started_at timestamptz NOT NULL DEFAULT now(),
+  actor      uuid
+);
+
+COMMENT ON TABLE public.doc201_sheet_upload_originals IS
+  'One row per tracker sheet upload that has started recording originals (#595): that upload writes no more dates. Service role only; written by doc201_sheet_original_receive, read by doc201_sheet_date_apply.';
+
+ALTER TABLE public.doc201_sheet_upload_originals ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.doc201_sheet_upload_originals FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON public.doc201_sheet_upload_originals TO service_role;
 
 -- status: 'ok' | 'already' (the record holds the sheet date: a repeat of a call that landed) | 'stale' (the record or the guard moved
--- since the preview) | 'superseded' (another upload synced since the preview) | 'pending_renewal' | 'approved_renewal' |
--- 'app_right' | 'before_issue' | 'not_allowed' (not a document the tracker sheet carries). Only 'ok' writes, and only 'ok' answers
--- 'generation', the record version it made.
+-- since the preview, or this upload has started recording originals) | 'superseded' (another upload synced since the preview) |
+-- 'pending_renewal' | 'approved_renewal' | 'app_right' | 'before_issue' | 'not_allowed' (not a document the tracker sheet carries).
+-- Only 'ok' writes, and only 'ok' answers 'generation', the record version it made.
 -- p_expected_generation and p_expected_expiry are what the preview read, both null = no record. p_import_id is this upload;
 -- p_seen_sync is the highest doc201_sheet_check_syncs.id at its preview (null = not read).
 CREATE OR REPLACE FUNCTION public.doc201_sheet_date_apply(
@@ -72,6 +92,12 @@ BEGIN
   IF p_seen_sync > COALESCE((SELECT max(s.id) FROM public.doc201_sheet_check_syncs s), 0)
      OR EXISTS (SELECT 1 FROM public.doc201_sheet_check_syncs s WHERE s.import_id <> p_import_id AND s.id > COALESCE(p_seen_sync, 0)) THEN
     RETURN jsonb_build_object('status', 'superseded');
+  END IF;
+  -- once this upload has started recording originals its dates are closed. The upload's key, shared, so its dates still run side
+  -- by side; then the table, in its own statement: a first original that held the key has committed and is seen.
+  PERFORM pg_advisory_xact_lock_shared(hashtext('ew_doc201_sheet_upload:' || p_import_id::text));
+  IF EXISTS (SELECT 1 FROM public.doc201_sheet_upload_originals o WHERE o.import_id = p_import_id) THEN
+    RETURN jsonb_build_object('status', 'stale');
   END IF;
 
   -- locks: the open To check line (may not exist), the record (the writers' order: record first), this paper's renewals, the
@@ -193,7 +219,7 @@ REVOKE ALL ON FUNCTION public.doc201_sheet_date_apply(uuid, text, uuid, date, da
 GRANT EXECUTE ON FUNCTION public.doc201_sheet_date_apply(uuid, text, uuid, date, date, int[], uuid, uuid, bigint) TO service_role;
 
 COMMENT ON FUNCTION public.doc201_sheet_date_apply(uuid, text, uuid, date, date, int[], uuid, uuid, bigint) IS
-  'One paper of the tracker sheet upload (#595): the sheet''s expiry replaces the app''s (or creates the record), with the reminder tiers already crossed, the received receipt carried over and the tracker-date mark. Refuses anything once another upload synced after this preview, a guard who has left, a date of an approved renewal, a pending renewal, an "app is right" answer about the same two dates and a date on or before the issue date. Service role only.';
+  'One paper of the tracker sheet upload (#595): the sheet''s expiry replaces the app''s (or creates the record), with the reminder tiers already crossed, the received receipt carried over and the tracker-date mark. Refuses anything once another upload synced after this preview, a guard who has left, a date of an approved renewal, a pending renewal, an "app is right" answer about the same two dates and a date on or before the issue date, and anything once this upload has started recording originals. Service role only.';
 
 CREATE OR REPLACE FUNCTION public.doc201_sheet_original_receive(
   p_employee_id uuid, p_doc_key text, p_received_on date, p_note text, p_expected_generation uuid, p_today date, p_actor uuid,
@@ -219,6 +245,13 @@ BEGIN
      OR EXISTS (SELECT 1 FROM public.doc201_sheet_check_syncs s WHERE s.import_id <> p_import_id AND s.id > COALESCE(p_seen_sync, 0)) THEN
     RETURN jsonb_build_object('status', 'superseded');
   END IF;
+  -- the upload's first original closes its dates (doc201_sheet_date_apply). The upload's key, exclusive, waits for dates of this
+  -- upload still in flight and makes later ones wait for this commit. A call that rolls back leaves no row.
+  IF NOT EXISTS (SELECT 1 FROM public.doc201_sheet_upload_originals o WHERE o.import_id = p_import_id) THEN
+    PERFORM pg_advisory_xact_lock(hashtext('ew_doc201_sheet_upload:' || p_import_id::text));
+    INSERT INTO public.doc201_sheet_upload_originals (import_id, actor) VALUES (p_import_id, p_actor)
+    ON CONFLICT (import_id) DO NOTHING;
+  END IF;
   -- a guard who has left since the preview gets no receipt (the statuses of doc201_sheet_date_apply). FOR SHARE: the status cannot
   -- change before this commits. Guard, then ledger lock, as there; no ledger writer locks a guard after that lock.
   SELECT e.status INTO v_status FROM public.employees e WHERE e.id = p_employee_id FOR SHARE;
@@ -241,4 +274,4 @@ REVOKE ALL ON FUNCTION public.doc201_sheet_original_receive(uuid, text, date, te
 GRANT EXECUTE ON FUNCTION public.doc201_sheet_original_receive(uuid, text, date, text, uuid, date, uuid, uuid, bigint) TO service_role;
 
 COMMENT ON FUNCTION public.doc201_sheet_original_receive(uuid, text, date, text, uuid, date, uuid, uuid, bigint) IS
-  'One original of the tracker sheet upload (#595): doc201_record_hard_copy with action received for the current version, unless another upload synced after this preview (superseded), or the guard has left or a receipt of this version was undone (stale); neither writes. Service role only.';
+  'One original of the tracker sheet upload (#595): doc201_record_hard_copy with action received for the current version, unless another upload synced after this preview (superseded), or the guard has left or a receipt of this version was undone (stale); neither writes a receipt. A call that gets past the sync rule closes the upload''s dates. Service role only.';

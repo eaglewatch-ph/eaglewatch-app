@@ -1,5 +1,5 @@
 // scripts/guides/capture/deviation.mjs — figure for section "deviation" (needs world/dmc.mjs + world/deviation.mjs).
-// deviation.png  the deviation total and the three site rows for the PREVIOUS payroll cut-off: Harborview and Bayfront red ▼, Lakeside green ▲.
+// deviation.png  the totals and the three site rows for the PREVIOUS payroll cut-off: Harborview and Bayfront red ▼, Lakeside green ▲.
 // The previous cut-off because a running one counts authorized hours for days still to come, so every site would read red.
 
 import { GUIDE_SUPERVISOR, cutoffOf, addDays, todayPHT } from '../guide-world.mjs'
@@ -7,14 +7,13 @@ import { GUIDE_SUPERVISOR, cutoffOf, addDays, todayPHT } from '../guide-world.mj
 export async function capture(h) {
   const { browser, newPage, go, shot, scrollUnderHeader, blur, PHONE, OUT } = h
   const previous = cutoffOf(addDays(cutoffOf(todayPHT()).start, -1))
-  const page = await newPage(browser, GUIDE_SUPERVISOR.email, PHONE)
+  // A slightly taller phone: all the cards and the three site rows fit, and the frame ends right after the last site row, before Grand Total.
+  const page = await newPage(browser, GUIDE_SUPERVISOR.email, { ...PHONE, viewport: { ...PHONE.viewport, height: 893 } })
   try {
     await go(page, `/dashboard/supervisors-portal/manhour-deviation?periodStart=${previous.start}&periodEnd=${previous.end}`)
-    // The "Deviation" totals card's own label (a div): not the page heading, the table's Deviation column group or the note.
-    const total = page.locator('div.uppercase', { hasText: /^Deviation$/ })
-    await total.waitFor()
-    // Anchored on the card below Authorized / Actual, which go behind the header, so all three site rows fit.
-    await scrollUnderHeader(page, total, 80)
+    const totals = page.getByText('Authorized Hours').first()
+    await totals.waitFor()
+    await scrollUnderHeader(page, totals, 90)
     // The table scrolls sideways on a phone; bring the Deviation columns (▼ / ▲) beside the sticky Detachment column.
     await page.evaluate(() => {
       const table = document.querySelector('table')

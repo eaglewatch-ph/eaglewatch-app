@@ -18,7 +18,7 @@ import { isNextRedirect, isNetworkError, serverRetryMs, rateLimitedFlag, account
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { injectPhotoUrls } from './inject-photos'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
-import { SAVED_MS_AGO_FIELD } from '@/lib/soundoff/late-send'
+import { SAVED_AT_FIELD, SAVED_MS_AGO_FIELD } from '@/lib/soundoff/late-send'
 
 interface SoundoffResult {
   ok?: true
@@ -40,6 +40,10 @@ interface SoundoffResult {
   // sa-soundoff only: Start filed minutes after the previous End (the mirror of
   // micro_shift). Auto-confirmed on replay for the same reason — see below.
   quick_restart?: unknown
+  // sa-soundoff only: an End whose duty another End already closed. It carries no `error` text.
+  already_ended?: { submitted_at?: unknown }
+  // Both actions: the refusal of a Start / Day-Off saved on an earlier day (#761).
+  late?: true
 }
 // Generic over the action's own result type R so a richer action result
 // (SubmitSAResult / SubmitResult, with fully-typed duplicate/open_session)
@@ -65,11 +69,24 @@ export function alreadyFiledNote(duplicate: unknown): string {
 
 /** The retry text the hub shows: a rate-limit result's `message` (its `error` is a raw code), else `error`. */
 function failureText(res: SoundoffResult | null | undefined): string {
+  if (res?.already_ended) {
+    const at = res.already_ended.submitted_at
+    const when = typeof at === 'string' && !Number.isNaN(Date.parse(at)) ? ` on ${formatPhtDateTime(new Date(at), 'medium')}` : ''
+    return `This duty was already ended${when}, so this End of Duty was not sent. Tap Discard.`
+  }
   return res?.message ?? res?.error ?? 'Sound-off failed.'
 }
 
+/** How long after an attempt a late refusal is not yet believed: that request may still be saving the row (#761). */
+const RECHECK_MS = 5 * 60_000
+
 /** The failure a returned result stands for: transient (kept queued) when it carries retryAfter, with the server's deadline when it is a usable one. */
-function failureResult(res: SoundoffResult | null | undefined): ReplayResult {
+function failureResult(res: SoundoffResult | null | undefined, item: QueueItem): ReplayResult {
+  // `item` is the row as claimed for this send, so lastAttemptAt is when the PREVIOUS attempt ended. The wait below is counted from
+  // this attempt, so the next send is past the window and gets the final answer.
+  if (res?.late && item.lastAttemptAt !== undefined && Date.now() - item.lastAttemptAt < RECHECK_MS) {
+    return { ok: false, transient: true, error: 'Checking whether this was already recorded. We will try again in a few minutes.', retryAfterMs: RECHECK_MS }
+  }
   const error = failureText(res)
   if (res?.retryAfter == null) return { ok: false, transient: false, error }
   const retryAfterMs = serverRetryMs(res.retryAfter)
@@ -85,11 +102,16 @@ export function makeSoundoffHandler<R extends SoundoffResult>(submit: SubmitSoun
     const fd = new FormData()
     for (const [k, v] of item.payload as Array<[string, string]>) fd.set(k, v)
     fd.set('client_submission_id', item.clientSubmissionId)
-    fd.set(SAVED_MS_AGO_FIELD, String(Math.max(0, Date.now() - item.savedAt))) // a Start / Day-Off from an earlier day is refused by the action (#761)
     injectPhotoUrls(fd, item, uploadedUrls)
+    // The action ignores `prev` on replay; a blank initial state is fine. The save time is read afresh for every send, so the action
+    // can stop a Start / Day-Off from an earlier day (#761).
+    const send = () => {
+      fd.set(SAVED_MS_AGO_FIELD, String(Date.now() - item.savedAt))
+      fd.set(SAVED_AT_FIELD, String(item.savedAt))
+      return submit({} as R, fd)
+    }
     try {
-      // The action ignores `prev` on replay; a blank initial state is fine.
-      const res = await submit({} as R, fd)
+      const res = await send()
       if (res && res.ok) return { ok: true }                 // guard-soundoff client-success
       if (res && res.duplicate) return { ok: true, note: alreadyFiledNote(res.duplicate) } // already filed
       if (res && res.open_session) {
@@ -117,26 +139,26 @@ export function makeSoundoffHandler<R extends SoundoffResult>(submit: SubmitSoun
       if (res && res.quick_restart) {
         if (ctx && !ctx.isCurrent()) return INTERRUPTED
         fd.set('confirm_quick_restart', '1')
-        const retry = await submit({} as R, fd)
+        const retry = await send()
         if (retry && retry.ok) return { ok: true }
         if (retry && retry.duplicate) return { ok: true, note: alreadyFiledNote(retry.duplicate) }
         if (retry && retry.open_session) {
           return { ok: false, transient: false, error: 'This duty session is no longer open — please re-file.' }
         }
-        return failureResult(retry)
+        return failureResult(retry, item)
       }
       if (res && res.micro_shift) {
         if (ctx && !ctx.isCurrent()) return INTERRUPTED
         fd.set('confirm_micro_shift', '1')
-        const retry = await submit({} as R, fd)
+        const retry = await send()
         if (retry && retry.ok) return { ok: true }
         if (retry && retry.duplicate) return { ok: true, note: alreadyFiledNote(retry.duplicate) }
         if (retry && retry.open_session) {
           return { ok: false, transient: false, error: 'This duty session is no longer open — please re-file.' }
         }
-        return failureResult(retry)
+        return failureResult(retry, item)
       }
-      return failureResult(res)
+      return failureResult(res, item)
     } catch (e) {
       if (isSignedOutRejection(e)) return { ok: false, transient: true, error: SIGNED_OUT_REPLAY_ERROR } // no user, nothing saved (#2034)
       const gated = accountGateResult(e)                     // refused because of the account, nothing saved (#716)

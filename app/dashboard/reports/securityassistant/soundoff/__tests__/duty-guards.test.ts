@@ -1,7 +1,7 @@
 // The sound-off duty guards added after JO Ruperto's split duty (2026-10-07):
 // a Start filed minutes after an End asks first, and an edit records what it
 // actually changed.
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { fakeSupabase } from '@/lib/soundoff/__tests__/fake-supabase'
 import { fakeWith, so, uid } from '@/__tests__/lib/sa-payroll/corrections/fake-admin'
 
@@ -92,6 +92,40 @@ describe('submitSASoundoff — Start minutes after an End', () => {
     await expect(submitSASoundoff({}, startForm())).rejects.toMatchObject({
       digest: expect.stringContaining('flash=sa_soundoff_submitted'),
     })
+  })
+})
+
+// #761: queued sound-offs that arrive late.
+describe('submitSASoundoff — queued, sent later', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  // Catches: midnight passing between the lateness check and the insert (whose time is the database's), so yesterday's Start is filed on the new day.
+  it('stops a Start when midnight passes between the first check and the insert', async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-09-30T23:59:59+08:00'), toFake: ['Date'] })
+    const nothing = () => { vi.setSystemTime(new Date('2026-10-01T00:00:02+08:00')); return { data: null } }
+    fake = fakeSupabase({ tables: { sa_soundoffs: { select: nothing, insert: { error: null } } } })
+    const fd = startForm()
+    fd.set('saved_ms_ago', String(4 * 3_600_000))
+    expect(await submitSASoundoff({}, fd)).toMatchObject({ late: true, error: expect.stringMatching(/Sep 30, 2026.*was not recorded/) })
+    expect(fake.calls.some((c) => c.op === 'insert')).toBe(false)
+  })
+
+  // Catches: the End queued behind a stopped Start being told its duty is "already ended" by an older duty's End, or to file a Start now.
+  it('keeps already_ended for a queued End only when the closing End was filed after it was saved', async () => {
+    const endForm = (savedMinutesAgo: number | null) => {
+      const fd = new FormData()
+      fd.set('entry_type', 'end')
+      if (savedMinutesAgo !== null) fd.set('saved_ms_ago', String(savedMinutesAgo * 60_000))
+      return fd
+    }
+    setupClosedDuty(120) // that End is older than this one: it closed an earlier duty
+    const older = await submitSASoundoff({}, endForm(60))
+    expect(older.already_ended).toBeUndefined()
+    expect(older.error).toMatch(/tell head office.*Do not file a new Start/)
+    setupClosedDuty(30)
+    expect((await submitSASoundoff({}, endForm(60))).already_ended).toMatchObject({ id: 'e1' })
+    setupClosedDuty(120)
+    expect((await submitSASoundoff({}, endForm(null))).already_ended).toMatchObject({ id: 'e1' })
   })
 })
 

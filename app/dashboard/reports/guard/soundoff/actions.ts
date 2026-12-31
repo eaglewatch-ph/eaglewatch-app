@@ -20,7 +20,7 @@ import { isDuplicateClientSubmission } from '@/lib/supabase/idempotency'
 import { withDeadlockRetry } from '@/lib/dar/db-error'
 import { userFacingDbError } from '@/lib/supabase/user-facing-error'
 import { ONE_DAY_OFF_MESSAGE, isOneDayOffViolation } from '@/lib/soundoff/day-off-rule'
-import { lateSendRefusal } from '@/lib/soundoff/late-send'
+import { lateSendRefusal, queuedEndNoStartMessage, queuedSave } from '@/lib/soundoff/late-send'
 import { addDaysPHT, phtDateOf, phtDayBoundsUtc, isNoonPhtAnchor, formatPhtTimeIso } from '@/lib/datetime/pht'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
@@ -96,6 +96,8 @@ type SubmitResult = {
   // throwing.
   ok?: true
   error?: string
+  // Marks the "saved on an earlier day" refusal (#761): the offline replay handler checks again before believing it.
+  late?: true
   duplicate?: { id: string; type: string; shift: string | null; submitted_at: string }
   open_session?: {
     id: string
@@ -465,6 +467,8 @@ async function dayAlreadyEndedResult(guardId: string, today: string): Promise<Su
 }
 
 async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult> {
+  // When a queued submit was saved, estimated once from the clock as the request arrived (null = filed online).
+  const savedOffline = queuedSave(formData, Date.now())
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) throwSignedOut() // never redirect: Next would navigate away and unmount the form (#2034)
@@ -475,7 +479,10 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
   // drain completes normally. Checked BEFORE rate-limit and dedup so a replay
   // is always a no-op, even if the guard has since hit the rate limit.
   const clientSubmissionId = (formData.get('client_submission_id') as string) || null
-  const tooLate = lateSendRefusal(formData, formData.get('type') as string | null, 'guard', Date.now())
+  const tooLate = lateSendRefusal(savedOffline, formData.get('type') as string | null, 'guard', Date.now())
+  // A late one must not be called "not recorded" while it may have landed: stay queued until the lookup answers.
+  let lookupFailed = false
+  const lateResult = (error: string): SubmitResult => (lookupFailed ? { ...ROLE_CHECK_RETRY } : { error, late: true })
   if (clientSubmissionId) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { data: existing, error: existingErr } = await (supabase as any)
@@ -484,10 +491,9 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
       .eq('client_submission_id', clientSubmissionId)
       .maybeSingle()
     if (existing) return { ok: true }
-    // A late one must not be called "not recorded" while it may have landed: stay queued until the lookup answers.
-    if (tooLate && existingErr) return { ...ROLE_CHECK_RETRY }
+    lookupFailed = !!existingErr
   }
-  if (tooLate) return { error: tooLate }
+  if (tooLate) return lateResult(tooLate)
 
   // Rate limit: 75/hr per guard. Gate before photo upload (downstream) so
   // rejected submits don't waste storage.
@@ -563,6 +569,8 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
   // an End's work_date anchors to the Start it closes, exactly as the SQL
   // soundoff_work_date() does for the DTR cell (defect D4).
   let openStart: OpenStart | null = null
+  // A queued End with no open Start is most often the one whose Start was stopped above (#761): never tell it to file a Start now.
+  const noOpenStart = savedOffline ? queuedEndNoStartMessage('guard') : NO_OPEN_START_MESSAGE
   // The Start the guard's End form was rendered against (a hidden field of the form, kept in the offline queue payload, so a replay carries the ORIGINAL id): an End is never saved onto another Start.
   // Absent (an older cached form) = judged against the open Start read here, as before.
   const expectedStartId = type === 'end' ? ((formData.get('expected_start_id') as string | null) ?? '').trim().toLowerCase() || null : null
@@ -575,7 +583,7 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
     openStart = firstRead
     if (type === 'start' && openStart) return await openSessionResult(supabase, openStart)
     if (type === 'end' && !openStart) {
-      return { error: NO_OPEN_START_MESSAGE }
+      return { error: noOpenStart }
     }
     // The open Start is not the one the form was rendered against (staff trashed it, another took its place): re-file, never retried onto the replacement.
     if (type === 'end' && openStart && expectedStartId && openStart.id.toLowerCase() !== expectedStartId) return { error: OPEN_START_CHANGED_MESSAGE }
@@ -775,7 +783,7 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
       if (type === 'start' && open) return await openSessionResult(supabase, open)
       if (type === 'end') {
         // The Start this End closes was trashed (or another one took its place) while the first try waited: filing it now would close nothing, or the wrong shift.
-        if (!open) return { error: NO_OPEN_START_MESSAGE }
+        if (!open) return { error: noOpenStart }
         if (openStart && open.id !== openStart.id) return { error: OPEN_START_CHANGED_MESSAGE }
       }
     }
@@ -798,8 +806,10 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
     // The filing time is stamped HERE, not by the database clock in a later transaction: the Manila date every check above judged is then the date it is filed on,
     // even when midnight passes between the last read and the insert (a stamp on a new date is the busy answer, nothing written).
     const filedAt = new Date().toISOString()
-    if (phtDateOf(filedAt) !== today) {
-      retryRefusal = { error: SOUNDOFF_BUSY_RETRY, retryAfter: 30 }
+    // Midnight can pass after the check at the top, so a queued Start / Day-Off is judged again against the time it is filed (#761).
+    const lateNow = lateSendRefusal(savedOffline, type, 'guard', Date.parse(filedAt))
+    if (lateNow || phtDateOf(filedAt) !== today) {
+      retryRefusal = lateNow ? lateResult(lateNow) : { error: SOUNDOFF_BUSY_RETRY, retryAfter: 30 }
       return { data: null, error: { code: 'EW_RETRY_REFUSED', message: null } }
     }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -853,7 +863,7 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
       return { error: SOUNDOFF_BUSY_RETRY, retryAfter: 30 }
     }
     // The database's open-Start judgment of an End under the guard lock (#3241): the Start was trashed after the checks above (nothing to close), or another Start is open now (the End was judged against the old one). Fixed copy, never the raw trigger text.
-    if (isNoOpenStartViolation(insertErr)) return { error: NO_OPEN_START_MESSAGE }
+    if (isNoOpenStartViolation(insertErr)) return { error: noOpenStart }
     if (isOpenStartChangedViolation(insertErr)) return { error: OPEN_START_CHANGED_MESSAGE }
     // An End stamped at or before the open Start: nothing was written, and the retry takes a fresh server stamp (a queued Start + End pair replays seconds apart).
     if (isEndReportMissingViolation(insertErr)) return { error: REPORT_REASON_MISSING_MESSAGE }

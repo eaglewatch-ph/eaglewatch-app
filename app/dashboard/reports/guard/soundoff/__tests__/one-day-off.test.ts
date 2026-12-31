@@ -728,7 +728,8 @@ describe('submitGuardSoundoff — sent on a later day than it was saved', () => 
   })
 
   it('never stops an End: it goes to the day of its Start', async () => {
-    useSubmit(null, null, true)
+    const OPEN = { id: 'st-1', submitted_at: '2026-09-30T13:00:00Z', shift: 'DS', detachment_id: null }
+    fake = fakeSupabase({ tables: submitTables(null, null), rpc: { my_open_start: openStartSeq([OPEN]) } })
     const res = await submitGuardSoundoff({}, late('end', 12))
     expect(res.error ?? '').not.toMatch(/ask your SA/i)
   })
@@ -743,5 +744,50 @@ describe('submitGuardSoundoff — sent on a later day than it was saved', () => 
     const res = await submitGuardSoundoff({}, late('start', 12))
     expect(res.retryAfter).toBeGreaterThan(0)
     expect(inserted()).toBe(false)
+  })
+
+  // Catches: midnight passing between the lateness check and the insert, so yesterday's entry is filed on the new day.
+  it('stops a Day-Off when midnight passes between the first check and the insert', async () => {
+    vi.setSystemTime(new Date('2026-09-30T23:59:59+08:00'))
+    const tables = submitTables(null, null)
+    tables.detachments.select = () => { vi.setSystemTime(new Date('2026-10-01T00:00:02+08:00')); return { data: { status: 'active' } } }
+    fake = fakeSupabase({ tables })
+    const res = await submitGuardSoundoff({}, late('day_off', 4))
+    expect(res).toMatchObject({ late: true, error: expect.stringMatching(/Sep 30, 2026.*was not recorded/) })
+    expect(inserted()).toBe(false)
+  })
+
+  // Catches: time spent in transit pushing the estimated save time past midnight (saved 23:59:58, sent 00:00:01, received 00:00:05).
+  it('takes the phone\'s save time when it agrees with the age, and ignores a phone clock that is wrong', async () => {
+    vi.setSystemTime(new Date('2026-10-01T00:00:05+08:00'))
+    const sent = (savedAt: string) => {
+      const fd = late('day_off', 0)
+      fd.set('saved_ms_ago', '3000')
+      fd.set('saved_at', String(Date.parse(savedAt)))
+      return fd
+    }
+    useSubmit(null, null, true)
+    expect((await submitGuardSoundoff({}, sent('2026-09-30T23:59:58+08:00'))).error).toMatch(/saved on Sep 30, 2026/)
+    useSubmit(null, null, true)
+    expect(await submitGuardSoundoff({}, sent('2026-09-30T23:50:02+08:00'))).toEqual({ ok: true }) // 10 minutes wrong
+  })
+
+  // Catches: a phone clock corrected backwards turning an entry from an earlier day into a fresh filing.
+  it('stops a Start whose save day cannot be told because the phone\'s clock moved back', async () => {
+    useSubmit(null, null, true)
+    const res = await submitGuardSoundoff({}, late('start', -2))
+    expect(res.error).toMatch(/clock changed.*file it again now.*ask your SA/i)
+    expect(inserted()).toBe(false)
+  })
+
+  // Catches: the End queued behind a stopped Start telling the guard to file a Start now, which records the duty on the wrong day.
+  it('tells a queued End with no open Start not to file a new Start; an online End keeps its answer', async () => {
+    useSubmit(null, null, true)
+    const queued = await submitGuardSoundoff({}, late('end', 1))
+    expect(queued.error).toMatch(/ask your SA to file the Start and End.*Do not file a new Start/)
+    useSubmit(null, null, true)
+    const online = late('end', 1)
+    online.delete('saved_ms_ago')
+    expect((await submitGuardSoundoff({}, online)).error).toMatch(/File a Start of Duty first/)
   })
 })

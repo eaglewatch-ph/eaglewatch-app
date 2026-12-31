@@ -15,7 +15,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { PhtDate } from '@/components/datetime/PhtDate'
 import { resubmitAdvance, submitAdvance } from '@/lib/seven-day/actions'
-import { REASON_PRESETS, REASON_PRESET_LABELS, REASON_TEXT_MAX, needsTypedReason, reasonTextLength, reasonTextToStore, reasonWords } from '@/lib/seven-day/presets'
+import { REASON_PRESETS, REASON_PRESET_LABELS, REASON_TEXT_MAX, asksForReliever, needsTypedReason, reasonTextLength, reasonTextToStore, reasonWords } from '@/lib/seven-day/presets'
 import type { SevenDayAdvance, SevenDayDay, SevenDaySubmission } from '@/lib/seven-day/types'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
@@ -63,17 +63,21 @@ export function SubmitDialog({ target, sending, onFile, onClose, onDone }: {
   const [initial] = useState(() => initialDraft(target))
   const [preset, setPreset] = useState<ReasonDraft['preset']>(initial.preset)
   const [text, setText] = useState(initial.text)
+  const [asked, setAsked] = useState(initial.asked)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const only = target.kind === 'cases' && target.items.length === 1 ? target.items[0] : null
   const unticked = target.kind === 'cases' ? target.unticked ?? [] : []
   const [dropped, setDropped] = useState<ReadonlySet<string>>(() => new Set(unticked))
 
-  // A reason that needs words was just picked: on a phone the box and Send are below the fold. Focus stays put, so no keyboard pops up.
+  // A reason that needs words, or the reliever question, was just picked: on a phone it and Send are below the fold. Focus stays put, so no keyboard pops up.
   const picked = useRef(false)
   const wordsBox = useRef<HTMLDivElement>(null)
+  const askedBox = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (picked.current && preset && needsTypedReason(preset)) wordsBox.current?.scrollIntoView?.({ block: 'start' })
+    if (!picked.current || !preset) return
+    const box = asksForReliever(preset) ? askedBox : needsTypedReason(preset) ? wordsBox : null
+    box?.current?.scrollIntoView?.({ block: 'start' })
   }, [preset])
 
   const notes = only ? returnNotes(only.days.filter((d) => !dropped.has(d.id))).map((n) => n.note) :target.kind === 'resubmit' && target.request.current_decision?.note ? [target.request.current_decision.note] : []
@@ -86,10 +90,13 @@ export function SubmitDialog({ target, sending, onFile, onClose, onDone }: {
   // Several reasons among the listed days: each box then names the one a tick would replace.
   const mixed = change && only.days.some((d) => !sameReason(d.current_submission, only.days[0].current_submission))
   const stored = preset ? reasonTextToStore(preset, text) : null
+  // The pick is kept while another reason is selected, and sent only with the reason that asks.
+  const asks = asksForReliever(preset)
+  const answer = asks ? asked : null
   // A change leaves out a day that already says this: filing it again would put the sender's name on it and tell the approvers twice.
-  const stands = (d: SevenDayDay) => change && !!preset && stored !== null && sameReason(d.current_submission, { reason_preset: preset, reason_text: stored })
+  const stands = (d: SevenDayDay) => change && !!preset && stored !== null && sameReason(d.current_submission, { reason_preset: preset, reason_text: stored, reliever_asked: answer })
   const daysToSend = (c: ToDoCase) => c.days.filter((d) => !dropped.has(d.id) && !stands(d))
-  const valid = stored !== null && !(only && daysToSend(only).length === 0)
+  const valid = stored !== null && !(asks && asked === null) && !(only && daysToSend(only).length === 0)
   // A send of reasons under way locks this form's Send only when it sends reasons too.
   const off = busy || (target.kind === 'cases' && sending)
 
@@ -102,7 +109,7 @@ export function SubmitDialog({ target, sending, onFile, onClose, onDone }: {
     setBusy(true); setError(null)
     if (target.kind === 'cases') {
       // The hook reads the answer and handles a failed call; the form only stays open or closes.
-      const r = await onFile(target.items.map((c) => ({ case: c, days: daysToSend(c), preset, text })))
+      const r = await onFile(target.items.map((c) => ({ case: c, days: daysToSend(c), preset, text, asked: answer })))
       if (r && 'ok' in r) return onClose()
       setBusy(false)
       if (r) setError(r.error)
@@ -110,11 +117,11 @@ export function SubmitDialog({ target, sending, onFile, onClose, onDone }: {
     }
     try {
       if (target.kind === 'advance') {
-        const r = await submitAdvance(target.guardId, target.latestWorkDate, preset, text)
+        const r = await submitAdvance(target.guardId, target.latestWorkDate, preset, text, answer)
         if ('error' in r) return fail(r.error)
         onDone({ kind: 'advance', row: r.data, guardId: target.guardId })
       } else {
-        const r = await resubmitAdvance(target.request.id, target.request.version, preset, text)
+        const r = await resubmitAdvance(target.request.id, target.request.version, preset, text, answer)
         if ('error' in r) return fail(r.error)
         onDone({ kind: 'advance', row: r.data, guardId: target.request.guard_id })
       }
@@ -174,7 +181,7 @@ export function SubmitDialog({ target, sending, onFile, onClose, onDone }: {
                 />
                 <span className="min-w-0 break-words">
                   <CaseDays days={[d]} />{severalSites && <>, {d.detachment_name ?? '—'}</>}
-                  {mixed && d.current_submission && <>: {reasonWords(d.current_submission.reason_preset, d.current_submission.reason_text)}</>}
+                  {mixed && d.current_submission && <>: {reasonWords(d.current_submission)}</>}
                 </span>
               </Label>
             ))}
@@ -192,6 +199,22 @@ export function SubmitDialog({ target, sending, onFile, onClose, onDone }: {
             ))}
           </RadioGroup>
         </fieldset>
+
+        {asks && (
+          <div ref={askedBox}>
+            <fieldset className="grid gap-2" disabled={off}>
+              <legend className="mb-1 text-sm font-medium">Did you ask for a reliever? (required)</legend>
+              <RadioGroup value={asked === null ? '' : asked ? 'yes' : 'no'} onValueChange={(v) => setAsked(v === 'yes')} aria-label="Asked for a reliever">
+                {(['yes', 'no'] as const).map((v) => (
+                  <Label key={v} htmlFor={`seven-day-asked-${v}`} className={`${TAP_MD} cursor-pointer gap-3 font-normal`}>
+                    <RadioGroupItem value={v} id={`seven-day-asked-${v}`} />
+                    {v === 'yes' ? 'Yes' : 'No'}
+                  </Label>
+                ))}
+              </RadioGroup>
+            </fieldset>
+          </div>
+        )}
 
         <div ref={wordsBox} className="grid gap-1.5">
           <Label htmlFor="seven-day-reason" className="text-sm">{required ? 'What happened? (required, at least 10 letters)' : 'Details (optional)'}</Label>

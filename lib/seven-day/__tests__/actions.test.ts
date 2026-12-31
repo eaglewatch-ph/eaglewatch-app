@@ -27,7 +27,7 @@ vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }))
 vi.mock('../load', () => ({ loadSevenDayById: mocks.loadById }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: mocks.createClient }))
 
-import { approveSevenDayCases, decideAdvance, decideSevenDay, returnSevenDayCases, submitAdvance, submitSevenDayCases } from '../actions'
+import { approveSevenDayCases, decideAdvance, decideSevenDay, resubmitAdvance, returnSevenDayCases, submitAdvance, submitSevenDayCases } from '../actions'
 
 const DAY = '11111111-1111-4111-8111-111111111111'
 const GUARD = '22222222-2222-4222-8222-222222222222'
@@ -340,6 +340,32 @@ describe('bulk filing', () => {
     for (const a of list) mocks.rpc.mockResolvedValueOnce(a)
   }
   beforeEach(() => mocks.roles.mockResolvedValue(['sa']))
+
+  // Sent with another reason, or as null, the database refuses the call or an old database has no such function; a junk value would be stored or thrown.
+  it('sends the reliever answer only when there is one for "no reliever", and refuses a value that is not one', async () => {
+    answers(saved(A), saved(B), saved(C))
+    await submitSevenDayCases([{ ...one(A), asked: false }, { ...one(B), asked: null }, { ...one(C, 'other'), asked: true }])
+    expect(mocks.rpc.mock.calls.map(([, args]) => args.p_reliever_asked)).toEqual([false, undefined, undefined])
+    expect(mocks.rpc.mock.calls.map(([, args]) => 'p_reliever_asked' in args)).toEqual([true, false, false])
+
+    for (const [send, preset, asked] of [[submitAdvance, 'no_reliever', true], [submitAdvance, 'emergency', true]] as const) {
+      answers({ data: null, error: { code: 'P0409' } })
+      await send(A, '2027-03-05', preset, REASON, asked)
+      expect('p_reliever_asked' in mocks.rpc.mock.calls[0][1]).toBe(preset === 'no_reliever')
+    }
+    answers({ data: null, error: { code: 'P0409' } })
+    await resubmitAdvance(A, 1, 'no_reliever', REASON, false)
+    expect(mocks.rpc).toHaveBeenCalledWith('seven_day_advance_resubmit', expect.objectContaining({ p_reliever_asked: false }))
+
+    answers()
+    const bad = 'yes' as unknown as boolean
+    for (const result of [
+      await submitSevenDayCases([{ ...one(A), asked: bad }]),
+      await submitAdvance(A, '2027-03-05', 'no_reliever', REASON, bad),
+      await resubmitAdvance(A, 1, 'no_reliever', REASON, bad),
+    ]) expect(result).toHaveProperty('error')
+    expect(mocks.rpc).not.toHaveBeenCalled()
+  })
 
   // Answers out of order would name the wrong guard as not sent.
   it('keeps each case answer in the order sent and goes on past a refusal', async () => {

@@ -41,7 +41,7 @@ const listOf = (groups: SevenDayGroup[], truncated = false) => ({
   totalGroups: groups.length, truncated, advance: [], advanceForApproval: 0,
 })
 const alpha = () => group('Alpha', [day('a')])
-const noReason: OverviewDuty = { id: 'p1', client: 'mcdonalds', guardId: 'Delta', guardName: 'Delta, Test', guardFullName: 'Test Delta', guardCode: 'G-Delta', workDate: '2026-10-07', streakStart: '2026-10-01', status: 'pending_sa', submissionId: null, reason: null, siteId: 'det1', siteName: 'Store One', siteOpen: true }
+const noReason: OverviewDuty = { id: 'p1', client: 'mcdonalds', guardId: 'Delta', guardName: 'Delta, Test', guardFullName: 'Test Delta', guardCode: 'G-Delta', workDate: '2026-10-07', streakStart: '2026-10-01', status: 'pending_sa', submissionId: null, reason: null, relieverAsked: null, siteId: 'det1', siteName: 'Store One', siteOpen: true }
 const bravo = () => group('Bravo', [day('b', { client_kind: 'planet-sports' })], { client_kind: 'planet-sports' })
 /** One streak over two stores: det1 is Ana's, det2 is Ben's. */
 const twoSites = () => group('Charlie', [day('c1'), day('c2', { work_date: '2026-10-08', day_number: 8, detachment_id: 'det2', detachment_name: 'Store Two' })])

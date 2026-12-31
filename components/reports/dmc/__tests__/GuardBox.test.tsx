@@ -83,7 +83,7 @@ describe('GuardBox Create', () => {
 describe('GuardBox File for a guard', () => {
   // FAILS IF the form ignores the board's shift, so a Start filed from a night cell is saved as a day one.
   it('starts the form on the shift the board passed', async () => {
-    box({ target: { ...props.target, startSoundoff: null }, formShift: 'NS', dutySide: 'start' })
+    box({ target: { ...props.target, startSoundoff: null } as GuardBoxProps['target'], formShift: 'NS', dutySide: 'start' })
     fireEvent.click(screen.getByRole('button', { name: /Create Start of Duty/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Create Start of Duty' }))
     await waitFor(() => expect(createGuardSoundoffAsSA).toHaveBeenCalled())

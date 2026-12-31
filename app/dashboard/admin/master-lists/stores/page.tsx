@@ -179,6 +179,7 @@ export default async function McDonaldsPage({ searchParams }: {
       // CLIENTS section, not master-lists: offer the button only to someone it will let in.
       action={canEditSection(access, 'clients') && mcdoId ? (
         <Button asChild className={TAP_MD}>
+          {/* tap-ok: <Button asChild> merges TAP_MD onto this <a> via Radix Slot */}
           <Link href={`/dashboard/admin/clients/detachments/new?client_id=${mcdoId}`}>
             <Plus aria-hidden="true" />
             Add branch

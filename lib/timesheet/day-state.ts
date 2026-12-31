@@ -110,12 +110,12 @@ function valueOf(state: DayState): DayValue | null {
   }
 }
 
-/** Mark, why, hours and shift of a reading. */
-const readingKey = (s: DayState): string =>
+/** Mark, why, hours and shift of a reading. A half reading carries no hours of its own: the record's count. */
+const readingKey = (s: DayState, rec: Rec | null): string =>
   JSON.stringify([
     s.mark,
     'why' in s ? s.why : 'side' in s ? s.side : null,
-    'hours' in s ? s.hours : 'typed' in s ? s.typed : null,
+    'hours' in s ? s.hours : 'typed' in s ? s.typed : s.mark === 'half' && rec ? recordHours(rec) : null,
     'shift' in s ? s.shift : null,
   ])
 
@@ -131,7 +131,7 @@ function lookAgain(i: DayInput, saved: SavedDay): DayState | null {
     const clockThen = clockHours(saved.seen_record)
     const clockNow = clockHours(i.record)
     const shortened = clockThen !== null && clockNow !== null && clockThen - clockNow > ROUND_HOURS
-    if (readingKey(now) === readingKey(then) && !shortened) return null
+    if (readingKey(now, i.record) === readingKey(then, saved.seen_record) && !shortened) return null
     const clean = now.mark === 'count' || now.mark === 'off' || now.mark === 'elsewhere'
     if (clean && sameValue(valueOf(now), savedValue(saved))) return null
   }

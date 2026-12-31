@@ -16,7 +16,7 @@ import { formatShortDatePHT } from '@/lib/datetime/pht'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { KNOWN_BY_LABELS, REASON_LABELS } from '@/lib/timesheet/config'
 import type { How } from '@/lib/timesheet/types'
-import type { DayDetail, DayHistory, DayReply, RecordTime, StoreView, ViewDay } from '@/lib/timesheet/view'
+import type { DayDetail, DayHistory, DayReply, RecordTime, StoreView } from '@/lib/timesheet/view'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { TAP_ALWAYS } from '@/lib/ui/tap-target'
 import { dayLook, valueWords } from './DayCell'
@@ -163,13 +163,9 @@ export default function DayPanel({ view, storeName, guardId, date, anchor, phone
     setAttempt((n) => n + 1)
   }, [])
 
-  const line = view.lines.find((l) => l.guardId === guardId)
-  const day: ViewDay | undefined = line?.days[view.dates.indexOf(date)]
+  const day = reply?.day
   const name = view.names[guardId] ?? 'Name not on file'
   const ids = reply?.soundoffIds
-  const requests = view.level === 'cover'
-    ? []
-    : view.requests.filter((q) => q.guardId === guardId && (q.date === null || q.date === date))
 
   const returnFocus = (e: Event) => {
     e.preventDefault()
@@ -191,8 +187,8 @@ export default function DayPanel({ view, storeName, guardId, date, anchor, phone
               {day.elsewhereChanged ? ' The hours at another store changed.' : ''}
             </p>
           )}
-          {line?.unclear && <p>The app is not sure this guard is here.</p>}
-          {requests.map((q) => <p key={q.id}>{requestWords(q)}</p>)}
+          {reply.unclear && <p>The app is not sure this guard is here.</p>}
+          {reply.requests.map((q) => <p key={q.id}>{requestWords(q)}</p>)}
           <Facts detail={reply.detail} />
           {ids && (ids.start || ids.end || ids.dayOff) ? (
             <Button type="button" variant="outline" className={TAP_ALWAYS} onClick={() => setCard(true)}>

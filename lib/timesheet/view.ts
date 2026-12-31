@@ -180,8 +180,19 @@ export type DayHistory = {
   note: string | null
 }
 
-/** What opening a day answers. `soundoffIds`: the sound-offs filed at this store; the card loads them itself. */
-export type DayReply = { soundoffIds: DmcCellSoundoffIds; detail: DayDetail; history: DayHistory[] }
+/**
+ * What opening a day answers. `soundoffIds`: the sound-offs filed at this store; the card loads them itself. `day`, `requests` and
+ * `unclear` are of the same read as the detail: the store on screen may be older.
+ */
+export type DayReply = {
+  soundoffIds: DmcCellSoundoffIds
+  detail: DayDetail
+  history: DayHistory[]
+  day: ViewDay
+  /** The open requests of this guard and date; none for a covering SA. */
+  requests: ViewRequest[]
+  unclear: boolean
+}
 
 const timeOf = (at: string | null): RecordTime => (!at ? null : isNoonPhtAnchor(at) ? 'not_recorded' : at)
 

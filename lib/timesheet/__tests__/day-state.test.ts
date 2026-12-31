@@ -12,6 +12,8 @@ const rec = (over: Partial<Rec> = {}): Rec => ({
   time_in: at('07:00:00'), time_out: at('19:00:00'), source: 'soundoff', edited: false, ...over,
 })
 const hours = (n: number) => rec({ hours_rendered: n, hours_worked: n, time_in: null, time_out: null })
+/** Only an End: the app writes hours with no Start. */
+const endOnly = (n: number) => rec({ hours_rendered: n, hours_worked: n, time_in: null })
 
 const other = (over: Partial<Elsewhere> = {}): Elsewhere => ({
   guard_id: 'g1', work_date: '2026-12-01', kind: 'worked', from: 'record', hours: 12, detachment_id: 'b', client_has_page: true, ...over,
@@ -84,6 +86,10 @@ describe('one saved day', () => {
     ['a record at another store go unnoticed over hours filled by hand',
       { elsewhere: [other()], saved: saved({ how: 'filled', seen_record: null, moved: true, elsewhere_changed: true }) },
       lookAgain(twelve, value('other_store'), true)],
+    ['changed hours on a record with no Start go unnoticed',
+      { record: endOnly(8), saved: saved({ how: 'kept', seen_record: endOnly(12), moved: true }) }, lookAgain(twelve, null)],
+    ['a record with no Start and the same hours raise Look again',
+      { record: endOnly(12), saved: saved({ how: 'kept', seen_record: endOnly(12), moved: true }) }, count(12, 'checked')],
     ['a deleted record go unnoticed', { saved: saved({ moved: true }) }, lookAgain(twelve, null)],
     ['a clock corrected to 9 hours go unnoticed', { record: rec({ time_out: at('16:00:00') }), saved: saved({ moved: true }) },
       lookAgain(twelve, twelve)],

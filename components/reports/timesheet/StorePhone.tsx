@@ -8,7 +8,7 @@ import { TAP_ALWAYS } from '@/lib/ui/tap-target'
 import { DayRow } from './DayCell'
 import { shiftFigure } from './shift-figure'
 import type { OpenCell } from './StoreGrid'
-import { SHIFT_WORDS } from './ToSettle'
+import { SHIFT_WORDS, shiftWaitWords } from './ToSettle'
 
 const NEEDS = new Set<ViewDay['mark']>(['missing', 'half', 'round', 'decide', 'waiting', 'look_again'])
 const needs = (day: ViewDay) => NEEDS.has(day.mark) || (day.mark === 'count' && !!day.uncounted)
@@ -54,7 +54,7 @@ function Guard({ line, view, onOpen }: { line: ViewLine; view: StoreView; onOpen
 function Shifts({ view }: { view: FullView }) {
   const rows = view.shifts
     .map((s) => ({ s, figure: shiftFigure(view, s) }))
-    .filter(({ figure }) => figure.flag || figure.waits)
+    .filter(({ figure }) => figure.flag || figure.waits.length)
   if (!rows.length) return null
   return (
     <section className="space-y-1">
@@ -64,7 +64,7 @@ function Shifts({ view }: { view: FullView }) {
           <li key={`${s.date}|${s.shift}`} className="flex flex-wrap gap-x-2 py-2">
             <PhtDate ymd={s.date} />
             <span>{SHIFT_WORDS[s.shift]}:</span>
-            <span className="font-semibold">{[figure.flag, figure.waits ? 'sent to the head SA, waiting' : null].filter(Boolean).join(', ')}</span>
+            <span className="font-semibold">{[figure.flag, shiftWaitWords(figure.waits)].filter(Boolean).join(', ')}</span>
           </li>
         ))}
       </ul>
@@ -75,9 +75,11 @@ function Shifts({ view }: { view: FullView }) {
 export default function StorePhone({ view, onOpen }: { view: StoreView; onOpen: OpenCell }) {
   return (
     <div className="space-y-3 text-sm">
-      <ul className="divide-y border-t">
-        {view.lines.map((line) => <Guard key={line.guardId} line={line} view={view} onOpen={onOpen} />)}
-      </ul>
+      {view.lines.length > 0 && (
+        <ul className="divide-y border-t">
+          {view.lines.map((line) => <Guard key={line.guardId} line={line} view={view} onOpen={onOpen} />)}
+        </ul>
+      )}
       {view.level !== 'cover' && <Shifts view={view} />}
     </div>
   )

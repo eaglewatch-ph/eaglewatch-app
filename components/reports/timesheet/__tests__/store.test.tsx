@@ -35,10 +35,10 @@ const record: Rec = {
 }
 
 /** One guard on the list for Dec 1 and 2: 12 hours on the 1st, nothing on the 2nd. */
-function view() {
+function view(facts: Partial<StoreRead['facts']> = {}, over: Partial<StoreRead> = {}) {
   const read: StoreRead = {
     detachment_id: 's1', level: 'sa', can_write: true, stamp: 'stamp-0001', names: { g1: 'Alpha Guard' }, own_guard_ids: [],
-    usual_shift: { g1: 'DS' }, offers: [], answers: {},
+    usual_shift: { g1: 'DS' }, offers: [], answers: {}, ...over,
     facts: {
       detachment_id: 's1', half_start: D, half_end: '2026-12-15',
       store: {
@@ -46,7 +46,7 @@ function view() {
         duty_ns_start: null, duty_ns_end: null, shift_cutoff_time: '07:00', client_id: 'c1', dar_owns_hours_from: null,
       },
       idofs: [ORDER], served: [D, '2026-12-02'], roster: [{ guard_id: 'g1', from_date: D, to_date: '2026-12-02', via: 'assigned' }],
-      records: [record], elsewhere: [], relief: [], days: [], empty_posts: [], requests: [], period: null, silent: [],
+      records: [record], elsewhere: [], relief: [], days: [], empty_posts: [], requests: [], period: null, silent: [], ...facts,
     },
   }
   return toView(read, storeState(read, '2026-12-20T00:00:00+08:00'))
@@ -79,6 +79,29 @@ describe('an opened store', () => {
     expect(screen.queryByText('?')).not.toBeInTheDocument()
     expect(screen.queryByRole('grid')).not.toBeInTheDocument()
   })
+
+  it('still shows the shifts and what is open when no guard is on the store', async () => {
+    actions.openStore.mockResolvedValue({ ok: true, data: view({ roster: [], records: [] }) })
+    open()
+    expect(await screen.findByRole('heading', { name: /To settle/ })).toBeInTheDocument()
+    expect(screen.getByText('No guard on this store in this half month.')).toBeInTheDocument()
+    expect(screen.getByRole('row', { name: /Day hours/ })).toHaveTextContent('12 short')
+    expect(screen.getByRole('grid')).toHaveAttribute('tabindex', '0')
+  })
+
+  it('says head office answers hours above the order, not the head SA', async () => {
+    const asked = {
+      id: 'q1', detachment_id: 's1', half_start: D, kind: 'over_order' as const, guard_id: null, work_date: D, shift: 'DS' as const,
+      other_detachment_id: null, status: 'open' as const, with_days: false, reason: null, note: null, asked_by: 'u1',
+      asked_at: `${D}T20:00:00+08:00`, answer: null, answered_by: null, answered_at: null, guards: null, hours: null,
+    }
+    const data = view({ requests: [asked] }, { answers: { q1: { may: false, by: 'office', take_back: false } } })
+    actions.openStore.mockResolvedValue({ ok: true, data })
+    open()
+    const row = await screen.findByRole('row', { name: /Day hours/ })
+    expect(row).toHaveTextContent('waiting: head office answers')
+    expect(row).not.toHaveTextContent('head SA')
+  })
 })
 
 describe('an opened day', () => {
@@ -90,6 +113,7 @@ describe('an opened day', () => {
         soundoffIds: { start: 'so-start', end: null, dayOff: null },
         detail: { record: null, orders: [], relief: null, set: null, elsewhere: [] },
         history: [],
+        day: { mark: 'count', hours: 12, shift: 'DS', by: 'record' }, requests: [], unclear: false,
       },
     })
     actions.loadDtrCellSoundoffs.mockResolvedValue({
@@ -115,6 +139,24 @@ describe('an opened day', () => {
     fireEvent.click(screen.getByRole('button', { name: /End of Duty/ }))
     expect(screen.getByText(/not yet submitted/)).toBeInTheDocument()
     expect(forbidden()).not.toBeInTheDocument()
+  })
+
+  it('shows the day as read when it was opened, not as the store was loaded', async () => {
+    actions.openStore.mockResolvedValue({ ok: true, data: view() })
+    actions.openDay.mockResolvedValue({
+      ok: true,
+      data: {
+        soundoffIds: { start: null, end: null, dayOff: null },
+        detail: { record: null, orders: [], relief: null, set: null, elsewhere: [] },
+        history: [],
+        day: { mark: 'count', hours: 12, shift: 'DS', by: 'record' }, requests: [], unclear: false,
+      },
+    })
+    open()
+    fireEvent.click(await screen.findByRole('button', { name: /Dec 2: Nothing on record/ }))
+    const panel = await screen.findByRole('dialog')
+    expect(await within(panel).findByText('12 hours.')).toBeInTheDocument()
+    expect(within(panel).queryByText(/Nothing on record/)).not.toBeInTheDocument()
   })
 })
 

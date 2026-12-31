@@ -24,6 +24,15 @@ export const SHIFT_WORDS = { DS: 'Day shift', NS: 'Night shift' } as const
 export const requestWords = (q: ViewRequest): string =>
   [`${WAITING_WHAT[q.kind]}.`, q.by ? WAITING_WHO[q.by] : null, q.status === 'held' ? 'On hold.' : null].filter(Boolean).join(' ')
 
+/** A shift that waits, and who answers when its requests agree on that; null when nothing waits. */
+export function shiftWaitWords(waits: ViewRequest['by'][]): string | null {
+  if (!waits.length) return null
+  const [by, ...others] = new Set(waits)
+  if (!by || others.length) return 'waiting for an answer'
+  // WAITING_WHO's sentence, without its capital and full stop: it follows other words.
+  return `waiting: ${WAITING_WHO[by].charAt(0).toLowerCase()}${WAITING_WHO[by].slice(1, -1)}`
+}
+
 const nameOf = (view: FullView, guardId: string) => view.names[guardId] ?? 'Name not on file'
 
 /** The rounded days of the other people's lines, one by one. */

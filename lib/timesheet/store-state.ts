@@ -115,9 +115,11 @@ function shiftOrder(facts: StoreFacts, shift: Shift, date: string): ShiftOrder {
     const start = addHoursToTime('00:00', windows(det, idofs, date)[key].startH)
     det = { ...det, [`duty_${key}_start`]: start, [`duty_${key}_end`]: addHoursToTime(start, given) }
   }
-  const window = windows(det, idofs, date)[key]
-  // A night duty ends on the next date.
-  const endH = shift === 'NS' && window.endH <= 24 ? window.endH + 24 : window.endH
+  const day = windows(det, idofs, date)
+  const window = day[key]
+  // A night that starts before the store's day does starts after midnight, on the next date. Any other window already counts its own
+  // midnight in endH.
+  const endH = shift === 'NS' && window.startH < day.cutoffH ? window.endH + 24 : window.endH
 
   if (noPermanent && given <= 0) return { posts, hours: posts ? null : 0, lengths: null, endH, noOrder: true }
   const hours = served ? (storeDutyOnDate(det, idofs, date)[key]?.manhours ?? 0) : 0
@@ -381,11 +383,11 @@ function readItems(
       .map((c) => item('waiting', { date: c.date, guardId: c.guardId, shift: c.takes })),
   )
 
-  // Open while a day of the line was not saved by somebody else.
+  // Open while a day of the line was not saved by somebody else, or a day of it has to be looked at or decided again.
   for (const guardId of ownIds) {
-    if (cells.some((c) => c.guardId === guardId && c.onList && !c.saved && c.state.mark !== 'coming')) {
-      items.push(item('own_line', { guardId }))
-    }
+    const open = (c: Cell) =>
+      (c.onList && !c.saved && c.state.mark !== 'coming') || c.state.mark === 'look_again' || c.state.mark === 'decide'
+    if (cells.some((c) => c.guardId === guardId && open(c))) items.push(item('own_line', { guardId }))
   }
   return items
 }

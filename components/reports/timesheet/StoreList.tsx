@@ -95,13 +95,16 @@ function StoreDays({ id, half, name }: { id: string; half: string; name: string 
 
   if (error) return <LoadFailedAlert what="this store" error={error} onRetry={retry} />
   if (!view) return <p role="status" className="text-sm text-muted-foreground">Loading the guards…</p>
-  if (!view.lines.length) return <p className="text-sm text-muted-foreground">No guard on this store in this half month.</p>
+  const noGuard = !view.lines.length && <p className="text-sm text-muted-foreground">No guard on this store in this half month.</p>
+  // A covering SA has no shifts to show. Anybody else still sees the order and what is open.
+  if (noGuard && view.level === 'cover') return noGuard
   const onOpen = (guardId: string, date: string, anchor: HTMLElement) => setPicked({ guardId, date, anchor })
   return (
     <div className="space-y-3">
       {view.level === 'cover' && view.period?.status === 'checked' && view.period.at && (
         <p className="text-xs text-muted-foreground">Checked <PhtDate instant={view.period.at} month="short" /></p>
       )}
+      {noGuard}
       {phone ? <StorePhone view={view} onOpen={onOpen} /> : <StoreGrid view={view} storeName={name} onOpen={onOpen} />}
       {view.level !== 'cover' && <ToSettle view={view} />}
       {picked && (

@@ -211,6 +211,17 @@ describe('one store: when it is ready', () => {
     expect(readAt(both, '2026-12-16T08:00:00+08:00').status).toBe('ready')
   })
 
+  it.each<[string, string, string]>([
+    ['14:00', '00:00', '2026-12-02T02:00:00+08:00'],
+    ['00:00', '08:00', '2026-12-02T10:00:00+08:00'],
+    ['19:00', '07:00', '2026-12-02T09:00:00+08:00'],
+  ])('does not misplace the end of a %s to %s night', (start, end, over) => {
+    const r = read({ idofs: [idof(0, 1, 10)], roster: spans(['g1'], [D]) })
+    r.facts.store = { ...r.facts.store, duty_ns_start: start, duty_ns_end: end }
+    const mark = (ms: number) => storeState(r, new Date(ms).toISOString()).lines[0].days[0].mark
+    expect([mark(Date.parse(over) - 60_000), mark(Date.parse(over))]).toEqual(['coming', 'missing'])
+  })
+
   it('does not let a half month that still runs be checked', () => {
     const facts = { served: HALF, records: day }
     expect(readAt(facts, '2026-12-15T23:00:00+08:00').status).toBe('up_to_date')
@@ -266,6 +277,12 @@ describe('one store: after the check', () => {
   it('does not read as checked while a day has no saved row', () => {
     const facts = checked(clean)
     expect(state({ ...facts, days: [] }).status).toBe('look_again')
+  })
+
+  it('does not stay checked for a viewer whose own saved day no longer matches the record', () => {
+    const facts = { ...checked(clean), records: [rec('g1', D, 10)], days: [saved(g1, { moved: true })] }
+    const s = storeState({ ...read(facts), own_guard_ids: ['g1'] }, LATER)
+    expect([s.status, s.items.map((i) => i.kind)]).toEqual(['look_again', ['own_line']])
   })
 })
 

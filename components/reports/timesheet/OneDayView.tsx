@@ -19,7 +19,7 @@ import { TAP_ICON_MD } from '@/lib/ui/tap-target'
 import { DayRow } from './DayCell'
 import DayPanel from './DayPanel'
 import { shiftFigure } from './shift-figure'
-import { SHIFT_WORDS } from './ToSettle'
+import { SHIFT_WORDS, shiftWaitWords } from './ToSettle'
 
 type Picked = { view: StoreView; storeName: string; guardId: string; anchor: HTMLElement }
 
@@ -31,7 +31,7 @@ function StoreOnDay({ view, storeName, onPick }: { view: StoreView; storeName: s
       {view.level !== 'cover' &&
         view.shifts.map((s) => {
           const figure = shiftFigure(view, s)
-          const words = [figure.hours === null ? null : `${figure.hours} hours`, figure.flag, figure.waits ? 'sent to the head SA, waiting' : null]
+          const words = [figure.hours === null ? null : `${figure.hours} hours`, figure.flag, shiftWaitWords(figure.waits)]
             .filter(Boolean)
             .join(', ')
           return words ? <p key={s.shift}>{SHIFT_WORDS[s.shift]}: {words}</p> : null

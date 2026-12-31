@@ -103,8 +103,12 @@ async function readDayReply(actor: string, detachmentId: string, guardId: string
   const state = storeState(read, now.toISOString())
   // The guard id comes from the browser: it must be a line the viewer is shown, on a day the guard is on it.
   const view = toView(read, state)
-  const day = view.lines.find((l) => l.guardId === guardId)?.days[view.dates.indexOf(date)]
-  if (!day || day.mark === 'blank') return null
+  const line = view.lines.find((l) => l.guardId === guardId)
+  const day = line?.days[view.dates.indexOf(date)]
+  if (!line || !day || day.mark === 'blank') return null
+  const requests = view.level === 'cover'
+    ? []
+    : view.requests.filter((q) => q.guardId === guardId && (q.date === null || q.date === date))
 
   const here = (row: { guard_id: string; work_date: string }) => row.guard_id === guardId && row.work_date === date
   const storeIds = read.facts.elsewhere.filter(here).flatMap((e) => (e.detachment_id ? [e.detachment_id] : []))
@@ -115,7 +119,10 @@ async function readDayReply(actor: string, detachmentId: string, guardId: string
     loadStoreNames([...new Set(storeIds)]),
     saved ? loadUserName(saved.saved_by) : null,
   ])
-  return { soundoffIds, detail: toDayDetail(read, state, guardId, date, { stores, setBy }), history: toDayHistory(history) }
+  return {
+    soundoffIds, detail: toDayDetail(read, state, guardId, date, { stores, setBy }), history: toDayHistory(history),
+    day, requests, unclear: line.unclear,
+  }
 }
 
 export const openDay = withRateLimit(

@@ -9,7 +9,7 @@ import { TAP_ICON_ALWAYS } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 import { DayMark, dayLook } from './DayCell'
 import { orderWords, shiftFigure } from './shift-figure'
-import { SHIFT_WORDS } from './ToSettle'
+import { SHIFT_WORDS, shiftWaitWords } from './ToSettle'
 
 export type OpenCell = (guardId: string, date: string, anchor: HTMLElement) => void
 
@@ -27,14 +27,15 @@ function ShiftRow({ view, shift }: { view: FullView; shift: ShiftState['shift'] 
       {view.dates.map((date) => {
         const s = view.shifts.find((x) => x.date === date && x.shift === shift)
         const figure = s ? shiftFigure(view, s) : null
+        const waits = figure && shiftWaitWords(figure.waits)
         return (
           <td key={date} role="gridcell" className={cn(CELL, 'text-xs')}>
             {figure?.hours != null && <span className="block">{figure.hours}</span>}
             {figure?.flag && <span className="block font-semibold">{figure.flag}</span>}
-            {figure?.waits && (
+            {waits && (
               <span className="block">
                 <Clock aria-hidden="true" className="mx-auto size-3" />
-                <span className="sr-only">{SHIFT_WORDS[shift]} sent to the head SA, waiting</span>
+                <span className="sr-only">{SHIFT_WORDS[shift]} {waits}</span>
               </span>
             )}
           </td>
@@ -51,7 +52,7 @@ export default function StoreGrid({ view, storeName, onOpen }: { view: StoreView
   const rows = groups.flatMap((g) => g.lines)
   const [active, setActive] = useState<[number, number]>([0, 0])
   // A reload can shorten the list under the cursor.
-  const row = Math.min(active[0], rows.length - 1)
+  const row = Math.max(0, Math.min(active[0], rows.length - 1))
   const col = Math.min(active[1], view.dates.length - 1)
 
   const move = (e: KeyboardEvent<HTMLTableElement>) => {
@@ -106,7 +107,8 @@ export default function StoreGrid({ view, storeName, onOpen }: { view: StoreView
       {orders.length > 0 && <p className="text-xs text-muted-foreground">Ordered per date. {orders.join('. ')}.</p>}
       {/* The scroll padding keeps a day reached by the arrow keys clear of the sticky names and dates. */}
       <div className="max-h-[70dvh] scroll-pl-52 scroll-pt-11 overflow-auto rounded-md border">
-        <table role="grid" aria-label={`Days at ${storeName}`} className="w-full border-separate border-spacing-0 text-sm" onKeyDown={move}>
+        {/* With no guard there is no day to press: the grid itself takes the Tab stop, so the arrow keys can still scroll it. */}
+        <table role="grid" tabIndex={rows.length ? undefined : 0} aria-label={`Days at ${storeName}`} className="w-full border-separate border-spacing-0 text-sm" onKeyDown={move}>
           <thead>
             <tr>
               <th scope="col" className={cn(HEAD_CELL, 'left-0 z-30 border-r text-left')}>Guard</th>

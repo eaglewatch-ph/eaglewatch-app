@@ -13,7 +13,12 @@ const MARKS: { shows: string; icon?: LucideIcon; means: string }[] = [
   { shows: '?', means: 'The day is over and nothing is on record at any store. Never counted, never treated as off.' },
   { shows: 'other store', means: "The guard's record that day is at another store. Counts 0 here." },
   { shows: 'No End, No Start', means: 'The duty is over but half of the sound-off is missing.' },
-  { shows: '12', icon: TriangleAlert, means: 'With a warning mark: needs a decision. In no total yet.' },
+  {
+    shows: '12',
+    icon: TriangleAlert,
+    means: 'With a warning mark: needs a decision, and is in no total yet. A Look again day (the record changed after it was saved) ' +
+      'keeps its saved hours in the total until somebody decides, unless they are above the order.',
+  },
   { shows: '12', icon: Clock, means: 'With a waiting mark: somebody else must answer first. In no total yet.' },
   { shows: 'Empty', means: 'A day still to come, or a duty still running.' },
 ]

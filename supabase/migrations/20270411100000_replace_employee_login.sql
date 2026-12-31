@@ -225,6 +225,11 @@ BEGIN
      WHERE id = p_employee_id;
   END IF;
 
+  -- A was replaced by p_old, which is now replaced itself: A's marker follows to p_new, else unlinking or deleting p_old would close it and a
+  -- rehire would turn A on again.
+  UPDATE public.employee_replaced_logins SET replaced_by_account_id = p_new
+   WHERE employee_id = p_employee_id AND replaced_by_account_id = p_old AND closed_at IS NULL;
+
   INSERT INTO public.employee_replaced_logins (employee_id, account_id, replaced_by_account_id, replaced_by)
   VALUES (p_employee_id, p_old, p_new, p_actor_id);
 

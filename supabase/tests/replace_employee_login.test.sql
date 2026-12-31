@@ -8,7 +8,7 @@
 -- Synthetic fixtures only (.invalid addresses, fixed UUIDs); everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(84);
+select plan(86);
 
 -- ---- helpers -------------------------------------------------------------------------------------------------------------------
 create function pg_temp.a(n int) returns uuid language sql immutable as $f$ select ('d1d1d1d1-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $f$;
@@ -223,6 +223,10 @@ select pg_temp.acct(62, 'pending');
 select is(pg_temp.link(62, 60, 'alias'), 'ok', 'fixture: C linked');
 select is(pg_temp.rep(61, 62, 60), 'ok', 'B (main) replaced by C');
 select is(pg_temp.open(60) || ' ' || pg_temp.open(61) || ' ' || (pg_temp.slots(60) = pg_temp.want(62, array[60, 61]))::text, '1 1 true', 'the swap left the earlier marker open');
+update public.employees set linked_user_ids = array[pg_temp.a(60)] where id = pg_temp.e(60);
+select is(pg_temp.open(60) || ' ' || pg_temp.open(61), '1 0', 'unlinking B closes B''s marker only: A''s marker follows the login that is on now');
+select pg_temp.go(60, 'resigned'); select pg_temp.go(60, 'on_duty');
+select is(pg_temp.pstatus(60) || ' ' || pg_temp.pstatus(62), 'inactive active', 'and A stays off at rehire');
 
 -- ===== rehire ===============================================================================================================
 select is(pg_temp.world(70, 70, 71), 'ok', 'fixture: replace, turn on, offboard, rehire');

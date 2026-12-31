@@ -170,6 +170,49 @@ describe('run-queue', () => {
     expect(await listQueue()).toEqual([])
   })
 
+  // #760: with the login off, storage refuses a photo only after the whole body is sent, so a blocked row sent it again
+  // every minute on the guard's mobile data. A row refused before asks first.
+  const loginOffText = 'This login is not active. Ask the office to turn it on. This report is still saved on this phone.'
+  const blockedPhoto: PendingPhoto = { field: 'photo_url', multiple: false, bucket: 'photos', folder: 'uir', name: 'p.jpg', blob: new Blob(['x']) }
+  const day = 24 * 60 * 60 * 1000
+
+  it.each([
+    ['stamped blockedAt', () => ({ blockedAt: Date.now() - 3_600_000 })],
+    // An older row says it only in lastError, which Retry rewrites: the refusal must survive the tap.
+    ['an older row, after Retry', () => ({ savedAt: Date.now() - 30 * day, lastAttemptAt: Date.now() - 15 * day })],
+  ])('%s with the login still off sends no photo and keeps the login sentence (#760)', async (name, over) => {
+    const h: QueueHandler = vi.fn(async () => ({ ok: true as const }))
+    registerQueueHandler('f1', h)
+    await idbPut('queue', { ...item({ id: 'a', pendingPhotos: [blockedPhoto] }), v: 1, status: 'pending', attempts: 1, savedAt: Date.now() - day, lastAttemptAt: Date.now() - 3_600_000, lastError: loginOffText, ...over() })
+    if (name === 'an older row, after Retry') expect(await retryFailed('a')).toBe('applied')
+    const checkLogin = vi.fn(async () => 'inactive' as const)
+    await runQueueOnce({ upload: okUpload, checkLogin })
+    expect(checkLogin).toHaveBeenCalledOnce()
+    expect(okUpload).not.toHaveBeenCalled()
+    expect(h).not.toHaveBeenCalled()
+    expect(await listQueue()).toMatchObject([{ id: 'a', status: 'pending', lastError: loginOffText }])
+  })
+
+  // The check must never strand a report: a login turned back on, or a check that got no answer, uploads as before.
+  it.each(['active', 'unknown'] as const)('a refused row uploads its photo when the login check says %s (#760)', async (answer) => {
+    registerQueueHandler('f1', async () => ({ ok: true }))
+    await idbPut('queue', { ...item({ id: 'a', pendingPhotos: [blockedPhoto] }), v: 1, status: 'pending', attempts: 1, savedAt: Date.now() - day, blockedAt: Date.now() - 3_600_000 })
+    const checkLogin = vi.fn(async () => answer)
+    await runQueueOnce({ upload: okUpload, checkLogin })
+    expect(checkLogin).toHaveBeenCalledOnce()
+    expect(okUpload).toHaveBeenCalledOnce()
+    expect(await listQueue()).toEqual([])
+  })
+
+  it('a row never refused by an account gate makes no login check (#760)', async () => {
+    registerQueueHandler('f1', async () => ({ ok: true }))
+    await enqueue(item({ id: 'a', pendingPhotos: [blockedPhoto] }))
+    const checkLogin = vi.fn(async () => 'inactive' as const)
+    await runQueueOnce({ upload: okUpload, checkLogin })
+    expect(checkLogin).not.toHaveBeenCalled()
+    expect(okUpload).toHaveBeenCalledOnce()
+  })
+
   it('an unknown formId fails with a plain-English message, without uploading', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const photo: PendingPhoto = { field: 'photo_url', multiple: false, bucket: 'photos', folder: 'uir', name: 'p.jpg', blob: new Blob(['x']) }

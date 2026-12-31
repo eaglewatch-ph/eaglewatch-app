@@ -187,7 +187,7 @@ export function nextLeaseExpiry(
 }
 
 /** When an account gate last refused this row. A row stored before `blockedAt` existed says so in `lastError` + `lastAttemptAt`. */
-function accountRefusedAt(item: QueueItem): number | undefined {
+export function accountRefusedAt(item: QueueItem): number | undefined {
   if (item.blockedAt !== undefined) return item.blockedAt
   return item.lastError !== undefined && isAccountBlockQueueText(item.lastError) ? item.lastAttemptAt : undefined
 }
@@ -571,7 +571,9 @@ export async function retryFailed(id: string): Promise<CompleteAnswer> {
       // An old row mid-send reads as failed too: it is only ours once its sender's lease has run out.
       const live = cur?.status === 'sending' && !isSendingLeaseExpired(cur, now)
       if (!cur || live || applyStale(cur).status !== 'failed' || isTooOldToSend(cur, now)) { done('lost'); return }
-      store.put({ ...cur, attempts: cur.attempts + 1, status: 'pending', lastError: 'Retrying…', lastAttemptAt: 0, retriedAt: now, retryAfterMs: undefined, sendingAt: undefined, sendToken: undefined })
+      store.put({ ...cur, attempts: cur.attempts + 1, status: 'pending', lastError: 'Retrying…', lastAttemptAt: 0, retriedAt: now, retryAfterMs: undefined, sendingAt: undefined, sendToken: undefined,
+        // 'Retrying…' replaces the lastError an older row's refusal is only recorded in (#760 reads it).
+        blockedAt: accountRefusedAt(cur) })
       done('applied')
     }
   })

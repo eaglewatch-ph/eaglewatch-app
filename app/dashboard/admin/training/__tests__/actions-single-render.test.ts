@@ -39,6 +39,7 @@ const h = vi.hoisted(() => ({
   revalidatePath: vi.fn(),
   getRetroLockPreview: vi.fn(async () => ({ locked: 5, newlyLocked: 2 })),
   savedSettings: vi.fn(async () => ({ retroEnforcementMode: 'soft', retroGraceDays: 14 })),
+  rpc: vi.fn(async (_fn: string, _args: Record<string, unknown>) => ({ data: true as boolean | null, error: null })),
   upserts: [] as Record<string, unknown>[],
   lessonUpdates: [] as unknown[],
   lessonFilters: [] as unknown[][],
@@ -59,6 +60,7 @@ vi.mock('@/lib/supabase/server', () => ({
 }))
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: vi.fn(() => ({
+    rpc: h.rpc,
     from: () => ({
       select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { value: 'soft' } }), order: () => ({ limit: () => ({ maybeSingle: async () => ({ data: null }) }) }) }) }),
       upsert: async (row: Record<string, unknown>) => { h.upserts.push(row); return { error: null } },
@@ -280,12 +282,15 @@ describe('a change that tightens the lock in hard mode', () => {
     h.savedSettings.mockResolvedValue({ retroEnforcementMode, retroGraceDays })
   const enforce = async (confirmed?: unknown) => (await import('../actions')).setCurriculumRetroEnforced(ID, true, confirmed as never)
   const shorten = async (days: number, confirmed?: unknown) => (await import('../actions')).setRetroGraceDays(days, confirmed as never)
-  const writes = () => [...h.lessonUpdates, ...h.upserts]
+  const writes = () => [...h.lessonUpdates, ...h.upserts, ...h.rpc.mock.calls]
+  const lockWrite = (mode: string, grace: number, what: { p_grace: number } | { p_curriculum_id: string }) =>
+    ['training_write_retro_lock', { p_expected_mode: mode, p_expected_grace: grace, p_grace: null, p_curriculum_id: null, ...what }]
   const ASK = (savedGrace: number) => ({ ok: false, error: expect.stringMatching(/nothing was changed/i), confirm: { locked: 5, newlyLocked: 2, savedGrace } })
 
   beforeEach(() => {
     h.lessonUpdates.length = 0
     h.upserts.length = 0
+    h.rpc.mockClear()
     h.getRetroLockPreview.mockClear()
     saved('hard')
     vi.mocked(logAuditEvent).mockClear()
@@ -325,9 +330,30 @@ describe('a change that tightens the lock in hard mode', () => {
     const counts = { locked: 5, newlyLocked: 2 }
     await expect(enforce(counts)).resolves.toEqual({ ok: true })
     await expect(shorten(3, counts)).resolves.toEqual({ ok: true })
-    expect(h.lessonUpdates).toEqual([{ retro_enforced: true }])
-    expect(h.upserts).toEqual([expect.objectContaining({ key: 'training.retro_grace_days', value: '3' })])
+    expect(writes()).toEqual([lockWrite('hard', 14, { p_curriculum_id: ID }), lockWrite('hard', 14, { p_grace: 3 })])
     expect(logAuditEvent).toHaveBeenCalledTimes(2)
+    expect(logAuditEvent).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'training.retro_grace_days.change', metadata: { before: '14', after: '3' } }))
+  })
+
+  // Another admin switched to Hard, or saved a longer period, between the check and the write: the stale write restricted guards unasked.
+  it.each([
+    ['a new grace period', 'hard', 7, () => shorten(10), { p_grace: 10 }],
+    ['enforcing', 'soft', 14, () => enforce(), { p_curriculum_id: ID }],
+  ] as const)('%s is refused when the settings change between the check and the write', async (_name, mode, grace, act, what) => {
+    saved(mode, grace)
+    h.rpc.mockResolvedValueOnce({ data: false, error: null })
+    await expect(act()).resolves.toEqual({
+      ok: false, error: 'The training settings were changed by someone else just now, so nothing was changed here. Please try again.',
+    })
+    expect(writes()).toEqual([lockWrite(mode, grace, what)])
+    expect(logAuditEvent).not.toHaveBeenCalled()
+  })
+
+  // The function only ever ticks: unticking sent through it would leave the curriculum enforced.
+  it('unticking is a plain update to false', async () => {
+    const { setCurriculumRetroEnforced } = await import('../actions')
+    await expect(setCurriculumRetroEnforced(ID, false)).resolves.toEqual({ ok: true })
+    expect(writes()).toEqual([{ retro_enforced: false }])
   })
 
   // A question in front of a change that restricts nobody new is noise.

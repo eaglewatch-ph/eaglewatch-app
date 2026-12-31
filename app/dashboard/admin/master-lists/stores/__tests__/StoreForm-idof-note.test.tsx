@@ -20,6 +20,8 @@ vi.mock('@/lib/detachment-search', () => ({
 vi.mock('@/components/master-lists/WeeklyScheduleGrid', () => ({ default: () => null }))
 
 import StoreForm from '../StoreForm'
+import { toast } from 'sonner'
+import { fetchStoreTypeOptions, renameStoreTypeInline, undoStoreTypeChange } from '../../store-types/actions'
 
 afterEach(cleanup)
 
@@ -115,5 +117,69 @@ describe('StoreForm opened values', () => {
     rerender(form('South'))
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save store' })) })
     expect(JSON.parse(String(action.mock.calls[0][1].get('opened')))).toEqual({ name: 'Store', area: 'North', ds_count: 1 })
+  })
+})
+
+// A merge in the form's own picker moves the store's row under the form. The posted `opened` kept the old type, so
+// updateStore read the user's own change as someone else's and refused every save of a third type.
+describe('StoreForm opened store type after a merge in its picker', () => {
+  const types = [{ id: 'a', label: 'Mall' }, { id: 'b', label: 'Drive-Thru' }, { id: 'c', label: 'Kiosk' }, { id: 'd', label: 'Food Court' }]
+  const saved = { name: 'Store', area: 'North', store_type_id: 'a' }
+  const action = vi.fn(async (_prev: { error?: string }, _fd: FormData) => ({}))
+  const form = () => render(
+    <StoreForm action={action} clients={[]} storeTypes={types} batches={[]} storeId="s1" canEditTypes defaultValues={saved} />,
+  )
+
+  // `movedStoreIds`: the stores the server says this merge moved.
+  async function merge(from: string, into: string, sourceId: string, targetId: string, changeId: number, movedStoreIds = ['s1']) {
+    const res = { ok: true as const, merged: true, option: { id: targetId, label: into }, from, affected: 1, changeId, movedStoreIds }
+    vi.mocked(renameStoreTypeInline).mockResolvedValueOnce(res)
+    fireEvent.click(screen.getByRole('button', { name: 'Store Type' }))
+    fireEvent.click(screen.getByRole('button', { name: `Rename ${from}` }))
+    const input = screen.getByRole('textbox', { name: `New name for ${from}` })
+    fireEvent.change(input, { target: { value: into } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Merge' })) })
+    expect(renameStoreTypeInline).toHaveBeenLastCalledWith(sourceId, into)
+  }
+
+  async function postedOpened() {
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save store' })) })
+    return JSON.parse(String(action.mock.lastCall![1].get('opened')))
+  }
+
+  it('posts the merged-into type as the opened one, and nothing else changes', async () => {
+    form()
+    await merge('Mall', 'Drive-Thru', 'a', 'b', 7)
+    fireEvent.click(screen.getByRole('button', { name: 'Store Type' }))
+    fireEvent.click(screen.getByRole('option', { name: /Kiosk/ }))
+    expect(await postedOpened()).toEqual({ ...saved, store_type_id: 'b' })
+    expect(action.mock.lastCall![1].get('store_type_id')).toBe('c')
+  })
+
+  // Someone else moved this store to b after the form opened; the merge of a moved only other stores. Taking b as the
+  // opened type would hide their change, and saving c would silently write over it.
+  it('keeps the opened type when the merge did not move this store', async () => {
+    form()
+    await merge('Mall', 'Drive-Thru', 'a', 'b', 10, ['s2'])
+    fireEvent.click(screen.getByRole('button', { name: 'Store Type' }))
+    fireEvent.click(screen.getByRole('option', { name: /Kiosk/ }))
+    expect(await postedOpened()).toEqual(saved)
+    expect(action.mock.lastCall![1].get('store_type_id')).toBe('c')
+  })
+
+  it('goes back on Undo, and a merge of another type leaves it alone', async () => {
+    vi.mocked(undoStoreTypeChange).mockResolvedValueOnce({
+      ok: true, action: 'merge', fromLabel: 'Mall', toLabel: 'Drive-Thru', optionId: 'b', sourceId: 'a',
+      restored: 1, skipped: 0, restoredIds: { stores: ['s1'] },
+    })
+    vi.mocked(fetchStoreTypeOptions).mockResolvedValueOnce({ ok: true, options: types })
+    form()
+    await merge('Mall', 'Drive-Thru', 'a', 'b', 8)
+    const offered = vi.mocked(toast.success).mock.lastCall![1] as unknown as { action: { onClick: (e: { preventDefault: () => void }) => void } }
+    await act(async () => { offered.action.onClick({ preventDefault: () => {} }) })
+    expect(await postedOpened()).toEqual(saved)
+    await merge('Kiosk', 'Food Court', 'c', 'd', 9)
+    expect(await postedOpened()).toEqual(saved)
   })
 })

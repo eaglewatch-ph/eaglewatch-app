@@ -161,14 +161,26 @@ describe('renameStoreTypeInline', () => {
 
   it('renaming into an existing name merges through store_type_merge on the ADMIN client with p_actor and logs store_type.merge (case 4, 8)', async () => {
     rpc.mockReturnValue({ data: { moved: 5, change_id: '41' }, error: null })
+    // The stores the merge moved, read from its journal row: the store form needs to know whether its own is one.
+    head.mockReturnValue({ data: { affected_rows: { stores: [{ id: 's1', before: 'a', after: 'b' }, { id: 's2', before: 'a', after: 'b' }] } }, error: null })
     expect(await renameStoreTypeInline('a', 'mall   branch')).toEqual({
-      ok: true, option: { id: 'b', label: 'Mall Branch' }, merged: true, from: 'Mall', affected: 5, changeId: 41,
+      ok: true, option: { id: 'b', label: 'Mall Branch' }, merged: true, from: 'Mall', affected: 5, changeId: 41, movedStoreIds: ['s1', 's2'],
     })
     expect(rpc).toHaveBeenCalledWith('store_type_merge', { p_source: 'a', p_target: 'b', p_actor: 'u1' })
     expect(ops).toEqual([])    // no session-client write: the RPC does it all
     expect(audit).toHaveBeenCalledWith(expect.objectContaining({
       action: 'store_type.merge', resourceId: 'b', metadata: { from: 'Mall', to: 'Mall Branch', source_id: 'a', target_id: 'b', moved: 5 },
     }))
+  })
+
+  // The merge is already written: reporting it as failed would be wrong, and guessing that a store moved would let the
+  // form write over another person's change.
+  it('a merge whose journal row cannot be read still succeeds, names no moved store and logs the error', async () => {
+    const raw = { code: '57014', message: 'timeout' }
+    rpc.mockReturnValue({ data: { moved: 5, change_id: '41' }, error: null })
+    head.mockReturnValue({ data: null, error: raw })
+    expect(await renameStoreTypeInline('a', 'Mall Branch')).toMatchObject({ ok: true, merged: true, changeId: 41, movedStoreIds: [] })
+    expect(errSpy).toHaveBeenCalledWith('[store-types] could not read which stores the merge moved', { changeId: 41, code: '57014', error: raw })
   })
 
   it('a source that no longer exists says to reload, with no write', async () => {

@@ -24,7 +24,7 @@ afterEach(() => { cleanup(); vi.clearAllMocks() })
 const cell = (over: Partial<React.ComponentProps<typeof GuardSlotCell>> = {}) => render(
   <GuardSlotCell
     detachmentId="det-1" slotNumber={2} guardName={null} guardPhone={null} employeeId={null}
-    isReliever={false} guardOptions={[]} mode="tile" {...over}
+    isReliever={false} guardOptions={[]} mode="tile" canEdit canMoveToReliever {...over}
   />,
 )
 

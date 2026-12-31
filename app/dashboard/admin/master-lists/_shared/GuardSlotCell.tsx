@@ -5,7 +5,7 @@ import { saveSlot, clearSlot, moveSlot } from './slot-actions'
 import { useUndoRedo } from './UndoRedoProvider'
 import { normalizePhone } from '@/lib/slot-linking/match-pure'
 import type { GuardOption } from './guard-options-loader'
-import { TAP_MD, TAP_CELL_MD } from '@/lib/ui/tap-target'
+import { TAP_MD, TAP_ICON_MD, TAP_CELL_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 import { isInDisabledFieldset } from '@/lib/ui/fieldset-gate'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
@@ -15,6 +15,9 @@ import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { toast } from 'sonner'
 import { UNSAVED_EDITS_TOAST_TEXT, noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
 import { guardNameLabel } from '@/lib/manpower/guard-name'
+import { TriangleAlert, XIcon } from 'lucide-react'
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 
 interface Props {
   detachmentId: string
@@ -25,8 +28,15 @@ interface Props {
   isReliever: boolean
   guardOptions: GuardOption[]
   rowSpan?: number
-  /** tile = renders as a <div> for mobile card layouts; cell = default <td> */
+  /** tile = renders as a <div> for mobile card layouts and opens a bottom sheet; cell = default <td>, opens a popover */
   mode?: 'cell' | 'tile'
+  /** Draw "Saved as reliever here: <name>" instead of the slot box (place 5 of a store whose reliever cell the page does
+   *  not show). `mode` still picks the sheet or the popover. */
+  mark?: boolean
+  /** The viewer may edit. Both editors are portals, which escape the page's <fieldset disabled>. */
+  canEdit: boolean
+  /** This store's place 5 is the one the page shows as the group reliever (relieverPlace). */
+  canMoveToReliever: boolean
   /** The gated phone read failed: `guardPhone` is unknown, not empty. A slot that has a row then cannot be edited, cleared
    *  or moved (the compare-and-swap expectation would carry phone=null and answer 'stale'), and shows as occupied. */
   phonesFailed?: boolean
@@ -39,9 +49,12 @@ export const PHONES_FAILED_EDIT_NOTICE = 'Phone numbers could not be loaded — 
 
 export default function GuardSlotCell({
   detachmentId, slotNumber, guardName, guardPhone, employeeId, isReliever, guardOptions, rowSpan, mode = 'cell', phonesFailed = false,
-  slotExists = false,
+  slotExists = false, mark = false, canEdit, canMoveToReliever,
 }: Props) {
   const [open, setOpen] = useState(false)
+  // Latched by the first open: a page holds hundreds of closed cells, so one never opened builds no editor, and one that
+  // was keeps it through the sheet's close animation.
+  const [opened, setOpened] = useState(false)
   const [isPending, startTransition] = useTransition()
   const [search, setSearch] = useState('')
   const [manualMode, setManualMode] = useState(false)
@@ -49,30 +62,16 @@ export default function GuardSlotCell({
   const [phone, setPhone] = useState(guardPhone ?? '')
   const [selectedId, setSelectedId] = useState<string | null>(employeeId)
   const [clearPhone, setClearPhone] = useState(false)
-  const popRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
+  // The element the open popover hangs off (the cell or the mark).
+  const anchorRef = useRef<HTMLElement>(null)
   const { recordOp } = useUndoRedo()
   const safeRefresh = useSafeRefresh()
 
-  // Close on outside click + Escape — the ResolveDriftPopover (DutyCells.tsx)
-  // convention; the popover has no Close button of its own.
+  // Back from manual entry to the list. Not on the phone sheet: the keyboard would cover the list.
   useEffect(() => {
-    if (!open) return
-    const handler = (e: MouseEvent) => {
-      if (popRef.current && !popRef.current.contains(e.target as Node)) setOpen(false)
-    }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
-    document.addEventListener('mousedown', handler)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', handler)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [open])
-
-  useEffect(() => {
-    if (open && !manualMode) searchRef.current?.focus()
-  }, [open, manualMode])
+    if (open && !manualMode && mode === 'cell') searchRef.current?.focus()
+  }, [open, manualMode, mode])
 
   const filtered = useMemo(() => {
     const q = search.toLowerCase().trim()
@@ -104,8 +103,11 @@ export default function GuardSlotCell({
     setManualMode(false)
   }
 
-  function openPopover(trigger: HTMLElement) {
-    if (open) return
+  function openPopover(e: React.MouseEvent<HTMLElement>) {
+    const trigger = e.currentTarget
+    // The editor is a portal: its clicks (the sheet's backdrop, Close) still bubble through React to the trigger, and
+    // must not reopen it. Only a click on the trigger's own DOM counts.
+    if (open || !canEdit || !trigger.contains(e.target as Node)) return
     // The trigger is a clickable <td>/<div>, which a <fieldset disabled> write
     // gate cannot reach — so a view-only admin would get an editor whose every
     // control is disabled. Stay closed instead, like the gate's own buttons.
@@ -117,6 +119,8 @@ export default function GuardSlotCell({
     setSelectedId(employeeId)
     setClearPhone(false)
     setManualMode(!employeeId && (!!guardName || !!guardPhone))
+    anchorRef.current = trigger
+    setOpened(true)
     setOpen(true)
   }
 
@@ -284,19 +288,11 @@ export default function GuardSlotCell({
     </>
   )
 
-  const popover = open && (
-    <div
-      ref={popRef}
-      onClick={(e) => e.stopPropagation()}
-      className="absolute z-30 left-0 top-full mt-1 w-72 bg-white rounded-xl shadow-2xl border border-gray-200 text-left overflow-hidden"
-    >
-      {/* Header */}
-      <div style={{ backgroundColor: '#0F172A' }} className="px-3 py-2">
-        <span className="text-xs font-bold text-white uppercase tracking-widest">
-          Slot {slotNumber}{isReliever ? ' — Group Reliever' : ''}
-        </span>
-      </div>
+  const heading = mark ? 'Saved as reliever here' : `Slot ${slotNumber}${isReliever ? ' — Group Reliever' : ''}`
 
+  // The sheet and the popover share the scrolling fields and the Save / Clear footer, which stays in view.
+  const fields = opened && (
+    <div className="min-h-24 overflow-y-auto overscroll-contain">
       {!manualMode ? (
         <div className="p-2">
           {/* Search */}
@@ -404,30 +400,92 @@ export default function GuardSlotCell({
 
       {/* Move to slot (only for a slot that holds a guard) */}
       {!isEmptySlot && (
-        <div className="px-3 pb-2 flex items-center gap-1 flex-wrap">
-          <span className="text-xs text-gray-400 mr-1">Move to:</span>
-          {[1, 2, 3, 4, 5].filter((n) => n !== slotNumber).map((n) => (
+        <div className="px-3 pb-2 flex items-center gap-2 flex-wrap">
+          <span className="text-xs text-gray-400">Move to:</span>
+          {[1, 2, 3, 4, ...(canMoveToReliever ? [5] : [])].filter((n) => n !== slotNumber).map((n) => (
             <button key={n} type="button" disabled={isPending} onClick={() => doMove(n)}
-              className={cn(TAP_MD, 'text-xs px-2 py-0.5 bg-gray-100 hover:bg-blue-100 rounded-md transition-colors disabled:opacity-40')}>
-              {n}
+              className={cn(TAP_ICON_MD, 'text-xs px-2 py-0.5 bg-gray-100 hover:bg-blue-100 rounded-md transition-colors disabled:opacity-40')}>
+              {n === 5 ? 'Reliever' : n}
             </button>
           ))}
         </div>
       )}
-
-      {/* Actions */}
-      <div className="px-3 pb-3 flex gap-2">
-        <button type="button" disabled={isPending} onClick={save}
-          className={cn(TAP_MD, 'flex-1 text-xs bg-blue-600 text-white rounded-lg px-2 py-1.5 hover:bg-blue-700 disabled:opacity-50 font-medium transition-colors')}>
-          {isPending ? 'Saving…' : 'Save'}
-        </button>
-        <button type="button" disabled={isPending} onClick={clear}
-          className={cn(TAP_MD, 'text-xs bg-red-50 text-red-600 rounded-lg px-3 py-1.5 hover:bg-red-100 transition-colors')}>
-          Clear
-        </button>
-      </div>
     </div>
   )
+
+  const actions = opened && (
+    <div className="flex gap-2 border-t p-3">
+      <button type="button" disabled={isPending} onClick={save}
+        className={cn(TAP_MD, 'flex-1 text-xs bg-blue-600 text-white rounded-lg px-2 py-1.5 hover:bg-blue-700 disabled:opacity-50 font-medium transition-colors')}>
+        {isPending ? 'Saving…' : 'Save'}
+      </button>
+      <button type="button" disabled={isPending} onClick={clear}
+        className={cn(TAP_MD, 'text-xs bg-red-50 text-red-600 rounded-lg px-3 py-1.5 hover:bg-red-100 transition-colors')}>
+        Clear
+      </button>
+    </div>
+  )
+
+  // Focus the search on a laptop; on a phone focus the panel itself, so the keyboard does not cover the list.
+  function focusEditor(e: Event) {
+    e.preventDefault()
+    const panel = e.currentTarget as HTMLElement
+    const target = mode === 'cell' ? (searchRef.current ?? panel) : panel
+    target.focus()
+  }
+
+  // The popover is mounted only while open, the phone sheet only once the cell has been opened.
+  const editor = !opened ? null : mode === 'tile' ? (
+    <Sheet open={open && canEdit} onOpenChange={setOpen}>
+      <SheetContent side="bottom" aria-describedby={undefined} onOpenAutoFocus={focusEditor}
+        className="max-h-[90dvh] gap-0 overflow-y-auto rounded-t-2xl text-left">
+        <SheetHeader className="min-h-19 justify-center border-b pr-20">
+          <SheetTitle>{heading}</SheetTitle>
+        </SheetHeader>
+        {fields}
+        {actions}
+      </SheetContent>
+    </Sheet>
+  ) : open && canEdit && (
+    <Popover open onOpenChange={setOpen}>
+      <PopoverAnchor virtualRef={anchorRef as React.RefObject<HTMLElement>} />
+      {/* A tall reliever cell (rowSpan) has no room above or below: open beside it, where the panel can slide into view. */}
+      <PopoverContent side={rowSpan && rowSpan > 1 ? 'left' : 'bottom'} align="start" collisionPadding={8}
+        aria-label={heading} onOpenAutoFocus={focusEditor}
+        // As before: only Escape, Close or an outside click closes it, so tabbing away never drops typed input.
+        onFocusOutside={(e) => e.preventDefault()}
+        className="flex max-h-(--radix-popover-content-available-height) flex-col overflow-y-auto rounded-xl p-0 text-left"
+      >
+        <div style={{ backgroundColor: '#0F172A' }} className="flex items-center justify-between gap-2 py-1 pl-3 pr-1">
+          <span className="text-xs font-bold text-white uppercase tracking-widest">{heading}</span>
+          <button type="button" aria-label="Close" onClick={() => setOpen(false)}
+            className={cn(TAP_ICON_MD, 'inline-flex items-center justify-center rounded-md p-1.5 text-white hover:bg-white/10')}>
+            <XIcon className="size-4" aria-hidden="true" />
+          </button>
+        </div>
+        {fields}
+        {actions}
+      </PopoverContent>
+    </Popover>
+  )
+
+  if (mark) {
+    const look = 'inline-flex max-w-full items-center gap-1 rounded-md border border-warning-border bg-warning-surface px-2 py-1 text-left text-xs font-semibold text-warning-fg-strong'
+    const label = (
+      <>
+        <TriangleAlert className="size-3.5 shrink-0" aria-hidden="true" />
+        <span className="min-w-0 break-words">Saved as reliever here: {nameText}</span>
+      </>
+    )
+    if (!canEdit) return <span className={look}>{label}</span>
+    return (
+      <button type="button" className={cn(TAP_MD, look, editLocked && 'cursor-not-allowed opacity-80')}
+        onClick={openPopover} title={editLocked ? PHONES_FAILED_EDIT_NOTICE : undefined} aria-disabled={editLocked || undefined}>
+        {label}
+        {editor}
+      </button>
+    )
+  }
 
   if (mode === 'tile') {
     return (
@@ -439,12 +497,12 @@ export default function GuardSlotCell({
               ? (isReliever ? 'bg-cyan-100 border-cyan-300' : 'bg-emerald-100 border-emerald-300')
               : (isReliever ? 'bg-cyan-50/50 border-cyan-200' : 'bg-gray-50 border-gray-200')
         } ${editLocked ? 'cursor-not-allowed opacity-80' : 'cursor-pointer'} flex flex-col items-center justify-center min-h-[56px] px-2 py-2 text-center transition-colors active:opacity-70`}
-        onClick={(e) => openPopover(e.currentTarget)}
+        onClick={openPopover}
         title={editLocked ? PHONES_FAILED_EDIT_NOTICE : isUnlinked ? 'Typed name — not linked to an employee record' : undefined}
         aria-disabled={editLocked || undefined}
       >
         {innerContent}
-        {popover}
+        {editor}
       </div>
     )
   }
@@ -461,13 +519,13 @@ export default function GuardSlotCell({
     // `mode="cell"` below `md`, it is 44px on the day that lands.
     <td
       className={cn(TAP_CELL_MD, `px-3 py-2 text-center border border-gray-300 relative ${bgCls} ${editLocked ? 'cursor-not-allowed opacity-80' : 'cursor-pointer'} transition-colors`)}
-      onClick={(e) => openPopover(e.currentTarget)}
+      onClick={openPopover}
       rowSpan={rowSpan}
       title={editLocked ? PHONES_FAILED_EDIT_NOTICE : isUnlinked ? 'Typed name — not linked to an employee record' : undefined}
         aria-disabled={editLocked || undefined}
     >
       {innerContent}
-      {popover}
+      {editor}
     </td>
   )
 }

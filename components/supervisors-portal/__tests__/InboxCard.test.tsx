@@ -4,12 +4,10 @@ import { render } from '@testing-library/react'
 
 // The home Inbox card's number follows the portal's shared unread count once it
 // has loaded (server count until then, or outside the provider), so it never
-// shows a different number than the bell — and its dim-at-zero look follows
-// the SAME number. Fable P3 (#1321): moving the number into a heroSlot lost the
-// dim. Codex + Fable P3 (#1321 final pass): dimming on the frozen server count
-// while the number was live showed a grey 0 in a bright card after "Mark all
-// read", and an amber 1 in a dimmed card when a notification arrived. Other
-// heroSlot cards, which don't pass `empty`, stay as they were.
+// shows a different number than the bell — and whether the card shows at all
+// follows the SAME number (#536: nothing at 0). Codex + Fable P3 (#1321 final
+// pass): deciding on the frozen server count while the number was live left a 0
+// card after "Mark all read", and would hide one a notification had just hit.
 
 const mocks = vi.hoisted(() => ({ serverUnread: 0, live: null as number | null }))
 vi.mock('@/lib/dashboard/role-home/fetchers/inbox', () => ({
@@ -35,12 +33,10 @@ beforeEach(() => {
 })
 
 describe('Inbox card', () => {
-  it('shows the server count, dimmed at 0, until the shared count loads', async () => {
+  it('is hidden at a server count of 0 until the shared count loads', async () => {
     mocks.serverUnread = 0
     const { container } = render(await InboxCard({ ctx }))
-    expect(hero(container, 0)?.className).toContain('text-gray-400')
-    expect(dimmed(container)).toBe(true)
-    expect(card(container).querySelector('h3')?.className).toContain('text-gray-400')
+    expect(card(container)).toBeNull()
   })
 
   it('shows the server count, not dimmed, with unread notifications', async () => {
@@ -59,7 +55,7 @@ describe('Inbox card', () => {
     expect(hero(container, 4)).toBeUndefined()
   })
 
-  it('dims as soon as the shared count drops to 0 (bell "Mark all read")', async () => {
+  it('goes as soon as the shared count drops to 0 (bell "Mark all read")', async () => {
     mocks.serverUnread = 3
     mocks.live = 3
     const el = await InboxCard({ ctx })
@@ -67,16 +63,15 @@ describe('Inbox card', () => {
     expect(dimmed(container)).toBe(false)
     mocks.live = 0
     rerender(cloneElement(el)) // the shared count changed: the card re-renders
-    expect(hero(container, 0)?.className).toContain('text-gray-400')
-    expect(dimmed(container)).toBe(true)
+    expect(card(container)).toBeNull()
   })
 
-  it('brightens as soon as a notification arrives on a card rendered at 0', async () => {
+  it('comes back as soon as a notification arrives on a card rendered at 0', async () => {
     mocks.serverUnread = 0
     mocks.live = 0
     const el = await InboxCard({ ctx })
     const { container, rerender } = render(el)
-    expect(dimmed(container)).toBe(true)
+    expect(card(container)).toBeNull()
     mocks.live = 1
     rerender(cloneElement(el)) // the shared count changed: the card re-renders
     expect(hero(container, 1)?.className).toContain('text-amber-600')

@@ -1,7 +1,6 @@
-import { createClient } from '@/lib/supabase/server'
 import { CardShell } from '@/components/dashboard/CardShell'
-import { requireSupervisorOrAdmin } from '@/lib/auth'
-import { getSitesBoard } from '@/lib/dashboard/role-home/fetchers/sites-board'
+import { getSupervisorSitesBoard } from '@/lib/supervisors-portal/sites-board'
+import { portalScopeHref } from '@/components/nav/portal-nav-config'
 import type { RoleHomeContext } from '@/lib/dashboard/role-home/types'
 
 const DOT: Record<string, string> = {
@@ -9,10 +8,7 @@ const DOT: Record<string, string> = {
 }
 
 export default async function SitesBoardCard({ ctx }: { ctx: RoleHomeContext }) {
-  const supabase = await createClient()
-  const access = await requireSupervisorOrAdmin()
-  const dets = access.detachments.filter((d) => ctx.detachmentIds.includes(d.id))
-  const board = await getSitesBoard(supabase, dets.map((d) => ({ id: d.id, name: d.name })))
+  const board = await getSupervisorSitesBoard(ctx.detachmentIds)
 
   return (
     <CardShell
@@ -21,7 +17,7 @@ export default async function SitesBoardCard({ ctx }: { ctx: RoleHomeContext }) 
       subtitle={`${board.understaffedCount} understaffed`}
       heroNum={board.total}
       severity={board.understaffedCount > 0 ? 'warn' : 'ok'}
-      viewAllHref="/dashboard/supervisors-portal/roster"
+      viewAllHref={portalScopeHref('/dashboard/supervisors-portal/roster', ctx.portalScope ?? {})}
     >
       {board.sites.length === 0 ? (
         <p className="text-sm text-slate-500">No detachments in scope.</p>

@@ -112,7 +112,7 @@ export default async function StoresBoardCard({ ctx }: { ctx: RoleHomeContext })
       <CardShell
         cardKey="sa-stores-board"
         title="My stores"
-        subtitle="stores with no sound-off today"
+        subtitle="stores with no guard on duty now"
         heroNum={noneCount}
         severity={severity}
         viewAllHref={viewAllHref}

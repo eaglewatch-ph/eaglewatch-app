@@ -13,7 +13,10 @@ import {
 import type { IdofEntry } from '@/types/master-lists'
 import { DETACHMENT_ACTIVE_STATUSES } from '@/lib/detachment-statuses'
 import { isServedOn, loadClosedPeriods } from '@/lib/detachments/served-on'
-import { pickGuardDutyStates } from '@/lib/soundoff/duty-state'
+import { buildShiftBoard, unsettledGuards, type BoardRow, type BoardStore, type ElsewhereRow, type ShiftStatus, type ShiftView, type Unchecked } from '@/lib/soundoff/shift-board'
+import { loadSoundoffWindowRows } from '@/lib/dmc/load-soundoff-anchor-rows'
+import { addDaysPHT, isNoonPhtAnchor, phtDateOf } from '@/lib/datetime/pht'
+import { cardDuties, countCoverage, type Viewing } from './shift-coverage'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 import { employeeForUser } from '@/lib/employees/employee-for-user'
 import { getRequestNow, getRequestTodayPHT } from '@/lib/datetime/request-now'
@@ -38,6 +41,8 @@ export type SoundoffSnapshot = {
   /** Set only by the DMC summary path. The sound-off pages leave it unset and stream the ids as `reusedPhotoIds`
    *  instead, so the grid never waits on the reuse check (the badge shows only inside the opened card). */
   photoReused?: boolean
+  /** Filed by staff for the guard (the marker, or the noon date stamp of rows older than it). */
+  byStaff?: boolean
   latitude: number | null
   longitude: number | null
   updatedAt: string | null
@@ -54,9 +59,7 @@ export type SoundoffSnapshot = {
   undertimeDetail: { prescribed: number; actual: number } | null
 } | null
 
-export type ShiftStatus =
-  | 'na' | 'completed' | 'active' | 'missing_start' | 'missing_end'
-  | 'no_soundoff' | 'day_off' | 'pending'
+export type { ShiftStatus, ShiftView }
 
 export type RequiredBreakdown = {
   total: number
@@ -68,7 +71,8 @@ export type RequiredBreakdown = {
   sourceLines: IdofSourceLine[]
 }
 
-export type OnDutyGuard = { name: string; startTime: string; shift: string }
+/** A name on the phone card; startTime null = not known (no Start, or staff filed it at the noon date stamp). */
+export type OnDutyGuard = { name: string; startTime: string | null; shift: string }
 
 export type DetachmentStatus = {
   id: string; name: string
@@ -100,6 +104,10 @@ export type DetachmentStatus = {
   nsEndList:   NonNullable<SoundoffSnapshot>[]
   dsStatus: ShiftStatus
   nsStatus: ShiftStatus
+  dsShift: ShiftView
+  nsShift: ShiftView
+  /** The night that began yesterday; set only when today is viewed. */
+  lastNight: ShiftView | null
   dsUirCount: number
   nsUirCount: number
   dsRequired: RequiredBreakdown
@@ -123,7 +131,7 @@ export type SAGroup = {
   }[]
 }
 
-export type Stats = { totalStores: number; fullCount: number; partialCount: number; noneCount: number }
+export type Stats = { totalStores: number; fullCount: number; partialCount: number; noneCount: number; idleCount: number }
 
 // A sound-off that was filed today at a detachment the grid does NOT render.
 // Two reasons a detachment is hidden from the grid: it's `terminated`, or it's
@@ -153,6 +161,10 @@ export interface SoundoffPageData {
   today: string
   dateValue: string
   stats: Stats
+  viewing: Viewing
+  /** The request's instant, and the next moment a status changes by time alone. */
+  nowMs: number
+  nextChangeAt: number | null
   /** The client row's id; null when the client row is missing (bare local DB). */
   clientId: string | null
   /** True when load_store_groups failed: everything renders Ungrouped and the page must be read-only. */
@@ -217,6 +229,11 @@ export async function buildSoundoffPageData(
   // surface the same off-by-eight-hours symptom.
   const dateStart = `${dateStr}T00:00:00+08:00`
   const dateEnd   = `${dateStr}T23:59:59+08:00`
+  // Sound-offs are read from the day before (last night) to the end of the day after (a night's End), end exclusive.
+  const prevDate = addDaysPHT(dateStr, -1)
+  const windowStart = `${prevDate}T00:00:00+08:00`
+  const windowEnd = `${addDaysPHT(dateStr, 2)}T00:00:00+08:00`
+  const nowMs = getRequestNow()
 
   // Resolve the client first: the SA scope below depends on whether the viewer heads THIS client.
   const { data: clientRow, error: clientErr } = await supabase
@@ -323,6 +340,7 @@ export async function buildSoundoffPageData(
     photo_url: string | null; photo_source: 'camera' | 'picker' | null; photo_lost_at?: string | null; photo_lost_reason?: string | null; latitude: number | null; longitude: number | null
     submitted_at: string; updated_at: string | null
     submitted_by: string
+    filed_on_behalf?: boolean | null
     last_edited_by: string | null
     edit_reason_code: string | null; edit_reason_detail: string | null
     employees: { full_name: string } | null
@@ -342,26 +360,124 @@ export async function buildSoundoffPageData(
 
   // A side read keyed on the sound-offs: starts when they resolve; a failure of the side read alone degrades (see advisory).
   const afterSoundoffs = <T>(read: (rows: SORow[]) => Promise<T[]>): Promise<T[]> =>
-    early(soundoffsRead.then((rows) => advisory(read(rows))))
+    early(rowsRead.then(({ rows }) => advisory(read(rows.filter((r) => Date.parse(r.submitted_at) >= Date.parse(dateStart))))))
 
   // Only terminated stores whose last day is on or after the date can qualify as served, so only those read their closures.
   const closuresRead = early(loadClosedPeriods(
     supabase,
-    detachments.filter((d) => d.status === 'terminated' && d.end_date && d.end_date >= dateStr).map((d) => d.id),
+    detachments.filter((d) => d.status === 'terminated' && d.end_date && d.end_date >= prevDate).map((d) => d.id),
   ))
   const idofsRead = early(selectAllInChunks<unknown>(allDetachmentIds, (chunk) =>
     supabase.from('idof_entries')
       .select('*')
       .in('detachment_id', chunk)))
+  const SO_COLUMNS = 'id, guard_id, detachment_id, type, shift, hours_rendered, photo_url, photo_source, photo_lost_at, photo_lost_reason, latitude, longitude, submitted_at, updated_at, submitted_by, filed_on_behalf, last_edited_by, edit_reason_code, edit_reason_detail, employees!guard_id(full_name)'
   const soundoffsRead = early(selectAllInChunks<SORow>(allDetachmentIds, (chunk) =>
     supabase
       .from('guard_soundoffs')
-      .select('id, guard_id, detachment_id, type, shift, hours_rendered, photo_url, photo_source, photo_lost_at, photo_lost_reason, latitude, longitude, submitted_at, updated_at, submitted_by, last_edited_by, edit_reason_code, edit_reason_detail, employees!guard_id(full_name)')
+      .select(SO_COLUMNS)
       .in('detachment_id', chunk)
       .is('deleted_at', null)
-      .gte('submitted_at', dateStart)
-      .lte('submitted_at', dateEnd)
-      .order('submitted_at', { ascending: true })))
+      .gte('submitted_at', windowStart)
+      .lt('submitted_at', windowEnd)
+      .order('submitted_at', { ascending: true })
+      .order('id', { ascending: true })))
+
+  const toBoardRow = (r: SORow): BoardRow => ({
+    id: r.id,
+    guardId: r.guard_id,
+    guardName: r.employees?.full_name ?? 'Unknown',
+    storeId: r.detachment_id,
+    type: r.type === 'end' || r.type === 'day_off' ? r.type : 'start',
+    shift: r.shift === 'DS' || r.shift === 'NS' ? r.shift : null,
+    submittedAt: r.submitted_at,
+    hoursRendered: r.hours_rendered === null || r.hours_rendered === undefined ? null : Number(r.hours_rendered),
+    filedOnBehalf: !!r.filed_on_behalf,
+  })
+  const hoursOf = (start: string | null, end: string | null) => (start && end ? { start, end } : null)
+  const storeHours = (d: DetRow): BoardStore['hours'] =>
+    ({ DS: hoursOf(d.duty_ds_start, d.duty_ds_end), NS: hoursOf(d.duty_ns_start, d.duty_ns_end) })
+
+  // What the read window cannot settle: an End whose Start is older than it, and a Start whose End is later. Read with the
+  // viewer's own client; a failed read is reported as unchecked, never as a missing Start or End.
+  async function settle(rows: SORow[]): Promise<{ rows: SORow[]; unchecked: Unchecked }> {
+    const unsettled = unsettledGuards({
+      date: dateStr, nowMs, rows: rows.map(toBoardRow),
+      stores: detachments.map((d) => ({
+        id: d.id, hours: storeHours(d), required: { DS: 0, NS: 0 }, prevRequired: { DS: 0, NS: 0 }, served: true, prevServed: true,
+      })),
+    })
+    const pairRows = () => supabase.from('guard_soundoffs').select(SO_COLUMNS).in('type', ['start', 'end']).is('deleted_at', null)
+    // One row of one guard: the latest of a type before the window, or the first Start or End after it.
+    const oneOf = async (query: PromiseLike<{ data: SORow[] | null; error: unknown }>): Promise<SORow[]> => {
+      const { data, error } = await query
+      if (error || !data) throw new Error('sound-off side read failed')
+      return data.slice(0, 1)
+    }
+    const perGuard = async (ids: string[], read: (id: string) => Promise<SORow[]>): Promise<SORow[]> => {
+      const out: SORow[] = []
+      for (let i = 0; i < ids.length; i += 10) out.push(...(await Promise.all(ids.slice(i, i + 10).map(read))).flat())
+      return out
+    }
+    const failed = (ids: string[]) => (e: unknown) => {
+      console.error('[soundoff] could not check sound-offs outside the read window', e)
+      return { rows: [] as SORow[], unchecked: new Set(ids) }
+    }
+
+    const before = async () => {
+      // Nearly every one is in the last few days, read in one go; a guard with nothing there is looked up alone.
+      const recent = await selectAllInChunks<SORow>(unsettled.unmatchedEnd, (chunk) =>
+        pairRows()
+          .in('guard_id', chunk)
+          .gte('submitted_at', `${addDaysPHT(dateStr, -4)}T00:00:00+08:00`)
+          .lt('submitted_at', windowStart)
+          .order('submitted_at', { ascending: true })
+          .order('id', { ascending: true }))
+      const found = new Set(recent.map((r) => r.guard_id))
+      const older = await perGuard(unsettled.unmatchedEnd.filter((id) => !found.has(id)), async (id) =>
+        (await Promise.all(['start', 'end'].map((type) => oneOf(pairRows()
+          .eq('guard_id', id).eq('type', type).lt('submitted_at', windowStart)
+          .order('submitted_at', { ascending: false }).order('id', { ascending: false }).limit(1))))).flat())
+      return { rows: [...recent, ...older], unchecked: new Set<string>() }
+    }
+    // Nothing can have been filed after a window that has not ended.
+    const openStart = Date.parse(windowEnd) <= nowMs ? unsettled.openStart : []
+    const after = async () => ({
+      rows: await perGuard(openStart, (id) => oneOf(pairRows()
+        .eq('guard_id', id).gte('submitted_at', windowEnd)
+        .order('submitted_at', { ascending: true }).order('id', { ascending: true }).limit(1))),
+      unchecked: new Set<string>(),
+    })
+
+    const [b, a] = await Promise.all([before().catch(failed(unsettled.unmatchedEnd)), after().catch(failed(openStart))])
+    const byId = new Map([...b.rows, ...rows, ...a.rows].map((r) => [r.id, r]))
+    return { rows: [...byId.values()], unchecked: { ends: b.unchecked, starts: a.unchecked } }
+  }
+  const rowsRead = early(soundoffsRead.then(settle))
+  // The same guards' Starts and Ends at stores outside this list, inside the read window: without them an End here that
+  // closes a Start at another store reads "Start missing", and a Start closed there reads "No End". Guard ids come only
+  // from the row-secured sound-offs above, and these rows only pair (see load-soundoff-anchor-rows.ts). Runs beside settle.
+  const outsideRead = early(soundoffsRead.then(async (rows) => {
+    const guardIds = [...new Set(rows.map((r) => r.guard_id))]
+    try {
+      const everywhere = await loadSoundoffWindowRows(guardIds, { fromTs: windowStart, toTs: windowEnd })
+      // A row the first read did not return is not proof of another store: it may have been filed here since. Those ids
+      // are read again with the viewer's own client; one at a store in this list is left to the next load, with its details.
+      // Its guard's other new rows cannot be paired without it, so that guard reads unchecked until then.
+      const firstRead = new Set(rows.map((r) => r.id))
+      const missing = everywhere.filter((r) => r.type !== 'day_off' && !firstRead.has(r.id)).map((r) => r.id)
+      const again = await selectAllInChunks<{ id: string; detachment_id: string }>(missing, (chunk) =>
+        supabase.from('guard_soundoffs').select('id, detachment_id').in('id', chunk))
+      const listed = new Set(allDetachmentIds)
+      const filedHere = new Set(again.filter((r) => listed.has(r.detachment_id)).map((r) => r.id))
+      const dropped = new Set(everywhere.filter((r) => filedHere.has(r.id)).map((r) => r.guard_id))
+      const mixed = new Set(everywhere.filter((r) => dropped.has(r.guard_id) && r.type !== 'day_off' && !firstRead.has(r.id) && !filedHere.has(r.id)).map((r) => r.guard_id))
+      return { rows: everywhere.filter((r) => !filedHere.has(r.id) && !mixed.has(r.guard_id)), unchecked: [...mixed] }
+    } catch (e) {
+      console.error('[soundoff] could not check sound-offs at other stores', e)
+      return { rows: [], unchecked: guardIds }
+    }
+  }))
   const uirsRead = early(selectAllInChunks<unknown>(allDetachmentIds, (chunk) =>
     supabase
       .from('guard_uirs')
@@ -419,8 +535,8 @@ export async function buildSoundoffPageData(
   // the page streams it to the card. A failed read resolves to [] and never rejects. Stats-only callers (includeGroups
   // false) draw no card, so they never start it.
   const reusedPhotoIds: Promise<string[]> = includeGroups
-    ? early(soundoffsRead
-        .then((rows) => loadReusedPhotoSoundoffIds(supabase, rows))
+    ? early(rowsRead
+        .then(({ rows }) => loadReusedPhotoSoundoffIds(supabase, rows.filter((r) => Date.parse(r.submitted_at) >= Date.parse(dateStart))))
         .then((ids) => [...ids])
         .catch((e: unknown) => {
           console.error('[soundoff] photo reuse check failed; showing no reused-photo badges', e)
@@ -428,8 +544,8 @@ export async function buildSoundoffPageData(
         }))
     : Promise.resolve([])
 
-  const [allIdofsData, soundoffsData, uirsData, saAssignmentsData, closures] = await Promise.all([
-    idofsRead, soundoffsRead, uirsRead, saAssignmentsRead, closuresRead,
+  const [allIdofsData, { rows: soundoffsData, unchecked }, uirsData, saAssignmentsData, closures, outside] = await Promise.all([
+    idofsRead, rowsRead, uirsRead, saAssignmentsRead, closuresRead, outsideRead,
   ])
 
   const allIdofs: IdofEntry[] = (allIdofsData ?? []) as unknown as IdofEntry[]
@@ -470,11 +586,79 @@ export async function buildSoundoffPageData(
   )
   const isServedHere = (id: string) => servedIds.has(id)
 
+  const allSoundoffs: SORow[] = soundoffsData
+  // The unmatched notice and the day-off panel keep to the viewed date.
+  const dayRows = allSoundoffs.filter((r) => phtDateOf(r.submitted_at) === dateStr)
+
+  const requiredOn = (d: DetRow, date: string) => {
+    const detIdofs = idofsByBranch.get(d.id) ?? []
+    const dsBreak = authorizedGdsBreakdown(detIdofs, date, 'day')
+    const nsBreak = authorizedGdsBreakdown(detIdofs, date, 'night')
+    // Temporary term: the SIGNED change IDOF temporary lines make that day
+    // (dsBreak/nsBreak.temporary — augmentation +, temporary reduction −), so
+    // base + temporary is the effective requirement (owner decision
+    // 2026-09-24). Replaced the retired manual per-date augmentation overlay.
+    // Source is decided per STORE, not per shift (CLAUDE.md invariant #3; shared with DAR via `idofCoversStore`): once the
+    // store carries a PERMANENT IDOF row the IDOF ledger is the source for BOTH shifts, so an NS-only IDOF store reads DS 0
+    // (not its stale static ds_count). A store with no permanent IDOF row (none, or only temporary augmentation / reduction
+    // rows) uses the saved ds_count / ns_count with the live temporary delta added on top (staticGdsWithTemp, clamped at 0).
+    // The test is deliberately DATE-AGNOSTIC (any permanent row with a day count in either shift): a store whose IDOF
+    // ended mid-week, or has not started yet, stays on the grid, and on the days it is not live it must read 0 from the ledger,
+    // not resurrect stale static counts (which would demand a guard and show a false "No Start").
+    // The per-shift counts still come from the canonical per-day count columns via authorizedGdsBreakdown, not the legacy
+    // `shift` label: the IDOF form labels a dual-shift line 'day', so an NS requirement carried on it must still count as NS.
+    // The saved counts apply only from the store's start_date (NULL = always; #2386), as in countLedgerForStore.
+    const idofCovers = idofCoversStore(detIdofs)
+    const savedLive = !d.start_date || date >= d.start_date
+    const savedDs = savedLive ? d.ds_count : 0
+    const savedNs = savedLive ? d.ns_count : 0
+    return {
+      idofCovers, dsBreak, nsBreak,
+      dsBase: idofCovers ? dsBreak.permanent : (savedDs ?? 0),
+      nsBase: idofCovers ? nsBreak.permanent : (savedNs ?? 0),
+      DS: idofCovers ? Math.max(0, dsBreak.permanent + dsBreak.temporary) : staticGdsWithTemp(savedDs, detIdofs, date, 'day'),
+      NS: idofCovers ? Math.max(0, nsBreak.permanent + nsBreak.temporary) : staticGdsWithTemp(savedNs, detIdofs, date, 'night'),
+    }
+  }
+
+  // Outside = not among the rows the viewer reads (outsideRead has already dropped this list's own rows filed since the
+  // first read). The read's upper bound is inclusive, the page's window is not; a row stamped after this request began
+  // waits for the next load.
+  const shown = new Set(allSoundoffs.map((r) => r.id))
+  const elsewhere: ElsewhereRow[] = outside.rows.flatMap((r) => {
+    const at = Date.parse(r.submitted_at)
+    return r.type !== 'day_off' && !shown.has(r.id) && at < Date.parse(windowEnd) && at <= nowMs
+      ? [{ id: r.id, guardId: r.guard_id, type: r.type === 'end' ? 'end' as const : 'start' as const, submittedAt: r.submitted_at }]
+      : []
+  })
+
+  const board = buildShiftBoard({
+    date: dateStr, nowMs, rows: allSoundoffs.map(toBoardRow), elsewhere,
+    // A failed read of the other stores leaves those guards unjudged: never a false "missing".
+    unchecked: { ends: new Set([...unchecked.ends, ...outside.unchecked]), starts: new Set([...unchecked.starts, ...outside.unchecked]) },
+    stores: detachments.map((d) => {
+      const now = requiredOn(d, dateStr)
+      const before = requiredOn(d, prevDate)
+      return {
+        id: d.id, hours: storeHours(d),
+        required: { DS: now.DS, NS: now.NS }, prevRequired: { DS: before.DS, NS: before.NS },
+        served: isServedHere(d.id),
+        prevServed: isServedOn({ id: d.id, status: d.status ?? '', end_date: d.end_date }, prevDate, closures),
+      }
+    }),
+  })
+  // A store is also drawn while last night there is running or needs action, even if it has closed since.
+  const lastNightOpen = (id: string) => {
+    const night = board.stores.get(id)?.lastNight
+    return !!night && night.status !== 'na' && (night.running || night.needsAction)
+  }
+  const drawnHere = (id: string) => (isServedHere(id) && hasLive(id)) || lastNightOpen(id)
+
   // Active stores hidden because they carry no live authorized requirement —
   // either no IDOF at all, or an IDOF fully reduced to zero. Drives the
   // "N active stores not shown" notice (named, with the reason).
   const hiddenActiveNoIdof: HiddenActiveStore[] = detachments
-    .filter((d) => isActiveStatus(d.status) && !hasLive(d.id))
+    .filter((d) => isActiveStatus(d.status) && !hasLive(d.id) && !lastNightOpen(d.id))
     .map((d) => ({
       id: d.id,
       name: d.name,
@@ -487,18 +671,14 @@ export async function buildSoundoffPageData(
   // reduced to zero — are dropped. Sound-offs are still fetched across ALL
   // client detachments above, so any filed at a now-hidden store are caught by
   // the Unmatched sound-offs block below.
-  detachments = detachments.filter(
-    (d) => isServedHere(d.id) && hasLive(d.id),
-  )
-
-  const allSoundoffs: SORow[] = soundoffsData ?? []
+  detachments = detachments.filter((d) => drawnHere(d.id))
 
   // Unmatched sound-offs: filed today at a detachment the grid doesn't render.
   // `detachments` is now the rendered set (served on the date + has-IDOF), so anything else
   // is hidden — closed before the date, or served-but-no-IDOF.
   const renderedDetIds = new Set(detachments.map((d) => d.id))
   const unmatchedSoundoffs: UnmatchedSoundoff[] = []
-  for (const so of allSoundoffs) {
+  for (const so of dayRows) {
     if (renderedDetIds.has(so.detachment_id)) continue
     const meta = detMetaById.get(so.detachment_id)
     const reason: UnmatchedReason = meta && isServedHere(so.detachment_id) ? 'no_idof' : 'terminated'
@@ -569,29 +749,10 @@ export async function buildSoundoffPageData(
     else slot.ds++
   }
 
-  // A worked shift wins over a day_off: a guard who filed a start is on duty,
-  // even if a stray day_off was filed later the same day. Keeps the on-duty
-  // tally in sync with the "Completed" shift pill (and with the DTR rule).
-  const guardLatest = pickGuardDutyStates(allSoundoffs)
-
-  const onDutyByDet = new Map<string, OnDutyGuard[]>()
-  const dayOffByDet = new Map<string, string[]>()
-  for (const [, latest] of guardLatest) {
-    const guardName = latest.employees?.full_name ?? 'Unknown'
-    if (latest.type === 'start') {
-      const list = onDutyByDet.get(latest.detachment_id) ?? []
-      list.push({ name: guardName, startTime: latest.submitted_at, shift: latest.shift })
-      onDutyByDet.set(latest.detachment_id, list)
-    } else if (latest.type === 'day_off') {
-      const list = dayOffByDet.get(latest.detachment_id) ?? []
-      list.push(guardName)
-      dayOffByDet.set(latest.detachment_id, list)
-    }
-  }
-
+  const rowById = new Map(allSoundoffs.map((r) => [r.id, r]))
   const soundoffsByDet = new Map<string, SORow[]>()
   const soundoffsByGuard = new Map<string, SORow[]>()
-  for (const so of allSoundoffs) {
+  for (const so of dayRows) {
     if (!soundoffsByDet.has(so.detachment_id)) soundoffsByDet.set(so.detachment_id, [])
     soundoffsByDet.get(so.detachment_id)!.push(so)
     if (!soundoffsByGuard.has(so.guard_id)) soundoffsByGuard.set(so.guard_id, [])
@@ -599,70 +760,12 @@ export async function buildSoundoffPageData(
   }
 
   const todayPht = getRequestTodayPHT()
-  const isViewingToday  = dateStr === todayPht
-  const isViewingPast   = dateStr <  todayPht
-  const nowPhtHour = new Date(getRequestNow() + 8 * 3600 * 1000).getUTCHours()
-
-  function deriveShiftStatus(args: {
-    requiredCount: number
-    hasStart: boolean; hasEnd: boolean; hasDayOff: boolean
-    shiftStartH: number | null; shiftEndH: number | null
-  }): ShiftStatus {
-    const { requiredCount, hasStart, hasEnd, hasDayOff, shiftStartH, shiftEndH } = args
-    if (requiredCount === 0) return 'na'
-    if (hasDayOff && !hasStart && !hasEnd) return 'day_off'
-    if (hasStart && hasEnd) return 'completed'
-    let shiftStarted = true
-    let shiftEnded = true
-    if (isViewingToday && shiftStartH !== null && shiftEndH !== null) {
-      const wraps = shiftEndH <= shiftStartH
-      shiftStarted = wraps ? nowPhtHour >= shiftStartH || nowPhtHour < shiftEndH : nowPhtHour >= shiftStartH
-      shiftEnded   = wraps ? false : nowPhtHour >= shiftEndH
-    } else if (!isViewingPast) {
-      shiftStarted = false
-      shiftEnded = false
-    }
-    if (hasStart && !hasEnd) return shiftEnded ? 'missing_end' : 'active'
-    if (!hasStart && !hasEnd) {
-      if (!shiftStarted) return 'pending'
-      if (shiftEnded) return 'no_soundoff'
-      return 'missing_start'
-    }
-    if (!hasStart && hasEnd) return 'missing_start'
-    return 'na'
-  }
+  const viewing: Viewing = dateStr === todayPht ? 'today' : dateStr < todayPht ? 'past' : 'future'
 
   const detStatusMap = new Map<string, DetachmentStatus>()
   for (const d of detachments) {
     const detIdofs = idofsByBranch.get(d.id) ?? []
-    const dsBreak = authorizedGdsBreakdown(detIdofs, dateStr, 'day')
-    const nsBreak = authorizedGdsBreakdown(detIdofs, dateStr, 'night')
-    // Temporary term: the SIGNED change IDOF temporary lines make today
-    // (dsBreak/nsBreak.temporary — augmentation +, temporary reduction −), so
-    // base + temporary is the effective requirement (owner decision
-    // 2026-09-24). Replaced the retired manual per-date augmentation overlay.
-    // Source is decided per STORE, not per shift (CLAUDE.md invariant #3; shared with DAR via `idofCoversStore`): once the
-    // store carries a PERMANENT IDOF row the IDOF ledger is the source for BOTH shifts, so an NS-only IDOF store reads DS 0
-    // (not its stale static ds_count). A store with no permanent IDOF row (none, or only temporary augmentation / reduction
-    // rows) uses the saved ds_count / ns_count with the live temporary delta added on top (staticGdsWithTemp, clamped at 0).
-    // The test is deliberately DATE-AGNOSTIC (any permanent row with a day count in either shift): a store whose IDOF
-    // ended mid-week, or has not started yet, stays on the grid, and on the days it is not live it must read 0 from the ledger,
-    // not resurrect stale static counts (which would demand a guard and show a false "No Sound-off").
-    // The per-shift counts still come from the canonical per-day count columns via authorizedGdsBreakdown, not the legacy
-    // `shift` label: the IDOF form labels a dual-shift line 'day', so an NS requirement carried on it must still count as NS.
-    // The saved counts apply only from the store's start_date (NULL = always; #2386), as in countLedgerForStore.
-    const idofCovers = idofCoversStore(detIdofs)
-    const savedLive = !d.start_date || dateStr >= d.start_date
-    const savedDs = savedLive ? d.ds_count : 0
-    const savedNs = savedLive ? d.ns_count : 0
-    const dsBase = idofCovers ? dsBreak.permanent : (savedDs ?? 0)
-    const nsBase = idofCovers ? nsBreak.permanent : (savedNs ?? 0)
-    const dsCountAuth = idofCovers
-      ? Math.max(0, dsBreak.permanent + dsBreak.temporary)
-      : staticGdsWithTemp(savedDs, detIdofs, dateStr, 'day')
-    const nsCountAuth = idofCovers
-      ? Math.max(0, nsBreak.permanent + nsBreak.temporary)
-      : staticGdsWithTemp(savedNs, detIdofs, dateStr, 'night')
+    const { idofCovers, dsBreak, nsBreak, dsBase, nsBase, DS: dsCountAuth, NS: nsCountAuth } = requiredOn(d, dateStr)
     // Drift = the legacy `detachments.ds_count` / `ns_count` static columns
     // disagree with IDOF. We only flag drift when the store has an IDOF requirement AND the
     // static column is set to a non-zero value that disagrees with IDOF — a static
@@ -672,11 +775,7 @@ export async function buildSoundoffPageData(
     const dsDrift = idofCovers && (d.ds_count ?? 0) > 0 && d.ds_count !== dsBreak.permanent
     const nsDrift = idofCovers && (d.ns_count ?? 0) > 0 && d.ns_count !== nsBreak.permanent
 
-    const detSOs = soundoffsByDet.get(d.id) ?? []
-    const dsStartSOs = detSOs.filter((so) => so.type === 'start' && so.shift === 'DS')
-    const dsEndSOs   = detSOs.filter((so) => so.type === 'end'   && so.shift === 'DS')
-    const nsStartSOs = detSOs.filter((so) => so.type === 'start' && so.shift === 'NS')
-    const nsEndSOs   = detSOs.filter((so) => so.type === 'end'   && so.shift === 'NS')
+    const shifts = board.stores.get(d.id)!
 
     const snap = (so: SORow | undefined): SoundoffSnapshot => {
       if (!so) return null
@@ -717,6 +816,7 @@ export async function buildSoundoffPageData(
         hoursRendered: so.hours_rendered,
         photoUrl: so.photo_url,
         photoSource: so.photo_source ?? null,
+        byStaff: !!so.filed_on_behalf || isNoonPhtAnchor(so.submitted_at),
         photoLostAt: so.photo_lost_at ?? null,
         photoLostReason: so.photo_lost_reason ?? null,
         latitude: so.latitude,
@@ -742,24 +842,10 @@ export async function buildSoundoffPageData(
       }
     }
 
-    const dsStartList = dsStartSOs.map(snap).filter((s): s is NonNullable<SoundoffSnapshot> => !!s)
-    const dsEndList   = dsEndSOs.map(snap).filter((s): s is NonNullable<SoundoffSnapshot> => !!s)
-    const nsStartList = nsStartSOs.map(snap).filter((s): s is NonNullable<SoundoffSnapshot> => !!s)
-    const nsEndList   = nsEndSOs.map(snap).filter((s): s is NonNullable<SoundoffSnapshot> => !!s)
-
-    const hasDayOffAtDet = (dayOffByDet.get(d.id) ?? []).length > 0
-
-    const dsStartH = parseHour(d.duty_ds_start), dsEndH = parseHour(d.duty_ds_end)
-    const nsStartH = parseHour(d.duty_ns_start), nsEndH = parseHour(d.duty_ns_end)
-
-    const dsStatus = deriveShiftStatus({
-      requiredCount: dsCountAuth, hasStart: dsStartList.length > 0, hasEnd: dsEndList.length > 0,
-      hasDayOff: hasDayOffAtDet, shiftStartH: dsStartH, shiftEndH: dsEndH,
-    })
-    const nsStatus = deriveShiftStatus({
-      requiredCount: nsCountAuth, hasStart: nsStartList.length > 0, hasEnd: nsEndList.length > 0,
-      hasDayOff: hasDayOffAtDet, shiftStartH: nsStartH, shiftEndH: nsEndH,
-    })
+    const listOf = (ids: (string | null)[]) =>
+      ids.map((id) => (id ? snap(rowById.get(id)) : null)).filter((s): s is NonNullable<SoundoffSnapshot> => !!s)
+    const startsOf = (view: ShiftView) => listOf(view.duties.filter((duty) => duty.start).map((duty) => duty.startId))
+    const endsOf = (view: ShiftView) => listOf(view.duties.flatMap((duty) => [duty.endId, duty.unmatchedStaffEndId]))
 
     const win = expectedShiftWindows(d, detIdofs, { date: dateStr })
     const dsDriftTip = driftForShift(win.ds) ? driftTipText(win.ds.hours, win.ds.idofRates) : null
@@ -775,9 +861,11 @@ export async function buildSoundoffPageData(
     const nsTimeRange = nsCountAuth > 0 ? win.ns.rangeLabel : '—'
 
     const uirCounts = uirCountByDetShift.get(d.id) ?? { ds: 0, ns: 0 }
-    const onDutyHere = onDutyByDet.get(d.id) ?? []
-    const dsActual = onDutyHere.filter((g) => g.shift === 'DS').length
-    const nsActual = onDutyHere.filter((g) => g.shift === 'NS').length
+    const onDutyHere = cardDuties({ lastNight: shifts.lastNight, dsShift: shifts.day, nsShift: shifts.night }, viewing)
+      .map(({ shift, duty }) => ({ name: duty.guardName, startTime: duty.start?.at ?? null, shift }))
+    // Guards on duty while the shift can still be worked; guards who reported once it is over.
+    const dsActual = shifts.day.over ? shifts.day.reported : shifts.day.have
+    const nsActual = shifts.night.over ? shifts.night.reported : shifts.night.have
 
     detStatusMap.set(d.id, {
       id: d.id, name: d.name,
@@ -789,9 +877,11 @@ export async function buildSoundoffPageData(
       dsHoursPerDay, nsHoursPerDay,
       dsDriftTip, nsDriftTip,
       onDutyGuards: onDutyHere,
-      dayOffGuards: dayOffByDet.get(d.id) ?? [],
-      dsStartList, dsEndList, nsStartList, nsEndList,
-      dsStatus, nsStatus,
+      dayOffGuards: shifts.day.dayOffNames,
+      dsStartList: startsOf(shifts.day), dsEndList: endsOf(shifts.day),
+      nsStartList: startsOf(shifts.night), nsEndList: endsOf(shifts.night),
+      dsStatus: shifts.day.status, nsStatus: shifts.night.status,
+      dsShift: shifts.day, nsShift: shifts.night, lastNight: shifts.lastNight,
       dsUirCount: uirCounts.ds,
       nsUirCount: uirCounts.ns,
       // The manual per-date augmentation overlay is retired — IDOF temporary
@@ -845,7 +935,10 @@ export async function buildSoundoffPageData(
   })
 
   const saGroupMap = new Map<string, SAGroup>()
-  for (const detId of [...dayOffByDet.keys()]) {
+  // The panel lists the board's day-offs, so it agrees with the grid (a morning End of last night's duty cancels none).
+  for (const [detId, { day }] of board.stores) {
+    if (day.dayOffNames.length === 0) continue
+    const off = new Set(day.dayOffIds)
     // detStatusMap only holds rendered (active + IDOF) detachments, so a
     // day-off filed at a terminated / no-IDOF store falls through to the
     // full-list metadata before the raw UUID.
@@ -857,28 +950,26 @@ export async function buildSoundoffPageData(
     const saName  = saLabelFor(key, groupSnapshot.rawLabelBySaKey, saNameById, 'No SA Assigned')
 
     if (!saGroupMap.has(key)) saGroupMap.set(key, { saKey: key, saName, guards: [] })
-    const detSOs = (soundoffsByDet.get(detId) ?? []).filter((so) => so.type === 'day_off')
+    const detSOs = (soundoffsByDet.get(detId) ?? []).filter((so) => off.has(so.id))
     for (const so of detSOs) {
-      if (guardLatest.get(so.guard_id)?.type === 'day_off') {
-        const guardSOs = soundoffsByGuard.get(so.guard_id) ?? []
-        const startSOs = guardSOs.filter((s) => s.type === 'start')
-        const endSOs   = guardSOs.filter((s) => s.type === 'end')
-        const lastStartSO = startSOs.length ? startSOs[startSOs.length - 1] : null
-        const lastEndSO   = endSOs.length   ? endSOs[endSOs.length - 1]     : null
-        saGroupMap.get(key)!.guards.push({
-          guardName: so.employees?.full_name ?? 'Unknown',
-          detachmentName: detName,
-          submittedAt: so.submitted_at,
-          lastStart: lastStartSO ? {
-            time: lastStartSO.submitted_at,
-            branchName: detStatusMap.get(lastStartSO.detachment_id)?.name ?? detMetaById.get(lastStartSO.detachment_id)?.name ?? detName,
-          } : null,
-          lastEnd: lastEndSO ? {
-            time: lastEndSO.submitted_at,
-            branchName: detStatusMap.get(lastEndSO.detachment_id)?.name ?? detMetaById.get(lastEndSO.detachment_id)?.name ?? detName,
-          } : null,
-        })
-      }
+      const guardSOs = soundoffsByGuard.get(so.guard_id) ?? []
+      const startSOs = guardSOs.filter((s) => s.type === 'start')
+      const endSOs   = guardSOs.filter((s) => s.type === 'end')
+      const lastStartSO = startSOs.length ? startSOs[startSOs.length - 1] : null
+      const lastEndSO   = endSOs.length   ? endSOs[endSOs.length - 1]     : null
+      saGroupMap.get(key)!.guards.push({
+        guardName: so.employees?.full_name ?? 'Unknown',
+        detachmentName: detName,
+        submittedAt: so.submitted_at,
+        lastStart: lastStartSO ? {
+          time: lastStartSO.submitted_at,
+          branchName: detStatusMap.get(lastStartSO.detachment_id)?.name ?? detMetaById.get(lastStartSO.detachment_id)?.name ?? detName,
+        } : null,
+        lastEnd: lastEndSO ? {
+          time: lastEndSO.submitted_at,
+          branchName: detStatusMap.get(lastEndSO.detachment_id)?.name ?? detMetaById.get(lastEndSO.detachment_id)?.name ?? detName,
+        } : null,
+      })
     }
   }
 
@@ -889,11 +980,7 @@ export async function buildSoundoffPageData(
     weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
   })
 
-  const allStatuses = [...detStatusMap.values()]
-  const exp = (s: DetachmentStatus) => s.dsCount + s.nsCount
-  const fullCount    = allStatuses.filter((s) => exp(s) > 0 && s.onDutyGuards.length >= exp(s)).length
-  const partialCount = allStatuses.filter((s) => exp(s) > 0 && s.onDutyGuards.length > 0 && s.onDutyGuards.length < exp(s)).length
-  const noneCount    = allStatuses.filter((s) => exp(s) > 0 && s.onDutyGuards.length === 0).length
+  const stats = countCoverage([...detStatusMap.values()], viewing)
 
   return {
     saSections,
@@ -901,7 +988,10 @@ export async function buildSoundoffPageData(
     dayOffTotal,
     today,
     dateValue: dateStr,
-    stats: { totalStores: allStatuses.length, fullCount, partialCount, noneCount },
+    stats,
+    viewing,
+    nowMs,
+    nextChangeAt: board.nextChangeAt,
     clientId: clientId ?? null,
     groupsUnavailable,
     unmatchedSoundoffs,

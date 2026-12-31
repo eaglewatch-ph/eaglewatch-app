@@ -85,6 +85,9 @@ export default async function GuardDutyMonitorPage({
         dayOffTotal={data.dayOffTotal}
         today={data.today}
         dateValue={data.dateValue}
+        viewing={data.viewing}
+        nowMs={data.nowMs}
+        nextChangeAt={data.nextChangeAt}
         isAdmin={isAdmin}
         userIsAdminTier={isAdminTier}
         canEditMasterLists={canEditMasterLists}

@@ -16,7 +16,9 @@ vi.mock('@/lib/supabase/server', () => ({
 }))
 vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-12-12' }))
 
+import CalendarTab from '@/components/admin/queue-page/CalendarTab'
 import { CALENDAR_CAP, getCalendarData, inCalendarWindow } from '../calendar-data'
+import CalendarBranch from '../CalendarBranch'
 
 const row = (over: Record<string, unknown>) => ({
   id: 'r', request_type: 'vacation_leave', start_date: '2026-12-14', end_date: '2026-12-16', reason: null,
@@ -75,5 +77,23 @@ describe('calendar reader window', () => {
     expect(inCalendarWindow(t('2026-01-11'), '2026-01-01', end)).toBe(false)
     expect(inCalendarWindow({ request_type: 'vacation_leave', start_date: '2025-12-20', end_date: '2026-01-01' }, '2026-01-01', end)).toBe(true)
     expect(inCalendarWindow({ request_type: 'vacation_leave', start_date: '2025-12-20', end_date: '2025-12-31' }, '2026-01-01', end)).toBe(false)
+  })
+})
+
+// The row's site link put a DETACHMENT id into the store edit page (/master-lists/stores/<store id>), so it always ended on "not found".
+describe('calendar site link', () => {
+  beforeEach(() => { rec.calls = []; rec.result = { data: [row({})], error: null } })
+
+  // The element the server component returned: find the grid it hands its rows to.
+  const gridRows = (node: unknown): { href?: string }[] | null => {
+    if (Array.isArray(node)) return node.reduce<{ href?: string }[] | null>((found, n) => found ?? gridRows(n), null)
+    if (!node || typeof node !== 'object') return null
+    const el = node as { type?: unknown; props?: { children?: unknown; config?: { rows: { href?: string }[] } } }
+    return el.type === CalendarTab ? el.props!.config!.rows : gridRows(el.props?.children)
+  }
+
+  it('goes to the detachment page', async () => {
+    const tree = await CalendarBranch({ detachmentId: null, daysAhead: 30 })
+    expect(gridRows(tree)!.map((r) => r.href)).toEqual(['/dashboard/admin/clients/detachments/d1'])
   })
 })

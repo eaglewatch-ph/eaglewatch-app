@@ -27,7 +27,7 @@ vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }))
 vi.mock('../load', () => ({ loadSevenDayById: mocks.loadById }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: mocks.createClient }))
 
-import { approveSevenDayCases, decideAdvance, decideSevenDay, submitAdvance, submitSevenDayCases } from '../actions'
+import { approveSevenDayCases, decideAdvance, decideSevenDay, resubmitAdvance, returnSevenDayCases, submitAdvance, submitSevenDayCases } from '../actions'
 
 const DAY = '11111111-1111-4111-8111-111111111111'
 const GUARD = '22222222-2222-4222-8222-222222222222'
@@ -276,6 +276,56 @@ describe('bulk approve', () => {
   })
 })
 
+describe('bulk return', () => {
+  const [A, B, C] = ['a', 'b', 'c'].map((x) => `${x.repeat(8)}-1111-4111-8111-111111111111`)
+  const one = (id: string) => ({ ids: [id], versions: [1] })
+  const returned = (id: string) => ({ data: [{ id, status: 'returned', version: 2 }], error: null })
+  const refused = (code: string) => ({ data: null, error: { code } })
+  const NOTE = 'Please name the reliever who was absent.'
+
+  /** Queues one database answer per case, in order. */
+  function answers(...list: unknown[]) {
+    mocks.rpc.mockReset()
+    mocks.createClient.mockImplementation(async () => client({}))
+    for (const a of list) mocks.rpc.mockResolvedValueOnce(a)
+  }
+
+  // Without the approver gate an SA could send back the cases they filed, with a note of their own.
+  it('refuses an SA and writes nothing', async () => {
+    mocks.roles.mockResolvedValue(['sa'])
+    await expect(returnSevenDayCases([one(A)], NOTE)).rejects.toThrow('Forbidden')
+    expect(mocks.createClient).not.toHaveBeenCalled()
+    expect(mocks.rpc).not.toHaveBeenCalled()
+  })
+
+  // Sent on, a blank or short note leaves the SA with returned cases and no word on what is missing.
+  it('writes nothing for a note under 10 characters', async () => {
+    expect(await returnSevenDayCases([one(A)], '  too short   ')).toEqual({ error: 'Nothing was returned. Note must be 10–1000 characters.' })
+    expect(mocks.gate).not.toHaveBeenCalled()
+    expect(mocks.createClient).not.toHaveBeenCalled()
+  })
+
+  // A case sent without the note or as another decision, or one refusal blocking the rest; and the note copied into the audit table.
+  it('returns each case with the one note, goes on past a refusal, and keeps the note out of the audit rows', async () => {
+    answers(returned(A), refused('P0409'), returned(C))
+    expect(await returnSevenDayCases([one(A), one(B), one(C)], ` ${NOTE} `)).toEqual({ ok: true, data: [
+      { outcome: 'returned', rows: [{ id: A, status: 'returned', version: 2 }] },
+      { outcome: 'refused', error: 'Changed since you ticked it. Check it and tick it again.' },
+      { outcome: 'returned', rows: [{ id: C, status: 'returned', version: 2 }] },
+    ] })
+    expect(mocks.rpc.mock.calls).toEqual([A, B, C].map((id) => ['seven_day_decide', { p_duty_ids: [id], p_expected_versions: [1], p_outcome: 'returned', p_note: NOTE }]))
+    expect(mocks.audit.mock.calls.map(([e]) => [e.resourceId, e.metadata.outcome])).toEqual([[A, 'returned'], [C, 'returned']])
+    expect(JSON.stringify(mocks.audit.mock.calls)).not.toContain('reliever')
+  })
+
+  // A 42501 is about the approver: going on would send every other case to the same refusal.
+  it('stops at a 42501', async () => {
+    answers(refused('42501'), returned(B))
+    expect(await returnSevenDayCases([one(A), one(B)], NOTE)).toMatchObject({ data: [{ outcome: 'refused' }, { outcome: 'not_tried' }] })
+    expect(mocks.rpc).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('bulk filing', () => {
   const [A, B, C] = ['a', 'b', 'c'].map((x) => `${x.repeat(8)}-1111-4111-8111-111111111111`)
   const one = (id: string, preset = 'no_reliever', text = REASON, version = 1) => ({ ids: [id], versions: [version], preset, text })
@@ -290,6 +340,32 @@ describe('bulk filing', () => {
     for (const a of list) mocks.rpc.mockResolvedValueOnce(a)
   }
   beforeEach(() => mocks.roles.mockResolvedValue(['sa']))
+
+  // Sent with another reason, or as null, the database refuses the call or an old database has no such function; a junk value would be stored or thrown.
+  it('sends the reliever answer only when there is one for "no reliever", and refuses a value that is not one', async () => {
+    answers(saved(A), saved(B), saved(C))
+    await submitSevenDayCases([{ ...one(A), asked: false }, { ...one(B), asked: null }, { ...one(C, 'other'), asked: true }])
+    expect(mocks.rpc.mock.calls.map(([, args]) => args.p_reliever_asked)).toEqual([false, undefined, undefined])
+    expect(mocks.rpc.mock.calls.map(([, args]) => 'p_reliever_asked' in args)).toEqual([true, false, false])
+
+    for (const [send, preset, asked] of [[submitAdvance, 'no_reliever', true], [submitAdvance, 'emergency', true]] as const) {
+      answers({ data: null, error: { code: 'P0409' } })
+      await send(A, '2027-03-05', preset, REASON, asked)
+      expect('p_reliever_asked' in mocks.rpc.mock.calls[0][1]).toBe(preset === 'no_reliever')
+    }
+    answers({ data: null, error: { code: 'P0409' } })
+    await resubmitAdvance(A, 1, 'no_reliever', REASON, false)
+    expect(mocks.rpc).toHaveBeenCalledWith('seven_day_advance_resubmit', expect.objectContaining({ p_reliever_asked: false }))
+
+    answers()
+    const bad = 'yes' as unknown as boolean
+    for (const result of [
+      await submitSevenDayCases([{ ...one(A), asked: bad }]),
+      await submitAdvance(A, '2027-03-05', 'no_reliever', REASON, bad),
+      await resubmitAdvance(A, 1, 'no_reliever', REASON, bad),
+    ]) expect(result).toHaveProperty('error')
+    expect(mocks.rpc).not.toHaveBeenCalled()
+  })
 
   // Answers out of order would name the wrong guard as not sent.
   it('keeps each case answer in the order sent and goes on past a refusal', async () => {

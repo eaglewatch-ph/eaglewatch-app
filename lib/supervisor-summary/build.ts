@@ -5,8 +5,9 @@ export type SectionKey =
   | 'missed_dar' | 'files_expired' | 'missed_rounds' | 'accessibility' | 'refreshers'
   | 'training_stuck' | 'files_expiring' | 'fatigue' | 'dar_today'
 
-/** `count` per site; `dates` (missed DAR only) are the PHT work dates still unfiled. */
-export type SiteCounts = Partial<Record<SectionKey, Map<string, { count: number; dates?: string[] }>>>
+/** `count` per site; `dates` (missed DAR only) are the PHT work dates still unfiled; `people` (fatigue and accessibility
+ *  only) are the names behind the count. */
+export type SiteCounts = Partial<Record<SectionKey, Map<string, { count: number; dates?: string[]; people?: string[] }>>>
 
 export type Recipient = {
   userId: string
@@ -108,7 +109,11 @@ export function buildSummaries(recipients: Recipient[], counts: SiteCounts, site
           const names = group.map(nameOf).sort((a, b) => a.localeCompare(b))
           label += ` \u2014 ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`
         }
-        sections.push({ key, label, count, href: hrefFor(key, group, r.ownSites, dates[dates.length - 1] ?? null, today) })
+        // Names come from the counted sites only, so never from outside the section's own scope.
+        const people = group.flatMap((s) => (bySite!.get(s)!.people ?? []).map((name: string) => ({ name, site: nameOf(s) })))
+          .sort((a, b) => a.name.localeCompare(b.name) || a.site.localeCompare(b.site))
+          .map((p) => (mine.length > 1 ? `${p.name} (${p.site})` : p.name))
+        sections.push({ key, label, count, href: hrefFor(key, group, r.ownSites, dates[dates.length - 1] ?? null, today), ...(people.length > 0 ? { people } : {}) })
       }
     }
     if (sections.length === 0) continue

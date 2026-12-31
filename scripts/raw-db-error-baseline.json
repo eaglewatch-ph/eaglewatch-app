@@ -12,7 +12,7 @@
   "app/dashboard/admin/clients/detachments/[id]/supervisors-tab/actions.ts": 10,
   "app/dashboard/admin/clients/detachments/actions.ts": 7,
   "app/dashboard/admin/clients/detachments/bulk-actions.ts": 2,
-  "app/dashboard/admin/clients/detachments/geocode-actions.ts": 2,
+  "app/dashboard/admin/clients/detachments/geocode-actions.ts": 1,
   "app/dashboard/admin/clients/detachments/maintenance/data-completeness/actions.ts": 1,
   "app/dashboard/admin/clients/detachments/maintenance/data-completeness/store-actions.ts": 1,
   "app/dashboard/admin/clients/detachments/maintenance/idof-import/actions.ts": 3,

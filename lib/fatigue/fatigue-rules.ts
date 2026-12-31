@@ -27,7 +27,7 @@ export const FATIGUE_ALERT_DAYS = THRESHOLDS.fatigueDays
 
 /**
  * The supervisor watch-list floor. 7 is not an arbitrary second threshold: the
- * supervisor portal's existing FatigueCard (lib/dashboard/role-home/fetchers/
+ * supervisor portal's Dashboard to-do list (lib/dashboard/role-home/fetchers/
  * fatigue.ts) already counts from 7, so a digest starting anywhere else would
  * contradict the number those same supervisors see in-app.
  */

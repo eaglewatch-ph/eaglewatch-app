@@ -70,11 +70,63 @@ describe('GuardDocGrid with copy props', () => {
     cells: { nbi_clearance: { expiry: '2026-12-01', state: 'expiring', daysUntil: 22, pending: false } },
     expiredCount: 0, expiringCount: 1, missingCount: 0, missingKeys: [],
   }
-  it('adds the badges to the cell; without the prop the grid is unchanged', () => {
+  // Two layouts are always in the DOM (desktop table + phone cards), so every control of a guard shows up twice; [0] is the desktop one.
+  const grid = (byCell: Record<string, CopyStatusRow[]>, over: Record<string, unknown> = {}) => (
+    <GuardDocGrid rows={[guardRow]} emphasis="expiring" isAdmin={false} docKeys={['nbi_clearance']}
+      copy={{ byCell, today: '2026-11-09', viewerUserId: 'me', ...over }} />
+  )
+  const toggles = () => screen.queryAllByRole('button', { name: /^Copies/ })
+
+  // Failure: the badges stay crowding every cell, or the panel never opens and the supervisor loses them altogether.
+  it('keeps the badges out of the cells until Copies opens them; without the prop the grid is unchanged', () => {
     const { rerender } = render(<GuardDocGrid rows={[guardRow]} emphasis="expiring" isAdmin={false} docKeys={['nbi_clearance']} />)
     expect(screen.queryByTestId('soft-badge')).toBeNull()
-    rerender(<GuardDocGrid rows={[guardRow]} emphasis="expiring" isAdmin={false} docKeys={['nbi_clearance']} copy={{ byCell: { 'g1:nbi_clearance': [row()] }, today: '2026-11-09' }} />)
+    expect(toggles()).toHaveLength(0)
+    rerender(grid({ 'g1:nbi_clearance': [row()] }, { onMarkCollected: vi.fn() }))
+    expect(screen.queryByTestId('soft-badge')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Mark original collected' })).toBeNull()
+    expect(toggles()[0].getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggles()[0])
+    expect(toggles()[0].getAttribute('aria-expanded')).toBe('true')
+    expect(document.getElementById(toggles()[0].getAttribute('aria-controls')!)).not.toBeNull()
     expect(screen.getAllByTestId('soft-badge').length).toBeGreaterThan(0)
+    fireEvent.click(toggles()[0])
+    expect(screen.queryByTestId('soft-badge')).toBeNull()
+  })
+
+  // Failure: an original still to collect (or overdue) stops being visible once its badge left the cell, above all for a document whose
+  // column the document selection hides; or a cancelled renewal is counted as something to collect.
+  it('counts the documents to collect and overdue on the toggle, hidden columns included', () => {
+    render(grid({
+      'g1:nbi_clearance': [row({ lane: 'pending', submission_id: 's1', soft_state: 'pending' }), row()],
+      'g1:drug_test': [row({ doc_key: 'drug_test', deadline: 'overdue', overdue_days: 3 })],
+      'g1:police_clearance': [row({ doc_key: 'police_clearance', lane: 'pending', submission_id: 's2', lane_state: 'cancelled' })],
+    }))
+    expect(toggles()[0].textContent).toBe('Copies2 to collect1 overdue')
+    fireEvent.click(toggles()[0])
+    const panel = document.getElementById('doc201-copies-g1')!
+    expect(Array.from(panel.querySelectorAll('li > span'), (el) => el.textContent)).toEqual(['Drug Test', 'NBI', 'Police'])
+  })
+
+  // Failure: moving the controls into the panel drops the guard / document they act on.
+  it('marks an original collected and undoes a collected mark from the panel', async () => {
+    const onMark = vi.fn()
+    render(grid({
+      'g1:nbi_clearance': [row()],
+      'g1:drug_test': [row({ doc_key: 'drug_test', possession: 'with_supervisor', collected_by_name: 'Cruz', collected_on: '2026-11-06', promise_kind: 'collected', promise_ledger_id: 40, promise_recorded_by: 'me' })],
+    }, { onMarkCollected: onMark }))
+    fireEvent.click(toggles()[0])
+    fireEvent.click(screen.getAllByRole('button', { name: 'Mark original collected' })[0])
+    expect(onMark).toHaveBeenCalledWith('g1', 'nbi_clearance')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Undo collected' })[0])
+    fireEvent.click(await dialogBtn('Undo'))
+    await waitFor(() => expect(m.undo).toHaveBeenCalledWith(40))
+  })
+
+  // Failure: a toggle that opens an empty panel on every guard without copy rows.
+  it('gives a guard with no copy rows no Copies button', () => {
+    render(grid({ 'someone-else:nbi_clearance': [row()] }))
+    expect(toggles()).toHaveLength(0)
   })
 
   // The supervisor row of a guard with a pending renewal showed two bare "Hard missing" chips: which is the renewal?

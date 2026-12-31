@@ -43,7 +43,7 @@ export const EN_SECTIONS: GuideSection[] = [
           alt="The header filter row with the detachment picker open"
           caption="The detachment picker. Choosing one navigates immediately and carries across tabs." />
         <ul className="list-inside list-disc space-y-1 pl-2">
-          <li><strong>One site only?</strong> Everything auto-scopes to it — Home cards even open Daily Reports with your site pre-selected, and the DAR opens solo.</li>
+          <li><strong>One site only?</strong> Everything auto-scopes to it — Dashboard links even open Daily Reports with your site pre-selected, and the DAR opens solo.</li>
           <li><strong>Several sites?</strong> The <strong>Detachment</strong> picker works on every tab — tap a name to see only that site, or tick the ones you want, then <strong>Show … sites</strong>. <strong>All my sites</strong> brings them all back.</li>
           <li><strong>Admins</strong> can preview exactly what a supervisor sees: pick them under <strong>Supervisor</strong>, then turn on <strong>See it as they do</strong> — the small &ldquo;(preview) view&rdquo; label under the title is the only clue you&rsquo;re in it.</li>
         </ul>
@@ -54,40 +54,57 @@ export const EN_SECTIONS: GuideSection[] = [
   // ── 2 ────────────────────────────────────────────────────────────────
   {
     id: 'home',
-    label: 'Home at a glance',
+    label: 'Dashboard: your to-do list',
     body: (
       <>
         <p>
-          Home greets you by name and answers four questions in one look. The
-          card colors are a language you&rsquo;ll see all over the portal:{' '}
-          <strong>gray = OK</strong>, <strong>amber = needs attention</strong>,{' '}
-          <strong>red = urgent or overdue</strong>.
+          The Dashboard is your <strong>to-do list</strong>. It greets you by
+          name, then shows two parts: <strong>To do</strong> and{' '}
+          <strong>Good to know</strong>.
+        </p>
+        <p>
+          <strong>To do</strong> has one row for each thing that needs action,
+          and only when there is something to act on. Each row says what it is
+          and how many, with up to three lines of detail and &ldquo;and N
+          more&rdquo; for the rest. Tap anywhere on a row to open the tab where
+          you fix it, still on the sites you picked. Urgent (red) rows come
+          first, then the warnings (amber). The rows you can get:
         </p>
         <ul className="list-inside list-disc space-y-1 pl-2">
-          <li><strong>Guard Requests</strong> — pending &amp; flagged requests awaiting a decision. Amber when there are any.</li>
-          <li><strong>Today&rsquo;s DAR</strong> — submitted/total for your DAR-enrolled sites (e.g. 4/6). Amber while some are unsubmitted, red once any is past its deadline. Shows &ldquo;—&rdquo; if no site is on the DAR yet.</li>
-          <li><strong>Open AWOL</strong> — open AWOL cases across your guards. Red when above zero.</li>
-          <li><strong>Manpower Deviation</strong> — sites under their authorized hours this period, or &ldquo;OK&rdquo;.</li>
+          <li><strong>Today&rsquo;s DAR not filed</strong> — the sites still missing, with their status, including a site that needs a covering supervisor. Red once any is past its deadline.</li>
+          <li><strong>Guard requests</strong> pending or flagged — the guard, the type and the date.</li>
+          <li><strong>Open AWOL</strong> cases and <strong>overdue returns</strong> — both red.</li>
+          <li><strong>Manhour audits</strong> waiting for your justification. Red when one is overdue.</li>
+          <li><strong>Guards with an expired 201 document</strong> — always red. It opens the Expired list in <strong>201 Files</strong>.</li>
+          <li><strong>Documents expiring within 30 days</strong> — the guard, the document and the days left. Red when one has 7 days or less. It opens <strong>201 Files</strong>.</li>
+          <li><strong>Addresses to confirm</strong>.</li>
+          <li><strong>Sites short of guards</strong>.</li>
+          <li><strong>Sites under their authorized hours</strong> this period. A site with no finished shifts yet, or no duty hours recorded at all, is not counted.</li>
+          <li><strong>Guards on duty 7 days or more in a row</strong>.</li>
         </ul>
-        <Fig src="home-cards.png" narrow
-          alt="The four at-a-glance status cards"
-          caption="The four status cards. Each links straight to the tab where you fix it." />
         <p>
-          Below them, a grid of deeper cards: <strong>My Sites</strong> (a
-          health dot per site — green fully covered, amber short, red critical),{' '}
-          <strong>Coverage</strong>, <strong>Out Guards</strong>,{' '}
-          <strong>Requests</strong>, <strong>Today&rsquo;s DAR</strong>,{' '}
-          <strong>Sound-off (7-day)</strong>, <strong>Audits to Justify</strong>,{' '}
-          <strong>Fatigue Watch</strong>, <strong>My Allowance</strong>,{' '}
-          <strong>Expiring Docs</strong>, <strong>Onboarding</strong>,{' '}
+          <strong>&ldquo;Nothing needs you right now.&rdquo;</strong> shows only
+          when every one of these was checked and found clear. If one could not
+          be checked, you get a <strong>&ldquo;Could not check …&rdquo;</strong>{' '}
+          row for it instead: open its link and look for yourself.
+        </p>
+        <Fig src="home-cards.png" narrow
+          alt="An older picture of the top cards on the Dashboard"
+          caption="An older picture: what these four top cards counted now shows as rows under To do." />
+        <p>
+          <strong>Good to know</strong> is a grid of cards under the list.{' '}
+          <strong>My Sites</strong> (a health dot per site — green fully
+          covered, amber short, red critical) is always there. The others show
+          only when they have something to say: <strong>Out Guards</strong>,{' '}
+          <strong>Sound-off (7-day)</strong> (for sites that take part),{' '}
+          <strong>My Allowance</strong>, <strong>Onboarding</strong>,{' '}
           <strong>Off Today</strong>, <strong>Birthdays</strong>,{' '}
-          <strong>Recent Incidents</strong>, and your <strong>Inbox</strong>.
-          Cards showing 0 dim themselves; <strong>View all →</strong> opens the
-          full list behind each.
+          <strong>Recent Incidents</strong> and your <strong>Inbox</strong>{' '}
+          (it comes back by itself when a new notice arrives).
         </p>
         <Fig src="home-deep-cards.png" narrow
-          alt="The deeper home cards grid"
-          caption="The deeper cards — site health, out guards, allowance, expiring documents, birthdays and more." />
+          alt="An older picture of the home cards grid"
+          caption="An older picture of the cards. The ones that ask you to act are now rows under To do." />
       </>
     ),
   },
@@ -670,6 +687,13 @@ export const EN_SECTIONS: GuideSection[] = [
         <Fig src="deviation.png" narrow
           alt="The Manhour Deviation page"
           caption="Authorized vs Actual vs Deviation per site. Red ▼ under, green ▲ over." />
+        <p>
+          A site that has authorized hours but <strong>no duty hours recorded
+          at all</strong> in the period is not shown as short. It is listed
+          apart under <strong>No hours recorded</strong> and left out of the
+          table and every total, because there is nothing to compare. When no
+          other site has authorized hours, the number cards are not shown.
+        </p>
       </>
     ),
   },
@@ -719,8 +743,7 @@ export const EN_SECTIONS: GuideSection[] = [
           same reminder. A guard with an expired licence should be off duty.
         </p>
         <p>
-          The list lives under <strong>Expiring Docs</strong> in the 201 Files
-          page: tap the <strong>Licences</strong> pill (the other pills are
+          The list is on the <strong>201 Files</strong> page: tap the <strong>Licences</strong> pill (the other pills are
           Expiring (30 days), Expired, Newly Renewed and Pending verification).
           It shows your guards only. Each row has a{' '}
           <strong>Last notice</strong> column — the date the guard was last told,
@@ -732,7 +755,7 @@ export const EN_SECTIONS: GuideSection[] = [
         </p>
         <Fig src="licences.png"
           alt="The Licences list with an expired guard, a renewal in review and licences expiring soon"
-          caption="Expiring Docs → Licences: the red Expired tag, the Renewal in review tag and each guard's licence date." />
+          caption="201 Files → Licences: the red Expired tag, the Renewal in review tag and each guard's licence date." />
         <Fig src="licences-detail.png"
           alt="Close-up of the licence expiry, renewal, last notice and flags columns of the Licences list"
           caption="Close-up of the same list, for a small screen: licence date, Renewal in review, Last notice and the red Expired tag, row by row." />
@@ -782,6 +805,23 @@ export const EN_SECTIONS: GuideSection[] = [
           <li>Tap <strong>File renewed licence photo</strong> on the guard&rsquo;s row, fill in the form and attach the photo of the new licence. The button is grayed out while a renewal is already in review.</li>
           <li>Have the guard give the <strong>hard copy</strong> of the LESP documents to the office — the office keeps it.</li>
           <li>For help with a renewal, call the <strong>Training Officer</strong>.</li>
+        </ul>
+        <h3 className="mt-4 font-medium text-foreground">201 Files: dates and copies</h3>
+        <p>
+          Under <strong>Expiring (30 days)</strong> and{' '}
+          <strong>Expired</strong>, each document shows its expiry date, its
+          status and <strong>Submit renewal</strong> (<strong>Renew</strong> on
+          a phone). The soft copy (the scan on file) and hard copy (the
+          original paper) are under the guard&rsquo;s name: tap{' '}
+          <strong>Copies</strong>. The button also says how many originals are
+          still <strong>to collect</strong> from the guard and how many are{' '}
+          <strong>overdue</strong>.
+        </p>
+        <ul className="list-inside list-disc space-y-1 pl-2">
+          <li>The list has one line per document with its <strong>Soft</strong> and <strong>Hard</strong> badges, including documents you have filtered out of the columns.</li>
+          <li>When you get the original from the guard, tap <strong>Mark original collected</strong>.</li>
+          <li>Marked by mistake? <strong>Undo collected</strong> shows on the marks you recorded yourself.</li>
+          <li><strong>Newly Renewed</strong> and <strong>Pending verification</strong> still show the badges on each row.</li>
         </ul>
       </>
     ),

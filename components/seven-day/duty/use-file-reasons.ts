@@ -16,7 +16,7 @@ import { useWriteOutcome } from '../use-write-outcome'
 import { countWords, type ToDoCase } from './model'
 
 /** One case to send: the case as the person saw it, the days of it they are filing, and the reason. */
-export type FileItem = { case: ToDoCase; days: SevenDayDay[]; preset: string; text: string }
+export type FileItem = { case: ToDoCase; days: SevenDayDay[]; preset: string; text: string; asked: boolean | null }
 
 export type FileVia = 'confirm' | 'form'
 
@@ -77,7 +77,7 @@ export function useFileReasons({ onDone }: { onDone: (done: WriteDone) => void }
     setOutcome(null)
     try {
       const r = await submitSevenDayCases(items.map((item) => ({
-        ids: item.days.map((d) => d.id), versions: item.days.map((d) => d.version), preset: item.preset, text: item.text,
+        ids: item.days.map((d) => d.id), versions: item.days.map((d) => d.version), preset: item.preset, text: item.text, asked: item.asked,
       })))
       if ('error' in r) {
         onReturnedError(r.error)

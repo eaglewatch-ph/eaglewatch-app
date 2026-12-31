@@ -90,8 +90,8 @@ const PAGES = {
     { path: '/dashboard/documents', marker: 'My Documents', role: 'heading', renderWrites: true },
   ],
   supervisor: [
-    { path: '/dashboard', marker: 'At a glance', role: 'heading', allowedFinal: [SP] },
-    { path: SP, marker: 'At a glance', role: 'heading' },
+    { path: '/dashboard', marker: '^To do$', role: 'heading', allowedFinal: [SP] },
+    { path: SP, marker: '^To do$', role: 'heading' },
     { path: `${SP}/daily-reports?det={det}`, marker: '^Daily Reports$', role: 'heading' },
     { path: `${SP}/dmc`, marker: DMC, role: 'heading' },
     { path: `${SP}/roster`, marker: 'Manpower Roster', role: 'text' },
@@ -340,7 +340,7 @@ export function selfTestControls(role, pages = pagesFor(role)) {
   // Guard pages have no role gate, so a guard is denied a supervisor page (layout redirect);
   // an SA / supervisor is denied an admin-only page.
   const wrongRole = role === 'guard'
-    ? { path: '/dashboard/supervisors-portal', marker: 'At a glance', role: /** @type {const} */ ('heading') }
+    ? { path: '/dashboard/supervisors-portal', marker: '^To do$', role: /** @type {const} */ ('heading') }
     : { path: '/dashboard/admin/users', marker: 'Manage Users', role: /** @type {const} */ ('heading') }
   return [
     { control: '404', spec: { path: '/dashboard/__smoke_404__', marker: 'x', role: 'heading' }, expectReason: 'status 404' },

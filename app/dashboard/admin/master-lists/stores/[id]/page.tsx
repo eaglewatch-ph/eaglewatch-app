@@ -14,11 +14,16 @@ import { storeNameForTitle } from '@/lib/page-titles'
 import { BreadcrumbName } from '@/components/nav/breadcrumbs/BreadcrumbContext'
 import { loadFailedText } from '@/lib/ui/failure-text'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
+import { isUuid } from '@/lib/uuid'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { PageHeading } from '@/components/ui/page-heading'
+
+const FRAME = 'max-w-4xl space-y-4 p-4 md:p-6'
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const name = await storeNameForTitle(id)
-  return { title: name ?? 'Store' }
+  return { title: name ?? 'Edit store' }
 }
 
 
@@ -34,16 +39,18 @@ export default async function EditStorePage({
   const { id } = await params
   const supabase = await createClient()
 
+  // store_types(name): the type's own name, for the picker when its list did not load (a pending account, an outage).
+  const storeRead = Promise.resolve(supabase.from('stores').select('*, store_types(name)').eq('id', id).maybeSingle())
+
   const [
-    { data: store },
+    { data: store, error: storeError, status: storeStatus },
     { data: clients, error: clientsError },
     { options: storeTypes, degraded: storeTypesDegraded },
     { data: batches, error: batchesError },
     canEditTypes,
     { data: idofRows, error: idofError },
   ] = await Promise.all([
-    // store_types(name): the type's own name, for the picker when its list did not load (a pending account, an outage).
-    supabase.from('stores').select('*, store_types(name)').eq('id', id).single(),
+    storeRead,
     (supabase as any).from('clients').select('id, name, client_number').order('name'),
     // Store types with store counts; a failed read degrades to an empty picker with a notice.
     loadStoreTypeOptions(),
@@ -53,10 +60,26 @@ export default async function EditStorePage({
       .then((data) => ({ data, error: null }), (error: unknown) => ({ data: null, error })),
     // The inline type actions run on the service key: the account must be ACTIVE (master-lists edit is checked above).
     isActiveAccount(),
-    // This store's own IDOF rows (one store: a handful of rows) for the note under the count inputs.
-    (supabase as any).from('idof_entries').select('*').eq('detachment_id', id),
+    // The IDOF rows of this store's detachment (one site: a handful of rows) for the note under the count inputs.
+    // IDOF rows are keyed by detachment, not by store, so the read waits for the store's; no detachment = no read.
+    storeRead.then(({ data }) => {
+      const detachmentId = (data as Store | null)?.detachment_id
+      return detachmentId
+        ? (supabase as any).from('idof_entries').select('*').eq('detachment_id', detachmentId)
+        : { data: null, error: null }
+    }),
   ])
 
+  // A lost read is not "not found": say it did not load. A malformed id also errors (22P02), and no such store exists.
+  if ((storeError || storeStatus === 0) && isUuid(id)) {
+    console.error('[stores] could not read the store for the store form', { storeId: id, storeError })
+    return (
+      <div className={FRAME}>
+        <PageHeading title="Edit store" />
+        <LoadFailedAlert what="the store" error={`${loadFailedText('the store')} Nothing was changed.`} />
+      </div>
+    )
+  }
   if (!store) notFound()
 
   // updateStore writes client_id and batch_id from the form: with either list unread the pickers would show "— None —" and Save would blank
@@ -68,29 +91,27 @@ export default async function EditStorePage({
   if (clientsError || batchesError || !clients || clientMissing || batchMissing) {
     console.error('[stores] could not read the client or batch lists for the store form', { storeId: id, clientsError, batchesError })
     return (
-      <div className="p-6 max-w-4xl">
-        <h1 className="text-xl font-bold text-foreground mb-6">Edit Store</h1>
-        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
-          {loadFailedText('the clients and payroll batches')} Nothing was changed.
-        </div>
+      <div className={FRAME}>
+        <PageHeading title="Edit store" />
+        <LoadFailedAlert what="the clients and payroll batches" error={`${loadFailedText('the clients and payroll batches')} Nothing was changed.`} />
       </div>
     )
   }
 
-  // What the IDOF says today, so the editor can see which source decides this store's guard counts (invariant #3). A failed
-  // read shows no note rather than a wrong one.
+  // What the detachment's IDOF says today, so the editor can see where the guard counts come from (invariant #3): that IDOF,
+  // else the counts saved on the detachment. A failed read shows no note rather than a wrong one.
   const idofs = (idofRows ?? []) as IdofEntry[]
   const today = getRequestTodayPHT()
-  const idofToday = idofError ? undefined : {
+  const idofToday = idofError || !idofRows ? undefined : {
     ds: authorizedGdsForDate(idofs, today, 'day', 'permanent'),
     ns: authorizedGdsForDate(idofs, today, 'night', 'permanent'),
     covers: idofCoversStore(idofs),
   }
 
   return (
-    <div className="p-6 max-w-4xl">
+    <div className={FRAME}>
       <BreadcrumbName value={id} label={store?.name} />
-      <h1 className="text-xl font-bold text-gray-900 mb-6">Edit Store</h1>
+      <PageHeading title="Edit store" />
       {!canEdit && (
         <ReadOnlyNotice>
           Read-only — your classification can view this store but not save changes.

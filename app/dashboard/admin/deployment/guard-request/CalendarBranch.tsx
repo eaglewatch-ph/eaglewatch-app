@@ -69,7 +69,7 @@ export default async function CalendarBranch({ detachmentId, daysAhead, type = n
     label: r.guard_name,
     sublabel: r.detachment_name ?? undefined,
     href: r.detachment_id
-      ? `/dashboard/admin/master-lists/stores/${r.detachment_id}`
+      ? `/dashboard/admin/clients/detachments/${r.detachment_id}`
       : undefined,
   }))
 

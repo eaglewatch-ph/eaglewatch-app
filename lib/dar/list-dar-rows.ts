@@ -147,6 +147,9 @@ export type ListDarRowsFilters = {
   /** Fill days_without* from the dar_days_without RPC (session client; admin-tier only). Opt-in: only the
    *  admin DAR dashboard sets it — supervisors would be refused by the RPC's gate. */
   withDaysWithout?: boolean;
+  /** Throw when the store list or the day's DAR entries cannot be read, instead of carrying on with none. Opt-in: the
+   *  supervisors' to-do list sets it so a failed read never reads as "no DAR to file". */
+  throwOnReadError?: boolean;
 };
 
 const MONTH_ABBREV = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -268,7 +271,8 @@ export async function listDarRows(filters: ListDarRowsFilters): Promise<DarDashb
     detsQuery = detsQuery.in('id', filters.detachmentIds.slice(0, 200));
   }
 
-  const { data: detachments } = await detsQuery.limit(2000);
+  const { data: detachments, error: detachmentsError } = await detsQuery.limit(2000);
+  if (detachmentsError && filters.throwOnReadError) throw new Error(`listDarRows: detachments read failed: ${detachmentsError.message}`);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let detList = (detachments ?? []) as Array<any>;
   if (historical) {
@@ -312,12 +316,13 @@ export async function listDarRows(filters: ListDarRowsFilters): Promise<DarDashb
   // 3. DAR entries for the date — chunked .in() per CLAUDE.md hard rule
   const darEntriesP = chunkedIn(detIds, async (chunk) => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { data } = await (supabase as any)
+    const { data, error } = await (supabase as any)
       .from('dar_entries')
       .select('detachment_id, draft_or_submitted, signed_at, signed_by_supervisor_id, employees!signed_by_supervisor_id(full_name)')
       .in('detachment_id', chunk)
       .eq('work_date', filters.date)
       .limit(20000);
+    if (error && filters.throwOnReadError) throw new Error(`listDarRows: dar_entries read failed: ${error.message}`);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     return (data ?? []) as any[];
   });

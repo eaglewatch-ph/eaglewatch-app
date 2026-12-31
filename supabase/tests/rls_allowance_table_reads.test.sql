@@ -7,6 +7,8 @@
 -- TWIN RULE: every DENY sits next to an ALLOW that differs in exactly one fact (link kind, owner of the row, role, status).
 -- Users: 1 supervisor A (user_id) · 2 supervisor B (ONLY linked_user_ids) · 3 INACTIVE supervisor C · 4 guard · 5 SA
 --        6 super_admin · 7 department_manager · 8 admin · 9 INACTIVE admin (6 and 7 also hold admin: profiles_elevated_implies_admin)
+--        8 and 9 are in Materials, which has Clients view and edit: the history read and the allowance write ask for it (20270328110200).
+--        The admin who has neither section is in supervisor_position_history.test.sql.
 -- Detachments: 1 main, 2 its sub. Employees 1-3 = supervisors A, B, C.
 -- Rows: allowance A on main and sub, B on main, C on main · profiles A, B, C · one signatory · history A, B · training A, B.
 -- pg_temp.seen() = fixture rows visible to the caller, "allowance/profiles/signatories/history/training".
@@ -41,8 +43,8 @@ update public.profiles set roles = array['guard'],              status = 'active
 update public.profiles set roles = array['sa'],                 status = 'active'   where id = pg_temp.u(5);
 update public.profiles set roles = array['super_admin','admin'], status = 'active'   where id = pg_temp.u(6);
 update public.profiles set roles = array['department_manager','admin'], status = 'active' where id = pg_temp.u(7);
-update public.profiles set roles = array['admin'],              status = 'active'   where id = pg_temp.u(8);
-update public.profiles set roles = array['admin'],              status = 'inactive' where id = pg_temp.u(9);
+update public.profiles set roles = array['admin'], admin_classifications = array['materials'], status = 'active'   where id = pg_temp.u(8);
+update public.profiles set roles = array['admin'], admin_classifications = array['materials'], status = 'inactive' where id = pg_temp.u(9);
 
 insert into public.clients (id, name) values (pg_temp.d(9999), 'pgTAP ATR Client');
 insert into public.detachments (id, name, area, city, client_id, start_date, parent_detachment_id) values

@@ -18,6 +18,7 @@ import { recordHardCopy } from '@/lib/doc201/copy-actions'
 import { confirmReceivedInput, mismatchPromptText } from '@/lib/doc201/promise-lanes'
 import type { CancelledPaperRow, CopyStatusRow } from '@/lib/doc201/copy-badges'
 import { formatShortDatePHT } from '@/lib/datetime/pht'
+import { TAP_MD } from '@/lib/ui/tap-target'
 
 type Outcome = { error?: string; stale?: boolean; uncertain?: boolean }
 
@@ -55,7 +56,7 @@ export function UndoPromiseButton({ ledgerId, kind, label }: { ledgerId: number;
   const what = kind === 'collected' ? 'the "original collected" mark' : 'this due date'
   return (
     <>
-      <button type="button" disabled={busy} onClick={() => setOpen(true)} className="text-[12px] font-medium text-red-600 hover:underline disabled:opacity-50">
+      <button type="button" disabled={busy} onClick={() => setOpen(true)} className={`inline-flex items-center text-[12px] font-medium text-red-600 hover:underline disabled:opacity-50 ${TAP_MD}`}>
         {label ?? 'Undo'}
       </button>
       <ConfirmActionDialog

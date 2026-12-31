@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   effectiveDueAt, recertState, examPassedInCurrentCycle,
-  lessonIdsToResetForScope, latestTimestamp, DUE_SOON_DAYS,
+  latestTimestamp, DUE_SOON_DAYS,
   nextRefresherTier, currentVersionAckLessonIds,
   RECERT_DUE_SOON_TIER, RECERT_OVERDUE_TIER,
 } from '@/lib/training/recert'
@@ -67,21 +67,6 @@ describe('examPassedInCurrentCycle', () => {
   })
   it('a pass at/after the cycle start counts', () => {
     expect(examPassedInCurrentCycle(['2026-02-02T00:00:00.000Z'], '2026-02-01T00:00:00.000Z')).toBe(true)
-  })
-})
-
-describe('lessonIdsToResetForScope', () => {
-  const lessons = [
-    { id: 'v1', type: 'video' as const },
-    { id: 'au1', type: 'audio' as const },
-    { id: 'g1', type: 'guide' as const },
-    { id: 'a1', type: 'acknowledgement' as const },
-  ]
-  it('full → all non-acknowledgement lessons', () => {
-    expect(lessonIdsToResetForScope(lessons, 'full').sort()).toEqual(['au1', 'g1', 'v1'])
-  })
-  it('exam_only → none', () => {
-    expect(lessonIdsToResetForScope(lessons, 'exam_only')).toEqual([])
   })
 })
 

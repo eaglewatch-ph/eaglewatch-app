@@ -108,6 +108,18 @@ describe('pagesFor', () => {
     expect(only.refused.map((r) => r.path)).toEqual(['/dashboard', '/dashboard/documents'])
     expect(selectPages({ role: 'guard', allowRenderWrites: true }).pages.map((p) => p.path)).toEqual(expect.arrayContaining(['/dashboard', '/dashboard/documents']))
   })
+  // Failure caught: the portal home's heading is renamed and the post-deploy smoke fails on a healthy page.
+  it('every marker judged on the supervisor portal home is a heading that page renders', () => {
+    const SP = '/dashboard/supervisors-portal'
+    const headings = [...readFileSync('app/dashboard/supervisors-portal/page.tsx', 'utf8').matchAll(/<h2[^>]*>([^<{]+)<\/h2>/g)].map((m) => m[1])
+    // /dashboard only redirects, and a supervisor lands on the portal home; a guard is turned away from it (wrong-role control).
+    const specs = [
+      ...pagesFor('supervisor').filter((p) => p.path === '/dashboard' || p.path === SP),
+      selfTestControls('guard').find((c) => c.control === 'wrong role')!.spec,
+    ]
+    expect(specs.map((s) => s.path)).toEqual(['/dashboard', SP, SP])
+    for (const s of specs) expect(headings.some((h) => new RegExp(s.marker, 'i').test(h)), `${s.path}: ${s.marker}`).toBe(true)
+  })
   it('guide marker matches the EN and the TL title', () => {
     const spec = pagesFor('supervisor').find((p) => p.path.endsWith('/guide'))!
     for (const t of ['Supervisors Portal — Guide', 'Gabay sa Supervisors Portal']) expect(new RegExp(spec.marker, 'i').test(t)).toBe(true)

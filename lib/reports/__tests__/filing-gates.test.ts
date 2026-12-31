@@ -160,6 +160,19 @@ describe('gateGuardUirFiling', () => {
     state.user = { id: 'u1' }; state.rows = { employees: null }; state.errors = { employees: { message: '0 rows', code: 'PGRST116' } }
     expect(await gateGuardUirFiling()).toEqual({ ok: false, error: 'No Guard record is linked to your account.' })
   })
+  // #716: a turned-off login reads no guard row; "No Guard record" failed the queued report for good.
+  it.each([['inactive'], ['pending'], ['rejected']])('no guard row on a %s login is a retryable "login not active" answer', async (status) => {
+    state.user = { id: 'u1' }; state.rows = { employees: null }; state.profile = { status, roles: ['guard'] }
+    expect(await gateGuardUirFiling()).toEqual({ ok: false, error: 'This login is not active. Ask the office to turn it on, then try again.', retryAfter: 60, reason: 'unverified' })
+  })
+  it('no guard row on an active login keeps the "No Guard record" message', async () => {
+    state.user = { id: 'u1' }; state.rows = { employees: null }; state.profile = { status: 'active', roles: ['guard'] }
+    expect(await gateGuardUirFiling()).toEqual({ ok: false, error: 'No Guard record is linked to your account.' })
+  })
+  it('no guard row and a failed profile read is unverified, not "No Guard record"', async () => {
+    state.user = { id: 'u1' }; state.rows = { employees: null }; state.readFailed = true
+    expect(await gateGuardUirFiling()).toEqual(UNV)
+  })
   it('allows a linked guard', async () => {
     state.user = { id: 'u1' }
     state.rows = { employees: { id: 'g1' } }

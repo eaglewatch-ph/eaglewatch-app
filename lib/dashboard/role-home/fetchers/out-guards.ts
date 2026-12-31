@@ -27,8 +27,13 @@ export async function getOutGuardsForDetachments(detIds: string[]): Promise<OutG
         .select('id', { count: 'exact', head: true })
         .in('detachment_id', ids),
     ])
-    outCount += out.count ?? 0
-    overdueCount += overdue.count ?? 0
+    // Thrown, never read as zero guards out or overdue.
+    const failed = out.error ?? overdue.error
+    if (failed) throw new Error(`out guards count failed: ${failed.message}`)
+    // A reply that never reached the server can carry neither an error nor a number.
+    if (typeof out.count !== 'number' || typeof overdue.count !== 'number') throw new Error('out guards count returned nothing')
+    outCount += out.count
+    overdueCount += overdue.count
   }
   return { outCount, overdueCount }
 }

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { makeGuardArrivalHandler } from '@/lib/offline/handlers/guard-arrival'
 import type { QueueItem } from '@/lib/offline/queue'
+import { LOGIN_NOT_ACTIVE_BODY } from '@/lib/auth/account-gate'
 
 function item(overrides: Partial<QueueItem> = {}): QueueItem {
   return {
@@ -31,6 +32,11 @@ describe('makeGuardArrivalHandler', () => {
       const handler = makeGuardArrivalHandler((async () => { throw thrown }) as never)
       expect(await handler(item(), {})).toEqual({ ok: false, transient: true, error: 'Signed out — will retry after you sign in.' })
     }
+  })
+
+  it('an account-gate answer keeps the item queued with its reason (#716: it used to fail for good)', async () => {
+    const handler = makeGuardArrivalHandler((async () => { throw new Error(LOGIN_NOT_ACTIVE_BODY) }) as never)
+    expect(await handler(item(), {})).toEqual({ ok: false, transient: true, error: 'This login is not active. Ask the office to turn it on. This report is still saved on this phone.', retryAfterMs: 60_000 })
   })
 
   it('keeps the action\'s default revalidate — the replay runs from the layout with no router to refresh', async () => {

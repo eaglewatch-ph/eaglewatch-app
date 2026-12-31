@@ -9,10 +9,9 @@ import { gate, rateLimitError } from '@/lib/rate-limit/wrap'
 import { parseQuestionImport } from '@/lib/training/question-import'
 import { validateModuleForPublish } from '@/lib/training/module-validation'
 import { audioExt, buildAudioPath, ALLOWED_AUDIO_EXTS } from '@/lib/training/audio-upload'
-import { reopenModule } from '@/lib/training/reopen'
 import { userFacingDbError } from '@/lib/supabase/user-facing-error'
+import { resolveAuditContext } from '@/lib/audit-log'
 import { buildCadenceRowPayload, type CadenceRow } from '@/lib/training/cadence-write'
-import { fetchAllRows, type FetchAllRowsError } from '@/lib/dashboard/fetch-all-rows'
 import { POSITION_ORDER, type Position } from '@/lib/allowance/types'
 import type { LessonType, ModuleStatus, TrainingExamQuestion } from '@/types/training'
 import { isUuid, logId } from '@/lib/uuid'
@@ -125,14 +124,18 @@ export async function updateModule(id: string, patch: {
  * - `contentUpdate:false` ("cohort") reopens without a version bump — existing signatures stand;
  *   guards redo lessons/exam per the module's refresher_scope.
  *
+ * The whole reopen is one database transaction (reopen_training_module): everyone targeted is reopened, the
+ * version bumped and the audit row written, or nothing changes. `operationId` names one intended reopen: sending
+ * it again (a retry after a lost reply) changes nothing and answers the recorded count with `replayed: true`.
  * Soft: reopen flips the curriculum enrollment back to in_progress but never gates duty.
- * Audited. Rate-limited (training_force_retake) because it fans out across many guards.
+ * Rate-limited (training_force_retake) because one call reaches many guards.
  */
 export async function forceRetakeModule(moduleId: string, opts: {
-  contentUpdate: boolean; detachmentId?: string | null
-}): Promise<Result<{ count: number; failures: number }>> {
+  contentUpdate: boolean; operationId: string; detachmentId?: string | null
+}): Promise<Result<{ count: number; replayed: boolean }>> {
   const g = await requireSectionEdit('training'); if (!g.ok) return g
   if (!g.access.isAdmin) return { ok: false, error: 'Admin access required.' }
+  if (!isUuid(opts.operationId)) return { ok: false, error: 'Nothing was changed. Please reload the page and try again.' }
 
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
@@ -140,60 +143,33 @@ export async function forceRetakeModule(moduleId: string, opts: {
   const limit = await gate('training_force_retake', `user:${user.id}`, { userId: user.id, resourceType: 'training_force_retake' })
   if (!limit.allowed) return { ok: false, error: rateLimitError(limit, 'training_force_retake').message }
 
+  // The function writes the audit row inside the reopen's transaction, so the actor is resolved BEFORE the call; a session
+  // read that fails comes back as 'anonymous' and is refused rather than recorded.
+  const { actor, ip, userAgent } = await resolveAuditContext()
+  if (actor.id !== user.id || actor.role === 'anonymous') {
+    return { ok: false, error: 'Could not record who is re-opening the module, so nothing was changed. Please try again.' }
+  }
+
   const admin: any = createAdminClient()
-  const { data: mod } = await admin.from('training_modules')
-    .select('id, status, version').eq('id', moduleId).maybeSingle()
-  if (!mod || mod.status !== 'published') return { ok: false, error: 'Only a published module can be force-retaken.' }
-
-  // (1) enumerate currently-certified guards (live cycle, completed), optionally per detachment.
-  //     Done BEFORE the version bump so an enumeration error can't leave acks invalidated with
-  //     zero reopens (the bump is app-wide and irreversible-by-this-action). The target set is
-  //     unaffected by version, so order is otherwise immaterial.
-  // Paged: one response holds at most 1,000 rows. fetchAllRows orders the pages by `id` and throws on a failed page.
-  let targets: { employee_id: string }[]
-  try {
-    targets = await fetchAllRows<{ employee_id: string }>(() => {
-      const q = admin.from('training_module_completions')
-        .select('employee_id, employees!inner(detachment_id)')
-        .eq('module_id', moduleId).is('superseded_at', null).not('completed_at', 'is', null)
-      return opts.detachmentId ? q.eq('employees.detachment_id', opts.detachmentId) : q
-    })
-  } catch (e) {
-    const tErr = e as FetchAllRowsError
-    console.error('[training] force retake list failed', { moduleId: logId(moduleId), code: tErr.code })
-    return { ok: false, error: userFacingDbError(tErr, 'Could not look up who to re-open the module for. Please try again.') }
-  }
-  const employeeIds = [...new Set(targets.map((r) => r.employee_id))]
-
-  // (2) content-update → bump version (invalidates acks app-wide for this module).
-  if (opts.contentUpdate) {
-    const { error: vErr } = await admin.from('training_modules')
-      .update({ version: (mod.version ?? 1) + 1 }).eq('id', moduleId)
-    if (vErr) {
-      console.error('[training] bump module version failed', { moduleId: logId(moduleId), code: vErr.code })
-      return { ok: false, error: userFacingDbError(vErr, 'Could not bump the module version, so nobody was re-opened. Please try again.') }
-    }
-  }
-
-  // (3) reopen each. reopenModule is idempotent + no-ops on a not-complete guard.
-  // Sequential fan-out — training cohorts are small. The training_force_retake rate-limit
-  // gates repeat CALLS, not this per-guard loop, so a hypothetical org-wide module would
-  // need batching here.
-  let count = 0, failures = 0
-  for (const employeeId of employeeIds) {
-    const res = await reopenModule(admin, employeeId, moduleId, { source: 'recert' })
-    if (res.ok) count++; else failures++
-  }
-
-  const { logAuditEvent } = await import('@/lib/audit-log')
-  await logAuditEvent({
-    action: 'training.module.force_retake',
-    resourceType: 'training_modules', resourceId: moduleId,
-    metadata: { content_update: opts.contentUpdate, detachment_id: opts.detachmentId ?? null, reopened: count, failures },
+  const { data, error } = await admin.rpc('reopen_training_module', {
+    p_module_id: moduleId, p_source: 'recert', p_bump_version: opts.contentUpdate, p_detachment_id: opts.detachmentId || null,
+    p_audit: {
+      actor_id: user.id, actor_email: actor.email ?? null, actor_role: actor.role, ip, user_agent: userAgent,
+      operation_id: opts.operationId,
+    },
   })
+  if (error) {
+    console.error('[training] force retake failed', { moduleId: logId(moduleId), code: error.code })
+    // Only an error with a code is the database's answer (the transaction rolled back). Without one the reply was
+    // lost on the way, and the reopen may have gone through.
+    if (!error.code) return { ok: false, error: 'No answer came back, so the module may or may not have been re-opened. Please check before trying again.' }
+    return { ok: false, error: userFacingDbError(error, 'Could not re-open the module, so nobody was re-opened. Please try again.') }
+  }
+  // NULL: the module is missing or not published.
+  if (data === null) return { ok: false, error: 'Only a published module can be force-retaken.' }
 
   revalidatePath(ROUTE)
-  return { ok: true, data: { count, failures } }
+  return { ok: true, data: { count: data.reopened, replayed: data.replayed } }
 }
 
 export async function addLesson(input: {

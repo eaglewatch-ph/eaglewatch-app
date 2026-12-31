@@ -25,6 +25,7 @@ import { cn } from '@/lib/utils'
 import { UNSAVED_EDITS_TOAST_TEXT, noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import { makeUuid } from '@/lib/uuid'
 
 const STATUS_WORDS: Record<ModuleStatus, string> = { draft: 'Draft', published: 'Published', archived: 'Archived' }
 /** On a phone the label sits above its field; from `md` they share a row. */
@@ -390,6 +391,11 @@ function LessonRow({ lesson, moduleId, canEdit }: { lesson: TrainingLesson; modu
   )
 }
 
+/** The id of each force retake still without an ok answer, by module and "Content changed" tick. Kept outside the control,
+ *  which unmounts when its card is collapsed: a retry of a call that did commit must send the same id. In memory only, so
+ *  a full reload forgets it. Written only by the confirm handler. */
+const unansweredRetakes = new Map<string, string>()
+
 /** Admin force-retake: reopens the module for every currently-certified guard. A confirm
  *  box prevents an accidental cohort-wide reset; the content-update toggle additionally
  *  bumps the module version so prior signatures are invalidated. Only shown for published
@@ -401,40 +407,40 @@ function ForceRetakeControl({ module }: { module: ModuleWithDetail }) {
   const [contentUpdate, setContentUpdate] = useState(false)
   const [pending, start] = useTransition()
   const [msg, setMsg] = useState<string | null>(null)
-  const [msgTone, setMsgTone] = useState<'ok' | 'warn'>('ok')
   const [err, setErr] = useState<string | null>(null)
 
   function run() {
     setErr(null); setMsg(null)
+    // One id per intended reopen, kept across an errored or unanswered attempt: a retry of a call that did commit changes nothing.
+    const key = `${module.id}:${contentUpdate}`
+    const operationId = unansweredRetakes.get(key) ?? makeUuid()
+    unansweredRetakes.set(key, operationId)
     // forceRetakeModule KEEPS its revalidatePath, so a response that arrives already carries
     // the repaint: success and a returned failure never refresh here. A REJECTED call lost
-    // its response — and with it that revalidate — after possibly reopening some guards,
+    // its response — and with it that revalidate — after possibly reopening the guards,
     // so only the rejection repaints.
     start(async () => {
       let repaint = false
-      let keepOpen = false // nobody was reopened and some errored: the box stays, with the summary, to try again
       try {
-        const res = await forceRetakeModule(module.id, { contentUpdate })
+        const res = await forceRetakeModule(module.id, { contentUpdate, operationId })
         // The server answered. Every ok revalidates (the action keeps its revalidatePath), so only a returned error can owe
         // a refresh here (an earlier rejected retake may have reopened guards).
         const refreshOwed = noteServerReached()
         if (!res.ok) { setErr(res.error); repaint = refreshOwed; return }
-        const count = res.data?.count ?? 0
-        const failures = res.data?.failures ?? 0
-        const summary = `Reopened for ${count} guard${count === 1 ? '' : 's'}${failures ? ` · ${failures} failed` : ''}.`
-        // Total failure (nobody reopened, some errored) → red, keep the box open to retry.
-        if (count === 0 && failures > 0) { setErr(summary); keepOpen = true; return }
-        setMsgTone(failures > 0 ? 'warn' : 'ok')   // partial failure → amber; clean → green
-        setMsg(summary)
+        unansweredRetakes.delete(key)
+        const guards = plural(res.data?.count ?? 0, 'guard')
+        setMsg(res.data?.replayed
+          ? `Your earlier reopen had already gone through (for ${guards}). Nothing was changed now. To reopen the module once more, confirm again.`
+          : `Reopened for ${guards}.`)
       } catch (e) {
         addBreadcrumbLazy('action.rejected', 'training:force-retake')
-        setErr(actionFailureText(e, 'Reopen failed — check your connection and try again. Some guards may already be reopened.'))
+        setErr(actionFailureText(e, 'No answer came back, so the module may or may not have been reopened. Please check before trying again.'))
         if (!isSignedOutRejection(e)) repaint = true
       } finally {
         // Awaited inside the transition (`pending` locks the confirm box until the probe is decided).
         if (repaint) await safeRefresh({ startTransition: start })
         // Closing from code skips onOpenChange: untick here too, so the next open is a fresh opt-in.
-        if (!keepOpen) start(() => { setOpen(false); setContentUpdate(false) })
+        start(() => { setOpen(false); setContentUpdate(false) })
       }
     })
   }
@@ -461,7 +467,7 @@ function ForceRetakeControl({ module }: { module: ModuleWithDetail }) {
         </label>
         {err && <p className="text-sm text-danger-fg">{err}</p>}
       </ConfirmActionDialog>
-      {msg && <p className={`pt-1 text-xs font-medium ${msgTone === 'warn' ? 'text-warning-fg' : 'text-success-fg'}`}>{msg}</p>}
+      {msg && <p className="pt-1 text-xs font-medium text-success-fg">{msg}</p>}
       {err && !open && <p className="pt-1 text-xs text-danger-fg">{err}</p>}
     </div>
   )

@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { buildSoundoffPageData } from '../soundoff-page-data'
 
 vi.mock('@/lib/employees/pii-lookup', () => ({ loadEmployeePii: async () => new Map() }))
+const admin = vi.hoisted(() => ({ client: null as unknown }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => admin.client }))
 
 // Speed + correctness of the sound-off page loader: the reads must overlap (no waterfall), every id-list read must be
 // chunked (never a 100+ UUID .in()), the newest audit row wins, and the reused-photo check is streamed off the grid path.
@@ -78,7 +80,9 @@ function fake(tables: Record<string, Row[]>, opts: { gates?: Record<string, Prom
     })
     return proxy
   }
-  return { client: { from: chain, rpc }, queries, events, rpc }
+  const client = { from: chain, rpc }
+  admin.client = client
+  return { client, queries, events, rpc }
 }
 
 const baseTables = (): Record<string, Row[]> => {

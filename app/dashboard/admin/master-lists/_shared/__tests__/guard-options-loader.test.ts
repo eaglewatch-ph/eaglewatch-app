@@ -54,3 +54,19 @@ describe('loadGuardOptions phones', () => {
     expect(pickerPhonesFailed).toBe(true)
   })
 })
+
+describe('loadGuardOptions guard list', () => {
+  // A lost list used to look like "no such guard" in the picker.
+  it('a failed guard read sets rosterFailed', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const supabase = fakeSupabase() as unknown as { from: () => { range: () => Promise<unknown> } }
+    supabase.from().range = async () => ({ data: null, error: { message: 'boom', code: '57014' } })
+    const { options, rosterFailed } = await loadGuardOptions(supabase as never)
+    expect(options).toEqual([])
+    expect(rosterFailed).toBe(true)
+  })
+
+  it('a normal read does not', async () => {
+    expect((await loadGuardOptions(fakeSupabase())).rosterFailed).toBe(false)
+  })
+})

@@ -36,6 +36,13 @@ describe('deriveDeviationFlag', () => {
     expect(deriveDeviationFlag(blocks)).toEqual({ hasDeviation: true, undermannedCount: 2 })
   })
 
+  it('a site with no recorded hours is not counted; one with an open duty and 0 hours still is', () => {
+    const noRecords = { dsAuthHrs: 100, dsActualHrs: 0, nsAuthHrs: 0, nsActualHrs: 0, noHoursRecorded: true }
+    const openDuty = { dsAuthHrs: 100, dsActualHrs: 0, nsAuthHrs: 0, nsActualHrs: 0, noHoursRecorded: false }
+    expect(deriveDeviationFlag([noRecords])).toEqual({ hasDeviation: false, undermannedCount: 0 })
+    expect(deriveDeviationFlag([noRecords, openDuty])).toEqual({ hasDeviation: true, undermannedCount: 1 })
+  })
+
   it('a legitimate temporary reduction does not read as a false undermanned flag', () => {
     // Billed 100, actual 80 would normally flag (-20). An approved temporary
     // reduction of -20 lowers the effective authorization to 80 — on target.

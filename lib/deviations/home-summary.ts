@@ -9,6 +9,8 @@ export type DeviationBlockLike = {
   // still type-check; falls back to 0 (no temp adjustment).
   dsTempHrs?: number
   nsTempHrs?: number
+  /** Authorized, but no duty at all is recorded for the period (set for the supervisors portal only). */
+  noHoursRecorded?: boolean
 }
 
 /** A block's shifts that are not counted yet (they have not finished). */
@@ -73,6 +75,7 @@ const TOLERANCE_HRS = 0.01
 export function deriveDeviationFlag(blocks: DeviationBlockLike[]): DeviationFlag {
   let undermannedCount = 0
   for (const b of blocks) {
+    if (b.noHoursRecorded) continue
     const eff = effectiveAuthHrs(b)
     const auth = eff.ds + eff.ns
     const actual = b.dsActualHrs + b.nsActualHrs

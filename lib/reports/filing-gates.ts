@@ -15,6 +15,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { requireUser, requireAdmin, findEmployeeIdForUserRead, getAuthUser, getMyProfileRead, activeRoles } from '@/lib/auth'
 import { aliasMatchOr } from '@/lib/auth-link'
+import { LOGIN_NOT_ACTIVE_BODY } from '@/lib/auth/account-gate'
 import { employeeReadFailed } from '@/lib/auth/employee-link'
 import { requireSectionEdit, requireAdminSectionEdit } from '@/lib/admin-rbac/require'
 import { requireDisciplineEditor, type AdminAccess } from '@/lib/admin-rbac/access'
@@ -74,7 +75,15 @@ export async function gateGuardUirFiling(): Promise<Gate<{ userId: string; emplo
   // PGRST116 (no / ambiguous row) is the genuine no-link.
   if (employeeReadFailed(guardRes)) return UNVERIFIED
   const guard = guardRes.data
-  if (!guard) return { ok: false, error: 'No Guard record is linked to your account.' }
+  if (!guard) {
+    // A login that is not active reads no guard row: answer retryably, or a queued report fails for good (#716).
+    const read = await getMyProfileRead()
+    if (read.readFailed) return UNVERIFIED
+    if (read.profile && read.profile.status !== 'active') {
+      return { ok: false, error: LOGIN_NOT_ACTIVE_BODY, retryAfter: 60, reason: 'unverified' }
+    }
+    return { ok: false, error: 'No Guard record is linked to your account.' }
+  }
   const row = guard as { id: string }
   return { ok: true, userId: user.id, employeeId: row.id }
 }

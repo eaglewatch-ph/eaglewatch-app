@@ -17,6 +17,9 @@ vi.mock('@/lib/supabase/middleware', () => ({
 
 import { middleware } from '@/middleware'
 import { PROFILE_COOKIE_NAME, signProfileCookie } from '@/lib/auth/profile-cookie'
+import { ACCESSIBILITY_DUE_BODY, ACCOUNT_UNREAD_BODY, LOGIN_NOT_ACTIVE_BODY, TRAINING_LOCK_BODY } from '@/lib/auth/account-gate'
+import { IMPERSONATION_BACKUP_COOKIE } from '@/lib/impersonation/cookies'
+import { GATE_COOKIE_NAME } from '@/lib/training/gate-cookie'
 
 function makeReq(pathname: string): NextRequest {
   return new NextRequest(`http://localhost${pathname}`, {
@@ -34,6 +37,8 @@ function signedInAs(opts: {
   status?: string
   /** Row returned by the `training_gate_inputs` RPC. */
   gateRow?: Record<string, unknown> | null
+  /** Replaces the whole answer of the profiles read (a failed read, no row). */
+  profileRead?: Record<string, unknown>
 }) {
   const supabaseResponse = NextResponse.next()
   if (opts.refreshedCookie) supabaseResponse.cookies.set('sb-access-token', 'refreshed')
@@ -46,7 +51,7 @@ function signedInAs(opts: {
       from: () => ({
         select: () => ({
           eq: () => ({
-            single: async () => ({
+            single: async () => opts.profileRead ?? ({
               data: {
                 status: opts.status ?? 'active',
                 roles: opts.roles ?? ['guard'],
@@ -401,5 +406,71 @@ describe('the moved-phone identity check comes before anything account-specific'
   it.each(['/dashboard/moved-something', '/dashboard/moved/x'])('does not exempt %s', async (other) => {
     signedInAs({ lastAccessibilityAt: LONG_AGO })
     expect(new URL((await middleware(makeReq(other))).headers.get('location')!).pathname).toBe('/accessibility/new')
+  })
+})
+
+// #716. Catches: a gate redirecting a server-action POST. Next cannot read what comes back, so a queued report failed
+// for good with "An unexpected response was received from the server.".
+describe('a server-action POST is answered, not redirected, by the account gates', () => {
+  const PAGE = '/dashboard/reports/securityassistant/soundoff'
+  const action = (pathname: string, cookie?: string) =>
+    new NextRequest(`http://localhost${pathname}`, {
+      method: 'POST',
+      headers: { 'next-action': 'abc', ...(cookie && { cookie }) },
+    })
+  const soft = { lastAccessibilityAt: JUST_NOW, gateRow: { ...LOCKED_GATE_ROW, gate_mode: 'soft' } }
+
+  async function expectAnswer(res: NextResponse, status: number, body: string) {
+    expect(res.status).toBe(status)
+    expect(res.headers.get('content-type')).toBe('text/plain')
+    expect(res.headers.get('location')).toBeNull()
+    expect(await res.text()).toBe(body)
+    expect(res.cookies.get('sb-access-token')?.value).toBe('refreshed')
+    expect(res.cookies.get(PROFILE_COOKIE_NAME)).toBeUndefined()
+  }
+
+  it.each([
+    ['the accessibility report is overdue', { lastAccessibilityAt: LONG_AGO }, 403, ACCESSIBILITY_DUE_BODY],
+    ['the login is pending', { lastAccessibilityAt: JUST_NOW, status: 'pending' }, 403, LOGIN_NOT_ACTIVE_BODY],
+    ['the login is turned off', { lastAccessibilityAt: JUST_NOW, status: 'inactive' }, 403, LOGIN_NOT_ACTIVE_BODY],
+    ['there is no profile row', { lastAccessibilityAt: JUST_NOW, profileRead: { data: null, error: { code: 'PGRST116' }, status: 406 } }, 403, LOGIN_NOT_ACTIVE_BODY],
+    ['training is hard locked', { lastAccessibilityAt: JUST_NOW, gateRow: LOCKED_GATE_ROW }, 403, TRAINING_LOCK_BODY],
+    ['the profile read errors', { lastAccessibilityAt: JUST_NOW, profileRead: { data: null, error: { code: '57P01' }, status: 500 } }, 503, ACCOUNT_UNREAD_BODY],
+    ['the profile read gets no answer', { lastAccessibilityAt: JUST_NOW, profileRead: { data: null, error: null, status: 0 } }, 503, ACCOUNT_UNREAD_BODY],
+  ])('%s', async (_label, opts, status, body) => {
+    signedInAs({ ...opts, refreshedCookie: true })
+    await expectAnswer(await middleware(action(PAGE)), status, body)
+    // A page visit is still redirected.
+    signedInAs({ ...opts, refreshedCookie: true })
+    expect((await middleware(makeReq(PAGE))).status).toBe(307)
+  })
+
+  it('the soft training landing lets an action through, with what any pass-through carries', async () => {
+    signedInAs({ ...soft, refreshedCookie: true })
+    const visit = await middleware(makeReq('/dashboard'))
+    expect(new URL(visit.headers.get('location')!).pathname).toBe('/dashboard/training')
+
+    signedInAs({ ...soft, refreshedCookie: true })
+    const res = await middleware(action('/dashboard'))
+    expect(res.status).toBe(200)
+    expect(res.headers.get('location')).toBeNull()
+    expect(res.cookies.get('sb-access-token')?.value).toBe('refreshed')
+    expect(res.cookies.get(PROFILE_COOKIE_NAME)?.value).toBeTruthy()
+    expect(res.cookies.get(GATE_COOKIE_NAME)?.value).toBeTruthy()
+  })
+
+  // "Stop & return to Super Admin" is itself a server action: a 403 would trap the admin in the other account.
+  it.each([IMPERSONATION_BACKUP_COOKIE, `${IMPERSONATION_BACKUP_COOKIE}.0`])('while viewing as someone else (%s) the redirects stay', async (name) => {
+    for (const [opts, path, to] of [
+      [{ lastAccessibilityAt: LONG_AGO }, PAGE, '/accessibility/new'],
+      [{ lastAccessibilityAt: JUST_NOW, status: 'inactive' }, PAGE, '/pending'],
+      [{ lastAccessibilityAt: JUST_NOW, gateRow: LOCKED_GATE_ROW }, PAGE, '/dashboard/training'],
+      [soft, '/dashboard', '/dashboard/training'],
+    ] as const) {
+      signedInAs(opts)
+      const res = await middleware(action(path, `${name}=x`))
+      expect(res.status).toBe(307)
+      expect(new URL(res.headers.get('location')!).pathname).toBe(to)
+    }
   })
 })

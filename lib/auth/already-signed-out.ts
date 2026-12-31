@@ -12,6 +12,7 @@
 // handling of the rejection (release the latch, rethrow so the redirect boundary sees it) is left exactly as it was.
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { isLoginRedirect } from '@/lib/http/redirect-digest'
+import { accountGateText } from '@/lib/auth/account-gate'
 
 /**
  * If `err` is the "session already gone" rejection (the middleware's 401 text or the EW_SIGNED_OUT digest), hard-navigate
@@ -21,6 +22,28 @@ import { isLoginRedirect } from '@/lib/http/redirect-digest'
  */
 export function leaveIfAlreadySignedOut(err: unknown, next?: string): boolean {
   if (isLoginRedirect(err) || !isSignedOutRejection(err)) return false
+  goToLogin(next)
+  return true
+}
+
+function goToLogin(next?: string): void {
   window.location.assign(next ? `/login?next=${encodeURIComponent(next)}` : '/login')
+}
+
+/**
+ * If `err` is an account gate refusing signOutAction (lib/auth/account-gate.ts: report overdue, login not active,
+ * training lock), sign out through POST /auth/signout, which no gate covers, then hard-navigate to /login as above and
+ * return true. Otherwise, or when that request fails, return false so the caller's failure path runs. The caller has
+ * already run beforeSignOut. This is the ONLY client caller of that route (sign-out-ratchet.test.ts).
+ */
+export async function signOutIfGated(err: unknown, next?: string): Promise<boolean> {
+  if (accountGateText(err) === null) return false
+  try {
+    const res = await fetch('/auth/signout', { method: 'POST' })
+    if (!res.ok) return false
+  } catch {
+    return false
+  }
+  goToLogin(next)
   return true
 }

@@ -17,6 +17,7 @@ import { LinkedRowsProvider, useLinkedRows } from '../LinkedRows'
 import InlineLinkMatch from '../InlineLinkMatch'
 import LinkQueue from '../LinkQueue'
 import ClaimedAccountLink from '@/app/dashboard/admin/human-resources/employees/[id]/ClaimedAccountLink'
+import { SafeRefreshSettler } from '@/components/offline/SafeRefreshSettler'
 
 type Outcome = Record<string, unknown>
 const details = (extra: Record<string, unknown> = {}) => ({
@@ -485,7 +486,8 @@ describe('Link one by one', () => {
     await ready()
     fireEvent.click(button('Link and next'))
     await screen.findByText(/It may already be linked/)
-    expect(button('Link and next').disabled).toBe(true)
+    // The label leaves "Linking…" one render after the message, so wait for the button before checking that it is off.
+    expect((await screen.findByRole('button', { name: 'Link and next' }, { timeout: 5000 }) as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByText('1 of 3')).toBeTruthy()
     await act(async () => { answer(personPreview('e1', { kind: 'already_linked' })) })
     await screen.findByText(/already linked to/)
@@ -512,6 +514,66 @@ describe('Link one by one', () => {
     expect(refresh).not.toHaveBeenCalled()
     render(<LinkedRowsProvider snapshot={snapshot}><LinkQueue items={[]} /></LinkedRowsProvider>)
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+    await settleProbes()
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  // Failure caught: the admin leaves AND comes back before the link answers; the reopened page then never hears of it, and an account that
+  // was linked stays on the waiting list (#678).
+  it.each([
+    ['a lost response', () => Promise.reject(new TypeError('Failed to fetch')), ''],
+    ['a success', () => Promise.resolve(linked), 'u1'],
+  ])('re-reads a page that was reopened before the link answered with %s', async (_name, settle, hidden) => {
+    let answer: (v: unknown) => void = () => {}
+    actions.linkEmployeeByGuardCode.mockImplementation(() => new Promise((resolve) => { answer = resolve }))
+    const view = start()
+    await ready()
+    fireEvent.click(button('Link and next'))
+    view.unmount()
+    function Hidden() {
+      return <p data-testid="hidden">{[...(useLinkedRows()?.hidden ?? [])].join(',')}</p>
+    }
+    render(<LinkedRowsProvider snapshot={snapshot}><Hidden /></LinkedRowsProvider>)
+    await settleProbes()
+    expect(refresh).not.toHaveBeenCalled()
+    await act(async () => { answer(settle()) })
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+    expect(screen.getByTestId('hidden').textContent).toBe(hidden)
+    await settleProbes()
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  // Failure caught: that late answer re-reads the heavy page twice in the app, where the dashboard's settler also picks up what the gone page asks for.
+  it.each([
+    ['a single link', async () => {
+      actions.previewLinkByGuardCode.mockResolvedValue(preview(linkOutcome()))
+      snapshot += 1
+      const view = render(
+        <LinkedRowsProvider snapshot={snapshot}>
+          <LinkAccountConfirmDialog open onOpenChange={() => {}} userId="u1" email="tess+synthetic@example.com" code="GC-001" submittedAt={null} />
+        </LinkedRowsProvider>,
+      )
+      await ready('Link account')
+      fireEvent.click(button('Link account'))
+      return view
+    }],
+    ['the last person of a queue', async () => {
+      const view = start([person(1), person(2)])
+      await ready()
+      fireEvent.click(button('Skip'))
+      await ready('Link and finish')
+      fireEvent.click(button('Link and finish'))
+      return view
+    }],
+  ])('re-reads a reopened page only once when %s answers late', async (_name, send) => {
+    let answer: (v: unknown) => void = () => {}
+    actions.linkEmployeeByGuardCode.mockImplementation(() => new Promise((resolve) => { answer = resolve }))
+    render(<SafeRefreshSettler />) // mounted by the dashboard layout: it outlives the page
+    const view = await send()
+    view.unmount()
+    render(<LinkedRowsProvider snapshot={snapshot}><LinkQueue items={[]} /></LinkedRowsProvider>)
+    await act(async () => { answer(linked) })
+    await waitFor(() => expect(refresh).toHaveBeenCalled())
     await settleProbes()
     expect(refresh).toHaveBeenCalledTimes(1)
   })

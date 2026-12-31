@@ -87,15 +87,15 @@ export default async function OwnerAnnouncementsPage() {
   const creatorIds = Array.from(
     new Set(rawRows.map((r) => r.created_by).filter((v): v is string => !!v)),
   )
-  const creatorById = new Map<string, { full_name: string | null; email: string | null }>()
+  const creatorById = new Map<string, { full_name: string | null }>()
   if (creatorIds.length > 0) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { data: profs } = await (supabase as any)
       .from('profiles')
-      .select('id, full_name, email')
+      .select('id, full_name')
       .in('id', creatorIds)
-    for (const p of (profs ?? []) as Array<{ id: string; full_name: string | null; email: string | null }>) {
-      creatorById.set(p.id, { full_name: p.full_name, email: p.email })
+    for (const p of (profs ?? []) as Array<{ id: string; full_name: string | null }>) {
+      creatorById.set(p.id, { full_name: p.full_name })
     }
   }
 
@@ -104,7 +104,7 @@ export default async function OwnerAnnouncementsPage() {
     const c = r.created_by ? creatorById.get(r.created_by) : null
     return {
       ...r,
-      posted_by_label: c?.full_name ?? c?.email ?? '—',
+      posted_by_label: c?.full_name ?? '—',
     }
   })
 

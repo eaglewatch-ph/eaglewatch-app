@@ -207,8 +207,8 @@ function IncidentSheetBody({
       if (isAdmin && emailedBy) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const { data: by } = await (supabase as any)
-          .from('profiles').select('full_name, email').eq('id', emailedBy).maybeSingle()
-        if (!cancelled) setLastEmailedByName((by?.full_name as string) || (by?.email as string) || null)
+          .from('profiles').select('full_name').eq('id', emailedBy).maybeSingle()
+        if (!cancelled) setLastEmailedByName((by?.full_name as string) || null)
       }
       // Per-address delivery status for the "Last Emailed" section (admin only).
       if (isAdmin && (full as IncidentFull).last_emailed_at) {

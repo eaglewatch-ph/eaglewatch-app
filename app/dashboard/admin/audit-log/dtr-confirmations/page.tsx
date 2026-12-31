@@ -103,7 +103,7 @@ export default async function DtrConfirmationAuditPage({
   const [actorsRes, detsRes] = await Promise.all([
     actorIds.length > 0
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      ? (supabase as any).from('profiles').select('id, full_name, email').in('id', actorIds)
+      ? (supabase as any).from('profiles').select('id, full_name').in('id', actorIds)
       : Promise.resolve({ data: [] }),
     detIds.length > 0
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -111,9 +111,9 @@ export default async function DtrConfirmationAuditPage({
       : Promise.resolve({ data: [] }),
   ])
 
-  const actorById = new Map<string, { full_name?: string | null; email?: string | null }>()
-  for (const a of (actorsRes.data ?? []) as { id: string; full_name: string | null; email: string | null }[]) {
-    actorById.set(a.id, { full_name: a.full_name, email: a.email })
+  const actorById = new Map<string, { full_name?: string | null }>()
+  for (const a of (actorsRes.data ?? []) as { id: string; full_name: string | null }[]) {
+    actorById.set(a.id, { full_name: a.full_name })
   }
   const detNameById = new Map<string, string>()
   for (const d of (detsRes.data ?? []) as { id: string; name: string | null }[]) {
@@ -129,7 +129,7 @@ export default async function DtrConfirmationAuditPage({
       action:          r.action,
       auditedAtLabel:  formatPhtDateTime(r.audited_at, 'medium'),
       detachment_name: r.detachment_id ? detNameById.get(r.detachment_id) ?? null : null,
-      actor_label:     act?.full_name ?? act?.email ?? '—',
+      actor_label:     act?.full_name ?? '—',
       guard_label:     [guard?.guard_code, guard?.full_name].filter(Boolean).join(' · ') || '—',
     }
   })

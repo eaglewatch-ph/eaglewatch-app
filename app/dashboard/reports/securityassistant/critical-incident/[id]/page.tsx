@@ -135,9 +135,9 @@ export default async function SACriticalIncidentDetailPage({
   let lastEmailedByName: string | null = null
   if (isAdmin && incident.last_emailed_by) {
     const { data: by } = await supabase
-      .from('profiles').select('full_name, email').eq('id', incident.last_emailed_by)
-      .maybeSingle<{ full_name: string | null; email: string | null }>()
-    lastEmailedByName = by?.full_name || by?.email || null
+      .from('profiles').select('full_name').eq('id', incident.last_emailed_by)
+      .maybeSingle<{ full_name: string | null }>()
+    lastEmailedByName = by?.full_name || null
   }
   const isSuperAdmin = hasSuperAdminRole(activeRolesOf(profileData))
   const canEdit = isAdmin || user.id === incident.submitted_by

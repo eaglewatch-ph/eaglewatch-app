@@ -122,10 +122,10 @@ export default async function SettingsPage({
   if (editorIds.length > 0) {
     const { data: editors } = await (supabase as any)
       .from('profiles')
-      .select('id, full_name, email')
+      .select('id, full_name')
       .in('id', editorIds)
-    for (const e of (editors ?? []) as { id: string; full_name: string | null; email: string | null }[]) {
-      editorNames[e.id] = e.full_name ?? e.email ?? '—'
+    for (const e of (editors ?? []) as { id: string; full_name: string | null }[]) {
+      editorNames[e.id] = e.full_name ?? '—'
     }
   }
   const promotionOrderEditedAt = (lastSignatory?.updated_at as string | null) ?? null

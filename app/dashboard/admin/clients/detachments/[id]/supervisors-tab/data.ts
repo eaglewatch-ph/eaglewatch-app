@@ -353,7 +353,7 @@ async function loadAllowanceAudit(
 
   const [profilesRes, employeesRes] = await Promise.all([
     userIds.length > 0
-      ? supabase.from('profiles').select('id, full_name, email').in('id', userIds)
+      ? supabase.from('profiles').select('id, full_name').in('id', userIds)
       : Promise.resolve({ data: [] }),
     employeeIds.length > 0
       ? supabase.from('employees').select('id, full_name').in('id', employeeIds)
@@ -361,8 +361,8 @@ async function loadAllowanceAudit(
   ])
 
   const actorName = new Map<string, string>()
-  for (const p of (profilesRes.data ?? []) as { id: string; full_name: string | null; email: string | null }[]) {
-    actorName.set(p.id, p.full_name || p.email || 'Unknown user')
+  for (const p of (profilesRes.data ?? []) as { id: string; full_name: string | null }[]) {
+    actorName.set(p.id, p.full_name || 'Unknown user')
   }
   const employeeName = new Map<string, string>()
   for (const e of (employeesRes.data ?? []) as { id: string; full_name: string | null }[]) {

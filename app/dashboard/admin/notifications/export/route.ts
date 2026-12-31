@@ -112,16 +112,16 @@ export async function GET(request: Request) {
   const detNames: Record<string, string> = {}
   try {
     const [profiles, dets] = await Promise.all([
-      selectInChunksStrict<{ id: string; full_name: string | null; email: string | null }>(
+      selectInChunksStrict<{ id: string; full_name: string | null }>(
         ackIds,
-        (chunk) => (supabase as any).from('profiles').select('id, full_name, email').in('id', chunk),
+        (chunk) => (supabase as any).from('profiles').select('id, full_name').in('id', chunk),
       ),
       selectInChunksStrict<{ id: string; name: string | null }>(
         detIds,
         (chunk) => (supabase as any).from('detachments').select('id, name').in('id', chunk),
       ),
     ])
-    for (const p of profiles) profileMap[p.id] = p.full_name ?? p.email ?? ''
+    for (const p of profiles) profileMap[p.id] = p.full_name ?? ''
     for (const d of dets) if (d.name) detNames[d.id] = d.name
   } catch (e) {
     return new Response(`Export failed: ${e instanceof Error ? e.message : 'read failed'}`, { status: 500 })

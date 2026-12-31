@@ -53,9 +53,9 @@ export async function listSiteHistory(guardId: string): Promise<SiteHistoryRow[]
     selectAllInChunks<{ id: string; name: string | null }>(storeIds, (chunk) =>
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (supabase as any).from('detachments').select('id, name').in('id', chunk)),
-    selectAllInChunks<{ id: string; full_name: string | null; email: string | null }>(actorIds, (chunk) =>
+    selectAllInChunks<{ id: string; full_name: string | null }>(actorIds, (chunk) =>
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (supabase as any).from('profiles').select('id, full_name, email').in('id', chunk)),
+      (supabase as any).from('profiles').select('id, full_name').in('id', chunk)),
   ])
   const storeNames = new Map<string, string>()
   for (const s of stores) if (s.name) storeNames.set(s.id, s.name)
@@ -74,7 +74,7 @@ export async function listSiteHistory(guardId: string): Promise<SiteHistoryRow[]
 
   const peopleNames = new Map<string, string>()
   for (const p of people) {
-    const name = p.full_name?.trim() || p.email?.trim()
+    const name = p.full_name?.trim()
     if (name) peopleNames.set(p.id, name)
   }
   return buildSiteHistoryRows(raw, { stores: storeNames, merges, people: peopleNames })

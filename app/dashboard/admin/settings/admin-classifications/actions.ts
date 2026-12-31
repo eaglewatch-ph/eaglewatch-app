@@ -106,7 +106,7 @@ export async function setUserAdminRoles(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data: before, error: readErr } = await (supabase as any)
     .from('profiles')
-    .select('roles, admin_classifications, status, email')
+    .select('roles, admin_classifications, status')
     .eq('id', userId)
     .single()
   if (readErr || !before) return { ok: false, error: readErr?.message ?? 'User not found' }

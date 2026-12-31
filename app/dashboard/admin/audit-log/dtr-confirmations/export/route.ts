@@ -90,14 +90,14 @@ export async function GET(req: NextRequest) {
 
   // Up to 5,000 events can name more actors/detachments than one .in() carries (URL length, the 1,000-row response cap): chunk them, and fail the
   // export rather than print blank names for ids whose lookup was lost.
-  const actorById = new Map<string, { full_name?: string | null; email?: string | null }>()
+  const actorById = new Map<string, { full_name?: string | null }>()
   const detNameById = new Map<string, string>()
   try {
     const [actors, dets] = await Promise.all([
-      selectInChunksStrict<{ id: string; full_name: string | null; email: string | null }>(
+      selectInChunksStrict<{ id: string; full_name: string | null }>(
         actorIds,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (chunk) => (supabase as any).from('profiles').select('id, full_name, email').in('id', chunk),
+        (chunk) => (supabase as any).from('profiles').select('id, full_name').in('id', chunk),
       ),
       selectInChunksStrict<{ id: string; name: string | null }>(
         detIds,
@@ -105,7 +105,7 @@ export async function GET(req: NextRequest) {
         (chunk) => (supabase as any).from('detachments').select('id, name').in('id', chunk),
       ),
     ])
-    for (const a of actors) actorById.set(a.id, { full_name: a.full_name, email: a.email })
+    for (const a of actors) actorById.set(a.id, { full_name: a.full_name })
     for (const d of dets) if (d.name) detNameById.set(d.id, d.name)
   } catch (e) {
     return new Response(`Export failed: ${e instanceof Error ? e.message : 'read failed'}`, { status: 500 })
@@ -120,7 +120,7 @@ export async function GET(req: NextRequest) {
       work_date:  r.work_date,
       guard:      [guard?.guard_code, guard?.full_name].filter(Boolean).join(' · ') || '',
       detachment: r.detachment_id ? detNameById.get(r.detachment_id) ?? '' : '',
-      actor:      act?.full_name ?? act?.email ?? '',
+      actor:      act?.full_name ?? '',
     }
   })
 

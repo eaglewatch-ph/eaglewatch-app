@@ -276,9 +276,9 @@ export async function loadOutGuards(
     const missingUsers = submitterAuthIds.filter((id) => !userIdToName.has(id))
     if (missingUsers.length) {
       const { data: profs } = await supabase
-        .from('profiles').select('id, first_name, last_name, email').in('id', missingUsers)
-      for (const p of (profs ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null; email: string | null }>) {
-        const name = [p.first_name, p.last_name].filter(Boolean).join(' ').trim() || p.email || '(unnamed)'
+        .from('profiles').select('id, first_name, last_name, full_name').in('id', missingUsers)
+      for (const p of (profs ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null; full_name: string | null }>) {
+        const name = [p.first_name, p.last_name].filter(Boolean).join(' ').trim() || p.full_name || '(unnamed)'
         userIdToName.set(p.id, name)
       }
     }

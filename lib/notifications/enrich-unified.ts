@@ -73,11 +73,11 @@ export async function enrichUnifiedRows(
   if (acknowledgedByIds.length > 0) {
     const { data: profiles, error: profilesError } = await (supabase as any)
       .from('profiles')
-      .select('id, full_name, email')
+      .select('id, full_name')
       .in('id', acknowledgedByIds)
     if (profilesError) console.error('[enrich-unified] acknowledger read failed', { error: profilesError })
     for (const p of profiles ?? []) {
-      profileMap[p.id] = p.full_name ?? p.email ?? ''
+      profileMap[p.id] = p.full_name ?? ''
     }
   }
 

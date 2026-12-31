@@ -10,8 +10,17 @@
 //     (create-error-handler.js keeps a user-set digest; the message is redacted in production);
 //   - a 4xx `text/plain` response (what the middleware sends a server-action POST that has no session) makes the
 //     reducer throw `new Error(await res.text())` before any navigation (server-action-reducer.js, "res.status >= 400").
-// isSignedOutRejection() accepts both, plus a legacy redirect('/login') digest (belt and braces).
+// isSignedOut() accepts both, plus a legacy redirect('/login') digest (belt and braces).
+//
+// Two questions, two functions (#724):
+//   - isSignedOutRejection(e): "did the server turn this call away before anything ran?" True for signed out AND for the
+//     middleware's account-gate answer (./account-gate.ts: report overdue, login not active, training lock, account
+//     unread). This is the re-read guard: skip the re-read, because it would land on /login or the gate's page and lose
+//     what was typed. Show the sentence with actionFailureText (lib/ui/failure-text), never SIGNED_OUT_NOTE outright.
+//   - isSignedOut(e): only "no signed-in user". For anything that says "you are signed out", shows the signed-out card,
+//     stops as signed out, rethrows, or keeps a queued report with the sign-in reason.
 
+import { accountGateText } from '@/lib/auth/account-gate'
 import { isLoginRedirect } from '@/lib/http/redirect-digest'
 
 /** The digest an action's signed-out Error carries. */
@@ -37,8 +46,16 @@ export function throwSignedOut(): never {
   throw e
 }
 
-/** True when `e` is the server saying "no signed-in user" for a server-action call. */
+/**
+ * True when the server turned this server-action call away before anything ran (no signed-in user, or an account gate):
+ * nothing was written, so do not re-read. NOT a licence to say "signed out": see isSignedOut.
+ */
 export function isSignedOutRejection(e: unknown): boolean {
+  return isSignedOut(e) || accountGateText(e) !== null
+}
+
+/** True when `e` is the server saying "no signed-in user" for a server-action call. */
+export function isSignedOut(e: unknown): boolean {
   if (e instanceof Error && e.message === SIGNED_OUT_BODY) return true // the middleware's text/plain 401
   if (e && typeof e === 'object' && (e as { digest?: unknown }).digest === SIGNED_OUT_DIGEST) return true
   return isLoginRedirect(e)

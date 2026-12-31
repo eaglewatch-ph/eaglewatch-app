@@ -170,7 +170,7 @@ export default function BulkInviteDialog({ initial }: { initial: BulkInviteCandi
         if (isNextRedirect(e)) return
         addBreadcrumbLazy('action.rejected', 'training:bulk-invite-candidates')
         if (cohortGenRef.current === gen) {
-          setLoadError(isSignedOutRejection(e) ? SIGNED_OUT_NOTE : undefined)
+          setLoadError(isSignedOutRejection(e) ? actionFailureText(e, '') : undefined)
           setStaleCohort(cohort)
         }
         return

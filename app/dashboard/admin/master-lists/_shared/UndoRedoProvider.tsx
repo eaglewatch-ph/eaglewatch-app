@@ -118,9 +118,9 @@ export function UndoRedoProvider({ children }: { children: ReactNode }) {
         toast.error(actionFailureText(e, dir === 'undo'
           ? 'Undo failed — check the slot; it may already be undone.'
           : 'Redo failed — check the slot; it may already be redone.'))
-        // Signed out: the write is KNOWN not to have run (the 401 / throwSignedOut come before it), so the op goes back
-        // on the stack it came off and a retry after signing in replays the SAME op, not an older one. A re-read would be
-        // a session-less GET the middleware sends to /login (#2066).
+        // Signed out or turned away by an account gate: the write is KNOWN not to have run (the 401 / 403 / throwSignedOut
+        // come before it), so the op goes back on the stack it came off and a later retry replays the SAME op, not an older
+        // one. A re-read would be a GET the middleware sends to /login or the gate's page (#2066, #724).
         if (isSignedOutRejection(e)) {
           if (generation.current === gen) fromStack((s) => [...s, op])
         } else await safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })

@@ -1,4 +1,4 @@
-import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import { isSignedOut } from '@/lib/auth/signed-out'
 import {
   INITIAL_POLL_HEALTH,
   MAX_BACKOFF_STEPS,
@@ -99,7 +99,7 @@ export function startBackoffPoll(opts: {
       applyHealth(foldPollHealth(health, true).health)
     } catch (err) {
       if (stopped) return
-      if (isSignedOutRejection(err)) {
+      if (isSignedOut(err)) {
         signedOut = true
         signedOutStale = true
         emitStale()

@@ -7,7 +7,7 @@
 import type { QueueItem } from '../queue'
 import type { ReplayResult, QueueHandler } from '../queue-handlers'
 import { isNetworkError, serverRetryMs, rateLimitedFlag, accountGateResult, SIGNED_OUT_REPLAY_ERROR } from '../queue-handlers'
-import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import { isSignedOut } from '@/lib/auth/signed-out'
 import { alreadyRecordedMessage, type AlreadyRecordedArrival } from '@/lib/deployment-soundoff/already-recorded'
 
 interface ArrivalPayload {
@@ -56,7 +56,7 @@ export function makeGuardArrivalHandler(record: RecordArrival): QueueHandler {
       return { ok: false, transient: true, error, ...(retryAfterMs !== undefined && { retryAfterMs }), ...rateLimitedFlag(failure, retryAfterMs) }
     } catch (e) {
       // No signed-in user, nothing saved (#2053): keep the item queued and retry after sign-in.
-      if (isSignedOutRejection(e)) return { ok: false, transient: true, error: SIGNED_OUT_REPLAY_ERROR }
+      if (isSignedOut(e)) return { ok: false, transient: true, error: SIGNED_OUT_REPLAY_ERROR }
       const gated = accountGateResult(e)
       if (gated) return gated
       if (isNetworkError(e)) return { ok: false, transient: true, error: 'Network — will retry.' }

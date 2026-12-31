@@ -2,7 +2,7 @@
 'use client'
 import ConnectionErrorCard from '@/components/errors/ConnectionErrorCard'
 import SignedOutCard from '@/components/errors/SignedOutCard'
-import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import { isSignedOut } from '@/lib/auth/signed-out'
 import { useChunkRecovery } from '@/lib/use-chunk-recovery'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
@@ -17,7 +17,7 @@ export default function AdminDashboardError({
   const mode = useChunkRecovery(error, '[AdminDashboardError]')
 
   // A server action rejected because the session ended (the middleware's 401): not a crash. Same note on every page (R2-F2).
-  if (isSignedOutRejection(error)) return <SignedOutCard reset={reset} />
+  if (isSignedOut(error)) return <SignedOutCard reset={reset} />
   if (mode !== 'surface') return <ConnectionErrorCard mode={mode} />
 
   return (

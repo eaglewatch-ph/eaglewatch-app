@@ -7,7 +7,7 @@
 import type { QueueItem } from '../queue'
 import type { ReplayResult, QueueHandler } from '../queue-handlers'
 import { isNextRedirect, isNetworkError, serverRetryMs, rateLimitedFlag, accountGateResult, SIGNED_OUT_REPLAY_ERROR } from '../queue-handlers'
-import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import { isSignedOut } from '@/lib/auth/signed-out'
 
 type SubmitUir = (
   prev: { error?: string },
@@ -30,7 +30,7 @@ export function makeGuardUirHandler(submit: SubmitUir): QueueHandler {
       const retryAfterMs = serverRetryMs(res && res.retryAfter) // the server's own deadline; the key only when there is one
       return { ok: false, transient: true, error, ...(retryAfterMs !== undefined && { retryAfterMs }), ...rateLimitedFlag(res || null, retryAfterMs) }
     } catch (e) {
-      if (isSignedOutRejection(e)) return { ok: false, transient: true, error: SIGNED_OUT_REPLAY_ERROR } // no user, nothing saved (#2034)
+      if (isSignedOut(e)) return { ok: false, transient: true, error: SIGNED_OUT_REPLAY_ERROR } // no user, nothing saved (#2034)
       const gated = accountGateResult(e)
       if (gated) return gated
       if (isNextRedirect(e)) return { ok: true }

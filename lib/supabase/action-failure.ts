@@ -15,7 +15,7 @@
 // loader (see lib/supabase/user-facing-error.ts).
 import 'server-only'
 import * as Sentry from '@sentry/nextjs'
-import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import { isSignedOut } from '@/lib/auth/signed-out'
 import { isDefiniteRefusal } from '@/lib/supabase/idempotency'
 import { userFacingDbError } from '@/lib/supabase/user-facing-error'
 import { failedText, maybeDoneText } from '@/lib/ui/failure-text'
@@ -65,7 +65,7 @@ export function thrownFailure(e: unknown, o: { verb: string; done: string; wrote
   const err = e as { digest?: unknown; message?: unknown } | null | undefined
   if (typeof err?.digest === 'string' && err.digest.startsWith('NEXT_REDIRECT')) throw e
   // A no-user throw (throwSignedOut) is control flow, not a failure: rethrow so the client reads "signed out" (#2034).
-  if (isSignedOutRejection(e)) throw e
+  if (isSignedOut(e)) throw e
   if (typeof err?.message === 'string' && GATE_DENIALS.has(err.message)) return { error: PERMISSION_DENIED }
   note('action.threw', o.wrote ? 'after-write' : 'before-write')
   return o.wrote ? { error: maybeDoneText(o.verb, o.done), uncertain: true } : { error: failedText(o.verb) }

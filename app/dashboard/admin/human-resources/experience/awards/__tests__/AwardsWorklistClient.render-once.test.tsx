@@ -8,6 +8,7 @@ import { toast } from '@/__tests__/helpers/sonner-mock'
 import { RefreshGate, holdNextRefresh } from '@/__tests__/helpers/refresh-gate'
 import { OFFLINE_TOAST_TEXT, SAFE_REFRESH_TOAST_ID } from '@/lib/ui/safe-refresh'
 import { SIGNED_OUT_BODY, SIGNED_OUT_NOTE } from '@/lib/auth/signed-out'
+import { LOGIN_NOT_ACTIVE_BODY } from '@/lib/auth/account-gate'
 
 // The awards actions no longer revalidatePath: every attempted run repaints exactly once from
 // AwardsWorklistClient (success, returned failure — an earlier chunk or part of a failed call may
@@ -276,6 +277,26 @@ function bulkSuite(cfg: BulkCfg) {
     })
   })
 }
+
+// #724: the login is turned off while the page is open. The middleware turns the call away before anything runs, so the
+// page must say why (never "You are signed out") and must not re-read: the re-read lands on the gate's page.
+describe('AwardsWorklistClient — a run turned away by the account gate', () => {
+  it.each([
+    ['chunk 1', 0, LOGIN_NOT_ACTIVE_BODY],
+    ['chunk 2', 1, `${LOGIN_NOT_ACTIVE_BODY}${DONE}`],
+  ])('%s: the gate sentence and no re-read', async (_name, committed, shown) => {
+    if (committed) prepared.mockResolvedValueOnce({ ok: true, prepared: AWARDS_MAX_BATCH })
+    prepared.mockRejectedValueOnce(new Error(LOGIN_NOT_ACTIVE_BODY))
+    renderClient('pending')
+    await selectAll('pending')
+    fireEvent.click(within(bulkBar()).getByRole('button', { name: `Mark prepared (${TOTAL})` }))
+    await screen.findByText(shown)
+    await settleProbes()
+    expect(screen.queryByText(new RegExp(SIGNED_OUT_NOTE.slice(0, 18)))).toBeNull()
+    expect(prepared).toHaveBeenCalledTimes(committed + 1)
+    expect(refresh).not.toHaveBeenCalled()
+  })
+})
 
 describe('AwardsWorklistClient — empty selection is prevented by the UI', () => {
   it('no bulk controls exist until a row is selected, and none after Clear', async () => {

@@ -15,7 +15,7 @@
 import type { QueueItem } from '../queue'
 import type { ReplayResult, QueueHandler, ReplayContext } from '../queue-handlers'
 import { isNextRedirect, isNetworkError, serverRetryMs, rateLimitedFlag, accountGateResult, SIGNED_OUT_REPLAY_ERROR } from '../queue-handlers'
-import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import { isSignedOut } from '@/lib/auth/signed-out'
 import { injectPhotoUrls } from './inject-photos'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 
@@ -136,7 +136,7 @@ export function makeSoundoffHandler<R extends SoundoffResult>(submit: SubmitSoun
       }
       return failureResult(res)
     } catch (e) {
-      if (isSignedOutRejection(e)) return { ok: false, transient: true, error: SIGNED_OUT_REPLAY_ERROR } // no user, nothing saved (#2034)
+      if (isSignedOut(e)) return { ok: false, transient: true, error: SIGNED_OUT_REPLAY_ERROR } // no user, nothing saved (#2034)
       const gated = accountGateResult(e)                     // refused because of the account, nothing saved (#716)
       if (gated) return gated
       if (isNextRedirect(e)) return { ok: true }             // sa-soundoff redirect success

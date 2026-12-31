@@ -8,7 +8,7 @@
 import type { QueueItem } from '../queue'
 import type { ReplayResult, QueueHandler } from '../queue-handlers'
 import { isNextRedirect, isNetworkError, serverRetryMs, rateLimitedFlag, accountGateResult, SIGNED_OUT_REPLAY_ERROR } from '../queue-handlers'
-import { isSignedOutRejection } from '@/lib/auth/signed-out'
+import { isSignedOut } from '@/lib/auth/signed-out'
 import { injectPhotoUrls } from './inject-photos'
 
 /** Returns void/undefined on success (after calling redirect()); an object with
@@ -33,7 +33,7 @@ export function makeFormDataRedirectHandler(call: CallAction): QueueHandler {
       return { ok: false, transient: true, error, ...(retryAfterMs !== undefined && { retryAfterMs }), ...rateLimitedFlag(res || null, retryAfterMs) }
     } catch (e) {
       // The action found no signed-in user and saved nothing (#2034, #2053): keep the item queued, retry after sign-in.
-      if (isSignedOutRejection(e)) return { ok: false, transient: true, error: SIGNED_OUT_REPLAY_ERROR }
+      if (isSignedOut(e)) return { ok: false, transient: true, error: SIGNED_OUT_REPLAY_ERROR }
       const gated = accountGateResult(e)
       if (gated) return gated
       if (isNextRedirect(e)) return { ok: true }

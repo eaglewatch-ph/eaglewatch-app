@@ -37,7 +37,8 @@ export type XhrUploadResult =
   // `missingUserId`: expectedUserId was passed but empty, so nothing was requested (retryable once signed in; never the NO_SESSION fallback).
   // `network`: the request itself failed (xhr.onerror: connection lost / reset, no HTTP reply at all). Retryable once the
   // signal is back; HTTP-status failures and size/type refusals never carry it.
-  | { ok: false; error: string; rejected?: StorageRejection; stalled?: true; sessionTimeout?: true; accountMismatch?: true; missingUserId?: true; network?: true }
+  // `denied`: storage refused the insert under row-level security (#724). What that means depends on the bucket's policy.
+  | { ok: false; error: string; rejected?: StorageRejection; stalled?: true; sessionTimeout?: true; accountMismatch?: true; missingUserId?: true; network?: true; denied?: true }
 
 // getSession() can hang forever when supabase-js's auth lock is stuck (see lib/supabase/client.ts), so it is time-boxed.
 export const SESSION_TIMEOUT_MS = GET_SESSION_TIMEOUT_MS
@@ -111,6 +112,16 @@ async function resolveToken(
   if (r === 'aborted') return 'aborted'
   if (r === 'user-mismatch') return 'account-mismatch'
   return typeof r === 'string' ? 'timeout' : r
+}
+
+// Matched on the body's message, not the status: an expired token is also answered 403 "Unauthorized".
+function isRowPolicyRefusal(body: string): boolean {
+  try {
+    const message = (JSON.parse(body) as { message?: unknown } | null)?.message
+    return typeof message === 'string' && /row-level security/i.test(message)
+  } catch {
+    return false
+  }
 }
 
 export interface XhrUploadOpts {
@@ -196,7 +207,8 @@ export async function uploadWithProgress(file: File, opts: XhrUploadOpts): Promi
         // storage-api reports size/type refusals as HTTP 400 + JSON {statusCode:"413"|"415"}.
         const rejected = classifyStorageRejection(xhr.status, xhr.responseText ?? '')
         if (rejected) { done({ ok: false, error: storageRejectionMessage(rejected, opts.bucket), rejected }); return }
-        done({ ok: false, error: `Upload failed (${xhr.status}). Check your connection and try again.` })
+        const denied = isRowPolicyRefusal(xhr.responseText ?? '')
+        done({ ok: false, error: `Upload failed (${xhr.status}). Check your connection and try again.`, ...(denied && { denied: true as const }) })
       }
     }
     xhr.onerror = () => done({ ok: false, error: 'Could not upload — check your connection and try again.', network: true })

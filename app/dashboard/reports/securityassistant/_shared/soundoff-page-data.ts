@@ -93,6 +93,9 @@ export type DetachmentStatus = {
   // passive yellow hint on the Sound-off duty-window chip (matches the Manpower cell).
   dsDriftTip: string | null
   nsDriftTip: string | null
+  /** The signed guard order's hours per shift (distinct rates); empty when there is none. */
+  dsOrderRates: number[]
+  nsOrderRates: number[]
   onDutyGuards: OnDutyGuard[]
   dayOffGuards: string[]
   // One entry per guard who filed a sound-off of that (shift, type) today.
@@ -102,6 +105,10 @@ export type DetachmentStatus = {
   dsEndList:   NonNullable<SoundoffSnapshot>[]
   nsStartList: NonNullable<SoundoffSnapshot>[]
   nsEndList:   NonNullable<SoundoffSnapshot>[]
+  /** Last night's Starts and Ends (today's page), and the day-off rows behind `dayOffGuards`: what a name opens. */
+  lnStartList: NonNullable<SoundoffSnapshot>[]
+  lnEndList:   NonNullable<SoundoffSnapshot>[]
+  dayOffList:  NonNullable<SoundoffSnapshot>[]
   dsStatus: ShiftStatus
   nsStatus: ShiftStatus
   dsShift: ShiftView
@@ -358,9 +365,14 @@ export async function buildSoundoffPageData(
       return [] as T[]
     })
 
+  // The rows a card can be opened on: the viewed date's, and the night before's night shift (last night).
+  const onACard = (r: SORow) => {
+    const at = Date.parse(r.submitted_at)
+    return at >= Date.parse(dateStart) || (r.shift === 'NS' && at >= Date.parse(windowStart))
+  }
   // A side read keyed on the sound-offs: starts when they resolve; a failure of the side read alone degrades (see advisory).
   const afterSoundoffs = <T>(read: (rows: SORow[]) => Promise<T[]>): Promise<T[]> =>
-    early(rowsRead.then(({ rows }) => advisory(read(rows.filter((r) => Date.parse(r.submitted_at) >= Date.parse(dateStart))))))
+    early(rowsRead.then(({ rows }) => advisory(read(rows.filter(onACard)))))
 
   // Only terminated stores whose last day is on or after the date can qualify as served, so only those read their closures.
   const closuresRead = early(loadClosedPeriods(
@@ -536,7 +548,7 @@ export async function buildSoundoffPageData(
   // false) draw no card, so they never start it.
   const reusedPhotoIds: Promise<string[]> = includeGroups
     ? early(rowsRead
-        .then(({ rows }) => loadReusedPhotoSoundoffIds(supabase, rows.filter((r) => Date.parse(r.submitted_at) >= Date.parse(dateStart))))
+        .then(({ rows }) => loadReusedPhotoSoundoffIds(supabase, rows.filter(onACard)))
         .then((ids) => [...ids])
         .catch((e: unknown) => {
           console.error('[soundoff] photo reuse check failed; showing no reused-photo badges', e)
@@ -876,10 +888,14 @@ export async function buildSoundoffPageData(
       nsStart: d.duty_ns_start ?? null, nsEnd: d.duty_ns_end ?? null,
       dsHoursPerDay, nsHoursPerDay,
       dsDriftTip, nsDriftTip,
+      dsOrderRates: win.ds.idofRates, nsOrderRates: win.ns.idofRates,
       onDutyGuards: onDutyHere,
       dayOffGuards: shifts.day.dayOffNames,
       dsStartList: startsOf(shifts.day), dsEndList: endsOf(shifts.day),
       nsStartList: startsOf(shifts.night), nsEndList: endsOf(shifts.night),
+      lnStartList: shifts.lastNight ? startsOf(shifts.lastNight) : [],
+      lnEndList: shifts.lastNight ? endsOf(shifts.lastNight) : [],
+      dayOffList: listOf(shifts.day.dayOffIds),
       dsStatus: shifts.day.status, nsStatus: shifts.night.status,
       dsShift: shifts.day, nsShift: shifts.night, lastNight: shifts.lastNight,
       dsUirCount: uirCounts.ds,

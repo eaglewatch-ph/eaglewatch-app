@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { StatusChip } from '@/components/ui/status-chip'
 import { Textarea } from '@/components/ui/textarea'
-import { loadRequirementDefaults } from '@/app/dashboard/admin/clients/companies/requirements/actions'
+import { loadRequirementDefaults } from '@/app/dashboard/admin/clients/companies/requirements/load-actions'
 import {
   REQUIREMENT_UNITS, changedRequirementUnits, requirementText,
   type RequirementColumn, type RequirementUnitId, type RequirementValues,

@@ -7,7 +7,7 @@ import { focusFormFieldByName } from '@/lib/detachments/focus-field'
 
 const nav = vi.hoisted(() => ({ query: '' }))
 const loadDefaults = vi.hoisted(() => vi.fn())
-vi.mock('@/app/dashboard/admin/clients/companies/requirements/actions', () => ({ loadRequirementDefaults: loadDefaults }))
+vi.mock('@/app/dashboard/admin/clients/companies/requirements/load-actions', () => ({ loadRequirementDefaults: loadDefaults }))
 // The real picker writes through a popover; here the company is a plain select that reports the change the same way.
 vi.mock('@/components/clients/ClientPicker', () => ({
   default: (p: { name: string; clients: { id: string; name: string }[]; defaultValue: string; onChange: (id: string) => void }) => (

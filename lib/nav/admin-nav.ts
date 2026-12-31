@@ -211,7 +211,8 @@ export const NAV_SECTIONS: NavSection[] = [
           // Companies hub (lib/nav/hubs.ts): Companies | Client Groups | Logo Manager are tabs of this one
           // entry. exactMatch keeps /companies/import from lighting it, as before; the tabs' own paths
           // light it through matchPrefixes. Client Groups / Logo Manager stay Cmd-K jumps below.
-          { label: 'Companies', href: '/dashboard/admin/clients/companies', gated: true, hub: 'companies', exactMatch: true, matchPrefixes: ['/dashboard/admin/clients/companies/groups', '/dashboard/admin/clients/companies/logos'] },
+          { label: 'Companies', href: '/dashboard/admin/clients/companies', gated: true, hub: 'companies', exactMatch: true, matchPrefixes: ['/dashboard/admin/clients/companies/requirements', '/dashboard/admin/clients/companies/groups', '/dashboard/admin/clients/companies/logos'] },
+          { label: 'Client requirements', href: '/dashboard/admin/clients/companies/requirements', gated: true, paletteOnly: true, palette: { keywords: ['guard requirements', 'uniform', 'ojt'] } },
           { label: 'Client Groups', href: '/dashboard/admin/clients/companies/groups', gated: true, paletteOnly: true, palette: { keywords: ['client group', 'ayala', 'company group'] } },
           { label: 'Logo Manager', href: '/dashboard/admin/clients/companies/logos', gated: true, paletteOnly: true, palette: { keywords: ['client logos'] } },
           { label: 'Batches', href: '/dashboard/admin/clients/batches', gated: true },

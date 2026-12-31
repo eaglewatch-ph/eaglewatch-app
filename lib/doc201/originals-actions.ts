@@ -7,7 +7,7 @@
 // overtaken upload and then calls doc201_record_hard_copy, the writer behind the one-by-one "hard copy received" button, so its
 // lock, generation compare-and-swap and date checks all apply.
 
-import { createHmac, randomUUID, timingSafeEqual } from 'crypto'
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'crypto'
 import * as Sentry from '@sentry/nextjs'
 import { revalidatePath } from 'next/cache'
 import { requireDocumentEdit } from '@/lib/admin-rbac/document-edit'
@@ -52,9 +52,14 @@ const PAPERS_FAILED = "Could not load this guard's papers — try again."
 const TO_CHECK_FAILED = 'The To check list could not be updated — try again.'
 const TO_CHECK_SUPERSEDED = 'A newer upload already updated the To check list. To use this file instead, upload it again.'
 
-export type OriginalsItem = Pick<OriginalsToMark, 'employeeId' | 'docKey' | 'generation' | 'receivedOn' | 'expiry'>
+/** What the preview offers to save, signed; `versionSignature` is null for a paper whose date is to change (the date save makes its version). */
+export type SignedOriginal = OriginalsToMark & { signature: string; versionSignature: string | null }
+export type SignedPlan = Omit<OriginalsPlan, 'toMark'> & { toMark: SignedOriginal[] }
+export type SignedDates = Omit<SheetDates, 'toChange'> & { toChange: (SheetDateChange & { signature: string })[] }
+export type OriginalsPreview = SignedPlan & { dates: SignedDates; afterDates: SignedPlan | null; importId: string; uploadToken: string }
+export type OriginalsItem = Pick<SignedOriginal, 'employeeId' | 'docKey' | 'generation' | 'receivedOn' | 'expiry' | 'signature' | 'versionSignature'>
 export type OriginalsOutcome = 'marked' | 'already_or_changed' | 'refused' | 'superseded' | 'failed'
-export type SheetDateItem = Pick<SheetDateChange, 'employeeId' | 'docKey' | 'generation' | 'appExpiry' | 'sheetExpiry'>
+export type SheetDateItem = Pick<SignedDates['toChange'][number], 'employeeId' | 'docKey' | 'generation' | 'appExpiry' | 'sheetExpiry' | 'signature'>
 export type SheetDateOutcome = 'changed' | 'already' | 'held' | 'stale' | 'superseded' | 'failed'
 /** The answers of doc201_sheet_date_apply that hold a date back. */
 const DATE_HELD = new Set(['pending_renewal', 'approved_renewal', 'app_right', 'before_issue', 'not_allowed'])
@@ -76,35 +81,74 @@ const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID_RE.tes
 const dateOrNull = (v: unknown): v is string | null => v === null || isIsoDate(v as string)
 const textUpTo = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max
 
-/** One upload: its number and the latest To check sync its preview saw (null = not read). */
-type Upload = { importId: string; seenSync: number | null }
+/** One upload: its number, the latest To check sync its preview saw (null = not read) and the hash of its rows. */
+type Upload = { importId: string; seenSync: number | null; rowsHash: string }
 
-// The upload is bound to the preview that gave it: signed here for the person who previewed, so an older upload cannot say it saw
-// a newer sync.
-function uploadSignature(importId: string, seen: string, userId: string): string {
+// The upload is bound to the preview that gave it, signed here for the person who previewed: the token covers the sync it saw and
+// its rows, and each paper it offers is signed under its import id. So an older upload cannot say it saw a newer sync, or save its
+// rows and papers under a newer upload's number. A paper's record version is signed apart: the date save makes new ones.
+function sign(parts: string[]): string {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY
   if (!key) throw new Error('doc201 originals: no signing key')
-  return createHmac('sha256', key).update(`doc201-sheet-upload|${importId}|${seen}|${userId}`).digest('hex')
+  return createHmac('sha256', key).update(parts.join('|')).digest('hex')
 }
 
-function signUpload({ importId, seenSync }: Upload, userId: string): string {
+/** `given` is the signature of these parts. */
+function isSigned(given: unknown, parts: string[]): boolean {
+  if (typeof given !== 'string') return false
+  try {
+    const a = Buffer.from(given)
+    const b = Buffer.from(sign(parts))
+    return a.length === b.length && timingSafeEqual(a, b)
+  } catch {
+    return false
+  }
+}
+
+const uploadParts = (importId: string, seen: string, rowsHash: string, userId: string) => ['doc201-sheet-upload', importId, seen, rowsHash, userId]
+const dateParts = (importId: string, userId: string, i: Omit<SheetDateItem, 'signature'>) =>
+  ['doc201-sheet-date', importId, userId, i.employeeId, i.docKey, i.generation ?? '', i.appExpiry ?? '', i.sheetExpiry]
+const originalParts = (importId: string, userId: string, i: Pick<OriginalsItem, 'employeeId' | 'docKey' | 'receivedOn' | 'expiry'>) =>
+  ['doc201-sheet-original', importId, userId, i.employeeId, i.docKey, i.receivedOn, i.expiry]
+const versionParts = (importId: string, userId: string, i: { employeeId: string; docKey: string }, generation: string) =>
+  ['doc201-sheet-version', importId, userId, i.employeeId, i.docKey, generation]
+
+/** Of the rows as readRows rebuilds them. */
+const hashRows = (rows: OriginalsRow[]) => createHash('sha256').update(JSON.stringify(rows)).digest('hex')
+
+function signUpload({ importId, seenSync, rowsHash }: Upload, userId: string): string {
   const seen = seenSync === null ? '' : String(seenSync)
-  return `${importId}|${seen}|${uploadSignature(importId, seen, userId)}`
+  return `${importId}|${seen}|${rowsHash}|${sign(uploadParts(importId, seen, rowsHash, userId))}`
 }
 
 /** The upload of a token signed here for this user; null for anything else. */
 function readUpload(token: unknown, userId: string): Upload | null {
   const parts = typeof token === 'string' ? token.split('|') : []
-  if (parts.length !== 3) return null
-  const [importId, seen, signature] = parts
-  try {
-    const given = Buffer.from(signature)
-    const expected = Buffer.from(uploadSignature(importId, seen, userId))
-    if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null
-  } catch {
-    return null
+  if (parts.length !== 4) return null
+  const [importId, seen, rowsHash, signature] = parts
+  if (!isSigned(signature, uploadParts(importId, seen, rowsHash, userId))) return null
+  return { importId, seenSync: seen === '' ? null : Number(seen), rowsHash }
+}
+
+/** The preview with everything it offers to save signed. */
+function signOffered(
+  { dates, afterDates, ...plan }: OriginalsPlan & { dates: SheetDates; afterDates: OriginalsPlan | null }, importId: string, userId: string,
+): Omit<OriginalsPreview, 'importId' | 'uploadToken'> {
+  const paperOf = (p: { employeeId: string; docKey: string }) => `${p.employeeId}|${p.docKey}`
+  const dated = new Set(dates.toChange.map(paperOf))
+  const signed = (p: OriginalsPlan): SignedPlan => ({
+    ...p,
+    toMark: p.toMark.map((i) => ({
+      ...i,
+      signature: sign(originalParts(importId, userId, i)),
+      versionSignature: dated.has(paperOf(i)) ? null : sign(versionParts(importId, userId, i, i.generation)),
+    })),
+  })
+  return {
+    ...signed(plan),
+    afterDates: afterDates && signed(afterDates),
+    dates: { ...dates, toChange: dates.toChange.map((c) => ({ ...c, signature: sign(dateParts(importId, userId, c)) })) },
   }
-  return { importId, seenSync: seen === '' ? null : Number(seen) }
 }
 
 function readDoc(d: any): OriginalsDoc | null {
@@ -210,9 +254,7 @@ async function latestSync(): Promise<number | null> {
   return error ? null : Number(data?.id ?? 0)
 }
 
-export async function previewOriginals(input: { rows: OriginalsRow[] }): Promise<
-  { ok: true; data: OriginalsPlan & { dates: SheetDates; afterDates: OriginalsPlan | null; importId: string; uploadToken: string } } | { error: string }
-> {
+export async function previewOriginals(input: { rows: OriginalsRow[] }): Promise<{ ok: true; data: OriginalsPreview } | { error: string }> {
   const gateRes = await gateOriginals()
   if (!gateRes.ok) return { error: gateRes.error }
   const rows = readRows(input?.rows)
@@ -222,8 +264,8 @@ export async function previewOriginals(input: { rows: OriginalsRow[] }): Promise
     // Read before the plan: a sync that lands while the plan is read counts as newer than this file.
     const seenSync = await latestSync()
     const importId = randomUUID()
-    const uploadToken = signUpload({ importId, seenSync }, gateRes.userId)
-    return { ok: true, data: { ...(await previewFromApp(rows)), importId, uploadToken } }
+    const uploadToken = signUpload({ importId, seenSync, rowsHash: hashRows(rows) }, gateRes.userId)
+    return { ok: true, data: { ...signOffered(await previewFromApp(rows), importId, gateRes.userId), importId, uploadToken } }
   } catch (err) {
     console.error('[doc201 originals] preview read failed', err instanceof Error ? err : undefined)
     Sentry.addBreadcrumb({ category: 'action.rejected', message: 'doc201-originals:preview', level: 'error' })
@@ -307,14 +349,15 @@ async function recordDate(
 export async function recordSheetDatesChunk(input: {
   uploadToken: string
   items: SheetDateItem[]
-}): Promise<{ ok: true; data: { outcomes: SheetDateOutcome[]; generations: (string | null)[] } } | { error: string }> {
+}): Promise<{ ok: true; data: { outcomes: SheetDateOutcome[]; generations: (string | null)[]; versionSignatures: (string | null)[] } } | { error: string }> {
   const gateRes = await gateOriginals()
   if (!gateRes.ok) return { error: gateRes.error }
   const items = input?.items
   const upload = readUpload(input?.uploadToken, gateRes.userId)
   const valid = Array.isArray(items) && items.length > 0 && items.length <= MAX_CHUNK
     && items.every((i) => !!i && isUuid(i.employeeId) && isDocKey(i.docKey) && (i.generation === null || isUuid(i.generation))
-      && dateOrNull(i.appExpiry) && !(i.appExpiry !== null && i.generation === null) && isIsoDate(i.sheetExpiry))
+      && dateOrNull(i.appExpiry) && !(i.appExpiry !== null && i.generation === null) && isIsoDate(i.sheetExpiry)
+      && !!upload && isSigned(i.signature, dateParts(upload.importId, gateRes.userId, i)))
   if (!upload || !valid) return { error: 'The list to save is not valid — upload the sheet again.' }
 
   const admin = createAdminClient() as any
@@ -338,7 +381,14 @@ export async function recordSheetDatesChunk(input: {
       stale: count('stale'), superseded: count('superseded'), failed: count('failed'),
     },
   }).catch(() => {})
-  return { ok: true, data: { outcomes, generations: answers.map((a) => a.generation) } }
+  return {
+    ok: true,
+    data: {
+      outcomes,
+      generations: answers.map((a) => a.generation),
+      versionSignatures: answers.map((a, n) => (a.generation ? sign(versionParts(upload.importId, gateRes.userId, items[n], a.generation)) : null)),
+    },
+  }
 }
 
 export async function recordOriginalsChunk(input: {
@@ -351,7 +401,9 @@ export async function recordOriginalsChunk(input: {
   const items = input?.items
   const upload = readUpload(input?.uploadToken, gateRes.userId)
   const valid = Array.isArray(items) && items.length > 0 && items.length <= MAX_CHUNK
-    && items.every((i) => !!i && isUuid(i.employeeId) && isDocKey(i.docKey) && isUuid(i.generation) && isIsoDate(i.receivedOn) && i.receivedOn <= today && isIsoDate(i.expiry))
+    && items.every((i) => !!i && isUuid(i.employeeId) && isDocKey(i.docKey) && isUuid(i.generation) && isIsoDate(i.receivedOn) && i.receivedOn <= today && isIsoDate(i.expiry)
+      && !!upload && isSigned(i.signature, originalParts(upload.importId, gateRes.userId, i))
+      && isSigned(i.versionSignature, versionParts(upload.importId, gateRes.userId, i, i.generation)))
   if (!upload || !valid) return { error: 'The list to save is not valid — upload the sheet again.' }
 
   const admin = createAdminClient()
@@ -384,7 +436,7 @@ export async function finishOriginalsImport(input: { uploadToken: string; rows: 
   if (!gateRes.ok) return { error: gateRes.error }
   const upload = readUpload(input?.uploadToken, gateRes.userId)
   const rows = readRows(input?.rows)
-  if (!upload || !rows) return { error: 'The upload is not valid — upload the sheet again.' }
+  if (!upload || !rows || hashRows(rows) !== upload.rowsHash) return { error: 'The upload is not valid — upload the sheet again.' }
   const { importId, seenSync } = upload
 
   let data: { listed: number; opened: number; closed: number } | null = null

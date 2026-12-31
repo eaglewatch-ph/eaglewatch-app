@@ -16,7 +16,10 @@ import OriginalsImportCard from '../OriginalsImportCard'
 
 const toMark = Array.from({ length: 250 }, (_, n) => ({
   employeeId: `e${n}`, docKey: 'nbi_clearance' as const, generation: `g${n}`, receivedOn: '2026-03-10', expiry: '2027-03-01', guardCode: `G-${n}`, guardName: `Guard ${n}`,
+  signature: `signed-${n}`, versionSignature: `signed-g${n}` as string | null,
 }))
+/** As a later read signs the same paper: under its own import id, so none of it may be sent. */
+const resigned = (i: (typeof toMark)[number]) => ({ ...i, signature: `later-${i.signature}`, versionSignature: `later-${i.versionSignature}` })
 
 /** What the file's first preview hands out; a later read's is ignored. */
 const UPLOAD = { importId: 'upload-1', uploadToken: 'token-first' }
@@ -51,7 +54,7 @@ describe('OriginalsImportCard', () => {
     h.record.mockImplementationOnce(marked).mockRejectedValueOnce(new Error('lost')).mockImplementation(marked)
     const retry = await saveAll()
     // Meanwhile: e200 was undone (no longer offered), e201 has a new document version.
-    const fresh = toMark.filter((i) => i.employeeId !== 'e200').map((i) => (i.employeeId === 'e201' ? { ...i, generation: 'g-new' } : i))
+    const fresh = toMark.filter((i) => i.employeeId !== 'e200').map((i) => (i.employeeId === 'e201' ? { ...i, generation: 'g-new' } : i)).map(resigned)
     h.preview.mockResolvedValue({ ok: true, data: { toMark: fresh, already: [], covered: [], skipped: [], importId: 'upload-2', uploadToken: 'token-later' } })
     fireEvent.click(retry)
     await screen.findByText('Checked 250 of 250')
@@ -60,6 +63,7 @@ describe('OriginalsImportCard', () => {
     expect(h.finish.mock.calls.map((c) => c[0].uploadToken)).toEqual(['token-first', 'token-first'])
     expect(h.record.mock.calls.map((c) => c[0].uploadToken)).toEqual(['token-first', 'token-first', 'token-first'])
     expect(sent(2)).toEqual(toMark.slice(202).map((i) => i.employeeId))
+    expect(h.record.mock.calls[2][0].items[0]).toMatchObject({ signature: 'signed-202', versionSignature: 'signed-g202' })
     expect(screen.getByText('Already marked or changed since the preview: 2')).toBeTruthy()
   })
 
@@ -104,13 +108,20 @@ describe('OriginalsImportCard', () => {
     expect(screen.queryByRole('button', { name: 'Update the To check list' })).toBeNull()
   })
 
-  const change = (n: number) => ({ employeeId: `e${n}`, docKey: 'nbi_clearance' as const, generation: `g${n}`, appExpiry: '2027-01-10', sheetExpiry: '2027-03-01', expired: false, guardCode: `G-${n}`, guardName: `Guard ${n}` })
+  const change = (n: number) => ({ employeeId: `e${n}`, docKey: 'nbi_clearance' as const, generation: `g${n}`, appExpiry: '2027-01-10', sheetExpiry: '2027-03-01', expired: false, guardCode: `G-${n}`, guardName: `Guard ${n}`, signature: `signed-date-${n}` })
+  const unversioned = (list: typeof toMark, ...dated: number[]) => list.map((i, n) => (dated.includes(n) ? { ...i, versionSignature: null } : i))
   const plan = (list: typeof toMark) => ({ toMark: list, already: [], covered: [], skipped: [], ...UPLOAD })
   const withDates = () => h.preview.mockResolvedValueOnce({
-    ok: true, data: { ...plan([]), dates: { toChange: [change(0), change(1)], held: [] }, afterDates: plan(toMark.slice(0, 2)) },
+    ok: true, data: { ...plan([]), dates: { toChange: [change(0), change(1)], held: [] }, afterDates: plan(unversioned(toMark.slice(0, 2), 0, 1)) },
   })
   /** Every date is saved, each at a new version: `g0` becomes `g0-new`. */
-  const changed = async ({ items }: { items: { generation: string }[] }) => ({ ok: true, data: { outcomes: items.map(() => 'changed'), generations: items.map((i) => `${i.generation}-new`) } })
+  const changed = async ({ items }: { items: { generation: string }[] }) => ({
+    ok: true, data: { outcomes: items.map(() => 'changed'), generations: items.map((i) => `${i.generation}-new`), versionSignatures: items.map((i) => `signed-${i.generation}-new`) },
+  })
+  /** One answer per date: 'changed' made version `<g>-new`, anything else made none. */
+  const answered = (...outcomes: string[]) => ({ ok: true, data: {
+    outcomes, generations: outcomes.map((o, n) => (o === 'changed' ? `g${n}-new` : null)), versionSignatures: outcomes.map((o, n) => (o === 'changed' ? `signed-g${n}-new` : null)),
+  } })
   async function changeAndMark() {
     pickFile()
     fireEvent.click(await screen.findByRole('button', { name: 'Change 2 dates and mark 2 originals received' }))
@@ -120,7 +131,7 @@ describe('OriginalsImportCard', () => {
   // Failure caught: an original is marked against a date that was never saved, or the retry never gets to the originals.
   it('a stopped date save sends no originals, and "Try the rest again" then sends both', async () => {
     withDates()
-    h.dates.mockResolvedValueOnce({ ok: true, data: { outcomes: ['changed', 'failed'], generations: ['g0-new', null] } }).mockImplementation(changed)
+    h.dates.mockResolvedValueOnce(answered('changed', 'failed')).mockImplementation(changed)
     h.record.mockImplementation(marked)
     await changeAndMark()
     const retry = await screen.findByRole('button', { name: 'Try the rest again' })
@@ -131,6 +142,7 @@ describe('OriginalsImportCard', () => {
     // e0's version was made before the stop and is still the one it is sent at.
     await screen.findByText('Marked received: 2')
     expect(h.dates.mock.calls[1][0].items.map((i: { employeeId: string }) => i.employeeId)).toEqual(['e1'])
+    expect(h.record.mock.calls[0][0].items.map((i: { versionSignature: string }) => i.versionSignature)).toEqual(['signed-g0-new', 'signed-g1-new'])
     expect(screen.getByText('Dates changed: 2')).toBeTruthy()
   })
 
@@ -139,11 +151,14 @@ describe('OriginalsImportCard', () => {
     withDates()
     h.dates.mockImplementation(changed)
     h.record.mockImplementation(marked)
-    h.preview.mockResolvedValue({ ok: true, data: plan([{ ...toMark[0], generation: 'g0-new' }, toMark[5]]) })
+    h.preview.mockResolvedValue({ ok: true, data: { ...plan([{ ...toMark[0], generation: 'g0-new' }, toMark[5]].map(resigned)), importId: 'upload-2', uploadToken: 'token-later' } })
     await changeAndMark()
     await screen.findByText('Checked 2 of 2')
     expect(h.record).toHaveBeenCalledTimes(1)
     expect(h.record.mock.calls[0][0].items).toMatchObject([{ employeeId: 'e0', generation: 'g0-new' }])
+    // The token, the paper's signature and the version the date save made: nothing signed by the read after the dates.
+    expect(h.record.mock.calls[0][0]).toMatchObject({ uploadToken: 'token-first', items: [{ signature: 'signed-0', versionSignature: 'signed-g0-new' }] })
+    expect(h.dates.mock.calls[0][0].items.map((i: { signature: string }) => i.signature)).toEqual(['signed-date-0', 'signed-date-1'])
     expect(screen.getByText('Already marked or changed since the preview: 1')).toBeTruthy()
   })
 
@@ -151,7 +166,7 @@ describe('OriginalsImportCard', () => {
   // expiry too), and a date or a record version nobody confirmed is marked received.
   it('does not send a paper the read after the dates offers with another expiry, or at a version that is not this upload\'s', async () => {
     h.preview.mockResolvedValueOnce({
-      ok: true, data: { ...plan([]), dates: { toChange: [change(0), change(1), change(3)], held: [] }, afterDates: plan(toMark.slice(0, 4)) },
+      ok: true, data: { ...plan([]), dates: { toChange: [change(0), change(1), change(3)], held: [] }, afterDates: plan(unversioned(toMark.slice(0, 4), 0, 1, 3)) },
     })
     h.dates.mockImplementation(changed)
     h.record.mockImplementation(marked)
@@ -174,7 +189,7 @@ describe('OriginalsImportCard', () => {
   // received whatever version is there now.
   it('does not send the original of a paper whose date this upload did not save itself', async () => {
     withDates()
-    h.dates.mockResolvedValue({ ok: true, data: { outcomes: ['changed', 'already'], generations: ['g0-new', null] } })
+    h.dates.mockResolvedValue(answered('changed', 'already'))
     h.record.mockImplementation(marked)
     h.preview.mockResolvedValue({ ok: true, data: plan([{ ...toMark[0], generation: 'g0-new' }, { ...toMark[1], generation: 'g-replaced' }]) })
     await changeAndMark()
@@ -182,6 +197,19 @@ describe('OriginalsImportCard', () => {
     expect(h.record.mock.calls[0][0].items.map((i: { employeeId: string }) => i.employeeId)).toEqual(['e0'])
     expect(screen.getByText('Already marked or changed since the preview: 1')).toBeTruthy()
     expect(screen.getByText(/the next upload of the sheet offers it again/)).toBeTruthy()
+  })
+
+  // Failure caught: a paper with no version signature is sent because the app still offers it as confirmed, and the server
+  // refuses the whole chunk: none of its originals is ever marked.
+  it('never sends a paper whose date this upload did not save, also when it is offered just as confirmed', async () => {
+    withDates()
+    h.dates.mockResolvedValue(answered('changed', 'already'))
+    h.record.mockImplementation(marked)
+    h.preview.mockResolvedValue({ ok: true, data: plan([{ ...toMark[0], generation: 'g0-new' }, toMark[1]]) })
+    await changeAndMark()
+    await screen.findByText('Checked 2 of 2')
+    expect(h.record.mock.calls[0][0].items.map((i: { employeeId: string }) => i.employeeId)).toEqual(['e0'])
+    expect(screen.getByText('Already marked or changed since the preview: 1')).toBeTruthy()
   })
 
   // Failure caught: an upload without dates, overtaken by a newer one, goes on marking originals the newer sheet may have
@@ -204,7 +232,7 @@ describe('OriginalsImportCard', () => {
   // a retry that can only be refused again.
   it('stops when a newer upload was saved after the preview: no originals, no retry', async () => {
     withDates()
-    h.dates.mockResolvedValue({ ok: true, data: { outcomes: ['changed', 'superseded'], generations: ['g0-new', null] } })
+    h.dates.mockResolvedValue(answered('changed', 'superseded'))
     h.finish.mockResolvedValue({ error: 'A newer upload already updated the To check list.', repainted: true, superseded: true })
     await changeAndMark()
     expect(await screen.findByText(/A newer upload was saved after this preview/)).toBeTruthy()

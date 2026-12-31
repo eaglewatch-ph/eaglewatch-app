@@ -7,8 +7,7 @@
 
 import { useRef, useState } from 'react'
 import Link from 'next/link'
-import { finishOriginalsImport, previewOriginals, recordOriginalsChunk, recordSheetDatesChunk, type OriginalsOutcome, type SheetDateOutcome } from '@/lib/doc201/originals-actions'
-import type { SheetDates } from '@/lib/doc201/originals-dates'
+import { finishOriginalsImport, previewOriginals, recordOriginalsChunk, recordSheetDatesChunk, type OriginalsOutcome, type SheetDateOutcome, type SignedDates, type SignedPlan } from '@/lib/doc201/originals-actions'
 import SheetDatesList, { Day, documentsPath, GuardLink, SHOWN_PER_REASON } from './SheetDatesList'
 import { ORIGINALS_DOC_KEYS, OriginalsSheetError, readOriginalsWorkbook, type OriginalsRow, type OriginalsSheet } from '@/lib/doc201/originals-sheet'
 import { ORIGINALS_SKIP_LABELS, ORIGINALS_SKIP_REASONS, sameName, type OriginalsPlan, type OriginalsSkipped, type OriginalsToMark } from '@/lib/doc201/originals-plan'
@@ -40,9 +39,12 @@ const CHUNK_FAILED = 'Saving failed — check your connection and try again.'
 const SUPERSEDED = 'A newer upload was saved after this preview, so the rest was not saved. To use this file instead, upload it again.'
 const FINISH_REJECTED = failedText('Updating the To check list')
 
-/** `uploadToken` is from the FIRST preview of the file: a To check update made since then is newer than the file. */
-type Loaded = { importId: string; uploadToken: string; fileName: string; rows: OriginalsRow[]; plan: OriginalsPlan; toCheckTabFound: boolean
-  dates: SheetDates
+/**
+ * `uploadToken` is from the FIRST preview of the file: a To check update made since then is newer than the file. The signatures on
+ * `plan` and `dates` are that preview's too: the server takes them only with its token.
+ */
+type Loaded = { importId: string; uploadToken: string; fileName: string; rows: OriginalsRow[]; plan: SignedPlan; toCheckTabFound: boolean
+  dates: SignedDates
   /** Every date is saved and `plan.toMark` holds the versions read after that. */
   datesDone: boolean }
 type Phase = 'idle' | 'reading' | 'preview' | 'saving' | 'stopped' | 'done'
@@ -51,7 +53,7 @@ type ToCheck = { importId: string } & ({ listed: number; opened: number; closed:
 
 /** An item the server has answered for good; 'failed' is sent again. 'superseded' wrote nothing and stops the whole run. */
 const isFinal = (o: OriginalsOutcome | SheetDateOutcome | undefined) => !!o && o !== 'failed' && o !== 'superseded'
-const NO_DATES: SheetDates = { toChange: [], held: [] }
+const NO_DATES: SignedDates = { toChange: [], held: [] }
 const paperOf = (i: { employeeId: string; docKey: string }) => `${i.employeeId}|${i.docKey}`
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
@@ -105,8 +107,8 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
   const [finishing, setFinishing] = useState(false)
   const [toCheck, setToCheck] = useState<ToCheck | null>(null)
   const running = useRef(false)
-  /** The record version each date save of this file made (by paper), kept across a stop and "Try the rest again". */
-  const savedVersions = useRef(new Map<string, string>())
+  /** The record version each date save of this file made, with its signature (by paper), kept across a stop and "Try the rest again". */
+  const savedVersions = useRef(new Map<string, { generation: string; versionSignature: string }>())
 
   async function onPick(e: React.ChangeEvent<HTMLInputElement>) {
     const input = e.currentTarget
@@ -202,8 +204,8 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
     for (let at = 0; at < remaining.length; at += CHUNK) {
       const indexes = remaining.slice(at, at + CHUNK)
       const items = indexes.map((i) => {
-        const { employeeId, docKey, generation, appExpiry, sheetExpiry } = dates.toChange[i]
-        return { employeeId, docKey, generation, appExpiry, sheetExpiry }
+        const { employeeId, docKey, generation, appExpiry, sheetExpiry, signature } = dates.toChange[i]
+        return { employeeId, docKey, generation, appExpiry, sheetExpiry, signature }
       })
       const res = await recordSheetDatesChunk({ uploadToken, items })
       if ('error' in res) {
@@ -212,8 +214,9 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
       }
       indexes.forEach((i, k) => {
         results[i] = res.data.outcomes[k]
-        const version = res.data.generations[k]
-        if (version) savedVersions.current.set(paperOf(dates.toChange[i]), version)
+        const generation = res.data.generations[k]
+        const versionSignature = res.data.versionSignatures[k]
+        if (generation && versionSignature) savedVersions.current.set(paperOf(dates.toChange[i]), { generation, versionSignature })
       })
       setDateOutcomes([...results])
       if (res.data.outcomes.includes('superseded')) {
@@ -255,10 +258,11 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
           if (datesPending) {
             // A paper whose date this upload saved is sent only at the version that save made; every other one, a date that
             // answered 'already' included, only at the version confirmed. One moved by someone else is not sent.
-            const wanted = plan.toMark.map((i) => paperKey({ ...i, generation: savedVersions.current.get(paperOf(i)) ?? i.generation }))
-            const fresh = new Map(offered?.map((i) => [paperKey(i), i]))
-            results = wanted.map((k) => (fresh.has(k) ? undefined : 'already_or_changed')) as OriginalsOutcome[]
-            plan = { ...plan, toMark: plan.toMark.map((i, n) => fresh.get(wanted[n]) ?? i) }
+            // No version signature = a date this upload did not save: never sent. The read only says what is still offered.
+            const toMark = plan.toMark.map((i) => ({ ...i, ...savedVersions.current.get(paperOf(i)) }))
+            const keys = new Set(offered?.map(paperKey))
+            results = toMark.map((i) => (i.versionSignature && keys.has(paperKey(i)) ? undefined : 'already_or_changed')) as OriginalsOutcome[]
+            plan = { ...plan, toMark }
             setLoaded({ ...loaded, plan, datesDone: true })
           } else if (offered) {
             const keys = new Set(offered.map(paperKey))
@@ -269,8 +273,8 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
           for (let at = 0; at < remaining.length; at += CHUNK) {
             const indexes = remaining.slice(at, at + CHUNK)
             const items = indexes.map((i) => {
-              const { employeeId, docKey, generation, receivedOn, expiry } = plan.toMark[i]
-              return { employeeId, docKey, generation, receivedOn, expiry }
+              const { employeeId, docKey, generation, receivedOn, expiry, signature, versionSignature } = plan.toMark[i]
+              return { employeeId, docKey, generation, receivedOn, expiry, signature, versionSignature }
             })
             const res = await recordOriginalsChunk({ uploadToken, items })
             if ('error' in res) {

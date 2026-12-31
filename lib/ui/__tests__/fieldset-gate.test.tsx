@@ -153,7 +153,7 @@ describe('write popovers opened by a clickable cell', () => {
 
   const duty = (
     <table><tbody><tr>
-      <DutyDsCell detachmentId="d1" shift="ds" start="06:00" end="18:00" derivedLabel="—" />
+      <DutyDsCell detachmentId="d1" shift="ds" start="06:00" end="18:00" derivedLabel="—" canEdit />
     </tr></tbody></table>
   )
 

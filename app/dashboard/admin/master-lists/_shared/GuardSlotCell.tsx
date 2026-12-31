@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useTransition, useRef, useEffect, useMemo } from 'react'
+import { useState, useTransition, useRef, useEffect, useMemo, useId } from 'react'
 import { saveSlot, clearSlot, moveSlot } from './slot-actions'
 import { useUndoRedo } from './UndoRedoProvider'
 import { normalizePhone } from '@/lib/slot-linking/match-pure'
@@ -69,6 +69,7 @@ export default function GuardSlotCell({
   const [selectedId, setSelectedId] = useState<string | null>(employeeId)
   const [clearPhone, setClearPhone] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
+  const fieldId = useId()
   // The element the open popover hangs off (the cell or the mark).
   const anchorRef = useRef<HTMLElement>(null)
   // Neither editor has a Radix trigger, so the focus is given back to the box's button by hand.
@@ -357,14 +358,16 @@ export default function GuardSlotCell({
         </div>
       ) : (
         <div className="p-3">
-          <label className="mb-1 block text-xs font-medium text-muted-foreground">Name</label>
+          <label htmlFor={`${fieldId}-name`} className="mb-1 block text-xs font-medium text-muted-foreground">Name</label>
           <Input
+            id={`${fieldId}-name`}
             value={name}
             onChange={(e) => { setName(e.target.value); setSelectedId(null) }}
             className={cn(TAP_MD, 'mb-2')}
           />
-          <label className="mb-1 block text-xs font-medium text-muted-foreground">Phone</label>
+          <label htmlFor={`${fieldId}-phone`} className="mb-1 block text-xs font-medium text-muted-foreground">Phone</label>
           <Input
+            id={`${fieldId}-phone`}
             value={phone}
             onChange={(e) => { setPhone(e.target.value); setClearPhone(false) }}
             placeholder={phonesFailed ? 'Phone unavailable — leave blank to keep' : undefined}
@@ -434,13 +437,15 @@ export default function GuardSlotCell({
   }
 
   // A real button, so the box opens from the keyboard and sits under the page's <fieldset disabled> gate. Its click bubbles to
-  // the box's onClick; the editor is its sibling, never inside it.
-  const boxButton = (className: string) => (
-    <button type="button" disabled={!canEdit} aria-haspopup="dialog" className={cn(TAP_MD, className)}
-      title={editLocked ? PHONES_FAILED_EDIT_NOTICE : isUnlinked ? 'Typed name — not linked to an employee record' : undefined}
-      aria-disabled={editLocked || undefined}>
+  // the box's onClick; the editor is its sibling, never inside it. A view-only viewer gets plain text instead: text inside a
+  // button cannot be selected, and the phone number is there to be copied.
+  const boxTitle = editLocked ? PHONES_FAILED_EDIT_NOTICE : isUnlinked ? 'Typed name — not linked to an employee record' : undefined
+  const box = (className: string) => canEdit ? (
+    <button type="button" aria-haspopup="dialog" className={cn(TAP_MD, className)} title={boxTitle} aria-disabled={editLocked || undefined}>
       {innerContent}
     </button>
+  ) : (
+    <span className={cn(TAP_MD, className)} title={boxTitle}>{innerContent}</span>
   )
 
   // After a click elsewhere the focus stays where that click put it.
@@ -510,7 +515,7 @@ export default function GuardSlotCell({
           editLocked ? 'cursor-not-allowed opacity-80' : 'cursor-pointer')}
         onClick={openPopover}
       >
-        {boxButton('flex w-full flex-1 cursor-[inherit] flex-col items-center justify-center rounded-lg px-2 py-2 outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50')}
+        {box('flex w-full flex-1 cursor-[inherit] flex-col items-center justify-center rounded-lg px-2 py-2 outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50')}
         {editor}
       </div>
     )
@@ -532,7 +537,7 @@ export default function GuardSlotCell({
       onClick={openPopover}
       rowSpan={rowSpan}
     >
-      {boxButton(CELL_BUTTON)}
+      {box(canEdit ? CELL_BUTTON : 'block w-full')}
       {editor}
     </td>
   )

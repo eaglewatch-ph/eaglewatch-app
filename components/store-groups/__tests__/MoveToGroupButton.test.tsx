@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { Suspense, startTransition, use, useState } from 'react'
 
 const h = vi.hoisted(() => ({ move: vi.fn(), refresh: vi.fn() }))
@@ -27,12 +28,15 @@ describe('MoveToGroupButton', () => {
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
   })
-  it('closing gives the focus back to the trigger, but never pulls it from what was clicked outside', () => {
+  it('opened from the keyboard, the first choice has the focus; closing gives it back, but never pulls it from what was clicked outside', async () => {
+    const user = userEvent.setup()
     render(<><input aria-label="elsewhere" /><MoveToGroupButton detachmentId="d" currentGroup={1} targets={targets} triggerLabel="Assign" title="Assign group" /></>)
     const trigger = screen.getByRole('button', { name: 'Assign' })
-    open()
-    screen.getByRole('button', { name: '+ New group' }).focus()
-    fireEvent.keyDown(document, { key: 'Escape' })
+    trigger.focus()
+    await user.keyboard('{Enter}')
+    // The current group (1) is disabled, so the first choice is group 2.
+    await waitFor(() => expect(screen.getByRole('button', { name: '2' })).toHaveFocus())
+    await user.keyboard('{Escape}')
     expect(trigger).toHaveFocus()
     open()
     const elsewhere = screen.getByRole('textbox', { name: 'elsewhere' })
@@ -180,6 +184,7 @@ describe('MoveToGroupButton', () => {
       expect(dialog().style.top).toBe('134px')
       expect(dialog().style.bottom).toBe('')
       expect(dialog().style.left).toBe('300px')
+      expect(dialog().style.maxHeight).toBe('650px')   // 800 - 130 - 4 - 16: a longer menu scrolls
     })
     it('flips ABOVE the trigger when there is not enough room below', () => {
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 })
@@ -189,6 +194,7 @@ describe('MoveToGroupButton', () => {
       open()
       expect(dialog().style.bottom).toBe('64px')   // 800 - 740 + 4 gap
       expect(dialog().style.top).toBe('')
+      expect(dialog().style.maxHeight).toBe('720px')   // 740 - 4 - 16
     })
     it('clamps inside a 375px phone viewport with a 16px gutter (right edge)', () => {
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: 700 })

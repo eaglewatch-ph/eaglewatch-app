@@ -34,19 +34,22 @@ export interface ResolveContext {
 const CELL_BUTTON = 'block w-full cursor-[inherit] outline-none after:absolute after:inset-0 focus-visible:after:ring-[3px] focus-visible:after:ring-inset focus-visible:after:ring-ring/50'
 
 function DutyShiftCell({
-  detachmentId, shift, start, end, derivedLabel,
+  detachmentId, shift, start, end, derivedLabel, canEdit,
 }: {
   detachmentId: string
   shift: 'ds' | 'ns'
   start: string | null
   end: string | null
   derivedLabel: string
+  /** The viewer may edit. The editor is a portal, which escapes the page's <fieldset disabled>. */
+  canEdit: boolean
 }) {
   const [open, setOpen] = useState(false)
   const [sVal, setSVal] = useState(start ?? '')
   const [eVal, setEVal] = useState(end ?? '')
   const [err, setErr] = useState<string | null>(null)
   const [isPending, startTransition] = useTransition()
+  const fieldId = useId()
   // The editor has no Radix trigger: it hangs off the cell and gives the focus back to the cell's button itself.
   const cellRef = useRef<HTMLTableCellElement>(null)
   const boxRef = useRef<HTMLButtonElement>(null)
@@ -117,7 +120,7 @@ function DutyShiftCell({
       // a view-only admin would get an editor with every control disabled.
       // The editor's own clicks bubble here through React from its portal: only the cell's DOM counts.
       onClick={(e) => {
-        if (open || !e.currentTarget.contains(e.target as Node) || isInDisabledFieldset(e.currentTarget)) return
+        if (open || !canEdit || !e.currentTarget.contains(e.target as Node) || isInDisabledFieldset(e.currentTarget)) return
         outsideRef.current = false
         setOpen(true)
       }}>
@@ -126,7 +129,7 @@ function DutyShiftCell({
         {display}
       </button>
 
-      {open && (
+      {open && canEdit && (
         <Popover open onOpenChange={setOpen}>
           <PopoverAnchor virtualRef={cellRef as React.RefObject<HTMLElement>} />
           <PopoverContent align="start" collisionPadding={8} aria-label={shiftName}
@@ -136,11 +139,11 @@ function DutyShiftCell({
             onCloseAutoFocus={(e) => { e.preventDefault(); if (!outsideRef.current) boxRef.current?.focus({ preventScroll: true }) }}
             className="max-h-(--radix-popover-content-available-height) w-64 overflow-y-auto rounded-xl p-3 text-left">
           <div className="mb-2 text-sm font-semibold">{shiftName}</div>
-          <label className="mb-1 block text-xs text-muted-foreground">Start</label>
-          <Input type="time" value={sVal} onChange={(e) => { setSVal(e.target.value); setErr(null); setAttempt(null) }}
+          <label htmlFor={`${fieldId}-start`} className="mb-1 block text-xs text-muted-foreground">Start</label>
+          <Input id={`${fieldId}-start`} type="time" value={sVal} onChange={(e) => { setSVal(e.target.value); setErr(null); setAttempt(null) }}
             className={cn(TAP_MD, 'mb-2')} />
-          <label className="mb-1 block text-xs text-muted-foreground">End</label>
-          <Input type="time" value={eVal} onChange={(e) => { setEVal(e.target.value); setErr(null); setAttempt(null) }}
+          <label htmlFor={`${fieldId}-end`} className="mb-1 block text-xs text-muted-foreground">End</label>
+          <Input id={`${fieldId}-end`} type="time" value={eVal} onChange={(e) => { setEVal(e.target.value); setErr(null); setAttempt(null) }}
             className={cn(TAP_MD, 'mb-3')} />
           {err && <p role="alert" className="mb-2 whitespace-normal text-xs text-danger-fg">{err}</p>}
           <div className="flex gap-2">

@@ -28,7 +28,7 @@ const POPOVER_WIDTH = 240  // w-60
 const POPOVER_GAP = 4
 const POPOVER_ESTIMATE = 168   // height guess for the very first frame; replaced by the measured height
 
-type Coords = { left: number; width: number; top?: number; bottom?: number }
+type Coords = { left: number; width: number; maxHeight: number; top?: number; bottom?: number }
 
 type MoveInput = { detachmentId: string; mode: MoveMode; anchorId?: string; seenMembers?: string[] }
 
@@ -57,13 +57,16 @@ export default function MoveToGroupButton({ detachmentId, currentGroup, targets,
     const r = el.getBoundingClientRect()
     const width = Math.min(POPOVER_WIDTH, window.innerWidth - 2 * GUTTER)
     const left = Math.max(GUTTER, Math.min(r.left, window.innerWidth - GUTTER - width))
-    const height = popRef.current?.offsetHeight || POPOVER_ESTIMATE
+    // The content's own height, not the capped box's: a cap from one side must not steer the next choice of side.
+    const height = popRef.current?.scrollHeight || POPOVER_ESTIMATE
     const spaceBelow = window.innerHeight - r.bottom
     const spaceAbove = r.top
     const openUp = spaceBelow < height + POPOVER_GAP + GUTTER && spaceAbove > spaceBelow
+    // Never taller than the free space on the chosen side; a longer list of groups scrolls inside.
+    const maxHeight = Math.max(0, (openUp ? spaceAbove : spaceBelow) - POPOVER_GAP - GUTTER)
     setCoords(openUp
-      ? { left, width, bottom: window.innerHeight - r.top + POPOVER_GAP }
-      : { left, width, top: r.bottom + POPOVER_GAP })
+      ? { left, width, maxHeight, bottom: window.innerHeight - r.top + POPOVER_GAP }
+      : { left, width, maxHeight, top: r.bottom + POPOVER_GAP })
   }, [])
 
   // Back to the trigger, unless the focus has already moved on (a click elsewhere keeps what it clicked).
@@ -99,6 +102,13 @@ export default function MoveToGroupButton({ detachmentId, currentGroup, targets,
   useLayoutEffect(() => {
     if (open) reposition()
   }, [open, reposition, error, targets.length])
+
+  // The portal sits at the end of <body>, a long way from the trigger for a keyboard: the first choice takes the focus,
+  // once the panel is placed (a hidden one cannot be focused).
+  const placed = open && coords !== null
+  useEffect(() => {
+    if (placed) popRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true })
+  }, [placed])
 
   const run = (input: MoveInput) => {
     if (inFlight.current) return
@@ -151,8 +161,8 @@ export default function MoveToGroupButton({ detachmentId, currentGroup, targets,
           ref={popRef}
           role="dialog"
           aria-label={title}
-          style={{ position: 'fixed', left: coords?.left ?? GUTTER, width: coords?.width ?? POPOVER_WIDTH, top: coords?.top, bottom: coords?.bottom, visibility: coords ? 'visible' : 'hidden' }}
-          className="z-50 space-y-2 rounded-xl border bg-popover p-2 text-popover-foreground shadow-md"
+          style={{ position: 'fixed', left: coords?.left ?? GUTTER, width: coords?.width ?? POPOVER_WIDTH, top: coords?.top, bottom: coords?.bottom, maxHeight: coords?.maxHeight, visibility: coords ? 'visible' : 'hidden' }}
+          className="z-50 space-y-2 overflow-y-auto rounded-xl border bg-popover p-2 text-popover-foreground shadow-md"
         >
           {targets.length > 0 ? (
             <div className="flex flex-wrap gap-1">

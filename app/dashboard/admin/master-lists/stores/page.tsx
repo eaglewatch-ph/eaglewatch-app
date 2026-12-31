@@ -342,11 +342,12 @@ export default async function McDonaldsPage({ searchParams }: {
       />
 
       <UndoRedoProvider>
-        {/* BranchPicker, DutyDsCell/DutyNsCell and TempOutSection are native input/button
-            controls the disabled fieldset reaches (DutyCells' portal-based
-            ResolveDriftPopover is dormant here — this page never passes `resolve`);
-            `contents` keeps the layout untouched. GuardSlotCell's editor is a portal,
-            gated by its canEdit prop. The store-group editors are different:
+        {/* The disabled fieldset reaches the controls in place, never a portalled pop-up: for the
+            GuardSlotCell, DutyDsCell/DutyNsCell and BranchPicker pop-ups it reaches the trigger
+            only. An open GuardSlotCell or duty editor is gated by its canEdit prop; an open
+            BranchPicker list is not re-gated here (its action authorizes on the server).
+            DutyCells' ResolveDriftPopover is dormant here — this page never passes `resolve`.
+            `contents` keeps the layout untouched. The store-group editors are different:
             the mobile GroupHeaderLabel editor is a portalled Sheet and the MoveToGroupButton
             popover is portalled to <body>, and portalled UI escapes a disabled fieldset. So
             they are not gated by the fieldset but by canEditGroups (admin branch =
@@ -644,7 +645,7 @@ export default async function McDonaldsPage({ searchParams }: {
                                 </td>
                                 {dsHasPost ? (
                                   <>
-                                    <DutyDsCell detachmentId={b.id} shift="ds" start={b.duty_ds_start} end={b.duty_ds_end} derivedLabel={derived.ds} />
+                                    <DutyDsCell detachmentId={b.id} shift="ds" start={b.duty_ds_start} end={b.duty_ds_end} derivedLabel={derived.ds} canEdit={canEdit} />
                                     <DutyHoursDisplay hours={dsHrs} />
                                   </>
                                 ) : (
@@ -655,7 +656,7 @@ export default async function McDonaldsPage({ searchParams }: {
                                 )}
                                 {nsHasPost ? (
                                   <>
-                                    <DutyNsCell detachmentId={b.id} shift="ns" start={b.duty_ns_start} end={b.duty_ns_end} derivedLabel={derived.ns} />
+                                    <DutyNsCell detachmentId={b.id} shift="ns" start={b.duty_ns_start} end={b.duty_ns_end} derivedLabel={derived.ns} canEdit={canEdit} />
                                     <DutyHoursDisplay hours={nsHrs} />
                                   </>
                                 ) : (

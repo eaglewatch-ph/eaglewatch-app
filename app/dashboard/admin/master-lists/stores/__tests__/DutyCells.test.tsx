@@ -18,8 +18,8 @@ beforeEach(() => { h.save.mockReset(); h.refresh.mockReset(); h.breadcrumb.mockR
 afterEach(() => { cleanup(); resetSafeRefresh(); vi.unstubAllGlobals() })
 
 const inRow = (el: React.ReactNode) => <table><tbody><tr>{el}</tr></tbody></table>
-const cell = (start: string | null, end: string | null) =>
-  inRow(<DutyDsCell detachmentId="d1" shift="ds" start={start} end={end} derivedLabel="—" />)
+const cell = (start: string | null, end: string | null, canEdit = true) =>
+  inRow(<DutyDsCell detachmentId="d1" shift="ds" start={start} end={end} derivedLabel="—" canEdit={canEdit} />)
 const openEditor = () => fireEvent.click(screen.getByText('6AM - 6PM'))
 const clearButton = () => screen.queryByRole('button', { name: 'Clear' })
 const CLEAR_REJECTED = 'Clear failed — check your connection and try again. It may already be cleared.'
@@ -103,6 +103,15 @@ describe('duty cells: pop-ups', () => {
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
     expect(screen.queryByRole('dialog')).toBeNull()
     await waitFor(() => expect(box).toHaveFocus())
+  })
+
+  it('an open shift editor goes away when the page turns read-only (its portal escapes the disabled fieldset)', () => {
+    const gated = (canEdit: boolean) => <fieldset disabled={!canEdit}>{cell('06:00', '18:00', canEdit)}</fieldset>
+    const { rerender } = render(gated(true))
+    openEditor()
+    expect(clearButton()).toBeEnabled()
+    rerender(gated(false))
+    expect(clearButton()).toBeNull()
   })
 
   it('a drifted hours cell: Cancel closes the choices (its click must not reopen them through the cell)', () => {

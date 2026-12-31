@@ -5,9 +5,10 @@ import TimesheetPage, { type TimesheetPageProps } from '@/components/reports/tim
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { PageHeading } from '@/components/ui/page-heading'
 import { requireSectionViewPage } from '@/lib/admin-rbac/require'
+import { addDaysPHT } from '@/lib/datetime/pht'
 import { getRequestNow, getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { parseFilters } from '@/lib/timesheet/filters'
-import { halfOf, prevHalf } from '@/lib/timesheet/half-month'
+import { halfEndOf, halfOf, prevHalf } from '@/lib/timesheet/half-month'
 import { buildList, defaultHalf, listedStores, saOptions, toSummary, uncheckedCount, waitingItems } from '@/lib/timesheet/list'
 import { loadTimesheetReads, loadTimesheetStores } from '@/lib/timesheet/load'
 import { printOf, storeState } from '@/lib/timesheet/store-state'
@@ -52,10 +53,14 @@ async function loadList(actor: string, params: Record<string, string | undefined
     }),
   )
 
+  const yesterday = addDaysPHT(today, -1)
+  const end = halfEndOf(half)
+
   return {
     half,
     currentHalf,
     openedUnchecked,
+    defaultDay: yesterday < half ? half : yesterday > end ? end : yesterday,
     seesAll,
     unknownSa: listed.unknownSa,
     groups: buildList(listed.rows, summaries, { seesAll }),

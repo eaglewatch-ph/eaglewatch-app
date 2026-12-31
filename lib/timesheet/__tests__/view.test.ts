@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { storeState } from '../store-state'
 import type { DutyIdof, Elsewhere, OpenRequest, Rec, RosterSpan, SavedDay, StoreFacts, StoreRead } from '../types'
-import { toView } from '../view'
+import { toDayDetail, toView } from '../view'
 
 const NOW = '2026-12-20T00:00:00+08:00'
 const D = '2026-12-01'
@@ -76,14 +76,19 @@ describe('toView: what reaches the browser', () => {
       other_detachment_id: 'store-hidden', status: 'open', with_days: false, reason: null, note: null, asked_by: 'u1', asked_at: NOW,
       answer: null, answered_by: null, answered_at: null, guards: null, hours: null,
     }
-    const json = JSON.stringify(view(read(
+    const held = read(
       { roster: [span('g1', D, D)], records: [rec('g1')], elsewhere: [other], days: [day], requests: [request] },
       { names: { g1: 'Guard One' }, answers: { q1: { may: false, by: 'head_sa', take_back: true } } },
-    )))
+    )
+    // The opened day too: no name is looked up for a store here, and who saved the day is a name or nothing, never the user id.
+    const opened = toDayDetail(held, storeState(held, NOW), 'g1', D, { stores: {}, setBy: 'Person Who Saved' })
+    expect(opened.set?.by).toBe('Person Who Saved')
+    const json = JSON.stringify([view(held), opened])
     expect(json).toContain('q1')
     expect(json).not.toContain('store-hidden')
     expect(json).not.toContain('Hidden Branch')
     expect(json).not.toContain('11.25')
+    expect(json).not.toContain('"u1"')
   })
 
   it('does not pass on an order row, what a check kept or the stamp', () => {

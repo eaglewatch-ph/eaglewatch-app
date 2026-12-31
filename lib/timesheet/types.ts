@@ -177,6 +177,19 @@ export type StoreRead = {
   answers: Record<string, { may: boolean; by: 'head_sa' | 'office'; take_back: boolean }>
 }
 
+/** One entry of a day's history (timesheet_history), newest first. `who` is the person's name. */
+export type HistoryRow = {
+  at: string
+  who: string | null
+  action: string
+  kind: DayKind | null
+  hours: Numeric | null
+  shift: Shift | null
+  reason: ReasonCode | null
+  known_by: KnownBy | null
+  note: string | null
+}
+
 /** One store of the list (timesheet_stores). Closed stores come too, with `served` false. */
 export type StoreRow = {
   id: string

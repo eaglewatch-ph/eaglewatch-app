@@ -3,8 +3,16 @@
 // What the browser gets of one store: an allowlist, built field by field from the read and the worked-out state (never "the read minus
 // something"). No order rows, nothing a check kept, no stamp, no other store. Client files import the TYPES only: the print needs
 // node:crypto through store-state.
+import type { DmcCellSoundoffIds } from '@/lib/dmc/cell-types'
+import { isNoonPhtAnchor } from '@/lib/datetime/pht'
+import { isNonWorkingStatus } from '@/lib/dtr/hours'
+import { clockHours, recordHours, type DayState } from './day-state'
 import { printOf, type Line, type OpenItem, type ShiftState, type StoreCounts, type StoreState, type StoreStatus } from './store-state'
-import type { ReasonCode, RequestKind, Shift, StoreLevel, StoreRead } from './types'
+import type { DayKind, HistoryRow, How, KnownBy, OffKind, ReasonCode, RequestKind, Shift, StoreLevel, StoreRead } from './types'
+
+/** A day as the browser gets it. A waiting day also carries the hours that wait: saved, or on record at this store. */
+export type ViewDay = DayState & { held?: number }
+export type ViewLine = Omit<Line, 'days'> & { days: ViewDay[] }
 
 export type ViewRequest = {
   id: string
@@ -26,7 +34,7 @@ type Shared = {
   halfStart: string
   /** The columns: every line's `days` follows this list. */
   dates: string[]
-  lines: Line[]
+  lines: ViewLine[]
   names: Record<string, string>
   period: { status: 'open' | 'checked'; by: string | null; at: string | null } | null
 }
@@ -51,13 +59,28 @@ export type FullView = Shared & {
 
 export type StoreView = CoveredView | FullView
 
-const lineOf = (line: Line, keep: number[]): Line => ({
+const lineOf = (line: ViewLine, keep: number[]): ViewLine => ({
   guardId: line.guardId,
   group: line.group,
   days: keep.map((i) => line.days[i]),
   total: line.total,
   own: line.own,
   unclear: line.unclear,
+})
+
+function held(read: StoreRead, guardId: string, date: string): number | null {
+  const saved = read.facts.days.find((d) => d.guard_id === guardId && d.work_date === date)
+  if (saved) return saved.kind === 'worked' ? Number(saved.hours) : null
+  const record = read.facts.records.find((r) => r.guard_id === guardId && r.work_date === date)
+  return record && !isNonWorkingStatus(record.status) ? recordHours(record) : null
+}
+
+const withHeld = (read: StoreRead, dates: string[], line: Line): ViewLine => ({
+  ...line,
+  days: line.days.map((day, i) => {
+    const hours = day.mark === 'waiting' ? held(read, line.guardId, dates[i]) : null
+    return hours === null ? day : { ...day, held: hours }
+  }),
 })
 
 /** The names of these guards and no others. */
@@ -73,7 +96,7 @@ export function toView(read: StoreRead, state: StoreState): StoreView {
 
   if (level === 'cover') {
     const keep = state.dates.flatMap((date, i) => (facts.served.includes(date) ? [i] : []))
-    const lines = state.lines.map((l) => lineOf(l, keep)).filter((l) => l.days.some((d) => d.mark !== 'blank'))
+    const lines = state.lines.map((l) => lineOf(withHeld(read, state.dates, l), keep)).filter((l) => l.days.some((d) => d.mark !== 'blank'))
     return {
       ...shared, level, canWrite: false, dates: keep.map((i) => state.dates[i]), lines,
       names: namesOf(read, lines.map((l) => l.guardId)),
@@ -81,7 +104,7 @@ export function toView(read: StoreRead, state: StoreState): StoreView {
   }
 
   const keep = state.dates.map((_, i) => i)
-  const lines = state.lines.map((l) => lineOf(l, keep))
+  const lines = state.lines.map((l) => lineOf(withHeld(read, state.dates, l), keep))
   const onLines = new Set(lines.map((l) => l.guardId))
   const offers = read.offers.map((o) => ({ guardId: o.guard_id, name: o.name, slot: o.slot }))
   const requests = facts.requests.flatMap((q): ViewRequest[] => {
@@ -128,3 +151,100 @@ export function onDate(view: StoreView, date: string): StoreView {
     items: narrowed.items.filter((i) => i.date === null || i.date === date),
   }
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------------------
+// One opened day. Built field by field like the store, and only for a guard and date the store's view already shows.
+
+/** A time on the record. `not_recorded`: the noon stamp that stands for a time the office filled in without one. */
+export type RecordTime = string | 'not_recorded' | null
+
+export type DayDetail = {
+  record: { status: string; hours: number | null; clock: number | null; start: RecordTime; end: RecordTime } | null
+  /** The order of the day's shift, or of both when the shift is not known. Empty for a covering SA. */
+  orders: { shift: Shift; posts: number; hours: number | null }[]
+  relief: { arrived: boolean; reason: string | null } | null
+  set: { how: How; at: string; by: string | null; reason: ReasonCode | null; knownBy: KnownBy | null; note: string | null } | null
+  /** One per row another store has for the day. `store` is null where the viewer may not be told which store. */
+  elsewhere: { kind: 'worked' | OffKind; store: string | null }[]
+}
+
+export type DayHistory = {
+  at: string
+  by: string | null
+  action: string
+  kind: DayKind | null
+  hours: number | null
+  shift: Shift | null
+  reason: ReasonCode | null
+  knownBy: KnownBy | null
+  note: string | null
+}
+
+/** What opening a day answers. `soundoffIds`: the sound-offs filed at this store; the card loads them itself. */
+export type DayReply = { soundoffIds: DmcCellSoundoffIds; detail: DayDetail; history: DayHistory[] }
+
+const timeOf = (at: string | null): RecordTime => (!at ? null : isNoonPhtAnchor(at) ? 'not_recorded' : at)
+
+/** `names.stores`: by id, the names of the other stores the read left visible. `names.setBy`: who saved the day. */
+export function toDayDetail(
+  read: StoreRead,
+  state: StoreState,
+  guardId: string,
+  date: string,
+  names: { stores: Record<string, string>; setBy: string | null },
+): DayDetail {
+  const { facts } = read
+  const here = <T extends { guard_id: string; work_date: string }>(rows: T[]) =>
+    rows.filter((r) => r.guard_id === guardId && r.work_date === date)
+  const [record] = here(facts.records)
+  const [saved] = here(facts.days)
+  const relief = here(facts.relief)
+  const off = !!record && isNonWorkingStatus(record.status)
+  const clock = record ? clockHours(record) : null
+
+  const shift = (saved?.kind === 'worked' ? saved.shift : record?.shift) ?? read.usual_shift[guardId] ?? null
+  const orders = (['DS', 'NS'] as const)
+    .filter((s) => read.level !== 'cover' && (!shift || s === shift))
+    .flatMap((s) => {
+      const row = state.shifts.find((x) => x.date === date && x.shift === s)
+      if (row) return [{ shift: s, posts: row.orderedPosts, hours: row.orderedHours }]
+      // A shift with nothing ordered and nothing on it has no row in the state.
+      return shift ? [{ shift: s, posts: 0, hours: 0 }] : []
+    })
+
+  return {
+    record: record
+      ? {
+          status: record.status,
+          hours: off ? null : recordHours(record),
+          clock: clock === null ? null : Math.round(clock * 100) / 100,
+          start: timeOf(record.time_in),
+          end: timeOf(record.time_out),
+        }
+      : null,
+    orders,
+    relief: relief.length
+      ? { arrived: relief.every((r) => r.arrived), reason: relief.flatMap((r) => (r.reason ? [r.reason] : [])).join('; ') || null }
+      : null,
+    set: saved
+      ? { how: saved.how, at: saved.saved_at, by: names.setBy, reason: saved.reason, knownBy: saved.known_by, note: saved.note }
+      : null,
+    elsewhere: here(facts.elsewhere).map((e) => ({
+      kind: e.kind,
+      store: e.detachment_id ? (names.stores[e.detachment_id] ?? null) : null,
+    })),
+  }
+}
+
+export const toDayHistory = (rows: HistoryRow[]): DayHistory[] =>
+  rows.map((r) => ({
+    at: r.at,
+    by: r.who,
+    action: r.action,
+    kind: r.kind,
+    hours: r.hours === null ? null : Number(r.hours),
+    shift: r.shift,
+    reason: r.reason,
+    knownBy: r.known_by,
+    note: r.note,
+  }))

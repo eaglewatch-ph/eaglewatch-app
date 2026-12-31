@@ -53,10 +53,10 @@ type Reading = Pick<DayInput, 'dutyOver' | 'lengths' | 'relief'>
 const HOUR_MS = 3_600_000
 const ROUND_HOURS = ROUND_MINUTES / 60
 
-const recordHours = (rec: Rec): number | null => (rec.hours_rendered == null && rec.hours_worked == null ? null : dtrEntryHours(rec))
+export const recordHours = (rec: Rec): number | null => (rec.hours_rendered == null && rec.hours_worked == null ? null : dtrEntryHours(rec))
 
 /** Start to End in hours, when both are real times; a noon stamp stands for "time not recorded". */
-function clockHours(rec: Rec | null): number | null {
+export function clockHours(rec: Rec | null): number | null {
   if (!rec?.time_in || !rec.time_out || isNoonPhtAnchor(rec.time_in) || isNoonPhtAnchor(rec.time_out)) return null
   return (Date.parse(rec.time_out) - Date.parse(rec.time_in)) / HOUR_MS
 }

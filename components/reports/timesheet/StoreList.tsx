@@ -12,9 +12,14 @@ import { addDaysPHT, formatShortDatePHT } from '@/lib/datetime/pht'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { STATUS_LABELS, TYPE_LABELS, type ListStore, type StoreSummary } from '@/lib/timesheet/filters'
 import type { StoreView } from '@/lib/timesheet/view'
+import { useIsMobile } from '@/lib/use-is-mobile'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
+import DayPanel from './DayPanel'
+import StoreGrid from './StoreGrid'
+import StorePhone from './StorePhone'
+import ToSettle from './ToSettle'
 
 export type StoreListProps = {
   half: string
@@ -56,13 +61,15 @@ function facts({ counts, counted, ordered }: StoreSummary): string {
     .join(' · ')
 }
 
-const GROUP_WORDS = { DS: 'Day', NS: 'Night', reliever: 'Reliever' } as const
+type Picked = { guardId: string; date: string; anchor: HTMLElement }
 
-/** The guards' lines of an opened store. The grid replaces this. */
-function StoreLines({ id, half }: { id: string; half: string }) {
+/** An opened store: the grid (the phone's list on a phone), what is still open, and the opened day. */
+function StoreDays({ id, half, name }: { id: string; half: string; name: string }) {
   const [view, setView] = useState<StoreView | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
+  const [picked, setPicked] = useState<Picked | null>(null)
+  const phone = useIsMobile()
 
   useEffect(() => {
     let dropped = false
@@ -89,17 +96,25 @@ function StoreLines({ id, half }: { id: string; half: string }) {
   if (error) return <LoadFailedAlert what="this store" error={error} onRetry={retry} />
   if (!view) return <p role="status" className="text-sm text-muted-foreground">Loading the guards…</p>
   if (!view.lines.length) return <p className="text-sm text-muted-foreground">No guard on this store in this half month.</p>
+  const onOpen = (guardId: string, date: string, anchor: HTMLElement) => setPicked({ guardId, date, anchor })
   return (
-    <ul className="divide-y border-t text-sm">
-      {view.lines.map((line) => (
-        <li key={line.guardId} className="flex flex-wrap justify-between gap-2 py-2">
-          <span className="min-w-0 break-words">
-            {view.names[line.guardId] ?? 'Name not on file'} <span className="text-muted-foreground">({GROUP_WORDS[line.group]})</span>
-          </span>
-          <span>{line.total} hours</span>
-        </li>
-      ))}
-    </ul>
+    <div className="space-y-3">
+      {view.level === 'cover' && view.period?.status === 'checked' && view.period.at && (
+        <p className="text-xs text-muted-foreground">Checked <PhtDate instant={view.period.at} month="short" /></p>
+      )}
+      {phone ? <StorePhone view={view} onOpen={onOpen} /> : <StoreGrid view={view} storeName={name} onOpen={onOpen} />}
+      {view.level !== 'cover' && <ToSettle view={view} />}
+      {picked && (
+        <DayPanel
+          key={`${picked.guardId}:${picked.date}`}
+          view={view}
+          storeName={name}
+          {...picked}
+          phone={phone}
+          onClose={() => setPicked(null)}
+        />
+      )}
+    </div>
   )
 }
 
@@ -133,7 +148,7 @@ function StoreRowCard({ store, half, openId, onOpen }: StoreListProps & { store:
       {summary?.checkedAt && (
         <p className="text-xs text-muted-foreground">Checked <PhtDate instant={summary.checkedAt} month="short" /></p>
       )}
-      {open && <StoreLines key={`${half}:${store.id}`} id={store.id} half={half} />}
+      {open && <StoreDays key={`${half}:${store.id}`} id={store.id} half={half} name={store.name} />}
     </li>
   )
 }

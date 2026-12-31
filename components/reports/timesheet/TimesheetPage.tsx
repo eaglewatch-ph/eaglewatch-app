@@ -10,40 +10,32 @@ import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { PageHeading } from '@/components/ui/page-heading'
 import { Panel } from '@/components/ui/panel'
+import { SegmentedToggle } from '@/components/ui/segmented-toggle'
 import { StatusChip } from '@/components/ui/status-chip'
 import {
   filtersToParams, matchesAll, matchesBase, parseFilters, type Filters, type SaGroupRow, type WaitingItem,
 } from '@/lib/timesheet/filters'
-import { halfLabel, nextHalf, prevHalf } from '@/lib/timesheet/half-month'
+import { halfDates, halfLabel, nextHalf, prevHalf } from '@/lib/timesheet/half-month'
 import { TAP_ICON_MD, TAP_MD } from '@/lib/ui/tap-target'
 import MarksLegend from './MarksLegend'
+import OneDayView from './OneDayView'
 import SaGroup from './SaGroup'
 import StoreList from './StoreList'
 import TimesheetFilters from './TimesheetFilters'
+import { WAITING_WHAT, WAITING_WHO } from './ToSettle'
 
 export type TimesheetPageProps = {
   half: string
   currentHalf: string
   /** Set when the page opened on the half month just ended: the stores there that are not checked. */
   openedUnchecked: number | null
+  /** The date One day opens on when the address names none. */
+  defaultDay: string
   seesAll: boolean
   unknownSa: boolean
   groups: SaGroupRow[]
   saOptions: { id: string; name: string }[]
   waiting: WaitingItem[]
-}
-
-const WHAT: Record<NonNullable<WaitingItem['what']>, string> = {
-  over_order: 'Hours above the order',
-  repeat_fill: 'A guard filled in again with no sound-off',
-  two_stores: 'Waiting for an answer about two stores',
-  sent_up: 'Sent to the head SA',
-  own_line: "An SA's own hours",
-}
-const WHO: Record<WaitingItem['by'], string> = {
-  head_sa: 'The head SA or head office answers.',
-  office: 'Head office answers.',
-  other: 'Somebody else must check these hours.',
 }
 
 function WaitingList({ items }: { items: WaitingItem[] }) {
@@ -60,7 +52,7 @@ function WaitingList({ items }: { items: WaitingItem[] }) {
               {item.held && <StatusChip tone="warning">On hold</StatusChip>}
             </p>
             <p className="text-muted-foreground">
-              {item.what ? WHAT[item.what] : 'Waiting for an answer'}. {WHO[item.by]}
+              {!item.what ? 'Waiting for an answer' : item.what === 'own_line' ? "An SA's own hours" : WAITING_WHAT[item.what]}. {WAITING_WHO[item.by]}
             </p>
           </li>
         ))}
@@ -70,7 +62,7 @@ function WaitingList({ items }: { items: WaitingItem[] }) {
 }
 
 export default function TimesheetPage({
-  half, currentHalf, openedUnchecked, seesAll, unknownSa, groups, saOptions, waiting,
+  half, currentHalf, openedUnchecked, defaultDay, seesAll, unknownSa, groups, saOptions, waiting,
 }: TimesheetPageProps) {
   const router = useRouter()
   const pathname = usePathname()
@@ -91,6 +83,7 @@ export default function TimesheetPage({
   const stores = groups.flatMap((g) => g.stores)
   const matching = stores.filter((s) => matchesAll(s, filters))
   const list = { half, openId: filters.store, onOpen: (store: string | null) => show({ store }) }
+  const day = filters.day && halfDates(half).includes(filters.day) ? filters.day : defaultDay
   const year = half.slice(0, 4) === currentHalf.slice(0, 4) ? '' : `, ${half.slice(0, 4)}`
 
   return (
@@ -108,7 +101,15 @@ export default function TimesheetPage({
           </Button>
           <p role="status" className="text-sm text-muted-foreground">{pending ? 'Loading…' : ''}</p>
         </div>
-        <MarksLegend />
+        <div className="flex flex-wrap items-center gap-2">
+          <SegmentedToggle
+            label="View"
+            options={[{ value: 'store', label: 'By store' }, { value: 'day', label: 'One day' }]}
+            value={filters.view}
+            onChange={(view) => show({ view, day: null })}
+          />
+          <MarksLegend />
+        </div>
       </div>
 
       {openedUnchecked !== null && (
@@ -154,6 +155,8 @@ export default function TimesheetPage({
             ) : (
               <EmptyState kind="nothing-yet" message="No McDonald's store to show for this half month." />
             )
+          ) : filters.view === 'day' ? (
+            <OneDayView half={half} date={day} stores={matching} onDate={(next) => show({ day: next })} />
           ) : (
             <div className="space-y-4">
               {groups.map((group) => {

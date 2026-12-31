@@ -1,0 +1,117 @@
+// An opened store and an opened day: a gap must read as a gap, a store that did not load must not read as an empty one, and the sound-off
+// card must not let anybody change a sound-off from this page.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { storeState } from '@/lib/timesheet/store-state'
+import type { DutyIdof, Rec, StoreRead } from '@/lib/timesheet/types'
+import { toView } from '@/lib/timesheet/view'
+import StoreList from '../StoreList'
+
+const actions = vi.hoisted(() => ({ openStore: vi.fn(), openDay: vi.fn(), loadOneDay: vi.fn(), loadDtrCellSoundoffs: vi.fn() }))
+
+vi.mock('@/app/dashboard/reports/securityassistant/mcdonalds/daily-time-record/actions', () => ({
+  openStore: actions.openStore, openDay: actions.openDay, loadOneDay: actions.loadOneDay,
+}))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }), usePathname: () => '/' }))
+vi.mock('sonner', async () => (await import('@/__tests__/helpers/sonner-mock')).sonnerMock)
+vi.mock('@/lib/dtr-actions', () => ({ confirmDtrEntry: vi.fn(), unconfirmDtrEntry: vi.fn(), deleteDtrEntry: vi.fn() }))
+vi.mock('@/app/dashboard/reports/guard/soundoff/actions', () => ({
+  editGuardSoundoffWithReason: vi.fn(), createGuardSoundoffAsSA: vi.fn(), deleteGuardSoundoffSilent: vi.fn(),
+}))
+vi.mock('@/lib/dmc/soundoff-summary-action', () => ({ loadDtrCellSoundoffs: actions.loadDtrCellSoundoffs, loadDtrCellDarPost: vi.fn() }))
+
+const D = '2026-12-01'
+const WEEK = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
+const ORDER = {
+  post_type: 'permanent', request_type: 'increase', start_date: '2026-01-01', end_date: null, hours_per_day: 12,
+  ...Object.fromEntries(WEEK.flatMap((d) => [[`${d}_ds_count`, 1], [`${d}_ns_count`, 0]])),
+} as DutyIdof
+
+const record: Rec = {
+  guard_id: 'g1', work_date: D, status: 'present', hours_rendered: 12, hours_worked: 12, shift: 'DS',
+  time_in: `${D}T07:00:00+08:00`, time_out: `${D}T19:00:00+08:00`, source: 'soundoff', edited: false,
+}
+
+/** One guard on the list for Dec 1 and 2: 12 hours on the 1st, nothing on the 2nd. */
+function view() {
+  const read: StoreRead = {
+    detachment_id: 's1', level: 'sa', can_write: true, stamp: 'stamp-0001', names: { g1: 'Alpha Guard' }, own_guard_ids: [],
+    usual_shift: { g1: 'DS' }, offers: [], answers: {},
+    facts: {
+      detachment_id: 's1', half_start: D, half_end: '2026-12-15',
+      store: {
+        id: 's1', status: 'operational', start_date: null, ds_count: null, ns_count: null, duty_ds_start: null, duty_ds_end: null,
+        duty_ns_start: null, duty_ns_end: null, shift_cutoff_time: '07:00', client_id: 'c1', dar_owns_hours_from: null,
+      },
+      idofs: [ORDER], served: [D, '2026-12-02'], roster: [{ guard_id: 'g1', from_date: D, to_date: '2026-12-02', via: 'assigned' }],
+      records: [record], elsewhere: [], relief: [], days: [], empty_posts: [], requests: [], period: null, silent: [],
+    },
+  }
+  return toView(read, storeState(read, '2026-12-20T00:00:00+08:00'))
+}
+
+const store = {
+  id: 's1', name: 'Sample Store North', area: 'NCR', storeGroup: null, storeGroupName: null, type: 'company' as const, compare: false,
+  also: [], coverDates: null, summary: null,
+}
+const open = () => render(<StoreList stores={[store]} half={D} openId="s1" onOpen={vi.fn()} />)
+
+beforeEach(() => vi.clearAllMocks())
+afterEach(cleanup)
+
+describe('an opened store', () => {
+  it('shows ? for a day with nothing on record, and leaves it out of the total', async () => {
+    actions.openStore.mockResolvedValue({ ok: true, data: view() })
+    open()
+    const row = await screen.findByRole('row', { name: /Alpha Guard/ })
+    expect(within(row).getByRole('button', { name: /Dec 2: Nothing on record/ })).toHaveTextContent(/^\?$/)
+    expect(within(row).getByRole('button', { name: /Dec 1: 12 hours/ })).toHaveTextContent('12')
+    expect(within(row).getAllByRole('gridcell').at(-1)).toHaveTextContent(/^12$/)
+  })
+
+  it('shows Retry and no ? when the store did not load', async () => {
+    actions.openStore.mockResolvedValue({ error: 'The store did not load. Try again.' })
+    open()
+    expect(await screen.findByRole('alert')).toHaveTextContent('The store did not load. Try again.')
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(screen.queryByText('?')).not.toBeInTheDocument()
+    expect(screen.queryByRole('grid')).not.toBeInTheDocument()
+  })
+})
+
+describe('an opened day', () => {
+  it('has no Edit, Delete or Create button on the sound-off, also for the user who submitted it', async () => {
+    actions.openStore.mockResolvedValue({ ok: true, data: view() })
+    actions.openDay.mockResolvedValue({
+      ok: true,
+      data: {
+        soundoffIds: { start: 'so-start', end: null, dayOff: null },
+        detail: { record: null, orders: [], relief: null, set: null, elsewhere: [] },
+        history: [],
+      },
+    })
+    actions.loadDtrCellSoundoffs.mockResolvedValue({
+      ok: true,
+      data: {
+        summaries: {
+          'so-start': {
+            id: 'so-start', type: 'start', shift: 'DS', hoursRendered: null, photoUrl: null, photoSource: null, latitude: null,
+            longitude: null, submittedAt: `${D}T07:00:00+08:00`, updatedAt: null, submittedById: 'viewer-user',
+            submittedByName: 'Viewer Person', lastEditedById: null, lastEditedByName: null, editReasonCode: null,
+            editReasonDetail: null, prior: null, extensionDetail: null, undertimeDetail: null,
+          },
+        },
+      },
+    })
+    open()
+    fireEvent.click(await screen.findByRole('button', { name: /Dec 1: 12 hours/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /photo and place/ }))
+
+    await screen.findByText('Viewer Person')
+    const forbidden = () => screen.queryByRole('button', { name: /edit|delete|create/i })
+    expect(forbidden()).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /End of Duty/ }))
+    expect(screen.getByText(/not yet submitted/)).toBeInTheDocument()
+    expect(forbidden()).not.toBeInTheDocument()
+  })
+})

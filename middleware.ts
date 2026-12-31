@@ -10,6 +10,10 @@ import { GUIDE_OFFLINE_ROUTE } from '@/lib/guard-guide/paths'
 import { sanitizeNextPath } from '@/lib/safe-redirect'
 import { isMovedCheck, MOVED_PATH } from '@/lib/moved-address'
 import { SIGNED_OUT_BODY } from '@/lib/auth/signed-out'
+import {
+  ACCESSIBILITY_DUE_BODY, ACCOUNT_UNREAD_BODY, LOGIN_NOT_ACTIVE_BODY, TRAINING_LOCK_BODY, type AccountGateBody,
+} from '@/lib/auth/account-gate'
+import { readBackupCookie } from '@/lib/impersonation/cookies'
 import { isStaging, stagingConfigProblem } from '@/lib/staging/flag'
 import { stagingAccessDecision } from '@/lib/staging/allowlist'
 import { stagingMaintenanceOn } from '@/lib/staging/maintenance'
@@ -230,14 +234,17 @@ export async function middleware(request: NextRequest) {
   // requires an employee link) would bounce them back to /pending and create
   // a redirect loop. Skip the accessibility gate for admins entirely.
   let profile: Pick<Profile, 'status' | 'roles' | 'profile_form_submitted_at' | 'last_accessibility_at'> | null = null
+  let profileUnread = false
   let isAdmin = profileVerdict?.isAdmin ?? false
   if (!profileVerdict) {
-    const { data } = await supabase
+    const { data, error, status } = await supabase
       .from('profiles')
       .select('status, roles, profile_form_submitted_at, last_accessibility_at')
       .eq('id', user.id)
       .single<Pick<Profile, 'status' | 'roles' | 'profile_form_submitted_at' | 'last_accessibility_at'>>()
     profile = data
+    // PGRST116 is "no profile row"; any other error, or no answer at all, says nothing about the account.
+    profileUnread = status === 0 || (!!error && error.code !== 'PGRST116')
     isAdmin = isAdminRole(profile?.roles)
   }
   let mintedProfileCookie: string | null = null
@@ -284,8 +291,18 @@ export async function middleware(request: NextRequest) {
     // user who passed both of these, and a user who fails either is never
     // cached, so becoming active / filing the form / filing the report all take
     // effect on the very next request.
+    // A server-action POST must not be redirected by the gates below: it gets a text answer (lib/auth/account-gate.ts).
+    // Except while an admin views as someone else: "Stop & return to Super Admin" is itself an action, and the pages the
+    // redirects land on carry it, so a refusal would trap the admin in the other account.
+    const answersAction = isServerActionPost(request) && readBackupCookie(request.cookies.getAll()) === null
+
     if (!profileVerdict) {
       if (!profile || profile.status !== 'active') {
+        if (answersAction) {
+          return profileUnread
+            ? accountGateResponse(supabaseResponse, 503, ACCOUNT_UNREAD_BODY)
+            : accountGateResponse(supabaseResponse, 403, LOGIN_NOT_ACTIVE_BODY)
+        }
         if (needsProfileSetup(profile)) {
           return authRedirect(request, '/profile-setup', supabaseResponse)
         }
@@ -293,6 +310,7 @@ export async function middleware(request: NextRequest) {
       }
 
       if (!isAdmin && needsAccessibilityReport(profile)) {
+        if (answersAction) return accountGateResponse(supabaseResponse, 403, ACCESSIBILITY_DUE_BODY)
         // The gate fires on ANY /dashboard URL, so a bare redirect throws the
         // guard's actual destination away — every deep link (a nudge email's
         // My Documents link, a shared DAR date) landed them on the dashboard
@@ -339,6 +357,7 @@ export async function middleware(request: NextRequest) {
         // and offers it back as a link once the lock lifts (see
         // TrainingReturnLink) rather than force-redirecting later.
         if (decision.locked || retro.locked) {
+          if (answersAction) return accountGateResponse(supabaseResponse, 403, TRAINING_LOCK_BODY)
           const target = new URL('/dashboard/training', request.url)
           const cameFrom = sanitizeNextPath(pathname + request.nextUrl.search)
           if (cameFrom && cameFrom !== '/dashboard') target.searchParams.set('next', cameFrom)
@@ -356,7 +375,8 @@ export async function middleware(request: NextRequest) {
       // Soft-land an applying guard on the dashboard root. No ?next= here:
       // this only fires on /dashboard itself, so there is no destination to
       // preserve — the dashboard root is where they'd have landed anyway.
-      if (verdict.applies && pathname === '/dashboard') {
+      // An action POST is not landed anywhere: it goes through like any other request.
+      if (verdict.applies && pathname === '/dashboard' && !answersAction) {
         const redirectRes = authRedirect(request, '/dashboard/training', supabaseResponse)
         setGateCookie(redirectRes, mintedCookie)
         setProfileCookie(redirectRes, mintedProfileCookie)
@@ -602,6 +622,16 @@ function isServerActionPost(request: NextRequest): boolean {
  */
 function signedOutActionResponse(from: NextResponse): NextResponse {
   const res = new NextResponse(SIGNED_OUT_BODY, { status: 401, headers: { 'content-type': 'text/plain' } })
+  carryAuthCookies(from, res)
+  return res
+}
+
+/**
+ * The answer to a server-action POST an account gate turns away. Same shape and cookie rule as signedOutActionResponse:
+ * the client reducer throws the body before any navigation.
+ */
+function accountGateResponse(from: NextResponse, status: 403 | 503, body: AccountGateBody): NextResponse {
+  const res = new NextResponse(body, { status, headers: { 'content-type': 'text/plain' } })
   carryAuthCookies(from, res)
   return res
 }

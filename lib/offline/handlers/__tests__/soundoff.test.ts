@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { alreadyFiledNote, makeSoundoffHandler } from '../soundoff'
 import type { QueueItem } from '../../queue'
+import { ACCOUNT_UNREAD_BODY } from '@/lib/auth/account-gate'
 import { ONE_DAY_OFF_MESSAGE } from '@/lib/soundoff/day-off-rule'
 import { settledEndMessage, settledPeriodMessage } from '@/lib/sa-payroll/soundoff-guard-errors'
 
@@ -27,6 +28,20 @@ describe('makeSoundoffHandler', () => {
     for (const thrown of [Object.assign(new Error('x'), { digest: 'EW_SIGNED_OUT' }), new Error('You are signed out. Sign in again, then try again.')]) {
       const h = makeSoundoffHandler(vi.fn(async () => { throw thrown }))
       expect(await h(item(), {})).toEqual({ ok: false, transient: true, error: 'Signed out — will retry after you sign in.' })
+    }
+  })
+
+  // #716: a send refused because of the account stays queued, on the first dispatch and on a confirm re-submit.
+  it('an account-gate answer keeps the item queued with its reason, on the confirm re-submit too', async () => {
+    const queued = { ok: false, transient: true, error: 'Could not check your account just now.', retryAfterMs: 60_000 }
+    const first = makeSoundoffHandler(vi.fn(async () => { throw new Error(ACCOUNT_UNREAD_BODY) }))
+    expect(await first(item(), {})).toEqual(queued)
+    for (const prompt of [{ quick_restart: {} }, { micro_shift: {} }]) {
+      const submit = vi.fn()
+        .mockResolvedValueOnce(prompt)
+        .mockRejectedValueOnce(new Error(ACCOUNT_UNREAD_BODY))
+      expect(await makeSoundoffHandler(submit)(item(), {})).toEqual(queued)
+      expect(submit).toHaveBeenCalledTimes(2)
     }
   })
 

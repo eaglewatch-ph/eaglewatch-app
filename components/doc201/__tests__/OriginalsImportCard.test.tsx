@@ -55,6 +55,7 @@ describe('OriginalsImportCard', () => {
     // The To check update still says what this file's FIRST preview saw: a sync made since then is newer than the file.
     await waitFor(() => expect(h.finish).toHaveBeenCalledTimes(2))
     expect(h.finish.mock.calls.map((c) => c[0].seenSync)).toEqual([3, 3])
+    expect(h.record.mock.calls.map((c) => c[0].seenSync)).toEqual([3, 3, 3])
     expect(sent(2)).toEqual(toMark.slice(202).map((i) => i.employeeId))
     expect(screen.getByText('Already marked or changed since the preview: 2')).toBeTruthy()
   })
@@ -105,7 +106,8 @@ describe('OriginalsImportCard', () => {
   const withDates = () => h.preview.mockResolvedValueOnce({
     ok: true, data: { ...plan([]), dates: { toChange: [change(0), change(1)], held: [] }, afterDates: plan(toMark.slice(0, 2)) },
   })
-  const changed = async ({ items }: { items: unknown[] }) => ({ ok: true, data: { outcomes: items.map(() => 'changed') } })
+  /** Every date is saved, each at a new version: `g0` becomes `g0-new`. */
+  const changed = async ({ items }: { items: { generation: string }[] }) => ({ ok: true, data: { outcomes: items.map(() => 'changed'), generations: items.map((i) => `${i.generation}-new`) } })
   async function changeAndMark() {
     pickFile()
     fireEvent.click(await screen.findByRole('button', { name: 'Change 2 dates and mark 2 originals received' }))
@@ -115,14 +117,15 @@ describe('OriginalsImportCard', () => {
   // Failure caught: an original is marked against a date that was never saved, or the retry never gets to the originals.
   it('a stopped date save sends no originals, and "Try the rest again" then sends both', async () => {
     withDates()
-    h.dates.mockResolvedValueOnce({ ok: true, data: { outcomes: ['changed', 'failed'] } }).mockImplementation(changed)
+    h.dates.mockResolvedValueOnce({ ok: true, data: { outcomes: ['changed', 'failed'], generations: ['g0-new', null] } }).mockImplementation(changed)
     h.record.mockImplementation(marked)
     await changeAndMark()
     const retry = await screen.findByRole('button', { name: 'Try the rest again' })
     expect(screen.getByText('Originals were not marked yet because some dates are not confirmed.')).toBeTruthy()
     expect(h.record).not.toHaveBeenCalled()
-    h.preview.mockResolvedValue({ ok: true, data: plan(toMark.slice(0, 2)) })
+    h.preview.mockResolvedValue({ ok: true, data: plan(toMark.slice(0, 2).map((i) => ({ ...i, generation: `${i.generation}-new` }))) })
     fireEvent.click(retry)
+    // e0's version was made before the stop and is still the one it is sent at.
     await screen.findByText('Marked received: 2')
     expect(h.dates.mock.calls[1][0].items.map((i: { employeeId: string }) => i.employeeId)).toEqual(['e1'])
     expect(screen.getByText('Dates changed: 2')).toBeTruthy()
@@ -133,39 +136,72 @@ describe('OriginalsImportCard', () => {
     withDates()
     h.dates.mockImplementation(changed)
     h.record.mockImplementation(marked)
-    h.preview.mockResolvedValue({ ok: true, data: plan([{ ...toMark[0], generation: 'g-new' }, toMark[5]]) })
+    h.preview.mockResolvedValue({ ok: true, data: plan([{ ...toMark[0], generation: 'g0-new' }, toMark[5]]) })
     await changeAndMark()
     await screen.findByText('Checked 2 of 2')
     expect(h.record).toHaveBeenCalledTimes(1)
-    expect(h.record.mock.calls[0][0].items).toMatchObject([{ employeeId: 'e0', generation: 'g-new' }])
+    expect(h.record.mock.calls[0][0].items).toMatchObject([{ employeeId: 'e0', generation: 'g0-new' }])
     expect(screen.getByText('Already marked or changed since the preview: 1')).toBeTruthy()
   })
 
-  // Failure caught: someone else moves a record between the confirm and the read after the dates, and a date or a record version
-  // nobody confirmed is marked received.
-  it('does not send a paper the read after the dates offers with another expiry, or at another version it did not change', async () => {
+  // Failure caught: someone else moves a record between the confirm and the read after the dates (a replacement with the same
+  // expiry too), and a date or a record version nobody confirmed is marked received.
+  it('does not send a paper the read after the dates offers with another expiry, or at a version that is not this upload\'s', async () => {
     h.preview.mockResolvedValueOnce({
-      ok: true, data: { ...plan([]), dates: { toChange: [change(0), change(1)], held: [] }, afterDates: plan(toMark.slice(0, 3)) },
+      ok: true, data: { ...plan([]), dates: { toChange: [change(0), change(1), change(3)], held: [] }, afterDates: plan(toMark.slice(0, 4)) },
     })
     h.dates.mockImplementation(changed)
     h.record.mockImplementation(marked)
     h.preview.mockResolvedValue({
       ok: true,
-      data: plan([{ ...toMark[0], generation: 'g-new', expiry: '2027-02-15' }, { ...toMark[1], generation: 'g-new' }, { ...toMark[2], generation: 'g-moved' }]),
+      data: plan([
+        { ...toMark[0], generation: 'g0-new', expiry: '2027-02-15' }, { ...toMark[1], generation: 'g1-new' },
+        { ...toMark[2], generation: 'g-moved' }, { ...toMark[3], generation: 'g-replaced' },
+      ]),
     })
     pickFile()
-    fireEvent.click(await screen.findByRole('button', { name: 'Change 2 dates and mark 3 originals received' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Change 3 dates and mark 4 originals received' }))
     fireEvent.click(await dialogBtn('Change and mark'))
-    await screen.findByText('Checked 3 of 3')
+    await screen.findByText('Checked 4 of 4')
     expect(h.record.mock.calls[0][0].items.map((i: { employeeId: string }) => i.employeeId)).toEqual(['e1'])
-    expect(screen.getByText('Already marked or changed since the preview: 2')).toBeTruthy()
+    expect(screen.getByText('Already marked or changed since the preview: 3')).toBeTruthy()
+  })
+
+  // Failure caught: the date answered 'already' (someone else's replacement holds it, or an answer was lost), and the upload marks
+  // received whatever version is there now.
+  it('does not send the original of a paper whose date this upload did not save itself', async () => {
+    withDates()
+    h.dates.mockResolvedValue({ ok: true, data: { outcomes: ['changed', 'already'], generations: ['g0-new', null] } })
+    h.record.mockImplementation(marked)
+    h.preview.mockResolvedValue({ ok: true, data: plan([{ ...toMark[0], generation: 'g0-new' }, { ...toMark[1], generation: 'g-replaced' }]) })
+    await changeAndMark()
+    await screen.findByText('Checked 2 of 2')
+    expect(h.record.mock.calls[0][0].items.map((i: { employeeId: string }) => i.employeeId)).toEqual(['e0'])
+    expect(screen.getByText('Already marked or changed since the preview: 1')).toBeTruthy()
+    expect(screen.getByText(/the next upload of the sheet offers it again/)).toBeTruthy()
+  })
+
+  // Failure caught: an upload without dates, overtaken by a newer one, goes on marking originals the newer sheet may have
+  // withdrawn, or offers a retry that can only be refused again.
+  it('stops at an originals chunk a newer upload overtook: no later chunk, no retry', async () => {
+    h.record.mockImplementation(async ({ items }: { items: unknown[] }) => ({ ok: true, data: { outcomes: items.map((_, n) => (n ? 'superseded' : 'marked')) } }))
+    h.finish.mockResolvedValue({ error: 'A newer upload already updated the To check list.', repainted: true, superseded: true })
+    pickFile()
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark 250 originals received' }))
+    fireEvent.click(await dialogBtn('Mark received'))
+    expect(await screen.findByText(/A newer upload was saved after this preview/)).toBeTruthy()
+    await screen.findByText(/A newer upload already updated/)
+    expect(h.record).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('button', { name: 'Try the rest again' })).toBeNull()
+    expect(screen.getByText('Marked received: 1')).toBeTruthy()
+    expect(screen.getByText('Not confirmed yet: 249')).toBeTruthy()
   })
 
   // Failure caught: an upload left open while a newer one was saved sends originals against dates it may not change, or offers
   // a retry that can only be refused again.
   it('stops when a newer upload was saved after the preview: no originals, no retry', async () => {
     withDates()
-    h.dates.mockResolvedValue({ ok: true, data: { outcomes: ['changed', 'superseded'] } })
+    h.dates.mockResolvedValue({ ok: true, data: { outcomes: ['changed', 'superseded'], generations: ['g0-new', null] } })
     h.finish.mockResolvedValue({ error: 'A newer upload already updated the To check list.', repainted: true, superseded: true })
     await changeAndMark()
     expect(await screen.findByText(/A newer upload was saved after this preview/)).toBeTruthy()

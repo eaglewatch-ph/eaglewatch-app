@@ -53,7 +53,7 @@ describe('who may use them', () => {
     deny()
     const f = fake()
     expect(await previewOriginals({ rows: [row] })).toEqual({ error: 'Read-only' })
-    expect(await recordOriginalsChunk({ importId: IMPORT, items: [item(1)] })).toEqual({ error: 'Read-only' })
+    expect(await recordOriginalsChunk({ importId: IMPORT, items: [item(1)], seenSync: 0 })).toEqual({ error: 'Read-only' })
     expect(await finishOriginalsImport({ importId: IMPORT, rows: [row], seenSync: 0 })).toEqual({ error: 'Read-only' })
     expect(await loadReceivePapers({ employeeId: emp(1) })).toEqual({ error: 'Read-only' })
     expect(await recordHardCopies({ employeeId: emp(1), receivedOn: '2026-12-29', items: [paper('nbi_clearance')] })).toEqual({ error: 'Read-only' })
@@ -107,13 +107,16 @@ describe('previewOriginals', () => {
 })
 
 describe('recordSheetDatesChunk', () => {
-  // Failure caught: a bulk load sends a flood of reminders, or a held date reads as unconfirmed and blocks the originals for good.
-  it('stamps the reminder tiers already crossed and tells each answer apart', async () => {
+  // Failure caught: a bulk load sends a flood of reminders, a held date reads as unconfirmed and blocks the originals for good, or
+  // the version a save made is lost and its original can never be marked.
+  it('stamps the reminder tiers already crossed, tells each answer apart and passes on the version a save made', async () => {
     const answers = ['ok', 'already', 'stale', 'app_right']
     const f = fake((table) => ({ data: table === 'document_types' ? [{ key: 'nbi_clearance', reminder_days: [60, 30, 7] }] : [] }),
-      (_fn, _args, i) => (i < 4 ? { data: { status: answers[i] } } : { data: null, error: { message: 'x' } }))
+      (_fn, _args, i) => (i < 4 ? { data: { status: answers[i], ...(i === 0 ? { generation: GEN } : {}) } } : { data: null, error: { message: 'x' } }))
     const items = [1, 2, 3, 4, 5].map((n) => ({ employeeId: emp(n), docKey: 'nbi_clearance' as const, generation: null, appExpiry: null, sheetExpiry: '2027-01-20' }))
-    expect(await recordSheetDatesChunk({ importId: IMPORT, items, seenSync: 3 })).toEqual({ ok: true, data: { outcomes: ['changed', 'already', 'stale', 'held', 'failed'] } })
+    expect(await recordSheetDatesChunk({ importId: IMPORT, items, seenSync: 3 })).toEqual({
+      ok: true, data: { outcomes: ['changed', 'already', 'stale', 'held', 'failed'], generations: [GEN, null, null, null, null] },
+    })
     expect(f.rpcCalls[0]).toMatchObject({ fn: 'doc201_sheet_date_apply', args: { p_reminded_thresholds: [60, 30], p_expected_generation: null, p_actor: 'u1' } })
   })
 
@@ -122,7 +125,7 @@ describe('recordSheetDatesChunk', () => {
   it('sends which upload this is and what it saw, and tells an overtaken answer apart', async () => {
     const f = fake((table) => ({ data: table === 'document_types' ? [] : [] }), () => ({ data: { status: 'superseded' } }))
     const items = [{ employeeId: emp(1), docKey: 'nbi_clearance' as const, generation: null, appExpiry: null, sheetExpiry: '2027-01-20' }]
-    expect(await recordSheetDatesChunk({ importId: IMPORT, items, seenSync: 3 })).toEqual({ ok: true, data: { outcomes: ['superseded'] } })
+    expect(await recordSheetDatesChunk({ importId: IMPORT, items, seenSync: 3 })).toEqual({ ok: true, data: { outcomes: ['superseded'], generations: [null] } })
     expect(f.rpcCalls[0]).toMatchObject({ args: { p_import_id: IMPORT, p_seen_sync: 3 } })
     expect(h.audit.mock.calls[0][0]).toMatchObject({ metadata: { superseded: 1, failed: 0 } })
     expect(await recordSheetDatesChunk({ importId: IMPORT, items, seenSync: -1 })).toHaveProperty('error')
@@ -139,23 +142,31 @@ describe('recordOriginalsChunk', () => {
       if (args.p_employee_id === emp(5)) return { data: null, error: { message: 'x' } }
       return { data: { status: 'ok', receipt_id: 7 } }
     })
-    const res = await recordOriginalsChunk({ importId: IMPORT, items: [1, 2, 3, 4, 5, 6].map((n) => item(n)) })
+    const res = await recordOriginalsChunk({ importId: IMPORT, items: [1, 2, 3, 4, 5, 6].map((n) => item(n)), seenSync: 3 })
     expect(res).toEqual({ ok: true, data: { outcomes: ['marked', 'failed', 'already_or_changed', 'refused', 'failed', 'marked'] } })
     expect(f.rpcCalls[0]).toEqual({
-      fn: 'doc201_record_hard_copy',
+      fn: 'doc201_sheet_original_receive',
       args: {
-        p_employee_id: emp(1), p_doc_key: 'nbi_clearance', p_action: 'received', p_received_on: '2026-03-10',
-        p_note: "From HR's 201 tracker sheet", p_expected_generation: GEN, p_expected_receipt_id: null, p_clears_id: null,
-        p_actor: 'u1', p_today: '2026-12-29', p_for_submission_id: null,
+        p_employee_id: emp(1), p_doc_key: 'nbi_clearance', p_received_on: '2026-03-10', p_note: "From HR's 201 tracker sheet",
+        p_expected_generation: GEN, p_today: '2026-12-29', p_actor: 'u1', p_import_id: IMPORT, p_seen_sync: 3,
       },
     })
     expect(h.audit).toHaveBeenCalledTimes(1)
-    expect(h.audit.mock.calls[0][0].metadata).toEqual({ import_id: IMPORT, items: 6, marked: 2, already_or_changed: 1, refused: 1, failed: 2 })
+    expect(h.audit.mock.calls[0][0].metadata).toEqual({ import_id: IMPORT, items: 6, marked: 2, already_or_changed: 1, refused: 1, superseded: 0, failed: 2 })
+  })
+
+  // Failure caught: an overtaken upload's refusal reads as a paper the writer refused, or what it saw is not checked.
+  it('tells an overtaken answer apart, and refuses a sync number that is not one', async () => {
+    const f = fake(undefined, () => ({ data: { status: 'superseded' } }))
+    expect(await recordOriginalsChunk({ importId: IMPORT, items: [item(1)], seenSync: null })).toEqual({ ok: true, data: { outcomes: ['superseded'] } })
+    expect(h.audit.mock.calls[0][0]).toMatchObject({ metadata: { superseded: 1, refused: 0, marked: 0 } })
+    expect(await recordOriginalsChunk({ importId: IMPORT, items: [item(1)], seenSync: -1 })).toHaveProperty('error')
+    expect(f.rpcCalls).toHaveLength(1)
   })
 
   it('a document that expired since the preview is refused without reaching the writer', async () => {
     const f = fake()
-    const res = await recordOriginalsChunk({ importId: IMPORT, items: [item(1, { expiry: '2026-12-28' }), item(2, { expiry: '2026-12-29' })] })
+    const res = await recordOriginalsChunk({ importId: IMPORT, items: [item(1, { expiry: '2026-12-28' }), item(2, { expiry: '2026-12-29' })], seenSync: 0 })
     expect(res).toEqual({ ok: true, data: { outcomes: ['refused', 'marked'] } })
     expect(f.rpcCalls.map((c) => c.args.p_employee_id)).toEqual([emp(2)])
   })
@@ -166,7 +177,7 @@ describe('recordOriginalsChunk', () => {
     ['a received date in the future', [item(1), item(2, { receivedOn: '2026-12-30' })]],
   ])('%s is refused before anything is written', async (_n, items) => {
     const f = fake()
-    expect(await recordOriginalsChunk({ importId: IMPORT, items })).toHaveProperty('error')
+    expect(await recordOriginalsChunk({ importId: IMPORT, items, seenSync: 0 })).toHaveProperty('error')
     expect(f.rpcCalls).toEqual([])
   })
 })

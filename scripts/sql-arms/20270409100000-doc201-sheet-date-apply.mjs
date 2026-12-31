@@ -2,12 +2,14 @@
 // replay-ok: Disposable SQL test fixture with synthetic rows, not a migration generator.
 //
 // One upload of HR's tracker sheet loads its new expiry dates (migration 20270409100000_doc201_sheet_date_apply.sql, #595):
-// what doc201_sheet_date_apply writes, what it refuses, who may call it and, in two sessions, what waits for it.
+// what doc201_sheet_date_apply writes, what it refuses, who may call it and, in two sessions, what waits for it; and the same for
+// doc201_sheet_original_receive, the upload's receipt of an original.
 //
 // THE REAL CODE, as 20270326100000-doc201-sheet-checks.mjs takes it. The payload is the whole migration. The record write goes
 // through the REAL wrapper (20270108100300) and the REAL writer (20270227100200) under the REAL version trigger function
 // (20261109150000), and doc201_doc_keys() is the real one (20270228090000), all sliced from their files, as are the To check
-// and sync tables (20270326100000), the receipt ledger table (20261109150000) and its lock and latest-row functions (20261109150100). The
+// and sync tables (20270326100000), the receipt ledger table (20261109150000) and the receipt writer with its lock, latest-row,
+// current-version and stub functions (20261109150100). The
 // fixture holds the other tables with the columns those paths touch, a resignation_letter_type_id() that finds no letter and a
 // stub of doc201_tracker_dates (20270322100100).
 import fs from 'node:fs'
@@ -31,6 +33,9 @@ const STAMP = slice(COPY_TABLES, 'CREATE OR REPLACE FUNCTION public.edr_stamp_ge
 const LEDGER = slice(COPY_TABLES, 'CREATE TABLE public.doc201_hard_copy_receipts (', '\n);')
 const HC_LOCK = slice(WRITERS, 'CREATE OR REPLACE FUNCTION public.doc201_hard_copy_lock(')
 const HC_LATEST = slice(WRITERS, 'CREATE OR REPLACE FUNCTION public.doc201_hard_copy_latest(')
+const STUB = slice(WRITERS, 'CREATE OR REPLACE FUNCTION public.doc201_is_pending_stub(')
+const HC_CURRENT = slice(WRITERS, 'CREATE OR REPLACE FUNCTION public.doc201_hard_copy_current(')
+const HC_WRITER = slice(WRITERS, 'CREATE OR REPLACE FUNCTION public.doc201_record_hard_copy(')
 
 const E = (n) => `e5950000-0000-4000-8000-00000000000${n}`
 const GEN = '95000000-0000-4000-8000-000000000001'
@@ -59,6 +64,8 @@ CREATE TABLE public.doc201_renewal_submissions (id uuid PRIMARY KEY DEFAULT gen_
 CREATE TABLE public.doc201_tracker_dates (employee_id uuid NOT NULL REFERENCES public.employees(id) ON DELETE CASCADE,
   document_type_id uuid NOT NULL REFERENCES public.document_types(id), expiry date NOT NULL, replaced_expiry date, batch_id uuid,
   marked_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (employee_id, document_type_id));
+CREATE TABLE public.profiles (id uuid PRIMARY KEY);
+INSERT INTO public.profiles (id) VALUES ('${ACTOR}');
 CREATE FUNCTION public.resignation_letter_type_id() RETURNS uuid LANGUAGE sql STABLE AS $f$ SELECT NULL::uuid $f$;
 ${STAMP}
 CREATE TRIGGER trg_edr_generation BEFORE INSERT OR UPDATE OF expiry_date, document_type_id, issue_date, file_path, generation, file_generation
@@ -71,6 +78,9 @@ ${SYNCS}
 ${LEDGER}
 ${HC_LOCK}
 ${HC_LATEST}
+${STUB}
+${HC_CURRENT}
+${HC_WRITER}
 `
 
 // guard 1 has an NBI clearance (issued 2026-01-10, expires 2027-01-10, a scan); guard 2 has none
@@ -84,6 +94,8 @@ VALUES ('${E(1)}', '${NBI}', 'SYN-1', '2026-01-10', '2027-01-10', 'synthetic rem
 const sqlValue = (v) => (v === null ? 'NULL' : `'${v}'`)
 const apply = ({ guard = 1, key = 'nbi_clearance', generation = GEN, expiry = '2027-01-10', sheet = '2027-03-01', tiers = '{}', seen = 0 } = {}) =>
   `public.doc201_sheet_date_apply('${E(guard)}', '${key}', ${sqlValue(generation)}, ${sqlValue(expiry)}, '${sheet}', '${tiers}', '${ACTOR}', '${IMPORT}', ${sqlValue(seen)})`
+const receive = ({ generation = GEN, seen = 0 } = {}) =>
+  `public.doc201_sheet_original_receive('${E(1)}', 'nbi_clearance', '2026-03-02', 'synthetic note', '${generation}', '2026-12-29', '${ACTOR}', '${IMPORT}', ${sqlValue(seen)})`
 const synced = (importId) => `INSERT INTO public.doc201_sheet_check_syncs (import_id, actor) VALUES ('${importId}', '${ACTOR}');`
 const noRecord = { guard: 2, generation: null, expiry: null }
 const assert = (cond, msg) => `DO $t$ BEGIN IF (${cond}) IS NOT TRUE THEN RAISE EXCEPTION '${msg.replaceAll("'", "''")}'; END IF; END $t$;`
@@ -138,16 +150,17 @@ END $g$;
 ${sql}`
 const applyThenHold = `BEGIN; ${status(apply(), 'ok', 'apply must succeed')} SELECT pg_advisory_xact_lock(${HOLDING}); ${waitForS2} COMMIT;`
 
-const refused = (role) => `
+const refused = (role, call = apply()) => `
 SET ROLE ${role};
 DO $t$
 BEGIN
-  PERFORM ${apply()};
+  PERFORM ${call};
   RAISE EXCEPTION '${role} was not refused';
 EXCEPTION WHEN insufficient_privilege THEN NULL;
 END $t$;
 RESET ROLE;
-${nothingWritten}`
+${nothingWritten}
+${assert(`${receipts} = 0`, 'no receipt')}`
 
 export default {
   fixture,
@@ -177,6 +190,16 @@ export default {
         ${assert(`(SELECT count(*) FROM public.doc201_tracker_dates WHERE employee_id = '${E(2)}' AND expiry = '2026-06-01' AND replaced_expiry IS NULL) = 1`, 'the date is marked')}`,
       expect: 'pass' },
 
+    // Failure caught: the upload cannot tell the version it made from a later replacement, and marks a paper nobody saw.
+    { name: 'ok answers the version the write made, for an update and for a new record',
+      setup,
+      check: `
+        CREATE TABLE public.answer AS SELECT 1 AS guard, ${apply()} AS a;
+        INSERT INTO public.answer SELECT 2, ${apply(noRecord)};
+        ${assert(`(SELECT a ->> 'generation' FROM public.answer WHERE guard = 1) = ${record('generation')}::text AND ${record('generation')} <> '${GEN}'`, 'the new version of the updated record')}
+        ${assert(`(SELECT a ->> 'generation' FROM public.answer WHERE guard = 2) = ${record('generation', 2)}::text`, 'the version of the new record')}`,
+      expect: 'pass' },
+
     // Failure caught: changing the date silently un-receives an original HR holds.
     { name: 'a received original stays received after its date changes',
       setup: setup + received,
@@ -197,7 +220,7 @@ export default {
       check: `
         ${status(apply(), 'ok', 'apply must succeed')}
         CREATE TABLE public.before AS SELECT * FROM public.employee_document_records;
-        ${status(apply(), 'already', 'the same call again, with the old version')}
+        ${assert(`(${apply()}) = '{"status":"already"}'::jsonb`, 'the same call again, with the old version: already, and no version to mark')}
         ${assert(`NOT EXISTS (SELECT * FROM public.employee_document_records EXCEPT SELECT * FROM public.before) AND ${events} = 1 AND ${receipts} = 2 AND ${marks} = 1`, 'a repeat writes nothing')}`,
       expect: 'pass' },
 
@@ -226,6 +249,52 @@ export default {
       setup: setup + synced(OTHER) + synced(IMPORT),
       check: `
         ${status(apply({ seen: 1 }), 'ok', 'apply must succeed')}`,
+      expect: 'pass' },
+
+    // Failure caught: an upload marks an original received although a newer upload was saved, one that may have withdrawn it.
+    { name: 'receipt: another upload synced since the preview: superseded, no row written',
+      setup: setup + synced(OTHER),
+      check: `
+        ${status(receive(), 'superseded', 'synced after a preview that saw none')}
+        ${status(receive({ seen: null }), 'superseded', 'a preview that could not read the syncs')}
+        ${assert(`${receipts} = 0`, 'no receipt')}`,
+      expect: 'pass' },
+    { name: 'receipt: written after a sync seen at the preview and this upload\'s own sync',
+      setup: setup + synced(OTHER) + synced(IMPORT),
+      check: `
+        ${status(receive({ seen: 1 }), 'ok', 'the receipt must be written')}
+        ${assert(`(SELECT (l.action, l.received_on, l.note, l.recorded_by, l.for_generation) = ('received', '2026-03-02'::date, 'synthetic note', '${ACTOR}'::uuid, '${GEN}'::uuid)
+             FROM public.doc201_hard_copy_latest('${E(1)}', 'nbi_clearance') l) AND ${receipts} = 1`, 'one received row for this version')}
+        ${status(receive({ seen: 1 }), 'stale', 'a repeat finds the receipt and writes nothing')}
+        ${assert(`${receipts} = 1`, 'still one row')}`,
+      expect: 'pass' },
+
+    // Failure caught: an old call replayed with a made-up, huge sync number gets past a newer upload.
+    { name: 'a sync number above the latest sync is refused by both functions',
+      setup: setup + synced(OTHER),
+      check: `
+        ${status(apply({ seen: 2 }), 'superseded', 'dates')}
+        ${status(receive({ seen: 2 }), 'superseded', 'originals')}
+        ${nothingWritten}
+        ${assert(`${receipts} = 0`, 'no receipt')}`,
+      expect: 'pass' },
+    { name: 'with no sync at all, a sync number above 0 is refused by both functions',
+      setup,
+      check: `
+        ${status(apply({ seen: 1 }), 'superseded', 'dates')}
+        ${status(receive({ seen: 1 }), 'superseded', 'originals')}
+        ${nothingWritten}
+        ${assert(`${receipts} = 0`, 'no receipt')}`,
+      expect: 'pass' },
+    // Failure caught: a receipt checks for a newer upload while that upload's sync is still being written, sees none and writes.
+    { name: 'a receipt waits for a sync in progress, then is superseded',
+      setup,
+      race: {
+        s1: `BEGIN; SELECT pg_advisory_xact_lock(hashtext('ew_doc201_sheet_checks_sync')); ${synced(OTHER)}
+          SELECT pg_advisory_xact_lock(${HOLDING}); ${waitForS2} COMMIT;`,
+        s2: afterS1(status(receive(), 'superseded', 'the sync that was in progress is seen')),
+      },
+      check: assert(`${receipts} = 0`, 'no receipt'),
       expect: 'pass' },
 
     // Failure caught: "the app is right" is overridden by the next upload of the same sheet.
@@ -333,6 +402,17 @@ export default {
         ${status(apply(), 'ok', 'service_role must be allowed')}
         RESET ROLE;
         ${assert(`${record('expiry_date')} = '2027-03-01'`, 'and the date is written')}`,
+      expect: 'pass' },
+    // Failure caught: a signed-in user marks any guard's original received directly, or the app's own role cannot.
+    { name: 'grants: anon cannot call the receipt function', setup, check: refused('anon', receive()), expect: 'pass' },
+    { name: 'grants: authenticated cannot call the receipt function', setup, check: refused('authenticated', receive()), expect: 'pass' },
+    { name: 'grants: service_role may call the receipt function',
+      setup,
+      check: `
+        SET ROLE service_role;
+        ${status(receive(), 'ok', 'service_role must be allowed')}
+        RESET ROLE;
+        ${assert(`${receipts} = 1`, 'and the receipt is written')}`,
       expect: 'pass' },
   ],
 }

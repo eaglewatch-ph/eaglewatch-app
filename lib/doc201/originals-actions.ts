@@ -3,8 +3,9 @@
 // Server actions of received originals: the "Originals received" upload (the second card of the 201 import page) and the
 // "Receive originals" screen (one guard, several papers at once). Upload: the sheet is read in the browser; only guard code,
 // name, dates, flags and the documents to verify arrive here. The upload first loads the sheet's new expiry dates
-// (doc201_sheet_date_apply, #595), then the originals: every receipt goes through doc201_record_hard_copy, the writer behind the
-// one-by-one "hard copy received" button, so its lock, generation compare-and-swap and date checks all apply.
+// (doc201_sheet_date_apply, #595), then the originals: every receipt goes through doc201_sheet_original_receive, which refuses an
+// overtaken upload and then calls doc201_record_hard_copy, the writer behind the one-by-one "hard copy received" button, so its
+// lock, generation compare-and-swap and date checks all apply.
 
 import * as Sentry from '@sentry/nextjs'
 import { revalidatePath } from 'next/cache'
@@ -51,7 +52,7 @@ const TO_CHECK_FAILED = 'The To check list could not be updated — try again.'
 const TO_CHECK_SUPERSEDED = 'A newer upload already updated the To check list. To use this file instead, upload it again.'
 
 export type OriginalsItem = Pick<OriginalsToMark, 'employeeId' | 'docKey' | 'generation' | 'receivedOn' | 'expiry'>
-export type OriginalsOutcome = 'marked' | 'already_or_changed' | 'refused' | 'failed'
+export type OriginalsOutcome = 'marked' | 'already_or_changed' | 'refused' | 'superseded' | 'failed'
 export type SheetDateItem = Pick<SheetDateChange, 'employeeId' | 'docKey' | 'generation' | 'appExpiry' | 'sheetExpiry'>
 export type SheetDateOutcome = 'changed' | 'already' | 'held' | 'stale' | 'superseded' | 'failed'
 /** The answers of doc201_sheet_date_apply that hold a date back. */
@@ -197,27 +198,28 @@ export async function previewOriginals(input: { rows: OriginalsRow[] }): Promise
   }
 }
 
-async function recordOne(admin: any, item: OriginalsItem, actor: string, today: string): Promise<OriginalsOutcome> {
+async function recordOne(
+  admin: any, item: OriginalsItem, actor: string, today: string, upload: { importId: string; seenSync: number | null },
+): Promise<OriginalsOutcome> {
   // Expired since the preview (past midnight): the preview's own 'expired' rule; the writer does not check it.
   if (item.expiry < today) return 'refused'
   try {
-    const { data, error, status } = await admin.rpc('doc201_record_hard_copy', {
+    // A receipt that appeared since the preview (or landed on a lost response) answers 'stale'.
+    const { data, error, status } = await admin.rpc('doc201_sheet_original_receive', {
       p_employee_id: item.employeeId,
       p_doc_key: item.docKey,
-      p_action: 'received',
       p_received_on: item.receivedOn,
       p_note: NOTE,
       p_expected_generation: item.generation,
-      // Nothing received yet: a receipt that appeared since the preview (or landed on a lost response) answers 'stale'.
-      p_expected_receipt_id: null,
-      p_clears_id: null,
-      p_actor: actor,
       p_today: today,
-      p_for_submission_id: null,
+      p_actor: actor,
+      p_import_id: upload.importId,
+      p_seen_sync: upload.seenSync,
     })
     if (error || status === 0) return 'failed'
     const answer = (data as { status?: string } | null)?.status
     if (answer === 'ok') return 'marked'
+    if (answer === 'superseded') return 'superseded'
     return answer === 'stale' ? 'already_or_changed' : 'refused'
   } catch {
     // One item's dropped connection must not lose what the others answered.
@@ -241,7 +243,8 @@ async function inFlight<I, O>(items: I[], save: (item: I) => Promise<O>): Promis
 
 async function recordDate(
   admin: any, item: SheetDateItem, actor: string, thresholds: number[], upload: { importId: string; seenSync: number | null },
-): Promise<SheetDateOutcome> {
+): Promise<{ outcome: SheetDateOutcome; generation: string | null }> {
+  const no = (outcome: SheetDateOutcome) => ({ outcome, generation: null })
   try {
     const { data, error, status } = await admin.rpc('doc201_sheet_date_apply', {
       p_employee_id: item.employeeId,
@@ -254,14 +257,16 @@ async function recordDate(
       p_import_id: upload.importId,
       p_seen_sync: upload.seenSync,
     })
-    if (error || status === 0) return 'failed'
-    const answer = (data as { status?: string } | null)?.status ?? ''
-    if (answer === 'ok') return 'changed'
-    if (answer === 'already' || answer === 'stale' || answer === 'superseded') return answer
-    return DATE_HELD.has(answer) ? 'held' : 'failed'
+    if (error || status === 0) return no('failed')
+    const res = data as { status?: string; generation?: string } | null
+    const answer = res?.status ?? ''
+    // The version this save made: the only one its original may be marked for.
+    if (answer === 'ok') return { outcome: 'changed', generation: res?.generation ?? null }
+    if (answer === 'already' || answer === 'stale' || answer === 'superseded') return no(answer)
+    return no(DATE_HELD.has(answer) ? 'held' : 'failed')
   } catch {
     // One item's dropped connection must not lose what the others answered.
-    return 'failed'
+    return no('failed')
   }
 }
 
@@ -270,7 +275,7 @@ export async function recordSheetDatesChunk(input: {
   importId: string
   items: SheetDateItem[]
   seenSync: number | null
-}): Promise<{ ok: true; data: { outcomes: SheetDateOutcome[] } } | { error: string }> {
+}): Promise<{ ok: true; data: { outcomes: SheetDateOutcome[]; generations: (string | null)[] } } | { error: string }> {
   const gateRes = await gateOriginals()
   if (!gateRes.ok) return { error: gateRes.error }
   const items = input?.items
@@ -286,9 +291,10 @@ export async function recordSheetDatesChunk(input: {
   const reminderDays = new Map<string, number[] | null>((types ?? []).map((t: any) => [t.key, t.reminder_days]))
   const today = getRequestTodayPHT()
   // The reminder tiers a new date has already crossed are stamped, so a bulk load sends no flood of notices.
-  const outcomes = await inFlight(items, (item) =>
+  const answers = await inFlight(items, (item) =>
     recordDate(admin, item, gateRes.userId, crossedReminderTiers(item.sheetExpiry, today, reminderDays.get(item.docKey) ?? [60, 30, 7], []),
       { importId: input.importId, seenSync }))
+  const outcomes = answers.map((a) => a.outcome)
 
   const count = (o: SheetDateOutcome) => outcomes.filter((x) => x === o).length
   await logAuditEvent({
@@ -300,23 +306,25 @@ export async function recordSheetDatesChunk(input: {
       stale: count('stale'), superseded: count('superseded'), failed: count('failed'),
     },
   }).catch(() => {})
-  return { ok: true, data: { outcomes } }
+  return { ok: true, data: { outcomes, generations: answers.map((a) => a.generation) } }
 }
 
 export async function recordOriginalsChunk(input: {
   importId: string
   items: OriginalsItem[]
+  seenSync: number | null
 }): Promise<{ ok: true; data: { outcomes: OriginalsOutcome[] } } | { error: string }> {
   const gateRes = await gateOriginals()
   if (!gateRes.ok) return { error: gateRes.error }
   const today = getRequestTodayPHT()
   const items = input?.items
-  const valid = isUuid(input?.importId) && Array.isArray(items) && items.length > 0 && items.length <= MAX_CHUNK
+  const seenSync = input?.seenSync
+  const valid = isUuid(input?.importId) && isSeenSync(seenSync) && Array.isArray(items) && items.length > 0 && items.length <= MAX_CHUNK
     && items.every((i) => !!i && isUuid(i.employeeId) && isDocKey(i.docKey) && isUuid(i.generation) && isIsoDate(i.receivedOn) && i.receivedOn <= today && isIsoDate(i.expiry))
   if (!valid) return { error: 'The list to save is not valid — upload the sheet again.' }
 
   const admin = createAdminClient()
-  const outcomes = await inFlight(items, (item) => recordOne(admin, item, gateRes.userId, today))
+  const outcomes = await inFlight(items, (item) => recordOne(admin, item, gateRes.userId, today, { importId: input.importId, seenSync }))
 
   const count = (o: OriginalsOutcome) => outcomes.filter((x) => x === o).length
   await logAuditEvent({
@@ -325,7 +333,7 @@ export async function recordOriginalsChunk(input: {
     resourceId: input.importId,
     metadata: {
       import_id: input.importId, items: items.length, marked: count('marked'), already_or_changed: count('already_or_changed'),
-      refused: count('refused'), failed: count('failed'),
+      refused: count('refused'), superseded: count('superseded'), failed: count('failed'),
     },
   }).catch(() => {})
   return { ok: true, data: { outcomes } }

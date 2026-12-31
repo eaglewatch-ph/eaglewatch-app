@@ -37,7 +37,7 @@ const READ_FAILED = "Could not read that file. In Google Sheets use File, Downlo
 const PREVIEW_REJECTED = failedText('Preview')
 const SAVE_REJECTED = maybeDoneText('Saving', 'saved')
 const CHUNK_FAILED = 'Saving failed — check your connection and try again.'
-const DATES_SUPERSEDED = 'A newer upload was saved after this preview, so the rest was not saved. To use this file instead, upload it again.'
+const SUPERSEDED = 'A newer upload was saved after this preview, so the rest was not saved. To use this file instead, upload it again.'
 const FINISH_REJECTED = failedText('Updating the To check list')
 
 /** `seenSync` is from the FIRST preview of the file: a To check update made since then is newer than the file. */
@@ -52,8 +52,7 @@ type ToCheck = { importId: string } & ({ listed: number; opened: number; closed:
 /** An item the server has answered for good; 'failed' is sent again. 'superseded' wrote nothing and stops the whole run. */
 const isFinal = (o: OriginalsOutcome | SheetDateOutcome | undefined) => !!o && o !== 'failed' && o !== 'superseded'
 const NO_DATES: SheetDates = { toChange: [], held: [] }
-/** A paper whose date this upload changes, as confirmed. The record version moves with the date, so it is not part of the key. */
-const confirmedKey = (i: OriginalsToMark) => `${i.employeeId}|${i.docKey}|${i.receivedOn}|${i.expiry}`
+const paperOf = (i: { employeeId: string; docKey: string }) => `${i.employeeId}|${i.docKey}`
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 const CSV_COLUMNS: ColumnDef<OriginalsSkipped>[] = [
@@ -74,11 +73,12 @@ const OUTCOME_LABELS: Record<OriginalsOutcome, string> = {
   marked: 'Marked received',
   already_or_changed: 'Already marked or changed',
   refused: 'Refused',
+  superseded: 'Not saved: a newer upload was saved',
   failed: 'Not confirmed yet',
 }
 
-/** One paper as the preview offered it: a retry sends it only while the app still offers exactly this. */
-const paperKey = (i: OriginalsToMark) => `${i.employeeId}|${i.docKey}|${i.generation}|${i.receivedOn}`
+/** One paper at one record version: it is sent only while the app still offers exactly this. */
+const paperKey = (i: OriginalsToMark) => `${paperOf(i)}|${i.generation}|${i.receivedOn}|${i.expiry}`
 
 function downloadToMark(items: OriginalsToMark[], outcomes: OriginalsOutcome[], unsent: string) {
   const rows = items.map((item, i) => ({ ...item, result: outcomes[i] ? OUTCOME_LABELS[outcomes[i]] : unsent }))
@@ -105,6 +105,8 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
   const [finishing, setFinishing] = useState(false)
   const [toCheck, setToCheck] = useState<ToCheck | null>(null)
   const running = useRef(false)
+  /** The record version each date save of this file made (by paper), kept across a stop and "Try the rest again". */
+  const savedVersions = useRef(new Map<string, string>())
 
   async function onPick(e: React.ChangeEvent<HTMLInputElement>) {
     const input = e.currentTarget
@@ -114,6 +116,7 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
     setLoaded(null)
     setOutcomes([])
     setDateOutcomes([])
+    savedVersions.current.clear()
     setError(null)
     let sheet: OriginalsSheet
     try {
@@ -207,10 +210,14 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
         setError(res.error)
         break
       }
-      indexes.forEach((i, k) => { results[i] = res.data.outcomes[k] })
+      indexes.forEach((i, k) => {
+        results[i] = res.data.outcomes[k]
+        const version = res.data.generations[k]
+        if (version) savedVersions.current.set(paperOf(dates.toChange[i]), version)
+      })
       setDateOutcomes([...results])
       if (res.data.outcomes.includes('superseded')) {
-        setError(DATES_SUPERSEDED)
+        setError(SUPERSEDED)
         break
       }
       if (res.data.outcomes.every((o) => o === 'failed')) {
@@ -224,7 +231,7 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
   async function save() {
     if (!loaded || running.current) return
     running.current = true
-    const { importId, rows, dates } = loaded
+    const { importId, rows, dates, seenSync } = loaded
     let { plan } = loaded
     const retry = phase === 'stopped'
     const datesPending = dates.toChange.length > 0 && !loaded.datesDone
@@ -246,12 +253,12 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
           }
         } else {
           if (datesPending) {
-            // A paper this upload did not change keeps its version too: one moved by someone else is not sent.
-            const dated = new Set(dates.toChange.map((d) => `${d.employeeId}|${d.docKey}`))
-            const keyOf = (i: OriginalsToMark) => (dated.has(`${i.employeeId}|${i.docKey}`) ? confirmedKey(i) : paperKey(i))
-            const fresh = new Map(offered?.map((i) => [keyOf(i), i]))
-            results = plan.toMark.map((i) => (fresh.has(keyOf(i)) ? undefined : 'already_or_changed')) as OriginalsOutcome[]
-            plan = { ...plan, toMark: plan.toMark.map((i) => fresh.get(keyOf(i)) ?? i) }
+            // A paper whose date this upload saved is sent only at the version that save made; every other one, a date that
+            // answered 'already' included, only at the version confirmed. One moved by someone else is not sent.
+            const wanted = plan.toMark.map((i) => paperKey({ ...i, generation: savedVersions.current.get(paperOf(i)) ?? i.generation }))
+            const fresh = new Map(offered?.map((i) => [paperKey(i), i]))
+            results = wanted.map((k) => (fresh.has(k) ? undefined : 'already_or_changed')) as OriginalsOutcome[]
+            plan = { ...plan, toMark: plan.toMark.map((i, n) => fresh.get(wanted[n]) ?? i) }
             setLoaded({ ...loaded, plan, datesDone: true })
           } else if (offered) {
             const keys = new Set(offered.map(paperKey))
@@ -265,13 +272,17 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
               const { employeeId, docKey, generation, receivedOn, expiry } = plan.toMark[i]
               return { employeeId, docKey, generation, receivedOn, expiry }
             })
-            const res = await recordOriginalsChunk({ importId, items })
+            const res = await recordOriginalsChunk({ importId, items, seenSync })
             if ('error' in res) {
               setError(res.error)
               break
             }
             indexes.forEach((i, k) => { results[i] = res.data.outcomes[k] })
             setOutcomes([...results])
+            if (res.data.outcomes.includes('superseded')) {
+              setError(SUPERSEDED)
+              break
+            }
             // Nothing in the chunk got through: the next one would not either.
             if (res.data.outcomes.every((o) => o === 'failed')) {
               setError(CHUNK_FAILED)
@@ -304,8 +315,8 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
   const datesChecked = dateOutcomes.filter(isFinal).length
   const dateCount = (o: SheetDateOutcome) => dateOutcomes.filter((x) => x === o).length
   const datesPending = changes > 0 && !loaded?.datesDone
-  // A newer upload won: sending this file's dates again would only be refused again.
-  const overtaken = dateOutcomes.includes('superseded')
+  // A newer upload won: sending this file again would only be refused again.
+  const overtaken = dateOutcomes.includes('superseded') || outcomes.includes('superseded')
   const marking = `${plural(total, 'original')} received`
   const saveLabel = changes === 0 ? `Mark ${marking}` : total === 0 ? `Change ${plural(changes, 'date')}` : `Change ${plural(changes, 'date')} and mark ${marking}`
   const willMark = `${plural(total, 'original')} for ${plural(guards, 'guard')} will be marked received`
@@ -404,6 +415,7 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
                   <li>Refused: {count('refused')}</li>
                   <li>Not confirmed yet: {total - checked}</li>
                 </ul>
+                {count('already_or_changed') > 0 && <p>If one of these still needs marking, the next upload of the sheet offers it again.</p>}
                 <Link href={AUDIT_PATH} className={cn(TAP_MD, 'inline-flex items-center text-link underline')}>
                   Open the 201 Files Audit
                 </Link>

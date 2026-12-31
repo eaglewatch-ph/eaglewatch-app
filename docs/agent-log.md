@@ -434,3 +434,4 @@ full record.
 - 2026-12-31 · #743 · Hard-mode training changes ask first and say how many guards they restrict; a 7th-Day decision on a changed day is refused; two buttons wrap on a phone (#690, #691, #696) · risk high · rounds 6 · arbiter 6 · merged · Codex 7d: 778 runs (314 high)
 - 2026-12-31 · #757 · Blocked accounts keep typed text and name the login; Grand Total cell is solid (#724, #741) · risk high · rounds 4 · merged · Codex 7d: 778 runs (314 high)
 - 2026-12-31 · #771 · Retry works on old saved reports, and a turned-off login stops re-sending photos (#759, #760) · risk high · rounds 3 · arbiter 3 (fix-verify 2, opus 2) · awaiting-owner-merge · Codex 7d: 782 runs (314 high)
+- 2026-12-31 · #767 · Edit store: merging a store type no longer blocks a good save (#731) · risk medium · rounds 2 · arbiter 1 · merged · Codex 7d: 783 runs (314 high)

@@ -188,10 +188,10 @@ describe('gated pages keep read affordances out of the fieldset', () => {
   it.each([
     'app/dashboard/reports/securityassistant/mcdonalds/manpower/page.tsx',
     'app/dashboard/reports/securityassistant/planet-sports/manpower/page.tsx',
-  ])('%s: "+ Add Branch" shows only to editors', (rel) => {
+  ])('%s: "+ Add Branch" shows only to Clients editors', (rel) => {
     const page = src(rel)
     const i = page.indexOf('+ Add Branch')
     expect(i).toBeGreaterThan(-1)
-    expect(page.slice(Math.max(0, i - 600), i)).toMatch(/\{canEditMasterLists && \(/)
+    expect(page.slice(Math.max(0, i - 600), i)).toMatch(/\{canEditSection\(adminAccess, 'clients'\) && clientId && \(/)
   })
 })

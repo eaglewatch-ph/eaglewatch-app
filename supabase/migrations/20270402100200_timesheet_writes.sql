@@ -64,6 +64,11 @@ as $function$
 declare
   v_store uuid;
 begin
+  -- Every write waits on a lock here and then reads again: that needs a fresh snapshot per statement. Under repeatable read the wait ends with the old snapshot,
+  -- so two presses of one batch id would both be written.
+  if current_setting('transaction_isolation') <> 'read committed' then
+    raise exception 'timesheet: a write needs a read committed transaction' using errcode = '22023';
+  end if;
   for v_store in select distinct s.id from unnest(p_stores) s(id) where s.id is not null and p_half_start is not null order by s.id loop
     perform pg_advisory_xact_lock(hashtextextended('timesheet:' || v_store || ':' || to_char(p_half_start, 'YYYY-MM-DD'), 0));
   end loop;

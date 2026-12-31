@@ -11,7 +11,8 @@
 //   R8  the SA's assignment ends while the save waits: 42501, no row
 //   R9  a wait at A from a "here" answer is taken back while B saves its half of that answer: B is refused (waiting), the take-back waits for B's lock and
 //       then puts both days back
-//   R10 one batch id pressed for two half months at once: the second waits for the id, then 22023
+//   R10 one batch id pressed for two half months at once: the second waits for the id, then 22023; a second session in REPEATABLE READ, its snapshot taken
+//       before the wait, is refused for its isolation level
 // Every interleaving is forced: the holder commits only after the other session is SEEN waiting on it (or, for R7, seen finished), never after a fixed sleep,
 // and each arm asserts what the waiter waited on.
 //
@@ -436,6 +437,18 @@ ${movedIs(D2, 'true')}`,
     inject: takeStamp('later', LOGIN_A, A, LATER),
     race: race({ hold: record('s1', save(LOGIN_A, A, 'A', [day(D2)], HALF, ONE_ID)), other: record('s2', save(LOGIN_A, A, 'later', [day(LATER)], LATER, ONE_ID)) }),
     check: `${waitedOn('advisory')}\n${answered('s1', 'ok')}\n${answered('s2', '22023 timesheet_save_days: a batch belongs to one press')}
+${daysAre(`A ${D2} worked 12`)}\n${logLines(1)}`,
+    expect: 'pass',
+  },
+  {
+    // the SELECT takes the snapshot, so after the wait s2 would not see the first press's history lines and would write the second half month under the same id
+    name: 'R10: the same with the second session in REPEATABLE READ: refused for its isolation level; only the first is written',
+    inject: takeStamp('later', LOGIN_A, A, LATER),
+    race: race({
+      hold: record('s1', save(LOGIN_A, A, 'A', [day(D2)], HALF, ONE_ID)),
+      other: `BEGIN ISOLATION LEVEL REPEATABLE READ;\nSELECT count(*) FROM public.timesheet_log;\n${record('s2', save(LOGIN_A, A, 'later', [day(LATER)], LATER, ONE_ID))}\nCOMMIT;`,
+    }),
+    check: `${waitedOn('advisory')}\n${answered('s1', 'ok')}\n${answered('s2', '22023 timesheet: a write needs a read committed transaction')}
 ${daysAre(`A ${D2} worked 12`)}\n${logLines(1)}`,
     expect: 'pass',
   },

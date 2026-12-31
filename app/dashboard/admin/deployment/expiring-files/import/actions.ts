@@ -68,6 +68,7 @@ import { fileDateLabel } from '@/lib/doc201/pdf/format'
 import { todayPHT } from '@/lib/datetime/pht'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
+import { fetchKeysetRows } from '@/lib/dashboard/fetch-keyset-rows'
 import { isUuid } from '@/lib/uuid'
 import {
   unfinishedImportBlock,
@@ -218,12 +219,14 @@ type RenewalMaps = {
 // preview and commit diff calls so the preview shows conflicts before commit.
 // Null when the read failed: the caller must stop, or that refusal is silently off.
 async function loadRenewalMaps(admin: Admin): Promise<RenewalMaps | null> {
-  let subs: (Doc201ApprovedSubmission & { status: string; updated_at: string | null })[]
+  type Sub = Doc201ApprovedSubmission & { status: string; updated_at: string | null; claim_id: string | null } & Record<string, unknown>
+  let subs: Sub[]
   try {
-    subs = await fetchAllRows(() => (admin as any)
+    // Keyset by id, not offset: a row leaving this status-filtered set between pages would make an offset page skip another.
+    subs = (await fetchKeysetRows<Sub>(() => (admin as any)
       .from('doc201_renewal_submissions')
-      .select('id, employee_id, document_type_id, status, proposed_expiry, approved_expiry, decided_at, updated_at')
-      .in('status', ['pending', 'approved']))
+      .select('id, employee_id, document_type_id, status, proposed_expiry, approved_expiry, decided_at, updated_at, claim_id')
+      .in('status', ['pending', 'approved']), { sort: null, maxRows: Infinity })).rows
   } catch (e) {
     console.error('[doc201 import] renewals read failed', e instanceof Error ? e : undefined)
     return null
@@ -235,8 +238,9 @@ async function loadRenewalMaps(admin: Admin): Promise<RenewalMaps | null> {
     // updated_at is kept as the text PostgREST returned: the database compares it as a timestamp (the staging fence), never as text
     pendingByKey.set(`${s.employee_id}:${s.document_type_id}`, { submissionId: s.id, proposedExpiry: s.proposed_expiry, ...(typeof s.updated_at === 'string' ? { updatedAt: s.updated_at } : {}) })
   }
-  // The date HR approved (corrected, else as proposed) of the LATEST approval: an older one would never match the record.
-  return { pendingByKey, approvedExpiryByKey: latestApprovedExpiry(subs.filter((s) => s.status === 'approved')) }
+  // The date HR approved (corrected, else as proposed) of the LATEST applied approval: an older one would never match the record,
+  // and one still being applied (claim_id set) is not on the record yet.
+  return { pendingByKey, approvedExpiryByKey: latestApprovedExpiry(subs.filter((s) => s.status === 'approved' && !s.claim_id)) }
 }
 
 // Resolve raw (employeeId, documentTypeId) rows (renewal conflicts, earlier

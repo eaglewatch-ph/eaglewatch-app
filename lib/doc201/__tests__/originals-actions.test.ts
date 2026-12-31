@@ -15,7 +15,7 @@ vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => h.admin }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(async () => ({})) }))
 vi.mock('@/lib/doc201/copy-status', () => ({ loadCopyStatus: (...a: unknown[]) => h.copyRows(...a) }))
 
-import { finishOriginalsImport, loadReceivePapers, previewOriginals, recordHardCopies, recordOriginalsChunk } from '../originals-actions'
+import { finishOriginalsImport, loadReceivePapers, previewOriginals, recordHardCopies, recordOriginalsChunk, recordSheetDatesChunk } from '../originals-actions'
 
 const IMPORT = '99999999-9999-4999-8999-999999999999'
 const GEN = '11111111-1111-4111-8111-111111111111'
@@ -98,6 +98,23 @@ describe('previewOriginals', () => {
   it('a failed read is an error, never a partial plan', async () => {
     fake((table) => (table === 'doc201_hard_copy_receipts' ? { data: null, error: { message: 'down' } } : { data: [] }))
     expect(await previewOriginals({ rows: [row] })).toEqual({ error: expect.stringContaining('Nothing was saved') })
+    // Failure caught: a date of an approved renewal, or one HR was told is right, is offered for overwriting.
+    for (const unread of ['doc201_renewal_submissions', 'doc201_sheet_checks']) {
+      fake((table) => (table === unread ? { data: null, error: { message: 'down' } } : { data: [] }))
+      expect(await previewOriginals({ rows: [row] })).toEqual({ error: expect.stringContaining('Nothing was saved') })
+    }
+  })
+})
+
+describe('recordSheetDatesChunk', () => {
+  // Failure caught: a bulk load sends a flood of reminders, or a held date reads as unconfirmed and blocks the originals for good.
+  it('stamps the reminder tiers already crossed and tells each answer apart', async () => {
+    const answers = ['ok', 'already', 'stale', 'app_right']
+    const f = fake((table) => ({ data: table === 'document_types' ? [{ key: 'nbi_clearance', reminder_days: [60, 30, 7] }] : [] }),
+      (_fn, _args, i) => (i < 4 ? { data: { status: answers[i] } } : { data: null, error: { message: 'x' } }))
+    const items = [1, 2, 3, 4, 5].map((n) => ({ employeeId: emp(n), docKey: 'nbi_clearance' as const, generation: null, appExpiry: null, sheetExpiry: '2027-01-20' }))
+    expect(await recordSheetDatesChunk({ importId: IMPORT, items })).toEqual({ ok: true, data: { outcomes: ['changed', 'already', 'stale', 'held', 'failed'] } })
+    expect(f.rpcCalls[0]).toMatchObject({ fn: 'doc201_sheet_date_apply', args: { p_reminded_thresholds: [60, 30], p_expected_generation: null, p_actor: 'u1' } })
   })
 })
 

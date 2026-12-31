@@ -33,6 +33,9 @@ export type BoardContext = {
   /** Who the card lets create a Start or End: the admin tier, or an SA / supervisor at their own site, never on their own record. */
   canFile: (storeId: string, guardId?: string) => boolean
   canEditHours: (storeId: string) => boolean
+  /** Admin tier or supervisor: the store name is a link. */
+  isAdmin: boolean
+  canEditGroups: boolean
   openBox: (request: BoxRequest) => void
   editHours: (store: DetachmentStatus, shift: 'ds' | 'ns') => void
   fileForGuard: (store: DetachmentStatus, shiftKey: ShiftKey) => void

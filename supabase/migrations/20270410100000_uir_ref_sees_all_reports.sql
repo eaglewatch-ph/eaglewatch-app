@@ -1,12 +1,21 @@
--- generate_uir_ref() must count every report of the day, not only the filing guard's own (#723).
+-- The report number (guard_uirs.uir_ref): generated across every report of the day (#723), and always set by the server for
+-- signed-in sessions.
 --
--- 20260514001001 made it SECURITY DEFINER because guard_uirs is row-scoped: run as the inserting guard, its MAX(seq) reads only
--- that guard's reports, so a second guard's first report of a day picks a uir_ref already taken and hits guard_uirs_uir_ref_key.
--- 20260514005000 then replaced the function without SECURITY DEFINER / search_path, so a database rebuilt from the migrations
--- lost both. Production already is exactly what follows (checked read-only), so this is a no-op there.
+-- generate_uir_ref(): 20260514001001 made it SECURITY DEFINER because guard_uirs is row-scoped: run as the inserting guard, its
+-- MAX(seq) reads only that guard's reports, so a second guard's first report of a day picks a uir_ref already taken and hits
+-- guard_uirs_uir_ref_key. 20260514005000 then replaced the function without SECURITY DEFINER / search_path, so a database
+-- rebuilt from the migrations lost both. The body is 20260514005000's except that the trailing number it reads has at most
+-- 6 digits (a longer one counts as 0).
 --
--- The body is 20260514005000's, byte for byte. A trigger function: the trigger runs it whatever the EXECUTE grants say, and
--- its wiring (trg_set_uir_ref) is untouched.
+-- trg_set_uir_ref (BEFORE INSERT) used to run only when uir_ref was NULL. It now also runs for a signed-in ('authenticated')
+-- or anonymous ('anon') caller, so the generated number replaces any sent one. The role test sits in WHEN, which is evaluated
+-- as the calling role; inside the SECURITY DEFINER body current_user is the function owner.
+--
+-- trg_guard_uirs_uir_ref_keep (BEFORE UPDATE OF uir_ref, SECURITY INVOKER): the same callers cannot change it; the old value
+-- is kept silently (a revision re-saves the row and must not error). Same pattern as guard_uirs_keep_filed_at
+-- (20261122110100).
+--
+-- Trusted writers (service_role, migrations/crons, SECURITY DEFINER functions) keep the value they send, on both paths.
 
 CREATE OR REPLACE FUNCTION public.generate_uir_ref()
 RETURNS trigger
@@ -25,7 +34,7 @@ BEGIN
   PERFORM pg_advisory_xact_lock(hashtext('guard_uirs_seq_' || date_str));
 
   SELECT COALESCE(MAX(
-    CASE WHEN uir_ref ~ ('^UIR-' || date_str || '-[0-9]+$')
+    CASE WHEN uir_ref ~ ('^UIR-' || date_str || '-[0-9]{1,6}$')
          THEN substring(uir_ref FROM '[0-9]+$')::int
          ELSE 0
     END
@@ -48,5 +57,33 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION public.guard_uirs_keep_uir_ref()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  IF current_user IN ('authenticated', 'anon') THEN
+    NEW.uir_ref := OLD.uir_ref;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+-- Trigger functions: the triggers run them whatever the EXECUTE grants say.
 REVOKE EXECUTE ON FUNCTION public.generate_uir_ref() FROM public, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.generate_uir_ref() TO service_role;
+REVOKE ALL ON FUNCTION public.guard_uirs_keep_uir_ref() FROM public, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.guard_uirs_keep_uir_ref() TO service_role;
+
+CREATE OR REPLACE TRIGGER trg_set_uir_ref
+  BEFORE INSERT ON public.guard_uirs
+  FOR EACH ROW
+  WHEN (NEW.uir_ref IS NULL OR current_user IN ('authenticated', 'anon'))
+  EXECUTE FUNCTION public.generate_uir_ref();
+
+CREATE OR REPLACE TRIGGER trg_guard_uirs_uir_ref_keep
+  BEFORE UPDATE OF uir_ref ON public.guard_uirs
+  FOR EACH ROW
+  EXECUTE FUNCTION public.guard_uirs_keep_uir_ref();

@@ -710,8 +710,9 @@ async function main() {
   //    card or the table layout. `submitted_by` is the only column that decides
   //    this, hence adminId rather than the guard's own user.
   //
-  //    `uir_ref` is pinned rather than left to generate_uir_ref(): the trigger
-  //    is BEFORE INSERT WHEN (uir_ref IS NULL), so pinning it keeps the row
+  //    `uir_ref` is pinned rather than left to generate_uir_ref(): the insert
+  //    trigger fills it only when it is NULL or the session is a signed-in one,
+  //    and this seed writes as service_role, so pinning it keeps the row
   //    byte-identical across re-seeds and keeps the fixture off the shared
   //    reference sequence.
   await upsert('guard_uirs', [

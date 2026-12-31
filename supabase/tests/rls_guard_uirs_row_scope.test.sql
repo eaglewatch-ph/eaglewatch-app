@@ -8,7 +8,7 @@
 --   707 host detachment B with HOME store S (SA2 must NOT see it) · 708 B 11-11 filed by the guard user (own row)
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(48);
+select plan(55);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('26200000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('26200000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -224,6 +224,44 @@ reset role;
 select is((select count(distinct uir_ref)::int from public.guard_uirs where id::text like '26200002-%'), 2, 'the two UIRs got different uir_ref values');
 select is(has_function_privilege('authenticated', 'public.generate_uir_ref()', 'execute'), false, 'a signed-in session cannot execute generate_uir_ref() directly');
 select is(has_function_privilege('anon', 'public.generate_uir_ref()', 'execute'), false, 'anon cannot execute generate_uir_ref() directly');
+
+-- The report number is always set by the server for signed-in sessions. Failure caught: a signed-in session's own uir_ref being
+-- stored on insert or edit, or a trusted writer losing the one it sends.
+create function pg_temp.ref(p_n int) returns text language sql stable as $$
+  select uir_ref from public.guard_uirs where id = ('26200002-0000-4000-8000-' || lpad(p_n::text, 12, '0'))::uuid $$;
+create function pg_temp.seq(p_n int) returns int language sql stable as $$ select substring(pg_temp.ref(p_n) from '[0-9]+$')::int $$;
+grant execute on function pg_temp.ref(int), pg_temp.seq(int) to public;
+
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000a0007","role":"authenticated"}', true);
+select is(pg_temp.st($$ insert into public.guard_uirs (id, guard_id, submitted_by, detachment_id, incident_date, what_text, uir_ref)
+  values ('26200002-0000-4000-8000-000000000003', pg_temp.e(30), pg_temp.u(7), pg_temp.d(1), '2026-12-20 11:00+08', 'ref three', 'UIR-20261220-0500') $$), 'ok', 'a guard insert that names its own uir_ref is accepted');
+reset role;
+select is(pg_temp.seq(3), pg_temp.seq(2) + 1, 'the stored number is the generated one, not the sent one');
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000a0016","role":"authenticated"}', true);
+select is(pg_temp.st($$ insert into public.guard_uirs (id, guard_id, submitted_by, detachment_id, incident_date, what_text)
+  values ('26200002-0000-4000-8000-000000000004', pg_temp.e(21), pg_temp.u(16), pg_temp.d(1), '2026-12-20 12:00+08', 'ref four') $$), 'ok', 'the next guard still files one for that day');
+reset role;
+
+update public.guard_uirs set review_status = 'for_revision' where id = '26200002-0000-4000-8000-000000000001';
+create temp table ref_before as select pg_temp.ref(1) as uir_ref;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000a0007","role":"authenticated"}', true);
+update public.guard_uirs set review_status = 'pending', what_text = 'ref one revised', uir_ref = 'UIR-20261220-0600'
+ where id = '26200002-0000-4000-8000-000000000001';
+reset role;
+select is((select what_text from public.guard_uirs where id = '26200002-0000-4000-8000-000000000001'), 'ref one revised', 'the guard''s revision edit lands');
+select is(pg_temp.ref(1), (select uir_ref from ref_before), 'the same edit leaves uir_ref unchanged');
+
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+insert into public.guard_uirs (id, guard_id, submitted_by, detachment_id, incident_date, what_text, uir_ref)
+  values ('26200002-0000-4000-8000-000000000005', pg_temp.e(21), pg_temp.u(16), pg_temp.d(1), '2026-12-20 13:00+08', 'ref five', 'UIR-20261220-0700');
+select is(pg_temp.ref(5), 'UIR-20261220-0700', 'a service_role insert keeps the uir_ref it sends');
+update public.guard_uirs set uir_ref = 'UIR-20261220-0701' where id = '26200002-0000-4000-8000-000000000005';
+select is(pg_temp.ref(5), 'UIR-20261220-0701', 'a service_role update can change uir_ref');
+reset role;
 
 select * from finish();
 rollback;

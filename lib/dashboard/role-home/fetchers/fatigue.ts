@@ -25,8 +25,7 @@ export type FatigueSummary = {
  *  whether or not day 0 is observable, so hiding those would hide guards who
  *  need rest. It reports the subset with a day without duty before the streak alongside. */
 export async function getFatigueForDetachments(detIds: string[], minStreak = 7): Promise<FatigueSummary> {
-  const empty = { count: 0, afterBreakCount: 0, minStreak }
-  if (detIds.length === 0) return empty
+  if (detIds.length === 0) return { count: 0, afterBreakCount: 0, minStreak }
   const recentCutoff = addDaysPHT(getRequestTodayPHT(), -1)
   // 🚨 SERVICE KEY. The RPC does no authorization of its own, so p_detachment_ids
   // is a filter and not a gate — it is service_role-only since 20260907150000.
@@ -39,7 +38,8 @@ export async function getFatigueForDetachments(detIds: string[], minStreak = 7):
     p_min_streak: minStreak,
     p_since: recentCutoff,
   })
-  if (error || !Array.isArray(data)) return empty
+  // Thrown, never read as nobody on a long streak.
+  if (error || !Array.isArray(data)) throw new Error(`get_current_duty_streaks failed: ${error?.message ?? 'no reply'}`)
   const rows = data as Array<{ streak_start_evidence: StreakStartEvidence | null }>
   return {
     count: rows.length,

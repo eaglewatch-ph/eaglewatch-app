@@ -75,6 +75,8 @@ export type StoreShiftHours = {
   /** A day / night shift with authorized or worked hours is not counted yet (it has not finished). */
   dsPending: boolean
   nsPending: boolean
+  /** A counted date and shift has a duty cell, even one with 0 hours or a duty still open. */
+  hasRecords: boolean
 }
 
 /** The last finished day of the period: its end or yesterday, whichever is earlier. null = nothing has finished yet. */
@@ -117,6 +119,7 @@ export function storeShiftHours(
   const totals = () => ({ auth: 0, temp: 0, actual: 0, gap: { noRecordHrs: 0, shortHrs: 0, noEndReportHrs: 0, extraHrs: 0 } })
   const shifts = [totals(), totals()] as const // [DS, NS]
   let hasUnservedAuth = false
+  let hasRecords = false
   const pending: [boolean, boolean] = [false, false] // [DS, NS]
 
   for (const day of dates) {
@@ -136,6 +139,7 @@ export function storeShiftHours(
         if ((served && (billed > 0 || eff > 0)) || (cell && (cell.hrs > 0 || cell.open))) pending[i] = true
         continue
       }
+      if (cell) hasRecords = true
       if (!served) {
         if (billed > 0 || eff > 0) hasUnservedAuth = true
         billed = 0
@@ -171,5 +175,6 @@ export function storeShiftHours(
     hasUnservedAuth,
     dsPending: pending[0],
     nsPending: pending[1],
+    hasRecords,
   }
 }

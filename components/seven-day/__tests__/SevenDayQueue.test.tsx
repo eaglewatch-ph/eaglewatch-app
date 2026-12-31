@@ -28,7 +28,7 @@ import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 import type { SevenDayAdvance, SevenDayDay, SevenDayGroup, SevenDayStatus } from '@/lib/seven-day/types'
 
 const ME = 'user-me'
-const SUB = { id: 's1', reason_preset: 'no_reliever' as const, reason_text: 'Reliever did not report for duty.', submitted_by_login: 'user-sa', submitted_by_employee: null, on_behalf: false, created_at: '2026-10-08T01:00:00Z', submitted_by_name: 'Cruz, Ana' }
+const SUB = { id: 's1', reason_preset: 'no_reliever' as const, reason_text: 'Reliever did not report for duty.', reliever_asked: true as boolean | null, submitted_by_login: 'user-sa', submitted_by_employee: null, on_behalf: false, created_at: '2026-10-08T01:00:00Z', submitted_by_name: 'Cruz, Ana' }
 const DEC = { id: 'd1', submission_id: 's1', outcome: 'returned' as const, note: 'Name the reliever please', decided_by_login: 'user-adm', decided_by_employee: null, created_at: '2026-10-08T02:00:00Z', decided_by_name: 'Sample, Approver' }
 
 const day = (id: string, status: SevenDayStatus, over: Partial<SevenDayDay> = {}): SevenDayDay => ({
@@ -228,7 +228,7 @@ describe('buttons follow the matrix', () => {
     const dlg = await form()
     pick(dlg, 'Client request')
     send(dlg)
-    await waitFor(() => expect(sent()).toEqual([{ ids: ['n'], versions: [3], preset: 'client_request', text: '' }]))
+    await waitFor(() => expect(sent()).toEqual([{ ids: ['n'], versions: [3], preset: 'client_request', text: '', asked: null }]))
   })
 
   it('marks a repeat guard and an uncertain start', () => {
@@ -257,7 +257,43 @@ describe('the forms block bad input before the server', () => {
     expect(submit).toBeDisabled()
     typed(dlg, 'Typhoon closed the road to the relief post.')
     send(dlg)
-    await waitFor(() => expect(sent()).toEqual([{ ids: ['a'], versions: [3], preset: 'emergency', text: 'Typhoon closed the road to the relief post.' }]))
+    await waitFor(() => expect(sent()).toEqual([{ ids: ['a'], versions: [3], preset: 'emergency', text: 'Typhoon closed the road to the relief post.', asked: null }]))
+  })
+
+  // Sent without an answer the question is lost; sent on another reason the database refuses it.
+  it('keeps Send off until the reliever question is answered, sends the answer, and none after switching reason', async () => {
+    renderQueue({ open: openOf([group([day('a', 'pending_sa')])]) })
+    click('Give a reason')
+    const dlg = await form()
+    const submit = within(dlg).getByRole('button', { name: 'Send' })
+    const question = () => within(dlg).queryByRole('group', { name: 'Did you ask for a reliever? (required)' })
+    expect(question()).toBeNull()
+    pick(dlg, 'No reliever available')
+    expect(submit).toBeDisabled()
+    for (const name of ['Yes', 'No']) expect(within(question()!).getByRole('radio', { name })).not.toBeChecked()
+    pick(dlg, 'No')
+    expect(submit).toBeEnabled()
+    pick(dlg, 'Client request')
+    expect(question()).toBeNull()
+    pick(dlg, 'No reliever available')
+    expect(within(question()!).getByRole('radio', { name: 'No' })).toBeChecked()
+    pick(dlg, 'Client request')
+    send(dlg)
+    await waitFor(() => expect(sent()).toEqual([{ ids: ['a'], versions: [3], preset: 'client_request', text: '', asked: null }]))
+  })
+
+  // An old reason carried over unasked would be filed unanswered again.
+  it('asks when the reason it starts from has no answer, and sends the one given', async () => {
+    const approved = day('a', 'approved', { current_submission: { ...SUB, reliever_asked: null } })
+    renderQueue({ open: openOf([group([approved, day('b', 'pending_sa', { work_date: '2026-10-08', day_number: 8 })])]) })
+    expect(screen.queryByText(/Confirm today/)).toBeNull()
+    click('Give a reason')
+    const dlg = await form()
+    expect(within(dlg).getByRole('radio', { name: 'No reliever available' })).toBeChecked()
+    expect(within(dlg).getByRole('button', { name: 'Send' })).toBeDisabled()
+    pick(dlg, 'Yes')
+    send(dlg)
+    await waitFor(() => expect(sent()).toEqual([{ ids: ['b'], versions: [3], preset: 'no_reliever', text: 'Reliever did not report for duty.', asked: true }]))
   })
 
   it('lets the SA choose the days of one case, and sends none when none is left', async () => {
@@ -273,7 +309,7 @@ describe('the forms block bad input before the server', () => {
     expect(within(dlg).getByRole('button', { name: 'Send' })).toBeDisabled()
     fireEvent.click(boxes[1])
     send(dlg)
-    await waitFor(() => expect(sent()).toEqual([{ ids: ['b'], versions: [3], preset: 'client_request', text: '' }]))
+    await waitFor(() => expect(sent()).toEqual([{ ids: ['b'], versions: [3], preset: 'client_request', text: '', asked: null }]))
   })
 
   it('pre-fills an extension day with the streak\'s last reason', async () => {
@@ -332,7 +368,7 @@ describe('what is sent is what the person saw', () => {
     const dlg = await form()
     pick(dlg, 'Client request')
     send(dlg)
-    await waitFor(() => expect(sent()).toEqual([{ ids: ['a'], versions: [3], preset: 'client_request', text: '' }]))
+    await waitFor(() => expect(sent()).toEqual([{ ids: ['a'], versions: [3], preset: 'client_request', text: '', asked: null }]))
   })
 
   // One reason copied to every guard would put the wrong words on record.
@@ -340,13 +376,13 @@ describe('what is sent is what the person saw', () => {
     answer(filedRow('o1'), filedRow('o2'))
     renderQueue({ open: openOf([
       stillOn(1, 'Alpha', { reason_text: 'Reliever Alpha did not report.' }),
-      stillOn(2, 'Bravo', { reason_preset: 'client_request' as never, reason_text: 'Client request' }),
+      stillOn(2, 'Bravo', { reason_preset: 'client_request' as never, reason_text: 'Client request', reliever_asked: null }),
     ]) })
     expect(tickOf('Alpha, Test')).toBeChecked()
     click('Same reason for 2 guards')
     await waitFor(() => expect(sent()).toEqual([
-      { ids: ['o1'], versions: [3], preset: 'no_reliever', text: 'Reliever Alpha did not report.' },
-      { ids: ['o2'], versions: [3], preset: 'client_request', text: 'Client request' },
+      { ids: ['o1'], versions: [3], preset: 'no_reliever', text: 'Reliever Alpha did not report.', asked: true },
+      { ids: ['o2'], versions: [3], preset: 'client_request', text: 'Client request', asked: null },
     ]))
     expect(await screen.findByText('Sent for approval: 2 guards.')).toBeInTheDocument()
   })
@@ -365,7 +401,7 @@ describe('what is sent is what the person saw', () => {
     const dlg = await form()
     pick(dlg, 'Client request')
     send(dlg)
-    await waitFor(() => expect(sent()).toEqual([{ ids: ['a'], versions: [3], preset: 'client_request', text: '' }]))
+    await waitFor(() => expect(sent()).toEqual([{ ids: ['a'], versions: [3], preset: 'client_request', text: '', asked: null }]))
   })
 
   // Saying "3 sent" for a send with a refusal would leave that guard's reason unfiled and forgotten.
@@ -451,7 +487,7 @@ describe('what is sent is what the person saw', () => {
     expect(dayBoxes(dlg)[1]).toHaveAccessibleName(/Day 8.*, Store Two$/)
     pick(dlg, 'Client request')
     send(dlg)
-    await waitFor(() => expect(sent()).toEqual([{ ids: ['a'], versions: [3], preset: 'client_request', text: '' }]))
+    await waitFor(() => expect(sent()).toEqual([{ ids: ['a'], versions: [3], preset: 'client_request', text: '', asked: null }]))
     cleanup()
     // Its only day is outside the store: it must still be possible to tick it.
     m.submitSevenDayCases.mockClear()
@@ -462,7 +498,7 @@ describe('what is sent is what the person saw', () => {
     expect(within(dlg).getByRole('button', { name: 'Send' })).toBeDisabled()
     fireEvent.click(dayBoxes(dlg)[0])
     send(dlg)
-    await waitFor(() => expect(sent()).toEqual([{ ids: ['b'], versions: [3], preset: 'client_request', text: '' }]))
+    await waitFor(() => expect(sent()).toEqual([{ ids: ['b'], versions: [3], preset: 'client_request', text: '', asked: null }]))
   })
 
   // Another site's words, filled in by the form, would be filed for the ticked day by one press of Send.
@@ -689,7 +725,7 @@ describe('what the page shows around the list', () => {
     const dlg = await form()
     pick(dlg, 'Client request')
     send(dlg)
-    await waitFor(() => expect(sent()).toEqual([{ ids: ['a'], versions: [3], preset: 'client_request', text: '' }]))
+    await waitFor(() => expect(sent()).toEqual([{ ids: ['a'], versions: [3], preset: 'client_request', text: '', asked: null }]))
     cleanup()
     renderQueue({ caseRequested: true, linkedGroup, fileSites: [] })
     expect(names()).not.toContain('Give a reason')
@@ -1313,7 +1349,7 @@ describe('changing a waiting reason', () => {
     typed(dlg, 'Reliever called in sick at the last minute.')
     send(dlg)
     await waitFor(() => expect(m.submitSevenDayCases).toHaveBeenCalled())
-    expect(sent()).toEqual([{ ids: ['a', 'b'], versions: [7, 8], preset: 'no_reliever', text: 'Reliever called in sick at the last minute.' }])
+    expect(sent()).toEqual([{ ids: ['a', 'b'], versions: [7, 8], preset: 'no_reliever', text: 'Reliever called in sick at the last minute.', asked: true }])
   })
 
   // Every day ticked, one tap would write the new words over a day whose own reason was right.
@@ -1331,6 +1367,6 @@ describe('changing a waiting reason', () => {
     // 'b' already says this: filed again it would carry this sender's name, who then could not approve it.
     send(dlg)
     await waitFor(() => expect(m.submitSevenDayCases).toHaveBeenCalled())
-    expect(sent()).toEqual([{ ids: ['a'], versions: [7], preset: 'no_reliever', text: 'Reliever did not report for duty.' }])
+    expect(sent()).toEqual([{ ids: ['a'], versions: [7], preset: 'no_reliever', text: 'Reliever did not report for duty.', asked: true }])
   })
 })

@@ -30,7 +30,7 @@ export function AdvanceRequestRow({ request: a, rights, viewerId, chip, onResubm
       {chip}
       <span className="text-muted-foreground">day 7 expected <PhtDate ymd={a.expected_date} /></span>
       <StatusChip tone={a.status === 'approved' ? 'success' : a.status === 'rejected' ? 'danger' : 'warning'}>{ADVANCE_STATUS_LABELS[a.status]}</StatusChip>
-      {a.current_submission && <span className="text-muted-foreground break-words">{reasonWords(a.current_submission.reason_preset, a.current_submission.reason_text)}</span>}
+      {a.current_submission && <span className="text-muted-foreground break-words">{reasonWords(a.current_submission)}</span>}
       {a.status === 'returned' && a.current_decision?.note && <span className="break-words">Returned: {a.current_decision.note}</span>}
       <span className="ml-auto flex flex-wrap gap-2">
         {onResubmit && rights.canSubmit && a.status === 'returned' && <Button type="button" className={TAP_MD} onClick={() => onResubmit(a)}>Resubmit</Button>}

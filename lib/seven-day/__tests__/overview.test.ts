@@ -13,7 +13,7 @@ const SAS = new Map([['site-a', [SA_ONE]], ['site-b', [SA_TWO]], ['site-both', [
 
 const duty = (id: string, status: SevenDayStatus, over: Partial<OverviewDuty> = {}): OverviewDuty => ({
   id, client: 'mcdonalds', guardId: 'g1', guardName: 'Sample, Guard', guardFullName: 'Guard Sample', guardCode: 'G-0001', workDate: '2027-01-10', streakStart: '2027-01-04',
-  status, submissionId: null, reason: null, siteId: 'site-a', siteName: 'Site', siteOpen: true, ...over,
+  status, submissionId: null, reason: null, relieverAsked: null, siteId: 'site-a', siteName: 'Site', siteOpen: true, ...over,
 })
 
 const day = (id: string, work_date: string, detachment_id: string, filed: string, status: SevenDayStatus = 'for_approval') =>
@@ -56,7 +56,7 @@ describe('casesAtSa', () => {
       duty('d1', 'returned', { workDate: '2027-01-10', reason: 'emergency' }),
       duty('d2', 'returned', { workDate: '2027-01-11', reason: 'no_reliever', siteId: 'site-b' }),
     ], SAS)
-    expect(casesAtSa(cases, 'sa-2').map((c) => [c.reasons, c.dutyId])).toEqual([[['no_reliever'], 'd2']])
+    expect(casesAtSa(cases, 'sa-2').map((c) => [c.reasons, c.dutyId])).toEqual([[['No reliever available'], 'd2']])
   })
 })
 

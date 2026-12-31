@@ -3,11 +3,10 @@
 //
 // The role-home Inbox card's frame. The card itself is a server component, so
 // anything it decides is frozen at render; this reads the portal's shared
-// unread count so the number AND the dim-at-zero look move together with the
-// bell and tab badge. Deciding the dim on the server while the number was live
-// showed a grey 0 in a bright card after "Mark all read" (and an amber 1 in a
-// dimmed one when a notification arrived). `serverUnread` is the fallback
-// until the shared count loads (and outside the portal provider).
+// unread count so the number AND whether the card shows move together with the
+// bell and tab badge: nothing at 0, back as soon as a notification arrives.
+// `serverUnread` is the fallback until the shared count loads (and outside the
+// portal provider).
 
 import type { ReactNode } from 'react'
 import { CardShell } from '@/components/dashboard/CardShell'
@@ -20,17 +19,17 @@ export function LiveInboxCard({ serverUnread, viewAllHref, children }: {
 }) {
   const { unread: live } = useUnreadNotifications()
   const unread = live ?? serverUnread
+  if (unread === 0) return null
   return (
     // heroSlot, not heroNum: CardShell's own number is grey/plain; this one is
-    // amber when there is something unread (CardShell's severity colours).
+    // amber (CardShell's warn colour).
     <CardShell
       cardKey="sup-inbox" title="Inbox" subtitle="unread"
       heroSlot={
-        <div className={`text-2xl font-bold tabular-nums leading-none ${unread > 0 ? 'text-amber-600' : 'text-gray-400'}`}>
+        <div className="text-2xl font-bold tabular-nums leading-none text-amber-600">
           {unread}
         </div>
       }
-      empty={unread === 0}
       viewAllHref={viewAllHref}
     >
       {children}

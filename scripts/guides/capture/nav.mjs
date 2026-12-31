@@ -9,7 +9,7 @@ import { GUIDE_SUPERVISOR } from '../guide-world.mjs'
 async function openHome(h) {
   const page = await h.newPage(h.browser, GUIDE_SUPERVISOR.email, h.PHONE)
   await h.go(page, '/dashboard/supervisors-portal')
-  await page.getByRole('heading', { name: 'At a glance' }).waitFor()
+  await page.getByRole('heading', { name: 'To do', exact: true }).waitFor()
   // The bell's count and the bottom bar badges arrive after hydration: wait for the bar itself.
   await page.getByRole('navigation', { name: 'Portal navigation' }).waitFor()
   await page.waitForTimeout(800)

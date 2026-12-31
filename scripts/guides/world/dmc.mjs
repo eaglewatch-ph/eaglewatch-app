@@ -17,8 +17,9 @@
 //     auth user. Sound-offs are submitted by the guard, so each guard has an account.
 //   • One synthetic photo (a drawn lobby with a uniformed silhouette — no person, no
 //     text), rendered here with Playwright and uploaded to the public `photos`
-//     bucket. Every sound-off points at it with a distinct ?s=<id> so the page's
-//     "Reused photo" badge (same URL twice for one guard) never fires.
+//     bucket. Every sound-off points at its own copy (one file per day and type), so the
+//     page's "Reused photo" badge (same photo twice for one guard) never fires. No ?query on
+//     a link: lib/storage/media-ref.ts refuses such a key and the card then says "No photo".
 //   • The payroll calendar: the three guide sites are put on payroll batch 1 (a row
 //     the migrations already hold: cut-offs 1–15 and 16–end) and one payroll_periods
 //     row per cut-off (code = half-month number + 2-digit year, e.g. 1926 = Oct 1–15
@@ -52,6 +53,7 @@ import {
 import { arrivalOrderDate } from './roster.mjs'
 
 export const PHOTO_PATH = 'guide-world/soundoff-lobby.jpg'
+const soundoffPhotoPath = (date, type) => `guide-world/soundoff-${date}-${type}.jpg`
 const PHOTOS_BUCKET = 'photos'
 
 const DAY_MS = 86_400_000
@@ -179,6 +181,10 @@ const SCENE = `
   <circle cx="226" cy="300" r="3" fill="#c9a43a"/><circle cx="226" cy="324" r="3" fill="#c9a43a"/><circle cx="226" cy="348" r="3" fill="#c9a43a"/>
 </svg>`
 
+let rendered = null
+/** The drawn photo's bytes, rendered once per run (three sections upload it). */
+const photoBytes = () => (rendered ??= renderPhoto())
+
 async function renderPhoto() {
   const { chromium } = await import('playwright')
   const browser = await chromium.launch()
@@ -192,10 +198,24 @@ async function renderPhoto() {
 }
 
 export async function ensurePhoto({ sb }) {
-  const body = await renderPhoto()
+  const body = await photoBytes()
   const { error } = await sb.storage.from(PHOTOS_BUCKET).upload(PHOTO_PATH, body, { contentType: 'image/jpeg', upsert: true })
   if (error) throw new Error(`[guides] upload sound-off photo: ${error.message}`)
   return sb.storage.from(PHOTOS_BUCKET).getPublicUrl(PHOTO_PATH).data.publicUrl
+}
+
+/** Uploads one copy of the photo per day and type; returns the link planSite derives each sound-off's own link from. */
+export async function ensureSoundoffPhotos(ctx) {
+  const photoUrl = await ensurePhoto(ctx)
+  const body = await photoBytes()
+  const paths = datesFor(ctx.today).flatMap((date) => ['start', 'end'].map((type) => soundoffPhotoPath(date, type)))
+  for (let i = 0; i < paths.length; i += 16) {
+    await Promise.all(paths.slice(i, i + 16).map(async (file) => {
+      const { error } = await ctx.sb.storage.from(PHOTOS_BUCKET).upload(file, body, { contentType: 'image/jpeg', upsert: true })
+      if (error) throw new Error(`[guides] upload sound-off photo ${file}: ${error.message}`)
+    }))
+  }
+  return photoUrl
 }
 
 // ── Schedules ───────────────────────────────────────────────────────────────
@@ -351,7 +371,7 @@ export function planSite({ detKey, today, photoUrl, withSpecials, rota = null, p
       const hours = special === 'ext14' ? 14 : special === 'under9' ? 9 : plainHours(detKey, gi, dn)
       soundoffs.push({
         id: idFor('start'), guard_id: g.employeeId, submitted_by: grp.submitter ?? accountId(g), detachment_id: det.id,
-        shift, type: 'start', photo_url: `${photoUrl}?s=${idFor('start').slice(-6)}`, photo_source: 'camera',
+        shift, type: 'start', photo_url: photoUrl.replace(PHOTO_PATH, soundoffPhotoPath(date, 'start')), photo_source: 'camera',
         ...gps, submitted_at: startAt.toISOString(),
       })
       if (special === 'missing_end') {
@@ -362,7 +382,7 @@ export function planSite({ detKey, today, photoUrl, withSpecials, rota = null, p
       const endAt = new Date(startAt.getTime() + hours * 3_600_000)
       const endRow = {
         id: idFor('end'), guard_id: g.employeeId, submitted_by: grp.submitter ?? accountId(g), detachment_id: det.id,
-        shift, type: 'end', photo_url: `${photoUrl}?s=${idFor('end').slice(-6)}`, photo_source: 'camera',
+        shift, type: 'end', photo_url: photoUrl.replace(PHOTO_PATH, soundoffPhotoPath(date, 'end')), photo_source: 'camera',
         ...gps, submitted_at: endAt.toISOString(), hours_rendered: hours,
       }
       soundoffs.push(endRow)
@@ -456,7 +476,7 @@ export async function seed(ctx) {
   const { sb, run, today } = ctx
   await ensureCalendar(ctx)
   await ensureGuardAccounts(ctx)
-  const photoUrl = await ensurePhoto(ctx)
+  const photoUrl = await ensureSoundoffPhotos(ctx)
   // Re-fire the triggers from scratch each run: a DAR (re)seed after ours rewrites the same dtr
   // cells, and ignoreDuplicates would otherwise leave them as the DAR left them.
   await revertSites(ctx, ['harborview'], ['a101', 'a101'])
@@ -479,7 +499,10 @@ export async function seed(ctx) {
 export async function revert(ctx) {
   const { sb, run } = ctx
   await revertSites(ctx, ['harborview'], ['a101', 'a101'])
-  await sb.storage.from(PHOTOS_BUCKET).remove([PHOTO_PATH])
+  // By listing, not by date: a revert on a later day must also find the copies an earlier seed made.
+  const { data: photos, error: listErr } = await sb.storage.from(PHOTOS_BUCKET).list('guide-world', { limit: 1000, search: 'soundoff-' })
+  if (listErr) throw new Error(`[guides] list sound-off photos: ${listErr.message}`)
+  if (photos.length) await sb.storage.from(PHOTOS_BUCKET).remove(photos.map((f) => `guide-world/${f.name}`))
   // Guard accounts, calendar: shared with section "deviation", which reverts first.
   const uids = GUARDS.map(accountId)
   await run('employees.user_id', sb.from('employees').update({ user_id: null }).in('user_id', uids))

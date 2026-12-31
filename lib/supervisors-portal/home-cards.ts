@@ -1,188 +1,246 @@
 import 'server-only'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { loadSupervisorAddressList } from '@/lib/accessibility/address-check/supervisor-loader'
-import { listDarRows } from '@/lib/dar/list-dar-rows'
-import { computeComplianceSummary } from '@/lib/dar/compliance-summary'
+import { loadSupervisorAddressList, SUPERVISOR_LIST_UNAVAILABLE } from '@/lib/accessibility/address-check/supervisor-loader'
+import { listDarRows, type DarStatus } from '@/lib/dar/list-dar-rows'
+import { formatShortDatePHT } from '@/lib/datetime/pht'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { computeDeviationBlocks } from '@/lib/deviations/compute-blocks'
-import { deriveDeviationFlag, hasAuthorization } from '@/lib/deviations/home-summary'
+import { deriveDeviationFlag } from '@/lib/deviations/home-summary'
+import { REQUEST_TYPE_LABEL, type RequestType } from '@/lib/guard-requests/types'
+import { getMyAuditsCount } from '@/lib/dashboard/role-home/fetchers/audits'
+import { countGuardsByDocExpiry } from '@/lib/doc201/guard-expiry-counts'
+import { getExpiringDocsForDetachments } from '@/lib/dashboard/role-home/fetchers/expiring-docs'
+import { getFatigueForDetachments } from '@/lib/dashboard/role-home/fetchers/fatigue'
+import { getOutGuardsForDetachments } from '@/lib/dashboard/role-home/fetchers/out-guards'
+import type { RosterScopeAccess } from '@/lib/supervisors-portal/scope'
+import { getSupervisorSitesBoard } from '@/lib/supervisors-portal/sites-board'
 import { portalScopeHref } from '@/components/nav/portal-nav-config'
 
 const BASE = '/dashboard/supervisors-portal'
+const DETAIL_LINES = 3
 
-export type HomeCardSeverity = 'ok' | 'info' | 'warn' | 'danger'
-export type HomeCardKey = 'requests' | 'dar' | 'awol' | 'deviation' | 'addresses'
+export type TodoKey =
+  | 'dar' | 'requests' | 'awol' | 'returns' | 'audits' | 'expired' | 'documents' | 'addresses' | 'sites' | 'hours' | 'streaks'
 
-export type HomeCard = {
-  key: HomeCardKey
-  label: string
-  value: string
-  sub: string
-  severity: HomeCardSeverity
+export type TodoRow = {
+  key: TodoKey
+  severity: 'danger' | 'warning'
+  text: string
+  details: string[]
+  /** Items beyond the listed detail lines. */
+  more: number
   href: string
 }
 
-/**
- * Build the supervisor-portal Home summary cards for a detachment scope (a fifth, "Addresses to confirm", when `addressActor` is given and the check is live).
- * Reuses existing readers (DAR compliance, guard-request count, deviation
- * blocks) — no new write paths, no schema changes. All four queries run in
- * parallel. `scopeIds` is already access-checked by the caller.
- */
-/** Whose address list the Home count is for: the signed-in supervisor, or (an admin previewing) the previewed supervisor's EMPLOYEE id. null = no card. */
+type Finding = { severity: TodoRow['severity']; text: string; details?: string[]; more?: number } | null
+
+/** Whose address list the count is for: the signed-in supervisor, or (an admin previewing) the previewed supervisor's EMPLOYEE id. null = no row. */
 export type AddressCardActor = {
   userId: string
   previewEmployeeId: string | null
-  /** The detachment the Home page was opened with (?det=): the count narrows to the guards currently in it and the card's link keeps it. null = the whole supervisor. */
-  selectedDetId?: string | null
 }
 
-/** The card's link keeps the Home selection: the picked detachment, and for an admin's preview the previewed supervisor. */
-export function addressesHref(actor: AddressCardActor): string {
-  const qs: string[] = []
-  if (actor.selectedDetId) qs.push(`det=${encodeURIComponent(actor.selectedDetId)}`)
-  if (actor.previewEmployeeId) qs.push(`sup=${encodeURIComponent(actor.previewEmployeeId)}`)
-  return `${BASE}/addresses${qs.length > 0 ? `?${qs.join('&')}` : ''}`
+/** The row's link keeps the whole header pick and, for an admin's preview, names the previewed supervisor as ?sup=. */
+export function addressesHref(actor: AddressCardActor, headerScope: Record<string, string | undefined> = {}): string {
+  return portalScopeHref(`${BASE}/addresses`, headerScope, actor.previewEmployeeId ? { sup: actor.previewEmployeeId } : {})
 }
 
-export async function getHomeCards(
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+const firstLines = (lines: string[], total = lines.length) => {
+  const details = lines.slice(0, DETAIL_LINES)
+  return { details, more: details.length > 0 ? total - details.length : 0 }
+}
+
+const DAR_STATUS_LABEL: Record<DarStatus, string> = {
+  submitted: 'Submitted', draft: 'Draft', not_started: 'Not started',
+  overshoot_blocked: 'Overshoot blocked', past_deadline: 'Past deadline',
+}
+
+/**
+ * The Dashboard's "To do" list for a detachment scope: one row per thing that needs action, urgent ones first. A check
+ * that fails gets its own "Could not check" row, so an empty list means every check ran and found nothing.
+ * `scopeIds` is already access-checked by the caller.
+ */
+export async function getTodoRows(
   scopeIds: string[],
-  addressActor: AddressCardActor | null = null,
-  headerScope: Record<string, string | undefined> = {},
-): Promise<HomeCard[]> {
-  // `scopeIds` is a single supervisor's detachment set (≤ ~tens). Admins who
-  // haven't picked a supervisor/detachment are short-circuited to the "pick"
-  // panel upstream (resolvePortalScopeIds → mustPick), so this never receives
-  // the full ~600-detachment company list — keeping every .in() well under the
-  // PostgREST URL-length limit (CLAUDE.md) without chunking here.
+  { access = null, addressActor = null, headerScope = {} }: {
+    /** The signed-in viewer's portal access: what the audit and address rows resolve the header pick against. */
+    access?: (RosterScopeAccess & { employeeId: string | null }) | null
+    addressActor?: AddressCardActor | null
+    headerScope?: Record<string, string | undefined>
+  } = {},
+): Promise<TodoRow[]> {
+  // `scopeIds` is a single supervisor's detachment set (≤ ~tens). Admins who haven't picked a supervisor/detachment are
+  // short-circuited to the "pick" panel upstream, so this never receives the whole company's list — keeping every .in()
+  // well under the PostgREST URL-length limit (CLAUDE.md) without chunking here.
   const supabase = await createClient()
-  // Card links keep the header keys the counts were resolved with (det / sup / view). ?dets= and ?client= are not
-  // forwarded: the counts ignore them, and a page narrowed by them would not show what was counted. A scope of exactly
-  // one detachment also deep-links with ?det so the target page lands pre-scoped (esp. daily-reports, which requires ?det).
-  const { det, sup, view } = headerScope
-  const cardHref = (path: string) =>
-    portalScopeHref(`${BASE}/${path}`, { det, sup, view }, scopeIds.length === 1 ? { det: scopeIds[0] } : undefined)
+  // Links carry the whole header scope the counts were resolved with. A scope of exactly one detachment also deep-links
+  // with ?det so the target page lands pre-scoped (esp. daily-reports, which requires ?det).
+  const link = (path: string, extra?: Record<string, string>) =>
+    portalScopeHref(`${BASE}/${path}`, headerScope, { ...(scopeIds.length === 1 ? { det: scopeIds[0] } : {}), ...extra })
 
-  const [requests, dar, awol, deviation, addressCount] = await Promise.all([
-    // 1. Pending + flagged guard requests (HEAD count).
-    (async () => {
+  const check = async (key: TodoKey, thing: string, href: string, run: () => Promise<Finding>): Promise<TodoRow | null> => {
+    try {
+      const found = await run()
+      return found && { key, href, details: [], more: 0, ...found }
+    } catch (error) {
+      console.error('[portal-todo] check failed', { kind: key, error })
+      return { key, href, severity: 'warning', text: `Could not check ${thing}`, details: [], more: 0 }
+    }
+  }
+
+  // The Addresses page's rule: narrow only on an explicit pick that leaves out one of the supervisor's sites.
+  const whole = (addressActor?.previewEmployeeId
+    ? access?.supervisors.find((s) => s.id === addressActor.previewEmployeeId)?.detachmentIds
+    : access?.detachmentIds) ?? []
+  const addressIds = (headerScope.det || headerScope.dets || headerScope.client) && whole.some((id) => !scopeIds.includes(id))
+    ? scopeIds
+    : null
+
+  /** A HEAD count of this scope's rows in the given statuses; a failed one is thrown, never read as 0. */
+  const countByStatus = async (table: 'employees', statuses: string[]): Promise<number> => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { count, error } = await (supabase as any)
+      .from(table)
+      .select('id', { count: 'exact', head: true })
+      // wide-scope-ok: supervisor-portal scope, max 26 detachments
+      .in('detachment_id', scopeIds)
+      .in('status', statuses)
+    if (error || typeof count !== 'number') throw error ?? new Error('count returned nothing')
+    return count
+  }
+
+  const rows = await Promise.all([
+    check('dar', "today's DAR", link('daily-reports'), async () => {
+      const today = getRequestTodayPHT()
+      const unfiled = (await listDarRows({
+        date: today, today, detachmentIds: scopeIds, enrollmentFilter: 'enrolled-only', throwOnReadError: true,
+      })).filter((r) => r.dar_status !== 'submitted')
+      if (unfiled.length === 0) return null
+      return {
+        severity: unfiled.some((r) => r.dmc_overdue) ? 'danger' : 'warning',
+        text: `Today's DAR is not filed at ${plural(unfiled.length, 'site', 'sites')}`,
+        ...firstLines(unfiled.map((r) =>
+          `${r.detachment_name}: ${DAR_STATUS_LABEL[r.dar_status]}${r.supervisor_warning ? ' · needs covering supervisor' : ''}`)),
+      }
+    }),
+
+    check('requests', 'guard requests', link('movements-requests'), async () => {
+      // One read for the number and the lines, so the two cannot disagree. Names and types only.
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { count } = await (supabase as any)
+      const { data, count, error } = await (supabase as any)
         .from('guard_requests')
-        .select('id', { count: 'exact', head: true })
+        .select('request_type, start_date, status, employees!subject_guard_id(full_name)', { count: 'exact' })
         // wide-scope-ok: supervisor-portal scope, max 26 detachments
         .in('detachment_id', scopeIds)
         .in('status', ['pending', 'flagged'])
-      return typeof count === 'number' ? count : 0
-    })(),
-
-    // 2. Today's DAR coverage across enrolled detachments.
-    (async () => {
-      const rows = await listDarRows({
-        date: getRequestTodayPHT(),
-        today: getRequestTodayPHT(),
-        detachmentIds: scopeIds,
-        enrollmentFilter: 'enrolled-only',
-      })
-      return computeComplianceSummary(rows)
-    })(),
-
-    // 3. Open AWOL guards in scope (HEAD count). No supervisor AWOL surface
-    //    exists; this counts guards flipped to the AWOL status family.
-    (async () => {
+        .order('start_date', { ascending: true })
+        .order('id')
+        .limit(DETAIL_LINES)
+      if (error || typeof count !== 'number') throw error ?? new Error('count returned nothing')
+      if (count === 0) return null
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { count } = await (supabase as any)
-        .from('employees')
-        .select('id', { count: 'exact', head: true })
-        // wide-scope-ok: supervisor-portal scope, max 26 detachments
-        .in('detachment_id', scopeIds)
-        .in('status', ['awol_unverified', 'awol_confirmed', 'awol_notice_sent'])
-      return typeof count === 'number' ? count : 0
-    })(),
+      const open = (data ?? []) as any[]
+      return {
+        severity: 'warning',
+        text: `${plural(count, 'guard request is', 'guard requests are')} pending or flagged`,
+        ...firstLines(open.map((r) => [
+          (r.employees?.full_name as string | undefined) ?? 'Guard',
+          REQUEST_TYPE_LABEL[r.request_type as RequestType] ?? r.request_type,
+          r.start_date ? formatShortDatePHT(r.start_date) : null,
+          r.status === 'flagged' ? 'Flagged' : null,
+        ].filter(Boolean).join(' · ')), count),
+      }
+    }),
 
-    // 4. Manhour deviation flag for the current period.
-    (async () => {
-      const { blocks, countedThrough } = await computeDeviationBlocks(supabase, scopeIds)
-      // Nothing counted: no day has finished, or all the period has so far is in shifts that have not.
-      const nothingCounted = countedThrough === null ||
-        (blocks.some((b) => b.dsPending || b.nsPending) && !blocks.some((b) => hasAuthorization(b) || b.dsActualHrs || b.nsActualHrs))
-      return { ...deriveDeviationFlag(blocks), nothingCounted }
-    })(),
+    // Counts the whole AWOL status family, so the wording names no single status.
+    check('awol', 'open AWOL cases', link('roster'), async () => {
+      const count = await countByStatus('employees', ['awol_unverified', 'awol_confirmed', 'awol_notice_sent'])
+      return count === 0 ? null : { severity: 'danger', text: plural(count, 'open AWOL case', 'open AWOL cases') }
+    }),
 
-    // 5. Addresses waiting for this supervisor: the list function's own count (its scope and eligibility rules, one definition). null = not live, not
-    //    allowed or unreadable: no card rather than a wrong number.
-    (async () => {
+    check('returns', 'overdue returns', link('roster'), async () => {
+      const { overdueCount } = await getOutGuardsForDetachments(scopeIds)
+      return overdueCount === 0 ? null : {
+        severity: 'danger',
+        text: plural(overdueCount, 'overdue return', 'overdue returns'),
+      }
+    }),
+
+    // No automatic ?det here: with no pick, covered sites are counted too, and a one-site ?det would hide them on the page.
+    check('audits', 'audits to justify', portalScopeHref(`${BASE}/manhour-audits`, headerScope), async () => {
+      const { awaiting, overdue } = await getMyAuditsCount(scopeIds, access && { access, params: headerScope })
+      if (awaiting === 0) return null
+      return {
+        severity: overdue > 0 ? 'danger' : 'warning',
+        text: `${plural(awaiting, 'audit needs', 'audits need')} your justification`,
+        details: overdue > 0 ? [`${overdue} overdue`] : [],
+      }
+    }),
+
+    // The 201 Files tab's red badge rule (equal for the same detachments): without this row, expired papers and "Nothing needs you" could show together.
+    check('expired', 'expired documents', link('expiring-files', { tab: 'expired' }), async () => {
+      const { expired } = await countGuardsByDocExpiry(supabase, scopeIds, getRequestTodayPHT())
+      return expired === 0 ? null : {
+        severity: 'danger',
+        text: `${plural(expired, 'guard has', 'guards have')} an expired 201 document`,
+      }
+    }),
+
+    check('documents', 'expiring documents', link('expiring-files'), async () => {
+      const docs = await getExpiringDocsForDetachments(scopeIds, 30)
+      if (docs.length === 0) return null
+      return {
+        severity: docs.some((d) => d.daysLeft <= 7) ? 'danger' : 'warning',
+        text: `${plural(docs.length, 'document expires', 'documents expire')} within 30 days`,
+        ...firstLines(docs.map((d) =>
+          `${d.guardName} · ${d.docLabel} · ${d.daysLeft === 0 ? 'today' : plural(d.daysLeft, 'day', 'days')}`)),
+      }
+    }),
+
+    // The list function's own count (its scope and eligibility rules, one definition). Not live or not allowed: no row.
+    check('addresses', 'addresses to confirm', addressActor ? addressesHref(addressActor, headerScope) : link('addresses'), async () => {
       if (!addressActor) return null
       const r = await loadSupervisorAddressList(createAdminClient(), addressActor.userId, 'count', addressActor.previewEmployeeId, {
-        detachmentIds: addressActor.selectedDetId ? [addressActor.selectedDetId] : null,
+        detachmentIds: addressIds,
       })
-      return 'ok' in r ? r.waitingCount : null
-    })(),
+      if ('error' in r && r.error === SUPERVISOR_LIST_UNAVAILABLE) throw new Error('address list unavailable')
+      if (!('ok' in r) || r.waitingCount === 0) return null
+      return { severity: 'warning', text: plural(r.waitingCount, 'guard address to confirm', 'guard addresses to confirm') }
+    }),
+
+    // A pooled sub-site never counts: its pool is judged once, at the main.
+    check('sites', 'site staffing', link('roster'), async () => {
+      const { understaffedCount } = await getSupervisorSitesBoard(scopeIds)
+      return understaffedCount === 0 ? null : {
+        severity: 'warning',
+        text: `${plural(understaffedCount, 'site is', 'sites are')} short of guards`,
+      }
+    }),
+
+    // Early in a period no shift has finished: nothing is authorized yet, so no site counts and there is no row.
+    check('hours', 'site hours', link('manhour-deviation'), async () => {
+      const { undermannedCount } = deriveDeviationFlag((await computeDeviationBlocks(supabase, scopeIds)).blocks)
+      return undermannedCount === 0 ? null : {
+        severity: 'warning',
+        text: `${plural(undermannedCount, 'site is', 'sites are')} under authorized hours this period`,
+      }
+    }),
+
+    check('streaks', 'duty streaks', link('roster'), async () => {
+      const { count, afterBreakCount, minStreak } = await getFatigueForDetachments(scopeIds, 7)
+      if (count === 0) return null
+      return {
+        severity: 'warning',
+        text: `${plural(count, 'guard is', 'guards are')} on ${minStreak}+ day streaks`,
+        details: count > afterBreakCount ? [`${afterBreakCount} with a day without duty before the streak`] : [],
+      }
+    }),
   ])
 
-  const requestsCard: HomeCard = {
-    key: 'requests',
-    label: 'Guard Requests',
-    value: String(requests),
-    sub: requests === 0 ? 'No pending requests' : 'pending & flagged',
-    severity: requests > 0 ? 'warn' : 'ok',
-    href: cardHref('movements-requests'),
-  }
-
-  const darCard: HomeCard = {
-    key: 'dar',
-    label: "Today's DAR",
-    value: dar.totalEnrolled === 0 ? '—' : `${dar.submittedCount}/${dar.totalEnrolled}`,
-    sub:
-      dar.totalEnrolled === 0
-        ? 'No DAR-enabled detachments'
-        : dar.overdueCount > 0
-          ? `${dar.overdueCount} past deadline`
-          : dar.submittedCount < dar.totalEnrolled
-            ? `${dar.totalEnrolled - dar.submittedCount} not yet submitted`
-            : 'all submitted today',
-    severity:
-      dar.totalEnrolled === 0
-        ? 'info'
-        : dar.overdueCount > 0
-          ? 'danger'
-          : dar.submittedCount < dar.totalEnrolled
-            ? 'warn'
-            : 'ok',
-    href: cardHref('daily-reports'),
-  }
-
-  const awolCard: HomeCard = {
-    key: 'awol',
-    label: 'Open AWOL',
-    value: String(awol),
-    // Count spans the AWOL status family (unverified/confirmed/notice-sent), so
-    // keep the label neutral rather than naming a single status.
-    sub: awol === 0 ? 'No open cases' : awol === 1 ? 'open AWOL case' : 'open AWOL cases',
-    severity: awol > 0 ? 'danger' : 'ok',
-    href: cardHref('roster'),
-  }
-
-  const deviationCard: HomeCard = {
-    key: 'deviation',
-    label: 'Manpower Deviation',
-    // Early in a period there is no finished shift yet: no verdict, not "OK".
-    value: deviation.nothingCounted ? '—' : deviation.undermannedCount > 0 ? String(deviation.undermannedCount) : 'OK',
-    sub: deviation.nothingCounted ? 'no finished shifts yet' : deviation.undermannedCount > 0 ? 'under hours this period' : 'on target this period',
-    severity: deviation.hasDeviation ? 'warn' : 'ok',
-    href: cardHref('manhour-deviation'),
-  }
-
-  const cards = [requestsCard, darCard, awolCard, deviationCard]
-  if (addressCount !== null && addressActor) {
-    cards.push({
-      key: 'addresses',
-      label: 'Addresses to confirm',
-      value: String(addressCount),
-      sub: addressCount === 0 ? 'Nothing waiting' : addressCount === 1 ? 'guard address to check' : 'guard addresses to check',
-      severity: addressCount > 0 ? 'warn' : 'ok',
-      href: addressesHref(addressActor),
-    })
-  }
-  return cards
+  // Stable sort: urgent first, otherwise the order above.
+  return rows.filter((r): r is TodoRow => r !== null)
+    .sort((a, b) => Number(a.severity !== 'danger') - Number(b.severity !== 'danger'))
 }

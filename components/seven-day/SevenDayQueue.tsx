@@ -139,7 +139,7 @@ export default function SevenDayQueue(props: SevenDayQueueProps) {
     return file(items, via)
   }
   const confirmSame = (chosen: ToDoCase[]) => {
-    void send(chosen.flatMap((c) => (c.last ? [{ case: c, days: c.days, preset: c.last.reason_preset, text: c.last.reason_text }] : [])), 'confirm')
+    void send(chosen.flatMap((c) => (c.last ? [{ case: c, days: c.days, preset: c.last.reason_preset, text: c.last.reason_text, asked: c.last.reliever_asked ?? null }] : [])), 'confirm')
   }
 
   // One case's form may start with a reason. A streak can span sites, so it comes only from the viewer's sites, the chosen store and the chosen

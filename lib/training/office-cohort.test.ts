@@ -8,9 +8,10 @@ import { fetchBulkInviteCandidates } from '@/app/dashboard/admin/training/dashbo
 const { from } = vi.hoisted(() => ({ from: vi.fn() }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ from }) }))
 vi.mock('@/lib/admin-rbac/require', () => ({ requireSectionEdit: async () => ({ ok: true, access: { isAdmin: true } }) }))
-vi.mock('@/lib/training/settings', () => ({
-  getTrainingDashboardSettings: async () => ({ retroEnforcementMode: 'hard', retroGraceDays: 14, retroScheduledHardAt: null }),
-}))
+vi.mock('@/lib/training/settings', () => {
+  const settings = async () => ({ retroEnforcementMode: 'hard', retroGraceDays: 14, retroScheduledHardAt: null })
+  return { getTrainingDashboardSettings: settings, getTrainingDashboardSettingsStrict: settings }
+})
 
 const employees = [
   { id: 'guard', full_name: 'Guard', employee_type: 'guard', status: 'on_duty', guard_code: 'G1', detachment_id: 'd1', user_id: 'u1' },

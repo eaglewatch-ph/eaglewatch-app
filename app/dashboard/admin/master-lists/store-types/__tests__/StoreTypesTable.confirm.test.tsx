@@ -12,6 +12,8 @@ vi.mock('../actions', () => ({
   deleteStoreType: (...a: unknown[]) => deleteStoreType(...a),
 }))
 
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
+
 import StoreTypesTable from '../StoreTypesTable'
 import { failedText } from '@/lib/ui/failure-text'
 import { SIGNED_OUT_BODY, SIGNED_OUT_NOTE } from '@/lib/auth/signed-out'
@@ -42,6 +44,27 @@ afterEach(() => {
 })
 
 describe('StoreTypesTable delete confirmation', () => {
+  // The box offered Delete for a type stores still use, and only the server's refusal said so.
+  it('a type in use: the box names the count and offers only Close', async () => {
+    render(<StoreTypesTable initialData={data} clients={[]} usage={{ t2: 3 }} />)
+    fireEvent.click(rowDeleteBtn('Drive-Thru'))
+    const box = await dialog()
+    await waitFor(() => expect(box).toHaveTextContent('3 stores use this type. Move them to another type before deleting it.'))
+    expect(within(box).getAllByRole('button').map((b) => b.textContent)).toEqual(['Close'])
+    fireEvent.click(await dialogBtn('Close'))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(deleteStoreType).not.toHaveBeenCalled()
+  })
+
+  // A count that could not be read must not read as 0 ("nothing uses it").
+  it('an unknown count reads "Not known", and its box says it could not be checked', async () => {
+    render(<StoreTypesTable initialData={data} clients={[]} usage={{ t1: 0 }} />)
+    expect(screen.getByText('Mall Branch').closest('tr')).toHaveTextContent('Stores using it: 0')
+    expect(screen.getByText('Drive-Thru').closest('tr')).toHaveTextContent('Stores using it: Not known')
+    fireEvent.click(rowDeleteBtn('Drive-Thru'))
+    expect(await dialog()).toHaveTextContent('could not be checked')
+  })
+
   it('opens an in-app alertdialog, never window.confirm, and does nothing yet', async () => {
     openDeleteFor('Drive-Thru')
     expect(await dialog()).toHaveTextContent('Delete this store type?')

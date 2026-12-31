@@ -11,8 +11,8 @@ export type TodaySoundoffState = {
 
 /** Pure: given today's guard_soundoff events (any order), derive the duty
  *  state for the hero. Built on the shared precedence core (start > end >
- *  day_off — see lib/soundoff/duty-state.ts) so the hero, the SA monitor, and
- *  the DTR trigger all agree. A worked shift (a start today) wins over a
+ *  day_off — see lib/soundoff/duty-state.ts) so the hero and the DTR trigger
+ *  agree. A worked shift (a start today) wins over a
  *  day_off; a day_off in turn wins over an orphan end that belongs to a prior
  *  day (an NS guard who ended at 06:00 then filed a rest-day Day-Off). */
 export function deriveTodaySoundoffState(rows: SoundoffEvent[]): TodaySoundoffState {

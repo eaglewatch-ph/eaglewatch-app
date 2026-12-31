@@ -66,6 +66,35 @@ describe('<ManhoursDeviationView> breakdown', () => {
     expect([...total.querySelectorAll('td')].slice(-3).map((c) => c.textContent)).toEqual(['60.0', '4.0', '8.0'])
   })
 
+  it('a site with no recorded hours leaves the table and every total, and is named apart; alone, no 0.0 cards', () => {
+    const silent: DetDevBlock = {
+      ...BLOCK, id: 'c', name: 'Charlie', dsAuthHrs: 100, dsActualHrs: 0, noHoursRecorded: true, dsGap: gap(100, 0, 0, 0),
+    }
+    const element = (blocks: DetDevBlock[]) => (
+      <ManhoursDeviationView
+        blocks={blocks} periods={[]} periodStart="2026-10-01" periodEnd="2026-10-15" detFilter="" shiftFilter=""
+        allDetachments={[]} isAdmin userId="u1" today="2026-10-07" countedThrough="2026-10-06"
+      />
+    )
+    const r = render(element([...BLOCKS, silent]))
+    const card = (label: string) => screen.getByText(label).parentElement!
+    expect(card('Authorized Hours')).toHaveTextContent('96.0')
+    expect(card('No duty record')).toHaveTextContent('60.0')
+    expect(screen.queryByRole('link', { name: 'Charlie' })).toBeNull()
+    const apart = screen.getByRole('heading', { name: 'No hours recorded' }).closest('section')!
+    expect(apart).toHaveTextContent('Charlie')
+    expect(apart).toHaveTextContent('there is nothing to compare')
+
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'alpha' } })
+    expect(screen.queryByRole('heading', { name: 'No hours recorded' })).toBeNull()
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } })
+
+    r.rerender(element([silent]))
+    expect(screen.getByRole('heading', { name: 'No hours recorded' })).toBeInTheDocument()
+    expect(screen.queryByText('Authorized Hours')).toBeNull()
+    expect(screen.queryByText('No duty record')).toBeNull()
+  })
+
   it('links a closed store only for a viewer who can open Clients; anyone else, admins too, is told to ask the office', () => {
     const note = (canOpenClients: boolean) => {
       const r = render(

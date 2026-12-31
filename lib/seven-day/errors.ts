@@ -18,6 +18,7 @@ export function sevenDayErrorText(code: unknown): string {
 }
 
 export const SEVEN_DAY_NOTHING_APPROVED = 'Nothing was approved.'
+export const SEVEN_DAY_NOTHING_RETURNED = 'Nothing was returned.'
 export const SEVEN_DAY_TICK_CHANGED = 'Changed since you ticked it. Check it and tick it again.'
 
 const APPROVE_REFUSALS: Readonly<Record<string, string>> = {
@@ -28,7 +29,7 @@ const APPROVE_REFUSALS: Readonly<Record<string, string>> = {
   '22023': SEVEN_DAY_TICK_CHANGED,
 }
 
-/** The words for a case of a bulk approve the database refused (nothing of it was saved). Null = not a code it raises on purpose: the case may have been saved. */
+/** The words for a case of a bulk approve or bulk return the database refused (nothing of it was saved). Null = not a code it raises on purpose: the case may have been saved. */
 export function sevenDayApproveRefusal(code: unknown): string | null {
   return typeof code === 'string' && Object.hasOwn(APPROVE_REFUSALS, code) ? APPROVE_REFUSALS[code] : null
 }

@@ -6,6 +6,7 @@ import { logSlug } from '@/lib/monitoring/log-slug'
 import { getAdminAccess, canEditSection, canViewSection } from '@/lib/admin-rbac/access'
 import ReadOnlyNotice from '@/components/master-lists/ReadOnlyNotice'
 import GuardSlotCell from '../_shared/GuardSlotCell'
+import { relieverPlace } from '../_shared/reliever-place'
 import { UndoRedoProvider, UndoRedoToolbar } from '../_shared/UndoRedoProvider'
 import { loadGuardOptions } from '../_shared/guard-options-loader'
 import BranchPicker from './BranchPicker'
@@ -327,10 +328,11 @@ export default async function McDonaldsPage({ searchParams }: {
       />
 
       <UndoRedoProvider>
-        {/* GuardSlotCell, BranchPicker, DutyDsCell/DutyNsCell and TempOutSection are native
-            input/button controls the disabled fieldset reaches (DutyCells' portal-based
+        {/* BranchPicker, DutyDsCell/DutyNsCell and TempOutSection are native input/button
+            controls the disabled fieldset reaches (DutyCells' portal-based
             ResolveDriftPopover is dormant here — this page never passes `resolve`);
-            `contents` keeps the layout untouched. The store-group editors are different:
+            `contents` keeps the layout untouched. GuardSlotCell's editor is a portal,
+            gated by its canEdit prop. The store-group editors are different:
             the mobile GroupHeaderLabel editor is a portalled Sheet and the MoveToGroupButton
             popover is portalled to <body>, and portalled UI escapes a disabled fieldset. So
             they are not gated by the fieldset but by canEditGroups (admin branch =
@@ -401,6 +403,7 @@ export default async function McDonaldsPage({ searchParams }: {
                         <div className="p-2">
                           <GuardSlotCell
                             detachmentId={firstBranch.id} slotNumber={5}
+                            canEdit={canEdit} canMoveToReliever
                             guardName={relieverSlot?.guard_name ?? null} guardPhone={relieverSlot?.guard_phone ?? null} slotExists={!!relieverSlot}
                             employeeId={relieverSlot?.employee_id ?? null} isReliever={true}
                             guardOptions={guardOptions} phonesFailed={phonesFailed} mode="tile"
@@ -418,6 +421,7 @@ export default async function McDonaldsPage({ searchParams }: {
                       const dsHrs = hoursBetween(b.duty_ds_start, b.duty_ds_end)
                       const nsHrs = hoursBetween(b.duty_ns_start, b.duty_ns_end)
                       const bSlots = slotsByBranch.get(b.id) ?? new Map()
+                      const place = relieverPlace(b.id, branchList, bSlots.get(5))
                       const required = requiredByBranch.get(b.id) ?? 0
                       const filled = [1, 2, 3, 4].filter((n) => { const s = bSlots.get(n); return isOccupied(s) }).length
                       const vacant = required - filled
@@ -430,6 +434,15 @@ export default async function McDonaldsPage({ searchParams }: {
                                 className={cn(TAP_MD, 'font-semibold text-blue-700 hover:underline text-sm truncate block')}>
                                 {b.name}
                               </Link>
+                              {place.savedHere && (
+                                <div className="mt-1">
+                                  <GuardSlotCell mark mode="tile" detachmentId={b.id} slotNumber={5} isReliever={false}
+                                    guardName={place.savedHere.guard_name} guardPhone={place.savedHere.guard_phone} slotExists
+                                    employeeId={place.savedHere.employee_id} guardOptions={guardOptions} phonesFailed={phonesFailed}
+                                    canEdit={canEdit} canMoveToReliever={false}
+                                  />
+                                </div>
+                              )}
                               {canEditGroups && (
                                 <div className="mt-1 flex gap-1">
                                   <MoveToGroupButton detachmentId={b.id} currentGroup={currentGroup} targets={sa.targets} triggerLabel="Move" title="Move to another group" />
@@ -473,6 +486,7 @@ export default async function McDonaldsPage({ searchParams }: {
                                   <p className="text-xs text-gray-400 font-medium text-center">Slot {n}</p>
                                   <GuardSlotCell
                                     detachmentId={b.id} slotNumber={n}
+                                    canEdit={canEdit} canMoveToReliever={place.canMoveToReliever}
                                     guardName={s?.guard_name ?? null} guardPhone={s?.guard_phone ?? null} slotExists={!!s}
                                     employeeId={s?.employee_id ?? null} isReliever={false}
                                     guardOptions={guardOptions} phonesFailed={phonesFailed} mode="tile"
@@ -570,11 +584,13 @@ export default async function McDonaldsPage({ searchParams }: {
                             const dsHrs = hoursBetween(b.duty_ds_start, b.duty_ds_end)
                             const nsHrs = hoursBetween(b.duty_ns_start, b.duty_ns_end)
                             const bSlots = slotsByBranch.get(b.id) ?? new Map()
+                            const place = relieverPlace(b.id, branchList, bSlots.get(5))
                             const renderSlot = (n: number) => {
                               const s = bSlots.get(n)
                               return (
                                 <GuardSlotCell
                                   detachmentId={b.id} slotNumber={n}
+                                  canEdit={canEdit} canMoveToReliever={place.canMoveToReliever}
                                   guardName={s?.guard_name ?? null} guardPhone={s?.guard_phone ?? null} slotExists={!!s}
                                   employeeId={s?.employee_id ?? null} isReliever={false} guardOptions={guardOptions} phonesFailed={phonesFailed}
                                 />
@@ -609,6 +625,15 @@ export default async function McDonaldsPage({ searchParams }: {
                                       </span>
                                     )}
                                   </div>
+                                  {place.savedHere && (
+                                    <div className="mt-1">
+                                      <GuardSlotCell mark detachmentId={b.id} slotNumber={5} isReliever={false}
+                                        guardName={place.savedHere.guard_name} guardPhone={place.savedHere.guard_phone} slotExists
+                                        employeeId={place.savedHere.employee_id} guardOptions={guardOptions} phonesFailed={phonesFailed}
+                                        canEdit={canEdit} canMoveToReliever={false}
+                                      />
+                                    </div>
+                                  )}
                                   {canEditGroups && (
                                     <div className="flex gap-1">
                                       <MoveToGroupButton detachmentId={b.id} currentGroup={currentGroup} targets={sa.targets} triggerLabel="Move" title="Move to another group" />
@@ -647,6 +672,7 @@ export default async function McDonaldsPage({ searchParams }: {
                                 {idx === 0 && firstBranch && (
                                   <GuardSlotCell
                                     detachmentId={firstBranch.id} slotNumber={5}
+                                    canEdit={canEdit} canMoveToReliever
                                     guardName={relieverSlot?.guard_name ?? null} guardPhone={relieverSlot?.guard_phone ?? null} slotExists={!!relieverSlot}
                                     employeeId={relieverSlot?.employee_id ?? null} isReliever={true}
                                     guardOptions={guardOptions} phonesFailed={phonesFailed} rowSpan={branchList.length}

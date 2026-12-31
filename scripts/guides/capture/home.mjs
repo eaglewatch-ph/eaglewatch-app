@@ -1,24 +1,24 @@
-// scripts/guides/capture/home.mjs — the two "Home at a glance" figures, on a phone, signed in as the guide supervisor
+// scripts/guides/capture/home.mjs — the two Dashboard figures, on a phone, signed in as the guide supervisor
 // (all three sites in scope; the cards come from every other section's rows plus world/home.mjs).
 // pii-ok: card titles, not people
-//   home-cards.png       the "At a glance" section: Guard Requests, Today's DAR, Open AWOL, Manpower Deviation, Addresses to confirm (780 px wide clip)
-//   home-deep-cards.png  the deeper cards the caption names (DEEP_CARDS), in page order; the cards between them are hidden
-//                        for the clip, since the whole grid would be ~5600 px tall
+//   home-cards.png       the "To do" section: one row per thing that needs action (780 px wide clip)
+//   home-deep-cards.png  some of the "Good to know" cards (DEEP_CARDS), in page order; the cards between them are hidden
+//                        for the clip, to keep the picture short
 // The fixed bottom bar and top bar are hidden for the clips: a clip is stitched from the whole page, so a fixed bar would land mid-image.
 
 import { GUIDE_SUPERVISOR } from '../guide-world.mjs'
 
-// Caption: "The deeper cards — site health, out guards, allowance, expiring documents, birthdays and more."
-const DEEP_CARDS = ['My Sites', 'Coverage', 'Out Guards', 'My Allowance', 'Expiring Docs', 'Birthdays']
+// Site health, out guards, allowance and birthdays.
+const DEEP_CARDS = ['My Sites', 'Out Guards', 'My Allowance', 'Birthdays']
 
 export async function capture(h) {
   const page = await h.newPage(h.browser, GUIDE_SUPERVISOR.email, h.PHONE)
   try {
     await h.go(page, '/dashboard/supervisors-portal')
-    await page.getByRole('heading', { name: 'At a glance' }).waitFor()
-    // Every deeper card streams in behind a Suspense skeleton: wait for the last one's real content.
-    await page.getByText('Recent Incidents', { exact: true }).waitFor()
-    await page.getByText('Inbox', { exact: true }).first().waitFor()
+    await page.getByRole('heading', { name: 'To do', exact: true }).waitFor()
+    await page.getByRole('heading', { name: 'Good to know', exact: true }).waitFor()
+    // The to-do list and every card stream in behind a Suspense skeleton (a card with nothing to say renders nothing):
+    // wait until no skeleton is left.
     await page.waitForFunction(() => !document.querySelector('[aria-busy="true"], .animate-pulse'))
     await page.addStyleTag({ content: 'nav[aria-label="Portal navigation"], header { display: none !important; }' })
     await page.waitForTimeout(500)
@@ -29,13 +29,13 @@ export async function capture(h) {
     }
     const card = (title) => page.getByText(title, { exact: true }).first().locator('xpath=ancestor::div[contains(@class,"rounded")][1]')
 
-    // 1 · the five status cards
-    const glance = page.locator('section', { has: page.getByRole('heading', { name: 'At a glance' }) })
-    const g = await pageBox(glance)
+    // 1 · the to-do list
+    const toDo = page.locator('section', { has: page.getByRole('heading', { name: 'To do', exact: true }) })
+    const g = await pageBox(toDo)
     await h.shot(page, h.OUT.portal, 'home-cards', { fullPage: true, clip: { x: 0, y: Math.max(0, g.y - 12), width: 390, height: g.h + 24 } })
 
     // 2 · the deeper cards
-    for (const t of ['My Sites', 'Coverage', 'Out Guards', 'My Allowance', 'Expiring Docs', 'Birthdays']) {
+    for (const t of DEEP_CARDS) {
       const b = await pageBox(card(t))
       console.log(`[guides] card ${t}: y=${Math.round(b.y)} h=${Math.round(b.h)}`)
     }

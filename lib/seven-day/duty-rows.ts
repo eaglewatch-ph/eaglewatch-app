@@ -14,7 +14,7 @@ type Supa = Awaited<ReturnType<typeof createClient>>
 
 // The reason comes through the day's CURRENT submission; the hint names the column, so no other path between the two tables is picked.
 export const DUTY_COLUMNS =
-  'id, guard_id, work_date, detachment_id, streak_start, status, current_submission_id, employees!guard_id(full_name, last_name, first_name, guard_code), seven_day_submissions!current_submission_id(reason_preset)'
+  'id, guard_id, work_date, detachment_id, streak_start, status, current_submission_id, employees!guard_id(full_name, last_name, first_name, guard_code), seven_day_submissions!current_submission_id(reason_preset, reliever_asked)'
 
 export type DutyRow = {
   id: string
@@ -25,7 +25,7 @@ export type DutyRow = {
   status: SevenDayStatus
   current_submission_id: string | null
   employees: { full_name: string | null; last_name: string | null; first_name: string | null; guard_code: string | null } | null
-  seven_day_submissions: { reason_preset: ReasonPreset } | null
+  seven_day_submissions: { reason_preset: ReasonPreset; reliever_asked: boolean | null } | null
 }
 type SaRow = { detachment_id: string; employee_id: string; employees: { full_name: string | null } | null }
 
@@ -64,6 +64,7 @@ export function toSummaryDuties(rows: readonly DutyRow[], sites: ReadonlyMap<str
     status: r.status,
     submissionId: r.current_submission_id,
     reason: r.seven_day_submissions?.reason_preset ?? null,
+    relieverAsked: r.seven_day_submissions?.reliever_asked ?? null,
     siteId: r.detachment_id,
     // No FK on the day's site: a merged-away site can leave no row.
     siteName: sites.get(r.detachment_id)?.name ?? REMOVED_SITE,

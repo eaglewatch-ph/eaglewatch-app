@@ -13,6 +13,9 @@ import { parseMapsLink } from '@/lib/detachments/maps-link'
 import { type GeocodeScope } from './geocode-scope'
 import { DATA_COMPLETENESS_HREF } from '@/lib/detachments/data-completeness-href'
 import { runGeocodeBatch, type LowConfidenceSuggestion, type ActiveRow } from '@/lib/detachments/geocode-batch'
+import { logAuditEventChecked, AUDIT_ACTIONS } from '@/lib/audit-log'
+import { diffFields } from '@/lib/detachments/diff-fields'
+import { isUuid } from '@/lib/uuid'
 
 const GEOCODING_PATH = '/dashboard/admin/clients/detachments/geocoding'
 
@@ -127,19 +130,79 @@ export type SetLocationResult = { ok: true; precision: 'manual' } | { error: str
 // Write a manual pin from explicit coords (used to confirm a low-confidence
 // Places suggestion). Locks the pin from batch overwrite.
 // Validates coordinate sanity so every caller is protected at a single chokepoint.
+// It may overwrite an exact pin, so the old one goes to the site's field history; if that cannot be written,
+// the old pin is put back.
+const PIN_FIELDS = ['latitude', 'longitude', 'geocode_source', 'geocode_precision'] as const
+// Everything a pin write sets, so it can be undone.
+const PIN_COLUMNS = [...PIN_FIELDS, 'geocoded_at', 'geocode_stale', 'geocode_query'] as const
+// The API returns a stored coordinate rounded to 15 digits, so `=` on the value it returned can miss the very row it
+// came from. About 0.1 mm on the ground.
+const SAME_COORDINATE = 1e-9
+const PIN_SAVE_FAILED = "Couldn't save the pin — try again."
+const PIN_CHANGED = "This site's pin was just changed by someone else. Reload the page and check it before saving."
+
 async function writeManualPin(
   admin: ReturnType<typeof createAdminClient>, id: string, lat: number, lng: number,
 ): Promise<{ error?: string }> {
+  if (!isUuid(id)) return { error: 'Detachment not found.' }
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return { error: 'Invalid coordinates.' }
   if (lat < -90 || lat > 90) return { error: 'Latitude must be between -90 and 90.' }
   if (lng < -180 || lng > 180) return { error: 'Longitude must be between -180 and 180.' }
-  const { error } = await admin.from('detachments').update({
-    latitude: lat, longitude: lng,
-    geocode_precision: 'manual', geocode_source: 'manual',
-    geocoded_at: new Date().toISOString(), geocode_stale: false,
+  const { data, error: readError } = await admin.from('detachments')
+    .select(PIN_COLUMNS.join(', ')).eq('id', id).maybeSingle()
+  if (readError) {
+    console.error('[geocode] current pin read failed', { id, error: readError })
+    return { error: PIN_SAVE_FAILED }
+  }
+  const before = data as unknown as Record<string, unknown> | null
+  if (!before) return { error: 'Detachment not found.' }
+
+  // Writes only while the row still holds the pin `held`, so a save made in between is never overwritten.
+  const updateWhilePinIs = (held: Record<string, unknown>, values: Record<string, unknown>) => {
+    let query = admin.from('detachments').update(values as never).eq('id', id)
+    for (const field of PIN_FIELDS) {
+      const value = held[field]
+      if (value == null) query = query.is(field, null)
+      else if (typeof value === 'number') query = query.gte(field, value - SAME_COORDINATE).lte(field, value + SAME_COORDINATE)
+      else query = query.eq(field, value as never)
+    }
+    return query
+  }
+
+  const pin = { latitude: lat, longitude: lng, geocode_source: 'manual', geocode_precision: 'manual' }
+  const savedAt = new Date().toISOString()
+  const { data: written, error } = await updateWhilePinIs(before, {
+    ...pin,
+    geocoded_at: savedAt, geocode_stale: false,
     geocode_query: null,
-  } as never).eq('id', id)
-  return error ? { error: error.message } : {}
+  }).select('id')
+  if (error) {
+    console.error('[geocode] pin write failed', { id, error })
+    return { error: PIN_SAVE_FAILED }
+  }
+  if (!written?.length) return { error: PIN_CHANGED }
+
+  const changes = diffFields(before, pin, PIN_FIELDS)
+  if (changes.length === 0) return {}
+  const logged = await logAuditEventChecked({
+    action: AUDIT_ACTIONS.detachment.data_remediation,
+    resourceType: 'detachment',
+    resourceId: id,
+    metadata: { fields: changes.map((c) => c.field), changes },
+  })
+  if (logged) return {}
+
+  // The history entry is the only record of the old pin: without it, put the pin back.
+  // `geocoded_at` keeps this from undoing someone else's later save of the same pin.
+  const { data: restored, error: restoreError } = await updateWhilePinIs(pin, before).eq('geocoded_at', savedAt).select('id')
+  if (restoreError || !restored?.length) {
+    console.error('[geocode] pin saved without history, old pin not restored', { id })
+    const previous = before.latitude == null || before.longitude == null
+      ? 'There was no pin before.'
+      : `The previous pin was ${before.latitude}, ${before.longitude} — note it down.`
+    return { error: `The new pin was saved but its history was not. ${previous}` }
+  }
+  return { error: PIN_SAVE_FAILED }
 }
 
 // Confirm a low-confidence Places suggestion: accept its coords as a manual pin.

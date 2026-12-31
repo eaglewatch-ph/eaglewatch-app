@@ -19,7 +19,7 @@
 -- The January 2027 days are fixed dates; everything that follows the clock sits at the Planet Sports site, so no McDonalds list, count or page position depends on today's date.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(105);
+select plan(106);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('27300000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -409,6 +409,15 @@ select is(
             'advance', (select jsonb_object_agg(q.id, jsonb_build_array(q.current_submission_id, q.current_decision_id)) from public.seven_day_advance_requests q
                          where q.client_kind = 'mcdonalds' and q.status not in ('expired', 'used')))),
   'every day of a several-group page carries its own current submission, decision and links, and every advance request its own submission and decision');
+reset role;
+
+-- ===== ASKED (20270402100000): the object the pages read carries the reliever answer, null where none was given ====================
+insert into public.seven_day_submissions (id, reason_preset, reason_text, submitted_by_login, submitted_by_employee, submitted_by_employee_set, on_behalf, reliever_asked) values
+  (pg_temp.sub(9), 'no_reliever', 'a reason with its answer', pg_temp.u(1), pg_temp.e(1), array[pg_temp.e(1)], false, false);
+set local role authenticated;
+select pg_temp.act(5);
+select is((select string_agg((submission_json ? 'reliever_asked')::text || ':' || coalesce(submission_json ->> 'reliever_asked', 'none'), ',' order by id)
+  from public.seven_day_submissions_json(array[pg_temp.sub(1), pg_temp.sub(9)])), 'true:none,true:false', 'the submission object carries reliever_asked (FAILS IF the page never receives the answer)');
 reset role;
 
 -- ===== ADVANCE LIST CAP: 201 open requests of one site, only the first 200 are listed =============================================

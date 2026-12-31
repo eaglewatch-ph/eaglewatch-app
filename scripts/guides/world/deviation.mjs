@@ -16,14 +16,14 @@
 // Only the previous cut-off is seeded: the current one belongs to the DAR section's rota.
 // Ids: guideId('a301', n) sound-offs (shared id space with dmc.mjs, told apart by guard).
 
-import { ensureCalendar, ensureGuardAccounts, ensurePhoto, planSite, revertSites, writeSite } from './dmc.mjs'
+import { ensureCalendar, ensureGuardAccounts, ensureSoundoffPhotos, planSite, revertSites, writeSite } from './dmc.mjs'
 
 const SITES = ['lakeside', 'bayfront']
 
 export async function seed(ctx) {
   await ensureCalendar(ctx)
   await ensureGuardAccounts(ctx)
-  const photoUrl = await ensurePhoto(ctx)
+  const photoUrl = await ensureSoundoffPhotos(ctx)
   await revertSites(ctx, SITES, ['a301', 'a301'])
   for (const detKey of SITES) {
     await writeSite(ctx, planSite({ detKey, today: ctx.today, photoUrl, withSpecials: false, periodsOnly: 'previous' }))

@@ -133,7 +133,7 @@ export function StreakGroupRow({ layout, group, status, rights, viewerId, highli
 
   // Each distinct justification (and return / rejection note) of the days here, labelled by its days: an extension day is justified on its own,
   // so one row can hold several reasons and an approver must see every one they decide on.
-  const reasons = distinctByDay(days, (d) => d.current_submission && { id: d.current_submission.id, text: reasonWords(d.current_submission.reason_preset, d.current_submission.reason_text) })
+  const reasons = distinctByDay(days, (d) => d.current_submission && { id: d.current_submission.id, text: reasonWords(d.current_submission) })
   const notes = status === 'returned' || status === 'rejected'
     ? distinctByDay(days, (d) => d.current_decision?.note ? { id: d.current_decision.id, text: d.current_decision.note } : null)
     : []

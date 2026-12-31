@@ -486,13 +486,13 @@ function shiftView(a: ShiftArgs): ShiftView {
   const coveredByDay = Math.min(new Set(stayed.filter((id) => !reportedGuards.has(id))).size, Math.max(0, required - atEnd))
 
   // The lines that explain a shift with guards missing.
-  const explain = (status: ShiftStatus) => {
+  const explain = (status: ShiftStatus, filled = reported) => {
     if (nightNobody && claims && nowMs >= claims.s && status !== 'covered_by_day') {
       const stayed = dayLeft.flatMap((d) => (d.at !== null && d.at > claims.s ? [d.at] : []))
       if (stayed.length > 0) findings.push({ kind: 'day_guard_until', at: isoOf(Math.max(...stayed)) })
       else if (nowMs < claims.e && a.dayDuties.some(stillOpen)) findings.push({ kind: 'day_guard_on' })
     }
-    if (dayOff && reported < required) findings.push({ kind: 'day_off', names: a.dayOffNames })
+    if (dayOff && filled < required) findings.push({ kind: 'day_off', names: a.dayOffNames })
   }
 
   if (claims && nowMs < claims.s) {
@@ -546,7 +546,7 @@ function shiftView(a: ShiftArgs): ShiftView {
     flagOpen(state)
   }
   if (reported > 0 && coveredByDay > 0) findings.push({ kind: 'day_guard_posts', posts: coveredByDay })
-  if (status !== 'covered_by_day' && (reported + coveredByDay < required || NEEDS_ACTION.has(status))) explain(status)
+  if (status !== 'covered_by_day' && (reported + coveredByDay < required || NEEDS_ACTION.has(status))) explain(status, reported + coveredByDay)
   return view(status, { needsAction: NEEDS_ACTION.has(status) || short, coveredByDay })
 }
 

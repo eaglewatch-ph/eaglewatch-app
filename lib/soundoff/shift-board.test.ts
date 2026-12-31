@@ -328,6 +328,12 @@ describe('shift board: a night covered by the day guard', () => {
       .toMatchObject({ status: 'short_reported', needsAction: true, reported: 1, coveredByDay: 1 })
   })
 
+  it('a night the day guard fills does not list the day off as a gap, whatever else needs action', () => {
+    const { night } = look(D, iso(D1, '12:00'), [...allDay('A'), start('B', 'NS', iso(D, '18:50')), dayOff('C', iso(D, '06:00'))], { ns: 2 })
+    expect(night).toMatchObject({ status: 'no_end', reported: 1, coveredByDay: 1, dayOffNames: ['Guard C'] })
+    expect(kinds(night)).not.toContain('day_off')
+  })
+
   it('a day guard who also filed for the night is not counted twice', () => {
     // The night Start comes after the day End: one filed inside the day duty would take that End as its own.
     const rows = [

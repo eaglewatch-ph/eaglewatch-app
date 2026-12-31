@@ -8,7 +8,7 @@
 --   707 host detachment B with HOME store S (SA2 must NOT see it) · 708 B 11-11 filed by the guard user (own row)
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(43);
+select plan(48);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('26200000-0000-4000-8000-0000000a' || lpad(n::text, 4, '0'))::uuid $$;
 create function pg_temp.e(n int) returns uuid language sql immutable as $$ select ('26200000-0000-4000-8000-0000000b' || lpad(n::text, 4, '0'))::uuid $$;
@@ -209,6 +209,21 @@ select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000
 select is(pg_temp.att(pg_temp.e(27), '2026-11-05'), '1', 'SA of A: the same guard-day is the A fallback (the B live start is out of scope) - the number moves');
 select is(pg_temp.dd('26200001-0000-4000-8000-000000000d01'), '2026-11-06', 'SA of A: the same UIR counts for its own date (the B night-shift start is out of scope) - the number moves');
 reset role;
+
+-- ---- uir_ref numbering (#723, migration 20270410100000) ----------------------------------------------------------------------------------------
+-- Failure caught: generate_uir_ref() running as the filing guard, so it counts only that guard's own reports and the second guard of a day picks
+-- the first one's uir_ref and is refused (23505 guard_uirs_uir_ref_key).
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000a0007","role":"authenticated"}', true);
+select is(pg_temp.st($$ insert into public.guard_uirs (id, guard_id, submitted_by, detachment_id, incident_date, what_text)
+  values ('26200002-0000-4000-8000-000000000001', pg_temp.e(30), pg_temp.u(7), pg_temp.d(1), '2026-12-20 09:00+08', 'ref one') $$), 'ok', 'a guard files the first UIR of a day');
+select set_config('request.jwt.claims', '{"sub":"26200000-0000-4000-8000-0000000a0016","role":"authenticated"}', true);
+select is(pg_temp.st($$ insert into public.guard_uirs (id, guard_id, submitted_by, detachment_id, incident_date, what_text)
+  values ('26200002-0000-4000-8000-000000000002', pg_temp.e(21), pg_temp.u(16), pg_temp.d(1), '2026-12-20 10:00+08', 'ref two') $$), 'ok', 'a second guard files one for the same day');
+reset role;
+select is((select count(distinct uir_ref)::int from public.guard_uirs where id::text like '26200002-%'), 2, 'the two UIRs got different uir_ref values');
+select is(has_function_privilege('authenticated', 'public.generate_uir_ref()', 'execute'), false, 'a signed-in session cannot execute generate_uir_ref() directly');
+select is(has_function_privilege('anon', 'public.generate_uir_ref()', 'execute'), false, 'anon cannot execute generate_uir_ref() directly');
 
 select * from finish();
 rollback;

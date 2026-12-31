@@ -1,6 +1,7 @@
 'use server'
 
 import { retiredRefMessage } from '@/lib/storage/retired-ref-error'
+import { isDuplicateClientSubmission } from '@/lib/supabase/idempotency'
 import { safeExtension } from '@/lib/storage/safe-extension'
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
@@ -154,10 +155,12 @@ export async function submitGuardUIR(
 
   if (insertErr) {
     // A racing replay (same id) lost the unique index → the report exists; treat as success.
-    if ((insertErr as { code?: string }).code === '23505') {
+    if (isDuplicateClientSubmission(insertErr)) {
       revalidatePath(LIST_PATH)
       redirect(`${LIST_PATH}?flash=uir_submitted`)
     }
+    // Any other unique index (a colliding uir_ref, #723) means nothing was saved.
+    if ((insertErr as { code?: string }).code === '23505') return { error: 'Your report was not saved. Please try again.' }
     return { error: retiredRefMessage(insertErr) ?? insertErr.message }
   }
 

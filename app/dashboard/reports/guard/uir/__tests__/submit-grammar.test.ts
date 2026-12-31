@@ -187,9 +187,17 @@ describe('submitGuardUIR — gate + recorder wiring', () => {
   })
 
   it('does not record on a racing-replay duplicate (23505 redirect)', async () => {
-    s.insertError = { message: 'dup', code: '23505' }
+    s.insertError = { message: 'duplicate key value violates unique constraint "guard_uirs_client_submission_id_key"', code: '23505' }
     const form = fd({ ...minimalFields, __grammar_token: 'tok-1', __grammar_decisions: '[]' })
     await expect(submitGuardUIR({}, form)).rejects.toMatchObject(REDIRECT)
+    expect(order).not.toContain('record')
+  })
+
+  // failure caught: a clash on any other unique index (#723, a colliding uir_ref) read as "already filed", so the guard saw success and nothing was saved
+  it('a 23505 on another index says the report was not saved, without the database text', async () => {
+    s.insertError = { message: 'duplicate key value violates unique constraint "guard_uirs_uir_ref_key"', code: '23505' }
+    const res = await submitGuardUIR({}, fd({ ...minimalFields, client_submission_id: 'csid-1' }))
+    expect(res).toEqual({ error: 'Your report was not saved. Please try again.' })
     expect(order).not.toContain('record')
   })
 

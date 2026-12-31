@@ -35,6 +35,7 @@
     "lint:table-grants": "node scripts/check-new-table-grants.mjs",
     "lint:employee-cohort": "node scripts/check-employee-cohort-filter.mjs",
     "lint:employee-columns": "node scripts/check-employee-column-reads.mjs",
+    "lint:private-columns": "node scripts/check-private-column-reads.mjs",
     "lint:plan-cache": "node scripts/check-plan-cache-pins.mjs",
     "lint:stats-keys": "node scripts/check-stats-keys.mjs",
     "lint:viewer-projection": "node scripts/check-stats-viewer-projection.mjs",

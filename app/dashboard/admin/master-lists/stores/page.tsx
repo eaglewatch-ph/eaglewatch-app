@@ -23,6 +23,7 @@ import { Button } from '@/components/ui/button'
 import { PageHeading } from '@/components/ui/page-heading'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { EmptyState } from '@/components/ui/empty-state'
+import { STATUS_TONE_CLASS, type StatusTone } from '@/components/ui/status-chip'
 import { cn } from '@/lib/utils'
 import { loadStoreGroups, emptySnapshot } from '@/lib/store-groups/snapshot'
 import { resolveCanEditGroups } from '@/lib/store-groups/server'
@@ -56,11 +57,12 @@ function dutyTimeForBranch(idofs: IdofEntry[], today: string): { ds: string; ns:
   return { ds, ns }
 }
 
-function StatCard({ label, value, color }: { label: string; value: string | number; color: string }) {
+/** A number tile: tinted only when the number is not zero. */
+function StatTile({ label, value, tone }: { label: string; value: number; tone: StatusTone }) {
   return (
-    <div className={`rounded-xl border p-4 ${color}`}>
+    <div className={cn('rounded-lg border p-4', value === 0 ? 'bg-card' : STATUS_TONE_CLASS[tone])}>
       <p className="text-2xl font-bold">{value}</p>
-      <p className="text-xs font-medium mt-0.5 opacity-80">{label}</p>
+      <p className="text-xs font-medium mt-0.5">{label}</p>
     </div>
   )
 }
@@ -317,12 +319,12 @@ export default async function McDonaldsPage({ searchParams }: {
         </p>
       )}
 
-      {/* Stat Cards */}
+      {/* Number tiles */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <StatCard label="Total Branches" value={totalBranches} color="bg-blue-50 border-blue-200 text-blue-900" />
-        <StatCard label="Total Required Guards" value={totalRequired} color="bg-green-50 border-green-200 text-green-900" />
-        <StatCard label="Total Lacking" value={vacancies} color={vacancies > 0 ? 'bg-red-50 border-red-200 text-red-900' : 'bg-gray-50 border-gray-200 text-gray-800'} />
-        <StatCard label="Temporary Out" value={tempOutCount} color={tempOutCount > 0 ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-gray-50 border-gray-200 text-gray-800'} />
+        <StatTile label="Branches" value={totalBranches} tone="info" />
+        <StatTile label="Required guards" value={totalRequired} tone="success" />
+        <StatTile label="Lacking" value={vacancies} tone="danger" />
+        <StatTile label="Temporary out" value={tempOutCount} tone="warning" />
       </div>
 
       {/* Same read-only convention as the grid below, applied INSIDE the

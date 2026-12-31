@@ -398,3 +398,4 @@ full record.
 - 2026-12-30 · #712 · 7th-Day Duty: the form asks "Did you ask for a reliever?" (#638) · risk high · rounds 3 · arbiter 3 (fix-verify 2, opus 2) · merged · Codex 7d: 658 runs (260 high)
 - 2026-12-30 · #693 · Supervisors: position history and one-person saves (database part) · risk high · rounds 5 · arbiter 5 (opus 1) · substitute 1 · awaiting-owner-merge · Codex 7d: 659 runs (261 high)
 - 2026-12-30 · #720 · Applicants line: database part (nothing uses it yet) · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 660 runs (261 high)
+- 2026-12-31 · #715 · Confirmed typed hours stay confirmed after a staff edit (#703) · risk high · rounds 2 · arbiter 2 (fix-verify 1, opus 1) · merged · Codex 7d: 666 runs (263 high)

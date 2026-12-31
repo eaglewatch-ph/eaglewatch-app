@@ -138,6 +138,7 @@ describe('write popovers opened by a clickable cell', () => {
 
   it('GuardSlotCell: does not open its editor inside a disabled fieldset', () => {
     render(<UndoRedoProvider><Locked>{slot}</Locked></UndoRedoProvider>)
+    expect(screen.getByRole('button', { name: /Slot 1.*Juan/ })).toBeDisabled()
     fireEvent.click(screen.getByText('Juan'))
     expect(screen.queryByRole('button', { name: /save/i })).toBeNull()
   })
@@ -158,6 +159,7 @@ describe('write popovers opened by a clickable cell', () => {
 
   it('DutyDsCell: does not open its editor inside a disabled fieldset', () => {
     render(<Locked>{duty}</Locked>)
+    expect(screen.getByRole('button', { name: /Day shift.*6AM - 6PM/ })).toBeDisabled()
     fireEvent.click(screen.getByText("6AM - 6PM"))
     expect(screen.queryByText('Day Shift')).toBeNull()
   })

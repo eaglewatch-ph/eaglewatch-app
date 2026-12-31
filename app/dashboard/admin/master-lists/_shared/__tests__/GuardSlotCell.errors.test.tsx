@@ -4,6 +4,7 @@
 // cell re-reads its props once.
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { nextRedirect } from '@/__tests__/helpers/confirm-dialog'
 import { toast } from '@/__tests__/helpers/sonner-mock'
 import { resetSafeRefresh, settleProbes, stubPing } from '@/__tests__/helpers/safe-refresh'
@@ -441,5 +442,29 @@ describe('GuardSlotCell mark — a reliever saved at a store whose place 5 the p
     render(boxCell({ mark: true, slotNumber: 5, canEdit: false }))
     expect(screen.getByText(MARK)).toBeTruthy()
     expect(screen.queryByRole('button')).toBeNull()
+  })
+})
+
+// The box used to be a clickable <td>/<div> with nothing to focus: only a mouse could open a slot.
+describe('GuardSlotCell box — keyboard', () => {
+  const inMode = (mode: 'tile' | 'cell', over: Partial<React.ComponentProps<typeof GuardSlotCell>> = {}) =>
+    mode === 'cell' ? inTable(boxCell({ mode, ...over })) : boxCell({ mode, ...over })
+
+  it.each(['tile', 'cell'] as const)('%s: Tab reaches the box by its slot and guard, Enter opens the editor', async (mode) => {
+    const user = userEvent.setup()
+    render(inMode(mode))
+    await user.tab()
+    expect(screen.getByRole('button', { name: /Slot 1.*Juan Cruz.*09171234567/ })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeTruthy()
+  })
+
+  it.each(['tile', 'cell'] as const)('%s: an empty slot is a button that says it is empty', async (mode) => {
+    const user = userEvent.setup()
+    render(inMode(mode, { guardName: null, guardPhone: null }))
+    await user.tab()
+    expect(screen.getByRole('button', { name: /Slot 1.*empty/ })).toHaveFocus()
+    await user.keyboard(' ')
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeTruthy()
   })
 })

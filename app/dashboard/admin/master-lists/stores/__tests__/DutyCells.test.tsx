@@ -2,6 +2,7 @@
 // may have landed with only the response lost.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { resetSafeRefresh, settleProbes, stubPing } from '@/__tests__/helpers/safe-refresh'
 import { SIGNED_OUT_BODY, SIGNED_OUT_NOTE } from '@/lib/auth/signed-out'
 
@@ -11,7 +12,7 @@ vi.mock('../duty-actions', () => ({ saveDutyShift: (...a: unknown[]) => h.save(.
 vi.mock('@/app/dashboard/admin/clients/detachments/[id]/idofs/actions', () => ({ matchIdofHours: vi.fn() }))
 vi.mock('@/lib/monitoring/sentry-lazy', () => ({ addBreadcrumbLazy: (...a: unknown[]) => h.breadcrumb(...a) }))
 
-import { DutyDsCell } from '../DutyCells'
+import { DutyDsCell, DutyHoursDisplay, type ResolveContext } from '../DutyCells'
 
 beforeEach(() => { h.save.mockReset(); h.refresh.mockReset(); h.breadcrumb.mockReset(); stubPing() })
 afterEach(() => { cleanup(); resetSafeRefresh(); vi.unstubAllGlobals() })
@@ -54,5 +55,39 @@ describe('duty shift editor: a rejected Clear', () => {
     await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(SIGNED_OUT_NOTE))
     await settleProbes()
     expect(h.refresh).not.toHaveBeenCalled()
+  })
+})
+
+// A drifted hours cell the viewer may resolve: 12 h duty window against 8 h of authorized IDOF.
+const resolve: ResolveContext = {
+  detachmentId: 'd1', detachmentName: 'Demo Branch', shift: 'ds', windowStart: '06:00', windowHours: 12,
+  idofHours: 8, idofRates: [8], idofRows: [{ id: 'i1', idofNumber: '1', currentHours: 8 }],
+}
+const hoursCell = (over: Partial<React.ComponentProps<typeof DutyHoursDisplay>> = {}) => inRow(
+  <DutyHoursDisplay hours={12} idofRates={[8]} source="explicit" resolve={resolve} canEditWindow canMatchIdof {...over} />,
+)
+
+describe('duty cells: keyboard', () => {
+  it('the shift cell is a button named for the shift and its times; Enter opens the editor', async () => {
+    const user = userEvent.setup()
+    render(cell('06:00', '18:00'))
+    await user.tab()
+    expect(screen.getByRole('button', { name: /Day shift.*6AM - 6PM/ })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(await screen.findByRole('button', { name: 'Clear' })).toBeTruthy()
+  })
+
+  it('a drifted hours cell the viewer may resolve is a button; Enter opens the choices', async () => {
+    const user = userEvent.setup()
+    render(hoursCell())
+    await user.tab()
+    expect(screen.getByRole('button', { name: /Resolve day shift hours.*12/ })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(await screen.findByRole('button', { name: 'Confirm' })).toBeTruthy()
+  })
+
+  it('a viewer who may not edit master lists gets no button on a drifted hours cell', () => {
+    render(hoursCell({ canEditMasterLists: false }))
+    expect(screen.queryByRole('button')).toBeNull()
   })
 })

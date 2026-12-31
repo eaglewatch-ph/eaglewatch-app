@@ -47,6 +47,9 @@ export interface ResolveContext {
   idofRows: { id: string; idofNumber: string | null; currentHours: number }[]
 }
 
+// The button that carries a clickable cell's content; its ::after stretches it (click target and inset focus ring) over the cell.
+const CELL_BUTTON = 'block w-full cursor-[inherit] outline-none after:absolute after:inset-0 focus-visible:after:ring-[3px] focus-visible:after:ring-inset focus-visible:after:ring-ring/50'
+
 function DutyShiftCell({
   detachmentId, shift, start, end, derivedLabel,
 }: {
@@ -125,7 +128,10 @@ function DutyShiftCell({
       // A <fieldset disabled> write gate cannot reach this clickable <td>, so
       // a view-only admin would get an editor with every control disabled.
       onClick={(e) => { if (!open && !isInDisabledFieldset(e.currentTarget)) setOpen(true) }}>
-      <div className="font-medium">{display}</div>
+      <button type="button" aria-haspopup="dialog" className={cn(TAP_MD, CELL_BUTTON, 'font-medium')}>
+        <span className="sr-only">{shift === 'ds' ? 'Day shift' : 'Night shift'}: </span>
+        {display}
+      </button>
 
       {open && (
         <div ref={popRef} onClick={(e) => e.stopPropagation()}
@@ -193,6 +199,12 @@ export function DutyHoursDisplay({
   const [open, setOpen] = useState(false)
   const triggerRef = useRef<HTMLTableCellElement | null>(null)
   const tip = drift ? driftTipText(hours, idofRates ?? []) : undefined
+  const value = (
+    <span className="inline-flex items-center gap-1 justify-center">
+      {hours > 0 ? fmtHrs(hours) : '—'}
+      {drift && <span aria-hidden className="text-[11px] leading-none">⚠</span>}
+    </span>
+  )
   return (
     // `TAP_CELL_MD` is INERT here: DutyHoursDisplay renders only inside the
     // `hidden md:block` desktop table (same three call sites as DutyDsCell),
@@ -207,10 +219,12 @@ export function DutyHoursDisplay({
       title={tip}
       onClick={canResolve ? () => setOpen(true) : undefined}
     >
-      <span className="inline-flex items-center gap-1 justify-center">
-        {hours > 0 ? fmtHrs(hours) : '—'}
-        {drift && <span aria-hidden className="text-[11px] leading-none">⚠</span>}
-      </span>
+      {canResolve && resolve ? (
+        <button type="button" aria-haspopup="dialog" className={cn(TAP_MD, CELL_BUTTON)}>
+          <span className="sr-only">Resolve {resolve.shift === 'ds' ? 'day' : 'night'} shift hours: </span>
+          {value}
+        </button>
+      ) : value}
       {canResolve && open && resolve && (
         <ResolveDriftPopover ctx={resolve} canMatchIdof={canMatchIdof} canEditWindow={canEditWindow}
           triggerRef={triggerRef as React.RefObject<HTMLElement | null>} onClose={() => setOpen(false)} />

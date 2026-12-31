@@ -472,15 +472,19 @@ export async function loadCopyAllowanceRows(targetId: string, sourceId: string):
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const supabase = (await createClient()) as any
   const list = (id: string) => supabase.from('detachment_supervisors').select('employee_id, position, shift').eq('detachment_id', id)
-  const [target, source, computed] = await Promise.all([list(targetId), list(sourceId), computeAllowanceForDetachment({ detachmentId: sourceId })])
+  const [target, source, shown, computed] = await Promise.all([
+    list(targetId), list(sourceId), computeAllowanceForDetachment({ detachmentId: targetId }), computeAllowanceForDetachment({ detachmentId: sourceId }),
+  ])
   if (target.error || source.error) throw new Error('Could not load the supervisor assignments.')
   type Row = { employee_id: string; position: string | null; shift: string | null }
   const key = (r: Row) =>
     `${r.position}__${r.position === 'Detachment Commander' || r.position === 'Security Assistant' ? 'any' : r.shift ?? 'any'}`
-  const byKey = new Map<string, Row[]>()
-  for (const r of (source.data ?? []) as Row[]) byKey.set(key(r), [...(byKey.get(key(r)) ?? []), r])
+  // Someone the allowance list leaves out (permanently out) takes no part on either side: they would use up a match.
+  const targets = new Set(shown.rows.map((r) => r.employee_id))
   const amounts = new Map(computed.rows.map((r) => [r.employee_id, r]))
-  return ((target.data ?? []) as Row[]).flatMap((t) => {
+  const byKey = new Map<string, Row[]>()
+  for (const r of ((source.data ?? []) as Row[]).filter((r) => amounts.has(r.employee_id))) byKey.set(key(r), [...(byKey.get(key(r)) ?? []), r])
+  return ((target.data ?? []) as Row[]).filter((r) => targets.has(r.employee_id)).flatMap((t) => {
     const from = byKey.get(key(t))?.shift()
     if (!from) return []
     const stored = amounts.get(from.employee_id)

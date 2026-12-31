@@ -76,14 +76,9 @@ export default function IncompleteList({ people, canEdit }: { people: Incomplete
         // A refusal stays, with its row, until that date is sent again.
         setErrors((old) => ({ ...Object.fromEntries(Object.entries(old).filter(([key]) => !(key in res.results))), ...refused }))
         // A refused row keeps what was typed. It drops the value it expected, so that a second Save, after the refresh has
-        // shown what is on file now, compares with that. A date retyped while the save ran stays, against the one just saved.
-        const sent = new Map<string, string>([
-          ...typed.since.map((r) => [`since:${r.employeeId}`, r.date] as const),
-          ...typed.positions.map((r) => [`position:${r.periodId}`, r.date] as const),
-        ])
-        setDrafts((d) => Object.fromEntries(Object.entries(d)
-          .filter(([key, draft]) => !(res.results[key] === null && draft.value === sent.get(key)))
-          .map(([key, draft]) => [key, refused[key] ? { value: draft.value } : res.results[key] === null ? { value: draft.value, expected: sent.get(key) } : draft])))
+        // shown what is on file now, compares with that.
+        setDrafts((d) => Object.fromEntries(Object.entries(d).filter(([key]) => res.results[key] !== null)
+          .map(([key, draft]) => [key, refused[key] ? { value: draft.value } : draft])))
         if (Object.keys(refused).length > 0) await safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
       } catch (e) {
         addBreadcrumbLazy('action.rejected', 'supervisors:incomplete-dates')
@@ -98,7 +93,8 @@ export default function IncompleteList({ people, canEdit }: { people: Incomplete
       type="date"
       aria-label={`${label}, ${p.name ?? '—'}`}
       value={drafts[key]?.value ?? current ?? ''}
-      disabled={!canEdit}
+      // Locked while a save runs: its answer clears the dates that were sent.
+      disabled={!canEdit || pending}
       onChange={(e) => type(key, e.target.value, current)}
       className={cn(TAP_MD, 'w-44 text-base md:text-sm', errors[key] && 'border-danger-fg')}
     />
@@ -123,7 +119,7 @@ export default function IncompleteList({ people, canEdit }: { people: Incomplete
         {!p.supervisorSince && p.promotedOn && canEdit && (
           <p className="mt-1 text-xs text-muted-foreground">
             Promoted in the app on <PhtDate ymd={p.promotedOn} />.{' '}
-            <Button type="button" variant="link" size="sm" className={TAP_MD} onClick={() => type(key, p.promotedOn!, p.supervisorSince)}>Use this date</Button>
+            <Button type="button" variant="link" size="sm" className={TAP_MD} disabled={pending} onClick={() => type(key, p.promotedOn!, p.supervisorSince)}>Use this date</Button>
           </p>
         )}
         {refusal(key)}
@@ -142,7 +138,7 @@ export default function IncompleteList({ people, canEdit }: { people: Incomplete
               <>
                 {dateBox(p, siteKey(s), `In this position since at ${s.detachmentName}`)}
                 {canEdit && since && (
-                  <Button type="button" variant="link" size="sm" className={TAP_MD} onClick={() => type(siteKey(s), since)}>Same as Supervisor since</Button>
+                  <Button type="button" variant="link" size="sm" className={TAP_MD} disabled={pending} onClick={() => type(siteKey(s), since)}>Same as Supervisor since</Button>
                 )}
                 {refusal(siteKey(s))}
               </>

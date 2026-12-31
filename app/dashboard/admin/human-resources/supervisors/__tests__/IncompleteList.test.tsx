@@ -50,20 +50,19 @@ describe('Incomplete info', () => {
   })
 
   // Caught: a date retyped while the save ran being dropped by the answer for the earlier one.
-  it('keeps a date retyped while the save runs, against the one just saved', async () => {
+  it('locks the date boxes while the save runs', async () => {
     let answer!: (value: unknown) => void
     save.mockReset()
-    save.mockReturnValueOnce(new Promise((resolve) => { answer = resolve })).mockResolvedValue({ ok: true, results: {} })
+    save.mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
     render(<IncompleteList people={[person('e1', 'Person One')]} canEdit />)
-    const box = () => within(screen.getByRole('table')).getByLabelText('Supervisor since, Person One') as HTMLInputElement
+    const box = (label: string) => within(screen.getByRole('table')).getByLabelText(label) as HTMLInputElement
 
-    fireEvent.change(box(), { target: { value: '2020-01-03' } })
+    fireEvent.change(box('Supervisor since, Person One'), { target: { value: '2020-01-03' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save dates' }))
-    fireEvent.change(box(), { target: { value: '2020-02-04' } })
-    await act(async () => answer({ ok: true, results: { 'since:e1': null } }))
+    await waitFor(() => expect(box('Supervisor since, Person One').disabled).toBe(true))
+    expect(box('In this position since at Sample Site, Person One').disabled).toBe(true)
 
-    expect(box().value).toBe('2020-02-04')
-    fireEvent.click(await screen.findByRole('button', { name: 'Save dates' }))
-    await waitFor(() => expect(save).toHaveBeenLastCalledWith({ since: [{ employeeId: 'e1', expected: '2020-01-03', date: '2020-02-04' }], positions: [] }))
+    await act(async () => answer({ ok: true, results: { 'since:e1': null } }))
+    expect(box('Supervisor since, Person One').disabled).toBe(false)
   })
 })

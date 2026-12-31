@@ -13,6 +13,15 @@ export function formatAllowance(raw: string | null | undefined): string {
   return trimmed
 }
 
+/** The number the allowance computation reads from a stored amount, which is free text. */
+export function parseAmount(s: string | null | undefined): number | null {
+  if (!s) return null
+  const cleaned = s.replace(/[^\d.-]/g, '')
+  if (!cleaned || cleaned === '-') return null
+  const n = Number(cleaned)
+  return Number.isFinite(n) ? n : null
+}
+
 /** An Excess/Lacking figure in words, so it never rests on colour or a minus sign. */
 export function excessText(n: number): string {
   if (n < 0) return `Lacking ${formatAllowance(String(-n))}`

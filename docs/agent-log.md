@@ -424,3 +424,4 @@ full record.
 - 2026-12-31 · #700 · Typed duty hours stay when a guard's report arrives late (#676) · risk high · rounds 8 · arbiter 8 · needs-human · Codex 7d: 736 runs (293 high)
 - 2026-12-31 · #751 · Manpower cells: keyboard access, clear messages, standard look (EWDS H21) · risk high · rounds 4 · arbiter 4 (fix-verify 3, opus 3) · merged · Codex 7d: 736 runs (293 high)
 - 2026-12-31 · #763 · Applicants sign-up no longer promises deletion after 12 months (#746) · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 745 runs (296 high)
+- 2026-12-31 · #743 · Hard-mode training changes ask first and say how many guards they restrict; a 7th-Day decision on a changed day is refused; two buttons wrap on a phone (#690, #691, #696) · risk high · rounds 4 · arbiter 4 · blocked · Codex 7d: 750 runs (298 high)

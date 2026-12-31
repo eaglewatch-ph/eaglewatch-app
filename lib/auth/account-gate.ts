@@ -29,11 +29,12 @@ const QUEUE_TEXT: Record<AccountGateBody, string> = {
 }
 
 /**
- * Is this queue wording one of the answers that mean the ACCOUNT blocks the report (#724)? The account-unread answer is not:
- * nothing is known to be wrong with the account.
+ * Is this stored queue text one of the answers that mean the ACCOUNT blocks the report (#724)? It is the queue wording, or the
+ * gate body itself when an action returned it (the guard UIR filing gate). The account-unread answer is not: nothing is known
+ * to be wrong with the account.
  */
 export function isAccountBlockQueueText(text: string): boolean {
-  return Object.entries(QUEUE_TEXT).some(([body, shown]) => body !== ACCOUNT_UNREAD_BODY && shown === text)
+  return Object.entries(QUEUE_TEXT).some(([body, shown]) => body !== ACCOUNT_UNREAD_BODY && (shown === text || body === text))
 }
 
 /** The body, when `e` is the middleware's account-gate answer to a server-action call; else null. */

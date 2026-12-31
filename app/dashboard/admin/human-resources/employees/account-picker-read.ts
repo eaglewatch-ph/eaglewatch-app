@@ -1,4 +1,5 @@
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
+import { createAdminClient } from '@/lib/supabase/admin'
 
 export type AccountPickerProfile = { id: string; email: string; full_name: string | null }
 type LinkedRow = { user_id: string | null; linked_user_ids: string[] | null }
@@ -8,7 +9,8 @@ type Reader = { from: (table: string) => { select: (cols: string) => any } } // 
 
 /**
  * Every profile (paged past the 1,000-row cap: email order, id as the tiebreak) and every employee row that carries a login,
- * for the form's "Link existing account" picker.
+ * for the form's "Link existing account" picker. The accounts are read by the server (callers gate with requireAdmin() first);
+ * the employee rows are read with the client passed in.
  *
  * A failed read of either list is `{ failed: true }` with empty lists, never a short list: a picker that silently offers
  * accounts already linked elsewhere (or none at all) looks like "nothing to pick".
@@ -18,7 +20,7 @@ export async function readAccountPicker(
 ): Promise<{ profiles: AccountPickerProfile[]; linkedRows: LinkedRow[]; failed: boolean }> {
   try {
     const [profiles, linkedRows] = await Promise.all([
-      fetchAllRows<AccountPickerProfile>(() => supabase.from('profiles').select('id, email, full_name').order('email')),
+      fetchAllRows<AccountPickerProfile>(() => createAdminClient().from('profiles').select('id, email, full_name').order('email')),
       fetchAllRows<LinkedRow>(() => supabase.from('employees').select('id, user_id, linked_user_ids').or('user_id.not.is.null,linked_user_ids.neq.{}')),
     ])
     return { profiles, linkedRows, failed: false }

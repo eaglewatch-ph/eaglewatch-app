@@ -1,5 +1,6 @@
 import 'server-only'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import type { ReclassifyDirectionFilter } from './reclassify-pure'
 import { promotionsHistoryQuery } from './promotions-query'
 
@@ -56,7 +57,8 @@ export async function loadReclassificationHistory(opts: {
   )
   let emailById = new Map<string, string>()
   if (changedByIds.length > 0) {
-    const { data: profiles, error: profilesError, status: profilesStatus } = await (supabase as any)
+    // Read by the server: the Supervisors page has passed its admin and section gates.
+    const { data: profiles, error: profilesError, status: profilesStatus } = await (createAdminClient() as any)
       .from('profiles')
       .select('id, email')
       .in('id', changedByIds)

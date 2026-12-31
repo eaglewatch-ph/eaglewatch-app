@@ -8,6 +8,7 @@ import { NextRequest } from 'next/server'
 import { parseDirectionFilter, reclassifyDirectionShortLabel } from '@/lib/employees/reclassify-pure'
 import { requireAdminExportAccess } from '@/lib/export-auth'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { todayPHT } from '@/lib/datetime/pht'
 import { promotionsHistoryQuery } from '@/lib/employees/promotions-query'
 import { toCsv, csvResponse, type CsvColumn } from '@/lib/csv'
@@ -94,10 +95,12 @@ export async function GET(req: NextRequest) {
   )
   const emailById = new Map<string, string>()
   try {
+    // Read by the server, after requireAdminExportAccess above.
+    const admin = createAdminClient()
     const profiles = await selectInChunksStrict<{ id: string; email: string | null }>(
       changedByIds,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (chunk) => (supabase as any).from('profiles').select('id, email').in('id', chunk),
+      (chunk) => (admin as any).from('profiles').select('id, email').in('id', chunk),
     )
     for (const p of profiles) if (p.email) emailById.set(p.id, p.email)
   } catch (e) {

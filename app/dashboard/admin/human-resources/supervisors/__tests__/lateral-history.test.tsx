@@ -27,8 +27,10 @@ vi.mock('@/lib/auth', () => ({ requireAdmin: async () => undefined }))
 vi.mock('@/lib/export-auth', () => ({ requireAdminExportAccess: m.gate }))
 // Stands in for PostgREST. A table read honours .ilike() and .limit(). On the history read an aliased embed is null when
 // its own ilike misses, an ilike on a display embed blanks that embed, and every .or() group must hold on a row.
-vi.mock('@/lib/supabase/server', () => ({
-  createClient: async () => {
+vi.mock('@/lib/supabase/server', () => ({ createClient: async () => fakeClient() }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => fakeClient() }))
+
+function fakeClient() {
     m.clientBuilt()
     return {
       from: (table: string) => {
@@ -56,8 +58,7 @@ vi.mock('@/lib/supabase/server', () => ({
         return b
       },
     }
-  },
-}))
+}
 
 function hits(value: unknown, pattern: string | undefined) {
   return pattern === undefined || String(value ?? '').toLowerCase().includes(pattern.replace(/[%*]/g, '').toLowerCase())

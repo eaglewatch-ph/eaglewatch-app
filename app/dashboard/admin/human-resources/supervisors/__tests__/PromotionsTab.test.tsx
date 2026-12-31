@@ -48,8 +48,10 @@ vi.mock('../PromotionsFilterBar', async () => {
 vi.mock('@/lib/employees/reclassification-history', () => ({ loadReclassificationHistory: loader }))
 vi.mock('server-only', () => ({}))
 // Stands in for PostgREST with an exact count: a range starting past the total is an error (PGRST103) with no rows and no count.
-vi.mock('@/lib/supabase/server', () => ({
-  createClient: async () => ({
+vi.mock('@/lib/supabase/server', () => ({ createClient: async () => fakeClient() }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => fakeClient() }))
+function fakeClient() {
+  return {
     from: (table: string) => {
       const b: Record<string, unknown> = {}
       const reply = () => history.dropped === table
@@ -67,8 +69,8 @@ vi.mock('@/lib/supabase/server', () => ({
           : { data: history.rows.slice(from, to + 1), count: history.rows.length, error: null }
       return b
     },
-  }),
-}))
+  }
+}
 vi.mock('@/components/datetime/PhtDateTime', () => ({ PhtDateTime: () => null }))
 vi.mock('@/components/admin/queue-page/ExportCsvButton', () => ({ default: () => null }))
 

@@ -139,6 +139,10 @@ const ALLOWLIST: ReadonlySet<string> = new Set([
   // themselves allowlisted below. Same read-only treatment as the peer
   // detachment map readers above.
   'app/dashboard/admin/clients/detachments/similar-name-actions.ts',
+
+  // loadRequirementDefaults — read-only, one row by client id; the detachment form calls it on mount, on a company change and on Retry.
+  // requireAdmin() + the Clients view gate.
+  'app/dashboard/admin/clients/companies/requirements/actions.ts',
   // Admin-gated (requireAdmin + requireSectionEdit('clients')) client logo writes
   // (set/remove/public-toggle/partner-since): low-frequency masterlist maintenance
   // on ~67 client rows; the upload itself is browser-direct to storage (RLS

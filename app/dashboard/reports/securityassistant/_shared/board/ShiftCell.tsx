@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { StatusChip } from '@/components/ui/status-chip'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { TAP_MD } from '@/lib/ui/tap-target'
+import { addDaysPHT } from '@/lib/datetime/pht'
 import type { Finding, ShiftStatus, ShiftView } from '@/lib/soundoff/shift-board'
 import type { DetachmentStatus, RequiredBreakdown } from '../soundoff-page-data'
 import { ShiftChip, findingText, shiftLabel } from '../shift-status'
@@ -117,8 +118,12 @@ export function ShiftCell({ store, shiftKey, view, ctx }: { store: DetachmentSta
     && ctx.canFile(store.id, d.guardId))
   const reliever = view.status === 'reliever_needed' || view.status === 'no_reliever'
   const fileFor = view.needsAction && !NO_FILE_FOR.includes(view.status) && ctx.canFile(store.id)
-  const others = shiftKey === 'LAST' ? 0 : ctx.extras.otherReports[store.id]?.[shiftKey] ?? 0
-  const othersText = `${others} more incident report${others === 1 ? '' : 's'} here`
+  // Every report filed at this store for this shift, apart from the guards' own marks (those count one guard's, at any store).
+  const filed = store.uirBy?.[shiftKey].length ?? 0
+  const unlisted = ctx.extras.otherReports[store.id]?.[shiftKey] ?? 0
+  const filedText = `${filed} incident report${filed === 1 ? '' : 's'} here`
+    + (unlisted > 0 ? `, ${unlisted} by ${unlisted === 1 ? 'a guard' : 'guards'} not listed` : '')
+  const filedHref = uirQueueHref(ctx.client, store.id, shiftKey === 'LAST' ? addDaysPHT(ctx.dateValue, -1) : ctx.dateValue, shiftKey !== 'DS')
 
   return (
     <div className="space-y-1.5 text-left">
@@ -160,9 +165,11 @@ export function ShiftCell({ store, shiftKey, view, ctx }: { store: DetachmentSta
         return <GuardLine key={dutyKey(duty)} store={store} shiftKey={shiftKey} view={view} duty={duty} findings={own} ctx={ctx} />
       })}
       {general.map((f, i) => <p key={i} className="text-xs text-muted-foreground">{findingText(f, view, isToday)}</p>)}
-      {others > 0 && (ctx.canSeeUir
-        ? <Link href={uirQueueHref(ctx.client, store.id, ctx.dateValue, shiftKey === 'NS')} className={`${linkClass} text-xs`}>{othersText}</Link>
-        : <p className="text-xs text-muted-foreground">{othersText}</p>)}
+      {filed === 0
+        ? !empty && <p className="text-xs text-muted-foreground">Incident reports here: —</p>
+        : ctx.canSeeUir
+          ? <Link href={filedHref} className={`${linkClass} text-xs`}>{filedText}</Link>
+          : <p className="text-xs text-muted-foreground">{filedText}</p>}
       {view.status === 'no_start' && <CallList store={store} shiftKey={shiftKey} ctx={ctx} />}
       {(openStarts.length > 0 || reliever || fileFor) && (
         <div className="flex flex-wrap gap-2">

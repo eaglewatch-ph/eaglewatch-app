@@ -120,3 +120,24 @@ describe('several SAs', () => {
     expect(screen.queryByText('Alpha Plaza')).toBeNull()
   })
 })
+
+describe('incident reports filed at the store', () => {
+  const night = () => shift('completed', { over: true, reported: 1, duties: [duty({
+    startId: 'n1', endId: 'n2', workDate: '2026-12-29', start: filing('2026-12-29T18:45:00+08:00'), end: filing('2026-12-30T06:05:00+08:00'),
+  })] })
+  const det = store('a', {
+    dsShift: shift('on_duty', { running: true, have: 1, duties: [duty()] }), nsShift: shift('due'), lastNight: night(),
+    uirBy: { DS: ['g1', 'g1', 'g9'], NS: [], LAST: ['g1'] },
+  })
+  const data = { saSections: sections(det), extras: extras({ otherReports: { a: { DS: 1, NS: 0 } } }) }
+  const href = (name: string) => screen.getByRole('link', { name }).getAttribute('href')
+
+  // FAILS IF a shift loses its count of the store's reports once the reporter is on a duty line, or the link opens another store or night.
+  it('counts every report of the shift, says how many are by guards not listed, and links to them', () => {
+    render(<SoundoffBoard {...props(data)} />)
+    expect(href('3 incident reports here, 1 by a guard not listed')).toBe('/dashboard/reports/securityassistant/uir?store=a&from=2026-12-30&to=2026-12-30')
+    expect(href('1 incident report here')).toBe('/dashboard/reports/securityassistant/uir?store=a&from=2026-12-29&to=2026-12-30')
+    // Tonight has none: a dash, as the old column had.
+    expect(screen.getByText('Incident reports here: —')).toBeInTheDocument()
+  })
+})

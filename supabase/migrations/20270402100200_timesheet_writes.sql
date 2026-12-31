@@ -1213,8 +1213,8 @@ begin
         elsif p_answer = 'here' and exists (select 1 from jsonb_array_elements(v_elsewhere) e
                                              where (e ->> 'detachment_id')::uuid is distinct from v_now.other_detachment_id) then
           v_why := 'two_stores';   -- a third store says worked: this answer does not settle it
-        elsif p_answer = 'there' and jsonb_array_length(v_elsewhere) = 0 then
-          v_why := 'changed';      -- nobody else claims the guard: "there" would lose the hours
+        elsif p_answer in ('here', 'there') and jsonb_array_length(v_elsewhere) = 0 then
+          v_why := 'changed';      -- nobody else claims the guard: "there" would lose the hours, "here" would be a fill under another name
         end if;
         if v_why is not null then
           return jsonb_build_object('status', v_why);

@@ -376,6 +376,11 @@ select is(concat_ws(' | ', pg_temp.row(52, '2026-11-20'), pg_temp.row(52, '2026-
 select is(pg_temp.ask(901, 'two_stores', 53, '2026-11-20'), 'ok +', 'asked');
 delete from public.dtr_entries where guard_id = pg_temp.u(153);
 select is(pg_temp.ans(905, pg_temp.rid('two_stores', '2026-11-20', 53), 'there'), 'changed', '"there" with nothing there would lose the hours');
+-- catches: B's record turns into a day off between ask and answer, and "here" writes hours no claim stands behind, which the repeat-fill history never counts
+select pg_temp.rec(66, 2, '2026-11-20', 9);
+select is(pg_temp.ask(901, 'two_stores', 66, '2026-11-20'), 'ok +', 'asked');
+update public.dtr_entries set status = 'day_off', hours_worked = 0 where guard_id = pg_temp.u(166);
+select is(pg_temp.ans(905, pg_temp.rid('two_stores', '2026-11-20', 66), 'here', pg_temp.d(66, '2026-11-20', h => 10)), 'changed', '"here" with no claim left');
 
 -- the other store changed, and a second question is open there: nothing at either store
 select is(pg_temp.ask(901, 'two_stores', 54, '2026-11-20'), 'ok +', 'asked');

@@ -10,8 +10,10 @@
 --   * A missing row cannot be locked, so both rows are first written, when absent, with what the live gate reads for a
 --     missing row (training_gate_inputs: mode 'soft', grace 14). A first save made at the same time waits for this call,
 --     or this call waits for it and reads it.
+--   * Both rows are locked or nothing is written: a row deleted between that first write and the lock is not held.
 --   * Exactly one of p_grace (0 to 365) and p_curriculum_id is given. Returns false, changing no setting and no
---     curriculum, when either saved value is no longer the expected one. An unknown curriculum raises P0002.
+--     curriculum, when a row could not be locked or either saved value is no longer the expected one. An unknown
+--     curriculum raises P0002.
 --
 -- SECURITY INVOKER, search_path pinned. Only the service role calls it (setRetroGraceDays and setCurriculumRetroEnforced,
 -- after their own checks); no session role may execute it.
@@ -23,6 +25,7 @@ AS $$
 DECLARE
   v_mode text;
   v_grace int;
+  v_locked int;
 BEGIN
   IF (p_grace IS NULL) = (p_curriculum_id IS NULL) THEN
     RAISE EXCEPTION 'Give a grace period or a curriculum, one of the two' USING ERRCODE = '22023';
@@ -41,10 +44,15 @@ BEGIN
     WHERE s.key IN ('training.retro_enforcement_mode', 'training.retro_grace_days')
     ORDER BY s.key
       FOR UPDATE;
+  -- a row deleted since the insert above is not locked, so a save of it would not wait
+  GET DIAGNOSTICS v_locked = ROW_COUNT;
+  IF v_locked <> 2 THEN
+    RETURN false;
+  END IF;
 
   SELECT
-    coalesce(max(s.value) FILTER (WHERE s.key = 'training.retro_enforcement_mode'), 'soft'),
-    coalesce((max(s.value) FILTER (WHERE s.key = 'training.retro_grace_days'))::int, 14)
+    max(s.value) FILTER (WHERE s.key = 'training.retro_enforcement_mode'),
+    (max(s.value) FILTER (WHERE s.key = 'training.retro_grace_days'))::int
     INTO v_mode, v_grace
     FROM public.app_settings s
    WHERE s.key IN ('training.retro_enforcement_mode', 'training.retro_grace_days');

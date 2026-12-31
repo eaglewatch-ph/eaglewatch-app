@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from 'react'
 import { signOutAction } from '@/app/(auth)/signout-action'
-import { leaveIfAlreadySignedOut } from '@/lib/auth/already-signed-out'
+import { leaveIfAlreadySignedOut, signOutIfGated } from '@/lib/auth/already-signed-out'
 import { beforeSignOut } from '@/lib/offline/clear-user-data'
 import { releaseSignedOutLatch } from '@/lib/offline/notices'
 import { TAP_ALWAYS } from '@/lib/ui/tap-target'
@@ -24,6 +24,7 @@ export default function SignOutButton({ label = 'Sign out' }: { label?: string }
         // Session already gone (the middleware's 401): signed out, so go to /login. Not a failure; the latch stays set.
         // A redirect('/login') rejection (a normal sign-out) is not that: it falls through, as before.
         if (leaveIfAlreadySignedOut(err)) return
+        if (await signOutIfGated(err)) return // a blocked account: the action is refused, the route is not
         releaseSignedOutLatch(attemptId)
         setFailure(err)
       }

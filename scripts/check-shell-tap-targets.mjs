@@ -1018,6 +1018,8 @@ const PHONE_SURFACE_DIRS = [
   // Public + auth: the screens a user meets before any shell exists.
   'app/(auth)',
   'app/applicant-status',
+  // The applicant's page (a QR poster, their own phone) and the HR room screen beside it.
+  'app/apply',
   'app/auth',
   'app/client-portal',
   // The offline fallback route and its shared components. A user is on a phone

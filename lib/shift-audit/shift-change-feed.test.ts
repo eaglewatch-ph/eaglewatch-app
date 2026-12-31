@@ -220,6 +220,7 @@ describe('buildShiftChangeRows - review', () => {
     const rows = buildShiftChangeRows({ audit, detachments, changers, reviews, filters: { client: null, by: 'any', q: '' } })
     expect(rows.map((r) => r.id)).toEqual(['a', 'b', 'c', 'd', 'e'])
     expect(rows[1]).toMatchObject({ reviewable: true, review: reviewed, detachmentCode: 'C-d1' })
+    expect(rows[1].newTimes).toEqual({ duty_ds_start: '07:00:00' }) // the page measures the new window from these
     expect(rows[3]).toMatchObject({ reviewable: false, review: null })
     expect(rowNeedsReview(rows[0])).toBe(true)
     expect(rowNeedsReview(rows[1])).toBe(false)

@@ -300,7 +300,7 @@ function buildRows({ filings, darByKey, nameById, accounts, photoUrl }) {
       value_text: null, value_number: null, value_time: null, value_choice: null, photo_url: null,
       flagged: false, flag_severity: null, ...extra,
     })
-    answers.push(a(Q['Photo of guard and post'], { photo_url: `${photoUrl}?s=${id.slice(-6)}` }))
+    answers.push(a(Q['Photo of guard and post'], { photo_url: photoUrl }))
     answers.push(a(Q['Time in'], { value_time: hhmm(inTime) }))
     answers.push(a(Q['Minutes late'], { value_number: late, flagged: late > 15, flag_severity: late > 15 ? 'warning' : null }))
     for (const label of CINA_LABELS) {

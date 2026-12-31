@@ -1,15 +1,20 @@
 // lib/experience/employment-history-load.ts
 // Guard-scoped employment-history loader. The employeeId MUST be server-
 // resolved (findEmployeeIdForUser / admin ?as= preview / a page's own
-// validated param) — never client-supplied. Uses the caller's session client:
-// employee_employment_episodes carries a blanket active-user SELECT policy
-// (verified live 2026-09-01), so no admin client and no new RLS.
+// validated param) — never client-supplied.
+//
+// The employees lookups run on the caller's session client. The episodes read
+// uses the service role (the read rules of that table name the admin tier),
+// keyed by the given id and the other records of the same person. The caller's
+// own gate is the ONLY gate on that read: pass an id the caller has already
+// been checked for.
 //
 // Deliberately NOT lib/episodes/load.ts — that loader is gated to HR-section
 // viewers and returns [] for guards. This one selects only the columns the
 // guard surfaces render (never notes, never created_by).
 import 'server-only'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { readFailed } from '@/lib/sa-payroll/read-failed'
 import { buildEmploymentHistory, type EmploymentHistory } from './employment-history'
 import { EmploymentHistoryReadError } from './employment-history-read-error'
@@ -41,7 +46,9 @@ export async function loadEmploymentHistory(
     console.error('[employment-history] person-group read error', empRes?.error)
     throw new EmploymentHistoryReadError('employees')
   }
-  const pgid: string | null = empRes?.data?.person_group_id ?? null
+  // No visible employees row: stop before the service-role read.
+  if (!empRes?.data) return buildEmploymentHistory([], getRequestTodayPHT())
+  const pgid: string | null = empRes.data.person_group_id ?? null
 
   let siblingIds = [employeeId]
   if (pgid) {
@@ -53,11 +60,12 @@ export async function loadEmploymentHistory(
       console.error('[employment-history] sibling employees read error', siblingsRes?.error)
       throw new EmploymentHistoryReadError('employees')
     }
-    const ids = ((siblingsRes?.data ?? []) as { id: string }[]).map(r => r.id)
-    if (ids.length > 0) siblingIds = ids
+    // A grouped person is read by exactly the ids this lookup returned; none means nothing to read.
+    siblingIds = ((siblingsRes?.data ?? []) as { id: string }[]).map(r => r.id)
+    if (siblingIds.length === 0) return buildEmploymentHistory([], getRequestTodayPHT())
   }
 
-  const episodesRes = await sb
+  const episodesRes = await createAdminClient()
     .from('employee_employment_episodes')
     .select('guard_code, start_date, end_date, exit_reason, source')
     .in('employee_id', siblingIds)   // 1–3 ids, never a wide filter

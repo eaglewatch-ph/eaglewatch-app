@@ -56,7 +56,10 @@
     { "table": "seven_day_duties", "column": "guard_id", "seenBy": "admin" },
     { "table": "seven_day_advance_requests", "column": "guard_id", "seenBy": "admin" },
     { "table": "dtr_confirmation_audit", "column": "guard_id", "seenBy": "admin" },
-    { "table": "sa_coverup_reviews", "column": "guard_id", "seenBy": "admin" }
+    { "table": "sa_coverup_reviews", "column": "guard_id", "seenBy": "admin" },
+    { "table": "timesheet_days", "column": "guard_id", "seenBy": "service" },
+    { "table": "timesheet_guards", "column": "guard_id", "seenBy": "service" },
+    { "table": "timesheet_requests", "column": "guard_id", "seenBy": "service" }
   ],
   "skipped": [
     { "table": "accessibility_reports", "column": "employee_id", "reason": "self-service" },
@@ -129,6 +132,7 @@
     { "table": "employee_create_submissions", "column": "employee_id", "reason": "hr-file" },
     { "table": "uniform_releases", "column": "employee_id", "reason": "hr-file" },
     { "table": "placement_matches", "column": "applicant_id", "reason": "recruitment" },
-    { "table": "sa_territory_proposal_rows", "column": "proposed_employee_id", "reason": "planning-draft" }
+    { "table": "sa_territory_proposal_rows", "column": "proposed_employee_id", "reason": "planning-draft" },
+    { "table": "timesheet_periods", "column": "sa_employee_id", "reason": "staff" }
   ]
 }

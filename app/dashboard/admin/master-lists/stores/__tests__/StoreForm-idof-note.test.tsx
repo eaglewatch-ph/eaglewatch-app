@@ -1,6 +1,6 @@
 // The store edit form tells the editor where the guard counts come from (CLAUDE.md invariant #3): the saved detachment's
 // permanent IDOF, else the counts saved on that detachment. Never the form's own boxes. New-store callers pass nothing: no note.
-// Also: a save that returns an error keeps what the person typed and picked.
+// Also: a save that returns an error keeps what the person typed and picked, and the form posts the values it was opened with.
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, fireEvent, act, cleanup } from '@testing-library/react'
 
@@ -99,5 +99,21 @@ describe('StoreForm after a returned error', () => {
       expect(kept.get(field), field).toBe(sent.get(field))
     }
     expect([sent.get('client_id'), sent.get('store_type_id'), sent.get('detachment_id')]).toEqual(['c1', 'st1', 'd1'])
+  })
+})
+
+describe('StoreForm opened values', () => {
+  // A picker action re-renders the page with the row as it is now. The boxes keep their old values, so the posted `opened`
+  // must too: otherwise another person's change looks like it was on screen all along and the save writes over it.
+  it('keeps the values it was opened with when the page hands it newer ones', async () => {
+    const action = vi.fn(async (_prev: { error?: string }, _fd: FormData) => ({}))
+    const form = (area: string) => (
+      <StoreForm action={action} clients={[]} storeTypes={[]} batches={[]} storeId="s1"
+        defaultValues={{ name: 'Store', area, ds_count: 1 }} />
+    )
+    const { rerender } = render(form('North'))
+    rerender(form('South'))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save store' })) })
+    expect(JSON.parse(String(action.mock.calls[0][1].get('opened')))).toEqual({ name: 'Store', area: 'North', ds_count: 1 })
   })
 })

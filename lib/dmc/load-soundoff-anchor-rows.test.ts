@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 const holder = vi.hoisted(() => ({ client: null as unknown, created: 0 }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => { holder.created++; return holder.client } }))
 
-import { loadLateClosingEnds, loadShownLateEnds, loadSoundoffAnchorRows as load } from './load-soundoff-anchor-rows'
+import { anchorGuardIds, loadLateClosingEnds, loadShownLateEnds, loadSoundoffAnchorRows as load } from './load-soundoff-anchor-rows'
 import { buildSoundoffSlots, slotSoundoffIds } from './soundoff-slots'
 import { countUnfinishedDuties, groupSoundoffsByGuardDate, soundoffFetchWindow, type DmcSoundoffLike } from './soundoffs-by-guard-date'
 
@@ -112,6 +112,23 @@ describe('loadSoundoffAnchorRows', () => {
     const { client, calls } = fakeSupabase([])
     expect(await loadSoundoffAnchorRows(client, [], win)).toEqual([])
     expect(calls).toHaveLength(0)
+  })
+
+  // Failure: the service-role read widened to a guard the viewer was not shown, or a DTR-only guard left out (#682), also one
+  // whose entry holds no time (a DAR-owned absence or day-off keeps the cell empty while a late End is still unlinked).
+  it('looks up the guards of the displayed sound-offs and DTR entries, timed or not, and no other guard', async () => {
+    const at = '2026-09-02T18:00:00+08:00'
+    const entries = [
+      { guard_id: 'g-soundoff', time_in: at, time_out: null },
+      { guard_id: 'g-in', time_in: at, time_out: null },
+      { guard_id: 'g-out', time_in: null, time_out: at },
+      { guard_id: 'g-off', time_in: null, time_out: null },
+    ]
+    const ids = anchorGuardIds([{ guard_id: 'g-soundoff' }], entries)
+    const all = ['g-soundoff', 'g-in', 'g-out', 'g-off', 'g-unlisted']
+    const { client, calls } = fakeSupabase(all.map((g) => row(`r-${g}`, g, 'start', at)))
+    await loadSoundoffAnchorRows(client, ids, win)
+    expect([...new Set(calls.flatMap((c) => c.guardIds))].sort()).toEqual(['g-in', 'g-off', 'g-out', 'g-soundoff'])
   })
 
   it('a guard whose earliest start/end row is a Start gets no extra per-guard query', async () => {

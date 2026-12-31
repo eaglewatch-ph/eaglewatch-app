@@ -7,12 +7,15 @@
 // The area is every store under that key, across all groups. A store with no SA ('unassigned') has no area, so only
 // the guard's own store(s) show for it. A guard slotted under several SAs, or in both clients, sees each.
 //
-// Runs on the caller's SESSION client (every table read here has an is_active_user() SELECT policy; load_store_groups
-// is SECURITY INVOKER) - never service role. It never selects a phone column: guard_phone is not in any column list
-// below, and the view model carries names and counts only, so a number cannot reach the page or the client payload.
+// Runs on the caller's SESSION client (load_store_groups is SECURITY INVOKER), with one exception: temp_out_guards is
+// read with the service role (the read rules of that table name the admin tier), limited to the store ids worked out
+// from the subject guard's own slots and to TEMP_OUT_COLS; the page's own scope is the only gate on that read. It never
+// selects a phone column: guard_phone is not in any column list below, and the view model carries names and counts only,
+// so a number cannot reach the page or the client payload.
 // `today` is a parameter (CLAUDE.md invariant #5: no clock read in a shared loader).
 import { DETACHMENT_ACTIVE_STATUSES } from '@/lib/detachment-statuses'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { loadStoreGroups, emptySnapshot } from '@/lib/store-groups/snapshot'
 import { groupForManpower } from '@/lib/store-groups/grouping'
 import { UNGROUPED_LABEL, formatGroupLabel } from '@/lib/store-groups/label'
@@ -157,11 +160,12 @@ async function loadClient(
   const scopedIds = [...scoped]
 
   const saUuids = [...areaKeys].filter((k) => !k.startsWith('raw:'))
+  const admin = createAdminClient() // for temp_out_guards only: see the header
   const [detRows, slotRows, tempRows, idofs, saRows] = await Promise.all([
     selectAllInChunks<DetRow>(scopedIds, (c) => supabase.from('detachments').select(DET_COLS).in('id', c)),
     selectAllInChunks<SlotRow>(scopedIds, (c) => supabase.from('branch_guard_slots').select(SLOT_COLS).in('detachment_id', c)),
     selectAllInChunks<TempOutRow>(scopedIds, (c) =>
-      supabase.from('temp_out_guards').select(TEMP_OUT_COLS).in('detachment_id', c).order('created_at', { ascending: false })),
+      admin.from('temp_out_guards').select(TEMP_OUT_COLS).in('detachment_id', c).order('created_at', { ascending: false })),
     selectAllInChunks<IdofEntry>(scopedIds, (c) => supabase.from('idof_entries').select(IDOF_COLS).in('detachment_id', c)),
     selectAllInChunks<{ id: string; full_name: string | null }>(saUuids, (c) => supabase.from('employees').select('id, full_name').in('id', c)),
   ])

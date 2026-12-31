@@ -252,6 +252,8 @@ export interface Store {
   client_email_recipients: string[]
   remarks: string | null
   created_at: string
+  /** Set by a trigger on every update; updateStore writes only over the value it compared. */
+  updated_at: string
 }
 
 export interface SaStoreAssignment {

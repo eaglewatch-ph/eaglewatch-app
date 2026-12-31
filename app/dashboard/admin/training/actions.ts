@@ -11,7 +11,8 @@ import { validateModuleForPublish } from '@/lib/training/module-validation'
 import { audioExt, buildAudioPath, ALLOWED_AUDIO_EXTS } from '@/lib/training/audio-upload'
 import { userFacingDbError } from '@/lib/supabase/user-facing-error'
 import { resolveAuditContext } from '@/lib/audit-log'
-import { buildCadenceRowPayload, type CadenceRow } from '@/lib/training/cadence-write'
+import { buildCadenceRowPayload, type CadenceExpected, type CadenceRow } from '@/lib/training/cadence-write'
+import type { CadenceClearImpact } from '@/lib/training/cadence-preview'
 import { POSITION_ORDER, type Position } from '@/lib/allowance/types'
 import type { LessonType, ModuleStatus, TrainingExamQuestion } from '@/types/training'
 import { isUuid, logId } from '@/lib/uuid'
@@ -782,20 +783,87 @@ async function writeCadenceRow(admin: any, row: CadenceRow): Promise<{ ok: true 
   return { ok: true }
 }
 
+/** What clearing one target's override (track-level when moduleId is null) would change right now, with the row it
+ *  would remove, and the rules and due-soon window that was computed from (server only: never returned to the browser).
+ *  null: that row is gone. THROWS when a read does not load. */
+async function readCadenceClear(
+  admin: any,
+  key: { curriculumId: string; moduleId: string | null; detachmentId: string | null; clientId: string | null },
+): Promise<{ expected: CadenceExpected; rules: unknown } | null> {
+  const { loadCadenceClearCohort } = await import('@/lib/training/recert-admin')
+  const { summarizeCadenceClear } = await import('@/lib/training/cadence-preview')
+  const { buildCadenceContext } = await import('@/lib/training/cadence-context')
+  const { readRefresherDueSoonValueStrict, parseDueSoonDays } = await import('@/lib/training/settings')
+  const { curriculumId, moduleId, detachmentId, clientId } = key
+  const [cohort, dueSoonValue] = await Promise.all([
+    loadCadenceClearCohort(admin, { curriculumId, detachmentId, clientId }),
+    readRefresherDueSoonValueStrict(admin),
+  ])
+  const row = cohort.overrides.find((o) => o.module_id === moduleId
+    && (detachmentId ? o.detachment_id === detachmentId : o.client_id === clientId))
+  if (!row) return null
+  const impact = summarizeCadenceClear({
+    ...cohort, curriculumId, moduleId, detachmentId, buildContext: buildCadenceContext, now: Date.now(), dueSoonDays: parseDueSoonDays(dueSoonValue),
+  })
+  return {
+    expected: { id: row.id, mode: row.mode, value: row.refresher_interval_value, unit: row.refresher_interval_unit, impact },
+    // The shape clear_training_cadence_override compares with the live rows.
+    rules: {
+      client_id: cohort.clientId,
+      due_soon_value: dueSoonValue,
+      modules: cohort.modules,
+      overrides: cohort.overrides.map((o) => ({ id: o.id, module_id: o.module_id, detachment_id: o.detachment_id, client_id: o.client_id,
+        mode: o.mode, value: o.refresher_interval_value, unit: o.refresher_interval_unit })),
+    },
+  }
+}
+
+/** Do two boxes say the same thing? The order of the resumed rules does not matter. */
+function sameClearImpact(a: CadenceClearImpact, b: CadenceClearImpact): boolean {
+  const said = (i: CadenceClearImpact) => [i.affectedGuards, i.dueNow, i.overdueNow,
+    ...i.resumes.map((r) => `${r.value}:${r.unit}:${r.source}:${r.modules}`).sort()].join('|')
+  return said(a) === said(b)
+}
+
 async function deleteCadenceRow(
   admin: any,
   key: { curriculumId: string; moduleId: string | null; detachmentId?: string | null; clientId?: string | null },
+  expected: CadenceExpected,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   // Guard against a silent no-op: a `.eq('client_id', null)` becomes `client_id = NULL` (never true).
   if (!key.detachmentId && !key.clientId) return { ok: false, error: 'Pick exactly one target — a detachment or a client.' }
-  let q = admin.from('training_cadence_overrides').delete().eq('curriculum_id', key.curriculumId)
-  q = key.moduleId ? q.eq('module_id', key.moduleId) : q.is('module_id', null)
-  q = key.detachmentId
-    ? q.eq('detachment_id', key.detachmentId).is('client_id', null)
-    : q.eq('client_id', key.clientId).is('detachment_id', null)
-  const { error } = await q
-  if (error) {
-    console.error('[training] clear cadence override failed', { curriculumId: logId(key.curriculumId), code: error.code })
+  if (!(expected?.mode === 'interval' || expected?.mode === 'never')
+    || !(expected.value === null || Number.isInteger(expected.value))
+    || !(expected.unit === null || expected.unit === 'months' || expected.unit === 'days')
+    || !(typeof expected.id === 'string' && expected.id)
+    || ![expected.impact?.affectedGuards, expected.impact?.dueNow, expected.impact?.overdueNow].every(Number.isInteger)
+    || !(Array.isArray(expected.impact.resumes) && expected.impact.resumes.every((r) => Number.isInteger(r?.modules)))) {
+    return { ok: false, error: 'The setting to clear was not sent. Reload the page and try again.' }
+  }
+  const changed = { ok: false as const, error: 'This refresher setting, or what clearing it would do, changed after you opened the box. Nothing was cleared. Check it and try again.' }
+  // The fallback rules live in other rows. They are re-read here to judge the box again; the database function then
+  // compares them once more under locks and deletes in the same step.
+  let rules: unknown
+  try {
+    const now = await readCadenceClear(admin, {
+      curriculumId: key.curriculumId, moduleId: key.moduleId, detachmentId: key.detachmentId ?? null, clientId: key.clientId ?? null,
+    })
+    if (!now || now.expected.id !== expected.id || now.expected.mode !== expected.mode || now.expected.value !== expected.value
+      || now.expected.unit !== expected.unit || !sameClearImpact(now.expected.impact, expected.impact)) return changed
+    rules = now.rules
+  } catch (e) {
+    unstable_rethrow(e)
+    console.error('[training] clear cadence re-read failed', { curriculumId: logId(key.curriculumId) }, e)
+    return { ok: false, error: 'The setting could not be checked again. Nothing was cleared. Try again.' }
+  }
+  // The locks cover the refresher rules and the due-soon window: a guard finishing a module or changing site at that moment can still shift a count.
+  const { data, error } = await admin.rpc('clear_training_cadence_override', {
+    p_override_id: expected.id, p_curriculum_id: key.curriculumId, p_rules: rules,
+  })
+  if (!error && data === 'changed') return changed
+  // Any other reply without an error is a lost one: it cannot say whether the row went.
+  if (error || data !== 'cleared') {
+    console.error('[training] clear cadence override failed', { curriculumId: logId(key.curriculumId), code: error?.code })
     return { ok: false, error: userFacingDbError(error, 'Could not clear the cadence override. Please try again.') }
   }
   return { ok: true }
@@ -841,11 +909,12 @@ export async function clearAssignmentCadence(input: {
   curriculumId: string
   detachmentId?: string | null
   clientId?: string | null
+  expected: CadenceExpected
 }): Promise<Result> {
   const g = await guardCadenceWrite(); if (!g.ok) return g
   const hasDet = !!input.detachmentId, hasClient = !!input.clientId
   if (hasDet === hasClient) return { ok: false, error: 'Pick exactly one target — a detachment or a client.' }
-  const d = await deleteCadenceRow(g.admin, { curriculumId: input.curriculumId, moduleId: null, detachmentId: input.detachmentId ?? null, clientId: input.clientId ?? null })
+  const d = await deleteCadenceRow(g.admin, { curriculumId: input.curriculumId, moduleId: null, detachmentId: input.detachmentId ?? null, clientId: input.clientId ?? null }, input.expected)
   if (!d.ok) return d
   const { logAuditEvent } = await import('@/lib/audit-log')
   await logAuditEvent({
@@ -886,12 +955,13 @@ export async function clearModuleCadence(input: {
   moduleId: string
   detachmentId?: string | null
   clientId?: string | null
+  expected: CadenceExpected
 }): Promise<Result> {
   const g = await guardCadenceWrite(); if (!g.ok) return g
   if (!input.moduleId) return { ok: false, error: 'Pick a module.' }
   const hasDet = !!input.detachmentId, hasClient = !!input.clientId
   if (hasDet === hasClient) return { ok: false, error: 'Pick exactly one target — a detachment or a client.' }
-  const d = await deleteCadenceRow(g.admin, { curriculumId: input.curriculumId, moduleId: input.moduleId, detachmentId: input.detachmentId ?? null, clientId: input.clientId ?? null })
+  const d = await deleteCadenceRow(g.admin, { curriculumId: input.curriculumId, moduleId: input.moduleId, detachmentId: input.detachmentId ?? null, clientId: input.clientId ?? null }, input.expected)
   if (!d.ok) return d
   const { logAuditEvent } = await import('@/lib/audit-log')
   await logAuditEvent({
@@ -939,6 +1009,34 @@ export async function previewCadenceImpact(input: {
   } catch (e) {
     unstable_rethrow(e)
     console.error('[training] cadence preview read failed', { curriculumId: logId(input.curriculumId) }, e)
+    return { ok: false, error: 'The preview could not be loaded. Nothing was changed. Try again.' }
+  }
+}
+
+/** Dry-run: what removing one cadence override (track-level when moduleId is null) would change for its target.
+ *  No writes. Backs the confirm box before a clear; `expected` is the row it judged, for the clear to match. */
+export async function previewCadenceClear(input: {
+  curriculumId: string
+  moduleId?: string | null
+  detachmentId?: string | null
+  clientId?: string | null
+}): Promise<Result<CadenceClearImpact & { expected: CadenceExpected }>> {
+  const g = await guardCadenceWrite(); if (!g.ok) return g
+  const hasDet = !!input.detachmentId, hasClient = !!input.clientId
+  if (hasDet === hasClient) return { ok: false, error: 'Pick exactly one target — a detachment or a client.' }
+
+  try {
+    const now = await readCadenceClear(g.admin, {
+      curriculumId: input.curriculumId, moduleId: input.moduleId ?? null,
+      detachmentId: input.detachmentId ?? null, clientId: input.clientId ?? null,
+    })
+    if (!now) {
+      return { ok: false, error: 'That refresher setting was already removed. Nothing was changed. Reload the page to see the current settings.' }
+    }
+    return { ok: true, data: { ...now.expected.impact, expected: now.expected } }
+  } catch (e) {
+    unstable_rethrow(e)
+    console.error('[training] cadence clear preview read failed', { curriculumId: logId(input.curriculumId) }, e)
     return { ok: false, error: 'The preview could not be loaded. Nothing was changed. Try again.' }
   }
 }

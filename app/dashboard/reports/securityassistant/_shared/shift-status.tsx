@@ -31,11 +31,12 @@ export function shiftLabel(status: ShiftStatus, view: ShiftView): string {
     case 'no_reliever': return 'No reliever'
     case 'start_missing': return 'Start missing'
     case 'short_reported':
-      // Nobody reported for that night: the count is of day guards who stayed.
-      return view.coveredByDay > 0
+      // With a day guard who stayed the night, the count is of posts covered.
+      if (view.coveredByDay === 0) return `${view.reported} of ${view.required} reported`
+      return view.reported === 0
         ? `${view.coveredByDay} of ${view.required} covered by the day guard`
-        : `${view.reported} of ${view.required} reported`
-    case 'short_at_end': return `${view.atEnd} of ${view.required} at the end`
+        : `${view.reported + view.coveredByDay} of ${view.required} covered`
+    case 'short_at_end': return `${view.atEnd + view.coveredByDay} of ${view.required} at the end`
     case 'end_pending': return 'End pending'
     case 'no_end': return 'No End'
     case 'covered_by_day': return 'Covered by the day guard'
@@ -77,6 +78,7 @@ export function findingText(f: Finding, view: ShiftView, isToday: boolean): stri
     case 'earlier_open': return `${f.guard}: last night's duty has no End yet`
     case 'day_guard_until': return `Day guard stayed until about ${clock(f.at)}`
     case 'day_guard_on': return 'Day guard still on duty'
+    case 'day_guard_posts': return f.posts === 1 ? '1 post covered by the day guard' : `${f.posts} posts covered by day guards`
     case 'no_end_here': return 'No End filed at this store'
     case 'day_off': return `${isToday ? 'Day off today' : 'Day off'}: ${f.names.join(', ')}`
     case 'closes_other_store': return `${f.guard}'s End here closes a Start at another store.`
@@ -130,10 +132,16 @@ export function LastNightLine({ view }: { view: ShiftView | null }) {
   const open = view.duties.filter((d) => !d.end)
   const duties = [...open, ...view.duties.filter((d) => d.end)].map(lastNightDuty)
   const head = view.status === 'na' ? '' : [shiftLabel(view.status, view), ...(duties.length ? [duties.join('; ')] : [])].join(', ')
-  const lines = [head && (outside.length ? `${head}.` : head), ...outside.map((f) => findingText(f, view, true))]
+  // A day guard filling a night post explains a night the duties alone do not.
+  const covered = view.findings.filter((f) => f.kind === 'day_guard_posts')
+  const own = [head, ...covered.map((f) => findingText(f, view, true))].filter(Boolean)
+  const lines = [
+    ...own.map((line, i) => (i < own.length - 1 || outside.length ? `${line}.` : line)),
+    ...outside.map((f) => findingText(f, view, true)),
+  ]
   return (
     <span className="block text-xs font-normal text-muted-foreground">
-      Last night: {lines.filter(Boolean).join(' ')}
+      Last night: {lines.join(' ')}
     </span>
   )
 }

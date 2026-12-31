@@ -11,7 +11,7 @@ import { useOptionalFavourites } from '@/components/nav/FavouritesProvider'
 import { focusFirstAvailable } from '@/lib/ui/focus-fallback'
 import { useOptionalCmdK } from './CmdKProvider'
 import { isOnline } from '@/lib/offline/use-online-status'
-import { leaveIfAlreadySignedOut } from '@/lib/auth/already-signed-out'
+import { leaveIfAlreadySignedOut, signOutIfGated } from '@/lib/auth/already-signed-out'
 import { beforeSignOut } from '@/lib/offline/clear-user-data'
 import { releaseSignedOutLatch } from '@/lib/offline/notices'
 import { countWaiting } from '@/lib/offline/use-queue-pending'
@@ -39,6 +39,7 @@ async function signOutIfOnline(): Promise<void> {
     // Session already gone (the middleware's 401): signed out, so go to /login. Not a failure; the latch stays set.
     // A redirect('/login') rejection (a normal sign-out) is not that: it falls through, as before.
     if (leaveIfAlreadySignedOut(e)) return
+    if (await signOutIfGated(e)) return // a blocked account: the action is refused, the route is not
     releaseSignedOutLatch(attemptId) // a failed sign-out must not keep seeding blocked until reload (F8)
     throw e
   }

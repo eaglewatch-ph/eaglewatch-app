@@ -7,7 +7,7 @@
 // iOS / Safari: no beforeinstallprompt — shows a static hint
 // ("tap Share → Add to Home Screen").  Also persisted.
 //
-// Hidden entirely when already installed (standalone display mode).
+// Hidden entirely when already installed (standalone display mode), and on /apply: a job applicant is not offered the app.
 
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
@@ -70,6 +70,7 @@ export default function InstallPrompt() {
 
   const pathname = usePathname();
   const onPortal = pathname?.startsWith("/dashboard/supervisors-portal") ?? false;
+  const onApply = pathname === "/apply" || (pathname?.startsWith("/apply/") ?? false);
 
   useEffect(() => {
     // Already installed → nothing to show.
@@ -112,7 +113,7 @@ export default function InstallPrompt() {
   // included); give the space back when it goes. Layout reads only — nothing
   // here can throw into the root layout.
   const bannerRef = useRef<HTMLDivElement>(null);
-  const shown = state.kind !== "hidden";
+  const shown = state.kind !== "hidden" && !onApply;
   useEffect(() => {
     if (!shown) return;
     const body = document.body;
@@ -166,7 +167,7 @@ export default function InstallPrompt() {
     dismiss();
   }
 
-  if (state.kind === "hidden") return null;
+  if (state.kind === "hidden" || onApply) return null;
 
   return (
     <div

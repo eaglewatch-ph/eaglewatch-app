@@ -141,6 +141,7 @@ export const PAGE_ROUTES: readonly string[] = [
   '/dashboard/admin/ewds-preview',
   '/dashboard/admin/health/datetime',
   '/dashboard/admin/health/tenure',
+  '/dashboard/admin/human-resources/applicants',
   '/dashboard/admin/human-resources/employees',
   '/dashboard/admin/human-resources/employees/[id]',
   '/dashboard/admin/human-resources/employees/[id]/accessibility',

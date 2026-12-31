@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import { Fragment } from 'react'
+import { Plus } from 'lucide-react'
 import { createClient } from '@/lib/supabase/server'
 import { requireAdmin } from '@/lib/auth'
 import { logSlug } from '@/lib/monitoring/log-slug'
@@ -18,6 +19,12 @@ import type { Detachment, IdofEntry } from '@/types/master-lists'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { TAP_MD } from '@/lib/ui/tap-target'
+import { Button } from '@/components/ui/button'
+import { PageHeading } from '@/components/ui/page-heading'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { EmptyState } from '@/components/ui/empty-state'
+import { StatusChip, STATUS_TONE_CLASS, type StatusTone } from '@/components/ui/status-chip'
+import { TableHead } from '@/components/ui/table'
 import { cn } from '@/lib/utils'
 import { loadStoreGroups, emptySnapshot } from '@/lib/store-groups/snapshot'
 import { resolveCanEditGroups } from '@/lib/store-groups/server'
@@ -51,11 +58,12 @@ function dutyTimeForBranch(idofs: IdofEntry[], today: string): { ds: string; ns:
   return { ds, ns }
 }
 
-function StatCard({ label, value, color }: { label: string; value: string | number; color: string }) {
+/** A number tile: tinted only when the number is not zero. */
+function StatTile({ label, value, tone }: { label: string; value: number; tone: StatusTone }) {
   return (
-    <div className={`rounded-xl border p-4 ${color}`}>
+    <div className={cn('rounded-lg border p-4', value === 0 ? 'bg-card' : STATUS_TONE_CLASS[tone])}>
       <p className="text-2xl font-bold">{value}</p>
-      <p className="text-xs font-medium mt-0.5 opacity-80">{label}</p>
+      <p className="text-xs font-medium mt-0.5">{label}</p>
     </div>
   )
 }
@@ -76,9 +84,9 @@ export default async function McDonaldsPage({ searchParams }: {
   // list ("No McDonald's branches yet"), which is the wrong thing to tell a manager mid-outage.
   //
   // Two tiers. `loadErrors` = reads the page cannot be drawn truthfully without (the client lookup,
-  // the branch list, the guard slots): any failure replaces the page with an error panel, because a
+  // the branch list, the guard slots, the IDOF ledger): any failure replaces the page with an error panel, because a
   // partial grid reads as "no guards needed". `degraded` = reads that only feed one side section
-  // (unlinked-slot counts, SA names, the temporary-out list): log, render that section empty, and say
+  // (unlinked-slot counts, SA names, the temporary-out list, the guard picker's list): log, render that section empty, and say
   // so in an amber note instead of taking the whole page down.
   const loadErrors: string[] = []
   const degraded: string[] = []
@@ -146,33 +154,57 @@ export default async function McDonaldsPage({ searchParams }: {
   const unlinkedTempOuts = countUnlinked(withTempOutPhones((unlinkedTempOutRows ?? []) as { id: string; guard_name: string | null }[], tempOutPhones))
   const unlinkedCount = unlinkedSlots + unlinkedTempOuts
 
+  const branches = (branchesData ?? []) as unknown as Branch[]
+  // 223 McDonald's detachments — chunk the `.in()` filter so the query string
+  // stays inside what Vercel will forward intact. A truncated URL here returns
+  // a partial IDOF ledger with no error, under-reporting authorized headcount
+  // across the whole masterlist. It throws rather than returning a short list, and it is a critical read:
+  // without it the required counts are wrong. No branches (not loaded, or none) = no read.
+  let idofs: IdofEntry[] = []
+  try {
+    idofs = await selectAllInChunks<IdofEntry>(branches.map((b) => b.id), (chunk) =>
+      supabase.from('idof_entries').select('*').in('detachment_id', chunk))
+  } catch (e) {
+    noteError('authorized headcount (IDOF)', e as { message?: string; code?: string })
+  }
+
+  // Both returns below share the heading.
+  const heading = (
+    <PageHeading
+      title="Manpower"
+      caption="Branch manpower and deployment monitoring."
+      // Group change history (admins with master-lists view only; a Sheet, so the read-only fieldset never reaches it).
+      secondary={mcdoId && canViewSection(access, 'master-lists') ? <GroupHistoryButton clientId={mcdoId} /> : null}
+      // A branch is a detachment, so this opens Add Detachment with McDonald's preselected. That page is guarded by the
+      // CLIENTS section, not master-lists: offer the button only to someone it will let in.
+      action={canEditSection(access, 'clients') && mcdoId ? (
+        <Button asChild className={TAP_MD}>
+          {/* tap-ok: <Button asChild> merges TAP_MD onto this <a> via Radix Slot */}
+          <Link href={`/dashboard/admin/clients/detachments/new?client_id=${mcdoId}`}>
+            <Plus aria-hidden="true" />
+            Add branch
+          </Link>
+        </Button>
+      ) : null}
+    />
+  )
+
   // A partial page is worse than none (missing branches read as "no guards needed", a missing slot
   // list reads as vacancies), so a failed critical read replaces the page body with an error panel.
   if (loadErrors.length > 0) {
     return (
       <div className="max-w-full">
         <div className="px-4 py-4 md:px-6 md:py-6 space-y-5">
-          <div>
-            <h1 className="text-xl font-bold text-gray-900">Manpower</h1>
-            <p className="text-sm text-gray-500 mt-0.5">Branch manpower and deployment monitoring.</p>
-          </div>
-          <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
-            Could not load Manpower data right now (failed: {loadErrors.join(', ')}). Reload the page; if it keeps failing, tell an administrator.
-          </div>
+          {heading}
+          <LoadFailedAlert
+            what="Manpower data"
+            error={`Could not load Manpower data right now (failed: ${loadErrors.join(', ')}). Reload the page; if it keeps failing, tell an administrator.`}
+          />
         </div>
       </div>
     )
   }
 
-  const mcdoDetachmentIds = ((branchesData ?? []) as unknown as Branch[]).map((b) => b.id)
-  // 223 McDonald's detachments — chunk the `.in()` filter so the query string
-  // stays inside what Vercel will forward intact. A truncated URL here returns
-  // a partial IDOF ledger with no error, under-reporting authorized headcount
-  // across the whole masterlist.
-  const idofs = await selectAllInChunks<IdofEntry>(mcdoDetachmentIds, (chunk) =>
-    supabase.from('idof_entries').select('*').in('detachment_id', chunk))
-
-  const branches = (branchesData ?? []) as unknown as Branch[]
   const slots = withSlotPhones((allSlots ?? []) as unknown as Omit<Slot, 'guard_phone'>[], slotPhones) as Slot[]
 
   const slotsByBranch = new Map<string, Map<number, Slot>>()
@@ -233,7 +265,8 @@ export default async function McDonaldsPage({ searchParams }: {
   const saList = groupForManpower(branches, groupSnapshot, saNameById, 'Unassigned')
 
   // Load guard options for dropdown
-  const { options: guardOptions, pickerPhonesFailed } = await loadGuardOptions(supabase)
+  const { options: guardOptions, pickerPhonesFailed, rosterFailed } = await loadGuardOptions(supabase)
+  if (rosterFailed) degraded.push('guard list (the guard search may miss people)')
   // Notice only: picks stay correct (the server resolves the typed number), so this does not feed `phonesFailed`, which locks editing.
   if (pickerPhonesFailed) degraded.push('guard phone matching (pick guards by name)')
 
@@ -273,26 +306,7 @@ export default async function McDonaldsPage({ searchParams }: {
   return (
     <div className="max-w-full">
       <div className="px-4 py-4 md:px-6 md:py-6 space-y-5">
-      {/* Header */}
-      <div className="flex items-start justify-between">
-        <div>
-          <h1 className="text-xl font-bold text-gray-900">Manpower</h1>
-          <p className="text-sm text-gray-500 mt-0.5">Branch manpower and deployment monitoring.</p>
-        </div>
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          {/* Group change history (admins with master-lists view only; a Sheet, so the read-only fieldset never reaches it). */}
-          {mcdoId && canViewSection(access, 'master-lists') ? <GroupHistoryButton clientId={mcdoId} /> : null}
-          {/* Crosses a route boundary — a fieldset around the interactive region
-              below can't reach a <Link>. Hidden outright rather than disabled;
-              the destination page is already layout-gated for a denied admin. */}
-          {canEdit && (
-            <Link href="/dashboard/admin/master-lists/stores/new"
-              className={cn(TAP_MD, 'inline-flex items-center bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-4 py-2 rounded-lg transition-colors')}>
-              + Add Branch
-            </Link>
-          )}
-        </div>
-      </div>
+      {heading}
 
       {!canEdit && (
         <ReadOnlyNotice>
@@ -302,17 +316,17 @@ export default async function McDonaldsPage({ searchParams }: {
 
       {loadedSnapshot === null && <GroupsUnavailableNotice />}
       {degraded.length > 0 && (
-        <p role="status" className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900">
+        <p role="status" className="rounded-lg border border-warning-border bg-warning-bg px-4 py-3 text-sm font-semibold text-warning-fg">
           Some data could not be loaded right now and is shown empty or incomplete: {degraded.join(', ')}. Reload the page to retry.
         </p>
       )}
 
-      {/* Stat Cards */}
+      {/* Number tiles */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <StatCard label="Total Branches" value={totalBranches} color="bg-blue-50 border-blue-200 text-blue-900" />
-        <StatCard label="Total Required Guards" value={totalRequired} color="bg-green-50 border-green-200 text-green-900" />
-        <StatCard label="Total Lacking" value={vacancies} color={vacancies > 0 ? 'bg-red-50 border-red-200 text-red-900' : 'bg-gray-50 border-gray-200 text-gray-800'} />
-        <StatCard label="Temporary Out" value={tempOutCount} color={tempOutCount > 0 ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-gray-50 border-gray-200 text-gray-800'} />
+        <StatTile label="Branches" value={totalBranches} tone="info" />
+        <StatTile label="Required guards" value={totalRequired} tone="success" />
+        <StatTile label="Lacking" value={vacancies} tone="danger" />
+        <StatTile label="Temporary out" value={tempOutCount} tone="warning" />
       </div>
 
       {/* Same read-only convention as the grid below, applied INSIDE the
@@ -328,13 +342,13 @@ export default async function McDonaldsPage({ searchParams }: {
       />
 
       <UndoRedoProvider>
-        {/* BranchPicker, DutyDsCell/DutyNsCell and TempOutSection are native input/button
-            controls the disabled fieldset reaches (DutyCells' portal-based
-            ResolveDriftPopover is dormant here — this page never passes `resolve`);
-            `contents` keeps the layout untouched. GuardSlotCell's editor is a portal,
-            gated by its canEdit prop. The store-group editors are different:
-            the mobile GroupHeaderLabel editor is a portalled Sheet and the MoveToGroupButton
-            popover is portalled to <body>, and portalled UI escapes a disabled fieldset. So
+        {/* The disabled fieldset reaches the controls in place, never a portalled pop-up: for the
+            GuardSlotCell and DutyDsCell/DutyNsCell editors it reaches the trigger only, and an
+            open editor is gated by its canEdit prop.
+            DutyCells' ResolveDriftPopover is dormant here — this page never passes `resolve`.
+            `contents` keeps the layout untouched. The store-group editors are different:
+            the mobile GroupHeaderLabel editor is a portalled Sheet and the MoveToGroupButton and
+            BranchPicker popovers are portalled to <body>, and portalled UI escapes a disabled fieldset. So
             they are not gated by the fieldset but by canEditGroups (admin branch =
             canEditSection(access, 'master-lists') = canEdit, so canEditGroups ⊆ canEdit): the
             triggers are not rendered at all unless canEditGroups, hence nothing portalled can
@@ -346,7 +360,7 @@ export default async function McDonaldsPage({ searchParams }: {
         </div>
 
         {branches.length === 0 && (
-          <p className="text-center text-gray-400 py-10">No McDonald&apos;s branches yet.</p>
+          <EmptyState kind="nothing-yet" message="No McDonald's branches yet." />
         )}
 
         {/* ── MOBILE CARD VIEW (hidden on md+) ── */}
@@ -355,10 +369,9 @@ export default async function McDonaldsPage({ searchParams }: {
           {saList.map((sa) => (
             <div key={sa.saKey} className="space-y-3">
               {/* SA header */}
-              <div className="flex items-center gap-2">
-                <div className="w-1 h-5 rounded-full bg-blue-600" />
-                <span className="text-sm font-bold text-gray-800">{sa.saLabel}</span>
-                <span className="text-xs text-gray-400">
+              <div className="flex flex-wrap items-baseline gap-2">
+                <h2 className="min-w-0 break-words text-sm font-bold text-foreground">{sa.saLabel}</h2>
+                <span className="text-xs text-muted-foreground">
                   {sa.buckets.reduce((n, bk) => n + (bk.kind === 'hidden' ? 0 : bk.branches.length), 0)} branches
                 </span>
               </div>
@@ -366,9 +379,9 @@ export default async function McDonaldsPage({ searchParams }: {
               {sa.buckets.map((bucket) => {
                 if (bucket.kind === 'hidden') {
                   return (
-                    <div key={`hidden-${bucket.ref.storeGroup}`} id={groupAnchorId(anchorOwners, sa.saKey, bucket.ref.storeGroup, '-m')} className="scroll-mt-24 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 flex flex-wrap items-center gap-2">
+                    <div key={`hidden-${bucket.ref.storeGroup}`} id={groupAnchorId(anchorOwners, sa.saKey, bucket.ref.storeGroup, '-m')} className="scroll-mt-24 rounded-lg border bg-card px-3 py-1.5 flex flex-wrap items-center gap-2">
                       <GroupHeaderLabel group={bucket.ref} canEdit={canEditGroups} variant="mobile" tone="light" />
-                      <span className="text-xs text-blue-800">— no branches need guards today</span>
+                      <span className="text-xs text-muted-foreground">— no branches need guards today</span>
                     </div>
                   )
                 }
@@ -379,26 +392,20 @@ export default async function McDonaldsPage({ searchParams }: {
                 return (
                   <div key={bucket.kind === 'group' ? `g-${bucket.ref.storeGroup}` : 'ungrouped'} id={bucket.kind === 'group' ? groupAnchorId(anchorOwners, sa.saKey, bucket.ref.storeGroup, '-m') : undefined} className="scroll-mt-24 space-y-2">
                     {/* Group header card */}
-                    <div className="rounded-lg px-3 py-2 flex items-center justify-between gap-2" style={{ backgroundColor: '#1D4ED8' }}>
+                    <div className="rounded-lg bg-muted px-3 py-2 flex flex-wrap items-center justify-between gap-2">
                       {bucket.kind === 'group'
-                        ? <GroupHeaderLabel group={bucket.ref} canEdit={canEditGroups} variant="mobile" />
-                        : <span className="text-xs font-bold text-white uppercase tracking-widest">{UNGROUPED_LABEL}</span>}
-                      {isOccupied(relieverSlot) ? (
-                        <span className="text-xs font-semibold bg-green-500/20 text-green-100 border border-green-400/30 rounded-full px-2 py-0.5">
-                          Reliever: {guardNameLabel(relieverSlot?.guard_name)}
-                        </span>
-                      ) : (
-                        <span className="text-xs font-semibold bg-red-500/25 text-red-100 border border-red-400/30 rounded-full px-2 py-0.5">
-                          Reliever: Vacant
-                        </span>
-                      )}
+                        ? <GroupHeaderLabel group={bucket.ref} canEdit={canEditGroups} variant="mobile" tone="light" />
+                        : <span className="text-xs font-bold text-foreground">{UNGROUPED_LABEL}</span>}
+                      {isOccupied(relieverSlot)
+                        ? <StatusChip tone="success">Reliever: {guardNameLabel(relieverSlot?.guard_name)}</StatusChip>
+                        : <StatusChip tone="danger">Reliever: vacant</StatusChip>}
                     </div>
 
                     {/* Group Reliever tile */}
                     {firstBranch && (
-                      <div className="rounded-lg border border-cyan-200 bg-cyan-50 overflow-hidden">
-                        <div className="px-3 py-1.5 text-xs font-semibold text-cyan-800 uppercase tracking-wider" style={{ backgroundColor: '#0E4F6B', color: 'white' }}>
-                          Group Reliever
+                      <div className="rounded-lg border bg-card overflow-hidden">
+                        <div className="px-3 py-1.5 text-xs font-semibold bg-info-bg text-info-fg">
+                          Group reliever
                         </div>
                         <div className="p-2">
                           <GuardSlotCell
@@ -426,12 +433,12 @@ export default async function McDonaldsPage({ searchParams }: {
                       const filled = [1, 2, 3, 4].filter((n) => { const s = bSlots.get(n); return isOccupied(s) }).length
                       const vacant = required - filled
                       return (
-                        <div key={b.id} className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
-                          {/* Branch name bar */}
-                          <div className="px-3 py-2.5 border-b border-gray-100 flex items-center justify-between gap-2">
-                            <div className="min-w-0">
+                        <div key={b.id} className="bg-card rounded-xl border overflow-hidden">
+                          {/* Branch name bar: the buttons and the count wrap under a long name instead of squeezing it */}
+                          <div className="px-3 py-2.5 border-b flex flex-wrap items-center justify-between gap-2">
+                            <div className="min-w-0 grow">
                               <Link href={`/dashboard/admin/clients/detachments/${b.id}`}
-                                className={cn(TAP_MD, 'font-semibold text-blue-700 hover:underline text-sm truncate block')}>
+                                className={cn(TAP_MD, 'block break-words font-semibold text-link hover:underline text-sm')}>
                                 {b.name}
                               </Link>
                               {place.savedHere && (
@@ -449,31 +456,29 @@ export default async function McDonaldsPage({ searchParams }: {
                                 </div>
                               )}
                             </div>
-                            <div className="flex items-center gap-1.5 shrink-0">
+                            <div className="ml-auto flex items-center gap-1.5 shrink-0">
                               <HistoryButton detachmentId={b.id} branchName={b.name} />
                               {required > 0 && (
-                                <span className={`text-xs font-bold px-1.5 py-0.5 rounded-full ${vacant > 0 ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'}`}>
-                                  {filled}/{required}
-                                </span>
+                                <StatusChip tone={vacant > 0 ? 'danger' : 'success'}>{filled} of {required} filled</StatusChip>
                               )}
                             </div>
                           </div>
 
                           {/* Duty times */}
-                          <div className="px-3 py-2 grid grid-cols-2 gap-x-4 gap-y-1 text-xs border-b border-gray-100">
+                          <div className="px-3 py-2 grid grid-cols-2 gap-x-4 gap-y-1 text-xs border-b">
                             <div className="flex items-center gap-1.5">
-                              <span className="font-medium text-gray-500 w-7">DS</span>
-                              <span className={`font-mono ${dsHasPost ? 'text-gray-800' : 'text-gray-400'}`}>
+                              <span className="font-medium text-muted-foreground w-9">Day</span>
+                              <span className={`font-mono ${dsHasPost ? 'text-foreground' : 'text-muted-foreground'}`}>
                                 {dsHasPost ? (b.duty_ds_start && b.duty_ds_end ? `${b.duty_ds_start}–${b.duty_ds_end}` : derived.ds) : '—'}
                               </span>
-                              {dsHasPost && dsHrs > 0 && <span className="text-gray-400 ml-auto">{dsHrs}h</span>}
+                              {dsHasPost && dsHrs > 0 && <span className="text-muted-foreground ml-auto">{dsHrs}h</span>}
                             </div>
                             <div className="flex items-center gap-1.5">
-                              <span className="font-medium text-gray-500 w-7">NS</span>
-                              <span className={`font-mono ${nsHasPost ? 'text-gray-800' : 'text-gray-400'}`}>
+                              <span className="font-medium text-muted-foreground w-9">Night</span>
+                              <span className={`font-mono ${nsHasPost ? 'text-foreground' : 'text-muted-foreground'}`}>
                                 {nsHasPost ? (b.duty_ns_start && b.duty_ns_end ? `${b.duty_ns_start}–${b.duty_ns_end}` : derived.ns) : '—'}
                               </span>
-                              {nsHasPost && nsHrs > 0 && <span className="text-gray-400 ml-auto">{nsHrs}h</span>}
+                              {nsHasPost && nsHrs > 0 && <span className="text-muted-foreground ml-auto">{nsHrs}h</span>}
                             </div>
                           </div>
 
@@ -483,7 +488,7 @@ export default async function McDonaldsPage({ searchParams }: {
                               const s = bSlots.get(n)
                               return (
                                 <div key={n} className="space-y-0.5">
-                                  <p className="text-xs text-gray-400 font-medium text-center">Slot {n}</p>
+                                  <p className="text-xs text-muted-foreground font-medium text-center">Slot {n}</p>
                                   <GuardSlotCell
                                     detachmentId={b.id} slotNumber={n}
                                     canEdit={canEdit} canMoveToReliever={place.canMoveToReliever}
@@ -511,41 +516,40 @@ export default async function McDonaldsPage({ searchParams }: {
           {saList.map((sa) => (
             <div key={sa.saKey} className="space-y-1">
               {/* SA section label */}
-              <div className="flex items-center gap-2 px-1">
-                <div className="w-1 h-5 rounded-full bg-blue-600" />
-                <span className="text-sm font-bold text-gray-800">{sa.saLabel}</span>
-                <span className="text-xs text-gray-400">
+              <div className="flex flex-wrap items-baseline gap-2 px-1">
+                <h2 className="min-w-0 break-words text-sm font-bold text-foreground">{sa.saLabel}</h2>
+                <span className="text-xs text-muted-foreground">
                   {sa.buckets.reduce((n, bk) => n + (bk.kind === 'hidden' ? 0 : bk.branches.length), 0)} branches
                 </span>
               </div>
 
-              <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto shadow-sm">
-                <table className="w-full text-sm text-gray-900 border-collapse">
+              {/* A container, so the pinned group bars below can be held to the visible width (100cqw) and not the table's. */}
+              <div className="@container bg-card rounded-xl border overflow-x-auto">
+                <table className="w-full text-sm text-foreground border-collapse">
                   <thead>
-                    <tr style={{ backgroundColor: '#0F172A' }} className="text-white">
-                      <th className="px-3 py-3 text-left text-xs font-bold uppercase tracking-widest border border-white/10 min-w-[160px]">Branch</th>
-                      <th className="px-3 py-3 text-center text-xs font-bold uppercase tracking-widest border border-white/10 min-w-[140px]">DS (Day Shift)</th>
-                      <th className="px-3 py-3 text-center text-xs font-bold uppercase tracking-widest border border-white/10 w-20">DS Hrs</th>
-                      <th className="px-3 py-3 text-center text-xs font-bold uppercase tracking-widest border border-white/10 min-w-[140px]">NS (Night Shift)</th>
-                      <th className="px-3 py-3 text-center text-xs font-bold uppercase tracking-widest border border-white/10 w-20">NS Hrs</th>
-                      <th className="px-3 py-3 text-center text-xs font-bold uppercase tracking-widest border border-white/10 min-w-[140px]">1</th>
-                      <th className="px-3 py-3 text-center text-xs font-bold uppercase tracking-widest border border-white/10 min-w-[140px]">2</th>
-                      <th className="px-3 py-3 text-center text-xs font-bold uppercase tracking-widest border border-white/10 min-w-[140px]">3</th>
-                      <th className="px-3 py-3 text-center text-xs font-bold uppercase tracking-widest border border-white/10 min-w-[140px]">4</th>
-                      <th className="px-3 py-3 text-center text-xs font-bold uppercase tracking-widest border border-white/10 min-w-[160px]" style={{ backgroundColor: '#0E4F6B' }}>
-                        Group Reliever
-                      </th>
+                    <tr className="bg-card">
+                      {/* The Branch column stays pinned while the table scrolls sideways. The inset line stands in for the
+                          collapsed border, which does not travel with a pinned cell. */}
+                      <TableHead className="sticky -left-px z-10 border bg-card shadow-[inset_-1px_0_0_var(--color-border)] min-w-[160px]">Branch</TableHead>
+                      <TableHead className="border text-center min-w-[140px]">Day shift</TableHead>
+                      <TableHead className="border text-center w-20">Day hours</TableHead>
+                      <TableHead className="border text-center min-w-[140px]">Night shift</TableHead>
+                      <TableHead className="border text-center w-20">Night hours</TableHead>
+                      {[1, 2, 3, 4].map((n) => (
+                        <TableHead key={n} className="border text-center min-w-[140px]">Slot {n}</TableHead>
+                      ))}
+                      <TableHead className="border bg-info-bg text-center text-info-fg min-w-[160px]">Group reliever</TableHead>
                     </tr>
                   </thead>
                   <tbody>
                     {sa.buckets.map((bucket) => {
                       if (bucket.kind === 'hidden') {
                         return (
-                          <tr key={`hidden-${bucket.ref.storeGroup}`} id={groupAnchorId(anchorOwners, sa.saKey, bucket.ref.storeGroup, '')} className="scroll-mt-24 bg-blue-50">
+                          <tr key={`hidden-${bucket.ref.storeGroup}`} id={groupAnchorId(anchorOwners, sa.saKey, bucket.ref.storeGroup, '')} className="scroll-mt-24 bg-card">
                             <td colSpan={10} className="px-4 py-1.5">
-                              <span className="inline-flex flex-wrap items-center gap-2">
+                              <span className="sticky left-4 inline-flex max-w-[calc(100cqw-2rem)] flex-wrap items-center gap-2">
                                 <GroupHeaderLabel group={bucket.ref} canEdit={canEditGroups} variant="desktop" tone="light" />
-                                <span className="text-xs text-blue-800">— no branches need guards today</span>
+                                <span className="text-xs text-muted-foreground">— no branches need guards today</span>
                               </span>
                             </td>
                           </tr>
@@ -557,21 +561,16 @@ export default async function McDonaldsPage({ searchParams }: {
                       const currentGroup = bucket.kind === 'group' ? bucket.ref.storeGroup : null
                       return (
                         <Fragment key={bucket.kind === 'group' ? `g-${bucket.ref.storeGroup}` : 'ungrouped'}>
-                          <tr id={bucket.kind === 'group' ? groupAnchorId(anchorOwners, sa.saKey, bucket.ref.storeGroup, '') : undefined} className="scroll-mt-24" style={{ backgroundColor: '#1D4ED8' }}>
+                          <tr id={bucket.kind === 'group' ? groupAnchorId(anchorOwners, sa.saKey, bucket.ref.storeGroup, '') : undefined} className="scroll-mt-24 bg-muted">
                             <td colSpan={10} className="px-4 py-2">
-                              <div className="flex items-center gap-3">
+                              {/* Pinned too, so the group name and reliever stay readable when the table is scrolled. */}
+                              <div className="sticky left-4 flex w-fit max-w-[calc(100cqw-2rem)] flex-wrap items-center gap-x-3 gap-y-1">
                                 {bucket.kind === 'group'
-                                  ? <GroupHeaderLabel group={bucket.ref} canEdit={canEditGroups} variant="desktop" />
-                                  : <span className="text-xs font-bold text-white uppercase tracking-widest">{UNGROUPED_LABEL}</span>}
-                                {isOccupied(relieverSlot) ? (
-                                  <span className="text-xs font-semibold bg-green-500/20 text-green-100 border border-green-400/30 rounded-full px-2 py-0.5">
-                                    Reliever: {guardNameLabel(relieverSlot?.guard_name)}
-                                  </span>
-                                ) : (
-                                  <span className="text-xs font-semibold bg-red-500/25 text-red-100 border border-red-400/30 rounded-full px-2 py-0.5">
-                                    Reliever: Vacant
-                                  </span>
-                                )}
+                                  ? <GroupHeaderLabel group={bucket.ref} canEdit={canEditGroups} variant="desktop" tone="light" />
+                                  : <span className="text-xs font-bold text-foreground">{UNGROUPED_LABEL}</span>}
+                                {isOccupied(relieverSlot)
+                                  ? <StatusChip tone="success">Reliever: {guardNameLabel(relieverSlot?.guard_name)}</StatusChip>
+                                  : <StatusChip tone="danger">Reliever: vacant</StatusChip>}
                               </div>
                             </td>
                           </tr>
@@ -600,9 +599,11 @@ export default async function McDonaldsPage({ searchParams }: {
                             const filled = [1, 2, 3, 4].filter((n) => { const s = bSlots.get(n); return isOccupied(s) }).length
                             const vacant = required - filled
                             return (
-                              <tr key={b.id} className="hover:bg-slate-50">
-                                <td className="px-3 py-2 border border-gray-200">
-                                  <div className="flex items-center gap-1.5 mb-1">
+                              <tr key={b.id} className="group/row hover:bg-muted/50">
+                                {/* Opaque (also on hover) so the scrolled columns pass under it. A row with an open picker is raised,
+                                    or the pinned cells of the rows below would paint over its list. */}
+                                <td className="sticky -left-px z-10 has-aria-expanded:z-20 border bg-card group-hover/row:bg-[color-mix(in_oklab,var(--color-muted)_50%,var(--color-card))] shadow-[inset_-1px_0_0_var(--color-border)] px-3 py-2">
+                                  <div className="flex flex-wrap items-center gap-1.5 mb-1">
                                     {/* `TAP_MD` is INERT here: this is the `hidden md:block` desktop
                                         table (the `md:hidden` card above carries the phone's own
                                         sized Link), so below `md` there is nothing to size and from
@@ -615,14 +616,12 @@ export default async function McDonaldsPage({ searchParams }: {
                                         never its parent's. Constant, not a desktop-only opt-out marker: that claim
                                         has shipped false twice (#1004, #1009). */}
                                     <Link href={`/dashboard/admin/clients/detachments/${b.id}`}
-                                      className={cn(TAP_MD, 'block font-semibold text-blue-700 hover:text-blue-900 hover:underline text-sm')}>
+                                      className={cn(TAP_MD, 'block max-w-[16rem] [overflow-wrap:anywhere] font-semibold text-link hover:underline text-sm')}>
                                       {b.name}
                                     </Link>
                                     <HistoryButton detachmentId={b.id} branchName={b.name} />
                                     {required > 0 && (
-                                      <span className={`ml-auto text-xs font-bold px-1.5 py-0.5 rounded-full ${vacant > 0 ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'}`}>
-                                        {filled}/{required}
-                                      </span>
+                                      <StatusChip tone={vacant > 0 ? 'danger' : 'success'} className="ml-auto whitespace-nowrap">{filled} of {required} filled</StatusChip>
                                     )}
                                   </div>
                                   {place.savedHere && (
@@ -645,24 +644,24 @@ export default async function McDonaldsPage({ searchParams }: {
                                 </td>
                                 {dsHasPost ? (
                                   <>
-                                    <DutyDsCell detachmentId={b.id} shift="ds" start={b.duty_ds_start} end={b.duty_ds_end} derivedLabel={derived.ds} />
+                                    <DutyDsCell detachmentId={b.id} shift="ds" start={b.duty_ds_start} end={b.duty_ds_end} derivedLabel={derived.ds} canEdit={canEdit} />
                                     <DutyHoursDisplay hours={dsHrs} />
                                   </>
                                 ) : (
                                   <>
-                                    <td className="px-3 py-2 border border-gray-300 text-center text-gray-400">—</td>
-                                    <td className="px-3 py-2 border border-gray-300 text-center text-gray-400">—</td>
+                                    <td className="px-3 py-2 border text-center text-muted-foreground">—</td>
+                                    <td className="px-3 py-2 border text-center text-muted-foreground">—</td>
                                   </>
                                 )}
                                 {nsHasPost ? (
                                   <>
-                                    <DutyNsCell detachmentId={b.id} shift="ns" start={b.duty_ns_start} end={b.duty_ns_end} derivedLabel={derived.ns} />
+                                    <DutyNsCell detachmentId={b.id} shift="ns" start={b.duty_ns_start} end={b.duty_ns_end} derivedLabel={derived.ns} canEdit={canEdit} />
                                     <DutyHoursDisplay hours={nsHrs} />
                                   </>
                                 ) : (
                                   <>
-                                    <td className="px-3 py-2 border border-gray-300 text-center text-gray-400">—</td>
-                                    <td className="px-3 py-2 border border-gray-300 text-center text-gray-400">—</td>
+                                    <td className="px-3 py-2 border text-center text-muted-foreground">—</td>
+                                    <td className="px-3 py-2 border text-center text-muted-foreground">—</td>
                                   </>
                                 )}
                                 {renderSlot(1)}
@@ -703,7 +702,7 @@ export default async function McDonaldsPage({ searchParams }: {
 import HistoryButtonClient from './_HistoryButton'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 
-export const metadata = { title: 'Stores' }
+export const metadata = { title: 'Manpower' }
 
 function HistoryButton({ detachmentId, branchName }: { detachmentId: string; branchName: string }) {
   return <HistoryButtonClient detachmentId={detachmentId} branchName={branchName} />

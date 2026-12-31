@@ -13,11 +13,35 @@ const chunk = <T,>(a: T[], n = 50): T[][] =>
 /** Who is looking and what the header picks, to resolve the same sites as the manhour-audits page. */
 export type AuditsViewer = { access: RosterScopeAccess & { employeeId: string | null }; params: RosterScopeParams }
 
+/** The sites whose audits this viewer can justify: detachments the supervisor is actively COVERING
+ *  (dar_supervisor_coverage) are unioned into their access BEFORE the header pick narrows it. Same resolution as
+ *  manhour-audits/page.tsx. These are for audits only: every other portal page refuses a covered site. */
+export async function resolveAuditSites({ access, params }: AuditsViewer): Promise<string[]> {
+  let { detachmentIds, detachments } = access
+  if (!access.isAdmin && access.employeeId) {
+    const supabase = await createClient()
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { data: cov, error: covError } = await (supabase as any)
+      .from('dar_supervisor_coverage')
+      .select('detachment_id, detachments(client_id)')
+      .eq('covering_employee_id', access.employeeId)
+      .is('revoked_at', null)
+    // Every failed read here is thrown: the to-do list must never read it as nothing to justify.
+    if (covError) throw new Error(`audit coverage read failed: ${covError.message}`)
+    const covered = (cov ?? []) as { detachment_id: string; detachments: { client_id: string | null } | null }[]
+    detachmentIds = [...new Set([...detachmentIds, ...covered.map((r) => r.detachment_id)])]
+    detachments = [...detachments, ...covered.map((r) => (
+      { id: r.detachment_id, name: '', status: '', clientId: r.detachments?.client_id ?? null, clientName: null }))]
+  }
+  if (!scopeNamesSites(params, access.isAdmin)) return detachmentIds
+  const scope = resolveRosterScope(params, { ...access, detachmentIds, detachments })
+  return scope.ok ? scope.scopeIds : []
+}
+
 /** Count of audits (detachment×period) awaiting this supervisor's justification +
- *  those past SLA. Mirrors the supervisor manhour-audits page (audit-grain): with a `viewer`, detachments the
- *  supervisor is actively COVERING (dar_supervisor_coverage) are unioned into their access BEFORE the header pick
- *  narrows it, so a coverage-only supervisor isn't under-counted and a picked view counts only what the page lists.
- *  Without one, `detIds` are counted as given. */
+ *  those past SLA. Mirrors the supervisor manhour-audits page (audit-grain): with a `viewer`, the sites come from
+ *  resolveAuditSites, so a coverage-only supervisor isn't under-counted and a picked view counts only what the page
+ *  lists. Without one, `detIds` are counted as given. */
 export async function getMyAuditsCount(
   detIds: string[],
   viewer: AuditsViewer | null = null,
@@ -25,31 +49,7 @@ export async function getMyAuditsCount(
 ): Promise<AuditsSummary> {
   const supabase = await createClient()
 
-  // Same resolution as manhour-audits/page.tsx.
-  let scopeIds = detIds
-  if (viewer) {
-    const { access, params } = viewer
-    let { detachmentIds, detachments } = access
-    if (!access.isAdmin && access.employeeId) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { data: cov, error: covError } = await (supabase as any)
-        .from('dar_supervisor_coverage')
-        .select('detachment_id, detachments(client_id)')
-        .eq('covering_employee_id', access.employeeId)
-        .is('revoked_at', null)
-      // Every failed read here is thrown: the to-do list must never read it as nothing to justify.
-      if (covError) throw new Error(`audit coverage read failed: ${covError.message}`)
-      const covered = (cov ?? []) as { detachment_id: string; detachments: { client_id: string | null } | null }[]
-      detachmentIds = [...new Set([...detachmentIds, ...covered.map((r) => r.detachment_id)])]
-      detachments = [...detachments, ...covered.map((r) => (
-        { id: r.detachment_id, name: '', status: '', clientId: r.detachments?.client_id ?? null, clientName: null }))]
-    }
-    scopeIds = detachmentIds
-    if (scopeNamesSites(params, access.isAdmin)) {
-      const scope = resolveRosterScope(params, { ...access, detachmentIds, detachments })
-      scopeIds = scope.ok ? scope.scopeIds : []
-    }
-  }
+  const scopeIds = viewer ? await resolveAuditSites(viewer) : detIds
   if (scopeIds.length === 0) return { awaiting: 0, overdue: 0 }
 
   // SLA via service-role (app_settings is admin-only RLS; supervisors get null otherwise).

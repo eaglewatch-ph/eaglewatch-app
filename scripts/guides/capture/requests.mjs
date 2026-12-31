@@ -56,7 +56,7 @@ export async function capture(h) {
   {
     const page = await newPage(browser, GUIDE_SUPERVISOR.email, PHONE)
     await go(page, MR)
-    await page.getByText('pending requests').waitFor()
+    await page.getByText('pending requests', { exact: true }).waitFor()
     await page.getByText('Guard Movements').first().waitFor()
     await scrollUnderHeader(page, page.getByRole('heading', { name: 'Movements & Requests' }), 80)
     await blur(page)

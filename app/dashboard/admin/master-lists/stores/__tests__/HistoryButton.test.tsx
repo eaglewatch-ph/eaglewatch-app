@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+
+// The failed-read alert's Retry button comes with a router hook.
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
 
 const getSlotHistory = vi.fn()
 vi.mock('@/app/dashboard/admin/master-lists/_shared/slot-actions', () => ({
@@ -50,6 +53,26 @@ describe('HistoryButton inside a disabled fieldset', () => {
     expect(close).not.toBeDisabled()
     fireEvent.click(close)
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('Escape closes the history and gives the focus back to the trigger', async () => {
+    const trigger = renderLocked()
+    trigger.focus()
+    fireEvent.keyDown(trigger, { key: 'Enter' })
+    await screen.findByRole('dialog')
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await waitFor(() => expect(trigger).toHaveFocus())
+  })
+
+  it('a lost read shows an alert whose Retry reads again', async () => {
+    getSlotHistory.mockRejectedValueOnce(new Error('network'))
+    fireEvent.click(renderLocked())
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain("Couldn't load the history")
+    fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('No changes recorded yet.')).toBeInTheDocument()
+    expect(getSlotHistory).toHaveBeenCalledTimes(2)
   })
 
   it('a failed history read shows an error instead of spinning forever', async () => {

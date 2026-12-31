@@ -8,6 +8,7 @@ import { DOC201_GRID_KEYS, type Doc201GridKey } from '@/lib/doc201/expiry'
 // The supervisors' chase-list PDF honours the same ?types= selection as the admin sheet: rows, scope label, filename (no paper originals: owner 2026-11-12).
 const h = vi.hoisted(() => ({ rendered: [] as any[], loaderArgs: [] as unknown[][] }))
 vi.mock('@/lib/auth', () => ({ requireSupervisorOrAdmin: async () => ({ isAdmin: true, detachmentIds: [] }) }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({}) }))
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { id: 'd1', name: 'Det One' }, error: null }) }) }) }),

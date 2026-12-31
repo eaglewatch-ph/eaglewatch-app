@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { makeGuardUirHandler } from '@/lib/offline/handlers/guard-uir'
 import type { QueueItem } from '@/lib/offline/queue'
+import { TRAINING_LOCK_BODY } from '@/lib/auth/account-gate'
 
 function item(overrides: Partial<QueueItem> = {}): QueueItem {
   return {
@@ -38,6 +39,11 @@ describe('makeGuardUirHandler', () => {
       const handler = makeGuardUirHandler((async () => { throw thrown }) as never)
       expect(await handler(item(), {})).toEqual({ ok: false, transient: true, error: 'Signed out — will retry after you sign in.' })
     }
+  })
+
+  it('an account-gate answer keeps the item queued with its reason (#716: it used to fail for good)', async () => {
+    const handler = makeGuardUirHandler((async () => { throw new Error(TRAINING_LOCK_BODY) }) as never)
+    expect(await handler(item(), {})).toEqual({ ok: false, transient: true, error: 'Finish your required training first. This report is still saved on this phone.', retryAfterMs: 60_000 })
   })
 
   it('a replay keeps the ORIGINAL filing time: filed_at from the queued payload reaches the action unchanged', async () => {

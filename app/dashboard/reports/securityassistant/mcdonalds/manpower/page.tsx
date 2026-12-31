@@ -316,10 +316,9 @@ export default async function McDonaldsManpowerPage() {
         )}
 
         {/* A disabled fieldset reaches the controls in place, never a portalled pop-up: for the
-            GuardSlotCell, DutyDsCell/DutyNsCell and BranchPicker pop-ups it reaches the trigger
-            only. An open GuardSlotCell or duty editor is gated by its canEdit prop; an open
-            BranchPicker list is not re-gated here (its action authorizes on the server).
-            MoveToGroupButton is portalled too and is rendered only with canEditGroups.
+            GuardSlotCell and DutyDsCell/DutyNsCell editors it reaches the trigger only, and an
+            open editor is gated by its canEdit prop. MoveToGroupButton and BranchPicker are
+            portalled too and are rendered only with canEditGroups.
             `contents` keeps the layout untouched. The SA lists take the gate through
             CollapsibleSA's `readOnly`, which wraps only the SA's body: a fieldset
             around the lists would disable the SA headers too, leaving "Expand all"

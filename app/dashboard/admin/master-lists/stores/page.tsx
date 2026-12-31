@@ -343,13 +343,12 @@ export default async function McDonaldsPage({ searchParams }: {
 
       <UndoRedoProvider>
         {/* The disabled fieldset reaches the controls in place, never a portalled pop-up: for the
-            GuardSlotCell, DutyDsCell/DutyNsCell and BranchPicker pop-ups it reaches the trigger
-            only. An open GuardSlotCell or duty editor is gated by its canEdit prop; an open
-            BranchPicker list is not re-gated here (its action authorizes on the server).
+            GuardSlotCell and DutyDsCell/DutyNsCell editors it reaches the trigger only, and an
+            open editor is gated by its canEdit prop.
             DutyCells' ResolveDriftPopover is dormant here — this page never passes `resolve`.
             `contents` keeps the layout untouched. The store-group editors are different:
-            the mobile GroupHeaderLabel editor is a portalled Sheet and the MoveToGroupButton
-            popover is portalled to <body>, and portalled UI escapes a disabled fieldset. So
+            the mobile GroupHeaderLabel editor is a portalled Sheet and the MoveToGroupButton and
+            BranchPicker popovers are portalled to <body>, and portalled UI escapes a disabled fieldset. So
             they are not gated by the fieldset but by canEditGroups (admin branch =
             canEditSection(access, 'master-lists') = canEdit, so canEditGroups ⊆ canEdit): the
             triggers are not rendered at all unless canEditGroups, hence nothing portalled can

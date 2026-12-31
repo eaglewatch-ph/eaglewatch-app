@@ -148,10 +148,10 @@ const claimedMicros = (startUs: number, hours: number): number =>
 
 /** File End for ONE Start: the `submitted_at` of the staff End that closes exactly `start`: Start + hours, never later than `nowMs`.
  *  null = no safe time: the Start is not in the past, or another Start or End of the guard is at or after it (it is closed, or this End
- *  would not be its own; a tie at one instant counts). `sinceStart`: the guard's live start / end rows from the Start's instant on. */
+ *  would not be its own; a tie at one instant counts), or the read no longer holds it. `sinceStart`: the guard's live start / end rows from the Start's instant on. */
 export function endStampForStart(start: StartEndRow, sinceStart: StartEndRow[], hours: number, nowMs: number): string | null {
   const startUs = parseMicros(start.submitted_at)
-  if (startUs === null || sinceStart.some((r) => r.id !== start.id)) return null
+  if (startUs === null || sinceStart.length === 0 || sinceStart.some((r) => r.id !== start.id)) return null
   const stampUs = Math.min(startUs + claimedMicros(startUs, hours), nowMs * 1000)
   return stampUs > startUs ? isoFromMicros(stampUs) : null
 }

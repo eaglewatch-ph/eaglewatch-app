@@ -27,6 +27,7 @@ vi.mock('@/lib/dtr-scope', async (importOriginal) => ({
   REASON_CODES: ['forgot', 'other'],
 }))
 
+import { logAuditEvent } from '@/lib/audit-log'
 import { createGuardSoundoffAsSA, updateGuardSoundoff } from '../actions'
 
 const input = {
@@ -181,6 +182,37 @@ describe('createGuardSoundoffAsSA — closesStartId', () => {
     const out = await file(rows, over)
     expect(out.res.error).toMatch(/Reload the page/)
     expect(inserts()).toHaveLength(0)
+  })
+
+  // FAILS IF the database cannot tell which Start the End was judged against (a second End lands), or a plain backfill starts carrying one.
+  it('names the Start on the insert only when one was clicked', async () => {
+    await file([start('s1', '2026-10-12T07:00')])
+    expect(inserts()[0].headers).toEqual({ 'x-ew-expected-start': 's1' })
+    await file([start('s1', '2026-10-12T07:00')], { closesStartId: undefined })
+    expect(inserts()[0].headers).toBeUndefined()
+  })
+
+  it('answers the database refusal of a changed Start with the File End sentence', async () => {
+    signInAs({ scope: { data: [], error: null }, isAdmin: true, insert: { data: null, error: { code: 'EWS03', message: 'open_start_changed' } } })
+    adminFake = fakeSupabase({ tables: { guard_soundoffs: { select: answer([start('s1', '2026-10-12T07:00')]) } } })
+    const res = await createGuardSoundoffAsSA(endInput, '/x')
+    expect(res.error).toMatch(/cannot be filed for that Start/)
+  })
+
+  // FAILS IF the Start is removed between the two reads and the empty second read passes as "nothing after it".
+  it('refuses when the second read no longer holds the Start itself', async () => {
+    signInAs({ scope: { data: [], error: null }, isAdmin: true })
+    adminFake = fakeSupabase({ tables: { guard_soundoffs: { select: [{ data: start('s1', '2026-10-12T07:00'), error: null }, { data: [], error: null }] } } })
+    const res = await createGuardSoundoffAsSA(endInput, '/x')
+    expect(res.error).toMatch(/Reload the page/)
+    expect(inserts()).toHaveLength(0)
+  })
+
+  // FAILS IF a posted work date that is not the Start's own is written into the audit trail.
+  it('records the Start\'s own Manila date in the audit entry, not the posted one', async () => {
+    vi.mocked(logAuditEvent).mockClear()
+    await file([start('s1', '2026-10-12T07:00')], { workDate: '2026-10-15' })
+    expect(vi.mocked(logAuditEvent).mock.calls[0][0]).toMatchObject({ metadata: { work_date: '2026-10-12' } })
   })
 
   it('a failed re-read is "try again", never the noon path', async () => {

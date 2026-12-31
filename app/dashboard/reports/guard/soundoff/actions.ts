@@ -1626,7 +1626,7 @@ const FILE_END_REFUSED = 'This End cannot be filed for that Start: the Start was
  *  this guard at this store, and have nothing of the guard after it. Read with the service role, as the other End backfill. */
 async function endStampForOneStart(
   guardId: string, detachmentId: string, startId: string, hours: number,
-): Promise<{ submittedAt: string } | { error: string }> {
+): Promise<{ submittedAt: string; workDate: string } | { error: string }> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const rows = () => (createAdminClient() as any)
     .from('guard_soundoffs')
@@ -1640,7 +1640,7 @@ async function endStampForOneStart(
   const { data: since, error: sinceError } = await rows().in('type', ['start', 'end']).gte('submitted_at', start.submitted_at).limit(2)
   if (sinceError || !Array.isArray(since)) return { error: SOUNDOFF_BUSY_RETRY }
   const submittedAt = endStampForStart(start as StartEndRow, since as StartEndRow[], hours, Date.now())
-  return submittedAt ? { submittedAt } : { error: FILE_END_REFUSED }
+  return submittedAt ? { submittedAt, workDate: phtDateOf(start.submitted_at) } : { error: FILE_END_REFUSED }
 }
 
 // Admin/SA-side manual backfill: create a Start or End of Duty sound-off
@@ -1710,11 +1710,14 @@ export async function createGuardSoundoffAsSA(input: {
   // invariant #5). Except an End for a shift that started at or after noon (a
   // night shift): backfillEndStamp puts it after that Start so it closes it.
   let submittedAt = `${input.workDate}T12:00:00+08:00`
+  // The audit's date: a named Start's own, never the posted one.
+  let workDate = input.workDate
   if (input.type === 'end' && input.closesStartId != null) {
     // The button named one Start: re-read it, never derive the time from the date.
     const one = await endStampForOneStart(input.guardId, input.detachmentId, input.closesStartId, input.hoursRendered as number)
     if ('error' in one) return one
     submittedAt = one.submittedAt
+    workDate = one.workDate
   } else if (input.type === 'end') {
     const rows = await loadGuardStartEndRows(createAdminClient(), input.guardId, `${addDaysPHT(input.workDate, 1)}T12:00:00+08:00`)
     // Fail CLOSED: an unreadable window must not fall back to noon.
@@ -1793,7 +1796,8 @@ export async function createGuardSoundoffAsSA(input: {
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   // One request: a deadlock (40P01) rolls the insert back whole, so repeating it cannot double-file.
-  const { data: inserted, error } = await withDeadlockRetry(async () => await (supabase as any)
+  const { data: inserted, error } = await withDeadlockRetry(async () => {
+    const insertQuery = (supabase as any)
     .from('guard_soundoffs')
     .insert({
       guard_id:      input.guardId,
@@ -1815,7 +1819,10 @@ export async function createGuardSoundoffAsSA(input: {
       edit_reason_detail: input.reasonDetail?.trim() || null,
     })
     .select('id')
-    .single(), { label: 'soundoff-sa-filed', deadlockOnly: true })
+    .single()
+    // The End names the Start it was stamped from: the database judges it again under the guard lock (20270412100000), so two File Ends at once cannot both land.
+    return await (input.type === 'end' && input.closesStartId != null ? insertQuery.setHeader('x-ew-expected-start', input.closesStartId) : insertQuery)
+  }, { label: 'soundoff-sa-filed', deadlockOnly: true })
   if (error) {
     // The DB backstop (migration A): a fixed, data-free message, mapped to the standard lock copy — never the raw text.
     if (isSoundoffPeriodClosedError(error)) return { error: periodLockMessage('closed')! }
@@ -1825,7 +1832,7 @@ export async function createGuardSoundoffAsSA(input: {
     if (isOpenStartViolation(error)) return { error: OPEN_START_STAFF_MESSAGE }
     // The same check's End branch (#3241) for a caller outside the backfill exemption (an inactive profile sending the marker): fixed copy, never the raw 'no_open_start'.
     if (isNoOpenStartViolation(error)) return { error: NO_OPEN_START_MESSAGE }
-    if (isOpenStartChangedViolation(error)) return { error: OPEN_START_CHANGED_MESSAGE }
+    if (isOpenStartChangedViolation(error)) return { error: input.closesStartId != null ? FILE_END_REFUSED : OPEN_START_CHANGED_MESSAGE }
     if (isEndNotAfterStartViolation(error)) return { error: SOUNDOFF_BUSY_RETRY }
     if (isLaterStartByStaffViolation(error)) return { error: LATER_START_BY_STAFF_MESSAGE }
     // #3224: the database's own-filing rules (a non-admin's own record, or a time that is not now): the same sentence as the check above.
@@ -1846,7 +1853,7 @@ export async function createGuardSoundoffAsSA(input: {
       detachment_id: input.detachmentId,
       type: input.type,
       reason_code: input.reasonCode,
-      work_date: input.workDate,
+      work_date: workDate,
     },
   }).catch(() => {})
 

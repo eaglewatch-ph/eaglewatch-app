@@ -10,7 +10,7 @@
 -- Users: 1 HR admin · 2 second HR admin · 3 admin barred from reading Human Resources.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(72);
+select plan(75);
 
 -- the clock: a fixed midday instant, moved by the `applicants.now` setting
 create or replace function public._applicant_clock() returns timestamptz language sql volatile security definer set search_path = ''
@@ -311,6 +311,23 @@ select is((select pg_temp.code(j) from stale_save)
   || (select ':' || s.table_count || ':' || (s.code = (select j ->> 'code' from saved))::text || ':' || (s.rev::text = (select j ->> 'rev' from saved))::text
         from public.applicant_line_settings s),
   'changed:12:true:true', 'a dialog loaded before another save must not put the old table count back, and a save returns the rev it left');
+
+-- ---- SECOND INTERVIEW AFTER A NO-SHOW (Monday 2027-04-12) ---------------------------------------------------------------------
+select pg_temp.at('2027-04-12 12:00:00+08');
+select pg_temp.add('Sol', 'Noshow');
+select pg_temp.next(1);
+select pg_temp.move('Sol', 'with_interviewer');
+select pg_temp.move('Sol', 'waiting', true);
+select pg_temp.next(2);
+select pg_temp.move('Sol', 'not_here');
+select pg_temp.move('Sol', 'waiting');
+create temp table first_table as select pg_temp.next(1) as j;
+select is((select pg_temp.code(j) || ':' || coalesce(j ->> 'skipped_second_interview', '') from first_table), 'no_one_waiting:1',
+  'a no-show at the second table must not be handed back to the first interviewer');
+select is(pg_temp.next(2) ->> 'number', '1', 'the table that found them absent did not interview them and still takes them');
+select pg_temp.move('Sol', 'with_interviewer');
+select pg_temp.move('Sol', 'waiting');
+select is(pg_temp.next(2) ->> 'number', '1', 'a plain back in line after an interview ends the second-interview routing');
 
 -- ---- DIRECT CALLS -------------------------------------------------------------------------------------------------------------
 select is(

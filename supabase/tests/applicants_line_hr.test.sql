@@ -10,7 +10,7 @@
 -- Users: 1 HR admin · 2 second HR admin · 3 admin barred from reading Human Resources.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(72);
+select plan(80);
 
 -- the clock: a fixed midday instant, moved by the `applicants.now` setting
 create or replace function public._applicant_clock() returns timestamptz language sql volatile security definer set search_path = ''
@@ -311,6 +311,61 @@ select is((select pg_temp.code(j) from stale_save)
   || (select ':' || s.table_count || ':' || (s.code = (select j ->> 'code' from saved))::text || ':' || (s.rev::text = (select j ->> 'rev' from saved))::text
         from public.applicant_line_settings s),
   'changed:12:true:true', 'a dialog loaded before another save must not put the old table count back, and a save returns the rev it left');
+
+-- ---- SECOND INTERVIEW AFTER A NO-SHOW (Monday 2027-04-12) ---------------------------------------------------------------------
+select pg_temp.at('2027-04-12 12:00:00+08');
+select pg_temp.add('Sol', 'Noshow');
+select pg_temp.next(1);
+select pg_temp.move('Sol', 'with_interviewer');
+select pg_temp.move('Sol', 'waiting', true);
+select pg_temp.next(2);
+select pg_temp.move('Sol', 'not_here');
+select pg_temp.move('Sol', 'waiting');
+create temp table first_table as select pg_temp.next(1) as j;
+select is((select pg_temp.code(j) || ':' || coalesce(j ->> 'skipped_second_interview', '') from first_table), 'no_one_waiting:1',
+  'a no-show at the second table must not be handed back to the first interviewer');
+select is(pg_temp.next(2) ->> 'number', '1', 'the table that found them absent did not interview them and still takes them');
+select pg_temp.move('Sol', 'with_interviewer');
+select pg_temp.move('Sol', 'waiting');
+select is(pg_temp.next(2) ->> 'number', '1', 'a plain back in line after an interview ends the second-interview routing');
+
+select pg_temp.at('2027-04-13 12:00:00+08');
+select pg_temp.add('Uri', 'Undone');
+select pg_temp.next(1);
+select pg_temp.move('Uri', 'with_interviewer');
+select pg_temp.move('Uri', 'waiting', true);
+select pg_temp.next(2);
+select pg_temp.move('Uri', 'waiting');
+create temp table undone_first as select pg_temp.next(1) as j;
+select is((select pg_temp.code(j) || ':' || coalesce(j ->> 'skipped_second_interview', '') from undone_first), 'no_one_waiting:1',
+  'an undone second call must not hand the person back to the first interviewer');
+select is(pg_temp.next(2) ->> 'number', '1', 'the table whose call was undone still takes them');
+
+select pg_temp.at('2027-04-14 12:00:00+08');
+select pg_temp.add('Vic', 'Midcall');
+select pg_temp.next(1);
+select pg_temp.move('Vic', 'with_interviewer');
+select pg_temp.move('Vic', 'waiting', true);
+select pg_temp.next(2);
+select pg_temp.set('Vic', 'requirement_completion', null, '{drug_test}');
+select pg_temp.move('Vic', 'waiting', true);
+create temp table status_second as select pg_temp.next(2) as j;
+select is((select pg_temp.code(j) || ':' || coalesce(j ->> 'skipped_second_interview', '') from status_second), 'no_one_waiting:1',
+  'a second interview ended by a status from called must keep the person away from that table');
+
+select pg_temp.at('2027-04-15 12:00:00+08');
+select pg_temp.add('Wen', 'Absent');
+select pg_temp.next(1);
+select pg_temp.move('Wen', 'with_interviewer');
+select pg_temp.move('Wen', 'waiting');
+select pg_temp.next(2);
+select pg_temp.move('Wen', 'not_here');
+select pg_temp.set('Wen', 'requirement_completion', null, '{drug_test}');
+select pg_temp.move('Wen', 'waiting', true);
+create temp table done_first as select pg_temp.next(1) as j;
+select is((select pg_temp.code(j) || ':' || coalesce(j ->> 'skipped_second_interview', '') from done_first), 'no_one_waiting:1',
+  'a second interview asked from done must not overwrite the interviewer with a table they never sat at');
+select is(pg_temp.next(2) ->> 'number', '1', 'the table they never sat at may take them');
 
 -- ---- DIRECT CALLS -------------------------------------------------------------------------------------------------------------
 select is(

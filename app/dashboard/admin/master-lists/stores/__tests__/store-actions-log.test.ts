@@ -29,6 +29,7 @@ vi.mock('@/lib/supabase/server', () => ({
 }))
 
 import { redirect } from 'next/navigation'
+import { revalidatePath } from 'next/cache'
 import { createStore, updateStore } from '../actions'
 
 const ROW_EMAIL = 'ops.contact+synthetic@example.test'
@@ -49,6 +50,7 @@ function form(): FormData {
 
 beforeEach(() => {
   vi.mocked(redirect).mockClear()
+  vi.mocked(revalidatePath).mockClear()
   h.insert.mockReset().mockResolvedValue({ error: failure })
   h.update.mockReset().mockResolvedValue({ error: failure })
   h.read.mockReset().mockResolvedValue({ data: { id: 's1', updated_at: '2027-01-01T00:00:00+00:00' }, error: null })
@@ -80,12 +82,21 @@ describe('updateStore: a save that changed nothing', () => {
     h.update.mockResolvedValue({ data: [], error: null })
     expect(await updateStore('s1', {}, form())).toEqual({ error: "This store was not found or you can't change it. Nothing was saved." })
     expect(redirect).not.toHaveBeenCalled()
+    expect(revalidatePath).not.toHaveBeenCalled()
   })
 
   it('a row updated redirects to the list', async () => {
     h.update.mockResolvedValue({ data: [{ id: 's1' }], error: null })
     await updateStore('s1', {}, form())
     expect(redirect).toHaveBeenCalledWith('/dashboard/admin/master-lists/stores')
+  })
+
+  // Back after Save replayed the pre-save form, so the next save posted old values. redirect throws, so order matters.
+  it('a row updated revalidates the edit page before it redirects', async () => {
+    h.update.mockResolvedValue({ data: [{ id: 's1' }], error: null })
+    await updateStore('s1', {}, form())
+    expect(revalidatePath).toHaveBeenCalledWith('/dashboard/admin/master-lists/stores/s1')
+    expect(vi.mocked(revalidatePath).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(redirect).mock.invocationCallOrder[0])
   })
 })
 

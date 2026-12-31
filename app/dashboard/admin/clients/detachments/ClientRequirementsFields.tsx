@@ -141,17 +141,17 @@ export default function ClientRequirementsFields({
 
   function control(id: RequirementUnitId, column: RequirementColumn) {
     const props = {
-      id: column, name: column, value: own[column], autoFocus: focusOn === id, className: TAP_MD,
+      id: column, name: column, value: own[column], autoFocus: focusOn === id,
       onChange: (e: { target: { value: string } }) => type(id, column, e.target.value),
     }
     switch (id) {
       case 'ojt_days':
         // No max: a stored out-of-range number must not stop the browser saving an unrelated edit; the server checks a new one.
-        return <Input {...props} type="number" min="0" />
+        return <Input {...props} className={TAP_MD} type="number" min="0" />
       case 'min_years_experience':
-        return <Input {...props} type="number" min="0" step="0.5" placeholder="No minimum" />
+        return <Input {...props} className={TAP_MD} type="number" min="0" step="0.5" placeholder="No minimum" />
       case 'additional_req':
-        return <Textarea {...props} rows={3} />
+        return <Textarea {...props} className={TAP_MD} rows={3} />
       case 'uniform_type':
         return (
           <OptionListCombobox
@@ -171,7 +171,7 @@ export default function ClientRequirementsFields({
           />
         )
       default:
-        return <Input {...props} type="text" placeholder={id === 'height_req' ? 'e.g. 5\'4" and above' : id === 'education_req' ? 'e.g. College level' : undefined} />
+        return <Input {...props} className={TAP_MD} type="text" placeholder={id === 'height_req' ? 'e.g. 5\'4" and above' : id === 'education_req' ? 'e.g. College level' : undefined} />
     }
   }
 

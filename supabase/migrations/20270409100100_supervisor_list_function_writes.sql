@@ -17,7 +17,7 @@
 --     20270328110200_supervisor_write_policies.sql;
 --   GRANT EXECUTE ON FUNCTION public.apply_supervisor_allowance(uuid, uuid, text, text, integer, text) TO authenticated, service_role;
 --   sync_detachment_supervisors: CREATE OR REPLACE it (same signature, grants, SECURITY DEFINER and SET search_path) with its live body minus the three
---     blocks that begin "IF NOT v_service AND".
+--     refusals between the store_group_renumber lock and "v_gapless :=" (ERRCODE EWT01). The authorization check above the lock stays.
 
 -- ---- 1. the first list only ------------------------------------------------------------------------------------------------------------------------------------
 -- Patched in place on the live body: only the three checks after the lock are added. Rows are read as the function's own insert reads them; who can be

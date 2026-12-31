@@ -23,7 +23,8 @@ import { Button } from '@/components/ui/button'
 import { PageHeading } from '@/components/ui/page-heading'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { EmptyState } from '@/components/ui/empty-state'
-import { STATUS_TONE_CLASS, type StatusTone } from '@/components/ui/status-chip'
+import { StatusChip, STATUS_TONE_CLASS, type StatusTone } from '@/components/ui/status-chip'
+import { TableHead } from '@/components/ui/table'
 import { cn } from '@/lib/utils'
 import { loadStoreGroups, emptySnapshot } from '@/lib/store-groups/snapshot'
 import { resolveCanEditGroups } from '@/lib/store-groups/server'
@@ -367,10 +368,9 @@ export default async function McDonaldsPage({ searchParams }: {
           {saList.map((sa) => (
             <div key={sa.saKey} className="space-y-3">
               {/* SA header */}
-              <div className="flex items-center gap-2">
-                <div className="w-1 h-5 rounded-full bg-blue-600" />
-                <span className="text-sm font-bold text-gray-800">{sa.saLabel}</span>
-                <span className="text-xs text-gray-400">
+              <div className="flex flex-wrap items-baseline gap-2">
+                <h2 className="min-w-0 break-words text-sm font-bold text-foreground">{sa.saLabel}</h2>
+                <span className="text-xs text-muted-foreground">
                   {sa.buckets.reduce((n, bk) => n + (bk.kind === 'hidden' ? 0 : bk.branches.length), 0)} branches
                 </span>
               </div>
@@ -378,9 +378,9 @@ export default async function McDonaldsPage({ searchParams }: {
               {sa.buckets.map((bucket) => {
                 if (bucket.kind === 'hidden') {
                   return (
-                    <div key={`hidden-${bucket.ref.storeGroup}`} id={groupAnchorId(anchorOwners, sa.saKey, bucket.ref.storeGroup, '-m')} className="scroll-mt-24 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 flex flex-wrap items-center gap-2">
+                    <div key={`hidden-${bucket.ref.storeGroup}`} id={groupAnchorId(anchorOwners, sa.saKey, bucket.ref.storeGroup, '-m')} className="scroll-mt-24 rounded-lg border bg-card px-3 py-1.5 flex flex-wrap items-center gap-2">
                       <GroupHeaderLabel group={bucket.ref} canEdit={canEditGroups} variant="mobile" tone="light" />
-                      <span className="text-xs text-blue-800">— no branches need guards today</span>
+                      <span className="text-xs text-muted-foreground">— no branches need guards today</span>
                     </div>
                   )
                 }
@@ -391,26 +391,20 @@ export default async function McDonaldsPage({ searchParams }: {
                 return (
                   <div key={bucket.kind === 'group' ? `g-${bucket.ref.storeGroup}` : 'ungrouped'} id={bucket.kind === 'group' ? groupAnchorId(anchorOwners, sa.saKey, bucket.ref.storeGroup, '-m') : undefined} className="scroll-mt-24 space-y-2">
                     {/* Group header card */}
-                    <div className="rounded-lg px-3 py-2 flex items-center justify-between gap-2" style={{ backgroundColor: '#1D4ED8' }}>
+                    <div className="rounded-lg bg-muted px-3 py-2 flex flex-wrap items-center justify-between gap-2">
                       {bucket.kind === 'group'
-                        ? <GroupHeaderLabel group={bucket.ref} canEdit={canEditGroups} variant="mobile" />
-                        : <span className="text-xs font-bold text-white uppercase tracking-widest">{UNGROUPED_LABEL}</span>}
-                      {isOccupied(relieverSlot) ? (
-                        <span className="text-xs font-semibold bg-green-500/20 text-green-100 border border-green-400/30 rounded-full px-2 py-0.5">
-                          Reliever: {guardNameLabel(relieverSlot?.guard_name)}
-                        </span>
-                      ) : (
-                        <span className="text-xs font-semibold bg-red-500/25 text-red-100 border border-red-400/30 rounded-full px-2 py-0.5">
-                          Reliever: Vacant
-                        </span>
-                      )}
+                        ? <GroupHeaderLabel group={bucket.ref} canEdit={canEditGroups} variant="mobile" tone="light" />
+                        : <span className="text-xs font-bold text-foreground">{UNGROUPED_LABEL}</span>}
+                      {isOccupied(relieverSlot)
+                        ? <StatusChip tone="success">Reliever: {guardNameLabel(relieverSlot?.guard_name)}</StatusChip>
+                        : <StatusChip tone="danger">Reliever: vacant</StatusChip>}
                     </div>
 
                     {/* Group Reliever tile */}
                     {firstBranch && (
-                      <div className="rounded-lg border border-cyan-200 bg-cyan-50 overflow-hidden">
-                        <div className="px-3 py-1.5 text-xs font-semibold text-cyan-800 uppercase tracking-wider" style={{ backgroundColor: '#0E4F6B', color: 'white' }}>
-                          Group Reliever
+                      <div className="rounded-lg border bg-card overflow-hidden">
+                        <div className="px-3 py-1.5 text-xs font-semibold bg-info-bg text-info-fg">
+                          Group reliever
                         </div>
                         <div className="p-2">
                           <GuardSlotCell
@@ -438,12 +432,12 @@ export default async function McDonaldsPage({ searchParams }: {
                       const filled = [1, 2, 3, 4].filter((n) => { const s = bSlots.get(n); return isOccupied(s) }).length
                       const vacant = required - filled
                       return (
-                        <div key={b.id} className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
-                          {/* Branch name bar */}
-                          <div className="px-3 py-2.5 border-b border-gray-100 flex items-center justify-between gap-2">
-                            <div className="min-w-0">
+                        <div key={b.id} className="bg-card rounded-xl border overflow-hidden">
+                          {/* Branch name bar: the buttons and the count wrap under a long name instead of squeezing it */}
+                          <div className="px-3 py-2.5 border-b flex flex-wrap items-center justify-between gap-2">
+                            <div className="min-w-0 grow">
                               <Link href={`/dashboard/admin/clients/detachments/${b.id}`}
-                                className={cn(TAP_MD, 'font-semibold text-blue-700 hover:underline text-sm truncate block')}>
+                                className={cn(TAP_MD, 'block break-words font-semibold text-link hover:underline text-sm')}>
                                 {b.name}
                               </Link>
                               {place.savedHere && (
@@ -461,31 +455,29 @@ export default async function McDonaldsPage({ searchParams }: {
                                 </div>
                               )}
                             </div>
-                            <div className="flex items-center gap-1.5 shrink-0">
+                            <div className="ml-auto flex items-center gap-1.5 shrink-0">
                               <HistoryButton detachmentId={b.id} branchName={b.name} />
                               {required > 0 && (
-                                <span className={`text-xs font-bold px-1.5 py-0.5 rounded-full ${vacant > 0 ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'}`}>
-                                  {filled}/{required}
-                                </span>
+                                <StatusChip tone={vacant > 0 ? 'danger' : 'success'}>{filled} of {required} filled</StatusChip>
                               )}
                             </div>
                           </div>
 
                           {/* Duty times */}
-                          <div className="px-3 py-2 grid grid-cols-2 gap-x-4 gap-y-1 text-xs border-b border-gray-100">
+                          <div className="px-3 py-2 grid grid-cols-2 gap-x-4 gap-y-1 text-xs border-b">
                             <div className="flex items-center gap-1.5">
-                              <span className="font-medium text-gray-500 w-7">DS</span>
-                              <span className={`font-mono ${dsHasPost ? 'text-gray-800' : 'text-gray-400'}`}>
+                              <span className="font-medium text-muted-foreground w-9">Day</span>
+                              <span className={`font-mono ${dsHasPost ? 'text-foreground' : 'text-muted-foreground'}`}>
                                 {dsHasPost ? (b.duty_ds_start && b.duty_ds_end ? `${b.duty_ds_start}–${b.duty_ds_end}` : derived.ds) : '—'}
                               </span>
-                              {dsHasPost && dsHrs > 0 && <span className="text-gray-400 ml-auto">{dsHrs}h</span>}
+                              {dsHasPost && dsHrs > 0 && <span className="text-muted-foreground ml-auto">{dsHrs}h</span>}
                             </div>
                             <div className="flex items-center gap-1.5">
-                              <span className="font-medium text-gray-500 w-7">NS</span>
-                              <span className={`font-mono ${nsHasPost ? 'text-gray-800' : 'text-gray-400'}`}>
+                              <span className="font-medium text-muted-foreground w-9">Night</span>
+                              <span className={`font-mono ${nsHasPost ? 'text-foreground' : 'text-muted-foreground'}`}>
                                 {nsHasPost ? (b.duty_ns_start && b.duty_ns_end ? `${b.duty_ns_start}–${b.duty_ns_end}` : derived.ns) : '—'}
                               </span>
-                              {nsHasPost && nsHrs > 0 && <span className="text-gray-400 ml-auto">{nsHrs}h</span>}
+                              {nsHasPost && nsHrs > 0 && <span className="text-muted-foreground ml-auto">{nsHrs}h</span>}
                             </div>
                           </div>
 
@@ -495,7 +487,7 @@ export default async function McDonaldsPage({ searchParams }: {
                               const s = bSlots.get(n)
                               return (
                                 <div key={n} className="space-y-0.5">
-                                  <p className="text-xs text-gray-400 font-medium text-center">Slot {n}</p>
+                                  <p className="text-xs text-muted-foreground font-medium text-center">Slot {n}</p>
                                   <GuardSlotCell
                                     detachmentId={b.id} slotNumber={n}
                                     canEdit={canEdit} canMoveToReliever={place.canMoveToReliever}
@@ -523,41 +515,39 @@ export default async function McDonaldsPage({ searchParams }: {
           {saList.map((sa) => (
             <div key={sa.saKey} className="space-y-1">
               {/* SA section label */}
-              <div className="flex items-center gap-2 px-1">
-                <div className="w-1 h-5 rounded-full bg-blue-600" />
-                <span className="text-sm font-bold text-gray-800">{sa.saLabel}</span>
-                <span className="text-xs text-gray-400">
+              <div className="flex flex-wrap items-baseline gap-2 px-1">
+                <h2 className="min-w-0 break-words text-sm font-bold text-foreground">{sa.saLabel}</h2>
+                <span className="text-xs text-muted-foreground">
                   {sa.buckets.reduce((n, bk) => n + (bk.kind === 'hidden' ? 0 : bk.branches.length), 0)} branches
                 </span>
               </div>
 
-              <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto shadow-sm">
-                <table className="w-full text-sm text-gray-900 border-collapse">
+              <div className="bg-card rounded-xl border overflow-x-auto">
+                <table className="w-full text-sm text-foreground border-collapse">
                   <thead>
-                    <tr style={{ backgroundColor: '#0F172A' }} className="text-white">
-                      <th className="px-3 py-3 text-left text-xs font-bold uppercase tracking-widest border border-white/10 min-w-[160px]">Branch</th>
-                      <th className="px-3 py-3 text-center text-xs font-bold uppercase tracking-widest border border-white/10 min-w-[140px]">DS (Day Shift)</th>
-                      <th className="px-3 py-3 text-center text-xs font-bold uppercase tracking-widest border border-white/10 w-20">DS Hrs</th>
-                      <th className="px-3 py-3 text-center text-xs font-bold uppercase tracking-widest border border-white/10 min-w-[140px]">NS (Night Shift)</th>
-                      <th className="px-3 py-3 text-center text-xs font-bold uppercase tracking-widest border border-white/10 w-20">NS Hrs</th>
-                      <th className="px-3 py-3 text-center text-xs font-bold uppercase tracking-widest border border-white/10 min-w-[140px]">1</th>
-                      <th className="px-3 py-3 text-center text-xs font-bold uppercase tracking-widest border border-white/10 min-w-[140px]">2</th>
-                      <th className="px-3 py-3 text-center text-xs font-bold uppercase tracking-widest border border-white/10 min-w-[140px]">3</th>
-                      <th className="px-3 py-3 text-center text-xs font-bold uppercase tracking-widest border border-white/10 min-w-[140px]">4</th>
-                      <th className="px-3 py-3 text-center text-xs font-bold uppercase tracking-widest border border-white/10 min-w-[160px]" style={{ backgroundColor: '#0E4F6B' }}>
-                        Group Reliever
-                      </th>
+                    <tr className="bg-card">
+                      {/* The Branch column stays pinned while the table scrolls sideways. The inset line stands in for the
+                          collapsed border, which does not travel with a pinned cell. */}
+                      <TableHead className="sticky left-0 z-10 border bg-card shadow-[inset_-1px_0_0_var(--color-border)] min-w-[160px]">Branch</TableHead>
+                      <TableHead className="border text-center min-w-[140px]">Day shift</TableHead>
+                      <TableHead className="border text-center w-20">Day hours</TableHead>
+                      <TableHead className="border text-center min-w-[140px]">Night shift</TableHead>
+                      <TableHead className="border text-center w-20">Night hours</TableHead>
+                      {[1, 2, 3, 4].map((n) => (
+                        <TableHead key={n} className="border text-center min-w-[140px]">Slot {n}</TableHead>
+                      ))}
+                      <TableHead className="border bg-info-bg text-center text-info-fg min-w-[160px]">Group reliever</TableHead>
                     </tr>
                   </thead>
                   <tbody>
                     {sa.buckets.map((bucket) => {
                       if (bucket.kind === 'hidden') {
                         return (
-                          <tr key={`hidden-${bucket.ref.storeGroup}`} id={groupAnchorId(anchorOwners, sa.saKey, bucket.ref.storeGroup, '')} className="scroll-mt-24 bg-blue-50">
+                          <tr key={`hidden-${bucket.ref.storeGroup}`} id={groupAnchorId(anchorOwners, sa.saKey, bucket.ref.storeGroup, '')} className="scroll-mt-24 bg-card">
                             <td colSpan={10} className="px-4 py-1.5">
-                              <span className="inline-flex flex-wrap items-center gap-2">
+                              <span className="sticky left-4 inline-flex flex-wrap items-center gap-2">
                                 <GroupHeaderLabel group={bucket.ref} canEdit={canEditGroups} variant="desktop" tone="light" />
-                                <span className="text-xs text-blue-800">— no branches need guards today</span>
+                                <span className="text-xs text-muted-foreground">— no branches need guards today</span>
                               </span>
                             </td>
                           </tr>
@@ -569,21 +559,16 @@ export default async function McDonaldsPage({ searchParams }: {
                       const currentGroup = bucket.kind === 'group' ? bucket.ref.storeGroup : null
                       return (
                         <Fragment key={bucket.kind === 'group' ? `g-${bucket.ref.storeGroup}` : 'ungrouped'}>
-                          <tr id={bucket.kind === 'group' ? groupAnchorId(anchorOwners, sa.saKey, bucket.ref.storeGroup, '') : undefined} className="scroll-mt-24" style={{ backgroundColor: '#1D4ED8' }}>
+                          <tr id={bucket.kind === 'group' ? groupAnchorId(anchorOwners, sa.saKey, bucket.ref.storeGroup, '') : undefined} className="scroll-mt-24 bg-muted">
                             <td colSpan={10} className="px-4 py-2">
-                              <div className="flex items-center gap-3">
+                              {/* Pinned too, so the group name and reliever stay readable when the table is scrolled. */}
+                              <div className="sticky left-4 flex w-fit items-center gap-3">
                                 {bucket.kind === 'group'
-                                  ? <GroupHeaderLabel group={bucket.ref} canEdit={canEditGroups} variant="desktop" />
-                                  : <span className="text-xs font-bold text-white uppercase tracking-widest">{UNGROUPED_LABEL}</span>}
-                                {isOccupied(relieverSlot) ? (
-                                  <span className="text-xs font-semibold bg-green-500/20 text-green-100 border border-green-400/30 rounded-full px-2 py-0.5">
-                                    Reliever: {guardNameLabel(relieverSlot?.guard_name)}
-                                  </span>
-                                ) : (
-                                  <span className="text-xs font-semibold bg-red-500/25 text-red-100 border border-red-400/30 rounded-full px-2 py-0.5">
-                                    Reliever: Vacant
-                                  </span>
-                                )}
+                                  ? <GroupHeaderLabel group={bucket.ref} canEdit={canEditGroups} variant="desktop" tone="light" />
+                                  : <span className="text-xs font-bold text-foreground">{UNGROUPED_LABEL}</span>}
+                                {isOccupied(relieverSlot)
+                                  ? <StatusChip tone="success">Reliever: {guardNameLabel(relieverSlot?.guard_name)}</StatusChip>
+                                  : <StatusChip tone="danger">Reliever: vacant</StatusChip>}
                               </div>
                             </td>
                           </tr>
@@ -612,9 +597,11 @@ export default async function McDonaldsPage({ searchParams }: {
                             const filled = [1, 2, 3, 4].filter((n) => { const s = bSlots.get(n); return isOccupied(s) }).length
                             const vacant = required - filled
                             return (
-                              <tr key={b.id} className="hover:bg-slate-50">
-                                <td className="px-3 py-2 border border-gray-200">
-                                  <div className="flex items-center gap-1.5 mb-1">
+                              <tr key={b.id} className="group/row hover:bg-muted/50">
+                                {/* Opaque (also on hover) so the scrolled columns pass under it. A row with an open picker is raised,
+                                    or the pinned cells of the rows below would paint over its list. */}
+                                <td className="sticky left-0 z-10 has-aria-expanded:z-20 border bg-card group-hover/row:bg-[color-mix(in_oklab,var(--color-muted)_50%,var(--color-card))] shadow-[inset_-1px_0_0_var(--color-border)] px-3 py-2">
+                                  <div className="flex flex-wrap items-center gap-1.5 mb-1">
                                     {/* `TAP_MD` is INERT here: this is the `hidden md:block` desktop
                                         table (the `md:hidden` card above carries the phone's own
                                         sized Link), so below `md` there is nothing to size and from
@@ -627,14 +614,12 @@ export default async function McDonaldsPage({ searchParams }: {
                                         never its parent's. Constant, not a desktop-only opt-out marker: that claim
                                         has shipped false twice (#1004, #1009). */}
                                     <Link href={`/dashboard/admin/clients/detachments/${b.id}`}
-                                      className={cn(TAP_MD, 'block font-semibold text-blue-700 hover:text-blue-900 hover:underline text-sm')}>
+                                      className={cn(TAP_MD, 'block font-semibold text-link hover:underline text-sm')}>
                                       {b.name}
                                     </Link>
                                     <HistoryButton detachmentId={b.id} branchName={b.name} />
                                     {required > 0 && (
-                                      <span className={`ml-auto text-xs font-bold px-1.5 py-0.5 rounded-full ${vacant > 0 ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'}`}>
-                                        {filled}/{required}
-                                      </span>
+                                      <StatusChip tone={vacant > 0 ? 'danger' : 'success'} className="ml-auto whitespace-nowrap">{filled} of {required} filled</StatusChip>
                                     )}
                                   </div>
                                   {place.savedHere && (
@@ -662,8 +647,8 @@ export default async function McDonaldsPage({ searchParams }: {
                                   </>
                                 ) : (
                                   <>
-                                    <td className="px-3 py-2 border border-gray-300 text-center text-gray-400">—</td>
-                                    <td className="px-3 py-2 border border-gray-300 text-center text-gray-400">—</td>
+                                    <td className="px-3 py-2 border text-center text-muted-foreground">—</td>
+                                    <td className="px-3 py-2 border text-center text-muted-foreground">—</td>
                                   </>
                                 )}
                                 {nsHasPost ? (
@@ -673,8 +658,8 @@ export default async function McDonaldsPage({ searchParams }: {
                                   </>
                                 ) : (
                                   <>
-                                    <td className="px-3 py-2 border border-gray-300 text-center text-gray-400">—</td>
-                                    <td className="px-3 py-2 border border-gray-300 text-center text-gray-400">—</td>
+                                    <td className="px-3 py-2 border text-center text-muted-foreground">—</td>
+                                    <td className="px-3 py-2 border text-center text-muted-foreground">—</td>
                                   </>
                                 )}
                                 {renderSlot(1)}

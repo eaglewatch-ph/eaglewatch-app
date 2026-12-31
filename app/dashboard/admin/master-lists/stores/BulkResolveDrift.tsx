@@ -276,16 +276,20 @@ function BulkResolveDriftModal({ stores, clientLabel, onClose }: {
                 {stores.map((s) => {
                   const k = keyOf(s)
                   const windowBlocked = direction === 'window' && !s.canReshapeWindow
-                  const resultText = direction === 'idof'
-                    ? `IDOF → ${fmtHrs(s.windowHours)}h`
-                    : (s.canReshapeWindow ? `Window → ${fmtHrs(s.idofHours)}h` : 'Use IDOF (mixed rates)')
+                  const picked = !!checked[k] && !windowBlocked
+                  // Said in words: a row left out must not rest on the dimming alone.
+                  const resultText = windowBlocked
+                    ? 'Use IDOF (mixed rates)'
+                    : !picked ? 'Not included'
+                      : direction === 'idof' ? `IDOF → ${fmtHrs(s.windowHours)}h` : `Window → ${fmtHrs(s.idofHours)}h`
                   return (
-                    <tr key={k} className={(checked[k] && !windowBlocked) ? '' : 'opacity-40'}>
+                    <tr key={k} className={picked ? '' : 'opacity-40'}>
                       <td className="px-2 py-1.5">
                         <label className={cn(TAP_MD, 'flex items-center justify-center')}>
                           {/* tap-ok: native checkbox wrapped by this <label>,
                               which carries TAP_MD — the label IS the 44px row */}
                           <input type="checkbox" disabled={windowBlocked}
+                            aria-label={`Include ${s.name}, ${s.shift === 'ds' ? 'day shift' : 'night shift'}`}
                             title={windowBlocked ? "Multiple IDOF rates — switch to the 'update IDOFs' direction to include this shift" : undefined}
                             checked={!!checked[k] && !windowBlocked}
                             onChange={(e) => setChecked((c) => ({ ...c, [k]: e.target.checked }))} />
@@ -320,8 +324,8 @@ function BulkResolveDriftModal({ stores, clientLabel, onClose }: {
         <div className="px-5 py-3 border-t border-gray-100 flex items-center justify-between gap-2">
           <span className="text-xs text-gray-500">{selected.length} of {stores.length} selected</span>
           <div className="flex gap-2">
-            <button type="button" onClick={onClose}
-              className={cn(TAP_MD, 'text-sm bg-gray-100 text-gray-700 rounded-lg px-3 py-1.5 hover:bg-gray-200')}>
+            <button type="button" disabled={isPending} onClick={onClose}
+              className={cn(TAP_MD, 'text-sm bg-gray-100 text-gray-700 rounded-lg px-3 py-1.5 hover:bg-gray-200 disabled:opacity-50')}>
               {done ? 'Close' : 'Cancel'}
             </button>
             <button type="button" disabled={isPending || selected.length === 0 || done} onClick={submit}

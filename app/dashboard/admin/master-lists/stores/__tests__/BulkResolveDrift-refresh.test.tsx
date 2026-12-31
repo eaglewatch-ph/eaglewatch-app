@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, cleanup, act } from '@testing-library/react'
+import { deferred } from '@/__tests__/helpers/confirm-dialog'
 import { resetSafeRefresh, settleProbes, stubPing } from '@/__tests__/helpers/safe-refresh'
 import { UNSAVED_EDITS_TOAST_TEXT } from '@/lib/ui/safe-refresh'
 
@@ -114,6 +115,24 @@ describe('BulkResolveDriftModal — refresh on every path', () => {
     clickResolve()
     await waitFor(() => expect(screen.getByText('You do not have permission to resolve drift in bulk.')).toBeTruthy())
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+  })
+
+  // Failure caught: the window is dismissed mid-write, so a failure has nowhere to show and the list looks untouched.
+  it('Cancel and Escape do nothing while the batch is running', async () => {
+    const d = deferred<{ error: string }>()
+    bulk.mockReturnValue(d.promise)
+    openModal(); clickResolve()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Resolving…' })).toBeDisabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    await act(async () => { d.resolve({ error: 'refused' }) }) // a transition left open would hold every later test's buttons
+  })
+
+  // Failure caught: a screen reader hears unnamed checkboxes, so the wrong store's signed records get rewritten.
+  it('each row checkbox is named by its branch and shift', () => {
+    openModal()
+    expect(screen.getByRole('checkbox', { name: 'Include Store A, day shift' })).toBeChecked()
   })
 
   it('top-level refusal (nothing written) → error shown, refresh x0', async () => {

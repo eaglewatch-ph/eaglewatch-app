@@ -4,7 +4,7 @@
 // Surfaces permanently-failed queue items for human action (spec §4.6, §8) —
 // the only place a failed submit is shown. Retry returns the item to pending
 // and fires `ew-queue-retry` so the mounted QueueRunner drains it (no Retry for a
-// sound-off or day-off over 14 days old); Discard deletes it (only the signed-in
+// sound-off, day-off or undated inspection over 14 days old); Discard deletes it (only the signed-in
 // account's own; `dequeueOwn` refuses any other). Another account's failed reports
 // collapse to one counted line, no label or error text (Fable F2).
 

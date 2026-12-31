@@ -1416,6 +1416,19 @@ describe('run-queue: draft clear is account-scoped (F13)', () => {
     expect(window.localStorage.getItem(draftKey('f1', 'B', 'rec1'))).toBeNull()
     expect(window.localStorage.getItem(draftKey('f2', 'B'))).not.toBeNull()
   })
+
+  // #759: the report's own draft expired after 7 days, so a draft found when an old report is sent at last is a newer, unsent one.
+  it('a report saved over 14 days ago and sent after Retry leaves a draft written today (#759)', async () => {
+    registerQueueHandler('f1', async () => ({ ok: true }))
+    await idbPut('queue', { ...item({ id: 'old', userId: 'B' }), v: 1, status: 'failed', attempts: 1, savedAt: Date.now() - STALE_MS - 60_000 })
+    writeDraft(draftKey('f1', 'B'), { x: 'new' }, Date.now())
+    writeDraft(`${draftKey('f1', 'B')}:photos`, { urls: ['new'] }, Date.now())
+    expect(await retryFailed('old')).toBe('applied')
+    await runQueueOnce({ upload: okUpload })
+    expect(await listQueue()).toEqual([])
+    expect(window.localStorage.getItem(draftKey('f1', 'B'))).not.toBeNull()
+    expect(window.localStorage.getItem(`${draftKey('f1', 'B')}:photos`)).not.toBeNull()
+  })
 })
 
 // Merge of the sending lease (#1863) with account-owned queue data (#1838): reclaim, scheduling and the

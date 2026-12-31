@@ -70,7 +70,7 @@ import { contentTypeFor } from '@/lib/storage/photo-bucket-limits'
 import { safeExtension } from '@/lib/storage/safe-extension'
 import { retiredRefOutcome } from '@/lib/storage/retired-ref-error'
 import { uploadWithProgress, checkLoginActive, type XhrUploadResult, type XhrUploadOpts } from '@/lib/storage/upload-photo-xhr'
-import { clearDraftsByPrefix, removeDraft } from '@/lib/forms/draft-storage'
+import { clearDraftsByPrefix, DEFAULT_TTL_MS, removeDraft } from '@/lib/forms/draft-storage'
 import { draftClearTargets } from './replay-draft-clear'
 import {
   listQueueChecked, claimSending, completeSend, restampSending, checkpointPhoto, checkpointUsable, reclaimIfExpired, failIfPending, isHeldByFamily,
@@ -542,9 +542,12 @@ async function applyReplay(a: Attempt, replay: Replay, now: () => number, deps: 
     // Only the item's OWN account's draft (exact key, plus per-record variants): another account's
     // unsubmitted draft for the same form is not ours to clear (F13).
     // (Beyond 12 supervisor: only the replayed detachment's draft, nothing for an edit; see replay-draft-clear.ts.)
-    const targets = draftClearTargets(item)
-    for (const key of targets.exact) removeDraft(key)
-    for (const prefix of targets.prefixes) clearDraftsByPrefix(prefix)
+    // A draft expires after DEFAULT_TTL_MS: past that age the report's own is gone, so one found now is newer and unsent.
+    if (now() - item.savedAt <= DEFAULT_TTL_MS) {
+      const targets = draftClearTargets(item)
+      for (const key of targets.exact) removeDraft(key)
+      for (const prefix of targets.prefixes) clearDraftsByPrefix(prefix)
+    }
     if (result.note && ownerSignedIn(item) && !notedAnnounced.has(item.id)) { notedAnnounced.add(item.id); deps.onNote?.(item, result.note) }
   } else if (result.transient) {
     // One refusal time for the row's stamp and the form's hold: a tab suspended during the write must not restart the hold's countdown at resume.

@@ -16,10 +16,11 @@ const notifyAdmins = vi.fn()
 vi.mock('@/lib/notifications/admin-notify', () => ({ notifyAdmins: (...a: unknown[]) => notifyAdmins(...a) }))
 
 const upsert = vi.fn()
+let channels: string[] = ['email']
 const sb = {
   from: (t: string) => {
     if (t === 'notification_registry') {
-      const q = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: { enabled: true, channels: ['email'] } }) }
+      const q = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: { enabled: true, channels } }) }
       return q
     }
     if (t === 'idof_entries') {
@@ -39,6 +40,7 @@ const run = () => (GET as unknown as (r: Request) => Promise<Record<string, unkn
 
 beforeEach(() => {
   vi.clearAllMocks()
+  channels = ['email']
   notifyAdmins.mockResolvedValue({ inAppExpected: true, inAppRowId: 'row-1', emailSent: true })
   upsert.mockResolvedValue({ error: null })
 })
@@ -71,5 +73,25 @@ describe('idof-paper-trail-nudge cron: delivery before the cursor (#2208)', () =
   it('passes a provider key base stable per PHT day', async () => {
     await run()
     expect(notifyAdmins.mock.calls[0][0].idempotencyBase).toBe('idof.paper_trail_nudge:2026-10-12')
+  })
+})
+
+describe('idof-paper-trail-nudge cron: the registry channels (#733)', () => {
+  // Catches: the Email toggle alone skipping the run, so the inbox copy (still switched on) never arrives.
+  it('email off, inbox on: the inbox notice still goes out with no email, then the cursor moves', async () => {
+    channels = ['in_app']
+    notifyAdmins.mockResolvedValue({ inAppExpected: true, inAppRowId: 'row-1', emailSent: false })
+    expect(await run()).toMatchObject({ fired: true })
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+    // the legacy all-admin audience ignores the registry channels, so the restriction is what keeps email out
+    expect(notifyAdmins.mock.calls[0][0].restrictChannels).toEqual(['in_app'])
+    expect(cursorWrites()).toHaveLength(1)
+  })
+  // Catches: the cursor moving past a notice that had no channel to go out on.
+  it('no channel at all: skips without notifying or moving the cursor', async () => {
+    channels = []
+    expect(await run()).toMatchObject({ skipped: true, reason: 'no_channel' })
+    expect(notifyAdmins).not.toHaveBeenCalled()
+    expect(upsert).not.toHaveBeenCalled()
   })
 })

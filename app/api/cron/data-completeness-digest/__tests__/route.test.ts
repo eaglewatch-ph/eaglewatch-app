@@ -25,10 +25,11 @@ vi.mock('@/lib/notifications/digest-cadence', async (orig) => ({ ...(await orig<
 
 let lastFp = ''
 const upsert = vi.fn()
+let channels: string[] = ['email']
 const sb = {
   from: (t: string) => {
     if (t === 'notification_registry') {
-      const q = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: { enabled: true, channels: ['email'] } }) }
+      const q = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: { enabled: true, channels } }) }
       return q
     }
     const q = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: { value: lastFp } }), upsert }
@@ -44,6 +45,7 @@ const run = () => (GET as unknown as (r: Request) => Promise<Record<string, unkn
 
 beforeEach(() => {
   vi.clearAllMocks()
+  channels = ['email']
   gate.mockResolvedValue({ send: true })
   notifyAdmins.mockResolvedValue({ inAppExpected: true, inAppRowId: 'row-1', emailSent: true })
   upsert.mockResolvedValue({ error: null })
@@ -159,5 +161,29 @@ describe('data-completeness-digest cron: held cadence slot, email-only kind', ()
     notifyAdmins.mockResolvedValue({ inAppExpected: true, inAppRowId: 'row-1', emailSent: false })
     await run()
     expect(cursorWrites()).toHaveLength(1)
+  })
+})
+
+describe('data-completeness-digest cron: the registry channels (#733)', () => {
+  beforeEach(() => { loadCompanies.mockResolvedValue({ count: 2, sample: ['Acme', 'Beta'] }) })
+  // Catches: the Email toggle alone skipping the run, so the inbox copy (still switched on) never arrives.
+  it('email off, inbox on: the inbox notice still goes out with no email, then the cursor moves', async () => {
+    channels = ['in_app']
+    notifyAdmins.mockResolvedValue({ inAppExpected: true, inAppRowId: 'row-1', emailSent: false })
+    expect(await run()).toMatchObject({ fired: true })
+    expect(notifyAdmins).toHaveBeenCalledTimes(1)
+    // the legacy all-admin audience ignores the registry channels, so the restriction is what keeps email out
+    expect(notifyAdmins.mock.calls[0][0].restrictChannels).toEqual(['in_app'])
+    // no email cadence slot is claimed (or given back) for a run that may not email
+    expect(gate).not.toHaveBeenCalled()
+    expect(releaseThrottle).not.toHaveBeenCalled()
+    expect(cursorWrites()).toHaveLength(1)
+  })
+  // Catches: the cursor moving past a notice that had no channel to go out on.
+  it('no channel at all: skips without notifying or moving the cursor', async () => {
+    channels = []
+    expect(await run()).toMatchObject({ skipped: true, reason: 'no_channel' })
+    expect(notifyAdmins).not.toHaveBeenCalled()
+    expect(upsert).not.toHaveBeenCalled()
   })
 })

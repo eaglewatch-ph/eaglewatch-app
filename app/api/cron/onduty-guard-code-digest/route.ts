@@ -26,8 +26,9 @@ const KIND = 'deployment.onduty_missing_guard_code_digest'
 const FP_KEY = 'deployment.onduty_guard_code_digest.last_fingerprint'
 
 export const GET = withCronHealth(onDutyGuardCodeDigest, async (sb) => {
-  // Owner kill-switch + registry Email channel toggle — skip without computing
-  // or advancing the cursor. A skip is a successful run (heartbeat + ok).
+  // Owner kill-switch, or no channel left at all: skip without computing or
+  // advancing the cursor. A skip is a successful run (heartbeat + ok). The
+  // Email toggle alone never skips: the in-app notice still goes out.
   const { data: reg } = await sb
     .from('notification_registry')
     .select('enabled, channels')
@@ -35,9 +36,9 @@ export const GET = withCronHealth(onDutyGuardCodeDigest, async (sb) => {
     .eq('key', KIND)
     .maybeSingle()
   if (!reg || reg.enabled !== true) return { skipped: true, reason: 'disabled' }
-  if (!(Array.isArray(reg.channels) && reg.channels.includes('email'))) {
-    return { skipped: true, reason: 'email_channel_off' }
-  }
+  const channels: unknown[] = Array.isArray(reg.channels) ? reg.channels : []
+  const emailOn = channels.includes('email')
+  if (!emailOn && !channels.includes('in_app')) return { skipped: true, reason: 'no_channel' }
 
   const guards = await getOnDutyGuardsMissingGuardCode(sb as SupabaseClient)
 
@@ -56,7 +57,8 @@ export const GET = withCronHealth(onDutyGuardCodeDigest, async (sb) => {
       title,
       body,
       payload: { count: decision.count, added: decision.addedIds.length, fingerprint: decision.fingerprint },
-      restrictChannels: occ.restrictChannels,
+      // Email channel off: inbox only. The restriction matters: the legacy all-admin path ignores registry channels.
+      restrictChannels: occ.restrictChannels ?? (emailOn ? undefined : ['in_app']),
       // Stable per PHT day (#1995): a same-day retry reuses each recipient's provider key.
       idempotencyBase: `${KIND}:${todayPHT()}`,
     })

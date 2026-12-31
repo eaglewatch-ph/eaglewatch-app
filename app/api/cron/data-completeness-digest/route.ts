@@ -31,13 +31,14 @@ const KIND = 'detachment.data_completeness_digest'
 const FP_KEY = 'detachment.data_completeness_digest.last_fingerprint'
 
 export const GET = withCronHealth(dataCompletenessDigest, async (sb) => {
-  // Owner kill-switch + registry Email channel toggle — skip without computing
-  // or advancing the cursor. A skip is a successful run (heartbeat + ok).
+  // Owner kill-switch, or no channel left at all: skip without computing or
+  // advancing the cursor. A skip is a successful run (heartbeat + ok). The
+  // Email toggle alone never skips: the in-app notice still goes out.
   const { data: reg } = await sb.from('notification_registry').select('enabled, channels').eq('source', 'admin').eq('key', KIND).maybeSingle()
   if (!reg || reg.enabled !== true) return { skipped: true, reason: 'disabled' }
-  if (!(Array.isArray(reg.channels) && reg.channels.includes('email'))) {
-    return { skipped: true, reason: 'email_channel_off' }
-  }
+  const channels: unknown[] = Array.isArray(reg.channels) ? reg.channels : []
+  const emailOn = channels.includes('email')
+  if (!emailOn && !channels.includes('in_app')) return { skipped: true, reason: 'no_channel' }
 
   // Load gap sites. Only active detachments are gap candidates (terminated
   // sites only expose end_date, which is irrelevant to the operational digest).
@@ -72,7 +73,10 @@ export const GET = withCronHealth(dataCompletenessDigest, async (sb) => {
     // cursor logic below needs no special-casing for cadence at all.
     // Email accepted but the in-app row missing last run? Then this run delivers the inbox copy only and claims no cadence slot (nothing to email; emailed-notice.ts, #2235).
     const occ = await beginEmailedOccurrence(sb, FP_KEY, lastFp, [...gapSites.map((s) => s.detachmentId), ...(missingClientIds && missingClientIds.count > 0 ? [`noclientid:${missingClientIds.count}`] : [])])
-    const gate = occ.inAppOnly ? ({ send: false, reason: 'held' } as const) : await digestCadenceGate('admin', KIND)
+    // Email channel off claims no cadence slot either. The in-app restriction matters then too: the legacy all-admin path ignores registry channels.
+    const gate = occ.inAppOnly ? ({ send: false, reason: 'held' } as const)
+      : !emailOn ? ({ send: false, reason: 'off' } as const)
+      : await digestCadenceGate('admin', KIND)
     const res = await notifyAdmins({
       allFailed: 'queue',
       type: KIND, priority: 'medium', title, body,

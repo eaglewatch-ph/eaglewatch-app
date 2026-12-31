@@ -29,7 +29,7 @@ export const maxDuration = 300
 const KIND = 'idof.accounting_waiting'
 
 export const GET = withCronHealth(idofAccountingWaiting, async (sb) => {
-  // Owner kill-switch + Email channel toggle — skip.
+  // Owner kill-switch, or no channel left at all: skip. The Email toggle alone never skips.
   // A lost read must fail the run, not masquerade as a 'disabled' skip (which
   // withCronHealth records as ok).
   const { data: reg, error: regErr } = await sb
@@ -37,9 +37,9 @@ export const GET = withCronHealth(idofAccountingWaiting, async (sb) => {
     .eq('source', 'admin').eq('key', KIND).maybeSingle()
   if (regErr) throw new Error(`notification_registry read failed (code ${regErr.code ?? 'unknown'})`)
   if (!reg || reg.enabled !== true) return { skipped: true, reason: 'disabled' }
-  if (!(Array.isArray(reg.channels) && reg.channels.includes('email'))) {
-    return { skipped: true, reason: 'email_channel_off' }
-  }
+  const channels: unknown[] = Array.isArray(reg.channels) ? reg.channels : []
+  const emailOn = channels.includes('email')
+  if (!emailOn && !channels.includes('in_app')) return { skipped: true, reason: 'no_channel' }
 
   const today = todayPHT()
 
@@ -68,6 +68,8 @@ export const GET = withCronHealth(idofAccountingWaiting, async (sb) => {
     allFailed: 'queue',
     type: KIND, priority: 'low', title, body,
     payload: { count: total },
+    // Email channel off: inbox only. The restriction matters: the legacy all-admin path ignores registry channels.
+    restrictChannels: emailOn ? undefined : ['in_app'],
   })
   // notifyAdmins swallows a failed admin_notifications insert; don't report
   // fired when the reminder was never delivered.

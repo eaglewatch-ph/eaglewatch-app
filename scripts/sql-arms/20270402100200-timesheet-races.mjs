@@ -168,9 +168,12 @@ const merge = (s) => `DO $e$ BEGIN
 END $e$;`
 
 // ── forcing the interleaving ─────────────────────────────────────────────────
+// Every forced wait below polls this often, 0.1 s apart (about 30 s). A loop ends as soon as what it waits for is seen, so a normal run is no slower; the window
+// is only for a session that starts late on a busy machine. It stays under the runner's 60 s cap per session.
+const POLLS = 300
 // the other session starts only once the first one sits in a wait loop of this file (pg_sleep)
 const sleeping = (who) => `DO $g$ DECLARE i int; BEGIN
-  FOR i IN 1..100 LOOP
+  FOR i IN 1..${POLLS} LOOP
     PERFORM pg_stat_clear_snapshot();
     IF EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.application_name = '${who}' AND a.wait_event = 'PgSleep') THEN RETURN; END IF;
     PERFORM pg_sleep(0.1);
@@ -178,14 +181,18 @@ const sleeping = (who) => `DO $g$ DECLARE i int; BEGIN
   RAISE EXCEPTION 'race setup: ${who} never reached its wait';
 END $g$;`
 // the holder goes on once race_s2 is seen waiting on a lock it holds (the wait event is kept) or has already finished ('done')
-const untilBlockedBody = `FOR i IN 1..100 LOOP
+const untilBlockedBody = `FOR i IN 1..${POLLS} LOOP
     PERFORM pg_stat_clear_snapshot();
     SELECT a.wait_event INTO v FROM pg_stat_activity a WHERE a.application_name = 'race_s2' AND a.wait_event_type = 'Lock' AND pg_backend_pid() = ANY (pg_blocking_pids(a.pid));
     IF v IS NULL AND EXISTS (SELECT 1 FROM public.race_results WHERE session = 's2') THEN v := 'done'; END IF;
     EXIT WHEN v IS NOT NULL;
     PERFORM pg_sleep(0.1);
   END LOOP;
-  IF v IS NULL THEN RAISE EXCEPTION 'race did not happen: s2 neither waited for s1 nor finished'; END IF;
+  IF v IS NULL THEN
+    PERFORM pg_stat_clear_snapshot();
+    RAISE EXCEPTION 'race did not happen: s2 neither waited for s1 nor finished (s2: %)',
+      coalesce((SELECT concat_ws(' ', a.state, a.wait_event_type, a.wait_event) FROM pg_stat_activity a WHERE a.application_name = 'race_s2' LIMIT 1), 'not connected');
+  END IF;
   INSERT INTO public.race_results VALUES ('wait', v);`
 const untilBlocked = `DO $w$ DECLARE i int; v text; BEGIN
   ${untilBlockedBody}
@@ -237,7 +244,7 @@ const patchSave = (pattern, to, label) => `DO $p$ DECLARE d text; n text; BEGIN
   EXECUTE n;
 END $p$;`
 const factsGate = `CREATE FUNCTION public.race_gate() RETURNS void LANGUAGE plpgsql AS $g$ DECLARE i int; BEGIN
-  FOR i IN 1..100 LOOP
+  FOR i IN 1..${POLLS} LOOP
     IF EXISTS (SELECT 1 FROM public.race_results WHERE session = 'edit') THEN RETURN; END IF;
     PERFORM pg_sleep(0.1);
   END LOOP;
@@ -307,11 +314,11 @@ const arms = [
     name: 'R1: the record edit commits after the read; the save with the old stamp answers changed and writes nothing',
     race: {
       s1: `${takeStamp('r1', LOGIN_A, A)}
-DO $w$ DECLARE i int; BEGIN FOR i IN 1..100 LOOP
+DO $w$ DECLARE i int; BEGIN FOR i IN 1..${POLLS} LOOP
   IF EXISTS (SELECT 1 FROM public.race_results WHERE session = 'edit') THEN RETURN; END IF; PERFORM pg_sleep(0.1);
 END LOOP; RAISE EXCEPTION 'race did not happen: the edit never committed'; END $w$;
 ${record('s1', save(LOGIN_A, A, 'r1', [day(D1, { hours: 9, how: 'kept' })]))}`,
-      s2: `DO $w$ DECLARE i int; BEGIN FOR i IN 1..100 LOOP
+      s2: `DO $w$ DECLARE i int; BEGIN FOR i IN 1..${POLLS} LOOP
   IF EXISTS (SELECT 1 FROM public.stamps WHERE k = 'r1') THEN RETURN; END IF; PERFORM pg_sleep(0.1);
 END LOOP; RAISE EXCEPTION 'race did not happen: s1 never read'; END $w$;
 BEGIN; ${editRecord} INSERT INTO public.race_results VALUES ('edit', 'done'); COMMIT;`,

@@ -615,7 +615,7 @@ export default async function McDonaldsPage({ searchParams }: {
                                         never its parent's. Constant, not a desktop-only opt-out marker: that claim
                                         has shipped false twice (#1004, #1009). */}
                                     <Link href={`/dashboard/admin/clients/detachments/${b.id}`}
-                                      className={cn(TAP_MD, 'block font-semibold text-link hover:underline text-sm')}>
+                                      className={cn(TAP_MD, 'block max-w-[16rem] [overflow-wrap:anywhere] font-semibold text-link hover:underline text-sm')}>
                                       {b.name}
                                     </Link>
                                     <HistoryButton detachmentId={b.id} branchName={b.name} />

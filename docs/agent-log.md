@@ -412,3 +412,4 @@ full record.
 - 2026-12-31 · #737 · Supervisors guide: new pictures and printed guides for today's pages (#666) · risk high · rounds 3 · arbiter 3 · merged · Codex 7d: 705 runs (279 high)
 - 2026-12-31 · #726 · Edit store refuses a save that would undo another person's change (#714) · risk high · rounds 3 · arbiter 3 (fix-verify 1, opus 1) · merged — prod smoke pending · Codex 7d: 707 runs (279 high)
 - 2026-12-31 · #725 · Staff history, import and slot tables: read rules name the admin tier · risk high · rounds 3 · arbiter 3 · merged · Codex 7d: 709 runs (281 high)
+- 2026-12-31 · #717 · McDonald's DTR page, step 1 of 3: the timesheet database (#699) · risk high · rounds 5 · arbiter 5 · merged — prod smoke pending · Codex 7d: 714 runs (283 high)

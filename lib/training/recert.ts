@@ -1,7 +1,7 @@
 // lib/training/recert.ts
 // Pure, EDGE-SAFE re-certification helpers. NO `server-only`, no node/next imports —
 // later phases (the gate/middleware) reuse these.
-import type { RecertState, LessonType } from '@/types/training'
+import type { RecertState } from '@/types/training'
 
 export const DUE_SOON_DAYS = 14
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -42,16 +42,6 @@ export function examPassedInCurrentCycle(
   if (stamps.length === 0) return false
   if (!cycleStartedAt) return true
   return stamps.some((t) => t >= cycleStartedAt)
-}
-
-/** Lessons to reset when reopening a module for the given scope:
- *  `full` → every non-acknowledgement lesson; `exam_only` → none. */
-export function lessonIdsToResetForScope(
-  lessons: { id: string; type: LessonType }[],
-  scope: 'full' | 'exam_only',
-): string[] {
-  if (scope === 'exam_only') return []
-  return lessons.filter((l) => l.type !== 'acknowledgement').map((l) => l.id)
 }
 
 /** Max of a list of UTC ISO timestamps (Z-suffix only; ignoring null/undefined), or null. */

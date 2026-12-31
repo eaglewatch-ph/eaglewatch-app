@@ -23,21 +23,21 @@ const UNDO_CONNECTION_ERROR = 'Undo failed — check your connection and try aga
 const REFRESHED_SENTENCE = ' The list has been refreshed.'
 const RESOLVE_CONNECTION_ERROR = 'Resolve failed — check your connection and try again. Some shifts may already be updated.'
 
-/** Yellow banner shown above the Manpower tables when an admin has drifting
+/** Warning banner shown above the Manpower tables when an admin has drifting
  *  store-shifts to reconcile. Opens the bulk modal. */
 export function BulkResolveDriftBanner({ stores, clientLabel }: { stores: DriftingStore[]; clientLabel: string }) {
   const [open, setOpen] = useState(false)
   if (stores.length === 0) return null
   return (
     <>
-      <div className="flex items-center justify-between gap-3 rounded-lg border border-yellow-300 bg-yellow-50 px-4 py-3">
-        <div className="text-sm text-yellow-900">
-          <b>{stores.length}</b> shift{stores.length === 1 ? '' : 's'} have a duty window that disagrees with the signed IDOF.
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning-border bg-warning-surface px-4 py-3">
+        <div className="min-w-0 flex-1 basis-56 text-sm text-warning-fg-strong">
+          <b>{stores.length}</b>{' '}
+          {stores.length === 1 ? 'shift has a duty window that disagrees with the signed IDOF.' : 'shifts have duty windows that disagree with the signed IDOF.'}
         </div>
-        <button type="button" onClick={() => setOpen(true)}
-          className={cn(TAP_MD, 'shrink-0 text-sm font-medium bg-yellow-600 text-white rounded-lg px-3 py-1.5 hover:bg-yellow-700')}>
+        <Button type="button" size="sm" onClick={() => setOpen(true)} className={TAP_MD}>
           Resolve all drift
-        </button>
+        </Button>
       </div>
       {open && <BulkResolveDriftModal stores={stores} clientLabel={clientLabel} onClose={() => setOpen(false)} />}
     </>
@@ -350,14 +350,10 @@ export function ResolveDriftRowButton({ store }: { store: DriftingStore }) {
   const [open, setOpen] = useState(false)
   return (
     <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        aria-label={`Resolve drift for ${store.name} ${store.shift === 'ds' ? 'Day Shift' : 'Night Shift'}`}
-        className={cn(TAP_MD, 'shrink-0 text-xs font-medium text-yellow-800 bg-yellow-100 border border-yellow-300 rounded px-2 py-1 hover:bg-yellow-200')}
-      >
+      <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)} className={TAP_MD}
+        aria-label={`Resolve drift for ${store.name} ${store.shift === 'ds' ? 'Day Shift' : 'Night Shift'}`}>
         Resolve
-      </button>
+      </Button>
       {open && <BulkResolveDriftModal stores={[store]} clientLabel={store.name} onClose={() => setOpen(false)} />}
     </>
   )

@@ -2,6 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { TriangleAlert } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { EmptyState } from '@/components/ui/empty-state'
+import { Progress } from '@/components/ui/progress'
+import { StatusChip } from '@/components/ui/status-chip'
 import ConfirmActionDialog from '@/components/ConfirmActionDialog'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
@@ -59,7 +64,7 @@ function Spinner({ light = false }: { light?: boolean }) {
     <span
       aria-hidden
       className={`inline-block h-3 w-3 shrink-0 rounded-full border-2 animate-spin ${
-        light ? 'border-white/60 border-t-transparent' : 'border-gray-300 border-t-gray-500'
+        light ? 'border-primary-foreground/60 border-t-transparent' : 'border-border border-t-muted-foreground'
       }`}
     />
   )
@@ -72,41 +77,19 @@ function EvidenceChips({ c, isReliever }: { c: Candidate; isReliever: boolean })
   return (
     <span className="inline-flex flex-wrap gap-1 items-center">
       {c.evidence.phoneMatch && (
-        <span className="text-[10px] font-semibold bg-green-100 text-green-700 rounded-full px-1.5 py-0.5">
-          📞 phone match{c.evidence.phoneUnique ? ' (only match)' : ''}
-        </span>
+        <StatusChip tone="success">phone match{c.evidence.phoneUnique ? ' (only match)' : ''}</StatusChip>
       )}
-      {c.evidence.phoneSuspect && (
-        <span className="text-[10px] font-semibold bg-amber-100 text-amber-800 rounded-full px-1.5 py-0.5">
-          ⚠ same phone typed on another slot
-        </span>
-      )}
-      {c.evidence.nameScore > 0 && (
-        <span className="text-[10px] font-semibold bg-blue-100 text-blue-700 rounded-full px-1.5 py-0.5">
-          name {Math.round(c.evidence.nameScore * 100)}%
-        </span>
-      )}
-      {c.evidence.linkedRelieverInGroup && (
-        <span className="text-[10px] font-semibold bg-indigo-100 text-indigo-700 rounded-full px-1.5 py-0.5">
-          already this group&apos;s reliever
-        </span>
-      )}
-      {c.evidence.linkedSamePhone && (
-        <span className="text-[10px] font-semibold bg-emerald-100 text-emerald-700 rounded-full px-1.5 py-0.5">
-          same phone linked elsewhere
-        </span>
-      )}
-      {c.evidence.assignedInScope && (
-        <span className="text-[10px] font-semibold bg-purple-100 text-purple-700 rounded-full px-1.5 py-0.5">assigned {scopeWord}</span>
-      )}
+      {c.evidence.phoneSuspect && <StatusChip tone="warning" icon="attention">same phone typed on another slot</StatusChip>}
+      {c.evidence.nameScore > 0 && <StatusChip tone="info">name {Math.round(c.evidence.nameScore * 100)}%</StatusChip>}
+      {c.evidence.linkedRelieverInGroup && <StatusChip tone="info">already this group&apos;s reliever</StatusChip>}
+      {c.evidence.linkedSamePhone && <StatusChip tone="info">same phone linked elsewhere</StatusChip>}
+      {c.evidence.assignedInScope && <StatusChip tone="neutral">assigned {scopeWord}</StatusChip>}
       {c.evidence.dutyDaysInScope > 0 && (
-        <span className="text-[10px] font-semibold bg-cyan-100 text-cyan-700 rounded-full px-1.5 py-0.5">
+        <StatusChip tone="neutral">
           {c.evidence.dutyDaysInScope} duty day{c.evidence.dutyDaysInScope === 1 ? '' : 's'} {scopeWord}
-        </span>
+        </StatusChip>
       )}
-      {!c.linkable && (
-        <span className="text-[10px] font-semibold bg-gray-200 text-gray-600 rounded-full px-1.5 py-0.5 uppercase">{c.status}</span>
-      )}
+      {!c.linkable && <StatusChip tone="neutral" className="capitalize">{c.status}</StatusChip>}
     </span>
   )
 }
@@ -135,39 +118,39 @@ function RowCard({ row, guardOptions, busy, locked, error, onLink, onClear }: {
 }) {
   const disabled = locked || busy !== undefined
   return (
-    <div className={`px-3 py-2.5 border-b border-amber-100 last:border-b-0 transition-opacity ${busy ? 'bg-blue-50/40' : ''}`}
+    <div className={cn('border-b px-3 py-2.5 last:border-b-0', busy && 'bg-muted')}
       aria-busy={busy !== undefined}>
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[10px] font-bold uppercase tracking-wider bg-gray-100 text-gray-500 rounded px-1.5 py-0.5">{row.clientName}</span>
-        <span className="text-sm font-semibold text-gray-900">{row.storeName}</span>
-        <span className="text-xs text-gray-400">
+        <span className="rounded bg-muted px-1.5 py-0.5 text-xs font-semibold text-muted-foreground">{row.clientName}</span>
+        <span className="min-w-0 break-words text-sm font-semibold text-foreground">{row.storeName}</span>
+        <span className="text-xs text-muted-foreground">
           {row.kind === 'temp_out' ? 'Temporary Out' : row.slotNumber === 5 ? 'Reliever' : `Slot ${row.slotNumber}`}
         </span>
-        <span className="text-xs text-gray-600">
-          typed: <span className="font-semibold">{row.typedName || row.typedPhone || NO_NAME_LABEL}</span>
-          {row.typedName && row.typedPhone && <span className="font-mono text-gray-400 ml-1">{row.typedPhone}</span>}
+        <span className="min-w-0 break-words text-xs text-muted-foreground">
+          typed: <span className="font-semibold text-foreground">{row.typedName || row.typedPhone || NO_NAME_LABEL}</span>
+          {row.typedName && row.typedPhone && <span className="ml-1 font-mono">{row.typedPhone}</span>}
         </span>
       </div>
-      <div className="mt-1.5 space-y-1">
+      <div className="mt-1.5 space-y-2">
         {row.candidates.map((c) => {
           const key = `emp:${c.employeeId}`
           const linking = busy === key
           return (
             <div key={c.employeeId} className="flex flex-wrap items-center gap-2">
               {c.linkable ? (
-                <button type="button" disabled={disabled} onClick={() => onLink(row, c.employeeId, key)}
-                  className={cn(TAP_MD, 'inline-flex items-center gap-1.5 text-xs bg-blue-600 text-white rounded-lg px-2.5 py-1 hover:bg-blue-700 disabled:opacity-50 font-medium min-w-[52px] justify-center')}>
+                <Button type="button" size="sm" disabled={disabled} onClick={() => onLink(row, c.employeeId, key)}
+                  className={cn(TAP_MD, 'min-w-[52px]')}>
                   {linking && <Spinner light />}
                   {linking ? 'Linking…' : 'Link'}
-                </button>
+                </Button>
               ) : (
-                <span className="text-xs text-gray-400 px-2.5 py-1 border border-gray-200 rounded-lg cursor-not-allowed" title="Terminated record — linking blocked">
+                <span className="cursor-not-allowed rounded-md border px-2.5 py-1 text-xs text-muted-foreground" title="Terminated record — linking blocked">
                   Blocked
                 </span>
               )}
-              <span className={`text-sm ${c.linkable ? 'text-gray-900' : 'text-gray-400 line-through'}`}>
+              <span className={cn('min-w-0 break-words text-sm', c.linkable ? 'text-foreground' : 'text-muted-foreground line-through')}>
                 {c.fullName}
-                {c.guardCode && <span className="text-gray-400 font-mono text-xs ml-1">#{c.guardCode}</span>}
+                {c.guardCode && <span className="ml-1 font-mono text-xs text-muted-foreground">#{c.guardCode}</span>}
               </span>
               <EvidenceChips c={c} isReliever={row.kind === 'slot' && row.slotNumber === 5} />
             </div>
@@ -179,16 +162,16 @@ function RowCard({ row, guardOptions, busy, locked, error, onLink, onClear }: {
               onPick={(g) => onLink(row, g.id, 'picker')} />
           </div>
           {busy === 'picker' && (
-            <span className="inline-flex items-center gap-1.5 text-xs text-blue-700"><Spinner /> Linking…</span>
+            <span className="inline-flex items-center gap-1.5 text-xs text-info-fg"><Spinner /> Linking…</span>
           )}
           {row.kind === 'slot' && (
-            <button type="button" disabled={disabled} onClick={() => onClear(row)}
-              className={cn(TAP_MD, 'inline-flex items-center gap-1.5 text-xs bg-red-50 text-red-600 rounded-lg px-2.5 py-1 hover:bg-red-100 disabled:opacity-50')}>
+            <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => onClear(row)}
+              className={cn(TAP_MD, 'text-danger-fg')}>
               {busy === 'clear' && <Spinner />}
               {busy === 'clear' ? 'Clearing…' : 'Clear slot'}
-            </button>
+            </Button>
           )}
-          {error && <span className="text-xs text-red-600">{error}</span>}
+          {error && <span className="text-xs text-danger-fg">{error}</span>}
         </div>
       </div>
     </div>
@@ -204,8 +187,8 @@ function Group({ title, list, action, children }: {
   if (list.length === 0) return null
   return (
     <div>
-      <div className="px-3 py-2 bg-amber-100/60 flex items-center justify-between gap-2">
-        <span className="text-xs font-bold uppercase tracking-wider text-amber-900">{title} ({list.length})</span>
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-warning-bg px-3 py-2">
+        <span className="text-xs font-semibold text-warning-fg-strong">{title} ({list.length})</span>
         {action}
       </div>
       {children}
@@ -218,8 +201,8 @@ function LoadingRows() {
     <div className="px-4 py-5 space-y-3" aria-hidden>
       {[0, 1, 2].map((i) => (
         <div key={i} className="animate-pulse space-y-1.5">
-          <div className="h-3 w-1/3 rounded bg-gray-200" />
-          <div className="h-3 w-2/3 rounded bg-gray-100" />
+          <div className="h-3 w-1/3 rounded bg-muted" />
+          <div className="h-3 w-2/3 rounded bg-muted" />
         </div>
       ))}
     </div>
@@ -476,29 +459,29 @@ export default function UnlinkedSlotsSection({ initialCount, autoExpand, guardOp
 
   return (
     <div ref={bannerRef}
-      className={`rounded-xl border bg-amber-50 overflow-hidden ${
-        autoExpand && !expanded
-          ? 'border-amber-400 ring-2 ring-amber-300 ring-offset-2'
-          : 'border-amber-300'
-      }`}>
+      className={cn('overflow-hidden rounded-lg border bg-warning-surface',
+        autoExpand && !expanded ? 'border-warning-icon ring-2 ring-warning-border ring-offset-2' : 'border-warning-border')}>
       <button type="button" onClick={() => (expanded ? collapse() : expand())}
         aria-expanded={expanded}
-        className={cn(TAP_MD, 'w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-amber-100/60 transition-colors')}>
-        <span className="text-sm font-semibold text-amber-900">
-          ⚠ {remaining} typed guard name{remaining === 1 ? '' : 's'} not linked to an employee record
-          {resolved > 0 && <span className="text-amber-700 font-normal ml-2">· {resolved} resolved this visit</span>}
+        className={cn(TAP_MD, 'flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-warning-bg')}>
+        <span className="flex min-w-0 items-start gap-2 text-sm font-semibold text-warning-fg-strong">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 break-words">
+            {remaining} typed guard name{remaining === 1 ? '' : 's'} not linked to an employee record
+            {resolved > 0 && <span className="ml-2 font-normal text-warning-fg">· {resolved} resolved this visit</span>}
+          </span>
         </span>
-        <span className="flex items-center gap-2 shrink-0">
+        <span className="flex shrink-0 items-center gap-2">
           {syncing && (
-            <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium text-amber-700">
+            <span className="hidden items-center gap-1.5 text-xs font-medium text-warning-fg sm:inline-flex">
               <Spinner /> Updating page…
             </span>
           )}
-          <span className="text-xs font-medium text-amber-800">{expanded ? 'Hide' : 'Review'}</span>
+          <span className="text-xs font-medium text-warning-fg">{expanded ? 'Hide' : 'Review'}</span>
         </span>
       </button>
       {expanded && (
-        <div className="bg-white border-t border-amber-200" aria-busy={loading || locked}>
+        <div className="border-t border-warning-border bg-card" aria-busy={loading || locked}>
           {/* Outside the write gate: reading again is not a write. */}
           {loadError && (
             <div className="px-4 py-3">
@@ -512,48 +495,45 @@ export default function UnlinkedSlotsSection({ initialCount, autoExpand, guardOp
           </p>
 
           {bulk && (
-            <div className="px-4 py-3 border-b border-blue-100 bg-blue-50">
-              <div className="flex items-center gap-2 text-sm font-medium text-blue-900">
+            <div className="border-b bg-info-bg px-4 py-3">
+              <div className="flex items-center gap-2 text-sm font-medium text-info-fg">
                 <Spinner />
                 Linking {bulk.done} of {bulk.total}…
               </div>
-              <div className="mt-2 h-1.5 w-full rounded-full bg-blue-100 overflow-hidden">
-                <div className="h-full rounded-full bg-blue-600 transition-all duration-300"
-                  style={{ width: `${bulk.total ? Math.round((bulk.done / bulk.total) * 100) : 0}%` }} />
-              </div>
+              <Progress className="mt-2" aria-label="Linking progress"
+                value={bulk.total ? Math.round((bulk.done / bulk.total) * 100) : 0} />
             </div>
           )}
 
           {notice && !bulk && (
-            <p className="px-4 py-2 text-sm text-green-700 bg-green-50 border-b border-green-100">{notice}</p>
+            <p className="border-b bg-success-bg px-4 py-2 text-sm text-success-fg">{notice}</p>
           )}
 
           {loading && !rows && (
             <>
-              <p className="px-4 pt-5 pb-1 text-sm text-gray-500 text-center inline-flex w-full items-center justify-center gap-2">
+              <p className="inline-flex w-full items-center justify-center gap-2 px-4 pb-1 pt-5 text-center text-sm text-muted-foreground">
                 <Spinner /> Computing matches…
               </p>
               <LoadingRows />
             </>
           )}
           {loading && rows && (
-            <p className="px-4 py-2 text-xs text-gray-500 inline-flex items-center gap-2 border-b border-gray-100">
+            <p className="inline-flex items-center gap-2 border-b px-4 py-2 text-xs text-muted-foreground">
               <Spinner /> Refreshing the list…
             </p>
           )}
-          {bulkError && <p role="alert" className="px-4 py-3 text-sm text-red-600">{bulkError}</p>}
+          {bulkError && <p role="alert" className="px-4 py-3 text-sm text-danger-fg">{bulkError}</p>}
           {rows && rows.length === 0 && !loading && (
-            <p className="px-4 py-6 text-sm text-green-700 text-center">All typed names are linked. 🎉</p>
+            <EmptyState kind="nothing-yet" message="All typed names are linked." />
           )}
           {rows && rows.length > 0 && (
             <>
               <Group title="Strong matches" list={strong}
                 action={bulkable.length > 0 ? (
-                  <button type="button" disabled={locked} onClick={() => doBulk(strong)}
-                    className={cn(TAP_MD, 'inline-flex items-center gap-1.5 text-xs bg-green-600 text-white rounded-lg px-3 py-1 hover:bg-green-700 disabled:opacity-50 font-medium')}>
+                  <Button type="button" size="sm" disabled={locked} onClick={() => doBulk(strong)} className={TAP_MD}>
                     {locked && <Spinner light />}
                     {locked ? 'Linking…' : `Link all ${bulkable.length} strong slot matches`}
-                  </button>
+                  </Button>
                 ) : undefined}>
                 {renderRows(strong)}
               </Group>
@@ -570,6 +550,7 @@ export default function UnlinkedSlotsSection({ initialCount, autoExpand, guardOp
         title="Clear this slot?"
         description={clearTarget ? `"${clearTarget.typedName || clearTarget.typedPhone || NO_NAME_LABEL}" at ${clearTarget.storeName} becomes a visible vacancy.` : ''}
         confirmLabel="Clear slot"
+        confirmVariant="destructive"
         pendingLabel="Clearing…"
         pending={clearTarget !== null && busyRows[clearTarget.rowId] === 'clear'}
         onConfirm={() => { if (clearTarget) void doClear(clearTarget) }}

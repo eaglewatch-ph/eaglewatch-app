@@ -36,6 +36,26 @@ describe('makeSoundoffHandler', () => {
       expect(sent.at(-1)).toEqual(['-7200000', '17205000'])
     } finally { vi.useRealTimers() }
   })
+  // #761. Catches: a row whose clock once went back sent with an age that looks valid again, so its Start is filed on a day
+  // nobody can tell; and a queued End told "no open Start" when its duty was already ended (the SA action compares its save time).
+  it('sends "clock moved back" once it was seen, on the confirm re-submit too; an End keeps its own age', async () => {
+    vi.useFakeTimers({ now: 10_000_000 })
+    try {
+      const ages: unknown[] = []
+      const submit = vi.fn(async (_prev: object, fd: FormData) => {
+        ages.push(fd.get('saved_ms_ago'))
+        vi.setSystemTime(20_000_000) // the clock is put right while the first answer is on its way
+        return ages.length === 1 ? { quick_restart: {} } : { ok: true as const }
+      })
+      const h = makeSoundoffHandler(submit)
+      await h(item({ savedAt: 17_205_000, payload: [['entry_type', 'start']] }), {})
+      expect(ages).toEqual(['-7205000', '-60001'])
+      for (const payload of [[['type', 'start']], [['type', 'day_off']], [['type', 'end']], [['entry_type', 'end']]]) {
+        await h(item({ savedAt: 4_000_000, clockWentBack: true, payload: payload as Array<[string, string]> }), {})
+      }
+      expect(ages.slice(2)).toEqual(['-60001', '-60001', '16000000', '16000000'])
+    } finally { vi.useRealTimers() }
+  })
   // #761. Catches: a retry saying "not recorded" (for good) while the first request is still saving it.
   it('a late refusal waits and checks again after a recent attempt, and is final otherwise', async () => {
     const refusal = 'This Start of Duty was saved yesterday, so it was not recorded.'

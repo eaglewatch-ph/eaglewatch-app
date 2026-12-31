@@ -36,6 +36,7 @@
 import { idbGetAll, idbGetAllChecked, idbGet, idbPutChecked, idbDelete, idbTransaction } from './idb'
 import { localSessionUser } from './local-session'
 import { isSignedOutLatched } from './notices'
+import { CLOCK_SLACK_MS } from '@/lib/soundoff/late-send'
 
 export const QUEUE_VERSION = 1
 
@@ -103,6 +104,7 @@ export interface QueueItem {
   sendingAt?: number            // Date.now() when status became 'sending' — the lease start; absent on rows written before leases
   sendToken?: string            // random per claim (claimSending); only the holder's completeSend applies. Absent on rows written by older tabs
   savedAt: number               // Date.now() at enqueue
+  clockWentBack?: true          // a send was stamped more than CLOCK_SLACK_MS before savedAt, so savedAt cannot be compared with the clock (#761). Never cleared
   label: string                 // human summary for the pending/failed list
   note?: string                 // status 'noted' only: what the hub tells the user
 }
@@ -362,6 +364,11 @@ export function isHeldByFamily(row: QueueItem, all: ReadonlyArray<QueueItem>): b
     isOlder(o, row) && isWaiting(applyStale(o)))
 }
 
+/** `row`, marked when a send is stamped `at` a time earlier than the row was saved: the phone's clock went back (see clockWentBack). */
+function noteClock(row: QueueItem, at: number): QueueItem {
+  return row.savedAt - at > CLOCK_SLACK_MS ? { ...row, clockWentBack: true } : row
+}
+
 /**
  * Answer of a claim: applied (the new token and the row exactly as stored by the claim: send THIS row, not an earlier read),
  * held (an older family row waits), notDue (the stored row is still backing off; nothing written), lost (not pending any
@@ -383,7 +390,7 @@ export async function claimSending(id: string, at: number, isDue?: (stored: Queu
       if (!cur || cur.status !== 'pending' || applyStale(cur).status !== 'pending') { done({ kind: 'lost' }); return }
       if (isDue && !isDue(cur)) { done({ kind: 'notDue' }); return }
       const write = () => {
-        const row: QueueItem = { ...cur, status: 'sending', sendingAt: at, sendToken: token }
+        const row = noteClock({ ...cur, status: 'sending', sendingAt: at, sendToken: token }, at)
         store.put(row)
         done({ kind: 'applied', token, row })
       }
@@ -464,7 +471,7 @@ export async function restampSending(id: string, token: string, at: number): Pro
     get.onsuccess = () => {
       const cur = get.result as QueueItem | undefined
       if (!cur || cur.status !== 'sending' || cur.sendToken !== token) { done('lost'); return }
-      store.put({ ...cur, sendingAt: at })
+      store.put(noteClock({ ...cur, sendingAt: at }, at))
       done('applied')
     }
   })

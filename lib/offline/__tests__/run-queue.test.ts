@@ -10,6 +10,8 @@ import {
 import { enqueue, listQueue, retryFailed, SENDING_LEASE_MS, type QueueItem, type PendingPhoto } from '@/lib/offline/queue'
 import { registerQueueHandler, _clearHandlersForTests, type QueueHandler } from '@/lib/offline/queue-handlers'
 import { UNKNOWN_FORM_MESSAGE } from '@/lib/offline/retired-forms'
+import { makeSoundoffHandler } from '@/lib/offline/handlers/soundoff'
+import { lateSendRefusal, queuedSave } from '@/lib/soundoff/late-send'
 import { idbClear, idbGet, idbPut, idbTransaction, _resetOfflineDBForTests, openOfflineDB } from '@/lib/offline/idb'
 
 // Passthrough spy on idbPut (a test can make every queue write fail; the real one answers false, never throws).
@@ -1403,5 +1405,78 @@ describe('run-queue: lease, reclaim and re-check are account-scoped', () => {
     mockLocalUser('A')
     await runQueueOnce({ upload: okUpload }) // eligible at once: not held back by a pre-recorded attempt
     expect(h).toHaveBeenCalledTimes(1)
+  })
+})
+
+// #761. A phone clock once seen earlier than the save time stays distrusted: when it passes the save time again the age looks
+// valid, and the Start would be filed although nobody can tell which day it was.
+describe('run-queue: a queued Start after the phone clock went back (#761)', () => {
+  const MIN = 60_000
+  const saved = Date.parse('2026-05-04T02:00:00Z') // 10:00 in Manila, so every time below is the same day
+
+  beforeEach(async () => {
+    mockLocalUser('u1')
+    _resetOfflineDBForTests(); await openOfflineDB(); await idbClear('queue'); _clearHandlersForTests(); _resetRunQueueMemoryForTests()
+    vi.useFakeTimers({ toFake: ['Date'], now: saved })
+  })
+  afterEach(() => { vi.useRealTimers() })
+
+  /** The real handler in front of the server's own late rule; `down` = the request does not get through. */
+  function server() {
+    const s = { down: false, ages: [] as number[], filed: 0 }
+    registerQueueHandler('f1', makeSoundoffHandler(async (_prev: object, fd: FormData) => {
+      s.ages.push(Number(fd.get('saved_ms_ago')))
+      if (s.down) throw new TypeError('Failed to fetch')
+      const refusal = lateSendRefusal(queuedSave(fd, Date.now()), 'start', 'sa', Date.now())
+      if (refusal) return { error: refusal, late: true as const }
+      s.filed++
+      return { ok: true as const }
+    }))
+    return s
+  }
+  const start = (over: Partial<NewItem> = {}) => item({ id: 'a', payload: [['type', 'start']], ...over })
+  const sendAt = async (at: number, upload: Parameters<typeof runQueueOnce>[0] = { upload: okUpload }) => {
+    vi.setSystemTime(at)
+    await runQueueOnce(upload)
+  }
+  const row = async () => (await listQueue())[0]
+  const refused = { status: 'failed', lastError: expect.stringContaining('clock changed') }
+
+  it('a refusal held back for a recent attempt is still a refusal once the clock has passed the save time', async () => {
+    const s = server()
+    await enqueue(start())
+    s.down = true
+    await sendAt(saved - 3 * MIN)
+    s.down = false
+    await sendAt(saved - 2 * MIN)
+    expect(await row()).toMatchObject({ status: 'pending', lastError: expect.stringContaining('Checking') })
+    await sendAt(saved + 4 * MIN)
+    expect(s.filed).toBe(0)
+    expect(await row()).toMatchObject(refused)
+  })
+
+  it('a clock set back while the photo uploads: Retry after it has passed the save time is still refused', async () => {
+    const s = server()
+    const photo: PendingPhoto = { field: 'photo_url', multiple: false, bucket: 'photos', folder: 'uir', name: 'p.jpg', blob: new Blob(['x']) }
+    await enqueue(start({ pendingPhotos: [photo] }))
+    await sendAt(saved, { upload: async (file, opts) => { vi.setSystemTime(saved - 3 * MIN); return okUpload(file, opts) } })
+    expect(await row()).toMatchObject(refused)
+    vi.setSystemTime(saved + 4 * MIN)
+    expect(await retryFailed('a')).toBe('applied')
+    await sendAt(saved + 4 * MIN)
+    expect(s.filed).toBe(0)
+    expect(await row()).toMatchObject(refused)
+  })
+
+  it('a clock that never went back: a later send carries its normal age and files the Start', async () => {
+    const s = server()
+    await enqueue(start())
+    s.down = true
+    await sendAt(saved + MIN)
+    s.down = false
+    await sendAt(saved + 7 * MIN)
+    expect(s.ages).toEqual([MIN, 7 * MIN])
+    expect(s.filed).toBe(1)
+    expect(await listQueue()).toEqual([])
   })
 })

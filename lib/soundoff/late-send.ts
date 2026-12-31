@@ -15,7 +15,7 @@ export const SAVED_MS_AGO_FIELD = 'saved_ms_ago'
 export const SAVED_AT_FIELD = 'saved_at'
 
 /** How far the phone's readings may disagree before they are not believed. */
-const CLOCK_SLACK_MS = 60_000
+export const CLOCK_SLACK_MS = 60_000
 
 /** When a queued submission was saved; `at` null = the phone's clock moved back, so the day is unknown. The whole value is null for an online filing. */
 export type QueuedSave = { at: number | null } | null

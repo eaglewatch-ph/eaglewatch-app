@@ -342,13 +342,13 @@ export default async function McDonaldsPage({ searchParams }: {
       />
 
       <UndoRedoProvider>
-        {/* BranchPicker, DutyDsCell/DutyNsCell and TempOutSection are native input/button
-            controls the disabled fieldset reaches (DutyCells' portal-based
-            ResolveDriftPopover is dormant here — this page never passes `resolve`);
-            `contents` keeps the layout untouched. GuardSlotCell's editor is a portal,
-            gated by its canEdit prop. The store-group editors are different:
-            the mobile GroupHeaderLabel editor is a portalled Sheet and the MoveToGroupButton
-            popover is portalled to <body>, and portalled UI escapes a disabled fieldset. So
+        {/* The disabled fieldset reaches the controls in place, never a portalled pop-up: for the
+            GuardSlotCell and DutyDsCell/DutyNsCell editors it reaches the trigger only, and an
+            open editor is gated by its canEdit prop.
+            DutyCells' ResolveDriftPopover is dormant here — this page never passes `resolve`.
+            `contents` keeps the layout untouched. The store-group editors are different:
+            the mobile GroupHeaderLabel editor is a portalled Sheet and the MoveToGroupButton and
+            BranchPicker popovers are portalled to <body>, and portalled UI escapes a disabled fieldset. So
             they are not gated by the fieldset but by canEditGroups (admin branch =
             canEditSection(access, 'master-lists') = canEdit, so canEditGroups ⊆ canEdit): the
             triggers are not rendered at all unless canEditGroups, hence nothing portalled can
@@ -523,7 +523,8 @@ export default async function McDonaldsPage({ searchParams }: {
                 </span>
               </div>
 
-              <div className="bg-card rounded-xl border overflow-x-auto">
+              {/* A container, so the pinned group bars below can be held to the visible width (100cqw) and not the table's. */}
+              <div className="@container bg-card rounded-xl border overflow-x-auto">
                 <table className="w-full text-sm text-foreground border-collapse">
                   <thead>
                     <tr className="bg-card">
@@ -546,7 +547,7 @@ export default async function McDonaldsPage({ searchParams }: {
                         return (
                           <tr key={`hidden-${bucket.ref.storeGroup}`} id={groupAnchorId(anchorOwners, sa.saKey, bucket.ref.storeGroup, '')} className="scroll-mt-24 bg-card">
                             <td colSpan={10} className="px-4 py-1.5">
-                              <span className="sticky left-4 inline-flex flex-wrap items-center gap-2">
+                              <span className="sticky left-4 inline-flex max-w-[calc(100cqw-2rem)] flex-wrap items-center gap-2">
                                 <GroupHeaderLabel group={bucket.ref} canEdit={canEditGroups} variant="desktop" tone="light" />
                                 <span className="text-xs text-muted-foreground">— no branches need guards today</span>
                               </span>
@@ -563,7 +564,7 @@ export default async function McDonaldsPage({ searchParams }: {
                           <tr id={bucket.kind === 'group' ? groupAnchorId(anchorOwners, sa.saKey, bucket.ref.storeGroup, '') : undefined} className="scroll-mt-24 bg-muted">
                             <td colSpan={10} className="px-4 py-2">
                               {/* Pinned too, so the group name and reliever stay readable when the table is scrolled. */}
-                              <div className="sticky left-4 flex w-fit items-center gap-3">
+                              <div className="sticky left-4 flex w-fit max-w-[calc(100cqw-2rem)] flex-wrap items-center gap-x-3 gap-y-1">
                                 {bucket.kind === 'group'
                                   ? <GroupHeaderLabel group={bucket.ref} canEdit={canEditGroups} variant="desktop" tone="light" />
                                   : <span className="text-xs font-bold text-foreground">{UNGROUPED_LABEL}</span>}
@@ -643,7 +644,7 @@ export default async function McDonaldsPage({ searchParams }: {
                                 </td>
                                 {dsHasPost ? (
                                   <>
-                                    <DutyDsCell detachmentId={b.id} shift="ds" start={b.duty_ds_start} end={b.duty_ds_end} derivedLabel={derived.ds} />
+                                    <DutyDsCell detachmentId={b.id} shift="ds" start={b.duty_ds_start} end={b.duty_ds_end} derivedLabel={derived.ds} canEdit={canEdit} />
                                     <DutyHoursDisplay hours={dsHrs} />
                                   </>
                                 ) : (
@@ -654,7 +655,7 @@ export default async function McDonaldsPage({ searchParams }: {
                                 )}
                                 {nsHasPost ? (
                                   <>
-                                    <DutyNsCell detachmentId={b.id} shift="ns" start={b.duty_ns_start} end={b.duty_ns_end} derivedLabel={derived.ns} />
+                                    <DutyNsCell detachmentId={b.id} shift="ns" start={b.duty_ns_start} end={b.duty_ns_end} derivedLabel={derived.ns} canEdit={canEdit} />
                                     <DutyHoursDisplay hours={nsHrs} />
                                   </>
                                 ) : (

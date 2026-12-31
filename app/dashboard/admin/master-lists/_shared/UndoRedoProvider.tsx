@@ -2,6 +2,9 @@
 
 import { createContext, useCallback, useContext, useRef, useState, useTransition, type ReactNode } from 'react'
 import { toast } from 'sonner'
+import { Redo2, Undo2 } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { StatusChip } from '@/components/ui/status-chip'
 import { saveSlot, moveSlot, type SlotGuard } from './slot-actions'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
@@ -9,7 +12,6 @@ import { UNSAVED_EDITS_TOAST_TEXT, noteServerReached, useSafeRefresh } from '@/l
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
-import { cn } from '@/lib/utils'
 
 // A save records what the slot held and what the save PERSISTED (the database trims and uses the employee's canonical
 // name / phone, so that can differ from what was typed or picked). A move records the guard it moved and the guard it
@@ -155,18 +157,14 @@ export function UndoRedoToolbar() {
   const { undo, redo, canUndo, canRedo, isApplying } = useUndoRedo()
   return (
     <div className="flex items-center gap-2">
-      <button type="button" onClick={undo} disabled={!canUndo || isApplying}
-        className={cn(TAP_MD, 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slate-700 border border-slate-800 rounded-lg shadow-sm hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors')}>
-        <span className="text-sm leading-none" aria-hidden>↶</span>Undo
-      </button>
-      <button type="button" onClick={redo} disabled={!canRedo || isApplying}
-        className={cn(TAP_MD, 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slate-700 border border-slate-800 rounded-lg shadow-sm hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors')}>
-        <span className="text-sm leading-none" aria-hidden>↷</span>Redo
-      </button>
+      <Button type="button" variant="outline" size="sm" onClick={undo} disabled={!canUndo || isApplying} className={TAP_MD}>
+        <Undo2 aria-hidden="true" />Undo
+      </Button>
+      <Button type="button" variant="outline" size="sm" onClick={redo} disabled={!canRedo || isApplying} className={TAP_MD}>
+        <Redo2 aria-hidden="true" />Redo
+      </Button>
       {isApplying && (
-        <span className="text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-full px-2.5 py-1">
-          Applying…
-        </span>
+        <StatusChip tone="info">Applying…</StatusChip>
       )}
     </div>
   )

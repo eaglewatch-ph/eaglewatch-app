@@ -3,15 +3,29 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const gate = vi.fn(async (_k: string) => ({ canEdit: true, isAdmin: true }) as { canEdit?: boolean; isAdmin?: boolean })
 const load = vi.fn()
+const table = vi.fn()
+/** The order read: `orderReads` records each batch of detachment ids asked for. */
+const orders = vi.hoisted(() => ({ rows: [] as Record<string, unknown>[], fail: false, reads: [] as string[][] }))
 vi.mock('../../hub-access', () => ({ redirectToVisibleTabIfDenied: async () => {} }))
 vi.mock('@/lib/admin-rbac/require', () => ({ requireAdminSection: (k: string) => gate(k) }))
 vi.mock('@/lib/admin-rbac/access', () => ({ canEditSection: (a: { canEdit?: boolean } | null) => !!a?.canEdit }))
 vi.mock('./ShiftChangesTable', () => ({
-  default: ({ rows, canReview }: { rows: { id: string }[]; canReview: boolean }) => (
-    <div data-testid="table" data-ids={rows.map((r) => r.id).join(',')} data-can-review={String(canReview)} />
-  ),
+  default: (p: { rows: { id: string }[]; canReview: boolean; hourChecks: unknown }) => {
+    table(p)
+    return <div data-testid="table" data-ids={p.rows.map((r) => r.id).join(',')} data-can-review={String(p.canReview)} />
+  },
 }))
-vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({}) }))
+vi.mock('@/lib/supabase/server', () => ({
+  createClient: async () => ({
+    from: () => {
+      const q: Record<string, unknown> = {}
+      for (const chained of ['select', 'eq', 'lte', 'or', 'order']) q[chained] = () => q
+      q.in = (_col: string, ids: string[]) => { orders.reads.push(ids); return q }
+      q.range = async () => (orders.fail ? { data: null, error: { message: 'boom' } } : { data: orders.rows, error: null })
+      return q
+    },
+  }),
+}))
 vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-10-09' }))
 vi.mock('./load-shift-changes', () => ({ loadShiftChangeFeed: (...a: unknown[]) => load(...a) }))
 
@@ -25,11 +39,20 @@ const row = {
   detachmentCode: 'C-1', reviewable: true, review: null,
   clientName: 'Client A', changer: { name: 'Santos, Sally', kind: 'sa' as const },
   changes: [{ field: 'duty_ds_start', label: 'Day shift start', from: '06:00', to: '07:00' }],
+  newTimes: { duty_ds_start: '07:00:00', duty_ds_end: '17:00:00', duty_ns_start: '19:00:00', duty_ns_end: '07:00:00' },
 }
+/** A permanent order line with a post every day on both shifts. */
+const order = (detachment: string, hours: number) => ({
+  id: `o-${detachment}`, detachment_id: detachment, post_type: 'permanent', request_type: 'increase',
+  start_date: '2020-01-01', end_date: null, hours_per_day: hours,
+  ...Object.fromEntries(['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].flatMap((d) => [[`${d}_ds_count`, 1], [`${d}_ns_count`, 1]])),
+})
+const feedOf = (rows: unknown[]) => ({ rows, clients: [], truncated: false, scanned: rows.length, needsReviewCount: rows.length })
 
 describe('Shift-time changes page', () => {
   beforeEach(() => {
-    gate.mockReset(); load.mockReset()
+    gate.mockReset(); load.mockReset(); table.mockReset()
+    orders.rows = []; orders.fail = false; orders.reads = []
     gate.mockResolvedValue({ canEdit: true, isAdmin: true })
   })
 
@@ -109,5 +132,35 @@ describe('Shift-time changes page', () => {
     load.mockResolvedValue({ rows: [], clients: [], truncated: false, scanned: 0, needsReviewCount: 0 })
     await render()
     expect(load.mock.calls[0][1]).toMatchObject({ from: '2026-09-09', to: '2026-10-09', by: 'sa', client: null, q: '', page: 1 })
+  })
+
+  it('sets each changed shift\'s new hours against the order, with one read for the whole page', async () => {
+    const night = {
+      ...row, id: 'a2', detachmentId: 'd2',
+      changes: [{ field: 'duty_ns_end', label: 'Night shift end', from: '06:00', to: '07:00' }],
+    }
+    load.mockResolvedValue(feedOf([row, night, { ...row, id: 'a3' }]))
+    orders.rows = [order('d1', 12), order('d2', 12)]
+    await render()
+    expect(orders.reads).toEqual([['d1', 'd2']])
+    expect(table.mock.calls[0][0].hourChecks).toMatchObject({
+      a1: [{ shift: 'ds', hours: 10, rates: [12], differs: true }],
+      a2: [{ shift: 'ns', hours: 12, rates: [12], differs: false }],
+    })
+  })
+
+  it('a failed order read reaches the table as unknown, not as no order or a match', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    load.mockResolvedValue(feedOf([row]))
+    orders.fail = true
+    await render()
+    expect(table.mock.calls[0][0].hourChecks.a1).toEqual([{ shift: 'ds', hours: 10, rates: null, differs: false }])
+  })
+
+  it('links the mismatch list only for a viewer who can open it (admins)', async () => {
+    load.mockResolvedValue(feedOf([]))
+    expect(await render()).toContain('href="/dashboard/admin/anomalies/idof-hours-drift"')
+    gate.mockResolvedValue({ canEdit: true, isAdmin: false })
+    expect(await render()).not.toContain('/dashboard/admin/anomalies/idof-hours-drift')
   })
 })

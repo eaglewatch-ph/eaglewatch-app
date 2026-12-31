@@ -23,6 +23,7 @@ exports[`admin palette output is pinned > admin pagesForViewer output is unchang
   "/dashboard/admin/human-resources/experience",
   "/dashboard/admin/human-resources/wifi-qr",
   "/dashboard/admin/human-resources/scan-retention",
+  "/dashboard/admin/human-resources/applicants",
   "/dashboard/admin/deployment/guard-movement",
   "/dashboard/admin/deployment/guard-movement/tracker",
   "/dashboard/admin/deployment/guard-request",

@@ -1,0 +1,120 @@
+'use client'
+
+// The applicant's page: the start form, "welcome back", or the place in line, and the poll that keeps it true.
+
+import { useEffect, useState } from 'react'
+import { SegmentedToggle } from '@/components/ui/segmented-toggle'
+import { COPY } from '@/lib/applicants/copy'
+import type { ApplyReply, ApplyState } from '@/lib/applicants/types'
+import { readStorage, writeStorage } from '@/lib/safe-storage'
+import { startBackoffPoll } from '@/lib/ui/backoff-poll'
+import { applyFetch } from './apply-fetch'
+import { InLine } from './InLine'
+import { ReturnForm, StartForm } from './StartForm'
+
+type Lang = keyof typeof COPY
+
+const LANG_KEY = 'ewi-apply-lang'
+const LANGUAGES = [
+  { value: 'en', label: COPY.en.languageName },
+  { value: 'fil', label: COPY.fil.languageName },
+] as const
+
+export default function ApplyPhone({
+  initialState,
+  turnstileSiteKey,
+}: {
+  /** null: the server could not read the phone's place; never treated as "no number". */
+  initialState: ApplyState | null
+  turnstileSiteKey: string | null
+}) {
+  const [lang, setLang] = useState<Lang>('en')
+  const [state, setState] = useState(initialState)
+  const [switching, setSwitching] = useState(false)
+  const [offline, setOffline] = useState(false)
+  const [lostSession, setLostSession] = useState(false)
+  const copy = COPY[lang]
+
+  useEffect(() => {
+    if (readStorage(LANG_KEY) === 'fil') setLang('fil')
+  }, [])
+
+  function chooseLang(next: Lang) {
+    setLang(next)
+    writeStorage(LANG_KEY, next)
+  }
+
+  const polling = !switching && (state === null || state.kind === 'in_line')
+  useEffect(() => {
+    if (!polling) return
+    // false once this poll is stopped: an answer still on its way (for the previous person) changes nothing
+    let live = true
+    const stop = startBackoffPoll({
+      baseMs: 10_000,
+      immediate: true,
+      run: async () => {
+        const reply = await applyFetch<ApplyReply>('/api/public/apply/state')
+        if (!live) return
+        if (!reply?.ok) {
+          setOffline(true)
+          throw new Error('apply state unavailable')
+        }
+        setOffline(false)
+        setState(reply.state)
+      },
+    })
+    return () => {
+      live = false
+      stop()
+      setOffline(false)
+    }
+  }, [polling])
+
+  function show(next: ApplyState) {
+    setState(next)
+    setSwitching(false)
+    setLostSession(false)
+  }
+
+  const startForm = switching || state?.kind === 'none'
+  // the full-screen call covers the notice up here, so it says it itself
+  const called = state?.kind === 'in_line' && state.line === 'called' && !startForm
+
+  return (
+    <main lang={lang} className="min-h-dvh bg-background px-4 py-6">
+      <div className="mx-auto w-full max-w-md space-y-4">
+        <header className="flex flex-wrap items-center justify-between gap-2">
+          <h1 className="min-w-0 text-xl font-semibold break-words">{copy.title}</h1>
+          <SegmentedToggle label={copy.language} options={LANGUAGES} value={lang} onChange={chooseLang} />
+        </header>
+        {(offline || state === null) && !called && (
+          <p role="status" className="rounded-md bg-warning-bg p-3 text-sm text-warning-fg">
+            {copy.connectionLost}
+          </p>
+        )}
+        {startForm ? (
+          <StartForm
+            copy={copy}
+            turnstileSiteKey={turnstileSiteKey}
+            notice={lostSession ? copy.noSession : null}
+            onDone={show}
+            onCancel={switching ? () => setSwitching(false) : undefined}
+          />
+        ) : state?.kind === 'welcome_back' ? (
+          <ReturnForm
+            copy={copy}
+            firstName={state.firstName}
+            onDone={show}
+            onNoSession={() => {
+              setLostSession(true)
+              setState({ kind: 'none' })
+            }}
+            onSwitch={() => setSwitching(true)}
+          />
+        ) : state?.kind === 'in_line' ? (
+          <InLine state={state} copy={copy} offline={offline} onSwitch={() => setSwitching(true)} />
+        ) : null}
+      </div>
+    </main>
+  )
+}

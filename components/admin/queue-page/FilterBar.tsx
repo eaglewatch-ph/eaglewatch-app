@@ -215,6 +215,9 @@ export default function FilterBar(props: Props) {
     />
   )
 
+  // A list with nothing to filter gets no bar (not even the phone's "Filters" button).
+  if (!pillRow && !search && !detachmentPicker && !extraSlots) return null
+
   return (
     <div className="mb-3">
       {/* Desktop layout. Default: with type-pills the bar splits pills-left /

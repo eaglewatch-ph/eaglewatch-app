@@ -126,7 +126,11 @@ export async function middleware(request: NextRequest) {
     pathname.startsWith('/api/public/') ||
     // Public applicant status checker page — no session required. It only calls
     // the public /api/public/applicant-status route and never reads a session.
-    pathname.startsWith('/applicant-status')
+    pathname.startsWith('/applicant-status') ||
+    // Applicants line: the sign-up page and the room screen (app/apply). Neither signs in; both only call
+    // /api/public/apply. Exact or with a slash, so a neighbouring path is not opened with them.
+    pathname === '/apply' ||
+    pathname.startsWith('/apply/')
   ) {
     return stagingSession ? stagingSession.supabaseResponse : NextResponse.next({ request })
   }

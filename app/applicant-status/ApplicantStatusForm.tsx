@@ -43,6 +43,7 @@ declare global {
           sitekey: string
           callback: (token: string) => void
           'expired-callback': () => void
+          'error-callback'?: () => void
           theme?: string
           size?: string
         },

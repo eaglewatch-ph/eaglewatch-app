@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { Suspense, startTransition, use, useState } from 'react'
 
 const h = vi.hoisted(() => ({ move: vi.fn(), refresh: vi.fn() }))
@@ -8,6 +9,7 @@ vi.mock('@/lib/ui/safe-refresh', () => ({ useSafeRefresh: () => () => { h.refres
 vi.mock('@/lib/store-groups/actions', () => ({ moveStoreGroupBranch: (i: unknown) => h.move(i) }))
 
 import MoveToGroupButton from '../MoveToGroupButton'
+import { SIGNED_OUT_BODY, SIGNED_OUT_NOTE } from '@/lib/auth/signed-out'
 
 const targets = [
   { storeGroup: 1, name: 'Iloilo', anchorId: 'a1', memberIds: ['a1', 'a2'], members: [], relieverId: null },
@@ -25,6 +27,23 @@ describe('MoveToGroupButton', () => {
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  })
+  it('opened from the keyboard, the first choice has the focus; closing gives it back, but never pulls it from what was clicked outside', async () => {
+    const user = userEvent.setup()
+    render(<><input aria-label="elsewhere" /><MoveToGroupButton detachmentId="d" currentGroup={1} targets={targets} triggerLabel="Assign" title="Assign group" /></>)
+    const trigger = screen.getByRole('button', { name: 'Assign' })
+    trigger.focus()
+    await user.keyboard('{Enter}')
+    // The current group (1) is disabled, so the first choice is group 2.
+    await waitFor(() => expect(screen.getByRole('button', { name: '2' })).toHaveFocus())
+    await user.keyboard('{Escape}')
+    expect(trigger).toHaveFocus()
+    open()
+    const elsewhere = screen.getByRole('textbox', { name: 'elsewhere' })
+    fireEvent.mouseDown(elsewhere)
+    elsewhere.focus()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(elsewhere).toHaveFocus()
   })
   it('pills read "1 · Iloilo"; the current group is disabled; joining sends anchor + members', async () => {
     h.move.mockResolvedValue({ ok: true, data: { storeGroup: 2, name: null } })
@@ -76,6 +95,15 @@ describe('MoveToGroupButton', () => {
     expect((screen.getByRole('button', { name: '+ New group' }) as HTMLButtonElement).disabled).toBe(false)
     expect((screen.getByRole('button', { name: '1 · Iloilo' }) as HTMLButtonElement).disabled).toBe(false)
     expect(screen.getByRole('button', { name: 'Assign' }).getAttribute('aria-expanded')).toBe('true')
+    // The move may have landed with only the response lost: one re-read.
+    await waitFor(() => expect(h.refresh).toHaveBeenCalledTimes(1))
+  })
+  it('a signed-out rejection says to sign in and does not re-read (a session-less GET would leave the page)', async () => {
+    h.move.mockRejectedValue(new Error(SIGNED_OUT_BODY))
+    render(<MoveToGroupButton detachmentId="d" currentGroup={null} targets={targets} triggerLabel="Assign" title="Assign group" />)
+    open()
+    fireEvent.click(screen.getByRole('button', { name: '+ New group' }))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(SIGNED_OUT_NOTE))
     expect(h.refresh).not.toHaveBeenCalled()
   })
   it('a stale error is cleared when the popover closes and reopens (Escape, outside click, trigger toggle)', async () => {
@@ -156,6 +184,7 @@ describe('MoveToGroupButton', () => {
       expect(dialog().style.top).toBe('134px')
       expect(dialog().style.bottom).toBe('')
       expect(dialog().style.left).toBe('300px')
+      expect(dialog().style.maxHeight).toBe('650px')   // 800 - 130 - 4 - 16: a longer menu scrolls
     })
     it('flips ABOVE the trigger when there is not enough room below', () => {
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 })
@@ -165,6 +194,7 @@ describe('MoveToGroupButton', () => {
       open()
       expect(dialog().style.bottom).toBe('64px')   // 800 - 740 + 4 gap
       expect(dialog().style.top).toBe('')
+      expect(dialog().style.maxHeight).toBe('720px')   // 740 - 4 - 16
     })
     it('clamps inside a 375px phone viewport with a 16px gutter (right edge)', () => {
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: 700 })

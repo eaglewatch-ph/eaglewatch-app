@@ -10,6 +10,9 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import ConfirmActionDialog from '@/components/ConfirmActionDialog'
 import { PhtDateTime } from '@/components/datetime/PhtDateTime'
+import { StatusChip } from '@/components/ui/status-chip'
+import { fmtHrs } from '@/app/dashboard/admin/master-lists/stores/duty-utils'
+import { fmtOrderRates, type ShiftHours } from '@/lib/shift-audit/order-hours'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { actionFailureText, maybeDoneText } from '@/lib/ui/failure-text'
@@ -45,7 +48,15 @@ function markMessage(sent: number, reviewed: number, alreadyReviewed: number): {
   return { message: parts.join(' '), quiet: reviewed === 0 }
 }
 
-export default function ShiftChangesTable({ rows, canReview }: { rows: ShiftChangeRow[]; canReview: boolean }) {
+const orderText = (rates: number[] | null) =>
+  rates === null ? 'could not check' : rates.length ? `order ${fmtOrderRates(rates)}` : 'no order'
+
+export default function ShiftChangesTable({ rows, canReview, hourChecks }: {
+  rows: ShiftChangeRow[]
+  canReview: boolean
+  /** By row id: each changed shift's new hours against today's guard order. */
+  hourChecks?: Record<string, ShiftHours[]>
+}) {
   const safeRefresh = useSafeRefresh()
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [status, setStatus] = useState('')
@@ -126,6 +137,7 @@ export default function ShiftChangesTable({ rows, canReview }: { rows: ShiftChan
               <th className="px-4 py-2.5">Detachment</th>
               <th className="px-4 py-2.5">Changed by</th>
               <th className="px-4 py-2.5">Change</th>
+              <th className="px-4 py-2.5">New hours / order today</th>
               <th className="px-4 py-2.5">Review</th>
             </tr>
           </thead>
@@ -159,6 +171,17 @@ export default function ShiftChangesTable({ rows, canReview }: { rows: ShiftChan
                         <span className="font-mono">{c.from}</span>
                         <span className="mx-1 text-gray-400">→</span>
                         <span className="font-mono text-gray-900">{c.to}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </td>
+                <td className="px-4 py-3">
+                  <ul className="space-y-0.5">
+                    {(hourChecks?.[r.id] ?? []).map((h) => (
+                      <li key={h.shift} className="whitespace-nowrap text-xs text-foreground">
+                        <span className="text-muted-foreground">{h.shift === 'ds' ? 'Day' : 'Night'}:</span>{' '}
+                        {h.hours === null ? 'hours not set' : `${fmtHrs(h.hours)} h`} · {orderText(h.rates)}
+                        {h.differs && <StatusChip tone="warning" icon="attention" className="ml-1">Differs</StatusChip>}
                       </li>
                     ))}
                   </ul>

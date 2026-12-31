@@ -268,6 +268,16 @@ export const RATE_LIMITS = {
   applicant_status_lookup:   { limit: 20,  windowSeconds: 60 }, // public status checker — IP-scoped
   applicant_offer_accept:    { limit: 5,   windowSeconds: 60 }, // public offer-accept write — IP-scoped
   applicant_documents_upload: { limit: 20, windowSeconds: 60 }, // sign+record × ≤3 files, with headroom
+
+  // Applicants line (public /apply). Many applicants share one office WIFI, so only the sign-up and the screen key are
+  // per IP; a phone already in line is limited per its own session and never by the others.
+  apply_register:   { limit: 200, windowSeconds: 3600 }, // per IP; also slows room code guessing
+  apply_number:     { limit: 10,  windowSeconds: 900 },  // per phone session; room code tries
+  apply_state:      { limit: 60,  windowSeconds: 60 },   // per phone session; the page polls every 10 s
+  apply_screen_key: { limit: 30,  windowSeconds: 60 },   // per IP; typing the room screen key
+  apply_screen_read: { limit: 120, windowSeconds: 60 },  // per IP; a TV asks every 5 s: room for several and reloads
+  // Applicants page (HR), per user: one busy interviewer's calls, statuses, notes and searches in an hour.
+  applicant_desk:   { limit: 600, windowSeconds: 3600 },
   // Public uptime-monitor endpoint (/api/public/health) — IP-scoped. Sentry Uptime polls it once a
   // minute per region; 30/min leaves headroom for several probe IPs behind one address and for a
   // human refreshing it, while capping a loop at 30 service-role reads a minute per IP.

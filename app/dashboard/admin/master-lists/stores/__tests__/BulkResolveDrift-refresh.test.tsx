@@ -57,7 +57,7 @@ describe('BulkResolveDriftModal — refresh on every path', () => {
     bulk.mockResolvedValue({ ok: true, updated: 1, failed: [] })
     openModal()
     fireEvent.click(screen.getByRole('radio', { name: /Trust duty windows/ }))
-    clickResolve()
+    fireEvent.click(screen.getByRole('button', { name: 'Update 1 signed IDOF' }))
     await waitFor(() => expect(screen.getByText('Updated 1 shift.')).toBeTruthy())
     await settled()
     expect(bulk).toHaveBeenCalledWith(expect.objectContaining({ direction: 'idof' }))

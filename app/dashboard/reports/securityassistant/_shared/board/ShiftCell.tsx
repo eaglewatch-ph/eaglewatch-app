@@ -161,7 +161,7 @@ export function ShiftCell({ store, shiftKey, view, ctx }: { store: DetachmentSta
       })}
       {general.map((f, i) => <p key={i} className="text-xs text-muted-foreground">{findingText(f, view, isToday)}</p>)}
       {others > 0 && (ctx.canSeeUir
-        ? <Link href={uirQueueHref(ctx.client, ctx.dateValue, shiftKey === 'NS')} className={`${linkClass} text-xs`}>{othersText}</Link>
+        ? <Link href={uirQueueHref(ctx.client, store.id, ctx.dateValue, shiftKey === 'NS')} className={`${linkClass} text-xs`}>{othersText}</Link>
         : <p className="text-xs text-muted-foreground">{othersText}</p>)}
       {view.status === 'no_start' && <CallList store={store} shiftKey={shiftKey} ctx={ctx} />}
       {(openStarts.length > 0 || reliever || fileFor) && (

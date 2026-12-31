@@ -104,11 +104,9 @@ export function uirLines(entries: BoardStoreEntry[], marks: Record<string, UirMa
   return out
 }
 
-/** The client's own UIR queue, with the params it reads. A night runs to the next morning.
- *  No `store`: the queue matches it on `guard_uirs.store_id`, which a guard's report does not carry (it has the post), so
- *  the list would come up empty. */
-export function uirQueueHref(client: BoardClient, date: string, night: boolean): string {
-  const params = new URLSearchParams({ from: date, to: night ? addDaysPHT(date, 1) : date })
+/** The client's own UIR queue, with the params it reads. `store` is the post's id. A night runs to the next morning. */
+export function uirQueueHref(client: BoardClient, storeId: string, date: string, night: boolean): string {
+  const params = new URLSearchParams({ store: storeId, from: date, to: night ? addDaysPHT(date, 1) : date })
   return `${UIR_SECTIONS[client].basePath}?${params.toString()}`
 }
 

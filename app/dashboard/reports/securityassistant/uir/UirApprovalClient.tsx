@@ -859,7 +859,7 @@ export default function UirApprovalClient({
           today={today}
         />
         <div className="flex flex-wrap gap-2 items-center">
-          {(isAdmin || stores.length > 1) && (
+          {(isAdmin || stores.length > 1 || stores.some((s) => s.id === filters.storeId)) && (
             <select
               value={filters.storeId}
               onChange={(e) => setParams({ store: e.target.value || null })}

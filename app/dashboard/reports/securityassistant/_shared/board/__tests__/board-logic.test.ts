@@ -11,21 +11,16 @@ describe('uirQueueHref', () => {
   it.each([
     ['mcdonalds', '/dashboard/reports/securityassistant/uir'],
     ['planet-sports', '/dashboard/reports/securityassistant/planet-sports/uir'],
-  ] as const)('%s: its own queue, dated as the queue reads it', (client, path) => {
-    const url = new URL(uirQueueHref(client, '2026-12-30', false), 'http://x')
+  ] as const)('%s: its own queue, at that store, dated as the queue reads it', (client, path) => {
+    const url = new URL(uirQueueHref(client, 'post-1', '2026-12-30', false), 'http://x')
     expect(url.pathname).toBe(path)
-    expect(parseUirQueueParams(url.searchParams)).toMatchObject({ from: '2026-12-30', to: '2026-12-30' })
+    expect(parseUirQueueParams(url.searchParams)).toMatchObject({ storeId: 'post-1', from: '2026-12-30', to: '2026-12-30' })
   })
 
   // FAILS IF an incident at 2:00 AM falls outside the night's link.
   it('runs a night to the next morning, across a month end', () => {
-    const url = new URL(uirQueueHref('mcdonalds', '2026-12-31', true), 'http://x')
+    const url = new URL(uirQueueHref('mcdonalds', 'post-1', '2026-12-31', true), 'http://x')
     expect(parseUirQueueParams(url.searchParams)).toMatchObject({ from: '2026-12-31', to: '2027-01-01' })
-  })
-
-  // FAILS IF the link filters on a post id: the queue matches `store` on a column guard reports leave empty.
-  it('sends no store filter', () => {
-    expect(uirQueueHref('mcdonalds', '2026-12-30', false)).not.toContain('store=')
   })
 })
 

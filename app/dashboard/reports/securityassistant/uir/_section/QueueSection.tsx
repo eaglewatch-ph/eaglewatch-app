@@ -20,7 +20,7 @@ import { parseUirQueueParams, phtDayStart, phtDayEnd, resolveUirSqlOrder, noUirW
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { resolveClientUirScopeChecked, uirClientRpcParams } from '@/lib/uir/scope'
 import { loadSectionUirRequirement, loadViewerFullScope } from '@/lib/uir/shortfall-scope'
-import { storeDetachmentIdsWithin, isHeadSelfPick, loadPickedSaSites } from '@/lib/uir/store-detachments'
+import { storeDetachmentIdsWithin, isHeadSelfPick, loadPickedSaSites, loadPickedSiteNarrowing } from '@/lib/uir/store-detachments'
 import { loadDeviationsLinkAccess } from '@/lib/uir/deviations-link-loader'
 import { uirScopeSubtitle, type UirSectionDef } from '@/lib/uir/sections'
 import { getRequestNow, getRequestTodayPHT } from '@/lib/datetime/request-now'
@@ -204,7 +204,7 @@ export default async function UirQueueSection({
   const saSel = params.saId ? sas.find((s) => s.id === params.saId) : null
   // A head SA picking THEMSELF keeps the head client's sites: `storeIds` / `detachmentIds` are already own ∪ head (lib/auth.ts), but the `sas` list only knows own assignments.
   const headSelf = isHeadSelfPick(access, params.saId)
-  const effStoreIds = saSel && !headSelf
+  const saStoreIds = saSel && !headSelf
     ? storeIds.filter((id) => saSel.storeIds.includes(id))
     : storeIds
   // The picked SA's sites across ALL clients (supervised detachments + the parents of assigned stores, #2845), read once and shared by the own scope, the covered
@@ -223,12 +223,16 @@ export default async function UirQueueSection({
       pickedDetIds = new Set(saSel.detachmentIds)
     }
   }
-  const effDetIds = pickedDetIds
+  const saDetIds = pickedDetIds
     ? Array.from(new Set([
         ...detachmentIds.filter((id) => saSel!.detachmentIds.includes(id) || pickedDetIds.has(id)),
-        ...(await storeDetachmentIdsWithin(supabase, effStoreIds, detachmentIds)),
+        ...(await storeDetachmentIdsWithin(supabase, saStoreIds, detachmentIds)),
       ]))
     : detachmentIds
+  // The store dropdown narrows every read below (list, counts, AI set, shortfall) to that one site. A failed read throws, like the scope above.
+  const sitePick = await loadPickedSiteNarrowing(supabase, params.storeId)
+  const effStoreIds = sitePick.stores(saStoreIds)
+  const effDetIds = sitePick.detachments(saDetIds)
 
   // Covered sites (READ only): a covering SA's UIR reads are admitted by the coverage arm of "guard_uirs: read scoped"
   // (20261201100200), which also applies the per-row date window. The list/count RPCs are SECURITY INVOKER, so adding the
@@ -249,8 +253,8 @@ export default async function UirQueueSection({
       allCovWindows = cov.windows
       const inClient = new Set(clientDetachmentIdsAll)
       const own = new Set(effDetIds)
-      const extra = Array.from(new Set(cov.windows.map((w) => w.detachmentId)))
-        .filter((id) => inClient.has(id) && !own.has(id) && (!saSel || (pickedDetIds ?? new Set(saSel.detachmentIds)).has(id)))
+      const extra = sitePick.detachments(Array.from(new Set(cov.windows.map((w) => w.detachmentId)))
+        .filter((id) => inClient.has(id) && !own.has(id) && (!saSel || (pickedDetIds ?? new Set(saSel.detachmentIds)).has(id))))
       if (extra.length) { listDetIds = [...effDetIds, ...extra]; hasCovered = true; coveredIds = extra }
     }
   }
@@ -268,6 +272,14 @@ export default async function UirQueueSection({
     else aiFilterUnavailable = true
   }
 
+  // The picked post by name also when no `stores` option carries its id (many posts have no stores row). Only a post the viewer reads is named.
+  const picked = params.storeId
+  if (picked && !stores.some((s) => s.id === picked) && (detachmentIds.includes(picked) || listDetIds.includes(picked))) {
+    const { data: post, error: postError } = await supabase.from('detachments').select('id, name').eq('id', picked)
+    if (postError) console.error('[uir-queue] picked post name read failed', { error: postError })
+    else if (post?.[0]) stores.push({ id: picked, name: post[0].name })
+  }
+
   /** One page of a section; `detIds` is the detachment scope (own + covered for the list, own only for the own-scope count). */
   const callSection = (status: UirStatus, p: number, size: number, ids: string[] | undefined, detIds: string[]) => {
     const order = resolveUirSqlOrder(status, params.sort, params.dir)
@@ -276,7 +288,7 @@ export default async function UirQueueSection({
       p_store_ids: effStoreIds,
       p_detachment_ids: detIds,
       p_status: status,
-      p_store_id: params.storeId ?? null,
+      p_store_id: null,
       p_guard: params.guard || null,
       p_from: params.from ? phtDayStart(params.from) : null,
       p_to: params.to ? phtDayEnd(params.to) : null,
@@ -370,7 +382,7 @@ export default async function UirQueueSection({
       p_detachment_ids: detIds,
       p_from: from,
       p_to: to,
-      p_store_id: params.storeId ?? null,
+      p_store_id: null,
       ...clientParams,
     }),
     1000,
@@ -402,7 +414,7 @@ export default async function UirQueueSection({
       // A head SA picking themself keeps the own + headed scope, but a covered site only counts where they hold an assignment (as the list does).
       covered = covered.filter((id) => saSel.detachmentIds.includes(id))
     }
-    return { storeIds, detIds, covered }
+    return { storeIds: sitePick.stores(storeIds), detIds: sitePick.detachments(detIds), covered: sitePick.detachments(covered) }
   }
   // The team calendar (`nuview=calendar`) and the day pick (`nuday`) ride the SAME scope, covered segments and own-over-covered precedence as
   // the list. Ownership is decided ONCE, over the FULL window: `ownGuardIds` = the guards the own read lists. A covered by-day read excludes
@@ -417,7 +429,7 @@ export default async function UirQueueSection({
       p_detachment_ids: detIds,
       p_from: from,
       p_to: to,
-      p_store_id: params.storeId ?? null,
+      p_store_id: null,
       ...(excludeGuardIds ? { p_exclude_guard_ids: excludeGuardIds } : {}),
       ...clientParams,
     })

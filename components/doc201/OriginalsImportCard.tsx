@@ -51,8 +51,8 @@ type ToCheck = { importId: string } & ({ listed: number; opened: number; closed:
 /** An item the server has answered for good; 'failed' is sent again. */
 const isFinal = (o: OriginalsOutcome | SheetDateOutcome | undefined) => !!o && o !== 'failed'
 const NO_DATES: SheetDates = { toChange: [], held: [] }
-/** What the person confirmed: the paper and its received date. The record version may move when its expiry is changed. */
-const confirmedKey = (i: OriginalsToMark) => `${i.employeeId}|${i.docKey}|${i.receivedOn}`
+/** A paper whose date this upload changes, as confirmed. The record version moves with the date, so it is not part of the key. */
+const confirmedKey = (i: OriginalsToMark) => `${i.employeeId}|${i.docKey}|${i.receivedOn}|${i.expiry}`
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 const CSV_COLUMNS: ColumnDef<OriginalsSkipped>[] = [
@@ -241,9 +241,12 @@ export default function OriginalsImportCard({ lastUpload = null }: { lastUpload?
           }
         } else {
           if (datesPending) {
-            const fresh = new Map(offered?.map((i) => [confirmedKey(i), i]))
-            results = plan.toMark.map((i) => (fresh.has(confirmedKey(i)) ? undefined : 'already_or_changed')) as OriginalsOutcome[]
-            plan = { ...plan, toMark: plan.toMark.map((i) => fresh.get(confirmedKey(i)) ?? i) }
+            // A paper this upload did not change keeps its version too: one moved by someone else is not sent.
+            const dated = new Set(dates.toChange.map((d) => `${d.employeeId}|${d.docKey}`))
+            const keyOf = (i: OriginalsToMark) => (dated.has(`${i.employeeId}|${i.docKey}`) ? confirmedKey(i) : paperKey(i))
+            const fresh = new Map(offered?.map((i) => [keyOf(i), i]))
+            results = plan.toMark.map((i) => (fresh.has(keyOf(i)) ? undefined : 'already_or_changed')) as OriginalsOutcome[]
+            plan = { ...plan, toMark: plan.toMark.map((i) => fresh.get(keyOf(i)) ?? i) }
             setLoaded({ ...loaded, plan, datesDone: true })
           } else if (offered) {
             const keys = new Set(offered.map(paperKey))

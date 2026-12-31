@@ -141,6 +141,26 @@ describe('OriginalsImportCard', () => {
     expect(screen.getByText('Already marked or changed since the preview: 1')).toBeTruthy()
   })
 
+  // Failure caught: someone else moves a record between the confirm and the read after the dates, and a date or a record version
+  // nobody confirmed is marked received.
+  it('does not send a paper the read after the dates offers with another expiry, or at another version it did not change', async () => {
+    h.preview.mockResolvedValueOnce({
+      ok: true, data: { ...plan([]), dates: { toChange: [change(0), change(1)], held: [] }, afterDates: plan(toMark.slice(0, 3)) },
+    })
+    h.dates.mockImplementation(changed)
+    h.record.mockImplementation(marked)
+    h.preview.mockResolvedValue({
+      ok: true,
+      data: plan([{ ...toMark[0], generation: 'g-new', expiry: '2027-02-15' }, { ...toMark[1], generation: 'g-new' }, { ...toMark[2], generation: 'g-moved' }]),
+    })
+    pickFile()
+    fireEvent.click(await screen.findByRole('button', { name: 'Change 2 dates and mark 3 originals received' }))
+    fireEvent.click(await dialogBtn('Change and mark'))
+    await screen.findByText('Checked 3 of 3')
+    expect(h.record.mock.calls[0][0].items.map((i: { employeeId: string }) => i.employeeId)).toEqual(['e1'])
+    expect(screen.getByText('Already marked or changed since the preview: 2')).toBeTruthy()
+  })
+
   it('a sheet with nothing to mark can still update the To check list', async () => {
     const differs = {
       reason: 'expiry_differs', docKey: 'nbi_clearance', guardCode: 'G-7', name: 'Bravo, Current', employeeId: 'e7', appName: 'Bravo, Current', rowNo: 12,

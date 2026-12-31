@@ -156,10 +156,13 @@ const keepD1 = () => save(LOGIN_A, A, 'A', [day(D1, { hours: 9, how: 'kept' })])
 const fill = (login, store, key, ...dates) => save(login, store, key, dates.map((d) => day(d)))
 
 // run a call as the app does (service_role) and keep its reply, or its error, as session `s`
+// A forced wait that gives up inside the call (the mid-save trigger, the facts gate) is raised again: stored, the case would only report a missing wait.
 const record = (s, expr) => `SET ROLE service_role;
 DO $e$ BEGIN
   BEGIN INSERT INTO public.race_results SELECT '${s}', (${expr})::text;
-  EXCEPTION WHEN OTHERS THEN INSERT INTO public.race_results VALUES ('${s}', SQLSTATE || ' ' || SQLERRM); END;
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM LIKE 'race did not happen%' THEN RAISE; END IF;
+    INSERT INTO public.race_results VALUES ('${s}', SQLSTATE || ' ' || SQLERRM); END;
 END $e$;
 RESET ROLE;`
 const merge = (s) => `DO $e$ BEGIN

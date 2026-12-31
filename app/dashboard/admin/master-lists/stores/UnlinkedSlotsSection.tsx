@@ -12,6 +12,7 @@ import { clearSlot } from '../_shared/slot-actions'
 import type { WorklistRow } from '@/lib/slot-linking/load'
 import type { Candidate } from '@/lib/slot-linking/match-pure'
 import type { GuardOption } from '../_shared/guard-options-loader'
+import InlineGuardPicker from '../_shared/InlineGuardPicker'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
@@ -110,43 +111,6 @@ function EvidenceChips({ c, isReliever }: { c: Candidate; isReliever: boolean })
   )
 }
 
-function InlineGuardPicker({ guardOptions, onPick, disabled }: {
-  guardOptions: GuardOption[]
-  onPick: (g: GuardOption) => void
-  disabled: boolean
-}) {
-  const [q, setQ] = useState('')
-  const query = q.toLowerCase().trim()
-  const filtered = query
-    ? guardOptions.filter((g) =>
-        g.full_name.toLowerCase().includes(query) ||
-        g.guard_code?.toLowerCase().includes(query)).slice(0, 8)
-    : []
-  return (
-    <div className="relative inline-block">
-      <input
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        disabled={disabled}
-        placeholder="Search guards…"
-        className={cn(TAP_MD, 'border border-gray-300 rounded-lg px-2 py-1 text-base md:text-xs w-44 focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:bg-gray-50 disabled:text-gray-400')}
-      />
-      {filtered.length > 0 && (
-        <div className="absolute z-20 left-0 top-full mt-1 w-64 bg-white rounded-lg shadow-xl border border-gray-200 max-h-48 overflow-y-auto">
-          {filtered.map((g) => (
-            <button key={g.id} type="button" disabled={disabled}
-              onClick={() => { onPick(g); setQ('') }}
-              className={cn(TAP_MD, 'w-full text-left px-2.5 py-1.5 hover:bg-blue-50 text-xs')}>
-              <span className="font-semibold text-gray-900">{g.full_name}</span>
-              {g.guard_code && <span className="text-gray-400 ml-1 font-mono">#{g.guard_code}</span>}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
 /**
  * Which control on a row is mid-flight. `emp:<id>` for a candidate's Link
  * button (so the spinner lands on the one that was actually clicked, not on
@@ -210,8 +174,10 @@ function RowCard({ row, guardOptions, busy, locked, error, onLink, onClear }: {
           )
         })}
         <div className="flex flex-wrap items-center gap-2 pt-0.5">
-          <InlineGuardPicker guardOptions={guardOptions} disabled={disabled}
-            onPick={(g) => onLink(row, g.id, 'picker')} />
+          <div className="w-44">
+            <InlineGuardPicker guardOptions={guardOptions} disabled={disabled}
+              onPick={(g) => onLink(row, g.id, 'picker')} />
+          </div>
           {busy === 'picker' && (
             <span className="inline-flex items-center gap-1.5 text-xs text-blue-700"><Spinner /> Linking…</span>
           )}

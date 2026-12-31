@@ -10,6 +10,7 @@ import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { UNSAVED_EDITS_TOAST_TEXT, noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
 import { addTempOut, updateTempOut, deleteTempOut } from './temp-out-actions'
 import type { GuardOption } from '../_shared/guard-options-loader'
+import InlineGuardPicker from '../_shared/InlineGuardPicker'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 import { guardNameLabel } from '@/lib/manpower/guard-name'
@@ -49,42 +50,6 @@ const endsBeforeStart = (start: string, end: string) => !!start && !!end && end 
 
 function EndBeforeStartNote({ id }: { id: string }) {
   return <p id={id} role="alert" className="mt-1 text-xs text-danger-fg">The end date is before the start date.</p>
-}
-
-function InlineGuardPicker({ guardOptions, onPick, disabled }: {
-  guardOptions: GuardOption[]
-  onPick: (g: GuardOption) => void
-  disabled: boolean
-}) {
-  const [q, setQ] = useState('')
-  const query = q.toLowerCase().trim()
-  const filtered = query
-    ? guardOptions.filter((g) =>
-        g.full_name.toLowerCase().includes(query) ||
-        g.guard_code?.toLowerCase().includes(query)).slice(0, 8)
-    : []
-  return (
-    <div className="relative">
-      <input
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        placeholder="Search guards…"
-        className={cn(TAP_MD, 'w-full border border-gray-300 rounded px-2 py-1 text-base md:text-xs focus:outline-none focus:ring-2 focus:ring-blue-400')}
-      />
-      {filtered.length > 0 && (
-        <div className="absolute z-20 left-0 top-full mt-1 w-64 bg-white rounded-lg shadow-xl border border-gray-200 max-h-48 overflow-y-auto">
-          {filtered.map((g) => (
-            <button key={g.id} type="button" disabled={disabled}
-              onClick={() => { onPick(g); setQ('') }}
-              className={cn(TAP_MD, 'w-full text-left px-2.5 py-1.5 hover:bg-blue-50 text-xs')}>
-              <span className="font-semibold text-gray-900">{g.full_name}</span>
-              {g.guard_code && <span className="text-gray-400 ml-1 font-mono">#{g.guard_code}</span>}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  )
 }
 
 // Module scope on purpose: declared inside TempOutSection it was a NEW component type on every

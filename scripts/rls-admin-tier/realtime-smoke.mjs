@@ -43,7 +43,8 @@
 //   sa_soundoffs: tier, sa (linked), sup and cov (the supervisor role arm), NOT guard
 //   dar_entries and dar_supervisor_coverage: tier, sup, cov, NOT guard, NOT sa
 //   non_conforming_tags INSERT: tier only (read rule: 20270406100000_staff_table_read_rules.sql)
-// Run it against the pre-batch policies and the branch's: the delivery table must be identical. The first run is also the baseline for
+// Run it against the pre-batch policies and the branch's: the delivery table must be identical for the other three tables. non_conforming_tags INSERT
+// is expected as tier only from migration 20270406100000 onward, so a run on earlier policies reports a difference there. The first run is also the baseline for
 // whether a supervisor-only subscriber receives a sound-off on main at all.
 //
 // Usage: node scripts/rls-admin-tier/realtime-smoke.mjs [--case pr1|b1|b2|b3a] --url http://127.0.0.1:<api port> --service-key <key> --anon-key <key> --container supabase_db_rls-admin-tier

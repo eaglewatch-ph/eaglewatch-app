@@ -11,6 +11,7 @@ import { isPermanentOutStatus } from '@/lib/employee-statuses'
 import { loadOneEmployeePii } from '@/lib/employees/pii-lookup'
 import { activeGuards } from './guard-options-loader'
 import { loadSlotPhones, loadSlotHistoryPhones, slotPhoneKey } from '@/lib/manpower/guard-phones'
+import { readFailed } from '@/lib/sa-payroll/read-failed'
 
 const PATHS = [
   '/dashboard/admin/master-lists/stores',
@@ -313,18 +314,18 @@ export async function getSlotHistory(detachmentId: string): Promise<SlotHistoryR
   await assertSectionView('master-lists')
   // Phone columns are closed to the session client (migration F2): select the non-phone columns here and merge the phones
   // from guard_slot_history_phones by id. A failed phone read keeps the list and marks it `phones_unavailable`.
-  const { data, error } = await createAdminClient()
+  const res = await createAdminClient()
     .from('guard_slot_history')
     .select('id, slot_number, action, old_guard_name, new_guard_name, changed_at')
     .eq('detachment_id', detachmentId)
     .order('changed_at', { ascending: false })
     .order('id', { ascending: false })
     .limit(50)
-  if (error) {
-    console.error('[getSlotHistory] history read failed', { error })
+  if (readFailed(res)) {
+    console.error('[getSlotHistory] history read failed', { error: res.error })
     throw new Error('Could not load the history — try again.')
   }
-  const lines = (data ?? []) as unknown as Omit<SlotHistoryRow, 'old_guard_phone' | 'new_guard_phone'>[]
+  const lines = (res.data ?? []) as unknown as Omit<SlotHistoryRow, 'old_guard_phone' | 'new_guard_phone'>[]
   if (lines.length === 0) return []
   const loaded = await loadSlotHistoryPhones(supabase, lines.map((l) => l.id))
   return lines.map((l) => ({

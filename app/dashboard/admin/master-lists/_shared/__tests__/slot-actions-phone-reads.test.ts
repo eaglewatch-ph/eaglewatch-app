@@ -17,6 +17,7 @@ const m = vi.hoisted(() => ({
   historySelect: vi.fn(),
   historyEq: vi.fn(),
   historyError: null as unknown,
+  historyStatus: undefined as number | undefined,
   adminCreated: vi.fn(),
   access: { isAdmin: true, userId: 'u1' },
   sectionView: vi.fn(async () => undefined),
@@ -41,7 +42,7 @@ vi.mock('@/lib/supabase/admin', () => ({
           select: (cols: string) => { m.historySelect(cols); return chain },
           eq: (col: string, v: unknown) => { m.historyEq(col, v); return chain },
           order: () => chain,
-          limit: async () => ({ data: m.historyError ? null : m.historyRows, error: m.historyError }),
+          limit: async () => ({ data: m.historyError || m.historyStatus === 0 ? null : m.historyRows, error: m.historyError, status: m.historyStatus }),
         }
         return chain
       },
@@ -84,6 +85,7 @@ beforeEach(() => {
   m.historyPhoneError = null
   m.historyRows = []
   m.historyError = null
+  m.historyStatus = undefined
   m.access = { isAdmin: true, userId: 'u1' }
   m.contact = '0917'
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -195,6 +197,10 @@ describe('getSlotHistory', () => {
   // Catches: a failed read showing as "no history".
   it('a failed history read rejects with the fixed message', async () => {
     m.historyError = { code: 'XX000', message: 'db text' }
+    await expect(getSlotHistory('det-1')).rejects.toThrow('Could not load the history — try again.')
+    // a request that never reached the server resolves with no error and status 0
+    m.historyError = null
+    m.historyStatus = 0
     await expect(getSlotHistory('det-1')).rejects.toThrow('Could not load the history — try again.')
   })
 

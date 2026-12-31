@@ -26,12 +26,12 @@
   },
   {
     "path": "docs/guides/2026-12-31-supervisors-portal-guide-en.pdf",
-    "sha256": "92a6da06bf8caa04159a3151f580c2d73eb59cae4bfd82aabd2ec33fed84fe40",
+    "sha256": "e5c579a59b4cf5a7e389740a26d0877d86b529b2ae359355ba8be56a7b23da82",
     "reason": "print of the in-app Supervisors Portal guide, English (scripts/guides/render-guide-pdfs.mjs): guide text plus figures of the invented guide world only (names, sites, licence dates); OCR vs real-data lists: 0 hits, 2026-11-17 (#1444); re-rendered 2026-12-30 with recaptured DMC and roster figures of the same invented world, looked at (no real-data OCR re-run); figures retaken and pages viewed 2026-12-31 (#666)"
   },
   {
     "path": "docs/guides/2026-12-31-supervisors-portal-guide-tl.pdf",
-    "sha256": "3480c37e5f783eaa0180b2146e3c6e6aa13ede296e51d898f5e62a02c699d99a",
+    "sha256": "8735fd8c305b6ebb8a24fa2b6082b02c0080835b74ce7a99018c41fbce7c107f",
     "reason": "print of the in-app Supervisors Portal guide, Tagalog (scripts/guides/render-guide-pdfs.mjs): guide text plus figures of the invented guide world only (names, sites, licence dates); OCR vs real-data lists: 0 hits, 2026-11-17 (#1444); re-rendered 2026-12-30 with recaptured DMC and roster figures of the same invented world, looked at (no real-data OCR re-run); figures retaken and pages viewed 2026-12-31 (#666)"
   },
   {
@@ -176,7 +176,7 @@
   },
   {
     "path": "public/guides/supervisors-portal/deviation.png",
-    "sha256": "b660b0f0592613dcc032bb909830336557152caec737e5230fc5bd04e6cd400c",
+    "sha256": "1333c6efabb7fcc9a8e1aa711399b8e08a26164abb60d9e87f32219ce022315a",
     "reason": "in-app Supervisors Portal guide screenshot (invented guide world); viewed 2026-12-31 (#666)"
   },
   {

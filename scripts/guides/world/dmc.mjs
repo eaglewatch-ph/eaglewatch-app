@@ -502,7 +502,7 @@ export async function revert(ctx) {
   // By listing, not by date: a revert on a later day must also find the copies an earlier seed made.
   const { data: photos, error: listErr } = await sb.storage.from(PHOTOS_BUCKET).list('guide-world', { limit: 1000, search: 'soundoff-' })
   if (listErr) throw new Error(`[guides] list sound-off photos: ${listErr.message}`)
-  if (photos.length) await sb.storage.from(PHOTOS_BUCKET).remove(photos.map((f) => `guide-world/${f.name}`))
+  if (photos.length) await run('remove sound-off photos', sb.storage.from(PHOTOS_BUCKET).remove(photos.map((f) => `guide-world/${f.name}`)))
   // Guard accounts, calendar: shared with section "deviation", which reverts first.
   const uids = GUARDS.map(accountId)
   await run('employees.user_id', sb.from('employees').update({ user_id: null }).in('user_id', uids))

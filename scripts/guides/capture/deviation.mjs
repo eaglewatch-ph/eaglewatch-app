@@ -1,5 +1,5 @@
 // scripts/guides/capture/deviation.mjs — figure for section "deviation" (needs world/dmc.mjs + world/deviation.mjs).
-// deviation.png  totals and the per-site rows for the PREVIOUS payroll cut-off: Harborview and Bayfront red ▼, Lakeside green ▲.
+// deviation.png  the deviation total and the three site rows for the PREVIOUS payroll cut-off: Harborview and Bayfront red ▼, Lakeside green ▲.
 // The previous cut-off because a running one counts authorized hours for days still to come, so every site would read red.
 
 import { GUIDE_SUPERVISOR, cutoffOf, addDays, todayPHT } from '../guide-world.mjs'
@@ -10,9 +10,11 @@ export async function capture(h) {
   const page = await newPage(browser, GUIDE_SUPERVISOR.email, PHONE)
   try {
     await go(page, `/dashboard/supervisors-portal/manhour-deviation?periodStart=${previous.start}&periodEnd=${previous.end}`)
-    const totals = page.getByText('Authorized Hours').first()
-    await totals.waitFor()
-    await scrollUnderHeader(page, totals, 90)
+    // The "Deviation" totals card's own label (a div): not the page heading, the table's Deviation column group or the note.
+    const total = page.locator('div.uppercase', { hasText: /^Deviation$/ })
+    await total.waitFor()
+    // Anchored on the card below Authorized / Actual, which go behind the header, so all three site rows fit.
+    await scrollUnderHeader(page, total, 80)
     // The table scrolls sideways on a phone; bring the Deviation columns (▼ / ▲) beside the sticky Detachment column.
     await page.evaluate(() => {
       const table = document.querySelector('table')

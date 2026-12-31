@@ -43,7 +43,8 @@ vi.mock('@/lib/supabase/server', () => ({
           maybeSingle: async () => {
             const step = order.includes('insert') ? 'reread' : 'probe'
             order.push(step); dbCalls.push(step)
-            if (step === 'reread' && s.rereadError) return { data: null, error: s.rereadError }
+            const failure = step === 'reread' ? s.rereadError : s.probeError
+            if (failure) return { data: null, error: failure }
             const row = ((step === 'reread' ? s.rowAfterInsert : undefined) ?? s.existingRow ?? null) as { submitted_by?: string } | null
             const hidden = row?.submitted_by && filters.submitted_by && row.submitted_by !== filters.submitted_by
             return { data: hidden ? null : row, error: null }
@@ -108,6 +109,17 @@ describe('submitGuardUIR — gate + recorder wiring', () => {
     s.existingRow = { id: 'uir-1' }
     await expect(submitGuardUIR({}, fd({ ...minimalFields, client_submission_id: 'csid-1' }))).rejects.toMatchObject(REDIRECT)
     expect(order).not.toContain('insert')
+  })
+
+  // failure caught: an unreadable probe read as "not filed", so a permanent gate denial failed a queued report that was already saved
+  it('a failed probe is retryable, even when the gate would deny for good', async () => {
+    s.probeError = { message: 'db down' }
+    s.gate = { ok: false, error: 'No Guard record is linked to your account.' }
+    const res = await submitGuardUIR({}, fd({ ...minimalFields, client_submission_id: 'csid-1' }))
+    expect(res).toEqual({ error: 'Could not confirm whether this report was already saved. Please try again.', retryAfter: 30 })
+    expect(order).not.toContain('rate')
+    expect(dbCalls).not.toContain('insert')
+    expect(recorded).toHaveLength(0)
   })
 
   it('both reads start, then rate limit -> insert -> record in order', async () => {

@@ -117,7 +117,7 @@ function ModuleCard({ m, withAs, previewAs, nowMs }: { m: GuardModuleView; withA
   )
 }
 
-// What a retake resets, mirroring reopenModule: an exam-only refresher keeps the lessons, and it
+// What a retake resets, mirroring reopen_training_module: an exam-only refresher keeps the lessons, and it
 // degrades to a full retake on a module with no exam. Acknowledgement lessons are never reset.
 function retakeDescription(title: string, scope: GuardModuleView['refresher_scope'], hasExam: boolean): string {
   const kept = 'Your past completion stays in My records.'

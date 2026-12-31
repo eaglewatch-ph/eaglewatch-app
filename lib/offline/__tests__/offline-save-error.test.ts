@@ -27,6 +27,7 @@ vi.mock('@/lib/offline/idb', () => ({
 import { mockLocalUser } from './helpers/local-user'
 vi.mock('@/lib/offline/local-session', async () => (await import('./helpers/local-user')).localSessionModule())
 import { SignedOutError } from '@/lib/offline/signed-out-error'
+import { ACCESSIBILITY_DUE_BODY } from '@/lib/auth/account-gate'
 import { enqueue, OfflineQueueError, _resetQueueRetryStreakForTests } from '@/lib/offline/queue'
 import {
   offlineSaveErrorMessage,
@@ -113,6 +114,11 @@ describe('offlineSaveErrorMessage', () => {
     expect(msg).toBe(SIGNED_OUT_MESSAGE)
     expect(msg).toBe('You are signed out, so this report was not sent. Your report is still here: keep this page open, sign in again in a new tab, then come back and send it.')
     expect(offlineSaveErrorMessage(new SignedOutError(), 'Custom.')).toBe(msg)
+  })
+
+  it('tells a send refused because of the account why, not "something went wrong" (#716)', () => {
+    expect(offlineSaveErrorMessage(new Error(ACCESSIBILITY_DUE_BODY), 'Custom.'))
+      .toBe('Your accessibility report is due. File it first, then try again.')
   })
 
   it('tells a blocked origin to change the browser setting, not to free space', () => {

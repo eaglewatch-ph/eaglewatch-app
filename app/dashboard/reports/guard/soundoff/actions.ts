@@ -1418,7 +1418,8 @@ export async function editGuardSoundoffWithReason(input: {
 
     // A data-changing edit (hours/shift/type/detachment) re-derives the affected dtr cell via trg_rederive_dtr_after_update, which
     // also clears confirmed_by/confirmed_at. A reason-only edit doesn't trip that trigger's WHEN clause, so the RPC also un-confirms
-    // the ANCHORED cell (p_unconfirm_date) in the SAME transaction, to force DMC re-review on every edit.
+    // the ANCHORED cell (p_unconfirm_date) in the SAME transaction, to force DMC re-review on every edit EXCEPT of a record whose
+    // hours staff typed: those do not change with the edit, so the confirmation stays (#703).
     const res = await editGuardSoundoffLocked(admin, {
       actorId: user.id, right, row: existing,
       patch: {

@@ -24,6 +24,7 @@
 // (inline variant, app/dashboard/layout.tsx) whenever the first case is true —
 // so the two agree instead of contradicting each other.
 
+import { accountGateText } from '@/lib/auth/account-gate'
 import { OfflineQueueError, type OfflineQueueFailure } from './queue'
 import { SignedOutError } from './signed-out-error'
 
@@ -69,6 +70,8 @@ export function offlineSaveErrorMessage(
   fallback: string = SUBMIT_FAILED_MESSAGE,
 ): string {
   if (err instanceof SignedOutError) return SIGNED_OUT_MESSAGE
+  const gate = accountGateText(err) // the online send was refused because of the account (#716): say which
+  if (gate) return gate
   if (err instanceof OfflineQueueError) {
     // Every reason is listed: a new one must be worded here (the `never` check fails the build otherwise), not
     // fall into the quota text by default.

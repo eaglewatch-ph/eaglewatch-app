@@ -9,6 +9,7 @@
 // handler is registered until a form is wired.
 
 import type { QueueItem } from './queue'
+import { accountGateQueueText } from '@/lib/auth/account-gate'
 
 export type ReplayResult =
   | { ok: true; note?: string }                      // confirmed filed (incl. a caught NEXT_REDIRECT);
@@ -76,6 +77,15 @@ export function isNextRedirect(e: unknown): boolean {
 
 /** Why a queued item the server answered 'signed out' stays queued: it is retried (on the backoff) once the phone is signed in again. */
 export const SIGNED_OUT_REPLAY_ERROR = 'Signed out — will retry after you sign in.'
+
+/**
+ * The replay result for the middleware's account-gate answer (lib/auth/account-gate.ts, #716): nothing was saved, so the
+ * item stays queued with its reason until the user or the office clears the block. Null for any other rejection.
+ */
+export function accountGateResult(e: unknown): ReplayResult | null {
+  const error = accountGateQueueText(e)
+  return error === null ? null : { ok: false, transient: true, error, retryAfterMs: 60_000 }
+}
 
 /** A network failure (offline / dropped mid-flight) — retry, don't surface as permanent. */
 export function isNetworkError(e: unknown): boolean {

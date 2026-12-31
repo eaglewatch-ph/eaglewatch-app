@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { buildSoundoffPageData } from '../soundoff-page-data'
 import { storeCoverage } from '../shift-coverage'
+import { shiftLabel } from '../shift-status'
 
 vi.mock('@/lib/employees/pii-lookup', () => ({ loadEmployeePii: async () => new Map() }))
 // The read of the same guards' sound-offs at every store uses the service-role client: the same fake, unfiltered by store.
@@ -164,6 +165,21 @@ describe('buildSoundoffPageData — statuses follow the shift window', () => {
     expect(store.nsStatus).toBe('covered_by_day')
     expect(storeCoverage(store, 'past')).toEqual({ state: 'full', have: 2, required: 2 })
     expect(data.stats.fullCount).toBe(1)
+  })
+
+  it('a past night of one night guard and a day guard who stayed counts 2 of 2, and says so', async () => {
+    nowIs('2026-10-12T12:00')
+    const b = { guard_id: 'g2', employees: { full_name: 'Guard B' } }
+    const sb = fake(tables([
+      so('s1', 'start', 'DS', `${D}T06:55:00+08:00`),
+      so('e1', 'end', 'DS', `${NEXT}T07:05:00+08:00`, { hours_rendered: 24 }),
+      so('s2', 'start', 'NS', `${D}T18:50:00+08:00`, b),
+      so('e2', 'end', 'NS', `${NEXT}T07:02:00+08:00`, b),
+    ], 0, 2))
+    const [store] = stores(await run(sb, D))
+    expect(storeCoverage(store, 'past')).toEqual({ state: 'full', have: 2, required: 2 })
+    expect(shiftLabel('short_reported', { ...store.nsShift, required: 3 })).toBe('2 of 3 covered')
+    expect(shiftLabel('short_at_end', { ...store.nsShift, atEnd: 0 })).toBe('1 of 2 at the end')
   })
 
   it("lists a day off filed after this morning's End of last night's duty", async () => {

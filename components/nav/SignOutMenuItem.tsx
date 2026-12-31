@@ -19,7 +19,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { LogOut } from 'lucide-react'
 import { signOutAction } from '@/app/(auth)/signout-action'
-import { leaveIfAlreadySignedOut } from '@/lib/auth/already-signed-out'
+import { leaveIfAlreadySignedOut, signOutIfGated } from '@/lib/auth/already-signed-out'
 import { beforeSignOut } from '@/lib/offline/clear-user-data'
 import { releaseSignedOutLatch } from '@/lib/offline/notices'
 import { useOnlineStatus } from '@/lib/offline/use-online-status'
@@ -63,6 +63,7 @@ export default function SignOutMenuItem({ userId, label = 'Sign out', className,
         // Session already gone (the middleware's 401): signed out, so go to /login. Not a failure; the latch stays set.
         // A redirect('/login') rejection (a normal sign-out) is not that: it falls through, as before.
         if (leaveIfAlreadySignedOut(err, next)) return
+        if (await signOutIfGated(err, next)) return // a blocked account: the action is refused, the route is not
         releaseSignedOutLatch(attemptId)
         setFailure(err)
       }

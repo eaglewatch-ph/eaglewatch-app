@@ -45,6 +45,14 @@ export const BROWSER_IGNORE_ERRORS: Array<string | RegExp> = [
   // (SIGNED_OUT_BODY, lib/auth/signed-out.ts). Expected control flow: surfaces show the signed-out note. The pattern is that
   // constant's text, pinned to it by ignore-errors.test.ts (this file stays dependency-free).
   /^(Error: )?You are signed out\. Sign in again, then try again\.$/,
+
+  // --- Account-gate server-action rejections (#716) ---
+  // The same mechanism for a blocked account (lib/auth/account-gate.ts): expected, and repeated on every backoff retry of
+  // a queued report. Pinned to those constants by ignore-errors.test.ts.
+  /^(Error: )?Your accessibility report is due\. File it first, then try again\.$/,
+  /^(Error: )?This login is not active\. Ask the office to turn it on, then try again\.$/,
+  /^(Error: )?Finish your required training first, then try again\.$/,
+  /^(Error: )?Could not check your account just now\. Try again in a moment\.$/,
 ]
 
 /**

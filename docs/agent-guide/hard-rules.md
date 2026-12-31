@@ -474,6 +474,7 @@ Additional traps:
   show `actionFailureText(e, <fixed text>)` so that rejection reads as the signed-out note, and re-read the page only when `!isSignedOutRejection(e)`
   (a session-less refresh redirects to /login and loses the form). **Enforced by `npm run lint:signed-out-catch`**; opt out in place with
   `// signed-out-ok: <reason>`.
+  A blocked account's call rejects the same way (403 / 503 with a fixed body, `lib/auth/account-gate.ts`): `actionFailureText` shows that text and the offline queue keeps the report queued.
   The lint also flags a string-literal const, or an inline sentence literal (a string with a space; `setStage('failed')` stays free), handed to a `setX(…)` in a catch (A3: put it in
   `actionFailureText(e, TEXT)`; a catch that wraps only client-side work, such as an image compress, a file parse or a canvas, takes `// signed-out-ok: <reason>`) and a re-read AFTER the
   try that runs on a flag the catch set (B2: record `isSignedOutRejection(e)` in the catch and skip the re-read). It does not see a flag held in a ref / counter / result object, a text passed to

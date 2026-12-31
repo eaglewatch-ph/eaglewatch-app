@@ -36,9 +36,10 @@ export function describeSchedule(expr: string): string {
   const h = Number(hr)
   const timeOk = Number.isInteger(m) && Number.isInteger(h) && m >= 0 && m < 60 && h >= 0 && h < 24
 
-  // daily at a fixed time: "M H * * *"
-  if (timeOk && dom === '*' && mon === '*' && dow === '*') {
-    return `Daily ${toPhtHhmm(h, m)} PHT`
+  // daily at one or more fixed times: "M H[,H...] * * *", listed in PHT order
+  const hours = hr.split(',').map(Number)
+  if (/^\d+(,\d+)*$/.test(hr) && hours.every((x) => x < 24) && Number.isInteger(m) && m >= 0 && m < 60 && dom === '*' && mon === '*' && dow === '*') {
+    return `Daily ${hours.map((x) => toPhtHhmm(x, m)).sort().join(', ')} PHT`
   }
   // weekly on one or more days: "M H * * D[,D...]" (numeric DOW list)
   if (timeOk && dom === '*' && mon === '*' && /^\d+(,\d+)*$/.test(dow)) {

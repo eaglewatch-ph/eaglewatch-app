@@ -7,6 +7,7 @@
 import { describe, it, expect } from 'vitest'
 import { isIgnoredBrowserError } from './ignore-errors'
 import { SIGNED_OUT_BODY } from '@/lib/auth/signed-out'
+import { ACCESSIBILITY_DUE_BODY, ACCOUNT_UNREAD_BODY, LOGIN_NOT_ACTIVE_BODY, TRAINING_LOCK_BODY } from '@/lib/auth/account-gate'
 
 describe('isIgnoredBrowserError — filters observed noise', () => {
   it.each([
@@ -44,6 +45,18 @@ describe('isIgnoredBrowserError — signed-out rejection (#2034)', () => {
   it('does not swallow a longer message that merely contains it', () => {
     expect(isIgnoredBrowserError(`Error: ${SIGNED_OUT_BODY} Then something else broke.`)).toBe(false)
   })
+})
+
+// #716: expected answers to a blocked account's send; each would otherwise fill the inbox on every retry.
+describe('isIgnoredBrowserError — account-gate rejections (#716)', () => {
+  it.each([ACCESSIBILITY_DUE_BODY, LOGIN_NOT_ACTIVE_BODY, TRAINING_LOCK_BODY, ACCOUNT_UNREAD_BODY])(
+    'filters %j, and not a longer message that contains it',
+    (body) => {
+      expect(isIgnoredBrowserError(body)).toBe(true)
+      expect(isIgnoredBrowserError(`Error: ${body}`)).toBe(true)
+      expect(isIgnoredBrowserError(`Error: ${body} Then something else broke.`)).toBe(false)
+    },
+  )
 })
 
 describe('isIgnoredBrowserError — keeps real signal', () => {

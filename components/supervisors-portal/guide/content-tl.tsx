@@ -94,8 +94,8 @@ export const TL_SECTIONS: GuideSection[] = [
           na row para doon: buksan ang link at ikaw na mismo ang tumingin.
         </p>
         <Fig src="home-cards.png" narrow
-          alt="Lumang larawan ng mga card sa itaas ng Dashboard"
-          caption="Lumang larawan: ang binibilang ng apat na card na ito ay mga row na ngayon sa To do." />
+          alt="Ang To do list sa Dashboard"
+          caption="Ang To do list: isang row bawat bagay na kailangan ka, nauuna ang urgent (pula). I-tap ang row para ayusin." />
         <p>
           Ang <strong>Good to know</strong> ay mga card sa ibaba ng listahan.
           Laging nandoon ang <strong>My Sites</strong> (may health dot bawat
@@ -108,8 +108,8 @@ export const TL_SECTIONS: GuideSection[] = [
           (kusa itong babalik kapag may bagong notice).
         </p>
         <Fig src="home-deep-cards.png" narrow
-          alt="Lumang larawan ng mga home card"
-          caption="Lumang larawan ng mga card. Ang mga humihingi ng aksyon ay mga row na ngayon sa To do." />
+          alt="Ilan sa mga Good to know card sa Dashboard"
+          caption="Ilan sa mga Good to know card, sa ibaba ng To do list." />
       </>
     ),
   },
@@ -129,7 +129,7 @@ export const TL_SECTIONS: GuideSection[] = [
         </p>
         <Fig src="dar-landing.png" narrow
           alt="Daily Reports landing page"
-          caption="Daily Reports: ang + DAR ang report ng araw; ang + Augmentation ang side report para sa guard na ipinampalit o idinagdag." />
+          caption="Daily Reports: ang + DAR ang report ng araw; ang + Augmentation ang side report para sa guard na ipinampalit o idinagdag; ang + Beyond 12 Hours ay para sa guard na lumampas sa 12 oras o sa post na walang tao." />
         <p>
           Buksan ang <strong>+ DAR</strong> para sa site mo. Makikita sa taas
           ang araw, payroll batch at cut-off, at — kung may deadline ang site

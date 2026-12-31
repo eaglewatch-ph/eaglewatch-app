@@ -656,9 +656,22 @@ describe('b2 stage dumps are consistent', () => {
     'changed public.clients.clients: admin_insert',
     'changed public.clients.clients: admin_update',
   ]
+  const CLIENTS_EDIT_CHANGES = [
+    // 20270328110200_supervisor_write_policies.sql: the admin-tier arm also requires (SELECT can_edit_admin_section('clients'))
+    'changed public.detachment_supervisor_allowance.dsa: admin write',
+    'changed public.detachment_supervisors.detachment_supervisors: admin_delete',
+    'changed public.detachment_supervisors.detachment_supervisors: admin_insert',
+    'changed public.detachment_supervisors.detachment_supervisors: admin_update',
+  ]
   const ALLOWANCE_READ_CHANGES = [
     // 20270328100000_allowance_table_read_rules.sql: the read rule names the active account, the admin tier and the viewer's own rows
     'changed public.detachment_supervisor_allowance.dsa: authenticated read',
+  ]
+  const STAFF_READ_CHANGES = [
+    // 20270406100000_staff_table_read_rules.sql: the read rules of these tables name the admin tier (temp_out_guards: or the sa role)
+    'changed public.guard_slot_history.Authenticated users can read guard slot history',
+    'changed public.roster_drafts.roster_drafts_select',
+    'changed public.temp_out_guards.temp_out_read',
   ]
   // Policies a LATER migration ADDED on B2's tables (restrictive back-to-duty gates), each pinned to the cmd it creates below.
   // 20270115100300_gm_one_open_rbtd_per_guard.sql (#2609 PR 3a)
@@ -676,7 +689,7 @@ describe('b2 stage dumps are consistent', () => {
   const LATER_ADDED = LATER_ADDED_POLICIES.map((p) => `only in second: public.guard_movement_reports.${p.name}`)
   // 20270131100000_gmta_session_insert_lockdown.sql (#3148): the session INSERT policy is dropped
   const LATER_REMOVED = ['only in first: public.guard_movement_transition_audit.gmta_admin_supervisor_insert']
-  const LATER_CHANGES = [...ACTIVE_WRAP_CHANGES, ...LINKED_READ_CHANGES, ...EDIT_RIGHT_CHANGES, ...ALLOWANCE_READ_CHANGES, ...LATER_ADDED, ...LATER_REMOVED].sort()
+  const LATER_CHANGES = [...ACTIVE_WRAP_CHANGES, ...LINKED_READ_CHANGES, ...EDIT_RIGHT_CHANGES, ...CLIENTS_EDIT_CHANGES, ...ALLOWANCE_READ_CHANGES, ...STAFF_READ_CHANGES, ...LATER_ADDED, ...LATER_REMOVED].sort()
   it('stage-a equals the committed policy snapshot on the 35 tables (the snapshot is the after-B2 replay), apart from the listed later changes', () => {
     const snap = JSON.parse(readFileSync('docs/rls/policies.snapshot.json', 'utf8'))
     expect(snap.policies.filter((p: { table: string }) => tables.includes(p.table))).toHaveLength(stageA.policies.filter((p: { table: string }) => tables.includes(p.table)).length + LATER_ADDED.length - LATER_REMOVED.length)
@@ -730,6 +743,21 @@ describe('b2 stage dumps are consistent', () => {
       expect(s.using).toBe(addEditRight(a.using))
       expect(s.check).toBe(addEditRight(a.check))
     }
+    // and each Clients-edit change is EXACTLY the stage-a text with the Clients edit arm added after the admin-tier arm
+    const clientsArm = `${adminArm} AND ( SELECT can_edit_admin_section('clients'::text) AS can_edit_admin_section)`
+    const addClientsEdit = (e: string | null) => {
+      if (e === null) return null
+      expect(e.split(adminArm)).toHaveLength(2) // exactly one admin-tier arm in the stage-a text
+      return e.replace(adminArm, clientsArm)
+    }
+    for (const id of CLIENTS_EDIT_CHANGES) {
+      const [, table, name] = parse(id)
+      const pick = (rows: Pol[]) => rows.find((x) => x.table === table && x.name === name)!
+      const a = pick(stageA.policies), s = pick(snap.policies)
+      expect({ cmd: s.cmd, permissive: s.permissive, roles: s.roles }).toEqual({ cmd: a.cmd, permissive: a.permissive, roles: a.roles })
+      expect(s.using).toBe(addClientsEdit(a.using))
+      expect(s.check).toBe(addClientsEdit(a.check))
+    }
     // and the allowance read change is EXACTLY the text the migration writes, on the same cmd and roles
     for (const id of ALLOWANCE_READ_CHANGES) {
       const [, table, name] = parse(id)
@@ -737,6 +765,19 @@ describe('b2 stage dumps are consistent', () => {
       const a = pick(stageA.policies), s = pick(snap.policies)
       expect({ cmd: s.cmd, permissive: s.permissive, roles: s.roles }).toEqual({ cmd: a.cmd, permissive: a.permissive, roles: a.roles })
       expect(s.using).toBe(`(( SELECT is_active_user() AS is_active_user) AND (${adminArm} OR is_my_employee(employee_id)))`)
+      expect(s.check).toBe(a.check)
+    }
+    // and each staff read change is EXACTLY the text the migration writes, on the same cmd and roles
+    const tierRead = '(( SELECT is_active_user() AS is_active_user) AND ( SELECT is_admin_tier() AS is_admin_tier))'
+    const saArm = '(( SELECT p.roles\n   FROM profiles p\n  WHERE (p.id = ( SELECT auth.uid() AS uid))) && ARRAY[\'sa\'::text])'
+    for (const id of STAFF_READ_CHANGES) {
+      const [, table, name] = parse(id)
+      const pick = (rows: Pol[]) => rows.find((x) => x.table === table && x.name === name)!
+      const a = pick(stageA.policies), s = pick(snap.policies)
+      expect({ cmd: s.cmd, permissive: s.permissive, roles: s.roles }).toEqual({ cmd: a.cmd, permissive: a.permissive, roles: a.roles })
+      expect(s.using).toBe(table === 'temp_out_guards'
+        ? `(( SELECT is_active_user() AS is_active_user) AND (( SELECT is_admin_tier() AS is_admin_tier) OR ${saArm}))`
+        : tierRead)
       expect(s.check).toBe(a.check)
     }
     // not vacuous: a one-policy edit to the snapshot is seen

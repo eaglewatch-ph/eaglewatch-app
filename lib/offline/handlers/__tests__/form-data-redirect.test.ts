@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { makeFormDataRedirectHandler } from '../form-data-redirect'
 import type { QueueItem } from '../../queue'
+import { ACCESSIBILITY_DUE_BODY } from '@/lib/auth/account-gate'
 
 function item(partial: Partial<QueueItem> = {}): QueueItem {
   return {
@@ -34,6 +35,12 @@ describe('makeFormDataRedirectHandler', () => {
       const h = makeFormDataRedirectHandler(vi.fn(async () => { throw thrown }))
       expect(await h(item(), {})).toEqual({ ok: false, transient: true, error: 'Signed out — will retry after you sign in.' })
     }
+  })
+
+  // #716: a send refused because of the account used to fail for good; it stays queued with the reason.
+  it('an account-gate answer keeps the item queued with its reason', async () => {
+    const h = makeFormDataRedirectHandler(vi.fn(async () => { throw new Error(ACCESSIBILITY_DUE_BODY) }))
+    expect(await h(item(), {})).toEqual({ ok: false, transient: true, error: 'File your accessibility report first. This report is still saved on this phone.', retryAfterMs: 60_000 })
   })
 
   it('sets client_submission_id and replays the payload entries', async () => {

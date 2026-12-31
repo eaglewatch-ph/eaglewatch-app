@@ -29,6 +29,8 @@ export interface GuardOptionsLoad {
   options: GuardOption[]
   /** The picker's number read failed: every option has phone null. Picks stay correct (the server resolves the number); only the owner hint is missing. */
   pickerPhonesFailed: boolean
+  /** The guard list read failed: `options` is empty or cut short, so a guard missing from it may well exist. */
+  rosterFailed: boolean
 }
 
 export async function loadGuardOptions(supabase: SupabaseClient): Promise<GuardOptionsLoad> {
@@ -52,6 +54,7 @@ export async function loadGuardOptions(supabase: SupabaseClient): Promise<GuardO
 
   const PAGE = 1000
   const rows: Row[] = []
+  let rosterFailed = false
   let from = 0
   // Hard stop well above any plausible roster size — a finite table makes
   // the empty-page break the real terminator; this just guards against a
@@ -75,7 +78,11 @@ export async function loadGuardOptions(supabase: SupabaseClient): Promise<GuardO
       .order('id') // deterministic tiebreaker so offset paging never skips/dupes a name collision
       .range(from, from + PAGE - 1)
 
-    if (error) break
+    if (error) {
+      console.error('[guard-options-loader] guard list read failed', { code: error.code, error })
+      rosterFailed = true
+      break
+    }
     const page = (data ?? []) as unknown as Row[]
     rows.push(...page)
     if (page.length === 0) break
@@ -96,5 +103,5 @@ export async function loadGuardOptions(supabase: SupabaseClient): Promise<GuardO
     phone: phones.get(e.id) ?? null,
     detachment_name: e.detachments?.name ?? null,
   }))
-  return { options, pickerPhonesFailed }
+  return { options, pickerPhonesFailed, rosterFailed }
 }

@@ -61,7 +61,7 @@ function makeModule(over: Partial<ModuleWithDetail> = {}): ModuleWithDetail {
   }
 }
 const draft = () => makeModule()
-const published = () => makeModule({ status: 'published', refresher_interval_value: 6, refresher_interval_unit: 'months' })
+const published = (over: Partial<ModuleWithDetail> = {}) => makeModule({ status: 'published', refresher_interval_value: 6, refresher_interval_unit: 'months', ...over })
 
 const renderCard = (m = draft()) => render(<RefreshGate><ModuleCard module={m} open onToggle={() => {}} canEdit /></RefreshGate>)
 const audio = (name = 'a.mp3') => new File(['x'], name, { type: 'audio/mpeg' })
@@ -527,7 +527,7 @@ describe('confirm boxes', () => {
 
   // Catches a tick left over from a cancelled box voiding every guard's signature on the next reopen.
   it('Cancel unticks "Content changed"; a ticked box is sent as a content update', async () => {
-    h.forceRetakeModule.mockResolvedValue({ ok: true, data: { count: 1, failures: 0 } })
+    h.forceRetakeModule.mockResolvedValue({ ok: true, data: { count: 1 } })
     renderCard(published()); openReopen()
     fireEvent.click(within(await dialog()).getByRole('checkbox'))
     fireEvent.click(await dialogBtn('Cancel'))
@@ -536,7 +536,7 @@ describe('confirm boxes', () => {
     expect(within(await dialog()).getByRole('checkbox')).not.toBeChecked()
     fireEvent.click(within(await dialog()).getByRole('checkbox'))
     await runReopen()
-    await waitFor(() => expect(h.forceRetakeModule).toHaveBeenCalledWith('m1', { contentUpdate: true }))
+    await waitFor(() => expect(h.forceRetakeModule).toHaveBeenCalledWith('m1', { contentUpdate: true, operationId: expect.any(String) }))
   })
 
   // Catches the box that closed itself on a failure coming back still ticked (a lost response may already have bumped the version once).
@@ -671,9 +671,9 @@ describe('ForceRetakeControl.run (action keeps its revalidate)', () => {
   const boxClosed = () => waitFor(() => expect(reopenTrigger()).toBeEnabled())
 
   it('ok → summary shown, refresh ×0', async () => {
-    h.forceRetakeModule.mockResolvedValue({ ok: true, data: { count: 2, failures: 0 } })
+    h.forceRetakeModule.mockResolvedValue({ ok: true, data: { count: 2, replayed: false } })
     renderCard(published()); openReopen(); await runReopen()
-    await waitFor(() => expect(h.forceRetakeModule).toHaveBeenCalledWith('m1', { contentUpdate: false }))
+    await waitFor(() => expect(h.forceRetakeModule).toHaveBeenCalledWith('m1', { contentUpdate: false, operationId: expect.any(String) }))
     await msg('Reopened for 2 guards.')
     await boxClosed()
     expect(h.refresh).not.toHaveBeenCalled()
@@ -682,7 +682,7 @@ describe('ForceRetakeControl.run (action keeps its revalidate)', () => {
   it('returned failure → error shown, refresh ×0', async () => {
     h.forceRetakeModule.mockResolvedValue({ ok: false, error: 'No rights' })
     renderCard(published()); openReopen(); await runReopen()
-    await waitFor(() => expect(h.forceRetakeModule).toHaveBeenCalledWith('m1', { contentUpdate: false }))
+    await waitFor(() => expect(h.forceRetakeModule).toHaveBeenCalledWith('m1', { contentUpdate: false, operationId: expect.any(String) }))
     await msg('No rights'); await boxClosed()
     expect(h.refresh).not.toHaveBeenCalled()
   })
@@ -690,24 +690,73 @@ describe('ForceRetakeControl.run (action keeps its revalidate)', () => {
   it('rejects → message, breadcrumb, refresh ×1', async () => {
     h.forceRetakeModule.mockRejectedValue(new Error(RAW))
     renderCard(published()); openReopen(); await runReopen()
-    await waitFor(() => expect(h.forceRetakeModule).toHaveBeenCalledWith('m1', { contentUpdate: false }))
-    await msg('Reopen failed — check your connection and try again. Some guards may already be reopened.')
+    await waitFor(() => expect(h.forceRetakeModule).toHaveBeenCalledWith('m1', { contentUpdate: false, operationId: expect.any(String) }))
+    await msg('No answer came back, so the module may or may not have been reopened. Please check before trying again.')
     await boxClosed()
     rawAbsent(); crumb('force-retake')
     expect(h.refresh).toHaveBeenCalledTimes(1)
   })
-})
 
-describe('ForceRetakeControl.run — total failure (count 0, failures > 0)', () => {
-  it('shows the red summary, keeps the panel open, refresh ×0', async () => {
-    h.forceRetakeModule.mockResolvedValue({ ok: true, data: { count: 0, failures: 3 } })
-    renderCard(published()); openReopen(); await runReopen()
-    await waitFor(() => expect(h.forceRetakeModule).toHaveBeenCalledWith('m1', { contentUpdate: false }))
-    const summary = await screen.findByText('Reopened for 0 guards · 3 failed.')
-    expect(summary.className).toContain('text-danger-fg')          // red (error), not the green/amber summary
-    expect(await dialogBtn('Reopen module')).toBeEnabled()
-    expect(await dialog()).toContainElement(summary)               // box still open
-    expect(h.refresh).not.toHaveBeenCalled()
+  // Unresolved operation ids outlive the component (a module-scope map), so each test below takes its own module id:
+  // an id left over from another test could stand in for one this test never stored.
+  const sentIds = () => h.forceRetakeModule.mock.calls.map((c) => c[1].operationId as string)
+  const reopen = async (tick = false) => {
+    openReopen()
+    if (tick) fireEvent.click(within(await dialog()).getByRole('checkbox'))
+    await runReopen()
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    await boxClosed()
+  }
+
+  // Catches a retry of a reopen that did commit (its answer lost) going out under a new id and running twice, or a later
+  // reopen reusing a finished one's id and doing nothing.
+  it('keeps the operation id until an ok answer; each tick keeps its own', async () => {
+    const refused = { ok: false, error: 'No rights' }
+    h.forceRetakeModule.mockReset()
+      .mockRejectedValueOnce(new Error(RAW)).mockResolvedValueOnce(refused)
+      .mockResolvedValueOnce({ ok: true, data: { count: 2, replayed: false } })
+      .mockResolvedValue(refused)
+    renderCard(published({ id: 'm-ids' }))
+    for (const tick of [false, false, false, false, true, false]) await reopen(tick)
+    const [lost, retry, confirmed, next, changed, back] = sentIds()
+    expect([retry, confirmed]).toEqual([lost, lost])
+    expect(next).not.toBe(lost)
+    expect(changed).not.toBe(next)
+    // the unticked reopen is still unanswered: trying another tick in between must not drop its id
+    expect(back).toBe(next)
+  })
+
+  // Catches the id being lost with the control when the card is collapsed, so a retry runs the reopen a second time.
+  it('a retry after the card was collapsed and expanded again sends the same id', async () => {
+    h.forceRetakeModule.mockRejectedValue(new Error(RAW))
+    const card = (open: boolean) => <RefreshGate><ModuleCard module={published({ id: 'm-remount' })} open={open} onToggle={() => {}} canEdit /></RefreshGate>
+    const view = render(card(true))
+    await reopen()
+    view.rerender(card(false))
+    expect(screen.queryByRole('button', { name: REOPEN })).toBeNull()
+    view.rerender(card(true))
+    await reopen()
+    const [lost, retry] = sentIds()
+    expect(retry).toBe(lost)
+  })
+
+  // Catches "Reopened for N guards" shown when the database only recognised an earlier operation and reopened nobody, or
+  // that finished id being sent again on the next confirm.
+  it('a replayed answer says the earlier reopen had gone through, and the next confirm is a new operation', async () => {
+    h.forceRetakeModule
+      .mockRejectedValueOnce(new Error(RAW))
+      .mockResolvedValueOnce({ ok: true, data: { count: 2, replayed: true } })
+      .mockResolvedValueOnce({ ok: true, data: { count: 1, replayed: false } })
+    renderCard(published({ id: 'm-replay' }))
+    await reopen()
+    await reopen()
+    await msg('Your earlier reopen had already gone through (for 2 guards). Nothing was changed now. To reopen the module once more, confirm again.')
+    expect(screen.queryByText(/Reopened for/)).toBeNull()
+    await reopen()
+    await msg('Reopened for 1 guard.')
+    const [lost, retry, fresh] = sentIds()
+    expect(retry).toBe(lost)
+    expect(fresh).not.toBe(lost)
   })
 })
 
@@ -996,7 +1045,7 @@ describe('recovery refresh with the server unreachable', () => {
     ping.setReachable(false)
     h.forceRetakeModule.mockRejectedValueOnce(new Error(RAW))
     renderCard(published()); openReopen(); await runReopen()
-    const text = 'Reopen failed — check your connection and try again. Some guards may already be reopened.'
+    const text = 'No answer came back, so the module may or may not have been reopened. Please check before trying again.'
     await msg(text)
     await waitFor(() => expect(reopenTrigger()).toBeEnabled())
     await connectionToast(OFFLINE_TOAST_TEXT)

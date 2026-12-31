@@ -26,6 +26,9 @@ const markedFor = (snapshot: number) => (marked.snapshot === snapshot ? marked :
 /** The provider on screen now. A link can answer after its own provider is gone AND the page was reopened: that page is told, or it would never know. */
 let onScreen: Pick<LinkedRows, 'markLinked' | 'markOwed' | 'refresh'> | null = null
 
+/** A link answered with no page on screen (the reopened one still loading): the next to open re-reads, whatever its snapshot. Only a click sets it. */
+let missed = false
+
 /** null outside Manage Users (the employee profile's link button): the caller refreshes on its own. */
 export const useLinkedRows = () => useContext(Context)
 
@@ -39,12 +42,14 @@ export function LinkedRowsProvider({ snapshot, children }: { snapshot: number; c
   const mounted = useRef(false)
   const markLinked = useCallback((id: string) => {
     if (!mounted.current && onScreen) { onScreen.markLinked(id); void onScreen.refresh(); return }
+    if (!mounted.current) missed = true
     const current = markedFor(latest.current)
     marked = { ...current, ids: [...current.ids, id] }
     setState((s) => (s.ids.includes(id) ? s : { ...s, ids: [...s.ids, id] }))
   }, [])
   const markOwed = useCallback(() => {
     if (!mounted.current && onScreen) { onScreen.markOwed(); void onScreen.refresh(); return }
+    if (!mounted.current) missed = true
     marked = { ...markedFor(latest.current), owed: true }
   }, [])
   useEffect(() => {
@@ -53,9 +58,9 @@ export function LinkedRowsProvider({ snapshot, children }: { snapshot: number; c
     onScreen = self
     return () => { mounted.current = false; if (onScreen === self) onScreen = null }
   }, [markLinked, markOwed, safeRefresh])
-  // Restored from before: the server has not been re-read since those links (or that unanswered one), so do it now.
+  // Restored from before, or a link missed: the server has not been re-read since those links (or that unanswered one), so do it now.
   const restored = useRef(state.ids.length > 0 || markedFor(snapshot).owed)
-  useEffect(() => { if (restored.current) void safeRefresh() }, [safeRefresh])
+  useEffect(() => { if (restored.current || missed) { missed = false; void safeRefresh() } }, [safeRefresh])
   const hidden = useMemo(() => new Set(state.ids), [state.ids])
   // Gone and reopened: join the re-read the page on screen already started. Asking from here would hand a second one to the dashboard's settler.
   const value = useMemo<LinkedRows>(() => ({ hidden, markLinked, markOwed, refresh: () => (!mounted.current && onScreen ? onScreen.refresh() : safeRefresh()) }), [hidden, markLinked, markOwed, safeRefresh])

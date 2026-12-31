@@ -17,6 +17,8 @@ export async function capture(h) {
     const card = page.getByRole('button', { name: /Harborview Exchange/ }).first()
     await card.evaluate((e) => e.click())
     await page.getByText('Justify All').waitFor()
+    // A full-page picture draws the fixed bars where the first screen ends, across the middle of the card.
+    await page.addStyleTag({ content: 'nav[aria-label="Portal navigation"], header { display: none !important; }' })
     await blur(page)
     await shot(page, OUT.portal, 'audits-card', { fullPage: true, clip: { x: 0, y: await pageY(card, 8), width: 390, height: 844 } })
 

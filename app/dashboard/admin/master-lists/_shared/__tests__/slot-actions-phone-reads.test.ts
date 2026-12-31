@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // Guard phones are closed to column SELECT (migration F2). saveSlot's phone is tri-state (employee override first, else
 // keep when undefined), a keep-save reads the phone back through branch_guard_slot_phones before undo can be recorded,
-// and getSlotHistory selects non-phone columns and merges guard_slot_history_phones by id.
+// and getSlotHistory selects non-phone columns (service role, behind the slot gate) and merges guard_slot_history_phones
+// by id on the session client.
 
 const m = vi.hoisted(() => ({
   revalidatePath: vi.fn(),
@@ -14,16 +15,40 @@ const m = vi.hoisted(() => ({
   historyPhoneError: null as unknown,
   historyRows: [] as Array<Record<string, unknown>>,
   historySelect: vi.fn(),
+  historyEq: vi.fn(),
+  historyError: null as unknown,
+  historyStatus: undefined as number | undefined,
+  adminCreated: vi.fn(),
+  access: { isAdmin: true, userId: 'u1' },
+  sectionView: vi.fn(async () => undefined),
   contact: '0917' as string | null,
 }))
 
 vi.mock('next/cache', () => ({ revalidatePath: m.revalidatePath }))
-vi.mock('@/lib/auth', () => ({ requireSaOrAdmin: async () => ({ isAdmin: true, userId: 'u1' }) }))
+vi.mock('@/lib/auth', () => ({ requireSaOrAdmin: async () => m.access }))
 vi.mock('@/lib/admin-rbac/require', () => ({
   requireSectionEdit: async () => ({ ok: true }),
-  assertSectionView: async () => undefined,
+  assertSectionView: m.sectionView,
 }))
-vi.mock('@/lib/dtr-scope', () => ({ getManpowerEditableDetachmentIds: async () => null }))
+vi.mock('@/lib/dtr-scope', () => ({ getManpowerEditableDetachmentIds: async () => ['det-other'] }))
+// The service-role client serves the history table and nothing else: no phone RPC on it.
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => {
+    m.adminCreated()
+    return {
+      from: (table: string) => {
+        if (table !== 'guard_slot_history') throw new Error(`${table} read on the service-role client`)
+        const chain = {
+          select: (cols: string) => { m.historySelect(cols); return chain },
+          eq: (col: string, v: unknown) => { m.historyEq(col, v); return chain },
+          order: () => chain,
+          limit: async () => ({ data: m.historyError || m.historyStatus === 0 ? null : m.historyRows, error: m.historyError, status: m.historyStatus }),
+        }
+        return chain
+      },
+    }
+  },
+}))
 vi.mock('@/lib/employees/pii-lookup', () => ({ loadOneEmployeePii: async () => ({ contact_number: m.contact }) }))
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
@@ -41,13 +66,7 @@ vi.mock('@/lib/supabase/server', () => ({
     },
     from: (table: string) => {
       if (table === 'employees') return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { full_name: 'Juan Cruz' }, error: null }) }) }) }
-      const chain = {
-        select: (cols: string) => { m.historySelect(cols); return chain },
-        eq: () => chain,
-        order: () => chain,
-        limit: async () => ({ data: m.historyRows, error: null }),
-      }
-      return chain
+      throw new Error(`${table} read on the session client`)
     },
   }),
 }))
@@ -65,6 +84,9 @@ beforeEach(() => {
   m.historyPhoneRows = []
   m.historyPhoneError = null
   m.historyRows = []
+  m.historyError = null
+  m.historyStatus = undefined
+  m.access = { isAdmin: true, userId: 'u1' }
   m.contact = '0917'
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
@@ -162,5 +184,35 @@ describe('getSlotHistory', () => {
   it('an empty history makes no phone call', async () => {
     await expect(getSlotHistory('det-1')).resolves.toEqual([])
     expect(m.rpcCalls).toEqual([])
+  })
+
+  // Catches: the list going back to the session client, or a service-role read that is not limited to the asked store.
+  it('reads the history with the service role for that detachment only', async () => {
+    m.historyRows = lines
+    await expect(getSlotHistory('det-1')).resolves.toHaveLength(2)
+    expect(m.adminCreated).toHaveBeenCalledTimes(1)
+    expect(m.historyEq.mock.calls).toEqual([['detachment_id', 'det-1']])
+  })
+
+  // Catches: a failed read showing as "no history".
+  it('a failed history read rejects with the fixed message', async () => {
+    m.historyError = { code: 'XX000', message: 'db text' }
+    await expect(getSlotHistory('det-1')).rejects.toThrow('Could not load the history — try again.')
+    // a request that never reached the server resolves with no error and status 0
+    m.historyError = null
+    m.historyStatus = 0
+    await expect(getSlotHistory('det-1')).rejects.toThrow('Could not load the history — try again.')
+  })
+
+  // Catches: the service-role read running for a caller either gate turns away.
+  it('a refused gate reads nothing', async () => {
+    m.historyRows = lines
+    m.access = { isAdmin: false, userId: 'u1' }
+    await expect(getSlotHistory('det-1')).rejects.toThrow(/not in your scope/)
+    m.access = { isAdmin: true, userId: 'u1' }
+    m.sectionView.mockRejectedValueOnce(new Error('Forbidden: section'))
+    await expect(getSlotHistory('det-1')).rejects.toThrow('Forbidden: section')
+    expect(m.adminCreated).not.toHaveBeenCalled()
+    expect(m.historySelect).not.toHaveBeenCalled()
   })
 })

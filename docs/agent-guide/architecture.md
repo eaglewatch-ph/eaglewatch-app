@@ -36,6 +36,9 @@ sound-off"). → skills `eaglewatch-dtr-dmc`, `eaglewatch-dar`.
   never in a closed pay period (an unchanged DAR re-save keeps its hours there) and never a hand-edited one. `is_extension` is judged from the clock. The DMC
   conflict check and its resolution snapshot compare the time on duty (`darCellFacts`, `resolve_dtr_conflict`).
 
+**Typed hours keep the confirmation.** A staff edit of a sound-off (`edit_guard_soundoff_locked`) un-confirms the anchored cell, except one whose hours
+staff typed (`manually_edited_at` set and `hours_rendered` or `hours_worked` not null): those hours do not change with the edit, so it stays confirmed.
+
 <a id="a3"></a>
 
 ### 3. Required headcount = IDOF, not `detachments.ds_count`

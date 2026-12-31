@@ -4,7 +4,7 @@
 // dmc-cell-card.png a cell's detail card (Start tab: photo, submitter, GPS, verified, buttons) over the pivot.
 // Harborview only (?det=): with no ?det= the supervisor's three sites stack in one grid.
 
-import { DETACHMENTS, DMC_DAYS, GUARDS, GUIDE_SUPERVISOR, addDays, cutoffOf, todayPHT } from '../guide-world.mjs'
+import { DETACHMENTS, DMC_DAYS, GUIDE_SUPERVISOR, addDays, cutoffOf, todayPHT } from '../guide-world.mjs'
 
 export async function capture(h) {
   const { browser, newPage, go, settle, shot, scrollUnderHeader, blur, PHONE, OUT } = h
@@ -35,8 +35,9 @@ export async function capture(h) {
     await shot(page, OUT.portal, 'dmc-night')
     await scrollUnderHeader(page, legend, 70)
 
-    const alcaraz = GUARDS.find((g) => g.last === 'Alcaraz')
-    await page.locator('tr', { hasText: alcaraz.fullName }).locator('td').nth(1 + k + 1).click()
+    // The middle column's 14-hour cell (world/dmc.mjs, kind 'ext14'). Its guard changes with the weekday: the seed skips one who is off.
+    const middle = 1 + k + (DMC_DAYS.first - DMC_DAYS.middle)
+    await page.locator(`tbody tr td:nth-child(${middle + 1})`).filter({ hasText: /^\s*14(?!\d)/ }).first().click()
     await page.getByText('Submitted by').first().waitFor()
     await settle(page, 600)
     await blur(page)

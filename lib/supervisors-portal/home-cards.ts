@@ -65,11 +65,13 @@ const DAR_STATUS_LABEL: Record<DarStatus, string> = {
  */
 export async function getTodoRows(
   scopeIds: string[],
-  { access = null, addressActor = null, headerScope = {} }: {
+  { access = null, addressActor = null, headerScope = {}, only }: {
     /** The signed-in viewer's portal access: what the audit and address rows resolve the header pick against. */
     access?: (RosterScopeAccess & { employeeId: string | null }) | null
     addressActor?: AddressCardActor | null
     headerScope?: Record<string, string | undefined>
+    /** Run only these checks: the others read nothing and give no row. */
+    only?: TodoKey[]
   } = {},
 ): Promise<TodoRow[]> {
   // `scopeIds` is a single supervisor's detachment set (≤ ~tens). Admins who haven't picked a supervisor/detachment are
@@ -82,6 +84,7 @@ export async function getTodoRows(
     portalScopeHref(`${BASE}/${path}`, headerScope, { ...(scopeIds.length === 1 ? { det: scopeIds[0] } : {}), ...extra })
 
   const check = async (key: TodoKey, thing: string, href: string, run: () => Promise<Finding>): Promise<TodoRow | null> => {
+    if (only && !only.includes(key)) return null
     try {
       const found = await run()
       return found && { key, href, details: [], more: 0, ...found }

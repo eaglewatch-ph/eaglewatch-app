@@ -4,7 +4,8 @@
 // admin controls). Guards see their own; SAs keep their own editable pages. An admin-tier viewer may open it with
 // ?as=<guard employee id> to see exactly what that guard sees (same pattern as the guard home): the param is honoured
 // for admin viewers only, a real guard always gets their own data, and the preview only chooses whose data to READ.
-// Reads run on the session client.
+// Reads run on the session client, except the temp-out lines, which the loader reads with the service role, limited to
+// the stores in the subject guard's area.
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { findEmployeeIdForUserOrThrow, getAuthUser } from '@/lib/auth'

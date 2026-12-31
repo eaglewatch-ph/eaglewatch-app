@@ -19,10 +19,9 @@
 // never presses Save draft or Submit — the fixture site ends the run with zero
 // posts and zero proposals, exactly as it started.
 
-import { chromium } from 'playwright'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { storageStateFor } from './lib-guide-auth.mjs'
+import { PHONE, launch, newPage } from './lib-guide-capture.mjs'
 
 const DET = 'c01de700-0000-4000-8000-00000000c001'
 const BASE = process.env.GUIDES_BASE_URL ?? 'http://localhost:4000'
@@ -32,14 +31,9 @@ const OUT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 
 const email = process.env.E2E_TEST_SUPERVISOR_EMAIL
 if (!email) throw new Error('[guides] E2E_TEST_SUPERVISOR_EMAIL unset — source e2e/fixtures/test-env.sh')
 
-const state = await storageStateFor(email)
-const browser = await chromium.launch()
-const ctx = await browser.newContext({
-  storageState: state,
-  viewport: { width: 390, height: 844 },
-  deviceScaleFactor: 2,
-})
-const page = await ctx.newPage()
+// The shared page hides the `next dev` badge, which otherwise covers the Dashboard tab.
+const browser = await launch()
+const page = await newPage(browser, email, PHONE)
 
 async function shot(name) {
   await page.screenshot({ path: path.join(OUT, `${name}.png`) })

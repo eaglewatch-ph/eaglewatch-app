@@ -31,6 +31,7 @@ vi.mock('@/lib/offline/use-queue-pending', () => ({
 
 import SignOutMenuItem from '../SignOutMenuItem'
 import { SIGNED_OUT_BODY } from '@/lib/auth/signed-out'
+import { ACCESSIBILITY_DUE_BODY, LOGIN_NOT_ACTIVE_BODY } from '@/lib/auth/account-gate'
 import { expectAt4Cleared, seedAt4 } from '@/lib/offline/__tests__/helpers/sign-out-at4'
 import { isSignedOutLatched, resetSignedOutLatchForTests, subscribeNotices } from '@/lib/offline/notices'
 
@@ -251,5 +252,43 @@ describe('SignOutMenuItem', () => {
     await waitFor(() => expect(assign).toHaveBeenCalledExactlyOnceWith('/login'))
     expect(btn('Sign out')).toBeTruthy() // still rendered: nothing was rethrown at render
     expect(isSignedOutLatched({ kind: 'user', id: 'u1' })).toBe(true)
+  })
+
+  // Catches (#716): a blocked person who cannot sign out, because the middleware refuses signOutAction like any action.
+  it('refused by an account gate -> signs out through /auth/signout and goes to /login with next', async () => {
+    const assign = vi.fn()
+    vi.stubGlobal('location', { assign })
+    const post = vi.fn(async () => new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', post)
+    s.signOutAction.mockRejectedValue(new Error(ACCESSIBILITY_DUE_BODY))
+    render(<SignOutMenuItem userId="u1" next="/dashboard/settings" />)
+    fireEvent.click(btn('Sign out'))
+    await waitFor(() => expect(assign).toHaveBeenCalledExactlyOnceWith('/login?next=%2Fdashboard%2Fsettings'))
+    expect(post).toHaveBeenCalledExactlyOnceWith('/auth/signout', { method: 'POST' })
+    expect(isSignedOutLatched({ kind: 'user', id: 'u1' })).toBe(true)
+  })
+
+  // Catches: a failed fallback read as signed out, or leaving the latch set with no failure on screen.
+  it.each([
+    ['answers 500', async () => new Response(null, { status: 500 })],
+    ['cannot be reached', async () => { throw new TypeError('Failed to fetch') }],
+  ])('refused by an account gate and /auth/signout %s -> latch released, failure shown', async (_label, post) => {
+    const assign = vi.fn()
+    vi.stubGlobal('location', { assign })
+    vi.stubGlobal('fetch', vi.fn(post))
+    s.signOutAction.mockRejectedValue(new Error(LOGIN_NOT_ACTIVE_BODY))
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const React = await import('react')
+    class Boundary extends React.Component<{ children: React.ReactNode }, { failed: boolean }> {
+      state = { failed: false }
+      static getDerivedStateFromError() { return { failed: true } }
+      render() { return this.state.failed ? <p>failed</p> : this.props.children }
+    }
+    render(<Boundary><SignOutMenuItem userId="u1" /></Boundary>)
+    fireEvent.click(btn('Sign out'))
+    await screen.findByText('failed')
+    expect(assign).not.toHaveBeenCalled()
+    expect(isSignedOutLatched({ kind: 'user', id: 'u1' })).toBe(false)
+    err.mockRestore()
   })
 })

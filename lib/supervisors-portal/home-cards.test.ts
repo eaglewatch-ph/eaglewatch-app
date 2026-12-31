@@ -193,6 +193,14 @@ describe('"Audits to justify" row, with a site covered for someone else', () => 
       text: '1 audit needs your justification', href: '/dashboard/supervisors-portal/manhour-audits',
     })
   })
+
+  // Failure caught: the audits-only Dashboard running other checks, several of which read with the service role.
+  it('asked for audits only, with no site of its own, counts the covered site and reads nothing else', async () => {
+    coveredB()
+    const rows = await getTodoRows([], { access: supervisorOf(), addressActor: actor, only: ['audits'] })
+    expect(rows.map((r) => [r.key, r.text])).toEqual([['audits', '1 audit needs your justification']])
+    for (const reader of [m.listDar, m.board, m.blocks, m.loadList]) expect(reader).not.toHaveBeenCalled()
+  })
 })
 
 describe('"Addresses to confirm" row', () => {

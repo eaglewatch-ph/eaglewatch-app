@@ -19,8 +19,11 @@ vi.mock('next/navigation', () => ({
 }))
 
 const { signOutAction } = await import('@/app/(auth)/signout-action')
+const { POST } = await import('@/app/auth/signout/route')
+const { logAuditEvent } = await import('@/lib/audit-log')
 
 beforeEach(() => {
+  vi.mocked(logAuditEvent).mockClear()
   mockSignOut.mockReset().mockResolvedValue({ error: null })
   mockCreateClient.mockReset().mockResolvedValue({ auth: { signOut: mockSignOut } })
 })
@@ -55,5 +58,44 @@ describe('signOutAction return path', () => {
 
   it('goes to bare /login when the form carries no next', async () => {
     expect(await landing(form())).toBe('NEXT_REDIRECT:/login')
+  })
+
+  it('still goes to /login when the auth service answers an error', async () => {
+    mockSignOut.mockResolvedValue({ error: new Error('auth down') })
+    expect(await landing()).toBe('NEXT_REDIRECT:/login')
+  })
+})
+
+// #716: the way out for a person the account gates block, whose signOutAction the middleware refuses.
+describe('POST /auth/signout', () => {
+  const post = (headers: Record<string, string>) =>
+    POST(new Request('http://app.test/auth/signout', { method: 'POST', headers: { host: 'app.test', ...headers } }))
+  const sameOrigin = { origin: 'http://app.test' }
+
+  // Catches: another site signing a person out, or a refused call still leaving an audit row.
+  it.each([['another origin', { origin: 'https://evil.example' }], ['no origin', {}], ['a malformed origin', { origin: 'null' }]])('refuses %s', async (_label, headers) => {
+    expect((await post(headers as Record<string, string>)).status).toBe(403)
+    expect(mockSignOut).not.toHaveBeenCalled()
+    expect(logAuditEvent).not.toHaveBeenCalled()
+  })
+
+  // Catches: the audit row written after the session is gone (it would read 'anonymous').
+  it('writes the audit row, then clears the session, and answers 204 uncached', async () => {
+    const res = await post(sameOrigin)
+    expect(res.status).toBe(204)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    expect(mockCreateClient).toHaveBeenCalledWith({ allowSessionClear: true })
+    expect(vi.mocked(logAuditEvent).mock.invocationCallOrder[0]).toBeLessThan(mockSignOut.mock.invocationCallOrder[0])
+  })
+
+  // Catches: a 204 for a session that is still there, so the person thinks they signed out of a shared phone.
+  it.each([
+    ['returns an error', () => mockSignOut.mockResolvedValue({ error: new Error('auth down') })],
+    ['throws', () => mockSignOut.mockRejectedValue(new Error('network'))],
+  ])('answers 500 when signOut %s', async (_label, arrange) => {
+    arrange()
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect((await post(sameOrigin)).status).toBe(500)
+    err.mockRestore()
   })
 })

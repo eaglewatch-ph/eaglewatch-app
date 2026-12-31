@@ -543,6 +543,29 @@ describe('Link one by one', () => {
     expect(refresh).toHaveBeenCalledTimes(1)
   })
 
+  // Failure caught: the link answers while the reopened page is still loading (nothing on screen to tell), its rows were read before the link
+  // committed, and the person just linked stays on the waiting list (#711).
+  it.each([
+    ['a lost response', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['a success', () => Promise.resolve(linked)],
+  ])('re-reads the next page to open, once, when no page was on screen for %s', async (_name, settle) => {
+    let answer: (v: unknown) => void = () => {}
+    actions.linkEmployeeByGuardCode.mockImplementation(() => new Promise((resolve) => { answer = resolve }))
+    const view = start()
+    await ready()
+    fireEvent.click(button('Link and next'))
+    view.unmount()
+    await act(async () => { answer(settle()) })
+    await settleProbes()
+    expect(refresh).not.toHaveBeenCalled()
+    const next = render(<LinkedRowsProvider snapshot={++snapshot}><LinkQueue items={[]} /></LinkedRowsProvider>)
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+    next.unmount()
+    render(<LinkedRowsProvider snapshot={++snapshot}><LinkQueue items={[]} /></LinkedRowsProvider>)
+    await settleProbes()
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
   // Failure caught: that late answer re-reads the heavy page twice in the app, where the dashboard's settler also picks up what the gone page asks for.
   it.each([
     ['a single link', async () => {

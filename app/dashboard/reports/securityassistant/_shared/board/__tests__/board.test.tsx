@@ -86,10 +86,12 @@ describe('last night', () => {
   it('keeps a finished last night\'s End on the page', () => {
     const lastNight = shift('completed', { over: true, reported: 1, duties: [duty({
       startId: 'n1', endId: 'n2', workDate: '2026-12-29', start: filing('2026-12-29T18:45:00+08:00'), end: filing('2026-12-30T06:05:00+08:00'),
-    })] })
+    })], findings: [{ kind: 'day_guard_posts', posts: 1 }] })
     render(<SoundoffBoard {...props({ saSections: sections(store('a', { lastNight })) })} />)
     expect(screen.getByRole('columnheader', { name: /Last night/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /End 6:05 AM/ })).toBeInTheDocument()
+    // ... and why a two-post night with one guard's duty is not short.
+    expect(screen.getByText('1 post covered by the day guard')).toBeInTheDocument()
   })
 })
 

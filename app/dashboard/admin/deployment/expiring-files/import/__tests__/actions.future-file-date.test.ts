@@ -26,8 +26,9 @@ import { parseDoc201Import } from '../actions'
 // future" bound the manual as-of edit does to the date parsed from the filename.
 const NOW = new Date('2026-11-11T04:00:00.000Z')
 
-function world(trackerError?: unknown) {
+function world(trackerError?: unknown, tables: Record<string, { data?: unknown; error?: unknown }> = {}) {
   const fake = makeFakeAdmin((table, calls: Call[]) => {
+    if (tables[table]) return tables[table]
     if (table === 'document_types' && hasCall(calls, 'in')) {
       return { data: DOC201_DOC_KEYS.map((key) => ({ id: `t-${key}`, key, reminder_days: null })) }
     }
@@ -146,5 +147,40 @@ describe('parseDoc201Import — where the file is from', () => {
       expect(await uploadFrom(sent)).toEqual({ error: 'Choose where this file is from: HR\'s old system or HR\'s tracker sheet. Nothing has been saved.' })
       expect(chains.some((c) => c.table === 'doc201_import_batches' && hasCall(c.calls, 'insert'))).toBe(false)
     }
+  })
+})
+
+describe('parseDoc201Import — approved renewals', () => {
+  const GUARD = { id: 'e1', guard_code: 'SYN-001', full_name: 'Prueba, Synthetic', status: 'active', license_expiry_date: null }
+  const expiries = { ...Object.fromEntries(DOC201_DOC_KEYS.map((key) => [key, null])), nbi_clearance: '2026-12-01' }
+  const row = { rowIndex: 1, guardCode: 'SYN-001', name: 'Prueba, Synthetic', fileStatus: null, detachmentName: null, expiries, licenseExpiry: null }
+  // HR approved a date other than the one the guard proposed, and the record holds the approved one.
+  const approval = {
+    id: 's1', employee_id: 'e1', document_type_id: 't-nbi_clearance', status: 'approved',
+    proposed_expiry: '2027-03-01', approved_expiry: '2027-06-30', decided_at: '2026-10-01T00:00:00+00:00', updated_at: '2026-10-01T00:00:00+00:00',
+  }
+  const tables = (renewals: { data?: unknown; error?: unknown }) => ({
+    employees: { data: [GUARD] },
+    employee_document_records: { data: [{ employee_id: 'e1', document_type_id: 't-nbi_clearance', expiry_date: '2027-06-30' }] },
+    doc201_renewal_submissions: renewals,
+  })
+
+  // Failure caught: the proposed date is compared, so an older file date is written over the date HR corrected on approval.
+  it('lists an older file date as a renewal conflict, not a write, when the approval carried a corrected date', async () => {
+    mocks.parseWorkbook.mockReturnValue({ rows: [row], totalRows: 1, absentOptionalColumns: [], ignoredDateColumns: [] })
+    world(undefined, tables({ data: [approval] }))
+    expect(await upload('list_20261028.xls')).toMatchObject({
+      ok: true,
+      preview: { stats: { recordsUpdated: 0, renewalConflicts: 1 }, renewalConflicts: [{ existing: '2027-06-30', incoming: '2026-12-01' }] },
+    })
+  })
+
+  // Failure caught: the read fails, no approval is known, and the import previews (then writes) with the protection off.
+  it('a failed read of the renewals saves nothing', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    mocks.parseWorkbook.mockReturnValue({ rows: [row], totalRows: 1, absentOptionalColumns: [], ignoredDateColumns: [] })
+    const { chains } = world(undefined, tables({ error: { message: 'down' } }))
+    expect(await upload('list_20261028.xls')).toEqual({ error: expect.stringContaining('Nothing has been saved') })
+    expect(chains.some((c) => c.table === 'doc201_import_batches' && hasCall(c.calls, 'insert'))).toBe(false)
   })
 })

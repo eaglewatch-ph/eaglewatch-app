@@ -172,3 +172,132 @@ describe('writes', () => {
     expect(save.disabled).toBe(false)
   })
 })
+
+describe('a lost answer to "Add applicant"', () => {
+  // would catch: the retry sending a different choice under the same request id, which the database answers "invalid",
+  // so HR reads "did not go through" for an add that landed
+  it('sends the same choice again', async () => {
+    actions.addApplicant
+      .mockResolvedValueOnce({
+        ok: true,
+        data: { result: 'exists', canAddNew: true, matches: [{ id: 'person-2', name: 'Sample Applicant', position: 'security_guard', lastVisitDate: null }] },
+      })
+      .mockRejectedValueOnce(new Error('lost'))
+      .mockResolvedValue({ ok: true, data: { result: 'ok', applicantId: 'person-2', visitId: 'visit-9', number: 9, day: TODAY, rev: 2 } })
+    mount()
+    await click('Add applicant')
+    fireEvent.change(screen.getByRole('textbox', { name: 'First name' }), { target: { value: 'Sample' } })
+    fireEvent.change(screen.getByRole('textbox', { name: 'Last name' }), { target: { value: 'Applicant' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: '18 or older' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Read and agreed to the privacy notice' }))
+    await click('Add to the line')
+    await click('Use this person')
+    await click(/^(Add to the line|Try again)$/)
+
+    const [, first, retry] = actions.addApplicant.mock.calls.map(([input]) => input)
+    expect(first.existingId).toBe('person-2')
+    expect(retry).toEqual(first)
+  })
+})
+
+const notes = (over: object = {}) => ({
+  id: 'set-1', visitId: 'visit-1', visitDate: TODAY, mine: true, interviewerName: 'Sample Interviewer', training: null,
+  impression: 'Saved on the other device', topSubjects: [], recommendation: null, uniformComplete: null, rev: 1,
+  updatedAt: '2026-12-31T02:00:00Z', ...over,
+})
+const impression = () => screen.getByRole('textbox', { name: 'Impression' }) as HTMLTextAreaElement
+const typeImpression = (value: string) => fireEvent.change(impression(), { target: { value } })
+
+describe('editing details someone else is changing', () => {
+  const theirs = { ...file, details: { ...file.details, cell: '09000000002', rev: 2 } }
+
+  // would catch: a second Save writing this form's old cell number over the other person's new one
+  it('closes the form and shows the new record after "changed"', async () => {
+    actions.updateApplicantDetails.mockResolvedValue({ ok: true, data: { result: 'changed' } })
+    mount()
+    await click('Open number 007')
+    await click('Edit')
+    actions.loadApplicantFile.mockResolvedValue({ ok: true, data: theirs })
+    await click('Save details')
+
+    expect(screen.queryByRole('button', { name: 'Save details' })).toBeNull()
+    expect(screen.getByText(/Cell: 09000000002/)).toBeDefined()
+    expect(screen.getByText(/Someone else just changed this/)).toBeDefined()
+  })
+
+  // would catch: the same overwrite with no refusal at all, when another write re-reads the file under the open form
+  it('saves against the record the form was opened from', async () => {
+    actions.saveApplicantInterview.mockResolvedValue({ ok: true, data: { result: 'ok', rev: 1 } })
+    actions.updateApplicantDetails.mockResolvedValue({ ok: true, data: { result: 'changed' } })
+    mount()
+    await click('Open number 007')
+    await click('Edit')
+    actions.loadApplicantFile.mockResolvedValue({ ok: true, data: theirs })
+    await click('Save notes')
+    await click('Save details')
+    expect(actions.updateApplicantDetails).toHaveBeenCalledWith(expect.objectContaining({ rev: 1 }))
+  })
+})
+
+describe('interview notes being typed', () => {
+  // would catch: a second Save replacing notes HR never saw, or the typed text lost while showing them
+  it('shows the stored notes after "changed" and replaces them only when asked', async () => {
+    actions.saveApplicantInterview.mockResolvedValue({ ok: true, data: { result: 'changed' } })
+    mount()
+    await click('Open number 007')
+    typeImpression('Mine')
+    actions.loadApplicantFile.mockResolvedValue({ ok: true, data: { ...file, interviews: [notes()] } })
+    await click('Save notes')
+
+    expect(screen.getByText(/Saved on the other device/)).toBeDefined()
+    expect(impression().value).toBe('Mine')
+    // Enter in a box submits the form: that must not replace them either
+    fireEvent.submit(impression().closest('form')!)
+    await wait()
+    expect(actions.saveApplicantInterview.mock.calls.slice(1).every(([input]) => input.rev === 0)).toBe(true)
+
+    actions.saveApplicantInterview.mockResolvedValue({ ok: true, data: { result: 'ok', rev: 2 } })
+    await click('Replace saved notes with mine')
+    expect(actions.saveApplicantInterview).toHaveBeenLastCalledWith(expect.objectContaining({ rev: 1, impression: 'Mine' }))
+  })
+
+  // would catch: keystrokes made while the save was on its way thrown away, with no warning on closing
+  it('keeps what was typed while a save was on its way, as unsaved', async () => {
+    let answer: (value: unknown) => void = () => {}
+    actions.saveApplicantInterview.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+    actions.saveApplicantInterview.mockResolvedValue({ ok: true, data: { result: 'ok', rev: 2 } })
+    mount()
+    await click('Open number 007')
+    typeImpression('First part')
+    await click('Save notes')
+    typeImpression('First part and more')
+    await act(async () => answer({ ok: true, data: { result: 'ok', rev: 1 } }))
+    await wait()
+
+    expect(impression().value).toBe('First part and more')
+    await click('Close')
+    await act(async () => void (await vi.dynamicImportSettled())) // the confirm box is loaded on first use
+    expect(screen.getByText('Leave without saving your notes?')).toBeDefined()
+    await click('Cancel')
+    await click('Save notes')
+    expect(actions.saveApplicantInterview).toHaveBeenLastCalledWith(expect.objectContaining({ rev: 1, impression: 'First part and more' }))
+  })
+
+  // would catch: the applicant registering today swapping the form to the new visit, dropping the draft unasked
+  it('stays on its visit when a new one arrives', async () => {
+    const earlier = { ...file.visits[0], id: 'visit-0', date: '2026-12-29', line: 'done' }
+    actions.loadApplicantFile.mockResolvedValue({ ok: true, data: { ...file, visits: [earlier] } })
+    actions.updateApplicantDetails.mockResolvedValue({ ok: true, data: { result: 'ok', rev: 2 } })
+    actions.saveApplicantInterview.mockResolvedValue({ ok: true, data: { result: 'ok', rev: 1 } })
+    mount()
+    await click('Open number 007')
+    typeImpression('About the earlier visit')
+    actions.loadApplicantFile.mockResolvedValue({ ok: true, data: { ...file, visits: [file.visits[0], earlier] } })
+    await click('Edit')
+    await click('Save details')
+
+    expect(impression().value).toBe('About the earlier visit')
+    await click('Save notes')
+    expect(actions.saveApplicantInterview).toHaveBeenCalledWith(expect.objectContaining({ visitId: 'visit-0' }))
+  })
+})

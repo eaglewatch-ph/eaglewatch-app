@@ -2,7 +2,7 @@
 
 import type { Metadata } from 'next'
 import { cookies } from 'next/headers'
-import { APPLY_COOKIE, readApplyState, tokenHashFromCookie } from '@/lib/applicants/session'
+import { APPLY_COOKIE, readLimitedApplyState, tokenHashFromCookie } from '@/lib/applicants/session'
 import type { ApplyState } from '@/lib/applicants/types'
 import ApplyPhone from './ApplyPhone'
 
@@ -12,12 +12,16 @@ export const metadata: Metadata = {
   referrer: 'no-referrer',
 }
 
-/** The same read as GET /api/public/apply/state. null when the database could not answer: never `none` then. */
+/**
+ * The same read as GET /api/public/apply/state, on the same allowance. null when the database could not answer or the
+ * allowance is used up: never `none` then, and the phone's poll asks again.
+ */
 async function firstState(): Promise<ApplyState | null> {
   const hash = tokenHashFromCookie((await cookies()).get(APPLY_COOKIE)?.value)
   if (!hash) return { kind: 'none' }
   try {
-    return await readApplyState(hash)
+    const state = await readLimitedApplyState(hash)
+    return state === 'rate_limited' ? null : state
   } catch (error) {
     console.error('[apply] first state failed', { error })
     return null

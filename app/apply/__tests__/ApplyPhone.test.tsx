@@ -116,6 +116,15 @@ describe('ApplyPhone', () => {
     expect(screen.getByRole('status')).toHaveTextContent('No connection')
   })
 
+  // Catches: the full-screen "Go to Table" covering the warning, so an old call reads as a live one.
+  it('says "No connection" inside the full-screen call', async () => {
+    fetchMock.mockResolvedValue({ json: async () => ({ ok: false, error: 'try_again' }) })
+    render(<ApplyPhone initialState={inLine({ line: 'called', table: 3, ahead: null })} turnstileSiteKey={null} />)
+    await settle()
+    expect(screen.getByText('Go to Table 3').closest('.fixed')).toContainElement(screen.getByRole('status'))
+    expect(screen.getByRole('status')).toHaveTextContent('No connection')
+  })
+
   // Catches: HR calls the same number again and the phone stays silent.
   it('chimes again for a later call', async () => {
     const called = (calledAt: string) => answer(inLine({ line: 'called', table: 3, ahead: null, calledAt }))

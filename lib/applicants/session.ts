@@ -6,6 +6,7 @@
 import 'server-only'
 import { createHash, randomBytes } from 'node:crypto'
 import { NextResponse, type NextRequest } from 'next/server'
+import { gate } from '@/lib/rate-limit/wrap'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { APPLY_COOKIE, SCREEN_COOKIE } from './cookie-names'
 import type { ApplyState, LineState } from './types'
@@ -101,6 +102,24 @@ export async function readApplyState(tokenHash: string): Promise<ApplyState | nu
     }
   }
   return { kind: 'none' }
+}
+
+/**
+ * readApplyState inside the phone session's allowance: the one read behind both the page and its poll. A phone with no
+ * session answers `none` and uses none of it. null when the database could not answer.
+ */
+export async function readLimitedApplyState(tokenHash: string): Promise<ApplyState | 'rate_limited' | null> {
+  const session = await createAdminClient().rpc('applicant_session_id', { p_token_hash: tokenHash })
+  if (session.error) {
+    console.error('[apply] session lookup failed', { code: session.error.code })
+    return null
+  }
+  if (!session.data) return { kind: 'none' }
+
+  const limit = await gate('apply_state', `session:${session.data}`)
+  if (!limit.allowed) return 'rate_limited'
+
+  return readApplyState(tokenHash)
 }
 
 /**

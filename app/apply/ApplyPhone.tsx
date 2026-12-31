@@ -77,6 +77,8 @@ export default function ApplyPhone({
   }
 
   const startForm = switching || state?.kind === 'none'
+  // the full-screen call covers the notice up here, so it says it itself
+  const called = state?.kind === 'in_line' && state.line === 'called' && !startForm
 
   return (
     <main lang={lang} className="min-h-dvh bg-background px-4 py-6">
@@ -85,7 +87,7 @@ export default function ApplyPhone({
           <h1 className="min-w-0 text-xl font-semibold break-words">{copy.title}</h1>
           <SegmentedToggle label={copy.language} options={LANGUAGES} value={lang} onChange={chooseLang} />
         </header>
-        {(offline || state === null) && (
+        {(offline || state === null) && !called && (
           <p role="status" className="rounded-md bg-warning-bg p-3 text-sm text-warning-fg">
             {copy.connectionLost}
           </p>
@@ -110,7 +112,7 @@ export default function ApplyPhone({
             onSwitch={() => setSwitching(true)}
           />
         ) : state?.kind === 'in_line' ? (
-          <InLine state={state} copy={copy} onSwitch={() => setSwitching(true)} />
+          <InLine state={state} copy={copy} offline={offline} onSwitch={() => setSwitching(true)} />
         ) : null}
       </div>
     </main>

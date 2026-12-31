@@ -67,13 +67,17 @@ export async function POST(req: NextRequest) {
   }
 }
 
-// authz-ok: public-by-design — answers only a screen key held in the httpOnly cookie, checked by the database.
+// authz-ok: public-by-design — answers only a screen key held in the httpOnly cookie, checked by the database; per-IP
+// rate limit (gate), since a caller can send any cookie. A refusal leaves the cookie alone.
 export async function GET(req: NextRequest) {
   try {
     const key = req.cookies.get(SCREEN_COOKIE)?.value
     // nothing to clear without a cookie: a late answer must not remove the key typed since
     if (!key) return applyJson({ ok: false, error: 'bad_key' }, 404)
     if (!KEY_SHAPE.test(key)) return badKey()
+
+    const limit = await gate('apply_screen_read', `ip:${getClientIp(req) ?? 'unknown'}`)
+    if (!limit.allowed) return applyJson({ ok: false, error: 'rate_limited' }, 429)
 
     const screen = await readScreen(key)
     return screen instanceof NextResponse ? screen : applyJson(screen)

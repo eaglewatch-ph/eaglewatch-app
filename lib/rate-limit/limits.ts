@@ -275,6 +275,7 @@ export const RATE_LIMITS = {
   apply_number:     { limit: 10,  windowSeconds: 900 },  // per phone session; room code tries
   apply_state:      { limit: 60,  windowSeconds: 60 },   // per phone session; the page polls every 10 s
   apply_screen_key: { limit: 30,  windowSeconds: 60 },   // per IP; typing the room screen key
+  apply_screen_read: { limit: 120, windowSeconds: 60 },  // per IP; a TV asks every 5 s: room for several and reloads
   // Applicants page (HR), per user: one busy interviewer's calls, statuses, notes and searches in an hour.
   applicant_desk:   { limit: 600, windowSeconds: 3600 },
   // Public uptime-monitor endpoint (/api/public/health) — IP-scoped. Sentry Uptime polls it once a

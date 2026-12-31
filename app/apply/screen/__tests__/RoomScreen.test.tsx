@@ -41,6 +41,8 @@ describe('RoomScreen', () => {
     const before = window.location.href
     open()
     await settle()
+    // everyone in the room watches the TV while HR types
+    expect(screen.getByLabelText(/screen key/i)).toHaveAttribute('type', 'password')
     fireEvent.change(screen.getByLabelText(/screen key/i), { target: { value: 'abcd2345' } })
     fireEvent.click(screen.getByRole('button', { name: 'Open the screen' }))
     await settle()

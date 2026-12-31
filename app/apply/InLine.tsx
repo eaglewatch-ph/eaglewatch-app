@@ -29,7 +29,14 @@ function lineText(state: InLineState, copy: ApplyCopy): string | null {
   }
 }
 
-export function InLine({ state, copy, onSwitch }: { state: InLineState; copy: ApplyCopy; onSwitch: () => void }) {
+export function InLine({
+  state, copy, offline, onSwitch,
+}: {
+  state: InLineState
+  copy: ApplyCopy
+  offline: boolean
+  onSwitch: () => void
+}) {
   const [soundOn, setSoundOn] = useState(isSoundOn)
   const [asking, setAsking] = useState(false)
   const called = state.line === 'called'
@@ -56,6 +63,11 @@ export function InLine({ state, copy, onSwitch }: { state: InLineState; copy: Ap
       }
     >
       <div className="m-auto w-full max-w-md space-y-4 text-center">
+        {called && offline && (
+          <p role="status" className="rounded-md bg-warning-bg p-3 text-sm text-warning-fg">
+            {copy.connectionLost}
+          </p>
+        )}
         <p className={cn('text-base', !called && 'text-muted-foreground')}>{copy.yourNumber}</p>
         <p className="text-8xl font-bold tabular-nums">{number}</p>
         <p aria-live="assertive" aria-atomic="true" className={called ? 'text-5xl font-bold break-words' : 'text-lg break-words'}>

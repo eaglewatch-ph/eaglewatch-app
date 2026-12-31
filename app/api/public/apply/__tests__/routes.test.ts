@@ -14,6 +14,9 @@ const mockAudit = vi.fn(async (_event: { metadata?: { bucket_scope?: string } })
 vi.mock('@/lib/audit-log', () => ({ logAuditEvent: (event: never) => mockAudit(event) }))
 vi.mock('@/lib/auth', () => ({ requireUser: vi.fn() }))
 vi.mock('@/lib/turnstile', () => ({ verifyTurnstile: async () => ({ ok: true, skipped: true }) }))
+let pageCookie = ''
+vi.mock('next/headers', () => ({ cookies: async () => ({ get: () => ({ value: pageCookie }) }) }))
+vi.mock('@/app/apply/ApplyPhone', () => ({ default: () => null }))
 
 // A stand-in for the database functions. Its replies carry more than a phone may see, on purpose.
 const ROOM_CODE = '4821'
@@ -61,6 +64,7 @@ import { POST as takeNumber } from '../number/route'
 import { GET as state } from '../state/route'
 import { GET as screen, POST as openScreen } from '../screen/route'
 import { hashToken } from '@/lib/applicants/session'
+import ApplyPage from '@/app/apply/page'
 
 const IP = '203.0.113.7'
 
@@ -141,6 +145,19 @@ describe('limits on one WIFI', () => {
   })
 })
 
+describe('the page and the poll', () => {
+  // Catches: reloading /apply reading the phone's state past the limit that the poll keeps.
+  it('share one allowance per phone, and a page over it shows no sign-up form', async () => {
+    const cookie = phoneCookie(await signUp(1))
+    pageCookie = cookie.slice('ewi_apply='.length)
+    expect((await ApplyPage()).props.initialState).toMatchObject({ kind: 'in_line', number: 1 })
+    for (let i = 1; i < 60; i++) expect((await state(request('state', { cookie }))).status).toBe(200)
+    expect((await state(request('state', { cookie }))).status).toBe(429)
+    // null, not `none`: the phone keeps polling instead of offering to sign up again
+    expect((await ApplyPage()).props.initialState).toBeNull()
+  })
+})
+
 describe('phone replies', () => {
   // Catches: a mistyped code replacing the phone's cookie, so the phone loses its place.
   it('sets no cookie for a wrong code', async () => {
@@ -179,6 +196,18 @@ describe('phone replies', () => {
 })
 
 describe('room screen', () => {
+  // Catches: screen keys guessed by sending cookies, or a limit so tight that the TVs in the office are refused.
+  it('limits the cookie read per IP, well above what the screens ask', async () => {
+    const ask = (key: string) => screen(request('screen', { cookie: `ewi_apply_screen=${key}` }))
+    // five screens behind one address, each asking every 5 seconds, and reloading
+    for (let i = 0; i < 5 * 12 + 30; i++) expect((await ask(screenKey)).status).toBe(200)
+    for (let i = 0; i < 30; i++) await ask('wxyz6789')
+    const refused = await ask(screenKey)
+    expect(refused.status).toBe(429)
+    expect(await refused.json()).toEqual({ ok: false, error: 'rate_limited' })
+    expect(refused.headers.get('set-cookie')).toBeNull()
+  })
+
   // Catches: a TV keeping an ended key and asking with it for ever.
   it('clears the cookie once the screen key has ended', async () => {
     const opened = await openScreen(request('screen', { body: { key: screenKey } }))

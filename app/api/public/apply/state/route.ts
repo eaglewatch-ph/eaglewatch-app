@@ -3,9 +3,7 @@
 // PUBLIC (no auth): the phone's poll. No cookie → `none` without touching the database. Reads only, never sets a cookie.
 
 import type { NextRequest } from 'next/server'
-import { gate } from '@/lib/rate-limit/wrap'
-import { createAdminClient } from '@/lib/supabase/admin'
-import { applyJson, readApplyState, readTokenHash } from '@/lib/applicants/session'
+import { applyJson, readLimitedApplyState, readTokenHash } from '@/lib/applicants/session'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -17,17 +15,8 @@ export async function GET(req: NextRequest) {
     const hash = readTokenHash(req)
     if (!hash) return applyJson({ ok: true, state: { kind: 'none' } })
 
-    const session = await createAdminClient().rpc('applicant_session_id', { p_token_hash: hash })
-    if (session.error) {
-      console.error('[public/apply/state] session lookup failed', { code: session.error.code })
-      return applyJson({ ok: false, error: 'try_again' }, 500)
-    }
-    if (!session.data) return applyJson({ ok: true, state: { kind: 'none' } })
-
-    const limit = await gate('apply_state', `session:${session.data}`)
-    if (!limit.allowed) return applyJson({ ok: false, error: 'rate_limited' }, 429)
-
-    const state = await readApplyState(hash)
+    const state = await readLimitedApplyState(hash)
+    if (state === 'rate_limited') return applyJson({ ok: false, error: 'rate_limited' }, 429)
     if (!state) return applyJson({ ok: false, error: 'try_again' }, 500)
     return applyJson({ ok: true, state })
   } catch (error) {

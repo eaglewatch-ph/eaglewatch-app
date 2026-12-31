@@ -71,7 +71,9 @@ export default function ApplicantFile({
   const [move, setMove] = useState<StageKey | null>(null)
   const [moveError, setMoveError] = useState<string | null>(null)
   const [editing, setEditing] = useState(false)
-  const [unsaved, setUnsaved] = useState(false)
+  /** The visit whose interview notes are typed and not saved: the form stays on it while a newer visit arrives. */
+  const [draftVisit, setDraftVisit] = useState<string | null>(null)
+  const unsaved = draftVisit !== null
   /** What to do once HR agrees to drop unsaved notes. */
   const [leaving, setLeaving] = useState<(() => void) | null>(null)
   const asked = useRef(0)
@@ -99,6 +101,7 @@ export default function ApplicantFile({
   const details = file?.details
   const latest = file?.visits[0]
   const todayVisit = latest?.date === today ? latest : undefined
+  const notesVisit = file?.visits.find((v) => v.id === draftVisit) ?? latest
 
   async function moveLine(visit: FileVisit, to: LineMoveTo, second = false) {
     if (!details) return
@@ -198,9 +201,9 @@ export default function ApplicantFile({
                     details={details}
                     run={run}
                     busy={busy}
-                    onDone={(saved) => {
+                    onDone={(next) => {
                       setEditing(false)
-                      if (saved) setNotice(null)
+                      if (next !== undefined) setNotice(next)
                     }}
                     onAnswered={(patch) => {
                       if (patch) paint(patch)
@@ -270,19 +273,19 @@ export default function ApplicantFile({
 
               <section className="space-y-3">
                 <h3 className="font-semibold">Interview notes</h3>
-                {canEdit && latest && (
+                {canEdit && notesVisit && (
                   <InterviewForm
-                    key={latest.id}
-                    visit={latest}
-                    saved={file.interviews.find((i) => i.visitId === latest.id && i.mine)}
+                    key={notesVisit.id}
+                    visit={notesVisit}
+                    saved={file.interviews.find((i) => i.visitId === notesVisit.id && i.mine)}
                     run={run}
                     busy={busy}
-                    onUnsaved={setUnsaved}
+                    onDraft={setDraftVisit}
                     onAnswered={() => void load()}
                   />
                 )}
                 {file.interviews
-                  .filter((i) => !(canEdit && i.mine && i.visitId === latest?.id))
+                  .filter((i) => !(canEdit && i.mine && i.visitId === notesVisit?.id))
                   .map((i) => (
                     <InterviewSet key={i.id} set={i} />
                   ))}
@@ -348,7 +351,7 @@ export default function ApplicantFile({
           confirmVariant="destructive"
           onConfirm={() => {
             setLeaving(null)
-            setUnsaved(false)
+            setDraftVisit(null)
             leaving?.()
           }}
         />
@@ -398,16 +401,17 @@ function DetailsForm({
   details: ApplicantDetails
   run: RunWrite
   busy: boolean
-  onDone: (saved: boolean) => void
+  /** Closes the form. A string or null replaces the panel's notice; nothing leaves it. */
+  onDone: (notice?: string | null) => void
   onAnswered: (patch: Partial<ApplicantDetails> | null) => void
   onOpenOther: (id: string) => void
 }) {
-  const [values, setValues] = useState({
-    firstName: details.firstName,
-    lastName: details.lastName,
-    cell: details.cell ?? '',
-    position: details.position,
-  })
+  // what the form was opened from: the file may be read again under it
+  const [opened] = useState(() => ({
+    rev: details.rev,
+    values: { firstName: details.firstName, lastName: details.lastName, cell: details.cell ?? '', position: details.position },
+  }))
+  const [values, setValues] = useState(opened.values)
   const [error, setError] = useState<string | null>(null)
   const [otherId, setOtherId] = useState<string | null>(null)
   const field = (name: 'firstName' | 'lastName' | 'cell', label: string) => (
@@ -417,14 +421,27 @@ function DetailsForm({
     </label>
   )
 
+  /** Whether the record now holds exactly these, so that saving on its newer rev overwrites nothing unseen. */
+  const holds = (v: typeof values) =>
+    details.firstName === v.firstName.trim() &&
+    details.lastName === v.lastName.trim() &&
+    (details.cell ?? '') === v.cell.trim() &&
+    details.position === v.position
+
   async function save() {
-    const answer = await run({ verb: 'Save', done: 'saved' }, () =>
-      updateApplicantDetails({ applicantId: details.id, rev: details.rev, ...values }),
-    )
+    // `values`: a save whose answer was lost has landed, and its retry must not be refused
+    const rev = holds(opened.values) || holds(values) ? details.rev : opened.rev
+    const answer = await run({ verb: 'Save', done: 'saved' }, () => updateApplicantDetails({ applicantId: details.id, rev, ...values }))
     if (!answer) return
     if (answer.ok) {
       onAnswered({ ...values, cell: values.cell || null, rev: answer.data.rev })
-      onDone(true)
+      onDone(null)
+      return
+    }
+    if (answer.refusal?.result === 'changed') {
+      // someone else changed the person: show the new record before anything is saved again
+      onDone(answer.text)
+      onAnswered(null)
       return
     }
     setError(answer.text)
@@ -464,7 +481,7 @@ function DetailsForm({
             Open that record
           </Button>
         )}
-        <Button type="button" variant="outline" className={TAP_MD} disabled={busy} onClick={() => onDone(false)}>
+        <Button type="button" variant="outline" className={TAP_MD} disabled={busy} onClick={() => onDone()}>
           Cancel
         </Button>
         <Button type="submit" className={TAP_MD} disabled={busy}>
@@ -485,15 +502,18 @@ const draftOf = (set?: FileInterview): Draft => ({
   uniform: set?.uniformComplete == null ? '' : set.uniformComplete ? 'yes' : 'no',
 })
 
+const SAVED = 'Notes saved.'
+
 /** The caller's own notes on one visit. What is typed lives here and is never overwritten by a re-read of the file. */
 function InterviewForm({
-  visit, saved, run, busy, onUnsaved, onAnswered,
+  visit, saved, run, busy, onDraft, onAnswered,
 }: {
   visit: FileVisit
   saved?: FileInterview
   run: RunWrite
   busy: boolean
-  onUnsaved: (unsaved: boolean) => void
+  /** This visit while its typed notes are not saved, else null. */
+  onDraft: (visitId: string | null) => void
   onAnswered: () => void
 }) {
   const [typed, setTyped] = useState<Draft | null>(null)
@@ -501,24 +521,35 @@ function InterviewForm({
   /** The rev the typed text started from; null = whatever is stored when saving. */
   const [base, setBase] = useState<number | null>(null)
   const [message, setMessage] = useState<string | null>(null)
+  /** The rev a save was refused at because other notes are stored; null = no such refusal. */
+  const [refused, setRefused] = useState<number | null>(null)
 
   const unsaved = typed !== null && typed !== stored?.draft
   // until the re-read carries the set just saved, show what was saved
   const shown = unsaved ? typed : stored && (saved?.rev ?? 0) < stored.rev ? stored.draft : draftOf(saved)
 
   useEffect(() => {
-    onUnsaved(unsaved)
-  }, [unsaved, onUnsaved])
+    onDraft(unsaved ? visit.id : null)
+  }, [unsaved, visit.id, onDraft])
+
+  /** The stored notes that refused this draft, once the re-read has brought them: replacing them is HR's choice. */
+  const theirs = unsaved && refused !== null && saved && saved.rev > refused ? saved : null
 
   const change = (patch: Partial<Draft>) => {
-    if (!unsaved) setBase(Math.max(saved?.rev ?? 0, stored?.rev ?? 0))
+    if (!unsaved) {
+      // a fresh edit starts from what the boxes show now, not from an earlier refusal
+      setBase(Math.max(saved?.rev ?? 0, stored?.rev ?? 0))
+      setRefused(null)
+    }
     setTyped({ ...shown, ...patch })
     setMessage(null)
   }
 
-  async function save() {
+  /** `over`: the rev of the stored notes HR chose to replace. */
+  async function save(over?: number) {
     const draft = shown
-    const rev = (unsaved ? base : null) ?? Math.max(saved?.rev ?? 0, stored?.rev ?? 0)
+    const before = typed
+    const rev = over ?? (unsaved ? base : null) ?? Math.max(saved?.rev ?? 0, stored?.rev ?? 0)
     const answer = await run({ verb: 'Save', done: 'saved' }, () =>
       saveApplicantInterview({
         visitId: visit.id,
@@ -532,12 +563,22 @@ function InterviewForm({
     )
     if (!answer) return
     if (answer.ok) {
-      setTyped(draft)
+      // text typed while this was on its way stays, unsaved, on top of what was just stored
+      setTyped((now) => (now === before ? draft : now))
       setStored({ draft, rev: answer.data.rev })
-      setMessage('Notes saved.')
+      setBase(answer.data.rev)
+      setRefused(null)
+      setMessage(SAVED)
     } else {
-      // someone else saved, or the answer was lost: the next save goes on top of what the re-read finds
-      if (answer.refusal?.result === 'changed' || answer.uncertain) setBase(null)
+      if (answer.refusal?.result === 'changed') {
+        // someone else saved: keep refusing this draft until HR has seen theirs and chosen to replace them
+        setBase(rev)
+        setRefused(rev)
+      } else if (answer.uncertain) {
+        // the answer was lost: the next save goes on top of what the re-read finds
+        setBase(null)
+        setRefused(null)
+      }
       setMessage(answer.text)
     }
     onAnswered()
@@ -548,7 +589,8 @@ function InterviewForm({
       className="space-y-2 rounded-lg border p-3"
       onSubmit={(e) => {
         e.preventDefault()
-        void save()
+        // Enter in a box must not replace the other notes
+        if (!theirs) void save()
       }}
     >
       <p className="font-medium">
@@ -593,10 +635,20 @@ function InterviewForm({
           <option value="no">No</option>
         </select>
       </label>
-      {message && <p role="status">{message}</p>}
-      <Button type="submit" variant="outline" className={TAP_MD} disabled={busy}>
-        Save notes
-      </Button>
+      {message && <p role="status">{message === SAVED && unsaved ? 'Notes saved. What you typed after that is not saved yet.' : message}</p>}
+      {theirs ? (
+        <div key="replace" className="space-y-2">
+          <p>These are the saved notes. Yours are still in the boxes above and are not saved.</p>
+          <InterviewSet set={theirs} />
+          <Button type="button" variant="outline" className={cn('h-auto whitespace-normal', TAP_MD)} disabled={busy} onClick={() => void save(theirs.rev)}>
+            Replace saved notes with mine
+          </Button>
+        </div>
+      ) : (
+        <Button key="save" type="submit" variant="outline" className={TAP_MD} disabled={busy}>
+          Save notes
+        </Button>
+      )}
     </form>
   )
 }

@@ -3,7 +3,8 @@
 // app/dashboard/admin/human-resources/applicants/AddApplicantDialog.tsx
 //
 // HR adds someone who has no phone. Mounted per opening, so each opening has its own request id: a retry after a lost
-// answer reuses it and gets the first answer back instead of a second number.
+// answer reuses it and gets the first answer back instead of a second number. The database compares what was sent, so
+// until it answers, the retry sends exactly the same and the form is locked.
 
 import { useState } from 'react'
 import { toast } from 'sonner'
@@ -16,7 +17,7 @@ import type { AddMatch } from '@/lib/applicants/refusals'
 import { POSITION_KEYS, type PositionKey } from '@/lib/applicants/types'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
-import { addApplicant } from './actions'
+import { addApplicant, type AddApplicantInput } from './actions'
 import type { RunWrite } from './ApplicantsDesk'
 import { POSITION_LABELS } from './applicants-config'
 
@@ -34,6 +35,8 @@ export default function AddApplicantDialog({
   const [consent, setConsent] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [matches, setMatches] = useState<{ list: AddMatch[]; canAddNew: boolean } | null>(null)
+  /** What was sent when an answer was lost: it may have been added. */
+  const [pending, setPending] = useState<AddApplicantInput | null>(null)
 
   // an edited name or number is a different question: the old list no longer answers it
   const edit = (patch: Partial<typeof person>) => {
@@ -43,15 +46,17 @@ export default function AddApplicantDialog({
   const ready = !!person.firstName.trim() && !!person.lastName.trim() && adult && consent
 
   async function add(existingId: string | null, forceNew = false) {
-    const answer = await run({ verb: 'Add', done: 'added' }, () =>
-      addApplicant({ requestId, existingId, forceNew, ...person, adult, consent }),
-    )
+    const input = pending ?? { requestId, existingId, forceNew, ...person, adult, consent }
+    const answer = await run({ verb: 'Add', done: 'added' }, () => addApplicant(input))
     if (!answer) return
     if (answer.ok) {
       toast.success(`Added. Number ${formatLineNumber(answer.data.number)}.`)
       onClose()
       return
     }
+    // only the database's own answer settles a lost one: a refusal here says nothing was added
+    if (answer.refusal) setPending(null)
+    else if (answer.uncertain) setPending(input)
     setError(answer.text)
     setMatches(answer.refusal?.result === 'exists' ? { list: answer.refusal.matches, canAddNew: answer.refusal.canAddNew } : null)
   }
@@ -70,46 +75,48 @@ export default function AddApplicantDialog({
             if (ready) void add(null)
           }}
         >
-          <label className="flex flex-col gap-1 text-sm font-medium">
-            First name
-            <Input value={person.firstName} maxLength={60} autoComplete="off" className={TAP_MD} onChange={(e) => edit({ firstName: e.target.value })} />
-          </label>
-          <label className="flex flex-col gap-1 text-sm font-medium">
-            Last name
-            <Input value={person.lastName} maxLength={60} autoComplete="off" className={TAP_MD} onChange={(e) => edit({ lastName: e.target.value })} />
-          </label>
-          <label className="flex flex-col gap-1 text-sm font-medium">
-            Cell number (may be empty)
-            <Input value={person.cell} type="tel" inputMode="numeric" autoComplete="off" className={TAP_MD} onChange={(e) => edit({ cell: e.target.value })} />
-          </label>
-          <label className="flex flex-col gap-1 text-sm font-medium">
-            Position
-            <select
-              value={person.position}
-              onChange={(e) => edit({ position: e.target.value as PositionKey })}
-              className={cn('rounded-md border bg-background px-3 text-base md:text-sm', TAP_SELECT_MD)}
-            >
-              {POSITION_KEYS.map((key) => (
-                <option key={key} value={key}>
-                  {POSITION_LABELS[key]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="space-y-2 rounded-lg bg-muted p-3 text-sm">
-            <p>{COPY.en.consent}</p>
-            <p lang="fil">{COPY.fil.consent}</p>
-          </div>
-          <label className={cn('flex items-center gap-2 text-sm', TAP_MD)}>
-            {/* tap-ok: the wrapping <label> carries TAP_MD, so the whole row is the target */}
-            <input type="checkbox" className="size-4" checked={adult} onChange={(e) => setAdult(e.target.checked)} />
-            18 or older
-          </label>
-          <label className={cn('flex items-center gap-2 text-sm', TAP_MD)}>
-            {/* tap-ok: the wrapping <label> carries TAP_MD, so the whole row is the target */}
-            <input type="checkbox" className="size-4" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-            Read and agreed to the privacy notice
-          </label>
+          <fieldset disabled={!!pending} className="min-w-0 space-y-3">
+            <label className="flex flex-col gap-1 text-sm font-medium">
+              First name
+              <Input value={person.firstName} maxLength={60} autoComplete="off" className={TAP_MD} onChange={(e) => edit({ firstName: e.target.value })} />
+            </label>
+            <label className="flex flex-col gap-1 text-sm font-medium">
+              Last name
+              <Input value={person.lastName} maxLength={60} autoComplete="off" className={TAP_MD} onChange={(e) => edit({ lastName: e.target.value })} />
+            </label>
+            <label className="flex flex-col gap-1 text-sm font-medium">
+              Cell number (may be empty)
+              <Input value={person.cell} type="tel" inputMode="numeric" autoComplete="off" className={TAP_MD} onChange={(e) => edit({ cell: e.target.value })} />
+            </label>
+            <label className="flex flex-col gap-1 text-sm font-medium">
+              Position
+              <select
+                value={person.position}
+                onChange={(e) => edit({ position: e.target.value as PositionKey })}
+                className={cn('rounded-md border bg-background px-3 text-base md:text-sm', TAP_SELECT_MD)}
+              >
+                {POSITION_KEYS.map((key) => (
+                  <option key={key} value={key}>
+                    {POSITION_LABELS[key]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="space-y-2 rounded-lg bg-muted p-3 text-sm">
+              <p>{COPY.en.consent}</p>
+              <p lang="fil">{COPY.fil.consent}</p>
+            </div>
+            <label className={cn('flex items-center gap-2 text-sm', TAP_MD)}>
+              {/* tap-ok: the wrapping <label> carries TAP_MD, so the whole row is the target */}
+              <input type="checkbox" className="size-4" checked={adult} onChange={(e) => setAdult(e.target.checked)} />
+              18 or older
+            </label>
+            <label className={cn('flex items-center gap-2 text-sm', TAP_MD)}>
+              {/* tap-ok: the wrapping <label> carries TAP_MD, so the whole row is the target */}
+              <input type="checkbox" className="size-4" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
+              Read and agreed to the privacy notice
+            </label>
+          </fieldset>
           {error && (
             <p role="alert" className="text-sm text-danger-fg">
               {error}
@@ -146,7 +153,7 @@ export default function AddApplicantDialog({
             ) : (
               !matches && (
                 <Button type="submit" className={TAP_MD} disabled={busy || !ready}>
-                  Add to the line
+                  {pending ? 'Try again' : 'Add to the line'}
                 </Button>
               )
             )}

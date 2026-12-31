@@ -197,9 +197,11 @@ function KeyBox({
       </label>
       <Input
         id="screen-key"
+        // masked: the room watches the TV. `one-time-code` keeps the browser from offering to save it (`off` does not)
+        type="password"
         value={key}
         onChange={(e) => setKey(e.target.value)}
-        autoComplete="off"
+        autoComplete="one-time-code"
         autoCapitalize="none"
         spellCheck={false}
         className={`text-2xl tracking-widest md:text-2xl ${TAP_ALWAYS} h-12`}

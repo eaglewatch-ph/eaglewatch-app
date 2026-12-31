@@ -142,6 +142,20 @@ export async function loadGuardStartEndRows(
 const SECOND_US = 1_000_000
 const MINUTE_US = 60 * SECOND_US
 
+/** A Start at the noon date stamp has no recorded time: its End takes the minimal minute. Otherwise the claimed hours, at least that. */
+const claimedMicros = (startUs: number, hours: number): number =>
+  isNoonPhtAnchor(isoFromMicros(startUs)) ? MINUTE_US : Math.max(Math.round(hours * 3600 * SECOND_US), MINUTE_US)
+
+/** File End for ONE Start: the `submitted_at` of the staff End that closes exactly `start`: Start + hours, never later than `nowMs`.
+ *  null = no safe time: the Start is not in the past, or another Start or End of the guard is at or after it (it is closed, or this End
+ *  would not be its own; a tie at one instant counts). `sinceStart`: the guard's live start / end rows from the Start's instant on. */
+export function endStampForStart(start: StartEndRow, sinceStart: StartEndRow[], hours: number, nowMs: number): string | null {
+  const startUs = parseMicros(start.submitted_at)
+  if (startUs === null || sinceStart.some((r) => r.id !== start.id)) return null
+  const stampUs = Math.min(startUs + claimedMicros(startUs, hours), nowMs * 1000)
+  return stampUs > startUs ? isoFromMicros(stampUs) : null
+}
+
 /** The `submitted_at` of an End that staff file after the fact for `workDate`: PHT noon, unless the guard's latest Start of that date is at
  *  or after noon and still open. Noon is BEFORE a night Start, so an End there would not close it and the duty would stay open. It then
  *  lands at Start + hours (the DTR's time_out / hours_worked stay true), at least a minute after the Start (hours may be 0) and before the
@@ -158,7 +172,6 @@ export function backfillEndStamp(rows: StartEndRow[], workDate: string, hours: n
     if (us !== null && us >= noonUs && phtDateOf(r.submitted_at) === workDate && (startUs === null || us > startUs)) startUs = us
   }
   if (startUs === null) return noon
-  const unrecorded = isNoonPhtAnchor(isoFromMicros(startUs))
   let nextStartUs = Infinity
   for (const r of rows) {
     const us = r.type === 'start' ? parseMicros(r.submitted_at) : null
@@ -169,8 +182,7 @@ export function backfillEndStamp(rows: StartEndRow[], workDate: string, hours: n
     return us !== null && us > startUs && us <= nextStartUs
   })
   if (closed) return noon
-  const workedUs = unrecorded ? MINUTE_US : Math.max(Math.round(hours * 3600 * SECOND_US), MINUTE_US)
-  const stampUs = Math.min(startUs + workedUs, nextStartUs - SECOND_US)
+  const stampUs = Math.min(startUs + claimedMicros(startUs, hours), nextStartUs - SECOND_US)
   return stampUs > startUs ? isoFromMicros(stampUs) : noon
 }
 

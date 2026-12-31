@@ -25,7 +25,7 @@ import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import {
   anyAnchoredOn, resolveAnchor, editCellsToLock, lockStateForOperation, loadGuardStartEndRows, anchorFromSnapshot, simulateRows,
-  backfillEndStamp, NEIGHBOURHOOD_DAYS, type StartEndRow,
+  backfillEndStamp, endStampForStart, NEIGHBOURHOOD_DAYS, type StartEndRow,
 } from '@/lib/soundoff/edit-lock'
 import { classifyDivergence } from '@/lib/soundoff/prescribed'
 import { parseEndReportForm } from '@/lib/soundoff/end-report-form'
@@ -1619,6 +1619,29 @@ export async function deleteGuardSoundoffSilent(
   return { ok: true }
 }
 
+const FILE_END_REFUSED = 'This End cannot be filed for that Start: the Start was changed or removed, or the guard has another Start or End at or after it. Reload the page and check.'
+
+/** The time of a File End for one Start (createGuardSoundoffAsSA, after its permission and scope checks). The Start must be live, of
+ *  this guard at this store, and have nothing of the guard after it. Read with the service role, as the other End backfill. */
+async function endStampForOneStart(
+  guardId: string, detachmentId: string, startId: string, hours: number,
+): Promise<{ submittedAt: string } | { error: string }> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const rows = () => (createAdminClient() as any)
+    .from('guard_soundoffs')
+    .select('id, type, submitted_at, detachment_id')
+    .eq('guard_id', guardId)
+    .is('deleted_at', null)
+  const { data: start, error } = await rows().eq('id', startId).eq('detachment_id', detachmentId).eq('type', 'start').maybeSingle()
+  if (error) return { error: SOUNDOFF_BUSY_RETRY }
+  if (!start) return { error: FILE_END_REFUSED }
+  // Two rows are enough: with any other one, at least one of the two is not the Start itself.
+  const { data: since, error: sinceError } = await rows().in('type', ['start', 'end']).gte('submitted_at', start.submitted_at).limit(2)
+  if (sinceError || !Array.isArray(since)) return { error: SOUNDOFF_BUSY_RETRY }
+  const submittedAt = endStampForStart(start as StartEndRow, since as StartEndRow[], hours, Date.now())
+  return submittedAt ? { submittedAt } : { error: FILE_END_REFUSED }
+}
+
 // Admin/SA-side manual backfill: create a Start or End of Duty sound-off
 // on behalf of a guard who couldn't file (phone died, missed it, etc.).
 // Skips the photo + GPS requirements that submitGuardSoundoff enforces for
@@ -1633,6 +1656,8 @@ export async function createGuardSoundoffAsSA(input: {
   hoursRendered: number | null      // required iff type === 'end'
   reasonCode: ReasonCode
   reasonDetail: string | null
+  /** File End for ONE Start: the End is stamped from that Start, and refused unless it would close exactly it. */
+  closesStartId?: string | null
 }, path: string): Promise<{ ok?: true; error?: string }> {
   // The TS type says 'start' | 'end', but a server action takes whatever the
   // client posts. A Day-Off is never backfilled here (it has its own one-per-day
@@ -1684,7 +1709,12 @@ export async function createGuardSoundoffAsSA(input: {
   // invariant #5). Except an End for a shift that started at or after noon (a
   // night shift): backfillEndStamp puts it after that Start so it closes it.
   let submittedAt = `${input.workDate}T12:00:00+08:00`
-  if (input.type === 'end') {
+  if (input.type === 'end' && input.closesStartId != null) {
+    // The button named one Start: re-read it, never derive the time from the date.
+    const one = await endStampForOneStart(input.guardId, input.detachmentId, input.closesStartId, input.hoursRendered as number)
+    if ('error' in one) return one
+    submittedAt = one.submittedAt
+  } else if (input.type === 'end') {
     const rows = await loadGuardStartEndRows(createAdminClient(), input.guardId, `${addDaysPHT(input.workDate, 1)}T12:00:00+08:00`)
     // Fail CLOSED: an unreadable window must not fall back to noon.
     if (!rows) return { error: SOUNDOFF_BUSY_RETRY }

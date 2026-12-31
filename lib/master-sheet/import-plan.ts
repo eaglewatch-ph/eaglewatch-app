@@ -1,6 +1,6 @@
-import type { RequirementColumn, RequirementValues } from '@/lib/client-requirements/fields'
+import type { RequirementColumn, RequirementUnitId, RequirementValues } from '@/lib/client-requirements/fields'
 import { resolveRequirements, toRequirementValues } from '@/lib/client-requirements/resolve'
-import { fieldDef, type FieldValue, type ImportField } from './fields'
+import { fieldDef, noneValue, type FieldValue, type ImportField } from './fields'
 import type { SheetRow } from './types'
 
 export type LinkRow = { sheet_row_id: string; detachment_id: string | null; skip_reason: string | null }
@@ -93,6 +93,13 @@ export function makeOptionCanon(values: { id: string; label: string }[], aliases
 
 const empty = (v: unknown) => v === null || v === undefined || (typeof v === 'string' && v.trim() === '')
 
+/** The rows an import or a suggestion may use: live, with a Row ID held once over ALL rows of the read. */
+export function trustedSheetRows(rows: SheetRow[]): (SheetRow & { rowId: string })[] {
+  const seen = new Map<string, number>()
+  for (const r of rows) if (r.rowId) seen.set(r.rowId, (seen.get(r.rowId) ?? 0) + 1)
+  return rows.filter((r): r is SheetRow & { rowId: string } => r.isLive && !!r.rowId && seen.get(r.rowId) === 1)
+}
+
 /**
  * Preview of what importing would change. Only linked LIVE rows (one preview row per linked site); a blank sheet cell never produces a change; equal values
  * (education as a set, text trimmed and case-insensitive) produce none; an unknown batch number is a row error, not a change. The sheet is compared with
@@ -111,13 +118,9 @@ export function buildImportPreview(
   // A sheet row can link several sites (a combined row): one preview row per site.
   const sitesBySheet = new Map<string, string[]>()
   for (const l of links) if (l.detachment_id) sitesBySheet.set(l.sheet_row_id, [...(sitesBySheet.get(l.sheet_row_id) ?? []), l.detachment_id])
-  // A Row ID held twice in the read is not trusted: neither occurrence is previewed.
-  const seen = new Map<string, number>()
-  for (const r of rows) if (r.rowId) seen.set(r.rowId, (seen.get(r.rowId) ?? 0) + 1)
   const out: ImportPreviewRow[] = []
 
-  for (const r of rows) {
-    if (!r.isLive || !r.rowId || (seen.get(r.rowId) ?? 0) !== 1) continue
+  for (const r of trustedSheetRows(rows)) {
     for (const detId of sitesBySheet.get(r.rowId) ?? []) {
       const det = detById.get(detId)
       if (!det || det.status === 'terminated') continue
@@ -126,7 +129,7 @@ export function buildImportPreview(
 
       const raw = det as Record<string, unknown>
       const req = det.client_id ? clientReqs.get(det.client_id) : undefined
-      const effective = resolveRequirements(req?.values ?? null, toRequirementValues(raw)).values
+      const { values: effective, sources } = resolveRequirements(req?.values ?? null, toRequirementValues(raw))
       const seenClient = { client_id: det.client_id ?? null, client_version: req?.version ?? 0 }
       // batch_id and reliever_ratio have no client default: what applies is the site's own column.
       const applies = (field: ImportField): unknown => (field in effective ? effective[field as RequirementColumn] : raw[field])
@@ -152,6 +155,11 @@ export function buildImportPreview(
       for (const f of ['reliever_ratio', 'min_years_experience', 'height_req', 'education_req', 'uniform_type', 'ppe_exposed', 'ojt_allowance', 'additional_req', 'final_interview_by', 'ojt_days'] as ImportField[]) {
         const v = fieldDef(f).sheet(r)
         consider(f, f === 'uniform_type' && typeof v === 'string' ? uniformCanon(v) : v)
+      }
+      // An explicit N/A is "none here": it differs from a value the site inherits. A change, so never pre-ticked.
+      for (const f of r.specs.none ?? []) {
+        const none = noneValue(f)
+        if (sources[f as RequirementUnitId] === 'client' && !fieldDef(f).equals(none, applies(f))) offer(f, none)
       }
 
       // Lady-guard group (B5/C1), judged on what applies: a written LG height => flag true + that height (the site's columns that differ);

@@ -54,6 +54,8 @@ export function readOpenedRequirements(fd: FormData): RequirementValues | null {
 export function parseRequirementValues(
   fd: FormData,
   units: readonly RequirementUnitId[] = REQUIREMENT_UNITS.map((u) => u.id),
+  /** The blank choice's name in the yes / no error: a client has no one to follow. */
+  blankChoice = 'Same as client',
 ): { values: RequirementValues } | { error: string } {
   const values = readRequirementValues((c) => fd.get(c))
   const { ojt_days: ojt, min_years_experience: years } = values
@@ -66,7 +68,7 @@ export function parseRequirementValues(
   for (const unit of REQUIREMENT_UNITS) {
     const column = unit.columns[0]
     if (units.includes(unit.id) && FLAGS.includes(column) && !blank(fd.get(column)) && values[column] === null) {
-      return { error: `${unit.label}: choose Yes, No or Same as client.` }
+      return { error: `${unit.label}: choose Yes, No or ${blankChoice}.` }
     }
   }
   return { values }

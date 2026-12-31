@@ -16,8 +16,8 @@
 --   -- apply_soundoff_to_dtr    b98cec60c53c08af357f8fc78f881329
 --   -- dtr_log_soundoff_refusal 53d3d34a3809d079e384072c513b4d11
 --   -- A mismatch = STOP.
--- NO BACKFILL: only sound-offs written from now on follow the rule.
--- ROLLBACK: re-create apply_soundoff_to_dtr() from 20270117100700 and dtr_log_soundoff_refusal() from 20261008190000 and re-issue the revokes / grants below.
+-- NO BACKFILL of DTR records: only sound-offs written from now on follow the rule. The one data change converts the refusal-log rows of hand-edited records to the new key (end of file).
+-- ROLLBACK: re-create apply_soundoff_to_dtr() from 20270117100700 and dtr_log_soundoff_refusal() from 20261008190000 and re-issue the revokes / grants below. The converted log rows stay as they are (no need to undo them).
 
 set local lock_timeout = '5s';
 
@@ -286,8 +286,8 @@ BEGIN
   -- #676: a hand edit moves manually_edited_at but not updated_at, so the record's version is the later of the two (GREATEST skips a NULL), stored as the log's prior_updated_at (local copy
   -- only). A new hand edit (8 -> 10 -> 8) and a later write of the record (an accepted Start) each make a new version
   v_cur.updated_at := GREATEST(v_cur.updated_at, v_cur.manually_edited_at);
-  -- A repeat only if the record's version and what was kept are both the same. A row the logger before this migration wrote on a hand-edited record (raw updated_at and hours) is not matched on
-  -- purpose: production had none on 2026-12-31, and a refusal racing a hand edit can write a row that looks the same
+  -- A repeat only if the record's version and what was kept are both the same. Rows the logger before this migration wrote (raw updated_at and hours) are not matched here, because a refusal
+  -- racing a hand edit can write one that looks the same: they are converted once, at the end of this file
   IF EXISTS (
     SELECT 1 FROM public.dtr_source_conflicts c
      WHERE c.guard_id = v_cur.guard_id AND c.work_date = v_cur.work_date
@@ -308,3 +308,21 @@ $function$;
 
 REVOKE EXECUTE ON FUNCTION public.dtr_log_soundoff_refusal(uuid, date, timestamptz, timestamptz, numeric, text) FROM PUBLIC, anon, authenticated;
 GRANT  EXECUTE ON FUNCTION public.dtr_log_soundoff_refusal(uuid, date, timestamptz, timestamptz, numeric, text) TO service_role;
+
+-- #676: convert, once, the refusals the logger before this migration wrote on a hand-edited record, so the same refusal filed again is not logged twice. created_at is when the refusal
+-- began: a minute or more after the edit it certainly read the edited record. A closer row may have raced the edit and is left alone (at worst one duplicate line, never a hidden refusal).
+DO $convert$
+BEGIN
+  LOCK TABLE public.dtr_source_conflicts IN SHARE ROW EXCLUSIVE MODE;
+  UPDATE public.dtr_source_conflicts c
+     SET prior_updated_at   = GREATEST(d.updated_at, d.manually_edited_at),
+         prior_hours_worked = COALESCE(d.hours_rendered, d.hours_worked)
+    FROM public.dtr_entries d
+   WHERE d.guard_id = c.guard_id AND d.work_date = c.work_date
+     AND d.manually_edited_at IS NOT NULL AND d.source IS DISTINCT FROM 'dar'
+     AND c.to_source = 'soundoff' AND c.resolution = 'kept_prior' AND c.was_manually_edited
+     AND c.prior_updated_at = d.updated_at
+     AND c.prior_hours_worked IS NOT DISTINCT FROM d.hours_worked
+     AND c.prior_status IS NOT DISTINCT FROM d.status
+     AND c.created_at >= d.manually_edited_at + interval '1 minute';
+END $convert$;

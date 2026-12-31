@@ -9,7 +9,9 @@
 //   R6  a check and a save at once, and a check at B with "This guard worked here" asked at A: exactly one ok
 //   R7  a sound-off for the same guard and date while a save is open does not wait
 //   R8  the SA's assignment ends while the save waits: 42501, no row
-//   R9  a wait at A from a "here" answer is taken back while B saves its half of that answer again: the take-back waits for B's lock and B's save stands
+//   R9  a wait at A from a "here" answer is taken back while B saves its half of that answer: B is refused (waiting), the take-back waits for B's lock and
+//       then puts both days back
+//   R10 one batch id pressed for two half months at once: the second waits for the id, then 22023
 // Every interleaving is forced: the holder commits only after the other session is SEEN waiting on it (or, for R7, seen finished), never after a fixed sleep,
 // and each arm asserts what the waiter waited on.
 //
@@ -61,6 +63,7 @@ const SA_A = id(7201), SA_B = id(7202) // employee rows
 const LOGIN_A = id(7901), LOGIN_B = id(7902)
 const HALF = '2026-03-01', HALF_END = '2026-03-15'
 const D1 = '2026-03-02', D2 = '2026-03-03', D3 = '2026-03-04'
+const LATER = '2026-03-16' // the next half month, and a day in it
 
 // what the fixture of the merge spec does not hold: the columns and tables the timesheet reads, and the keys that make a sound-off lock its guard and store
 const COUNTS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].flatMap((d) => [`${d}_ds_count`, `${d}_ns_count`])
@@ -111,8 +114,8 @@ CREATE TRIGGER guard_soundoffs_store_from_post_trg BEFORE INSERT OR UPDATE OF de
 CREATE TRIGGER trg_upsert_dtr AFTER INSERT ON public.guard_soundoffs FOR EACH ROW EXECUTE FUNCTION public.upsert_dtr_from_soundoff();
 `
 
-const takeStamp = (key, login, store) =>
-  `INSERT INTO public.stamps SELECT '${key}', public.timesheet_read('${login}', ARRAY['${store}']::uuid[], DATE '${HALF}') -> 0 ->> 'stamp' ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v;`
+const takeStamp = (key, login, store, half = HALF) =>
+  `INSERT INTO public.stamps SELECT '${key}', public.timesheet_read('${login}', ARRAY['${store}']::uuid[], DATE '${half}') -> 0 ->> 'stamp' ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v;`
 const stamp = (key) => `(SELECT v FROM public.stamps WHERE k = '${key}')`
 
 const template = `
@@ -145,8 +148,8 @@ ${takeStamp('A', LOGIN_A, A)}
 const day = (date, { hours = 12, how = 'filled', reason = null, known_by = how === 'filled' ? 'visited' : null } = {}) =>
   ({ guard_id: G, work_date: date, kind: 'worked', shift: 'DS', hours, how, reason, known_by, note: null, over_order: false, expect_version: null })
 let batch = 0
-const save = (login, store, stampKey, days) =>
-  `public.timesheet_save_days('${login}', '${store}', DATE '${HALF}', ${stamp(stampKey)}, '${JSON.stringify(days)}'::jsonb, '[]'::jsonb, '${id(8000 + ++batch)}')`
+const save = (login, store, stampKey, days, half = HALF, press = id(8000 + ++batch)) =>
+  `public.timesheet_save_days('${login}', '${store}', DATE '${half}', ${stamp(stampKey)}, '${JSON.stringify(days)}'::jsonb, '[]'::jsonb, '${press}')`
 // G's record of D1 (9 hours) kept as the page showed it
 const keepD1 = () => save(LOGIN_A, A, 'A', [day(D1, { hours: 9, how: 'kept' })])
 const fill = (login, store, key, ...dates) => save(login, store, key, dates.map((d) => day(d)))
@@ -269,6 +272,9 @@ INSERT INTO public.timesheet_requests (id, detachment_id, half_start, kind, work
 ${takeStamp('B', LOGIN_B, B)}`
 const saveHalfAtB = () => save(LOGIN_B, B, 'B', [{ ...day(D2, { how: 'kept' }), kind: 'other_store', shift: null, hours: null, expect_version: 1 }])
 const takeBackAtA = `public.timesheet_take_back('${LOGIN_A}', '${HERE_ASK}')`
+
+// ── R10: one batch id, two half months ───────────────────────────────────────
+const ONE_ID = id(8950)
 
 // ── R7: what a sound-off does while the save is open ─────────────────────────
 // the real insert path (Start, then End), then the row locks a sound-off writer or an employee / store edit takes beside it: none of them may wait for the save
@@ -417,11 +423,20 @@ ${movedIs(D2, 'true')}`,
 
   // ── R9: the other store of a "here" answer ─────────────────────────────────
   {
-    name: 'R9: B saves its half of a "here" answer again while the wait at A is taken back: the take-back waits for B\'s lock, A\'s day goes, B\'s save stands',
+    name: 'R9: B saves its half of a "here" answer while the wait at A is taken back: B is refused (waiting), the take-back waits for B\'s lock, then both days go',
     inject: hereWaiting,
     race: race({ hold: record('s1', saveHalfAtB()), other: record('s2', takeBackAtA) }),
-    check: `${waitedOn('advisory')}\n${answered('s1', 'ok')}\n${answered('s2', 'ok')}\n${daysAre(`B ${D2} other_store`)}
-${is(`SELECT how FROM public.timesheet_days WHERE detachment_id = '${B}'`, 'kept', 'the day B saved')}`,
+    check: `${waitedOn('advisory')}\n${answered('s1', 'refused waiting')}\n${answered('s2', 'ok')}\n${daysAre('')}`,
+    expect: 'pass',
+  },
+
+  // ── R10: a batch id names one press ────────────────────────────────────────
+  {
+    name: 'R10: one batch id pressed for two half months at once: the second waits for the id, then 22023; only the first is written',
+    inject: takeStamp('later', LOGIN_A, A, LATER),
+    race: race({ hold: record('s1', save(LOGIN_A, A, 'A', [day(D2)], HALF, ONE_ID)), other: record('s2', save(LOGIN_A, A, 'later', [day(LATER)], LATER, ONE_ID)) }),
+    check: `${waitedOn('advisory')}\n${answered('s1', 'ok')}\n${answered('s2', '22023 timesheet_save_days: a batch belongs to one press')}
+${daysAre(`A ${D2} worked 12`)}\n${logLines(1)}`,
     expect: 'pass',
   },
 ]

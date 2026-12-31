@@ -8,7 +8,7 @@ import { countGatedIncomplete } from './gate-server'
 
 // What each table (or the counts RPC) answers. A read pages with range(), so the stub slices like PostgREST does.
 type Reply = { data: unknown; error: unknown; status: number }
-const db = vi.hoisted(() => ({ replies: {} as Record<string, unknown> }))
+const db = vi.hoisted(() => ({ replies: {} as Record<string, unknown>, ors: [] as unknown[][] }))
 
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: () => ({
@@ -23,7 +23,9 @@ vi.mock('@/lib/supabase/admin', () => ({
           return Promise.resolve({ ...r, data }).then(resolve)
         },
       }
-      for (const m of ['select', 'eq', 'or', 'in', 'is', 'not', 'order']) query[m] = () => query
+      for (const m of ['select', 'eq', 'in', 'is', 'not', 'order']) query[m] = () => query
+      // The stub does not filter: what a read asks for is recorded instead.
+      query.or = (...args: unknown[]) => { db.ors.push([table, ...args]); return query }
       return query
     },
     rpc: async () => db.replies.rpc,
@@ -124,6 +126,18 @@ describe('getRetroLockPreview', () => {
     employee_id: guard, status: 'in_progress', assigned_at: daysAgo(days), curriculum_id: curriculum,
     training_curricula: { id: curriculum, name: curriculum, retro_enforced: over.enforced ?? curriculum === 'c1', active: true },
     employees: { full_name: guard, guard_code: null, employee_type: 'guard', status: 'on_duty', detachment_id: over.site ?? 'd1', detachments: null },
+  })
+
+  // Without the second arm the proposed curriculum is never read, so the box says nobody more is restricted before a tick that locks guards.
+  it('reads the proposed curriculum beside the enforced ones, and only for a curriculum change', async () => {
+    db.replies = { app_settings: HARD, training_enrollments: ok([row('g', 'c2', 60)]) }
+    const widened = ['training_enrollments', 'retro_enforced.eq.true,id.eq.c2', { referencedTable: 'training_curricula' }]
+    db.ors.length = 0
+    await getRetroLockPreview({ enforceCurriculumId: 'c2' }, NOW)
+    expect(db.ors).toContainEqual(widened)
+    db.ors.length = 0
+    await getRetroLockPreview({ graceDays: 7 }, NOW)
+    expect(db.ors.filter(([, , opts]) => (opts as { referencedTable?: string }).referencedTable === 'training_curricula')).toEqual([])
   })
 
   // The box before ticking a curriculum overstated (a guard already locked counted as one more) or counted exempt sites.

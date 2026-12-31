@@ -36,7 +36,7 @@ const input = {
 const inserts = () => fake.calls.filter((c) => c.table === 'guard_soundoffs' && c.op === 'insert')
 const loader = [{ data: [] }, { data: [] }, { data: [] }, { data: [] }]
 
-function use(opts: { scope: unknown; isAdmin?: boolean; insert?: { data?: unknown; error?: unknown } }) {
+function signInAs(opts: { scope: unknown; isAdmin?: boolean; insert?: { data?: unknown; error?: unknown } }) {
   fake = fakeSupabase({
     user: { id: 'sa-1' },
     tables: {
@@ -56,33 +56,33 @@ function use(opts: { scope: unknown; isAdmin?: boolean; insert?: { data?: unknow
 
 describe('createGuardSoundoffAsSA — own-site set from viewer_scope_detachment_ids', () => {
   it('refuses a detachment outside the rpc set', async () => {
-    use({ scope: { data: ['d-other'], error: null } })
+    signInAs({ scope: { data: ['d-other'], error: null } })
     const res = await createGuardSoundoffAsSA(input, '/x')
     expect(res.error).toBe('Detachment is outside your scope.')
     expect(inserts()).toHaveLength(0)
   })
 
   it('refuses everything when the rpc fails (fail closed)', async () => {
-    use({ scope: { data: null, error: { message: 'boom' } } })
+    signInAs({ scope: { data: null, error: { message: 'boom' } } })
     const res = await createGuardSoundoffAsSA(input, '/x')
     expect(res.error).toBe('Detachment is outside your scope.')
     expect(inserts()).toHaveLength(0)
   })
 
   it('accepts a detachment only the rpc returns (the sa_store_assignments arm)', async () => {
-    use({ scope: { data: ['d-store-assigned'], error: null } })
+    signInAs({ scope: { data: ['d-store-assigned'], error: null } })
     expect(await createGuardSoundoffAsSA(input, '/x')).toEqual({ ok: true })
     expect(inserts()).toHaveLength(1)
   })
 
   it('an admin needs no rpc', async () => {
-    use({ scope: { data: [], error: null }, isAdmin: true })
+    signInAs({ scope: { data: [], error: null }, isAdmin: true })
     expect(await createGuardSoundoffAsSA(input, '/x')).toEqual({ ok: true })
     expect(fake.rpcCalls.filter((c) => c.fn === 'viewer_scope_detachment_ids')).toHaveLength(0)
   })
 
   it('maps the DB backstop soundoff_period_closed to the standard lock copy, never the raw text', async () => {
-    use({
+    signInAs({
       scope: { data: ['d-store-assigned'], error: null },
       insert: { data: null, error: { code: 'P0001', message: 'soundoff_period_closed' } },
     })
@@ -140,7 +140,7 @@ describe('createGuardSoundoffAsSA — closesStartId', () => {
     return { data: filters.some(([fn, col]) => fn === 'eq' && col === 'id') ? hit[0] ?? null : hit, error: null }
   }
   async function file(rows: Row[], over: Partial<typeof endInput> = {}) {
-    use({ scope: { data: [], error: null }, isAdmin: true })
+    signInAs({ scope: { data: [], error: null }, isAdmin: true })
     adminFake = fakeSupabase({ tables: { guard_soundoffs: { select: answer(rows) } } })
     const res = await createGuardSoundoffAsSA({ ...endInput, ...over }, '/x')
     return { res, at: (inserts()[0]?.payload as { submitted_at?: string } | undefined)?.submitted_at }
@@ -184,7 +184,7 @@ describe('createGuardSoundoffAsSA — closesStartId', () => {
   })
 
   it('a failed re-read is "try again", never the noon path', async () => {
-    use({ scope: { data: [], error: null }, isAdmin: true })
+    signInAs({ scope: { data: [], error: null }, isAdmin: true })
     adminFake = fakeSupabase({ tables: { guard_soundoffs: { select: { data: null, error: { message: 'boom' } } } } })
     const res = await createGuardSoundoffAsSA(endInput, '/x')
     expect(res.error).toBeTruthy()

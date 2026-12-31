@@ -9,7 +9,7 @@ import MissedDaysMonthGrid, { type DayMark, type MissedDayCell } from '@/compone
 import { Button } from '@/components/ui/button'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { PhtDate } from '@/components/datetime/PhtDate'
-import { addDaysPHT, addMonthsPHT, formatDatePHT } from '@/lib/datetime/pht'
+import { addDaysPHT, addMonthsPHT } from '@/lib/datetime/pht'
 import { dayMonthYmd } from '@/lib/datetime/day-month-pht'
 import { formatMonthLabel } from '@/lib/dashboard/health/helpers'
 import { useToday } from '@/lib/datetime/today-context'
@@ -117,7 +117,7 @@ export default function GuardUirTab({ guardId, storeId, date, uir, client, shift
         <div className="flex gap-2 rounded-lg bg-warning-bg px-3 py-2 text-warning-fg">
           <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
           <p>
-            <span className="font-semibold">{dutyDay.count === 0 ? 'No UIR' : reports(dutyDay.count)} for {formatDatePHT(date)}.</span>{' '}
+            <span className="font-semibold">{dutyDay.count === 0 ? 'No UIR' : reports(dutyDay.count)} for <PhtDate ymd={date} />.</span>{' '}
             Each guard files {uir.needed} for each duty day.
           </p>
         </div>
@@ -162,11 +162,11 @@ export default function GuardUirTab({ guardId, storeId, date, uir, client, shift
       <div className="flex flex-wrap gap-2 border-t pt-3">
         {phone && (
           <Button asChild className={TAP_MD}>
-            <a href={`tel:${phone}`}>Call</a>
+            <a href={`tel:${phone}`} className={TAP_MD}>Call</a>
           </Button>
         )}
         <Button asChild variant="outline" className={TAP_MD}>
-          <Link href={`/dashboard/reports/securityassistant/uir/guards/${guardId}/history?section=${client}&month=${month}`}>Full history</Link>
+          <Link href={`/dashboard/reports/securityassistant/uir/guards/${guardId}/history?section=${client}&month=${month}`} className={TAP_MD}>Full history</Link>
         </Button>
       </div>
     </div>

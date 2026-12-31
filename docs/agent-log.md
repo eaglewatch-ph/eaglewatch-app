@@ -420,3 +420,4 @@ full record.
 - 2026-12-31 · #742 · Sound-off: a day guard who stayed the night fills a post still empty (#683) · risk low · rounds 2 · arbiter 0 · merged — prod smoke pending · Codex 7d: 727 runs (288 high)
 - 2026-12-31 · #751 · Manpower cells: keyboard access, clear messages, standard look (EWDS H21) · risk high · rounds 4 · arbiter 4 (fix-verify 3, opus 3) · awaiting-owner-merge · Codex 7d: 730 runs (290 high)
 - 2026-12-31 · #755 · Edit store shows the saved values after Back (#732) · risk low · rounds 1 · arbiter 0 · merged · Codex 7d: 733 runs (291 high)
+- 2026-12-31 · #744 · Applicants line: phone sign-up, room screen and HR's Applicants page · risk high · rounds 4 · arbiter 4 (fix-verify 1, opus 1) · merged · Codex 7d: 734 runs (291 high)

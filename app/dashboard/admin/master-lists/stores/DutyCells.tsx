@@ -68,39 +68,43 @@ function DutyShiftCell({
   const [attempt, setAttempt] = useState<{ s: string; e: string } | null>(null)
   const hhmm = (t: string | null | undefined) => (t ?? '').slice(0, 5)
   // Confirmed by the refresh: reset the editor state (close it, drop the attempt and the error) in the same render pass, so a later
-  // click or start/end change never shows the stale prompt.
+  // click or start/end change never shows the stale prompt. The fields take the confirmed window (empty after a Clear).
   if (attempt !== null && hhmm(start) === attempt.s && hhmm(end) === attempt.e) {
+    setSVal(attempt.s)
+    setEVal(attempt.e)
     setAttempt(null)
     setErr(null)
     setOpen(false)
   }
 
-  const save = () => startTransition(async () => {
-    // 12 h cap (owner rule 2026-12-04): shown inline, nothing is sent.
-    const windowErr = dutyWindowError(sVal || null, eVal || null)
-    if (windowErr) { setErr(windowErr); return }
+  // Save and Clear are the same write (Clear = an empty window), so they share the rejection handling.
+  const write = (verb: 'save' | 'clear', s: string, e: string) => startTransition(async () => {
     setErr(null)
     setAttempt(null)
     try {
-      await saveDutyShift(detachmentId, shift, sVal || null, eVal || null)
-    } catch (e) {
-      addBreadcrumbLazy('action.rejected', 'duty-cells:save')
-      setErr(actionFailureText(e, maybeDoneText('Save', 'saved')))
+      await saveDutyShift(detachmentId, shift, s || null, e || null)
+    } catch (rejection) {
+      addBreadcrumbLazy('action.rejected', `duty-cells:${verb}`)
+      setErr(actionFailureText(rejection, verb === 'save' ? maybeDoneText('Save', 'saved') : maybeDoneText('Clear', 'cleared')))
       // A rejection can follow a committed write (response lost): re-read once so the cell shows the stored window. Awaited inside
-      // the transition (startTransition) so Save stays locked until the refreshed rows land.
-      if (!isSignedOutRejection(e)) {
-        if (hhmm(sVal) !== hhmm(start) || hhmm(eVal) !== hhmm(end)) setAttempt({ s: hhmm(sVal), e: hhmm(eVal) })
+      // the transition (startTransition) so the buttons stay locked until the refreshed rows land.
+      if (!isSignedOutRejection(rejection)) {
+        if (hhmm(s) !== hhmm(start) || hhmm(e) !== hhmm(end)) setAttempt({ s: hhmm(s), e: hhmm(e) })
         await safeRefresh({ startTransition })
       }
       return
     }
+    setSVal(s)
+    setEVal(e)
     setOpen(false)
   })
-  const clear = () => startTransition(async () => {
-    await saveDutyShift(detachmentId, shift, null, null)
-    setSVal(''); setEVal('')
-    setOpen(false)
-  })
+  const save = () => {
+    // 12 h cap (owner rule 2026-12-04): shown inline, nothing is sent.
+    const windowErr = dutyWindowError(sVal || null, eVal || null)
+    if (windowErr) { setErr(windowErr); return }
+    write('save', sVal, eVal)
+  }
+  const clear = () => write('clear', '', '')
 
   const display = start && end
     ? `${formatTime12(start)} - ${formatTime12(end)}`

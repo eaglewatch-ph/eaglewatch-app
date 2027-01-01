@@ -48,6 +48,8 @@ vi.mock('@/lib/datetime/request-now', () => ({
 
 function client() {
   return {
+    auth: { getUser: async () => ({ data: { user: { id: 'u-viewer' } } }) },
+    rpc: async () => ({ data: [], error: null }),
     from: (table: string) => {
       const data = table === 'profiles' ? { status: 'active', roles: viewerRoles } : (tableData[table] ?? [])
       const result = { data, error: null, count: Array.isArray(data) ? data.length : 1 }
@@ -62,7 +64,7 @@ function client() {
   }
 }
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(async () => client()) }))
-vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn(() => client()) }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn(() => client()), hasAdminClient: () => false }))
 // The own-employee lookup (the viewer's own DTR cells) is irrelevant here and would read through the mocked service-role client.
 vi.mock('@/lib/dtr/own-record', () => ({ viewerOwnEmployeeIds: async () => [] }))
 
@@ -397,5 +399,40 @@ describe('guard home ?as= picker', () => {
 
   it('an SA who is not a guard is sent to /dashboard', async () => {
     await expect(renderHome(['sa'])).rejects.toThrow('redirect /dashboard')
+  })
+})
+
+// The site and company addresses of an incident's site: read for an admin's recipient preview only, and never part of the
+// `incident` prop the client component receives.
+describe('critical-incident detail: contact fields stay on the server', () => {
+  const SITE = { id: 'd-1', name: 'Store One', client_id: 'c-1' }
+  const CONTACTS = {
+    id: 'd-1', client_id: 'c-1', email: 'site@client.example', client_email_recipients: null,
+    clients: { client_email_recipients: ['to@client.example'], client_email_cc: ['cc@client.example'], client_email_bcc: ['bcc@client.example'] },
+  }
+  const show = async (roles: string[], contactRows: unknown[] = [CONTACTS]) => {
+    viewerRoles = roles
+    tableData = {
+      sa_critical_incidents: { id: 'x-1', submitted_by: 'u-viewer', photo_urls: [], detachments: SITE },
+      detachments: contactRows,
+    }
+    return CriticalIncidentDetail({ params: Promise.resolve({ id: 'x-1' }), searchParams: Promise.resolve({}) })
+  }
+  const contactRead = () => calls.some((c) => c.table === 'detachments' && c.method === 'select' && /email/.test(String(c.args[0])))
+
+  it.each([['sa'], ['supervisor']])('a %s gets no contact field and no contact read happens', async (role) => {
+    const props = propsOf(await show([role]), 'incident')!
+    expect(props.incident.detachments).toEqual(SITE)
+    expect(contactRead()).toBe(false)
+  })
+
+  it('an admin gets the recipient preview, and the incident prop still carries no contact field', async () => {
+    const props = propsOf(await show(['admin']), 'incident')!
+    expect(props.clientRecipients).toEqual(['to@client.example'])
+    expect(props.incident.detachments).toEqual(SITE)
+  })
+
+  it('an admin page rejects when the contact read fails', async () => {
+    await expect(show(['admin'], [])).rejects.toThrow('Could not load the report. Try again.')
   })
 })

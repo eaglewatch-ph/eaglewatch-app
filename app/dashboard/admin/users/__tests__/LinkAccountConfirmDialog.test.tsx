@@ -7,7 +7,7 @@ import { stubPing, resetSafeRefresh, settleProbes } from '@/__tests__/helpers/sa
 const refresh = vi.hoisted(() => vi.fn())
 const push = vi.hoisted(() => vi.fn())
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh, push, replace: vi.fn() }) }))
-const toast = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn(), dismiss: vi.fn() }))
+const toast = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn(), warning: vi.fn(), dismiss: vi.fn() }))
 vi.mock('sonner', () => ({ toast }))
 const actions = vi.hoisted(() => ({ previewLinkByGuardCode: vi.fn(), linkEmployeeByGuardCode: vi.fn() }))
 vi.mock('../actions', () => actions)
@@ -49,7 +49,7 @@ function mount(props: Partial<React.ComponentProps<typeof LinkAccountConfirmDial
 afterEach(() => { cleanup(); resetSafeRefresh(); vi.unstubAllGlobals() })
 beforeEach(() => {
   refresh.mockReset(); push.mockReset()
-  toast.error.mockReset(); toast.success.mockReset()
+  toast.error.mockReset(); toast.success.mockReset(); toast.warning.mockReset()
   actions.previewLinkByGuardCode.mockReset(); actions.linkEmployeeByGuardCode.mockReset()
   stubPing()
 })
@@ -742,5 +742,81 @@ describe('ClaimedAccountLink (employee profile)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Link' }))
     await screen.findByText(/The employee for this code changed/)
     expect(screen.queryByRole('button', { name: 'Link account' })).toBeNull()
+  })
+})
+
+// Replace the old login while linking (#603). The server decides the offer; the dialog must never send or claim more than the admin ticked.
+describe('LinkAccountConfirmDialog — turning the old login off', () => {
+  const logins = { rows: [{ id: 'u9', email: 'old+synthetic@example.com', accountStatus: 'active', lastSeenAt: null }], missing: 0 }
+  const offered = (extra: Record<string, unknown> = {}) => preview(linkOutcome({ slot: 'additional' }), {
+    details: details({ logins }), replaceLogin: { accountId: 'u9', usedRecently: true }, replaceOffReason: null, ...extra,
+  })
+  const plain = { slot: 'additional', newRoles: ['guard'], removedRoles: [], movedFromIds: [], sets: {}, linksVersion: 3 }
+  const box = () => screen.findByRole('checkbox', { name: /Turn off this old login/ }) as Promise<HTMLInputElement>
+  const linked = (oldLogin?: Record<string, unknown>) => ({ ok: true, data: { outcome: 'linked', roles: ['guard'], ...(oldLogin ? { oldLogin } : {}) } })
+
+  // Failure caught: the box ticked by itself (or still ticked on the next opening), so a login goes off that nobody chose.
+  it('starts unticked on every opening, and unticked it sends and says nothing new', async () => {
+    actions.previewLinkByGuardCode.mockResolvedValue(offered())
+    actions.linkEmployeeByGuardCode.mockResolvedValue(linked())
+    mount()
+    expect((await box()).checked).toBe(false)
+    expect(screen.getByText('used in the last 7 days')).toBeTruthy()
+    expect(screen.getByText(/last seen: not recorded/)).toBeTruthy()
+    fireEvent.click(await box())
+    cleanup()
+    mount()
+    expect((await box()).checked).toBe(false)
+    expect(screen.queryByText(/Before you turn it off/)).toBeNull()
+    expect(screen.getByText('Becomes a second login for this employee.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Link account' }))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Linked — now Guard', expect.anything()))
+    expect(actions.linkEmployeeByGuardCode.mock.calls[0][3]).toStrictEqual(plain)
+  })
+
+  // Failure caught: the admin told the old login is off when it is still on (or not warned about unsent reports before choosing).
+  it.each<[string, Record<string, unknown>, 'success' | 'warning', string]>([
+    ['off', { state: 'off' }, 'success', 'Linked. The old login is off.'],
+    ['not off', { state: 'not_off', reason: 'it is an admin account' }, 'warning', 'Linked. The old login was NOT turned off: it is an admin account. You can handle it in Multiple logins.'],
+    ['unknown', { state: 'unknown' }, 'warning', 'Linked. We could not confirm whether the old login is off: check the employee profile.'],
+  ])('ticked: says what will happen, sends the login shown, and reports "%s"', async (_label, oldLogin, kind, message) => {
+    actions.previewLinkByGuardCode.mockResolvedValue(offered())
+    actions.linkEmployeeByGuardCode.mockResolvedValue(linked(oldLogin))
+    mount()
+    fireEvent.click(await box())
+    expect(screen.getByText(/^Before you turn it off: reports saved on their phone/)).toBeTruthy()
+    expect(screen.getByText('Becomes their login, and the old one is turned off.')).toBeTruthy()
+    expect(screen.queryByText('Becomes a second login for this employee.')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Link account' }))
+    await waitFor(() => expect(toast[kind]).toHaveBeenCalledWith(message, expect.objectContaining({ action: expect.objectContaining({ label: 'Open employee' }) })))
+    expect(actions.linkEmployeeByGuardCode.mock.calls[0][3]).toStrictEqual({ ...plain, replaceLogin: { accountId: 'u9' } })
+    expect(toast.success.mock.calls.length + toast.warning.mock.calls.length).toBe(1)
+  })
+
+  // Failure caught: a lost answer reading as "only the link may have happened" while a login may now be off.
+  it('ticked and the answer is lost: points to the employee profile for the old login', async () => {
+    actions.previewLinkByGuardCode.mockResolvedValue(offered())
+    actions.linkEmployeeByGuardCode.mockRejectedValue(new Error('network'))
+    mount()
+    fireEvent.click(await box())
+    fireEvent.click(screen.getByRole('button', { name: 'Link account' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(
+      'Link failed — check your connection and try again. It may already be linked. The employee profile shows whether the old login is off.',
+    ))
+  })
+
+  // Failure caught: no word on why the box is missing, or a queue (which takes only the plain case) offering it.
+  it('without an offer says why, and a queue shows neither the box nor the reason', async () => {
+    const reason = 'More than one of their logins is on. Use Multiple logins to sort them out.'
+    actions.previewLinkByGuardCode.mockResolvedValue(offered({ replaceLogin: null, replaceOffReason: reason }))
+    mount()
+    await screen.findByText(reason)
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    cleanup()
+    actions.previewLinkByGuardCode.mockResolvedValue(offered({ replaceOffReason: reason }))
+    mount({ queue: { position: 1, total: 2, onLinked: vi.fn(), onOwed: vi.fn(), onNext: vi.fn(), onSkip: vi.fn() } })
+    await screen.findByText('Will get')
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(screen.queryByText(reason)).toBeNull()
   })
 })

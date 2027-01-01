@@ -448,6 +448,15 @@ export const AUDIT_ACTIONS = {
     update: 'employee_offense.update',
     delete: 'employee_offense.delete',
   },
+  /** Materials > Promotion Order. resourceId = promotion_orders.id; metadata carries ids and numbers, never names or typed reasons. */
+  promotionOrder: {
+    create:          'promotion_order.create',
+    cancel:          'promotion_order.cancel',
+    signatures:      'promotion_order.signatures',
+    change_waived:   'promotion_order.change_waived',
+    scan_attach:     'promotion_order.scan_attach',
+    scan_unreadable: 'promotion_order.scan_unreadable',
+  },
   awol: {
     confirm:               'awol.confirm',
     clear:                 'awol.clear',

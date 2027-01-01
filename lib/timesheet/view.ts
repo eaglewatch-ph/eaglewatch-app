@@ -7,7 +7,7 @@ import type { DmcCellSoundoffIds } from '@/lib/dmc/cell-types'
 import { isNoonPhtAnchor } from '@/lib/datetime/pht'
 import { isNonWorkingStatus } from '@/lib/dtr/hours'
 import { changedSinceCopy } from './copy'
-import { clockHours, recordHours, shownValue, type DayState, type DayValue } from './day-state'
+import { clockHours, recordHours, setByHand, shownValue, type DayState, type DayValue } from './day-state'
 import { printOf, type Line, type OpenItem, type ShiftState, type StoreCounts, type StoreState, type StoreStatus } from './store-state'
 import type {
   DayKind, HistoryRow, How, KnownBy, OffKind, OpenRequest, ReasonCode, RequestKind, Shift, StoreLevel, StoreRead,
@@ -89,12 +89,16 @@ export type FullView = Shared & {
   requests: ViewRequest[]
   rounded: RoundedDay[]
   differences: Difference[]
+  /** The saved days that were set by hand (`setByHand`), on the lines shown. No note. */
+  byHand: ByHandDay[]
   /** Typed into the sheet by hand to compare: no Copy. */
   compare: boolean
   copied: { by: string | null; at: string; changed: boolean } | null
 }
 
 export type StoreView = CoveredView | FullView
+
+export type ByHandDay = { guardId: string; date: string; kind: DayKind; hours: number | null; how: How; knownBy: KnownBy | null }
 
 const lineOf = (line: ViewLine, keep: number[]): ViewLine => ({
   guardId: line.guardId,
@@ -163,6 +167,12 @@ function differences(read: StoreRead, onLines: Set<string>): Difference[] {
     return same ? [] : [{ guardId: d.guard_id, date: d.work_date, page, dmc }]
   })
 }
+
+const byHand = (read: StoreRead, onLines: Set<string>): ByHandDay[] =>
+  read.facts.days.filter((d) => onLines.has(d.guard_id) && setByHand(d)).map((d) => ({
+    guardId: d.guard_id, date: d.work_date, kind: d.kind, hours: d.hours === null ? null : Number(d.hours), how: d.how,
+    knownBy: d.known_by,
+  }))
 
 /** The other side of a two-store question, as far as the read let the viewer see it. */
 function twoStores(read: StoreRead, q: OpenRequest, names: ViewNames): Pick<ViewRequest, 'other' | 'asked' | 'claimGone'> {
@@ -244,6 +254,7 @@ export function toView(read: StoreRead, state: StoreState, names: ViewNames = {}
     requests,
     rounded: roundedDays(read, state.dates, lines),
     differences: differences(read, onLines),
+    byHand: byHand(read, onLines),
     compare: !!names.compare,
     copied: facts.period?.copied_at
       ? {

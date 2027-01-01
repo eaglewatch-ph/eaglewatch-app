@@ -17,8 +17,11 @@ import { actionFailureText } from '@/lib/ui/failure-text'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 import CheckStore from './CheckStore'
+import CompareSwitch from './CompareSwitch'
 import DayPanel from './DayPanel'
+import DmcDifferences from './DmcDifferences'
 import type { Paint } from './press'
+import SetByHand from './SetByHand'
 import StoreGrid from './StoreGrid'
 import StorePhone from './StorePhone'
 import ToSettle from './ToSettle'
@@ -125,9 +128,12 @@ function StoreDays({ id, half, name, ownLines, version }: { id: string; half: st
         <p className="text-xs text-muted-foreground">Checked <PhtDate instant={view.period.at} month="short" /></p>
       )}
       {view.level !== 'cover' && <CheckStore view={view} onStore={paint} />}
+      {view.level !== 'cover' && <CompareSwitch view={view} onStore={paint} onCompare={(compare) => setView({ ...view, compare })} />}
       {noGuard}
       {phone ? <StorePhone view={view} onOpen={onOpen} /> : <StoreGrid view={view} storeName={name} onOpen={onOpen} />}
       {view.level !== 'cover' && <ToSettle view={view} onStore={paint} ownLines={ownLines} />}
+      {view.level !== 'cover' && <DmcDifferences view={view} />}
+      {view.level !== 'cover' && <SetByHand view={view} />}
       {picked && (
         <DayPanel
           key={`${picked.guardId}:${picked.date}`}
@@ -161,6 +167,7 @@ function StoreRowCard({ store, half, openId, onOpen, ownLines, stale }: StoreLis
         </Button>
       </div>
       {store.coverDates && <p className="text-sm text-muted-foreground">Covering {dateRanges(store.coverDates)}, read only.</p>}
+      {store.compare && <p className="text-sm text-muted-foreground">Typed by hand to compare</p>}
       {summary && work && (
         <>
           <p className="break-words text-sm">{facts(summary)}</p>
@@ -172,7 +179,11 @@ function StoreRowCard({ store, half, openId, onOpen, ownLines, stale }: StoreLis
         </>
       )}
       {summary?.checkedAt && (
-        <p className="text-xs text-muted-foreground">Checked <PhtDate instant={summary.checkedAt} month="short" /></p>
+        <p className="text-xs text-muted-foreground">
+          Checked <PhtDate instant={summary.checkedAt} month="short" />
+          {/* A store that needs work says it in its line above. */}
+          {!work && summary.counts.handDays > 0 && ` · ${count(summary.counts.handDays, 'day set by hand', 'days set by hand')}`}
+        </p>
       )}
       {open && <StoreDays key={`${half}:${store.id}`} id={store.id} half={half} name={store.name} ownLines={ownLines?.[store.id]} version={stale?.[store.id]} />}
     </li>

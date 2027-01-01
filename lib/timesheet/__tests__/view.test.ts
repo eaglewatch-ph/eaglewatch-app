@@ -235,3 +235,22 @@ describe('toView: what the settle and copy screens need', () => {
     expect([free.status, held.status]).toEqual(['ready', 'to_settle'])
   })
 })
+
+describe('toView: the days set by hand', () => {
+  it('lists only days set by hand, with how the SA knew and no note, and gives a covering SA none', () => {
+    const saved = (date: string, over: Partial<SavedDay>): SavedDay => ({
+      guard_id: 'g1', work_date: date, kind: 'worked', shift: 'DS', hours: 12, how: 'record', reason: null, known_by: null, note: null,
+      needs: [], version: 1, saved_by: 'u1', saved_at: NOW, seen_record: rec('g1', date), seen_elsewhere: [], moved: false,
+      elsewhere_changed: false, ...over,
+    })
+    const facts = {
+      served: [D, '2026-12-02'], roster: [span('g1', D, '2026-12-02')], records: [rec('g1')],
+      days: [saved(D, {}), saved('2026-12-02', { how: 'filled', known_by: 'visited', note: 'Typed words', seen_record: null })],
+    }
+    const seen = view(read(facts, { names: { g1: 'Guard One' } })) as { byHand?: unknown }
+    expect(seen.byHand).toEqual([{ guardId: 'g1', date: '2026-12-02', kind: 'worked', hours: 12, how: 'filled', knownBy: 'visited' }])
+    const covering = view(read(facts, { level: 'cover', can_write: false, stamp: null, names: { g1: 'Guard One' } }))
+    expect(covering).not.toHaveProperty('byHand')
+    expect(JSON.stringify(covering)).not.toContain('visited')
+  })
+})

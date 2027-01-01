@@ -45,8 +45,8 @@ export type EmployeeSearchOpts = {
   excludePlaceholders?: boolean
   // Restrict to a single detachment (employees.detachment_id). Undefined = no filter.
   detachmentId?: string
-  // Restrict to employees whose detachment belongs to this client (an inner join, so a guard with no detachment drops out).
-  // Undefined = no join and no filter.
+  // Restrict to employees whose detachment belongs to this client (a guard with no detachment drops out).
+  // Undefined = no filter.
   clientId?: string
   // Restrict to these employee ids (#3013: revalidating the picker's "Recently filed for" chips against the live filters). With ids and an empty
   // query the search is an id lookup under every other filter here; without ids an empty query returns nothing, as before.
@@ -168,10 +168,6 @@ async function searchEmployeesIn(
 
   const supabase = await createClient()
   const limit = opts.limit ?? DEFAULT_LIMIT
-  // Inner only for a client filter: a plain embed keeps the employees with no detachment.
-  const columns = `id, full_name, position, guard_code, status, photo_url, detachment_id, detachments!detachment_id${
-    opts.clientId ? '!inner' : ''
-  }(name)`
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   function applyFilters(q: any) {
@@ -194,7 +190,8 @@ async function searchEmployeesIn(
       q = q.eq('detachment_id', opts.detachmentId)
     }
     if (opts.clientId) {
-      q = q.eq('detachments.client_id', opts.clientId)
+      // The first filter only empties the embedded store; the second drops the employee whose store is not of this client.
+      q = q.eq('detachments.client_id', opts.clientId).not('detachments', 'is', null)
     }
     // wide-scope-ok: a supervisor's own detachments, chunked to <= 50 ids by searchEmployees
     if (scopeIds) q = q.in('detachment_id', scopeIds)
@@ -207,7 +204,7 @@ async function searchEmployeesIn(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { data, error } = await applyFilters((supabase as any)
       .from('employees')
-      .select(columns)
+      .select('id, full_name, position, guard_code, status, photo_url, detachment_id, detachments!detachment_id(name)')
       .in('id', lookupIds)).limit(lookupIds.length)
     if (error) {
       console.error('[searchEmployees] id lookup failed', { error })
@@ -226,7 +223,7 @@ async function searchEmployeesIn(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let q: any = (supabase as any)
       .from('employees')
-      .select(columns)
+      .select('id, full_name, position, guard_code, status, photo_url, detachment_id, detachments!detachment_id(name)')
     for (const t of nameTokens) q = q.ilike('full_name_unaccent', `%${foldAccents(t)}%`)
     return applyFilters(q).order('full_name').limit(limit)
   }
@@ -250,7 +247,7 @@ async function searchEmployeesIn(
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (supabase as any)
           .from('employees')
-          .select(columns)
+          .select('id, full_name, position, guard_code, status, photo_url, detachment_id, detachments!detachment_id(name)')
           // PostgREST array-contains: previous_guard_codes @> ARRAY[trimmed]
           .contains('previous_guard_codes', [trimmed]),
       )
@@ -264,7 +261,7 @@ async function searchEmployeesIn(
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (supabase as any)
         .from('employees')
-        .select(columns)
+        .select('id, full_name, position, guard_code, status, photo_url, detachment_id, detachments!detachment_id(name)')
         .ilike('guard_code', `${escapedCode}%`),
     )
       .order('full_name')

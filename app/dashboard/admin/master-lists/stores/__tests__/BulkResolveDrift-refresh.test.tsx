@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, cleanup, act } from '@testing-library/react'
+import { deferred } from '@/__tests__/helpers/confirm-dialog'
 import { resetSafeRefresh, settleProbes, stubPing } from '@/__tests__/helpers/safe-refresh'
 import { UNSAVED_EDITS_TOAST_TEXT } from '@/lib/ui/safe-refresh'
 
@@ -22,7 +23,7 @@ vi.mock('../bulk-drift-actions', () => ({
   undoMatchIdofHours: vi.fn(),
 }))
 
-import { ResolveDriftRowButton } from '../BulkResolveDrift'
+import { BulkResolveDriftBanner, ResolveDriftRowButton } from '../BulkResolveDrift'
 import type { DriftingStore } from '../duty-utils'
 
 const store: DriftingStore = {
@@ -56,11 +57,30 @@ describe('BulkResolveDriftModal — refresh on every path', () => {
     bulk.mockResolvedValue({ ok: true, updated: 1, failed: [] })
     openModal()
     fireEvent.click(screen.getByRole('radio', { name: /Trust duty windows/ }))
-    clickResolve()
+    fireEvent.click(screen.getByRole('button', { name: 'Update 1 signed IDOF' }))
     await waitFor(() => expect(screen.getByText('Updated 1 shift.')).toBeTruthy())
     await settled()
     expect(bulk).toHaveBeenCalledWith(expect.objectContaining({ direction: 'idof' }))
     expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  // Failure caught: the confirm button claims more signed records will be rewritten than the server writes.
+  it('idof direction counts only the rows not already at the window hours', () => {
+    render(<ResolveDriftRowButton store={{
+      ...store, idofRates: [8, 12], canReshapeWindow: false,
+      idofRows: [{ id: 'i1', idofNumber: 'N1', currentHours: 8 }, { id: 'i2', idofNumber: 'N2', currentHours: 12 }],
+    }} />)
+    fireEvent.click(screen.getByRole('button', { name: /Resolve drift for Store A/ }))
+    fireEvent.click(screen.getByRole('radio', { name: /Trust duty windows/ }))
+    expect(screen.getByRole('button', { name: 'Update 1 signed IDOF' })).toBeEnabled()
+  })
+
+  // Failure caught: one record serving both shifts is announced as two signed records.
+  it('idof direction counts a row shared by the day and night shift once', () => {
+    render(<BulkResolveDriftBanner clientLabel="Client A" stores={[store, { ...store, shift: 'ns' }]} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Resolve all drift' }))
+    fireEvent.click(screen.getByRole('radio', { name: /Trust duty windows/ }))
+    expect(screen.getByRole('button', { name: 'Update 1 signed IDOF' })).toBeEnabled()
   })
 
   it('partial failure (updated 1, failed 1) → message + refresh x1', async () => {
@@ -114,6 +134,24 @@ describe('BulkResolveDriftModal — refresh on every path', () => {
     clickResolve()
     await waitFor(() => expect(screen.getByText('You do not have permission to resolve drift in bulk.')).toBeTruthy())
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+  })
+
+  // Failure caught: the window is dismissed mid-write, so a failure has nowhere to show and the list looks untouched.
+  it('Cancel and Escape do nothing while the batch is running', async () => {
+    const d = deferred<{ error: string }>()
+    bulk.mockReturnValue(d.promise)
+    openModal(); clickResolve()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Resolving…' })).toBeDisabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    await act(async () => { d.resolve({ error: 'refused' }) }) // a transition left open would hold every later test's buttons
+  })
+
+  // Failure caught: a screen reader hears unnamed checkboxes, so the wrong store's signed records get rewritten.
+  it('each row checkbox is named by its branch and shift', () => {
+    openModal()
+    expect(screen.getByRole('checkbox', { name: 'Include Store A, day shift' })).toBeChecked()
   })
 
   it('top-level refusal (nothing written) → error shown, refresh x0', async () => {

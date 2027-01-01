@@ -56,6 +56,13 @@ describe('findPlacements', () => {
     expect(h.loadPlacementSites).toHaveBeenCalledTimes(1)
   })
 
+  it('answers with an error when the sites cannot be loaded, not with a search result', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    h.loadPlacementSites.mockRejectedValue(new Error('read timed out'))
+    await expect(findPlacements({ lat: 14.5, lng: 121 })).resolves.toEqual({ error: "Couldn't load the sites. Try again." })
+    spy.mockRestore()
+  })
+
   it('refuses a non-admin who holds human-resources via classifications: no service-role read happens', async () => {
     h.requireAdmin.mockRejectedValue(new Error('Forbidden: admin role required'))
     await expect(findPlacements({ employeeId: 'emp-1' })).rejects.toThrow('Forbidden')

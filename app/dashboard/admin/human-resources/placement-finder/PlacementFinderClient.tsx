@@ -12,6 +12,7 @@ import type { RankedPlacementSite } from '@/lib/placement/types'
 import { useToday } from '@/lib/datetime/today-context'
 
 type Origin = { lat: number; lng: number; label: string; precision: string }
+type ApplicantDraft = { open: boolean; first: string; last: string; contact: string }
 
 export function PlacementFinderClient({ canEdit, initialEmployeeId, initialEmployeeLabel }: {
   canEdit: boolean
@@ -41,6 +42,8 @@ export function PlacementFinderClient({ canEdit, initialEmployeeId, initialEmplo
   const [groupSites, setGroupSites] = useState(true)
   const [pinMode, setPinMode] = useState<'default' | 'experience'>('default')
   const [bandByDet, setBandByDet] = useState<Record<string, string> | null>(null)
+  // Held here, not in SaveApplicantBlock: a search that cannot load unmounts the block.
+  const [draft, setDraft] = useState<ApplicantDraft>({ open: false, first: '', last: '', contact: '' })
 
   function credentials() {
     if (!stage2) return null
@@ -69,7 +72,15 @@ export function PlacementFinderClient({ canEdit, initialEmployeeId, initialEmplo
         credentials: credentials(),
       })
       if (seq !== reqSeq.current) return // superseded by a newer search
-      if ('error' in res) { setError(res.error); return }
+      if ('error' in res) {
+        setError(res.error)
+        // The previous search's matches must not stay saveable under a new location; only a searched pin stays on the map.
+        setSites([])
+        setSelectedId(null)
+        setSearchedGuardYears(null)
+        setOrigin(coords ? { ...coords, label: 'Pinned location', precision: 'manual' } : null)
+        return
+      }
       setOrigin(res.origin)
       setSites(res.sites)
       setSearchedGuardYears(res.searchedGuardYears)
@@ -226,7 +237,7 @@ export function PlacementFinderClient({ canEdit, initialEmployeeId, initialEmplo
         </ul>
 
         {canEdit && origin && sites.length > 0 && !employeeId && (
-          <SaveApplicantBlock origin={origin} address={address} matched={shown} stage2={stage2}
+          <SaveApplicantBlock draft={draft} setDraft={setDraft} origin={origin} address={address} matched={shown} stage2={stage2}
             credentials={{ birthDate, heightFt, heightIn, education }} searching={pending} />
         )}
       </div>
@@ -286,7 +297,9 @@ export function PlacementFinderClient({ canEdit, initialEmployeeId, initialEmplo
   )
 }
 
-function SaveApplicantBlock({ origin, address, matched, stage2, credentials, searching }: {
+function SaveApplicantBlock({ draft, setDraft, origin, address, matched, stage2, credentials, searching }: {
+  draft: ApplicantDraft
+  setDraft: (draft: ApplicantDraft) => void
   origin: Origin
   address: string
   matched: RankedPlacementSite[]
@@ -294,10 +307,7 @@ function SaveApplicantBlock({ origin, address, matched, stage2, credentials, sea
   credentials: { birthDate: string; heightFt: string; heightIn: string; education: string }
   searching: boolean // the pin may already be new while `matched` is still the last search's
 }) {
-  const [open, setOpen] = useState(false)
-  const [first, setFirst] = useState('')
-  const [last, setLast] = useState('')
-  const [contact, setContact] = useState('')
+  const { open, first, last, contact } = draft
   const [msg, setMsg] = useState<string | null>(null)
   const [pending, start] = useTransition()
 
@@ -320,15 +330,15 @@ function SaveApplicantBlock({ origin, address, matched, stage2, credentials, sea
     })
   }
 
-  if (!open) return <button onClick={() => setOpen(true)} className={cn(TAP_MD, 'w-full rounded border border-dashed py-2 text-sm text-gray-600')}>Save as applicant…</button>
+  if (!open) return <button onClick={() => setDraft({ ...draft, open: true })} className={cn(TAP_MD, 'w-full rounded border border-dashed py-2 text-sm text-gray-600')}>Save as applicant…</button>
   return (
     <div className="rounded-lg border bg-white p-4 space-y-2">
       <div className="text-sm font-medium">Save as applicant (for interview)</div>
       <div className="grid grid-cols-2 gap-2">
-        <input value={first} onChange={(e) => setFirst(e.target.value)} placeholder="First name" className={cn(TAP_MD, 'rounded border px-2 py-1 text-base md:text-sm')} />
-        <input value={last} onChange={(e) => setLast(e.target.value)} placeholder="Last name" className={cn(TAP_MD, 'rounded border px-2 py-1 text-base md:text-sm')} />
+        <input value={first} onChange={(e) => setDraft({ ...draft, first: e.target.value })} placeholder="First name" className={cn(TAP_MD, 'rounded border px-2 py-1 text-base md:text-sm')} />
+        <input value={last} onChange={(e) => setDraft({ ...draft, last: e.target.value })} placeholder="Last name" className={cn(TAP_MD, 'rounded border px-2 py-1 text-base md:text-sm')} />
       </div>
-      <input value={contact} onChange={(e) => setContact(e.target.value)} placeholder="Contact number" className={cn(TAP_MD, 'w-full rounded border px-2 py-1 text-base md:text-sm')} />
+      <input value={contact} onChange={(e) => setDraft({ ...draft, contact: e.target.value })} placeholder="Contact number" className={cn(TAP_MD, 'w-full rounded border px-2 py-1 text-base md:text-sm')} />
       <button onClick={save} disabled={searching || pending || !first || !last} className={cn(TAP_MD, 'w-full rounded bg-green-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50')}>
         {pending ? 'Saving…' : searching ? 'Finding nearby sites…' : 'Create applicant'}
       </button>

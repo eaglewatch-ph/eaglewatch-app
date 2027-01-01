@@ -6,7 +6,9 @@
 import 'server-only'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { chunkIds, runWindowed } from '@/lib/supabase/chunked-in'
+import type { StoreState } from './store-state'
 import type { HistoryRow, StoreRead, StoreRow } from './types'
+import { toView, type StoreView } from './view'
 
 /** timesheet_read takes at most 25 stores in one call. */
 const STORES_PER_CALL = 20
@@ -70,4 +72,25 @@ export async function loadUserName(userId: string): Promise<string | null> {
   const { data, error } = await createAdminClient().from('profiles').select('full_name').eq('id', userId).maybeSingle()
   if (error) throw new Error('user name did not load', { cause: error })
   return data?.full_name ?? null
+}
+
+/**
+ * The view of one read with what it names: who checked and copied, the other store of a two-store question (only ids the read left
+ * visible) and the compare switch. A covering SA gets none of these.
+ */
+export async function loadStoreView(read: StoreRead, state: StoreState): Promise<StoreView> {
+  if (read.level === 'cover') return toView(read, state)
+  const { period, requests } = read.facts
+  const people = [period?.checked_by, period?.copied_by].flatMap((id) => (id ? [id] : []))
+  const stores = requests.flatMap((q) => (q.kind === 'two_stores' && q.status !== 'answered'
+    ? [q.detachment_id, q.other_detachment_id].flatMap((id) => (id && id !== read.detachment_id ? [id] : []))
+    : []))
+  const [named, storeNames, compare] = await Promise.all([
+    Promise.all([...new Set(people)].map(async (id) => [id, await loadUserName(id)] as const)),
+    loadStoreNames([...new Set(stores)]),
+    loadCompare(read.detachment_id),
+  ])
+  return toView(read, state, {
+    people: Object.fromEntries(named.flatMap(([id, name]) => (name ? [[id, name]] : []))), stores: storeNames, compare,
+  })
 }

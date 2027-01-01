@@ -149,3 +149,89 @@ describe('toOneDay: what of one date reaches the browser', () => {
     expect(toOneDay(view(r), NEXT)).toBeNull()
   })
 })
+
+describe('toView: what the settle and copy screens need', () => {
+  const day = (over: Partial<SavedDay> = {}): SavedDay => ({
+    guard_id: 'g1', work_date: D, kind: 'worked', shift: 'DS', hours: 10, how: 'changed', reason: 'left_early', known_by: null, note: null,
+    needs: [], version: 3, saved_by: 'u1', saved_at: NOW, seen_record: rec('g1'), seen_elsewhere: [], moved: false,
+    elsewhere_changed: false, ...over,
+  })
+  const ask = (over: Partial<OpenRequest> = {}): OpenRequest => ({
+    id: 'q1', detachment_id: 's1', half_start: D, kind: 'two_stores', guard_id: 'g1', work_date: D, shift: null,
+    other_detachment_id: 's2', status: 'open', with_days: false, reason: null, note: null, asked_by: 'u1', asked_at: NOW,
+    answer: null, answered_by: null, answered_at: null, guards: null, hours: null, ...over,
+  })
+  const claim: Elsewhere = { guard_id: 'g1', work_date: D, kind: 'worked', from: 'record', hours: 10, detachment_id: 's2', client_has_page: true }
+  const full = (r: StoreRead, names = {}) => {
+    const seen = toView(r, storeState(r, NOW), names)
+    if (seen.level === 'cover') throw new Error('a full view is expected')
+    return seen
+  }
+
+  it('gives a covering SA no version, name, question, difference or compare switch', () => {
+    const r = read(
+      {
+        roster: [span('g1', D, D)], records: [rec('g1')], days: [day()],
+        period: { status: 'checked', checked_by: 'u1', checked_at: NOW, copied_by: 'u1', copied_at: NOW },
+      },
+      { level: 'cover', can_write: false, stamp: null, names: { g1: 'Guard One' } },
+    )
+    const seen = toView(r, storeState(r, NOW), { people: { u1: 'Person Who Checked' }, compare: true })
+    const json = JSON.stringify(seen)
+    for (const other of ['version', 'value', 'Person Who Checked', 'differences', 'rounded', 'compare', 'copied']) {
+      expect(json).not.toContain(`"${other}`)
+    }
+  })
+
+  it('lists a rounded day and a day that differs from the DMC, and names who checked and copied', () => {
+    const r = read(
+      {
+        roster: [span('g1', D, D), span('g2', D, D)], records: [rec('g1'), { ...rec('g2'), hours_rendered: 12.5, hours_worked: 12.5 }],
+        days: [day()], relief: [{ guard_id: 'g2', work_date: D, arrived: false, reason: 'Relief was late' }],
+        period: {
+          status: 'checked', checked_by: 'u1', checked_at: NOW, copied_by: 'u2', copied_at: NOW, copied_print: 'print-of-another-text',
+        },
+      },
+      { names: { g1: 'Guard One', g2: 'Guard Two' } },
+    )
+    const seen = full(r, { people: { u1: 'Person Who Checked', u2: 'Person Who Copied' } })
+    expect(seen.rounded).toEqual([
+      { guardId: 'g2', date: D, shift: 'DS', typed: 12.5, ordered: 12, reason: 'Relief was late', arrived: false },
+    ])
+    expect(seen.differences).toEqual([
+      { guardId: 'g1', date: D, page: { kind: 'worked', shift: 'DS', hours: 10 }, dmc: { kind: 'worked', shift: 'DS', hours: 12 } },
+    ])
+    expect(seen.period?.by).toBe('Person Who Checked')
+    expect(seen.copied).toEqual({ by: 'Person Who Copied', at: NOW, changed: true })
+    expect(seen.lines.find((l) => l.guardId === 'g1')!.days[0]).toMatchObject({ version: 3, value: 'count DS 10' })
+    expect(JSON.stringify(seen)).not.toContain('"u1"')
+  })
+
+  it('names the other store of a two-store question only where the read shows it, and says when its claim is gone', () => {
+    const facts = { roster: [span('g1', D, D)], elsewhere: [claim], requests: [ask()] }
+    expect(full(read(facts), { stores: { s2: 'Synthetic Branch Two' } }).requests[0]).toMatchObject({
+      other: { id: 's2', store: 'Synthetic Branch Two', hours: 10 }, claimGone: false,
+    })
+    // Hidden: the read nulls the store and the hours, so there is only that there is one.
+    const hidden = read({
+      ...facts, elsewhere: [{ ...claim, detachment_id: null, hours: null, from: null }], requests: [ask({ other_detachment_id: null })],
+    })
+    expect(full(hidden, { stores: { s2: 'Synthetic Branch Two' } }).requests[0]).toMatchObject({
+      other: { id: null, store: null, hours: null }, claimGone: false,
+    })
+    expect(full(read({ ...facts, elsewhere: [] })).requests[0].claimGone).toBe(true)
+  })
+
+  it('does not offer a check or a button on a day whose other half waits at another store', () => {
+    // g2 fills the post, so the store is ready but for what waits.
+    const facts = {
+      roster: [span('g1', D, D), span('g2', D, D)], records: [rec('g2')],
+      days: [day({ kind: 'other_store', shift: null, hours: null, how: 'changed', seen_record: null })],
+    }
+    const free = full(read(facts))
+    const held = full(read(facts, { here_waits: [{ guard_id: 'g1', work_date: D }] }))
+    expect(free.lines[0].days[0]).not.toHaveProperty('waitsElsewhere')
+    expect(held.lines[0].days[0].waitsElsewhere).toBe(true)
+    expect([free.status, held.status]).toEqual(['ready', 'to_settle'])
+  })
+})

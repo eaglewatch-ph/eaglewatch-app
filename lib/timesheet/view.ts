@@ -6,9 +6,12 @@
 import type { DmcCellSoundoffIds } from '@/lib/dmc/cell-types'
 import { isNoonPhtAnchor } from '@/lib/datetime/pht'
 import { isNonWorkingStatus } from '@/lib/dtr/hours'
-import { clockHours, recordHours, shownValue, type DayState } from './day-state'
+import { changedSinceCopy } from './copy'
+import { clockHours, recordHours, shownValue, type DayState, type DayValue } from './day-state'
 import { printOf, type Line, type OpenItem, type ShiftState, type StoreCounts, type StoreState, type StoreStatus } from './store-state'
-import type { DayKind, HistoryRow, How, KnownBy, OffKind, ReasonCode, RequestKind, Shift, StoreLevel, StoreRead } from './types'
+import type {
+  DayKind, HistoryRow, How, KnownBy, OffKind, OpenRequest, ReasonCode, RequestKind, Shift, StoreLevel, StoreRead,
+} from './types'
 
 /** A day as the browser gets it. A waiting day also carries the hours that wait: saved, or on record at this store. */
 export type ViewDay = DayState & {
@@ -16,6 +19,8 @@ export type ViewDay = DayState & {
   /** The saved row's version, null when nobody saved the day; and what the day says (`shownValue`). A covering SA gets neither. */
   version?: number | null
   value?: string
+  /** The day's other half waits for head office at another store: the waiting mark, and no button. */
+  waitsElsewhere?: true
 }
 export type ViewLine = Omit<Line, 'days'> & { days: ViewDay[] }
 
@@ -32,7 +37,27 @@ export type ViewRequest = {
   by: 'head_sa' | 'office' | null
   mayAnswer: boolean
   takeBack: boolean
+  /** Two stores only. `id` and `store` are null where the viewer may not be told which: then only that there is one. */
+  other?: { id: string | null; store: string | null; hours: number | null }
+  /** Two stores only: no worked claim is left at another store, so the question can be closed ('gone'). */
+  claimGone?: boolean
 }
+
+/** A day of the rounded list: what was typed against what is ordered, and the relief (`arrived` null: no report). */
+export type RoundedDay = {
+  guardId: string
+  date: string
+  shift: Shift
+  typed: number
+  ordered: number
+  reason: string | null
+  arrived: boolean | null
+}
+/** A saved day that says something else than the DMC's record; `dmc` null: nothing there. */
+export type Difference = { guardId: string; date: string; page: DayValue; dmc: DayValue | null }
+
+/** What the view names beside the read, loaded by the caller: people and stores by id, and the compare switch. */
+export type ViewNames = { people?: Record<string, string>; stores?: Record<string, string>; compare?: boolean }
 
 type Shared = {
   id: string
@@ -60,6 +85,11 @@ export type FullView = Shared & {
   offers: { guardId: string | null; name: string; slot: number }[]
   silent: { guardId: string; before: [boolean, boolean]; soundedNow: boolean }[]
   requests: ViewRequest[]
+  rounded: RoundedDay[]
+  differences: Difference[]
+  /** Typed into the sheet by hand to compare: no Copy. */
+  compare: boolean
+  copied: { by: string | null; at: string; changed: boolean } | null
 }
 
 export type StoreView = CoveredView | FullView
@@ -88,20 +118,81 @@ const withHeld = (read: StoreRead, dates: string[], line: Line): ViewLine => ({
   }),
 })
 
-/** What a press sends back as `shown`, for the days of a viewer who may write. */
+/** What a press sends back as `shown`, for the days of a viewer who may write, and the days that wait at another store. */
 function shownDays(read: StoreRead, dates: string[], line: ViewLine): ViewLine {
   const versions = new Map(read.facts.days.filter((d) => d.guard_id === line.guardId).map((d) => [d.work_date, d.version]))
-  return { ...line, days: line.days.map((day, i) => ({ ...day, version: versions.get(dates[i]) ?? null, value: shownValue(day) })) }
+  const waits = new Set(read.here_waits?.filter((w) => w.guard_id === line.guardId).map((w) => w.work_date))
+  return {
+    ...line,
+    days: line.days.map((day, i) => ({
+      ...day,
+      version: versions.get(dates[i]) ?? null,
+      value: shownValue(day),
+      ...(waits.has(dates[i]) ? { waitsElsewhere: true as const } : {}),
+    })),
+  }
+}
+
+/** The days a press can accept the ordered hours for: never the viewer's own, nor one that waits. */
+function roundedDays(read: StoreRead, dates: string[], lines: ViewLine[]): RoundedDay[] {
+  return lines.flatMap((line) => (line.own ? [] : line.days.flatMap((day, i): RoundedDay[] => {
+    if (day.mark !== 'round' || day.waitsElsewhere) return []
+    const reasons = read.facts.relief
+      .filter((r) => r.guard_id === line.guardId && r.work_date === dates[i])
+      .flatMap((r) => (r.reason ? [r.reason] : []))
+    return [{
+      guardId: line.guardId, date: dates[i], shift: day.shift, typed: day.typed, ordered: day.ordered,
+      reason: reasons.join('; ') || null, arrived: day.relief,
+    }]
+  })))
+}
+
+function differences(read: StoreRead, onLines: Set<string>): Difference[] {
+  const records = new Map(read.facts.records.map((r) => [`${r.guard_id}|${r.work_date}`, r]))
+  return read.facts.days.flatMap((d): Difference[] => {
+    if (!onLines.has(d.guard_id)) return []
+    const record = records.get(`${d.guard_id}|${d.work_date}`)
+    const page: DayValue = { kind: d.kind, shift: d.shift, hours: d.hours === null ? null : Number(d.hours) }
+    const dmc: DayValue | null = !record ? null
+      : isNonWorkingStatus(record.status) ? { kind: record.status as OffKind, shift: null, hours: null }
+      : { kind: 'worked', shift: record.shift, hours: recordHours(record) }
+    // "Other store" counts nothing here, and neither does a day the DMC does not have.
+    const same = dmc ? dmc.kind === page.kind && dmc.shift === page.shift && dmc.hours === page.hours : page.kind === 'other_store'
+    return same ? [] : [{ guardId: d.guard_id, date: d.work_date, page, dmc }]
+  })
+}
+
+/** The other side of a two-store question, as far as the read let the viewer see it. */
+function twoStores(read: StoreRead, q: OpenRequest, names: ViewNames): Pick<ViewRequest, 'other' | 'claimGone'> {
+  const { facts } = read
+  const asked = q.detachment_id === read.detachment_id
+  const otherId = asked ? q.other_detachment_id : q.detachment_id
+  // Named, with its id and hours, only when the caller looked the name up, which it does only for an id the read left visible.
+  const store = otherId ? (names.stores?.[otherId] ?? null) : null
+  const id = store === null ? null : otherId
+  const here = (r: { guard_id: string; work_date: string }) => r.guard_id === q.guard_id && r.work_date === q.work_date
+  const claims = facts.elsewhere.filter((e) => here(e) && e.kind === 'worked')
+  const hours = id ? claims.find((e) => e.detachment_id === id)?.hours : null
+  // From the store that asked, any other store's worked row is the claim. From the other one, its own day is it.
+  const own = facts.days.find(here)
+  const claimedHere = own ? own.kind === 'worked' : facts.records.find(here)?.status === 'present'
+  return {
+    other: { id, store, hours: hours == null ? null : Number(hours) },
+    claimGone: asked
+      ? !claims.length
+      : !!q.detachment_id && !claimedHere && !claims.some((e) => e.detachment_id !== q.detachment_id),
+  }
 }
 
 /** The names of these guards and no others. */
 const namesOf = (read: StoreRead, guardIds: (string | null)[]): Record<string, string> =>
   Object.fromEntries(guardIds.flatMap((id) => (id && read.names[id] !== undefined ? [[id, read.names[id]] as const] : [])))
 
-export function toView(read: StoreRead, state: StoreState): StoreView {
+export function toView(read: StoreRead, state: StoreState, names: ViewNames = {}): StoreView {
   const { facts, level } = read
+  const nameOf = (id: string | null | undefined) => (id && level !== 'cover' ? (names.people?.[id] ?? null) : null)
   const period = facts.period
-    ? { status: facts.period.status, by: facts.period.checked_by, at: facts.period.checked_at }
+    ? { status: facts.period.status, by: nameOf(facts.period.checked_by), at: facts.period.checked_at }
     : null
   const shared = { id: read.detachment_id, halfStart: facts.half_start, period }
 
@@ -124,6 +215,7 @@ export function toView(read: StoreRead, state: StoreState): StoreView {
     return [{
       id: q.id, kind: q.kind, date: q.work_date, shift: q.shift, guardId: q.guard_id, status: q.status, reason: q.reason, note: q.note,
       askedAt: q.asked_at, by: answer?.by ?? null, mayAnswer: !!answer?.may, takeBack: !!answer?.take_back,
+      ...(q.kind === 'two_stores' ? twoStores(read, q, names) : {}),
     }]
   })
   const offered = offers.flatMap((o) => (o.guardId ? [o.guardId] : []))
@@ -147,6 +239,16 @@ export function toView(read: StoreRead, state: StoreState): StoreView {
       .filter((s) => onLines.has(s.guard_id))
       .map((s) => ({ guardId: s.guard_id, before: s.before, soundedNow: s.sounded_now })),
     requests,
+    rounded: roundedDays(read, state.dates, lines),
+    differences: differences(read, onLines),
+    compare: !!names.compare,
+    copied: facts.period?.copied_at
+      ? {
+          by: nameOf(facts.period.copied_by),
+          at: facts.period.copied_at,
+          changed: changedSinceCopy(state, facts.period.copied_print ?? ''),
+        }
+      : null,
   }
 }
 

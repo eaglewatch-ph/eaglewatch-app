@@ -17,10 +17,10 @@ import {
 import { copyLine, copyPrint, copyStore, linesOf } from '@/lib/timesheet/copy'
 import { isHalfStart } from '@/lib/timesheet/filters'
 import { halfDates } from '@/lib/timesheet/half-month'
-import { loadCompare, loadTimesheetReads } from '@/lib/timesheet/load'
+import { loadCompare, loadStoreView, loadTimesheetReads } from '@/lib/timesheet/load'
 import { printOf, storeState, type StoreState } from '@/lib/timesheet/store-state'
 import type { ReasonCode, RequestKind, Shift, StoreRead } from '@/lib/timesheet/types'
-import { toView, type StoreView } from '@/lib/timesheet/view'
+import type { StoreView } from '@/lib/timesheet/view'
 import { isUuid } from '@/lib/uuid'
 
 type Result<T> = { ok: true; data: T } | { error: string }
@@ -135,7 +135,7 @@ async function readOne(actor: string, detachmentId: string, halfStart: string): 
 async function viewAfter(actor: string, detachmentId: string, halfStart: string): Promise<StoreView | null> {
   try {
     const at = await readOne(actor, detachmentId, halfStart)
-    return at ? toView(at.read, at.state) : null
+    return at ? await loadStoreView(at.read, at.state) : null
   } catch (error) {
     console.error('[timesheet] store did not load after a write', { detachmentId, error })
     return null

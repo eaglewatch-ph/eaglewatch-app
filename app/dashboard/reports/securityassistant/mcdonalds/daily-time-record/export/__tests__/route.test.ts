@@ -5,11 +5,18 @@ import type { StoreRead, StoreRow } from '@/lib/timesheet/types'
 import { GET } from '../route'
 
 const gate = vi.hoisted(() => vi.fn())
+const role = vi.hoisted(() => vi.fn())
 const loads = vi.hoisted(() => ({ loadTimesheetStores: vi.fn(), loadTimesheetReads: vi.fn() }))
 vi.mock('@/lib/admin-rbac/require', () => ({ requireSectionView: gate }))
 vi.mock('@/lib/timesheet/load', () => loads)
+vi.mock('@/lib/auth', () => ({ requireSaOrAdmin: role }))
 
-const signedIn = (role: string) => gate.mockResolvedValue({ ok: true, access: { userId: 'u1', roles: [role], isAdmin: false } })
+// The section gate lets every non-admin through; the role gate is what refuses a supervisor.
+const signedIn = (as: 'sa' | 'supervisor') => {
+  gate.mockResolvedValue({ ok: true, access: { userId: 'u1', roles: [as], isAdmin: false } })
+  if (as === 'sa') role.mockResolvedValue({ userId: 'u1', roles: [as], isAdmin: false })
+  else role.mockRejectedValue(new Error('Forbidden: SA or admin role required'))
+}
 const get = () => GET(new NextRequest('http://localhost/export?half=2026-12-01'))
 
 const ROW = {

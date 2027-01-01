@@ -137,8 +137,8 @@ export default function IdofRowActions({ detachmentId, detachmentName, entry, ca
   }
 
   return (
-    // The windows below are portals: without this their change events bubble on to the store form and mark it unsaved.
-    <div className="flex justify-end gap-1.5" onChange={(e) => e.stopPropagation()}>
+    // The windows below are portals: without this their events bubble on to the store form (a change marks it unsaved; a submit saves the store, not the line).
+    <div className="flex justify-end gap-1.5" onChange={(e) => e.stopPropagation()} onSubmit={(e) => e.stopPropagation()}>
       <Link
         href={`/dashboard/admin/clients/detachments/${detachmentId}/idofs/${entry.id}`}
         className={cn(TAP_MD, 'inline-flex items-center px-2 py-0.5 bg-blue-600 text-white rounded text-xs hover:bg-blue-700')}

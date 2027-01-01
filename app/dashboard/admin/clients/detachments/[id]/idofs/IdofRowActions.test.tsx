@@ -186,4 +186,30 @@ describe('IdofRowActions — the windows inside the store form', () => {
     expect(screen.getByLabelText('Hours from that date')).toHaveValue(10)
     expect(changed).not.toHaveBeenCalled()
   })
+
+  // The store form saves the store on submit and calls preventDefault, which also stops the window's own save.
+  const renderInStoreForm = () => {
+    const storeSave = vi.fn((e: React.FormEvent) => e.preventDefault())
+    render(<form onSubmit={storeSave}><IdofRowActions detachmentId="site" detachmentName="Site" entry={entry} canEdit /></form>)
+    return storeSave
+  }
+
+  it('Save in the View window saves the line, not the store', async () => {
+    const storeSave = renderInStoreForm()
+    openView()
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(actions.updateIdof).toHaveBeenCalledTimes(1))
+    expect(storeSave).not.toHaveBeenCalled()
+  })
+
+  it('Flag in the Flag window flags the line, not the store', async () => {
+    const storeSave = renderInStoreForm()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /actions$/ }))
+    await user.click(screen.getByRole('menuitem', { name: 'Flag (Missing Data)' }))
+    await user.type(await screen.findByRole('textbox'), 'No IDOF number')
+    await user.click(screen.getByRole('button', { name: 'Flag' }))
+    await waitFor(() => expect(actions.flagIdof).toHaveBeenCalledTimes(1))
+    expect(storeSave).not.toHaveBeenCalled()
+  })
 })

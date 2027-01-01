@@ -3,7 +3,7 @@
 -- UUIDs); everything rolls back. The cross-session races are proved by scripts/sql-arms/20261223100000-guard-soundoff-locked-writes.mjs.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(600);
+select plan(602);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27700000-0000-4000-8000-0000000000' || lpad(n::text, 2, '0'))::uuid $$;
 create function pg_temp.so(n int) returns uuid language sql immutable as $$ select ('27700000-0000-4000-8000-00000050' || lpad(n::text, 4, '0'))::uuid $$;
@@ -2347,10 +2347,10 @@ select ok(not has_function_privilege('authenticated', 'public.dtr_history_actor(
 
 -- ====================================================================================================================================
 -- #676 (20270413100000): typed hours always stay. A record that was hand-edited and has its hours keeps them (and its confirmation) when a late Start or End arrives; the report is
--- logged kept_prior. Guards 670-675, post 1, 2026-08-12. The confirmer is u(5). The refusal logger is the one of 20261008190000: its prior hours are hours_worked (the clock hours).
+-- logged kept_prior. Guards 670-676, post 1, 2026-08-12. The confirmer is u(5). The refusal logger is the one of 20261008190000: its prior hours are hours_worked (the clock hours).
 -- ====================================================================================================================================
-insert into public.employees (id, employee_type, full_name, guard_code) select pg_temp.g(n), 'guard', 'LW Guard ' || n, 'LW-' || n from generate_series(670, 675) n;
--- 670 / 671: typed 8 hours over a 10-hour clock (Start / End arrives late); 673: a hand-set day off; 674: hand-edited, no hours yet; 675: confirmed only, never hand-edited
+insert into public.employees (id, employee_type, full_name, guard_code) select pg_temp.g(n), 'guard', 'LW Guard ' || n, 'LW-' || n from generate_series(670, 676) n;
+-- 670 / 671: typed 8 hours over a 10-hour clock (Start / End arrives late); 673 / 676: a hand-set day off (Start / End arrives late); 674: hand-edited, no hours yet; 675: confirmed only, never hand-edited
 insert into public.dtr_entries (guard_id, detachment_id, work_date, status, source, time_in, time_out, hours_worked, hours_rendered, manually_edited_at, manually_edited_by, confirmed_by, confirmed_at)
 select pg_temp.g(v.n), pg_temp.d(1), '2026-08-12', v.st, 'soundoff', v.t_in::timestamptz, v.t_out::timestamptz, v.worked::numeric, v.rendered::numeric,
        case when v.hand then now() end, case when v.hand then pg_temp.u(1) end, pg_temp.u(5), '2026-08-13 09:00+08'
@@ -2358,7 +2358,8 @@ select pg_temp.g(v.n), pg_temp.d(1), '2026-08-12', v.st, 'soundoff', v.t_in::tim
                (671, 'present', '2026-08-12 07:00+08', '2026-08-12 17:00+08', 10, 8, true),
                (673, 'day_off', null, null, 0, null, true),
                (674, 'present', '2026-08-12 07:00+08', null, null, null, true),
-               (675, 'present', '2026-08-12 07:00+08', '2026-08-12 15:00+08', 8, 8, false)) v(n, st, t_in, t_out, worked, rendered, hand);
+               (675, 'present', '2026-08-12 07:00+08', '2026-08-12 15:00+08', 8, 8, false),
+               (676, 'day_off', null, null, 0, null, true)) v(n, st, t_in, t_out, worked, rendered, hand);
 -- 672: the guard's Start makes the record, then staff type the hours and confirm it
 insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at) values
   (pg_temp.so(6720), pg_temp.g(672), pg_temp.u(3), pg_temp.d(1), 'DS', 'start', '2026-08-12 07:00+08');
@@ -2369,7 +2370,7 @@ insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, s
   (pg_temp.so(6700), pg_temp.g(670), pg_temp.u(3), pg_temp.d(1), 'DS', 'start', '2026-08-12 08:00+08'),
   (pg_temp.so(6730), pg_temp.g(673), pg_temp.u(3), pg_temp.d(1), 'DS', 'start', '2026-08-12 08:00+08');
 insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at, hours_rendered)
-  select pg_temp.so(6001 + n * 10), pg_temp.g(n), pg_temp.u(3), pg_temp.d(1), 'DS', 'end', '2026-08-12 19:00+08', 12 from unnest(array[671, 672, 674, 675]) n;
+  select pg_temp.so(n * 10 + 1), pg_temp.g(n), pg_temp.u(3), pg_temp.d(1), 'DS', 'end', '2026-08-12 19:00+08', 12 from unnest(array[671, 672, 674, 675, 676]) n;
 
 -- FAILS IF a late Start replaces the Start time, or clears the confirmation, of a record staff typed the hours on
 select ok((select time_in = '2026-08-12 07:00+08' and time_out = '2026-08-12 17:00+08' and hours_worked = 10 and hours_rendered = 8 and confirmed_by = pg_temp.u(5) and confirmed_at = '2026-08-13 09:00+08'
@@ -2392,6 +2393,12 @@ select ok((select count(*) = 1 and bool_and(resolution = 'kept_prior' and prior_
 -- FAILS IF a late Start puts a clock time on a hand-set day off and reopens it
 select ok((select status = 'day_off' and time_in is null and hours_worked = 0 and hours_rendered is null and confirmed_by = pg_temp.u(5)
              from public.dtr_entries where guard_id = pg_temp.g(673) and work_date = '2026-08-12'), 'deny (#676): a hand-set day off stays a day off when a Start arrives late');
+-- FAILS IF a late End puts the reported hours on a hand-set day off (it holds 0 worked hours and no typed ones) and reopens it
+select ok((select status = 'day_off' and time_in is null and time_out is null and hours_worked = 0 and hours_rendered is null and confirmed_by = pg_temp.u(5) and confirmed_at = '2026-08-13 09:00+08'
+             from public.dtr_entries where guard_id = pg_temp.g(676) and work_date = '2026-08-12'), 'deny (#676): a hand-set day off stays a day off when an End arrives late');
+-- FAILS IF that refused End leaves no trace, so the office never learns the guard reported hours on a day off
+select ok((select count(*) = 1 and bool_and(resolution = 'kept_prior' and prior_hours_worked = 0 and new_hours_worked = 12)
+             from public.dtr_source_conflicts where guard_id = pg_temp.g(676) and work_date = '2026-08-12'), 'deny (#676): the End refused on a day off is logged once as kept_prior');
 -- FAILS IF every hand-edited record is frozen, so an End no longer completes one that has no hours and the guard is not paid for the day
 select ok((select time_out = '2026-08-12 19:00+08' and hours_worked = 12 and hours_rendered = 12 and confirmed_at is null
              from public.dtr_entries where guard_id = pg_temp.g(674) and work_date = '2026-08-12'), 'allow (#676): an End still completes a hand-edited record that has no hours');

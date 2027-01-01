@@ -2,7 +2,8 @@ import { WIDE_PAGE } from '@/lib/ui/page-width'
 import { cn } from '@/lib/utils'
 import { requireAdminSection } from '@/lib/admin-rbac/require'
 import { loadMismatchedDeployments } from '@/lib/fit/data'
-import { loadFailedText } from '@/lib/ui/failure-text'
+import { canEditSection } from '@/lib/admin-rbac/access'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { FitSubNav } from '../FitSubNav'
 import { MismatchesClient } from './MismatchesClient'
 
@@ -10,7 +11,7 @@ export const metadata = { title: 'Guard Fit — Mismatches' }
 
 
 export default async function MismatchesPage() {
-  await requireAdminSection('human-resources')
+  const access = await requireAdminSection('human-resources')
   // A failed read must not look like "No mismatched deployments": show the load-failed panel instead.
   const result = await loadMismatchedDeployments().catch((e: unknown) => {
     console.error('[fit-mismatches] could not load the deployments', { error: e })
@@ -21,9 +22,7 @@ export default async function MismatchesPage() {
       <div className={cn(WIDE_PAGE, 'py-6 space-y-4')}>
         <h1 className="text-xl font-semibold">Mismatched deployments</h1>
         <FitSubNav />
-        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
-          {loadFailedText('the mismatched deployments')}
-        </div>
+        <LoadFailedAlert what="the mismatched deployments" />
       </div>
     )
   }
@@ -37,7 +36,8 @@ export default async function MismatchesPage() {
         </p>
       </div>
       <FitSubNav />
-      <MismatchesClient rows={result.rows} />
+      {/* The better-site search needs Human Resources edit access (it reads home addresses). */}
+      <MismatchesClient rows={result.rows} canEdit={canEditSection(access, 'human-resources')} />
     </div>
   )
 }

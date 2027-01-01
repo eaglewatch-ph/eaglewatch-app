@@ -12,7 +12,7 @@ import { TAP_MD } from '@/lib/ui/tap-target'
 
 const PAGE = 25
 
-export function MismatchesClient({ rows }: { rows: MismatchRow[] }) {
+export function MismatchesClient({ rows, canEdit }: { rows: MismatchRow[]; canEdit: boolean }) {
   const [kind, setKind] = useState<'all' | 'misfit' | 'overqualified'>('all')
   const [page, setPage] = useState(0)
 
@@ -65,7 +65,7 @@ export function MismatchesClient({ rows }: { rows: MismatchRow[] }) {
               <TableHead>Current site</TableHead>
               <TableHead>Issue</TableHead>
               <TableHead className="text-right">Record</TableHead>
-              <TableHead className="w-0" />
+              {canEdit && <TableHead className="w-0" />}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -106,14 +106,16 @@ export function MismatchesClient({ rows }: { rows: MismatchRow[] }) {
                     <span title="Biometric violations" className={cn(r.signals.violationCount > 0 && 'text-foreground')}>Viol {r.signals.violationCount}</span>
                   </div>
                 </TableCell>
-                <TableCell className="text-right">
-                  <Button asChild variant="ghost" size="sm" className={cn(TAP_MD, 'h-7 gap-1 text-xs')}>
-                    {/* tap-ok: Button asChild — Radix Slot merges the parent's inline-flex + TAP_MD onto this Link (verified in components/ui/button.tsx) */}
-                    <Link href={`/dashboard/admin/human-resources/fit?employeeId=${r.guardId}`}>
-                      Suggest better <ArrowUpRight className="size-3.5" aria-hidden />
-                    </Link>
-                  </Button>
-                </TableCell>
+                {canEdit && (
+                  <TableCell className="text-right">
+                    <Button asChild variant="ghost" size="sm" className={cn(TAP_MD, 'h-7 gap-1 text-xs')}>
+                      {/* tap-ok: Button asChild — Radix Slot merges the parent's inline-flex + TAP_MD onto this Link (verified in components/ui/button.tsx) */}
+                      <Link href={`/dashboard/admin/human-resources/fit?employeeId=${r.guardId}`}>
+                        Suggest better <ArrowUpRight className="size-3.5" aria-hidden />
+                      </Link>
+                    </Button>
+                  </TableCell>
+                )}
               </TableRow>
             ))}
           </TableBody>

@@ -4,6 +4,7 @@
 -- WHAT. One branch before that line: a live staff End (filed_on_behalf) that carries x-ew-expected-start lands only when the named Start is a live Start of this guard at the End's store, strictly before the End, with no other live
 --   Start or End of the guard at or after it; else EWS03 open_start_changed. No header = as before. Nothing else changes and no data is changed.
 -- HOW. Patched IN PLACE on the live body (skill eaglewatch-db-changes, hot-function shape): skipped when already there, refused when the anchor is not found exactly once.
+--   A database that ran this file under its earlier number (20270412100000, before the store was compared) gets the store comparison added to the branch it has.
 -- ORDER. Either way round: the old app sends no header on a staff End, and without this file the new app's header is ignored.
 -- ROLLBACK (one transaction): take the live body (pg_proc.prosrc), remove the block from "-- File End for ONE Start" up to "if new.type not in", and create or replace the function with the rest.
 -- replay-ok: the patch reads only the function earlier migrations created.
@@ -15,6 +16,8 @@ declare
   v_sig    constant text := 'public.guard_soundoffs_open_start_check()';
   v_mark   constant text := 'new.type = ''end'' and new.filed_on_behalf and new.deleted_at is null';
   v_anchor constant text := 'if new.type not in (''start'', ''end'') or new.filed_on_behalf or new.deleted_at is not null then';
+  v_store  constant text := 's.guard_id = new.guard_id and s.detachment_id = new.detachment_id and s.id::text = lower(v_expected)';
+  v_before constant text := 's.guard_id = new.guard_id and s.id::text = lower(v_expected)';
   v_new    constant text := $n$-- File End for ONE Start (createGuardSoundoffAsSA sends the header): judged under the guard lock, so two File Ends at once cannot both land.
   if new.type = 'end' and new.filed_on_behalf and new.deleted_at is null then
     v_hdr := nullif(current_setting('request.headers', true), '');
@@ -31,21 +34,30 @@ declare
   end if;
   $n$;
   v_src text;
+  v_from text;
+  v_to text;
   v_cnt int;
 begin
   select p.prosrc into v_src from pg_proc p where p.oid = to_regprocedure(v_sig);
   if v_src is null then
     raise exception 'file_end_for_one_start_under_lock: % is missing; nothing changed', v_sig;
   end if;
-  if strpos(v_src, v_mark) > 0 then
+  if strpos(v_src, v_store) > 0 then
     raise notice 'file_end_for_one_start_under_lock: % already patched, skipped', v_sig;
     return;
   end if;
-  v_cnt := (length(v_src) - length(replace(v_src, v_anchor, ''))) / length(v_anchor);
+  if strpos(v_src, v_mark) > 0 then
+    v_from := v_before;
+    v_to   := v_store;
+  else
+    v_from := v_anchor;
+    v_to   := v_new || v_anchor;
+  end if;
+  v_cnt := (length(v_src) - length(replace(v_src, v_from, ''))) / length(v_from);
   if v_cnt <> 1 then
     raise exception 'file_end_for_one_start_under_lock: the anchor of % was found % times (expected once): the function changed since this file was written; nothing changed', v_sig, v_cnt;
   end if;
-  execute format('create or replace function %s returns trigger language plpgsql security definer set search_path = '''' as %L', v_sig, replace(v_src, v_anchor, v_new || v_anchor));
+  execute format('create or replace function %s returns trigger language plpgsql security definer set search_path = '''' as %L', v_sig, replace(v_src, v_from, v_to));
 end
 $patch$;
 
@@ -62,6 +74,9 @@ begin
   end if;
   if strpos(v_src, 'new.type = ''end'' and new.filed_on_behalf and new.deleted_at is null') = 0 then
     v_problems := v_problems || 'the File End branch is missing'::text;
+  end if;
+  if strpos(v_src, 's.guard_id = new.guard_id and s.detachment_id = new.detachment_id and s.id::text = lower(v_expected)') = 0 then
+    v_problems := v_problems || 'the File End branch does not compare the store'::text;
   end if;
   if strpos(v_src, 'open_start_exists') = 0 or strpos(v_src, 'no_open_start') = 0 or strpos(v_src, 'later_start_by_staff') = 0 or strpos(v_src, 'guard_soundoffs_replace_day') = 0 then
     v_problems := v_problems || 'an earlier rule of the function was lost'::text;

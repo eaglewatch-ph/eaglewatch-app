@@ -38,19 +38,30 @@ export default function CheckStore({ view, onStore }: { view: FullView; onStore:
   const [refused, setRefused] = useState<string | null>(null)
   const [asking, setAsking] = useState(false)
   const [reason, setReason] = useState('')
+  /** The lines a check went through for: no second press until the store has been read again. */
+  const [sent, setSent] = useState<FullView['lines'] | null>(null)
   const checked = view.period?.status === 'checked'
   if (!view.canWrite || (!checked && view.status !== 'ready' && !refused && !press.error)) return null
 
   const check = () => {
     setRefused(null)
-    void press.run('check', () => checkStores([{ id: view.id, print: view.print }], view.halfStart), (data) =>
-      setRefused(data.results[0]?.error ?? null))
+    void press.run('check', () => checkStores([{ id: view.id, print: view.print }], view.halfStart), (data) => {
+      const error = data.results[0]?.error ?? null
+      setRefused(error)
+      if (!error) setSent(view.lines)
+    })
   }
   const reopen = () => {
     const at = view.period?.at
     if (!at) return
     setAsking(false)
-    void press.run('open-again', () => openAgain(view.id, view.halfStart, at, reason.trim()), () => setReason(''))
+    const send = async () => {
+      const answer = await openAgain(view.id, view.halfStart, at, reason.trim())
+      // Turned down: what is on screen may be old, so the store is read again.
+      if ('error' in answer) onStore(null)
+      return answer
+    }
+    void press.run('open-again', send, () => setReason(''))
   }
 
   return (
@@ -73,7 +84,7 @@ export default function CheckStore({ view, onStore }: { view: FullView; onStore:
         </>
       )}
       {!checked && view.status === 'ready' && (
-        <Button type="button" variant="outline" className={TAP_ALWAYS} disabled={press.busy} onClick={check}>
+        <Button type="button" variant="outline" className={TAP_ALWAYS} disabled={press.busy || sent === view.lines} onClick={check}>
           {press.busy ? 'Checking…' : 'Mark checked'}
         </Button>
       )}

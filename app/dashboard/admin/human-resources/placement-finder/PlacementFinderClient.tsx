@@ -1,5 +1,5 @@
 'use client'
-import { useState, useRef, useTransition } from 'react'
+import { useState, useRef, useTransition, useMemo } from 'react'
 import { cn } from '@/lib/utils'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { findPlacements, saveAsApplicant, loadCrewExperienceBands, type FindPlacementsResult } from './actions'
@@ -97,7 +97,11 @@ export function PlacementFinderClient({ canEdit, initialEmployeeId, initialEmplo
     run({ lat, lng })
   }
 
-  const shown = sites.filter((s) => (!onlyNeed || s.need.need > 0) && (!onlyQualified || !s.screening || s.screening.pass))
+  // Memoized: a new list on every key press makes the map refit and lose the user's view.
+  const shown = useMemo(
+    () => sites.filter((s) => (!onlyNeed || s.need.need > 0) && (!onlyQualified || !s.screening || s.screening.pass)),
+    [sites, onlyNeed, onlyQualified],
+  )
 
   // Consolidate same-cluster sites into one card (the nearest member represents
   // the group; `shown` is distance-sorted so the first per cluster is nearest).

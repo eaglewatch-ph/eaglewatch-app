@@ -90,6 +90,13 @@ export default function RequirementsEditor({ clientId, clientName, uniform, onCl
     void whenStreamSettled().then(load)
   }, [load])
 
+  // Only the facts, for a form already open: adopting a newer version or values would let the next save overwrite another editor's change,
+  // and would drop what is typed.
+  const refreshFacts = async () => {
+    const fresh = await fetchEditor()
+    if (fresh) setData((d) => (d ? { ...d, facts: fresh.facts } : d))
+  }
+
   const draft = data ? readInputs(data.draft) : null
   const changed = data && draft ? changedRequirementUnits(readInputs(data.opened), draft) : []
   const sameSites = new Set(data && draft ? REQUIREMENT_UNITS.flatMap((u) => unitEffect(u.id, data.facts[u.id], draft, follow).same.map((s) => s.id)) : [])
@@ -117,7 +124,7 @@ export default function RequirementsEditor({ clientId, clientName, uniform, onCl
     setSaveError(null)
     startSave(async () => {
       try {
-        const res = await saveClientRequirements({ clientId, expectedVersion: data.version, values: sent, follow })
+        const res = await saveClientRequirements({ clientId, expectedVersion: data.version, values: sent, follow: willFollow })
         // An ok or a conflict revalidated the page itself; any other answer still owes a refresh a rejected save armed.
         if (noteServerReached() && !('ok' in res) && !('conflict' in res)) await safeRefresh()
         if (!('ok' in res)) {
@@ -125,11 +132,9 @@ export default function RequirementsEditor({ clientId, clientName, uniform, onCl
           setSaveError({ text, conflict: 'conflict' in res })
           return
         }
-        toast.success(follow ? `Saved. ${plural(res.followed, 'detachment')} switched to follow ${clientName}.` : 'Saved.')
+        toast.success(willFollow ? `Saved. ${plural(res.followed, 'detachment')} switched to follow ${clientName}.` : 'Saved.')
         setData((d) => (d ? { ...d, version: res.version, opened: sent } : d))
-        // Only the facts: adopting a newer version or values here would let the next save overwrite another editor's change.
-        const fresh = await fetchEditor()
-        if (fresh) setData((d) => (d ? { ...d, facts: fresh.facts } : d))
+        await refreshFacts()
       } catch (e) {
         addBreadcrumbLazy('action.rejected', 'clients:requirement-save')
         setSaveError({ text: actionFailureText(e, maybeDoneText('Save', 'saved')) })
@@ -159,8 +164,10 @@ export default function RequirementsEditor({ clientId, clientName, uniform, onCl
       )
     }
     if (unit === 'additional_req') return <Textarea {...props} className={TAP_MD} rows={3} />
-    const numeric = unit === 'ojt_days' || unit === 'min_years_experience'
-    return <Input {...props} className={TAP_MD} type={numeric ? 'number' : 'text'} min={numeric ? '0' : undefined} step={unit === 'min_years_experience' ? '0.5' : undefined} />
+    // Text, not type="number": a half-typed number ("1e") reads as blank there, and a blank save clears the stored value. As text it
+    // reaches the save's number check.
+    const inputMode = unit === 'ojt_days' ? 'numeric' : unit === 'min_years_experience' ? 'decimal' : undefined
+    return <Input {...props} className={TAP_MD} type="text" inputMode={inputMode} />
   }
 
   function evidence(unit: RequirementUnitId, label: string, groups: { value: UnitValue; count: number }[]) {
@@ -195,7 +202,7 @@ export default function RequirementsEditor({ clientId, clientName, uniform, onCl
           <DialogTitle className="break-words pr-10 leading-snug">{clientName}: client requirements</DialogTitle>
           <DialogDescription>Its detachments follow these unless they have their own value.</DialogDescription>
         </DialogHeader>
-        {loadError && <LoadFailedAlert what="the client's requirements" error={loadError} onRetry={() => { setLoadError(null); void load() }} />}
+        {loadError && <LoadFailedAlert what="the client's requirements" error={loadError} onRetry={() => { setLoadError(null); void (data ? refreshFacts() : load()) }} />}
         {!data && !loadError && <p role="status" className="text-sm text-muted-foreground">Loading…</p>}
         {data && draft && (
           <div className="min-w-0 space-y-4">

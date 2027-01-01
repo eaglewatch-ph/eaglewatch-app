@@ -20,7 +20,7 @@ import type { PickableSa } from '@/lib/sa-territories/load-proposals'
 import { overlayProposal, statsDelta, type ProposalRow } from '@/lib/sa-territories/proposals'
 import { computeTerritoryStats } from '@/lib/sa-territories/stats'
 import { suggestBalance, type BalanceSuggestion } from '@/lib/sa-territories/suggest'
-import type { ProposalSummary, StoreAssignee, TerritoryPageData, TerritorySa } from '@/lib/sa-territories/types'
+import type { ProposalSummary, StoreAssignee, TerritoryPageData, TerritoryRollup, TerritorySa } from '@/lib/sa-territories/types'
 import {
   buildTerritoryMapModel,
   filterClassified,
@@ -55,6 +55,11 @@ export interface TerritoryClientProps {
   client?: TerritoryClientConfig
   /** Admin viewers only; absent for everyone else (no proposal data is sent to them). */
   proposalEditor?: ProposalEditorData | null
+  /** Hours, guards and data-quality items, still loading on first render. Never rejects. */
+  rollup?: Promise<TerritoryRollup>
+  /** The viewer may open SA profiles (human-resources view) / detachment pages (clients view). */
+  canViewEmployees?: boolean
+  canViewDetachments?: boolean
   /** Today's PHT date (YYYY-MM-DD) from the server: names the PNG file. Never read from the clock here. */
   today: string
 }
@@ -142,7 +147,7 @@ export default function TerritoryClient({ data, client = MCDO_TERRITORY_CLIENT, 
   const movedIds = useMemo(() => new Set(inProposed ? overlay.movedStoreIds : []), [inProposed, overlay])
 
   const allStores = useMemo(() => data.stores.map((c) => c.store), [data.stores])
-  const regions = useMemo(() => regionOptions(allStores), [allStores])
+  const regions = useMemo(() => regionOptions(allStores, client.regionGroup), [allStores, client.regionGroup])
   const groups = useMemo(() => groupOptions(allStores), [allStores])
   const regionFilter = useMemo(() => facetFilterFromParam(region, regions), [region, regions])
   const groupFilter = useMemo(() => facetFilterFromParam(group, groups), [group, groups])

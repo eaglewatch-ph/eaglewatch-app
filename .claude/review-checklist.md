@@ -10,17 +10,17 @@ Distilled from about 1,500 accepted findings on 328 pull requests (December 2026
 - **Typed text survives:** a refresh, retry, refused save, tab change or second tab never discards or overwrites what someone is typing, including text typed while a save is running.
 - **Selections expire:** clear or re-check ticks, picked people and open dialogs when the filter, page, site, tab or row behind them changes. Nothing off screen gets acted on.
 - **Pending search:** Clear, Back, a tab click, another filter and Export must each cancel or include the search still waiting in its debounce.
-- **Right person, right record:** match by id, never by display name, a reused code or "the newest one". An End, undo or approval names the exact Start, document or request it belongs to.
+- **Right person, right record:** inside the app match by id, never by display name, a reused code or "the newest one" (an outside sheet without ids follows the guard-code order in `CLAUDE.md`). An End, undo or approval names the exact Start, document or request it belongs to.
 - **Around midnight:** check night shifts, a save that crosses midnight, a slow or wrong phone clock, date-only values stored as noon, and the day a period opens or closes.
 - **Same rule everywhere:** the screen, server action, database function, export and count use one definition. A count equals the list it links to, and its label says what it counts (guards, rows or sites).
 - **Who may see or do it:** check every path (link, export, e-mail, notification, direct call), for the site and dates that user covers, at the moment of sending. Do not show a button or link the viewer will be refused.
-- **Caller input is a claim:** the server re-derives ids, old values, versions and permissions; null, omitted and non-boolean arguments are refused, not treated as "no".
+- **Caller input is a claim:** the server checks ids, old values, versions and permissions against the database before it trusts them; null, omitted and non-boolean arguments are refused, not treated as "no".
 - **Messy values:** blank and non-breaking spaces, impossible dates, repeated URL parameters, rounding and mixed-case ids behave the same in the form, the server and the database.
 - **Silent limits:** a first-200 list, a 1,000-row read or paging by offset while rows move loses records without a word. Page by a unique key and say when a list is cut.
 - **Notices:** a lookup that fails or a missing key never marks a notice as sent, one bad item never blocks the rest, a retry never sends twice, and an old notice is checked again before it goes out.
 - **Deploy gap:** old app with new database, new app with old database, previews opened and reports queued before the update: each must work or refuse clearly. Say in the PR which goes first.
 - **Undo and cleanup:** reverse only what this action did, only if nobody changed it since, and include rows split off or added later.
-- **Code that reads code:** a static guard uses the TypeScript parser, not a regular expression. A second finding of the same kind means change the approach or drop the rule; do not patch the next shape.
+- **Code that reads code:** a static guard over TypeScript uses the TypeScript parser, not a regular expression. When a second finding shows one more shape it misses, change how the guard works instead of patching that shape. The finding itself still gets an answer.
 - **Every caller:** grep for the tests, pinned lists, guide pages, comments and sibling screens that name what you renamed or changed. Old headings in e2e specs and pinned counts break most often.
 - **Tests:** each fails without the fix, does not depend on today's date, and a race test shows that one session really waited. Count pgTAP assertions against the plan.
 - **Phone width:** open the change at phone size. Buttons stay on screen, long names wrap, touch targets keep their height, focus returns when a dialog closes.

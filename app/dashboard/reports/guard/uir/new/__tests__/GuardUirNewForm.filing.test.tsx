@@ -82,6 +82,7 @@ describe('GuardUirNewForm — the form is locked from Submit through the kinds r
     type('who_text', 'ako po'); type('what_text', 'nakita ko ang guard')
     submit(); await flush()
     expect(flushDraft).toHaveBeenCalledTimes(1)
+    expect(flushDraft).toHaveBeenCalledWith(true)                              // #776: at Submit, another tab's draft is left alone
     expect(enabledWhenFlushed).toEqual([true])
     await waitFor(() => expect(submitGuardUIR).toHaveBeenCalledTimes(1))
   })

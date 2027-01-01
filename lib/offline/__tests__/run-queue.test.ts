@@ -2,6 +2,7 @@
  * @vitest-environment jsdom
  */
 import 'fake-indexeddb/auto'
+import { renderHook } from '@testing-library/react'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
   runQueueOnce, backoffMs, DRAIN_LOCK_NAME, LOCK_HELD_RECHECK_MS,
@@ -39,7 +40,9 @@ function item(over: Partial<NewItem> = {}): NewItem {
 import { mockLocalUser } from './helpers/local-user'
 import { setRowFailed } from './helpers/queue-rows'
 import { markSignedOutLatch, resetSignedOutLatchForTests } from '@/lib/offline/notices'
-import { draftKey, writeDraft } from '@/lib/forms/draft-storage'
+import { clearDraftsByPrefix, DEFAULT_TTL_MS, DRAFT_PREFIX, draftKey, writeDraft } from '@/lib/forms/draft-storage'
+import { submitWithOfflineFallback, type SubmitWithOfflineFallbackOpts } from '@/lib/offline/submit-with-offline-fallback'
+import { useControlledDraft } from '@/lib/forms/use-controlled-draft'
 vi.mock('@/lib/offline/local-session', async () => (await import('./helpers/local-user')).localSessionModule())
 
 const okUpload = vi.fn(async () => ({ ok: true as const, url: 'https://x/p.jpg' }))
@@ -1399,10 +1402,11 @@ describe('run-queue: gated replay (F1)', () => {
 // Fable F13: a successful replay clears only the item's OWN account's draft for that form.
 describe('run-queue: draft clear is account-scoped (F13)', () => {
   beforeEach(async () => {
-    window.localStorage.clear(); mockLocalUser('B')
+    clearDraftsByPrefix(DRAFT_PREFIX); window.localStorage.clear(); mockLocalUser('B')
     _resetOfflineDBForTests(); await openOfflineDB(); await idbClear('queue'); _clearHandlersForTests(); _resetRunQueueMemoryForTests()
   })
 
+  // Rows put straight into the queue carry no draft copy, like rows saved by the older app: they keep the whole-family clear.
   it("B's successful replay leaves A's draft for the same form", async () => {
     registerQueueHandler('f1', async () => ({ ok: true }))
     writeDraft(draftKey('f1', 'A'), { x: 'a' }, Date.now())
@@ -1428,6 +1432,141 @@ describe('run-queue: draft clear is account-scoped (F13)', () => {
     expect(await listQueue()).toEqual([])
     expect(window.localStorage.getItem(draftKey('f1', 'B'))).not.toBeNull()
     expect(window.localStorage.getItem(`${draftKey('f1', 'B')}:photos`)).not.toBeNull()
+  })
+
+  // Queued as a Submit does it, so the row holds whatever the app stores for a queued report: offline, or (`dropped`) an
+  // online save that loses the network.
+  async function queueFromForm(dropped?: Pick<SubmitWithOfflineFallbackOpts, 'online' | 'flushDraft'>): Promise<void> {
+    const online = (value: boolean) => Object.defineProperty(navigator, 'onLine', { configurable: true, value })
+    online(dropped !== undefined)
+    await submitWithOfflineFallback({
+      formId: 'f1', userId: 'B', clientSubmissionId: 'cs1', online: async () => {}, ...dropped,
+      buildQueueItem: () => item({ userId: 'B' }), hasPendingUpload: false, hasUploadError: false,
+    })
+    online(true)
+  }
+
+  // #776: a guard saves a report with no signal and starts a second one; sending the first must not wipe the second.
+  it('a good send leaves a newer half-typed draft of the same form', async () => {
+    registerQueueHandler('f1', async () => ({ ok: true }))
+    writeDraft(draftKey('f1', 'B'), { who_text: 'first report' }, Date.now())
+    await queueFromForm()
+    writeDraft(draftKey('f1', 'B'), { who_text: 'second, half typed' }, Date.now())
+    await runQueueOnce({ upload: okUpload })
+    expect(await listQueue()).toEqual([])
+    expect(window.localStorage.getItem(draftKey('f1', 'B')) ?? '').toContain('second, half typed')
+  })
+
+  // The other side of #776: a sent report left as a draft gets filed twice; a photo added since must not go with it.
+  it('a good send clears the sent draft and photos, an autosave rewrite included, and keeps a sub-key changed or made since', async () => {
+    registerQueueHandler('f1', async () => ({ ok: true }))
+    const main = draftKey('f1', 'B')
+    writeDraft(main, { who_text: 'first report' }, Date.now() - 60_000)
+    writeDraft(`${main}:photos`, { urls: ['sent'] }, Date.now())
+    writeDraft(`${main}:cctv`, { urls: ['sent-cctv'] }, Date.now())
+    await queueFromForm()
+    writeDraft(main, { who_text: 'first report' }, Date.now())
+    writeDraft(`${main}:cctv`, { urls: ['sent-cctv', 'added'] }, Date.now())
+    writeDraft(`${main}:videos`, { urls: ['new'] }, Date.now())
+    await runQueueOnce({ upload: okUpload })
+    expect(window.localStorage.getItem(main)).toBeNull()
+    expect(window.localStorage.getItem(`${main}:photos`)).toBeNull()
+    expect(window.localStorage.getItem(`${main}:cctv`)).not.toBeNull()
+    expect(window.localStorage.getItem(`${main}:videos`)).not.toBeNull()
+  })
+
+  // #776: the fields stay editable while the online save is pending; what is typed then was never sent. The copy is what stood
+  // at Submit (an autosave still waiting then included, or the sent report comes back as an unsent one).
+  it.each([
+    ['autosaved during the save', true],
+    ['its autosave still waiting when the save drops', false],
+  ])('an edit typed during a pending save that drops stays as the draft after the replay (%s)', async (_label, fired) => {
+    registerQueueHandler('f1', async () => ({ ok: true }))
+    const main = draftKey('f1', 'B')
+    let waiting: string | null = 'Gate 9' // typed just before Submit, its autosave not yet run
+    const flushDraft = () => { if (waiting !== null) writeDraft(main, { post: waiting }, Date.now()); waiting = null }
+    const autosaveTimer = flushDraft
+    await queueFromForm({
+      flushDraft,
+      online: async () => { waiting = 'Gate 10'; if (fired) autosaveTimer(); throw new TypeError('Failed to fetch') },
+    })
+    expect((await listQueue())[0].draftCopy).toEqual({ [main]: '{"post":"Gate 9"}' })
+    await runQueueOnce({ upload: okUpload })
+    expect(await listQueue()).toEqual([])
+    expect(window.localStorage.getItem(main) ?? '').toContain('Gate 10')
+  })
+
+  // #776: the fields stay editable while the report is being written to the phone, and the queued screen drops a waiting autosave.
+  it('an edit typed while the report is being stored stays as the draft', async () => {
+    registerQueueHandler('f1', async () => ({ ok: true }))
+    const main = draftKey('f1', 'B')
+    let waiting: string | null = 'Gate 9'
+    const flushDraft = () => { if (waiting !== null) writeDraft(main, { post: waiting }, Date.now()); waiting = null }
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: false })
+    const queued = submitWithOfflineFallback({
+      formId: 'f1', userId: 'B', clientSubmissionId: 'cs1', online: async () => {}, flushDraft,
+      buildQueueItem: () => item({ userId: 'B' }), hasPendingUpload: false, hasUploadError: false,
+    })
+    waiting = 'Gate 10' // typed after the call, while the row is still being written
+    await queued
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
+    expect((await listQueue())[0].draftCopy).toEqual({ [main]: '{"post":"Gate 9"}' })
+    expect(window.localStorage.getItem(main) ?? '').toContain('Gate 10')
+    await runQueueOnce({ upload: okUpload })
+    expect(window.localStorage.getItem(main) ?? '').toContain('Gate 10')
+  })
+
+  // #776: the text on screen at Submit travels in the report, so it must not replace what another tab holds in the shared slot,
+  // neither at the flush nor 500 ms later from the autosave that was still waiting.
+  it('a report queued while another tab holds the draft slot leaves that tab\'s text, before and after the send', async () => {
+    registerQueueHandler('f1', async () => ({ ok: true }))
+    const main = draftKey('f1', 'B')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const form = renderHook(({ value }) => useControlledDraft(value, { storageKey: main }), { initialProps: { value: { post: '' } } })
+      form.rerender({ value: { post: 'this tab' } }) // its autosave is now waiting
+      window.localStorage.setItem(main, JSON.stringify({ v: 1, savedAt: Date.now(), data: { post: 'other tab' } }))
+      await queueFromForm({ flushDraft: form.result.current.flush, online: async () => { throw new TypeError('Failed to fetch') } })
+      vi.advanceTimersByTime(600)
+      expect(window.localStorage.getItem(main) ?? '').toContain('other tab')
+      form.unmount()
+    } finally { vi.useRealTimers() }
+    expect((await listQueue())[0].draftCopy).toEqual({ [main]: '{"post":"this tab"}' })
+    await runQueueOnce({ upload: okUpload })
+    expect(await listQueue()).toEqual([])
+    expect(window.localStorage.getItem(main) ?? '').toContain('other tab')
+  })
+
+  // #776: every tab shares one draft slot. What another tab typed into it was never part of this report.
+  it('a good send leaves the draft another tab wrote into the shared slot before this report was queued', async () => {
+    registerQueueHandler('f1', async () => ({ ok: true }))
+    const main = draftKey('f1', 'B')
+    writeDraft(main, { who_text: 'this tab' }, Date.now())
+    window.localStorage.setItem(main, JSON.stringify({ v: 1, savedAt: Date.now(), data: { who_text: 'other tab' } }))
+    await queueFromForm()
+    await runQueueOnce({ upload: okUpload })
+    expect(window.localStorage.getItem(main) ?? '').toContain('other tab')
+  })
+
+  // #776: a row queued while storage refused reads must not be taken for the older app's and wipe the whole draft family.
+  it('a report queued when no draft could be read clears nothing when it is sent', async () => {
+    registerQueueHandler('f1', async () => ({ ok: true }))
+    const spy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new DOMException('denied', 'SecurityError') })
+    try { await queueFromForm() } finally { spy.mockRestore() }
+    writeDraft(draftKey('f1', 'B'), { who_text: 'second' }, Date.now())
+    await runQueueOnce({ upload: okUpload })
+    expect(await listQueue()).toEqual([])
+    expect(window.localStorage.getItem(draftKey('f1', 'B'))).not.toBeNull()
+  })
+
+  // The sent report's own draft expired after 7 days: the same text found later was typed again for a new report.
+  it('a report with a draft copy sent after 7 days leaves a draft holding the same text', async () => {
+    registerQueueHandler('f1', async () => ({ ok: true }))
+    writeDraft(draftKey('f1', 'B'), { otherCity: 'Synthetic City' }, Date.now())
+    await queueFromForm()
+    await runQueueOnce({ upload: okUpload, now: () => Date.now() + DEFAULT_TTL_MS + 60_000 })
+    expect(await listQueue()).toEqual([])
+    expect(window.localStorage.getItem(draftKey('f1', 'B'))).not.toBeNull()
   })
 })
 

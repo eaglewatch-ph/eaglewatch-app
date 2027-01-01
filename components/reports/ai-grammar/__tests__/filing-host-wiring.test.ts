@@ -97,7 +97,7 @@ describe('filing step host wiring — useActionState forms (Task 7)', () => {
     expect(s).toContain("useFilingReview({ kind: 'uir', surface: 'uir-resubmit' })")
     expect(s).toContain('useFilingFormAction({')
     expect(s).toContain('narrative.snapshot.values')           // baseline = what buildNarrativePatch compares against
-    expect(s).toContain('onSubmit={(e) => { flushDraft(); return onSubmit(e) }}')   // the hook's handler, behind a draft flush (the fieldset locks on the first render after it)
+    expect(s).toContain('onSubmit={(e) => { flushDraft(true); return onSubmit(e) }}')   // the hook's handler, behind a draft flush (the fieldset locks on the first render after it)
     expect(s).not.toMatch(/startTransition\(\(\) => formAction\(fd\)\)/)   // the hook owns the dispatch now
     expect(s).toContain("filing.active && 'hidden'")
     expect(s).toMatch(/state\.success\) \{[^}]*resetFiling\(\)/)   // resetFiling = filing.reset (the lint forbids depending on the hook object)

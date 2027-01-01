@@ -429,6 +429,30 @@ describe('Beyond12Form — draft', () => {
     expect(el('post_assigned').value).toBe('')
   })
 
+  // #776: the queued report carries a copy of the draft as it stood. An autosave still waiting (500 ms) must be written
+  // before the copy is taken: fired afterwards it changes the draft, and the sent report comes back as an unsent one.
+  it('an autosave still waiting when the report is saved on the phone is written before the draft is copied', async () => {
+    let copied = ''
+    // As the real helper does: flush, copy the draft at Submit, build the queue item, flush again.
+    mocks.fallback.mockImplementation(async (opts: { flushDraft: () => void; buildQueueItem: () => unknown }) => {
+      opts.flushDraft()
+      copied = localStorage.getItem(key(DET))!
+      opts.buildQueueItem()
+      opts.flushDraft()
+      return { queued: true }
+    })
+    renderForm()
+    set('guard_id', GUARD)
+    set('post_assigned', 'Gate 9')
+    await waitFor(() => expect(localStorage.getItem(key(DET))).toContain('Gate 9'))
+    set('post_assigned', 'Gate 9 North')
+    click('Save as Initial')
+    await screen.findByText('✓ Saved on this phone.')
+    expect(JSON.parse(copied).data).toMatchObject({ post: 'Gate 9 North' })
+    await new Promise((r) => setTimeout(r, 600))
+    expect(JSON.parse(localStorage.getItem(key(DET))!).data).toEqual(JSON.parse(copied).data)
+  })
+
   it('keeps the draft after a failed save', async () => {
     writeDraft(key(DET), draft, Date.now())
     mocks.fileBeyond12.mockResolvedValue({ error: 'Could not save this report. Please try again.' })

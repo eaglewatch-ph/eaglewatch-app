@@ -25,7 +25,7 @@ vi.mock('@/lib/offline/submit-with-offline-fallback', () => ({ submitWithOffline
   await o.online(); return {}
 } }))
 vi.mock('@/lib/monitoring/use-submit-telemetry', () => ({ useSubmitTelemetry: () => () => ({ set: () => {}, flush: () => {} }) }))
-vi.mock('@/lib/forms/use-controlled-draft', () => ({ useControlledDraft: (snap: Record<string, unknown>) => ({ restored: (draft.snapshot = snap, null), restoredAt: draft.restoredAt, clear: draft.clear }) }))
+vi.mock('@/lib/forms/use-controlled-draft', () => ({ useControlledDraft: (snap: Record<string, unknown>) => ({ restored: (draft.snapshot = snap, null), restoredAt: draft.restoredAt, clear: draft.clear, flush: vi.fn() }) }))
 vi.mock('@/lib/use-is-super-admin', () => ({ useIsSuperAdmin: () => true }))
 vi.mock('@/lib/supabase/client', () => ({ createClient: () => ({ rpc: async () => ({ data: [] }) }) }))
 vi.mock('@/components/reports/LocationCapture', () => ({ default: () => <button type="button">capture location</button> }))

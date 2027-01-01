@@ -18,7 +18,7 @@ vi.mock('@/lib/offline/queued-toast', () => ({ showQueuedToast: vi.fn() }))
 vi.mock('@/lib/offline/identity', () => ({ getAdmittedIdentity: vi.fn().mockResolvedValue(null), readPrescribedMap: () => null }))
 vi.mock('@/lib/use-is-super-admin', () => ({ useIsSuperAdmin: () => true }))
 vi.mock('@/lib/monitoring/use-submit-telemetry', () => ({ useSubmitTelemetry: () => () => ({ set: vi.fn(), flush: vi.fn() }) }))
-vi.mock('@/lib/forms/use-controlled-draft', () => ({ useControlledDraft: () => ({ restored: null, restoredAt: null, clear: vi.fn() }) }))
+vi.mock('@/lib/forms/use-controlled-draft', () => ({ useControlledDraft: () => ({ restored: null, restoredAt: null, clear: vi.fn(), flush: vi.fn() }) }))
 vi.mock('@/components/reports/LocationCapture', () => ({ default: () => null }))
 vi.mock('@/components/reports/EagerUploader', async () => await import('@/__tests__/helpers/errored-photo-uploader'))
 vi.mock('@/components/reports/DetachmentPicker', () => ({

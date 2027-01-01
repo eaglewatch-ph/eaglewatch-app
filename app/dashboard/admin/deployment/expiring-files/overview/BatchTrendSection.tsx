@@ -129,7 +129,7 @@ export default function BatchTrendSection({ batches }: { batches: CommittedBatch
           <h2 className="text-base font-semibold">Expired backlog trend</h2>
         </span>
         <span className="text-xs tabular-nums text-muted-foreground">
-          {latest.total} expired · <span className={netTone}>{netLabel} vs previous</span>
+          {latest.total} expired{newerLeftOut ? ` on the ${fileDateLabel(latest.date)} list` : ''} · <span className={netTone}>{netLabel} vs previous</span>
         </span>
       </summary>
       <div className="mt-3 flex flex-wrap items-start justify-between gap-3">

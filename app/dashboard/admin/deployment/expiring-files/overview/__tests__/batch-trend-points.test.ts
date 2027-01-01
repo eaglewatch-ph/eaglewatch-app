@@ -140,6 +140,8 @@ describe('an import whose expired total could not be counted', () => {
     const html = renderToStaticMarkup(createElement(BatchTrendSection, { batches: [uncounted, ...counted] }))
     expect(html).toContain('Left out: the import of Jul 31, 2026.')
     expect(html).not.toContain('Latest import:')
+    // The closed card says which list its total is from, or the older total reads as today's.
+    expect(html).toContain('800 expired on the ')
     // An uncounted OLDER import leaves the newest one its line.
     const older = batch({ id: 'x', fileDate: '2026-06-01', importedAt: '2026-06-01T02:00:00.000Z', stats: { totalExpiredActiveScope: null } })
     expect(renderToStaticMarkup(createElement(BatchTrendSection, { batches: [...counted, older] }))).toContain('Latest import: 4 renewed, 2 newly expired.')

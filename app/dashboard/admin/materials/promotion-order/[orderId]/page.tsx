@@ -5,7 +5,7 @@ import { BreadcrumbName } from '@/components/nav/breadcrumbs/BreadcrumbContext'
 import { PhtDate } from '@/components/datetime/PhtDate'
 import { PhtDateTime } from '@/components/datetime/PhtDateTime'
 import { OrderSheet } from '@/components/promotion-order/OrderSheet'
-import { ORDER_STATE, OrderStateChip, orderName } from '@/components/promotion-order/OrderStatusChip'
+import { ORDER_STATE, OrderStateChip, orderName, waitingText } from '@/components/promotion-order/OrderStatusChip'
 import { buttonVariants } from '@/components/ui/button'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { PageHeading } from '@/components/ui/page-heading'
@@ -117,7 +117,7 @@ export default async function PromotionOrderPage({ params }: { params: Promise<{
         <Panel title="Signatures">
           <p className="mb-3 text-sm text-muted-foreground">
             {signed} of {order.signatures.length} signed
-            {order.state === 'waiting' && ` · waiting ${diffDaysPHT(order.madeOn, today)} days`}
+            {order.state === 'waiting' && ` · ${waitingText(diffDaysPHT(order.madeOn, today))}`}
           </p>
           <OfficerTicks orderId={order.id} version={order.version} today={today} slots={order.signatures} canEdit={canEdit} />
         </Panel>

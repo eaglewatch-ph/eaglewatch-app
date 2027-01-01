@@ -8,7 +8,7 @@ import { useSearchParams } from 'next/navigation'
 import { MoreHorizontal } from 'lucide-react'
 import ConfirmActionDialog from '@/components/ConfirmActionDialog'
 import { PhtDate } from '@/components/datetime/PhtDate'
-import { orderName, SITE_STATUS, SiteStatusChip } from '@/components/promotion-order/OrderStatusChip'
+import { orderName, SITE_STATUS, SiteStatusChip, waitingText } from '@/components/promotion-order/OrderStatusChip'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -292,7 +292,7 @@ function SignedLine({ site }: { site: PromotionListSite }) {
   if (status !== 'waiting') return null
   const parts = [
     signatureCount > 0 ? `${signedCount} of ${signatureCount} signed` : null,
-    waitingDays === null ? null : waitingDays === 0 ? 'waiting since today' : `waiting ${count(waitingDays, 'day')}`,
+    waitingDays === null ? null : waitingText(waitingDays),
   ].filter(Boolean)
   return <div className="text-xs text-muted-foreground">{parts.join(' · ')}</div>
 }

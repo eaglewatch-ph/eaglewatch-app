@@ -26,3 +26,6 @@ export const OrderStateChip = ({ state }: { state: OrderState }) => <Chip {...OR
 
 /** "PO-2026-0014", or "Paper order" for one without a number. */
 export const orderName = (order: { number: string | null }) => order.number ?? 'Paper order'
+
+/** How long an order has waited for its signatures. */
+export const waitingText = (days: number) => (days <= 0 ? 'waiting since today' : `waiting ${days} day${days === 1 ? '' : 's'}`)

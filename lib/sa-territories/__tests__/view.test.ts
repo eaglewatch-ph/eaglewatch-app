@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildPalette, NEEDS_REVIEW_COLOR } from '../palette'
+import { buildPalette, NEEDS_REVIEW_COLOR, UNFILLED_LEGEND } from '../palette'
 import { assigneeKey, buildTerritoryMapModel, filterClassified, framingPoints, storeKey } from '../view'
 import type { ClassifiedStore, StoreAssignee, TerritorySa, TerritoryStore } from '../types'
 
@@ -143,4 +143,17 @@ describe('keys and filtering', () => {
     const stores = [cs(A, { area: 'Luzon' }), cs(A, { area: 'NCR' })]
     expect(filterClassified(stores, { kind: 'value', value: 'NCR' }, { kind: 'all' })).toHaveLength(1)
   })
+})
+
+// "Colour by unfilled posts": an unknown count drawn as green would read as "fully staffed", and recolouring homes, lines or
+// territories would lose which SA they belong to.
+it('colorBy unfilled recolours only the pins; a store with no count is "not available", never 0', () => {
+  const stores = [cs(A), cs(A), cs(A), cs(A)]
+  const unfilled = new Map([[stores[0].store.detachmentId, 0], [stores[1].store.detachmentId, 1], [stores[2].store.detachmentId, 3]])
+  const input = { ...base, stores, sas: [sa('a', 'Ana')], shade: true, showLines: true }
+  const m = buildTerritoryMapModel({ ...input, colorBy: 'unfilled', unfilled })
+  expect(m.pins.map((p) => p.color)).toEqual(UNFILLED_LEGEND.map((e) => e.color))
+  expect(m.pins.map((p) => p.unfilled)).toEqual([0, 1, 3, null])
+  const bySa = buildTerritoryMapModel(input)
+  expect([m.homes, m.lines, m.polygons]).toEqual([bySa.homes, bySa.lines, bySa.polygons])
 })

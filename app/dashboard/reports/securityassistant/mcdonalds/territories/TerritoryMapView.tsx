@@ -53,7 +53,8 @@ function homeIcon(home: MapHome): L.DivIcon {
   square.setAttribute('data-testid', 'territory-home')
   square.setAttribute('data-sa-id', home.key)
   square.setAttribute('data-approximate', String(home.approximate))
-  square.style.cssText = `display:block;width:14px;height:14px;background:${home.color};border:2px ${
+  // flex-shrink:0 — the icon box is 14 px wide, so a long label would squeeze the square to a bar.
+  square.style.cssText = `display:block;flex-shrink:0;width:14px;height:14px;background:${home.color};border:2px ${
     home.approximate ? 'dashed' : 'solid'
   } #111827;`
   const label = document.createElement('span')

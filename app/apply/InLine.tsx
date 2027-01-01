@@ -35,7 +35,7 @@ export function InLine({
   state: InLineState
   copy: ApplyCopy
   offline: boolean
-  /** The page can no longer hear about this number: no line sentence, no call, no sound. */
+  /** The page cannot hear about this number: no count ahead, no call, no sound. A missed or finished visit still says so. */
   notRemembered?: boolean
   onSwitch: () => void
 }) {
@@ -44,6 +44,8 @@ export function InLine({
   const called = state.line === 'called' && !notRemembered
   const calledAt = called ? state.calledAt : null
   const finished = state.line === 'done' || state.line === 'left'
+  // a missed or finished visit has no call to wait for: its own sentence stays
+  const cookieNote = notRemembered && !finished && state.line !== 'not_here'
   const number = formatLineNumber(state.number)
 
   // each call has its own time: a second call for the same number sounds again
@@ -77,10 +79,10 @@ export function InLine({
           aria-atomic="true"
           className={cn(
             'break-words',
-            called ? 'text-5xl font-bold' : notRemembered ? 'rounded-md bg-warning-bg p-3 text-sm text-warning-fg' : 'text-lg',
+            called ? 'text-5xl font-bold' : cookieNote ? 'rounded-md bg-warning-bg p-3 text-sm text-warning-fg' : 'text-lg',
           )}
         >
-          {notRemembered ? copy.notRemembered : lineText(state, copy)}
+          {cookieNote ? copy.notRemembered : lineText(state, copy)}
         </p>
         {!soundOn && !finished && !notRemembered && (
           <Button type="button" variant="secondary" onClick={() => setSoundOn(enableSound())} className={`w-full ${TAP_ALWAYS}`}>

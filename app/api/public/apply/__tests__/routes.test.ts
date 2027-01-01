@@ -194,10 +194,13 @@ describe('phone replies', () => {
   })
 
   // Catches (#745): a phone that blocks cookies answered like one whose record is gone, so its page drops the number;
-  // or a deleted record answered like a blocked cookie, so its page keeps a number that no longer exists.
-  it('says noCookie only when no cookie came with the poll', async () => {
+  // or a deleted record answered like a blocked cookie, so its page keeps a number that no longer exists. And the queue
+  // day read as UTC, so a kept number is dropped at 8 am Manila instead of at midnight.
+  it('says noCookie, with the Manila queue day, only when no cookie came with the poll', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2030-01-02T16:30:00Z') })
     const bare = await state(request('state'))
-    expect(await bare.json()).toEqual({ ok: true, state: { kind: 'none', noCookie: true } })
+    vi.useRealTimers()
+    expect(await bare.json()).toEqual({ ok: true, state: { kind: 'none', noCookie: true, day: '2030-01-03' } })
     expect(bare.headers.get('set-cookie')).toBeNull()
     expect(asked).toEqual([])
     const unknown = await state(request('state', { cookie: `ewi_apply=${'a'.repeat(43)}` }))

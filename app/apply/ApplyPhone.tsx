@@ -13,8 +13,11 @@ import { InLine } from './InLine'
 import { ReturnForm, StartForm } from './StartForm'
 
 type Lang = keyof typeof COPY
-/** notRemembered: the number on screen is kept, but this phone sends no cookie, so nothing can update it. */
-type Shown = ApplyState & { notRemembered?: true }
+/**
+ * notRemembered: the number on screen is kept, but this phone sends no cookie, so its place in line cannot be read.
+ * The value is the queue day the number belongs to.
+ */
+type Shown = ApplyState & { notRemembered?: string }
 
 const LANG_KEY = 'ewi-apply-lang'
 const LANGUAGES = [
@@ -46,7 +49,7 @@ export default function ApplyPhone({
     writeStorage(LANG_KEY, next)
   }
 
-  const polling = !switching && (state === null || (state.kind === 'in_line' && !state.notRemembered))
+  const polling = !switching && (state === null || state.kind === 'in_line')
   useEffect(() => {
     if (!polling) return
     // false once this poll is stopped: an answer still on its way (for the previous person) changes nothing
@@ -63,10 +66,12 @@ export default function ApplyPhone({
         }
         setOffline(false)
         const next = reply.state
-        // a phone that blocks cookies has just been given its number: keep it, and stop asking
-        setState((shown) =>
-          next.kind === 'none' && next.noCookie && shown?.kind === 'in_line' ? { ...shown, notRemembered: true } : next,
-        )
+        setState((shown) => {
+          if (next.kind !== 'none' || !next.noCookie || shown?.kind !== 'in_line') return next
+          // A phone that blocks cookies keeps its number. The first such answer dates it; one from another day drops it.
+          if (shown.notRemembered && shown.notRemembered !== next.day) return next
+          return { ...shown, notRemembered: next.day }
+        })
       },
     })
     return () => {
@@ -83,8 +88,9 @@ export default function ApplyPhone({
   }
 
   const startForm = switching || state?.kind === 'none'
+  const notRemembered = state?.kind === 'in_line' && !!state.notRemembered
   // the full-screen call covers the notice up here, so it says it itself
-  const called = state?.kind === 'in_line' && state.line === 'called' && !state.notRemembered && !startForm
+  const called = state?.kind === 'in_line' && state.line === 'called' && !notRemembered && !startForm
 
   return (
     <main lang={lang} className="min-h-dvh bg-background px-4 py-6">
@@ -93,7 +99,7 @@ export default function ApplyPhone({
           <h1 className="min-w-0 text-xl font-semibold break-words">{copy.title}</h1>
           <SegmentedToggle label={copy.language} options={LANGUAGES} value={lang} onChange={chooseLang} />
         </header>
-        {(offline || state === null) && !called && (
+        {(offline || state === null) && !called && !notRemembered && (
           <p role="status" className="rounded-md bg-warning-bg p-3 text-sm text-warning-fg">
             {copy.connectionLost}
           </p>
@@ -122,7 +128,7 @@ export default function ApplyPhone({
             state={state}
             copy={copy}
             offline={offline}
-            notRemembered={state.notRemembered}
+            notRemembered={notRemembered}
             onSwitch={() => setSwitching(true)}
           />
         ) : null}

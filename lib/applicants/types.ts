@@ -32,8 +32,10 @@ export const STAGE_MOVES: Record<StageKey, readonly StageKey[]> = {
 
 /** What a phone shows. Never a status, a session id or an applicant id. */
 export type ApplyState =
-  // noCookie: the poll came with no phone cookie, so this says nothing about a number already on screen
-  | { kind: 'none'; noCookie?: true }
+  | { kind: 'none'; noCookie?: undefined }
+  // noCookie: the poll came with no phone cookie, so this says nothing about a number already on screen. day: the
+  // server's Manila queue day, because numbers start again each day
+  | { kind: 'none'; noCookie: true; day: string }
   | { kind: 'welcome_back'; firstName: string }
   | {
       kind: 'in_line'

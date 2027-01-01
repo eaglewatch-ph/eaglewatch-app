@@ -32,7 +32,7 @@ describe('Wi-Fi QR poster copy buttons', () => {
     const copy = screen.getAllByRole('button', { name: /^copy/i })[1]
     await act(async () => { fireEvent.click(copy) })
     await act(async () => { fireEvent.click(copy) })
-    act(() => { vi.advanceTimersByTime(1500) })
+    await act(async () => { vi.advanceTimersByTime(1500) })
     expect(screen.getByRole('alert')).toBeTruthy()
   })
 })

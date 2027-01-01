@@ -33,16 +33,21 @@ export function OfficerTicks({ orderId, version, today, slots, canEdit }: Props)
   const rows = slots.map((slot) => {
     const kept = answered ? answered.dates[slot.slotNo] : slot.signedOn
     const edit = edits[slot.slotNo]
-    // The line was saved by someone else since the edit began, as something other than the edit: the edit does not count.
-    const overtaken = !!edit && kept !== edit.base && kept !== (edit.ticked ? edit.date : null)
-    const live = overtaken ? undefined : edit
+    // The line was saved since the edit began: the edit does not count. Saved as the edit had it, the edit is done;
+    // saved as something else, the line says so.
+    const moved = !!edit && kept !== edit.base
+    const done = moved && kept === (edit.ticked ? edit.date : null)
+    const live = moved ? undefined : edit
     const { ticked, date } = live ?? { ticked: kept !== null, date: kept ?? '' }
     const value = ticked ? date : null
     return {
-      slot, kept, base: live ? live.base : kept, overtaken, ticked, date, value,
+      slot, kept, base: live ? live.base : kept, done, overtaken: moved && !done, ticked, date, value,
       changed: value !== kept, bad: ticked && (!date || date > today),
     }
   })
+  // A done edit is dropped, so that a later change of the line cannot bring it back.
+  const done = rows.filter((r) => r.done).map((r) => String(r.slot.slotNo))
+  if (done.length > 0) setEdits((e) => Object.fromEntries(Object.entries(e).filter(([slotNo]) => !done.includes(slotNo))))
   const changed = rows.filter((r) => r.changed)
   const bad = changed.some((r) => r.bad)
 

@@ -51,7 +51,7 @@ export function regionOptions(stores: readonly Pick<TerritoryStore, 'area'>[], g
 }
 
 /** Optional second filter: McDo group (NORTH / SOUTH / VISMIN as stored). */
-export function groupOptions(stores: readonly TerritoryStore[]): FacetOption[] {
+export function groupOptions(stores: readonly Pick<TerritoryStore, 'storeRegion'>[]): FacetOption[] {
   return facetOptions(
     stores.map((s) => s.storeRegion),
     { all: 'All groups', none: 'No group' },

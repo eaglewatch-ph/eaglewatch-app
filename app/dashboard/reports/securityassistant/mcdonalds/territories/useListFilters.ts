@@ -13,9 +13,10 @@ const SEARCH_DEBOUNCE_MS = 350
 
 export function useListFilters(client: TerritoryClientConfig, stores: readonly ClassifiedStore[], rollup: TerritoryRollup | null) {
   const { readParams, writeParams } = useUrlParams()
-  // Once the roll-up is there, the stores only it knows have a region too (the PDF builds its options the same way).
-  const regions = useMemo(() => regionOptions(joinStores(stores, rollup), client.regionGroup), [stores, rollup, client.regionGroup])
-  const groups = useMemo(() => groupOptions(stores.map((c) => c.store)), [stores])
+  // Once the roll-up is there, the stores only it knows count too (the PDF builds its options the same way).
+  const joined = useMemo(() => joinStores(stores, rollup), [stores, rollup])
+  const regions = useMemo(() => regionOptions(joined, client.regionGroup), [joined, client.regionGroup])
+  const groups = useMemo(() => groupOptions(joined), [joined])
   const brands = useMemo(() => (rollup?.ok ? listBrands(rollup.stores) : null), [rollup])
   const params = readParams()
   const parsed = parseListFilters(params, client, { regions, groups, brands })

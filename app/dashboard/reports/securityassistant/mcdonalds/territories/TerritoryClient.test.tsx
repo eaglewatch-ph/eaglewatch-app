@@ -221,6 +221,21 @@ describe('TerritoryClient', () => {
     expect(screen.getByTestId('total-row').textContent).toContain('Total: 1 stores')
   })
 
+  // Issue 837: such a store has no group, so "No group" must count it and must work as a filter.
+  it('counts a store only the roll-up has under No group, and filters to it', async () => {
+    const d = data()
+    for (const c of d.stores) c.store.storeRegion = 'NORTH'
+    const rolls = [...d.stores.map((c) => roll(c.store.detachmentId)), roll('outside')]
+    setUrl('group=none')
+    await act(async () => {
+      render(<TerritoryClient today="2026-11-12" data={d} rollup={Promise.resolve(loaded(rolls))} />)
+    })
+    const select = screen.getByLabelText('McDo group') as HTMLSelectElement
+    expect([...select.options].map((o) => o.textContent)).toEqual(['All groups (8)', 'NORTH (7)', 'No group (1)'])
+    expect(select.value).toBe('none')
+    expect(screen.getByTestId('total-row').textContent).toContain('Total: 1 stores')
+  })
+
   it('offers the McDo group select only when stores carry a group', () => {
     const { rerender } = render(<TerritoryClient today="2026-11-12" data={data()} />)
     expect(screen.queryByLabelText('McDo group')).toBeNull()
@@ -288,7 +303,9 @@ describe('TerritoryClient', () => {
   })
 
   it('Shade territories and Show lines are client-only toggles (no navigation)', () => {
-    render(<TerritoryClient today="2026-11-12" data={data()} />)
+    const d = data()
+    d.stores[0].store.lng = 121.9 // off the line the made-up stores sit on: three stores in a row enclose no area
+    render(<TerritoryClient today="2026-11-12" data={d} />)
     expect(screen.getByTestId('polygons').textContent).toBe('0')
     expect(screen.getByTestId('lines').textContent).toBe('0')
     fireEvent.click(screen.getByLabelText('Shade territories'))

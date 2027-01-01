@@ -38,6 +38,7 @@ function form(entry: 'start' | 'end' | 'day_off', csid?: string) {
   const fd = new FormData()
   fd.set('entry_type', entry)
   if (entry !== 'day_off') { fd.set('shift', 'DS'); fd.set('photo_url', 'https://example.test/p.jpg') }
+  if (entry === 'end') fd.set('expected_start_id', 's1') // a live page names the Start it ends
   if (csid) fd.set('client_submission_id', csid)
   return fd
 }

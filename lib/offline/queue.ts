@@ -107,6 +107,7 @@ export interface QueueItem {
   clockWentBack?: true          // a send was stamped more than CLOCK_SLACK_MS before savedAt, so savedAt cannot be compared with the clock (#761). Never cleared
   label: string                 // human summary for the pending/failed list
   note?: string                 // status 'noted' only: what the hub tells the user
+  confirmStart?: { id: string; submitted_at: string } // status 'failed' only: the server asks whether this End is that duty's (confirmQueuedEnd). Cleared by a retry or a new claim
 }
 
 // ── change reactivity ───────────────────────────────────────────────────────
@@ -359,7 +360,7 @@ export async function failIfPending(id: string, error: string): Promise<boolean>
     get.onsuccess = () => {
       const cur = get.result as QueueItem | undefined
       if (!cur || cur.status !== 'pending') { done('lost'); return }
-      store.put({ ...cur, status: 'failed', lastError: error, sendingAt: undefined, sendToken: undefined })
+      store.put({ ...cur, status: 'failed', lastError: error, confirmStart: undefined, sendingAt: undefined, sendToken: undefined })
       done('applied')
     }
   })
@@ -418,7 +419,7 @@ export async function claimSending(id: string, at: number, isDue?: (stored: Queu
       if (!cur || cur.status !== 'pending' || applyStale(cur).status !== 'pending') { done({ kind: 'lost' }); return }
       if (isDue && !isDue(cur)) { done({ kind: 'notDue' }); return }
       const write = () => {
-        const row = noteClock({ ...cur, status: 'sending', sendingAt: at, sendToken: token }, at)
+        const row = noteClock({ ...cur, status: 'sending', sendingAt: at, sendToken: token, confirmStart: undefined }, at)
         store.put(row)
         done({ kind: 'applied', token, row })
       }
@@ -439,7 +440,7 @@ export type SendOutcome =
   | { kind: 'dequeue' }
   | { kind: 'note'; note: string }
   | { kind: 'bump'; error: string; at: number; retryAfterMs?: number }
-  | { kind: 'fail'; error: string }
+  | { kind: 'fail'; error: string; confirmStart?: QueueItem['confirmStart'] }
   | { kind: 'release' }
 
 /** applied: stored. lost: the row is no longer ours (nothing written). failed: the transaction did not commit, so ownership is unproven. */
@@ -473,7 +474,7 @@ export async function completeSend(
           store.put({ ...cur, attempts: cur.attempts + 1, status: 'pending', lastError: outcome.error, lastAttemptAt: outcome.at, retryAfterMs: outcome.retryAfterMs, sendingAt: undefined, sendToken: undefined })
           break
         case 'fail':
-          store.put({ ...cur, status: 'failed', lastError: outcome.error, sendingAt: undefined, sendToken: undefined })
+          store.put({ ...cur, status: 'failed', lastError: outcome.error, confirmStart: outcome.confirmStart, sendingAt: undefined, sendToken: undefined })
           break
         case 'release':
           store.put({ ...cur, status: 'pending', sendingAt: undefined, sendToken: undefined })
@@ -559,7 +560,12 @@ export async function reclaimIfExpired(id: string, error: string, now: number, s
   return res ?? 'failed'
 }
 
-/** Failed -> pending for the user's Retry, in one transaction that applies only while the stored row is still 'failed' (a claim racing it is never overwritten). Same fields as a counted attempt with lastAttemptAt 0 (never inside a backoff window). */
+/** A failed row made pending again by the person: a counted attempt with lastAttemptAt 0 (never inside a backoff window). */
+function requeued(cur: QueueItem): QueueItem {
+  return { ...cur, attempts: cur.attempts + 1, status: 'pending', lastError: 'Retrying…', lastAttemptAt: 0, retryAfterMs: undefined, confirmStart: undefined, sendingAt: undefined, sendToken: undefined }
+}
+
+/** Failed -> pending for the user's Retry, in one transaction that applies only while the stored row is still 'failed' (a claim racing it is never overwritten). */
 export async function retryFailed(id: string): Promise<CompleteAnswer> {
   const res = await idbTransaction<'applied' | 'lost'>(['queue'], (tx, done) => {
     const store = tx.objectStore('queue')
@@ -567,7 +573,29 @@ export async function retryFailed(id: string): Promise<CompleteAnswer> {
     get.onsuccess = () => {
       const cur = get.result as QueueItem | undefined
       if (!cur || cur.status !== 'failed') { done('lost'); return }
-      store.put({ ...cur, attempts: cur.attempts + 1, status: 'pending', lastError: 'Retrying…', lastAttemptAt: 0, retryAfterMs: undefined, sendingAt: undefined, sendToken: undefined })
+      store.put(requeued(cur))
+      done('applied')
+    }
+  })
+  if (res === 'applied') emitQueueChange()
+  return res ?? 'failed'
+}
+
+/**
+ * "Yes, file it": the person says a failed End is for the duty the server asked about. One transaction: only while the row is still
+ * 'failed' with that same question and is the signed-in account's; it names that Start in the payload and makes the row pending.
+ */
+export async function confirmQueuedEnd(id: string, startId: string): Promise<CompleteAnswer> {
+  const res = await idbTransaction<'applied' | 'lost'>(['queue'], (tx, done) => {
+    const store = tx.objectStore('queue')
+    const get = store.get(id)
+    get.onsuccess = () => {
+      const cur = get.result as QueueItem | undefined
+      const session = localSessionUser()
+      if (!cur || cur.status !== 'failed' || cur.confirmStart?.id !== startId || !Array.isArray(cur.payload) ||
+          session.kind !== 'user' || session.id !== cur.userId || isSignedOutLatched(session)) { done('lost'); return }
+      const payload: Array<[string, string]> = [...cur.payload.filter(([k]) => k !== 'expected_start_id'), ['expected_start_id', startId]]
+      store.put({ ...requeued(cur), payload })
       done('applied')
     }
   })

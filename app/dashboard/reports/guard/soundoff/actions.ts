@@ -20,7 +20,7 @@ import { isDuplicateClientSubmission } from '@/lib/supabase/idempotency'
 import { withDeadlockRetry } from '@/lib/dar/db-error'
 import { userFacingDbError } from '@/lib/supabase/user-facing-error'
 import { ONE_DAY_OFF_MESSAGE, isOneDayOffViolation } from '@/lib/soundoff/day-off-rule'
-import { QUEUED_START_FIELD, endNeedsStartProof, isQueuedStartOf, lateSendRefusal, queuedEndNoStartMessage, queuedSave } from '@/lib/soundoff/late-send'
+import { QUEUED_START_FIELD, endClaim, lateSendRefusal, queuedEndNoStartMessage, queuedSave, unclearEndMessage } from '@/lib/soundoff/late-send'
 import { addDaysPHT, phtDateOf, phtDayBoundsUtc, isNoonPhtAnchor, formatPhtTimeIso } from '@/lib/datetime/pht'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
@@ -112,6 +112,8 @@ type SubmitResult = {
   // shows a confirm panel; resubmitting with `confirm_micro_shift=1` bypasses
   // this check once.
   micro_shift?: { id: string; submitted_at: string; minutes: number }
+  // Nothing says the open Start is this End's: the person is asked, and "yes" resubmits with expected_start_id = id.
+  confirm_start?: { id: string; submitted_at: string }
   // #3554: the guard's own Start on a work date that already has their own End inside its 30-minute window (no report): the form shows the first duty
   // and asks before it is erased; resubmitting with `confirm_replace_day=<token>` (the End id, plus the id of the Start it closes: 'end-id[,start-id]') replaces it. `error` is always set too, so a queued
   // replay (which has nobody to ask) falls through to a permanent fixed-copy failure and never confirms for the guard.
@@ -585,20 +587,27 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
     if (type === 'end' && !openStart) {
       return { error: noOpenStart }
     }
-    // A queued End that could be another duty's needs proof of its Start (#761, #789): the form named it, or it is the Start queued before this End on the phone. Before the micro-shift question below: a replay confirms that one by itself.
-    if (type === 'end' && openStart && openStart.id.toLowerCase() !== expectedStartId && endNeedsStartProof(formData, savedOffline, openStart.submitted_at)) {
+    // Is the open Start the one this End belongs to (#761, #789)? Before the micro-shift question below: a replay confirms that one by itself.
+    if (type === 'end' && openStart) {
       let startSubmission: string | null = null
-      if (formData.get(QUEUED_START_FIELD)) {
+      if (formData.get(QUEUED_START_FIELD) && openStart.id.toLowerCase() !== expectedStartId) {
         // my_open_start does not return the submission id.
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const { data, error } = await (supabase as any).from('guard_soundoffs').select('client_submission_id').eq('id', openStart.id).maybeSingle()
         if (error) return { error: SOUNDOFF_BUSY_RETRY, retryAfter: 30 }
         startSubmission = (data?.client_submission_id as string | null | undefined) ?? null
       }
-      if (!isQueuedStartOf(formData, startSubmission)) return lateResult(noOpenStart)
+      const claim = endClaim(formData, savedOffline, { ...openStart, client_submission_id: startSubmission })
+      if (claim === 'unclear') {
+        // A failed replay lookup stays queued: this submission may already have landed.
+        return lookupFailed ? { ...ROLE_CHECK_RETRY } : {
+          confirm_start: { id: openStart.id, submitted_at: openStart.submitted_at },
+          error: unclearEndMessage(openStart.submitted_at),
+        }
+      }
+      // The open Start is not the one the form was rendered against (staff trashed it, another took its place): re-file, never retried onto the replacement.
+      if (claim === 'other') return { error: OPEN_START_CHANGED_MESSAGE }
     }
-    // The open Start is not the one the form was rendered against (staff trashed it, another took its place): re-file, never retried onto the replacement.
-    if (type === 'end' && openStart && expectedStartId && openStart.id.toLowerCase() !== expectedStartId) return { error: OPEN_START_CHANGED_MESSAGE }
     // Micro-shift confirm: an End filed minutes after its own Start is almost
     // always a mis-tap (see lib/soundoff/micro-shift.ts). Ask once — the form
     // resubmits with confirm_micro_shift=1 to bypass.

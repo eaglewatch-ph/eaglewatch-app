@@ -3,10 +3,10 @@
 // A sound-off saved on a phone without signal is dated by the database when it ARRIVES (an own filing must be stamped "now", migration
 // 20270124110100: an earlier Start would pad paid hours). So a Start or Day-Off that arrives on a later Manila day would be recorded on
 // the wrong day. Owner rule (2026-12-31, #761): it is not sent, and the person is told who files it for the day they meant.
-// An End is never stopped for its day: it belongs to the day of the Start it closes, so it never closes a Start filed after it was saved
-// unless something says that Start is its own (#761, #789).
+// An End is never stopped for its day: it belongs to the day of the Start it closes. When nothing says which Start that is, the person is
+// asked; it is never guessed (#761, #789).
 
-import { phtDateOf } from '@/lib/datetime/pht'
+import { isNoonPhtAnchor, phtDateOf } from '@/lib/datetime/pht'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 
 // Set by the offline replay handler only, afresh on every send.
@@ -71,17 +71,24 @@ export function lateSendRefusal(save: QueuedSave, type: string | null, filer: 'g
 }
 
 /**
- * A queued End saved before a duty's Start was filed, or at an unknown time, is that duty's End only when proven (the form named that
- * Start, or isQueuedStartOf). A queued Start is filed when it is SENT, so its own End was saved before it; a Start filed later from
- * elsewhere looks the same by time, and filing the End there would change that duty's paid hours. An End saved SAVE_TIME_MARGIN_MS or
- * more after the Start needs no proof (a Start filed online, then an offline End).
- * A phone that noted nothing about its queue (QUEUED_START_FIELD absent) cannot give that proof: only an End saved on an earlier Manila
- * day than the Start needs it.
+ * Is this Start the one an End belongs to? 'unclear' is never guessed from the times: the person is asked.
+ *  - 'proven': the form named it, or it is the Start queued before this End on the phone.
+ *  - 'other': the form named another Start.
+ *  - 'by_time': saved SAVE_TIME_MARGIN_MS or more after it was filed. A noon-stamped staff backfill does not count: noon is not when it was filed.
+ *  - 'unclear': everything else, an online End that names no Start included.
  */
-export function endNeedsStartProof(fd: FormData, save: QueuedSave, startAt: string): boolean {
-  if (save === null) return false
-  if (!fd.has(QUEUED_START_FIELD)) return save.at !== null && phtDayOfMs(save.at) < phtDateOf(startAt)
-  return save.at === null || save.at - SAVE_TIME_MARGIN_MS < Date.parse(startAt)
+export type EndClaim = 'proven' | 'by_time' | 'other' | 'unclear'
+export function endClaim(fd: FormData, save: QueuedSave, start: { id: string; submitted_at: string; client_submission_id?: string | null }): EndClaim {
+  const named = String(fd.get('expected_start_id') ?? '').trim().toLowerCase()
+  if (named === start.id.toLowerCase() || isQueuedStartOf(fd, start.client_submission_id)) return 'proven'
+  if (named) return 'other'
+  const savedAfter = save !== null && save.at !== null && save.at - SAVE_TIME_MARGIN_MS >= Date.parse(start.submitted_at)
+  return savedAfter && !isNoonPhtAnchor(start.submitted_at) ? 'by_time' : 'unclear'
+}
+
+/** The `error` beside `confirm_start`, for a page loaded before it could ask the question. */
+export function unclearEndMessage(startedAt: string): string {
+  return `We could not tell whether this End of Duty is for your open duty that started on ${formatPhtDateTime(new Date(startedAt), 'medium')}, so it was not saved. Please open this page again and file your End of Duty again.`
 }
 
 /** Is the Start with this client_submission_id the one queued before this End on the phone? */

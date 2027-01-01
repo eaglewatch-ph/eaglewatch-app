@@ -44,6 +44,8 @@ interface SoundoffResult {
   already_ended?: { submitted_at?: unknown }
   // Both actions: the refusal of a Start / Day-Off saved on an earlier day (#761).
   late?: true
+  // Both actions: which duty does this End belong to? Only the person answers it (the hub's failed row), never a replay.
+  confirm_start?: { id: string; submitted_at: string }
 }
 // Generic over the action's own result type R so a richer action result
 // (SubmitSAResult / SubmitResult, with fully-typed duplicate/open_session)
@@ -88,6 +90,7 @@ function failureResult(res: SoundoffResult | null | undefined, item: QueueItem):
     return { ok: false, transient: true, error: 'Checking whether this was already recorded. We will try again in a few minutes.', retryAfterMs: RECHECK_MS }
   }
   const error = failureText(res)
+  if (res?.confirm_start) return { ok: false, transient: false, error, confirmStart: res.confirm_start }
   if (res?.retryAfter == null) return { ok: false, transient: false, error }
   const retryAfterMs = serverRetryMs(res.retryAfter)
   return { ok: false, transient: true, error, ...(retryAfterMs !== undefined && { retryAfterMs }), ...rateLimitedFlag(res, retryAfterMs) }

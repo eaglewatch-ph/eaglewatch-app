@@ -60,6 +60,7 @@ function form(type: string, over: Record<string, string> = {}) {
   fd.set('type', type)
   fd.set('detachment_id', 'd1')
   if (type !== 'day_off') { fd.set('shift', 'DS'); fd.set('photo_url', PHOTO) }
+  if (type === 'end') fd.set('expected_start_id', 's1') // a live page names the Start it ends
   for (const [k, v] of Object.entries(over)) fd.set(k, v)
   return fd
 }

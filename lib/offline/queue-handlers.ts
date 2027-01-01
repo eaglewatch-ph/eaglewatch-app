@@ -16,7 +16,8 @@ export type ReplayResult =
   //   `note` = nothing new was saved but the user should know why (e.g. the
   //   sound-off was already filed) — the runner keeps it as a 'noted' item
   | { ok: false; transient: true; error: string; retryAfterMs?: number; rateLimited?: true }   // network / 5xx / rate-limit — retry later; retryAfterMs = the server's own deadline, relative (#2491); rateLimited = the server refused with its rate-limit answer (the runner then holds the account's other rows of that form, #304)
-  | { ok: false; transient: false; error: string }  // validation / auth / dedup-rejected — stop, surface
+  // validation / auth / dedup-rejected — stop, surface. confirmStart = the server asks which duty this queued End belongs to.
+  | { ok: false; transient: false; error: string; confirmStart?: { id: string; submitted_at: string } }
 
 /** Longest wait a server-named retry deadline may impose on a queued row (a bad or hostile value never parks it for good). */
 export const MAX_SERVER_RETRY_MS = 60 * 60_000

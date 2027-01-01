@@ -33,6 +33,7 @@ function endForm(csid?: string) {
   fd.set('entry_type', 'end')
   fd.set('shift', 'DS')
   fd.set('photo_url', 'https://example.test/p.jpg')
+  fd.set('expected_start_id', 's1') // a live page names the Start it ends
   if (csid) fd.set('client_submission_id', csid)
   return fd
 }

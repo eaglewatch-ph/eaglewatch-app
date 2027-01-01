@@ -42,6 +42,8 @@ type SubmitSAResult = {
   day_off_open_duty?: { id: string; submitted_at: string; shift: string | null }
   // Start filed minutes after the previous End — confirm before splitting the day.
   quick_restart?: { id: string; submitted_at: string; shift: string | null; minutes: number }
+  // The server cannot tell whether this End is the open duty's: ask, then resubmit naming that Start.
+  confirm_start?: { id: string; submitted_at: string }
 }
 
 const TYPES = [
@@ -105,6 +107,7 @@ export default function NewSASoundoffForm({ cities, userId, openDuty = null }: {
   function discardDraft() {
     clearDraft()
     setType('')
+    confirmedStartRef.current = null
     setOtherEnabled(false)
     setOtherCity('')
     setDraftDismissed(true)
@@ -117,6 +120,9 @@ export default function NewSASoundoffForm({ cities, userId, openDuty = null }: {
   const skipInspectionCheckRef = useRef(false)
   // Set by "Start a new duty anyway" on the quick-restart panel; read once.
   const confirmQuickRestartRef = useRef(false)
+  // The SA's "yes" to confirm_start. Void once the type changes or a live render shows another open Start than it did then.
+  const liveStartId = liveRender ? (openDuty?.id ?? null) : null
+  const confirmedStartRef = useRef<{ id: string; seen: string | null } | null>(null)
   const isSuperAdmin = useIsSuperAdmin()
   const online = useOnlineStatus()
   const startSubmitTelemetry = useSubmitTelemetry('sa-soundoff')
@@ -230,6 +236,8 @@ export default function NewSASoundoffForm({ cities, userId, openDuty = null }: {
     fd.set('client_submission_id', clientSubmissionId)
     if (confirmQuickRestartRef.current) fd.set('confirm_quick_restart', '1')
     confirmQuickRestartRef.current = false
+    const confirmed = confirmedStartRef.current
+    if (type === 'end' && confirmed && confirmed.seen === liveStartId) fd.set('expected_start_id', confirmed.id)
 
     function buildQueueItem(): BuiltItem {
       const done = items.filter((i) => i.status === 'done' && i.url).map((i) => i.url as string)
@@ -398,7 +406,7 @@ export default function NewSASoundoffForm({ cities, userId, openDuty = null }: {
                   value={opt.value}
                   required
                   className="text-blue-600"
-                  onChange={() => { setType(opt.value); setValidationError(null) }}
+                  onChange={() => { setType(opt.value); setValidationError(null); confirmedStartRef.current = null }}
                 />
                 <span className="text-sm font-medium text-gray-700">{opt.label}</span>
               </label>
@@ -659,6 +667,34 @@ export default function NewSASoundoffForm({ cities, userId, openDuty = null }: {
           </div>
         )}
 
+        {type === 'end' && state?.confirm_start && (
+          <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 space-y-2">
+            <p className="font-semibold">
+              Your duty that started on <PhtDateTime value={new Date(state.confirm_start.submitted_at)} preset="medium" /> is still open. Is this its End of Duty?
+            </p>
+            <div className="flex flex-wrap gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  confirmedStartRef.current = { id: state.confirm_start!.id, seen: liveStartId }
+                  skipInspectionCheckRef.current = true // asked already, on the submit that raised this question
+                  formRef.current?.requestSubmit()
+                }}
+                className={cn('inline-flex items-center text-sm font-medium text-white bg-amber-700 hover:bg-amber-800 rounded-md px-3 py-1.5', TAP_ALWAYS)}
+              >
+                Yes, file it
+              </button>
+              <button
+                type="button"
+                onClick={() => setState({})}
+                className={cn('inline-flex items-center text-sm font-medium text-amber-900 underline hover:text-amber-700', TAP_ALWAYS)}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+
         {type === 'day_off' && state?.day_off_open_duty && (
           <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 space-y-2">
             <p className="font-semibold">⚠ You can&apos;t file a Day-Off while a duty is open.</p>
@@ -740,7 +776,7 @@ export default function NewSASoundoffForm({ cities, userId, openDuty = null }: {
           </div>
         )}
 
-        {(validationError || state?.error) && (
+        {(validationError || (state?.error && !state.confirm_start)) && (
           isAccountNotLinkedError(validationError ?? state?.error)
             ? <AccountNotLinkedNotice message={validationError ?? state?.error ?? undefined} />
             : <p className="text-sm text-red-600 font-medium bg-red-50 border border-red-200 rounded-lg px-4 py-3">

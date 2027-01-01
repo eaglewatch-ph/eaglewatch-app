@@ -361,7 +361,7 @@ describe('a deadlock on the one insert request', () => {
   const startForm = (type: 'start' | 'end') => {
     const fd = new FormData()
     fd.set('type', type); fd.set('shift', 'DS'); fd.set('detachment_id', 'd1'); fd.set('photo_url', 'https://x/p.jpg')
-    if (type === 'end') fd.set('hours_rendered', '8')
+    if (type === 'end') { fd.set('hours_rendered', '8'); fd.set('expected_start_id', 'st-1') } // a live page names the Start it ends
     return fd
   }
   const OPEN_START_CHANGED = 'Your open Start of Duty changed while this End of Duty was being sent, so it was not saved. Please check your shift and file your End of Duty again.'
@@ -785,7 +785,7 @@ describe('submitGuardSoundoff — sent on a later day than it was saved', () => 
     const OPEN = { id: 'st-2', submitted_at: '2026-10-01T00:55:00Z', shift: 'DS', detachment_id: null } // 8:55 AM today
     fake = fakeSupabase({ tables: submitTables(null, null), rpc: { my_open_start: openStartSeq([OPEN]) } })
     const res = await submitGuardSoundoff({}, late('end', 12)) // saved 9 PM the day before
-    expect(res.error).toMatch(/Do not file a new Start/)
+    expect(res.confirm_start).toMatchObject({ id: 'st-2' })
     expect(res.micro_shift).toBeUndefined()
     expect(inserted()).toBe(false)
   })
@@ -827,15 +827,22 @@ describe('submitGuardSoundoff — which Start a queued End may close', () => {
     return fd
   }
   // The open Start's own submission id is 'cs-start'.
-  const openDuty = (startRead: Result = { data: { client_submission_id: 'cs-start' } }) => {
+  const openDuty = (startRead: Result = { data: { client_submission_id: 'cs-start' } }, startedAt = OPEN.submitted_at) => {
     const tables = submitTables(null, null)
     // The other reads keep their order: replay lookup, duplicate check, then the one-store reads.
     const others = [{ data: null }, { data: null }, ...NO_OTHER_STORE_READS]
     tables.guard_soundoffs.select = (filters) => (filters.some((f) => f[1] === 'id' && f[2] === OPEN.id) ? startRead : others.shift() ?? { data: null })
     tables.guard_soundoffs.insert = { data: { id: 'n1' }, error: null }
-    fake = fakeSupabase({ tables, rpc: { my_open_start: openStartSeq([OPEN]) } })
+    fake = fakeSupabase({ tables, rpc: { my_open_start: openStartSeq([{ ...OPEN, submitted_at: startedAt }]) } })
   }
   const inserted = () => fake.calls.some((c) => c.op === 'insert' && c.table === 'guard_soundoffs')
+  const online = (extra: Record<string, string> = {}) => {
+    const fd = end(0, extra)
+    fd.delete('saved_ms_ago')
+    return fd
+  }
+  // The question, with the Start's date and time for a page that cannot show it.
+  const asked = { confirm_start: { id: 'st-3', submitted_at: OPEN.submitted_at }, error: expect.stringMatching(/started on Oct 1, 2026.*8:00\s?AM.*open this page again/) }
 
   // Catches: a night End saved at 6 AM closing the Start somebody filed at 8 AM, which records a short duty as the guard's hours.
   it.each<[string, number, Record<string, string>]>([
@@ -844,10 +851,28 @@ describe('submitGuardSoundoff — which Start a queued End may close', () => {
     ['computed 1 minute after it (the save time reads a little late)', 59 / 60, { queued_start_submission: '' }],
     ['saved before it, queued after another Start', 3, { queued_start_submission: 'cs-other' }],
     ['with an unknown save time (phone clock moved back)', -2, { queued_start_submission: '' }],
-  ])('writes nothing for an End %s', async (_case, hoursAgo, extra) => {
+    ['saved before it the same day, with nothing noted (unreadable queue or older app)', 3, {}],
+  ])('asks, and writes nothing, for an End %s', async (_case, hoursAgo, extra) => {
     openDuty()
     const res = await submitGuardSoundoff({}, end(hoursAgo, extra))
-    expect(res).toMatchObject({ late: true, error: expect.stringMatching(/Do not file a new Start/) })
+    expect(res).toEqual(asked)
+    expect(inserted()).toBe(false)
+  })
+
+  // Catches: a page that names no Start (opened offline, or before the Start was filed) ending whatever Start is open now.
+  it('asks for an online End naming no Start, and files it once the answer names the Start', async () => {
+    openDuty()
+    expect(await submitGuardSoundoff({}, online())).toEqual(asked)
+    expect(inserted()).toBe(false)
+    openDuty()
+    expect(await submitGuardSoundoff({}, online({ expected_start_id: 'st-3' }))).toEqual({ ok: true })
+    expect(inserted()).toBe(true)
+  })
+
+  // Catches: a staff backfill's noon stamp read as its filing time, so a night's End saved at 1 PM closes it unasked.
+  it('asks for an End saved after a Start backfilled by staff at noon', async () => {
+    openDuty(undefined, '2026-09-30T04:00:00Z')
+    expect((await submitGuardSoundoff({}, end(20, { queued_start_submission: '' }))).confirm_start).toMatchObject({ id: 'st-3' })
     expect(inserted()).toBe(false)
   })
 
@@ -856,7 +881,7 @@ describe('submitGuardSoundoff — which Start a queued End may close', () => {
     ['of the Start queued before it on the phone (stamped when it was sent)', 3, { queued_start_submission: 'cs-start' }],
     ['saved after a Start filed online', 0, {}],
     ['saved 10 minutes after the Start, with no queued Start on the phone', 50 / 60, { queued_start_submission: '' }],
-    ['saved before it the same day, by an older app that notes nothing', 3, {}],
+    ['of the Start queued before it, although the form named an earlier one', 3, { queued_start_submission: 'cs-start', expected_start_id: 'st-old' }],
     ['naming the open Start, although the save time reads a day early', 27, { expected_start_id: 'st-3' }],
     ['naming the open Start, with the phone clock moved back', -2, { expected_start_id: 'st-3' }],
     ['of the Start queued before it, with the phone clock moved back', -2, { queued_start_submission: 'cs-start' }],

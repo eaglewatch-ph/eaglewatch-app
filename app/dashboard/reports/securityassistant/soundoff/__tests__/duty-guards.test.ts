@@ -174,7 +174,7 @@ describe('submitSASoundoff — a queued End against a later duty', () => {
   // Catches: Monday's End closing the Start filed on Tuesday, which changes Tuesday's paid hours.
   it('leaves a Start filed on a later day open', async () => {
     tuesdayDuty(null)
-    expect((await submitSASoundoff({}, mondayEnd())).error).toMatch(/tell head office.*Do not file a new Start/)
+    expect((await submitSASoundoff({}, mondayEnd())).confirm_start).toMatchObject({ id: 's2' })
     expect(fake.calls.some((c) => c.op === 'insert')).toBe(false)
   })
 
@@ -200,10 +200,17 @@ describe('submitSASoundoff — which Start a queued End may close', () => {
     for (const [k, v] of Object.entries(extra)) fd.set(k, v)
     return fd
   }
-  const openDuty = () => {
-    const start = { id: 's3', submitted_at: '2026-05-05T08:00:00+08:00', shift: 'NS', client_submission_id: 'cs-start' }
+  const openDuty = (startedAt = '2026-05-05T08:00:00+08:00') => {
+    const start = { id: 's3', submitted_at: startedAt, shift: 'NS', client_submission_id: 'cs-start' }
     fake = fakeSupabase({ tables: { sa_soundoffs: { select: [{ data: start }, { data: null }], insert: { error: null } } } })
   }
+  const online = (extra: Record<string, string> = {}) => {
+    const fd = end(0, extra)
+    fd.delete('saved_ms_ago')
+    return fd
+  }
+  // The question, with the Start's date and time for a page that cannot show it.
+  const asked = { confirm_start: { id: 's3', submitted_at: '2026-05-05T08:00:00+08:00' }, error: expect.stringMatching(/started on May 5, 2026.*8:00\s?AM.*open this page again/) }
   const inserted = () => fake.calls.some((c) => c.op === 'insert')
 
   // Catches: a night End saved at 6 AM closing the Start filed at 8 AM, which records a short duty as the SA's hours.
@@ -213,9 +220,27 @@ describe('submitSASoundoff — which Start a queued End may close', () => {
     ['computed 1 minute after it (the save time reads a little late)', 59 / 60, { queued_start_submission: '' }],
     ['saved before it, queued after another Start', 3, { queued_start_submission: 'cs-other' }],
     ['with an unknown save time (phone clock moved back)', -2, { queued_start_submission: '' }],
-  ])('writes nothing for an End %s', async (_case, hoursAgo, extra) => {
+    ['saved before it the same day, with nothing noted (unreadable queue or older app)', 3, {}],
+  ])('asks, and writes nothing, for an End %s', async (_case, hoursAgo, extra) => {
     openDuty()
-    expect(await submitSASoundoff({}, end(hoursAgo, extra))).toMatchObject({ late: true, error: expect.stringMatching(/Do not file a new Start/) })
+    expect(await submitSASoundoff({}, end(hoursAgo, extra))).toEqual(asked)
+    expect(inserted()).toBe(false)
+  })
+
+  // Catches: a page opened offline (it names no Start) ending, once back online, a Start that replaced the one it showed.
+  it('asks for an online End naming no Start, and files it once the answer names the Start', async () => {
+    openDuty()
+    expect(await submitSASoundoff({}, online())).toEqual(asked)
+    expect(inserted()).toBe(false)
+    openDuty()
+    await expect(submitSASoundoff({}, online({ expected_start_id: 's3' }))).rejects.toMatchObject({ digest: expect.stringContaining('sa_soundoff_submitted') })
+    expect(inserted()).toBe(true)
+  })
+
+  // Catches: a staff backfill's noon stamp read as its filing time, so a night's End saved at 1 PM closes it unasked.
+  it('asks for an End saved after a Start backfilled by staff at noon', async () => {
+    openDuty('2026-05-04T12:00:00+08:00')
+    expect((await submitSASoundoff({}, end(20, { queued_start_submission: '' }))).confirm_start).toMatchObject({ id: 's3' })
     expect(inserted()).toBe(false)
   })
 
@@ -234,6 +259,17 @@ describe('submitSASoundoff — which Start a queued End may close', () => {
     const closed = { id: 'e3', submitted_at: '2026-05-05T08:30:00+08:00', shift: 'NS' }
     fake = fakeSupabase({ tables: { sa_soundoffs: { select: [{ data: start }, { data: closed }], insert: { error: null } } } })
     const res = await submitSASoundoff({}, end(-2))
+    expect(res.already_ended).toBeUndefined()
+    expect(res.error).toMatch(/tell head office.*Do not file a new Start/)
+    expect(inserted()).toBe(false)
+  })
+
+  // Catches: a 6 AM End told it is the 7 PM End of a duty started that evening, so the SA discards the only record of it.
+  it('does not say already ended for an End saved before that whole duty, with nothing noted', async () => {
+    const start = { id: 's4', submitted_at: '2026-05-04T18:00:00+08:00', shift: 'NS', client_submission_id: 'cs-start' }
+    const closed = { id: 'e4', submitted_at: '2026-05-04T19:00:00+08:00', shift: 'NS' }
+    fake = fakeSupabase({ tables: { sa_soundoffs: { select: [{ data: start }, { data: closed }], insert: { error: null } } } })
+    const res = await submitSASoundoff({}, end(27)) // saved May 4, 6 AM
     expect(res.already_ended).toBeUndefined()
     expect(res.error).toMatch(/tell head office.*Do not file a new Start/)
     expect(inserted()).toBe(false)
@@ -260,7 +296,6 @@ describe('submitSASoundoff — which Start a queued End may close', () => {
     ['of the Start queued before it on the phone (stamped when it was sent)', 3, { queued_start_submission: 'cs-start' }],
     ['saved after a Start filed online', 0, {}],
     ['saved 10 minutes after the Start, with no queued Start on the phone', 50 / 60, { queued_start_submission: '' }],
-    ['saved before it the same day, by an older app that notes nothing', 3, {}],
     ['naming the open Start, although the save time reads a day early', 27, { expected_start_id: 's3' }],
     ['naming the open Start, with the phone clock moved back', -2, { expected_start_id: 's3' }],
     ['of the Start queued before it, although the form named an earlier one', 3, { queued_start_submission: 'cs-start', expected_start_id: 's-old' }],

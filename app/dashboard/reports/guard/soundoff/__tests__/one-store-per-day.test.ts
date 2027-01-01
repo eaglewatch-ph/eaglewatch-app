@@ -78,6 +78,7 @@ describe('submitGuardSoundoff — one store per day', () => {
     fd.set('shift', 'DS')
     fd.set('detachment_id', detachmentId)
     fd.set('photo_url', 'https://x/p.jpg')
+    if (type === 'end') fd.set('expected_start_id', START_A.id) // a live page names the Start it ends
     return fd
   }
 
@@ -246,7 +247,7 @@ describe('guard sound-off store is left to the database', () => {
     })
     const fd = new FormData()
     fd.set('type', type); fd.set('shift', 'DS'); fd.set('detachment_id', type === 'end' ? 'dA' : 'dB'); fd.set('photo_url', 'https://x/p.jpg')
-    if (type === 'end') { fd.set('hours_rendered', '10'); fd.set('extension_reason', 'relief was late') }
+    if (type === 'end') { fd.set('hours_rendered', '10'); fd.set('extension_reason', 'relief was late'); fd.set('expected_start_id', START_A.id) }
     return submitGuardSoundoff({}, fd)
   }
 

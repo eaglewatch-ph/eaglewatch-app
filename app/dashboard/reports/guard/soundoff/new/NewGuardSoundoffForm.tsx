@@ -71,6 +71,8 @@ type SoundoffSubmitResult = {
     detachment_name: string | null
   }
   micro_shift?: { id: string; submitted_at: string; minutes: number }
+  // The server cannot tell whether this End is the open duty's: ask, then resubmit naming that Start.
+  confirm_start?: { id: string; submitted_at: string }
   // #3554: a second own Start on a day whose first duty can still be erased: the form asks, then re-submits with confirm_replace_day = token ('end-id[,start-id]@version': the pair the dialog shows plus a digest of the End's hours, so a correction in between asks again).
   replace_day?: { token: string; start_at: string | null; end_at: string; hours: number | null }
 }
@@ -226,6 +228,7 @@ export default function NewGuardSoundoffForm({
     setWarningsDismissed(true)
     confirmMicroShiftRef.current = false
     confirmReplaceDayRef.current = null
+    confirmedStartRef.current = null
     setReplaceDay(null)
   }
 
@@ -235,6 +238,9 @@ export default function NewGuardSoundoffForm({
   const online = useOnlineStatus()
   // True when this page's props came from a live server render (it mounted online), false for a cold-opened offline shell whose props are an old cache. The End's Start id is bound to that, not to the signal at submit time: an End rendered online for Start A keeps A's id when the signal drops, so its queued replay can never close a later Start.
   const [liveRender] = useState(isOnline)
+  // The guard's "yes" to confirm_start. Kept across later questions; void once the type changes or a live read shows another open Start than it did then.
+  const liveStartId = liveRender && !openStartUnreadable ? openStartId : null
+  const confirmedStartRef = useRef<{ id: string; seen: string | null } | null>(null)
   // The Start the End values on screen belong to: the last live, readable open Start, or a restored End draft's own. Without a live read it keeps the End pinned to that Start (submit and queued replay both send it). '' = none; null = a restored draft that can be tied to no Start (sent and saved as none, mismatched by any live read).
   const [boundStartId, setBoundStartId] = useState<string | null>('')
   const startSubmitTelemetry = useSubmitTelemetry('guard-soundoff')
@@ -326,6 +332,7 @@ export default function NewGuardSoundoffForm({
     setUndertimeReason('')
     setBoundStartId('')
     setDraftDismissed(true)
+    confirmedStartRef.current = null
   }
 
   // Back to a filed form restored from the bfcache: hand back a fresh one, so the filed
@@ -349,6 +356,7 @@ export default function NewGuardSoundoffForm({
     setDraftDismissed(true)
     confirmMicroShiftRef.current = false
     confirmReplaceDayRef.current = null
+    confirmedStartRef.current = null
     setReplaceDay(null)
     setItems([])
     setPhotoState({ pending: false, hasError: false, hasUnsendableError: false, urls: [] })
@@ -582,6 +590,8 @@ export default function NewGuardSoundoffForm({
     const fd = new FormData(e.currentTarget)
     if (confirmMicroShift) fd.set('confirm_micro_shift', '1')
     if (confirmReplaceDay) fd.set('confirm_replace_day', confirmReplaceDay)
+    const confirmed = confirmedStartRef.current
+    if (type === 'end' && confirmed && confirmed.seen === liveStartId) fd.set('expected_start_id', confirmed.id)
     if (isOnDuty) {
       const ridesQueue = photoRidesQueue(isOnline())
       if (photoState.pending && !ridesQueue) {
@@ -1042,6 +1052,33 @@ export default function NewGuardSoundoffForm({
         </div>
       )}
 
+      {!warningsDismissed && state?.confirm_start && (
+        <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 space-y-2">
+          <p className="font-semibold">
+            Your duty that started on <PhtDateTime value={new Date(state.confirm_start.submitted_at)} preset="medium" /> is still open. Is this its End of Duty?
+          </p>
+          <div className="flex flex-wrap gap-3 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                confirmedStartRef.current = { id: state.confirm_start!.id, seen: liveStartId }
+                formRef.current?.requestSubmit()
+              }}
+              className={`inline-flex items-center text-sm font-medium text-white bg-amber-700 hover:bg-amber-800 rounded-md px-3 py-1.5 ${TAP_ALWAYS}`}
+            >
+              Yes, file it
+            </button>
+            <button
+              type="button"
+              onClick={() => setState({})}
+              className={`inline-flex items-center text-sm font-medium text-amber-900 underline hover:text-amber-700 ${TAP_ALWAYS}`}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
       {!warningsDismissed && state?.duplicate && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 space-y-2">
           <p className="font-semibold">You already filed a sound-off for this today.</p>
@@ -1082,7 +1119,7 @@ export default function NewGuardSoundoffForm({
         </div>
       )}
 
-      {(validationError || (!warningsDismissed && state?.error)) && (
+      {(validationError || (!warningsDismissed && state?.error && !state.confirm_start)) && (
         isAccountNotLinkedError(validationError ?? state?.error)
           ? <AccountNotLinkedNotice message={validationError ?? state?.error ?? undefined} />
           : <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-4 py-2">

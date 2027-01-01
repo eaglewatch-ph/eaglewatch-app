@@ -8,7 +8,7 @@ import { isDuplicateClientSubmission } from '@/lib/supabase/idempotency'
 import { userFacingDbError } from '@/lib/supabase/user-facing-error'
 import { failedText } from '@/lib/ui/failure-text'
 import { ONE_DAY_OFF_MESSAGE, isOneDayOffViolation } from '@/lib/soundoff/day-off-rule'
-import { endNeedsStartProof, isQueuedStartOf, lateSendRefusal, queuedEndNoStartMessage, queuedSave } from '@/lib/soundoff/late-send'
+import { endClaim, lateSendRefusal, queuedEndNoStartMessage, queuedSave, unclearEndMessage } from '@/lib/soundoff/late-send'
 import { isSoundoffFilingTimeRefused } from '@/lib/soundoff/own-site-scope'
 import { END_START_CHANGED_MESSAGE, isEndStartChanged } from '@/lib/soundoff/end-open-start-rule'
 import { findEmployeeIdForUser, findEmployeeIdForUserRead, requireUser } from '@/lib/auth'
@@ -68,6 +68,8 @@ type SubmitSAResult = {
   // The form asks once — a restart splits the day into two duties — and resubmits
   // with confirm_quick_restart=1. The guard-side twin is micro_shift (End too soon).
   quick_restart?: { id: string; submitted_at: string; shift: string | null; minutes: number }
+  // Nothing says the open Start is this End's: the person is asked, and "yes" resubmits with expected_start_id = id.
+  confirm_start?: { id: string; submitted_at: string }
   // Marks the "saved on an earlier day" refusal (#761): the offline replay handler checks again before believing it.
   late?: true
 }
@@ -158,16 +160,17 @@ export async function submitSASoundoff(
   if (type === 'start' || type === 'end' || type === 'day_off') {
     const { openStart, closingEnd, latestStart } = await findOpenSaStart(supabase, sa.id)
     seenStartAt = openStart?.submitted_at ?? null
-    // A queued End that could be another duty's needs proof of its Start (#761, #789): the form named it, or it is the Start queued before
-    // this End on the phone. Without it, that duty is neither closed by this End nor proof it was already ended.
-    const provenStart = !!latestStart &&
-      (latestStart.id === formData.get('expected_start_id') || isQueuedStartOf(formData, latestStart.client_submission_id))
-    if (type === 'end' && latestStart && !provenStart && endNeedsStartProof(formData, savedOffline, latestStart.submitted_at)) {
-      return lateResult(queuedEndNoStartMessage('sa'))
+    // Is the latest Start the one this End belongs to (#761, #789)? When it is open and nothing says so, ask; never guess.
+    const claim = type === 'end' && latestStart ? endClaim(formData, savedOffline, latestStart) : null
+    if (openStart && claim === 'unclear') {
+      // A failed replay lookup stays queued: this submission may already have landed.
+      return landed.error ? { ...ROLE_CHECK_RETRY } : {
+        confirm_start: { id: openStart.id, submitted_at: openStart.submitted_at },
+        error: unclearEndMessage(openStart.submitted_at),
+      }
     }
-    // The form named the Start it was ending: never file it onto another one, unless that one is the Start queued before this End.
-    const namedStartId = ((formData.get('expected_start_id') as string | null) ?? '').trim()
-    if (type === 'end' && openStart && namedStartId && openStart.id !== namedStartId && !isQueuedStartOf(formData, openStart.client_submission_id)) {
+    // The form named the Start it was ending: never file it onto another one.
+    if (openStart && claim === 'other') {
       return savedOffline ? lateResult(queuedEndNoStartMessage('sa')) : { error: OPEN_START_CHANGED_MESSAGE }
     }
     if (type === 'start' && openStart) {
@@ -203,10 +206,10 @@ export async function submitSASoundoff(
       // End (the common confusion: a successful End that looked missing on a
       // stale dashboard, so they try to refile). Only when there's truly no
       // Start at all do we fall back to the "file a Start first" message.
-      // A queued End (#761): that closing End is THIS duty's only when it was filed after this one was saved; an older one
-      // closed an earlier duty and this End's Start never arrived, so it must not be told "already ended" or to file a Start now.
-      // With an unknown save time (at = null) it is this duty's only when the Start is proven.
-      if (closingEnd && (!savedOffline || (savedOffline.at === null ? provenStart : Date.parse(closingEnd.submitted_at) >= savedOffline.at))) {
+      // A queued End (#761): that closing End is THIS duty's only when the Start is proven, or the End was saved after the Start and
+      // the closing End was filed after that. Otherwise this End's Start never arrived: not "already ended", and no new Start.
+      const ownByTime = claim === 'by_time' && !!closingEnd && Date.parse(closingEnd.submitted_at) >= (savedOffline?.at ?? Infinity)
+      if (closingEnd && (!savedOffline || claim === 'proven' || ownByTime)) {
         return {
           already_ended: {
             id: closingEnd.id,
@@ -215,7 +218,7 @@ export async function submitSASoundoff(
           },
         }
       }
-      return { error: savedOffline ? queuedEndNoStartMessage('sa') : 'No open Start of Duty to close. File a Start of Duty first.' }
+      return savedOffline ? lateResult(queuedEndNoStartMessage('sa')) : { error: 'No open Start of Duty to close. File a Start of Duty first.' }
     }
     if (type === 'day_off' && openStart) {
       // Same measurable refusal signal as the guard-side day-off guard (#578);

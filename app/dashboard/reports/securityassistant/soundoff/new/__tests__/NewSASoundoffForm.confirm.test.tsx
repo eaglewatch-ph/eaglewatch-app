@@ -222,3 +222,47 @@ describe('NewSASoundoffForm End of Duty', () => {
     expect(container.querySelector('input[name="expected_start_id"]')).toBeNull()
   })
 })
+
+describe('NewSASoundoffForm — which duty an End belongs to', () => {
+  const asked = { confirm_start: { id: 'start-9', submitted_at: '2026-10-07T00:00:00Z' }, error: 'We could not tell.' }
+  const sentStart = (i: number) => (submitSASoundoff.mock.calls[i][1] as FormData).get('expected_start_id')
+
+  // Catches: a page opened offline, now back online, with no way to answer (the End cannot be filed), or a "Yes" that
+  // sends no id (asked for ever).
+  it('opened offline then back online: asks, Cancel keeps what was typed, and "Yes, file it" sends the Start id', async () => {
+    submitSASoundoff.mockResolvedValue(asked)
+    online = false
+    const { container } = render(<NewSASoundoffForm cities={['Tarlac']} userId="u1" openDuty={{ id: 'old-start', submitted_at: '2026-10-05T00:00:00Z', shift: 'DS' }} />)
+    online = true
+    fireEvent.click(screen.getByLabelText('End of Duty'))
+    fireEvent.click(screen.getByLabelText('Day Shift (DS)'))
+    fireEvent.submit(container.querySelector('form')!)
+    expect(await screen.findByText(/Is this its End of Duty\?/)).toHaveTextContent(/Oct 7, 2026.*8:00\s?AM/)
+    expect(sentStart(0)).toBeNull()
+    expect(screen.queryByText('We could not tell.')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByText(/Is this its End of Duty\?/)).toBeNull()
+    expect(screen.getByLabelText('Day Shift (DS)')).toBeChecked()
+    fireEvent.submit(container.querySelector('form')!)
+    fireEvent.click(await screen.findByRole('button', { name: 'Yes, file it' }))
+    await waitFor(() => expect(submitSASoundoff).toHaveBeenCalledTimes(3))
+    expect(sentStart(2)).toBe('start-9')
+  })
+
+  // Catches: the answer surviving a change of type, so a later End is sent for a Start the SA did not just confirm.
+  it('forgets the answer once the type changes', async () => {
+    submitSASoundoff.mockResolvedValueOnce(asked)
+    const { container } = render(<NewSASoundoffForm cities={['Tarlac']} userId="u1" />)
+    fireEvent.click(screen.getByLabelText('End of Duty'))
+    fireEvent.click(screen.getByLabelText('Day Shift (DS)'))
+    fireEvent.submit(container.querySelector('form')!)
+    submitSASoundoff.mockResolvedValue({ error: 'nope' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Yes, file it' }))
+    await waitFor(() => expect(submitSASoundoff).toHaveBeenCalledTimes(2))
+    fireEvent.click(screen.getByLabelText('Start of Duty'))
+    fireEvent.click(screen.getByLabelText('End of Duty'))
+    fireEvent.submit(container.querySelector('form')!)
+    await waitFor(() => expect(submitSASoundoff).toHaveBeenCalledTimes(3))
+    expect(sentStart(2)).toBeNull()
+  })
+})

@@ -536,7 +536,7 @@ async function applyReplay(a: Attempt, replay: Replay, now: () => number, deps: 
     // did not stick) keeps it, as the in-memory fallback (h11).
     if (answer !== 'lost' && result.rateLimited && result.retryAfterMs !== undefined) rateLimitHold.set(holdKey(item.userId, item.formId), { at, ms: result.retryAfterMs })
   } else {
-    await finish(a, { kind: 'fail', error: result.error })
+    await finish(a, { kind: 'fail', error: result.error, confirmStart: result.confirmStart })
   }
 }
 

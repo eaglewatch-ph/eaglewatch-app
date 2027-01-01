@@ -5,7 +5,7 @@ import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { enqueue, retryFailed, claimSending, type QueueItem } from '@/lib/offline/queue'
-import { idbClear, idbGet, _resetOfflineDBForTests, openOfflineDB } from '@/lib/offline/idb'
+import { idbClear, idbGet, idbPut, _resetOfflineDBForTests, openOfflineDB } from '@/lib/offline/idb'
 import { setRowFailed } from '@/lib/offline/__tests__/helpers/queue-rows'
 import { mockLocalUser } from '@/lib/offline/__tests__/helpers/local-user'
 import { QUEUE_RETRY_EVENT } from '@/lib/offline/constants'
@@ -49,5 +49,25 @@ describe('QueueFailedList — Retry', () => {
     fireEvent.click(button)
     await new Promise((r) => setTimeout(r, 50))
     expect(await idbGet<QueueItem>('queue', 'r')).toMatchObject({ status: 'sending', sendToken: (claim as { token: string }).token, attempts: 1 })
+  })
+})
+
+describe('QueueFailedList — an End the server could not place', () => {
+  // Catches: the question not offered (the End can only be discarded), or "Yes, file it" not resending it for that Start.
+  it('asks it instead of Retry, and "Yes, file it" sends the End for that Start', async () => {
+    await enqueue(item)
+    const confirmStart = { id: 'st-1', submitted_at: '2026-10-01T00:00:00Z' }
+    await idbPut('queue', { ...(await idbGet<QueueItem>('queue', 'r'))!, status: 'failed', lastError: 'boom', confirmStart })
+    const onRetry = vi.fn()
+    window.addEventListener(QUEUE_RETRY_EVENT, onRetry)
+    render(<QueueFailedList />)
+    expect(await screen.findByText(/Your duty that started on/)).toHaveTextContent(/Oct 1, 2026.*8:00\s?AM is still open\. Is this its End of Duty\?/)
+    expect(screen.getByText(/saved on this phone/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Discard' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, file it' }))
+    await waitFor(() => expect(onRetry).toHaveBeenCalled())
+    expect(await idbGet<QueueItem>('queue', 'r')).toMatchObject({ status: 'pending', payload: [['a', 'b'], ['expected_start_id', 'st-1']] })
+    window.removeEventListener(QUEUE_RETRY_EVENT, onRetry)
   })
 })

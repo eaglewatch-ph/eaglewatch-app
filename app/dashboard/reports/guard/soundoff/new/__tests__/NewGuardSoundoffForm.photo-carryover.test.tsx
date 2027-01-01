@@ -186,3 +186,29 @@ describe('NewGuardSoundoffForm — bfcache restore after a filed sound-off', () 
     expect(clearDraftSpy).not.toHaveBeenCalled()
   })
 })
+
+describe('NewGuardSoundoffForm — which duty an End belongs to', () => {
+  const asked = { confirm_start: { id: 'start-9', submitted_at: '2026-10-06T00:00:00Z' }, error: 'We could not tell.' }
+  const sentStart = (i: number) => (action.mock.calls[i][1] as FormData).get('expected_start_id')
+
+  // Catches: the confirmed id dropped by the next question (micro-shift), so the two questions answer each other for ever.
+  it('asks, and "Yes, file it" keeps the Start id through the short-shift question', async () => {
+    action.mockResolvedValueOnce(asked)
+      .mockResolvedValueOnce({ micro_shift: { id: 'start-9', submitted_at: '2026-10-06T00:00:00Z', minutes: 1 } })
+      .mockResolvedValue({ ok: true })
+    const { container } = renderForm()
+    fireEvent.click(screen.getByLabelText('End of Duty'))
+    await waitFor(() => expect(photoInput(container).value).toBe(PHOTO_URL), WAIT)
+    fireEvent.click(screen.getByLabelText('Day shift (DS)', { exact: false })) // "Yes" goes through requestSubmit, which validates
+    fireEvent.change(container.querySelector('input[name="hours_rendered"]')!, { target: { value: '8' } })
+    fireEvent.submit(container.querySelector('form')!)
+    expect(await screen.findByText(/Is this its End of Duty\?/, {}, WAIT)).toHaveTextContent(/Oct 6, 2026.*8:00\s?AM/)
+    expect(sentStart(0)).toBeNull()
+    expect(screen.queryByText('We could not tell.')).toBeNull()
+    await waitFor(() => expect(submitBtn()).not.toBeDisabled(), WAIT)
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, file it' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'End duty anyway' }, WAIT))
+    await waitFor(() => expect(action).toHaveBeenCalledTimes(3), WAIT)
+    expect([sentStart(1), sentStart(2)]).toEqual(['start-9', 'start-9'])
+  })
+})

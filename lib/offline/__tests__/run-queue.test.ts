@@ -132,6 +132,15 @@ describe('run-queue', () => {
     expect(it).toMatchObject({ status: 'pending', attempts: 1 })
   })
 
+  // Catches: the runner dropping the server's question, so the failed row offers a plain Retry that can never succeed.
+  it('stores the question of a failed End on its row', async () => {
+    const confirmStart = { id: 'st-1', submitted_at: '2026-10-01T00:00:00Z' }
+    registerQueueHandler('f1', async () => ({ ok: false, transient: false, error: 'which duty?', confirmStart }))
+    await enqueue(item({ id: 'a' }))
+    await runQueueOnce({ upload: okUpload })
+    expect(await listQueue()).toMatchObject([{ id: 'a', status: 'failed', confirmStart }])
+  })
+
   it('transient handler result bumps attempt; permanent marks failed', async () => {
     registerQueueHandler('t', async () => ({ ok: false, transient: true, error: 'rate' }))
     registerQueueHandler('p', async () => ({ ok: false, transient: false, error: 'bad' }))

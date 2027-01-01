@@ -8,6 +8,7 @@ import {
   dequeue, clearFailed, subscribeQueueChange, STALE_MS, isWaiting,
   SENDING_LEASE_MS, isSendingLeaseExpired, sendingSince, nextLeaseExpiry,
   OfflineQueueError, _resetQueueRetryStreakForTests, noteSaveSucceeded, RETRY_STREAK_WINDOW_MS, type QueueItem,
+  confirmQueuedEnd, retryFailed,
 } from '@/lib/offline/queue'
 import type { LocalSession } from '@/lib/offline/local-session'
 import { markSignedOutLatch, resetSignedOutLatchForTests } from '@/lib/offline/notices'
@@ -428,5 +429,46 @@ describe('enqueue names why a write failed (#1962)', () => {
     })
     expect(await reasonOf()).toBe('QUEUE_FULL')
     expect(await listQueue()).toEqual([])
+  })
+})
+
+describe('confirmQueuedEnd — "Yes, file it"', () => {
+  const question = { id: 'st-1', submitted_at: '2026-10-01T00:00:00Z' }
+  beforeEach(async () => {
+    mockLocalUser('u1')
+    _resetOfflineDBForTests()
+    await idbClear('queue')
+  })
+  const row = async () => (await listQueue())[0]
+  async function asked() {
+    await enqueue(baseItem({ id: 'e', formId: 'sa-soundoff', payload: [['entry_type', 'end'], ['expected_start_id', 'old']] }))
+    const claim = await claimSending('e', Date.now())
+    await completeSend('e', (claim as { token: string }).token, () => true, { kind: 'fail', error: 'which duty?', confirmStart: question })
+  }
+
+  // Catches: "Yes" that does not name the Start (the server asks again for ever) or leaves the row failed (never sent).
+  it('names the Start in the payload and makes the row pending, once', async () => {
+    await asked()
+    expect(await confirmQueuedEnd('e', 'st-1')).toBe('applied')
+    expect(await row()).toMatchObject({ status: 'pending', lastAttemptAt: 0, payload: [['entry_type', 'end'], ['queued_start_submission', ''], ['expected_start_id', 'st-1']] })
+    expect((await row()).confirmStart).toBeUndefined()
+    expect(await confirmQueuedEnd('e', 'st-1')).toBe('lost') // another tab's stale button: the row is no longer failed
+  })
+
+  // Catches: one account answering for another's End, or a stale button answering a question the row no longer asks.
+  it('writes nothing for another account, or for another question', async () => {
+    await asked()
+    const before = await row()
+    expect(await confirmQueuedEnd('e', 'st-other')).toBe('lost')
+    mockLocalUser('u2')
+    expect(await confirmQueuedEnd('e', 'st-1')).toBe('lost')
+    expect(await row()).toEqual(before)
+  })
+
+  // Catches: an old question staying on a row that was sent again, so "Yes" names a Start the server did not just ask about.
+  it('drops the question on a retry', async () => {
+    await asked()
+    expect(await retryFailed('e')).toBe('applied')
+    expect((await row()).confirmStart).toBeUndefined()
   })
 })

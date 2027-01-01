@@ -307,3 +307,19 @@ describe('makeSoundoffHandler — replay context (no second dispatch for a stale
     }
   })
 })
+
+describe('makeSoundoffHandler — which Start an End belongs to', () => {
+  const question = { id: 'st-1', submitted_at: '2026-10-01T00:00:00Z' }
+  const asked = { confirm_start: question, error: 'We could not tell.' }
+  // Catches: the replay answering by itself (ending a duty the End may not belong to), or dropping the question so the row shows a plain Retry.
+  it('never answers the question itself: the row fails carrying it, also as the answer to the micro-shift re-send', async () => {
+    const first = vi.fn(async () => asked)
+    const expected = { ok: false, transient: false, error: 'We could not tell.', confirmStart: question }
+    expect(await makeSoundoffHandler(first)(item({ payload: [['type', 'end']] }), {})).toEqual(expected)
+    expect(first).toHaveBeenCalledTimes(1)
+    let calls = 0
+    const second = vi.fn(async () => (++calls === 1 ? { micro_shift: { id: 's', submitted_at: 'x', minutes: 0 } } : asked))
+    expect(await makeSoundoffHandler(second)(item({ payload: [['type', 'end']] }), {})).toEqual(expected)
+    expect(second).toHaveBeenCalledTimes(2)
+  })
+})

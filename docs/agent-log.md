@@ -454,3 +454,4 @@ full record.
 - 2027-01-01 · #810 · Promotion orders are kept: numbers, signatures and signed scans (database part) · risk high · rounds 2 · arbiter 2 · merged · Codex 7d: 875 runs (354 high)
 - 2027-01-01 · #798 · Guard fit, Mismatches, Fit weights and the Wi-Fi QR poster: shared look, plain words, phone layout, and clear messages when something did not load (EWDS H23) · risk high · rounds 6 · arbiter 6 (fix-verify 2, opus 4) · merged · Codex 7d: 897 runs (360 high)
 - 2027-01-01 · #815 · Territories page: SA list beside a taller map, stores and details under each SA · risk high · rounds 5 · arbiter 5 (fix-verify 2, opus 4) · substitute 1 · merged · Codex 7d: 900 runs (361 high)
+- 2027-01-01 · #841 · Guard Guide: the back-to-duty sample shows the proof that is really needed · risk low · rounds 1 · arbiter 0 · merged — prod smoke pending · Codex 7d: 907 runs (361 high)

@@ -254,3 +254,18 @@ describe('toView: the days set by hand', () => {
     expect(JSON.stringify(covering)).not.toContain('visited')
   })
 })
+
+describe('toView: the guards added by hand', () => {
+  const added = [{ id: 'a1', guard_id: 'g1', from_date: D, to_date: D }]
+
+  // Catches: a page that breaks before the migration is live, an add with no id to take it off by, or adds shown to a covering SA.
+  it('carries the adds, reads a reply without them as none, and gives a covering SA none', () => {
+    const facts = { roster: [span('g1', D, D)] }
+    const names = { g1: 'Guard One' }
+    expect(view(read(facts, { names, added }))).toHaveProperty('added', [{ id: 'a1', guardId: 'g1', from: D, to: D }])
+    expect(view(read(facts, { names }))).toHaveProperty('added', [])
+    const cover = view(read(facts, { names, added, level: 'cover', can_write: false, stamp: null }))
+    expect(cover).not.toHaveProperty('added')
+    expect(JSON.stringify(cover)).not.toContain('a1')
+  })
+})

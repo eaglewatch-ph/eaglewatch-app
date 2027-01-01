@@ -1,8 +1,9 @@
 'use client'
 
 // A guard who is not on the list, a reliever: picked in the app's guard picker, with the dates. The server asks the DMC's own pool again.
+// Above it, the guards already added by hand, each with the way back.
 import { useMemo, useState } from 'react'
-import { addGuard } from '@/app/dashboard/reports/securityassistant/mcdonalds/daily-time-record/write-actions'
+import { addGuard, removeGuard } from '@/app/dashboard/reports/securityassistant/mcdonalds/daily-time-record/write-actions'
 import EmployeePicker from '@/components/pickers/EmployeePicker'
 import { Button } from '@/components/ui/button'
 import { formatShortDatePHT } from '@/lib/datetime/pht'
@@ -22,6 +23,32 @@ function usualHere(view: FullView) {
   return [...found].map(([employeeId, name]) => ({ employeeId, name }))
 }
 
+function Added({ view, add, onStore }: { view: FullView; add: FullView['added'][number]; onStore: Paint }) {
+  const press = usePress(onStore)
+  const name = view.names[add.guardId] ?? 'Name not on file'
+  return (
+    <li className="space-y-1 py-2 break-words">
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="min-w-0 flex-1">
+          <span className="font-medium">{name}</span>, {formatShortDatePHT(add.from)}
+          {add.to !== add.from && ` to ${formatShortDatePHT(add.to)}`}
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          className={TAP_ALWAYS}
+          aria-label={`Take off ${name}`}
+          disabled={press.busy}
+          onClick={() => void press.run('take-off', () => removeGuard(view.id, view.halfStart, add.id))}
+        >
+          {press.busy ? 'Saving…' : 'Take off'}
+        </Button>
+      </div>
+      <PressError error={press.error} />
+    </li>
+  )
+}
+
 export default function AddGuard({ view, onStore }: { view: FullView; onStore: Paint }) {
   const press = usePress(onStore)
   const [open, setOpen] = useState(false)
@@ -32,8 +59,18 @@ export default function AddGuard({ view, onStore }: { view: FullView; onStore: P
   const search = useMemo(() => ({ statusIn: POOL_STATUSES, excludePlaceholders: true, clientId: view.clientId }), [view.clientId])
   if (!view.canWrite || view.period?.status === 'checked') return null
   const dates = view.dates.map((d) => [d, formatShortDatePHT(d)] as const)
+  // Nobody settles their own line.
+  const added = view.added.filter((a) => !view.ownGuards.includes(a.guardId))
   return (
     <div className="space-y-2 text-sm">
+      {added.length > 0 && (
+        <section className="space-y-1">
+          <h4 className="font-semibold">Added by hand</h4>
+          <ul className="divide-y">
+            {added.map((a) => <Added key={a.id} view={view} add={a} onStore={onStore} />)}
+          </ul>
+        </section>
+      )}
       <Button type="button" variant="outline" className={TAP_ALWAYS} aria-expanded={open} onClick={() => setOpen(!open)}>
         Add guard
       </Button>

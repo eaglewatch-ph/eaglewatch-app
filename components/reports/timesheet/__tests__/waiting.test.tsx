@@ -43,7 +43,7 @@ describe('a waiting item', () => {
   // Catches: one question listed twice, or a waiting day with no question in the view dropped from the page.
   it('is listed once, and stays under To settle when no question stands for it', () => {
     const data = {
-      ...view(request), names: { g1: 'Alpha Guard' }, items: [waiting('q1', null), waiting(null, 'g1')], offers: [], silent: [], rounded: [],
+      ...view(request), names: { g1: 'Alpha Guard' }, items: [waiting('q1', null), waiting(null, 'g1')], offers: [], silent: [], rounded: [], added: [], ownGuards: [],
     } as FullView
     render(<ToSettle view={data} onStore={vi.fn()} />)
     expect(screen.getByRole('heading', { name: 'To settle (1)' })).toBeInTheDocument()

@@ -89,6 +89,8 @@ export type FullView = Shared & {
   ownGuards: string[]
   usualShift: Record<string, Shift>
   offers: { guardId: string | null; name: string; slot: number }[]
+  /** Added by hand to this store this half month; `id` is what taking off sends. */
+  added: { id: string; guardId: string; from: string; to: string }[]
   silent: { guardId: string; before: [boolean, boolean]; soundedNow: boolean }[]
   requests: ViewRequest[]
   rounded: RoundedDay[]
@@ -237,6 +239,7 @@ export function toView(read: StoreRead, state: StoreState, names: ViewNames = {}
       ...(q.kind === 'two_stores' ? twoStores(read, q, names) : {}),
     }]
   })
+  const added = (read.added ?? []).map((a) => ({ id: a.id, guardId: a.guard_id, from: a.from_date, to: a.to_date }))
   const offered = offers.flatMap((o) => (o.guardId ? [o.guardId] : []))
 
   return {
@@ -252,10 +255,11 @@ export function toView(read: StoreRead, state: StoreState, names: ViewNames = {}
     shifts: state.shifts,
     items: state.items,
     counts: state.counts,
-    names: namesOf(read, [...onLines, ...state.items.map((i) => i.guardId), ...requests.map((q) => q.guardId)]),
+    names: namesOf(read, [...onLines, ...added.map((a) => a.guardId), ...state.items.map((i) => i.guardId), ...requests.map((q) => q.guardId)]),
     ownGuards: read.own_guard_ids.filter((id) => onLines.has(id)),
     usualShift: Object.fromEntries(Object.entries(read.usual_shift).filter(([id]) => onLines.has(id) || offered.includes(id))),
     offers,
+    added,
     silent: facts.silent
       .filter((s) => onLines.has(s.guard_id))
       .map((s) => ({ guardId: s.guard_id, before: s.before, soundedNow: s.sounded_now })),

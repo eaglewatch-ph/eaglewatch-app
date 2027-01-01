@@ -177,6 +177,8 @@ export type StoreRead = {
   answers: Record<string, { may: boolean; by: 'head_sa' | 'office'; take_back: boolean }>
   /** Guard and date of this store's days whose other half still waits for head office at another store. Missing reads as none. */
   here_waits?: { guard_id: string; work_date: string }[]
+  /** The guards added by hand to this store in this half month (timesheet_guards). Missing reads as none. */
+  added?: { id: string; guard_id: string; from_date: string; to_date: string }[]
 }
 
 /** One entry of a day's history (timesheet_history), newest first. `who` is the person's name. */

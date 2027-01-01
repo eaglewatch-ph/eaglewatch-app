@@ -5,6 +5,8 @@
 --     of that request; refused as 'changed' while any other store still says the guard worked that date. It writes no day and closes the request.
 --   timesheet_read gives each store here_waits [{guard_id, work_date}]: the days that wait for the other half of a "here" answer (timesheet__here_waits).
 --     Beside the facts, never inside them: the stamp does not change. [] for a covering SA.
+--     It also gives added [{id, guard_id, from_date, to_date}]: the store's timesheet_guards rows of that half month, so an add can be taken off again.
+--     Beside the facts too, and [] for a covering SA.
 --   timesheet_check_store also takes a day_off / absent / leave record row, with no shift and no hours, for a guard and date with NO record at this store,
 --     when no store says worked and another store says that same kind. Before, such a store could not be checked: the page reads the day as off.
 -- The bodies are the ones of 20270402100100 (timesheet_read) and 20270402100200 (timesheet_answer, timesheet_check_store) with those three changes.
@@ -57,6 +59,7 @@ declare
   v_offers jsonb;
   v_answers jsonb;
   v_waits jsonb;
+  v_added jsonb;
 begin
   if cardinality(p_detachments) > 25 then
     raise exception 'timesheet_read: at most 25 stores in one call' using errcode = '22023';
@@ -138,7 +141,14 @@ begin
     v_offers := '[]';
     v_answers := '{}';
     v_waits := '[]';
+    v_added := '[]';
     if v_level <> 'cover' then
+      -- The guards added by hand, each with the id timesheet_remove_guard takes. One row lies inside one half month.
+      select coalesce(jsonb_agg(jsonb_build_object('id', g.id, 'guard_id', g.guard_id, 'from_date', g.from_date, 'to_date', g.to_date)
+                                order by g.from_date, g.guard_id), '[]')
+        into v_added
+        from public.timesheet_guards g
+       where g.detachment_id = v_det and g.from_date between p_half_start and v_end;
       -- Days here that a "here" answer wrote and whose other half still waits: the writes refuse them as "waiting". The rule is timesheet__here_waits,
       -- asked once for the half month and then day by day. Beside the facts, so the stamp is the same with and without it; guard and date only.
       if public.timesheet__here_waits(v_det, p_half_start, v_end, null) then
@@ -186,7 +196,7 @@ begin
 
     v_out := v_out || jsonb_build_array(jsonb_build_object('detachment_id', v_det, 'level', v_level, 'can_write', v_write,
       'stamp', case when v_level <> 'cover' then v_stamp end, 'facts', v_facts, 'names', v_names, 'own_guard_ids', v_own, 'usual_shift', v_usual,
-      'offers', v_offers, 'answers', v_answers, 'here_waits', v_waits));
+      'offers', v_offers, 'answers', v_answers, 'here_waits', v_waits, 'added', v_added));
   end loop;
   return v_out;
 end

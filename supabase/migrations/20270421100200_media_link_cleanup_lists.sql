@@ -57,8 +57,9 @@ BEGIN
       RAISE EXCEPTION 'media_link_cleanup_lists_clear: converted records are not restored yet';
     END IF;
   END LOOP;
-  DELETE FROM public.media_link_cleanup_candidates;
-  DELETE FROM public.media_link_cleanup_lists;
+  -- API sessions refuse a DELETE without a WHERE (safeupdate)
+  DELETE FROM public.media_link_cleanup_candidates WHERE label IN ('before', 'after');
+  DELETE FROM public.media_link_cleanup_lists WHERE label IN ('before', 'after');
   GET DIAGNOSTICS v_lists = ROW_COUNT;
   RETURN v_lists;
 END;

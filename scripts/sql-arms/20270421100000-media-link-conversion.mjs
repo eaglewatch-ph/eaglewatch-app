@@ -358,6 +358,12 @@ EXCEPTION WHEN invalid_parameter_value THEN NULL; END $x$;
 ${asPostgres}
 `
 
+// API sessions load safeupdate, which refuses an UPDATE or DELETE without a WHERE (21000) inside a function too; this server does not load it
+const whereless = `
+${is(`SELECT string_agg(p.proname || ': ' || m.s[1], '; ') FROM pg_proc p CROSS JOIN LATERAL regexp_matches(p.prosrc, '((?:DELETE FROM|UPDATE) public[^;]*;)', 'g') AS m(s)
+  WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'media\\_link%' AND m.s[1] !~ '\\mWHERE\\M'`, 'NULL', 'safeupdate: a write without a WHERE is refused on every API call')}
+`
+
 const switches = (want) => is("SELECT string_agg(key || '=' || enabled::text, ' ' ORDER BY key) FROM public.notification_registry WHERE key LIKE 'storage.media_link%'",
   q(want), 'switches: seeded off, and a re-run keeps a switch somebody set')
 
@@ -375,6 +381,8 @@ export default {
     { name: 'lists and report: no used file becomes a candidate, a label is taken once, counts', check: lists, expect: 'pass' },
     { name: 'report shortcuts agree with media_link_canonical and storage_ref_candidates on the shared fixture', check: parityChecks, expect: 'pass' },
     { name: 'grants: anon and authenticated reach nothing, service_role does, only pairs in scope', check: grants, expect: 'pass' },
+    { name: 'every UPDATE and DELETE has a WHERE (API sessions refuse one without)', check: whereless, expect: 'pass' },
+    { name: 'CONTROL a list cleared without a WHERE is caught', payload: mutate(2, "media_link_cleanup_lists WHERE label IN ('before', 'after');", 'media_link_cleanup_lists;', 'where'), check: whereless, expectError: 'safeupdate: a write without a WHERE' },
     { name: 'switches are seeded off', check: switches('storage.media_link_conversion=false storage.media_link_restore=false'), expect: 'pass' },
     { name: 're-apply keeps a switch turned on',
       payload: `${NEW}\nUPDATE public.notification_registry SET enabled = true WHERE key = 'storage.media_link_conversion';\n${MIGS.join('\n')}`,

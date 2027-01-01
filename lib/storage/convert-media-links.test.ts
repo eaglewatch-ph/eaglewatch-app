@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 vi.mock('server-only', () => ({}))
 
-import { runMediaLinkJob, RUN_CLAIM_KEY } from './convert-media-links'
+import { LAST_RUN_KEY, runMediaLinkJob, RUN_CLAIM_KEY } from './convert-media-links'
 
 const NOW = Date.parse('2027-03-01T19:00:00Z')
 const minutesAgo = (m: number) => new Date(NOW - m * 60_000).toISOString()
@@ -37,6 +37,7 @@ interface World {
   /** Milliseconds the clock moves during each batch call, in call order (default 0). */
   batchMs?: number[]
   claimHeld?: boolean
+  lastRunError?: boolean
   /** Runs while batch call `i` is in the database: somebody changes a switch row in Settings. */
   duringBatch?: (i: number, switches: Record<string, unknown>) => void
 }
@@ -67,6 +68,11 @@ function world(w: World = {}) {
         eq: (col: string, value: string) => { filters[col] = value; return chain },
         update: (row: { value: string }) => { claimWrites++; patch = row.value; return chain },
         upsert: async (row: { key: string; value: string }) => {
+          if (row.key === LAST_RUN_KEY) {
+            if (w.lastRunError) return { error: { code: '57014', message: 'x' } }
+            settings.set(row.key, row.value)
+            return { error: null }
+          }
           claimWrites++
           if (!settings.has(row.key)) settings.set(row.key, row.value)
           return { error: null }
@@ -101,6 +107,7 @@ function world(w: World = {}) {
     names: () => rpc.map((c) => c.fn),
     claimWrites: () => claimWrites,
     claim: () => settings.get(RUN_CLAIM_KEY),
+    lastRun: () => JSON.parse(settings.get(LAST_RUN_KEY) ?? 'null'),
   }
 }
 
@@ -115,6 +122,14 @@ describe('media link job: when nothing may be written', () => {
     expect(out.degraded).toBeUndefined()
     expect(w.names()).toEqual(['media_links_conversion_report'])
     expect(w.claimWrites()).toBe(0)
+  })
+
+  // Failure: the counts of a report-only run are seen by nobody, or a failed note of them reports the finished run as failed.
+  it('the answer of a run is kept to read later; failing to keep it does not fail the run', async () => {
+    const w = world()
+    const out = await w.run()
+    expect(w.lastRun()).toMatchObject({ at: expect.any(String), mode: 'report', report: out.report })
+    expect(await world({ lastRunError: true }).run()).toMatchObject({ skipped: true, mode: 'report' })
   })
 
   // Failure: a conversion and its way back run against each other.

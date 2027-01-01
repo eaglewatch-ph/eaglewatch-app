@@ -33,6 +33,8 @@ export const BATCH_PAUSE_MS = 250
 export const RUN_BUDGET_MS = 240_000
 export const CLEANUP_OFF_MIN_MS = 10 * 60_000
 export const RUN_CLAIM_KEY = 'storage.media_link_conversion.claim'
+/** The answer of the latest run (counts only), so it can be read after the run: the route's own answer goes to the scheduler alone. */
+export const LAST_RUN_KEY = 'storage.media_link_conversion.last_run'
 /** Longer than the route's maxDuration (a live run is never taken over), shorter than the 10-minute schedule. */
 const RUN_CLAIM_TTL_MS = 6 * 60_000
 /** p_after of the first page: below every generated id. */
@@ -309,11 +311,28 @@ const why = ({ reason, wait }: Refusal) => ({ reason, ...(wait ? {} : { degraded
 /** A run that may not go on although a switch asks for it: nothing written. */
 const refused = (mode: Mode, reason: string) => ({ skipped: true, mode, ...why({ reason, wait: false }) })
 
+interface RunOptions {
+  now?: () => number
+  sleep?: (ms: number) => Promise<void>
+  runId?: string
+}
+
 /** The cron's whole run: returns its payload, throws on a failure. */
-export async function runMediaLinkJob(
-  sb: AdminClient,
-  opts: { now?: () => number; sleep?: (ms: number) => Promise<void>; runId?: string } = {},
-): Promise<Record<string, unknown>> {
+export async function runMediaLinkJob(sb: AdminClient, opts: RunOptions = {}): Promise<Record<string, unknown>> {
+  const result = await decideAndRun(sb, opts)
+  // The work is done by now: a failed note must not turn the run into a failure.
+  try {
+    const at = new Date().toISOString()
+    const { error } = await sb.from('app_settings')
+      .upsert({ key: LAST_RUN_KEY, value: JSON.stringify({ at, ...result }), updated_at: at }, { onConflict: 'key' })
+    if (error) console.error('[media-links] the run result was not saved', { code: error.code ?? 'unknown', error })
+  } catch (e) {
+    console.error('[media-links] the run result was not saved', { error: e })
+  }
+  return result
+}
+
+async function decideAndRun(sb: AdminClient, opts: RunOptions): Promise<Record<string, unknown>> {
   const now = opts.now ?? Date.now
   const startedAt = now()
   const mode = await readMode(sb)

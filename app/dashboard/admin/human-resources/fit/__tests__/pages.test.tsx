@@ -69,6 +69,17 @@ describe('Guard Fit pages when a read is lost', () => {
     expect(screen.getAllByRole('slider')[0].getAttribute('aria-valuenow')).toBe('36')
   })
 
+  // Nothing was moved: sliders left on the old read would offer Save, which writes it over the newer weights.
+  it('follows a newer read on an untouched form after a lost one', async () => {
+    const { rerender } = render(await FitSettingsPage())
+    m.read = LOST
+    rerender(await FitSettingsPage())
+    m.read = { data: { value: JSON.stringify({ distance: 0.6 }) }, error: null }
+    rerender(await FitSettingsPage())
+    expect(screen.getAllByRole('slider')[0].getAttribute('aria-valuenow')).toBe('60')
+    expect((screen.getByRole('button', { name: 'Save weights' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
   it('shows the form when no weights were ever saved', async () => {
     render(await FitSettingsPage())
     expect(screen.getByRole('button', { name: 'Save weights' })).toBeTruthy()

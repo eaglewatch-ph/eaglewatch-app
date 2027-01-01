@@ -24,13 +24,20 @@ const FACTOR_BAR: Record<FitFactorKey, string> = {
   distance: 'bg-sky-500', commute: 'bg-indigo-500', discipline: 'bg-violet-500', attendance: 'bg-amber-500', tenure: 'bg-emerald-500', experience: 'bg-cyan-500', training: 'bg-rose-500',
 }
 
+const differs = (a: FitWeights, b: FitWeights) => ORDER.some((k) => a[k] !== b[k])
+
 /** `initial` = the saved weights, or null when this render could not read them. */
 export function FitWeightsForm({ initial, canEdit }: { initial: FitWeights | null; canEdit: boolean }) {
   // A later re-read that is lost must not take the moved sliders with it: the last weights that were read stay the baseline.
   const [lastRead, setLastRead] = useState(initial)
-  if (initial && initial !== lastRead) setLastRead(initial)
+  // null = no slider moved: the form follows the latest read.
+  const [edited, setW] = useState<FitWeights | null>(null)
+  if (initial && initial !== lastRead) {
+    setLastRead(initial)
+    // Sliders back on the old read are no change, and sliders equal to the new one are our own save come back: follow the read.
+    if (edited && lastRead && (!differs(edited, lastRead) || !differs(edited, initial))) setW(null)
+  }
   const saved = initial ?? lastRead
-  const [edited, setW] = useState<FitWeights | null>(initial)
   const [status, setStatus] = useState<{ ok: boolean; msg: string } | null>(null)
   const [geo, setGeo] = useState<{ ok: boolean; msg: string } | null>(null)
   const safeRefresh = useSafeRefresh()
@@ -44,7 +51,7 @@ export function FitWeightsForm({ initial, canEdit }: { initial: FitWeights | nul
 
   const sum = ORDER.reduce((a, k) => a + w[k], 0)
   const pct = (k: FitFactorKey) => (sum > 0 ? Math.round((w[k] / sum) * 100) : 0)
-  const dirty = ORDER.some((k) => w[k] !== saved[k])
+  const dirty = differs(w, saved)
 
   const save = () => start(async () => {
     setStatus(null)
@@ -136,7 +143,7 @@ export function FitWeightsForm({ initial, canEdit }: { initial: FitWeights | nul
                 {pending && <Loader2 className="size-4 animate-spin" aria-hidden />}
                 {pending ? 'Saving…' : 'Save weights'}
               </Button>
-              <Button className={TAP_MD} variant="ghost" disabled={pending || !dirty} onClick={() => { setW(saved); setStatus(null) }}>
+              <Button className={TAP_MD} variant="ghost" disabled={pending || !dirty} onClick={() => { setW(null); setStatus(null) }}>
                 <RotateCcw className="size-4" aria-hidden /> Reset
               </Button>
               {status && (

@@ -33,7 +33,13 @@ export default function IdofHoursFromDateDialog({ detachmentId, entry, onClose }
   onClose: () => void
 }) {
   const id = useId()
-  const own = Number(entry.hours_per_day ?? 12)
+  // The line as it was when the window opened, like the inputs: a refresh while it is open changes `entry`, and sending the new
+  // values would pass the stale check with the old "Hours before".
+  const [line] = useState(() => ({
+    id: entry.id, hours: entry.hours_per_day == null ? null : Number(entry.hours_per_day),
+    start_date: entry.start_date ?? null, end_date: entry.end_date ?? null,
+  }))
+  const own = line.hours ?? 12
   const [hoursBefore, setHoursBefore] = useState(String(own))
   const [fromDate, setFromDate] = useState('') // no default: the admin says when the hours changed
   const [hoursAfter, setHoursAfter] = useState(String(own))
@@ -43,7 +49,7 @@ export default function IdofHoursFromDateDialog({ detachmentId, entry, onClose }
   const safeRefresh = useSafeRefresh()
 
   // On or before the line's start there is no "before": the whole line gets the new hours. No start date = open start.
-  const wholeLine = !!fromDate && !!entry.start_date && fromDate <= entry.start_date
+  const wholeLine = !!fromDate && !!line.start_date && fromDate <= line.start_date
   const changes = Number(hoursAfter) !== own || (!wholeLine && Number(hoursBefore) !== own)
   const rangeOk = validHours(hoursBefore) && validHours(hoursAfter)
   const blocked = !rangeOk ? 'Fix the hours to save.'
@@ -56,10 +62,7 @@ export default function IdofHoursFromDateDialog({ detachmentId, entry, onClose }
     try {
       const res = await changeIdofHoursFromDate({
         detachmentId,
-        line: {
-          id: entry.id, hours: entry.hours_per_day == null ? null : Number(entry.hours_per_day),
-          start_date: entry.start_date ?? null, end_date: entry.end_date ?? null,
-        },
+        line,
         fromDate, hoursBefore: Number(hoursBefore), hoursAfter: Number(hoursAfter), tellAccounting,
       })
       // The server answered: a success revalidates the page; a refusal does not, so a refresh owed by an earlier rejected save runs now.
@@ -117,7 +120,7 @@ export default function IdofHoursFromDateDialog({ detachmentId, entry, onClose }
             />
             {wholeLine && (
               <p id={`${id}-whole`} className="mt-1 text-xs text-muted-foreground">
-                This line starts on <PhtDate ymd={entry.start_date ?? ''} />, so all of it gets the hours from that date.
+                This line starts on <PhtDate ymd={line.start_date ?? ''} />, so all of it gets the hours from that date.
               </p>
             )}
           </div>

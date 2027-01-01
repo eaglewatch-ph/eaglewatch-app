@@ -175,6 +175,30 @@ describe('IdofRowActions — the windows inside the store form', () => {
     expect((actions.updateIdof.mock.calls[0][3] as FormData).get('loaded_line')).toBe('12|2026-01-01|')
   })
 
+  it('an auto-filled end date is posted blank (the save keeps it), and the save says it is the View window', async () => {
+    render(<IdofRowActions detachmentId="site" detachmentName="Site" entry={{ ...entry, synthetic_end_date: true, end_date: '2026-02-28' }} canEdit />)
+    openView()
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(actions.updateIdof).toHaveBeenCalled())
+    const posted = actions.updateIdof.mock.calls[0][3] as FormData
+    expect(posted.get('end_date')).toBe('')
+    expect(posted.get('quick_edit')).toBe('1')
+  })
+
+  it('"Hours changed on a date" sends the line as it was when the window opened, not as a refresh has since made it', async () => {
+    actions.changeIdofHoursFromDate.mockResolvedValue({ error: 'Reload the page and try again.' })
+    const { rerender } = render(<IdofRowActions detachmentId="site" detachmentName="Site" entry={entry} canEdit />)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /actions$/ }))
+    await user.click(screen.getByRole('menuitem', { name: 'Hours changed on a date' }))
+    fireEvent.change(await screen.findByLabelText('New hours start on'), { target: { value: '2999-03-01' } })
+    fireEvent.change(screen.getByLabelText('Hours from that date'), { target: { value: '10' } })
+    rerender(<IdofRowActions detachmentId="site" detachmentName="Site" entry={{ ...entry, hours_per_day: 8 }} canEdit />)
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(actions.changeIdofHoursFromDate).toHaveBeenCalled())
+    expect(actions.changeIdofHoursFromDate.mock.calls[0][0]).toMatchObject({ line: { hours: 12 }, hoursBefore: 12 })
+  })
+
   // The windows are portals, but React change events still bubble from them to a <form> around the row.
   it('typing in a window does not reach the surrounding form (which would mark the store as unsaved)', async () => {
     const changed = vi.fn()

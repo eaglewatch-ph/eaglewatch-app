@@ -45,7 +45,7 @@ export type ViewRequest = {
   other?: { id: string | null; store: string | null; hours: number | null }
   /** Two stores only: this store asked, so 'here' means this store. */
   asked?: boolean
-  /** Two stores only: no worked claim is left at another store, so the question can be closed ('gone'). Null: this read cannot tell. */
+  /** Two stores only: no worked claim is left outside the asking store, so the question can be closed ('gone'). Null: this read cannot tell. */
   claimGone?: boolean | null
 }
 
@@ -211,13 +211,14 @@ function twoStores(read: StoreRead, q: OpenRequest, names: ViewNames): Pick<View
   // From the store that asked, any other store's worked row is the claim. From the other one, its own day is it.
   const own = facts.days.find(here)
   const claimedHere = own ? own.kind === 'worked' : facts.records.find(here)?.status === 'present'
+  // The read looks at other stores only for guards on this store's list: off it, no claim shown does not mean none.
+  const listed = facts.roster.some((s) => s.guard_id === q.guard_id)
   return {
     other: { id, store, hours: hours == null ? null : Number(hours) },
     asked,
-    // The read looks at other stores only for guards on this store's list: off it, no claim shown does not mean none.
     claimGone: asked
-      ? (facts.roster.some((s) => s.guard_id === q.guard_id) ? !claims.length : null)
-      : !!q.detachment_id && !claimedHere && !claims.some((e) => e.detachment_id !== q.detachment_id),
+      ? (listed ? !claims.length : null)
+      : !q.detachment_id || claimedHere || claims.some((e) => e.detachment_id !== q.detachment_id) ? false : listed ? true : null,
   }
 }
 

@@ -83,8 +83,10 @@ function Request({ view, q, onStore }: { view: FullView; q: ViewRequest; onStore
     (!needsReason || !!reason) && (!asks || !!knownBy) && (!noteNeeded || !!note.trim())
   /** Both stores must be on screen before an answer that decides hours. */
   const loading = q.kind === 'two_stores' && !!otherId && !other
+  /** The second store, which cannot tell: it has no hours of the guard, so "there" can only mean a third store and "here" is always refused. */
+  const thirdOnly = !asked && q.claimGone === null
   /** No day at the store where "here" would put the hours: only the other store can be answered. Unread, it is offered as before. */
-  const noHome = q.kind === 'two_stores' && !!(asked ? view : other?.view) && (!homeDay || homeDay.mark === 'blank')
+  const noHome = thirdOnly || (q.kind === 'two_stores' && !!(asked ? view : other?.view) && (!homeDay || homeDay.mark === 'blank'))
 
   const send = (code: Code, withDay = false) => {
     const shown: Record<string, { version: number | null; value: string }> = {}
@@ -173,10 +175,12 @@ function Request({ view, q, onStore }: { view: FullView; q: ViewRequest; onStore
             ) : (
               <>
                 {!noHome && hoursFields}
-                {q.claimGone === null && <p>If no store has this guard&apos;s hours any more, close the question.</p>}
+                {q.claimGone === null && (asked
+                  ? <p>If no store has this guard&apos;s hours any more, close the question.</p>
+                  : <p>If no third store has this guard&apos;s hours, close the question.</p>)}
                 <div className="flex flex-wrap gap-2">
                   {!noHome && button(`Worked at ${homeName}`, () => send('here', true), loading || !hoursOk)}
-                  {button(`Worked at ${awayName}`, () => send('there'), loading)}
+                  {button(`Worked at ${thirdOnly ? 'a third store' : awayName}`, () => send('there'), loading)}
                   {q.claimGone === null && button('Close this question', () => send('gone'), loading)}
                 </div>
               </>

@@ -889,7 +889,8 @@ describe('submitGuardSoundoff — which Start a queued End may close', () => {
     openDuty()
     const res = await submitGuardSoundoff({}, end(hoursAgo, extra))
     expect(res).toEqual({ ok: true })
-    expect(inserted()).toBe(true)
+    // The database refuses an End whose header names any other Start than the open one.
+    expect(fake.calls.find((c) => c.op === 'insert')?.headers?.['x-ew-expected-start']).toBe('st-3')
   })
 
   // Catches: a database time-out on the proof read failing a genuine queued End for good.

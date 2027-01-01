@@ -851,7 +851,7 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
         submitted_at:          filedAt,
       })
     // #3241: the End names the Start every check above judged it against; the database (guard_soundoffs_open_start_check, under the guard lock) refuses it when the open Start is no longer that one.
-    if (type === 'end' && openStart) insertQuery = insertQuery.setHeader('x-ew-expected-start', expectedStartId ?? openStart.id)
+    if (type === 'end' && openStart) insertQuery = insertQuery.setHeader('x-ew-expected-start', openStart.id)
     // #3554: the guard confirmed erasing their first duty today; the database (guard_soundoffs_replace_day) accepts it only for that exact End and the Start it closes. Only uuids are sent: anything else is "not confirmed".
     if (type === 'start' && replaceDayToken) insertQuery = insertQuery.setHeader('x-ew-replace-day', replaceDayToken)
     // R1-B1 / R1-B2 / R1-B3: the report travels WITH the End; guard_soundoffs_end_report re-judges the hours in the End's own transaction and files the report in the same statement

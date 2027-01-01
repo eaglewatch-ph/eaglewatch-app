@@ -465,6 +465,18 @@ describe('confirmQueuedEnd — "Yes, file it"', () => {
     expect(await row()).toEqual(before)
   })
 
+  // Catches: "Yes" or Retry after 14 days leaving the row on "Retrying…" for ever: never claimed, and Retry answers lost.
+  it('keeps a row past the send limit failed as too old, with no question, on "Yes" and on Retry', async () => {
+    await asked()
+    await idbPut('queue', { ...(await row()), savedAt: Date.now() - STALE_MS - 1000 })
+    const tooOld = { status: 'failed', lastError: 'Too old to send — please re-file.' }
+    expect(await confirmQueuedEnd('e', 'st-1')).toBe('applied')
+    expect(await row()).toMatchObject(tooOld)
+    expect((await row()).confirmStart).toBeUndefined()
+    expect(await retryFailed('e')).toBe('applied')
+    expect(await row()).toMatchObject(tooOld)
+  })
+
   // Catches: an old question staying on a row that was sent again, so "Yes" names a Start the server did not just ask about.
   it('drops the question on a retry', async () => {
     await asked()

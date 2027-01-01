@@ -183,10 +183,12 @@ export function nextLeaseExpiry(
   return next
 }
 
+const TOO_OLD_MESSAGE = 'Too old to send — please re-file.'
+
 function applyStale(item: QueueItem): QueueItem {
   if (isWaiting(item) && item.attempts > 0 &&
       Date.now() - item.savedAt > STALE_MS) {
-    return { ...item, status: 'failed', lastError: item.lastError ?? 'Too old to send — please re-file.' }
+    return { ...item, status: 'failed', lastError: item.lastError ?? TOO_OLD_MESSAGE }
   }
   return item
 }
@@ -560,8 +562,12 @@ export async function reclaimIfExpired(id: string, error: string, now: number, s
   return res ?? 'failed'
 }
 
-/** A failed row made pending again by the person: a counted attempt with lastAttemptAt 0 (never inside a backoff window). */
+/**
+ * A failed row made pending again by the person: a counted attempt with lastAttemptAt 0 (never inside a backoff window). One past
+ * STALE_MS stays failed, with no question: a counted attempt that old is never claimed again.
+ */
 function requeued(cur: QueueItem): QueueItem {
+  if (Date.now() - cur.savedAt > STALE_MS) return { ...cur, lastError: TOO_OLD_MESSAGE, confirmStart: undefined }
   return { ...cur, attempts: cur.attempts + 1, status: 'pending', lastError: 'Retrying…', lastAttemptAt: 0, retryAfterMs: undefined, confirmStart: undefined, sendingAt: undefined, sendToken: undefined }
 }
 

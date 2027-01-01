@@ -347,12 +347,16 @@ const changed = (ctx, decl) =>
     return ts.isBinaryExpression(p.parent) && p.parent.left === p && ASSIGNS.has(p.parent.operatorToken.kind)
   })
 
-/** The object literal or array behind a constant name, if that is what it is. */
-function literalBehind(ctx, node) {
+/**
+ * The object literal or array behind a constant name, if that is what it is. A name assigned again as a whole has no one
+ * literal behind it; `asDeclared` still answers with the declared one (a query option that names the table judged).
+ */
+function literalBehind(ctx, node, asDeclared = false) {
   let n = unwrap(node)
   if (ts.isIdentifier(n)) {
     const { decl } = lookup(ctx, n)
     if (!decl || !ts.isVariableDeclaration(decl) || !decl.initializer || changed(ctx, decl)) return null
+    if (!asDeclared && assigned(ctx, decl).length > 1) return null
     n = unwrap(decl.initializer)
     if (ts.isCallExpression(n) && n.expression.getText() === 'Object.freeze') n = unwrap(n.arguments[0])
   }
@@ -433,6 +437,25 @@ const combine = (list) => (list.includes('login') ? 'login' : list.length && lis
 /** A client built by a helper of another file is not trusted as service-role: it takes the marker. */
 const here = (result, from, decl) => (result === 'service' && from.getSourceFile() !== decl.getSourceFile() ? 'unknown' : result)
 
+/** The client a key builds. Every branch the expression can take has to be a service-role key to count as one. */
+function keyClient(ctx, node, depth = 0) {
+  if (!node || depth > 8) return 'unknown'
+  const n = unwrap(node)
+  if (ts.isIdentifier(n)) {
+    const { decl } = lookup(ctx, n)
+    if (decl && ts.isVariableDeclaration(decl) && decl.initializer) return keyClient(ctx, decl.initializer, depth + 1)
+  }
+  const branches = ts.isConditionalExpression(n) ? [n.whenTrue, n.whenFalse]
+    : ts.isBinaryExpression(n) && EITHER.has(n.operatorToken.kind) ? [n.left, n.right] : null
+  if (branches) {
+    // `?? ''` and `?? undefined` build no client.
+    const usable = branches.map(unwrap).filter((e) => !isNothing(e) && !(ts.isStringLiteralLike(e) && !e.text))
+    return combine(usable.map((e) => keyClient(ctx, e, depth + 1)))
+  }
+  const text = n.getText()
+  return /ANON|PUBLISHABLE/.test(text) ? 'login' : /SERVICE_ROLE/.test(text) ? 'service' : 'unknown'
+}
+
 function factory(ctx, call) {
   const callee = unwrap(call.expression)
   if (!ts.isIdentifier(callee)) return null
@@ -442,15 +465,7 @@ function factory(ctx, call) {
   }
   if (name === 'createClient' && /supabase\/(server|client)$/.test(module)) return 'login'
   if (name === 'createServerClient' || name === 'createBrowserClient') return 'login'
-  if (name === 'createClient' && module === '@supabase/supabase-js') {
-    let key = call.arguments[1] && unwrap(call.arguments[1])
-    if (key && ts.isIdentifier(key)) {
-      const d = lookup(ctx, key).decl
-      if (d && ts.isVariableDeclaration(d) && d.initializer) key = d.initializer
-    }
-    const text = key?.getText() ?? ''
-    return /SERVICE_ROLE/.test(text) ? 'service' : /ANON|PUBLISHABLE/.test(text) ? 'login' : 'unknown'
-  }
+  if (name === 'createClient' && module === '@supabase/supabase-js') return keyClient(ctx, call.arguments[1])
   return null
 }
 
@@ -514,7 +529,7 @@ function client(ctx, node, prop = null, depth = 0) {
 
 /** The `referencedTable` / `foreignTable` named in `.order()` / `.or()` options. */
 function referencedTable(ctx, options) {
-  const object = options && literalBehind(ctx, options)
+  const object = options && literalBehind(ctx, options, true)
   const prop = object && ts.isObjectLiteralExpression(object) && object.properties.find((p) => /^(referencedTable|foreignTable)$/.test(p.name?.getText() ?? ''))
   return prop && ts.isPropertyAssignment(prop) ? values(ctx, prop.initializer)[0] : null
 }

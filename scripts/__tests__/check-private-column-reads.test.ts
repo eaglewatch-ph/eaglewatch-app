@@ -60,6 +60,7 @@ const REFUSED: Array<[string, Sources, string[]]> = [
   ['an .or() text only known at runtime', body(`await sb.from('profiles').select('id').or(x)`), P('')],
   ['a select text extended with +=', body(`let cols = 'id'\n if (asc) cols += ', email'\n await sb.from('profiles').select(cols)`), P('')],
   ['a filter list filled with push()', body(`const parts = ['id.eq.a']\n parts.push(x)\n await sb.from('profiles').select('id').or(parts.join(','))`), P('')],
+  ['a column list reassigned as a whole', body(`let cols = ['id']\n if (asc) cols = ['id', 'email']\n await sb.from('profiles').select(cols.join(','))`), P('')],
   ['a table name kept as data', body(`const cfg = [{ table: 'profiles' }]\n await sb.from(cfg[0].table).select('email')`), ['unclear-table profiles']],
   // builders split over statements and functions
   ['a filter added in a later statement', body(`let q = sb.from('profiles').select('id')\n if (asc) q = q.eq('email', x)\n await q`), P('email')],
@@ -88,6 +89,7 @@ const REFUSED: Array<[string, Sources, string[]]> = [
     'lib/gate.ts': `${IMPORTS}export async function gate() {\n const supabase = await createClient()\n return { supabase }\n}`,
     'app/a.ts': `import { gate } from '@/lib/gate'\nexport async function f() {\n const { supabase } = await gate()\n await supabase.from('profiles').select('email')\n}`,
   }, P('email')],
+  ['a service-role key that falls back to the anon key', `import { createClient } from '@supabase/supabase-js'\nconst sb = createClient('u', process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!)\nsb.from('profiles').select('email')`, P('email')],
   ['the browser client', `import { createClient } from '@/lib/supabase/client'\nconst sb = createClient()\nsb.from('profiles').select('email')`, P('email')],
   ['a client passed in, with no marker', given(`await db.from('profiles').select('email')`), ['no-marker profiles email']],
   ['a service client built in another file, with no marker', {

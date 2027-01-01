@@ -66,7 +66,7 @@ vi.mock('@/lib/supabase/server', () => ({
     from: (table: string) => {
       const b: Record<string, unknown> = {}
       let eqValue: unknown
-      for (const f of ['select', 'in', 'is', 'neq']) b[f] = () => b
+      for (const f of ['select', 'in', 'is', 'neq', 'or', 'order', 'limit']) b[f] = () => b
       b.eq = (_col: string, v: unknown) => { eqValue = v; return b }
       b.maybeSingle = async () => (table in m.after
         ? m.after[table]
@@ -273,6 +273,28 @@ describe('the call and its refusals', () => {
     m.rpc.mockResolvedValue({ data: null, error: { code: 'P0001', message: 'reclassify_sa_conflict: that store already has a Security Assistant' } })
     expect(await promoteGuardToSupervisor({ employeeId: 'emp-1', position: 'Security Assistant', detachmentId: 'det-1', reason: 'x' }))
       .toEqual({ error: 'That store already has a Security Assistant. Pick another detachment, or remove the current one first.' })
+  })
+
+  // Failure caught: a demotion and a promotion on one day continue the old period, and the second step was refused because it expected today (issue 777).
+  it('expects the start of the period the promotion continues, and says that it continues one', async () => {
+    m.after = { supervisor_position_history: { data: { started_on: '2025-01-10' }, error: null } }
+    const res = await promoteGuardToSupervisor({ employeeId: 'emp-1', position: 'Supervisor', detachmentId: 'det-1', reason: 'x' })
+    expect(res).toHaveProperty('data.expected.position_since', '2025-01-10')
+    expect(res).toHaveProperty('data.periodKept', true)
+  })
+
+  it('a continued period with no known start expects no date, not today', async () => {
+    m.after = { supervisor_position_history: { data: { started_on: null }, error: null } }
+    const res = await promoteGuardToSupervisor({ employeeId: 'emp-1', position: 'Supervisor', detachmentId: 'det-1', reason: 'x' })
+    expect(res).toHaveProperty('data.expected.position_since', null)
+    expect(res).toHaveProperty('data.periodKept', true)
+  })
+
+  it('a failed position history read still promotes, with nothing to expect', async () => {
+    m.after = { supervisor_position_history: { data: null, error: { code: '57014' } } }
+    const res = await promoteGuardToSupervisor({ employeeId: 'emp-1', position: 'Supervisor', detachmentId: 'det-1', reason: 'x' })
+    expect(res).toHaveProperty('ok', true)
+    expect(res).toHaveProperty('data.expected', null)
   })
 
   it('a failed "Supervisor since" read still promotes, with nothing to expect', async () => {

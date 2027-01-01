@@ -56,9 +56,10 @@ describe('loadCandidatePool', () => {
     await expect(loadCandidatePool(TARGET, { transferMode: 'surplus' })).rejects.toThrow('getFitWeights')
   })
 
-  // Catches: a transfer guard shown without the over-qualified mark because their own site's criteria did not load.
-  it.each(['screening_criteria.detachment_id', 'screening_criteria.client_id'])(
-    'returns no ranked plan when the source criteria read (%s) is lost',
+  // Catches: a transfer guard shown without the over-qualified mark because their own site, its client or their
+  // criteria did not load, or a guard who is out ranked without their expected return date.
+  it.each(['detachments.id', 'screening_criteria.detachment_id', 'screening_criteria.client_id', 'guard_movement_reports.guard_id'])(
+    'returns no ranked plan when the %s read is lost',
     async (lost) => {
       db.lost = lost
       db.employees = [{ id: 'g-1', full_name: 'Test Guard', status: 'on_duty', detachment_id: 'det-2', detachments: { name: 'Depot Detachment' } }]

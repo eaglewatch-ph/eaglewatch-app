@@ -481,3 +481,4 @@ full record.
 - 2027-01-01 · #865 · Staff can no longer add a second Start for a guard who already has one (#821) · risk medium · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 955 runs (375 high)
 - 2027-01-01 · #866 · Placement Finder: typing no longer moves the map, and a dropped pin no longer saves another place's address (#840, #848) · risk low · rounds 1 · arbiter 0 · merged — prod smoke pending · Codex 7d: 955 runs (375 high)
 - 2027-01-01 · #828 · A Day-Off refused on a hand-edited record now leaves a history line (#796) · risk high · rounds 4 · arbiter 3 (fix-verify 1, opus 1) · awaiting-owner-merge · Codex 7d: 955 runs (375 high)
+- 2027-01-01 · #856 · Dashboards become a summary: one By region table, store list only on Territories · risk high · rounds 4 · arbiter 4 (fix-verify 2, opus 3) · awaiting-owner-merge · Codex 7d: 955 runs (375 high)

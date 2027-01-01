@@ -1,6 +1,6 @@
 -- Sound-off Duplicates: "Keep earliest, delete the rest" for 3+ copy groups.
 --
--- A group of 3+ same-day copies (guard Capulong 2026-05-22 had 7) used to take
+-- A group of 3+ same-day copies (one guard had 7 on 2026-05-22) used to take
 -- one "Delete this one" per copy. This clears the rest in one transaction, in
 -- the shape of soundoff_delete_duplicate_copy (20260928180000):
 --

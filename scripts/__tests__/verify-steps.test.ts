@@ -111,6 +111,7 @@ describe('verify steps cover CI', () => {
   it('db-grants bundles every post-replay database check migration-replay.yml runs, on the same db container', () => {
     const ci = read('.github/workflows/migration-replay.yml')
     for (const script of [
+      'check-catalog-checker-role.mjs --docker',
       'check-placeholder-history.mjs --docker',
       'check-orphan-photo-refs.mjs --docker',
       'snapshot-policies.mjs --check --docker',
@@ -125,6 +126,7 @@ describe('verify steps cover CI', () => {
     // One command line, in CI's order, all on the dedicated stack's container (a bare --docker would pick any running supabase_db_*).
     expect(step('db-grants').cmd).toBe([
       `node scripts/check-relation-grants.mjs --docker=${container}`,
+      `node scripts/check-catalog-checker-role.mjs --docker=${container}`,
       `node scripts/check-placeholder-history.mjs --docker=${container}`,
       `node scripts/check-orphan-photo-refs.mjs --docker=${container}`,
       `node scripts/snapshot-policies.mjs --check --docker=${container}`,

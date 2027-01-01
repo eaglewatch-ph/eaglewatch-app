@@ -2,15 +2,15 @@ import { describe, expect, it } from 'vitest'
 import { compiledListTitle, detachmentCountTitle } from '../compiled-list-title'
 import type { SaGroupMap } from '../sa-grouping'
 
-const G1 = { key: 'sa:c1:e1', label: 'McDonalds · Marlon, Leonor' }
+const G1 = { key: 'sa:c1:e1', label: 'McDonalds · Ana, Ben' }
 const G2 = { key: 'sa:c1:e2', label: 'McDonalds · Lim, Dee' }
 const groups: SaGroupMap = { a: G1, b: G1, c: G2 }
 const names = new Map([['a', 'Store A'], ['b', 'Store B'], ['c', 'Store C'], ['f1', 'Flat One'], ['f2', 'Flat Two']])
 
 describe('compiledListTitle', () => {
   it('(a) every chosen store in the same SA group -> that group\'s label, one store or many', () => {
-    expect(compiledListTitle(['a', 'b'], groups, names)).toBe('McDonalds · Marlon, Leonor')
-    expect(compiledListTitle(['a'], groups, names)).toBe('McDonalds · Marlon, Leonor')
+    expect(compiledListTitle(['a', 'b'], groups, names)).toBe('McDonalds · Ana, Ben')
+    expect(compiledListTitle(['a'], groups, names)).toBe('McDonalds · Ana, Ben')
   })
   it('(a) is by group KEY, not label: two SA groups that print the same label stay separate', () => {
     const twins: SaGroupMap = { a: { key: 'k1', label: 'Same' }, b: { key: 'k2', label: 'Same' } }

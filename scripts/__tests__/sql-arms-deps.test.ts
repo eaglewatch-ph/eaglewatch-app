@@ -71,6 +71,7 @@ describe('SQL_ARMS_DEP_GLOBS', () => {
         'scripts/lib/admin-tier-matchers.mjs',
         'scripts/rls-admin-tier/dry-run-wrap.mjs',
         'scripts/lib/rls-differential.mjs',
+        'scripts/lib/catalog-checker-invariant.mjs',
         'scripts/rls-admin-tier/**',
         'docs/rls/batches/**',
         'docs/runbooks/2026-10-13-rls-b1-restore.sql',

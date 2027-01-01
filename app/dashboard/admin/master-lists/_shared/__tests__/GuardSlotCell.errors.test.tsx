@@ -3,7 +3,7 @@
 // told about a write that never landed, and the user gets a fixed sentence (never the caught text) while the
 // cell re-reads its props once.
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
-import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { nextRedirect } from '@/__tests__/helpers/confirm-dialog'
 import { toast } from '@/__tests__/helpers/sonner-mock'
@@ -12,13 +12,14 @@ import { UNSAVED_EDITS_TOAST_TEXT } from '@/lib/ui/safe-refresh'
 
 vi.mock('sonner', async () => (await import('@/__tests__/helpers/sonner-mock')).sonnerMock)
 
-const { saveSlot, clearSlot, moveSlot, recordOp } = vi.hoisted(() => ({
-  saveSlot: vi.fn(), clearSlot: vi.fn(), moveSlot: vi.fn(), recordOp: vi.fn(),
+const { saveSlot, clearSlot, moveSlot, getRecentStarters, recordOp } = vi.hoisted(() => ({
+  saveSlot: vi.fn(), clearSlot: vi.fn(), moveSlot: vi.fn(), getRecentStarters: vi.fn(), recordOp: vi.fn(),
 }))
 vi.mock('../slot-actions', () => ({
   saveSlot: (...a: unknown[]) => saveSlot(...a),
   clearSlot: (...a: unknown[]) => clearSlot(...a),
   moveSlot: (...a: unknown[]) => moveSlot(...a),
+  getRecentStarters: (...a: unknown[]) => getRecentStarters(...a),
 }))
 vi.mock('../UndoRedoProvider', () => ({ useUndoRedo: () => ({ recordOp }) }))
 const refresh = vi.fn()
@@ -47,6 +48,7 @@ beforeEach(() => {
   saveSlot.mockResolvedValue({ status: 'saved', persisted: { name: 'Juan Cruz', phone: '09171234567', employeeId: null } })
   clearSlot.mockResolvedValue('cleared')
   moveSlot.mockResolvedValue({ status: 'moved', displaced: null })
+  getRecentStarters.mockResolvedValue([])
 })
 afterEach(() => { cleanup(); resetSafeRefresh(); vi.unstubAllGlobals(); vi.clearAllMocks() })
 
@@ -381,6 +383,25 @@ describe('GuardSlotCell box — no card or table can clip it', () => {
     expect(within(dialog).getByRole('button', { name: 'Close' })).toBeTruthy()
   })
 
+  // Catches: pressing the open box again closing the popover and throwing away what was typed (#752).
+  it.each([
+    { what: 'cell', props: {}, wrap: inTable, box: /Slot 1.*Juan Cruz/ },
+    { what: 'tall rowSpan cell', props: { rowSpan: 3 }, wrap: inTable, box: /Slot 1.*Juan Cruz/ },
+    { what: 'mark', props: { mark: true }, wrap: (el: React.ReactNode) => el, box: /Saved as reliever here: Juan Cruz/ },
+  ])('$what: pressing the open box again keeps the typed text; a press elsewhere still closes it', async ({ props, wrap, box }) => {
+    const user = userEvent.setup()
+    render(<>{wrap(boxCell({ mode: 'cell', ...props }))}<p>elsewhere</p></>)
+    const trigger = screen.getByRole('button', { name: box })
+    await user.click(trigger)
+    const name = await screen.findByLabelText('Name')
+    await user.clear(name)
+    await user.type(name, 'Pedro Reyes')
+    await user.click(trigger)
+    expect(screen.getByLabelText('Name')).toHaveValue('Pedro Reyes')
+    await user.click(screen.getByText('elsewhere'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
   it.each(['tile', 'cell'] as const)('%s: a click inside keeps the typed text; Close closes and the click does not reopen it', async (mode) => {
     render(mode === 'cell' ? inTable(boxCell({ mode })) : boxCell({ mode }))
     await openPopover()
@@ -480,3 +501,75 @@ describe('GuardSlotCell box — keyboard', () => {
     expect(await screen.findByRole('button', { name: 'Save' })).toBeTruthy()
   })
 })
+
+describe('GuardSlotCell vacant post — guards who filed a Start here lately (#625)', () => {
+  const option = (n: number) => ({ id: `g${n}`, full_name: `Guard Number ${n}`, guard_code: `100${n}`, phone: null, detachment_name: null })
+  const guardOptions = [1, 2, 3, 4, 5, 6].map(option)
+  const starter = (n: number) => ({ guardId: `g${n}`, lastStartAt: `2026-12-${30 - n}T22:00:00.000Z` })
+  const vacant = (mode: 'tile' | 'cell', over: Partial<React.ComponentProps<typeof GuardSlotCell>> = {}) => {
+    const el = boxCell({ mode, guardName: null, guardPhone: null, guardOptions, ...over })
+    return mode === 'cell' ? inTable(el) : el
+  }
+  const openVacant = () => { fireEvent.click(screen.getByText('+')); return screen.findByRole('button', { name: 'Save' }) }
+  const HEADING = 'Reported here in the last 14 days'
+  const block = () => screen.queryByRole('group', { name: HEADING })
+  const search = () => screen.getByPlaceholderText('Search guards…')
+
+  // Catches: a guard outside the viewer's list (or resigned: both are absent from guardOptions) being offered, a lost
+  // newest-first order, more than five rows, and the block staying up over search results.
+  it.each(['tile', 'cell'] as const)('%s: at most 5 pickable guards in the server order, with the last Start, until a search is typed', async (mode) => {
+    getRecentStarters.mockResolvedValue([99, 3, 1, 2, 6, 5, 4].map(starter))
+    render(vacant(mode))
+    expect(getRecentStarters).not.toHaveBeenCalled()
+    await openVacant()
+    const group = await screen.findByRole('group', { name: HEADING })
+    expect(getRecentStarters).toHaveBeenCalledWith('det-1')
+    const rows = within(group).getAllByRole('button')
+    expect(rows.map((r) => r.textContent?.match(/Guard Number \d+/)?.[0])).toEqual([3, 1, 2, 6, 5].map((n) => `Guard Number ${n}`))
+    expect(rows[0]).toHaveTextContent('#1003·Last Start Dec 28, 6:00 AM')
+    fireEvent.change(search(), { target: { value: 'Number 4' } })
+    expect(block()).toBeNull()
+    fireEvent.change(search(), { target: { value: '' } })
+    fireEvent.click(within(block()!).getAllByRole('button')[0])
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(saveSlot).toHaveBeenCalledWith('det-1', 1, 'Guard Number 3', null, 'g3', expect.anything()))
+  })
+
+  // Catches: suggestions offered over a filled post, and a read fired for every filled box opened.
+  it('a filled post neither reads nor shows them', async () => {
+    getRecentStarters.mockResolvedValue([starter(1)])
+    render(boxCell({ guardOptions, employeeId: 'g2' }))
+    await openPopover()
+    await settleProbes()
+    expect(getRecentStarters).not.toHaveBeenCalled()
+    expect(block()).toBeNull()
+  })
+
+  // Catches: this optional read breaking the picker, or toasting, when it fails.
+  it('a failed read shows no block and no toast; the list and search still work', async () => {
+    getRecentStarters.mockRejectedValue(redacted())
+    render(vacant('cell'))
+    await openVacant()
+    await waitFor(() => expect(breadcrumb).toHaveBeenCalledWith('action.rejected', 'slot-cell:recent'))
+    expect(block()).toBeNull()
+    expect(toast.error).not.toHaveBeenCalled()
+    fireEvent.change(search(), { target: { value: 'Number 4' } })
+    expect(screen.getByRole('button', { name: /Guard Number 4/ })).toBeTruthy()
+  })
+
+  // Catches: a slow answer from an earlier opening replacing the newer one.
+  it('an answer from an earlier opening is dropped', async () => {
+    let answerFirst: (rows: unknown) => void = () => {}
+    getRecentStarters
+      .mockImplementationOnce(() => new Promise((resolve) => { answerFirst = resolve }))
+      .mockResolvedValueOnce([starter(2)])
+    render(vacant('cell'))
+    await openVacant()
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await openVacant()
+    await screen.findByRole('group', { name: HEADING })
+    await act(async () => { answerFirst([starter(1)]) })
+    expect(within(block()!).getByRole('button')).toHaveTextContent('Guard Number 2')
+  })
+})
+

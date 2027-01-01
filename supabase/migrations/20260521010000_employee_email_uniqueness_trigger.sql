@@ -1,12 +1,12 @@
 -- Prevent NEW employees.email / employees.emails[] entries from
 -- duplicating an email that already exists on another employee row.
 --
--- Context: on 2026-05-21 we discovered [name removed] 's Google account had
--- been auto-linked to [name removed] 's employee record because Francis's
--- email was sitting in Jimmy's `emails` array. A sweep found 24 such
+-- Context: on 2026-05-21 we discovered one guard's Google account had
+-- been auto-linked to another guard's employee record because the first
+-- guard's email was sitting in the second's `emails` array. A sweep found 24 such
 -- duplicate emails — most appear to be the firstInitial+lastName+middleInitial
--- @eaglewatch.com.ph convention colliding for siblings (Allan H. Marcelino vs
--- Anthony H. Marcelino, etc.). We do NOT touch those existing rows
+-- @eaglewatch.com.ph convention colliding for siblings (two siblings with the
+-- same initials). We do NOT touch those existing rows
 -- (some duplicates may be intentional shared family addresses), but we
 -- BLOCK any new insert/update from introducing further duplicates.
 --

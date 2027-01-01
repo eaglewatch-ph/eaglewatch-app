@@ -67,6 +67,10 @@ vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(async () => client
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn(() => client()), hasAdminClient: () => false }))
 // The own-employee lookup (the viewer's own DTR cells) is irrelevant here and would read through the mocked service-role client.
 vi.mock('@/lib/dtr/own-record', () => ({ viewerOwnEmployeeIds: async () => [] }))
+vi.mock('@/app/dashboard/reports/securityassistant/_shared/soundoff-board-extras', () => ({
+  loadBoardExtras: async () => ({ uirMarks: {}, otherReports: {}, streaks: {}, callGuards: {} }),
+}))
+vi.mock('@/lib/ui/request-layout', () => ({ getRequestLayout: async () => 'laptop' }))
 
 // Everything past the scope decision is irrelevant here — keep the imports cheap.
 vi.mock('@/app/dashboard/admin/reports-trash/actions', () => ({ softDeleteInspectionsDet: vi.fn() }))
@@ -84,6 +88,7 @@ vi.mock('@/lib/dtr-scope', async (orig) => ({
   ...(await orig<object>()),
   getAccessibleDetachmentIds: vi.fn(async (_s: unknown, _u: string, isAdmin: boolean) => { scopeArgs.isAdmin = isAdmin; return isAdmin ? null : [] }),
   // the exam-summary page + export now ask for the SA-ACTIONABLE set (head SAs act on a whole client)
+  getManpowerEditableDetachmentIds: vi.fn(async () => []),
   getSaActionableDetachmentIds: vi.fn(async (_s: unknown, _u: string, isAdmin: boolean) => { scopeArgs.isAdmin = isAdmin; return isAdmin ? null : [] }),
 }))
 // A realistic snapshot, read by the REAL canEditSection: super_admin / department_manager bypass

@@ -33,6 +33,7 @@ import { toRequirementValues } from '@/lib/client-requirements/resolve'
 import { shouldBlockDelete, withoutCascadeLedgers, type DeleteBlocker } from '@/lib/detachments/delete-guard'
 import { duplicateBlockError, loadNameCandidates } from '@/lib/detachments/similar-names'
 import { isPermanentOutStatus } from '@/lib/employee-statuses'
+import { withDeadlockRetry } from '@/lib/dar/db-error'
 import { selectInChunksStrict } from '@/lib/supabase/chunked-in'
 import { parseEmailDayInput } from '@/lib/ddo/cadence'
 import { MCDO_CLIENT_ID } from '@/lib/mcdo-stores/constants'
@@ -295,8 +296,9 @@ async function syncSupervisors(
   // employee_id so a repeated person can't fail the batch.
   // (Previously this was a DELETE followed by a SEPARATE, unchecked INSERT;
   // any insert error left every supervisor deleted while reporting success.)
+  // A deadlock (40P01) rolled the whole save back, so the one call is repeated.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { error } = await (supabase as any).rpc('sync_detachment_supervisors', {
+  const { error } = await withDeadlockRetry(async () => await (supabase as any).rpc('sync_detachment_supervisors', {
     p_detachment_id: detachmentId,
     p_rows: valid.map((a) => ({
       employee_id: a.employee_id,
@@ -304,7 +306,7 @@ async function syncSupervisors(
       shift: a.shift,
       promotion_order_label: a.promotion_order_label,
     })),
-  })
+  }), { label: 'detachment-first-supervisors', deadlockOnly: true })
   if (error) return { error: `Could not save supervisor assignments: ${error.message}`, cause: error }
   return { ok: true }
 }

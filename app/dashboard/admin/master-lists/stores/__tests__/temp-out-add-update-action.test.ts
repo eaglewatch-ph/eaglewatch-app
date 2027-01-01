@@ -41,6 +41,9 @@ describe('addTempOut', () => {
     await expect(addTempOut('det-1', 'Pedro', null, null, null, null)).resolves.toBeUndefined()
     expect(m.insert).toHaveBeenCalledTimes(1)
     expect(m.revalidatePath).toHaveBeenCalled()
+    // Territories lists the same guards, for both clients: without these, Back keeps the old ones.
+    expect(m.revalidatePath).toHaveBeenCalledWith('/dashboard/reports/securityassistant/mcdonalds/territories')
+    expect(m.revalidatePath).toHaveBeenCalledWith('/dashboard/reports/securityassistant/planet-sports/territories')
   })
 
   it('REJECTS when the insert is refused, and does not revalidate', async () => {

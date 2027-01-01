@@ -12,6 +12,7 @@ vi.mock('../slot-actions', () => ({
   saveSlot: (...a: unknown[]) => saveSlot(...a),
   clearSlot: (...a: unknown[]) => clearSlot(...a),
   moveSlot: (...a: unknown[]) => moveSlot(...a),
+  getRecentStarters: async () => [],
 }))
 vi.mock('../UndoRedoProvider', () => ({ useUndoRedo: () => ({ recordOp: vi.fn() }) }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }))

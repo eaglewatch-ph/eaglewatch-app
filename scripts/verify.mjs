@@ -149,6 +149,7 @@ const NO_TELEMETRY = { NEXT_PUBLIC_SENTRY_DSN: '', SENTRY_DSN: '', SENTRY_AUTH_T
 
 const DB_CONTAINER = `supabase_db_${PROJECT}-pipeline`;
 const GRANTS_CMD = `node scripts/check-relation-grants.mjs --docker=${DB_CONTAINER}`;
+const CATALOG_CHECKER_CMD = `node scripts/check-catalog-checker-role.mjs --docker=${DB_CONTAINER}`;
 const PLACEHOLDER_CMD = `node scripts/check-placeholder-history.mjs --docker=${DB_CONTAINER}`;
 const ORPHAN_PHOTO_CMD = `node scripts/check-orphan-photo-refs.mjs --docker=${DB_CONTAINER}`;
 const POLICY_SNAPSHOT_CMD = `node scripts/snapshot-policies.mjs --check --docker=${DB_CONTAINER}`;
@@ -198,12 +199,13 @@ export const STEPS = [
   // warnBefore: the local Supabase CLI is not the version CI pins, which can change what `db reset` does.
   { name: 'db', cmd: `node scripts/pipeline/supabase-local.mjs reset-and-test --project ${PROJECT}`, quick: false, lockGroup: 'db', warnBefore: supabaseCliPinWarnings },
   // The post-reset database-check bundle: every catalog-state check CI's replay job runs after its replay
-  // (migration-replay.yml), on the dedicated stack's db container and in CI's order: relation-grant invariant, DMC
+  // (migration-replay.yml), on the dedicated stack's db container and in CI's order: relation-grant invariant, the weekly
+  // checks' login (catalog_checker), DMC
   // placeholder-history inventory, orphan-photo reference inventory, policy snapshot, admin-tier ratchet + helper contract,
 // then the PostgREST embed probe (a select that resolves on prod but not on the replayed schema, #1553).
   // It keeps the historical name `db-grants` so pipeline.yml's expected_steps stays stable, hence no step per check. Each
-  // check self-tests first, and all run under the db lock.
-  { name: 'db-grants', cmd: [GRANTS_CMD, PLACEHOLDER_CMD, ORPHAN_PHOTO_CMD, POLICY_SNAPSHOT_CMD, AI_GRAMMAR_READ_ALL_CMD, ADMIN_TIER_CMD, EMBED_PROBE_CMD].join(' && '), quick: false, lockGroup: 'db', env: () => dbGrantsEnv(), warnBeforePartial: stackFreshnessPartialWarnings },
+  // check self-tests first (the login check's controls are SQL arms instead), and all run under the db lock.
+  { name: 'db-grants', cmd: [GRANTS_CMD, CATALOG_CHECKER_CMD, PLACEHOLDER_CMD, ORPHAN_PHOTO_CMD, POLICY_SNAPSHOT_CMD, AI_GRAMMAR_READ_ALL_CMD, ADMIN_TIER_CMD, EMBED_PROBE_CMD].join(' && '), quick: false, lockGroup: 'db', env: () => dbGrantsEnv(), warnBeforePartial: stackFreshnessPartialWarnings },
   { name: 'build', cmd: 'npm run build', quick: false, lockGroup: 'db', heavy: true, env: () => ({ ...NO_TELEMETRY, ...supabaseEnv() }), warnBeforePartial: stackFreshnessPartialWarnings },
   // Seeds synthetic fixtures into the DEDICATED instance (scripts/verify-e2e-seed.mjs refuses any other URL), then smokes.
   {

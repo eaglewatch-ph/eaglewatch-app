@@ -119,7 +119,7 @@ export default function ExamSummaryClient({ payload }: { payload: ExamSummaryPay
 
   // ── the two URL-backed filters ──────────────────────────────
   // Both the SA filter and the row filter live in the URL, so a reload, a
-  // quarter switch or a pasted link ("Aquino's guards who still need a GADC
+  // quarter switch or a pasted link ("this SA's guards who still need a GADC
   // score") all come back to the same view, and the CSV export inherits it.
   //
   // Each is rendered from an optimistic overlay rather than straight off the

@@ -86,62 +86,17 @@ export function findingText(f: Finding, view: ShiftView, isToday: boolean): stri
   }
 }
 
-/** The status chip with the findings lines under it. */
-export function ShiftStatusBlock({ view, isToday }: { view: ShiftView; isToday: boolean }) {
+/** The status word of one shift, in its tone. */
+export function ShiftChip({ view }: { view: ShiftView }) {
   const label = shiftLabel(view.status, view)
   return (
-    <div className="flex flex-col items-center gap-1">
-      {view.status === 'na' ? <span className="text-xs text-muted-foreground">—</span> : (
-        <StatusChip
-          tone={view.status === 'partial_on_duty' && !view.needsAction ? 'neutral' : TONE[view.status]}
-          icon={view.needsAction ? 'attention' : 'waiting'}
-          // A short status stays on one line; the few long ones may wrap instead of widening the table.
-          className={label.length <= 16 ? 'whitespace-nowrap' : undefined}
-        >
-          {label}
-        </StatusChip>
-      )}
-      {view.findings.map((f, i) => (
-        <span key={i} className="max-w-44 text-xs leading-tight text-muted-foreground">{findingText(f, view, isToday)}</span>
-      ))}
-    </div>
-  )
-}
-
-/** One duty of last night: "Guard A, 6:45 PM to 6:05 AM"; a duty still open is the name alone. */
-function lastNightDuty(d: ShiftView['duties'][number]): string {
-  const unknown = 'filed by staff, time not known'
-  const time = (f: NonNullable<typeof d.end>) => (f.at ? filingText(f.at, f.byStaff) : unknown)
-  const { start, end } = d
-  if (!end) return d.guardName
-  if (start && !start.at && !end.at) return `${d.guardName}, ${unknown}`
-  const ended = end.filedLate ? `End filed late, ${time(end)}` : null
-  if (!start) return `${d.guardName}, ${ended ?? `End ${time(end)}`}`
-  // Both filed by staff: say it once.
-  if (start.at && start.byStaff && end.at && end.byStaff) return `${d.guardName}, about ${clock(start.at)} to ${clock(end.at)}, filed by staff`
-  return `${d.guardName}, ${time(start)}${ended ? `, ${ended}` : ` to ${time(end)}`}`
-}
-
-/** "Last night: No End, Guard A" or "Last night: Completed, Guard A, 6:45 PM to 6:05 AM" under the store name on today's page:
- *  this morning's End belongs to last night, so this line is the only place it shows. */
-export function LastNightLine({ view }: { view: ShiftView | null }) {
-  if (!view || view.status === 'closed') return null
-  // A filing at another store is only said by its finding: the End here has no duty of its own.
-  const outside = view.findings.filter((f) => f.kind === 'closes_other_store' || f.kind === 'ended_other_store')
-  if (view.status === 'na' && outside.length === 0) return null
-  const open = view.duties.filter((d) => !d.end)
-  const duties = [...open, ...view.duties.filter((d) => d.end)].map(lastNightDuty)
-  const head = view.status === 'na' ? '' : [shiftLabel(view.status, view), ...(duties.length ? [duties.join('; ')] : [])].join(', ')
-  // A day guard filling a night post explains a night the duties alone do not.
-  const covered = view.findings.filter((f) => f.kind === 'day_guard_posts')
-  const own = [head, ...covered.map((f) => findingText(f, view, true))].filter(Boolean)
-  const lines = [
-    ...own.map((line, i) => (i < own.length - 1 || outside.length ? `${line}.` : line)),
-    ...outside.map((f) => findingText(f, view, true)),
-  ]
-  return (
-    <span className="block text-xs font-normal text-muted-foreground">
-      Last night: {lines.join(' ')}
-    </span>
+    <StatusChip
+      tone={view.status === 'partial_on_duty' && !view.needsAction ? 'neutral' : TONE[view.status]}
+      icon={view.needsAction ? 'attention' : 'waiting'}
+      // A short status stays on one line; the few long ones may wrap instead of widening the table.
+      className={label.length <= 16 ? 'whitespace-nowrap' : undefined}
+    >
+      {label}
+    </StatusChip>
   )
 }

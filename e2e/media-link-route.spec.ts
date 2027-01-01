@@ -144,3 +144,64 @@ test('a byte-range request on a stored video is answered in part after the redir
     expect(await res.body()).toEqual(VIDEO.subarray(0, 4))
   })
 })
+
+// Failure caught: a newly attached photo is saved in another form, its picture or small copy does not load for the person who
+// sees it, or a row saved with the public link before no longer shows.
+test('an attached photo is saved as the app link and shows with its small copy; an older public-link row shows too', async ({ page }) => {
+  const sb = admin()
+  const marker = `e2e-media-${randomUUID()}`
+  const older = photoOf(ADMIN_USER_ID)
+  older.key = `sa-other-activities/${ADMIN_USER_ID}/${marker}.jpg`
+  const { data: sa, error: saError } = await sb.from('employees').select('id').limit(1).single()
+  if (saError) throw new Error(`employee read failed: ${saError.message}`)
+  let saved: Seeded | null = null
+  const activity = {
+    sa_id: sa.id, submitted_by: ADMIN_USER_ID, activity_date: '2026-01-15', end_date: '2026-01-15',
+    category: 'errand', time_in: '08:00', time_out: '09:00',
+  }
+  await withObjects([older], async () => {
+    try {
+      // A real picture: the upload compresses it and makes the small copy.
+      await page.goto('/dashboard/reports/securityassistant/inspection/other/new')
+      const picture = await page.evaluate(() => {
+        const canvas = document.createElement('canvas')
+        canvas.width = 640
+        canvas.height = 480
+        const ctx = canvas.getContext('2d')!
+        ctx.fillStyle = '#2b6'
+        ctx.fillRect(0, 0, 640, 480)
+        return canvas.toDataURL('image/jpeg').split(',')[1]
+      })
+      await page.locator('input[type="file"]').first().setInputFiles({ name: 'post.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(picture, 'base64') })
+      await expect(page.getByText('✓ done')).toBeVisible({ timeout: 30_000 })
+      const link = await page.locator('input[type="hidden"][name="photo_url"]').inputValue()
+      expect(link).toMatch(new RegExp(`^/media/photos/sa-other-activities/${ADMIN_USER_ID}/[A-Za-z0-9._-]+$`))
+      saved = { bucket: 'photos', key: link.slice('/media/photos/'.length) }
+
+      const rows = await sb.from('sa_other_activities').insert([
+        { ...activity, findings: `${marker} new`, photo_url: link },
+        { ...activity, findings: `${marker} older`, photo_url: `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/photos/${older.key}` },
+      ]).select('id, findings, photo_url')
+      if (rows.error) throw new Error(`seed failed: ${rows.error.message}`)
+      expect(rows.data.find((r) => r.findings === `${marker} new`)!.photo_url).toBe(link)
+
+      for (const row of rows.data) {
+        const shown = row.findings.endsWith(' new') ? link : linkOf(older)
+        await page.goto(`/dashboard/reports/securityassistant/inspection/other/${row.id}`)
+        const anchor = page.getByRole('link', { name: /View photo/ })
+        await expect(anchor).toHaveAttribute('href', shown)
+        const opened = await page.request.get(shown)
+        expect(opened.status()).toBe(200)
+        expect(opened.headers()['content-type']).toMatch(/^image\//)
+      }
+      // The small copy is made after the upload reports done.
+      await expect.poll(async () => (await page.request.get(`${link}.thumb.jpg`)).status(), { timeout: 30_000 }).toBe(200)
+    } finally {
+      await sb.from('sa_other_activities').delete().like('findings', `${marker}%`)
+      if (saved) {
+        await sb.storage.from('photos').remove([saved.key, `${saved.key}.thumb.jpg`])
+        await sb.from('media_access_log').delete().in('object_name', [saved.key, `${saved.key}.thumb.jpg`])
+      }
+    }
+  })
+})

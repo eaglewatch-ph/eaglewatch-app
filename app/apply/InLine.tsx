@@ -30,18 +30,22 @@ function lineText(state: InLineState, copy: ApplyCopy): string | null {
 }
 
 export function InLine({
-  state, copy, offline, onSwitch,
+  state, copy, offline, notRemembered, onSwitch,
 }: {
   state: InLineState
   copy: ApplyCopy
   offline: boolean
+  /** The page cannot hear about this number: no count ahead, no call, no sound. A missed or finished visit still says so. */
+  notRemembered?: boolean
   onSwitch: () => void
 }) {
   const [soundOn, setSoundOn] = useState(isSoundOn)
   const [asking, setAsking] = useState(false)
-  const called = state.line === 'called'
+  const called = state.line === 'called' && !notRemembered
   const calledAt = called ? state.calledAt : null
   const finished = state.line === 'done' || state.line === 'left'
+  // a missed or finished visit has no call to wait for: its own sentence stays
+  const cookieNote = notRemembered && !finished && state.line !== 'not_here'
   const number = formatLineNumber(state.number)
 
   // each call has its own time: a second call for the same number sounds again
@@ -70,10 +74,17 @@ export function InLine({
         )}
         <p className={cn('text-base', !called && 'text-muted-foreground')}>{copy.yourNumber}</p>
         <p className="text-8xl font-bold tabular-nums">{number}</p>
-        <p aria-live="assertive" aria-atomic="true" className={called ? 'text-5xl font-bold break-words' : 'text-lg break-words'}>
-          {lineText(state, copy)}
+        <p
+          aria-live="assertive"
+          aria-atomic="true"
+          className={cn(
+            'break-words',
+            called ? 'text-5xl font-bold' : cookieNote ? 'rounded-md bg-warning-bg p-3 text-sm text-warning-fg' : 'text-lg',
+          )}
+        >
+          {cookieNote ? copy.notRemembered : lineText(state, copy)}
         </p>
-        {!soundOn && !finished && (
+        {!soundOn && !finished && !notRemembered && (
           <Button type="button" variant="secondary" onClick={() => setSoundOn(enableSound())} className={`w-full ${TAP_ALWAYS}`}>
             {copy.soundOn}
           </Button>

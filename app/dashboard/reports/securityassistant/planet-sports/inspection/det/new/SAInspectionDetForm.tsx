@@ -90,8 +90,10 @@ export default function SAInspectionDetForm({
   const submissionRef = useRef<SubmissionMemo | null>(null)
   const startSubmitTelemetry = useSubmitTelemetry('sa-inspection-det-ps')
   const formRef = useRef<HTMLFormElement>(null)
-  const { restoredAt, discard } = useNativeDraft(formRef, {
+  const { restoredAt, discard, flush: flushDraft } = useNativeDraft(formRef, {
     storageKey: draftKey('sa-inspection-det-ps', userId),
+    // Off once saved on this phone: a waiting autosave would change the draft after it was copied onto the queued report (#776).
+    enabled: !queued,
   })
 
   function buildQueueItem(fd: FormData): BuiltItem {
@@ -147,6 +149,7 @@ export default function SAInspectionDetForm({
           if (r?.error) { serverError = true; setError(r.error) }
         },
         buildQueueItem: () => buildQueueItem(fd),
+        flushDraft,
       })
       if (res.blocked) { submit.set('blocked'); setError('Finish or remove the photo first, then submit.'); return }
       if (res.queued) { submit.set('queued'); setQueued(true); return }

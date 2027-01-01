@@ -163,6 +163,16 @@ describe('shift board', () => {
     expect(kinds(alone)).toContain('staff_must_end')
   })
 
+  it('row 13: a staff End filed for a noon-stamped Start lands a minute later and is still time not known, never ended early', () => {
+    const rows = [start('A', 'DS', iso(D, '12:00'), staff), end('A', 'DS', iso(D, '12:01'), 12, staff)]
+    const running = look(D, iso(D, '15:00'), rows).day
+    expect(running.status).toBe('ended_time_unknown')
+    expect(running.duties[0].end).toMatchObject({ at: null, byStaff: true, claimedHours: 12 })
+    const over = look(D, iso(D, '20:00'), rows).day
+    expect(over.status).toBe('completed')
+    expect(kinds(over)).not.toContain('left_early')
+  })
+
   it('row 14: a staff noon End does not close a night Start; a real End later does', () => {
     const rows = [start('A', 'NS', iso(D, '19:00')), end('A', 'NS', iso(D, '12:00'), 12, staff)]
     const open = look(D, iso(D1, '10:00'), rows).night

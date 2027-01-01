@@ -5,6 +5,7 @@
 // lib/auth.ts does for access.detachmentIds (stores' detachmentId + detachment_supervisors rows).
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
+import { isUuid } from '@/lib/uuid'
 
 /** Distinct, non-null stores.detachment_id of `storeIds`, restricted to `allowed` (the viewer's detachments). Chunked; throws on a failed chunk. */
 export async function storeDetachmentIdsWithin(
@@ -55,4 +56,29 @@ export async function loadPickedSaSites(
     ...parents.map((r) => r.detachment_id).filter((d): d is string => !!d),
   ]))
   return { storeIds, detachmentIds }
+}
+
+/**
+ * The queue's `?store=` pick as a narrowing of the viewer's site arrays. The id is a `stores` row (that store + its post) or a detachment (that post +
+ * the stores rows on it). A UIR carries the post, so matching guard_uirs.store_id alone found nothing: the RPCs get these arrays and p_store_id = null.
+ * It only ever intersects, so a site outside the arrays (or a malformed id) leaves them empty, never whole. No pick = unchanged. Throws on a failed read.
+ */
+export async function loadPickedSiteNarrowing(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabase: any,
+  pickedId: string | undefined,
+): Promise<{ stores: (ids: string[]) => string[]; detachments: (ids: string[]) => string[] }> {
+  if (!pickedId) return { stores: (ids) => ids, detachments: (ids) => ids }
+  let storeIds: string[] = []
+  let detachmentIds: string[] = []
+  if (isUuid(pickedId)) {
+    const { data, error } = await supabase.from('stores').select('id, detachment_id').or(`id.eq.${pickedId},detachment_id.eq.${pickedId}`)
+    if (error) throw new Error('picked site read failed', { cause: error })
+    const rows = (data ?? []) as { id: string; detachment_id: string | null }[]
+    const asStore = rows.find((r) => r.id === pickedId)
+    storeIds = asStore ? [asStore.id] : rows.filter((r) => r.detachment_id === pickedId).map((r) => r.id)
+    detachmentIds = !asStore ? [pickedId] : asStore.detachment_id ? [asStore.detachment_id] : []
+  }
+  const within = (site: string[]) => (ids: string[]) => ids.filter((id) => site.includes(id))
+  return { stores: within(storeIds), detachments: within(detachmentIds) }
 }

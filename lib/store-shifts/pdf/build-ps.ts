@@ -6,6 +6,7 @@
 import type { ShiftRollup } from '../load-shift-rollup'
 import type { ClientShiftConfig } from '../clients'
 import type { BrandMatrix } from '../brand-matrix'
+import type { StoreSelection } from './build'
 import { temporaryNote, closedStoresNote, summaryCoverageNote } from '../auth-labels'
 import { mergeManHourRows } from '../man-hour-rows'
 import { windowCoverage, describeCoverage, formatCoverageNote } from '../window-coverage'
@@ -71,6 +72,7 @@ export function buildPsStoresPdfData(
   matrix: BrandMatrix,
   config: ClientShiftConfig,
   filters: PsStoreListFilters = DEFAULT_PS_FILTERS,
+  selection?: StoreSelection,
 ): PsStoresPdfData {
   // KPI strip + store list stay TODAY's (like the on-screen tiles and list); the Brand × Area matrix (built by the
   // caller from the as-of view), the Authorized man-hours column and relievers read `roll.auth`.
@@ -101,7 +103,7 @@ export function buildPsStoresPdfData(
   // NOT filtered — see PsStoresPdfData.filterNote.
   const cov = windowCoverage(perStore, dq, config)
   const coverageDesc = describeCoverage(cov, { isToday: auth.isToday })
-  const filteredStores = filterPsStores(perStore, filters, cov.problem)
+  const filteredStores = selection ? perStore.filter((s) => selection.ids.has(s.id)) : filterPsStores(perStore, filters, cov.problem)
   const filteredIds = new Set(filteredStores.map((s) => s.id))
   const filteredDq = dq.filter((d) => filteredIds.has(d.detId))
 
@@ -116,7 +118,7 @@ export function buildPsStoresPdfData(
     coverage: s.slotsTotal === 0 && s.slotsFilled === 0 ? '—' : `${s.slotsFilled}/${s.slotsTotal}`,
   }))
 
-  const filterDesc = describePsFilters(filters)
+  const filterDesc = selection ? selection.filterDesc : describePsFilters(filters)
   const filterNote = filterDesc
     ? `Store list filtered — ${filterDesc} · ${filteredStores.length} of ${totalStoreCount} stores. ${summaryCoverageNote(auth, totalStoreCount)}`
     : null

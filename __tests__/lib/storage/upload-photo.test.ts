@@ -54,12 +54,12 @@ describe('uploadPhotoDirect bucket routing', () => {
   it('defaults to the photos bucket (upload and public URL)', async () => {
     const res = await uploadPhotoDirect(f('a.png', 'image/png'), 'u1', 'uir')
     expect(new Set(buckets)).toEqual(new Set(['photos']))
-    expect(res).toMatchObject({ ok: true, url: expect.stringMatching(/^https:\/\/photos\.test\/uir\/u1\//) })
+    expect(res).toMatchObject({ ok: true, url: expect.stringMatching(/^\/media\/photos\/uir\/u1\//) })
   })
   it('the videos bucket is used for both the upload and the public URL', async () => {
     const res = await uploadPhotoDirect(f('clip.mp4', 'video/mp4'), 'u1', 'incidents/video', 'videos')
     expect(new Set(buckets)).toEqual(new Set(['videos']))
-    expect(res).toMatchObject({ ok: true, url: expect.stringMatching(/^https:\/\/videos\.test\/incidents\/video\/u1\//) })
+    expect(res).toMatchObject({ ok: true, url: expect.stringMatching(/^\/media\/videos\/incidents\/video\/u1\//) })
     expect(sentType()).toBe('video/mp4')
   })
   it('a type-less video takes its type from the name, never image/jpeg', async () => {
@@ -120,7 +120,7 @@ describe('uploadPhotoDirect expectedUserId', () => {
   it('uploads when the signed-in user is the expected one', async () => {
     getSession.mockResolvedValue({ data: { session: { access_token: 't', user: { id: 'u1' } } } })
     const res = await uploadPhotoDirect(img(), 'u1', 'uir', 'photos', 'u1')
-    expect(res).toMatchObject({ ok: true, url: expect.stringMatching(/^https:\/\/photos\.test\/uir\/u1\//) })
+    expect(res).toMatchObject({ ok: true, url: expect.stringMatching(/^\/media\/photos\/uir\/u1\//) })
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
   // R2-B1: supabase-js storage.upload would run its OWN (un-time-boxed) getSession, so a session switched in between

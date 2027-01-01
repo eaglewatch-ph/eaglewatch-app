@@ -8,7 +8,7 @@ const CLASSIFICATION = 'operations' as const
 
 // Active guards whose sound-offs consistently land on a store OTHER than their
 // home assignment. Their duty is invisible to whoever monitors that store's
-// home roster (reported: SG Caracas). Each item deep-links to the employee edit
+// home roster (reported by a guard). Each item deep-links to the employee edit
 // form; the drill page offers a one-click reassign to the store they actually
 // cover. See lib/dashboard/misfiled-guards.ts + v_misfiled_guards.
 export const misfiledGuardsRule: AnomalyRule = {

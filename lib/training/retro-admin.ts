@@ -6,7 +6,7 @@ import 'server-only'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
-import { getTrainingDashboardSettings, getTrainingDashboardSettingsStrict } from '@/lib/training/settings'
+import { getTrainingDashboardSettings, getTrainingDashboardSettingsStrict, type TrainingDashboardSettings } from '@/lib/training/settings'
 import {
   evaluateRetroGate, type RetroCurriculumFact,
   summarizeAssignmentWarning, type AssignmentTrainingWarning,
@@ -69,13 +69,23 @@ export interface EnforcedGuardFacts {
   facts: (RetroCurriculumFact & { notYetEnforced?: true })[]
 }
 
+/** What a switch to hard is judged on: the ids of the curricula enforced now, every exemption, and the refresher rules of
+ *  the modules the gate looks at. The guards are counted on exactly this, and `training_switch_retro_hard` compares it. */
+export interface RetroSwitchBasis {
+  curriculumIds: string[]
+  exemptions: { id: string; curriculum_id: string; detachment_id: string }[]
+  modules: { id: string; curriculum_id: string; refresher_interval_value: number; refresher_interval_unit: string }[]
+}
+
 /** Shared loader: enrolled non-terminal guards on enforced (non-exempt) curricula, with
  *  their current completed cycles, grouped into RetroCurriculumFact[] per guard. Pass
  *  `employeeIds` to scope the enrollment fetch to those guards (chunked `.in()`) instead
  *  of pulling the whole enforced cohort. `extraCurriculumId` also loads one active curriculum that is not enforced yet.
+ *  With `basis`, its curricula, exemptions and intervals decide instead of the live flags and rows.
  *  THROWS when any of its reads does not load: a lost exemptions read would
  *  count exempt sites as not exempt, and lost completions would read as nothing overdue. */
-export async function loadEnforcedGuardFacts(employeeIds?: string[], extraCurriculumId?: string): Promise<EnforcedGuardFacts[]> {
+export async function loadEnforcedGuardFacts(employeeIds?: string[], extraCurriculumId?: string, basis?: RetroSwitchBasis): Promise<EnforcedGuardFacts[]> {
+  if (basis && basis.curriculumIds.length === 0) return []
   const admin = createAdminClient() as any
 
   const SEL =
@@ -84,11 +94,13 @@ export async function loadEnforcedGuardFacts(employeeIds?: string[], extraCurric
     'employees!inner(full_name, guard_code, employee_type, status, detachment_id, user_id, linked_user_ids, detachments!detachment_id(name))'
   const base = () => {
     const rows = admin.from('training_enrollments').select(SEL)
-    const curricula = extraCurriculumId
-      ? rows.or(`retro_enforced.eq.true,id.eq.${extraCurriculumId}`, { referencedTable: 'training_curricula' })
-      : rows.eq('training_curricula.retro_enforced', true)
+    const curricula = basis
+      ? rows.in('curriculum_id', basis.curriculumIds)
+      : (extraCurriculumId
+        ? rows.or(`retro_enforced.eq.true,id.eq.${extraCurriculumId}`, { referencedTable: 'training_curricula' })
+        : rows.eq('training_curricula.retro_enforced', true)
+      ).eq('training_curricula.active', true)
     return curricula
-      .eq('training_curricula.active', true)
       // Permanently-out guards are dropped below anyway; dropping them in the query keeps their rows off the
       // wire. A NULL status is KEPT (the JS test below keeps it), hence the explicit is.null arm.
       .or(`status.is.null,status.not.in.${PERMANENT_OUT_STATUS_IN_LIST}`, { referencedTable: 'employees' })
@@ -98,24 +110,31 @@ export async function loadEnforcedGuardFacts(employeeIds?: string[], extraCurric
     : await fetchAllRows<any>(() => base())
   if (enrollments.length === 0) return []
 
-  const exRows = await fetchAllRows<any>(() => admin.from('training_retro_exemptions').select('curriculum_id, detachment_id'))
+  const exRows = basis?.exemptions
+    ?? await fetchAllRows<any>(() => admin.from('training_retro_exemptions').select('curriculum_id, detachment_id'))
   const exempt = new Set<string>(exRows.map((x: any) => `${x.curriculum_id}:${x.detachment_id}`))
 
   const empIds = Array.from(new Set(enrollments.map((e: any) => e.employee_id)))
-  const completions = await selectAllInChunks<any>(empIds, (chunk) =>
-    admin
+  // With a basis, its modules are chosen by id below: their ids would not all fit in the request beside the guards'.
+  // The live module row must not decide: a module moved out of its curriculum and back would be left uncounted.
+  const basisModules = basis && new Map(basis.modules.filter((m) => basis.curriculumIds.includes(m.curriculum_id)).map((m) => [m.id, m]))
+  const completions = basisModules?.size === 0 ? [] : await selectAllInChunks<any>(empIds, (chunk) => {
+    const rows = admin
       .from('training_module_completions')
-      .select('employee_id, completed_at, training_modules!inner(curriculum_id, is_required, status, refresher_interval_value, refresher_interval_unit)')
+      .select('employee_id, module_id, completed_at, training_modules!inner(curriculum_id, is_required, status, refresher_interval_value, refresher_interval_unit)')
       .in('employee_id', chunk)
       .is('superseded_at', null)
       .not('completed_at', 'is', null)
-      .eq('training_modules.is_required', true)
-      .eq('training_modules.status', 'published')
-      .not('training_modules.refresher_interval_value', 'is', null),
-  )
+    return basis
+      ? rows
+      : rows
+        .eq('training_modules.is_required', true)
+        .eq('training_modules.status', 'published')
+        .not('training_modules.refresher_interval_value', 'is', null)
+  })
   const modsByKey = new Map<string, { completedAt: string; intervalValue: number; intervalUnit: 'months' | 'days' }[]>()
   for (const c of completions) {
-    const m = c.training_modules
+    const m = basisModules ? basisModules.get(c.module_id) : c.training_modules
     const unit = m?.refresher_interval_unit
     if (unit !== 'months' && unit !== 'days') continue
     const key = `${c.employee_id}:${m.curriculum_id}`
@@ -177,15 +196,19 @@ export async function getRetroEnforcementImpact(now = new Date()): Promise<Retro
   return { mode, graceDays, scheduledHardAt, enforcedCount: enforcedCurriculumIds.size, ...aggregateRetroImpact(evals) }
 }
 
-export type RetroLockChange = { enforceCurriculumId: string } | { graceDays: number }
+export type RetroLockChange = { enforceCurriculumId: string } | { graceDays: number } | { switchToHard: RetroSwitchBasis }
 
 /** How many guards hard mode locks once `change` is saved (`locked`), and how many of those are not locked under the
- *  saved settings (`newlyLocked`). One load, judged by the live gate's evaluator. THROWS when a read does not load. */
-export async function getRetroLockPreview(change: RetroLockChange, now = new Date()): Promise<{ locked: number; newlyLocked: number }> {
-  const admin = createAdminClient() as any
-  const { retroGraceDays: savedGrace } = await getTrainingDashboardSettingsStrict(admin)
+ *  saved settings (`newlyLocked`; for a switch to hard that is all of them unless the saved mode is hard already).
+ *  `saved` is the caller's own read of the mode and grace, the one the write is compared with: they are not read again.
+ *  One load, judged by the live gate's evaluator. THROWS when a read does not load. */
+export async function getRetroLockPreview(
+  change: RetroLockChange, saved: Pick<TrainingDashboardSettings, 'retroEnforcementMode' | 'retroGraceDays'>, now = new Date(),
+): Promise<{ locked: number; newlyLocked: number }> {
+  const { retroEnforcementMode: savedMode, retroGraceDays: savedGrace } = saved
   const nextGrace = 'graceDays' in change ? change.graceDays : savedGrace
-  const guards = await loadEnforcedGuardFacts(undefined, 'enforceCurriculumId' in change ? change.enforceCurriculumId : undefined)
+  const guards = await loadEnforcedGuardFacts(
+    undefined, 'enforceCurriculumId' in change ? change.enforceCurriculumId : undefined, 'switchToHard' in change ? change.switchToHard : undefined)
   const nowMs = now.getTime()
   let locked = 0, newlyLocked = 0
   for (const { emp, facts } of guards) {
@@ -193,9 +216,27 @@ export async function getRetroLockPreview(change: RetroLockChange, now = new Dat
       evaluateRetroGate({ mode: 'hard', employeeType: emp.employee_type, employeeStatus: emp.status ?? null, graceDays, enforced, now: nowMs }).locked
     if (!locks(nextGrace, facts)) continue
     locked++
-    if (!locks(savedGrace, facts.filter((f) => !f.notYetEnforced))) newlyLocked++
+    const lockedNow = 'switchToHard' in change ? savedMode === 'hard' : locks(savedGrace, facts.filter((f) => !f.notYetEnforced))
+    if (!lockedNow) newlyLocked++
   }
   return { locked, newlyLocked }
+}
+
+/** Reads the basis of a switch to hard. The database refuses the switch when, by then, another curriculum is enforced, one
+ *  of these exemptions is gone or a module has another interval. THROWS when a read does not load. */
+export async function getRetroSwitchBasis(): Promise<RetroSwitchBasis> {
+  const admin = createAdminClient() as any
+  const curricula = await getRetroCurricula()
+  const exemptions = await fetchAllRows<RetroSwitchBasis['exemptions'][number]>(() => admin
+    .from('training_retro_exemptions').select('id, curriculum_id, detachment_id'))
+  // the modules training_gate_inputs looks at
+  const modules = await fetchAllRows<RetroSwitchBasis['modules'][number]>(() => admin
+    .from('training_modules')
+    .select('id, curriculum_id, refresher_interval_value, refresher_interval_unit')
+    .eq('is_required', true)
+    .eq('status', 'published')
+    .not('refresher_interval_value', 'is', null))
+  return { curriculumIds: curricula.filter((c) => c.retroEnforced).map((c) => c.id), exemptions, modules }
 }
 
 export interface RetroExemptionRow {

@@ -4,9 +4,11 @@
 // IDOF lines that were sent to Accounting 7+ days ago and are still not
 // acknowledged: exactly the hub ledger rule (applyWaitingOnAccounting in
 // lib/idof/history-filters.ts, shared with the Waiting on Accounting tab's ledger
-// and its badge). Re-sends EVERY week while anything is still waiting (no
-// fingerprint cursor: a reminder that goes silent because nobody acted defeats
-// its purpose); an empty set skips with reason 'none_waiting'.
+// and its badge). It chases LINES: a line stored in parts (lib/idof/split-lines.ts)
+// counts once here, while the tab and badge list each part.
+// Re-sends EVERY week while anything is still waiting (no fingerprint cursor: a
+// reminder that goes silent because nobody acted defeats its purpose); an empty
+// set skips with reason 'none_waiting'.
 // Sheet-imported rows are NOT excluded: a line sent and never acknowledged still
 // waits, and the tab badge counts it. Bearer auth, admin client, heartbeat +
 // run-outcome recording live in withCronHealth.
@@ -20,7 +22,9 @@ import {
   decideAccountingWaiting,
   buildAccountingWaitingMessage,
 } from '@/lib/idof/accounting-waiting'
+import { groupSplitLines } from '@/lib/idof/split-lines'
 import { assertAdminNoticeDelivered } from '@/lib/notifications/notice-delivered'
+import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -43,27 +47,26 @@ export const GET = withCronHealth(idofAccountingWaiting, async (sb) => {
 
   const today = todayPHT()
 
-  // Oldest-sent first (the longest-waiting lead the top-5) + a hard row bound
-  // (safety); `count: exact` keeps the title's total honest past the bound.
-  const base = sb
-    .from('idof_entries')
-    .select('id, accounting_informed_at, detachment:detachments!detachment_id(name)', { count: 'exact' })
-  const { data, error, count } = await applyWaitingOnAccounting(base, today)
-    .order('accounting_informed_at', { ascending: true })
-    .order('id', { ascending: true })
-    .limit(200)
-  if (error) throw new Error(`idof_entries fetch failed: ${error.message}`)
+  // Oldest-sent first (the longest-waiting lead the top-5). Every waiting row is read, in pages: lines are counted after
+  // the parts are regrouped, so a bounded read would count a line twice when a part sits past the bound.
+  const data = await fetchAllRows<any>(() => applyWaitingOnAccounting(
+    sb.from('idof_entries')
+      .select('id, accounting_informed_at, detachment_id, created_at, request_type, post_assignment, idof_number, start_date, end_date, import_row_ref, augmentation_report_id, detachment:detachments!detachment_id(name)'),
+    today,
+  ).order('accounting_informed_at', { ascending: true }),
+  ).catch((e: Error) => { throw new Error(`idof_entries fetch failed: ${e.message}`, { cause: e }) })
 
-  const rows: AccountingWaitingRow[] = ((data ?? []) as any[]).map((e) => ({
-    entryId: e.id,
-    detachmentName: e.detachment?.name ?? 'Unknown detachment',
-    informedAt: e.accounting_informed_at,
+  const rows: AccountingWaitingRow[] = groupSplitLines(data).map((parts) => ({
+    entryId: parts[0].id,
+    detachmentName: parts[0].detachment?.name ?? 'Unknown detachment',
+    // The line has waited since its earliest-sent part.
+    informedAt: parts.map((p) => p.accounting_informed_at as string).sort()[0],
   }))
-  const total = Math.max(count ?? 0, rows.length)
+  const total = rows.length
 
   const decision = decideAccountingWaiting(rows)
   if (!decision.fire) return { skipped: true, reason: 'none_waiting' }
-  const { title, body } = buildAccountingWaitingMessage(rows, today, total)
+  const { title, body } = buildAccountingWaitingMessage(rows, today, total, data.length)
   const res = await notifyAdmins({
     allFailed: 'queue',
     type: KIND, priority: 'low', title, body,

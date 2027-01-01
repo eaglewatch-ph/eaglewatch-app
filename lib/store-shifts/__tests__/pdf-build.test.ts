@@ -100,6 +100,13 @@ describe('buildStoresPdfData', () => {
     expect(d.stores[1]).toMatchObject({ name: 'McDo Bravo', sa: '—' })
   })
 
+  it("prints a selection's own SA text in place of the roll-up's names", () => {
+    const d = buildStoresPdfData(mkRollup(), MCDO_CONFIG, DEFAULT_STORE_FILTERS, {
+      ids: new Set(['a', 'b']), filterDesc: null, saText: new Map([['b', 'Reyes, Ana']]),
+    })
+    expect(d.stores.map((s) => s.sa)).toEqual(['—', 'Reyes, Ana'])
+  })
+
   it('carries totals + dq rows', () => {
     const d = buildStoresPdfData(mkRollup(), MCDO_CONFIG)
     expect(d.totals).toMatchObject({ posts: 20, stores: 12, storesListed: 2, day: 8, night: 12, manHours: 220, vacancies: 1 })

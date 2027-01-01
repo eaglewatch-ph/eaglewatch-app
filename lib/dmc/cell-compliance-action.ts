@@ -18,7 +18,7 @@
 import { createClient } from '@/lib/supabase/server'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { gateFor, inScope, isRealDate, type DtrCellSurface } from '@/lib/dmc/cell-scope'
-import { computeCellViolations, type CellEntryFacts } from '@/lib/dmc/cell-compliance'
+import { computeCellViolations, UIR_LACKING_BELOW, type CellEntryFacts } from '@/lib/dmc/cell-compliance'
 import { shiftWindowIfPost, storeDutyOnDate, type DutyDetachment } from '@/lib/dmc/store-duty-info'
 import { soundoffFetchWindow } from '@/lib/dmc/soundoffs-by-guard-date'
 import { loadSoundoffAnchorRows } from '@/lib/dmc/load-soundoff-anchor-rows'
@@ -62,9 +62,6 @@ function rows<T>(res: { data: unknown; error: unknown }): T[] {
   if (res.error) throw res.error
   return (res.data ?? []) as T[]
 }
-
-/** A counted duty day is "lacking" under 2 UIRs: v_uir_deviations' own rule (`where s.uir_count < 2`, 20260622130001_uir_ci_soft_delete.sql:94-95). */
-const UIR_LACKING_BELOW = 2
 
 /** dtr_cell_uirs's one row. `total` is null when the day is not counted for this caller. */
 type CellUirsRow = { total: number | null; listed: number; reports: { id: string; ref: string | null; status: string }[] }

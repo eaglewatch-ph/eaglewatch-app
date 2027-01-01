@@ -37,6 +37,7 @@ export type ApplyCopy = {
   notHere: string
   done: string
   soundOn: string
+  notRemembered: string
   welcomeBack: string
   otherPerson: string
   otherPersonInLine: string
@@ -109,6 +110,8 @@ export const COPY: Record<'en' | 'fil', ApplyCopy> = {
     notHere: 'We called your number. Please go to the HR desk.',
     done: 'You are finished in the line for today. HR will tell you the next step.',
     soundOn: 'Sound on',
+    notRemembered:
+      'This phone blocks cookies, so this page cannot update. Your number is saved. Write it down, stay in the HR room and watch the screen for your number. Do not close this page.',
     welcomeBack: "Welcome back, {name}. Get today's number.",
     otherPerson: 'Not {name}? Sign up another person',
     otherPersonInLine:
@@ -177,6 +180,8 @@ export const COPY: Record<'en' | 'fil', ApplyCopy> = {
     notHere: 'Tinawag na ang number mo. Pumunta sa HR desk.',
     done: 'Tapos ka na sa pila ngayong araw. Sasabihin ng HR ang susunod na hakbang.',
     soundOn: 'Buksan ang tunog',
+    notRemembered:
+      'Naka-block ang cookies sa phone na ito, kaya hindi maa-update ang page na ito. Naka-save ang number mo. Isulat ito, manatili sa HR room at abangan ang number mo sa screen. Huwag isara ang page na ito.',
     welcomeBack: 'Welcome back, {name}. Kumuha ng number ngayong araw.',
     otherPerson: 'Hindi ikaw si {name}? Mag-sign up ng iba',
     otherPersonInLine:

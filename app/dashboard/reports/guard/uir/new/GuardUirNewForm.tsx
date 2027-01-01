@@ -92,6 +92,8 @@ export default function GuardUirNewForm({ detachments, defaultDetachmentId, user
   const dateHintId = useId()
   const { restoredAt, discard, flush: flushDraft } = useNativeDraft(formRef, {
     storageKey: draftKey('guard-uir', userId),
+    // Off once saved on this phone: a waiting autosave would change the draft after it was copied onto the queued report (#776).
+    enabled: !queued,
   })
 
   function buildQueueItem(fd: FormData): BuiltItem {
@@ -138,7 +140,7 @@ export default function GuardUirNewForm({ detachments, defaultDetachmentId, user
     const filedAt = captureFiledAtIso(Date.now(), clockSkewMs)
     fd.set('filed_at', filedAt)
     // The lock below (disabled fieldset) makes FormData omit the controls, so write any pending debounced draft edit first.
-    flushDraft()
+    flushDraft(true)
     setBusy(true)
     // A date about a day before the tap is usually the shift's start date (#395). Asked before the review and any save or
     // queueing; a corrected date is written into this `fd`, so the offline item carries it and a replay never asks.

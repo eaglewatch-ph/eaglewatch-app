@@ -43,7 +43,7 @@ describe('toAccessibilityDetail', () => {
       ['Accessibility Signage', false, false], ['Elevator', true, true],
     ])
     expect(d).toMatchObject({ observations: 'Ramp is steep', recommendations: null, reviewerNotes: 'ok' })
-    expect(d.photoUrl).toMatch(/^https:/)
+    expect(d.photoUrl).toBe('/media/photos/x/p.jpg')
   })
   it('keeps only an http(s) photo link', () => {
     expect(toAccessibilityDetail(raw({ photo_url: 'javascript:alert(1)' })).photoUrl).toBeNull()

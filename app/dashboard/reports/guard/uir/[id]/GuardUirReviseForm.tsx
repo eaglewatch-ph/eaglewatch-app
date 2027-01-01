@@ -108,7 +108,7 @@ export default function GuardUirReviseForm({ uir, userId }: Props) {
     <>
     <form ref={formRef}
       // Write a pending debounced draft edit BEFORE the submit locks the fieldset: FormData omits disabled controls, so a timer firing after the lock would see a pristine form and skip the write.
-      onSubmit={(e) => { flushDraft(); return onSubmit(e) }}
+      onSubmit={(e) => { flushDraft(true); return onSubmit(e) }}
       className={cn('space-y-4', dateQuestion.active && 'hidden', filing.active && 'hidden')}>
       {narrative.baseInputs}
       {state.error && (

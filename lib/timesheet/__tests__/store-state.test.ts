@@ -286,6 +286,15 @@ describe('one store: after the check', () => {
   })
 })
 
+describe('one store: days set by hand', () => {
+  it('does not lose a filled day from the count once it is kept', () => {
+    const typed = rec('g1', D, 10)
+    const keptOverTyped = saved(g1, { how: 'kept', seen_record: typed })
+    const keptAsRecorded = saved(g2, { how: 'kept' })
+    expect(state({ records: [typed, g2], days: [keptOverTyped, keptAsRecorded] }).counts.handDays).toBe(1)
+  })
+})
+
 describe('the print of a store', () => {
   const print = (facts: Partial<StoreFacts>) => printOf(state(facts))
   const clean = { records: [g1], days: [saved(g1)] }

@@ -10,12 +10,14 @@ export type StoreShifts = { lastNight: ShiftView | null; dsShift: ShiftView; nsS
 /** The shifts on the page, last night (today's page only) first. */
 const shiftsOf = (store: StoreShifts) => [store.lastNight, store.dsShift, store.nsShift].filter((s): s is ShiftView => !!s)
 
+/** The shifts that count: today the ones running now, on a past date both of that date's. */
+export function coveredShifts(store: StoreShifts, viewing: Viewing): ShiftView[] {
+  if (viewing === 'today') return shiftsOf(store).filter((s) => s.running)
+  return viewing === 'past' ? [store.dsShift, store.nsShift].filter((s) => s.required > 0 && s.status !== 'closed') : []
+}
+
 export function storeCoverage(store: StoreShifts, viewing: Viewing): { state: CoverageState; have: number; required: number } {
-  const shifts = viewing === 'today'
-    ? shiftsOf(store).filter((s) => s.running)
-    : viewing === 'past'
-      ? [store.dsShift, store.nsShift].filter((s) => s.required > 0 && s.status !== 'closed')
-      : []
+  const shifts = coveredShifts(store, viewing)
   let have = 0
   let required = 0
   for (const s of shifts) {

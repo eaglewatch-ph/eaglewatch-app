@@ -310,7 +310,7 @@ export const ALL_POSITIONS: readonly string[] = [
 
 // "No value" tokens operators sometimes type into a name part (most often the
 // Suffix field) instead of leaving it blank — these leak into the displayed
-// name (e.g. "Ernie C. Alcantara N/A"). Matched case-insensitively as a WHOLE
+// name (e.g. "Juan S. Dela Cruz N/A"). Matched case-insensitively as a WHOLE
 // token only, so real values like "Jr", "Sr", "V." or roman numerals (III/IV)
 // are never swallowed.
 const NAME_PLACEHOLDER_TOKENS = new Set(['n/a', 'na', 'n.a.', 'none', '-', '–', '—', '.'])

@@ -13,7 +13,7 @@ import { isHalfStart } from '@/lib/timesheet/filters'
 import { createClient } from '@/lib/supabase/server'
 import { halfDates, halfOf } from '@/lib/timesheet/half-month'
 import {
-  loadDayHistory, loadStoreNames, loadTimesheetReads, loadTimesheetStores, loadUserName, mayOpenDay,
+  loadDayHistory, loadStoreNames, loadStoreView, loadTimesheetReads, loadTimesheetStores, loadUserName, mayOpenDay,
 } from '@/lib/timesheet/load'
 import { servedStores, storeState } from '@/lib/timesheet/store-state'
 import type { StoreRead } from '@/lib/timesheet/types'
@@ -47,7 +47,7 @@ export const openStore = withRateLimit(
     if (!isUuid(detachmentId) || typeof halfStart !== 'string' || !isHalfStart(halfStart)) return { error: RELOAD }
     try {
       const [read] = await loadTimesheetReads(gate.actor, [detachmentId], halfStart)
-      return read ? { ok: true, data: viewOf(read, new Date().toISOString()) } : { error: NOT_LISTED }
+      return read ? { ok: true, data: await loadStoreView(read, storeState(read, new Date().toISOString())) } : { error: NOT_LISTED }
     } catch (error) {
       console.error('[timesheet] store did not load', { detachmentId, error })
       return { error: DID_NOT_LOAD }
@@ -117,7 +117,11 @@ async function readDayReply(actor: string, detachmentId: string, guardId: string
     : view.requests.filter((q) => q.guardId === guardId && (q.date === null || q.date === date))
 
   const here = (row: { guard_id: string; work_date: string }) => row.guard_id === guardId && row.work_date === date
-  const storeIds = read.facts.elsewhere.filter(here).flatMap((e) => (e.detachment_id ? [e.detachment_id] : []))
+  // Also the other store of a two-store question about this day, where the read left it visible.
+  const storeIds = [
+    ...read.facts.elsewhere.filter(here).map((e) => e.detachment_id),
+    ...read.facts.requests.filter((q) => requests.some((r) => r.id === q.id)).flatMap((q) => [q.detachment_id, q.other_detachment_id]),
+  ].flatMap((id) => (id && id !== detachmentId ? [id] : []))
   const saved = read.facts.days.find(here)
   const [soundoffIds, history, stores, setBy] = await Promise.all([
     daySoundoffIds(detachmentId, guardId, date, now),
@@ -125,9 +129,12 @@ async function readDayReply(actor: string, detachmentId: string, guardId: string
     loadStoreNames([...new Set(storeIds)]),
     saved ? loadUserName(saved.saved_by) : null,
   ])
+  const named = view.level === 'cover' ? view : toView(read, state, { stores })
   return {
     soundoffIds, detail: toDayDetail(read, state, guardId, date, { stores, setBy }), history: toDayHistory(history),
-    day, requests, unclear: line.unclear,
+    day,
+    requests: named.level === 'cover' ? [] : named.requests.filter((q) => requests.some((r) => r.id === q.id)),
+    unclear: line.unclear,
   }
 }
 

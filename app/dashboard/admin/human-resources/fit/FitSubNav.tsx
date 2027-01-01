@@ -6,8 +6,8 @@ import { cn } from '@/lib/utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
 
 const ITEMS: { href: string; label: string; icon: LucideIcon }[] = [
-  { href: '/dashboard/admin/human-resources/fit', label: 'Suggest placements', icon: Target },
-  { href: '/dashboard/admin/human-resources/fit/mismatches', label: 'Mismatched deployments', icon: TriangleAlert },
+  { href: '/dashboard/admin/human-resources/fit', label: 'Better sites', icon: Target },
+  { href: '/dashboard/admin/human-resources/fit/mismatches', label: "Don't fit their site", icon: TriangleAlert },
   { href: '/dashboard/admin/human-resources/fit/settings', label: 'Weights', icon: SlidersHorizontal },
 ]
 

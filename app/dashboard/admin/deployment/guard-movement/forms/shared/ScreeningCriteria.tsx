@@ -131,7 +131,7 @@ export function useThirdDayCount(parentMovementId: string | null): number | null
 const CRITERION_HELP = {
   texted: 'Required: guard must text the supervisor before the start of their shift if they cannot report for duty. Acceptable proof: screenshot of text or Viber message with timestamp.',
   called: 'Required: guard must call the supervisor (voice call, not just text) to confirm. Acceptable proof: screenshot of call log or supervisor confirmation.',
-  proof: 'Acceptable proof: medical certificate (SL), barangay incident report (EL), birth certificate (Pat), maternity medical certificate (Mat). Accepted formats: PDF or photo.',
+  proof: 'Acceptable proof: for sick leave (SL), a photo and the receipt of the medicine; if sick for more than 3 days, also the checkup receipt and a Fit to Work (a medical certificate or a Fit to Work alone is not enough). Others: barangay incident report (EL), birth certificate (Pat), maternity medical certificate (Mat). Accepted formats: PDF or photo.',
 } as const
 
 function HelpHint({ id }: { id: keyof typeof CRITERION_HELP }) {

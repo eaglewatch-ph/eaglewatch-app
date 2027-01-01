@@ -607,7 +607,7 @@ export default function SAInspectionSPForm({ detachments, minsSinceLast, todayPh
   // the rmMicOnDuty gate (needed to re-show the conditional RM/MIC name+contact
   // section on restore) are snapshotted. Draft cleared by FlashToast on
   // ?flash=sa_insp_sp_mcdo_submitted landing.
-  const { restored, restoredAt, clear: clearDraft } = useControlledDraft(
+  const { restored, restoredAt, clear: clearDraft, flush: flushDraft } = useControlledDraft(
     {
       place_of_origin: placeOfOrigin,
       rm_mic_name: rmMicName,
@@ -616,7 +616,8 @@ export default function SAInspectionSPForm({ detachments, minsSinceLast, todayPh
       sa_recommendation: saRecommendation,
       rm_mic_on_duty: rmMicOnDuty,
     },
-    { storageKey: draftKey('sa-inspection-sp-mcdo', userId) },
+    // Off once saved on this phone: a waiting autosave would change the draft after it was copied onto the queued report (#776).
+    { storageKey: draftKey('sa-inspection-sp-mcdo', userId), enabled: !queued },
   )
   useEffect(() => {
     if (!restored) return
@@ -792,6 +793,7 @@ export default function SAInspectionSPForm({ detachments, minsSinceLast, todayPh
           if (r?.error) { serverError = true; setValidationError(r.error) }
         },
         buildQueueItem: () => buildQueueItem(fd),
+        flushDraft,
       })
       if (res.blocked) { submit.set('blocked'); setValidationError('Finish or remove the photo first, then submit.'); return }
       if (res.queued) { filing.reset(); submit.set('queued'); setQueued(true); return }

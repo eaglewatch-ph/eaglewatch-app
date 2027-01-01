@@ -6,12 +6,16 @@ function fakeSupabase(rowsFor: (chunk: string[]) => unknown[], error: unknown = 
   const inCalls: string[][] = []
   const from = vi.fn(() => {
     let chunk: string[] = []
+    let cols: string[] = []
     const b: Record<string, unknown> = {}
-    b.select = () => b
+    b.select = (list: string) => { cols = list.split(',').map((c) => c.trim()); return b }
     b.in = (_col: string, ids: string[]) => { chunk = ids; inCalls.push(ids); return b }
     b.order = () => b
     b.range = () => b
-    b.then = (res: (v: unknown) => unknown) => res({ data: error ? null : rowsFor(chunk), error })
+    b.then = (res: (v: unknown) => unknown) => res({
+      data: error ? null : (rowsFor(chunk) as Record<string, unknown>[]).map((r) => Object.fromEntries(cols.map((c) => [c, r[c] ?? null]))),
+      error,
+    })
     return b
   })
   return { client: { from }, from, inCalls }
@@ -25,6 +29,17 @@ describe('loadProfileNames', () => {
     expect(map.get('u2')).toBeNull()
     expect(map.has('u3')).toBe(false)
     expect(inCalls).toEqual([['u1', 'u2']])
+  })
+
+  it('shows first + last for a profile with no full_name, and null only when there is no name at all', async () => {
+    const rows = [
+      { id: 'u1', full_name: 'Full Name', first_name: 'Other', last_name: 'Parts' },
+      { id: 'u2', full_name: null, first_name: 'Sample', last_name: 'Person' },
+      { id: 'u3', full_name: '  ', first_name: null, last_name: null },
+    ]
+    const { client } = fakeSupabase(() => rows)
+    const map = await loadProfileNames(client, ['u1', 'u2', 'u3'])
+    expect([...map]).toEqual([['u1', 'Full Name'], ['u2', 'Sample Person'], ['u3', null]])
   })
 
   it('does not query for an empty id list', async () => {

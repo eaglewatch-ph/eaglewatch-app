@@ -22,7 +22,8 @@ name: Definer grant drift
 # CREDENTIALS. One repository secret for every job in this file:
 #   SUPABASE_DB_URL   a direct Postgres connection string for production. The weekly checks use a login that can only read
 #                     the catalog (role catalog_checker, migration 20270415100200): every arm only runs SELECTs, and the role
-#                     may execute exactly the three functions those SELECTs call.
+#                     may execute exactly the three functions those SELECTs call. The `relation-drift` job also checks that the login
+#                     still holds no more than that.
 # While it is missing each job's first step FAILS it (M14, 2026-10): a skipped check looked green and hid the drift it
 # exists to catch. The failure trips that job's tripwire. The scripts keep --skip-without-url for local runs.
 #
@@ -144,6 +145,10 @@ jobs:
   #
   # CREDENTIALS. Same SUPABASE_DB_URL secret as the job above (see the header): this arm only ever runs
   # SELECTs inside a rolled-back transaction.
+  #
+  # ITS SECOND STEP asks the same question about the login these checks themselves use: `catalog_checker`
+  # (`npm run audit:catalog-checker`). Migration 20270415100200 proved it holds three functions and nothing else once, at
+  # apply time; a later GRANT typed into the SQL editor is seen only here. The login step reports even when the relation step is red.
   relation-drift:
     name: Relation grant drift
     # Ops host only (OPS_HOST, see .github/workflows/README.md): a copy of this repository without the variable skips every job.
@@ -198,12 +203,21 @@ jobs:
       # on every migration PR, from the same query builder, so neither half is
       # taken on trust.
       - name: Compare production relation grants against the invariant
+        id: relation-grants
         env:
           # The script reads DATABASE_URL when no --database-url is passed, so
           # the npm script is the same command a human runs locally:
           #   DATABASE_URL=... npm run audit:relation-drift
           DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: npm run audit:relation-drift
+
+      # A red relation invariant must not hide this verdict (the job is still red; the tripwire keys on the job result). It is
+      # skipped when the relation step was (no secret or no install: there is nothing to run) and when the run is cancelled.
+      - name: Compare production's weekly-check login against what it should hold
+        if: ${{ !cancelled() && steps.relation-grants.outcome != 'skipped' }}
+        env:
+          DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: npm run audit:catalog-checker
 
       - name: Clear the relation drift issue
         if: success()
@@ -270,13 +284,14 @@ jobs:
     uses: ./.github/workflows/broken-main-issue.yml
     with:
       label: relation-drift
-      summary: 'Production relation grants have drifted from the invariant'
+      summary: "Production relation grants have drifted from the invariant, or the weekly checks' login holds too much"
       detail: |
-        `node scripts/check-relation-grants.mjs` read PRODUCTION's catalog and found at
-        least one relation whose privileges violate the invariant — or could not prove it
-        had read production at all.
+        The weekly read of PRODUCTION's catalog is red. The job has two steps, and either or both may be the cause.
 
-        Open the run log. There are three shapes of failure here, and they are not the
+        **Relation-grant invariant** (`node scripts/check-relation-grants.mjs`): at least one relation's
+        privileges violate the invariant, or the script could not prove it had read production at all.
+
+        Open the run log. There are three shapes of failure for this step, and they are not the
         same problem:
 
         * **A finding** (`deny-all-table-granted`, `anon-granted-relation`,
@@ -298,6 +313,15 @@ jobs:
         not touch a live database). Its counterpart runs against a from-zero replay on
         every migration PR — if that one is also red, fix it FIRST: a query that cannot
         catch a planted violation makes this arm's verdict meaningless in both directions.
+
+        **The weekly checks' login** (`node scripts/check-catalog-checker-role.mjs`): `catalog_checker` does not
+        hold exactly what migration 20270415100200 gave it. Each finding line names one thing: a changed attribute or
+        setting, a membership, an owned object, a schema or database privilege, a relation or function grant, any other
+        grant by name, a grant option, or one of its three functions it can no longer run (`role-missing`: there is no
+        such role at all). A from-zero replay runs the same check (`npm run verify:catalog-checker`), so a green replay
+        means the change was made on production directly: undo it there with a migration, then run this workflow again.
+        The one line a replay cannot show is `wrong-login`: `SUPABASE_DB_URL` connects as some other login. Point the
+        secret at `catalog_checker`, then run this workflow again.
 
   # Weekly production arm of the admin-tier RLS rewrite (docs/rls/README.md): the admin-tier ratchet, the
   # helper contract and the whole-catalog policy snapshot, all read against PRODUCTION. Same SUPABASE_DB_URL

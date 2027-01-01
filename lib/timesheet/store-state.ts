@@ -12,7 +12,7 @@ import { shiftWindowIfPost, storeDutyOnDate, type DutyDetachment } from '@/lib/d
 import { dtrEntryHours, isNonWorkingStatus } from '@/lib/dtr/hours'
 import type { IdofEntry } from '@/types/master-lists'
 import { END_GRACE_MINUTES, ORDER_LENGTHS } from './config'
-import { dayState, orderedLengths, type DayState } from './day-state'
+import { dayState, orderedLengths, setByHand, type DayState } from './day-state'
 import { halfDates } from './half-month'
 import type { OpenRequest, Orders, Period, Rec, RosterSpan, SavedDay, Shift, StoreFacts, StoreRead, StoreRow } from './types'
 
@@ -28,6 +28,8 @@ export type ShiftState = {
   orderedPosts: number
   /** null: no order on file and none given yet. */
   orderedHours: number | null
+  /** The guard lengths ordered, shortest first; null when they are not known. */
+  lengths: number[] | null
   limitPosts: number
   limitHours: number | null
   taken: number
@@ -36,6 +38,10 @@ export type ShiftState = {
   waiting: number
   short: number
   over: number
+  /** The shift's duty has ended, its grace included. */
+  dutyOver: boolean
+  /** When the "post was empty" answer shown was saved; null: there is none. */
+  emptySavedAt: string | null
 }
 
 export type ItemKind =
@@ -63,6 +69,8 @@ export type StoreState = {
   counts: StoreCounts
   /** What a check stores. */
   orders: Orders
+  /** By 'guard|date': the post the day takes, and its hours that count or wait for an answer. Only days with either. */
+  posts: Record<string, { shift: Shift | null; hours: number }>
 }
 
 /** A store with no served day in the half month is not listed. */
@@ -139,7 +147,7 @@ function latestEnd(order: DayOrder): number {
 }
 
 /** Head office's approved totals for one date and shift. */
-function approvedOn(requests: OpenRequest[], date: string, shift: Shift) {
+export function approvedOn(requests: OpenRequest[], date: string, shift: Shift) {
   const rows = requests.filter((q) => q.kind === 'over_order' && q.answer === 'approve' && q.work_date === date && q.shift === shift)
   return {
     any: rows.length > 0,
@@ -249,12 +257,14 @@ function readShift(facts: StoreFacts, date: string, shift: Shift, order: ShiftOr
   const uncounted = claims.length > limitPosts || (limitHours !== null && claimed > limitHours)
   const taken = here.filter((c) => c.takes === shift).length
   const dutyOver = nowMs >= dutyEndMs(date, order.endH)
-  const empty = facts.empty_posts.find((p) => p.work_date === date && p.shift === shift)?.posts ?? 0
+  const emptyRow = facts.empty_posts.find((p) => p.work_date === date && p.shift === shift)
+  const empty = emptyRow?.posts ?? 0
   const state: ShiftState = {
     date,
     shift,
     orderedPosts: order.posts,
     orderedHours: order.hours,
+    lengths: order.lengths,
     limitPosts,
     limitHours,
     taken,
@@ -263,21 +273,23 @@ function readShift(facts: StoreFacts, date: string, shift: Shift, order: ShiftOr
     waiting: sum(here.flatMap((c) => (c.waits?.shift === shift ? [c.waits] : []))),
     short: dutyOver ? Math.max(0, order.posts - taken - empty) : 0,
     over: Math.max(0, taken - limitPosts),
+    dutyOver,
+    emptySavedAt: emptyRow?.saved_at ?? null,
   }
-  return { state, uncounted, dutyOver, empty }
+  return { state, uncounted, empty }
 }
 type ShiftRead = ReturnType<typeof readShift>
 
 /** The items of one shift. A shift with an open request is waiting and is not asked a second time. */
-function shiftItems({ state: s, dutyOver, empty }: ShiftRead, open: OpenRequest[], cells: Cell[]): ItemKind[] {
+function shiftItems({ state: s, empty }: ShiftRead, open: OpenRequest[], cells: Cell[]): ItemKind[] {
   if (open.some((q) => !q.guard_id && q.work_date === s.date && q.shift === s.shift)) return []
   const kinds: ItemKind[] = []
   const gap = s.orderedPosts - s.taken - empty
   // An "empty post" whose number no longer matches is asked again.
-  if (dutyOver && (empty ? gap !== 0 : gap > 0)) kinds.push('shift_short')
+  if (s.dutyOver && (empty ? gap !== 0 : gap > 0)) kinds.push('shift_short')
   const hours = s.claimed + s.waiting
   if (s.over > 0 || (s.limitHours !== null && hours > s.limitHours)) kinds.push('shift_over')
-  else if (dutyOver && s.orderedPosts > 0 && s.taken >= s.orderedPosts && s.orderedHours !== null && hours < s.orderedHours) {
+  else if (s.dutyOver && s.orderedPosts > 0 && s.taken >= s.orderedPosts && s.orderedHours !== null && hours < s.orderedHours) {
     const settled = cells.some((c) => c.date === s.date && c.saved?.shift === s.shift && c.saved.reason)
     if (!settled) kinds.push('shift_hours')
   }
@@ -349,6 +361,7 @@ const covers = (q: OpenRequest, c: Cell): boolean =>
 
 /** In pressing order: the missing order, then date by date (days, then shifts), the rounded days, what waits, the viewer's own line. */
 function readItems(
+  hereWaits: NonNullable<StoreRead['here_waits']>,
   orders: Map<string, DayOrder>,
   lines: Line[],
   cells: Cell[],
@@ -383,6 +396,13 @@ function readItems(
       .map((c) => item('waiting', { date: c.date, guardId: c.guardId, shift: c.takes })),
   )
 
+  // The other half of this day waits at another store: the database takes no check here until it is answered.
+  for (const w of hereWaits) {
+    if (!items.some((i) => i.kind === 'waiting' && i.guardId === w.guard_id && i.date === w.work_date)) {
+      items.push(item('waiting', { date: w.work_date, guardId: w.guard_id }))
+    }
+  }
+
   // Open while a day of the line was not saved by somebody else, or a day of it has to be looked at or decided again.
   for (const guardId of ownIds) {
     const open = (c: Cell) =>
@@ -399,7 +419,7 @@ function readCounts(facts: StoreFacts, lines: Line[], items: OpenItem[]): StoreC
     missing: marks.filter((m) => m === 'missing').length,
     decide: marks.filter((m) => m === 'decide' || m === 'half' || m === 'look_again').length,
     silentGuards: facts.silent.filter((s) => !s.sounded_now && onLines.has(s.guard_id)).length,
-    handDays: facts.days.filter((d) => d.how === 'changed' || d.how === 'filled').length,
+    handDays: facts.days.filter(setByHand).length,
     roundedDays: facts.days.filter((d) => d.how === 'rounded').length,
     waiting: items.filter((i) => i.kind === 'waiting').length,
   }
@@ -450,7 +470,7 @@ export function storeState(r: StoreRead, now: string): StoreState {
         open.some((q) => !q.guard_id && q.work_date === s.date && q.shift === s.shift),
     )
   const lines = readLines(r, cells, shifts)
-  const items = readItems(orders, lines, cells, shifts, open)
+  const items = readItems(r.here_waits ?? [], orders, lines, cells, shifts, open)
   const orderRows: Orders = Object.fromEntries(
     [...orders].map(([date, o]) => [date, { ds: { n: o.DS.posts, h: o.DS.hours }, ns: { n: o.NS.posts, h: o.NS.hours } }]),
   )
@@ -470,6 +490,12 @@ export function storeState(r: StoreRead, now: string): StoreState {
   return {
     status, dates, lines, shifts: shifts.map((s) => s.state), items,
     counts: readCounts(facts, lines, items), orders: orderRows,
+    posts: Object.fromEntries(
+      cells.flatMap((c) => {
+        const hours = (c.claim ?? c.waits)?.hours ?? 0
+        return c.takes || hours ? [[dayKey(c.guardId, c.date), { shift: c.takes, hours }] as const] : []
+      }),
+    ),
   }
 }
 

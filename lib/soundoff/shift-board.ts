@@ -313,9 +313,14 @@ export function unsettledGuards(input: Omit<ShiftBoardInput, 'unchecked'>): { un
 type Left = { at: number; about: boolean } | null
 
 /** When the guard left, for a closed duty; null = not known. `window` is null where no time claim is made. */
+/** Whether the End's stamp is a real clock time. A staff End that closes a noon-stamped Start lands one minute after it (`claimedMicros` in
+ *  edit-lock.ts): a placeholder too, never a leaving time. */
+const endTimeKnown = ({ start, end }: PairedDuty) =>
+  !!end && timeKnown(end) && !(start && !timeKnown(start) && isStaff(end) && msOf(end) - msOf(start) <= MINUTE)
+
 function leftOf(duty: PairedDuty, window: Window | null): { left: Left; filedLate: boolean } {
   const end = duty.end!
-  if (!timeKnown(end)) return { left: null, filedLate: false }
+  if (!endTimeKnown(duty)) return { left: null, filedLate: false }
   const at = msOf(end)
   if (window && !isStaff(end) && at > window.e + LATE_END_MS) {
     const hours = end.hoursRendered
@@ -327,10 +332,9 @@ function leftOf(duty: PairedDuty, window: Window | null): { left: Left; filedLat
   return { left: { at, about: isStaff(end) }, filedLate: false }
 }
 
-function filingOf(row: BoardRow | null, filedLate = false): Filing | null {
+function filingOf(row: BoardRow | null, known: boolean, filedLate = false): Filing | null {
   if (!row) return null
   const byStaff = isStaff(row)
-  const known = timeKnown(row)
   return {
     at: known ? row.submittedAt : null,
     about: byStaff && known,
@@ -395,8 +399,8 @@ function shiftView(a: ShiftArgs): ShiftView {
     startId: d.startId,
     endId: d.end?.id ?? null,
     unmatchedStaffEndId: d.staffEnd?.id ?? null,
-    start: filingOf(d.start),
-    end: filingOf(d.end, judged.find((j) => j.duty === d)?.filedLate),
+    start: filingOf(d.start, !!d.start && timeKnown(d.start)),
+    end: filingOf(d.end, endTimeKnown(d), judged.find((j) => j.duty === d)?.filedLate),
     endedElsewhere: d.endedElsewhere,
   }))
 
@@ -431,7 +435,7 @@ function shiftView(a: ShiftArgs): ShiftView {
     // Whole minutes, as the DMC judges late (lib/dmc/cell-compliance.ts): seconds are dropped before the grace is compared.
     const lateBy = claims && startsAt !== null ? Math.floor((startsAt - claims.s) / MINUTE) : 0
     if (lateBy > LATE_GRACE_MINUTES) findings.push({ kind: 'started_late', guard, minutes: lateBy })
-    if ((start && !timeKnown(start)) || (end && !timeKnown(end))) {
+    if ((start && !timeKnown(start)) || (end && !endTimeKnown(duty))) {
       findings.push({ kind: 'time_unknown', guard, hours: end?.hoursRendered ?? null })
     } else if (end) {
       const hours = end.hoursRendered

@@ -6,7 +6,12 @@ const h = vi.hoisted(() => ({
   filtered: vi.fn(async (..._a: unknown[]) => ({ rows: [{ id: 'r1', employee_id: 'e1' }], total: 41, copyByRecord: new Map() })),
   forRecords: vi.fn(async (..._a: unknown[]) => ({ r1: { record_id: 'r1' } } as Record<string, unknown>)),
   range: vi.fn(async (..._a: unknown[]) => ({ data: [{ id: 'r9', employee_id: 'e9' }], count: 1 })),
+  deployment: false,
+  rpc: vi.fn(),
 }))
+
+vi.mock('@/lib/auth', () => ({ requireAdmin: vi.fn() }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ rpc: h.rpc }) }))
 
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ from: () => ({ select: () => ({}) }) }) }))
 vi.mock('@/lib/employees/document-types', () => ({ listDocumentTypes: async () => [] }))
@@ -24,7 +29,9 @@ vi.mock('../overview/OverviewTab', () => ({ default: () => null }))
 vi.mock('../renewals/RenewalsTab', () => ({ default: () => null }))
 vi.mock('../renewals/queries', () => ({ countPendingSubmissions: async () => 0 }))
 vi.mock('../export-actions', () => ({ exportExpiringFilesRows: async () => [] }))
-vi.mock('@/lib/admin-rbac/access', () => ({ getAdminAccess: async () => ({}), canViewSection: () => false, canEditSection: () => false }))
+vi.mock('@/lib/admin-rbac/access', () => ({
+  getAdminAccess: async () => ({}), canViewSection: (_a: unknown, key: string) => key === 'deployment' && h.deployment, canEditSection: () => false,
+}))
 vi.mock('@/lib/training/recert-admin', () => ({ countRecertsDue: async () => ({}), getRecertBadgesForEmployees: async () => ({}) }))
 vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2026-11-14' }))
 vi.mock('@/lib/doc201/record-generations', () => ({ loadRecordGenerations: async () => new Map() }))
@@ -34,6 +41,19 @@ import Page from '../page'
 const props = async (sp: Record<string, string>) => ((await Page({ searchParams: Promise.resolve(sp) })) as any).props.children.props
 
 beforeEach(() => { h.filtered.mockClear(); h.forRecords.mockClear(); h.range.mockClear(); h.forRecords.mockResolvedValue({ r1: { record_id: 'r1' } }) })
+
+describe('201 Files Audit page, the To check number', () => {
+  // supabase-js answers a failed call with data null: read as a number, it would say there is nothing to check.
+  it('is the database count, and no number (never 0) when that read fails', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    h.deployment = true
+    h.rpc.mockResolvedValueOnce({ data: 3, error: null }).mockResolvedValueOnce({ data: null, error: { code: 'PGRST202' } })
+    expect(await (await props({ tab: 'overview' })).toCheckCount).toBe(3)
+    expect(await (await props({ tab: 'overview' })).toCheckCount).toBeNull()
+    h.deployment = false
+    err.mockRestore()
+  })
+})
 
 describe('All records page, ?copy=', () => {
   it('a valid ?copy= pages through the projection filter (0-based page), passes the active filter on and loads badges for the served rows', async () => {

@@ -26,7 +26,8 @@ function TestForm({ enabled = true }: { enabled?: boolean }) {
       <input name="per_form_excluded" defaultValue="secret" />
       <button type="button" data-testid="discard" onClick={discard}>discard</button>
       <button type="button" data-testid="clear" onClick={clear}>clear</button>
-      <button type="button" data-testid="flush" onClick={flush}>flush</button>
+      <button type="button" data-testid="flush" onClick={() => flush()}>flush</button>
+      <button type="button" data-testid="submit-flush" onClick={() => flush(true)}>flush at submit</button>
     </form>
   )
 }
@@ -147,6 +148,18 @@ describe('useNativeDraft', () => {
     expect(localStorage.getItem(KEY)).toBeNull() // still inside the debounce window
     fireEvent.click(screen.getByTestId('flush'))
     expect(JSON.parse(localStorage.getItem(KEY)!).data.notes).toBe('last-second edit')
+  })
+
+  // #776: every tab shares the slot. The text on screen at Submit travels in the report, so it must not replace another tab's,
+  // neither at the flush nor from the timer that was waiting.
+  it('the flush at Submit leaves another tab\'s draft and drops the waiting autosave', async () => {
+    render(<TestForm />)
+    fireEvent.input(screen.getByTestId('notes'), { target: { value: 'this tab' } })
+    localStorage.setItem(KEY, JSON.stringify({ v: 1, savedAt: Date.now(), data: { notes: 'other tab' } }))
+    fireEvent.click(screen.getByTestId('submit-flush'))
+    expect(JSON.parse(localStorage.getItem(KEY)!).data.notes).toBe('other tab')
+    await act(async () => { vi.advanceTimersByTime(600) })
+    expect(JSON.parse(localStorage.getItem(KEY)!).data.notes).toBe('other tab')
   })
 
   // MUTATION: make flush() write unconditionally (drop the pending-timer guard) → this goes red.

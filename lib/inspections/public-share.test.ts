@@ -371,13 +371,13 @@ describe('photoHref on a shared report', () => {
       .toBe('https://cdn.example.com/photo.jpg')
   })
 
-  it('builds storage URL for bare paths', () => {
+  it('builds the app link for bare paths', () => {
     expect((vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://x.supabase.co'), photoHref('inspections/sp/photo.jpg')))
-      .toBe('https://x.supabase.co/storage/v1/object/public/photos/inspections/sp/photo.jpg')
+      .toBe('/media/photos/inspections/sp/photo.jpg')
   })
 
-  it('strips trailing slash on supabaseUrl before building path', () => {
+  it('builds the app link for a bare det path', () => {
     expect((vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://x.supabase.co'), photoHref('inspections/det/photo.jpg')))
-      .toBe('https://x.supabase.co/storage/v1/object/public/photos/inspections/det/photo.jpg')
+      .toBe('/media/photos/inspections/det/photo.jpg')
   })
 })

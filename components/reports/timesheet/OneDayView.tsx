@@ -120,6 +120,11 @@ function Stores({ half, date, stores }: { half: string; date: string; stores: Li
           {...picked}
           date={date}
           phone={phone}
+          onStore={() => {
+            // This store is read again; the others stay.
+            setRead((was) => new Map([...was].filter(([id]) => id !== picked.view.id)))
+            setAsking('')
+          }}
           onClose={() => setPicked(null)}
         />
       )}

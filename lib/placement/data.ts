@@ -7,7 +7,7 @@ import { loadEmployeePii } from '@/lib/employees/pii-lookup'
 import { resolveScreeningCriteria } from '@/lib/screening/resolve'
 import type { RawScreeningCriteria } from '@/lib/screening/types'
 import { DETACHMENT_ACTIVE_STATUSES } from '@/lib/detachment-statuses'
-import { selectInChunks } from '@/lib/supabase/chunked-in'
+import { selectInChunksStrict } from '@/lib/supabase/chunked-in'
 import { loadClientRequirements } from '@/lib/client-requirements/load'
 import { effectiveMinYears } from '@/lib/client-requirements/resolve'
 import { computeClusterNeeds } from './cluster-needs'
@@ -43,12 +43,13 @@ export async function loadPlacementSites(): Promise<PlacementSite[]> {
 
   // 1) Candidate detachments: active + geocoded. One query; client name embedded.
   // The site contact is read by the server, after requireAdmin() above; the callers gate the HR section (see below).
-  const { data: dets } = await (createAdminClient() as any)
+  const { data: dets, error: detsError } = await (createAdminClient() as any)
     .from('detachments')
     .select('id, name, client_id, city, area, address_1, address_2, latitude, longitude, reliever_ratio, md_bdo_pattern, contact_name, contact_number, min_years_experience, clients!client_id(name)')
     .in('status', DETACHMENT_ACTIVE_STATUSES)
     .not('latitude', 'is', null)
     .not('longitude', 'is', null)
+  if (detsError) throw new Error(`loadPlacementSites: detachments: ${detsError.message}`)
   const rows: DetRow[] = (dets ?? []).map((d: any) => ({
     ...d,
     clients: Array.isArray(d.clients) ? (d.clients[0] ?? null) : d.clients ?? null,
@@ -68,10 +69,11 @@ export async function loadPlacementSites(): Promise<PlacementSite[]> {
   const SEL = 'id, client_id, detachment_id, min_age, max_age, min_height_cm, min_education, extra'
   const clientIds = [...new Set(rows.map((r) => r.client_id).filter(Boolean))] as string[]
   const [detCrit, cliCrit, cmdrRows, clientReqs] = await Promise.all([
-    selectInChunks<RawScreeningCriteria>(detIds, (chunk) =>
+    // Strict: a silently missing criteria row would show an unfit guard as fit.
+    selectInChunksStrict<RawScreeningCriteria>(detIds, (chunk) =>
       (supabase as any).from('screening_criteria').select(SEL).in('detachment_id', chunk)),
     clientIds.length
-      ? selectInChunks<RawScreeningCriteria>(clientIds, (chunk) =>
+      ? selectInChunksStrict<RawScreeningCriteria>(clientIds, (chunk) =>
           (supabase as any).from('screening_criteria').select(SEL).in('client_id', chunk))
       : Promise.resolve([] as RawScreeningCriteria[]),
     // Detachment Commanders — one small query (~87 rows total, no per-id .in()),

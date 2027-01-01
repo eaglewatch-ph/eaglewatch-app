@@ -1,6 +1,6 @@
 'use server'
 
-import { isCanonicalMediaLink, parseMediaRef } from '@/lib/storage/media-ref'
+import { isCanonicalMediaLink, parseMediaRef, mediaPath } from '@/lib/storage/media-ref'
 import { retiredRefMessage } from '@/lib/storage/retired-ref-error'
 import { safeExtension } from '@/lib/storage/safe-extension'
 import { createClient } from '@/lib/supabase/server'
@@ -31,8 +31,7 @@ async function uploadPhotos(
     const path = `daily-reports/${userId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`
     const { error } = await supabase.storage.from('photos').upload(path, file, { contentType: file.type })
     if (error) continue
-    const { data } = supabase.storage.from('photos').getPublicUrl(path)
-    if (data?.publicUrl) urls.push(data.publicUrl)
+    urls.push(mediaPath({ bucket: 'photos', key: path }))
   }
   return urls
 }

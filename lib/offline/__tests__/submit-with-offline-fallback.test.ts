@@ -14,6 +14,7 @@ import { idbClear, _resetOfflineDBForTests, openOfflineDB } from '@/lib/offline/
 import { showQueuedToast } from '@/lib/offline/queued-toast'
 import { SignedOutError } from '@/lib/offline/signed-out-error'
 import { SIGNED_OUT_BODY, SIGNED_OUT_DIGEST } from '@/lib/auth/signed-out'
+import { clearDraftsByPrefix, DRAFT_PREFIX, draftKey, readDraft, writeDraft } from '@/lib/forms/draft-storage'
 
 function setOnLine(v: boolean) {
   Object.defineProperty(navigator, 'onLine', { configurable: true, value: v })
@@ -32,7 +33,44 @@ describe('submitWithOfflineFallback', () => {
     mockLocalUser('u1')
     _resetOfflineDBForTests(); await openOfflineDB(); await idbClear('queue')
     setOnLine(true); vi.clearAllMocks()
+    clearDraftsByPrefix(DRAFT_PREFIX) // also forgets what "this page" wrote in the test before
     _resetQueueRetryStreakForTests()
+  })
+
+  // #776: without the copy on the row, sending a report cannot tell its own draft from a newer half-typed one.
+  it('offline: the queued row keeps a copy of the form\'s draft and its sub-keys', async () => {
+    window.localStorage.clear(); setOnLine(false)
+    const main = draftKey('guard-uir', 'u1')
+    writeDraft(main, { who_text: 'x' }, Date.now())
+    writeDraft(`${main}:photos`, { urls: ['p'] }, Date.now())
+    writeDraft(draftKey('guard-uir', 'u2'), { who_text: 'not mine' }, Date.now())
+    // Restored after a reload and never written again (photo and native drafts): the read is all this page has of it.
+    window.localStorage.setItem(`${main}:videos`, JSON.stringify({ v: 1, savedAt: Date.now(), data: { urls: ['v'] } }))
+    readDraft(`${main}:videos`)
+    await submitWithOfflineFallback({
+      formId: 'guard-uir', userId: 'u1', clientSubmissionId: 'cs-1', online: vi.fn(), buildQueueItem: buildItem,
+      hasPendingUpload: false, hasUploadError: false,
+    })
+    expect((await listQueue())[0].draftCopy).toEqual({
+      [main]: '{"who_text":"x"}', [`${main}:photos`]: '{"urls":["p"]}', [`${main}:videos`]: '{"urls":["v"]}',
+    })
+  })
+
+  // #776 / h11: blocked storage must cost the copy, never the report. The row still carries an (empty) copy: a row without one
+  // is read as the older app's and clears the whole draft family when sent.
+  it('offline: a draft that cannot be read still queues the report, with an empty copy', async () => {
+    setOnLine(false)
+    const spy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new DOMException('denied', 'SecurityError') })
+    try {
+      const r = await submitWithOfflineFallback({
+        formId: 'guard-uir', userId: 'u1', clientSubmissionId: 'cs-1', online: vi.fn(), buildQueueItem: buildItem,
+        hasPendingUpload: false, hasUploadError: false,
+      })
+      expect(r).toEqual({ queued: true })
+    } finally { spy.mockRestore() }
+    const [row] = await listQueue()
+    expect(row.payload).toEqual([['a', 'b']])
+    expect(row.draftCopy).toEqual({})
   })
 
   it('online: runs the online submit and does not queue', async () => {
@@ -139,6 +177,48 @@ describe('submitWithOfflineFallback', () => {
     })
     expect(r).toEqual({ queued: false, blocked: true })
     expect(online).not.toHaveBeenCalled()
+  })
+
+  // #776: a Submit that is refused sends nothing, so it has even less claim on the slot another tab has written since.
+  it('online + pending upload: the block leaves another tab\'s draft alone', async () => {
+    const main = draftKey('guard-uir', 'u1')
+    writeDraft(main, { who_text: 'this tab' }, Date.now())
+    window.localStorage.setItem(main, JSON.stringify({ v: 1, savedAt: Date.now(), data: { who_text: 'other tab' } }))
+    const r = await submitWithOfflineFallback({
+      formId: 'guard-uir', userId: 'u1', clientSubmissionId: 'cs-1', online: vi.fn(), buildQueueItem: buildItem,
+      flushDraft: (atSubmit?: boolean) => { writeDraft(main, { who_text: 'this tab, last word' }, Date.now(), atSubmit) },
+      hasPendingUpload: true, hasUploadError: false,
+    })
+    expect(r).toEqual({ queued: false, blocked: true })
+    expect(window.localStorage.getItem(main)).toContain('other tab')
+  })
+
+  // #776: the fields stay editable after Submit, and another tab may save to the shared slot meanwhile. The flushes around
+  // storing the report keep this tab's edit only while the slot is still this page's.
+  it.each([
+    ['another tab saves while the report is being stored', false, true, 'other tab'],
+    ['another tab saves while the dropped send is pending', true, true, 'other tab'],
+    ['no other tab saves', false, false, 'typed since'],
+  ])('an edit waiting after Submit, %s', async (_label, onLine, otherTab, kept) => {
+    setOnLine(onLine)
+    const main = draftKey('guard-uir', 'u1')
+    let waiting: string | null = 'at submit'
+    const flushDraft = (atSubmit?: boolean) => {
+      if (waiting !== null) writeDraft(main, { who_text: waiting }, Date.now(), atSubmit)
+      waiting = null
+    }
+    const meanwhile = () => {
+      waiting = 'typed since'
+      if (otherTab) window.localStorage.setItem(main, JSON.stringify({ v: 1, savedAt: Date.now(), data: { who_text: 'other tab' } }))
+    }
+    const queued = submitWithOfflineFallback({
+      formId: 'guard-uir', userId: 'u1', clientSubmissionId: 'cs-1', buildQueueItem: buildItem, flushDraft,
+      online: async () => { meanwhile(); throw new TypeError('Failed to fetch') },
+      hasPendingUpload: false, hasUploadError: false,
+    })
+    if (!onLine) meanwhile()
+    expect(await queued).toEqual({ queued: true })
+    expect(window.localStorage.getItem(main)).toContain(kept)
   })
 
   it('offline ignores hasUploadError (an offline photo "errors" — stash its blob anyway)', async () => {

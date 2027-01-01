@@ -12,7 +12,9 @@ const h = vi.hoisted(() => ({
   loadProposalData: vi.fn(async () => ({ proposals: [{ id: 'p1' }], selected: null })),
   loadPickableSas: vi.fn(async () => [{ employeeId: 'sa1' }, { employeeId: 'sa2' }]),
   loadTerritoryData: vi.fn(async (..._a: unknown[]) => ({ stores: [] })),
+  loadRollup: vi.fn(async (_key: string) => ({ ok: false as const })),
 }))
+vi.mock('@/lib/sa-territories/rollup', () => ({ loadTerritoryRollup: (k: string) => h.loadRollup(k) }))
 
 vi.mock('@/lib/admin-rbac/access', async () => {
   const actual = await vi.importActual<typeof import('@/lib/admin-rbac/access')>('@/lib/admin-rbac/access')
@@ -81,5 +83,18 @@ describe.each(Object.values(TERRITORY_CLIENTS))('loadTerritoriesPage for $key', 
     expect(res.proposalEditor?.proposals).toEqual([{ id: 'p1' }])
     expect([...(h.loadTerritoryData.mock.calls[0][1] as Set<string>)]).toEqual(['sa1', 'sa2'])
     expect(h.loadTerritoryData.mock.calls[0][2]).toBe(client.key)
+  })
+
+  // The store list links to SA profiles and detachment pages only for someone who can open them.
+  it('offers the profile and detachment links only by section, and never to a non-admin', async () => {
+    h.access = access({ restrictions: new Set(['operations:clients:read']) })
+    const admin = await loadTerritoriesPage(client, params)
+    expect([admin.canViewEmployees, admin.canViewDetachments]).toEqual([true, false])
+    expect(h.loadRollup).toHaveBeenCalledWith(client.key)
+
+    h.viewer = { isSa: true, isAdminViewer: false }
+    h.access = access()
+    const sa = await loadTerritoriesPage(client, params)
+    expect([sa.canViewEmployees, sa.canViewDetachments]).toEqual([false, false])
   })
 })

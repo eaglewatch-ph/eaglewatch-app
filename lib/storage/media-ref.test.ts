@@ -60,10 +60,9 @@ describe('photoHref and exportMediaLink', () => {
     vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://demo.supabase.co/')
     expect(photoHref('/media/photos/a/b.jpg')).toBe('/media/photos/a/b.jpg')
     expect(photoHref('https://old-host.example.test/media/videos/a/b.mp4')).toBe('/media/videos/a/b.mp4')
-    const publicLink = 'https://demo.supabase.co/storage/v1/object/public/photos/a/b.jpg'
-    expect(photoHref(publicLink)).toBe(publicLink)
-    expect(photoHref('a/b.jpg')).toBe(publicLink)
-    expect(photoHref('a/b.mp4', 'videos')).toBe('https://demo.supabase.co/storage/v1/object/public/videos/a/b.mp4')
+    expect(photoHref('https://demo.supabase.co/storage/v1/object/public/photos/a/b.jpg')).toBe('/media/photos/a/b.jpg')
+    expect(photoHref('a/b.jpg')).toBe('/media/photos/a/b.jpg')
+    expect(photoHref('a/b.mp4', 'videos')).toBe('/media/videos/a/b.mp4')
     for (const refused of ['/media/photos/a/b.jpg?x=1', 'https://demo.supabase.co/storage/v1/object/sign/photos/a/b.jpg?token=t']) {
       expect([refused, photoHref(refused)]).toEqual([refused, null])
     }
@@ -73,14 +72,15 @@ describe('photoHref and exportMediaLink', () => {
     }
   })
 
-  // Failure caught: a link written into an exported file is relative and opens nothing, or a public link is rewritten.
-  it("writes a full address for the app's own link and a bare name in an export", () => {
-    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://demo.supabase.co/')
-    expect(exportMediaLink('a/b.jpg', 'https://app.example.test')).toBe('https://demo.supabase.co/storage/v1/object/public/photos/a/b.jpg')
-    expect(exportMediaLink('a/b.mp4', 'https://app.example.test', 'videos')).toBe('https://demo.supabase.co/storage/v1/object/public/videos/a/b.mp4')
+  // Failure caught: a link written into an exported file is relative and opens nothing, or still carries the stored link.
+  it('writes a full app link for every stored form in an export', () => {
+    const app = 'https://app.example.test'
+    expect(exportMediaLink('a/b.jpg', app)).toBe(`${app}/media/photos/a/b.jpg`)
+    expect(exportMediaLink('a/b.mp4', app, 'videos')).toBe(`${app}/media/videos/a/b.mp4`)
+    expect(exportMediaLink('https://demo.supabase.co/storage/v1/object/public/photos/a/b.jpg', app)).toBe(`${app}/media/photos/a/b.jpg`)
     expect(exportMediaLink('/media/photos/a/b.jpg', 'https://app.example.test/')).toBe('https://app.example.test/media/photos/a/b.jpg')
     expect(exportMediaLink('http://other.example.test/media/photos/a/b.jpg', 'https://app.example.test')).toBe('https://app.example.test/media/photos/a/b.jpg')
-    for (const same of ['https://demo.supabase.co/storage/v1/object/public/photos/a/b.jpg', 'https://example.test/x.png', '/media/photos/a/b.jpg?x=1', 'javascript:alert(1)', '']) {
+    for (const same of ['https://example.test/x.png', '/media/photos/a/b.jpg?x=1', 'javascript:alert(1)', '']) {
       expect(exportMediaLink(same, 'https://app.example.test')).toBe(same)
     }
     expect(exportMediaLink(null, 'https://app.example.test')).toBeNull()

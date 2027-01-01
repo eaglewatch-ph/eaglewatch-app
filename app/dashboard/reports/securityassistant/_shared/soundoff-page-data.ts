@@ -93,6 +93,9 @@ export type DetachmentStatus = {
   // passive yellow hint on the Sound-off duty-window chip (matches the Manpower cell).
   dsDriftTip: string | null
   nsDriftTip: string | null
+  /** The signed guard order's hours per shift (distinct rates); empty when there is none. */
+  dsOrderRates: number[]
+  nsOrderRates: number[]
   onDutyGuards: OnDutyGuard[]
   dayOffGuards: string[]
   // One entry per guard who filed a sound-off of that (shift, type) today.
@@ -102,6 +105,10 @@ export type DetachmentStatus = {
   dsEndList:   NonNullable<SoundoffSnapshot>[]
   nsStartList: NonNullable<SoundoffSnapshot>[]
   nsEndList:   NonNullable<SoundoffSnapshot>[]
+  /** Last night's Starts and Ends (today's page), and the day-off rows behind `dayOffGuards`: what a name opens. */
+  lnStartList: NonNullable<SoundoffSnapshot>[]
+  lnEndList:   NonNullable<SoundoffSnapshot>[]
+  dayOffList:  NonNullable<SoundoffSnapshot>[]
   dsStatus: ShiftStatus
   nsStatus: ShiftStatus
   dsShift: ShiftView
@@ -110,11 +117,14 @@ export type DetachmentStatus = {
   lastNight: ShiftView | null
   dsUirCount: number
   nsUirCount: number
+  /** The reporter (guard id) of each report filed at this store in a shift's window; LAST = the night before the viewed date. */
+  uirBy?: { DS: (string | null)[]; NS: (string | null)[]; LAST: (string | null)[] }
   dsRequired: RequiredBreakdown
   nsRequired: RequiredBreakdown
 }
 
-export type GroupSection = { group: GroupRef | null; detachments: DetachmentStatus[] }   // null = Ungrouped
+/** group null = Ungrouped; then `firstId` = the store that leads this SA's Ungrouped list on Manpower (absent = not known). */
+export type GroupSection = { group: GroupRef | null; detachments: DetachmentStatus[]; firstId?: string }
 export type SASection = { saKey: string; saName: string; groups: GroupSection[]; targets: MoveTarget[] }
 
 export type SAGroup = {
@@ -123,6 +133,10 @@ export type SAGroup = {
   saKey: string
   saName: string
   guards: {
+    /** The employee, the store and the day-off row: what the guard box opens on. */
+    guardId?: string
+    detachmentId?: string
+    dayOffId?: string
     guardName: string
     detachmentName: string
     submittedAt: string
@@ -228,7 +242,6 @@ export async function buildSoundoffPageData(
   // codebase still uses the older UTC-bound pattern; revisit if those pages
   // surface the same off-by-eight-hours symptom.
   const dateStart = `${dateStr}T00:00:00+08:00`
-  const dateEnd   = `${dateStr}T23:59:59+08:00`
   // Sound-offs are read from the day before (last night) to the end of the day after (a night's End), end exclusive.
   const prevDate = addDaysPHT(dateStr, -1)
   const windowStart = `${prevDate}T00:00:00+08:00`
@@ -358,9 +371,14 @@ export async function buildSoundoffPageData(
       return [] as T[]
     })
 
+  // The rows a card can be opened on: the viewed date's, and the night before's night shift (last night).
+  const onACard = (r: SORow) => {
+    const at = Date.parse(r.submitted_at)
+    return at >= Date.parse(dateStart) || (r.shift === 'NS' && at >= Date.parse(windowStart))
+  }
   // A side read keyed on the sound-offs: starts when they resolve; a failure of the side read alone degrades (see advisory).
   const afterSoundoffs = <T>(read: (rows: SORow[]) => Promise<T[]>): Promise<T[]> =>
-    early(rowsRead.then(({ rows }) => advisory(read(rows.filter((r) => Date.parse(r.submitted_at) >= Date.parse(dateStart))))))
+    early(rowsRead.then(({ rows }) => advisory(read(rows.filter(onACard)))))
 
   // Only terminated stores whose last day is on or after the date can qualify as served, so only those read their closures.
   const closuresRead = early(loadClosedPeriods(
@@ -481,10 +499,10 @@ export async function buildSoundoffPageData(
   const uirsRead = early(selectAllInChunks<unknown>(allDetachmentIds, (chunk) =>
     supabase
       .from('guard_uirs')
-      .select('id, detachment_id, incident_date')
+      .select('id, guard_id, detachment_id, incident_date')
       .in('detachment_id', chunk)
-      .gte('incident_date', dateStart)
-      .lte('incident_date', dateEnd)
+      .gte('incident_date', windowStart)
+      .lt('incident_date', windowEnd)
       .is('deleted_at', null)))
   const saAssignmentsRead = early(selectAllInChunks<unknown>(allDetachmentIds, (chunk) =>
     supabase
@@ -536,7 +554,7 @@ export async function buildSoundoffPageData(
   // false) draw no card, so they never start it.
   const reusedPhotoIds: Promise<string[]> = includeGroups
     ? early(rowsRead
-        .then(({ rows }) => loadReusedPhotoSoundoffIds(supabase, rows.filter((r) => Date.parse(r.submitted_at) >= Date.parse(dateStart))))
+        .then(({ rows }) => loadReusedPhotoSoundoffIds(supabase, rows.filter(onACard)))
         .then((ids) => [...ids])
         .catch((e: unknown) => {
           console.error('[soundoff] photo reuse check failed; showing no reused-photo badges', e)
@@ -720,33 +738,32 @@ export async function buildSoundoffPageData(
     if (r.user_id) editorNameById.set(r.user_id, r.full_name ?? '')
   }
 
-  type UirHit = { detachment_id: string; incident_date: string }
-  const allUirs: UirHit[] = (uirsData ?? []) as UirHit[]
-  function phtHour(iso: string): number {
-    return new Date(new Date(iso).getTime() + 8 * 3600 * 1000).getUTCHours()
+  type UirHit = { guard_id?: string | null; detachment_id: string; incident_date: string }
+  const inWindow = (at: number, day: string, start: string | null, end: string | null): boolean => {
+    if (!start || !end) return false
+    const instant = (on: string, time: string) => Date.parse(`${on}T${time.slice(0, 5)}:00+08:00`)
+    const s = instant(day, start)
+    const e = instant(day, end)
+    return at >= s && at < (e <= s ? instant(addDaysPHT(day, 1), end) : e)
   }
-  function parseHour(t: string | null): number | null {
-    if (!t) return null
-    const m = /^(\d{1,2}):/.exec(t)
-    return m ? parseInt(m[1], 10) : null
-  }
-  function inShift(hour: number, startH: number | null, endH: number | null): boolean {
-    if (startH === null || endH === null) return false
-    if (endH <= startH) return hour >= startH || hour < endH
-    return hour >= startH && hour < endH
-  }
-  const uirCountByDetShift = new Map<string, { ds: number; ns: number }>()
-  for (const det of detachments) uirCountByDetShift.set(det.id, { ds: 0, ns: 0 })
-  for (const u of allUirs) {
-    const det = detachments.find((d) => d.id === u.detachment_id)
-    if (!det) continue
-    const h = phtHour(u.incident_date)
-    const dsStart = parseHour(det.duty_ds_start), dsEnd = parseHour(det.duty_ds_end)
-    const nsStart = parseHour(det.duty_ns_start), nsEnd = parseHour(det.duty_ns_end)
-    const slot = uirCountByDetShift.get(u.detachment_id)!
-    if (inShift(h, dsStart, dsEnd)) slot.ds++
-    else if (inShift(h, nsStart, nsEnd)) slot.ns++
-    else slot.ds++
+  // A night runs to the next morning, so a 2 AM report belongs to the night before (where the store had one). A report outside
+  // both shifts counts under Day of its own date.
+  const uirBy = new Map(detachments.map((d) => [d.id, { DS: [] as (string | null)[], NS: [] as (string | null)[], LAST: [] as (string | null)[] }]))
+  for (const u of (uirsData ?? []) as UirHit[]) {
+    const det = detById.get(u.detachment_id)
+    const slot = uirBy.get(u.detachment_id)
+    if (!det || !slot) continue
+    const at = Date.parse(u.incident_date)
+    const day = phtDateOf(u.incident_date)
+    const hadNight = (date: string) => requiredOn(det, date).NS > 0
+      || ((date === dateStr ? board.stores.get(det.id)?.night : date === prevDate ? board.stores.get(det.id)?.lastNight : null)?.duties.length ?? 0) > 0
+    const nightOf = inWindow(at, day, det.duty_ds_start, det.duty_ds_end)
+      ? null
+      : [day, addDaysPHT(day, -1)].find((n) => inWindow(at, n, det.duty_ns_start, det.duty_ns_end) && hadNight(n)) ?? null
+    const reporter = u.guard_id ?? null
+    if (nightOf === dateStr) slot.NS.push(reporter)
+    else if (nightOf === prevDate) slot.LAST.push(reporter)
+    else if (nightOf === null && day === dateStr) slot.DS.push(reporter)
   }
 
   const rowById = new Map(allSoundoffs.map((r) => [r.id, r]))
@@ -860,7 +877,7 @@ export async function buildSoundoffPageData(
     const dsTimeRange = dsCountAuth > 0 ? win.ds.rangeLabel : '—'
     const nsTimeRange = nsCountAuth > 0 ? win.ns.rangeLabel : '—'
 
-    const uirCounts = uirCountByDetShift.get(d.id) ?? { ds: 0, ns: 0 }
+    const reports = uirBy.get(d.id)!
     const onDutyHere = cardDuties({ lastNight: shifts.lastNight, dsShift: shifts.day, nsShift: shifts.night }, viewing)
       .map(({ shift, duty }) => ({ name: duty.guardName, startTime: duty.start?.at ?? null, shift }))
     // Guards on duty while the shift can still be worked; guards who reported once it is over.
@@ -876,14 +893,19 @@ export async function buildSoundoffPageData(
       nsStart: d.duty_ns_start ?? null, nsEnd: d.duty_ns_end ?? null,
       dsHoursPerDay, nsHoursPerDay,
       dsDriftTip, nsDriftTip,
+      dsOrderRates: win.ds.idofRates, nsOrderRates: win.ns.idofRates,
       onDutyGuards: onDutyHere,
       dayOffGuards: shifts.day.dayOffNames,
       dsStartList: startsOf(shifts.day), dsEndList: endsOf(shifts.day),
       nsStartList: startsOf(shifts.night), nsEndList: endsOf(shifts.night),
+      lnStartList: shifts.lastNight ? startsOf(shifts.lastNight) : [],
+      lnEndList: shifts.lastNight ? endsOf(shifts.lastNight) : [],
+      dayOffList: listOf(shifts.day.dayOffIds),
       dsStatus: shifts.day.status, nsStatus: shifts.night.status,
       dsShift: shifts.day, nsShift: shifts.night, lastNight: shifts.lastNight,
-      dsUirCount: uirCounts.ds,
-      nsUirCount: uirCounts.ns,
+      dsUirCount: reports.DS.length,
+      nsUirCount: reports.NS.length,
+      uirBy: reports,
       // The manual per-date augmentation overlay is retired — IDOF temporary
       // lines now flow entirely through `temp` (total = base + temp).
       dsRequired: {
@@ -915,6 +937,11 @@ export async function buildSoundoffPageData(
     groupSnapshot = g.snapshot
     if (g.failed) groupsUnavailable = true
   }
+  // Manpower keeps the Ungrouped reliever on the first store by name among ALL the SA's active ungrouped stores. A store the viewer
+  // cannot see stays in the running; one they can see that is not drawn has no requirement, so Manpower does not draw it either.
+  const firstUngrouped = (saKey: string) => groupSnapshot.branches
+    .filter((b) => b.saKey === saKey && b.storeGroup == null && isActiveStatus(b.status) && (detStatusMap.has(b.id) || !detMetaById.has(b.id)))
+    .sort((a, b) => a.name.localeCompare(b.name))[0]?.id
   const saSections: SASection[] = !includeGroups ? [] : groupForManpower(
     [...detStatusMap.values()], groupSnapshot, saNameById, 'No SA Assigned', { includeHidden: false },
   ).map((sa) => {
@@ -923,8 +950,10 @@ export async function buildSoundoffPageData(
     return {
       saKey: sa.saKey,
       saName: sa.saLabel,
-      groups: sa.buckets.flatMap((bk) =>
-        bk.kind === 'hidden' ? [] : [{ group: bk.kind === 'group' ? bk.ref : null, detachments: bk.branches }]),
+      groups: sa.buckets.flatMap((bk): GroupSection[] =>
+        bk.kind === 'hidden' ? []
+          : bk.kind === 'group' ? [{ group: bk.ref, detachments: bk.branches }]
+          : [{ group: null, detachments: bk.branches, firstId: firstUngrouped(sa.saKey) }]),
       // A target that is also a drawn group keeps the SAME object, so the RSC payload writes it once (identity dedupe).
       // The rest are slimmed: MoveToGroupButton never reads a target's members / relieverId, and only the groups not
       // drawn here (includeHidden: false) would otherwise ship their full member list through `targets` alone.
@@ -958,6 +987,9 @@ export async function buildSoundoffPageData(
       const lastStartSO = startSOs.length ? startSOs[startSOs.length - 1] : null
       const lastEndSO   = endSOs.length   ? endSOs[endSOs.length - 1]     : null
       saGroupMap.get(key)!.guards.push({
+        guardId: so.guard_id,
+        detachmentId: detId,
+        dayOffId: so.id,
         guardName: so.employees?.full_name ?? 'Unknown',
         detachmentName: detName,
         submittedAt: so.submitted_at,

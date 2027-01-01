@@ -18,7 +18,7 @@ import { useResetTimer } from '@/lib/hooks/use-reset-timer'
 import ConfirmActionDialog from '@/components/ConfirmActionDialog'
 import { isNextRedirect } from '@/lib/offline/queue-handlers'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
-import { actionFailureText, maybeDoneText } from '@/lib/ui/failure-text'
+import { actionFailureText, loadFailedText, maybeDoneText } from '@/lib/ui/failure-text'
 import { TAP_MD, TAP_ICON_MD, TAP_SLOP_FIXED_MD } from '@/lib/ui/tap-target'
 import { CandidateCard } from './CandidateCard'
 import { rosterToCsv } from './export-csv'
@@ -135,6 +135,7 @@ export function RosterBuilderClient({ initialPlan, detachmentId, initialDrafts, 
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [transferMode, setTransferMode] = useState<TransferMode>(initialPlan.transferMode)
   const [rebuildPending, startRebuild] = useTransition()
+  const [modeError, setModeError] = useState<string | null>(null)
 
   // Filter state
   const [onlyQualified, setOnlyQualified] = useState(false)
@@ -232,12 +233,25 @@ export function RosterBuilderClient({ initialPlan, detachmentId, initialDrafts, 
 
   function handleTransferModeChange(mode: TransferMode) {
     if (mode === transferMode) return
+    setModeError(null)
     setTransferMode(mode)
     setAvailPage(0)
     setXferPage(0)
     startRebuild(async () => {
-      const r = await buildRoster(detachmentId, mode)
-      if ('ok' in r && r.ok) setPlan(r.data)
+      try {
+        const r = await buildRoster(detachmentId, mode)
+        if ('error' in r) {
+          setTransferMode(plan.transferMode) // back to the mode of the list still shown
+          setModeError(r.error)
+          return
+        }
+        setPlan(r.data)
+      } catch (e) {
+        if (isNextRedirect(e)) return
+        addBreadcrumbLazy('action.rejected', 'roster-builder:transfer-mode')
+        setTransferMode(plan.transferMode)
+        setModeError(actionFailureText(e, loadFailedText('the roster')))
+      }
     })
   }
 
@@ -274,7 +288,8 @@ export function RosterBuilderClient({ initialPlan, detachmentId, initialDrafts, 
   // ---------------------------------------------------------------------------
 
   function handleSaveDraft() {
-    if (!draftName.trim()) return
+    // While a rebuild runs, the switch shows a mode the list does not have yet.
+    if (!draftName.trim() || rebuildPending) return
     saveMsgTimer.cancel()
     setSaveMsg(null)
     const selectedCandidates = allCandidates.filter((c) => selected.has(c.guardId))
@@ -317,6 +332,7 @@ export function RosterBuilderClient({ initialPlan, detachmentId, initialDrafts, 
 
   function handleLoadDraft(draftId: string) {
     setLoadError(null)
+    setModeError(null)
     startLoad(async () => {
       const r = await getDraft(draftId)
       if ('error' in r) {
@@ -324,15 +340,15 @@ export function RosterBuilderClient({ initialPlan, detachmentId, initialDrafts, 
         return
       }
       const draft = r.data
-      // Restore transfer mode + rebuild
+      // Rebuild in the draft's transfer mode; the switch moves only with the list.
       const mode = (draft.transfer_mode === 'any' ? 'any' : 'surplus') as TransferMode
-      setTransferMode(mode)
       const rebuilt = await buildRoster(detachmentId, mode)
       if (!('ok' in rebuilt) || !rebuilt.ok) {
         setLoadError('error' in rebuilt ? rebuilt.error : 'Failed to rebuild roster.')
         return
       }
       setPlan(rebuilt.data)
+      setTransferMode(mode)
 
       // Restore selected candidates from the saved JSONB
       type SavedCandidate = { guardId: string }
@@ -475,7 +491,7 @@ export function RosterBuilderClient({ initialPlan, detachmentId, initialDrafts, 
           onValueChange={(v) => { if (v) handleTransferModeChange(v as TransferMode) }}
           variant="outline"
           size="sm"
-          disabled={rebuildPending}
+          disabled={rebuildPending || loadPending}
           className="w-full"
         >
           <ToggleGroupItem value="surplus" aria-label="Surplus-only transfers" className={cn(TAP_MD, 'flex-1')}>
@@ -485,6 +501,9 @@ export function RosterBuilderClient({ initialPlan, detachmentId, initialDrafts, 
             Any on-duty
           </ToggleGroupItem>
         </ToggleGroup>
+        {modeError && (
+          <p role="alert" className="mt-1.5 text-xs text-rose-600">{modeError}</p>
+        )}
       </div>
 
       <Separator />
@@ -722,7 +741,7 @@ export function RosterBuilderClient({ initialPlan, detachmentId, initialDrafts, 
           <Button
             size="sm"
             onClick={handleSaveDraft}
-            disabled={savePending || !draftName.trim()}
+            disabled={savePending || rebuildPending || !draftName.trim()}
             className={cn('gap-1.5', TAP_MD)}
           >
             {savePending ? (
@@ -752,7 +771,7 @@ export function RosterBuilderClient({ initialPlan, detachmentId, initialDrafts, 
                   variant="outline"
                   size="sm"
                   className={cn('h-7 gap-1 text-xs', TAP_MD)}
-                  disabled={loadPending || deletePending}
+                  disabled={loadPending || deletePending || rebuildPending}
                   onClick={() => handleLoadDraft(d.id)}
                 >
                   {loadPending ? (

@@ -109,10 +109,10 @@ describe('buildSoundoffPageData — store groups', () => {
 // Builder seam for the sound-off payload trim: sa.targets is what the move pill reads. A drawn group's target must be
 // the SAME object as groups[].group (React Flight writes it once); an undrawn one is slimmed to the pill/move fields.
 describe('buildSoundoffPageData — saSections targets', () => {
-  it('a drawn target is the same object as its group ref; an undrawn target carries no members / relieverId', async () => {
+  it('a drawn target is the same object as its group ref; an undrawn target carries no members / relieverId; Ungrouped names its first store', async () => {
     const SA = '11111111-1111-4111-8111-111111111111'
-    const branch = (id: string, name: string, store_group: number) =>
-      ({ id, name, store_group, status: 'operational', sa_key: SA, sa_name_raw: null })
+    const branch = (id: string, name: string, store_group: number | null, sa_key = SA) =>
+      ({ id, name, store_group, status: 'operational', sa_key, sa_name_raw: null })
     const IDOF = {
       id: 'idof-d1', detachment_id: 'd1', post_type: 'permanent', request_type: 'increase', start_date: '2026-01-01', end_date: null,
       sun_ds_count: 1, mon_ds_count: 1, tue_ds_count: 1, wed_ds_count: 1, thu_ds_count: 1, fri_ds_count: 1, sat_ds_count: 1,
@@ -121,11 +121,11 @@ describe('buildSoundoffPageData — saSections targets', () => {
     }
     // Only d1 (group 1) is on the grid; d2 (group 2) exists in the snapshot alone, so group 2 is undrawn (hidden).
     const rows: Record<string, unknown[]> = {
-      detachments: [{
-        id: 'd1', name: 'Store One', city: 'Iloilo', area: null, store_group: 1, status: 'operational', ds_count: 0, ns_count: 0,
+      detachments: ([['d1', 'Store One', 1], ['e1', 'Alpha', null], ['e2', 'Mid', null], ['f2', 'Mid', null]] as const).map(([id, name, store_group]) => ({
+        id, name, store_group, city: 'Iloilo', area: null, status: 'operational', ds_count: 0, ns_count: 0,
         duty_ds_start: null, duty_ds_end: null, duty_ns_start: null, duty_ns_end: null, shift_cutoff_time: null,
-      }],
-      idof_entries: [IDOF],
+      })),
+      idof_entries: [IDOF, { ...IDOF, id: 'idof-e2', detachment_id: 'e2' }, { ...IDOF, id: 'idof-f2', detachment_id: 'f2' }],
     }
     const chain = (table: string): unknown => {
       const proxy: unknown = new Proxy(function () {}, {
@@ -138,10 +138,12 @@ describe('buildSoundoffPageData — saSections targets', () => {
       })
       return proxy
     }
+    // SA E: the first ungrouped store by name is in sight but needs no guard. SA F: the first one is out of the viewer's sight.
+    const ungrouped = [branch('e1', 'Alpha', null, 'sa-e'), branch('e2', 'Mid', null, 'sa-e'), branch('f1', 'Alpha', null, 'sa-f'), branch('f2', 'Mid', null, 'sa-f')]
     const sb = {
       from: (table: string) => chain(table),
       rpc: vi.fn(async (name: string) => name === 'load_store_groups'
-        ? { data: { branches: [branch('d1', 'Store One', 1), branch('d2', 'Store Two', 2)], names: [], relievers: [] }, error: null }
+        ? { data: { branches: [branch('d1', 'Store One', 1), branch('d2', 'Store Two', 2), ...ungrouped], names: [], relievers: [] }, error: null }
         : { data: [], error: null }),
     }
     const data = await buildSoundoffPageData(args(sb))
@@ -152,5 +154,8 @@ describe('buildSoundoffPageData — saSections targets', () => {
     expect(sa?.targets[1]).not.toHaveProperty('members')
     expect(sa?.targets[1]).not.toHaveProperty('relieverId')
     expect(sa?.targets[1].memberIds).toEqual(['d2'])
+    // FAILS IF the Ungrouped bar takes its reliever from a store that does not lead the SA's Ungrouped list on Manpower.
+    const firstId = (key: string) => data.saSections.find((s) => s.saKey === key)?.groups[0].firstId
+    expect([firstId('sa-e'), firstId('sa-f')]).toEqual(['e2', 'f1'])
   })
 })

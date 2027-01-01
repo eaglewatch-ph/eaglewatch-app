@@ -61,6 +61,8 @@ export default function SACriticalIncidentForm({ detachments, userId }: Props) {
   const formRef = useRef<HTMLFormElement>(null)
   const { restoredAt, discard, flush: flushDraft } = useNativeDraft(formRef, {
     storageKey: draftKey('sa-critical-incident', userId),
+    // Off once saved on this phone: a waiting autosave would change the draft after it was copied onto the queued report (#776).
+    enabled: !queued,
   })
   // time_spent_mins is a React-controlled input (required for the chips to
   // drive it), so useNativeDraft's DOM-only restore (spec §2 hard contract:
@@ -127,7 +129,7 @@ export default function SACriticalIncidentForm({ detachments, userId }: Props) {
     const clientSubmissionId = crypto.randomUUID()
     fd.set('client_submission_id', clientSubmissionId)
     // The lock below (disabled fieldset) makes FormData omit the controls, so write any pending debounced draft edit first.
-    flushDraft()
+    flushDraft(true)
     setBusy(true)
     // AI wording review (3b). Runs BEFORE telemetry so the timing measures only the save, not the writer's think
     // time. The form's own gates (native constraints, the photo-pending disable) already ran: this handler only

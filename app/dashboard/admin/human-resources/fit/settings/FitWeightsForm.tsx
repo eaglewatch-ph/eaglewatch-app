@@ -3,7 +3,11 @@ import { useState, useTransition } from 'react'
 import { MapPin, Bus, ShieldCheck, Fingerprint, Clock, GraduationCap, Briefcase, Check, Loader2, MapPinned, RotateCcw, type LucideIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Slider } from '@/components/ui/slider'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Panel } from '@/components/ui/panel'
+import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
+import { UNSAVED_EDITS_TOAST_TEXT, noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
+import { actionFailureText, failedText, maybeDoneText } from '@/lib/ui/failure-text'
+import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { FACTOR_LABELS } from '@/lib/fit/weights'
 import type { FitWeights, FitFactorKey } from '@/lib/fit/types'
 import { cn } from '@/lib/utils'
@@ -22,7 +26,8 @@ const FACTOR_BAR: Record<FitFactorKey, string> = {
 export function FitWeightsForm({ initial, canEdit }: { initial: FitWeights; canEdit: boolean }) {
   const [w, setW] = useState<FitWeights>(initial)
   const [status, setStatus] = useState<{ ok: boolean; msg: string } | null>(null)
-  const [geo, setGeo] = useState('')
+  const [geo, setGeo] = useState<{ ok: boolean; msg: string } | null>(null)
+  const safeRefresh = useSafeRefresh()
   const [pending, start] = useTransition()
   const [geoPending, startGeo] = useTransition()
 
@@ -30,17 +35,42 @@ export function FitWeightsForm({ initial, canEdit }: { initial: FitWeights; canE
   const pct = (k: FitFactorKey) => (sum > 0 ? Math.round((w[k] / sum) * 100) : 0)
   const dirty = ORDER.some((k) => w[k] !== initial[k])
 
+  const save = () => start(async () => {
+    setStatus(null)
+    try {
+      const r = await saveFitWeights(w)
+      noteServerReached()
+      setStatus('error' in r ? { ok: false, msg: r.error } : { ok: true, msg: 'Saved' })
+    } catch (e) {
+      addBreadcrumbLazy('action.rejected', 'human-resources:fit-weights:save')
+      setStatus({ ok: false, msg: actionFailureText(e, maybeDoneText('Save', 'saved')) })
+      if (!isSignedOutRejection(e)) await safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
+    }
+  })
+
+  const findAddresses = () => startGeo(async () => {
+    setGeo(null)
+    try {
+      const r = await geocodeAssignablePool()
+      noteServerReached()
+      if ('error' in r) setGeo({ ok: false, msg: r.error })
+      else if (r.processed === 0) setGeo({ ok: true, msg: 'No home addresses left to look up.' })
+      else setGeo({ ok: true, msg: `Found ${r.succeeded} of ${r.processed} home addresses.${r.remaining > 0 ? ` ${r.remaining} more not tried yet.` : ''}` })
+    } catch (e) {
+      addBreadcrumbLazy('action.rejected', 'human-resources:fit-weights:find-addresses')
+      setGeo({ ok: false, msg: actionFailureText(e, failedText('Address look-up')) })
+      if (!isSignedOutRejection(e)) await safeRefresh({ message: UNSAVED_EDITS_TOAST_TEXT })
+    }
+  })
+
   return (
     <div className="space-y-4">
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Factor weights</CardTitle>
-          <CardDescription>
-            Each slider sets how much a factor counts. Weights are normalized, so what matters is each factor&apos;s share of the total
-            (shown on the right). A factor with no data for a given guard is dropped and the rest re-share automatically.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-5">
+      <Panel title="Factor weights">
+        <div className="space-y-5">
+          <p className="text-sm text-muted-foreground">
+            Each slider sets how much a factor counts. What matters is each factor&apos;s share of the total (shown on the right).
+            A factor with no data for a guard is left out, and the others share its part.
+          </p>
           {/* stacked normalized-share preview */}
           <div>
             <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-muted" role="img" aria-label="Effective weight shares">
@@ -85,10 +115,7 @@ export function FitWeightsForm({ initial, canEdit }: { initial: FitWeights; canE
               <Button
                 className={TAP_MD}
                 disabled={pending || !dirty}
-                onClick={() => start(async () => {
-                  const r = await saveFitWeights(w)
-                  setStatus('error' in r ? { ok: false, msg: r.error } : { ok: true, msg: 'Saved' })
-                })}
+                onClick={save}
               >
                 {pending && <Loader2 className="size-4 animate-spin" aria-hidden />}
                 {pending ? 'Saving…' : 'Save weights'}
@@ -98,46 +125,42 @@ export function FitWeightsForm({ initial, canEdit }: { initial: FitWeights; canE
               </Button>
               {status && (
                 <span
-                  role="status"
-                  className={cn('flex items-center gap-1 text-sm', status.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-destructive')}
+                  role={status.ok ? 'status' : 'alert'}
+                  className={cn('flex min-w-0 items-center gap-1 break-words text-sm', status.ok ? 'text-success-fg' : 'text-danger-fg')}
                 >
-                  {status.ok && <Check className="size-4" aria-hidden />} {status.msg}
+                  {status.ok && <Check className="size-4" aria-hidden />}{status.msg}
                 </span>
               )}
             </div>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </Panel>
 
       {canEdit && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <MapPinned className="size-4 text-muted-foreground" aria-hidden /> Home-address geocoding
-            </CardTitle>
-            <CardDescription>
-              The distance factor uses each guard&apos;s geocoded home location. Run this to geocode the full candidate pool
-              (bench, hiring pipeline, on-duty, on-leave &amp; borrowed) that has an address but no coordinates yet — up to 150 per click.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
+        <Panel title={<span className="flex items-center gap-2"><MapPinned className="size-4 text-muted-foreground" aria-hidden /> Home addresses on the map</span>}>
+          <div className="space-y-3">
+            <p className="text-sm text-muted-foreground">
+              Distance is measured from each guard&apos;s home on the map. This looks up guards (on the bench, being hired, on duty,
+              on leave or borrowed) who have an address with a city but are not on the map yet, up to 150 at a time.
+            </p>
             <div className="flex flex-wrap items-center gap-3">
               <Button
                 className={TAP_MD}
                 variant="outline"
                 disabled={geoPending}
-                onClick={() => startGeo(async () => {
-                  const r = await geocodeAssignablePool()
-                  setGeo('error' in r ? r.error : `Geocoded ${r.succeeded} of ${r.processed}. ${r.remaining} remaining.`)
-                })}
+                onClick={findAddresses}
               >
                 {geoPending && <Loader2 className="size-4 animate-spin" aria-hidden />}
-                {geoPending ? 'Geocoding…' : 'Geocode candidate pool'}
+                {geoPending ? 'Looking up…' : 'Find home addresses'}
               </Button>
-              {geo && <span className="text-sm text-muted-foreground" role="status">{geo}</span>}
+              {geo && (
+                <span role={geo.ok ? 'status' : 'alert'} className={cn('min-w-0 break-words text-sm', geo.ok ? 'text-muted-foreground' : 'text-danger-fg')}>
+                  {geo.msg}
+                </span>
+              )}
             </div>
-          </CardContent>
-        </Card>
+          </div>
+        </Panel>
       )}
     </div>
   )

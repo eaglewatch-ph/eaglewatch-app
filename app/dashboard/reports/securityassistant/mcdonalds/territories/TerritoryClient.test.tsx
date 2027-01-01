@@ -409,7 +409,7 @@ const blobText = (blob: Blob) =>
 
 describe('Stores CSV', () => {
   // The roll-up lists every supervisor of a store: printed as is, the file names people the screen does not call its SA.
-  it('names the SA the screen shows; only a store outside territories takes the roll-up names', async () => {
+  it("names the SA the screen shows, never the roll-up's other supervisors", async () => {
     const d = data({ stores: [cs(A), cs({ kind: 'unassigned' })] })
     const [held, free] = d.stores.map((c) => c.store.detachmentId)
     const supervisor = { name: 'Vic Supervisor', employeeId: 'v' }
@@ -417,6 +417,7 @@ describe('Stores CSV', () => {
       roll(held, { saRefs: [{ name: 'Ana Admin-Visible', employeeId: 'a' }, supervisor] }),
       roll(free, { saRefs: [supervisor] }),
       roll('outside', { saRefs: [{ name: 'Oto Outside', employeeId: 'o' }] }),
+      roll('saved', { saRefs: [{ name: 'Sol Saved', employeeId: null }] }),
     ]
     downloads.download.mockReset()
     await act(async () => {
@@ -428,7 +429,8 @@ describe('Stores CSV', () => {
     expect(Object.fromEntries(cells.map((c) => [c[0], c[3]]))).toEqual({
       [`Store ${held}`]: 'Ana Admin-Visible',
       [`Store ${free}`]: '',
-      'Store outside': 'Oto Outside',
+      'Store outside': '',
+      'Store saved': 'Saved name: Sol Saved',
     })
   })
 

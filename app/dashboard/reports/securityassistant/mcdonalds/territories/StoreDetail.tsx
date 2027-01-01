@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import type { ReactNode } from 'react'
 import type { TerritoryClientConfig } from '@/lib/sa-territories/clients'
-import { storeSaNames, type TerritoryListStore } from '@/lib/sa-territories/store-list'
+import { storeSaNames, storeSaText, type TerritoryListStore } from '@/lib/sa-territories/store-list'
 import { PS_BASIS_LABEL } from '@/lib/sa-territories/stores-csv'
 import type { TerritoryRollup } from '@/lib/sa-territories/types'
 import { AUTH_LABELS } from '@/lib/store-shifts/auth-labels'
@@ -46,8 +46,8 @@ function SaNames({ store, ctx }: { store: TerritoryListStore; ctx: StoreListCtx 
   if (store.savedSaName) return <>Saved name: {store.savedSaName}</>
   const ids = store.assignee.kind === 'sa' ? [store.assignee.employeeId] : store.assignee.kind === 'needs_review' ? store.saEmployeeIds : []
   const names = storeSaNames(store, ctx.saNames)
-  // A store only the roll-up knows has no classified SA: show the names it carries.
-  if (store.assignee.kind === 'not_in_territories') return <>{store.roll?.saRefs.map((r) => r.name).join(', ') || '—'}</>
+  // A store only the roll-up knows has no classified SA: say what the exports say.
+  if (store.assignee.kind === 'not_in_territories') return <>{storeSaText(store, ctx.saNames) || '—'}</>
   if (names.length === 0) return <>—</>
   return (
     <>

@@ -128,10 +128,13 @@ describe('GET mcdonalds store-shifts pdf — ?view=territories', () => {
     const other = [{ name: 'Vic Supervisor', employeeId: 'v' }]
     loadShiftRollup.mockResolvedValue({
       refDate: TODAY, auth: { stores: [] }, dq: [], rows: [],
-      perStore: ['in', 'out', 'extra'].map((id) => ({ ...store(id), saRefs: other })),
+      perStore: [
+        ...['in', 'out', 'extra'].map((id) => ({ ...store(id), saRefs: other })),
+        { ...store('extra-sa'), saRefs: [...other, { name: 'Ana Rollup', employeeId: 'a' }] },
+      ],
     })
     await call('?view=territories')
-    expect(Object.fromEntries(selection().saText)).toEqual({ in: 'Ana', out: '', extra: 'Vic Supervisor' })
+    expect(Object.fromEntries(selection().saText)).toEqual({ in: 'Ana', out: '', extra: '', 'extra-sa': 'Ana' })
   })
 
   it('answers with an error, never a PDF missing a listed store the roll-up lacks', async () => {

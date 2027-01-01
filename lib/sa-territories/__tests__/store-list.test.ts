@@ -46,7 +46,7 @@ describe('joinStores', () => {
       loaded([
         roll('saved', { saRefs: [{ name: 'Carla Saved', employeeId: null }] }),
         // same NAME as a territory store, different id: must not be joined to it
-        roll('stray', { name: 'Same Name' }),
+        roll('stray', { name: 'Same Name', saRefs: [{ name: 'Dina Saved', employeeId: null }] }),
       ]),
     )
     expect(list.map((s) => [s.id, s.assignee.kind])).toEqual([
@@ -54,6 +54,7 @@ describe('joinStores', () => {
     ])
     expect(list[0].saEmployeeIds).toEqual(['a', 'b'])
     expect(list[1].savedSaName).toBe('Carla Saved')
+    expect(list[3].savedSaName).toBe('Dina Saved')
     expect(list[2].roll).toBeNull()
     expect(joinStores([cs('bare', SA_A)], null)[0].roll).toBeNull()
   })

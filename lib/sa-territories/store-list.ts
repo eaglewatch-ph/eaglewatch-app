@@ -37,7 +37,7 @@ export interface TerritoryListStore {
   hasLocation: boolean
   /** Proposed mode: who covers it today, for a store the overlay moves. */
   movedFrom?: StoreAssignee
-  /** An Unassigned store's saved SA name, which no employee record backs. Shown, never linked. */
+  /** An Unassigned or roll-up-only store's saved SA name, which no employee record backs. Shown, never linked. */
   savedSaName: string | null
 }
 
@@ -59,6 +59,8 @@ export function joinStores(
 ): TerritoryListStore[] {
   const rolls = new Map((rollup?.ok ? rollup.stores : []).map((r) => [r.id, r]))
   const homes = new Map((opts.sas ?? []).map((s) => [s.employeeId, s.home]))
+  const savedName = (roll: StoreRollup | null) =>
+    roll?.saRefs.filter((r) => r.employeeId === null).map((r) => r.name).join('; ') || null
 
   const out: TerritoryListStore[] = classified.map(({ store, assignee }) => {
     const roll = rolls.get(store.detachmentId) ?? null
@@ -66,7 +68,6 @@ export function joinStores(
     const home = assignee.kind === 'sa' ? (homes.get(assignee.employeeId) ?? null) : null
     // The classifier's flag wins over the assignee, as in the stats and the map legend.
     const listed: ListAssignee = store.needsReview ? { kind: 'needs_review' } : assignee
-    const saved = listed.kind === 'unassigned' ? (roll?.saRefs.filter((r) => r.employeeId === null).map((r) => r.name) ?? []) : []
     const movedFrom = opts.moves?.get(store.detachmentId)
     return {
       id: store.detachmentId,
@@ -83,7 +84,7 @@ export function joinStores(
       location,
       hasLocation: location !== null,
       ...(movedFrom ? { movedFrom } : {}),
-      savedSaName: saved.length > 0 ? saved.join('; ') : null,
+      savedSaName: listed.kind === 'unassigned' ? savedName(roll) : null,
     }
   })
 
@@ -106,7 +107,7 @@ export function joinStores(
       roll: r,
       location: null,
       hasLocation: false,
-      savedSaName: null,
+      savedSaName: savedName(r),
     })
   }
   return out
@@ -134,11 +135,13 @@ export function storeSaNames(s: TerritoryListStore, saNames: ReadonlyMap<string,
 
 /**
  * The SA column of the Territories exports: what the screen names for the store. The roll-up lists every supervisor, so
- * its names are used only for a store only the roll-up knows (and as the screen's "Saved name").
+ * a store only the roll-up knows names just those in the page's SA list (and any store can show a "Saved name").
  */
 export function storeSaText(s: TerritoryListStore, saNames: ReadonlyMap<string, string>): string {
   if (s.savedSaName) return `Saved name: ${s.savedSaName}`
-  if (s.assignee.kind === 'not_in_territories') return s.roll?.saRefs.map((r) => r.name).join(', ') ?? ''
+  if (s.assignee.kind === 'not_in_territories') {
+    return (s.roll?.saRefs ?? []).flatMap((r) => (r.employeeId === null ? [] : (saNames.get(r.employeeId) ?? []))).join(', ')
+  }
   return storeSaNames(s, saNames).join(', ')
 }
 

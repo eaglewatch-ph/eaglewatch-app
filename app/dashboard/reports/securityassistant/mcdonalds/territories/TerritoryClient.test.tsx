@@ -358,16 +358,16 @@ describe('?sa= from a Dashboard link', () => {
     expect(screen.getAllByTestId('pin')).toHaveLength(7)
   })
 
-  it('opening another row takes sa out of the address and keeps that row open; Back and Forward are followed', () => {
+  it('opening another row takes sa out of the address and keeps that row open; Back and Forward are followed', async () => {
     setUrl('sa=Ben+Hidden-Home')
     render(<TerritoryClient data={data()} today="2027-01-02" />)
     fireEvent.click(openButton('Ana Admin-Visible'))
     expect(url.query).toBe('')
     expect(openRows()).toEqual([openButton('Ana Admin-Visible')])
 
-    act(() => setUrl('sa=Ben+Hidden-Home'))
+    await act(async () => setUrl('sa=Ben+Hidden-Home'))
     expect(openRows()).toEqual([openButton('Ben Hidden-Home')])
-    act(() => setUrl('sa=Zed'))
+    await act(async () => setUrl('sa=Zed'))
     expect(openRows()).toEqual([])
     expect(notice()).not.toBeNull()
   })

@@ -228,8 +228,8 @@ function DialogBody({
         if (isNextRedirect(e)) return
         addBreadcrumbLazy('action.rejected', 'admin-users:link-employee')
         // The link may have landed with only the response lost: fixed sentence, one probed repaint inside the transition.
-        const maybe = maybeDoneText('Link', 'linked')
-        const text = actionFailureText(e, outcome.replaceLogin ? `${maybe} The employee profile shows whether the old login is off.` : maybe)
+        const oldLoginNote = outcome.replaceLogin ? ' The employee profile shows whether the old login is off.' : ''
+        const text = actionFailureText(e, maybeDoneText('Link', 'linked') + oldLoginNote)
         if (queue) {
           // Stay on this person. Nothing can be confirmed again until a fresh preview answers ("already linked" if it did land).
           if (isSignedOutRejection(e)) { setPreview({ status: 'error', text }); return }

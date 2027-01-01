@@ -59,16 +59,32 @@ export function spanMonthsLabel(start: string, end: string): string {
   return m ? `${y} yr ${m} mo` : `${y} yr`
 }
 
-/** One-line note on the non-current employments (the Years of Service card). */
+/** One-line note on the non-current employments (the Years of Service card).
+ *  Each code is named once; a total is shown only when every prior is dated. */
 export function priorEmploymentNote(employments: EmploymentRow[]): string {
   const priors = employments.filter(e => !e.isCurrent)
-  const codes = priors.map(e => e.guardCode ?? '—').join(', ')
-  const dated = priors.every(e => e.startDate && e.endDate)
-  if (!dated) return `+ earlier employment under ${codes} — dates not yet on file`
-  // Interval-merge before summing (same as buildEmploymentHistory's
-  // totalDays) — priors can overlap and must not be double-counted.
-  const days = sumMergedDays(priors.map(e => ({ start: e.startDate!, end: e.endDate! })))
-  return `+ ${formatDaysYrMo(days)} under ${codes}`
+  const codes = [...new Set(priors.map(e => e.guardCode ?? '—'))]
+  const isDated = (e: EmploymentRow) => Boolean(e.startDate && e.endDate)
+
+  if (priors.every(isDated)) {
+    // Interval-merge before summing (same as buildEmploymentHistory's
+    // totalDays) — priors can overlap and must not be double-counted.
+    const days = sumMergedDays(priors.map(e => ({ start: e.startDate!, end: e.endDate! })))
+    return `+ ${formatDaysYrMo(days)} under ${codes.join(', ')}`
+  }
+  if (!priors.some(isDated)) {
+    return `+ earlier employment under ${codes.join(', ')} — dates not yet on file`
+  }
+  // Mixed: each code's known periods, and no total (a partial one would
+  // understate service).
+  const groups = codes.map(code => {
+    const rows = priors.filter(e => (e.guardCode ?? '—') === code)
+    const periods = rows.filter(isDated).map(e => `${fmtDate(e.startDate)} – ${fmtDate(e.endDate)}`)
+    if (periods.length === 0) return `${code} (dates not yet on file)`
+    if (periods.length < rows.length) periods.push('other dates not yet on file')
+    return `${code} (${periods.join('; ')})`
+  })
+  return `+ earlier employment under ${groups.join(', ')}`
 }
 
 export function buildEmploymentHistory(

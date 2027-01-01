@@ -207,7 +207,8 @@ test.describe('Territory map — SA', () => {
   test('another SA\'s pin popup shows the SA but no km', async ({ page }) => {
     await openMap(page)
     // An SA lands on their own row, opened, with the map framed on their stores: close it so every store is in view again.
-    const own = page.locator(`[data-testid="stats-row"][data-sa-key="${PALETTE_SA}"] button[aria-expanded]`)
+    // .first() = the SA's own button; the opened row also holds one such button per store.
+    const own = page.locator(`[data-testid="stats-row"][data-sa-key="${PALETTE_SA}"] button[aria-expanded]`).first()
     await expect(own).toHaveAttribute('aria-expanded', 'true', { timeout: 30_000 })
     await own.click()
     await expect(own).toHaveAttribute('aria-expanded', 'false')

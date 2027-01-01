@@ -99,6 +99,16 @@ describe('revertRun — error text', () => {
     expect(statusCalls).toBe(0)
   })
 
+  // No code = no answer from the database: the clearing may have committed, so a retry could re-null a field filled since.
+  it('a first un-enrich that loses its answer gives the unfinished result', async () => {
+    updateError = { code: '', message: 'TypeError: fetch failed' }
+    expect(await revertRun(admin, 'r1', 'u1')).toEqual({
+      error: UNFINISHED_MSG,
+      partial: { deleted: 1, cleared: 0, unfinished: true },
+    })
+    expect(statusCalls).toBe(0)
+  })
+
   it('a P0001 business message still passes through', async () => {
     deleteError = { code: 'P0001', message: 'Entry is locked by payroll.' }
     expect(await revertRun(admin, 'r1', 'u1')).toEqual({ error: 'Entry is locked by payroll.' })

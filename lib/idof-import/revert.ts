@@ -1,8 +1,9 @@
 import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { userFacingDbError } from '@/lib/supabase/user-facing-error'
+import { isDefiniteRefusal } from '@/lib/supabase/idempotency'
 
-// partial: rows were already removed/un-enriched but the revert could not finish or be marked, so it must not be run again.
+// partial: rows were, or may have been, removed/un-enriched but the revert could not finish or be marked, so it must not be run again.
 // unfinished: the cleanup itself stopped, so imported rows may remain; without it only the status write failed.
 export type RevertOutcome =
   | { ok: true; deleted: number; cleared: number }
@@ -41,8 +42,9 @@ export async function revertRun(
   // "Hours changed on a date" splits a line and adds the copy to this run, and that can commit after the read above: handle what is
   // listed, read again, and repeat until a read lists nothing new. A delete waits for the split's row lock, so once a line is gone
   // any split of it has committed and the next read shows its copy.
-  // Once a row has been cleared, or after the first pass, a failure is `partial`, never "try again". Before that only deletes
-  // have landed, and a retry is safe: deleting an id that is gone does nothing.
+  // Once a row has been, or may have been, cleared (a clearing with no definite refusal can have committed), or after the first
+  // pass, a failure is `partial`, never "try again". Before that only deletes have landed, and a retry is safe: deleting an id
+  // that is gone does nothing.
   const deleted = new Set<string>()
   const cleared = new Set<string>()
   const counts = () => ({ deleted: deleted.size, cleared: cleared.size })
@@ -66,10 +68,10 @@ export async function revertRun(
     for (const [entryId, fields] of enriched) {
       const patch: Record<string, null> = { import_source: null, import_row_ref: null, import_run_id: null }
       for (const f of fields) patch[f] = null
-      const { error } = await (admin as any).from('idof_entries').update(patch).eq('id', entryId)
+      const { error, status } = await (admin as any).from('idof_entries').update(patch).eq('id', entryId)
       if (error) {
         console.error('[idof-import] revert: un-enrich failed', { runId, error })
-        if (pass > 1 || cleared.size > 0) return unfinished()
+        if (pass > 1 || cleared.size > 0 || !isDefiniteRefusal(error, status)) return unfinished()
         return { error: userFacingDbError(error, 'Could not undo the import on a row — the run was left revertible, try again.') }
       }
       cleared.add(entryId)

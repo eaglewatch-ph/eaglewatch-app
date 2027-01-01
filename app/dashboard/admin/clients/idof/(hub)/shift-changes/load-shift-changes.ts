@@ -2,6 +2,7 @@ import { phtDayBoundsUtc } from '@/lib/datetime/pht'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 import { employeeNamesByLogin } from '@/lib/employees/login-employee-names'
+import { profileName } from '@/lib/profiles/profile-names'
 import {
   FORMER_REVIEWER_NAME,
   SHIFT_FEED_SCAN_CAP,
@@ -51,7 +52,7 @@ type DetachmentRow = {
   clients: { id: string; name: string | null } | null
 }
 type ReviewRow = { audit_id: string; reviewed_by: string | null; reviewed_at: string }
-type ProfileRow = { id: string; full_name: string | null; email: string | null; roles: string[] | null }
+type ProfileRow = { id: string; full_name: string | null; first_name: string | null; last_name: string | null; roles: string[] | null }
 
 export async function loadShiftChangeFeed(supabase: SupabaseLike, filters: ShiftFeedFilters): Promise<ShiftChangeFeed> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -110,7 +111,7 @@ export async function loadShiftChangeFeed(supabase: SupabaseLike, filters: Shift
   const [profiles, employeeNameByUid] = await Promise.all([
     selectAllInChunks<ProfileRow>(loginIds, (chunk) =>
       // profile-roles-ok: the shift-change authors' rows (many users) classify who changed a row; not a gate on the caller (kept on purpose, #2230)
-      db.from('profiles').select('id, full_name, email, roles').in('id', chunk),
+      db.from('profiles').select('id, full_name, first_name, last_name, roles').in('id', chunk),
     ),
     employeeNamesByLogin(db, loginIds),
   ])
@@ -118,7 +119,7 @@ export async function loadShiftChangeFeed(supabase: SupabaseLike, filters: Shift
 
   const nameOf = (uid: string) => {
     const p = profileById.get(uid)
-    return resolveChangerName({ employeeName: employeeNameByUid.get(uid), profileName: p?.full_name, email: p?.email })
+    return resolveChangerName({ employeeName: employeeNameByUid.get(uid), profileName: profileName(p) })
   }
   const changers = new Map<string, ChangerInfo>()
   for (const uid of changerIds) {

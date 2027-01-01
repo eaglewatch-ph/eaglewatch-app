@@ -19,13 +19,12 @@ name: Definer grant drift
 # to apply, or when someone changes a grant directly in the Supabase SQL editor —
 # neither of which has a diff to hang a check on.
 #
-# CREDENTIALS. Needs two repository secrets:
-#   NEXT_PUBLIC_SUPABASE_URL      the project URL
-#   SUPABASE_SERVICE_ROLE_KEY     the audit RPC (20260907102000) is
-#                                 service_role-only, so an anon key cannot run it
-# Until they are added the script SKIPS with a notice and exits 0, so this
-# workflow is not permanently red before it can do its job. Adding the secrets is
-# what switches it on — nothing else needs changing.
+# CREDENTIALS. One repository secret for every job in this file:
+#   SUPABASE_DB_URL   a direct Postgres connection string for production. The weekly checks use a login that can only read
+#                     the catalog (role catalog_checker, migration 20270415100200): every arm only runs SELECTs, and the role
+#                     may execute exactly the three functions those SELECTs call.
+# While it is missing each job's first step FAILS it (M14, 2026-10): a skipped check looked green and hid the drift it
+# exists to catch. The failure trips that job's tripwire. The scripts keep --skip-without-url for local runs.
 #
 # NOT REGISTERED in scripts/lib/expected-checks.mjs, and correctly so: that file
 # lists the checks a PR is OBLIGED to report, derived from its changed files.
@@ -67,6 +66,16 @@ jobs:
       contents: read
       issues: write
     steps:
+      # M14: a missing production secret FAILS the job (it used to skip green, which hid four drift checks
+      # when the secret was deleted or rotated). The failure trips this job's tripwire and opens the drift issue.
+      - name: Require the production connection secret
+        env:
+          DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::SUPABASE_DB_URL is not set, so this production drift check cannot run. Add or restore the repository secret."
+            exit 1
+          fi
       # Default: this repository, exactly as before. APP_REPO (a repository variable, unset today) points the audit at
       # another repository's code instead (the public app repo): fetched anonymously (the clone step holds no token and no
       # secret), no new secret anywhere. Issues and reports stay in THIS repository.
@@ -90,17 +99,16 @@ jobs:
       - run: npm ci
       - name: Compare production grants against the migrations
         env:
-          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
         # github.event.inputs is always present (empty on a schedule run),
         # whereas the `inputs` context is only populated for workflow_dispatch —
         # and a weekly job that fails on an expression edge case would open a
         # tripwire issue every Monday for no reason.
         run: |
           if [ "${{ github.event.inputs.strict }}" = "true" ]; then
-            node scripts/audit-definer-drift.mjs --strict
+            npm run audit:definer-drift -- --strict
           else
-            node scripts/audit-definer-drift.mjs
+            npm run audit:definer-drift
           fi
 
       # Green half of the tripwire below — see .github/actions/clear-broken-main.
@@ -134,13 +142,8 @@ jobs:
   # there and each keeps its own tripwire thread — the same reasoning that gave
   # definer-drift its own label instead of joining broken-main.
   #
-  # CREDENTIALS. Needs one more repository secret than the job above:
-  #   SUPABASE_DB_URL   a direct Postgres connection string for production.
-  #                     Read-only is sufficient and preferable — this arm only
-  #                     ever runs SELECTs inside a rolled-back transaction.
-  # While it is missing the first step FAILS the job (M14, 2026-10): a skipped
-  # check looked green and hid the drift it exists to catch. The failure trips
-  # the tripwire below. The script itself keeps --skip-without-url for local runs.
+  # CREDENTIALS. Same SUPABASE_DB_URL secret as the job above (see the header): this arm only ever runs
+  # SELECTs inside a rolled-back transaction.
   relation-drift:
     name: Relation grant drift
     # Ops host only (OPS_HOST, see .github/workflows/README.md): a copy of this repository without the variable skips every job.
@@ -235,12 +238,14 @@ jobs:
     uses: ./.github/workflows/broken-main-issue.yml
     with:
       label: definer-drift
-      summary: 'Production function grants have drifted from the migrations'
+      summary: 'Production function grants have drifted from the migrations, or the audit could not run'
       detail: |
         `npm run audit:definer-drift` found at least one SECURITY DEFINER function whose
-        privileges on production do not match what this repository's migrations claim.
+        privileges on production do not match what this repository's migrations claim, or it
+        could not complete the comparison (secret missing, connection or permission failure).
 
-        Open the run log for the per-function list. It separates three cases:
+        Open the run log. When it shows no per-function list, the audit itself did not run and
+        the connection is what to fix, not the grants. The list separates three cases:
 
         * **DRIFT** — the repo revokes it, production still exposes it. A merged
           permission migration is not an applied one; re-apply and verify with

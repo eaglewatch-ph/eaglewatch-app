@@ -26,6 +26,8 @@ export const DEPENDENT_LABELS: Record<string, string> = {
   // The last post of a supervisor who left: real history, so it blocks a hard delete like the rest.
   supervisor_exit_snapshots: 'departed supervisor records',
   supervisor_position_history: 'supervisor position history',
+  promotion_order_sites: 'promotion orders',
+  promotion_order_waivers: 'promotion order notes',
   inspection_submissions: 'inspections',
   sa_inspections_sp: 'SA inspections',
   biometric_scans: 'biometric scans',

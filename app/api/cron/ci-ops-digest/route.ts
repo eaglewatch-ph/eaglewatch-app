@@ -77,6 +77,7 @@ export const GET = withCronHealth(ciOpsDigest, async (sb) => {
   //     leaving the in-app copy, matching admin-notify / supervisor-notify.
   const ownerIds = [...new Set(owners.map((o) => o.ownerId))]
   const [eligibleRes, prefsRes] = await Promise.all([
+    // pii-read: service-role — cron route: withCronHealth checks the cron secret and passes the service-role client
     sb.from('profiles').select('id, email').eq('status', 'active').in('id', ownerIds),
     sb.from('user_notification_preferences').select('user_id, prefs, channel_email').in('user_id', ownerIds),
   ])

@@ -528,13 +528,13 @@ export default async function GuardMovementPage({
       // Profile fallback for auth users without a linked employee row.
       const missing = submitterAuthIds.filter((id) => !names.has(id))
       if (missing.length) {
-        const profs = await selectInChunks<{ id: string; first_name: string | null; last_name: string | null; email: string | null }>(
+        const profs = await selectInChunks<{ id: string; first_name: string | null; last_name: string | null; full_name: string | null }>(
           missing,
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          (chunk) => (supabase as any).from('profiles').select('id, first_name, last_name, email').in('id', chunk),
+          (chunk) => (supabase as any).from('profiles').select('id, first_name, last_name, full_name').in('id', chunk),
         )
         for (const p of profs) {
-          const name = [p.first_name, p.last_name].filter(Boolean).join(' ').trim() || p.email || '(unnamed)'
+          const name = [p.first_name, p.last_name].filter(Boolean).join(' ').trim() || p.full_name || '(unnamed)'
           names.set(p.id, name)
         }
       }

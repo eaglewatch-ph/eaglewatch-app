@@ -5,6 +5,7 @@ import { userFacingDbError } from '@/lib/supabase/user-facing-error'
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { requireAdmin } from '@/lib/auth'
 import { EMPLOYEE_SETTLED_HISTORY_MESSAGE, parseSoundoffGuardError } from '@/lib/sa-payroll/soundoff-guard-errors'
 import { requireSectionEdit } from '@/lib/admin-rbac/require'
@@ -24,6 +25,7 @@ const LIST_PATH = '/dashboard/admin/human-resources/employees'
 const LINKS_CHANGED_MESSAGE =
   "This employee's sign-in accounts or email addresses were changed by someone else after you opened the form. Reload the page and try again."
 const FORM_OUT_OF_DATE_MESSAGE = 'This form is out of date. Reload the page and try again.'
+const LINKED_LOGIN_UNREAD_MESSAGE = "Couldn't read the linked login. Nothing was saved. Try again."
 // The link list a save left behind when its prune rewrote it: the form adopts it with the new links_version.
 type SavedLinks = { userId: string | null; linkedUserIds: string[] }
 const PRUNE_FAILED_MESSAGE = 'Your other changes were saved, but a sign-in account whose email was removed could not be unlinked. Reload the page and try again.'
@@ -80,7 +82,7 @@ export async function createEmployee(
   if (!fields.position) {
     return { error: 'Position is required — it decides which portal, picker and headcount the record appears in.', field: 'position' }
   }
-  await mergeLinkedProfileEmail(supabase, fields)
+  if (!(await mergeLinkedProfileEmail(fields))) return { error: LINKED_LOGIN_UNREAD_MESSAGE }
 
   // Block duplicate-row bug we hit with two SAs: a second roster
   // import created an SA-typed row for the same person who already had a
@@ -344,7 +346,7 @@ export async function updateEmployee(
   }
 
   const fields = parseEmployee(formData)
-  await mergeLinkedProfileEmail(supabase, fields)
+  if (!(await mergeLinkedProfileEmail(fields))) return { error: LINKED_LOGIN_UNREAD_MESSAGE }
 
   // Snapshot the employee's current link-set (primary + aliases) up front:
   // used to (a) skip the name-similarity gate when an admin merely re-orders
@@ -730,6 +732,9 @@ export async function updateEmployee(
   redirect(`/dashboard/admin/human-resources/employees/${id}`)
 }
 
+// A link is removed only on proof: its profile row was read and the row's email is not on the list. A read that errored, got no reply
+// or threw leaves every link in place and is reported as not done, so the caller's link audit still runs. Callers have passed
+// requireAdmin() + requireSectionEdit('human-resources'); the login emails are read by the server.
 async function pruneStaleLinks(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   supabase: any,
@@ -742,64 +747,73 @@ async function pruneStaleLinks(
   // this save owes.
   committedLinkIds: Set<string> | null,
 ): Promise<{ userId: string | null; linkedUserIds: string[]; linksVersion: number } | { failed: true } | null> {
-  const { data: empRow, error: readError } = await supabase
-    .from('employees')
-    .select('user_id, linked_user_ids, links_version')
-    .eq('id', employeeId)
-    .single()
-  if (readError) return { failed: true }
-  const emp = empRow as { user_id: string | null; linked_user_ids: string[] | null; links_version?: number } | null
-  if (!emp) return null
+  try {
+    const { data: empRow, error: readError, status: readStatus } = await supabase
+      .from('employees')
+      .select('user_id, linked_user_ids, links_version')
+      .eq('id', employeeId)
+      .single()
+    if (readError || readStatus === 0) return { failed: true }
+    const emp = empRow as { user_id: string | null; linked_user_ids: string[] | null; links_version?: number } | null
+    if (!emp) return null
 
-  const allLinkIds = Array.from(new Set([
-    ...(emp.user_id ? [emp.user_id] : []),
-    ...(emp.linked_user_ids ?? []),
-  ]))
-  if (allLinkIds.length === 0) return null
+    const allLinkIds = Array.from(new Set([
+      ...(emp.user_id ? [emp.user_id] : []),
+      ...(emp.linked_user_ids ?? []),
+    ]))
+    if (allLinkIds.length === 0) return null
 
-  const { data: linkedProfiles, error: profilesError } = await supabase
-    .from('profiles')
-    .select('id, email')
-    .in('id', allLinkIds)
-  // Without the profile emails every link would look stale and be removed.
-  if (profilesError) return { failed: true }
-  const profileEmail = new Map<string, string>()
-  for (const p of ((linkedProfiles ?? []) as Array<{ id: string; email: string | null }>)) {
-    profileEmail.set(p.id, (p.email ?? '').trim().toLowerCase())
-  }
-
-  const emailSet = new Set(emailsLower)
-  const keepLink = (uid: string) => {
-    const e = profileEmail.get(uid)
-    return !!e && emailSet.has(e)
-  }
-
-  const newUserId = emp.user_id && keepLink(emp.user_id) ? emp.user_id : null
-  const newLinkedIds = (emp.linked_user_ids ?? []).filter(keepLink)
-
-  const updates: Record<string, unknown> = {}
-  if (newUserId !== emp.user_id) updates.user_id = newUserId
-  const prevLinked = emp.linked_user_ids ?? []
-  if (newLinkedIds.length !== prevLinked.length || newLinkedIds.some((id, i) => id !== prevLinked[i])) {
-    updates.linked_user_ids = newLinkedIds
-  }
-  if (Object.keys(updates).length > 0) {
-    // The version moved since the main save: the record was edited meanwhile (links or emails), so an unlink this save owes is left undone.
-    // Owed = a stale account the main update itself left linked; an account added after it is someone else's and stays, with no error.
-    if (savedVersion !== undefined && emp.links_version !== savedVersion) {
-      const owed = allLinkIds.some((uid) => !keepLink(uid) && (committedLinkIds === null || committedLinkIds.has(uid)))
-      return owed ? { failed: true } : null
+    const { data: linkedProfiles, error: profilesError, status: profilesStatus } = await createAdminClient()
+      .from('profiles')
+      .select('id, email')
+      .in('id', allLinkIds)
+    // Without the profile emails nothing is proven stale.
+    if (profilesError || profilesStatus === 0) return { failed: true }
+    const profileEmail = new Map<string, string>()
+    for (const p of ((linkedProfiles ?? []) as Array<{ id: string; email: string | null }>)) {
+      profileEmail.set(p.id, (p.email ?? '').trim().toLowerCase())
     }
-    // Carries the version it read: a change between the read and this write is refused (employee_links_changed) and the unlink stays undone.
-    if (typeof emp.links_version === 'number') updates.links_version = emp.links_version
-    const { data: written, error: pruneError } = await supabase.from('employees').update(updates).eq('id', employeeId).select('links_version')
-    const version = (written as Array<{ links_version?: unknown }> | null)?.[0]?.links_version
-    // employee_links_changed (a concurrent links or emails change) and any other failure both left the removal undone: reported as not done.
-    if (pruneError) return { failed: true }
-    if (typeof version !== 'number') return { failed: true }
-    return { userId: newUserId, linkedUserIds: newLinkedIds, linksVersion: version }
+
+    for (const userId of allLinkIds) {
+      if (!profileEmail.has(userId)) console.warn('[employees] linked account has no profile row, link kept', { employeeId, userId })
+    }
+
+    const emailSet = new Set(emailsLower)
+    const keepLink = (uid: string) => {
+      const e = profileEmail.get(uid)
+      return e === undefined || (!!e && emailSet.has(e))
+    }
+
+    const newUserId = emp.user_id && keepLink(emp.user_id) ? emp.user_id : null
+    const newLinkedIds = (emp.linked_user_ids ?? []).filter(keepLink)
+
+    const updates: Record<string, unknown> = {}
+    if (newUserId !== emp.user_id) updates.user_id = newUserId
+    const prevLinked = emp.linked_user_ids ?? []
+    if (newLinkedIds.length !== prevLinked.length || newLinkedIds.some((id, i) => id !== prevLinked[i])) {
+      updates.linked_user_ids = newLinkedIds
+    }
+    if (Object.keys(updates).length > 0) {
+      // The version moved since the main save: the record was edited meanwhile (links or emails), so an unlink this save owes is left undone.
+      // Owed = a stale account the main update itself left linked; an account added after it is someone else's and stays, with no error.
+      if (savedVersion !== undefined && emp.links_version !== savedVersion) {
+        const owed = allLinkIds.some((uid) => !keepLink(uid) && (committedLinkIds === null || committedLinkIds.has(uid)))
+        return owed ? { failed: true } : null
+      }
+      // Carries the version it read: a change between the read and this write is refused (employee_links_changed) and the unlink stays undone.
+      if (typeof emp.links_version === 'number') updates.links_version = emp.links_version
+      const { data: written, error: pruneError } = await supabase.from('employees').update(updates).eq('id', employeeId).select('links_version')
+      const version = (written as Array<{ links_version?: unknown }> | null)?.[0]?.links_version
+      // employee_links_changed (a concurrent links or emails change) and any other failure both left the removal undone: reported as not done.
+      if (pruneError) return { failed: true }
+      if (typeof version !== 'number') return { failed: true }
+      return { userId: newUserId, linkedUserIds: newLinkedIds, linksVersion: version }
+    }
+    return null
+  } catch (error) {
+    console.error('[employees] linked account prune threw', { employeeId, error })
+    return { failed: true }
   }
-  return null
 }
 
 // When the admin picks a profile in the "Linked Account" dropdown but the
@@ -807,31 +821,41 @@ async function pruneStaleLinks(
 // the linked profile's email into fields.emails. Without this, the picker
 // path writes employees.user_id correctly but leaves the email list out of
 // sync with the linked auth account.
-async function mergeLinkedProfileEmail(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  supabase: any,
-  fields: ReturnType<typeof parseEmployee>,
-): Promise<void> {
-  if (!fields.user_id) return
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('email')
-    .eq('id', fields.user_id)
-    .maybeSingle()
-  const linked = ((profile as { email: string | null } | null)?.email ?? '').trim().toLowerCase()
-  if (!linked) return
+// Returns false when the login could not be read: the caller refuses the save before writing anything, because a save without that
+// email lets pruneStaleLinks unlink the login. Read by the server, after the caller's requireAdmin() + requireSectionEdit().
+async function mergeLinkedProfileEmail(fields: ReturnType<typeof parseEmployee>): Promise<boolean> {
+  if (!fields.user_id) return true
+  let profile: { email: string | null } | null
+  try {
+    const { data, error, status } = await createAdminClient()
+      .from('profiles')
+      .select('email')
+      .eq('id', fields.user_id)
+      .maybeSingle()
+    if (error || status === 0) {
+      console.error('[employees] linked login read failed', { error })
+      return false
+    }
+    profile = data as { email: string | null } | null
+  } catch (error) {
+    console.error('[employees] linked login read threw', { error })
+    return false
+  }
+  const linked = (profile?.email ?? '').trim().toLowerCase()
+  if (!linked) return true
   const known = new Set(
     [fields.email, ...fields.emails]
       .filter((e): e is string => !!e)
       .map((e) => e.toLowerCase()),
   )
-  if (known.has(linked)) return
+  if (known.has(linked)) return true
   if (!fields.email) {
     // No primary set yet — promote the linked email to primary.
     fields.email = linked
   } else {
     fields.emails = [...fields.emails, linked]
   }
+  return true
 }
 
 const ACCOUNT_ALREADY_LINKED_MESSAGE = 'This login is already linked to another employee. Unlink it there first.'

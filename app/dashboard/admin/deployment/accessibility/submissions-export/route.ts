@@ -6,6 +6,7 @@
 // run the segment's layout, so this re-applies the deployment-section view
 // gate itself (mirrors arrival-soundoffs/export/route.ts).
 
+import { redirect } from 'next/navigation'
 import { requireAdminSection } from '@/lib/admin-rbac/require'
 import { toCsv, csvResponse, type CsvColumn } from '@/lib/csv'
 import { todayPHT, formatTimestampDatePHT } from '@/lib/datetime/pht'
@@ -28,21 +29,18 @@ const SUBMISSION_COLS: CsvColumn<SubmissionRow>[] = [
   { header: 'Supervisor check', accessor: (r) => r.check?.label ?? '—' },
 ]
 
-// authz-ok: requireAdminSection('deployment') gates the route. The plain export reads through the session client (RLS applies). With `?check=` (and for the
-//   "Supervisor check" column) loadSubmissionsForExport reads with the service-role client, because the check tables are service-only: that read is
-//   refused here unless the caller is an ACTIVE ADMIN (requireAdminSection lets a non-admin through when no classification restricts them), and the loader
-//   asks for the same admin + Deployment-view gate again in front of the read itself.
+// authz-ok: requireAdminSection('deployment') plus the isAdmin line below (requireAdminSection lets a non-admin through when no classification
+//   restricts them). The loader reads submitter addresses, and the service-only check tables for `?check=` and the "Supervisor check" column,
+//   with the service-role client; the other reads use the session client.
 export async function GET(request: Request) {
   const access = await requireAdminSection('deployment')
+  if (!access.isAdmin) redirect('/dashboard')
   const sp = new URL(request.url).searchParams
   const q = (sp.get('q') ?? '').trim()
   const from = sp.get('from') || null
   const to = sp.get('to') || null
-  // Absent or unknown = no filter. A real value reads the service-only check table, so only an active admin may ask for it.
+  // Absent or unknown = no filter.
   const check = normalizeCheckFilter(sp.get('check'))
-  if (check && !(access.isAdmin && access.isActive)) {
-    return new Response('Only an admin can export by supervisor check.', { status: 403, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } })
-  }
   const rawType = sp.get('type')
   const type: 'changed' | 'no_changes' | 'all' =
     rawType === 'changed' || rawType === 'no_changes' ? rawType : 'all'

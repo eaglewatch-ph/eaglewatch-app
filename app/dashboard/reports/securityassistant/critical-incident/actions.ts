@@ -10,6 +10,7 @@ import { createClient } from '@/lib/supabase/server'
 import { isDuplicateClientSubmission } from '@/lib/supabase/idempotency'
 import { createAdminClient, hasAdminClient } from '@/lib/supabase/admin'
 import { requireSaOrAdmin, requireUser, getAdminContext } from '@/lib/auth'
+import { readOwnProfileEmail } from '@/lib/own-profile-email'
 import { requireSettingsEditAction, requireSectionEdit, requireSectionView } from '@/lib/admin-rbac/require'
 import { isAdminRole, activeRolesOf } from '@/lib/roles'
 import { sendIncidentEmail } from '@/lib/email'
@@ -911,7 +912,10 @@ export async function sendCiSettingsTestEmail(): Promise<{
     if (!process.env.RESEND_API_KEY)
       return { error: 'Email provider not configured (RESEND_API_KEY missing).' }
 
-    const { email: adminEmail } = await getAdminContext()
+    const { userId } = await getAdminContext()
+    const own = await readOwnProfileEmail(userId)
+    if ('failed' in own) return { error: "Couldn't read your email address. Nothing was sent. Try again." }
+    const adminEmail = own.email
     if (!adminEmail) return { error: 'Your account has no email address on file.' }
 
     const supabase = await createClient()

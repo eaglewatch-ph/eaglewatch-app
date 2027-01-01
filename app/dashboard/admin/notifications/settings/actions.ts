@@ -8,6 +8,7 @@ import { logAuditEvent, AUDIT_ACTIONS } from '@/lib/audit-log'
 import { validateRegistryPatch, type RegistryPatch } from '@/lib/notifications/registry-validate'
 import type { NotificationSource, NotificationMetaRow } from '@/lib/notifications/registry-types'
 import { getAdminContext } from '@/lib/auth'
+import { readOwnProfileEmail } from '@/lib/own-profile-email'
 import { sendEmail } from '@/lib/notifications/email'
 import { buildTestEmail } from '@/lib/notifications/test-email'
 import { invalidateRegistryMemo } from '@/lib/notifications/registry'
@@ -150,7 +151,10 @@ export async function sendTestNotificationEmail(
     const infra = emailInfraError()
     if (infra) return { error: infra }
 
-    const { userId, email } = await getAdminContext()
+    const { userId } = await getAdminContext()
+    const own = await readOwnProfileEmail(userId)
+    if ('failed' in own) return { error: "Couldn't read your email address. Nothing was sent. Try again." }
+    const email = own.email
     if (!email) return { error: 'Your account has no email address on file.' }
 
     const admin = createAdminClient()
@@ -176,7 +180,10 @@ export async function sendAllTestEmails(): Promise<{ ok?: true; sentCount?: numb
     const infra = emailInfraError()
     if (infra) return { error: infra }
 
-    const { userId, email } = await getAdminContext()
+    const { userId } = await getAdminContext()
+    const own = await readOwnProfileEmail(userId)
+    if ('failed' in own) return { error: "Couldn't read your email address. Nothing was sent. Try again." }
+    const email = own.email
     if (!email) return { error: 'Your account has no email address on file.' }
 
     const admin = createAdminClient()

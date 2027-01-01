@@ -8,6 +8,15 @@ import { mergeManHourRows } from '../man-hour-rows'
 import { windowCoverage, describeCoverage, formatCoverageNote } from '../window-coverage'
 import { filterStores, DEFAULT_STORE_FILTERS, type StoreListFilters } from '../store-filters'
 
+/** The stores a caller already picked with its own predicate (the Territories list), replacing the Dashboard filters. */
+export interface StoreSelection {
+  ids: ReadonlySet<string>
+  /** Store id -> the SA column, as the caller's screen names it (the McDonald's PDF; Planet Sports has no SA column). */
+  saText: ReadonlyMap<string, string>
+  /** What was filtered, in words; null = nothing. */
+  filterDesc: string | null
+}
+
 export interface StoresPdfData {
   /** TODAY — scheduled windows, roster and the KPI strip. */
   refDate: string
@@ -68,6 +77,7 @@ export function buildStoresPdfData(
   roll: ShiftRollup,
   config: ClientShiftConfig,
   filters: StoreListFilters = DEFAULT_STORE_FILTERS,
+  selection?: StoreSelection,
 ): StoresPdfData {
   // Scheduled figures (windows, roster) are TODAY's; the Authorized columns, relievers and the IDOF side of the
   // reconciliation read the as-of view (`roll.auth`, which IS today's when no date was asked for).
@@ -118,7 +128,7 @@ export function buildStoresPdfData(
   // are deliberately NOT filtered — see StoresPdfData.filterNote.
   const cov = windowCoverage(perStore, dq, config)
   const coverageDesc = describeCoverage(cov, { isToday: auth.isToday })
-  const filteredStores = filterStores(perStore, dq, filters, cov.problem)
+  const filteredStores = selection ? perStore.filter((s) => selection.ids.has(s.id)) : filterStores(perStore, dq, filters, cov.problem)
   const filteredIds = new Set(filteredStores.map((s) => s.id))
   const filteredDq = dq.filter((d) => filteredIds.has(d.detId))
 
@@ -133,7 +143,7 @@ export function buildStoresPdfData(
       name: s.name,
       city: s.city ?? '—',
       region: s.region,
-      sa: s.saRefs.length > 0 ? s.saRefs.map((r) => r.name).join(', ') : '—',
+      sa: (selection ? selection.saText.get(s.id) : s.saRefs.map((r) => r.name).join(', ')) || '—',
       day: s.dayHours != null ? `${s.dayHours}h ${s.dayWindow ?? ''}`.trim() : '—',
       night: s.nightHours != null ? `${s.nightHours}h ${s.nightWindow ?? ''}`.trim() : '—',
       relievers: fmt1(s.netRelieverTotal),
@@ -142,7 +152,7 @@ export function buildStoresPdfData(
     }
   })
 
-  const filterDesc = describeFilters(filters)
+  const filterDesc = selection ? selection.filterDesc : describeFilters(filters)
   const filterNote = filterDesc
     ? `Store list filtered — ${filterDesc} · ${filteredStores.length} of ${totalStoreCount} stores. ${summaryCoverageNote(auth, totalStoreCount)}`
     : null

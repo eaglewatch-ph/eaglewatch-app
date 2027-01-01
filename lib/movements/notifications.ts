@@ -327,13 +327,25 @@ async function emailFilerRecipients(
 
   const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? 'https://ewiapp.eaglewatch.ph'
   const inboxUrl = appUrl + '/dashboard/notifications'
+  // Addresses are read by the server; the recipients come from the dispatch or the movement's filer. A read that errored, got no reply
+  // or rejected is logged here and sends nothing: callers swallow errors, and an unread address is not a missing one (no_address).
+  let profileRows: { id: string; email: string | null }[]
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { data, error, status } = await (createAdminClient() as any).from('profiles').select('id, email').in('id', recipientIds)
+    if (error || status === 0) {
+      console.error('[movements/notifications] recipient address read failed', { movementId, error })
+      return
+    }
+    profileRows = data ?? []
+  } catch (error) {
+    console.error('[movements/notifications] recipient address read failed', { movementId, error })
+    return
+  }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const [{ data: profileRows }, { data: guardRow }] = await Promise.all([
-    (supabase as any).from('profiles').select('id, email').in('id', recipientIds),
-    (supabase as any).from('employees').select('full_name').eq('id', mv.guard_id).maybeSingle(),
-  ])
+  const { data: guardRow } = await (supabase as any).from('employees').select('full_name').eq('id', mv.guard_id).maybeSingle()
   const emailById = new Map<string, string | null>()
-  for (const p of ((profileRows ?? []) as { id: string; email: string | null }[])) {
+  for (const p of profileRows) {
     emailById.set(p.id, p.email)
   }
 

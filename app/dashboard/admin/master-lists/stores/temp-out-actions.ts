@@ -6,11 +6,14 @@ import { requireSaOrAdmin } from '@/lib/auth'
 import { requireAdminSectionEdit } from '@/lib/admin-rbac/require'
 import { isPermanentOutStatus } from '@/lib/employee-statuses'
 import { loadOneEmployeePii } from '@/lib/employees/pii-lookup'
+import { TERRITORIES_PATHS } from '@/lib/sa-territories/clients'
 
 const REVALIDATE_PATHS = [
   '/dashboard/admin/master-lists/stores',
   '/dashboard/reports/securityassistant/mcdonalds/manpower',
   '/dashboard/reports/securityassistant/planet-sports/manpower',
+  // Territories lists each store's guards too: without these, Back from Manpower shows the old ones.
+  ...TERRITORIES_PATHS,
 ]
 function revalidateAll() {
   for (const p of REVALIDATE_PATHS) revalidatePath(p)

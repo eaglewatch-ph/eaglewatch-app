@@ -150,7 +150,12 @@ export function parseJobSpecs(
     const barong = bool(cell(r, c.barong))
     const uniform: Uniform | null = typeA && barong ? 'Type A, Barong' : typeA ? 'Type A' : barong ? 'Barong' : null
     const dayOff = cell(r, c.dayOff)
+    const none = ([
+      ['min_years_experience', c.experience], ['height_req', c.heightSg], ['additional_req', c.additional],
+      ['final_interview_by', c.finalBy], ['ojt_days', c.ojtDays],
+    ] as const).filter(([, at]) => isNone(cell(r, at))).map(([field]) => field)
     const specs: Specs = {
+      ...(none.length ? { none } : {}),
       experienceYears: num(cell(r, c.experience)),
       heightSg: blank(cell(r, c.heightSg)) ? null : cell(r, c.heightSg),
       heightLg: lg === '' || isNone(lg) ? null : lg,

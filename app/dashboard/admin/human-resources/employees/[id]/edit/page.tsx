@@ -76,8 +76,9 @@ export default async function EditEmployeePage({
   await requireAdmin()
   const { id } = await params
   const supabase = await createClient()
-  // Service-role client, used for the employee PII read below ONLY. Every other
-  // query on this page stays on the session client so RLS still applies to it.
+  // Service-role client, for the columns the server reads: the employee PII read and
+  // the linked-account read below. Every other query on this page stays on the
+  // session client so RLS still applies to it.
   //
   // Deliberately NOT guarded by hasAdminClient() the way the linked-account
   // read below is: that read degrades to "skip it" because a missing activity
@@ -136,7 +137,7 @@ export default async function EditEmployeePage({
     const [{ data: detachment }, linkedProfilesRes, activityRes, priorRows] = await Promise.all([
       detachmentRead,
       ownIdList.length > 0
-        ? supabase.from('profiles').select('id, email, full_name, last_seen_at').in('id', ownIdList)
+        ? admin.from('profiles').select('id, email, full_name, last_seen_at').in('id', ownIdList)
         : Promise.resolve({ data: [] }),
       // v_user_last_activity is service-role-only (audit_log's RLS policy
       // subqueries auth.users, which authenticated cannot read) — without the

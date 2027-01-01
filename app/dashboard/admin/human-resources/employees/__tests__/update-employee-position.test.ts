@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // compare-and-set on the snapshot, and a cross-class change is refused (the profile's "Change role" owns that).
 
 type Call = { table: string; op: string; payload?: unknown; filters: Array<[string, ...unknown[]]> }
+type Reply = { data: unknown; error: unknown; status: number }
 
 const m = vi.hoisted(() => ({
   calls: [] as Call[],
@@ -17,6 +18,13 @@ const m = vi.hoisted(() => ({
   /** When set, the link audit's final re-read ('user_id, linked_user_ids') returns this instead of snapshot. */
   finalSnapshot: null as Record<string, unknown> | null,
   supervisorTitles: [] as Array<{ position: string }>,
+  /** The login accounts the address reads answer from (an account missing here has no profile row). */
+  logins: [] as Array<{ id: string; email: string | null }>,
+  /** Replaces the answer of an address read: the save's read of the picked account (`one`), the prune's read of the linked ones (`many`). */
+  loginFault: {} as { one?: Reply | 'throw'; many?: Reply | 'throw' },
+  /** Replaces the answer of the prune's read of the employee's links. */
+  linksFault: null as Reply | null,
+  rpcCalls: [] as string[],
   revalidatePath: vi.fn(),
   redirect: vi.fn(),
 }))
@@ -41,7 +49,7 @@ function builder(table: string) {
   m.calls.push(call)
   const b: Record<string, unknown> = {}
   const chain = (name: string) => (...args: unknown[]) => { call.filters.push([name, ...args]); return b }
-  for (const f of ['eq', 'neq', 'in', 'is', 'or', 'not', 'order', 'limit']) b[f] = chain(f)
+  for (const f of ['eq', 'neq', 'in', 'is', 'or', 'not', 'ilike', 'order', 'limit']) b[f] = chain(f)
   b.select = (...args: unknown[]) => { call.filters.push(['select', ...args]); return b }
   b.update = (payload: unknown) => { call.op = 'update'; call.payload = payload; return b }
   b.insert = (payload: unknown) => { call.op = 'insert'; call.payload = payload; return b }
@@ -50,23 +58,42 @@ function builder(table: string) {
     const finalRead = call.filters.some((x) => x[0] === 'select' && x[1] === 'user_id, linked_user_ids')
     return finalRead && m.finalSnapshot ? m.finalSnapshot : m.snapshot
   }
-  b.maybeSingle = async () => ({ data: row(), error: null })
-  b.single = async () => ({ data: row(), error: null })
-  b.then = (resolve: (v: unknown) => unknown) => {
+  const selected = () => String(call.filters.find((x) => x[0] === 'select')?.[1] ?? '')
+  const addressRead = () => table === 'profiles' && /\bemail\b/.test(selected())
+  const addresses = async (kind: 'one' | 'many') => {
+    const fault = m.loginFault[kind]
+    if (fault === 'throw') throw new TypeError('fetch failed')
+    if (fault) return fault
+    const ids = [call.filters.find((x) => x[0] === 'eq' || x[0] === 'in')?.[2]].flat()
+    const found = m.logins.filter((l) => ids.includes(l.id))
+    return { data: kind === 'one' ? (found[0] ?? null) : found, error: null, status: 200 }
+  }
+  b.maybeSingle = async () => (addressRead() ? addresses('one') : { data: row(), error: null })
+  b.single = async () =>
+    table === 'employees' && selected() === 'user_id, linked_user_ids, links_version' && m.linksFault ? m.linksFault : { data: row(), error: null }
+  b.then = (resolve: (v: unknown) => unknown, reject?: (e: unknown) => unknown) => {
+    if (addressRead()) return addresses('many').then(resolve, reject)
     if (call.op === 'update' && table === 'employees') return resolve(m.updateQueue.length > 0 ? m.updateQueue.shift() : m.updateResult)
     if (table === 'detachment_supervisors') return resolve({ data: m.supervisorTitles, error: null })
-    if (table === 'profiles') return resolve({ data: [{ id: 'user-1', full_name: 'Juan Dela Cruz', email: null }], error: null })
+    if (table === 'profiles') return resolve({ data: [{ id: 'user-1', full_name: 'Juan Dela Cruz' }], error: null })
     return resolve({ data: [], error: null })
   }
   return b
 }
 
 vi.mock('@/lib/supabase/server', () => ({
-  createClient: async () => ({ from: (t: string) => builder(t), rpc: async () => ({ data: m.rpcReply, error: null }) }),
+  createClient: async () => ({
+    from: (t: string) => builder(t),
+    rpc: async (fn: string) => {
+      m.rpcCalls.push(fn)
+      return { data: m.rpcReply, error: null }
+    },
+  }),
 }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ from: (t: string) => builder(t) }) }))
 
 import { logAuditEvent } from '@/lib/audit-log'
-import { updateEmployee } from '../actions'
+import { createEmployee, updateEmployee } from '../actions'
 
 const OFFICE_FIELD = 'A position change can\'t move someone between office and field staff — it would change what kind of record they are. Pick a position in the same group.'
 const RELOAD = 'This record changed while you were editing — reload and try again.'
@@ -97,6 +124,10 @@ beforeEach(() => {
   m.rpcReply = { status: 'committed' }
   m.finalSnapshot = null
   m.supervisorTitles = []
+  m.logins = [{ id: 'user-1', email: null }, { id: 'user-2', email: null }]
+  m.loginFault = {}
+  m.linksFault = null
+  m.rpcCalls = []
 })
 
 describe('updateEmployee — position and employee_type', () => {
@@ -370,5 +401,66 @@ describe('updateEmployee — link-list version stamp (#2505)', () => {
     expect(res?.error).toContain('could not be unlinked')
     expect(m.redirect).not.toHaveBeenCalled()
     expect(m.calls.filter((c) => c.table === 'employees' && c.op === 'update')).toHaveLength(1)
+  })
+})
+
+const READ_ERROR: Reply = { data: null, error: { code: '57014' }, status: 500 }
+const NO_REPLY: Reply = { data: null, error: null, status: 0 }
+const written = () => m.calls.filter((c) => c.op === 'update' || c.op === 'insert')
+
+// Catches: a save that could not read the picked login's address stores the employee without it, and the prune then unlinks that login.
+describe('the picked login cannot be read', () => {
+  const UNREAD = "Couldn't read the linked login. Nothing was saved. Try again."
+  const faults: Array<[string, Reply | 'throw']> = [['an error', READ_ERROR], ['no reply', NO_REPLY], ['a rejection', 'throw']]
+  const picked = () => form({ position: 'Security Guard', user_id: 'user-1', links_version: '3' })
+
+  it.each(faults)('%s refuses the update with nothing written', async (_name, fault) => {
+    m.loginFault = { one: fault }
+    expect(await updateEmployee('emp-1', {}, picked())).toEqual({ error: UNREAD })
+    expect(written()).toEqual([])
+    expect(m.rpcCalls).toEqual([])
+  })
+
+  it.each(faults)('%s refuses the create with nothing written', async (_name, fault) => {
+    m.loginFault = { one: fault }
+    expect(await createEmployee({}, picked())).toEqual({ error: UNREAD })
+    expect(written()).toEqual([])
+    expect(m.rpcCalls).toEqual([])
+  })
+})
+
+// Catches: a login unlinked because a read after the save gave no answer, not because its address was removed.
+describe('the prune cannot read', () => {
+  it.each([
+    ['an error on the addresses', () => { m.loginFault = { many: READ_ERROR } }],
+    ['no reply for the addresses', () => { m.loginFault = { many: NO_REPLY } }],
+    ['a rejected address read', () => { m.loginFault = { many: 'throw' } }],
+    ['no reply for the employee links', () => { m.linksFault = NO_REPLY }],
+  ] as Array<[string, () => void]>)('%s: nothing is unlinked, the saved link change is audited once and the partial save is reported', async (_name, arrange) => {
+    arrange()
+    m.snapshot = { ...m.snapshot, user_id: 'user-1', linked_user_ids: ['user-2'], links_version: 8 }
+    m.updateQueue = [{ data: [{ id: 'emp-1', links_version: 8, user_id: 'user-1', linked_user_ids: [] }], error: null }]
+    const res = await updateEmployee('emp-1', {}, linksForm({ links_version: '8', 'emails[]': 'kept+synthetic@example.invalid' }))
+    expect(res?.error).toContain('could not be unlinked')
+    expect(m.redirect).not.toHaveBeenCalled()
+    expect(m.calls.filter((c) => c.table === 'employees' && c.op === 'update')).toHaveLength(1)
+    expect(logAuditEvent).toHaveBeenCalledTimes(1)
+    expect(logAuditEvent).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ removed: ['user-2'] }) }))
+  })
+
+  // Catches: an account the read did not return (no profile row) being unlinked as if its address had been removed.
+  it('removes only a link whose address was read and is not on the list; an account with no row keeps its link', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    m.logins = [{ id: 'user-2', email: 'gone+synthetic@example.invalid' }]
+    m.snapshot = { ...m.snapshot, user_id: 'user-1', linked_user_ids: ['user-2'], links_version: 8 }
+    m.updateQueue = [
+      { data: [{ id: 'emp-1', links_version: 8 }], error: null },
+      { data: [{ links_version: 9 }], error: null },
+    ]
+    await updateEmployee('emp-1', {}, form({ links_version: '8', 'emails[]': 'kept+synthetic@example.invalid' }))
+    const prune = m.calls.filter((c) => c.table === 'employees' && c.op === 'update')[1]
+    expect(prune.payload).toEqual({ linked_user_ids: [], links_version: 8 })
+    expect(warn).toHaveBeenCalledWith(expect.any(String), { employeeId: 'emp-1', userId: 'user-1' })
+    warn.mockRestore()
   })
 })

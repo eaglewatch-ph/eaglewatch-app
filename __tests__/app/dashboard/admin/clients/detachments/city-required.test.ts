@@ -53,6 +53,7 @@ vi.mock('@/lib/supabase/admin', () => ({
 }))
 
 import { createDetachment, updateDetachment } from '@/app/dashboard/admin/clients/detachments/actions'
+import { readRequirementValues } from '@/lib/client-requirements/parse'
 
 // A COMPLETE, valid submission: every field DetachmentForm posts (names as in the form), with
 // realistic values. Only `city` varies per test, so a refusal can only be about the city and
@@ -94,6 +95,7 @@ function fields(): Record<string, string> {
     ddo_email_day: '',
     photo_url: '', // hidden input the form always posts; empty = no photo selected
     dtr_filing_start_date: '', // optional date input, posted blank when unset
+    requirements_opened: JSON.stringify(readRequirementValues(() => null)), // the edit form's hidden baseline
   }
 }
 // A first manhours line and one supervisor, which createDetachment requires for an active store.

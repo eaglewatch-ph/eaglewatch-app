@@ -10,7 +10,7 @@
 -- Users: 1 HR admin · 2 second HR admin · 3 admin barred from reading Human Resources.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(80);
+select plan(82);
 
 -- the clock: a fixed midday instant, moved by the `applicants.now` setting
 create or replace function public._applicant_clock() returns timestamptz language sql volatile security definer set search_path = ''
@@ -366,6 +366,18 @@ create temp table done_first as select pg_temp.next(1) as j;
 select is((select pg_temp.code(j) || ':' || coalesce(j ->> 'skipped_second_interview', '') from done_first), 'no_one_waiting:1',
   'a second interview asked from done must not overwrite the interviewer with a table they never sat at');
 select is(pg_temp.next(2) ->> 'number', '1', 'the table they never sat at may take them');
+
+select pg_temp.at('2027-04-16 12:00:00+08');
+select pg_temp.add('Xan', 'Repeat');
+select pg_temp.next(1);
+select pg_temp.move('Xan', 'with_interviewer');
+select pg_temp.move('Xan', 'waiting', true);
+select pg_temp.next(2);
+select pg_temp.move('Xan', 'waiting', true);
+create temp table repeat_second as select pg_temp.next(2) as j;
+select is((select pg_temp.code(j) || ':' || coalesce(j ->> 'skipped_second_interview', '') from repeat_second), 'no_one_waiting:1',
+  'a second interview asked again from called must not hand the person back to the table that just saw them');
+select is(pg_temp.next(1) ->> 'number', '1', 'after a repeat request the earlier table may take them');
 
 -- ---- DIRECT CALLS -------------------------------------------------------------------------------------------------------------
 select is(

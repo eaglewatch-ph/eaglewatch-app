@@ -14,7 +14,16 @@ export type ReturnedLogin = {
 }
 
 /** People who are back while a linked login is still off (supervisors, returns from deceased, unconfirmed logins): the button is on their profile. */
-export default function ReturnedLoginsSection({ anchorId, rows, canOpenEmployees }: { anchorId: string; rows: ReturnedLogin[]; canOpenEmployees: boolean }) {
+export default function ReturnedLoginsSection({ anchorId, rows, canOpenEmployees, unavailable }: { anchorId: string; rows: ReturnedLogin[]; canOpenEmployees: boolean; unavailable: boolean }) {
+  // The replaced-logins read failed, so an empty list would read as "nobody".
+  if (unavailable) {
+    return (
+      <section id={anchorId} className="scroll-mt-28 md:scroll-mt-20">
+        <h2 className="text-sm font-semibold text-foreground">Back, but login still off</h2>
+        <p className="text-xs text-muted-foreground">Could not check which logins are still off. Reload the page.</p>
+      </section>
+    )
+  }
   if (rows.length === 0) return null
   return (
     <section id={anchorId} className="scroll-mt-28 md:scroll-mt-20">

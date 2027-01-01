@@ -9,9 +9,9 @@
 //
 // That is the same shape as scripts/lib/checks-read.mjs, one layer up: there a
 // failed `gh` read became "no checks reported", here a successful CALL that
-// returns nothing becomes "production is clean". supabase-js only sets `error`
-// when the request itself failed; a request that succeeds and returns zero rows
-// is, to the client, indistinguishable from a database with nothing to report.
+// returns nothing becomes "production is clean". A query only errors when it
+// failed; one that succeeds and returns zero rows is, to the caller,
+// indistinguishable from a database with nothing to report.
 //
 // THE FLOOR IS SELF-IDENTIFYING, NOT A MAGIC NUMBER. The RPC selects every
 // `prosecdef` function with `prokind = 'f'` in `public` — and the RPC is itself
@@ -39,12 +39,12 @@ export const AUDIT_FUNCTION_NAME = 'security_definer_grant_audit'
  */
 
 /**
- * Classify one `supabase.rpc('security_definer_grant_audit')` result. Pure — the
+ * Classify one read of `security_definer_grant_audit()`. Pure — the
  * caller does the I/O and owns the exit code.
  *
  * @param {object} args
- * @param {{message?: string}|null} [args.error]  supabase-js error, if any
- * @param {unknown} [args.data]                   supabase-js data, if any
+ * @param {{message?: string}|null} [args.error]  what the read threw, if it did
+ * @param {unknown} [args.data]                   the rows it returned, if any
  * @returns {DefinerRead}
  */
 export function classifyDefinerRead({ error = null, data = null } = {}) {

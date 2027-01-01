@@ -211,7 +211,8 @@ export const NAV_SECTIONS: NavSection[] = [
           // Companies hub (lib/nav/hubs.ts): Companies | Client Groups | Logo Manager are tabs of this one
           // entry. exactMatch keeps /companies/import from lighting it, as before; the tabs' own paths
           // light it through matchPrefixes. Client Groups / Logo Manager stay Cmd-K jumps below.
-          { label: 'Companies', href: '/dashboard/admin/clients/companies', gated: true, hub: 'companies', exactMatch: true, matchPrefixes: ['/dashboard/admin/clients/companies/groups', '/dashboard/admin/clients/companies/logos'] },
+          { label: 'Companies', href: '/dashboard/admin/clients/companies', gated: true, hub: 'companies', exactMatch: true, matchPrefixes: ['/dashboard/admin/clients/companies/requirements', '/dashboard/admin/clients/companies/groups', '/dashboard/admin/clients/companies/logos'] },
+          { label: 'Client requirements', href: '/dashboard/admin/clients/companies/requirements', gated: true, paletteOnly: true, palette: { keywords: ['guard requirements', 'uniform', 'ojt'] } },
           { label: 'Client Groups', href: '/dashboard/admin/clients/companies/groups', gated: true, paletteOnly: true, palette: { keywords: ['client group', 'ayala', 'company group'] } },
           { label: 'Logo Manager', href: '/dashboard/admin/clients/companies/logos', gated: true, paletteOnly: true, palette: { keywords: ['client logos'] } },
           { label: 'Batches', href: '/dashboard/admin/clients/batches', gated: true },
@@ -239,7 +240,7 @@ export const NAV_SECTIONS: NavSection[] = [
           { id: 'allowance-review', label: 'Allowance Review', href: '/dashboard/admin/human-resources/supervisors?view=allowance', paletteOnly: true },
           // AWOL 90-Day List lives under /experience but has its own row in the Discipline group (owner 2026-11-11), so it must not light this one too.
           { label: 'Experience', href: '/dashboard/admin/human-resources/experience', gated: true, excludePrefixes: ['/dashboard/admin/human-resources/experience/awol-90d'] },
-          { label: 'WIFI QR', href: '/dashboard/admin/human-resources/wifi-qr', icon: 'wifi', gated: true, palette: { keywords: ['wi-fi'] } },
+          { label: 'Wi-Fi QR code', href: '/dashboard/admin/human-resources/wifi-qr', icon: 'wifi', gated: true, palette: { keywords: ['wifi qr code'] } },
           // Admins who also see Deployment use the Old Scans tab of 201 Files Audit instead: the sidebar row is for HR-only viewers (Cmd-K keeps this one entry, whose page redirects the others to the tab).
           { label: 'Old Scans', href: '/dashboard/admin/human-resources/scan-retention', gated: true, hiddenWhenViewable: '/dashboard/admin/deployment/expiring-files', palette: { label: 'Old Scans', keywords: ['201 scans', 'retention', 'old files', 'old scans'] } },
         ],

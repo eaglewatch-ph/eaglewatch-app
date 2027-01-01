@@ -43,7 +43,8 @@ export const AUDIT_ACTIONS = {
     profile:  { reset: 'user.profile.reset', set_manager_classifications: 'user.profile.set_manager_classifications' },
     account:  { delete: 'user.account.delete' },
     // Written inside the database (20270316100000): a rehired guard's login turned on by itself, left off on an error, or turned on by an admin.
-    login:    { restored: 'user.login.restored', restore_skipped: 'user.login.restore_skipped', turned_on: 'user.login.turned_on' },
+    // replaced (20270411100000): an old login turned off because a new one was linked in its place.
+    login:    { restored: 'user.login.restored', restore_skipped: 'user.login.restore_skipped', turned_on: 'user.login.turned_on', replaced: 'user.login.replaced' },
   },
   admin: {
     impersonation: { start: 'admin.impersonation.start', end: 'admin.impersonation.end' },
@@ -407,6 +408,8 @@ export const AUDIT_ACTIONS = {
     data_remediation: 'client.data_remediation',
     head_sas_set:     'client.head_sas.set',
     ids_import:       'client.ids.import',
+    /** Field names, followed detachment ids and counts, never values. */
+    requirements_update: 'client.requirements.update',
   },
   client_group: {
     create: 'client_group.create',
@@ -674,10 +677,10 @@ async function resolveActorFromSession(): Promise<AuditActor> {
     const { data: profile } = await supabase
       .from('profiles')
       // profile-roles-ok: the audit snapshot records the actor's stored role as a label; it decides nothing (kept on purpose, #2230)
-      .select('roles, email')
+      .select('roles')
       .eq('id', user.id)
-      .maybeSingle<{ roles: string[]; email: string | null }>()
-    const email = profile?.email ?? user.email ?? null
+      .maybeSingle<{ roles: string[] }>()
+    const email = user.email ?? null
     return {
       id: user.id,
       email: email ? email.toLowerCase() : null,

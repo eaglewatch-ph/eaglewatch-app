@@ -34,10 +34,11 @@ export default async function McdoStoresPage() {
   // updateMcdoStore re-checks the same predicate — never trust this flag alone.
   const canEdit = isAdmin || isSupervisor
 
+  // Store contacts are read by the server, after the section gate and the role check above.
   // All stores, paged (the table passes PostgREST's 1,000-row cap; `id` is the unique tiebreak fetchAllRows
   // appends after this order). A failed read throws to the reports error boundary: never an empty directory.
   const baseRows = await fetchAllRows<Omit<McdoStore, 'detachment_name' | 'sa_name'>>(
-    () => (supabase as any)
+    () => (createAdminClient() as any)
       .from('mcdo_stores')
       .select('id, store_code, store_name, region, pc, agency, om_name, om_phone, om_email, oc_name, oc_phone, oc_email, rgm_name, rgm_contact, rgm_email, source_quarter, manually_edited, edited_at, closed_at, detachment_id')
       .order('region', { ascending: true, nullsFirst: false })

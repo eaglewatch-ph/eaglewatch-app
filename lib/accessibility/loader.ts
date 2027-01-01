@@ -95,8 +95,9 @@ export const getActiveNonAdminProfiles = cache(async (): Promise<{
   // Paged (past PostgREST's 1,000-row cap) and throwing on a failed read: the chase classifier treats an id missing from this set as an
   // inactive login, so a short or empty result would file linked guards under No account.
   const [activeProfiles, links] = await Promise.all([
+    // Read by the server: every caller has passed its page or route gate.
     fetchAllRows<ActiveProfile>(() =>
-      supabase
+      createAdminClient()
         .from('profiles')
         .select('id, email, full_name, roles, last_accessibility_at, last_seen_at')
         .eq('status', 'active'),
@@ -403,7 +404,7 @@ async function readSubmissionNames(
       selectInChunksStrict(employeeIds, (chunk) =>
         supabase.from('employees').select('id, full_name, guard_code, user_id, linked_user_ids').in('id', chunk)),
       selectInChunksStrict(userIds, (chunk) =>
-        supabase.from('profiles').select('id, email').in('id', chunk)),
+        createAdminClient().from('profiles').select('id, email').in('id', chunk)),
     ])
     return {
       emps: emps as NonNullable<Awaited<ReturnType<typeof readSubmissionNames>>>['emps'],

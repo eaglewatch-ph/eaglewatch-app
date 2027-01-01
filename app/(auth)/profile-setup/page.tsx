@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation'
-import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { getAuthUser } from '@/lib/auth'
 import { suggestNameParts } from '@/lib/auth-link'
 import ProfileSetupForm from './ProfileSetupForm'
@@ -14,15 +14,15 @@ export default async function ProfileSetupPage({
   searchParams: Promise<{ edit?: string | string[] }>
 }) {
   const { edit } = await searchParams
-  const supabase = await createClient()
   const user = await getAuthUser()
   if (!user) redirect('/login')
 
-  const { data: profile } = await supabase
+  // The person's own sign-up answers, read by the server: only ever by the session's own id.
+  const { data: profile } = await createAdminClient()
     .from('profiles')
-    .select('*')
+    .select('status, profile_form_submitted_at, full_name, first_name, middle_name, last_name, suffix, guard_code_input, contact_number, office_staff_claim')
     .eq('id', user.id)
-    .single<Profile>()
+    .single<Pick<Profile, 'status' | 'profile_form_submitted_at' | 'full_name' | 'first_name' | 'middle_name' | 'last_name' | 'suffix' | 'guard_code_input' | 'contact_number' | 'office_staff_claim'>>()
 
   // Already linked to an employee → straight to dashboard.
   if (profile?.status === 'active') redirect('/dashboard')
@@ -53,7 +53,6 @@ export default async function ProfileSetupPage({
         last_name:        suggested?.last ?? profile?.last_name ?? '',
         suffix:           profile?.suffix ?? '',
         contact_number:   profile?.contact_number ?? '',
-        // Read off select('*'): absent (false) until the column exists.
         office_staff:     profile?.office_staff_claim === true,
       }}
     />

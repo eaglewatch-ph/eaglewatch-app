@@ -2,8 +2,9 @@
 import { describe, it, expect, vi } from 'vitest'
 
 const calls: Array<[string, ...unknown[]]> = []
-vi.mock('@/lib/supabase/server', () => ({
-  createClient: async () => {
+vi.mock('@/lib/supabase/server', () => ({ createClient: async () => fakeClient() }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => fakeClient() }))
+function fakeClient() {
     const q: Record<string, unknown> = {}
     q.from = (t: string) => { calls.push(['from', t]); return q }
     q.select = (...a: unknown[]) => { calls.push(['select', ...a]); return q }
@@ -15,8 +16,7 @@ vi.mock('@/lib/supabase/server', () => ({
     ], error: null })
     q.eq = (...a: unknown[]) => { calls.push(['eq', ...a]); return Promise.resolve({ count: 3, error: null }) }
     return q
-  },
-}))
+}
 
 import { countSuperAdmins, listAdminUsers } from '../queries'
 

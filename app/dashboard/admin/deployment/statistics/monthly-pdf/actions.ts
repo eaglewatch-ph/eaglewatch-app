@@ -13,10 +13,10 @@ import { getRequestNow, getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { buildMonthlyPdf, resolveReportDept } from '@/lib/deployment-stats/monthly-pdf-build'
 import { resolveReportMonth } from '@/lib/deployment-stats/monthly-report'
 import { sendEmail } from '@/lib/notifications/email'
+import { readOwnProfileEmail } from '@/lib/own-profile-email'
 import { escapeHtml } from '@/lib/notifications/email-body-lines'
 import { claimEmailThrottle, releaseEmailThrottle, throttleClaimKey } from '@/lib/notifications/email-throttle'
 import { gate, rateLimitError } from '@/lib/rate-limit/wrap'
-import { createClient } from '@/lib/supabase/server'
 
 const EMAIL_KIND = 'deployment_stats.monthly_pdf'
 const RESOURCE_TYPE = 'deployment_stats_monthly_pdf'
@@ -52,13 +52,9 @@ export async function emailMonthlyPdfToMe(input: { month: string; dept: string |
   const dept = resolveReportDept(typeof input.dept === 'string' ? input.dept : null)
   if ('error' in dept) return { error: TEXT.dept }
 
-  const sb = await createClient()
-  const { data: profile, error: profileErr } = await sb.from('profiles').select('email').eq('id', access.userId).maybeSingle()
-  if (profileErr) {
-    console.error('[deployment-stats] email monthly pdf: profile read failed', profileErr)
-    return { error: TEXT.failed }
-  }
-  const to = (profile as { email: string | null } | null)?.email?.trim()
+  const own = await readOwnProfileEmail(access.userId)
+  if ('failed' in own) return { error: TEXT.failed }
+  const to = own.email
   if (!to) return { error: TEXT.noAddress }
 
   const claimKey = throttleClaimKey('admin', EMAIL_KIND, to)

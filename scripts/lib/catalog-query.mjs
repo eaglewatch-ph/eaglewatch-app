@@ -62,11 +62,25 @@ export function assertDockerForWrites(conn, what) {
 }
 export const beginStatement = (conn, setup = '') => (conn.kind === 'docker' && setup.trim() ? 'BEGIN;' : 'BEGIN READ ONLY;')
 
+// Every psql call goes through here, and its errors never include the command line (do not rethrow execFileSync's own error).
+// A url connection shows psql's text only for a failed script (exit 3, the server's own words) and otherwise only the server's
+// FATAL line: client-side connection errors can quote their arguments. A docker replay is local, so its output is shown whole.
+export function execPsql(command, args, sql, { url = false } = {}) {
+  try {
+    return execFileSync(command, args, { input: sql, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 })
+  } catch (e) {
+    const out = `${e.stdout ?? ''}${e.stderr ?? ''}`.trim()
+    const failed = `${command} failed (${e.code ?? e.signal ?? `exit ${e.status}`})`
+    if (!url || e.status === 3) throw new Error(out || failed)
+    throw new Error([failed, /FATAL:.*/.exec(out)?.[0]].filter(Boolean).join(': '))
+  }
+}
+
 export function runScript(conn, sql, { write = false } = {}) {
   if (write) assertDockerForWrites(conn, 'runScript')
   const args = ['-qAt', '-v', 'ON_ERROR_STOP=1', '-f', '-']
-  if (conn.kind === 'docker') return execFileSync('docker', ['exec', '-i', conn.target, 'psql', '-U', 'postgres', '-d', 'postgres', ...args], { input: sql, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
-  if (conn.kind === 'url') return execFileSync('psql', [conn.target, ...args], { input: sql, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
+  if (conn.kind === 'docker') return execPsql('docker', ['exec', '-i', conn.target, 'psql', '-U', 'postgres', '-d', 'postgres', ...args], sql)
+  if (conn.kind === 'url') return execPsql('psql', [conn.target, ...args], sql, { url: true })
   throw new Error(`runScript: no live connection (${conn.kind})`)
 }
 

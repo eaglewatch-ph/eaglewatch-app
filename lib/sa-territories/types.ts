@@ -1,6 +1,9 @@
 // Shared plain-data types for the SA territory map. Everything here is
 // serialisable (crosses the RSC boundary); the loader (later task) produces it.
 
+import type { DqItem, StoreRollup } from '@/lib/store-shifts/manpower-rollup'
+import type { StoreShiftCounts } from '@/lib/store-shifts/sa-workload'
+
 export interface TerritoryStore {
   detachmentId: string
   name: string
@@ -53,7 +56,12 @@ export interface ClassifiedStore {
 }
 
 /** Narrowing for one facet (region or McDo group). */
-export type FacetFilter = { kind: 'all' } | { kind: 'none' } | { kind: 'value'; value: string }
+export type FacetFilter =
+  | { kind: 'all' }
+  | { kind: 'none' }
+  | { kind: 'value'; value: string }
+  /** A grouped option: every store whose value is not exactly one of `excluded`, missing values included. */
+  | { kind: 'outside'; value: string; excluded: readonly string[] }
 
 export interface FacetOption {
   /** Stable URL/select value: 'all', 'none', or the stored value itself. */
@@ -98,3 +106,20 @@ export interface ProposalSummary {
   createdAt: string | null
   updatedAt: string | null
 }
+
+/** Hours, guards and data-quality items per store (lib/sa-territories/rollup.ts). `ok: false` = they could not load. */
+export type TerritoryRollup =
+  | {
+      ok: true
+      stores: StoreRollup[]
+      dq: DqItem[]
+      /** `windowCoverage(...).problem`: the stores behind the "no shift times" filter. */
+      noWindowIds: string[]
+      /** Day / night posts per detachment id. */
+      shiftCounts: StoreShiftCounts
+      /** The guard-phone read failed: every phone is unknown, not "none on file". */
+      phonesUnavailable: boolean
+      /** Detachment id -> the store-group label Manpower shows (ungrouped stores absent); null = groups could not load. */
+      storeGroups: Record<string, string> | null
+    }
+  | { ok: false }

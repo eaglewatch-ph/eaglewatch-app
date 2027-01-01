@@ -42,6 +42,14 @@ vi.mock('@/lib/supabase/server', () => ({
     },
   })),
 }))
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => {
+    const chain: any = new Proxy({}, {
+      get: (_, prop) => (prop === 'then' ? (res: (v: unknown) => unknown) => res({ data: { id: 'u-other', email: 'o@example.com' }, error: null, status: 200 }) : () => chain),
+    })
+    return { from: () => chain }
+  },
+}))
 vi.mock('@/components/nav/breadcrumbs/BreadcrumbContext', () => ({ BreadcrumbName: () => null }))
 vi.mock('@/lib/option-lists/load', () => ({
   loadOptionListOrEmpty: vi.fn(async () => ({ options: [], perms: {}, degraded: false })),

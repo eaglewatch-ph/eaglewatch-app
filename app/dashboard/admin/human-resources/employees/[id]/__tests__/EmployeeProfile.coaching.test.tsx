@@ -112,7 +112,7 @@ describe('EmployeeProfile Login Account(s): a login left off', () => {
 
   it('a returned employee gets the button, and the confirmation names the roles the login will have', async () => {
     renderCard('on_duty', { canEditHr: true })
-    expect(screen.getByText(/They are back, so an admin can turn it on again/)).toBeTruthy()
+    expect(screen.getByText('This login is off. An admin can turn it on again.')).toBeTruthy()
     expect(screen.queryByText('Access deactivated (employee offboarded).')).toBeNull()
     fireEvent.click(button()!)
     const dialog = await screen.findByRole('alertdialog', { name: 'Turn this login back on?' })
@@ -134,7 +134,7 @@ describe('EmployeeProfile Login Account(s): a login left off', () => {
     ['on an admin-tier login for a plain admin', { canEditHr: true }, ['admin', 'guard']],
   ])('no button %s', (_name, props, roles) => {
     renderCard('on_duty', props, roles)
-    expect(screen.getByText(/They are back/)).toBeTruthy()
+    expect(screen.getByText('This login is off. An admin can turn it on again.')).toBeTruthy()
     expect(button()).toBeNull()
   })
 })

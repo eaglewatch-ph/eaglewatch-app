@@ -3,6 +3,7 @@
 // DB readers for the Admin Classifications settings page.
 
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import type { AdminClassification } from '@/lib/admin-rbac/sections'
 
 export type AdminUserRow = {
@@ -23,10 +24,11 @@ export type RestrictionRow = {
   action: 'all' | 'read' | 'write'
 }
 
+/** Read by the server: every caller checks for an admin before calling. */
 export async function listAdminUsers(): Promise<AdminUserRow[]> {
-  const supabase = await createClient()
+  const admin = createAdminClient()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data, error } = await (supabase as any)
+  const { data, error } = await (admin as any)
     .from('profiles')
     .select('id, full_name, email, roles, status, admin_classifications, manager_classifications')
     .or('roles.cs.{admin},roles.cs.{super_admin},roles.cs.{department_manager}')

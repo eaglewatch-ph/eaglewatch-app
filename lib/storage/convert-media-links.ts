@@ -6,11 +6,13 @@
 //   both on        -> nothing is done, and the run says why
 //   restore on     -> gates, restore batches; a full pass that restores 0 and skips 0 clears the two file lists
 //   conversion on  -> gates, the 'before' file list once, convert batches in scope order; a full pass that converts 0 and skips 0
-//                     takes the 'after' list once; from then on the run only reports
+//                     takes the 'after' list once; from then on the run only reports, and is degraded if links that can be
+//                     converted are in the old form again (an undo that was not finished)
 //   neither        -> the report only (healthy skip)
 // GATES for both writing modes: the unused-file clean-up is off, and was switched off at least 10 minutes ago (it reads its switch
 // once, at its start, so a removal let in just before may still be running); and no old link form sits in a column this job does
-// not cover.
+// not cover. All three switches are read again before every batch, before the 'after' list and before the lists are cleared: a run
+// that may no longer write ends there.
 
 import { claimPass } from '@/lib/cron-health/pass-claim'
 import { ORPHAN_CLEANUP_KIND } from '@/lib/storage/retire-orphans'
@@ -46,16 +48,22 @@ export function modeFor(conversion: StorageSwitch, restore: StorageSwitch): Mode
   return conversion === 'on' ? 'convert' : 'report'
 }
 
-/** Why the clean-up switch row forbids writing now, or null. `wait` = nobody has to do anything, a later run goes on.
+/** Why a run may not write (any more). `wait` = not a fault, nobody has to fix anything. */
+export interface Refusal {
+  reason: string
+  wait: boolean
+}
+
+/** Why the clean-up switch row forbids writing now, or null.
  *  `nowMs` is the app server's clock, the same kind of clock that stamps updated_at when the switch is toggled in Settings. */
 export function cleanupRefusal(
   row: { enabled?: unknown; updated_at?: unknown } | null,
   nowMs: number,
-): { reason: string; wait: boolean } | null {
-  if (!row) return { reason: 'The switch of the unused-file clean-up is missing, so nothing is changed.', wait: false }
-  if (row.enabled !== false) return { reason: 'The unused-file clean-up is still on, so nothing is changed. Switch it off first.', wait: false }
+): Refusal | null {
+  if (!row) return { reason: 'The switch of the unused-file clean-up is missing, so links are not changed.', wait: false }
+  if (row.enabled !== false) return { reason: 'The unused-file clean-up is still on, so links are not changed. Switch it off first.', wait: false }
   const offSince = typeof row.updated_at === 'string' ? Date.parse(row.updated_at) : Number.NaN
-  if (Number.isNaN(offSince)) return { reason: 'When the unused-file clean-up was switched off cannot be read, so nothing is changed.', wait: false }
+  if (Number.isNaN(offSince)) return { reason: 'When the unused-file clean-up was switched off cannot be read, so links are not changed.', wait: false }
   if (nowMs - offSince < CLEANUP_OFF_MIN_MS) {
     return { reason: 'The unused-file clean-up was switched off less than 10 minutes ago; a later run goes on.', wait: true }
   }
@@ -178,6 +186,13 @@ async function readCleanupRow(sb: AdminClient): Promise<{ enabled?: unknown; upd
   return data
 }
 
+const BOTH_ON = 'The conversion switch and the restore switch are both on, so nothing is done. Switch one of them off.'
+
+const readMode = async (sb: AdminClient) =>
+  modeFor(await readStorageSwitch(sb, MEDIA_CONVERSION_KIND), await readStorageSwitch(sb, MEDIA_RESTORE_KIND))
+
+const cleanupGate = async (sb: AdminClient, now: () => number) => cleanupRefusal(await readCleanupRow(sb), now())
+
 interface RunContext {
   sb: AdminClient
   now: () => number
@@ -186,19 +201,34 @@ interface RunContext {
   runId: string
 }
 
-/** One pass over every pair from its first page. `complete` is false when the time budget ended it. The first failure throws. */
+/** Asked again right before each write: the switches may have been changed since the run started. */
+async function refusalNow(ctx: RunContext, mode: WriteMode): Promise<Refusal | null> {
+  const current = await readMode(ctx.sb)
+  if (current === 'both') return { reason: BOTH_ON, wait: false }
+  if (current !== mode) {
+    return { reason: `The ${mode === 'convert' ? 'conversion' : 'restore'} switch was turned off during the run, so it ends here.`, wait: true }
+  }
+  return cleanupGate(ctx.sb, ctx.now)
+}
+
+/** One pass over every pair from its first page. `complete` is false when the time budget or a changed switch (`refusal`) ended it.
+ *  The first failure throws. */
 async function runPass(ctx: RunContext, mode: WriteMode, pairs: Pair[]) {
   const total = { done: 0, skipped: 0, other: 0 }
   let size = BATCH_SIZE
   let calls = 0
+  const end = (complete: boolean, refusal: Refusal | null = null) => ({ ...total, complete, refusal })
   for (const { table, column } of pairs) {
     let after = FIRST_PAGE
     for (;;) {
-      if (ctx.now() - ctx.startedAt >= RUN_BUDGET_MS) return { ...total, complete: false }
+      if (ctx.now() - ctx.startedAt >= RUN_BUDGET_MS) return end(false)
       if (calls++ > 0) await ctx.sleep(BATCH_PAUSE_MS)
-      const startedMs = ctx.now()
+      let startedMs: number
       let batch: ReturnType<typeof parseBatch>
       try {
+        const refusal = await refusalNow(ctx, mode)
+        if (refusal) return end(false, refusal)
+        startedMs = ctx.now()
         batch = parseBatch(await call(ctx.sb, BATCH[mode].rpc, {
           p_table: table, p_column: column, p_after: after, p_limit: size, ...(mode === 'convert' ? { p_run_id: ctx.runId } : {}),
         }), mode)
@@ -216,17 +246,27 @@ async function runPass(ctx: RunContext, mode: WriteMode, pairs: Pair[]) {
       after = batch.lastId as string
     }
   }
-  return { ...total, complete: true }
+  return end(true)
 }
 
 async function convertRun(ctx: RunContext, report: Report): Promise<Record<string, unknown>> {
   if (report.lists.after !== null) {
+    // Only values that can be converted: an unreadable one is not in old_form.
+    const oldAgain = report.columns.reduce((n, c) => n + (c.in_scope ? (c.old_form as number) : 0), 0)
+    if (oldAgain > 0) {
+      return refused('convert', `An undo was started and not finished: ${oldAgain} link(s) are in the old form again. Finish the undo first (conversion switch off, restore switch on), then convert again.`)
+    }
     return { skipped: true, mode: 'convert', reason: "The conversion is finished (the 'after' list is taken), so the run only reports.", report }
   }
   const pairs = parseScope(await call(ctx.sb, 'media_link_conversion_scope'))
   const beforeList = report.lists.before === null ? await takeList(ctx.sb, 'before') : null
   const pass = await runPass(ctx, 'convert', pairs)
-  const afterList = pass.complete && pass.done === 0 && pass.skipped === 0 ? await takeList(ctx.sb, 'after') : null
+  let refusal = pass.refusal
+  let afterList: number | null = null
+  if (pass.complete && pass.done === 0 && pass.skipped === 0) {
+    refusal = await refusalNow(ctx, 'convert')
+    if (!refusal) afterList = await takeList(ctx.sb, 'after')
+  }
   return {
     ...(pass.done === 0 && beforeList === null && afterList === null ? { skipped: true } : {}),
     mode: 'convert',
@@ -234,9 +274,10 @@ async function convertRun(ctx: RunContext, report: Report): Promise<Record<strin
     converted: pass.done,
     skipped_locked: pass.skipped,
     left_unreadable: pass.other,
-    truncated: !pass.complete,
+    truncated: !pass.complete && !pass.refusal,
     before_list: beforeList,
     after_list: afterList,
+    ...(refusal ? why(refusal) : {}),
   }
 }
 
@@ -244,9 +285,12 @@ async function restoreRun(ctx: RunContext, report: Report): Promise<Record<strin
   const pairs = parseScope(await call(ctx.sb, 'media_link_conversion_scope'))
   const pass = await runPass(ctx, 'restore', pairs)
   const listsTaken = report.lists.before !== null || report.lists.after !== null
-  const cleared = pass.complete && pass.done === 0 && pass.skipped === 0 && listsTaken
-    ? count(await call(ctx.sb, 'media_link_cleanup_lists_clear'), 'Clearing the file lists')
-    : null
+  let refusal = pass.refusal
+  let cleared: number | null = null
+  if (pass.complete && pass.done === 0 && pass.skipped === 0 && listsTaken) {
+    refusal = await refusalNow(ctx, 'restore')
+    if (!refusal) cleared = count(await call(ctx.sb, 'media_link_cleanup_lists_clear'), 'Clearing the file lists')
+  }
   return {
     ...(pass.done === 0 && cleared === null ? { skipped: true } : {}),
     mode: 'restore',
@@ -254,13 +298,16 @@ async function restoreRun(ctx: RunContext, report: Report): Promise<Record<strin
     restored: pass.done,
     skipped_locked: pass.skipped,
     edited_since: pass.other,
-    truncated: !pass.complete,
+    truncated: !pass.complete && !pass.refusal,
     lists_cleared: cleared,
+    ...(refusal ? why(refusal) : {}),
   }
 }
 
-/** A run that may not go on although a switch asks for it: nothing written, shown on Cron Health with its reason. */
-const refused = (mode: Mode, reason: string) => ({ skipped: true, mode, reason, degraded: true, degraded_detail: reason })
+/** The payload fields of a run that may not write (any more): a fault someone has to fix also shows on Cron Health. */
+const why = ({ reason, wait }: Refusal) => ({ reason, ...(wait ? {} : { degraded: true, degraded_detail: reason }) })
+/** A run that may not go on although a switch asks for it: nothing written. */
+const refused = (mode: Mode, reason: string) => ({ skipped: true, mode, ...why({ reason, wait: false }) })
 
 /** The cron's whole run: returns its payload, throws on a failure. */
 export async function runMediaLinkJob(
@@ -269,12 +316,12 @@ export async function runMediaLinkJob(
 ): Promise<Record<string, unknown>> {
   const now = opts.now ?? Date.now
   const startedAt = now()
-  const mode = modeFor(await readStorageSwitch(sb, MEDIA_CONVERSION_KIND), await readStorageSwitch(sb, MEDIA_RESTORE_KIND))
+  const mode = await readMode(sb)
   if (mode === 'report') return { skipped: true, mode, reason: 'Both switches are off, so the run only reports.', report: await readReport(sb) }
-  if (mode === 'both') return refused(mode, 'The conversion switch and the restore switch are both on, so nothing is done. Switch one of them off.')
+  if (mode === 'both') return refused(mode, BOTH_ON)
 
-  const gate = cleanupRefusal(await readCleanupRow(sb), now())
-  if (gate) return gate.wait ? { skipped: true, mode, reason: gate.reason } : refused(mode, gate.reason)
+  const gate = await cleanupGate(sb, now)
+  if (gate) return { skipped: true, mode, ...why(gate) }
 
   // One run at a time. Claimed before the report is read, so the run that goes on reads fresh state.
   const release = await claimPass(sb, RUN_CLAIM_KEY, RUN_CLAIM_TTL_MS, 'throw')

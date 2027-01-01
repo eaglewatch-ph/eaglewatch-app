@@ -37,6 +37,8 @@ interface World {
   /** Milliseconds the clock moves during each batch call, in call order (default 0). */
   batchMs?: number[]
   claimHeld?: boolean
+  /** Runs while batch call `i` is in the database: somebody changes a switch row in Settings. */
+  duringBatch?: (i: number, switches: Record<string, unknown>) => void
 }
 
 function world(w: World = {}) {
@@ -84,6 +86,7 @@ function world(w: World = {}) {
       if (fn === 'media_link_cleanup_snapshot' || fn === 'media_link_cleanup_lists_clear') return { data: 3, error: null }
       const i = batches++
       clock.t += w.batchMs?.[i] ?? 0
+      w.duringBatch?.(i, switches)
       const answer = w.pages?.[Math.min(i, w.pages.length - 1)] ?? page()
       return answer === 'error' ? { data: null, error: { code: '57014', message: 'x' } } : { data: answer, error: null }
     },
@@ -243,5 +246,52 @@ describe('media link job: the way back', () => {
     expect(await done.run()).toMatchObject({ mode: 'restore', restored: 0, edited_since: 1, lists_cleared: 3 })
     expect(done.batches().map((a) => 'p_run_id' in a)).toEqual([false, false])
     expect(done.lists()).toEqual([])
+  })
+})
+
+describe('media link job: a switch changed during a run', () => {
+  const morePages = page({ converted: 1, restored: 1, last_id: 'id-1', more: true })
+  const set = (key: string, row: unknown) => (_i: number, switches: Record<string, unknown>) => { switches[key] = row }
+
+  // Failure: the owner turns the switch off (or starts the undo) and the run goes on writing batches.
+  it.each([
+    ['the conversion switch went off', 'storage.media_link_conversion', { enabled: false }, undefined],
+    ['the restore switch went on', 'storage.media_link_restore', { enabled: true }, true],
+  ])('%s: no further batch', async (_name, key, row, degraded) => {
+    const w = world({ conversion: true, pages: [morePages], duringBatch: set(key, row) })
+    const out = await w.run()
+    expect(out).toMatchObject({ converted: 1, truncated: false, after_list: null, reason: expect.any(String) })
+    expect(out.degraded).toBe(degraded)
+    expect(w.batches()).toHaveLength(1)
+    expect(w.claim()).toBe('')
+  })
+
+  // Failure: the clean-up comes on and links go on being rewritten while files are deleted for good.
+  it.each([{ conversion: true }, { restore: true }])('the clean-up came on (%o): no further batch', async (mode) => {
+    const cleanupOn = set('storage.orphan_cleanup', { enabled: true, updated_at: minutesAgo(0) })
+    const w = world({ ...mode, pages: [morePages], duringBatch: cleanupOn })
+    expect(await w.run()).toMatchObject({ degraded: true, reason: expect.stringContaining('still on') })
+    expect(w.batches()).toHaveLength(1)
+  })
+
+  // Failure: a run that has to stop still takes the 'after' list, or throws the two lists away.
+  it("a switch changed during the last batch: no 'after' list, no clearing", async () => {
+    const onLast = (key: string) => (i: number, switches: Record<string, unknown>) => {
+      if (i === 1) switches[key] = { enabled: false }
+    }
+    const convert = world({ conversion: true, duringBatch: onLast('storage.media_link_conversion') })
+    expect(await convert.run()).toMatchObject({ after_list: null })
+    expect(convert.lists()).toEqual(['before'])
+    const restore = world({ restore: true, report: report({ lists: { before: 9, after: 9 } }), duringBatch: onLast('storage.media_link_restore') })
+    expect(await restore.run()).toMatchObject({ lists_cleared: null })
+    expect(restore.names()).not.toContain('media_link_cleanup_lists_clear')
+  })
+
+  // Failure: a half-done undo leaves links in the old form and the "finished" conversion reports healthy.
+  it("'after' list taken but links in the old form again: degraded, nothing written", async () => {
+    const column = { ord: 1, table: 'detachments', column: 'photo_url', in_scope: true, ...counts, old_form: 4, unreadable: 5, hosts: {} }
+    const w = world({ conversion: true, report: report({ columns: [column], lists: { before: 9, after: 9 } }) })
+    expect(await w.run()).toMatchObject({ skipped: true, degraded: true, reason: expect.stringContaining('4 link(s)') })
+    expect(w.writes()).toEqual([])
   })
 })

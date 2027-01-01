@@ -92,6 +92,8 @@ export default function GuardUirNewForm({ detachments, defaultDetachmentId, user
   const dateHintId = useId()
   const { restoredAt, discard, flush: flushDraft } = useNativeDraft(formRef, {
     storageKey: draftKey('guard-uir', userId),
+    // Off once saved on this phone: a waiting autosave would change the draft after it was copied onto the queued report (#776).
+    enabled: !queued,
   })
 
   function buildQueueItem(fd: FormData): BuiltItem {

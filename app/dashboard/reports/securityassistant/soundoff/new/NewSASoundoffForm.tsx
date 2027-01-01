@@ -86,7 +86,8 @@ export default function NewSASoundoffForm({ cities, userId, openDuty = null }: {
   const [draftDismissed, setDraftDismissed] = useState(false)
   const { restored, restoredAt, clear: clearDraft } = useControlledDraft(
     { type, otherEnabled, otherCity },
-    { storageKey: draftKey('sa-soundoff', userId) },
+    // Off once saved on this phone: a waiting autosave would change the draft after it was copied onto the queued report (#776).
+    { storageKey: draftKey('sa-soundoff', userId), enabled: !queued },
   )
   useEffect(() => {
     if (!restored) return

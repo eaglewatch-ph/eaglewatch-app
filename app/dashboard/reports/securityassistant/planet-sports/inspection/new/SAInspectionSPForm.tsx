@@ -642,7 +642,8 @@ export default function SAInspectionSPForm({ detachments, minsSinceLast, todayPh
       sa_recommendation: saRecommendation,
       rm_mic_on_duty: rmMicOnDuty,
     },
-    { storageKey: draftKey('sa-inspection-sp-ps', userId) },
+    // Off once saved on this phone: a waiting autosave would change the draft after it was copied onto the queued report (#776).
+    { storageKey: draftKey('sa-inspection-sp-ps', userId), enabled: !queued },
   )
   useEffect(() => {
     if (!restored) return

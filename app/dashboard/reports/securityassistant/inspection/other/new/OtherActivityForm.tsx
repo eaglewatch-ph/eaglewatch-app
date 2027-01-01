@@ -70,9 +70,11 @@ export default function OtherActivityForm({
   const submittedRef = useRef(false)
   const [queued, setQueued] = useState(false)
   const formRef = useRef<HTMLFormElement>(null)
-  const { restoredAt, discard } = useNativeDraft(formRef, {
+  const { restoredAt, discard, flush: flushDraft } = useNativeDraft(formRef, {
     storageKey: draftKey('sa-other-activity', userId),
     exclude: ['activity_date', 'end_date', 'time_in', 'time_out'],
+    // Off once saved on this phone: a waiting autosave would change the draft after it was copied onto the queued report (#776).
+    enabled: !queued,
   })
   const online = useOnlineStatus()
   const startSubmitTelemetry = useSubmitTelemetry('sa-other-activity')
@@ -154,6 +156,7 @@ export default function OtherActivityForm({
     if (busy || submittedRef.current) return
     setError(null)
     const fd = new FormData(e.currentTarget)
+    flushDraft() // a pending debounced edit is written now, so the copy taken if this is queued holds what is sent (#776)
     const clientSubmissionId = crypto.randomUUID()
     fd.set('client_submission_id', clientSubmissionId)
     setBusy(true)

@@ -61,6 +61,8 @@ export default function SACriticalIncidentForm({ detachments, userId }: Props) {
   const formRef = useRef<HTMLFormElement>(null)
   const { restoredAt, discard, flush: flushDraft } = useNativeDraft(formRef, {
     storageKey: draftKey('sa-critical-incident', userId),
+    // Off once saved on this phone: a waiting autosave would change the draft after it was copied onto the queued report (#776).
+    enabled: !queued,
   })
   // time_spent_mins is a React-controlled input (required for the chips to
   // drive it), so useNativeDraft's DOM-only restore (spec §2 hard contract:

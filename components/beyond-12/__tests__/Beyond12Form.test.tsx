@@ -429,6 +429,21 @@ describe('Beyond12Form — draft', () => {
     expect(el('post_assigned').value).toBe('')
   })
 
+  // #776: the queued report carries a copy of the draft as it stood. An autosave still waiting (500 ms) that fires afterwards
+  // changes the draft, so the send no longer knows it and the sent report comes back as an unsent one.
+  it('an autosave still waiting when the report is saved on the phone never writes', async () => {
+    mocks.fallback.mockResolvedValue({ queued: true })
+    renderForm()
+    set('guard_id', GUARD)
+    set('post_assigned', 'Gate 9')
+    await waitFor(() => expect(localStorage.getItem(key(DET))).toContain('Gate 9'))
+    set('post_assigned', 'Gate 9 North')
+    click('Save as Initial')
+    await screen.findByText('✓ Saved on this phone.')
+    await new Promise((r) => setTimeout(r, 600))
+    expect(localStorage.getItem(key(DET))).not.toContain('Gate 9 North')
+  })
+
   it('keeps the draft after a failed save', async () => {
     writeDraft(key(DET), draft, Date.now())
     mocks.fileBeyond12.mockResolvedValue({ error: 'Could not save this report. Please try again.' })

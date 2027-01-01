@@ -268,7 +268,8 @@ export default function NewGuardSoundoffForm({
       // The Start this End draft was written for: exactly the id the submit path sends (expectedStartId), never an unverified cached one. A draft with no verified Start is saved unbound ('').
       start_id: type === 'end' ? (expectedStartId ?? '') : '',
     },
-    { storageKey: draftKey('guard-soundoff', userId) },
+    // Off once saved on this phone: a waiting autosave would change the draft after it was copied onto the queued report (#776).
+    { storageKey: draftKey('guard-soundoff', userId), enabled: !queued },
   )
   // The restored snapshot is applied once; restoring the gating scalars re-renders the conditional blocks, where the controlled textareas then display their restored text. Later runs (in-place prop changes) never write it again, so what the guard changed since stays. Every other run, draft or not, checks that a live read still shows the bound Start.
   const draftAppliedRef = useRef(false)

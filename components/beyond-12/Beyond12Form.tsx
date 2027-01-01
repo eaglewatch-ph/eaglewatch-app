@@ -257,7 +257,8 @@ function Beyond12FormInner({
 
   const { restored, restoredAt, clear } = useControlledDraft(toSnapshot(s, defaults), {
     storageKey: draftKey(FORM_ID, userId, `det:${detachmentId}`),
-    enabled: isNew,
+    // Off once saved on this phone: a waiting autosave would change the draft after it was copied onto the queued report (#776).
+    enabled: isNew && !queued,
   })
   const finalLast = useRef<Beyond12Stage>('initial')
   const appliedRestore = useRef(false)

@@ -1620,7 +1620,7 @@ export async function deleteGuardSoundoffSilent(
   return { ok: true }
 }
 
-const FILE_END_REFUSED = 'This End cannot be filed for that Start: the Start was changed or removed, or the guard has another Start or End at or after it. Reload the page and check.'
+const FILE_END_REFUSED = 'This End cannot be filed for that Start: the Start was changed or removed, or the guard has another Start or End at or after it. Reload the page and check. If that Start is still open, file its End from the DTR page.'
 
 /** The time of a File End for one Start (createGuardSoundoffAsSA, after its permission and scope checks). The Start must be live, of
  *  this guard at this store, and have nothing of the guard after it. Read with the service role, as the other End backfill. */

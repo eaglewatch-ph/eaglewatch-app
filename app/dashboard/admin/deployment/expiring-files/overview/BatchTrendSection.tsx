@@ -79,6 +79,22 @@ export function duplicateDateNote(points: BatchTrendPoint[]): string | null {
   return `${list} were each imported more than once — repeated dates share a point on the line.`
 }
 
+/** Batches whose expired total could not be counted (stored null). A batch with no key at all predates the total. */
+function uncountedBatches(batches: CommittedBatchLite[]): CommittedBatchLite[] {
+  return batches.filter((b) => b.stats?.totalExpiredActiveScope === null)
+}
+
+/** Names the imports left off the line because their total could not be counted; null when none was. */
+export function uncountedNote(batches: CommittedBatchLite[]): string | null {
+  const dates = uncountedBatches(batches)
+    .map((b) => b.fileDate ?? phtDateOf(b.importedAt))
+    .sort()
+    .map((d) => fileDateLabel(d))
+  if (dates.length === 0) return null
+  if (dates.length === 1) return `Left out: the import of ${dates[0]}. Its expired total could not be counted.`
+  return `Left out: the imports of ${dates.slice(0, -1).join(', ')} and ${dates[dates.length - 1]}. Their expired totals could not be counted.`
+}
+
 export default function BatchTrendSection({ batches }: { batches: CommittedBatchLite[] }) {
   const points = toBacklogPoints(batches)
   if (points.length < 2) return null
@@ -94,8 +110,11 @@ export default function BatchTrendSection({ batches }: { batches: CommittedBatch
   // Matched by id — matching on `date` picked whichever same-date batch the
   // query happened to return first, which is not necessarily this point's.
   const duplicateNote = duplicateDateNote(points)
+  const leftOutNote = uncountedNote(batches)
 
-  const latestBatch = batches.find((b) => b.id === latest.batchId)
+  // Not "Latest import" when a later-committed one was left out for want of a total.
+  const newerLeftOut = uncountedBatches(batches).some((b) => Date.parse(b.importedAt) > Date.parse(latest.importedAt))
+  const latestBatch = newerLeftOut ? undefined : batches.find((b) => b.id === latest.batchId)
   const renewed = latestBatch?.stats?.renewed
   const newlyExpired = latestBatch?.stats?.newlyExpired
 
@@ -120,6 +139,7 @@ export default function BatchTrendSection({ batches }: { batches: CommittedBatch
             {fileDateLabel(points[0].date)} → {fileDateLabel(latest.date)}.
           </p>
           {duplicateNote && <p className="mt-1 text-xs text-muted-foreground">{duplicateNote}</p>}
+          {leftOutNote && <p className="mt-1 text-xs text-muted-foreground">{leftOutNote}</p>}
         </div>
         <div className="flex items-center gap-3">
           <TrendSparkline

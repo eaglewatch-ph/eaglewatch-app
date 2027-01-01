@@ -5,8 +5,7 @@
 --     of that request; refused as 'changed' while any other store still says the guard worked that date. It writes no day and closes the request.
 --   timesheet_read gives each store here_waits [{guard_id, work_date}]: the days that wait for the other half of a "here" answer (timesheet__here_waits).
 --     Beside the facts, never inside them: the stamp does not change. [] for a covering SA.
--- The bodies are the ones of 20270402100100 (timesheet_read) and 20270402100200 (timesheet_answer) with those two additions. In timesheet_answer the history
--- action is now put together with chr(58): the same text as before.
+-- The bodies are the ones of 20270402100100 (timesheet_read) and 20270402100200 (timesheet_answer) with those two additions.
 --
 -- The app before this file works with it (an extra key, an answer it does not send). The app after it must read a missing here_waits as none.
 --
@@ -302,7 +301,7 @@ begin
         else
           perform public.timesheet__put_back(v_row.id);
         end if;
-        perform public.timesheet__log(p_actor, 'answer' || chr(58) || p_answer, v_row.detachment_id, v_now.half_start, v_batch, v_row.guard_id, v_row.work_date,
+        perform public.timesheet__log(p_actor, 'answer:' || p_answer, v_row.detachment_id, v_now.half_start, v_batch, v_row.guard_id, v_row.work_date,
                                       to_jsonb(v_row), (select to_jsonb(t) from public.timesheet_days t where t.id = v_row.id));
       end loop;
     elsif p_answer = 'gone' then
@@ -385,7 +384,7 @@ begin
             v_saved := v_saved + 1;
           end if;
           if public.timesheet__write_day(p_actor, v_now.detachment_id, v_facts, v_day, v_seen, p_over, v_batch,
-                                         'answer' || chr(58) || p_answer, null) then
+                                         'answer:' || p_answer, null) then
             v_waiting := 1;
           end if;
           v_saved := v_saved + 1;
@@ -408,7 +407,7 @@ begin
     end if;
   end if;
   -- the answerer's note is kept in the history; the asker's note stays on the request
-  perform public.timesheet__log(p_actor, 'answer' || chr(58) || p_answer, v_now.detachment_id, v_now.half_start, null, null, null, to_jsonb(v_now),
+  perform public.timesheet__log(p_actor, 'answer:' || p_answer, v_now.detachment_id, v_now.half_start, null, null, null, to_jsonb(v_now),
     (select to_jsonb(q) || jsonb_build_object('answer_note', p_note) from public.timesheet_requests q where q.id = v_now.id));
   return jsonb_build_object('status', 'ok', 'saved', v_saved, 'waiting', v_waiting);
 end

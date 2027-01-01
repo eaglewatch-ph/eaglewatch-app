@@ -65,6 +65,8 @@ export type NavLink = {
   /** Hidden when the viewer cannot view the href's admin section
    *  (GatedNavItem). Plain items render for everyone who sees their group. */
   gated?: boolean
+  /** Section keys: the page behind the link also needs view of ONE of these, so the link does too. */
+  alsoNeedsAnyView?: string[]
   /** Gated links only: visible when ANY of these hrefs' sections is viewable
    *  (default: just `href`). For a hub whose tabs sit in different
    *  sections — a one-section admin still gets the entry point. */
@@ -319,7 +321,7 @@ export const NAV_SECTIONS: NavSection[] = [
         items: [
           { label: 'Duty Detail Order', href: '/dashboard/admin/materials/duty-detail-order', gated: true, palette: { keywords: ['ddo'] } },
           // Also lit on the signatories page (owner 2026-11-11), which is reached from the list and from App Settings.
-          { label: 'Promotion Order', href: '/dashboard/admin/materials/promotion-order', gated: true, matchPrefixes: ['/dashboard/admin/settings/promotion-order'], palette: { keywords: ['promotion order'] } },
+          { label: 'Promotion Order', href: '/dashboard/admin/materials/promotion-order', gated: true, alsoNeedsAnyView: ['clients', 'human-resources'], matchPrefixes: ['/dashboard/admin/settings/promotion-order'], palette: { keywords: ['promotion order'] } },
         ],
       },
       {

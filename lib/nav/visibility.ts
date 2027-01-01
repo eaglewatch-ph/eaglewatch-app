@@ -40,6 +40,7 @@ export function isLinkVisible(l: NavLink, v: NavViewer, opts: { palette?: boolea
   if (l.requiresArrival && !v.arrivalEnabled) return false
   if (l.requiresGuide && !v.guideVisible) return false
   if (l.requiresSevenDayDecide && !v.sevenDayDecider) return false
+  if (l.alsoNeedsAnyView && !l.alsoNeedsAnyView.some((k) => v.canView(k))) return false
   // The sidebar row is for viewers without the other home (e.g. Old Scans: HR-only admins; the rest use the 201 Files Audit tab).
   if (!opts.palette && l.hiddenWhenViewable && hrefViewable(l.hiddenWhenViewable, v)) return false
   if (l.gated) {

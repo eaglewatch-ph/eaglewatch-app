@@ -382,6 +382,21 @@ describe('Sidebar', () => {
     expect(saRole.groups).toEqual(['Management', 'Guard', 'Supervisor', 'Security Assistant'])
   })
 
+  // The row would only bounce: every page behind it also asks for view of Clients or Human Resources.
+  it('offers Promotion Order only with Materials and one of Clients or Human Resources', async () => {
+    const href = '/dashboard/admin/materials/promotion-order'
+    const barred = (...keys: string[]) => {
+      SCENARIOS.materialsViewer = { roles: ['admin'], access: adminAccess({ classifications: ['deployment'] as any, restrictions: deny('deployment', ...keys) }) }
+      return render('materialsViewer', true)
+    }
+    const neither = await barred('clients', 'human-resources')
+    expect(neither.groupLabels('Materials')).toEqual(['Duty Detail Order'])
+    expect(pagesForNav(adminViewer('materialsViewer', true)).map((p) => p.href)).not.toContain(href)
+    for (const one of ['clients', 'human-resources']) {
+      expect((await barred(one)).groupLabels('Materials')).toEqual(['Duty Detail Order', 'Promotion Order'])
+    }
+  })
+
   it('IDOF hub: one Manhour entry (owner 2026-09-28) — Augmentation / Post Proposals are hub tabs, not sidebar links', async () => {
     const r = await render('superAdmin', true)
     expect(r.groupLabels('Manhour')).toContain('IDOF Command Center')

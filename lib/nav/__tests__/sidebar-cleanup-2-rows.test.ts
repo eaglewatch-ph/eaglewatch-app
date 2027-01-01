@@ -74,10 +74,11 @@ describe('sidebar clean-up 2: Discipline + Materials rows (owner 2026-11-11)', (
     expect(isGroupVisible(group('Discipline'), onlySection('materials'))).toBe(false)
   })
 
-  it('Materials group: both rows need materials', () => {
+  it('Materials group: both rows need materials, Promotion Order also Clients or Human Resources', () => {
     expect(rows('Materials', onlySection('deployment'))).toEqual([])
     expect(isGroupVisible(group('Materials'), onlySection('deployment'))).toBe(false)
-    expect(rows('Materials', onlySection('materials'))).toEqual(['Duty Detail Order', 'Promotion Order'])
+    expect(rows('Materials', onlySection('materials'))).toEqual(['Duty Detail Order'])
+    expect(rows('Materials', onlySection('materials', 'clients'))).toEqual(['Duty Detail Order', 'Promotion Order'])
     expect(rows('Materials', admin())).toEqual(['Duty Detail Order', 'Promotion Order'])
   })
 

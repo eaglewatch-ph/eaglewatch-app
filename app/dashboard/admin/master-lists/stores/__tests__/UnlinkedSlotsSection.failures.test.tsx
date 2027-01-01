@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react'
-import { dialogBtn, nextRedirect } from '@/__tests__/helpers/confirm-dialog'
+import { deferred, dialogBtn, nextRedirect } from '@/__tests__/helpers/confirm-dialog'
 
 // Failure feedback on the Unlinked-slots worklist: single Link, Clear and the bulk "Link all" must
 // all report a rejected call the same way — inline, in the same neutral wording, never a bare
@@ -137,6 +137,50 @@ describe('UnlinkedSlotsSection — failure feedback is inline and consistent', (
     // The rejected chunk may have committed: the list is re-read so it shows what is really left.
     expect(loadWorklist).toHaveBeenCalledTimes(2)
     expect(screen.getByRole('button', { name: /Link all 1 strong slot matches/ })).toBeEnabled()
+  })
+
+  // Failure caught: the re-read is turned away too, so the signed-out note shows twice beside a Retry that cannot work.
+  it('a signed-out rejected "Link all" shows the note once and does not re-read', async () => {
+    linkSlotsBulk.mockRejectedValueOnce(new Error(SIGNED_OUT_BODY))
+    await openPanel()
+    loadWorklist.mockRejectedValue(new Error(SIGNED_OUT_BODY))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Link all 1 strong slot matches/ })) })
+    expect(await screen.findAllByText(SIGNED_OUT_NOTE)).toHaveLength(1)
+    expect(loadWorklist).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  })
+
+  // Failure caught: a slow older read fails after a newer one answered, leaving "could not load" over a fresh list.
+  it('an older read that fails after a newer one succeeded leaves no error and keeps the fresh rows', async () => {
+    const older = deferred<never>()
+    const newer = deferred<{ ok: true; rows: ReturnType<typeof strongRow>[] }>()
+    linkSlot.mockRejectedValueOnce(new Error('boom')).mockRejectedValueOnce(new Error('boom'))
+    await openPanel([strongRow(1), strongRow(2)])
+    loadWorklist.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise)
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'Link' })[0]) })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Link' })) }) // row 1 now reads "Linking…"
+    expect(loadWorklist).toHaveBeenCalledTimes(3)
+    await act(async () => { newer.resolve({ ok: true, rows: [strongRow(2), strongRow(3)] }) })
+    await act(async () => { older.reject(new Error('Failed to fetch')) })
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+    expect(screen.getByText('Store 3')).toBeInTheDocument()
+    expect(screen.queryByText('Store 1')).toBeNull()
+  })
+
+  // Failure caught: a read already out when "Link all" commits answers with the old list and brings linked rows back.
+  it('a read in flight during "Link all" does not bring the linked rows back', async () => {
+    const rows = [strongRow(1), strongRow(2)]
+    const inFlight = deferred<{ ok: true; rows: typeof rows }>()
+    linkSlot.mockRejectedValueOnce(new Error('boom'))
+    linkSlotsBulk.mockResolvedValueOnce({ ok: true, linked: 2, skipped: 0 })
+    await openPanel(rows)
+    loadWorklist.mockReturnValueOnce(inFlight.promise)
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'Link' })[0]) })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Link all 2 strong slot matches/ })) })
+    await act(async () => { inFlight.resolve({ ok: true, rows }) })
+    expect(screen.queryByText('Store 1')).toBeNull()
+    expect(screen.queryByText('Store 2')).toBeNull()
+    expect(screen.getByText('All typed names are linked.')).toBeInTheDocument()
   })
 
   it('a redirect rejection is silent on all three paths (no message, no breadcrumb)', async () => {

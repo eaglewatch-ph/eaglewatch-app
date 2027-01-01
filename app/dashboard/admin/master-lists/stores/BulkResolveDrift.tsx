@@ -61,7 +61,8 @@ function BulkResolveDriftModal({ stores, clientLabel, onClose }: {
 
   const selected = stores.filter((s) => checked[keyOf(s)] && (direction === 'idof' || s.canReshapeWindow))
   const done = !!result && !result.error && result.failed === 0
-  const signedCount = selected.reduce((n, s) => n + s.idofRows.length, 0)
+  // Same comparison as matchIdofHours: a row already at the window hours is not rewritten.
+  const signedCount = selected.reduce((n, s) => n + s.idofRows.filter((r) => Number(r.currentHours) !== s.windowHours).length, 0)
   const mixedCount = stores.filter((s) => !s.canReshapeWindow).length
 
   // Restore the prior duty windows for a window-direction resolve (Undo from the

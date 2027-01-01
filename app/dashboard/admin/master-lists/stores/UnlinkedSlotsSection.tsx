@@ -171,7 +171,7 @@ function RowCard({ row, guardOptions, busy, locked, error, onLink, onClear }: {
               {busy === 'clear' ? 'Clearing…' : 'Clear slot'}
             </Button>
           )}
-          {error && <span className="text-xs text-danger-fg">{error}</span>}
+          {error && <span role="alert" className="text-xs text-danger-fg">{error}</span>}
         </div>
       </div>
     </div>
@@ -239,6 +239,8 @@ export default function UnlinkedSlotsSection({ initialCount, autoExpand, guardOp
   const bannerRef = useRef<HTMLDivElement | null>(null)
   // Rows linked or cleared while a read is out: its answer may predate the write and must not bring them back.
   const removedDuringLoad = useRef(new Set<string>())
+  // Reads can overlap (rows stay clickable, Retry): only the latest one may set rows, error and loading.
+  const latestLoad = useRef(0)
 
   const flushRefresh = useCallback(() => {
     if (refreshTimer.current) {
@@ -261,18 +263,22 @@ export default function UnlinkedSlotsSection({ initialCount, autoExpand, guardOp
   }, [flushRefresh])
 
   const load = useCallback(async () => {
+    const seq = ++latestLoad.current
     setLoading(true)
     setLoadError(null)
+    // Safe with an older read still out: its answer is dropped, and this one starts after those removals.
     removedDuringLoad.current.clear()
     try {
       const res = await loadWorklist()
+      if (seq !== latestLoad.current) return
       if ('error' in res) setLoadError({ text: res.error })
       else setRows(res.rows.filter((r) => !removedDuringLoad.current.has(r.rowId)))
     } catch (e) {
+      if (seq !== latestLoad.current) return
       // Only a signed-out / blocked-account rejection has something better to say than "check your connection".
       setLoadError({ text: actionFailureText(e, '') || undefined })
     } finally {
-      setLoading(false)
+      if (seq === latestLoad.current) setLoading(false)
     }
   }, [])
 
@@ -399,6 +405,7 @@ export default function UnlinkedSlotsSection({ initialCount, autoExpand, guardOp
         linked += res.linked
         skipped += res.skipped
         const done = new Set(chunk.map((c) => c.rowId))
+        done.forEach((id) => removedDuringLoad.current.add(id))
         setRows((prev) => (prev ?? []).filter((r) => !done.has(r.rowId)))
         setResolved((n) => n + res.linked)
         setBulk({ done: Math.min(i + BULK_CHUNK, pairs.length), total: pairs.length })
@@ -413,9 +420,11 @@ export default function UnlinkedSlotsSection({ initialCount, autoExpand, guardOp
     } finally {
       setBulk(null)
     }
-    scheduleRefresh()
+    // Turned away (signed out or account gate): a re-read would only repeat the same note, beside a Retry.
+    const turnedAway = rejected && isSignedOutRejection(rejection)
+    if (!turnedAway) scheduleRefresh()
     if (rejected) {
-      await load()
+      if (!turnedAway) await load()
       setBulkError(actionFailureText(rejection, 'Bulk link failed — reload and try again.'))
       return
     }

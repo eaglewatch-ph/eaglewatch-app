@@ -64,6 +64,17 @@ describe('BulkResolveDriftModal — refresh on every path', () => {
     expect(refresh).toHaveBeenCalledTimes(1)
   })
 
+  // Failure caught: the confirm button claims more signed records will be rewritten than the server writes.
+  it('idof direction counts only the rows not already at the window hours', () => {
+    render(<ResolveDriftRowButton store={{
+      ...store, idofRates: [8, 12], canReshapeWindow: false,
+      idofRows: [{ id: 'i1', idofNumber: 'N1', currentHours: 8 }, { id: 'i2', idofNumber: 'N2', currentHours: 12 }],
+    }} />)
+    fireEvent.click(screen.getByRole('button', { name: /Resolve drift for Store A/ }))
+    fireEvent.click(screen.getByRole('radio', { name: /Trust duty windows/ }))
+    expect(screen.getByRole('button', { name: 'Update 1 signed IDOF' })).toBeEnabled()
+  })
+
   it('partial failure (updated 1, failed 1) → message + refresh x1', async () => {
     bulk.mockResolvedValue({ ok: true, updated: 1, failed: [{ detachmentId: 'det-2', shift: 'ns', error: 'x' }] })
     openModal(); clickResolve()

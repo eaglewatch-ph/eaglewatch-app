@@ -175,6 +175,8 @@ export type StoreRead = {
   offers: { guard_id: string | null; name: string; slot: number }[]
   /** Per request not yet answered: may the actor answer it, who can, may the actor take it back. */
   answers: Record<string, { may: boolean; by: 'head_sa' | 'office'; take_back: boolean }>
+  /** Guard and date of this store's days whose other half still waits for head office at another store. Missing reads as none. */
+  here_waits?: { guard_id: string; work_date: string }[]
 }
 
 /** One entry of a day's history (timesheet_history), newest first. `who` is the person's name. */

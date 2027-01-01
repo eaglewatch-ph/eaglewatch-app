@@ -28,6 +28,8 @@ export type ShiftState = {
   orderedPosts: number
   /** null: no order on file and none given yet. */
   orderedHours: number | null
+  /** The guard lengths ordered, shortest first; null when they are not known. */
+  lengths: number[] | null
   limitPosts: number
   limitHours: number | null
   taken: number
@@ -63,6 +65,8 @@ export type StoreState = {
   counts: StoreCounts
   /** What a check stores. */
   orders: Orders
+  /** By 'guard|date': the post the day takes, and its hours that count or wait for an answer. Only days with either. */
+  posts: Record<string, { shift: Shift | null; hours: number }>
 }
 
 /** A store with no served day in the half month is not listed. */
@@ -139,7 +143,7 @@ function latestEnd(order: DayOrder): number {
 }
 
 /** Head office's approved totals for one date and shift. */
-function approvedOn(requests: OpenRequest[], date: string, shift: Shift) {
+export function approvedOn(requests: OpenRequest[], date: string, shift: Shift) {
   const rows = requests.filter((q) => q.kind === 'over_order' && q.answer === 'approve' && q.work_date === date && q.shift === shift)
   return {
     any: rows.length > 0,
@@ -255,6 +259,7 @@ function readShift(facts: StoreFacts, date: string, shift: Shift, order: ShiftOr
     shift,
     orderedPosts: order.posts,
     orderedHours: order.hours,
+    lengths: order.lengths,
     limitPosts,
     limitHours,
     taken,
@@ -349,6 +354,7 @@ const covers = (q: OpenRequest, c: Cell): boolean =>
 
 /** In pressing order: the missing order, then date by date (days, then shifts), the rounded days, what waits, the viewer's own line. */
 function readItems(
+  hereWaits: NonNullable<StoreRead['here_waits']>,
   orders: Map<string, DayOrder>,
   lines: Line[],
   cells: Cell[],
@@ -382,6 +388,13 @@ function readItems(
       .filter((c) => c.state.mark === 'waiting' && !open.some((q) => covers(q, c)))
       .map((c) => item('waiting', { date: c.date, guardId: c.guardId, shift: c.takes })),
   )
+
+  // The other half of this day waits at another store: the database takes no check here until it is answered.
+  for (const w of hereWaits) {
+    if (!items.some((i) => i.kind === 'waiting' && i.guardId === w.guard_id && i.date === w.work_date)) {
+      items.push(item('waiting', { date: w.work_date, guardId: w.guard_id }))
+    }
+  }
 
   // Open while a day of the line was not saved by somebody else, or a day of it has to be looked at or decided again.
   for (const guardId of ownIds) {
@@ -450,7 +463,7 @@ export function storeState(r: StoreRead, now: string): StoreState {
         open.some((q) => !q.guard_id && q.work_date === s.date && q.shift === s.shift),
     )
   const lines = readLines(r, cells, shifts)
-  const items = readItems(orders, lines, cells, shifts, open)
+  const items = readItems(r.here_waits ?? [], orders, lines, cells, shifts, open)
   const orderRows: Orders = Object.fromEntries(
     [...orders].map(([date, o]) => [date, { ds: { n: o.DS.posts, h: o.DS.hours }, ns: { n: o.NS.posts, h: o.NS.hours } }]),
   )
@@ -470,6 +483,12 @@ export function storeState(r: StoreRead, now: string): StoreState {
   return {
     status, dates, lines, shifts: shifts.map((s) => s.state), items,
     counts: readCounts(facts, lines, items), orders: orderRows,
+    posts: Object.fromEntries(
+      cells.flatMap((c) => {
+        const hours = (c.claim ?? c.waits)?.hours ?? 0
+        return c.takes || hours ? [[dayKey(c.guardId, c.date), { shift: c.takes, hours }] as const] : []
+      }),
+    ),
   }
 }
 

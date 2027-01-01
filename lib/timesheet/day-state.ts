@@ -146,6 +146,23 @@ function savedState(saved: SavedDay): DayState {
   return { mark: 'off', why: saved.kind, by, elsewhere: false }
 }
 
+/**
+ * What a day says, as one string. The page sends it back with the saved version, and the server compares it with its own fresh read, so it
+ * holds everything a press would act on. `held` is the hours that wait (view.ts).
+ */
+export function shownValue(day: DayState & { held?: number }): string {
+  switch (day.mark) {
+    case 'count': return `count ${day.shift} ${day.hours}`
+    case 'off': return `off ${day.why}`
+    case 'half': return `half ${day.side} ${day.shift}`
+    case 'round': return `round ${day.shift} ${day.typed} ${day.ordered}`
+    case 'decide': return `decide ${day.why} ${day.shift} ${day.hours}`
+    case 'waiting': return `waiting ${day.kind} ${day.held ?? ''}`
+    case 'look_again': return `look_again ${JSON.stringify([day.saved, day.now, day.elsewhereChanged])}`
+    default: return day.mark
+  }
+}
+
 export function dayState(i: DayInput): DayState {
   const waitingFor = i.request && i.request.status !== 'answered' ? i.request.kind : i.saved?.needs[0]
   if (waitingFor) return { mark: 'waiting', kind: waitingFor }

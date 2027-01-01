@@ -347,6 +347,12 @@ export const AUDIT_ACTIONS = {
     archive_void:   'manhour.archive_void',
     single_post_escalate_ias: 'manhour.single_post_escalate_ias',
   },
+  /** McDonald's DTR page (#699). Metadata holds ids, dates and codes only: no name, no note. */
+  timesheet: {
+    save: 'timesheet.save', undo: 'timesheet.undo', empty_post: 'timesheet.empty_post', no_order: 'timesheet.no_order',
+    ask: 'timesheet.ask', answer: 'timesheet.answer', take_back: 'timesheet.take_back', check: 'timesheet.check',
+    open_again: 'timesheet.open_again', copy: 'timesheet.copy', compare: 'timesheet.compare', guard: 'timesheet.guard',
+  },
   detachment: {
     status_update:    'detachment.status_update',
     delete:           'detachment.delete',

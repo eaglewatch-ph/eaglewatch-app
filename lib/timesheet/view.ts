@@ -6,12 +6,17 @@
 import type { DmcCellSoundoffIds } from '@/lib/dmc/cell-types'
 import { isNoonPhtAnchor } from '@/lib/datetime/pht'
 import { isNonWorkingStatus } from '@/lib/dtr/hours'
-import { clockHours, recordHours, type DayState } from './day-state'
+import { clockHours, recordHours, shownValue, type DayState } from './day-state'
 import { printOf, type Line, type OpenItem, type ShiftState, type StoreCounts, type StoreState, type StoreStatus } from './store-state'
 import type { DayKind, HistoryRow, How, KnownBy, OffKind, ReasonCode, RequestKind, Shift, StoreLevel, StoreRead } from './types'
 
 /** A day as the browser gets it. A waiting day also carries the hours that wait: saved, or on record at this store. */
-export type ViewDay = DayState & { held?: number }
+export type ViewDay = DayState & {
+  held?: number
+  /** The saved row's version, null when nobody saved the day; and what the day says (`shownValue`). A covering SA gets neither. */
+  version?: number | null
+  value?: string
+}
 export type ViewLine = Omit<Line, 'days'> & { days: ViewDay[] }
 
 export type ViewRequest = {
@@ -83,6 +88,12 @@ const withHeld = (read: StoreRead, dates: string[], line: Line): ViewLine => ({
   }),
 })
 
+/** What a press sends back as `shown`, for the days of a viewer who may write. */
+function shownDays(read: StoreRead, dates: string[], line: ViewLine): ViewLine {
+  const versions = new Map(read.facts.days.filter((d) => d.guard_id === line.guardId).map((d) => [d.work_date, d.version]))
+  return { ...line, days: line.days.map((day, i) => ({ ...day, version: versions.get(dates[i]) ?? null, value: shownValue(day) })) }
+}
+
 /** The names of these guards and no others. */
 const namesOf = (read: StoreRead, guardIds: (string | null)[]): Record<string, string> =>
   Object.fromEntries(guardIds.flatMap((id) => (id && read.names[id] !== undefined ? [[id, read.names[id]] as const] : [])))
@@ -104,7 +115,7 @@ export function toView(read: StoreRead, state: StoreState): StoreView {
   }
 
   const keep = state.dates.map((_, i) => i)
-  const lines = state.lines.map((l) => lineOf(withHeld(read, state.dates, l), keep))
+  const lines = state.lines.map((l) => shownDays(read, state.dates, lineOf(withHeld(read, state.dates, l), keep)))
   const onLines = new Set(lines.map((l) => l.guardId))
   const offers = read.offers.map((o) => ({ guardId: o.guard_id, name: o.name, slot: o.slot }))
   const requests = facts.requests.flatMap((q): ViewRequest[] => {

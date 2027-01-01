@@ -1372,7 +1372,7 @@ export const SECTIONS = [
             "   Time texted Supervisor: 0500H",
             "2) Called Supervisor to validate leave - Time called Supervisor: 0510H",
             "3) Leave status update every 3rd day - Dates: Oct 20, 23",
-            "4) Evidence presented: medical certificate",
+            "4) Evidence presented: photo and receipt of medicine, checkup receipt, Fit to Work",
             "Recommended duty start: Oct 26",
             "Shift: Night shift",
             "Recommended for release of assignment order",

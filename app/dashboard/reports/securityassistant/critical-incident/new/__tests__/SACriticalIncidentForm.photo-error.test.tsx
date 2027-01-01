@@ -26,7 +26,7 @@ vi.mock('@/components/reports/ai-grammar/useFilingReview', async (orig) => {
   return { ...m, fileWithReview: (...a: Parameters<typeof m.fileWithReview>) => { fileWithReview(...a); return m.fileWithReview(...a) } }
 })
 vi.mock('@/lib/forms/use-native-draft', () => ({ useNativeDraft: () => ({ restoredAt: null, discard: vi.fn(), clear: () => {}, flush: vi.fn() }) }))
-vi.mock('@/lib/forms/draft-storage', () => ({ draftKey: (...a: string[]) => a.join(':'), readDraft: () => null, writeDraft: () => true, removeDraft: () => {}, readDraftData: () => null }))
+vi.mock('@/lib/forms/draft-storage', () => ({ draftKey: (...a: string[]) => a.join(':'), readDraft: () => null, writeDraft: () => true, removeDraft: () => {}, pageDraftData: () => ({}) }))
 
 import { ERRORED_PHOTO, photoError } from '@/__tests__/helpers/errored-photo-uploader'
 import SACriticalIncidentForm from '../SACriticalIncidentForm'

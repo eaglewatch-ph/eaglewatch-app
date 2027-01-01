@@ -131,6 +131,8 @@ function DialogBody({
   const [preview, setPreview] = useState<PreviewState>({ status: 'loading' })
   // "Update contact number": pre-ticked whenever the preview offers it (the dialog body remounts on every opening).
   const [updateContact, setUpdateContact] = useState(true)
+  // "Turn off this old login": never pre-ticked, and the tick belongs to the preview it was made on, so a new read starts clear.
+  const [tickedOn, setTickedOn] = useState<LinkPreview | null>(null)
   const router = useRouter()
   const linkedRows = useLinkedRows()
   const queueMode = !!queue
@@ -202,7 +204,14 @@ function DialogBody({
           return
         }
         const openEmployee = showOpenEmployee ? { label: 'Open employee', onClick: () => router.push(employeeProfileHref(employeeId)) } : undefined
-        if (res.data.outcome === 'already_linked') {
+        const old = res.data.oldLogin
+        if (old) {
+          // The admin asked for the old login to go off: say what became of it. The employee profile is where it is turned back on.
+          const options = { duration: NEXT_STEP_TOAST_MS, ...(openEmployee && { action: openEmployee }) }
+          if (old.state === 'off') toast.success('Linked. The old login is off.', options)
+          else if (old.state === 'not_off') toast.warning(`Linked. The old login was NOT turned off: ${old.reason}. You can handle it in Multiple logins.`, options)
+          else toast.warning('Linked. We could not confirm whether the old login is off: check the employee profile.', options)
+        } else if (res.data.outcome === 'already_linked') {
           toast.success('Already linked — nothing changed.', { duration: NEXT_STEP_TOAST_MS, ...(openEmployee && { action: openEmployee }) })
         } else {
           const now = operationalRolesLabel(res.data.roles)
@@ -219,7 +228,8 @@ function DialogBody({
         if (isNextRedirect(e)) return
         addBreadcrumbLazy('action.rejected', 'admin-users:link-employee')
         // The link may have landed with only the response lost: fixed sentence, one probed repaint inside the transition.
-        const text = actionFailureText(e, maybeDoneText('Link', 'linked'))
+        const maybe = maybeDoneText('Link', 'linked')
+        const text = actionFailureText(e, outcome.replaceLogin ? `${maybe} The employee profile shows whether the old login is off.` : maybe)
         if (queue) {
           // Stay on this person. Nothing can be confirmed again until a fresh preview answers ("already linked" if it did land).
           if (isSignedOutRejection(e)) { setPreview({ status: 'error', text }); return }
@@ -239,6 +249,11 @@ function DialogBody({
   const ready = preview.status === 'ready' ? preview.data : null
   // A queue shows the mismatch before anything can be tapped: that person is left for an individual look.
   const stale = queueMode && ready?.outcome.kind === 'link' && (ready.submittedAt ?? null) !== submittedAt
+  // The old login the preview offers to turn off, with its row under "Existing logins": without the row the admin could not see which one. Never in a queue.
+  const offer = queueMode ? null : ready?.replaceLogin
+  const offeredRow = offer ? ready?.details?.logins?.rows.find((l) => l.id === offer.accountId) : undefined
+  const oldLogin = offer && offeredRow ? { ...offeredRow, usedRecently: offer.usedRecently } : null
+  const turnOffOld = !!oldLogin && tickedOn === ready
   const linkable = ready && !stale && ready.outcome.kind === 'link'
     ? {
         employeeId: ready.employee.id,
@@ -251,6 +266,7 @@ function DialogBody({
           sets: ready.outcome.linkDefaults,
           // an offered update always sends the two numbers the admin saw, with the tick as `replace`; not offered sends nothing and the link only fills blanks
           ...(ready.contactUpdate ? { contactOffer: { onFile: ready.contactUpdate.onFile, typed: ready.contactUpdate.typed, replace: updateContact } } : {}),
+          ...(oldLogin && turnOffOld ? { replaceLogin: { accountId: oldLogin.id } } : {}),
         } satisfies LinkConfirmation,
       }
     : null
@@ -286,7 +302,8 @@ function DialogBody({
       ) : (
         <PreviewDetails
           email={email} code={code} claimedCode={claimedCode} matchedByName={matchedByName} data={preview.data} warning={warning}
-          updateContact={updateContact} onUpdateContact={setUpdateContact} disabled={isPending || busy} newTab={queueMode}
+          updateContact={updateContact} onUpdateContact={setUpdateContact} disabled={isPending || busy} inQueue={queueMode}
+          oldLogin={oldLogin} turnOffOld={turnOffOld} onTurnOffOld={(v) => setTickedOn(v ? preview.data : null)}
         />
       )}
 
@@ -359,11 +376,12 @@ function ExistingLogins({ logins }: { logins: NonNullable<LinkPreview['details']
   )
 }
 
-function PreviewDetails({ email, code, claimedCode, matchedByName, data, warning, updateContact, onUpdateContact, disabled, newTab }: {
+function PreviewDetails({ email, code, claimedCode, matchedByName, data, warning, updateContact, onUpdateContact, oldLogin, turnOffOld, onTurnOffOld, disabled, inQueue }: {
   email: string | null; code: string; claimedCode?: string | null; matchedByName?: boolean; data: LinkPreview; warning?: string
   updateContact: boolean; onUpdateContact: (v: boolean) => void; disabled: boolean
-  /** In a queue a profile link must not leave the page. */
-  newTab: boolean
+  oldLogin: OldLogin | null; turnOffOld: boolean; onTurnOffOld: (v: boolean) => void
+  /** A "Link one by one" queue: a profile link must not leave the page, and no old login is ever mentioned as replaceable. */
+  inQueue: boolean
 }) {
   const claim = (claimedCode ?? '').trim()
   const isClaim = claim !== '' && claim.toLowerCase() === code.toLowerCase()
@@ -372,7 +390,7 @@ function PreviewDetails({ email, code, claimedCode, matchedByName, data, warning
   const { employee, selfReportedName, accountName, outcome, details, today } = data
   const name = employee.full_name ?? '(unnamed)'
   const profileHref = employeeProfileHref(employee.id)
-  const target = newTab ? { target: '_blank', rel: 'noopener' } : {}
+  const target = inQueue ? { target: '_blank', rel: 'noopener' } : {}
   const profileLink = (
     <Link href={profileHref} {...target} className={cn(TAP_MD, 'inline-flex items-center font-medium text-blue-700 hover:underline')}>{name}</Link>
   )
@@ -434,7 +452,9 @@ function PreviewDetails({ email, code, claimedCode, matchedByName, data, warning
           This is not the code this person typed at sign-up{claim ? '' : ' — they typed none'}.
         </p>
       ) : null}
-      {outcome.slot === 'additional' ? (
+      {turnOffOld ? (
+        <p className="text-xs text-muted-foreground">Becomes their login, and the old one is turned off.</p>
+      ) : outcome.slot === 'additional' ? (
         <p className="text-xs text-muted-foreground">Becomes a second login for this employee.</p>
       ) : null}
       {outcome.movedFrom.length > 0 ? (
@@ -463,6 +483,11 @@ function PreviewDetails({ email, code, claimedCode, matchedByName, data, warning
             )}
           </dl>
           <ExistingLogins logins={details.logins} />
+          {oldLogin ? (
+            <OldLoginOption login={oldLogin} checked={turnOffOld} onChange={onTurnOffOld} disabled={disabled} />
+          ) : data.replaceOffReason && !inQueue ? (
+            <p className="text-xs text-muted-foreground">{data.replaceOffReason}</p>
+          ) : null}
         </>
       ) : null}
 
@@ -501,6 +526,39 @@ function PreviewDetails({ email, code, claimedCode, matchedByName, data, warning
       <p className="rounded-md border bg-muted px-3 py-2 text-xs text-muted-foreground">
         {accountName ? 'Not verified' : 'Self-reported'} — confirm this is the same person before linking.
       </p>
+    </div>
+  )
+}
+
+type OldLogin = { id: string; email: string | null; lastSeenAt: string | null; usedRecently: boolean }
+
+// Offered only for the one other login that is on (the server decides, never this component).
+function OldLoginOption({ login, checked, onChange, disabled }: { login: OldLogin; checked: boolean; onChange: (v: boolean) => void; disabled: boolean }) {
+  return (
+    <div className="space-y-1.5">
+      <label className={cn(TAP_MD, 'flex items-start gap-3 rounded-md border bg-background px-3 py-2 cursor-pointer')}>
+        {/* tap-ok: wrapping <label> above carries TAP_MD — a native checkbox is a replaced element and generates no ::before for a slop */}
+        <input
+          type="checkbox"
+          checked={checked}
+          onChange={(e) => onChange(e.target.checked)}
+          disabled={disabled}
+          className="mt-0.5 size-4 rounded accent-primary"
+        />
+        <span className="min-w-0 text-sm">
+          <span className="font-medium text-foreground">Turn off this old login</span>
+          <span className="block break-words text-xs text-muted-foreground">
+            {login.email ?? '(no email)'} · {login.lastSeenAt ? <>last seen <PhtDate instant={login.lastSeenAt} month="short" /></> : 'last seen: not recorded'}
+          </span>
+          {login.usedRecently ? <span className="block text-xs font-medium text-warning-fg">used in the last 7 days</span> : null}
+        </span>
+      </label>
+      {checked ? (
+        <p className="text-xs font-medium text-warning-fg">
+          Before you turn it off: reports saved on their phone but not sent yet can only be sent from the old login. Their own list of past reports
+          starts empty on the new login; the reports themselves stay on record.
+        </p>
+      ) : null}
     </div>
   )
 }

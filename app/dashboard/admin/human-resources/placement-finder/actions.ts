@@ -109,7 +109,13 @@ export async function findPlacements(input: FindPlacementsInput): Promise<FindPl
     }
   }
 
-  const sites = await loadPlacementSites()
+  let sites: Awaited<ReturnType<typeof loadPlacementSites>>
+  try {
+    sites = await loadPlacementSites()
+  } catch (e) {
+    console.error('[placement-finder] could not load the sites', e)
+    return { error: "Couldn't load the sites. Try again." }
+  }
   const ranked = rankSites(
     { lat: origin.lat, lng: origin.lng },
     sites,

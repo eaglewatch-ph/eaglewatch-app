@@ -101,7 +101,13 @@ export async function suggestBetterPlacements(input: SuggestInput): Promise<Sugg
   // lazy geocode (no-op when already geocoded or no address)
   await geocodeGuardHome(input.guardId, false).catch(() => {})
 
-  const view = await loadFitSitesForGuard(input.guardId, { onlyNeed: input.onlyNeed, onlyEligible: input.onlyEligible })
+  let view: GuardFitView | null
+  try {
+    view = await loadFitSitesForGuard(input.guardId, { onlyNeed: input.onlyNeed, onlyEligible: input.onlyEligible })
+  } catch (e) {
+    console.error('[guard-fit] could not load the suggestions', { guardId: input.guardId, error: e })
+    return { error: "Couldn't load the site suggestions. Try again." }
+  }
   if (!view) return { error: 'Guard not found.' }
   return { ok: true, view }
 }

@@ -1,5 +1,6 @@
 // Which stores the Territories PDF prints: the territory rows (no homes, session client) joined to the roll-up and run
-// through the screen's own predicate. Any failed read throws; the route answers with its normal error.
+// through the screen's own predicate. A failed read, or a picked store the roll-up lacks, throws; the route answers with
+// its normal error.
 import 'server-only'
 import type { ShiftRollup } from '@/lib/store-shifts/load-shift-rollup'
 import type { StoreSelection } from '@/lib/store-shifts/pdf/build'
@@ -27,6 +28,8 @@ export async function loadTerritorySelection(
   })
   const saNames = new Map(sas.map((s) => [s.employeeId, s.name]))
   const picked = filterListStores(joinStores(stores, rollup), filters, { client, saNames, rollup })
+  // The PDF's rows come from the roll-up, so such a store would be left out of it.
+  if (picked.some((s) => !s.roll)) throw new Error('Territories PDF: a listed store has no hours and guards')
   const words = describeListFilters(filters, client)
   return {
     ids: new Set(picked.map((s) => s.id)),

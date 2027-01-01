@@ -31,7 +31,8 @@ const total = (v: number | null): number | string => (v === null ? '' : Math.rou
 /** Today's columns, then (only when the roll-up is there) its totals. Stores only the roll-up knows get their own row. */
 export function buildStatsCsv(stats: TerritoryStats, rollup?: StatsCsvRollup): StatsCsv {
   const groups = rollup && rollup.groups.every((g) => g.totals.manHours !== null) ? rollup.groups : null
-  const outside = groups?.find((g) => g.key === NOT_IN_TERRITORIES_KEY)
+  // Listed even when some group's totals are unknown: these stores are in the file only through this row.
+  const outside = rollup?.groups.find((g) => g.key === NOT_IN_TERRITORIES_KEY)
   const allByRegion = { ...stats.total.byRegion }
   for (const [k, n] of Object.entries(outside?.byRegion ?? {})) allByRegion[k] = (allByRegion[k] ?? 0) + n
 

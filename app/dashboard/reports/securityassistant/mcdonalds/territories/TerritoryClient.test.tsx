@@ -405,6 +405,18 @@ describe('Stores CSV', () => {
       'Store outside': 'Oto Outside',
     })
   })
+
+  // A file that silently leaves a listed store out is read as the whole list.
+  it('turns the stores files off when the loaded roll-up lacks a listed store', async () => {
+    const d = data()
+    const rolls = d.stores.slice(1).map((c) => roll(c.store.detachmentId))
+    await act(async () => {
+      render(<TerritoryClient today="2026-11-12" data={d} rollup={Promise.resolve(loaded(rolls))} />)
+    })
+    expect(exportItem('Stores CSV').getAttribute('aria-disabled')).toBe('true')
+    expect(screen.queryByRole('menuitem', { name: 'PDF' })?.getAttribute('href')).toBeFalsy()
+    expect(screen.getByText('Stores CSV and PDF are off: hours and guards could not load')).toBeTruthy()
+  })
 })
 
 describe('Export PNG', () => {

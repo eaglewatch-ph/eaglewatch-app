@@ -301,7 +301,7 @@ export type SaGroupKind = 'sa' | 'label' | 'unassigned' | 'needs_review' | 'not_
 
 export interface SaGroupTotals {
   stores: number
-  /** Null (with every figure below) while the roll-up is missing. Never 0 for "unknown". */
+  /** Null (with every figure below) while the roll-up is missing or lacks one of the group's stores. Never 0 for "unknown". */
   dayPosts: number | null
   nightPosts: number | null
   /** Per day: scheduled window hours or authorized hours, by `client.manHoursBasis`. */
@@ -353,16 +353,16 @@ function groupName(s: TerritoryListStore, saNames: ReadonlyMap<string, string>):
 
 function groupTotals(stores: readonly TerritoryListStore[], ctx: ListContext): SaGroupTotals {
   const { rollup, client } = ctx
-  if (!rollup?.ok) {
+  const rolls = stores.flatMap((s) => (s.roll ? [s.roll] : []))
+  // A sum that leaves one of the group's stores out is not the group's figure.
+  if (!rollup?.ok || rolls.length < stores.length) {
     return { stores: stores.length, dayPosts: null, nightPosts: null, manHours: null, relievers: null, unfilled: null, dqCount: null }
   }
   const ids = new Set(stores.map((s) => s.id))
   const t = { dayPosts: 0, nightPosts: 0, manHours: 0, relievers: 0, unfilled: 0 }
-  for (const s of stores) {
-    t.dayPosts += rollup.shiftCounts[s.id]?.day ?? 0
-    t.nightPosts += rollup.shiftCounts[s.id]?.night ?? 0
-    const r = s.roll
-    if (!r) continue
+  for (const r of rolls) {
+    t.dayPosts += rollup.shiftCounts[r.id]?.day ?? 0
+    t.nightPosts += rollup.shiftCounts[r.id]?.night ?? 0
     // Scheduled = duty-window hours, as buildSaWorkload sums them; authorized = the IDOF ledger, as Planet Sports shows.
     t.manHours += client.manHoursBasis === 'scheduled' ? (r.dayHours ?? 0) + (r.nightHours ?? 0) : r.authManHoursDay + r.authManHoursNight
     t.relievers += r.netRelieverTotal

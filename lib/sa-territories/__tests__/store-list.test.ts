@@ -147,6 +147,14 @@ describe('groupBySa / sortGroups / nearestStores', () => {
     })
   })
 
+  // A sum that leaves out a store the roll-up lacks reads as that SA's whole load.
+  it('gives null, never a partial sum, for a group holding a store the loaded roll-up lacks', () => {
+    const rollup = loaded(rolls.filter((r) => r.id !== '2'), { shiftCounts })
+    const [ana, ben] = groupBySa(joinStores(classified, rollup), { client: mcdo, saNames, rollup })
+    expect(ana.totals).toMatchObject({ stores: 2, dayPosts: null, nightPosts: null, manHours: null, relievers: null, unfilled: null })
+    expect(ben.totals).toMatchObject({ stores: 1, manHours: 12, unfilled: 2 })
+  })
+
   it('names the closest stores, never itself or one without a location', () => {
     const list = joinStores(classified, null)
     expect(nearestStores('1', list).map((s) => s.id)).toEqual(['3', '4', '5'])

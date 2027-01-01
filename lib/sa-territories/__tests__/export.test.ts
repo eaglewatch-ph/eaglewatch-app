@@ -72,6 +72,9 @@ describe('buildStatsCsv with roll-up totals', () => {
   it('keeps today\'s columns when the roll-up is missing, and Planet Sports has no night column', () => {
     const missing = buildStatsCsv(stats, { client: TERRITORY_CLIENTS.mcdo, groups: [group('a', null)] })
     expect(missing.columns).toEqual(buildStatsCsv(stats).columns)
+    // One incomplete group must not drop the stores listed outside territories from the file.
+    const partial = buildStatsCsv(stats, { client: TERRITORY_CLIENTS.mcdo, groups: [group('a', null), group('not_in_territories', 3)] })
+    expect(partial.rows.map((r) => r.SA)).toContain('Not in territories')
     const ps = buildStatsCsv(stats, { client: TERRITORY_CLIENTS.planet_sports, groups: [group('a', 1)] })
     expect(ps.columns).not.toContain('Night posts')
     expect(ps.columns).toContain('Authorized man-hours per day')

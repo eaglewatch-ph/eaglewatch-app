@@ -134,6 +134,14 @@ describe('GET mcdonalds store-shifts pdf — ?view=territories', () => {
     expect(Object.fromEntries(selection().saText)).toEqual({ in: 'Ana', out: '', extra: 'Vic Supervisor' })
   })
 
+  it('answers with an error, never a PDF missing a listed store the roll-up lacks', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    loadShiftRollup.mockResolvedValue({ refDate: TODAY, auth: { stores: [] }, perStore: [store('in')], dq: [], rows: [] })
+    const res = await call('?view=territories')
+    expect(res.status).toBe(500)
+    expect(buildStoresPdfData).not.toHaveBeenCalled()
+  })
+
   it('answers with an error, never an unfiltered PDF, when the territory read fails', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     loadTerritoryStores.mockRejectedValue(new Error('read failed'))

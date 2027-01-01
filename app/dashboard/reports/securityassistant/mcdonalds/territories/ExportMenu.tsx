@@ -52,10 +52,12 @@ export default function ExportMenu({
 }) {
   const [pngError, setPngError] = useState<string | null>(null)
   const ready = rollup?.ok ? rollup : null
-  // Stores CSV and PDF carry the real assignments, hours and guards.
+  // Stores CSV and PDF carry the real assignments, hours and guards. Both are off when the roll-up lacks a listed store,
+  // so neither file leaves one out.
+  const complete = ready !== null && stores.every((s) => s.roll !== null)
   const reason = inProposed
     ? 'Switch to Current to export'
-    : ready
+    : complete
       ? null
       : rollupState(rollup) === 'loading'
         ? 'Stores CSV and PDF are available once hours and guards load'

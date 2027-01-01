@@ -148,7 +148,7 @@ jobs:
   #
   # ITS SECOND STEP asks the same question about the login these checks themselves use: `catalog_checker`
   # (`npm run audit:catalog-checker`). Migration 20270415100200 proved it holds three functions and nothing else once, at
-  # apply time; a later GRANT typed into the SQL editor is seen only here. Both steps report even when the other fails.
+  # apply time; a later GRANT typed into the SQL editor is seen only here. The login step reports even when the relation step is red.
   relation-drift:
     name: Relation grant drift
     # Ops host only (OPS_HOST, see .github/workflows/README.md): a copy of this repository without the variable skips every job.
@@ -203,6 +203,7 @@ jobs:
       # on every migration PR, from the same query builder, so neither half is
       # taken on trust.
       - name: Compare production relation grants against the invariant
+        id: relation-grants
         env:
           # The script reads DATABASE_URL when no --database-url is passed, so
           # the npm script is the same command a human runs locally:
@@ -210,9 +211,10 @@ jobs:
           DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: npm run audit:relation-drift
 
-      # always(): a red relation invariant must not hide this verdict (the job is still red; the tripwire keys on the job result).
+      # A red relation invariant must not hide this verdict (the job is still red; the tripwire keys on the job result). It is
+      # skipped when the relation step was (no secret or no install: there is nothing to run) and when the run is cancelled.
       - name: Compare production's weekly-check login against what it should hold
-        if: always()
+        if: ${{ !cancelled() && steps.relation-grants.outcome != 'skipped' }}
         env:
           DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: npm run audit:catalog-checker
@@ -314,10 +316,12 @@ jobs:
 
         **The weekly checks' login** (`node scripts/check-catalog-checker-role.mjs`): `catalog_checker` does not
         hold exactly what migration 20270415100200 gave it. Each finding line names one thing: a changed attribute or
-        setting, a membership, an owned object, a schema or database privilege, a relation or function grant, or one of
-        its three functions it can no longer run (`role-missing`: there is no such role at all). A from-zero replay
-        runs the same check (`npm run verify:catalog-checker`), so a green replay means the change was made on
-        production directly: undo it there with a migration, then run this workflow again.
+        setting, a membership, an owned object, a schema or database privilege, a relation or function grant, any other
+        grant by name, a grant option, or one of its three functions it can no longer run (`role-missing`: there is no
+        such role at all). A from-zero replay runs the same check (`npm run verify:catalog-checker`), so a green replay
+        means the change was made on production directly: undo it there with a migration, then run this workflow again.
+        The one line a replay cannot show is `wrong-login`: `SUPABASE_DB_URL` connects as some other login. Point the
+        secret at `catalog_checker`, then run this workflow again.
 
   # Weekly production arm of the admin-tier RLS rewrite (docs/rls/README.md): the admin-tier ratchet, the
   # helper contract and the whole-catalog policy snapshot, all read against PRODUCTION. Same SUPABASE_DB_URL

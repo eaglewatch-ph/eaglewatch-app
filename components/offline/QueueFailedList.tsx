@@ -56,6 +56,7 @@ export default function QueueFailedList({ className }: { className?: string }) {
               if (it.confirmStart) return (
                 <div className="mt-0.5 text-xs text-red-600">
                   <p>Your duty that started on <PhtDateTime value={new Date(it.confirmStart.submitted_at)} preset="medium" /> is still open. Is this its End of Duty?</p>
+                  <p>If not, {it.formId === 'sa-soundoff' ? 'tell head office so they can add' : 'ask your SA to file'} the Start and End for that day, then tap Discard.</p>
                   <p>This End of Duty was saved on this phone on <PhtDateTime value={new Date(it.savedAt)} preset="medium" />.</p>
                 </div>
               )

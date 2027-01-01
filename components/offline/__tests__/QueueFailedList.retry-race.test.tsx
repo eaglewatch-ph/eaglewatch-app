@@ -53,15 +53,20 @@ describe('QueueFailedList — Retry', () => {
 })
 
 describe('QueueFailedList — an End the server could not place', () => {
-  // Catches: the question not offered (the End can only be discarded), or "Yes, file it" not resending it for that Start.
-  it('asks it instead of Retry, and "Yes, file it" sends the End for that Start', async () => {
-    await enqueue(item)
+  // Catches: the question not offered (the End can only be discarded), "Yes, file it" not resending it for that Start, or a "no" left
+  // with nothing to do (and an SA sent to "your SA").
+  it.each([
+    ['guard-soundoff', 'If not, ask your SA to file the Start and End for that day, then tap Discard.'],
+    ['sa-soundoff', 'If not, tell head office so they can add the Start and End for that day, then tap Discard.'],
+  ])('asks it instead of Retry for %s, says what to do if not, and "Yes, file it" sends the End for that Start', async (formId, ifNot) => {
+    await enqueue({ ...item, formId })
     const confirmStart = { id: 'st-1', submitted_at: '2026-10-01T00:00:00Z' }
     await idbPut('queue', { ...(await idbGet<QueueItem>('queue', 'r'))!, status: 'failed', lastError: 'boom', confirmStart })
     const onRetry = vi.fn()
     window.addEventListener(QUEUE_RETRY_EVENT, onRetry)
     render(<QueueFailedList />)
     expect(await screen.findByText(/Your duty that started on/)).toHaveTextContent(/Oct 1, 2026.*8:00\s?AM is still open\. Is this its End of Duty\?/)
+    expect(screen.getByText(ifNot)).toBeInTheDocument()
     expect(screen.getByText(/saved on this phone/i)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Discard' })).toBeInTheDocument()

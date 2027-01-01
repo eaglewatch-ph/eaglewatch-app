@@ -13,6 +13,11 @@ import { InLine } from './InLine'
 import { ReturnForm, StartForm } from './StartForm'
 
 type Lang = keyof typeof COPY
+/**
+ * notRemembered: the number on screen is kept, but this phone sends no cookie, so its place in line cannot be read.
+ * The value is the queue day the number belongs to.
+ */
+type Shown = ApplyState & { notRemembered?: string }
 
 const LANG_KEY = 'ewi-apply-lang'
 const LANGUAGES = [
@@ -29,7 +34,7 @@ export default function ApplyPhone({
   turnstileSiteKey: string | null
 }) {
   const [lang, setLang] = useState<Lang>('en')
-  const [state, setState] = useState(initialState)
+  const [state, setState] = useState<Shown | null>(initialState)
   const [switching, setSwitching] = useState(false)
   const [offline, setOffline] = useState(false)
   const [lostSession, setLostSession] = useState(false)
@@ -60,7 +65,13 @@ export default function ApplyPhone({
           throw new Error('apply state unavailable')
         }
         setOffline(false)
-        setState(reply.state)
+        const next = reply.state
+        setState((shown) => {
+          if (next.kind !== 'none' || !next.noCookie || shown?.kind !== 'in_line') return next
+          // A phone that blocks cookies keeps its number. The first such answer dates it; one from another day drops it.
+          if (shown.notRemembered && shown.notRemembered !== next.day) return next
+          return { ...shown, notRemembered: next.day }
+        })
       },
     })
     return () => {
@@ -77,8 +88,9 @@ export default function ApplyPhone({
   }
 
   const startForm = switching || state?.kind === 'none'
+  const notRemembered = state?.kind === 'in_line' && !!state.notRemembered
   // the full-screen call covers the notice up here, so it says it itself
-  const called = state?.kind === 'in_line' && state.line === 'called' && !startForm
+  const called = state?.kind === 'in_line' && state.line === 'called' && !notRemembered && !startForm
 
   return (
     <main lang={lang} className="min-h-dvh bg-background px-4 py-6">
@@ -87,7 +99,7 @@ export default function ApplyPhone({
           <h1 className="min-w-0 text-xl font-semibold break-words">{copy.title}</h1>
           <SegmentedToggle label={copy.language} options={LANGUAGES} value={lang} onChange={chooseLang} />
         </header>
-        {(offline || state === null) && !called && (
+        {(offline || state === null) && !called && !notRemembered && (
           <p role="status" className="rounded-md bg-warning-bg p-3 text-sm text-warning-fg">
             {copy.connectionLost}
           </p>
@@ -112,7 +124,13 @@ export default function ApplyPhone({
             onSwitch={() => setSwitching(true)}
           />
         ) : state?.kind === 'in_line' ? (
-          <InLine state={state} copy={copy} offline={offline} onSwitch={() => setSwitching(true)} />
+          <InLine
+            state={state}
+            copy={copy}
+            offline={offline}
+            notRemembered={notRemembered}
+            onSwitch={() => setSwitching(true)}
+          />
         ) : null}
       </div>
     </main>

@@ -8,7 +8,8 @@ import { OFFLINE_TOAST_TEXT, SAFE_REFRESH_TOAST_ID } from '@/lib/ui/safe-refresh
 import { PLANET_SPORTS_TERRITORY_CLIENT } from '@/lib/sa-territories/clients'
 import type { TerritoryMapProps } from './TerritoryMapView'
 import type { ProposalRow } from '@/lib/sa-territories/proposals'
-import type { ClassifiedStore, ProposalSummary, StoreAssignee, TerritoryPageData, TerritoryStore } from '@/lib/sa-territories/types'
+import type { ClassifiedStore, ProposalSummary, StoreAssignee, TerritoryPageData, TerritoryRollup, TerritoryStore } from '@/lib/sa-territories/types'
+import type { StoreRollup } from '@/lib/store-shifts/manpower-rollup'
 
 // ---- stand-ins -------------------------------------------------------------------------------------------------------
 const PATH = '/dashboard/reports/securityassistant/mcdonalds/territories'
@@ -53,8 +54,8 @@ vi.mock('./apply-actions', () => applyActions)
 // Leaflet cannot run in jsdom: a stub draws one focusable button per pin (the real map marks its pin paths the same way,
 // data-pin-id) and forwards clicks to onPinClick, which is only passed in Proposed mode.
 vi.mock('./TerritoryMap.dynamic', () => ({
-  default: ({ model, onPinClick }: TerritoryMapProps) => (
-    <div data-testid="territory-map" data-clickable={String(onPinClick !== undefined)}>
+  default: ({ model, onPinClick, focusKey }: TerritoryMapProps) => (
+    <div data-testid="territory-map" data-clickable={String(onPinClick !== undefined)} data-focus={focusKey ?? ''}>
       {model.pins.map((p) => (
         <button
           key={p.id}
@@ -99,6 +100,8 @@ const store = (id: string, assignee: StoreAssignee, over: Partial<TerritoryStore
     ...over,
   },
 })
+const rollStub = (id: string) =>
+  ({ id, name: `Store ${id}`, area: 'Luzon', saRefs: [], netRelieverTotal: 0, vacancies: 0 }) as unknown as StoreRollup
 const A: StoreAssignee = { kind: 'sa', employeeId: 'a' }
 const B: StoreAssignee = { kind: 'sa', employeeId: 'b' }
 
@@ -189,8 +192,8 @@ describe('Proposed view', () => {
     expect(pin('s1').getAttribute('data-moved-from')).toBe('Ana Reyes')
     expect(pin('s2').getAttribute('data-moved')).toBe('false')
 
-    const ana = within(screen.getByTestId('territory-stats')).getByRole('button', { name: /Ana Reyes/ }).closest('tr') as HTMLElement
-    expect(within(ana).getAllByRole('cell')[1].textContent).toBe('2 → 1 (-1)')
+    const ana = screen.getAllByTestId('stats-row').find((r) => r.getAttribute('data-sa-key') === 'a') as HTMLElement
+    expect(within(ana).getByTestId('store-count').textContent).toBe('2 → 1 (-1)')
     expect(ana.getAttribute('data-changed')).toBe('true')
 
     expect(screen.getByTestId('chip-moves').textContent).toBe('1 move')
@@ -200,6 +203,35 @@ describe('Proposed view', () => {
 
     fireEvent.click(screen.getByLabelText('Only stores that change SA'))
     expect(screen.getAllByTestId('pin').map((p) => p.getAttribute('data-pin-id'))).toEqual(['s1'])
+  })
+
+  // Proposed prints a change, not a count: both sides must hold the stores only the roll-up knows.
+  it('an unchanged proposal totals the same stores as Current, those outside territories included', async () => {
+    const rolls = ['s1', 's2', 's3', 's4', 'outside'].map(rollStub)
+    const rollup: TerritoryRollup = { ok: true, stores: rolls, dq: [], noWindowIds: [], shiftCounts: {}, phonesUnavailable: false, storeGroups: null }
+    await act(async () => {
+      render(<TerritoryClient today="2026-11-12" data={pageData()} proposalEditor={selectedEditor()} rollup={Promise.resolve(rollup)} />)
+    })
+    expect(toggle('Proposed').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('total-row').textContent).toContain('Total: 5 stores')
+  })
+
+  // A map still focused on an SA who has no row fades every pin, and there is no open row to close.
+  it.each([
+    ['a search removes the open row', [], 'a', () => fireEvent.change(screen.getByLabelText('Search store, city or SA'), { target: { value: 'Ben' } })],
+    [
+      'Current has no row for a proposal-only group',
+      [{ detachmentId: 's2', proposedEmployeeId: null, proposedSaLabel: 'TBD Mia', baseEmployeeIds: ['a'] }],
+      'label:TBD Mia',
+      () => fireEvent.click(toggle('Current')),
+    ],
+  ])('the map drops the focus when %s', (_why, rows: ProposalRow[], key, leave) => {
+    render(<TerritoryClient today="2026-11-12" data={pageData()} proposalEditor={selectedEditor(rows)} />)
+    const focus = () => screen.getByTestId('territory-map').getAttribute('data-focus')
+    fireEvent.click(document.querySelector(`li[data-sa-key="${key}"] button[aria-expanded]`) as HTMLElement)
+    expect(focus()).toBe(key)
+    leave()
+    expect(focus()).toBe('')
   })
 
   it('Current shows the real assignments again and hides the filter', () => {
@@ -693,12 +725,10 @@ describe('create-employee link for label-only (TBD) SAs', () => {
     { detachmentId: 's1', proposedEmployeeId: null, proposedSaLabel: 'TBD Mia', baseEmployeeIds: ['a'] },
   ]
 
-  it('links the legend entry, the stats row and the reassign card to the employee form when the viewer may use it', () => {
+  it('links the SA row and the reassign card to the employee form when the viewer may use it', () => {
     render(<TerritoryClient today="2026-11-12" data={pageData()} proposalEditor={selectedEditor(tbdRows)} />)
-    const legend = screen.getByTestId('legend-create-employee')
-    expect(legend.textContent).toBe('Not in the app yet — create the employee, then assign')
-    expect(within(legend).getByRole('link', { name: 'create the employee' }).getAttribute('href')).toBe(HREF)
     const stats = screen.getByTestId('stats-create-employee')
+    expect(stats.textContent).toBe('Not in the app yet — create the employee, then assign')
     expect(within(stats).getByRole('link', { name: 'create the employee' }).getAttribute('href')).toBe(HREF)
     fireEvent.click(pin('s1'))
     const card = screen.getByTestId('popup-create-employee')
@@ -716,7 +746,7 @@ describe('create-employee link for label-only (TBD) SAs', () => {
 
   it('without HR edit rights the same words show but nothing links to the form', () => {
     render(<TerritoryClient today="2026-11-12" data={pageData()} proposalEditor={{ ...selectedEditor(tbdRows), canCreateEmployee: false }} />)
-    expect(screen.getByTestId('legend-create-employee').textContent).toContain('Not in the app yet')
+    expect(screen.getByTestId('stats-create-employee').textContent).toContain('Not in the app yet')
     expect(screen.queryByRole('link', { name: 'create the employee' })).toBeNull()
     fireEvent.click(pin('s1'))
     expect(screen.queryByRole('link', { name: 'create the employee' })).toBeNull()
@@ -1159,5 +1189,32 @@ describe('Apply', () => {
     expect(blocked.textContent).toMatch(/not in the app yet/)
     expect(await dialogBtn('Apply')).toHaveProperty('disabled', true)
     expect(applyActions.previewApply).not.toHaveBeenCalled()
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+describe('exports in Proposed', () => {
+  const rollup = Promise.resolve({
+    ok: true as const, stores: pageData().stores.map((c) => rollStub(c.store.detachmentId)),
+    dq: [], noWindowIds: [], shiftCounts: {}, phonesUnavailable: false, storeGroups: null,
+  })
+  const openExports = () => fireEvent.keyDown(screen.getByRole('button', { name: 'Export' }), { key: 'Enter' })
+  const disabled = (name: string) => screen.getByRole('menuitem', { name }).getAttribute('aria-disabled')
+
+  // The Stores CSV and the PDF carry today's real cover: offered over a draft, they would be read as the proposal.
+  it('turns the Stores CSV and the PDF off, and leaves them on in Current', async () => {
+    await act(async () => {
+      render(<TerritoryClient today="2026-11-12" data={pageData()} proposalEditor={selectedEditor()} rollup={rollup} />)
+    })
+    openExports()
+    expect(disabled('Stores CSV')).toBe('true')
+    expect(disabled('PDF')).toBe('true')
+    expect(screen.getByText('Switch to Current to export')).toBeTruthy()
+    expect(disabled('SA totals CSV')).toBeNull()
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
+    fireEvent.click(toggle('Current'))
+    openExports()
+    expect(disabled('Stores CSV')).toBeNull()
+    expect(screen.getByRole('menuitem', { name: 'PDF' }).getAttribute('href')).toContain('/store-shifts/pdf?view=territories')
   })
 })

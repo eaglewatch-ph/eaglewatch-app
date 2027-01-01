@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { TerritoryMapProps } from './TerritoryMapView'
 import { PLANET_SPORTS_TERRITORY_CLIENT } from '@/lib/sa-territories/clients'
-import type { ClassifiedStore, StoreAssignee, TerritoryPageData, TerritorySa, TerritoryStore } from '@/lib/sa-territories/types'
+import type { ClassifiedStore, StoreAssignee, TerritoryPageData, TerritoryRollup, TerritorySa, TerritoryStore } from '@/lib/sa-territories/types'
+import type { StoreRollup } from '@/lib/store-shifts/manpower-rollup'
 
 // A tiny stand-in for Next's URL sync: replaceState/pushState update the query and re-render useSearchParams users.
 const PATH = '/dashboard/reports/securityassistant/mcdonalds/territories'
@@ -104,9 +105,29 @@ function data(over: Partial<TerritoryPageData> = {}, sas?: TerritorySa[]): Terri
   }
 }
 
-const statsButton = (name: string) =>
-  within(screen.getByTestId('territory-stats')).getByRole('button', { name: new RegExp(name) })
-const row = (name: string) => statsButton(name).closest('tr') as HTMLElement
+const row = (name: string) => {
+  const found = screen.getAllByTestId('stats-row').find((r) => r.textContent?.includes(name))
+  if (!found) throw new Error(`no SA row for ${name}`)
+  return found
+}
+const openButton = (name: string) => row(name).querySelector('button[aria-expanded]') as HTMLButtonElement
+const count = (name: string) => within(row(name)).getByTestId('store-count').textContent
+const eye = (key: string) => screen.getAllByTestId('legend-entry').find((e) => e.getAttribute('data-legend-key') === key)!
+const exportItem = (name: string) => {
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Export' }), { key: 'Enter' })
+  return screen.getByRole('menuitem', { name })
+}
+
+const roll = (id: string, over: Partial<StoreRollup> = {}): StoreRollup => ({
+  id, name: `Store ${id}`, city: null, region: 'NCR', area: 'NCR', saRefs: [], franchiseOwner: null, relieverRatio: null,
+  brand: null, basis: 'window', dayHours: 12, nightHours: null, dayWindow: '07:00-19:00', nightWindow: null,
+  windowState: { day: 'complete', night: 'blank' }, hasDayPostIdof: true, hasNightPostIdof: false, authDayToday: 1,
+  authNightToday: 0, dayDrift: false, nightDrift: false, netRelieverDs: 0, netRelieverNs: 0, netRelieverTotal: 0,
+  authManHoursDay: 0, authManHoursNight: 0, slotsTotal: 2, slotsFilled: 1, vacancies: 1, guards: [], ...over,
+})
+const loaded = (stores: StoreRollup[], over: Partial<Extract<TerritoryRollup, { ok: true }>> = {}): TerritoryRollup => ({
+  ok: true, stores, dq: [], noWindowIds: [], shiftCounts: {}, phonesUnavailable: false, storeGroups: null, ...over,
+})
 
 beforeEach(() => {
   push.mockReset()
@@ -125,12 +146,12 @@ afterEach(() => {
 describe('TerritoryClient', () => {
   it('region filter changes the stats and the pins', async () => {
     render(<TerritoryClient today="2026-11-12" data={data()} />)
-    expect(within(row('Ana')).getAllByRole('cell')[1].textContent).toBe('3')
+    expect(count('Ana')).toBe('3')
     expect(screen.getAllByTestId('pin')).toHaveLength(7)
 
     await act(async () => setUrl('region=NCR&group=all'))
-    expect(within(row('Ana')).getAllByRole('cell')[1].textContent).toBe('1')
-    expect(within(row('Ben')).getAllByRole('cell')[1].textContent).toBe('2')
+    expect(count('Ana')).toBe('1')
+    expect(count('Ben')).toBe('2')
     expect(screen.getByTestId('total-row').textContent).toContain('4')
     expect(screen.getAllByTestId('pin')).toHaveLength(4)
   })
@@ -143,17 +164,29 @@ describe('TerritoryClient', () => {
   })
 
   it('region select writes ?region= shallow (no navigation), keeps the group, and re-filters at once', () => {
-    render(<TerritoryClient today="2026-11-12" data={data()} />)
+    const grouped = data()
+    for (const c of grouped.stores) c.store.storeRegion = 'NORTH'
+    setUrl('group=NORTH')
+    render(<TerritoryClient today="2026-11-12" data={grouped} />)
     fireEvent.change(screen.getByLabelText('Region'), { target: { value: 'NCR' } })
     expect(push).not.toHaveBeenCalled()
     expect(replace).not.toHaveBeenCalled()
-    expect(currentHref).toBe(`${PATH}?region=NCR&group=all`)
+    expect(currentHref).toBe(`${PATH}?group=NORTH&region=NCR`)
+    expect(screen.getAllByTestId('pin')).toHaveLength(4)
+  })
+
+  it('a filter shows its new value at once, before Next catches up with the URL', () => {
+    // Next applies a shallow write in a transition: useSearchParams still holds the old query when the click ends.
+    vi.spyOn(window.history, 'replaceState').mockImplementation(() => {})
+    render(<TerritoryClient today="2026-11-12" data={data()} />)
+    fireEvent.change(screen.getByLabelText('Region'), { target: { value: 'NCR' } })
+    expect((screen.getByLabelText('Region') as HTMLSelectElement).value).toBe('NCR')
     expect(screen.getAllByTestId('pin')).toHaveLength(4)
   })
 
   it('a region change keeps the legend toggles, Shade and Lines', () => {
     render(<TerritoryClient today="2026-11-12" data={data()} />)
-    const legendB = () => screen.getAllByTestId('legend-entry').find((e) => e.getAttribute('data-legend-key') === 'b')!
+    const legendB = () => eye('b')
     fireEvent.click(legendB())
     fireEvent.click(screen.getByLabelText('Shade territories'))
     fireEvent.change(screen.getByLabelText('Region'), { target: { value: 'NCR' } })
@@ -174,6 +207,18 @@ describe('TerritoryClient', () => {
     expect(statsRows()).toContain('a')
     expect(statsRows()).not.toContain('b')
     expect(screen.getByTestId('territory-summary').textContent).toContain('1 SAs')
+  })
+
+  // A drill into a region held only by stores outside territories would otherwise show, and print, every region.
+  it('offers a region only the roll-up stores have, and filters to it', async () => {
+    const d = data()
+    const rolls = [...d.stores.map((c) => roll(c.store.detachmentId)), roll('outside', { area: 'Visayas' })]
+    setUrl('region=Visayas')
+    await act(async () => {
+      render(<TerritoryClient today="2026-11-12" data={d} rollup={Promise.resolve(loaded(rolls))} />)
+    })
+    expect((screen.getByLabelText('Region') as HTMLSelectElement).value).toBe('Visayas')
+    expect(screen.getByTestId('total-row').textContent).toContain('Total: 1 stores')
   })
 
   it('offers the McDo group select only when stores carry a group', () => {
@@ -216,11 +261,11 @@ describe('TerritoryClient', () => {
     expect(screen.getByTestId('homes').textContent).toBe('Ana Own')
   })
 
-  it("legend click hides that SA's pins and toggles aria-pressed; Show all restores", () => {
+  it("eye click hides that SA's pins and toggles aria-pressed; Show all restores", () => {
     render(<TerritoryClient today="2026-11-12" data={data()} />)
-    const legendA = screen.getAllByTestId('legend-entry').find((e) => e.getAttribute('data-legend-key') === 'a')!
+    const legendA = eye('a')
     expect(legendA.getAttribute('aria-pressed')).toBe('true')
-    expect(legendA.textContent).toContain('(3)')
+    expect(count('Ana')).toBe('3')
     expect(screen.getAllByTestId('pin').filter((p) => p.getAttribute('data-sa-key') === 'a')).toHaveLength(3)
 
     fireEvent.click(legendA)
@@ -234,7 +279,7 @@ describe('TerritoryClient', () => {
 
   it('stats row click focuses that SA on the map and clicking again clears it', () => {
     render(<TerritoryClient today="2026-11-12" data={data()} />)
-    const btn = statsButton('Ana')
+    const btn = openButton('Ana')
     fireEvent.click(btn)
     expect(screen.getByTestId('territory-map').getAttribute('data-focus')).toBe('a')
     expect(screen.getAllByTestId('pin').filter((p) => p.getAttribute('data-faded') === 'true')).toHaveLength(4)
@@ -260,12 +305,145 @@ describe('TerritoryClient', () => {
     expect(screen.getAllByText(/straight-line from each SA/).length).toBeGreaterThan(0)
   })
 
-  it('phone: the legend moves into a drawer opened by a Legend button', () => {
+  it('phone: the eyes stay in the list and "Open in Manpower" jumps to the phone card', () => {
     mobile = true
     render(<TerritoryClient today="2026-11-12" data={data()} />)
-    expect(screen.queryByTestId('legend-entry')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Legend' }))
     expect(screen.getAllByTestId('legend-entry').length).toBeGreaterThan(0)
+    fireEvent.click(openButton('Ben'))
+    const store = within(row('Ben')).getAllByTestId('store-row')[0]
+    fireEvent.click(within(store).getByRole('button'))
+    expect(within(store).getByRole('link', { name: 'Open in Manpower' }).getAttribute('href'))
+      .toBe(`/dashboard/reports/securityassistant/mcdonalds/manpower#store-${store.getAttribute('data-store-id')}-m`)
+  })
+})
+
+describe('hours and guards', () => {
+  const withRolls = (d: TerritoryPageData, over: Partial<StoreRollup> = {}) => d.stores.map((c) => roll(c.store.detachmentId, over))
+  const openStore = (sa: string) => {
+    fireEvent.click(openButton(sa))
+    const store = within(row(sa)).getAllByTestId('store-row')[0]
+    fireEvent.click(within(store).getByRole('button'))
+    return within(row(sa)).getAllByTestId('store-row')[0]
+  }
+
+  // A failed read shown as 0 unfilled posts would tell the owner there is nothing to fill.
+  it('a failed roll-up says so and shows "unavailable", never 0, with the map and SA list still working', async () => {
+    await act(async () => {
+      render(<TerritoryClient today="2026-11-12" data={data()} rollup={Promise.resolve({ ok: false })} />)
+    })
+    expect(screen.getByRole('alert').textContent).toBe('Hours and guards could not load. Refresh the page to try again.')
+    fireEvent.click(openButton('Ana'))
+    expect(row('Ana').textContent).toContain('Unfilled posts (roster)unavailable')
+    expect(screen.getByTestId('total-row').textContent).toContain('unfilled posts unavailable')
+    expect(screen.getAllByTestId('pin')).toHaveLength(7)
+    expect(exportItem('Stores CSV').getAttribute('aria-disabled')).toBe('true')
+  })
+
+  // A proposal switch or a save brings a new promise: blanking the figures or closing the store would lose the reader's place.
+  it('a new roll-up promise keeps the old numbers and the open store until it arrives', async () => {
+    const d = data()
+    const first = Promise.resolve(loaded(withRolls(d)))
+    let arrive: (r: TerritoryRollup) => void = () => {}
+    const second = new Promise<TerritoryRollup>((resolve) => { arrive = resolve })
+    const view = await act(async () => render(<TerritoryClient today="2026-11-12" data={d} rollup={first} />))
+    openStore('Ana')
+    expect(row('Ana').textContent).toContain('1/2')
+    await act(async () => view.rerender(<TerritoryClient today="2026-11-12" data={d} rollup={second} />))
+    expect(row('Ana').textContent).toContain('1/2')
+    expect(screen.queryByText('Loading numbers')).toBeNull()
+    expect(within(row('Ana')).getByRole('link', { name: 'Open in Manpower' })).toBeTruthy()
+    await act(async () => arrive(loaded(withRolls(d, { slotsFilled: 2, vacancies: 0 }))))
+    expect(row('Ana').textContent).toContain('2/2')
+    expect(within(row('Ana')).getByRole('link', { name: 'Open in Manpower' })).toBeTruthy()
+  })
+
+  // A failed phone read must not read as "this guard has no number".
+  it('says phones could not be loaded on an opened store, with no tel: link', async () => {
+    const d = data()
+    const rolls = withRolls(d, { guards: [{ name: 'Sample Guard', phone: null }] })
+    await act(async () => {
+      render(<TerritoryClient today="2026-11-12" data={d} rollup={Promise.resolve(loaded(rolls, { phonesUnavailable: true }))} />)
+    })
+    const store = openStore('Ana')
+    expect(store.textContent).toContain('Phone numbers could not be loaded')
+    expect(store.querySelector('a[href^="tel:"]')).toBeNull()
+  })
+
+  // "Only stores with a problem" lists a store on these items: without them nothing on screen says why.
+  it('an opened store says what is wrong with it, outside an SA row too', async () => {
+    const d = data({ stores: [cs({ kind: 'unassigned' })] })
+    const detId = d.stores[0].store.detachmentId
+    const dq = [{ detId, store: 'Sample', region: 'NCR', shift: 'day' as const, kind: 'hours_drift' as const, detail: 'Sample hours mismatch', saRefs: [] }]
+    await act(async () => {
+      render(<TerritoryClient today="2026-11-12" data={d} rollup={Promise.resolve(loaded(withRolls(d), { dq }))} />)
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'All stores' }))
+    const store = screen.getByTestId('store-row')
+    fireEvent.click(within(store).getByRole('button'))
+    expect(store.textContent).toContain('Sample hours mismatch')
+  })
+
+  // Links into pages the viewer has no section for would land them on a refusal.
+  it.each([false, true])('SA profile and Past SAs links follow the viewer\'s permissions (%s)', async (allowed) => {
+    const d = data()
+    await act(async () => {
+      render(
+        <TerritoryClient today="2026-11-12" data={d} rollup={Promise.resolve(loaded(withRolls(d)))}
+          canViewEmployees={allowed} canViewDetachments={allowed} />,
+      )
+    })
+    openStore('Ana')
+    expect(within(row('Ana')).queryByRole('link', { name: 'SA profile' }) !== null).toBe(allowed)
+    expect(within(row('Ana')).queryByRole('link', { name: 'Past SAs' }) !== null).toBe(allowed)
+    expect(row('Ana').querySelector('a[href^="/dashboard/admin/human-resources"]') !== null).toBe(allowed)
+  })
+})
+
+// jsdom's Blob has no text().
+const blobText = (blob: Blob) =>
+  new Promise<string>((resolve) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.readAsText(blob)
+  })
+
+describe('Stores CSV', () => {
+  // The roll-up lists every supervisor of a store: printed as is, the file names people the screen does not call its SA.
+  it("names the SA the screen shows, never the roll-up's other supervisors", async () => {
+    const d = data({ stores: [cs(A), cs({ kind: 'unassigned' })] })
+    const [held, free] = d.stores.map((c) => c.store.detachmentId)
+    const supervisor = { name: 'Vic Supervisor', employeeId: 'v' }
+    const rolls = [
+      roll(held, { saRefs: [{ name: 'Ana Admin-Visible', employeeId: 'a' }, supervisor] }),
+      roll(free, { saRefs: [supervisor] }),
+      roll('outside', { saRefs: [{ name: 'Oto Outside', employeeId: 'o' }] }),
+      roll('saved', { saRefs: [{ name: 'Sol Saved', employeeId: null }] }),
+    ]
+    downloads.download.mockReset()
+    await act(async () => {
+      render(<TerritoryClient today="2026-11-12" data={d} rollup={Promise.resolve(loaded(rolls))} />)
+    })
+    fireEvent.click(exportItem('Stores CSV'))
+    const text = await blobText(downloads.download.mock.calls[0][0] as Blob)
+    const cells = text.trim().split(/\r?\n/).slice(1).map((line) => line.replaceAll('"', '').split(','))
+    expect(Object.fromEntries(cells.map((c) => [c[0], c[3]]))).toEqual({
+      [`Store ${held}`]: 'Ana Admin-Visible',
+      [`Store ${free}`]: '',
+      'Store outside': '',
+      'Store saved': 'Saved name: Sol Saved',
+    })
+  })
+
+  // A file that silently leaves a listed store out is read as the whole list.
+  it('turns the stores files off when the loaded roll-up lacks a listed store', async () => {
+    const d = data()
+    const rolls = d.stores.slice(1).map((c) => roll(c.store.detachmentId))
+    await act(async () => {
+      render(<TerritoryClient today="2026-11-12" data={d} rollup={Promise.resolve(loaded(rolls))} />)
+    })
+    expect(exportItem('Stores CSV').getAttribute('aria-disabled')).toBe('true')
+    expect(screen.queryByRole('menuitem', { name: 'PDF' })?.getAttribute('href')).toBeFalsy()
+    expect(screen.getByText('Stores CSV and PDF are off: hours and guards could not load')).toBeTruthy()
   })
 })
 
@@ -284,7 +462,7 @@ describe('Export PNG', () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D)
     vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((cb) => cb(new Blob(['png'], { type: 'image/png' })))
     render(<TerritoryClient today="2026-11-12" data={data()} client={PLANET_SPORTS_TERRITORY_CLIENT} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Export PNG' }))
+    fireEvent.click(exportItem('Map PNG'))
     expect(calls).toContain('fillText:Planet Sports territories')
     expect(calls.some((c) => c.includes("McDonald's"))).toBe(false)
   })
@@ -297,7 +475,7 @@ describe('Export PNG', () => {
     render(<TerritoryClient today="2026-11-12" data={data()} client={PLANET_SPORTS_TERRITORY_CLIENT} />)
     expect(screen.queryByText(/Region 3/)).toBeNull()
     expect(screen.getAllByText(/straight-line from each SA/).length).toBeGreaterThan(0)
-    fireEvent.click(screen.getByRole('button', { name: 'Export PNG' }))
+    fireEvent.click(exportItem('Map PNG'))
     expect(downloads.download.mock.calls[0][1]).toBe('planet-sports-territories-region-all-2026-11-12.png')
   })
 
@@ -307,7 +485,7 @@ describe('Export PNG', () => {
     const toBlob = vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((cb) => cb(new Blob(['png'], { type: 'image/png' })))
     downloads.download.mockReset()
     render(<TerritoryClient today="2026-11-12" data={data()} />)
-    const button = screen.getByRole('button', { name: 'Export PNG' })
+    const button = exportItem('Map PNG')
     expect(button.getAttribute('title')).toContain('Map tiles and SA homes are not included')
     fireEvent.click(button)
     expect(toBlob).toHaveBeenCalledWith(expect.any(Function), 'image/png')
@@ -324,7 +502,7 @@ describe('Export PNG', () => {
     downloads.download.mockReset()
     setUrl('region=NCR&group=all')
     render(<TerritoryClient today="2026-11-12" data={data()} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Export PNG' }))
+    fireEvent.click(exportItem('Map PNG'))
     expect(downloads.download).not.toHaveBeenCalled()
     expect(screen.getByTestId('png-error').textContent).toBe('Could not create the picture. Try again.')
   })

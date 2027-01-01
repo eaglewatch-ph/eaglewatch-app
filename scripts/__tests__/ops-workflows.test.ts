@@ -64,7 +64,7 @@ describe('definer-drift APP_REPO', () => {
 
   it('the app-repo fetch adds no credential: no new secret, no PAT, no token input', () => {
     expect(drift.text).not.toMatch(/APP_READ_TOKEN/)
-    expect(drift.text).not.toMatch(/secrets\.(?!NEXT_PUBLIC_SUPABASE_URL\b|SUPABASE_SERVICE_ROLE_KEY\b|SUPABASE_DB_URL\b)\w+/)
+    expect(drift.text).not.toMatch(/secrets\.(?!SUPABASE_DB_URL\b)\w+/)
     for (const [id, job] of checkoutJobs) {
       for (const s of job.steps as any[]) {
         if (s.name === 'Fetch the public app repository (no token)') expect(JSON.stringify({ ...s, name: undefined }), id).not.toMatch(/secrets\.|github\.token|GH_TOKEN|token/i)

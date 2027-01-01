@@ -1,5 +1,10 @@
-import { describe, it, expect } from 'vitest'
-import { filterMissingCiRecipients, type CiDetachmentRow } from '../missing-ci-recipients'
+import { describe, it, expect, vi } from 'vitest'
+
+const h = vi.hoisted(() => ({ requireAdmin: vi.fn(), serverFrom: vi.fn() }))
+vi.mock('@/lib/auth', () => ({ requireAdmin: h.requireAdmin }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ from: h.serverFrom }) }))
+
+import { filterMissingCiRecipients, missingCiRecipientsRule, type CiDetachmentRow } from '../missing-ci-recipients'
 
 const mkRow = (overrides: Partial<CiDetachmentRow> & { id: string }): CiDetachmentRow => ({
   name: overrides.id,
@@ -48,5 +53,45 @@ describe('filterMissingCiRecipients', () => {
       mkRow({ id: 'd8', client_id: null,  client_email_recipients: null }),
     ]
     expect(filterMissingCiRecipients(rows, new Set(['c1']))).toHaveLength(2)
+  })
+})
+
+describe('missingCiRecipientsRule.compute', () => {
+  // The server's client answers the sites and companies; the login's answers the incidents and refuses the recipient lists.
+  const server: Record<string, unknown[]> = {
+    detachments: [
+      { id: 'gap', name: 'Gap Site', client_id: 'c1', client_email_recipients: [] },
+      { id: 'covered', name: 'Covered Site', client_id: 'c2', client_email_recipients: [] },
+    ],
+    clients: [{ id: 'c1', client_email_recipients: null }, { id: 'c2', client_email_recipients: ['to@client.invalid'] }],
+  }
+  const login = {
+    from: (table: string) => ({
+      select: async () => table === 'sa_critical_incidents'
+        ? { data: [{ detachment_id: 'gap' }, { detachment_id: 'covered' }], error: null }
+        : { data: null, error: { message: 'permission denied' } },
+    }),
+  }
+  const compute = () => missingCiRecipientsRule.compute({ supabase: login } as never)
+
+  // Catches: the card reads "unavailable", or lists a site that inherits its company's recipients, because a list was asked of the login's client.
+  it('takes the site and company recipient lists from the server read', async () => {
+    h.serverFrom.mockImplementation((table: string) => ({
+      select: () => {
+        const answer = Promise.resolve({ data: server[table], error: null })
+        return Object.assign(answer, { in: () => answer })
+      },
+    }))
+    const r = await compute()
+    expect(r.unavailable).toBeFalsy()
+    expect(r.items.map((i) => i.id)).toEqual(['gap'])
+  })
+
+  // Catches: an account the admin check refuses still gets the card computed with the service role.
+  it('reads nothing with the server client when the admin check refuses', async () => {
+    h.serverFrom.mockReset()
+    h.requireAdmin.mockRejectedValueOnce(new Error('NEXT_REDIRECT'))
+    await expect(compute()).rejects.toThrow('NEXT_REDIRECT')
+    expect(h.serverFrom).not.toHaveBeenCalled()
   })
 })

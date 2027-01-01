@@ -88,6 +88,20 @@ describe('loadDetachmentRemediation', () => {
     expect(hasDataGap(activeRows[0])).toBe(false)
   })
 
+  // Catches: the page and the CSV show every site as missing its contact fields (or fail) because they were read on the screen's
+  // own client, which has no grant on them, and not on `contactsDb`.
+  it('reads the site and company contact fields on contactsDb only', async () => {
+    const login = fakeSupabase({ idof_entries: [{ id: 'i1', detachment_id: 'a' }] }, ['detachments', 'clients'])
+    const server = fakeSupabase({
+      detachments: [site('a', { client_email_recipients: [] })],
+      clients: [{ id: 'c1', name: 'Client One', client_email_recipients: ['hq@client.ph'] }],
+    })
+    const { activeRows } = await loadDetachmentRemediation(login.client, { contactsDb: server.client })
+    expect(activeRows[0]).toMatchObject({
+      contact_number: '0917', email: 'site@x.ph', primary_contact: 'Ana', client_default_recipients: ['hq@client.ph'],
+    })
+  })
+
   it('loads terminated sites only when asked, and returns client names', async () => {
     const tables = {
       detachments: [site('a'), site('t', { status: 'terminated', end_date: null })],

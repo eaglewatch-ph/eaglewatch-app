@@ -322,6 +322,19 @@ describe('createDetachment — first manhours line and supervisors', () => {
     expect(m.upserts).toEqual([])
   })
 
+  const DEADLOCK = { code: '40P01', message: 'deadlock detected' }
+  // Failure caught: a list the database ended as a deadlock (rolled back whole) is reported as not saved though a second try saves it.
+  it.each<[string, { code: string; message: string }[], number, string]>([
+    ['one deadlock: tried again, saved', [DEADLOCK], 2, PAGE],
+    ['a deadlock on every try: named as not saved', [DEADLOCK, DEADLOCK, DEADLOCK], 3, `${PAGE}&nudge=supervisors,start_dates&tab=supervisors`],
+    ['a refusal: not tried again', [{ code: 'EWT01', message: 'refused' }], 1, `${PAGE}&nudge=supervisors,start_dates&tab=supervisors`],
+  ])('the supervisor list, %s', async (_case, errors, tries, url) => {
+    const left = [...errors]
+    m.rpc.mockImplementation(async (...a: unknown[]) => ({ error: a[0] === 'sync_detachment_supervisors' ? left.shift() ?? null : null }))
+    await expect(create()).rejects.toThrow(new Error(url))
+    expect(m.rpc.mock.calls.filter((c) => c[0] === 'sync_detachment_supervisors')).toHaveLength(tries)
+  })
+
   // Failure caught: with the comparison read failed, a cleared date looks unchanged and is reported as saved.
   // "Supervisor since" is one date per person across every store: it goes with the date the form showed, and a blank one is
   // not sent. Failure caught: an old form undoing a date set elsewhere, or a blank row clearing one.

@@ -164,6 +164,42 @@ select ok(position('secret' in public.timesheet_history(pg_temp.u(901), pg_temp.
 select is(public.timesheet_history(pg_temp.u(914), pg_temp.u(1), pg_temp.u(101), '2026-12-13'), '[]'::jsonb, 'no history for a day outside the cover');
 select is(public.timesheet_history(pg_temp.u(902), pg_temp.u(1), pg_temp.u(101), '2026-12-13'), '[]'::jsonb, 'nor for another store''s SA');
 
+-- ===== waiting for the other store's half ===========================================================================================================
+-- a "here" answer as it is stored: A's day says "worked elsewhere", B's worked day still waits for head office; the 14th is inside the cover
+set local session_replication_role = replica;
+insert into public.timesheet_days (id, detachment_id, guard_id, work_date, kind, shift, hours, how, needs, seen, batch_id, saved_by)
+values (pg_temp.u(710), pg_temp.u(1), pg_temp.u(104), '2026-12-14', 'other_store', null, null, 'changed', '{}', '{}', pg_temp.u(705), pg_temp.u(905)),
+       (pg_temp.u(711), pg_temp.u(2), pg_temp.u(104), '2026-12-14', 'worked', 'DS', 12.5, 'changed', '{over_order}', '{}', pg_temp.u(705), pg_temp.u(905));
+insert into public.timesheet_log (actor, action, detachment_id, half_start, batch_id, guard_id, work_date, new)
+values (pg_temp.u(905), 'answer:here', pg_temp.u(1), '2026-12-01', pg_temp.u(705), pg_temp.u(104), '2026-12-14', jsonb_build_object('id', pg_temp.u(710)));
+set local session_replication_role = origin;
+create temp table hw as select pg_temp.stamp() as v;
+-- catches: A offers buttons on a day every write refuses as "waiting"
+select is(pg_temp.rd(901, 1) -> 'here_waits', jsonb_build_array(jsonb_build_object('guard_id', pg_temp.g(4), 'work_date', '2026-12-14')), 'the SA is told which day waits');
+select ok(position(pg_temp.u(2)::text in pg_temp.rd(901, 1)::text) = 0, 'and nothing of the store it waits for');
+-- catches: a covering SA, who reads only, is given the waits of the store
+select is(pg_temp.rd(914, 1) -> 'here_waits', '[]'::jsonb, 'none for a covering SA, also inside the covered days');
+-- catches: the wait is put inside the facts, so an answer about the other store's day turns this store's next press into "changed"
+update public.timesheet_days set needs = '{}' where id = pg_temp.u(711);
+select is(concat_ws(' ', pg_temp.stamp() = (select v from hw), pg_temp.rd(901, 1) -> 'here_waits'), 't []', 'answered: no wait left, the same stamp');
+
+-- ===== the guards added by hand =====================================================================================================================
+-- one add at A in this half month, one at A in the half before, one at B
+set local session_replication_role = replica;
+insert into public.timesheet_guards (id, detachment_id, guard_id, from_date, to_date, added_by)
+values (pg_temp.u(720), pg_temp.u(1), pg_temp.u(107), '2026-12-14', '2026-12-15', pg_temp.u(901)),
+       (pg_temp.u(721), pg_temp.u(1), pg_temp.u(107), '2026-11-30', '2026-11-30', pg_temp.u(901)),
+       (pg_temp.u(722), pg_temp.u(2), pg_temp.u(106), '2026-12-14', '2026-12-14', pg_temp.u(901));
+set local session_replication_role = origin;
+-- catches: the screen has no id to take an add off with, or lists the add of another store or half month
+select is(pg_temp.rd(901, 1) -> 'added',
+          jsonb_build_array(jsonb_build_object('id', pg_temp.u(720), 'guard_id', pg_temp.g(7), 'from_date', '2026-12-14', 'to_date', '2026-12-15')),
+          'the SA is told who was added by hand, at this store and in this half month only');
+-- catches: a covering SA, who reads only, is given the adds
+select is(pg_temp.rd(914, 1) -> 'added', '[]'::jsonb, 'no adds for a covering SA, also inside the covered days');
+-- catches: the adds are put inside the facts, so they count into the stamp twice over
+select ok(not (pg_temp.rd(901, 1) -> 'facts') ? 'added', 'the adds are beside the facts, not inside them');
+
 -- ===== 5. the shape of the two inner functions ====================================================================================================================
 select is((select provolatile::text from pg_proc where oid = 'public.timesheet__facts(uuid, date)'::regprocedure), 's', 'timesheet__facts is STABLE: its queries share one snapshot');
 select is((select count(*)::int from unnest(array['public', 'anon', 'authenticated', 'service_role']) r where has_function_privilege(r, 'public.timesheet__facts(uuid, date)', 'EXECUTE')), 0,

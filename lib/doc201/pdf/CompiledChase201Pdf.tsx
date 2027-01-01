@@ -23,7 +23,7 @@ export interface CompiledChase201PdfData {
   scopeLabel: string | null
   paper: PaperSize
   docKeys: readonly Doc201GridKey[]
-  /** The title line under the heading (e.g. "McDonalds · Marlon, Leonor"); null = the generic title only. */
+  /** The title line under the heading (e.g. "McDonalds · Ana, Ben"); null = the generic title only. */
   label: string | null
   /** Summed over every chosen detachment. */
   counts: Detachment201PdfCounts

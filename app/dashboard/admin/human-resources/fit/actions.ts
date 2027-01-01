@@ -9,6 +9,7 @@ import { routePairKey } from '@/lib/geo/route-pair'
 import { computeRoute } from '@/lib/geo/routes'
 import { routedMinutes } from '@/lib/accessibility/travel-bands'
 import { PRECISE_PRECISIONS } from '@/lib/accessibility/travel-verify'
+import { logId } from '@/lib/uuid'
 
 export interface GeocodeGuardResult { ok: true; precision: string; lat?: number; lng?: number }
 type GeocodeGuardReturn = GeocodeGuardResult | { error: string }
@@ -101,7 +102,13 @@ export async function suggestBetterPlacements(input: SuggestInput): Promise<Sugg
   // lazy geocode (no-op when already geocoded or no address)
   await geocodeGuardHome(input.guardId, false).catch(() => {})
 
-  const view = await loadFitSitesForGuard(input.guardId, { onlyNeed: input.onlyNeed, onlyEligible: input.onlyEligible })
+  let view: GuardFitView | null
+  try {
+    view = await loadFitSitesForGuard(input.guardId, { onlyNeed: input.onlyNeed, onlyEligible: input.onlyEligible })
+  } catch (e) {
+    console.error('[guard-fit] could not load the suggestions', { guardId: logId(input.guardId), error: e })
+    return { error: "Couldn't load the site suggestions. Try again." }
+  }
   if (!view) return { error: 'Guard not found.' }
   return { ok: true, view }
 }
@@ -136,15 +143,23 @@ export async function roadCheckTopPlacements(guardId: string, detachmentIds: str
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const admin = createAdminClient() as any
   // pii-read: service-role — requireAdminSectionEdit('human-resources') above; home coords feed server-side road routing only — RoadCheckResult returns {detachmentId, roadKm, minutes}, never the coords.
-  const { data: guard } = await admin.from('employees')
+  const { data: guard, error: guardError } = await admin.from('employees')
     .select('id, latitude, longitude, geocode_precision').eq('id', guardId).maybeSingle()
+  if (guardError) {
+    console.error('[guard-fit] could not read the guard for the road check', { guardId: logId(guardId), error: guardError })
+    return { ok: false, error: "Couldn't load that guard's record. Try again." }
+  }
   if (!guard || guard.latitude == null) return { ok: false, error: 'That guard has no home coordinates.' }
   if (!PRECISE_PRECISIONS.has(guard.geocode_precision ?? '')) {
-    return { ok: false, error: 'Home geocode is approximate — fix the address before road-checking (a route from a city centroid would be misleading).' }
+    return { ok: false, error: "This guard's home address is only roughly placed on the map. Fix the address, then check road travel." }
   }
   // wide-scope-ok: capped at ROAD_CHECK_CAP (3) ids
-  const { data: dets } = await admin.from('detachments')
+  const { data: dets, error: detsError } = await admin.from('detachments')
     .select('id, latitude, longitude').in('id', targets)
+  if (detsError) {
+    console.error('[guard-fit] could not read the sites for the road check', { guardId: logId(guardId), error: detsError })
+    return { ok: false, error: "Couldn't load the sites to check. Try again." }
+  }
 
   const routes: Array<{ detachmentId: string; roadKm: number; minutes: number }> = []
   for (const d of (dets ?? []) as Array<{ id: string; latitude: number | null; longitude: number | null }>) {
@@ -158,7 +173,11 @@ export async function roadCheckTopPlacements(guardId: string, detachmentIds: str
     }
     if (hit) continue // cached no_route — don't re-pay
     const outcome = await computeRoute({ lat: guard.latitude, lng: guard.longitude }, { lat: d.latitude!, lng: d.longitude! })
-    if (outcome.status === 'error') return { ok: false, error: `Routes API error: ${outcome.reason}` }
+    if (outcome.status === 'error') {
+      // The service's own text goes to the log only.
+      console.error('[guard-fit] road check could not run', { guardId: logId(guardId), error: new Error(outcome.reason) })
+      return { ok: false, error: "Road travel couldn't be checked. Try again." }
+    }
     await admin.from('travel_route_cache').upsert({
       pair_key: key, origin_lat: guard.latitude, origin_lng: guard.longitude,
       dest_lat: d.latitude, dest_lng: d.longitude,

@@ -57,6 +57,13 @@ export interface SlotHistoryRow {
   phones_unavailable?: boolean
 }
 
+export interface RecentStarter {
+  guardId: string
+  lastStartAt: string
+}
+
+const RECENT_START_MS = 14 * 24 * 60 * 60 * 1000
+
 export interface SaveSlotOptions {
   /**
    * Revalidate the three manpower paths when the write lands. Default true.
@@ -334,4 +341,31 @@ export async function getSlotHistory(detachmentId: string): Promise<SlotHistoryR
     new_guard_phone: loaded.phones.get(l.id)?.new ?? null,
     ...(loaded.failed ? { phones_unavailable: true } : {}),
   }))
+}
+
+/** The guards who filed a Start at this store in the last 14 days: each once, with the newest one, newest first (#625). */
+export async function getRecentStarters(detachmentId: string): Promise<RecentStarter[]> {
+  const { supabase } = await requireSlotEditAccess(detachmentId)
+  await assertSectionView('master-lists')
+  // Session client: row security applies. One store's 14 days is normally well under 200 rows, and newest first means the
+  // limit could only ever drop the oldest Starts.
+  const res = await supabase
+    .from('guard_soundoffs')
+    .select('guard_id, submitted_at')
+    .eq('detachment_id', detachmentId)
+    .eq('type', 'start')
+    .is('deleted_at', null)
+    .gte('submitted_at', new Date(Date.now() - RECENT_START_MS).toISOString())
+    .order('submitted_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(1000)
+  if (readFailed(res)) {
+    console.error('[getRecentStarters] sound-off read failed', { error: res.error })
+    throw new Error('Could not load the recent guards — try again.')
+  }
+  const newest = new Map<string, string>()
+  for (const row of (res.data ?? []) as { guard_id: string; submitted_at: string }[]) {
+    if (!newest.has(row.guard_id)) newest.set(row.guard_id, row.submitted_at)
+  }
+  return Array.from(newest, ([guardId, lastStartAt]) => ({ guardId, lastStartAt }))
 }

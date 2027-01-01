@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { buildStatsCsv } from '../export'
 import { computeTerritoryStats } from '../stats'
+import { TERRITORY_CLIENTS } from '../clients'
+import type { SaGroup } from '../store-list'
 import type { ClassifiedStore, StoreAssignee, TerritorySa } from '../types'
 
 let n = 0
@@ -47,5 +49,34 @@ describe('buildStatsCsv', () => {
     const text = JSON.stringify(csv)
     expect(text).not.toContain('Secret Store')
     expect(text).not.toContain('121.25')
+  })
+})
+
+// The SA totals file: the roll-up columns must follow today's (sheets read by position), be absent rather than 0 when the
+// hours could not load, and keep a store the map does not have.
+describe('buildStatsCsv with roll-up totals', () => {
+  const stats = computeTerritoryStats({ stores: [cs({ kind: 'sa', employeeId: 'a' }, 'NCR')], sas })
+  const totals = (n: number | null) => ({ stores: 1, dayPosts: n, nightPosts: n, manHours: n, relievers: n, unfilled: n, dqCount: n })
+  const group = (key: string, n: number | null) => ({ key, totals: totals(n), byRegion: { Luzon: 1 } }) as unknown as SaGroup
+
+  it('appends the totals and a "Not in territories" row that Total includes', () => {
+    const csv = buildStatsCsv(stats, { client: TERRITORY_CLIENTS.mcdo, groups: [group('a', 2), group('not_in_territories', 3)] })
+    expect(csv.columns.slice(0, 5)).toEqual(['SA', 'Stores', 'Luzon', 'NCR', 'Average km from home'])
+    expect(csv.columns.slice(6)).toEqual([
+      'Day posts', 'Night posts', 'Scheduled man-hours per day', 'Relievers', 'Unfilled posts (roster)', 'To fix',
+    ])
+    expect(csv.rows.map((r) => r.SA)).toContain('Not in territories')
+    expect(csv.rows.at(-1)).toMatchObject({ SA: 'Total', Stores: 2, 'Unfilled posts (roster)': 5 })
+  })
+
+  it('keeps today\'s columns when the roll-up is missing, and Planet Sports has no night column', () => {
+    const missing = buildStatsCsv(stats, { client: TERRITORY_CLIENTS.mcdo, groups: [group('a', null)] })
+    expect(missing.columns).toEqual(buildStatsCsv(stats).columns)
+    // One incomplete group must not drop the stores listed outside territories from the file.
+    const partial = buildStatsCsv(stats, { client: TERRITORY_CLIENTS.mcdo, groups: [group('a', null), group('not_in_territories', 3)] })
+    expect(partial.rows.map((r) => r.SA)).toContain('Not in territories')
+    const ps = buildStatsCsv(stats, { client: TERRITORY_CLIENTS.planet_sports, groups: [group('a', 1)] })
+    expect(ps.columns).not.toContain('Night posts')
+    expect(ps.columns).toContain('Authorized man-hours per day')
   })
 })

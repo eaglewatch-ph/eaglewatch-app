@@ -11,6 +11,7 @@ import {
 import type { StoreRollup, DqItem, ManpowerAgg, DqKind } from '@/lib/store-shifts/manpower-rollup'
 import type { SaRef } from '@/lib/mcdo-stores/sa-name'
 import { toCsv } from '@/lib/csv'
+import { MCDO_STORE_CSV_COLUMNS } from '@/lib/sa-territories/stores-csv'
 import {
   DEFAULT_STORE_FILTERS,
   applyStoreFilters,
@@ -561,25 +562,7 @@ export default function StoreShiftsClient({
   function exportCsv() {
     // Route every cell through the canonical escaper (lib/csv.ts) so
     // spreadsheet formula injection is neutralized — never hand-roll CSV.
-    const csv = toCsv<StoreRollup>(
-      [
-        { header: 'Store', accessor: (s) => s.name },
-        { header: 'City', accessor: (s) => s.city ?? '' },
-        { header: 'Region', accessor: (s) => s.region },
-        { header: 'SA', accessor: (s) => s.saRefs.map((r) => r.name).join(', ') },
-        { header: 'Franchise', accessor: (s) => s.franchiseOwner ?? '' },
-        { header: 'Day hrs', accessor: (s) => (s.dayHours != null ? s.dayHours : '') },
-        { header: 'Day window', accessor: (s) => s.dayWindow ?? '' },
-        { header: 'Night hrs', accessor: (s) => (s.nightHours != null ? s.nightHours : '') },
-        { header: 'Night window', accessor: (s) => s.nightWindow ?? '' },
-        { header: AUTH_LABELS.authorizedTodayCsv, accessor: (s) => s.authDayToday + s.authNightToday },
-        { header: 'Reliever ratio', accessor: (s) => s.relieverRatio ?? '' },
-        { header: 'Net relievers', accessor: (s) => fmt1(s.netRelieverTotal) },
-        { header: 'Guards filled', accessor: (s) => s.slotsFilled },
-        { header: 'Guards required', accessor: (s) => s.slotsTotal },
-      ],
-      filtered,
-    )
+    const csv = toCsv<StoreRollup>(MCDO_STORE_CSV_COLUMNS, filtered)
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')

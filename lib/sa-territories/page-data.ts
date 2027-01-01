@@ -2,12 +2,13 @@
 //
 // The one server gate + loader both Territories pages (McDonald's, Planet Sports) call, so their gates cannot drift apart.
 import 'server-only'
-import { canEditSection, getAdminAccess } from '@/lib/admin-rbac/access'
+import { canEditSection, canViewSection, getAdminAccess } from '@/lib/admin-rbac/access'
 import { requireSaOrAdminPage } from '@/lib/auth'
 import type { TerritoryClientConfig } from '@/lib/sa-territories/clients'
 import { loadPickableSas, loadProposalData } from '@/lib/sa-territories/load-proposals'
 import { loadTerritoryData, resolveTerritoryClientId } from '@/lib/sa-territories/load'
-import type { TerritoryPageData } from '@/lib/sa-territories/types'
+import { loadTerritoryRollup } from '@/lib/sa-territories/rollup'
+import type { TerritoryPageData, TerritoryRollup } from '@/lib/sa-territories/types'
 import { createClient } from '@/lib/supabase/server'
 import { isUuid } from '@/lib/uuid'
 import type { ProposalEditorData } from '@/app/dashboard/reports/securityassistant/mcdonalds/territories/TerritoryClient'
@@ -21,9 +22,19 @@ import type { ProposalEditorData } from '@/app/dashboard/reports/securityassista
 export async function loadTerritoriesPage(
   client: TerritoryClientConfig,
   searchParams: Promise<Record<string, string | string[] | undefined>>,
-): Promise<{ data: TerritoryPageData; proposalEditor: ProposalEditorData | null }> {
+): Promise<{
+  data: TerritoryPageData
+  proposalEditor: ProposalEditorData | null
+  /** Still loading: the page hands it to the client so the map does not wait. Never rejects. */
+  rollup: Promise<TerritoryRollup>
+  /** Whether the store list may link to SA profiles / a detachment's page. False for non-admins. */
+  canViewEmployees: boolean
+  canViewDetachments: boolean
+}> {
   // Friendly denial (supervisor following a link → home, not Forbidden); the gate's own role read also says who is viewing.
   const saAccess = await requireSaOrAdminPage()
+  // Started only after the gates, and deliberately not awaited.
+  const rollup = loadTerritoryRollup(client.key)
 
   // Proposal tooling is for admin viewers only, and only with edit rights on the SA reports section (the gate the actions
   // enforce): nobody else gets any proposal data in their payload.
@@ -48,5 +59,11 @@ export async function loadTerritoriesPage(
   }
 
   const data = await loadTerritoryData({ userId: saAccess.userId, isAdminViewer: saAccess.isAdmin }, homeTargetIds, client.key)
-  return { data, proposalEditor }
+  return {
+    data,
+    proposalEditor,
+    rollup,
+    canViewEmployees: canViewSection(access, 'human-resources'),
+    canViewDetachments: canViewSection(access, 'clients'),
+  }
 }

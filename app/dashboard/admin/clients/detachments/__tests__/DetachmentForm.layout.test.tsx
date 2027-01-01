@@ -411,6 +411,15 @@ describe('DetachmentForm — what the form opened with (#675)', () => {
   })
 })
 
+/** The admin returns to this tab, e.g. from the company's requirements editor. */
+const comeBack = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+/** Holds the next defaults read open; call the result to answer it. */
+const holdNextRead = () => {
+  let answer: (values: RequirementValues) => void = () => {}
+  loadDefaults.mockImplementationOnce(() => new Promise((resolve) => { answer = (values) => resolve({ ok: true, values }) }))
+  return (values: RequirementValues) => act(async () => { answer(values) })
+}
+
 describe('DetachmentForm — client requirements tab', () => {
   // Failure caught: a follower saved with a copy of the client's value, so a later change of the client's default no longer reaches it.
   it('a following field submits blank, after the defaults load and after the Company changes', async () => {
@@ -519,5 +528,54 @@ describe('DetachmentForm — client requirements tab', () => {
     expect(fd.get('ojt_allowance')).toBe('false')
     expect(fd.get('final_interview_by')).toBe('Client')
     expect(screen.getByLabelText('Additional requirements interview')).toHaveValue('Supervisor')
+  })
+
+  // Failure caught: the company's old value staying (and being copied) after it was changed in the other tab, or the re-read
+  // blanking the following fields while it is pending, or wiping what was typed for this detachment.
+  it('back on the page, the new company value replaces the old one, which stays up meanwhile', async () => {
+    answerByClient()
+    const { container } = renderForm({ defaultValues: { id: 'det-1', client_id: 'globe', height_req: "5'2" } as never })
+    await waitFor(() => expect(within(group('OJT days')).getByText('3')).toBeInTheDocument())
+    fireEvent.change(input(container, 'height_req'), { target: { value: "5'6" } })
+    const answer = holdNextRead()
+    await comeBack()
+    expect(loadDefaults).toHaveBeenCalledTimes(2)
+    expect(within(group('OJT days')).getByText('3')).toBeInTheDocument()
+    expect(input(container, 'ojt_days')).toBeNull()
+    await answer(asks({ ojt_days: 9 }))
+    expect(within(group('OJT days')).getByText('9')).toBeInTheDocument()
+    expect(input(container, 'height_req')).toHaveValue("5'6")
+    fireEvent.click(within(group('OJT days')).getByRole('button', { name: 'Change for this detachment' }))
+    expect(input(container, 'ojt_days')).toHaveValue(9)
+  })
+
+  // Failure caught: a dropped re-read emptying the following fields, or putting an error over values that were fine.
+  it('a lost background read keeps the old values and shows no error', async () => {
+    loadDefaults.mockResolvedValueOnce({ ok: true, values: byClient.globe })
+      .mockResolvedValueOnce({ error: "Couldn't load the client's requirements" })
+      .mockRejectedValueOnce(new Error('offline'))
+    renderForm({ defaultValues: { id: 'det-1', client_id: 'globe' } as never })
+    await waitFor(() => expect(within(group('OJT days')).getByText('3')).toBeInTheDocument())
+    await comeBack()
+    await comeBack()
+    expect(loadDefaults).toHaveBeenCalledTimes(3)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(within(group('OJT days')).getByText('3')).toBeInTheDocument()
+  })
+
+  // Failure caught: a slow re-read of the company just left replacing the newly chosen company's values.
+  it('a background reply for the previous company is not shown', async () => {
+    answerByClient()
+    renderForm({
+      clients: [{ id: 'globe', name: 'Globe Telecom' }, { id: 'acme', name: 'Acme Test Co' }],
+      defaultValues: { id: 'det-1', client_id: 'globe' } as never,
+    })
+    await waitFor(() => expect(within(group('OJT days')).getByText('3')).toBeInTheDocument())
+    const answer = holdNextRead()
+    await comeBack()
+    fireEvent.change(screen.getByLabelText('Company'), { target: { value: 'acme' } })
+    await waitFor(() => expect(within(group('OJT days')).getByText('7')).toBeInTheDocument())
+    await answer(byClient.globe)
+    expect(within(group('OJT days')).getByText('7')).toBeInTheDocument()
   })
 })

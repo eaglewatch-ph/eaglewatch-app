@@ -111,6 +111,24 @@ export async function loadSheetChecks(): Promise<{ ok: true; data: { items: Shee
   }
 }
 
+/** How many lines loadSheetChecks would list, counted in the database (#667): for the tab label on the other tabs. */
+export async function loadSheetChecksCount(): Promise<{ ok: true; data: number } | { error: string }> {
+  await requireAdmin()
+  const access = await getAdminAccess()
+  if (!canViewSection(access, 'deployment')) return { error: 'You do not have access to this list.' }
+
+  try {
+    const { data, error } = await (createAdminClient() as any).rpc('doc201_sheet_checks_open_count', { p_left_statuses: [...EMPLOYEE_INACTIVE_STATUSES] })
+    if (error) throw error
+    if (typeof data !== 'number') throw new Error('no number')
+    return { ok: true, data }
+  } catch (err) {
+    console.error('[doc201 sheet checks] count read failed', err instanceof Error ? err : undefined)
+    Sentry.addBreadcrumb({ category: 'action.rejected', message: 'doc201-sheet-checks:count', level: 'error' })
+    return { error: LOAD_FAILED }
+  }
+}
+
 /** The gate of the originals upload: document edit rights AND edit rights on the page's own section. */
 async function gateSheetChecks(): Promise<{ ok: true; userId: string } | { ok: false; error: string }> {
   const documents = await requireDocumentEdit()

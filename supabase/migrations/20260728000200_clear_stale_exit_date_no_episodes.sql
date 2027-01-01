@@ -8,8 +8,8 @@
 --
 -- Inspecting the survivors settled it. Exactly two remained, both plainly stale:
 --
---   [code removed]  [name removed],  on_duty  start 2018-01-27  end 2018-01-27
---   [code removed] [name removed],  Rosel O.    on_duty  start 2021-01-06  end 2026-04-05
+--   row 1: on_duty, end_date equal to start_date
+--   row 2: on_duty, end_date in 2026, years after start_date
 --
 -- One has end_date == start_date (an import artefact, not an employment), the
 -- other is an on-duty supervisor carrying a 2026 exit date. Neither is a

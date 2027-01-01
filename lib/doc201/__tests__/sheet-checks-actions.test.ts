@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeFakeAdmin } from '@/app/dashboard/admin/deployment/expiring-files/import/__tests__/fake-admin'
+import { COUNT_MIX } from '../../../scripts/sql-arms/20270418100000-doc201-tracker-undo-and-count.mjs'
 
 const m = vi.hoisted(() => ({
   documentEdit: vi.fn(), sectionEdit: vi.fn(), rpc: vi.fn(), line: vi.fn(), audit: vi.fn(), revalidate: vi.fn(), admin: null as any,
@@ -79,6 +80,24 @@ describe('the list', () => {
     if (!('ok' in res)) throw new Error(res.error)
     return res.data.items.sort((a, b) => a.id - b.id)
   }
+
+  // The tab label counts in the database (#667) and the list filters here: a rule changed on one side only shows a wrong number. The
+  // SQL arms of 20270418100000 run the count over this same mix and expect the same lines.
+  it('lists exactly the lines of the mix that the database counts', async () => {
+    const tables: Record<string, unknown[]> = {
+      doc201_sheet_checks: COUNT_MIX.lines,
+      employees: COUNT_MIX.employees.map((e) => ({ ...e, guard_code: null, full_name: 'Kilo, Alpha' })),
+      employee_document_records: COUNT_MIX.records,
+      doc201_renewal_submissions: [],
+    }
+    m.admin = makeFakeAdmin((table, calls) => {
+      const openOnly = calls.some(([method, args]) => method === 'is' && args[0] === 'closed_at' && args[1] === null)
+      return { data: openOnly ? tables[table].filter((r: any) => r.closed_at === null) : tables[table] }
+    }).admin
+    const res = await loadSheetChecks()
+    if (!('ok' in res)) throw new Error(res.error)
+    expect(res.data.items.map((i) => i.id).sort((a, b) => a - b)).toEqual(COUNT_MIX.listed)
+  })
 
   it('"waiting for HR" holds only while the app still has the date that answer was about', async () => {
     const items = await load(

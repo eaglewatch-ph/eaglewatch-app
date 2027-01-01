@@ -7,6 +7,8 @@ import {
   matchesFacet,
   regionOptions,
 } from '../region'
+import { TERRITORY_CLIENTS } from '../clients'
+import { MCDO_CONFIG, PS_CONFIG } from '@/lib/store-shifts/clients'
 import type { TerritoryStore } from '../types'
 
 const store = (over: Partial<TerritoryStore> = {}): TerritoryStore => ({
@@ -123,4 +125,34 @@ describe('facet param round trip', () => {
     expect(facetFilterToParam({ kind: 'none' })).toBe('none')
     expect(facetFilterToParam({ kind: 'value', value: 'Luzon' })).toBe('Luzon')
   })
+})
+
+// The grouped option stands in for the Dashboard's region folding. If the two pick different stores, a Dashboard link that
+// opens Territories already filtered lands on a different list than the number that was clicked.
+describe.each([
+  ['mcdo', MCDO_CONFIG, 'Region 3'],
+  ['planet_sports', PS_CONFIG, 'Other'],
+] as const)('grouped region option (%s)', (key, config, value) => {
+  const group = TERRITORY_CLIENTS[key].regionGroup
+  const areas = ['NCR', 'Luzon', 'Visayas', 'Mindanao', 'Region 3', 'Other', 'ncr', ' NCR', '', null]
+  const stores = areas.map((area, i) => store({ detachmentId: `d${i}`, area }))
+
+  it('holds exactly the stores regionForArea folds into it, and counts them once', () => {
+    const options = regionOptions(stores, group)
+    const option = options.find((o) => o.value === value)!
+    const picked = filterStoresByFacets(stores, facetFilterFromParam(value, options))
+    const folded = stores.filter((s) => config.regionForArea(s.area) === value)
+    expect(picked.map((s) => s.detachmentId)).toEqual(folded.map((s) => s.detachmentId))
+    expect(option.count).toBe(folded.length)
+    expect(options[0].count).toBe(stores.length)
+    // a stored area spelled like the group ('Region 3' / 'Other') must not make a second option with the same value
+    expect(options.filter((o) => o.value === value)).toHaveLength(1)
+    expect(facetFilterToParam(option.filter)).toBe(value)
+  })
+})
+
+it('Planet Sports hides "Other" when no store is outside its areas; McDonald\'s keeps its option', () => {
+  const ncr = [store({ area: 'NCR' })]
+  expect(regionOptions(ncr, TERRITORY_CLIENTS.planet_sports.regionGroup).map((o) => o.value)).toEqual(['all', 'NCR'])
+  expect(regionOptions(ncr, TERRITORY_CLIENTS.mcdo.regionGroup).map((o) => o.value)).toEqual(['all', 'NCR', 'Region 3'])
 })

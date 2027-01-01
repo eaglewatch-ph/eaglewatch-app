@@ -6,10 +6,10 @@
 // ((tabs)/page.tsx) and findOpenSaStart: a Start owns the first End after it,
 // unless another Start comes first; Day-Off rows are skipped.
 //
-// Why these exist (2026-10-07, JO Ruperto): an SA who could not find the
+// Why these exist (2026-10-07): an SA who could not find the
 // inspection form filed End then Start 25 s apart, later deleted that End and
-// filed a new one — leaving his morning Start with no End and his day split
-// into two duties. Nothing warned him at any of the three steps.
+// filed a new one — leaving the morning Start with no End and the day split
+// into two duties. Nothing warned the SA at any of the three steps.
 
 import { minutesSinceStart } from './micro-shift'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'

@@ -16,6 +16,7 @@ import type { CadenceClearImpact } from '@/lib/training/cadence-preview'
 import { POSITION_ORDER, type Position } from '@/lib/allowance/types'
 import type { LessonType, ModuleStatus, TrainingExamQuestion } from '@/types/training'
 import { isUuid, logId } from '@/lib/uuid'
+import type { RetroLockChange } from '@/lib/training/retro-admin'
 
 // Caller-supplied ids reach failure logs only when they are real uuids; anything else could be a pasted email or note.
 
@@ -555,8 +556,9 @@ export async function setTrainingGateMode(mode: 'off' | 'soft' | 'hard'): Promis
   return { ok: true }
 }
 
-/** Retro-enforcement mode (off|soft|hard). Same admin + rate-limit + audit as setTrainingGateMode. */
-export async function setRetroEnforcementMode(mode: 'off' | 'soft' | 'hard'): Promise<Result> {
+/** Retro-enforcement mode (off|soft|hard). Same admin + rate-limit + audit as setTrainingGateMode. 'hard' locks guards
+ *  out at once, so it is confirmed on counts made here and written by `switchRetroToHard`. */
+export async function setRetroEnforcementMode(mode: 'off' | 'soft' | 'hard', confirmed?: ConfirmedSwitch): Promise<LockWriteResult> {
   const g = await requireSectionEdit('training'); if (!g.ok) return g
   if (!g.access.isAdmin) return { ok: false, error: 'Admin access required.' }
   if (mode !== 'off' && mode !== 'soft' && mode !== 'hard') return { ok: false, error: 'Invalid mode.' }
@@ -564,6 +566,7 @@ export async function setRetroEnforcementMode(mode: 'off' | 'soft' | 'hard'): Pr
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { ok: false, error: 'Not authenticated.' }
+  if (mode === 'hard') return switchRetroToHard(createAdminClient(), user.id, confirmed)
   const limit = await gate('training_gate_settings', `user:${user.id}`, { userId: user.id, resourceType: 'training_retro_mode' })
   if (!limit.allowed) return { ok: false, error: rateLimitError(limit, 'training_gate_settings').message }
 
@@ -582,17 +585,57 @@ export async function setRetroEnforcementMode(mode: 'off' | 'soft' | 'hard'): Pr
 }
 
 type LockCounts = { locked: number; newlyLocked: number }
-/** A write that can lock guards out. `confirm` on a refusal: nothing was written, and sending these two counts back goes ahead. */
+// A switch to hard also confirms the grace period its box named.
+type ConfirmedSwitch = LockCounts & { savedGrace: number }
+/** A write that can lock guards out. `confirm` on a refusal: nothing was written, and sending the counts back (for a switch
+ *  to hard, the grace period too) goes ahead. */
 type LockWriteResult = { ok: true } | { ok: false; error: string; confirm?: LockCounts & { savedGrace: number } }
 
 const SETTINGS_CHANGED = 'The training settings were changed by someone else just now, so nothing was changed here. Please try again.'
 
+/** The switch to hard, written only through `training_switch_retro_hard`, which refuses when the saved mode or grace
+ *  differs, or a curriculum was enforced, an exemption removed or a module's refresher interval or curriculum changed since
+ *  they were read here. */
+async function switchRetroToHard(admin: any, userId: string, confirmed: ConfirmedSwitch | undefined): Promise<LockWriteResult> {
+  // Read once: the count is made on this reading and the write is compared with it, so a later change is refused.
+  let basis
+  try {
+    const { getRetroSwitchBasis } = await import('@/lib/training/retro-admin')
+    basis = await getRetroSwitchBasis()
+  } catch (e) {
+    unstable_rethrow(e)
+    console.error('[training] retro switch basis did not load', { error: e })
+    return { ok: false, error: 'The enforced curricula and exemptions could not be checked, so nothing was changed. Please try again.' }
+  }
+  const check = await lockRefusal(admin, { switchToHard: basis }, confirmed)
+  if (check.refused) return check.refused
+  const limit = await gate('training_gate_settings', `user:${userId}`, { userId, resourceType: 'training_retro_mode' })
+  if (!limit.allowed) return { ok: false, error: rateLimitError(limit, 'training_gate_settings').message }
+
+  const { data: written, error } = await admin.rpc('training_switch_retro_hard', {
+    ...check.expected,
+    p_counted_curricula: basis.curriculumIds,
+    p_counted_exemptions: basis.exemptions.map((x) => x.id),
+    p_counted_modules: basis.modules.map((m) => ({ id: m.id, curriculum_id: m.curriculum_id, value: m.refresher_interval_value, unit: m.refresher_interval_unit })),
+  })
+  if (error) {
+    console.error('[training] save retro mode failed', { code: error.code })
+    return { ok: false, error: userFacingDbError(error, 'Could not save the retroactive enforcement setting. Please try again.') }
+  }
+  if (written !== true) return { ok: false, error: SETTINGS_CHANGED }
+
+  const { logAuditEvent } = await import('@/lib/audit-log')
+  await logAuditEvent({ action: 'training.retro_enforcement.change', resourceType: 'app_settings', resourceId: 'training.retro_enforcement_mode', metadata: { before: check.expected.p_expected_mode, after: 'hard' } })
+  return { ok: true }
+}
+
 /** Why `change` must not be written yet (`refused`), or the saved values it may be written against (`expected`), which
- *  `training_write_retro_lock` checks again under a row lock. The SAVED mode and grace decide, never the card's copy:
- *  in hard mode a tightening is written only when the confirmed counts are the counts true now. A read that does not
- *  load writes nothing. `confirmed` comes from the browser, so only those exact two numbers count. */
+ *  the database write checks again under a row lock. The SAVED mode and grace decide, never the card's copy: a switch
+ *  to hard, or a tightening while in hard, is written only when the confirmed counts are the counts true now, and a switch
+ *  only when the confirmed grace period is the saved one: equal counts can come from another period. A read that does
+ *  not load writes nothing. `confirmed` comes from the browser, so only those exact numbers count. */
 async function lockRefusal(
-  admin: any, change: { enforceCurriculumId: string } | { graceDays: number }, confirmed: LockCounts | undefined,
+  admin: any, change: RetroLockChange, confirmed: (LockCounts & { savedGrace?: number }) | undefined,
 ): Promise<{ refused: Extract<LockWriteResult, { ok: false }>; expected?: undefined }
   | { refused?: undefined; expected: { p_expected_mode: string; p_expected_grace: number } }> {
   const { getTrainingDashboardSettingsStrict } = await import('@/lib/training/settings')
@@ -605,19 +648,23 @@ async function lockRefusal(
     return { refused: { ok: false, error: 'The saved settings could not be checked, so nothing was changed. Please try again.' } }
   }
   const expected = { p_expected_mode: saved.retroEnforcementMode, p_expected_grace: saved.retroGraceDays }
-  const tightens = 'enforceCurriculumId' in change || change.graceDays < saved.retroGraceDays
-  if (saved.retroEnforcementMode !== 'hard' || !tightens) return { expected }
+  // A switch asks even when it restricts nobody today: the admin still turns on a lock.
+  const asks = 'switchToHard' in change
+    ? saved.retroEnforcementMode !== 'hard'
+    : saved.retroEnforcementMode === 'hard' && ('enforceCurriculumId' in change || change.graceDays < saved.retroGraceDays)
+  if (!asks) return { expected }
 
   const { getRetroLockPreview } = await import('@/lib/training/retro-admin')
   let fresh: LockCounts
   try {
-    fresh = await getRetroLockPreview(change)
+    fresh = await getRetroLockPreview(change, saved)
   } catch (e) {
     unstable_rethrow(e)
     console.error('[training] retro lock preview did not load', { error: e })
     return { refused: { ok: false, error: 'The number of guards could not be checked, so nothing was changed. Please try again.' } }
   }
-  if (confirmed?.locked === fresh.locked && confirmed.newlyLocked === fresh.newlyLocked) return { expected }
+  if (confirmed?.locked === fresh.locked && confirmed.newlyLocked === fresh.newlyLocked
+    && (!('switchToHard' in change) || confirmed.savedGrace === saved.retroGraceDays)) return { expected }
   return { refused: { ok: false, error: 'Confirm this change first. Nothing was changed.', confirm: { ...fresh, savedGrace: saved.retroGraceDays } } }
 }
 

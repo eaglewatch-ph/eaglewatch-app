@@ -19,6 +19,7 @@ import { applyColumnOrder } from '@/components/admin/queue-page/column-reorder'
 import { densityPadY } from '@/lib/ui/density'
 import { useDisplayPrefs } from '@/components/settings/DisplayPrefsProvider'
 import { toCsv } from '@/lib/csv'
+import { PS_BASIS_LABEL, psStoreCsvColumns } from '@/lib/sa-territories/stores-csv'
 import { PS_CONFIG } from '@/lib/store-shifts/clients'
 import { windowCoverage } from '@/lib/store-shifts/window-coverage'
 import { mergeManHourRows } from '@/lib/store-shifts/man-hour-rows'
@@ -96,9 +97,9 @@ const PS_TREND_VIEWS: TrendViewDef[] = [
 ]
 
 const BASIS_META: Record<StoreRollup['basis'], { label: string; tone: string }> = {
-  window: { label: 'Window', tone: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
-  idof: { label: 'IDOF', tone: 'bg-sky-50 text-sky-700 border-sky-200' },
-  none: { label: 'No data', tone: 'bg-red-50 text-red-700 border-red-200' },
+  window: { label: PS_BASIS_LABEL.window, tone: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  idof: { label: PS_BASIS_LABEL.idof, tone: 'bg-sky-50 text-sky-700 border-sky-200' },
+  none: { label: PS_BASIS_LABEL.none, tone: 'bg-red-50 text-red-700 border-red-200' },
 }
 
 // Severity colors mirror McDo's DQ_META (StoreShiftsClient.tsx): red = "not
@@ -580,22 +581,7 @@ export default function PsStoreShiftsClient({
   }, [filters, auth.isToday, auth.asOf])
 
   function exportCsv() {
-    const csv = toCsv<StoreRollup>([
-      { header: 'Store', accessor: (s) => s.name },
-      { header: 'Brand', accessor: (s) => s.brand ?? 'Other' },
-      { header: 'Area', accessor: (s) => s.region },
-      { header: 'SA', accessor: (s) => s.saRefs.map((r) => r.name).join(', ') },
-      { header: 'City', accessor: (s) => s.city ?? '' },
-      { header: 'Guard', accessor: (s) => s.guards[0]?.name ?? '' },
-      // A failed phone read must not export as a blank "no phone on file" column.
-      { header: 'Guard phone', accessor: (s) => s.guards[0]?.phone ?? (phonesUnavailable && s.slotsTotal > 0 ? PHONES_UNAVAILABLE_TEXT : '') },
-      { header: AUTH_LABELS.authorizedTodayCsv, accessor: (s) => s.authDayToday + s.authNightToday },
-      { header: 'Basis', accessor: (s) => BASIS_META[s.basis].label },
-      { header: 'Reliever ratio', accessor: (s) => s.relieverRatio ?? '' },
-      { header: 'Net relievers', accessor: (s) => fmt1(s.netRelieverTotal) },
-      { header: 'Guards filled', accessor: (s) => s.slotsFilled },
-      { header: 'Guards required', accessor: (s) => s.slotsTotal },
-    ], filtered)
+    const csv = toCsv<StoreRollup>(psStoreCsvColumns(phonesUnavailable), filtered)
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')

@@ -45,15 +45,15 @@ describe('findEmployeesByEmails', () => {
   const GATE = 'test'
 
   it('CONTROL — finds a duplicate on the scalar email column', async () => {
-    stubDb([{ id: 'e1', email: 'jimmy@example.test' }])
-    expect((await findEmployeesByEmails(['jimmy@example.test'], GATE)).map((r) => r.id)).toEqual(['e1'])
+    stubDb([{ id: 'e1', email: 'sample@example.test' }])
+    expect((await findEmployeesByEmails(['sample@example.test'], GATE)).map((r) => r.id)).toEqual(['e1'])
   })
 
   it('finds a duplicate that lives in the other row’s emails ARRAY', async () => {
-    // The original bug this whole check exists for: Jimmy’s address sitting in
+    // The original bug this whole check exists for: one guard’s address sitting in
     // someone else’s secondary list.
-    stubDb([{ id: 'e2', email: 'other@example.test', emails: ['jimmy@example.test'] }])
-    expect((await findEmployeesByEmails(['jimmy@example.test'], GATE)).map((r) => r.id)).toEqual(['e2'])
+    stubDb([{ id: 'e2', email: 'other@example.test', emails: ['sample@example.test'] }])
+    expect((await findEmployeesByEmails(['sample@example.test'], GATE)).map((r) => r.id)).toEqual(['e2'])
   })
 
   it('checks the NEW row’s secondary addresses, not only its primary', async () => {
@@ -70,9 +70,9 @@ describe('findEmployeesByEmails', () => {
   // de-duplication — which is what the next test catches. Verified by sabotage:
   // removing the outer normalization reds the de-dupe row and not this one.
   it('normalizes case and whitespace the way the trigger does', async () => {
-    const calls = stubDb([{ id: 'e4', email: 'jimmy@example.test' }])
-    expect((await findEmployeesByEmails(['  JIMMY@Example.TEST '], GATE)).map((r) => r.id)).toEqual(['e4'])
-    expect(calls.every((c) => c.needle === 'jimmy@example.test')).toBe(true)
+    const calls = stubDb([{ id: 'e4', email: 'sample@example.test' }])
+    expect((await findEmployeesByEmails(['  SAMPLE@Example.TEST '], GATE)).map((r) => r.id)).toEqual(['e4'])
+    expect(calls.every((c) => c.needle === 'sample@example.test')).toBe(true)
   })
 
   it('de-duplicates both the addresses asked about and the rows returned', async () => {

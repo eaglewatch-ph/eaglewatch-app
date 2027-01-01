@@ -44,4 +44,11 @@
 | Client ID (`clients.client_number`) + Client Groups — parsing, DB error mapping, import core/reader, Companies view helpers | `lib/clients/` (`client-identity.ts`, `client-id-import.ts`, `client-id-import-read.ts`, `companies-view.ts`) |
 | Cmd-K company/site search incl. by Client ID | companies: `lib/client-search.ts`; sites (incl. Client ID number match): `lib/detachment-search.ts` |
 | HTML brainstorms, design reviews, ship reports, mockups | not in this tree: the private archive or `~/claude-notes` (`docs/` is an allowlist enforced by `npm run lint:pii`) |
+| Timesheet (McDonald's DTR page): settings, half months, types | `lib/timesheet/` (`config.ts`, `half-month.ts`, `types.ts`) |
+| Timesheet rules, all pure: one day, one store's half month, store list, filters | `lib/timesheet/` (`day-state.ts`, `store-state.ts`, `list.ts`, `filters.ts`) |
+| Timesheet server reads, the browser allowlist, intent to database rows | `lib/timesheet/` (`load.ts`, `view.ts`, `build-write.ts`) |
+| Timesheet Copy: the sheet text (server), the clipboard write (client) | `lib/timesheet/` (`copy.ts`, `clipboard.ts`) |
+| Timesheet actions, export and print | `app/dashboard/reports/securityassistant/mcdonalds/daily-time-record/` (`actions.ts` reads, `write-actions.ts`, `report.ts`) |
+| Timesheet screens | `components/reports/timesheet/` (`TimesheetPage` > `StoreList` > grid or phone list, `DayPanel`, `ToSettle`, `CopyBox`) |
+| Timesheet database: tables, reads, writes | `supabase/migrations/20270402100050_timesheet_tables.sql`, `20270402100100_timesheet_reads.sql`, `20270402100200_timesheet_writes.sql` |
 - Supervisors' morning summary and the DAR getting-started notice (builder, loader, runner): `lib/supervisor-summary/`; a cron notice the summary carries passes `inboxVia: 'daily-summary'` to `notifySupervisors`.

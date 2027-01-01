@@ -40,7 +40,7 @@ import { withTimeout } from '@/lib/with-timeout'
 // HEIC, a corrupt/huge image, a stalled wasm decode — leaving compression hung
 // forever. When that happened the sound-off form sat on "Optimizing photo…"
 // with no photo ever reaching the uploader, so the guard could never submit
-// (reported: SG Sagisi, 2026-07). A timeout turns a hang into a normal
+// (reported by a guard, 2026-07). A timeout turns a hang into a normal
 // failure, which the caller already handles: a sub-cap original is used as-is,
 // an oversized one surfaces a clear "retake as JPEG" message.
 const DECODE_TIMEOUT_MS = 15000  // <img> decode

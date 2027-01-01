@@ -143,8 +143,8 @@ export function pickBestGuard(candidates: GuardCandidate[], ctx: PickContext): G
   if (byDet.length === 1) return byDet[0]
   if (byDet.length > 1) pool = byDet
 
-  // 3. Best spelled-out-name overlap (prefers "Paul Marvin Soreta" over a
-  //    different "Paul" when the sheet spells the middle/maternal name).
+  // 3. Best spelled-out-name overlap (prefers "Juan Sample Cruz" over a
+  //    different "Juan" when the sheet spells the middle/maternal name).
   const scored = pool.map((c) => ({ c, score: nameOverlap(c, ctx.sheetNameTokens) }))
   const top = Math.max(...scored.map((s) => s.score))
   const topPool = scored.filter((s) => s.score === top).map((s) => s.c)

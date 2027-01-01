@@ -105,8 +105,11 @@ export async function loadGuardUirMonth(input: GuardUirMonthInput): Promise<{ ok
     let lastUir: GuardUirMonth['lastUir'] = null
     const [report] = rows<{ id: string; uir_ref: string | null; incident_date: string; store_id: string | null; detachment_id: string | null }>(lastRes)
     if (report) {
-      const at = report.detachment_id ? { table: 'detachments', id: report.detachment_id } : { table: 'stores', id: report.store_id }
-      const { data: place, error } = at.id ? await sb.from(at.table).select('name').eq('id', at.id).maybeSingle() : { data: null, error: null }
+      const { data: place, error } = report.detachment_id
+        ? await sb.from('detachments').select('name').eq('id', report.detachment_id).maybeSingle()
+        : report.store_id
+          ? await sb.from('stores').select('name').eq('id', report.store_id).maybeSingle()
+          : { data: null, error: null }
       if (error) throw error
       lastUir = { id: report.id, ref: report.uir_ref, date: phtDateOf(report.incident_date), storeName: place?.name ?? null }
     }

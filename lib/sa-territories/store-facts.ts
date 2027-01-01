@@ -23,7 +23,7 @@ type InspectionRow = { id: string; sp: Visit[] | null; det: Visit[] | null }
 
 /** One row per store (so it never pages): the newest live visit of each of the two tables, embedded through its FK. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- structural Supabase client (repo pattern at the typed-Database boundary)
-async function readLastInspections(supabase: any, key: TerritoryClientKey, ids: string[]) {
+async function readLastInspections(supabase: any, key: TerritoryClientKey, ids: string[], ownSaId: string | null) {
   const { sp, det } = INSPECTION_TABLES[key]
   const rows = await selectAllInChunks<InspectionRow>(ids, (chunk) => {
     let query = supabase
@@ -35,6 +35,8 @@ async function readLastInspections(supabase: any, key: TerritoryClientKey, ids: 
         .is(`${embed}.deleted_at`, null)
         .order('inspected_at', { referencedTable: embed, ascending: false })
         .limit(1, { referencedTable: embed })
+      // "Your last inspection": a viewer who is also a supervisor can read other people's visits.
+      if (ownSaId !== null) query = query.eq(`${embed}.sa_id`, ownSaId)
     }
     return query
   })
@@ -87,7 +89,7 @@ export async function loadStoreFacts(
     // First, so the request's cookies are read before the response starts streaming.
     const supabase = await createClient()
     ;[inspections, soundoffs] = await Promise.all([
-      readLastInspections(supabase, client.key, ids).catch(failed('inspections')),
+      readLastInspections(supabase, client.key, ids, viewer.isAdmin ? null : viewer.ownEmployeeId).catch(failed('inspections')),
       readSoundoffsToday(supabase, ids, today).catch(failed('soundoffs')),
     ])
   } catch (e) {

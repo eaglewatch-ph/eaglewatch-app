@@ -331,6 +331,14 @@ describe('?sa= from a Dashboard link', () => {
     expect(notice()).toBeNull()
   })
 
+  // Without the line, a link whose filters drop the SA shows a list with no sign of why their row is missing.
+  it('says so when the filters in the link leave the named SA no store', () => {
+    setUrl('sa=Ben+Hidden-Home&region=Luzon')
+    render(<TerritoryClient data={data()} today="2027-01-02" />)
+    expect(screen.getByText('Ben Hidden-Home has no store in this view.')).toBeTruthy()
+    expect(openRows()).toEqual([])
+  })
+
   it('none opens the Unassigned row', () => {
     setUrl('sa=none')
     render(<TerritoryClient data={data()} today="2027-01-02" />)

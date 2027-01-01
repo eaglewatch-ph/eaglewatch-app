@@ -35,7 +35,7 @@ function session(tables: Record<string, { rows?: object[]; error?: object }>) {
           return t.error ? { data: null, error: t.error, status: 500 } : { data: t.rows ?? [], error: null, status: 200 }
         },
       }
-      for (const op of ['in', 'is', 'gte', 'lte', 'order', 'limit']) {
+      for (const op of ['in', 'is', 'eq', 'gte', 'lte', 'order', 'limit']) {
         query[op] = (...args: unknown[]) => (call.filters.push([op, ...args]), query)
       }
       return query
@@ -69,6 +69,8 @@ describe('loadStoreFacts', () => {
       soundoffsToday: { ok: true, byStore: { s1: 1 } },
     })
     expect(JSON.stringify(facts)).not.toMatch(/s2|s3/)
+    // A supervisor-SA can read others' visits: "Your last inspection" must count only their own.
+    expect(calls[0].filters).toEqual(expect.arrayContaining([['eq', 'sp.sa_id', 'me'], ['eq', 'det.sa_id', 'me']]))
     expect(h.admin).not.toHaveBeenCalled()
   })
 
@@ -94,6 +96,7 @@ describe('loadStoreFacts', () => {
       ]),
     )
     expect(soundoffs.select).not.toContain('status')
+    expect(inspections.filters.some((f) => f[0] === 'eq')).toBe(false)
     expect(h.admin).not.toHaveBeenCalled()
   })
 

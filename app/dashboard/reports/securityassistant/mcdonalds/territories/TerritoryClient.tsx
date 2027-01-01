@@ -519,6 +519,12 @@ export default function TerritoryClient({
   // Typing in the search box must not re-frame the map, so `q` is not part of it. Filters that need the numbers re-frame
   // once those arrive.
   const needsRollup = filters.brand !== 'all' || filters.shift !== 'all' || filters.hours !== 'all' || filters.issuesOnly || filters.noWindowOnly
+  // The SA the link names is known, but the same link's store filters leave them no row. Held back while the numbers those
+  // filters need are still loading.
+  const emptySaName =
+    saParam !== null && saTarget.key !== null && (!needsRollup || rollup !== null) && !groupsShown.some((g) => g.key === saTarget.key)
+      ? (saNames.get(saTarget.key) ?? 'Unassigned')
+      : null
   const fitKey = `${facetKey}|${openKey ?? ''}|${inProposed && onlyChanged ? 'moved' : ''}|${needsRollup && rollup?.ok ? 'ready' : ''}`
 
   return (
@@ -588,6 +594,11 @@ export default function TerritoryClient({
       </p>
 
       <div className="order-2 mt-3 min-w-0 min-[760px]:order-none">
+        {emptySaName !== null ? (
+          <p role="status" className="mb-2 text-sm text-muted-foreground">
+            {emptySaName} has no store in this view.
+          </p>
+        ) : null}
         {saTarget.unknownName !== null ? (
           <p role="status" className="mb-2 text-sm text-muted-foreground">
             No single SA named &quot;{saTarget.unknownName}&quot;.

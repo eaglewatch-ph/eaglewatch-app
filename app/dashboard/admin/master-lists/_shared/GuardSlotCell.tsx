@@ -474,7 +474,11 @@ export default function GuardSlotCell({
         aria-label={heading} onOpenAutoFocus={focusEditor}
         // As before: only Escape, Close or an outside click closes it, so tabbing away never drops typed input.
         onFocusOutside={(e) => e.preventDefault()}
-        onPointerDownOutside={() => { outsideRef.current = true }}
+        // A press on the open box is not an outside click: closing would throw away what was typed (#752).
+        onPointerDownOutside={(e) => {
+          if (anchorRef.current?.contains(e.target as Node)) e.preventDefault()
+          else outsideRef.current = true
+        }}
         onCloseAutoFocus={returnFocus}
         className="flex max-h-(--radix-popover-content-available-height) flex-col overflow-y-auto rounded-xl p-0 text-left"
       >

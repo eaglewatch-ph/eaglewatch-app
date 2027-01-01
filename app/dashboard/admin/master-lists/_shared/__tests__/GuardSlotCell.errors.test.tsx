@@ -381,6 +381,25 @@ describe('GuardSlotCell box — no card or table can clip it', () => {
     expect(within(dialog).getByRole('button', { name: 'Close' })).toBeTruthy()
   })
 
+  // Catches: pressing the open box again closing the popover and throwing away what was typed (#752).
+  it.each([
+    { what: 'cell', props: {}, wrap: inTable, box: /Slot 1.*Juan Cruz/ },
+    { what: 'tall rowSpan cell', props: { rowSpan: 3 }, wrap: inTable, box: /Slot 1.*Juan Cruz/ },
+    { what: 'mark', props: { mark: true }, wrap: (el: React.ReactNode) => el, box: /Saved as reliever here: Juan Cruz/ },
+  ])('$what: pressing the open box again keeps the typed text; a press elsewhere still closes it', async ({ props, wrap, box }) => {
+    const user = userEvent.setup()
+    render(<>{wrap(boxCell({ mode: 'cell', ...props }))}<p>elsewhere</p></>)
+    const trigger = screen.getByRole('button', { name: box })
+    await user.click(trigger)
+    const name = await screen.findByLabelText('Name')
+    await user.clear(name)
+    await user.type(name, 'Pedro Reyes')
+    await user.click(trigger)
+    expect(screen.getByLabelText('Name')).toHaveValue('Pedro Reyes')
+    await user.click(screen.getByText('elsewhere'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
   it.each(['tile', 'cell'] as const)('%s: a click inside keeps the typed text; Close closes and the click does not reopen it', async (mode) => {
     render(mode === 'cell' ? inTable(boxCell({ mode })) : boxCell({ mode }))
     await openPopover()

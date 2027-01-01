@@ -87,6 +87,7 @@ describe('submissions-export ?check= read gate', () => {
   })
 })
 
+// Failure caught: a page read that failed halfway made the loader stop quietly, so staff downloaded a short CSV that looked complete.
 describe('submissions-export failed read', () => {
   it('answers with an error and no CSV when the loader could not read a page', async () => {
     h.loadSubmissionsForExport.mockRejectedValueOnce(Object.assign(new Error('read failed'), { name: 'SubmissionsReadError' }))

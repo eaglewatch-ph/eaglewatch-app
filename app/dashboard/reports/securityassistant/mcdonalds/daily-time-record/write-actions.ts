@@ -195,12 +195,18 @@ export const saveDays = withRateLimit(
       return { error: RELOAD }
     }
     if (new Set(intent.map((i) => `${i.guardId}|${i.date}`)).size !== intent.length) return { error: RELOAD }
+    // Postgres writes ids in lower case, and the history's json is matched as text.
+    batchId = batchId.toLowerCase()
 
     const send = (p_stamp: string | null, p_days: Partial<DayWrite>[], p_over: ShiftTotal[]) =>
       call('timesheet_save_days', {
         p_actor: gate.actor, p_detachment: detachmentId, p_half_start: halfStart, p_stamp, p_days, p_over, p_batch: batchId,
       })
-    /** The attempt that answered was the same press again. */
+    // The database answers a used batch id with its first result before it looks at anything else, so any send can be the same press again.
+    // Save lines that were there before this one say so.
+    const used = await auditRead<unknown[]>(() => createAdminClient()
+      .from('timesheet_log').select('id').eq('batch_id', batchId).eq('action', 'save').limit(1))
+    /** The answer was to the same press again. */
     let repeat = false
     const out = await press(async () => {
       repeat = false
@@ -222,6 +228,11 @@ export const saveDays = withRateLimit(
     const lines = await auditRead<{ guard_id: string; work_date: string; how: string; reason: string | null }[]>(() => createAdminClient()
       .from('timesheet_log').select('guard_id, work_date, how:new->>how, reason:new->>reason')
       .eq('batch_id', batchId).eq('action', 'save').order('guard_id').order('work_date'))
+    // A first press still on its way had no lines to find: its days are then not the days sent this time. A read that failed says nothing.
+    const sent = new Set(intent.map((i) => `${i.guardId.toLowerCase()}|${i.date}`))
+    if (used?.length || (lines && (lines.length !== sent.size || lines.some((l) => !sent.has(`${l.guard_id.toLowerCase()}|${l.work_date}`))))) {
+      repeat = true
+    }
     await audit(AUDIT_ACTIONS.timesheet.save, detachmentId, {
       half_start: halfStart, batch_id: batchId, saved, waiting, ...(repeat ? { repeat: true } : {}),
       ...(lines ? { days: lines.map((l) => ({ guard_id: l.guard_id, work_date: l.work_date, how: l.how, reason: l.reason })) } : {}),
@@ -237,6 +248,7 @@ export const undoBatch = withRateLimit(
     const gate = await gatedWriter()
     if ('error' in gate) return gate
     if (!isStoreHalf(detachmentId, halfStart) || !isUuid(batchId)) return { error: RELOAD }
+    batchId = batchId.toLowerCase()
     const out = await press(() => call('timesheet_undo_batch', { p_actor: gate.actor, p_batch: batchId }))
     if ('error' in out) return out
     // The save's lines say which days; where they are comes from the undo's own line, since a store merge moves days after the save.
@@ -365,16 +377,19 @@ export const removeGuard = withRateLimit(
     const gate = await gatedWriter()
     if ('error' in gate) return gate
     if (!isStoreHalf(detachmentId, halfStart) || !isUuid(id)) return { error: RELOAD }
-    let row = null as { detachment_id: string; guard_id: string; from_date: string; to_date: string } | null
-    const out = await press(async () => {
-      // Read before the call, which deletes the row.
-      row = await auditRead(() => createAdminClient()
-        .from('timesheet_guards').select('detachment_id, guard_id, from_date, to_date').eq('id', id).maybeSingle())
-      return call('timesheet_remove_guard', { p_actor: gate.actor, p_id: id })
-    })
+    id = id.toLowerCase()
+    // Read before the call, which deletes the row. Only the guard, who never changes on a row: the history is indexed by guard.
+    const row = await auditRead<{ guard_id: string }>(() => createAdminClient().from('timesheet_guards').select('guard_id').eq('id', id).maybeSingle())
+    const out = await press(() => call('timesheet_remove_guard', { p_actor: gate.actor, p_id: id }))
     if ('error' in out) return out
-    await audit(AUDIT_ACTIONS.timesheet.guard, row?.detachment_id ?? null, {
-      added_id: id, change: 'remove', ...(row ? { guard_id: row.guard_id, from: row.from_date, to: row.to_date } : {}),
+    // The store and dates are those of the row the database deleted: a store merge or a longer stay can land just before the call.
+    const line = row
+      ? await auditRead<{ detachment_id: string; guard_id: string; from: string; to: string }>(() => createAdminClient()
+        .from('timesheet_log').select('detachment_id, guard_id, from:old->>from_date, to:old->>to_date').eq('action', 'remove_guard')
+        .eq('guard_id', row.guard_id).eq('old->>id', id).order('id', { ascending: false }).limit(1).maybeSingle())
+      : null
+    await audit(AUDIT_ACTIONS.timesheet.guard, line?.detachment_id ?? null, {
+      added_id: id, change: 'remove', ...(line ? { guard_id: line.guard_id, from: line.from, to: line.to } : {}),
     })
     return { ok: true, data: { store: await viewAfter(gate.actor, detachmentId, halfStart) } }
   },

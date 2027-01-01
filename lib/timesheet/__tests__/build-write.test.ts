@@ -14,6 +14,7 @@ import { toView } from '../view'
 const ACTOR = '99999999-0000-4000-8000-000000000001'
 const STORE = 'aaaaaaaa-0000-4000-8000-000000000001'
 const OTHER_STORE = 'aaaaaaaa-0000-4000-8000-000000000002'
+const MERGED_STORE = 'aaaaaaaa-0000-4000-8000-000000000003'
 const G1 = 'bbbbbbbb-0000-4000-8000-000000000001'
 const G2 = 'bbbbbbbb-0000-4000-8000-000000000002'
 const G3 = 'bbbbbbbb-0000-4000-8000-000000000003'
@@ -296,7 +297,18 @@ const undoLine = (more: Record<string, unknown> = {}) => ({
   action: 'undo', batch_id: 'eeeeeeee-0000-4000-8000-000000000001', 'old->>batch_id': BATCH, guard_id: G1, work_date: D, detachment_id: STORE,
   half_start: HALF, ...more,
 })
+const removeLine = (more: Record<string, unknown> = {}) => ({
+  action: 'remove_guard', guard_id: G2, 'old->>id': REQUEST, detachment_id: MERGED_STORE, from: D, to: '2026-12-20', ...more,
+})
 const logged = () => db.audit.mock.calls[0][0]
+/** The press's history lines appear when the database takes the send: they are not there to be read before it. */
+const lands = (lines: unknown[]) => {
+  const answered = db.rpc.getMockImplementation()!
+  db.rpc.mockImplementation(async (fn: string, args: { p_detachments?: string[] }) => {
+    if (fn === 'timesheet_save_days') db.tables = { timesheet_log: lines }
+    return answered(fn, args)
+  })
+}
 
 describe('saveDays', () => {
   it('reads once more when the store changed during the press', async () => {
@@ -352,6 +364,32 @@ describe('the audit entries say what the database wrote', () => {
     })
   })
 
+  // Catches: a used batch id sent again with another day that still fits is logged as a second fresh save.
+  it.each([
+    ['was saved before this press', true],
+    ['was still on its way when this press was sent', false],
+  ])('marks a used batch id sent with another valid day, when the first press %s', async (_name, saved) => {
+    reads = { [STORE]: read([G1, G2], { idofs: [idof(2)], records: [rec(G1, 10), rec(G2, 10)] }) }
+    if (saved) db.tables = { timesheet_log: [saveLine()] }
+    else lands([saveLine()])
+    await save([press(reads[STORE], G2, { reason: 'left_early' })])
+    // The ordinary send, with the store's own stamp.
+    expect(writes().map(([, args]) => args.p_stamp)).toEqual(['stamp-0001'])
+    expect(logged().metadata).toEqual({
+      half_start: HALF, batch_id: BATCH, saved: 1, waiting: 0, repeat: true,
+      days: [{ guard_id: G1, work_date: D, how: 'kept', reason: 'left_early' }],
+    })
+  })
+
+  // Catches: an ordinary save is logged as a retry.
+  it('logs a first save without repeat', async () => {
+    lands([saveLine()])
+    await save([keep()])
+    expect(logged().metadata).toEqual({
+      half_start: HALF, batch_id: BATCH, saved: 1, waiting: 0, days: [{ guard_id: G1, work_date: D, how: 'kept', reason: 'left_early' }],
+    })
+  })
+
   // Catches: an undo is logged under whatever store the browser named, or the one the days were saved at before a store merge.
   it('logs an undo under the store and half month of its own history line', async () => {
     db.tables = {
@@ -367,14 +405,33 @@ describe('the audit entries say what the database wrote', () => {
     expect(logged().metadata).toEqual({ half_start: HALF, batch_id: BATCH, days: [{ guard_id: G1, work_date: D }] })
   })
 
-  // Catches: a take-off is logged under the browser's store, with no word of which guard left.
-  it("logs a take-off under the added row's own store, with the guard", async () => {
+  // Catches: a take-off is logged under the browser's store, or with the store and dates the row had before a merge or a longer stay landed.
+  it("logs a take-off with the store and dates of the database's own line", async () => {
     const row = { id: REQUEST, detachment_id: STORE, guard_id: G2, from_date: D, to_date: '2026-12-15' }
-    db.tables = { timesheet_guards: [{ ...row, id: OTHER_BATCH, guard_id: G3 }, row] }
+    db.tables = {
+      timesheet_guards: [{ ...row, id: OTHER_BATCH, guard_id: G3 }, row],
+      timesheet_log: [removeLine({ 'old->>id': OTHER_BATCH, detachment_id: OTHER_STORE }), removeLine()],
+    }
     replies = [ok()]
     await removeGuard(OTHER_STORE, HALF, REQUEST)
+    expect(logged()).toMatchObject({ resourceId: MERGED_STORE })
+    expect(logged().metadata).toEqual({ added_id: REQUEST, guard_id: G2, from: D, to: '2026-12-20', change: 'remove' })
+  })
+
+  // Catches: the database takes an upper-case id, its history holds the lower-case one, and the entry loses its store and days.
+  it('finds the history of an upper-case id in an undo and in a take-off', async () => {
+    db.tables = { timesheet_log: [saveLine(), undoLine()] }
+    replies = [ok({ undone: 1 })]
+    await undoBatch(OTHER_STORE, HALF, BATCH.toUpperCase())
     expect(logged()).toMatchObject({ resourceId: STORE })
-    expect(logged().metadata).toEqual({ added_id: REQUEST, guard_id: G2, from: D, to: '2026-12-15', change: 'remove' })
+    expect(logged().metadata).toEqual({ half_start: HALF, batch_id: BATCH, days: [{ guard_id: G1, work_date: D }] })
+
+    db.audit.mockClear()
+    db.tables = { timesheet_guards: [{ id: REQUEST, guard_id: G2 }], timesheet_log: [removeLine()] }
+    replies = [ok()]
+    await removeGuard(OTHER_STORE, HALF, REQUEST.toUpperCase())
+    expect(logged()).toMatchObject({ resourceId: MERGED_STORE })
+    expect(logged().metadata).toEqual({ added_id: REQUEST, guard_id: G2, from: D, to: '2026-12-20', change: 'remove' })
   })
 
   // Catches: a failed history read turns a done undo into an error, or the entry falls back to the browser's store.

@@ -136,7 +136,7 @@ describe('two stores, a guard with no day at the asking store', () => {
 
   // Catches: the second store is offered "here", always refused there, and "this store" is named for hours it does not have.
   it('offers a third store, closing and hold at the store that did not ask', async () => {
-    render(<WaitingForYou view={{ ...data([]), requests: [{ ...q, asked: false }] }} onStore={vi.fn()} />)
+    render(<WaitingForYou view={{ ...data([]), requests: [{ ...q, asked: false, claimedHere: false }] }} onStore={vi.fn()} />)
     for (const name of ['Worked at this store', 'Worked at Sample Store South']) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
     }
@@ -148,7 +148,17 @@ describe('two stores, a guard with no day at the asking store', () => {
     await waitFor(() => expect(vi.mocked(answer).mock.lastCall).toMatchObject(['q3', { answer: 'there' }]))
   })
 
-  // Catches: closing is offered although the read shows a claim is still there.
+  // Catches: this store's own hours are gone and a third store has them, yet "here" is offered, always refused, for this guard on its list.
+  it('offers no "here" at the second store without its own claim when a third store says worked', () => {
+    const lines = [{ guardId: 'g1', days: [{ mark: 'off', kind: 'day_off', version: 1, value: 'off' }] }]
+    render(<WaitingForYou view={{ ...data(lines), requests: [{ ...q, asked: false, claimGone: false, claimedHere: false }] }} onStore={vi.fn()} />)
+    for (const name of ['Worked at this store', 'Worked at Sample Store South', 'Close this question']) {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+    }
+    expect(screen.queryByLabelText('Hours worked')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Worked at a third store' })).toBeInTheDocument()
+  })
+
   it('offers no closing while a claim is known to be left', () => {
     render(<WaitingForYou view={{ ...data([]), requests: [{ ...q, claimGone: false }] }} onStore={vi.fn()} />)
     expect(screen.getByRole('button', { name: 'Worked at Sample Store South' })).toBeInTheDocument()

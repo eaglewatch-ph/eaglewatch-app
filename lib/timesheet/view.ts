@@ -47,6 +47,8 @@ export type ViewRequest = {
   asked?: boolean
   /** Two stores only: no worked claim is left outside the asking store, so the question can be closed ('gone'). Null: this read cannot tell. */
   claimGone?: boolean | null
+  /** Two stores only: the store on screen has a worked claim of its own on the guard that date. */
+  claimedHere?: boolean
 }
 
 /** A day of the rounded list: what was typed against what is ordered, and the relief (`arrived` null: no report). */
@@ -198,7 +200,7 @@ const byHand = (read: StoreRead, onLines: Set<string>): ByHandDay[] =>
   }))
 
 /** The other side of a two-store question, as far as the read let the viewer see it. */
-function twoStores(read: StoreRead, q: OpenRequest, names: ViewNames): Pick<ViewRequest, 'other' | 'asked' | 'claimGone'> {
+function twoStores(read: StoreRead, q: OpenRequest, names: ViewNames): Pick<ViewRequest, 'other' | 'asked' | 'claimGone' | 'claimedHere'> {
   const { facts } = read
   const asked = q.detachment_id === read.detachment_id
   const otherId = asked ? q.other_detachment_id : q.detachment_id
@@ -216,6 +218,7 @@ function twoStores(read: StoreRead, q: OpenRequest, names: ViewNames): Pick<View
   return {
     other: { id, store, hours: hours == null ? null : Number(hours) },
     asked,
+    claimedHere,
     claimGone: asked
       ? (listed ? !claims.length : null)
       : !q.detachment_id || claimedHere || claims.some((e) => e.detachment_id !== q.detachment_id) ? false : listed ? true : null,

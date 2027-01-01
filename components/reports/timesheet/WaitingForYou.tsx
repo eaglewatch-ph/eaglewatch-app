@@ -83,8 +83,8 @@ function Request({ view, q, onStore }: { view: FullView; q: ViewRequest; onStore
     (!needsReason || !!reason) && (!asks || !!knownBy) && (!noteNeeded || !!note.trim())
   /** Both stores must be on screen before an answer that decides hours. */
   const loading = q.kind === 'two_stores' && !!otherId && !other
-  /** The second store, which cannot tell: it has no hours of the guard, so "there" can only mean a third store and "here" is always refused. */
-  const thirdOnly = !asked && q.claimGone === null
+  /** The second store with no claim of its own on the guard: "there" can only mean a third store, and "here" is always refused. */
+  const thirdOnly = !asked && q.claimedHere === false
   /** No day at the store where "here" would put the hours: only the other store can be answered. Unread, it is offered as before. */
   const noHome = thirdOnly || (q.kind === 'two_stores' && !!(asked ? view : other?.view) && (!homeDay || homeDay.mark === 'blank'))
 

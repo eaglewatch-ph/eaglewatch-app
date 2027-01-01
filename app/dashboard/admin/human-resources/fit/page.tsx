@@ -4,6 +4,7 @@ import { requireAdminSection } from '@/lib/admin-rbac/require'
 import { canEditSection } from '@/lib/admin-rbac/access'
 import ReadOnlyNotice from '@/components/master-lists/ReadOnlyNotice'
 import { createClient } from '@/lib/supabase/server'
+import { PageHeading } from '@/components/ui/page-heading'
 import { FitSubNav } from './FitSubNav'
 import { FitGuardClient } from './FitGuardClient'
 
@@ -26,16 +27,16 @@ export default async function FitPage({ searchParams }: { searchParams: Promise<
   }
   return (
     <div className={cn(WIDE_PAGE, 'py-6 space-y-4')}>
-      <div>
-        <h1 className="text-xl font-semibold">Guard fit — suggest better placements</h1>
-        <p className="text-sm text-muted-foreground">Ranks sites with open need by how well a guard fits — distance, record, tenure, training. Suggestions only; assignment stays a movement/AO decision.</p>
-      </div>
+      <PageHeading
+        title="Better sites for a guard"
+        caption="Ranks sites by how well a guard fits them: distance, record, tenure and training. These are suggestions only: moving a guard is still decided by a movement report or an assignment order."
+      />
       <FitSubNav />
       {canEdit ? (
         <FitGuardClient initialGuardId={employeeId ?? null} initialGuardLabel={initialLabel} />
       ) : (
         <ReadOnlyNotice>
-          Read-only — placement suggestions use guards&apos; home addresses, so they need Human Resources edit access.
+          Read-only: these suggestions use guards&apos; home addresses, so they need Human Resources edit access.
         </ReadOnlyNotice>
       )}
     </div>

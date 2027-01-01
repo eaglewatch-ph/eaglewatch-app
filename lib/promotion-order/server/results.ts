@@ -8,10 +8,12 @@ export interface SavedRef { id: string; number: string | null }
 
 export type ActionResult<T> = { ok: true; data: T } | WriteFailure
 
-/** `changed`: the sheet the user saw is not what would be saved now; `data` is the sheet as it is now. */
+/** `changed`: the sheet the user saw is not what would be saved now; `data` is the sheet as it is now.
+ *  `saved_before`: an earlier try of this save went through with another date or other detachments. */
 export type SaveOrdersResult =
   | { ok: true; data: { requestKey: string; orders: SavedRef[] } }
   | { error: string; code: 'changed'; data: DraftSet }
+  | { error: string; code: 'saved_before' }
   | { error: string; code?: undefined }
 
 /** `data` is there when the same file is already on other orders. */
@@ -109,6 +111,12 @@ export function promotionFailure(fn: PromotionFunction, result: unknown): WriteF
   const texts: Record<string, string> = TEXTS[fn]
   if (typeof result !== 'string' || !Object.hasOwn(texts, result)) return { error: PROMOTION_RETRY_TEXT, reread: true }
   return REREAD.has(result) ? { error: texts[result], reread: true } : { error: texts[result] }
+}
+
+export function savedBeforeText(orders: SavedRef[]): string {
+  const numbers = orders.flatMap((o) => (o.number ? [o.number] : [])).join(', ')
+  const word = orders.length === 1 ? 'order' : 'orders'
+  return `Your first save went through as ${word} ${numbers}, without your latest changes. Saving again makes a new order.`
 }
 
 /** "This file is already on PO-2027-0001." A paper order has no number. */

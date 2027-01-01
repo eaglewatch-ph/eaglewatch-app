@@ -10,7 +10,7 @@ import {
 
 const m = vi.hoisted(() => ({
   access: vi.fn(), rpc: vi.fn(), download: vi.fn(), remove: vi.fn(), signedUrl: vi.fn(), named: vi.fn(),
-  buildDrafts: vi.fn(), loadSiteStatus: vi.fn(), audit: vi.fn(), session: vi.fn(), revalidate: vi.fn(),
+  buildDrafts: vi.fn(), loadSiteStatus: vi.fn(), audit: vi.fn(), session: vi.fn(), revalidate: vi.fn(), loadBatch: vi.fn(),
 }))
 
 vi.mock('@/lib/admin-rbac/access', async (original) => ({ ...(await original<object>()), getAdminAccess: m.access }))
@@ -29,6 +29,7 @@ vi.mock('@/lib/supabase/admin', () => ({
 vi.mock('@/lib/promotion-order/create', () => ({ buildDrafts: m.buildDrafts, toCreatePayload: () => [] }))
 vi.mock('@/lib/promotion-order/readiness', () => ({ readinessText: () => 'Test Guard is a placeholder, not a real employee record.' }))
 vi.mock('@/lib/promotion-order/list', () => ({ loadSiteStatus: m.loadSiteStatus }))
+vi.mock('@/lib/promotion-order/records', () => ({ loadBatch: m.loadBatch }))
 
 const ID = '11111111-1111-4111-8111-111111111111'
 const KEY = '22222222-2222-4222-8222-222222222222'
@@ -60,6 +61,7 @@ beforeEach(() => {
   m.access.mockResolvedValue(admin())
   m.session.mockResolvedValue({})
   m.named.mockResolvedValue({ data: [], error: null })
+  m.loadBatch.mockResolvedValue([{ orderDate: '2027-01-02', sites: [{ detachmentId: SITE }] }])
   m.remove.mockResolvedValue({ error: null })
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
@@ -131,6 +133,17 @@ describe('savePromotionOrders', () => {
     expect(await save()).toEqual(answered)
     expect(m.buildDrafts).not.toHaveBeenCalled()
     expect(m.audit).not.toHaveBeenCalled()
+  })
+
+  // The second press after a lost answer would open the first orders and drop the date or detachment changed since.
+  it.each([
+    ['another date', { orderDate: '2027-01-01', sites: [{ detachmentId: SITE }] }],
+    ['other detachments', { orderDate: '2027-01-02', sites: [{ detachmentId: SITE }, { detachmentId: ID }] }],
+  ])('does not call it saved when the first save has %s', async (_what, first) => {
+    answers({ find_promotion_orders: [found] })
+    m.loadBatch.mockResolvedValue([first])
+    expect(await save()).toEqual({ error: expect.stringContaining('PO-2027-0001'), code: 'saved_before' })
+    expect(m.revalidate).toHaveBeenCalled()
   })
 
   it('answers the orders, not "changed", when an earlier try saved while this one was building', async () => {

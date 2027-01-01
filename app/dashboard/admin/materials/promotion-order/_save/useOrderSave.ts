@@ -1,7 +1,8 @@
 'use client'
 
 // Preview and save of new orders, for the make page and the site page. The request key is made at the first Save of a page
-// and kept until a save is answered, so pressing Save again never makes a second order.
+// and kept until a save is answered, so pressing Save again never makes a second order. It is also dropped when the answer
+// says that an earlier try saved other orders than these: what is pressed next is then a new save.
 
 import { useEffect, useRef, useState } from 'react'
 import { addDaysPHT } from '@/lib/datetime/pht'
@@ -11,6 +12,7 @@ import { SHEET_LOAD_TEXT, type SaveOrdersResult } from '@/lib/promotion-order/se
 import { BLOCKING_READINESS, type DraftSet } from '@/lib/promotion-order/types'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { useRecordWrite } from '@/lib/ui/use-record-write'
+import { makeUuid } from '@/lib/uuid'
 import { previewPromotionOrders, savePromotionOrders } from '../actions'
 
 export const SAVE_NO_ANSWER_TEXT = 'The save may have gone through. Press Save again; it will not make a second order.'
@@ -75,7 +77,7 @@ export function useOrderSave({ orders, orderDate, today, stamp, onSaved }: Optio
 
   function save() {
     if (!canSave || !drafts) return
-    requestKey.current ??= crypto.randomUUID()
+    requestKey.current ??= makeUuid()
     const sent = { requestKey: requestKey.current, orderDate, orders, fingerprint: drafts.fingerprint }
     write<Extract<SaveOrdersResult, { ok: true }>>(async () => {
       const result = await savePromotionOrders(sent)
@@ -84,6 +86,7 @@ export function useOrderSave({ orders, orderDate, today, stamp, onSaved }: Optio
         latest.current += 1
         setAnswer({ key, drafts: result.data, error: null })
       } else {
+        if (result.code === 'saved_before') requestKey.current = null
         // What is on screen may be old.
         setAttempt((n) => n + 1)
       }

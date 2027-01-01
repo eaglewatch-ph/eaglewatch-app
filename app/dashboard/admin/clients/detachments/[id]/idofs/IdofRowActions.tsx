@@ -302,7 +302,7 @@ function ViewEditDialog({
               <input type="date" name="end_date" defaultValue={entry.synthetic_end_date ? '' : (entry.end_date ?? '')}
                 className={cn(TAP_MD, 'w-full border border-gray-300 rounded px-2 py-1 text-base md:text-sm')} />
               {entry.synthetic_end_date && (
-                <p className="text-[11px] text-gray-500 mt-0.5">Blank keeps the auto-filled date{entry.end_date && <> (<PhtDate ymd={entry.end_date} />)</>}.</p>
+                <p className="text-xs text-muted-foreground mt-0.5">Blank keeps the auto-filled date{entry.end_date && <> (<PhtDate ymd={entry.end_date} />)</>}.</p>
               )}
             </Field>
             <Field label="Hours">

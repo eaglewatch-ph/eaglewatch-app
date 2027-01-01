@@ -1,9 +1,9 @@
 -- idof_hours_from_date (#782, migration 20270415100300): an IDOF hours change counts from a date. change_idof_hours_from ends the line the day
--- before and continues it as a copy; undo_idof_hours_change reverses it. Both service_role only. Synthetic fixtures only (.invalid addresses,
--- fixed UUIDs, fixed dates in 2030: nothing here depends on today).
+-- before and continues it as a copy; undo_idof_hours_change reverses it; save_idof_entry_if_unchanged refuses an edit form's save over such a
+-- split. All service_role only. Synthetic fixtures only (.invalid addresses, fixed UUIDs, fixed dates in 2030: nothing here depends on today).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(50);
+select plan(57);
 
 insert into auth.users (id, email, aud, role) values
   ('d8d8d8d8-0000-4000-8000-0000000000a1', 'pgtap-ih-admin@pgtap.invalid', 'authenticated', 'authenticated'),
@@ -278,6 +278,40 @@ select results_eq($$ select k, ids, enriched from ih_b4 order by k $$,
          ('undo', array['d8d8d8d8-0000-4000-8000-000000000701'::uuid], '{"d8d8d8d8-0000-4000-8000-000000000701": ["remarks"]}'::jsonb)) as v (k, ids, enriched)
      order by v.k $$,
   'after the split the copy is in the run beside its line; after undo only the line is');
+reset role;
+
+-- ===== an edit form's save after a split (store 8): compared again under the save's own locks =====
+select ok(has_function_privilege('service_role', 'public.save_idof_entry_if_unchanged(uuid,uuid,jsonb,text,uuid,boolean,jsonb)', 'EXECUTE')
+  and not has_function_privilege('authenticated', 'public.save_idof_entry_if_unchanged(uuid,uuid,jsonb,text,uuid,boolean,jsonb)', 'EXECUTE')
+  and not has_function_privilege('anon', 'public.save_idof_entry_if_unchanged(uuid,uuid,jsonb,text,uuid,boolean,jsonb)', 'EXECUTE'),
+  'EXECUTE on the checked save: service_role yes, authenticated/anon no');
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"d8d8d8d8-0000-4000-8000-0000000000a1","role":"authenticated"}', true);
+select throws_ok($$ select * from public.save_idof_entry_if_unchanged(gen_random_uuid(), gen_random_uuid(), '{}'::jsonb, null, null, null, '{}'::jsonb) $$, '42501', null, 'an ACTIVE ADMIN session cannot call save_idof_entry_if_unchanged');
+reset role;
+insert into public.detachments (id, name, area, city, client_id, start_date, status)
+  values ('d8d8d8d8-0000-4000-8000-000000000008', 'pgTAP IH 8', 'NCR', 'Pgtap City', 'd8d8d8d8-0000-4000-8000-0000000000c1', '2025-01-01', 'operational');
+insert into public.idof_entries (id, detachment_id, request_type, shift, post_type, start_date, hours_per_day,
+    mon_ds_count, tue_ds_count, wed_ds_count, thu_ds_count, fri_ds_count, sat_ds_count, sun_ds_count)
+  values ('d8d8d8d8-0000-4000-8000-000000000801', 'd8d8d8d8-0000-4000-8000-000000000008', 'increase', 'day', 'permanent', '2030-01-01', 12, 1, 1, 1, 1, 1, 1, 1);
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+insert into ih_res select 'b5', public.change_idof_hours_from('d8d8d8d8-0000-4000-8000-000000000008', pg_temp.shown(801), '2030-03-01', null, 10, 'd8d8d8d8-0000-4000-8000-0000000000a1');
+create temp table ih_s8 as select e.id, e.ctid::text as c, to_jsonb(e) as j from public.idof_entries e where e.detachment_id = 'd8d8d8d8-0000-4000-8000-000000000008';
+-- the form was opened before the split: open-ended at 12 h
+select is((select outcome from public.save_idof_entry_if_unchanged('d8d8d8d8-0000-4000-8000-000000000008', 'd8d8d8d8-0000-4000-8000-000000000801',
+    '{"end_date": null, "remarks": "old form"}'::jsonb, null, 'd8d8d8d8-0000-4000-8000-0000000000a1', false,
+    '{"hours_per_day": 12, "start_date": "2030-01-01", "end_date": null}'::jsonb)), 'stale', 'after a split the old form is stale');
+select results_eq($$ select id, ctid::text, to_jsonb(e) from public.idof_entries e where e.detachment_id = 'd8d8d8d8-0000-4000-8000-000000000008' order by id $$,
+  $$ select id, c, j from ih_s8 order by id $$, 'that save wrote nothing');
+select is((select outcome from public.save_idof_entry_if_unchanged('d8d8d8d8-0000-4000-8000-000000000008', 'd8d8d8d8-0000-4000-8000-000000000801',
+    '{"remarks": "current form"}'::jsonb, null, 'd8d8d8d8-0000-4000-8000-0000000000a1', false,
+    '{"hours_per_day": 12, "start_date": "2030-01-01", "end_date": "2030-02-28"}'::jsonb)), 'saved', 'a line unchanged since it was read saves');
+select is((select remarks from public.idof_entries where id = 'd8d8d8d8-0000-4000-8000-000000000801'), 'current form', 'and the row is written');
+-- a line that is gone and a report-owned line keep save_idof_entry's own answers, whatever was expected
+select results_eq($$ select (public.save_idof_entry_if_unchanged('d8d8d8d8-0000-4000-8000-000000000002', v.id, '{}'::jsonb, null, null, null, '{}'::jsonb)).outcome
+    from (values (1, 'd8d8d8d8-0000-4000-8000-000000000999'::uuid), (2, 'd8d8d8d8-0000-4000-8000-000000000203'::uuid)) as v (n, id) order by v.n $$,
+  $$ values ('not_found'::text), ('report_owned') $$, 'missing line -> not_found, report-owned line -> report_owned');
 reset role;
 
 select * from finish();

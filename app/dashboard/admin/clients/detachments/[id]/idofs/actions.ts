@@ -156,9 +156,11 @@ export async function updateIdof(
   const payload: Record<string, unknown> = { ...applySyntheticEndDate(basePayload, beforeRow as { synthetic_end_date?: boolean | null } | null) }
   if (formData.get('quick_edit') === '1') for (const key of NOT_IN_QUICK_EDIT) delete payload[key]
   const before = await snapshotStandards(supabase, detachmentId)
+  const { hours_per_day, start_date, end_date } = beforeRow as { hours_per_day?: number | null; start_date?: string | null; end_date?: string | null }
   const saved = await saveIdofViaRpc({
     op: 'update', detachmentId, idofId, actorId: gate.access.userId, payload, answer: parseAutoCloseAnswer(formData),
-    // the action's synthetic-date decision was made on the unlocked read above: the RPC refuses (stale) if the row changed since
+    // the synthetic-date decision and the loaded_line comparison were made on the unlocked read above: the RPC refuses (stale) if the row changed since
+    expectLine: { hours_per_day: hours_per_day ?? null, start_date: start_date ?? null, end_date: end_date ?? null },
     expectSynthetic: (beforeRow as { synthetic_end_date?: boolean | null } | null)?.synthetic_end_date ?? null,
   })
   if (!('id' in saved)) return saved

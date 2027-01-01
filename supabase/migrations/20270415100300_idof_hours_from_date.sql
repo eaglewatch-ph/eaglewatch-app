@@ -1,12 +1,14 @@
 -- An IDOF hours change gets a start date (#782). "Set IDOF" used to overwrite hours_per_day on the whole line, back to its start date, which
--- changed past months' authorized hours. These two RPCs end the old line the day before the date and continue it as a copy from the date on,
--- and undo exactly that. Applied BEFORE the code that calls them merges. New functions only: no table, column, policy or trigger change.
+-- changed past months' authorized hours. Two RPCs end the old line the day before the date and continue it as a copy from the date on,
+-- and undo exactly that. Applied BEFORE the code that calls them merges. Four new functions only: no table, column, policy or trigger change.
 --
 -- change_idof_hours_from(detachment, lines as shown, from, before, after, actor): all lines or none. p_before NULL = each line keeps its own
 --   hours before the date. Outcomes: changed (changed_at + one entry per line; changed = false: nothing to do, not written) | not_found |
 --   report_owned | stale | after_end | decrease_line | invalid_hours (nothing written).
 -- undo_idof_hours_change(detachment, changed lines, changed_at): undone | stale | not_found | decrease_line (nothing written).
 -- idof_hours_hit_decrease(line, from, to): the one decrease-overlap check, used by both.
+-- save_idof_entry_if_unchanged(detachment, line, row, answer, actor, expect_synthetic, expect): an edit form's save. save_idof_entry's
+--   update, answered stale when the line's hours or dates differ from expect under its locks (a split can commit after the action's read).
 --
 -- The copy is the same signed order continued: it keeps every column (created_at / created_by included), except id, start_date,
 -- hours_per_day, updated_at and the import row reference (unique per import source). The auto-close answer and the synthetic end-date mark
@@ -239,6 +241,32 @@ END $$;
 REVOKE ALL ON FUNCTION public.undo_idof_hours_change(uuid, jsonb, timestamptz) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.undo_idof_hours_change(uuid, jsonb, timestamptz) TO service_role;
 
+CREATE OR REPLACE FUNCTION public.save_idof_entry_if_unchanged(
+  p_detachment_id uuid, p_id uuid, p_row jsonb, p_answer text, p_actor uuid, p_expect_synthetic boolean, p_expect jsonb)
+RETURNS TABLE (outcome text, id uuid, store_status text, store_end_date date, ask boolean)
+LANGUAGE plpgsql SECURITY INVOKER
+SET search_path = public, pg_temp
+SET lock_timeout = '5s'
+AS $$
+DECLARE
+  v_line public.idof_entries%ROWTYPE;
+BEGIN
+  -- save_idof_entry's own two locks, in its order, taken first so the comparison holds until it writes.
+  PERFORM 1 FROM public.detachments d WHERE d.id = p_detachment_id FOR NO KEY UPDATE;
+  SELECT * INTO v_line FROM public.idof_entries i WHERE i.id = p_id AND i.detachment_id = p_detachment_id FOR UPDATE;
+  -- A missing detachment or line, and a report-owned line, are not compared: save_idof_entry answers those.
+  IF FOUND AND v_line.augmentation_report_id IS NULL
+     AND (v_line.hours_per_day IS DISTINCT FROM (p_expect ->> 'hours_per_day')::numeric
+       OR v_line.start_date IS DISTINCT FROM (p_expect ->> 'start_date')::date
+       OR v_line.end_date IS DISTINCT FROM (p_expect ->> 'end_date')::date) THEN
+    RETURN QUERY SELECT 'stale'::text, p_id, NULL::text, NULL::date, false;
+    RETURN;
+  END IF;
+  RETURN QUERY SELECT * FROM public.save_idof_entry('update', p_detachment_id, p_id, p_row, p_answer, p_actor, p_expect_synthetic);
+END $$;
+REVOKE ALL ON FUNCTION public.save_idof_entry_if_unchanged(uuid, uuid, jsonb, text, uuid, boolean, jsonb) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.save_idof_entry_if_unchanged(uuid, uuid, jsonb, text, uuid, boolean, jsonb) TO service_role;
+
 -- ── Postcondition: accumulate every defect, raise once ──────────────────────────────────────────────────
 DO $$
 DECLARE
@@ -249,7 +277,8 @@ DECLARE
 BEGIN
   FOREACH p IN ARRAY ARRAY['public.change_idof_hours_from(uuid,jsonb,date,numeric,numeric,uuid)',
                            'public.undo_idof_hours_change(uuid,jsonb,timestamptz)',
-                           'public.idof_hours_hit_decrease(public.idof_entries,date,date)'] LOOP
+                           'public.idof_hours_hit_decrease(public.idof_entries,date,date)',
+                           'public.save_idof_entry_if_unchanged(uuid,uuid,jsonb,text,uuid,boolean,jsonb)'] LOOP
     v_fn := to_regprocedure(p);
     IF v_fn IS NULL THEN
       problems := problems || format('function %s is missing', p);

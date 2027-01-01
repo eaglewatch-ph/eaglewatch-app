@@ -82,7 +82,7 @@ beforeEach(() => {
   profile.current = adminProfile('active')
   restrictions.current = []
   rpc.mockImplementation(async (name: string) =>
-    name === 'save_idof_entry'
+    name.startsWith('save_idof_entry')
       ? { data: [{ outcome: 'saved', id: 'idof-9', store_status: 'operational', store_end_date: null }], error: null }
       : { data: [{ outcome: 'deleted' }], error: null })
 })

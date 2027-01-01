@@ -10,7 +10,8 @@ import { createAdminClient } from '@/lib/supabase/admin'
 const IDOF_SAVE_FAILED = "Couldn't save this IDOF. Please try again."
 export type IdofSaveResult = { error?: string; field?: string; ask?: boolean }
 
-// The write goes through the service-role RPC save_idof_entry (migration 20261122100000): it takes the detachment-row lock first, decides
+// The write goes through the service-role RPC save_idof_entry (migration 20261122100000; an edit passes `expectLine` and goes through its
+// wrapper save_idof_entry_if_unchanged, 20270415100300): it takes the detachment-row lock first, decides
 // on FRESH state whether the "close this store automatically?" answer is required, and stamps who answered. Callers have already passed
 // requireAdmin() + requireAdminSectionEdit('clients') (ACTIVE admin, clients classification can edit) and every pre-check of their own; the RPC is
 // unreachable by session roles. The old session-client writes were also stopped by is_active_user() in RLS; the service role bypasses that, so
@@ -28,6 +29,8 @@ export async function saveIdofViaRpc(args: {
   payload: Record<string, unknown>
   answer: 'yes' | 'no' | null
   expectSynthetic: boolean | null
+  /** An update's line as the action read and compared it: the RPC compares it again under its locks and answers stale. */
+  expectLine?: { hours_per_day: number | string | null; start_date: string | null; end_date: string | null }
 }): Promise<RpcSaved | IdofSaveResult> {
   // A NULL actor would commit the save with no 'answered by' / 'sent to Accounting by' stamp: refuse instead of writing blank.
   if (!args.actorId) return { error: 'Not signed in' }
@@ -36,10 +39,14 @@ export async function saveIdofViaRpc(args: {
   void _omit
   // authz-ok: requireAdmin() + requireAdminSectionEdit('clients') ran in the calling action; this RPC is service_role-only.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data, error } = await (createAdminClient() as any).rpc('save_idof_entry', {
-    p_op: args.op, p_detachment_id: args.detachmentId, p_id: args.idofId, p_row: row,
+  const admin = createAdminClient() as any
+  const params = {
+    p_detachment_id: args.detachmentId, p_id: args.idofId, p_row: row,
     p_answer: args.answer, p_actor: args.actorId, p_expect_synthetic: args.expectSynthetic,
-  })
+  }
+  const { data, error } = args.expectLine
+    ? await admin.rpc('save_idof_entry_if_unchanged', { ...params, p_expect: args.expectLine })
+    : await admin.rpc('save_idof_entry', { p_op: args.op, ...params })
   if (error) {
     console.error('[idof-save] rpc failed', { detachmentId: args.detachmentId, op: args.op, code: error.code, error })
     return { error: retiredRefMessage(error) ?? IDOF_SAVE_FAILED }

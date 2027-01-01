@@ -517,7 +517,8 @@ describe('save_idof_entry contract (T5: the close-automatically answer, enforced
     const { client, rpcCalls } = makeSupabaseStub({ idofRow: { augmentation_report_id: null, synthetic_end_date: false } })
     createClient.mockResolvedValue(client)
     await updateIdof(DETACHMENT_ID, 'idof-1', {}, idofFormData({ auto_close_when_ended: 'yes' }))
-    expect(rpcCalls[0].args).toMatchObject({ p_op: 'update', p_id: 'idof-1', p_answer: 'yes', p_expect_synthetic: false })
+    // The RPC's name says "update" (the checked wrapper takes no p_op).
+    expect(rpcCalls[0]).toMatchObject({ name: 'save_idof_entry_if_unchanged', args: { p_id: 'idof-1', p_answer: 'yes', p_expect_synthetic: false } })
   })
 
   it.each([

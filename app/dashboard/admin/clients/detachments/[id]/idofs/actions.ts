@@ -43,6 +43,13 @@ function readKeptPhotoUrls(fd: FormData): string[] {
   return (fd.getAll('photo_urls_keep') as string[]).filter((s) => typeof s === 'string' && s.length > 0)
 }
 
+// What the View window (IdofRowActions) has no inputs for. Its save (quick_edit) leaves these out of the payload, so the stored
+// values stay; the full Edit form writes them as posted.
+const NOT_IN_QUICK_EDIT = [
+  'photo_urls', 'reported_by', 'reported_by_employee_id', 'reported_date', 'received_by', 'received_date',
+  'accounting_informed_at', 'accounting_confirmed_at', 'accounting_confirmed_by_name',
+]
+
 // The guarded form (useUnsavedChangesGuard) sends history=replace when its guard history entry is on top: the
 // redirect then replaces that entry instead of leaving [.., form, guard, dest] (Back would show the form twice).
 // Only the exact literal counts; anything else keeps the default push. Not used by duplicateIdof, which is
@@ -146,7 +153,8 @@ export async function updateIdof(
   )
   if (invalid) return invalid
   // Imported rows keep their synthesized end date unless a real one is typed.
-  const payload = applySyntheticEndDate(basePayload, beforeRow as { synthetic_end_date?: boolean | null } | null)
+  const payload: Record<string, unknown> = { ...applySyntheticEndDate(basePayload, beforeRow as { synthetic_end_date?: boolean | null } | null) }
+  if (formData.get('quick_edit') === '1') for (const key of NOT_IN_QUICK_EDIT) delete payload[key]
   const before = await snapshotStandards(supabase, detachmentId)
   const saved = await saveIdofViaRpc({
     op: 'update', detachmentId, idofId, actorId: gate.access.userId, payload, answer: parseAutoCloseAnswer(formData),
@@ -160,7 +168,7 @@ export async function updateIdof(
   const prev = beforeRow as IdofEntryLike | null
   const isImported = prev?.import_source != null
   const countsChanged = !!prev && !isImported
-    && idofCountsChanged(prev, { ...prev, ...(payload as object) } as IdofEntryLike)
+    && idofCountsChanged(prev, { ...prev, ...payload } as IdofEntryLike)
 
   afterIdofWrite(async () => {
     const detachmentName = await fetchDetachmentName(supabase, detachmentId)

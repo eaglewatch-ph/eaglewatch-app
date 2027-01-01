@@ -21,6 +21,8 @@ import type { IdofEntry } from '@/types/master-lists'
 import { updateIdof, deleteIdof, flagIdof, unflagIdof } from './actions'
 import IdofHoursFromDateDialog from './IdofHoursFromDateDialog'
 import { loadedLineKey } from './parse-idof-form'
+import type { IdofSaveResult } from './save-idof'
+import { PhtDate } from '@/components/datetime/PhtDate'
 import { cn } from '@/lib/utils'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
@@ -241,8 +243,15 @@ function ViewEditDialog({
   detachmentName: string
   entry: IdofEntry
 }) {
-  const action = updateIdof.bind(null, detachmentId, entry.id)
-  const [state, formAction, isPending] = useActionState(action, {})
+  const [state, formAction, isPending] = useActionState(async (prev: IdofSaveResult, formData: FormData) => {
+    try {
+      return await updateIdof(detachmentId, entry.id, prev, formData)
+    } catch (e) {
+      // A successful save ends in a redirect to this same page, so no state comes back: close here. Rethrown for Next.
+      if (isNextRedirect(e)) onOpenChange(false)
+      throw e
+    }
+  }, {})
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -256,6 +265,8 @@ function ViewEditDialog({
 
         <form action={formAction} className="space-y-3 text-sm">
           <LoadedLine entry={entry} />
+          {/* No inputs here for the photos or the paper trail: updateIdof then leaves them as stored. */}
+          <input type="hidden" name="quick_edit" value="1" />
           <div className="grid grid-cols-3 gap-2">
             <Field label="Post Assignment *" className="col-span-3">
               <input
@@ -287,8 +298,12 @@ function ViewEditDialog({
                 className={cn(TAP_MD, 'w-full border border-gray-300 rounded px-2 py-1 text-base md:text-sm')} />
             </Field>
             <Field label="End Date">
-              <input type="date" name="end_date" defaultValue={entry.end_date ?? ''}
+              {/* As on the full form: an auto-filled date is not posted back, or the save would take it for a real one. */}
+              <input type="date" name="end_date" defaultValue={entry.synthetic_end_date ? '' : (entry.end_date ?? '')}
                 className={cn(TAP_MD, 'w-full border border-gray-300 rounded px-2 py-1 text-base md:text-sm')} />
+              {entry.synthetic_end_date && (
+                <p className="text-[11px] text-gray-500 mt-0.5">Blank keeps the auto-filled date{entry.end_date && <> (<PhtDate ymd={entry.end_date} />)</>}.</p>
+              )}
             </Field>
             <Field label="Hours">
               <input type="number" name="hours_per_day" min="0" step="0.25"

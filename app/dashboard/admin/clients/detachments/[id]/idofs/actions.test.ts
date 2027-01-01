@@ -113,7 +113,7 @@ function makeSupabaseStub(opts: {
   adminRef.current = {
     rpc: async (name: string, args: Record<string, unknown>) => {
       rpcCalls.push({ name, args })
-      if (name === 'save_idof_entry') {
+      if (name.startsWith('save_idof_entry')) {
         const op = args.p_op === 'insert' ? 'insert' : 'update'
         if (op === 'insert' && opts.insertError) return { data: null, error: { ...opts.insertError, code: 'XX000' } }
         if (op === 'update' && opts.updateError) return { data: null, error: { ...opts.updateError, code: 'XX000' } }
@@ -386,6 +386,36 @@ describe('updateIdof — a line changed since the form was opened', () => {
     expect(rpcCalls).toEqual([])
     expect(writes).toEqual([])
     expect(redirect).not.toHaveBeenCalled()
+  })
+})
+
+describe('updateIdof — the View window has no photo or paper-trail inputs', () => {
+  const UNSHOWN = ['photo_urls', 'reported_by', 'reported_by_employee_id', 'reported_date', 'received_by', 'received_date',
+    'accounting_informed_at', 'accounting_confirmed_at', 'accounting_confirmed_by_name']
+
+  it('its save (quick_edit) sends none of them, so the stored ones stay; the same save without the marker still sends them', async () => {
+    const sent = async (overrides: Record<string, string>) => {
+      const { client, rpcCalls } = makeSupabaseStub({ idofRow: { augmentation_report_id: null } })
+      createClient.mockResolvedValue(client)
+      await updateIdof(DETACHMENT_ID, 'idof-1', {}, idofFormData({ remarks: 'only a remark', ...overrides }))
+      return Object.keys(rpcCalls[0].args.p_row as object)
+    }
+    const quick = await sent({ quick_edit: '1' })
+    expect(quick).toContain('remarks')
+    expect(quick.filter((k) => UNSHOWN.includes(k))).toEqual([])
+    expect(await sent({})).toEqual(expect.arrayContaining(UNSHOWN))
+  })
+})
+
+describe('updateIdof — the line is compared again under the save lock', () => {
+  it('saves through the checked RPC, expecting the values of the row it compared with loaded_line', async () => {
+    const row = { augmentation_report_id: null, hours_per_day: 12, start_date: '2026-01-01', end_date: null }
+    const { client, rpcCalls } = makeSupabaseStub({ idofRow: row })
+    createClient.mockResolvedValue(client)
+    await updateIdof(DETACHMENT_ID, 'idof-1', {}, idofFormData({ loaded_line: '12|2026-01-01|' }))
+    expect(rpcCalls.map((c) => c.name)).toEqual(['save_idof_entry_if_unchanged'])
+    expect(rpcCalls[0].args.p_expect).toEqual({ hours_per_day: 12, start_date: '2026-01-01', end_date: null })
+    expect(redirect).toHaveBeenCalled()
   })
 })
 

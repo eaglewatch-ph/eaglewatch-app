@@ -360,6 +360,16 @@ function literalBehind(ctx, node) {
   return ts.isObjectLiteralExpression(n) || ts.isArrayLiteralExpression(n) ? n : null
 }
 
+/** The property an object literal ends up with under `name`: the last one written; null when a later spread or computed key can replace it. */
+function propertyOf(object, name) {
+  const text = (p) => (p.name && ts.isStringLiteralLike(p.name) ? p.name.text : p.name?.getText())
+  for (const p of [...object.properties].reverse()) {
+    if (ts.isSpreadAssignment(p) || ts.isComputedPropertyName(p.name)) return null
+    if (text(p) === name) return p
+  }
+  return null
+}
+
 /** Every text an array could hold, one variant list per element; null when unknown. */
 function elements(ctx, node, env, seen) {
   const n = unwrap(node)
@@ -411,7 +421,7 @@ function values(ctx, node, env = new Map(), seen = new Set()) {
   }
   if (ts.isPropertyAccessExpression(n)) {
     const object = literalBehind(ctx, n.expression)
-    const prop = object && ts.isObjectLiteralExpression(object) && object.properties.find((p) => p.name?.getText() === n.name.text)
+    const prop = object && ts.isObjectLiteralExpression(object) && propertyOf(object, n.name.text)
     return prop && ts.isPropertyAssignment(prop) ? values(ctx, prop.initializer, env, seen) : [HOLE]
   }
   if (!ts.isIdentifier(n)) return [HOLE]
@@ -502,7 +512,7 @@ function client(ctx, node, prop = null, depth = 0) {
     return here(combine(results), n, fn)
   }
   if (ts.isObjectLiteralExpression(n)) {
-    const found = typeof prop === 'string' && n.properties.find((p) => p.name?.getText() === prop)
+    const found = typeof prop === 'string' && propertyOf(n, prop)
     if (found && ts.isPropertyAssignment(found)) return next(found.initializer, null)
     if (found && ts.isShorthandPropertyAssignment(found)) return next(found.name, null)
     return 'unknown'
@@ -526,11 +536,17 @@ function client(ctx, node, prop = null, depth = 0) {
 // Builder chains
 // ---------------------------------------------------------------------------
 
+/** A literal, or a choice between literals: the only way of naming a table that cannot hold anything else at runtime. */
+function spelledOut(node) {
+  const n = unwrap(node)
+  return ts.isConditionalExpression(n) ? spelledOut(n.whenTrue) && spelledOut(n.whenFalse) : ts.isStringLiteralLike(n)
+}
+
 /**
  * The tables `.order()` / `.or()` options can point at (`referencedTable` / `foreignTable`; null = the query's own table).
  * Answers null when that is not written out in the call itself.
  */
-function referencedTables(ctx, options, env) {
+function referencedTables(ctx, options) {
   const object = options && unwrap(options)
   if (!object || isNothing(object)) return [null]
   if (!ts.isObjectLiteralExpression(object)) return null
@@ -538,9 +554,8 @@ function referencedTables(ctx, options, env) {
   for (const p of object.properties) {
     if (!p.name || ts.isComputedPropertyName(p.name)) return null
     if (!/^(referencedTable|foreignTable)$/.test(ts.isStringLiteralLike(p.name) ? p.name.text : p.name.getText())) continue
-    const tables = ts.isPropertyAssignment(p) ? values(ctx, p.initializer, env) : [HOLE]
-    if (tables.some((t) => t.includes(HOLE))) return null
-    named.push(...tables)
+    if (!ts.isPropertyAssignment(p) || !spelledOut(p.initializer)) return null
+    named.push(...values(ctx, p.initializer))
   }
   return named.length ? named : [null]
 }
@@ -690,7 +705,7 @@ function judge(ctx, root, ops, env) {
   }
 
   const pointedAt = (method, options) => {
-    const tables = referencedTables(ctx, options, env)
+    const tables = referencedTables(ctx, options)
     if (!tables) unclear.add(`the options of an .${method}() are not written out in the call, so they can point it at another table`)
     return tables ?? [null]
   }

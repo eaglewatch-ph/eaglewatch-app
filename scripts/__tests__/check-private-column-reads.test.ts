@@ -55,6 +55,9 @@ const REFUSED: Array<[string, Sources, string[]]> = [
   ['referencedTable on order() and or()', body(`await sb.from('t').select('id, profiles(id)').order('created_at', { referencedTable: 'profiles' }).or('email.eq.a', { referencedTable: 'profiles' })`), P('created_at,email')],
   ['filter options kept in a name that is given a new value', body(`let opts: { referencedTable?: string } = { referencedTable: 'other' }\n opts = {}\n await sb.from('profiles').select('id').or('email.eq.a', opts)`), P('email')],
   ['a referencedTable picked at runtime', body(`await sb.from('profiles').select('id, t(id)').or('email.eq.a', { referencedTable: asc ? 't' : 'profiles' })`), P('email')],
+  ['a referencedTable kept in a name that can become undefined', body(`let target: string | undefined = 'other'\n target = undefined\n await sb.from('profiles').select('id').or('email.eq.a', { referencedTable: target })`), P('email')],
+  ['a select text whose property a later spread replaces', body(`const over = { cols: 'id, email' }\n const cfg = { cols: 'id', ...over }\n await sb.from('profiles').select(cfg.cols)`), P('')],
+  ['a select text whose property is written twice', body(`const cfg = { cols: 'id', 'cols': 'id, email' }\n await sb.from('profiles').select(cfg.cols)`), P('email')],
   ['an ordering column chosen at runtime among closed ones', body(`await sb.from('profiles').select('id').order(asc ? 'full_name' : 'email')`), P('email')],
   // what cannot be resolved is refused, not skipped
   ['a select text only known at runtime', body(`await sb.from('profiles').select(x)`), P('')],
@@ -86,6 +89,7 @@ const REFUSED: Array<[string, Sources, string[]]> = [
   // which client
   ['a client chosen by a ternary', body(`const c = asc ? admin : sb\n await c.from('profiles').select('email')`), P('email')],
   ['a client reassigned in a branch', body(`let c: any = createAdminClient()\n if (asc) c = sb\n await c.from('profiles').select('email')`), P('email')],
+  ['a service client that a later spread can replace', body(`const over = { db: sb }\n const c = { db: createAdminClient(), ...over }\n await c.db.from('profiles').select('email')`), ['no-marker profiles email']],
   ['a login client with a service-role marker on it', body(`// pii-read: service-role — requireAdmin()\n await sb.from('profiles').select('email')`), P('email')],
   ['a login client returned by an imported gate', {
     'lib/gate.ts': `${IMPORTS}export async function gate() {\n const supabase = await createClient()\n return { supabase }\n}`,
@@ -118,6 +122,7 @@ const ALLOWED: Array<[string, Sources]> = [
   ['a small local client helper', body(`const db = () => createAdminClient() as any\n await db().from('profiles').select('email')`)],
   ['a service-role client or nothing', body(`const c = asc ? createAdminClient() : null\n await c?.from('profiles').select('email')`)],
   ['a service-role client out of Promise.all', body(`const [a] = await Promise.all([createAdminClient()])\n await a.from('profiles').select('email')`)],
+  ['a service-role client written after a spread', body(`const over = { db: sb }\n const c = { ...over, db: createAdminClient() }\n await c.db.from('profiles').select('email')`)],
   ['a marked read through a client passed in', given(`// pii-read: service-role — requireAdmin() in the page\n await db.from('profiles').select('email')`)],
   ['a marked multi-line read', given(`const { data } = await db\n // pii-read: service-role — requireAdmin() in the page\n .from('profiles')\n .select('email')`)],
   ['the employees guard marker on an employees read that embeds open profile columns', given(`// pii-read: service-role — requireAdmin()\n await db.from('employees').select('sss_number, profiles(full_name)')`)],

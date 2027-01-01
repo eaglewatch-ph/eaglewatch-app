@@ -15,7 +15,8 @@ export type LifecycleTriple = { status: string; startDate: string | null; endDat
 /** The detachment form's action result. `lifecycle` is the COMMITTED triple once the lifecycle RPC saved, on every response after that. */
 /** `storeType` is the McDo classification once the post form's McDo store type was saved (null = Corporate), so the form's baseline moves with it. */
 /** `requirements` is what the row now stores, on every response of a save that wrote it, so the form's "opened with" moves too. */
-export type DetachmentFormState = { error?: string; ok?: true; warning?: string; lifecycle?: LifecycleTriple; storeType?: { classification: 'franchise' | null }; requirements?: RequirementValues }
+/** `saved` names the other columns this save committed (also on a partial save): the form's "opened with" moves for those only. */
+export type DetachmentFormState = { error?: string; ok?: true; warning?: string; lifecycle?: LifecycleTriple; storeType?: { classification: 'franchise' | null }; requirements?: RequirementValues; saved?: string[] }
 
 export type LifecycleForm = {
   status: DetachmentStatus

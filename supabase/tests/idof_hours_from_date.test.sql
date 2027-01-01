@@ -1,4 +1,4 @@
--- idof_hours_from_date (#782, migration 20270415100100): an IDOF hours change counts from a date. change_idof_hours_from ends the line the day
+-- idof_hours_from_date (#782, migration 20270415100300): an IDOF hours change counts from a date. change_idof_hours_from ends the line the day
 -- before and continues it as a copy; undo_idof_hours_change reverses it. Both service_role only. Synthetic fixtures only (.invalid addresses,
 -- fixed UUIDs, fixed dates in 2030: nothing here depends on today).
 begin;

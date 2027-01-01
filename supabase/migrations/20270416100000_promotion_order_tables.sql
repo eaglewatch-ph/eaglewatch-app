@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS public.promotion_order_sites (
   id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   order_id          uuid NOT NULL REFERENCES public.promotion_orders (id) ON DELETE CASCADE,
   site_no           integer NOT NULL CHECK (site_no >= 1),
-  detachment_id     uuid REFERENCES public.detachments (id) ON DELETE SET NULL,
+  detachment_id     uuid REFERENCES public.detachments (id) ON DELETE RESTRICT,
   detachment_name   text NOT NULL,
   location          text,
   previous_order_id uuid REFERENCES public.promotion_orders (id) ON DELETE SET NULL,
@@ -129,7 +129,7 @@ CREATE INDEX IF NOT EXISTS idx_promotion_order_file_links_order ON public.promot
 -- ---- 5. "no new order needed" and the yearly number counter -------------------------------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.promotion_order_waivers (
   id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  detachment_id uuid NOT NULL REFERENCES public.detachments (id) ON DELETE CASCADE,
+  detachment_id uuid NOT NULL REFERENCES public.detachments (id) ON DELETE RESTRICT,
   order_id      uuid NOT NULL REFERENCES public.promotion_orders (id) ON DELETE CASCADE,
   fingerprint   text NOT NULL,
   reason        text NOT NULL CHECK (btrim(reason) <> ''),

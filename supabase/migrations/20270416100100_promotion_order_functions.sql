@@ -152,6 +152,7 @@ $fn$;
 
 -- The employees a request names: their rows are held until the transaction ends, so none can be deleted under the save. p_sites[i] is the site p_people[i] is
 -- listed under. Returns the site of the first one who is no longer there, NULL when all are.
+-- A roster placeholder counts as not there: such a row can later stand for somebody else.
 CREATE OR REPLACE FUNCTION public.promotion_order_lock_people(p_people uuid[], p_sites uuid[])
 RETURNS uuid
 LANGUAGE plpgsql
@@ -162,7 +163,7 @@ AS $fn$
 BEGIN
   PERFORM 1 FROM public.employees e WHERE e.id = ANY (p_people) ORDER BY e.id FOR KEY SHARE;
   RETURN (SELECT x.site FROM unnest(p_people, p_sites) WITH ORDINALITY x(person, site, n)
-           WHERE NOT EXISTS (SELECT 1 FROM public.employees e WHERE e.id = x.person)
+           WHERE NOT EXISTS (SELECT 1 FROM public.employees e WHERE e.id = x.person AND e.is_placeholder IS NOT TRUE)
            ORDER BY x.n LIMIT 1);
 END
 $fn$;
@@ -515,7 +516,7 @@ COMMENT ON FUNCTION public.promotion_order_request_orders(uuid, uuid) IS
 COMMENT ON FUNCTION public.promotion_order_lock_sites(uuid[]) IS 'Takes the order locks of the sites, ids sorted, and holds the site rows. Internal.';
 COMMENT ON FUNCTION public.promotion_order_lock_orders(uuid[]) IS 'Locks the order rows FOR UPDATE, ids sorted. After the site locks. Internal.';
 COMMENT ON FUNCTION public.promotion_order_lock_people(uuid[], uuid[]) IS
-  'Holds the named employee rows; returns the site of the first one no longer there, NULL when all are. Internal.';
+  'Holds the named employee rows; returns the site of the first one no longer there, NULL when all are. A roster placeholder counts as not there. Internal.';
 COMMENT ON FUNCTION public.promotion_order_newest(uuid) IS
   'The newest order of a site that is not cancelled, by order date, then time saved. Internal.';
 COMMENT ON FUNCTION public.promotion_order_recompute(uuid) IS

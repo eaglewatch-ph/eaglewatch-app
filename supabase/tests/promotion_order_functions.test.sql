@@ -71,6 +71,7 @@ insert into public.detachments (id, name, area, city, client_id, status)
 select pg_temp.u(n), 'pgTAP orders fn site ' || n, 'NCR', 'Pgtap City', pg_temp.u(900), case n when 204 then 'terminated' when 202 then 'single_post' else 'operational' end
   from generate_series(201, 206) n;
 insert into public.employees (id, employee_type, full_name, guard_code, start_date) values (pg_temp.u(501), 'supervisor', 'PO Line One', 'PGTAP-PO-501', '2000-01-01');
+insert into public.employees (id, employee_type, full_name, is_placeholder) values (pg_temp.u(502), 'guard', 'PO Placeholder', true);
 set local session_replication_role = origin;
 delete from public.promotion_order_counters where year in (2001, 2002);
 
@@ -125,6 +126,11 @@ create temp table r2b as
   select pg_temp.create(19, pg_temp.ord('2001-06-01', jsonb_set(pg_temp.site(206, 14, 2), '{lines,0,employee_id}', to_jsonb(pg_temp.u(599))))) as v;
 select ok((select v ->> 'result' = 'changed' and pg_temp.said(v, 206) from r2b), 'a line naming a record that is gone: changed, naming the site');
 select is(pg_temp.stock(), (select s from before2), 'and nothing was written');
+-- catches: an order line tied to a roster placeholder, which can later stand for somebody else
+create temp table r2c as
+  select pg_temp.create(19, pg_temp.ord('2001-06-01', jsonb_set(pg_temp.site(206, 14, 2), '{lines,0,employee_id}', to_jsonb(pg_temp.u(502))))) as v;
+select ok((select v ->> 'result' = 'changed' and pg_temp.said(v, 206) from r2c), 'a line naming a roster placeholder: changed, naming the site');
+select is(pg_temp.stock(), (select s from before2), 'and nothing was written for it');
 
 -- ===== the same request again =======================================================================================================================================
 -- catches: a retry after a lost answer saving a second set, or being refused because the facts have moved on
@@ -217,6 +223,24 @@ select is(concat_ws(' ', pg_temp.waive(201, pg_temp.order_id(18), 'pgtap-a', 'pg
 select is((select string_agg(concat_ws('|', right(detachment_id::text, 3), order_id = pg_temp.order_id(18), fingerprint, reason, created_by = pg_temp.u(1)), ',')
              from public.promotion_order_waivers where detachment_id::text like '79510000%'),
           '201|t|pgtap-a|pgTAP first|t', 'one row, with the first reason');
+
+-- ===== deleting a site ==============================================================================================================================================
+-- site 203 is named by an order only, 222 by a "no new order needed" row only, 221 by neither
+set local session_replication_role = replica;
+insert into public.detachments (id, name, area, city, client_id, status)
+select pg_temp.u(n), 'pgTAP orders fn site ' || n, 'NCR', 'Pgtap City', pg_temp.u(900), 'operational' from generate_series(221, 222) n;
+insert into public.promotion_order_waivers (detachment_id, order_id, fingerprint, reason, created_by)
+values (pg_temp.u(222), pg_temp.order_id(18), 'pgtap-b', 'pgTAP reason', pg_temp.u(1));
+set local session_replication_role = origin;
+create function pg_temp.drop_site(p_site int) returns text language sql as $$
+  select pg_temp.run(format('delete from public.detachments where id = %L returning to_jsonb(''deleted''::text)', pg_temp.u(p_site))) #>> '{}' $$;
+-- catches: a site delete that was checked before an order was saved going through and cutting the order loose from its site
+select is(pg_temp.drop_site(203), 'SQLSTATE 23503', 'a site an order names cannot be deleted');
+select is((select count(*) from public.promotion_order_sites where detachment_id = pg_temp.u(203)), 1::bigint, 'and the order still names it');
+-- catches: a site delete silently taking the recorded "no new order needed" reasons with it
+select is(pg_temp.drop_site(222), 'SQLSTATE 23503', 'a site that only such a reason names cannot be deleted');
+-- catches: the order tables blocking the delete of a site that never had an order
+select is(pg_temp.drop_site(221), 'deleted', 'a site without any order can be deleted');
 
 -- ===== signatures, files and papers (20270416100200) ================================================================================================================
 -- sites 211-216 for this part, 216 closed
@@ -417,6 +441,10 @@ select is(concat_ws(' ', pg_temp.save_paper(42, pg_temp.paper(pg_temp.today() + 
                     pg_temp.save_paper(42, pg_temp.paper('1999-05-01', true, pg_temp.psite(299)), '{613}') ->> 'result',
                     pg_temp.save_paper(42, pg_temp.paper('1999-05-01', true, pg_temp.psite(214, 599)), '{613}') ->> 'result'),
           'date_too_late not_found not_found not_found not_found', 'a future date, a gone file, site or record are refused');
+-- catches: a paper line tied to a roster placeholder, which can later stand for somebody else
+select ok((select v ->> 'result' = 'not_found' and pg_temp.said(v, 214)
+             from pg_temp.save_paper(42, pg_temp.paper('1999-05-01', true, pg_temp.psite(214, 502)), '{613}') v),
+          'a line naming a roster placeholder: not found, naming the site');
 select pg_temp.mark(613, null);
 select is(pg_temp.save_paper(42, pg_temp.paper('1999-05-01', true, pg_temp.psite(214)), '{613}') ->> 'result', 'unreadable', 'an unreadable file is refused');
 select is(pg_temp.stock() || ' ' || replace(pg_temp.files(), '613=unreadable', '613=inbox'), (select s from before7), 'and none of them wrote anything');

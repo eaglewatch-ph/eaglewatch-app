@@ -105,7 +105,8 @@ export interface OrderHeader {
 // ---- what changed ---------------------------------------------------------------------------------------------------------------
 
 export type OrderChange =
-  | { kind: 'added'; employeeId: string | null; name: string; label: string; since: string | null }
+  /** `position`, `shift` and `amount` are what the order would print for them; they count in the difference. */
+  | { kind: 'added'; employeeId: string | null; name: string; label: string; since: string | null; position?: string | null; shift?: string | null; amount?: CanonicalAmount }
   /** `reason` = "resigned Dec 3", "moved to another detachment", ... or null when nothing recorded says why. */
   | { kind: 'removed'; employeeId: string | null; name: string; label: string | null; reason: string | null }
   | { kind: 'position' | 'shift' | 'label'; employeeId: string | null; name: string; from: string | null; to: string | null; since: string | null }

@@ -197,6 +197,7 @@ export async function flushArrivalEmails(
 
   // ONE profiles query for every recipient in the run.
   const allIds = [...new Set(toSend.map(g => g.recipientId))]
+  // pii-read: service-role — the sweep passes createAdminClient()
   const { data: profs, error: profsError } = await admin.from('profiles').select('id, email').in('id', allIds)
   if (profsError || !profs) {
     console.error('[arrival/notifications] flush profiles lookup failed — no emails this run:', profsError)

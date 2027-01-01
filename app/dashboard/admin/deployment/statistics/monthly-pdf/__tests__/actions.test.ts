@@ -38,8 +38,8 @@ vi.mock('@/lib/audit-log', async (orig) => ({
   ...(await orig<typeof import('@/lib/audit-log')>()),
   logAuditEvent: h.logAuditEvent,
 }))
-vi.mock('@/lib/supabase/server', () => ({
-  createClient: async () => ({
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => ({
     from: () => ({ select: () => ({ eq: (...a: unknown[]) => { h.profileEq(...a); return { maybeSingle: async () => h.profileEmail } } }) }),
   }),
 }))

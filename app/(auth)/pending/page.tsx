@@ -1,4 +1,4 @@
-import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { getAuthUser } from '@/lib/auth'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
@@ -12,11 +12,11 @@ export const metadata = { title: 'Account Pending' }
 
 
 export default async function PendingPage() {
-  const supabase = await createClient()
   const user = await getAuthUser()
   if (!user) redirect('/login')
 
-  const { data: profile } = await supabase
+  // The person's own sign-up answers, read by the server: only ever by the session's own id.
+  const { data: profile } = await createAdminClient()
     .from('profiles')
     .select('profile_form_submitted_at, status, guard_code_input, first_name, middle_name, last_name, suffix, contact_number')
     .eq('id', user.id)

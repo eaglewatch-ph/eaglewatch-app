@@ -4,6 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 // downloaded under a chip for one SA group silently held every detachment's submissions.
 const h = vi.hoisted(() => ({ loadChainSaGroups: vi.fn(), loadSubmissionsForExport: vi.fn(), requireAdminSection: vi.fn() }))
 
+vi.mock('next/navigation', () => ({ redirect: (to: string) => { throw new Error(`redirect ${to}`) } }))
 vi.mock('@/lib/admin-rbac/require', () => ({ requireAdminSection: h.requireAdminSection }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({}) }))
 vi.mock('@/lib/doc201/sa-grouping-server', () => ({ loadChainSaGroups: h.loadChainSaGroups }))
@@ -64,10 +65,10 @@ describe('submissions-export SA group scope', () => {
 // Review Focus (Rev 3): `?check=` makes the loader read the service-only check tables with the admin client. requireAdminSection lets a NON-admin through
 // when no classification restricts them, so the route itself must refuse before the loader is called.
 describe('submissions-export ?check= read gate', () => {
-  it('filtered_export_refuses_non_admin_with_permitting_classification: no loader call, no admin-client read', async () => {
+  // Catches: a classified non-admin reaching the loader, which reads with the service-role client.
+  it.each(['', '?check=bogus', '?check=flagged'])('a classified non-admin is redirected (%j) and the loader is never called', async (query) => {
     h.requireAdminSection.mockResolvedValueOnce({ isAdmin: false, isActive: true })
-    const res = await GET(new Request('http://localhost/export?check=flagged'))
-    expect(res.status).toBe(403)
+    await expect(GET(new Request(`http://localhost/export${query}`))).rejects.toThrow('redirect /dashboard')
     expect(h.loadSubmissionsForExport).not.toHaveBeenCalled()
   })
 
@@ -78,8 +79,8 @@ describe('submissions-export ?check= read gate', () => {
     expect(h.loadSubmissionsForExport).toHaveBeenCalledWith(expect.objectContaining({ check: 'overdue' }))
   })
 
-  it('an unknown check value is no filter at all, so a typo never reaches the admin-client path', async () => {
-    h.requireAdminSection.mockResolvedValueOnce({ isAdmin: false, isActive: true })
+  it('an unknown check value is no filter at all', async () => {
+    h.requireAdminSection.mockResolvedValueOnce({ isAdmin: true, isActive: true })
     const res = await GET(new Request('http://localhost/export?check=bogus'))
     expect(res.status).toBe(200)
     expect(h.loadSubmissionsForExport).toHaveBeenCalledWith(expect.objectContaining({ check: null }))

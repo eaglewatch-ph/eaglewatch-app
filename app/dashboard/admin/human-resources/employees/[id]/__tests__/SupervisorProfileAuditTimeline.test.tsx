@@ -3,16 +3,18 @@ import { render, screen, cleanup } from '@testing-library/react'
 
 const h = vi.hoisted(() => ({ byTable: {} as Record<string, { data: unknown; error: unknown; status: number }> }))
 
-vi.mock('@/lib/supabase/server', () => ({
-  createClient: async () => ({
+vi.mock('@/lib/supabase/server', () => ({ createClient: async () => fakeClient() }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => fakeClient() }))
+function fakeClient() {
+  return {
     from: (table: string) => {
       const chain: Record<string, unknown> = {}
       for (const m of ['select', 'eq', 'order', 'limit', 'in']) chain[m] = () => chain
       chain.then = (ok: (v: unknown) => unknown) => Promise.resolve(h.byTable[table]).then(ok)
       return chain
     },
-  }),
-}))
+  }
+}
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }))
 
 import SupervisorProfileAuditTimeline from '../SupervisorProfileAuditTimeline'

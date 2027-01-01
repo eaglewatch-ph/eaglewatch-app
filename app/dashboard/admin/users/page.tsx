@@ -75,11 +75,12 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
   // v_user_last_activity is service-role-only (audit_log's RLS policy
   // subqueries auth.users, which authenticated cannot read) — without the
   // admin client, skip the read instead of throwing.
+  // The accounts are read by the server: getAdminContext() above admits an active admin only.
   type Activity = { uid: string | null; last_activity: string | null }
   const [allProfiles, everyActivity, empData] = await Promise.all([
     fetchAllRows<PageProfile>(
       // Only what the page and its client components read: every account is serialised to the browser.
-      () => supabase.from('profiles').select('id, email, full_name, roles, status, created_at, guard_code_input, first_name, middle_name, last_name, suffix, contact_number, profile_form_submitted_at, office_staff_claim, admin_classifications, last_seen_at').order('created_at', { ascending: false }),
+      () => createAdminClient().from('profiles').select('id, email, full_name, roles, status, created_at, guard_code_input, first_name, middle_name, last_name, suffix, contact_number, profile_form_submitted_at, office_staff_claim, admin_classifications, last_seen_at').order('created_at', { ascending: false }),
       1000,
     ),
     showActive && hasAdminClient()

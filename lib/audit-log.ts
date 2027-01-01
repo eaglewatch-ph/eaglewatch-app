@@ -676,10 +676,10 @@ async function resolveActorFromSession(): Promise<AuditActor> {
     const { data: profile } = await supabase
       .from('profiles')
       // profile-roles-ok: the audit snapshot records the actor's stored role as a label; it decides nothing (kept on purpose, #2230)
-      .select('roles, email')
+      .select('roles')
       .eq('id', user.id)
-      .maybeSingle<{ roles: string[]; email: string | null }>()
-    const email = profile?.email ?? user.email ?? null
+      .maybeSingle<{ roles: string[] }>()
+    const email = user.email ?? null
     return {
       id: user.id,
       email: email ? email.toLowerCase() : null,

@@ -81,12 +81,11 @@ export const getMyProfileRead = cache(async (): Promise<MyProfileRead> => {
   const supabase = await createClient()
   const { data, error, status } = await supabase
     .from('profiles')
-    .select('id, full_name, email, roles, admin_classifications, manager_classifications, status')
+    .select('id, full_name, roles, admin_classifications, manager_classifications, status')
     .eq('id', user.id)
     .maybeSingle<{
       id: string
       full_name: string | null
-      email: string | null
       roles: string[] | null
       admin_classifications: string[] | null
       manager_classifications: string[] | null
@@ -99,7 +98,8 @@ export const getMyProfileRead = cache(async (): Promise<MyProfileRead> => {
     profile: {
       id: data.id,
       full_name: data.full_name,
-      email: data.email,
+      // The caller's own address is the session's; it is not read from the row.
+      email: user.email ?? null,
       roles: data.roles ?? [],
       admin_classifications: data.admin_classifications ?? [],
       manager_classifications: data.manager_classifications ?? [],
@@ -252,7 +252,6 @@ export const requireAdmin = cache(async (): Promise<void> => {
 
 export type AdminContext = {
   userId: string
-  email: string
   isSuperAdmin: boolean
 }
 
@@ -269,7 +268,6 @@ export async function getAdminContext(): Promise<AdminContext> {
   }
   return {
     userId: user.id,
-    email: profile!.email ?? user.email ?? '',
     isSuperAdmin: hasSuperAdminRole(roles),
   }
 }

@@ -4,14 +4,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const m = vi.hoisted(() => ({
   profile: null as unknown,
+  eqs: [] as unknown[][],
   redirect: vi.fn((to: string) => { throw new Error(`REDIRECT:${to}`) }),
 }))
 
 vi.mock('next/navigation', () => ({ redirect: m.redirect }))
 vi.mock('@/lib/auth', () => ({ getAuthUser: async () => ({ id: 'user-1', email: 'pat+synthetic@example.invalid' }) }))
-vi.mock('@/lib/supabase/server', () => ({
-  createClient: async () => ({
-    from: () => ({ select: () => ({ eq: () => ({ single: async () => ({ data: m.profile, error: null }) }) }) }),
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => ({
+    from: () => ({ select: () => ({ eq: (...args: unknown[]) => { m.eqs.push(args); return { single: async () => ({ data: m.profile, error: null }) } } }) }),
   }),
 }))
 vi.mock('../ProfileSetupForm', () => ({ default: () => null }))
@@ -24,7 +25,19 @@ const row = (status: string, submitted: string | null) => ({
 })
 const render = (edit?: string) => ProfileSetupPage({ searchParams: Promise.resolve(edit ? { edit } : {}) })
 
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => {
+  vi.clearAllMocks()
+  m.eqs = []
+})
+
+describe('/profile-setup own row', () => {
+  // Catches: the server-side read picking a row by anything from the request, showing someone else's sign-up answers.
+  it("reads by the session's own id only", async () => {
+    m.profile = row('pending', '2026-11-01T00:00:00Z')
+    await ProfileSetupPage({ searchParams: Promise.resolve({ edit: '1', id: 'user-2' } as { edit?: string }) })
+    expect(m.eqs).toEqual([['id', 'user-1']])
+  })
+})
 
 describe('/profile-setup name defaults', () => {
   type Init = { props: { initial: { first_name: string; last_name: string; middle_name: string } } }

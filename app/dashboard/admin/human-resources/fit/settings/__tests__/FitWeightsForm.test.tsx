@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react'
 import { DEFAULT_FIT_WEIGHTS } from '@/lib/fit/weights'
 import { stubPing, resetSafeRefresh } from '@/__tests__/helpers/safe-refresh'
 
@@ -27,6 +27,22 @@ describe('Guard Fit weights form', () => {
     expect(slider.getAttribute('aria-valuenow')).toBe('36')
     expect(m.breadcrumb).toHaveBeenCalledWith('action.rejected', 'human-resources:fit-weights:save')
     await waitFor(() => expect(m.refresh).toHaveBeenCalledTimes(1))
+  })
+
+  // The failure caught: a slider moved back while the save was still running looked untouched when the saved weights
+  // came back, so that newer edit was dropped without a word.
+  it('locks the sliders while a save runs', async () => {
+    let answer!: (r: { ok: true }) => void
+    m.save.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    render(<FitWeightsForm initial={DEFAULT_FIT_WEIGHTS} canEdit />)
+    const slider = screen.getAllByRole('slider')[0]
+    fireEvent.keyDown(slider, { key: 'ArrowRight' })
+    fireEvent.click(screen.getByRole('button', { name: 'Save weights' }))
+    fireEvent.keyDown(slider, { key: 'ArrowLeft' })
+    expect(slider.getAttribute('aria-valuenow')).toBe('36')
+    await act(async () => answer({ ok: true }))
+    fireEvent.keyDown(slider, { key: 'ArrowLeft' })
+    expect(slider.getAttribute('aria-valuenow')).toBe('35')
   })
 
   // A rejected save may have committed, so a re-read is owed: a later answer that revalidates nothing must not drop it.

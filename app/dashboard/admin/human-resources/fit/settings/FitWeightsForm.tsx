@@ -123,7 +123,7 @@ export function FitWeightsForm({ initial, canEdit }: { initial: FitWeights | nul
                   <Slider
                     value={[Math.round(w[k] * 100)]}
                     min={0} max={100} step={1}
-                    disabled={!canEdit}
+                    disabled={!canEdit || pending}
                     aria-label={`${FACTOR_LABELS[k]} weight`}
                     onValueChange={([v]) => { setW({ ...w, [k]: v / 100 }); setStatus(null) }}
                   />

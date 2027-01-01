@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input'
 import type { FullView } from '@/lib/timesheet/view'
 import { TAP_ALWAYS } from '@/lib/ui/tap-target'
 import { PressError, usePress, type Paint } from './press'
+import { listedItems } from './ToSettle'
 
 const days = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
@@ -25,8 +26,8 @@ function changes(view: FullView): string[] {
   ].filter((x): x is string => !!x)
   // No day reads differently and none is new: the order or a guard's dates on the list changed.
   if (!out.length) {
-    out.push(view.items.length
-      ? 'What no longer matches is listed under To settle.'
+    out.push(listedItems(view).length ? 'What no longer matches is listed under To settle.'
+      : view.items.length ? 'A question of this store still waits for an answer.'
       : "The store's order or its guard list changed since it was checked.")
   }
   return out

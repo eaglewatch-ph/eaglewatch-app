@@ -57,9 +57,12 @@ function shiftWords(view: FullView, item: OpenItem): string {
   return `Fewer hours than ordered${flag ? `, ${flag}` : ''}`
 }
 
+/** Waiting for you shows every open question of the view, so its item is not listed here too. */
+export const listedItems = (view: FullView): OpenItem[] =>
+  view.items.filter((i) => i.kind !== 'waiting' || !view.requests.some((q) => q.id === i.requestId))
+
 function words(view: FullView, item: OpenItem): string {
-  const request = view.requests.find((q) => q.id === item.requestId)
-  if (item.kind === 'waiting') return request ? requestWords(request) : 'Waiting for an answer'
+  if (item.kind === 'waiting') return 'Waiting for an answer'
   if (item.kind === 'no_order') return 'No order on file for this store: the shift lengths are needed'
   if (item.kind === 'own_line') return 'Your own hours. Somebody else must check them'
   if (item.kind === 'round') return 'Rounded hours to accept'
@@ -70,13 +73,14 @@ function words(view: FullView, item: OpenItem): string {
 
 export default function ToSettle({ view, onStore, ownLines }: { view: FullView; onStore: Paint; ownLines?: string[] }) {
   const [fill, setFill] = useState<{ shift: Shift; n: number } | null>(null)
+  const items = listedItems(view)
   return (
     <div className="space-y-3">
-      {view.items.length > 0 && (
+      {items.length > 0 && (
         <section className="space-y-1">
-          <h4 className="text-sm font-semibold">To settle ({view.items.length})</h4>
+          <h4 className="text-sm font-semibold">To settle ({items.length})</h4>
           <ol className="divide-y text-sm">
-            {view.items.map((item, i) => (
+            {items.map((item, i) => (
               <li key={`${item.kind}|${item.guardId}|${item.date}|${item.shift}|${item.requestId}|${i}`} className={cn('space-y-1 py-2 break-words', item.greyed && 'text-muted-foreground')}>
                 <p className="flex flex-wrap gap-x-2">
                   {item.guardId && <span className="font-medium">{nameOf(view, item.guardId)}</span>}

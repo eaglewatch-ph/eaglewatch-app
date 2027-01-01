@@ -2,12 +2,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import type { FullView, ViewRequest } from '@/lib/timesheet/view'
+import ToSettle from '../ToSettle'
 import WaitingForYou from '../WaitingForYou'
 
 vi.mock('@/app/dashboard/reports/securityassistant/mcdonalds/daily-time-record/actions', () => ({ openStore: vi.fn() }))
 vi.mock('@/app/dashboard/reports/securityassistant/mcdonalds/daily-time-record/write-actions', () => ({
   answer: vi.fn(), saveDays: vi.fn(), takeBack: vi.fn(),
 }))
+vi.mock('@/components/pickers/EmployeePicker', () => ({ default: () => null }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }))
 
 const request: ViewRequest = {
@@ -31,5 +33,21 @@ describe('an item the viewer may not answer', () => {
     rerender(<WaitingForYou view={view({ ...request, mayAnswer: true })} onStore={vi.fn()} />)
     expect(screen.getByRole('button', { name: /^Approve/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Not sure yet, hold' })).toBeInTheDocument()
+  })
+})
+
+describe('a waiting item', () => {
+  const waiting = (requestId: string | null, guardId: string | null) =>
+    ({ kind: 'waiting' as const, date: '2026-12-01', guardId, shift: 'DS' as const, greyed: false, requestId })
+
+  // Catches: one question listed twice, or a waiting day with no question in the view dropped from the page.
+  it('is listed once, and stays under To settle when no question stands for it', () => {
+    const data = {
+      ...view(request), names: { g1: 'Alpha Guard' }, items: [waiting('q1', null), waiting(null, 'g1')], offers: [], silent: [], rounded: [],
+    } as FullView
+    render(<ToSettle view={data} onStore={vi.fn()} />)
+    expect(screen.getByRole('heading', { name: 'To settle (1)' })).toBeInTheDocument()
+    expect(screen.getByText('Alpha Guard')).toBeInTheDocument()
+    expect(screen.getAllByText(/Head office answers/)).toHaveLength(1)
   })
 })

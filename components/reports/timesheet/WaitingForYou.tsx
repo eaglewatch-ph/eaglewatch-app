@@ -161,7 +161,7 @@ function Request({ view, q, onStore }: { view: FullView; q: ViewRequest; onStore
           {button('Not sure yet, hold', () => send('hold'))}
         </div>
       )}
-      {!mayAnswer && q.takeBack && view.canWrite && button('Take it back', () => void press.run('take-back', () => takeBack(q.id)))}
+      {q.takeBack && view.canWrite && button('Take it back', () => void press.run('take-back', () => takeBack(q.id)))}
       <PressError error={press.error} />
     </li>
   )

@@ -84,7 +84,7 @@ vi.mock('@/lib/supabase/server', () => ({
             error: null,
           })
       b.then = (resolve: (v: unknown) => unknown) =>
-        resolve(m.after[table] ?? { data: table === 'profiles' ? [{ id: 'acc-1', email: 'a@example.com' }, { id: 'acc-2', email: 'b@example.com' }] : [], error: null })
+        resolve(m.after[table] ?? { data: [], error: null })
       return b
     },
   }),

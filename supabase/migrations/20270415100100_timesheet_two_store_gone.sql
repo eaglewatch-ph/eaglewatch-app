@@ -1,0 +1,451 @@
+-- supabase/migrations/20270415100100_timesheet_two_store_gone.sql
+--
+-- EW #719. Two functions of the timesheet are replaced; nothing else changes (no table, no grant).
+--   timesheet_answer takes one more answer for a two_stores request, 'gone': the claim it asked about is no longer there. Same people as for every answer
+--     of that request; refused as 'changed' while any other store still says the guard worked that date. It writes no day and closes the request.
+--   timesheet_read gives each store here_waits [{guard_id, work_date}]: the days that wait for the other half of a "here" answer (timesheet__here_waits).
+--     Beside the facts, never inside them: the stamp does not change. [] for a covering SA.
+-- The bodies are the ones of 20270402100100 (timesheet_read) and 20270402100200 (timesheet_answer) with those two additions. In timesheet_answer the history
+-- action is now put together with chr(58): the same text as before.
+--
+-- The app before this file works with it (an extra key, an answer it does not send). The app after it must read a missing here_waits as none.
+--
+-- ROLLBACK (after the app that sends 'gone' is rolled back): run the "create or replace" of timesheet_read in 20270402100100 and of timesheet_answer in
+--   20270402100200 again. The grants stay.
+--
+-- replay-ok: reads only objects earlier migrations created.
+
+-- 0. Prerequisites.
+do $pre$
+begin
+  if to_regprocedure('public.timesheet_read(uuid, uuid[], date)') is null
+     or to_regprocedure('public.timesheet_answer(uuid, uuid, text, text, text, jsonb, jsonb, text)') is null
+     or to_regprocedure('public.timesheet__here_waits(uuid, date, date, uuid)') is null then
+    raise exception 'timesheet two-store gone: a function it needs is missing; nothing changed';
+  end if;
+end
+$pre$;
+
+-- ===== 1. the read ====================================================================================================================================
+create or replace function public.timesheet_read(p_actor uuid, p_detachments uuid[], p_half_start date)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+set plan_cache_mode = force_custom_plan
+as $function$
+declare
+  c_dated  constant text[] := array['records', 'elsewhere', 'relief', 'days', 'empty_posts', 'requests'];
+  v_out    jsonb := '[]';
+  v_end    date;
+  v_det    uuid;
+  v_level  text;
+  v_cover  date[];
+  v_facts  jsonb;
+  v_stamp  text;
+  v_write  boolean;
+  v_key    text;
+  v_part   jsonb;
+  v_guards uuid[];
+  v_names  jsonb;
+  v_own    jsonb;
+  v_usual  jsonb;
+  v_offers jsonb;
+  v_answers jsonb;
+  v_waits jsonb;
+begin
+  if cardinality(p_detachments) > 25 then
+    raise exception 'timesheet_read: at most 25 stores in one call' using errcode = '22023';
+  end if;
+  if p_actor is null or p_half_start is null or extract(day from p_half_start) not in (1, 16) then
+    raise exception 'timesheet_read: an actor and the first day of a half month are required' using errcode = '22023';
+  end if;
+  v_end := public.timesheet_half_end(p_half_start);
+
+  for v_det in select u.d from unnest(p_detachments) with ordinality u(d, i) group by u.d order by min(u.i) loop
+    v_level := public.timesheet_level(p_actor, v_det, false);
+    v_cover := null;
+    if v_level is null then
+      v_cover := public.timesheet_cover_dates(p_actor, v_det, p_half_start, v_end);
+      if cardinality(v_cover) = 0 then
+        continue;   -- not theirs: no element, not an error
+      end if;
+      v_level := 'cover';
+    end if;
+    v_facts := public.timesheet__facts(v_det, p_half_start);
+    if v_facts is null then
+      continue;
+    end if;
+    v_stamp := md5(v_facts::text);
+    v_write := v_level <> 'cover' and public.timesheet_level(p_actor, v_det, true) is not null
+               and not coalesce((v_facts -> 'store' ->> 'dar_owns_hours_from')::date <= v_end, false);
+
+    -- A covering SA gets the covered days only.
+    if v_level = 'cover' then
+      foreach v_key in array c_dated loop
+        select coalesce(jsonb_agg(u.e order by u.i), '[]') into v_part
+          from jsonb_array_elements(v_facts -> v_key) with ordinality u(e, i) where (u.e ->> 'work_date')::date = any (v_cover);
+        v_facts := jsonb_set(v_facts, array[v_key], v_part);
+      end loop;
+      select coalesce(jsonb_agg(u.e order by u.i), '[]') into v_part
+        from jsonb_array_elements(v_facts -> 'served') with ordinality u(e, i) where (u.e #>> '{}')::date = any (v_cover);
+      v_facts := jsonb_set(v_facts, '{served}', v_part);
+      select coalesce(jsonb_agg(jsonb_build_object('guard_id', z.g, 'from_date', z.f, 'to_date', z.t, 'via', z.via) order by z.g, z.f, z.via), '[]') into v_part
+        from (select y.g, y.via, min(y.d) as f, max(y.d) as t
+                from (select x.g, x.via, x.d, x.d - (row_number() over (partition by x.g, x.via order by x.d))::int as island
+                        from (select distinct e ->> 'guard_id' as g, e ->> 'via' as via, c.d
+                                from jsonb_array_elements(v_facts -> 'roster') e
+                                join unnest(v_cover) c(d) on c.d between (e ->> 'from_date')::date and (e ->> 'to_date')::date) x) y
+               group by y.g, y.via, y.island) z;
+      v_facts := jsonb_set(v_facts, '{roster}', v_part) || jsonb_build_object('silent', '[]'::jsonb,
+        'period', case when jsonb_typeof(v_facts -> 'period') = 'object' then
+                    jsonb_build_object('status', v_facts -> 'period' -> 'status', 'checked_by', v_facts -> 'period' -> 'checked_by',
+                                       'checked_at', v_facts -> 'period' -> 'checked_at') end);
+    end if;
+
+    -- A store the viewer may not see: guard, date and kind, the rest null.
+    select coalesce(jsonb_agg(case when u.e ->> 'detachment_id' is null or public.timesheet__sees(p_actor, (u.e ->> 'detachment_id')::uuid, (u.e ->> 'work_date')::date) then u.e
+                   else u.e || '{"from": null, "hours": null, "detachment_id": null, "client_has_page": null}' end order by u.i), '[]')
+      into v_part from jsonb_array_elements(v_facts -> 'elsewhere') with ordinality u(e, i);
+    v_facts := jsonb_set(v_facts, '{elsewhere}', v_part);
+    select coalesce(jsonb_agg(u.e || jsonb_build_object('seen_elsewhere', (
+             select coalesce(jsonb_agg(case when s.e ->> 'detachment_id' is null or public.timesheet__sees(p_actor, (s.e ->> 'detachment_id')::uuid, (s.e ->> 'work_date')::date) then s.e
+                               else s.e || '{"from": null, "hours": null, "detachment_id": null, "client_has_page": null}' end order by s.i), '[]')
+               from jsonb_array_elements(u.e -> 'seen_elsewhere') with ordinality s(e, i))) order by u.i), '[]')
+      into v_part from jsonb_array_elements(v_facts -> 'days') with ordinality u(e, i);
+    v_facts := jsonb_set(v_facts, '{days}', v_part);
+    select coalesce(jsonb_agg(
+             case when u.e ->> 'detachment_id' <> v_det::text and not public.timesheet__sees(p_actor, (u.e ->> 'detachment_id')::uuid, (u.e ->> 'work_date')::date)
+                    then u.e || '{"detachment_id": null, "note": null}'
+                  when u.e ->> 'other_detachment_id' <> v_det::text and not public.timesheet__sees(p_actor, (u.e ->> 'other_detachment_id')::uuid, (u.e ->> 'work_date')::date)
+                    then u.e || '{"other_detachment_id": null}'
+                  else u.e end order by u.i), '[]')
+      into v_part from jsonb_array_elements(v_facts -> 'requests') with ordinality u(e, i);
+    v_facts := jsonb_set(v_facts, '{requests}', v_part);
+
+    select coalesce(array_agg(distinct (e ->> 'guard_id')::uuid), '{}') into v_guards
+      from jsonb_array_elements((v_facts -> 'roster') || (v_facts -> 'records') || (v_facts -> 'elsewhere') || (v_facts -> 'relief')
+                                || (v_facts -> 'days') || (v_facts -> 'requests')) e
+     where e ->> 'guard_id' is not null;
+    select coalesce(jsonb_object_agg(e.id, coalesce(e.full_name, '')), '{}') into v_names from public.employees e where e.id = any (v_guards);
+    select coalesce(jsonb_agg(g.id order by g.id), '[]') into v_own from unnest(v_guards) g(id) where public.timesheet_is_own(p_actor, g.id);
+
+    v_usual := '{}';
+    v_offers := '[]';
+    v_answers := '{}';
+    v_waits := '[]';
+    if v_level <> 'cover' then
+      -- Days here that a "here" answer wrote and whose other half still waits: the writes refuse them as "waiting". The rule is timesheet__here_waits,
+      -- asked once for the half month and then day by day. Beside the facts, so the stamp is the same with and without it; guard and date only.
+      if public.timesheet__here_waits(v_det, p_half_start, v_end, null) then
+        select coalesce(jsonb_agg(jsonb_build_object('guard_id', t.guard_id, 'work_date', t.work_date) order by t.guard_id, t.work_date), '[]')
+          into v_waits
+          from public.timesheet_days t
+         where t.detachment_id = v_det and t.work_date between p_half_start and v_end
+           and public.timesheet__here_waits(v_det, t.work_date, t.work_date, t.guard_id);
+      end if;
+      select coalesce(jsonb_object_agg(x.guard_id, x.shift), '{}') into v_usual
+        from (select r.guard_id, mode() within group (order by r.shift) as shift from public.dtr_entries r
+               where r.guard_id = any (v_guards) and r.shift is not null
+                 and r.work_date between public.timesheet__half_start(public.timesheet__half_start(p_half_start - 1) - 1) and v_end
+               group by r.guard_id) x;
+      -- Slots 1-4 here, and slot 5 of any store in the same group. Never the phone column.
+      select coalesce(jsonb_agg(jsonb_build_object('guard_id', s.employee_id, 'name', coalesce(e.full_name, s.guard_name), 'slot', s.slot_number)
+                                order by s.slot_number, coalesce(e.full_name, s.guard_name), s.employee_id), '[]')
+        into v_offers
+        from public.detachments d
+        join public.detachments o on o.id = d.id or (o.client_id = d.client_id and o.store_group = d.store_group and o.status in ('operational', 'single_post'))
+        join public.branch_guard_slots s on s.detachment_id = o.id and (s.slot_number = 5 or (o.id = d.id and s.slot_number between 1 and 4))
+        left join public.employees e on e.id = s.employee_id
+       where d.id = v_det and coalesce(e.full_name, s.guard_name) is not null
+         and coalesce(e.status, '') not in ('dismissed', 'backout', 'resigned', 'awol_permanent', 'deceased');
+
+      select coalesce(jsonb_object_agg(q.id, jsonb_build_object(
+               'may', public.timesheet__may_answer(p_actor, q.kind, q.detachment_id, q.other_detachment_id, q.guard_id, q.work_date, q.shift),
+               'by', case when q.kind in ('over_order', 'repeat_fill') then 'office'
+                          when exists (select 1 from public.sa_client_heads h
+                                        where h.client_id = (select d.client_id from public.detachments d where d.id = q.detachment_id)
+                                          and (q.kind = 'sent_up' or exists (select 1 from public.sa_client_heads k join public.detachments o on o.client_id = k.client_id
+                                                                              where k.employee_id = h.employee_id and o.id = q.other_detachment_id)))
+                          then 'head_sa' else 'office' end,
+               'take_back', public.timesheet_level(p_actor, q.detachment_id, true) is not null
+                            and (q.asked_by = p_actor
+                                 or (q.kind in ('over_order', 'repeat_fill') and exists (
+                                       select 1 from public.timesheet_days t
+                                        where t.detachment_id = q.detachment_id and t.saved_by = p_actor and q.kind = any (t.needs)
+                                          and t.work_date between q.half_start and public.timesheet_half_end(q.half_start)
+                                          and case q.kind when 'over_order' then t.work_date = q.work_date and t.shift = q.shift else t.guard_id = q.guard_id end))))), '{}')
+        into v_answers
+        from public.timesheet_requests q
+       where q.status <> 'answered' and q.id in (select (e ->> 'id')::uuid from jsonb_array_elements(v_facts -> 'requests') e);
+    end if;
+
+    v_out := v_out || jsonb_build_array(jsonb_build_object('detachment_id', v_det, 'level', v_level, 'can_write', v_write,
+      'stamp', case when v_level <> 'cover' then v_stamp end, 'facts', v_facts, 'names', v_names, 'own_guard_ids', v_own, 'usual_shift', v_usual,
+      'offers', v_offers, 'answers', v_answers, 'here_waits', v_waits));
+  end loop;
+  return v_out;
+end
+$function$;
+
+-- ===== 2. the answer ==================================================================================================================================
+
+-- approve / refuse (over_order, repeat_fill: head office), here / there / gone (two_stores), done (sent_up), hold (all). An answer may change a checked store.
+create or replace function public.timesheet_answer(p_actor uuid, p_request uuid, p_stamp text, p_other_stamp text, p_answer text, p_day jsonb, p_over jsonb,
+                                                   p_note text)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public, pg_temp
+set lock_timeout = '5s'
+set statement_timeout = '15s'
+as $function$
+declare
+  v_q         public.timesheet_requests%rowtype;
+  v_now       public.timesheet_requests%rowtype;
+  v_on_page   boolean;
+  v_facts     jsonb;
+  v_other     jsonb;
+  v_guard     uuid;
+  v_date      date;
+  v_day       jsonb;
+  v_elsewhere jsonb;
+  v_seen      jsonb;
+  v_their_seen jsonb;
+  v_total     jsonb;
+  v_why       text;
+  v_batch     uuid := gen_random_uuid();
+  v_stores    uuid[];
+  v_ids       uuid[];
+  v_row       public.timesheet_days%rowtype;
+  v_saved     int := 0;
+  v_waiting   int := 0;
+  v_index     text;
+begin
+  select * into v_q from public.timesheet_requests q where q.id = p_request;
+  if v_q.id is null then
+    return jsonb_build_object('status', 'changed');
+  end if;
+  if not public.timesheet__may_answer(p_actor, v_q.kind, v_q.detachment_id, v_q.other_detachment_id, v_q.guard_id, v_q.work_date, v_q.shift) then
+    raise exception 'timesheet_not_allowed' using errcode = '42501';
+  end if;
+  v_stores := array[v_q.detachment_id, v_q.other_detachment_id];
+  -- a refusal also puts back the other store's day of a "here" answer: that store is locked in the same call, never in a later one
+  if p_answer = 'refuse' then
+    v_stores := v_stores || array(
+      select o.detachment_id from public.timesheet_days t
+        join public.timesheet_days o on o.batch_id = t.batch_id and o.guard_id = t.guard_id and o.work_date = t.work_date
+       where t.detachment_id = v_q.detachment_id and v_q.kind = any (t.needs) and public.timesheet__here_row(o));
+  end if;
+  perform public.timesheet__lock(v_stores, v_q.half_start, array[v_q.guard_id, (p_day ->> 'guard_id')::uuid]);
+  select * into v_now from public.timesheet_requests q where q.id = p_request for update;
+  -- answered meanwhile, or a store merge moved it (then other locks are needed)
+  if v_now.id is null or v_now.status = 'answered' or v_now.detachment_id <> v_q.detachment_id
+     or v_now.other_detachment_id is distinct from v_q.other_detachment_id then
+    return jsonb_build_object('status', 'changed');
+  end if;
+  if not public.timesheet__may_answer(p_actor, v_now.kind, v_now.detachment_id, v_now.other_detachment_id, v_now.guard_id, v_now.work_date, v_now.shift) then
+    raise exception 'timesheet_not_allowed' using errcode = '42501';
+  end if;
+  if coalesce(p_answer <> all (case when v_now.kind in ('over_order', 'repeat_fill') then array['approve', 'refuse', 'hold']
+                                    when v_now.kind = 'two_stores' then array['here', 'there', 'hold', 'gone']
+                                    else array['done', 'hold'] end), true) then
+    raise exception 'timesheet_answer: not an answer of this kind of request' using errcode = '22023';
+  end if;
+
+  -- A store of a client without the page is never read into an answer, and never written.
+  v_on_page := v_now.kind = 'two_stores'
+    and exists (select 1 from public.detachments d join public.timesheet_clients c on c.client_id = d.client_id where d.id = v_now.other_detachment_id);
+  -- ONE statement: both stores' facts are the same moment.
+  select public.timesheet__facts(v_now.detachment_id, v_now.half_start),
+         case when v_on_page then public.timesheet__facts(v_now.other_detachment_id, v_now.half_start) end
+    into v_facts, v_other;
+  if md5(v_facts::text) is distinct from p_stamp or (v_on_page and md5(v_other::text) is distinct from p_other_stamp) then
+    return jsonb_build_object('status', 'changed');
+  end if;
+
+  if p_answer = 'hold' then
+    update public.timesheet_requests set status = 'held' where id = v_now.id;
+  else
+    if p_answer not in ('refuse', 'gone')
+       and ((v_facts -> 'store' ->> 'dar_owns_hours_from')::date <= (v_facts ->> 'half_end')::date
+            or (v_other -> 'store' ->> 'dar_owns_hours_from')::date <= (v_other ->> 'half_end')::date) then
+      return jsonb_build_object('status', 'refused', 'why', 'dar_owned');
+    end if;
+
+    if v_now.kind in ('over_order', 'repeat_fill') then
+      if p_answer = 'approve' and v_now.kind = 'over_order' then
+        select e into v_total from jsonb_array_elements(coalesce(p_over, '[]')) e
+         where e ->> 'work_date' = to_char(v_now.work_date, 'YYYY-MM-DD') and e ->> 'shift' = v_now.shift limit 1;
+        if v_total ->> 'guards' is null or v_total ->> 'hours' is null then
+          raise exception 'timesheet: the totals of the shift are required to approve it' using errcode = '22023';
+        end if;
+      end if;
+      -- the days that carry this need: the shift's, or the guard's fills. A refusal takes with each the other store's day of the same "here" answer.
+      v_ids := array(select o.id from public.timesheet_days t
+                       join public.timesheet_days o on o.batch_id = t.batch_id and o.guard_id = t.guard_id and o.work_date = t.work_date
+                                                   and (o.id = t.id or (p_answer = 'refuse' and public.timesheet__here_row(o)))
+                      where t.detachment_id = v_now.detachment_id and v_now.kind = any (t.needs)
+                        and t.work_date between v_now.half_start and public.timesheet_half_end(v_now.half_start)
+                        and case v_now.kind when 'over_order' then t.work_date = v_now.work_date and t.shift = v_now.shift else t.guard_id = v_now.guard_id end);
+      -- a day that began to wait after the stores were read can have its other half at a store that is not locked
+      if exists (select 1 from public.timesheet_days t where t.id = any (v_ids) and t.detachment_id <> all (array_remove(v_stores, null))) then
+        return jsonb_build_object('status', 'changed');
+      end if;
+      -- this store's day goes back first: only one of the two stores may say worked
+      for v_row in select * from public.timesheet_days t where t.id = any (v_ids)
+                    order by t.detachment_id <> v_now.detachment_id, t.guard_id, t.work_date for update loop
+        if p_answer = 'approve' then
+          update public.timesheet_days set needs = array_remove(needs, v_now.kind), version = version + 1 where id = v_row.id;
+        else
+          perform public.timesheet__put_back(v_row.id);
+        end if;
+        perform public.timesheet__log(p_actor, 'answer' || chr(58) || p_answer, v_row.detachment_id, v_now.half_start, v_batch, v_row.guard_id, v_row.work_date,
+                                      to_jsonb(v_row), (select to_jsonb(t) from public.timesheet_days t where t.id = v_row.id));
+      end loop;
+    elsif p_answer = 'gone' then
+      -- The claim the two-store question was about is gone: there is nothing to decide, so it only closes and writes no day (a day sent along is not read).
+      -- Any worked claim left at another store, saved or on record, keeps the question open.
+      if exists (select 1 from jsonb_array_elements(v_facts -> 'elsewhere') e
+                  where e ->> 'guard_id' = v_now.guard_id::text and e ->> 'work_date' = to_char(v_now.work_date, 'YYYY-MM-DD') and e ->> 'kind' = 'worked') then
+        return jsonb_build_object('status', 'changed');
+      end if;
+    else
+      v_guard := coalesce(v_now.guard_id, (p_day ->> 'guard_id')::uuid);
+      v_date := v_now.work_date;
+      if (p_answer = 'here' and p_day is null)
+         or (p_day is not null
+             and ((p_day ->> 'guard_id')::uuid is distinct from v_guard or (p_day ->> 'work_date')::date is distinct from v_date
+                  or coalesce(p_day ->> 'how', '') = 'record'
+                  or (p_answer = 'here' and p_day ->> 'kind' is distinct from 'worked')
+                  or (v_now.guard_id is null and p_day ->> 'kind' = 'worked' and p_day ->> 'shift' is distinct from v_now.shift))) then
+        raise exception 'timesheet_answer: the day answered must be the day asked' using errcode = '22023';
+      end if;
+      if p_day is not null and (p_day ->> 'expect_version')::int
+                               is distinct from (public.timesheet__entry(v_facts -> 'days', v_guard, v_date) ->> 'version')::int then
+        return jsonb_build_object('status', 'changed');
+      end if;
+
+      v_day := case p_answer
+                 when 'here' then p_day || jsonb_build_object('kind', 'worked', 'how', 'changed', 'reason', 'two_stores')
+                 when 'there' then jsonb_build_object('guard_id', v_guard, 'work_date', v_date, 'kind', 'other_store', 'how', 'changed', 'reason', 'two_stores',
+                                                      'note', coalesce(p_day ->> 'note', p_note))
+                 else p_day
+               end;
+      if v_day is not null then
+        v_why := public.timesheet__day_refusal(p_actor, v_facts, v_day, v_now.id);
+        if v_why is null and v_other is not null
+           and public.timesheet__waits(v_other, v_guard, v_date, array[v_day ->> 'shift', public.timesheet__entry(v_other -> 'days', v_guard, v_date) ->> 'shift',
+                                       public.timesheet__entry(v_other -> 'records', v_guard, v_date) ->> 'shift'], v_now.id) then
+          v_why := 'waiting';
+        end if;
+        if v_why is not null then
+          return jsonb_build_object('status', 'refused', 'why', v_why);
+        end if;
+        select coalesce(jsonb_agg(e), '[]') into v_elsewhere from jsonb_array_elements(v_facts -> 'elsewhere') e
+         where e ->> 'guard_id' = v_guard::text and e ->> 'work_date' = to_char(v_date, 'YYYY-MM-DD') and e ->> 'kind' = 'worked';
+        if p_answer = 'done' then
+          v_why := public.timesheet__value_refusal(v_facts, v_day);
+        elsif p_answer = 'here' and exists (select 1 from jsonb_array_elements(v_elsewhere) e
+                                             where (e ->> 'detachment_id')::uuid is distinct from v_now.other_detachment_id) then
+          v_why := 'two_stores';   -- a third store says worked: this answer does not settle it
+        elsif p_answer in ('here', 'there') and jsonb_array_length(v_elsewhere) = 0 then
+          v_why := 'changed';      -- nobody else claims the guard: "there" would lose the hours, "here" would be a fill under another name
+        end if;
+        if v_why is not null then
+          return jsonb_build_object('status', v_why);
+        end if;
+
+        v_seen := public.timesheet__seen(v_facts, v_guard, v_date);
+        if p_answer = 'here' and v_on_page then
+          -- What each of the two days saw is kept as it is AFTER the transfer, or both would read as moved at once. It is worked out from what is written
+          -- here, never read again: a change that lands now must still show. The day there gives no row; the day here is a saved worked row for it.
+          v_seen := jsonb_set(v_seen, '{elsewhere}', (
+            select coalesce(jsonb_agg(u.e order by u.i), '[]') from jsonb_array_elements(v_seen -> 'elsewhere') with ordinality u(e, i)
+             where u.e ->> 'detachment_id' is distinct from v_now.other_detachment_id::text));
+          v_their_seen := public.timesheet__seen(v_other, v_guard, v_date);
+          v_their_seen := jsonb_set(v_their_seen, '{elsewhere}', (
+            select jsonb_agg(x.e order by (x.e ->> 'detachment_id')::uuid, x.e ->> 'from')
+              from (select u.e from jsonb_array_elements(v_their_seen -> 'elsewhere') u(e) where u.e ->> 'detachment_id' is distinct from v_now.detachment_id::text
+                    union all
+                    select jsonb_build_object('guard_id', v_guard, 'work_date', v_date, 'kind', 'worked', 'from', 'saved',
+                             'hours', (v_day ->> 'hours')::numeric(4,2), 'detachment_id', v_now.detachment_id,
+                             'client_has_page', exists (select 1 from public.detachments d join public.timesheet_clients c on c.client_id = d.client_id
+                                                         where d.id = v_now.detachment_id))) x(e)));
+        end if;
+
+        begin
+          -- "here": the other store's day turns into "worked elsewhere" FIRST, so one guard is never worked at two stores.
+          if p_answer = 'here' and v_on_page then
+            perform public.timesheet__write_day(p_actor, v_now.other_detachment_id, v_other,
+              jsonb_build_object('guard_id', v_guard, 'work_date', v_date, 'kind', 'other_store', 'how', 'changed', 'reason', 'two_stores', 'note', v_day ->> 'note'),
+              v_their_seen, null, v_batch, 'answer:here', null);
+            v_saved := v_saved + 1;
+          end if;
+          if public.timesheet__write_day(p_actor, v_now.detachment_id, v_facts, v_day, v_seen, p_over, v_batch,
+                                         'answer' || chr(58) || p_answer, null) then
+            v_waiting := 1;
+          end if;
+          v_saved := v_saved + 1;
+        exception when unique_violation then
+          get stacked diagnostics v_index = constraint_name;
+          if v_index <> 'timesheet_days_one_worked' then
+            raise;
+          end if;
+          return jsonb_build_object('status', 'two_stores');
+        end;
+      end if;
+    end if;
+    update public.timesheet_requests
+       set status = 'answered', answer = p_answer, answered_by = p_actor, answered_at = now(),
+           guards = (v_total ->> 'guards')::int, hours = (v_total ->> 'hours')::numeric
+     where id = v_now.id;
+    perform public.timesheet__close_orphans(v_now.detachment_id, v_now.half_start);
+    if v_on_page then
+      perform public.timesheet__close_orphans(v_now.other_detachment_id, v_now.half_start);
+    end if;
+  end if;
+  -- the answerer's note is kept in the history; the asker's note stays on the request
+  perform public.timesheet__log(p_actor, 'answer' || chr(58) || p_answer, v_now.detachment_id, v_now.half_start, null, null, null, to_jsonb(v_now),
+    (select to_jsonb(q) || jsonb_build_object('answer_note', p_note) from public.timesheet_requests q where q.id = v_now.id));
+  return jsonb_build_object('status', 'ok', 'saved', v_saved, 'waiting', v_waiting);
+end
+$function$;
+
+revoke all on function public.timesheet_read(uuid, uuid[], date), public.timesheet_answer(uuid, uuid, text, text, text, jsonb, jsonb, text)
+  from public, anon, authenticated;
+grant execute on function public.timesheet_read(uuid, uuid[], date), public.timesheet_answer(uuid, uuid, text, text, text, jsonb, jsonb, text)
+  to service_role;
+
+-- Postconditions.
+do $post$
+declare
+  v_bad  text[] := '{}';
+  v_role text;
+  f      record;
+begin
+  for f in select * from (values
+      ('public.timesheet_read(uuid, uuid[], date)', 's', array['search_path=public, pg_temp', 'plan_cache_mode=force_custom_plan']),
+      ('public.timesheet_answer(uuid, uuid, text, text, text, jsonb, jsonb, text)', 'v',
+       array['search_path=public, pg_temp', 'lock_timeout=5s', 'statement_timeout=15s'])) v(sig, volatility, settings)
+  loop
+    if not exists (select 1 from pg_proc p where p.oid = to_regprocedure(f.sig) and p.prosecdef and p.provolatile::text = f.volatility
+                      and p.proconfig @> f.settings) then
+      v_bad := v_bad || format('%s is not SECURITY DEFINER with its volatility and settings', f.sig);
+    end if;
+    foreach v_role in array array['public', 'anon', 'authenticated'] loop
+      if has_function_privilege(v_role, f.sig, 'EXECUTE') then
+        v_bad := v_bad || format('%s is executable by %s', f.sig, v_role);
+      end if;
+    end loop;
+    if not has_function_privilege('service_role', f.sig, 'EXECUTE') then
+      v_bad := v_bad || format('%s is not executable by service_role', f.sig);
+    end if;
+  end loop;
+  if cardinality(v_bad) > 0 then
+    raise exception 'timesheet two-store gone postcondition not met: %', array_to_string(v_bad, '; ');
+  end if;
+end
+$post$;

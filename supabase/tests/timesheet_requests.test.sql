@@ -374,8 +374,16 @@ select is(pg_temp.ask(901, 'two_stores', 52, '2026-11-20'), 'ok +', 'asked');
 select is(pg_temp.ans(905, pg_temp.rid('two_stores', '2026-11-20', 52), 'there'), 'ok +', 'there');
 select is(concat_ws(' | ', pg_temp.row(52, '2026-11-20'), pg_temp.row(52, '2026-11-20', 2)), 'other_store/changed/two_stores | no row', 'only this store is written');
 select is(pg_temp.ask(901, 'two_stores', 53, '2026-11-20'), 'ok +', 'asked');
+-- catches: a question is closed as "claim gone" while the other store still says worked, and both stores go on counting the guard
+select is(pg_temp.ans(905, pg_temp.rid('two_stores', '2026-11-20', 53), 'gone'), 'changed', 'not "gone" while B still says worked');
 delete from public.dtr_entries where guard_id = pg_temp.u(153);
 select is(pg_temp.ans(905, pg_temp.rid('two_stores', '2026-11-20', 53), 'there'), 'changed', '"there" with nothing there would lose the hours');
+-- catches: a question whose claim is gone can never be closed and neither store can be checked, or somebody who may not answer it closes it
+select is(pg_temp.ans(901, pg_temp.rid('two_stores', '2026-11-20', 53), 'gone'), '42501', 'the SA does not close it');
+select is(pg_temp.ans(905, pg_temp.rid('two_stores', '2026-11-20', 53), 'gone', pg_temp.d(53, '2026-11-20')), 'ok +', 'the head SA does, also with a day sent along');
+select is(concat_ws(' | ', pg_temp.row(53, '2026-11-20'), pg_temp.row(53, '2026-11-20', 2), pg_temp.req(pg_temp.rid('two_stores', '2026-11-20', 53)),
+                    (select count(*) from public.timesheet_log where action = 'answer:gone')), 'no row | no row | answered/gone/by01 | 1',
+          'closed and logged, no day written');
 -- catches: B's record turns into a day off between ask and answer, and "here" writes hours no claim stands behind, which the repeat-fill history never counts
 select pg_temp.rec(66, 2, '2026-11-20', 9);
 select is(pg_temp.ask(901, 'two_stores', 66, '2026-11-20'), 'ok +', 'asked');
@@ -452,10 +460,19 @@ create function pg_temp.here(g int, d date) returns text language sql as $$
   select pg_temp.ask(901, 'two_stores', g, d) || pg_temp.ans(905, pg_temp.rid('two_stores', d, g), 'here', pg_temp.hi(g, d), pg_temp.over(d))
 $$;
 select is(pg_temp.here(61, '2026-11-17'), 'ok +ok +', 'here, 12.5: B had saved nothing');
+create function pg_temp.waits(actor int, store int) returns jsonb language sql as $$
+  select public.timesheet_read(pg_temp.u(actor), array[pg_temp.u(store)], '2026-11-16') -> 0 -> 'here_waits'
+$$;
+create function pg_temp.wait(g int, d date) returns jsonb language sql as $$ select jsonb_build_object('guard_id', pg_temp.u(100 + g), 'work_date', d) $$;
+-- catches: B offers buttons on a day every write refuses as "waiting", or the wait tells B's SA which store it is
+select is(pg_temp.waits(902, 2), jsonb_build_array(pg_temp.wait(51, '2026-11-20'), pg_temp.wait(61, '2026-11-17')), 'B waits on two days: guard and date only');
+select is(pg_temp.waits(901, 1), '[]'::jsonb, 'A, whose own days are the ones that wait, waits for no other store');
+select is(position(pg_temp.u(1)::text in public.timesheet_read(pg_temp.u(902), array[pg_temp.u(2)], '2026-11-16')::text), 0, 'nothing in the answer to B names A');
 select is(pg_temp.ans(906, pg_temp.rid('over_order', '2026-11-17'), 'refuse'), 'ok +', 'head office refuses');
 select is(concat_ws(' | ', pg_temp.row(61, '2026-11-17'), pg_temp.row(61, '2026-11-17', 2)), 'no row | no row', 'both stores are back to their records');
 select is((select concat_ws(' ', count(*), bool_and(l.new is null)) from public.timesheet_log l
             where l.action = 'answer:refuse' and l.guard_id = pg_temp.u(161) and l.detachment_id = pg_temp.u(2)), '1 t', 'logged at the other store too');
+select is(pg_temp.waits(902, 2), jsonb_build_array(pg_temp.wait(51, '2026-11-20')), 'and that day no longer waits');
 select is(pg_temp.sv(902, jsonb_build_array(pg_temp.d(62, '2026-11-18', h => 9, hw => 'kept')), store => 2), 'ok +', 'B saves its 9');
 select is(pg_temp.here(62, '2026-11-18'), 'ok +ok +', 'here, 12.5');
 select is(pg_temp.tb(905, pg_temp.rid('over_order', '2026-11-18')), 'ok +', 'the head SA takes it back');

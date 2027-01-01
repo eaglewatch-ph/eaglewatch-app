@@ -249,6 +249,7 @@ export function SignedCopies({ order, mates, files, canEdit }: Props) {
         <div className="space-y-1">
           {picker?.choices.map((c) => (
             <label key={c.id} className={cn('flex items-center gap-3 text-sm', TAP_MD)}>
+              {/* tap-ok: the label around it is the target */}
               <input
                 type="checkbox"
                 className="size-5 shrink-0 accent-primary"

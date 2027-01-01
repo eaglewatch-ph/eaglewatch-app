@@ -84,7 +84,8 @@ export default async function PromotionOrderPage({ params }: { params: Promise<{
           </span>
         )}
         secondary={order.header ? (
-          <a href={promotionOrderPaths.orderPdf(order.id)} target="_blank" rel="noopener" className={buttonVariants({ variant: 'outline' })}>
+          <a href={promotionOrderPaths.orderPdf(order.id)} target="_blank" rel="noopener"
+            className={cn(buttonVariants({ variant: 'outline' }), TAP_MD, 'inline-flex items-center')}>
             Open the PDF
           </a>
         ) : undefined}

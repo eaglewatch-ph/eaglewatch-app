@@ -6,6 +6,7 @@ import { useState, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { OrderSheet } from '@/components/promotion-order/OrderSheet'
 import { Button } from '@/components/ui/button'
+import { TAP_MD } from '@/lib/ui/tap-target'
 import { PageHeading } from '@/components/ui/page-heading'
 import { Panel } from '@/components/ui/panel'
 import { formatShortDate } from '@/lib/promotion-order/format-pure'
@@ -67,7 +68,7 @@ export default function SiteOrder(props: Props) {
   return (
     <>
       <PageHeading title={props.title} caption={props.caption} secondary={props.back}
-        action={<Button type="button" onClick={save.save} disabled={!save.canSave}>{save.saving ? 'Saving…' : 'Save and print'}</Button>} />
+        action={<Button type="button" className={TAP_MD} onClick={save.save} disabled={!save.canSave}>{save.saving ? 'Saving…' : 'Save and print'}</Button>} />
       <SaveNotices save={save} />
       <Panel>
         <div className="space-y-4">

@@ -10,7 +10,7 @@ import ConfirmActionDialog from '@/components/ConfirmActionDialog'
 import { PhtDate } from '@/components/datetime/PhtDate'
 import { orderName, SITE_STATUS, SiteStatusChip } from '@/components/promotion-order/OrderStatusChip'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Input } from '@/components/ui/input'
@@ -112,12 +112,12 @@ export default function DetachmentList({ list, canEdit, showSignatories, canFill
         title="Promotion orders"
         caption={`${list.counts.signed} of ${count(list.sites.length, 'detachment')} are signed and up to date`}
         secondary={showSignatories ? (
-          <Button asChild variant="outline"><Link href={promotionOrderPaths.signatories}>Signatories</Link></Button>
+          <Link href={promotionOrderPaths.signatories} className={cn(buttonVariants({ variant: 'outline' }), TAP_MD, 'inline-flex items-center')}>Signatories</Link>
         ) : undefined}
         action={!canEdit ? undefined : tickedSites.length > 0 ? (
-          <Button asChild><Link href={makeHref}>Make orders</Link></Button>
+          <Link href={makeHref} className={cn(buttonVariants(), TAP_MD, 'inline-flex items-center')}>Make orders</Link>
         ) : (
-          <Button type="button" onClick={() => setTickHint(true)}>Make orders</Button>
+          <Button type="button" className={TAP_MD} onClick={() => setTickHint(true)}>Make orders</Button>
         )}
       />
       {tickHint && <p role="status" className="text-sm">Tick the detachments you want orders for, then press Make orders.</p>}
@@ -175,7 +175,7 @@ export default function DetachmentList({ list, canEdit, showSignatories, canFill
             {orderCount(tickedSites) < tickedSites.length && '. Sites on the same order stay together.'}
           </p>
           <Button type="button" variant="outline" className={TAP_MD} onClick={() => setTicked(new Set())}>Clear</Button>
-          <Button asChild variant="outline" className={TAP_MD}><Link href={makeHref}>Make these orders</Link></Button>
+          <Link href={makeHref} className={cn(buttonVariants({ variant: 'outline' }), TAP_MD, 'inline-flex items-center')}>Make these orders</Link>
         </div>
       )}
 
@@ -349,9 +349,10 @@ function rowAction(site: PromotionListSite, canEdit: boolean): { label: string; 
 function RowAction({ site, canEdit }: { site: PromotionListSite; canEdit: boolean }) {
   const { label, href } = rowAction(site, canEdit)
   return (
-    <Button asChild variant="outline" className={TAP_ALWAYS}>
-      <Link href={href} aria-label={`${label}: ${site.name}`}>{label}</Link>
-    </Button>
+    <Link href={href} aria-label={`${label}: ${site.name}`}
+      className={cn(buttonVariants({ variant: 'outline' }), TAP_ALWAYS, 'inline-flex items-center')}>
+      {label}
+    </Link>
   )
 }
 
@@ -365,6 +366,7 @@ function RowMenu({ site, canEdit, onWaive }: { site: PromotionListSite; canEdit:
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         <DropdownMenuItem asChild className={TAP_MD}>
+          {/* tap-ok: the menu item around it has the size */}
           <Link href={promotionOrderPaths.site(site.id)}>Open the history</Link>
         </DropdownMenuItem>
         {canEdit && site.status.status === 'outdated' && site.status.newest && (

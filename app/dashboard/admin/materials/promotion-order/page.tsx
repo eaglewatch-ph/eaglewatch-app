@@ -1,6 +1,6 @@
 // Materials > Promotion Order: the detachments that need an order, and every saved order. Only the open tab is loaded.
 import Link from 'next/link'
-import { Button } from '@/components/ui/button'
+import { buttonVariants } from '@/components/ui/button'
 import { LinkTabs } from '@/components/ui/link-tabs'
 import { PageHeading } from '@/components/ui/page-heading'
 import { canEditSection, canEditSettings, canViewSection } from '@/lib/admin-rbac/access'
@@ -12,6 +12,7 @@ import type { OrderState } from '@/lib/promotion-order/types'
 import { createClient } from '@/lib/supabase/server'
 import { buildHrefWithParams } from '@/lib/ui/build-href'
 import { WIDE_PAGE } from '@/lib/ui/page-width'
+import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 import AllOrders from './_list/AllOrders'
 import DetachmentsTab from './_list/DetachmentsTab'
@@ -93,7 +94,7 @@ export default async function PromotionOrderPage({ searchParams }: { searchParam
       <PageHeading
         title="Promotion orders"
         secondary={showSignatories ? (
-          <Button asChild variant="outline"><Link href={promotionOrderPaths.signatories}>Signatories</Link></Button>
+          <Link href={promotionOrderPaths.signatories} className={cn(buttonVariants({ variant: 'outline' }), TAP_MD, 'inline-flex items-center')}>Signatories</Link>
         ) : undefined}
       />
       <LinkTabs label="Promotion order views" current="orders" items={PROMOTION_TABS} />

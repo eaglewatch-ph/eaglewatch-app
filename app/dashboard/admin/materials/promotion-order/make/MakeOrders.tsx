@@ -6,7 +6,7 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { OrderSheet } from '@/components/promotion-order/OrderSheet'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { PageHeading } from '@/components/ui/page-heading'
 import { Panel } from '@/components/ui/panel'
 import { changeText } from '@/lib/promotion-order/change-text'
@@ -74,11 +74,11 @@ export default function MakeOrders({ sites, proposed, commander, today, stamp }:
         title={commander ? `Make orders for ${commander}` : 'Make orders'}
         caption={`${plural(ticked.length, 'detachment')}, ${plural(groups.length, 'order')}`}
         action={(
-          <Button type="button" onClick={save.save} disabled={!save.canSave}>
+          <Button type="button" className={TAP_MD} onClick={save.save} disabled={!save.canSave}>
             {save.saving ? 'Saving…' : groups.length > 1 ? `Save ${groups.length} orders and print` : 'Save and print'}
           </Button>
         )}
-        secondary={<Button asChild variant="outline"><Link href={promotionOrderPaths.list}>Back to the list</Link></Button>}
+        secondary={<Link href={promotionOrderPaths.list} className={cn(buttonVariants({ variant: 'outline' }), TAP_MD, 'inline-flex items-center')}>Back to the list</Link>}
       />
       <SaveNotices save={save} />
 

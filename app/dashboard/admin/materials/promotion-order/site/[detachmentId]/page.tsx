@@ -2,7 +2,7 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { OrderSheet } from '@/components/promotion-order/OrderSheet'
 import { SiteStatusChip } from '@/components/promotion-order/OrderStatusChip'
-import { Button } from '@/components/ui/button'
+import { buttonVariants } from '@/components/ui/button'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { PageHeading } from '@/components/ui/page-heading'
 import { Panel } from '@/components/ui/panel'
@@ -71,7 +71,7 @@ export default async function Page({ params }: { params: Promise<{ detachmentId:
   if (!data) notFound()
 
   const { detail: { site, status, orders }, open, next } = data
-  const back = <Button asChild variant="outline"><Link href={promotionOrderPaths.list}>Back to the list</Link></Button>
+  const back = <Link href={promotionOrderPaths.list} className={cn(buttonVariants({ variant: 'outline' }), TAP_MD, 'inline-flex items-center')}>Back to the list</Link>
   const above = <InForce status={status} orders={orders} />
   const below = <OlderOrders status={status} orders={orders} />
 

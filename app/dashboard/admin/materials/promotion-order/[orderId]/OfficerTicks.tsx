@@ -66,6 +66,7 @@ export function OfficerTicks({ orderId, version, today, slots, canEdit }: Props)
               {canEdit ? (
                 <div className="flex flex-wrap items-center gap-3">
                   <label className={cn('flex items-center gap-2 text-sm', TAP_MD)}>
+                    {/* tap-ok: the label around it is the target */}
                     <input
                       type="checkbox"
                       className="size-5 accent-primary"

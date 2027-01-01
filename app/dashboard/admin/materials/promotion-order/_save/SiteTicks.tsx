@@ -21,6 +21,7 @@ export default function SiteTicks({ sites, ticked, fixed, disabled, onToggle }: 
       {sites.map((site) => (
         <li key={site.id} className="min-w-0">
           <label className={cn(TAP_MD, 'flex items-center gap-2 text-sm')}>
+            {/* tap-ok: the label around it is the target */}
             <Checkbox checked={ticked.includes(site.id)} disabled={disabled || site.id === fixed}
               onCheckedChange={(on) => onToggle(site.id, on === true)} />
             <span className="min-w-0 break-words">{site.name}</span>

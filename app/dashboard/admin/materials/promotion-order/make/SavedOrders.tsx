@@ -1,7 +1,7 @@
 // The orders one save made, with their numbers and one PDF of all of them.
 import Link from 'next/link'
 import { OrderStateChip, orderName } from '@/components/promotion-order/OrderStatusChip'
-import { Button } from '@/components/ui/button'
+import { buttonVariants } from '@/components/ui/button'
 import { PageHeading } from '@/components/ui/page-heading'
 import { Panel } from '@/components/ui/panel'
 import { promotionOrderPaths } from '@/lib/promotion-order/paths'
@@ -10,7 +10,7 @@ import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 
 export default function SavedOrders({ requestKey, orders }: { requestKey: string; orders: SavedOrder[] }) {
-  const back = <Button asChild variant="outline"><Link href={promotionOrderPaths.list}>Back to the list</Link></Button>
+  const back = <Link href={promotionOrderPaths.list} className={cn(buttonVariants({ variant: 'outline' }), TAP_MD, 'inline-flex items-center')}>Back to the list</Link>
   if (orders.length === 0) {
     return (
       <>
@@ -23,7 +23,7 @@ export default function SavedOrders({ requestKey, orders }: { requestKey: string
   return (
     <>
       <PageHeading title={`${orders.length} ${orders.length === 1 ? 'order' : 'orders'} saved`} secondary={back}
-        action={<Button asChild><a href={promotionOrderPaths.batchPdf(requestKey)} target="_blank" rel="noopener">Open the PDF of all orders</a></Button>} />
+        action={<a href={promotionOrderPaths.batchPdf(requestKey)} target="_blank" rel="noopener" className={cn(buttonVariants(), TAP_MD, 'inline-flex items-center')}>Open the PDF of all orders</a>} />
       <Panel>
         <ul className="divide-y">
           {orders.map((order) => (

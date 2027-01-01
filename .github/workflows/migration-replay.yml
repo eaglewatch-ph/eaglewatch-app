@@ -45,6 +45,8 @@ on:
       - 'lib/storage/orphan-photo-ref-inventory.json'
       - 'scripts/check-ai-grammar-read-all.mjs'
       - 'scripts/lib/ai-grammar-read-all-invariant.mjs'
+      - 'scripts/check-catalog-checker-role.mjs'
+      - 'scripts/lib/catalog-checker-invariant.mjs'
       - 'scripts/verify-sql-arms.mjs'
       - 'scripts/lib/sql-arms-containers.mjs'
       - 'scripts/lib/sql-arms-attempts.mjs'
@@ -225,6 +227,11 @@ jobs:
       - name: Relation-grant findings (diagnostic, on failure only)
         if: ${{ always() && steps.relation-grants.outcome == 'failure' }}
         run: node scripts/check-relation-grants.mjs --docker --print-findings
+
+      # The login the weekly production checks use (catalog_checker) must hold its three functions and nothing else after the
+      # whole history has replayed: a migration that widens it is caught on its own PR. Its controls are SQL arms.
+      - name: Weekly-check login privileges
+        run: node scripts/check-catalog-checker-role.mjs --docker
 
       # Every FK into employees must be classified in the DMC placeholder-history inventory: a new
       # guard-keyed FK left out would let addFreeTextGuardToDmc reuse a placeholder that has history.

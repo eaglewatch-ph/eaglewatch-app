@@ -465,3 +465,4 @@ full record.
 - 2027-01-01 · #831 · Saved SA End stays queued when a read fails; weekly IDOF reminders count a split line once and read every line (#816, #809, #822) · risk medium · rounds 2 · arbiter 2 (fix-verify 1) · merged · Codex 7d: 925 runs (367 high)
 - 2027-01-01 · #820 · McDonald's DTR page: settle the days, check a store, copy its hours (#699) · risk high · rounds 3 · arbiter 3 · merged · Codex 7d: 925 runs (367 high)
 - 2027-01-01 · #846 · Detachment form refreshes company requirements; Roster Builder says when it could not load (#806, #814) · risk medium · rounds 2 · arbiter 0 · merged · Codex 7d: 925 runs (367 high)
+- 2027-01-01 · #819 · Names show when only first and last name are saved; placement says when the sites did not load (#794, #801) · risk medium · rounds 5 · arbiter 0 · awaiting-owner-merge · Codex 7d: 928 runs (370 high)

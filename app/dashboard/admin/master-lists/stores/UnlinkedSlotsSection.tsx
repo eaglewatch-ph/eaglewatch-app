@@ -404,9 +404,12 @@ export default function UnlinkedSlotsSection({ initialCount, autoExpand, guardOp
         }
         linked += res.linked
         skipped += res.skipped
-        const done = new Set(chunk.map((c) => c.rowId))
-        done.forEach((id) => removedDuringLoad.current.add(id))
-        setRows((prev) => (prev ?? []).filter((r) => !done.has(r.rowId)))
+        // Which pairs a skip hit is not reported: such a chunk stays listed until a read says what is left.
+        if (res.skipped === 0) {
+          const done = new Set(chunk.map((c) => c.rowId))
+          done.forEach((id) => removedDuringLoad.current.add(id))
+          setRows((prev) => (prev ?? []).filter((r) => !done.has(r.rowId)))
+        }
         setResolved((n) => n + res.linked)
         setBulk({ done: Math.min(i + BULK_CHUNK, pairs.length), total: pairs.length })
       }
@@ -429,9 +432,8 @@ export default function UnlinkedSlotsSection({ initialCount, autoExpand, guardOp
       return
     }
     if (skipped > 0) {
-      // Bulk skips raced or newly-terminal pairs. We optimistically dropped the
-      // whole chunk from the list, so reload to put the skipped ones back —
-      // the panel must never claim a slot is linked when it isn't.
+      // Bulk skips raced or newly-terminal pairs. A chunk with a skip is still
+      // listed whole, so reload to drop the ones it did link.
       setNotice(`${linked} linked · ${skipped} skipped (already taken or terminated) — list reloaded.`)
       await load()
     } else if (linked > 0) {

@@ -23,7 +23,7 @@ vi.mock('../bulk-drift-actions', () => ({
   undoMatchIdofHours: vi.fn(),
 }))
 
-import { ResolveDriftRowButton } from '../BulkResolveDrift'
+import { BulkResolveDriftBanner, ResolveDriftRowButton } from '../BulkResolveDrift'
 import type { DriftingStore } from '../duty-utils'
 
 const store: DriftingStore = {
@@ -71,6 +71,14 @@ describe('BulkResolveDriftModal — refresh on every path', () => {
       idofRows: [{ id: 'i1', idofNumber: 'N1', currentHours: 8 }, { id: 'i2', idofNumber: 'N2', currentHours: 12 }],
     }} />)
     fireEvent.click(screen.getByRole('button', { name: /Resolve drift for Store A/ }))
+    fireEvent.click(screen.getByRole('radio', { name: /Trust duty windows/ }))
+    expect(screen.getByRole('button', { name: 'Update 1 signed IDOF' })).toBeEnabled()
+  })
+
+  // Failure caught: one record serving both shifts is announced as two signed records.
+  it('idof direction counts a row shared by the day and night shift once', () => {
+    render(<BulkResolveDriftBanner clientLabel="Client A" stores={[store, { ...store, shift: 'ns' }]} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Resolve all drift' }))
     fireEvent.click(screen.getByRole('radio', { name: /Trust duty windows/ }))
     expect(screen.getByRole('button', { name: 'Update 1 signed IDOF' })).toBeEnabled()
   })

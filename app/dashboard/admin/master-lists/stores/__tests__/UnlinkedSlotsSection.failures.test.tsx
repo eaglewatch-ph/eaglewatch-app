@@ -150,6 +150,20 @@ describe('UnlinkedSlotsSection — failure feedback is inline and consistent', (
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
   })
 
+  // Failure caught: a skipped (still unlinked) slot leaves the list and nothing ever reads it back.
+  it('keeps a chunk with a skip listed when a later chunk is turned away as signed out', async () => {
+    const rows = Array.from({ length: 11 }, (_, i) => strongRow(i + 1))
+    linkSlotsBulk
+      .mockResolvedValueOnce({ ok: true, linked: 9, skipped: 1 })
+      .mockRejectedValueOnce(new Error(SIGNED_OUT_BODY))
+    await openPanel(rows)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Link all 11 strong slot matches/ })) })
+    expect(await screen.findAllByText(SIGNED_OUT_NOTE)).toHaveLength(1)
+    // Which pair was skipped is not reported, so the whole first chunk stays.
+    expect(screen.getByText('Store 10')).toBeInTheDocument()
+    expect(loadWorklist).toHaveBeenCalledTimes(1)
+  })
+
   // Failure caught: a slow older read fails after a newer one answered, leaving "could not load" over a fresh list.
   it('an older read that fails after a newer one succeeded leaves no error and keeps the fresh rows', async () => {
     const older = deferred<never>()

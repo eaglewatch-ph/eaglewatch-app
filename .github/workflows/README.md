@@ -344,7 +344,11 @@ oversight:
   A third weekly arm, **RLS policy drift** (job `rls-drift`, label `rls-drift`), reads PRODUCTION's policy catalog (`npm run
   audit:rls-admin-tier` + `npm run audit:policy-drift`, same `SUPABASE_DB_URL`): see `docs/rls/README.md`.
   All five production jobs (the definer grant drift one included) connect with the one secret `SUPABASE_DB_URL`: the weekly checks use a
-  login that can only read the catalog (role `catalog_checker`, migration `20270415100200`). A check that calls a new function needs a
+  login that can only read the catalog (role `catalog_checker`, migration `20270415100200`). Rollout order for an ops host that runs its
+  own copy of this workflow file against this repository's code (`OPS_HOST` / `APP_REPO` below): (1) this change merged and its migration
+  applied; (2) the ops host's `definer-drift.yml` updated to match before the next weekly run, because the definer grant job reads only
+  `DATABASE_URL` now; (3) the role's login switched on; (4) `SUPABASE_DB_URL` pointed at that login last, because older script versions
+  read more than the role may. A check that calls a new function needs a
   migration granting it to that role (and naming it in the same postcondition list).
   Every one of the five starts with a **Require the production connection secret** step that fails when `SUPABASE_DB_URL`
   is empty (M14, 2026-10): a missing secret fails the job and trips its tripwire instead of skipping green. The scripts keep

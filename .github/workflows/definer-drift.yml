@@ -238,12 +238,14 @@ jobs:
     uses: ./.github/workflows/broken-main-issue.yml
     with:
       label: definer-drift
-      summary: 'Production function grants have drifted from the migrations'
+      summary: 'Production function grants have drifted from the migrations, or the audit could not run'
       detail: |
         `npm run audit:definer-drift` found at least one SECURITY DEFINER function whose
-        privileges on production do not match what this repository's migrations claim.
+        privileges on production do not match what this repository's migrations claim, or it
+        could not complete the comparison (secret missing, connection or permission failure).
 
-        Open the run log for the per-function list. It separates three cases:
+        Open the run log. When it shows no per-function list, the audit itself did not run and
+        the connection is what to fix, not the grants. The list separates three cases:
 
         * **DRIFT** — the repo revokes it, production still exposes it. A merged
           permission migration is not an applied one; re-apply and verify with

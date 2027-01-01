@@ -156,11 +156,11 @@ jobs:
         if: steps.decide.outputs.run != 'false'
         run: |
           status="$(supabase status -o json)"
-          # Newer CLIs report the service key as SECRET_KEY; scripts/pipeline/supabase-local.mjs falls back the same way.
-          key="$(jq -r '.SERVICE_ROLE_KEY // .SECRET_KEY // empty' <<<"$status")"
+          # The new Supabase key format (SECRET_KEY) first; an older CLI reports only SERVICE_ROLE_KEY.
+          key="$(jq -r '.SECRET_KEY // .SERVICE_ROLE_KEY // empty' <<<"$status")"
           url="$(jq -r '.API_URL // empty' <<<"$status")"
           if [ -z "$key" ]; then
-            echo "::error::supabase status -o json reported neither SERVICE_ROLE_KEY nor SECRET_KEY"
+            echo "::error::supabase status -o json reported neither SECRET_KEY nor SERVICE_ROLE_KEY"
             exit 1
           fi
           if [ -z "$url" ]; then

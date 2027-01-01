@@ -14,8 +14,9 @@ guard-request specs plus `auth` + `rate-limit`:
 ## How it works
 
 Everything runs locally against a throwaway Supabase stack — **$0, isolated,
-can never touch prod**. The credentials are the well-known **public local demo
-keys**, committed in `e2e/fixtures/test-env.sh`; the seed/test helpers refuse
+can never touch prod**. `e2e/fixtures/test-env.sh` holds the well-known **public
+local demo keys**; CI swaps them for the running stack's new Supabase key format
+with `e2e/fixtures/local-api-keys.sh`. The seed/test helpers refuse
 any non-local URL (`localhost` / `127.0.0.1` / `*-preview.supabase.co`).
 
 ```
@@ -105,12 +106,24 @@ the public local demo keys and the IDs describe synthetic rows in a throwaway
 DB. There is nothing secret to configure. Source it (`set -a; . …; set +a`)
 before the seed and before Playwright.
 
+CI sources `e2e/fixtures/local-api-keys.sh` right after it, which replaces the
+two API keys with the running stack's new Supabase key format (it needs `jq`,
+and stops if no such stack answers):
+
+```bash
+set -a; . e2e/fixtures/test-env.sh; . e2e/fixtures/local-api-keys.sh; set +a
+```
+
+`test-env.sh` keeps the old demo keys on purpose: `npm run env:local`, the guide
+scripts and the two tap-target workflows read it, and they work on any local
+stack.
+
 Key vars (see the file for the full list + values):
 
 | Var | Meaning |
 |---|---|
 | `NEXT_PUBLIC_SUPABASE_URL` | `http://127.0.0.1:55321` (local API) |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` / `SUPABASE_SERVICE_ROLE_KEY` | public local demo keys |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` / `SUPABASE_SERVICE_ROLE_KEY` | public local demo keys; in CI, the running stack's new-format keys (`local-api-keys.sh`) |
 | `E2E_TEST_ADMIN_EMAIL` / `E2E_TEST_SUPERVISOR_EMAIL` / `E2E_TEST_PASSWORD` | seeded login users |
 | `E2E_TEST_ADMIN_USER_ID` | admin `auth.users.id` |
 | `E2E_TEST_SUPERVISOR_ID` | supervisor **auth** id (FK target of `filing_supervisor_id`) |

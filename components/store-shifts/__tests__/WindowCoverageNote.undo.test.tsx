@@ -35,7 +35,6 @@ const covOf = (ids: string[]): WindowCoverage => {
   const fillable = new Set(ids)
   return { total: 10, fullyCovered: 10 - ids.length, fillable, manual: new Set(), unauthorized: new Set(), problem: new Set(ids) }
 }
-const noop = () => {}
 
 async function openReviewApply() {
   await userEvent.click(screen.getByRole('button', { name: 'Fill shift times' }))
@@ -47,7 +46,7 @@ describe('WindowCoverageNote — Undo lifetime', () => {
   it('keeps the persistent Undo ("Undo fill of 2 stores") after a full fill empties coverage + sites, and undoes with its own token', async () => {
     backfill.mockResolvedValue({ ok: true, applied: 2, skipped: 0, undo: { token: 't1', label: 'Undo fill of 2 stores' } })
     undo.mockResolvedValue({ ok: true, applied: 2, skipped: 0 })
-    const props = { isToday: true, canEdit: true, canFill: true, dayOnly: true, clientKey: 'ps' as const, onShowStores: noop }
+    const props = { isToday: true, canEdit: true, canFill: true, dayOnly: true, clientKey: 'ps' as const, storesHref: '/t' }
     const { rerender } = render(<WindowCoverageNote {...props} coverage={covOf(['a'])} sites={[SITE('a')]} />)
     expect(screen.getByRole('note')).toBeTruthy()
     await openReviewApply()
@@ -64,7 +63,7 @@ describe('WindowCoverageNote — Undo lifetime', () => {
 
   it('after a full fill unmounts the Fill trigger, focus moves to the persistent Undo button (not <body>)', async () => {
     backfill.mockResolvedValue({ ok: true, applied: 2, skipped: 0, undo: { token: 't1', label: 'Undo fill of 2 stores' } })
-    const props = { isToday: true, canEdit: true, canFill: true, dayOnly: true, clientKey: 'ps' as const, onShowStores: noop }
+    const props = { isToday: true, canEdit: true, canFill: true, dayOnly: true, clientKey: 'ps' as const, storesHref: '/t' }
     const { rerender } = render(<WindowCoverageNote {...props} coverage={covOf(['a'])} sites={[SITE('a')]} />)
     await openReviewApply()
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -77,7 +76,7 @@ describe('WindowCoverageNote — Undo lifetime', () => {
 
   it('focus is NOT stolen when it was elsewhere as the trigger unmounts', async () => {
     backfill.mockResolvedValue({ ok: true, applied: 2, skipped: 0, undo: { token: 't1', label: 'Undo fill of 2 stores' } })
-    const props = { isToday: true, canEdit: true, canFill: true, dayOnly: true, clientKey: 'ps' as const, onShowStores: noop }
+    const props = { isToday: true, canEdit: true, canFill: true, dayOnly: true, clientKey: 'ps' as const, storesHref: '/t' }
     const { rerender } = render(<><input aria-label="elsewhere" /><WindowCoverageNote {...props} coverage={covOf(['a'])} sites={[SITE('a')]} /></>)
     await openReviewApply()
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -94,7 +93,7 @@ describe('WindowCoverageNote — Undo lifetime', () => {
     undo.mockResolvedValue({ ok: true, applied: 1, skipped: 0 })
     const Parent = () => (
       <>
-        <section aria-label="note"><WindowCoverageNote isToday canEdit canFill dayOnly clientKey="ps" onShowStores={noop} coverage={covOf(['a'])} sites={[SITE('a')]} /></section>
+        <section aria-label="note"><WindowCoverageNote isToday canEdit canFill dayOnly clientKey="ps" storesHref="/t" coverage={covOf(['a'])} sites={[SITE('a')]} /></section>
         <section aria-label="group"><BackfillWindowsDialog sites={[SITE('b')]} dayOnly triggerLabel="Fill group" /></section>
       </>
     )

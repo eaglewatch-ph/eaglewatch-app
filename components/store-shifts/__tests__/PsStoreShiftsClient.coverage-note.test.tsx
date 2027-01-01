@@ -1,7 +1,6 @@
-// The duty-window coverage note on the PS dashboard (spec §3): "Show stores" must beat a still-pending
-// search debounce, land on exactly the problem stores, and be replaced by any later matrix drill.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+// The duty-window coverage note on the Dashboard (spec §3): its headline, and "Show stores" as a link into Territories.
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { render, screen, within } from '@testing-library/react'
 
 const PATH = '/dashboard/reports/securityassistant/planet-sports/store-shifts'
 vi.mock('next/navigation', () => ({
@@ -22,6 +21,8 @@ vi.mock('@/app/dashboard/admin/master-lists/stores/dq-fix-actions', () => ({
 
 import PsStoreShiftsClient from '../PsStoreShiftsClient'
 import { __resetUrlParamsOptimistic } from '@/lib/use-url-params'
+import { territoriesHref } from '@/lib/sa-territories/dashboard-links'
+import { TERRITORY_CLIENTS } from '@/lib/sa-territories/clients'
 import { buildAuthView } from '@/lib/store-shifts/auth-view'
 import type { BrandMatrix } from '@/lib/store-shifts/brand-matrix'
 import type { DqItem, ManpowerAgg, StoreRollup } from '@/lib/store-shifts/manpower-rollup'
@@ -66,16 +67,10 @@ function renderPs(aggOverride: ManpowerAgg = agg) {
     />,
   )
 }
-const listCard = () => within(screen.getByRole('heading', { name: 'Store list' }).closest('[data-slot="card"]') as HTMLElement)
-/** Store names that appear as store-list rows (desktop table body). */
-const listed = () => ['Alpha Windowed', 'Bravo Fillable', 'Charlie Unauthorized'].filter((n) => listCard().queryAllByText(n).length > 0)
-
 beforeEach(() => {
   __resetUrlParamsOptimistic()
-  window.history.replaceState(null, '', `${PATH}?area=NCR`)
-  Element.prototype.scrollIntoView = vi.fn()
+  window.history.replaceState(null, '', PATH)
 })
-afterEach(() => { vi.useRealTimers() })
 
 describe('PsStoreShiftsClient — duty-window coverage note', () => {
   it('the stores tile says "with a post · of N" against the whole list', () => {
@@ -90,26 +85,12 @@ describe('PsStoreShiftsClient — duty-window coverage note', () => {
     expect(screen.getByRole('note').textContent).toContain('1 has no authorization')
   })
 
-  it('Show stores beats a pending search debounce: nowindow=1, no area, no q, rows = the problem stores; a matrix cell then clears nowindow', async () => {
-    vi.useFakeTimers()
+  // The list of these stores is on Territories: without the filter in the address the link shows every store.
+  it('"Show stores" opens Territories on the stores with no shift times, carrying the trend range', () => {
     renderPs()
-    expect(listed()).toEqual(['Alpha Windowed', 'Bravo Fillable'])   // ?area=NCR
-
-    fireEvent.change(screen.getByPlaceholderText('Search store / city / SA…'), { target: { value: 'foo' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Show stores' }))   // before the 350 ms debounce fires
-    await act(async () => { vi.advanceTimersByTime(500) })                              // the late debounce must not re-apply q
-
-    const sp = new URLSearchParams(window.location.search)
-    expect(sp.get('nowindow')).toBe('1')
-    expect(sp.has('area')).toBe(false)
-    expect(sp.has('q')).toBe(false)
-    expect((screen.getByPlaceholderText('Search store / city / SA…') as HTMLInputElement).value).toBe('')
-    expect(listed()).toEqual(['Bravo Fillable', 'Charlie Unauthorized'])
-
-    // a Brand × Area cell drill replaces the coverage filter
-    const matrixCard = screen.getByRole('heading', { name: 'Brand × Area' }).closest('[data-slot="card"]') as HTMLElement
-    fireEvent.click(within(matrixCard).getByRole('button', { name: 'Filter store list to Planet Sports in NCR' }))
-    expect(new URLSearchParams(window.location.search).has('nowindow')).toBe(false)
+    const href = within(screen.getByRole('note')).getByRole('link', { name: 'Show stores' }).getAttribute('href')
+    expect(href).toBe(territoriesHref(TERRITORY_CLIENTS.planet_sports, { noWindowOnly: true }, trend.range))
+    expect(href).toContain('nowindow=1')
   })
 })
 
@@ -126,20 +107,5 @@ describe('PsStoreShiftsClient — headline posts tiles', () => {
     expect(screen.getByText('2/4 posts filled')).toBeTruthy()
     expect(screen.queryByText('4/4 posts filled')).toBeNull()
     expect(screen.queryByText('4/4 guards filled')).toBeNull()
-  })
-})
-
-describe('PsStoreShiftsClient — "No duty window" list filter', () => {
-  it('ticking it lists exactly the coverage.problem stores and writes nowindow=1; unticking restores the list and drops the param', () => {
-    window.history.replaceState(null, '', PATH)   // no area: the whole list
-    renderPs()
-    expect(listed()).toEqual(['Alpha Windowed', 'Bravo Fillable', 'Charlie Unauthorized'])
-    const box = within(screen.getByRole('heading', { name: 'Store list' }).closest('[data-slot="card"]') as HTMLElement).getByLabelText('No duty window')
-    fireEvent.click(box)
-    expect(new URLSearchParams(window.location.search).get('nowindow')).toBe('1')
-    expect(listed()).toEqual(['Bravo Fillable', 'Charlie Unauthorized'])
-    fireEvent.click(box)
-    expect(new URLSearchParams(window.location.search).has('nowindow')).toBe(false)
-    expect(listed()).toEqual(['Alpha Windowed', 'Bravo Fillable', 'Charlie Unauthorized'])
   })
 })

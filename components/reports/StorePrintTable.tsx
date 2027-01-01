@@ -2,11 +2,8 @@ import type { StoreRollup } from '@/lib/store-shifts/manpower-rollup'
 import { storePrintText, PHONES_UNAVAILABLE_TEXT, type StorePrintOptions } from '@/lib/store-shifts/store-print-text'
 
 /**
- * The printed store list for the McDo and Planet Sports store-shift reports.
- * The on-screen list scrolls inside a fixed-height box (McDo) or pages 25 rows
- * at a time (PS) and is wider than A4, so it is hidden in print and this
- * renders instead: every row the filters match, in the on-screen sort order,
- * with the viewer's chosen columns, as plain text. Hidden on screen.
+ * The Dashboards' printed store list (McDonald's and Planet Sports): every store, by name, in the default columns, as
+ * plain text. Hidden on screen, where the store list lives on Territories.
  */
 export default function StorePrintTable({
   rows,
@@ -25,7 +22,7 @@ export default function StorePrintTable({
       <h2 className="mb-1 text-[12px] font-bold">Store list — {rows.length} store{rows.length === 1 ? '' : 's'}</h2>
       {phonesUnavailable && columns.some((c) => c.id === 'guard') && <p className="mb-1 text-[10px]">{PHONES_UNAVAILABLE_TEXT}</p>}
       {rows.length === 0 ? (
-        <p className="text-[10px]">No stores match the filters.</p>
+        <p className="text-[10px]">No stores.</p>
       ) : (
         <table className="w-full border-collapse text-[8.5px] leading-snug">
           <thead className="table-header-group">

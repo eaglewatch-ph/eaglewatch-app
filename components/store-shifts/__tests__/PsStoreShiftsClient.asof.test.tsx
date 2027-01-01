@@ -6,7 +6,6 @@ import type { BrandMatrix } from '@/lib/store-shifts/brand-matrix'
 import type { DqItem, ManpowerAgg, StoreRollup } from '@/lib/store-shifts/manpower-rollup'
 import { manhourDeviationHref } from '@/lib/store-shifts/manhour-deviation-href'
 import type { DashboardTrend } from '@/lib/store-shifts/load-dashboard-trend'
-import { AUTH_LABELS } from '@/lib/store-shifts/auth-labels'
 
 vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(''),
@@ -68,6 +67,12 @@ function renderClient(auth: AuthAsOfView, authMatrix: BrandMatrix, authAdjusted 
   )
 }
 const card = (title: string) => within(screen.getByRole('heading', { name: title }).closest('[data-slot="card"]') as HTMLElement)
+// Cells after the row heading: man-hours sched / auth / difference, relievers, unfilled.
+const areaCells = (label = 'All areas') => Array.from((card('By area').getByText(label).closest('tr') as HTMLElement).querySelectorAll('td'))
+const windowedRow = () => {
+  fireEvent.click(card('By area').getByRole('button', { name: 'NCR' }))
+  return card('By area').getByText('PS MOA').closest('tr') as HTMLElement
+}
 
 describe('PsStoreShiftsClient — IDOF authorization as of', () => {
   it('a past date: Brand × Area shows the as-of total while the KPI tile + staffing gap stay today', () => {
@@ -83,146 +88,94 @@ describe('PsStoreShiftsClient — IDOF authorization as of', () => {
     expect(screen.getByText('Staffing requirement').closest('div')!.textContent).toContain('6 posts')
   })
 
-  it('a past date: man-hours Authorized + Δ, relievers and ratio badges are the as-of numbers', () => {
+  it('a past date: man-hours Authorized + difference, relievers and ratio badges are the as-of numbers', () => {
     renderClient(pastAuth, mkMatrix(2))
-    const mh = within(card('Contracted man-hours / day').getByText('Combined').closest('tr') as HTMLElement)
-    expect(mh.getAllByRole('cell').map((c) => c.textContent)).toEqual(['Combined', '12', '24', '-12'])
-    // cross-date Δ is a comparison of two dates, not a drift: never red off-today
-    expect(mh.getAllByRole('cell')[3].className).not.toContain('text-red-600')
-    expect(within(card('Required relievers').getByText('Combined').closest('tr') as HTMLElement).getAllByRole('cell').map((c) => c.textContent)).toEqual(['Combined', '0.4'])
-    expect(card('Required relievers').getByText('5:1: 1 sites → 0.4 relievers')).toBeTruthy()
+    expect(areaCells().slice(0, 4).map((c) => c.textContent)).toEqual(['12', '24', '-12 (does not match)', '0.4'])
+    // two dates compared is not a drift: never red off-today
+    expect(areaCells()[2].className).not.toContain('text-red-600')
+    expect(screen.getByText('5:1: 1 sites → 0.4 relievers')).toBeTruthy()
   })
 
-  it('scheduled == authorized: the man-hours Δ cell reads a muted 0 (not red, not a dash) today and on a past date', () => {
+  it('scheduled == authorized: the difference reads a muted 0 (not red, not a dash) today and on a past date', () => {
     const balanced = (a: AuthAsOfView): AuthAsOfView => ({
       ...a, authManHours: [{ region: 'NCR', cell: cell(12) }, { region: 'Combined', cell: cell(12) }],
     })
     for (const a of [balanced(todayAuth), balanced(pastAuth)]) {
       const { unmount } = renderClient(a, mkMatrix(2))
-      const delta = within(card('Contracted man-hours / day').getByText('Combined').closest('tr') as HTMLElement).getAllByRole('cell')[3]
-      expect(delta.textContent).toBe('0')
-      expect(delta.className).toContain('text-gray-500')
-      expect(delta.className).not.toContain('text-red-600')
+      expect(areaCells()[2].textContent).toBe('0')
+      expect(areaCells()[2].className).toContain('text-gray-500')
       unmount()
     }
   })
 
-  it('a past date: a region only the as-of cohort has (closed store in "Other") still gets a man-hours row, scheduled 0, and the rows sum to Combined', () => {
+  it('a past date: an area only the as-of cohort has still gets a row, scheduled 0, and the rows sum to All areas', () => {
     const cohortAuth: AuthAsOfView = {
       ...pastAuth,
       authManHours: [{ region: 'NCR', cell: cell(24) }, { region: 'Other', cell: cell(12) }, { region: 'Combined', cell: cell(36) }],
     }
     renderClient(cohortAuth, mkMatrix(2))
-    const body = card('Contracted man-hours / day').getByText('Combined').closest('tbody') as HTMLElement
-    const rows = within(body).getAllByRole('row').map((r) => Array.from(r.querySelectorAll('td')).map((c) => c.textContent))
-    expect(rows).toEqual([
-      ['NCR', '12', '24', '-12'],
-      ['Other', '0', '12', '-12'],
-      ['Combined', '12', '36', '-24'],
-    ])
-    const authSum = rows.filter((r) => r[0] !== 'Combined').reduce((n, r) => n + Number(r[2]), 0)
-    expect(authSum).toBe(Number(rows.find((r) => r[0] === 'Combined')![2]))
+    expect(areaCells('Other').slice(0, 2).map((c) => c.textContent)).toEqual(['0', '12'])
+    expect(Number(areaCells('NCR')[1].textContent) + Number(areaCells('Other')[1].textContent)).toBe(Number(areaCells()[1].textContent))
   })
 
-  it('a past date: the recon Authorized column is the as-of count and the red drift colour (a today-only DQ flag) is off', () => {
+  it('a past date: the windowed store shows the as-of count, with the today-only drift colour off', () => {
     renderClient(pastAuth, mkMatrix(2))
-    const row = card('Scheduled vs IDOF-authorized').getByText('PS MOA').closest('tr') as HTMLElement
-    const authCell = within(row).getAllByRole('cell')[4]
+    const authCell = within(windowedRow()).getAllByRole('cell')[3]
     expect(authCell.textContent).toBe('2')
-    expect(authCell.className).not.toContain('text-red-600')
+    expect(authCell.className).not.toContain('text-danger-fg')
   })
 
   it('today: the same drifted store IS coloured red, with today’s count', () => {
     renderClient(todayAuth, mkMatrix(6))
-    const row = card('Scheduled vs IDOF-authorized').getByText('PS MOA').closest('tr') as HTMLElement
-    const authCell = within(row).getAllByRole('cell')[4]
-    expect(authCell.textContent).toBe('6')
-    expect(authCell.className).toContain('text-red-600')
+    const authCell = within(windowedRow()).getAllByRole('cell')[3]
+    expect(authCell.textContent).toBe('6 (hours differ from IDOF)')
+    expect(authCell.className).toContain('text-danger-fg')
   })
 
   it('captions state the date; Scheduled headers say "(today)" with the explanatory note', () => {
     renderClient(pastAuth, mkMatrix(2))
-    expect(screen.getByText('Authorized posts as of Sep 1, 2026 per brand and area. Click a cell to filter the store list below.')).toBeTruthy()
-    expect(card('Contracted man-hours / day').getByText('Scheduled (duty windows) (today)')).toBeTruthy()
-    expect(card('Contracted man-hours / day').getByText('Authorized man-hrs (IDOF ledger)')).toBeTruthy()
-    expect(card('Scheduled vs IDOF-authorized').getByText('Window hrs (today)')).toBeTruthy()
+    expect(screen.getByText('Authorized posts as of Sep 1, 2026 per brand and area. A cell opens those stores on Territories.')).toBeTruthy()
+    expect(card('By area').getByText('Scheduled a day (today)')).toBeTruthy()
+    windowedRow()
+    expect(card('By area').getByText('Window hrs (today)')).toBeTruthy()
     expect(screen.getByText(/Authorized figures are the IDOF ledger on Sep 1, 2026; scheduled figures are today.s duty windows/)).toBeTruthy()
   })
 
-  it('today: captions say "as of today", no explanatory note, plain headers', () => {
+  it('today: captions say "as of today", no explanatory note, plain headers, red difference', () => {
     renderClient(todayAuth, mkMatrix(6))
-    expect(screen.getByText('Authorized posts as of today (Oct 6, 2026) per brand and area. Click a cell to filter the store list below.')).toBeTruthy()
-    expect(card('Contracted man-hours / day').getByText('Scheduled (duty windows)')).toBeTruthy()
+    expect(screen.getByText('Authorized posts as of today (Oct 6, 2026) per brand and area. A cell opens those stores on Territories.')).toBeTruthy()
+    expect(card('By area').getByText('Scheduled a day')).toBeTruthy()
     expect(screen.queryByText(/scheduled figures are today/i)).toBeNull()
-    // today: the Δ IS a real drift, so it is red
-    const mh = within(card('Contracted man-hours / day').getByText('Combined').closest('tr') as HTMLElement)
-    expect(mh.getAllByRole('cell')[3].className).toContain('text-red-600')
+    expect(areaCells()[2].className).toContain('text-red-600')
     expect(within(card('Brand × Area').getByText('Brand').closest('tr') as HTMLElement).getByText('Sites')).toBeTruthy()
   })
 
-  it('the Export PDF link carries asof only when it is not today; the print header names the date', () => {
-    const { container, unmount } = renderClient(pastAuth, mkMatrix(2))
-    expect(screen.getByRole('link', { name: /Export PDF/ }).getAttribute('href')).toContain('asof=2026-09-01')
-    expect(container.querySelector('.print\\:block')?.textContent).toContain('IDOF authorization as of Sep 1, 2026')
-    unmount()
-    renderClient(todayAuth, mkMatrix(6))
-    expect(screen.getByRole('link', { name: /Export PDF/ }).getAttribute('href')).not.toContain('asof')
-  })
-
-  // The store list's Authorized figure is TODAY's headcount; the label must not claim the as-of date.
-  // (Store-list headers only: the windowed-sites reconciliation table carries its own plain header.)
-  const authHeaders = (c: HTMLElement) => Array.from(c.querySelectorAll('th'))
-    .filter((th) => !Array.from(th.closest('table')?.querySelectorAll('th') ?? []).some((h) => h.textContent?.startsWith('Window hrs')))
-    .map((th) => th.textContent?.trim()).filter((t) => t?.startsWith('Authorized (permanent IDOF)'))
-  it('a past date: the store-list Authorized header (screen + print table), sort option and mobile label say "(today)"', () => {
+  it('the print header names the date', () => {
     const { container } = renderClient(pastAuth, mkMatrix(2))
-    // on-screen table + print table
-    expect(authHeaders(container)).toEqual(['Authorized (permanent IDOF) (today)', 'Authorized (permanent IDOF) (today)'])
-    expect(within(screen.getByLabelText('Sort stores by')).getByRole('option', { name: 'Authorized (permanent IDOF) (today)' })).toBeTruthy()
-    expect(container.textContent).toContain('Authorized (permanent IDOF) (today): 6')
+    expect(container.querySelector('.print\\:block')?.textContent).toContain('IDOF authorization as of Sep 1, 2026')
   })
 
-  it('today: the store-list Authorized header, sort option and mobile label stay plain', () => {
-    const { container } = renderClient(todayAuth, mkMatrix(6))
-    expect(authHeaders(container)).toEqual(['Authorized (permanent IDOF)', 'Authorized (permanent IDOF)'])
-    expect(within(screen.getByLabelText('Sort stores by')).getByRole('option', { name: 'Authorized (permanent IDOF)' })).toBeTruthy()
-    expect(container.textContent).toContain('Authorized (permanent IDOF): 6')
-    expect(container.textContent).not.toContain('(today): 6')
+  // The printed list's Authorized figure is TODAY's headcount; its header must not claim the as-of date.
+  const printHeaders = (c: HTMLElement) => Array.from(c.querySelectorAll('.store-print th')).map((th) => th.textContent)
+  it('the printed store list labels its headcount "(today)" only when the as-of date is another day', () => {
+    const { container, unmount } = renderClient(pastAuth, mkMatrix(2))
+    expect(printHeaders(container)).toContain('Authorized (permanent IDOF) (today)')
+    unmount()
+    expect(printHeaders(renderClient(todayAuth, mkMatrix(6)).container)).toContain('Authorized (permanent IDOF)')
   })
 
-  // The SA drill-down sheet lists today's headcount per store — it carries the same label as the store list.
-  const openSaSheet = () => {
-    fireEvent.click(screen.getAllByRole('button', { name: /^View No SA assigned/ })[0])
-    return within(screen.getByRole('dialog'))
-  }
-
-  it('a past date: the SA drill-down store line says "Authorized (permanent IDOF) (today)"', () => {
-    renderClient(pastAuth, mkMatrix(2))
-    const sheet = openSaSheet()
-    expect(sheet.getByText(/Authorized \(permanent IDOF\) \(today\):/)).toBeTruthy()
-  })
-
-  it('today: the SA drill-down store line says "Authorized (permanent IDOF)" with no "(today)"', () => {
+  it('the KPI tile and the windowed-sites header say "permanent IDOF" and carry the headcount tooltip', () => {
     renderClient(todayAuth, mkMatrix(6))
-    const sheet = openSaSheet()
-    expect(sheet.getByText(/^Authorized \(permanent IDOF\):/)).toBeTruthy()
-    expect(sheet.queryByText(/\(today\):/)).toBeNull()
-  })
-
-  it('KPI tile, windowed-sites and store-list headers say "permanent IDOF" and carry the headcount tooltip', () => {
-    const { container } = renderClient(todayAuth, mkMatrix(6))
     expect(screen.getByText('permanent IDOF · guards / weekday')).toBeTruthy()
     const tip = "Permanent IDOF only. Manpower's 'Required Guards' also counts temporary IDOFs."
     expect(screen.getByText('Authorized posts').closest(`[title="${tip}"]`)).not.toBeNull()
-    const ths = Array.from(container.querySelectorAll('th')).filter((th) => th.textContent?.trim() === 'Authorized (permanent IDOF)')
-    expect(ths).toHaveLength(3) // store list (screen + print) + windowed-sites table
-    expect(ths.filter((th) => th.getAttribute('title') === tip)).toHaveLength(2) // screen store-list + windowed-sites headers; the print table carries none
-    expect(card('Scheduled vs IDOF-authorized').getByText('Authorized (permanent IDOF)').getAttribute('title')).toBe(tip)
+    windowedRow()
+    expect(card('By area').getByText('Authorized (permanent IDOF)').getAttribute('title')).toBe(tip)
   })
 
-  it('the temporary-IDOF note renders under the man-hours table when set, and not when there are none', () => {
+  it('the temporary-IDOF note renders under the By area table when set, and not when there are none', () => {
     const { unmount } = renderClient(pastAuth, mkMatrix(2))
-    expect(card('Contracted man-hours / day').getByText('Not included: +3 temporary augmentation (tenant-paid) · −1 temporary reduction · 2 stores')).toBeTruthy()
+    expect(card('By area').getByText('Not included: +3 temporary augmentation (tenant-paid) · −1 temporary reduction · 2 stores')).toBeTruthy()
     unmount()
     renderClient({ ...pastAuth, temporary: { augment: 0, reduce: 0, stores: 0 } }, mkMatrix(2))
     expect(screen.queryByText(/Not included:/)).toBeNull()
@@ -247,46 +200,13 @@ describe('PsStoreShiftsClient — IDOF authorization as of', () => {
     expect(screen.getAllByText(new RegExp(line.replace(/[()]/g, '\\$&'))).length).toBeGreaterThanOrEqual(2)
   })
 
-  it('the relievers hint, staffing footnote and an expanded store row use the permanent wording', () => {
+  it('the relievers hint and staffing footnote use the permanent wording', () => {
     renderClient(pastAuth, mkMatrix(2))
     expect(screen.getByText('Net Required Reliever = daily authorized regular (permanent) ÷ work-rest ratio (per store). Authorized as of Sep 1, 2026.')).toBeTruthy()
     expect(screen.getByText('Relievers = daily authorized regular (permanent) ÷ work-rest ratio (per store); deployed = filled roster slots.')).toBeTruthy()
-    fireEvent.click(screen.getAllByText('PS MOA')[0])
-    expect(screen.getAllByText(AUTH_LABELS.authorizedToday).length).toBeGreaterThan(0)
   })
 
-  it('Export CSV carries an "Authorized today" column = today day + night headcount per store', async () => {
-    const created: Blob[] = []
-    const url = URL as unknown as { createObjectURL: (b: Blob) => string; revokeObjectURL: (u: string) => void }
-    const prev = { c: url.createObjectURL, r: url.revokeObjectURL }
-    url.createObjectURL = (b: Blob) => { created.push(b); return 'blob:csv' }
-    url.revokeObjectURL = () => {}
-    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
-    try {
-      renderClient(pastAuth, mkMatrix(2), false, [], [{ ...store, authDayToday: 6, authNightToday: 2 } as StoreRollup])
-      fireEvent.click(screen.getByRole('button', { name: /Export CSV/ }))
-      expect(created).toHaveLength(1)
-      const [header, row] = (await created[0].text()).split('\r\n')
-      const cols = header.split(',')
-      const at = cols.indexOf(AUTH_LABELS.authorizedTodayCsv)
-      expect(at).toBeGreaterThan(-1)
-      expect(row.split(',')[at]).toBe('8') // today's 6 day + 2 night, not the as-of 2
-    } finally {
-      click.mockRestore()
-      url.createObjectURL = prev.c
-      url.revokeObjectURL = prev.r
-    }
-  })
 
-  it('an expanded store row links to Manhour Deviation for that store and the trend range (no shift chips on a day-only client)', () => {
-    renderClient(todayAuth, mkMatrix(6))
-    fireEvent.click(screen.getAllByText('PS MOA')[0])
-    const hrefs = screen.getAllByRole('link', { name: /Manhour Deviation/ }).map((a) => a.getAttribute('href'))
-    const expected = manhourDeviationHref('planet-sports', { periodStart: trend.range.from, periodEnd: trend.range.to, det: 'a' })
-    expect(expected).toBe('/dashboard/reports/securityassistant/planet-sports/manhour-deviation?periodStart=2026-09-07&periodEnd=2026-10-06&det=a')
-    expect(hrefs).toContain(expected)
-    expect(hrefs.some((h) => h?.includes('shift='))).toBe(false)
-  })
 
   it('an hours_drift DQ item links its store + shift into Manhour Deviation; other kinds do not', () => {
     const dq: DqItem[] = [

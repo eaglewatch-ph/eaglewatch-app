@@ -2,6 +2,7 @@
 // Shared KPI stat tile for the McDonald's Stores surfaces (dashboard card +
 // Stores shift-count tab). Pure presentational — no client hooks — so it renders
 // on both sides of the RSC boundary (server dashboard card AND client Stores tab).
+import type { ReactNode } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/card'
 import { TrendSparkline } from '@/components/dashboard/TrendSparkline'
@@ -39,6 +40,7 @@ export function StatTile({
   compact = false,
   spark,
   note,
+  footer,
 }: {
   icon: LucideIcon
   label: string
@@ -50,6 +52,8 @@ export function StatTile({
   spark?: Array<number | null>
   /** Range delta line, e.g. "+5 since Sep 5" — only for tiles mapped to a same-unit snapshot series. */
   note?: string
+  /** A link or action under the figures. */
+  footer?: ReactNode
 }) {
   const showSpark = !!spark && spark.filter((p) => p != null).length >= 3
   return (
@@ -60,7 +64,7 @@ export function StatTile({
             <p className={`font-bold tabular-nums leading-none ${compact ? 'text-lg' : 'text-2xl'} ${VALUE_TONE[tone]}`}>
               {value}
             </p>
-            <p className="mt-1.5 truncate text-xs font-medium text-gray-500">{label}</p>
+            <p className="mt-1.5 break-words text-xs font-medium text-gray-500">{label}</p>
             {sub && <p className="mt-0.5 truncate text-[11px] text-gray-400">{sub}</p>}
             {note && <p className="mt-0.5 truncate text-[11px] font-medium text-gray-500">{note}</p>}
           </div>
@@ -68,6 +72,7 @@ export function StatTile({
             <Icon className="size-4" />
           </span>
         </div>
+        {footer}
         {showSpark && (
           <div className="mt-2">
             <TrendSparkline points={spark!} width={72} height={14} color={SPARK_TONE[tone]} />

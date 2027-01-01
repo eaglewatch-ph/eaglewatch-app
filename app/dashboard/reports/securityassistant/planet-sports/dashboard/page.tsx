@@ -13,6 +13,9 @@ import { SubjectHomePicker } from '@/components/dashboard/role-home/SubjectHomeP
 import { requireSaOrAdminPage } from '@/lib/auth'
 import PsStoresAnalytics from '@/components/store-shifts/PsStoresAnalytics'
 import { AnalyticsSkeleton, SaHomeSkeleton } from '@/components/store-shifts/AnalyticsSkeleton'
+import DashboardHeading from '@/components/store-shifts/DashboardHeading'
+import { getRequestTodayPHT } from '@/lib/datetime/request-now'
+import { normalizeAsOf } from '@/lib/store-shifts/date-range'
 import { requireSectionViewPage } from '@/lib/admin-rbac/require'
 import { territoriesForwardHref } from '@/lib/sa-territories/dashboard-links'
 
@@ -30,14 +33,18 @@ export default async function PlanetSportsDashboardPage({
   if (forward) redirect(forward)
   const { as, from, to, asof } = params
   const showSaHome = access.isSa || (access.isAdmin && !!as)
+  const today = getRequestTodayPHT()
 
   return (
     <>
       <PlanetSportsTabBar />
       {/* The SA home renders a viewport-fixed phone bottom bar; this wrapper
-          (not SaHomeView's) carries the clearance so the store-list pager at
-          the very bottom stays reachable above it. */}
+          (not SaHomeView's) carries the clearance so the content at the very
+          bottom stays reachable above it. */}
       <div className={showSaHome ? 'pb-24 md:pb-6' : undefined}>
+        <div className="px-4 pt-4 md:px-6 md:pt-6">
+          <DashboardHeading client="planet-sports" today={today} asOf={normalizeAsOf(asof, today).date} />
+        </div>
         {showSaHome ? (
           <div className="px-4 pt-4 md:px-6 md:pt-6">
             <Suspense fallback={<SaHomeSkeleton />}>

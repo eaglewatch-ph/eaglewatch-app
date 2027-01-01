@@ -59,30 +59,21 @@ export default async function McdoStoresAnalytics({ from, to, asof }: { from?: s
   }
 
   return (
-    <div>
-      <div className="border-b border-gray-200 bg-white px-4 py-3 md:px-6">
-        <h1 className="text-lg font-semibold text-gray-900">McDonald&apos;s Stores — Shift Count</h1>
-        <p className="text-sm text-gray-500">
-          Manned posts by shift length and shift, split by region — with contracted man-hours, required
-          relievers, coverage, a data-quality cross-check against the IDOF ledger, and the daily trend.
-        </p>
-      </div>
-      <StoreShiftsClient
-        summary={view}
-        stores={perStore}
-        dq={dq}
-        agg={agg}
-        auth={roll.auth}
-        phonesUnavailable={roll.phonesUnavailable}
-        authAdjusted={asOf.adjusted}
-        trend={trend}
-        shiftCounts={buildStoreShiftCounts(roll.rows)}
-        canEditMasterLists={canEditMasterLists}
-        canViewEmployees={canViewEmployees}
-        canEditClients={canEditClients}
-        canViewDetachments={canViewDetachments}
-        fixContext={fixContext}
-      />
-    </div>
+    <StoreShiftsClient
+      summary={view}
+      stores={perStore}
+      dq={dq}
+      agg={agg}
+      auth={roll.auth}
+      phonesUnavailable={roll.phonesUnavailable}
+      authAdjusted={asOf.adjusted}
+      trend={trend}
+      shiftCounts={buildStoreShiftCounts(roll.rows)}
+      canEditMasterLists={canEditMasterLists}
+      canViewEmployees={canViewEmployees}
+      canEditClients={canEditClients}
+      canViewDetachments={canViewDetachments}
+      fixContext={fixContext}
+    />
   )
 }

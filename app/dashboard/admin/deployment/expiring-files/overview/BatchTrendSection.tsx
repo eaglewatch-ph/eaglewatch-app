@@ -6,6 +6,7 @@ import { TrendSparkline } from '@/components/dashboard/TrendSparkline'
 import { projectBacklog, compareBacklogPoints, type BacklogPoint } from '@/lib/doc201/backlog-trend'
 import { fileDateLabel } from '@/lib/doc201/pdf/format'
 import { phtDateOf } from '@/lib/datetime/pht'
+import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 import type { CommittedBatchLite } from './queries'
 
 /** A plotted point plus the batch it came from, so the card can find that
@@ -79,6 +80,28 @@ export function duplicateDateNote(points: BatchTrendPoint[]): string | null {
   return `${list} were each imported more than once — repeated dates share a point on the line.`
 }
 
+/** Batches whose expired total could not be counted (stored null). A batch with no key at all predates the total. */
+function uncountedBatches(batches: CommittedBatchLite[]): CommittedBatchLite[] {
+  return batches.filter((b) => b.stats?.totalExpiredActiveScope === null)
+}
+
+/** Names the imports left off the line because their total could not be counted; null when none was. A file
+ *  date that another import shares does not say which one, so that one also carries its import time. */
+export function uncountedNote(batches: CommittedBatchLite[]): string | null {
+  const dateOf = (b: CommittedBatchLite) => b.fileDate ?? phtDateOf(b.importedAt)
+  const dates = uncountedBatches(batches)
+    .sort((a, b) => dateOf(a).localeCompare(dateOf(b)) || Date.parse(a.importedAt) - Date.parse(b.importedAt))
+    .map((b) => {
+      const label = fileDateLabel(dateOf(b))
+      return batches.some((other) => other !== b && dateOf(other) === dateOf(b))
+        ? `${label} (imported ${formatPhtDateTime(b.importedAt, 'medium')})`
+        : label
+    })
+  if (dates.length === 0) return null
+  if (dates.length === 1) return `Left out: the import of ${dates[0]}. Its expired total could not be counted.`
+  return `Left out: the imports of ${dates.slice(0, -1).join(', ')} and ${dates[dates.length - 1]}. Their expired totals could not be counted.`
+}
+
 export default function BatchTrendSection({ batches }: { batches: CommittedBatchLite[] }) {
   const points = toBacklogPoints(batches)
   if (points.length < 2) return null
@@ -94,8 +117,11 @@ export default function BatchTrendSection({ batches }: { batches: CommittedBatch
   // Matched by id — matching on `date` picked whichever same-date batch the
   // query happened to return first, which is not necessarily this point's.
   const duplicateNote = duplicateDateNote(points)
+  const leftOutNote = uncountedNote(batches)
 
-  const latestBatch = batches.find((b) => b.id === latest.batchId)
+  // Not "Latest import" when a later-committed one was left out for want of a total.
+  const newerLeftOut = uncountedBatches(batches).some((b) => Date.parse(b.importedAt) > Date.parse(latest.importedAt))
+  const latestBatch = newerLeftOut ? undefined : batches.find((b) => b.id === latest.batchId)
   const renewed = latestBatch?.stats?.renewed
   const newlyExpired = latestBatch?.stats?.newlyExpired
 
@@ -110,7 +136,7 @@ export default function BatchTrendSection({ batches }: { batches: CommittedBatch
           <h2 className="text-base font-semibold">Expired backlog trend</h2>
         </span>
         <span className="text-xs tabular-nums text-muted-foreground">
-          {latest.total} expired · <span className={netTone}>{netLabel} vs previous</span>
+          {latest.total} expired{newerLeftOut ? ` on the ${fileDateLabel(latest.date)} list` : ''} · <span className={netTone}>{netLabel} vs previous</span>
         </span>
       </summary>
       <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
@@ -120,6 +146,7 @@ export default function BatchTrendSection({ batches }: { batches: CommittedBatch
             {fileDateLabel(points[0].date)} → {fileDateLabel(latest.date)}.
           </p>
           {duplicateNote && <p className="mt-1 text-xs text-muted-foreground">{duplicateNote}</p>}
+          {leftOutNote && <p className="mt-1 text-xs text-muted-foreground">{leftOutNote}</p>}
         </div>
         <div className="flex items-center gap-3">
           <TrendSparkline

@@ -305,7 +305,8 @@ export interface Doc201BatchStats {
   renewed: number
   newlyExpired: number
   wentBlank: number
-  totalExpiredActiveScope: number
+  /** null = the count after the save could not be read. Show it as not available, never as 0. */
+  totalExpiredActiveScope: number | null
   renewalConflicts: number
   /** Dates an old-system file disagreed with and the app kept because HR's tracker sheet corrected them. Absent on batches
    *  committed before this existed — readers use `?? 0`. */

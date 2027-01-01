@@ -25,4 +25,13 @@ describe('MovementSummaryPdf', () => {
     expect(buf.length).toBeGreaterThan(1000)
     expect(buf.subarray(0, 5).toString('latin1')).toBe('%PDF-')
   }, 20000)
+
+  // Failure caught: the download crashing for a pair of imports where one total could not be counted (#829).
+  it('renders when one total could not be counted', async () => {
+    const summary = computeMovementSummary({ totalExpired: 5181 }, { totalExpired: null }, [], '2026-08-01')
+    const data: MovementSummaryPdfData = { generatedOn: '2026-08-01', prevLabel: '2026-07-16', currLabel: '2026-08-01', summary }
+    const buf = await renderToBuffer(MovementSummaryPdf({ data }))
+    expect(buf.subarray(0, 5).toString('latin1')).toBe('%PDF-')
+  }, 20000)
 })
+

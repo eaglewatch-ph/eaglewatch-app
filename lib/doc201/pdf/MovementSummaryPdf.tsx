@@ -13,7 +13,7 @@
 
 import path from 'path'
 import { Document, Page, Text, View, Image, StyleSheet, Font } from '@react-pdf/renderer'
-import type { MovementSummary } from '@/lib/doc201/movement'
+import { UNCOUNTED_TOTALS_TEXT, type MovementSummary } from '@/lib/doc201/movement'
 
 const FONT_DIR = path.join(process.cwd(), 'public', 'fonts')
 Font.register({
@@ -59,6 +59,8 @@ const styles = StyleSheet.create({
   cardRow: { flexDirection: 'row', gap: 6, marginTop: 4, marginBottom: 16 },
   card: { flex: 1, borderWidth: 1, borderColor: COLORS.border, borderRadius: 3, padding: 6 },
   cardValue: { fontSize: 14, fontWeight: 'bold' },
+  // "Not available" is wider than a fifth of the page at the number size.
+  cardValueText: { fontSize: 10 },
   cardLabel: { fontSize: 7, color: COLORS.faint, marginTop: 2 },
 
   sectionHead: { fontSize: 10, fontWeight: 'bold', color: COLORS.ink, marginTop: 6, marginBottom: 6, paddingBottom: 2, borderBottomWidth: 1, borderBottomColor: COLORS.borderLt },
@@ -74,25 +76,28 @@ const styles = StyleSheet.create({
   footer: { position: 'absolute', bottom: 18, right: 42, fontSize: 7.5, color: COLORS.faint, textAlign: 'right' },
 })
 
+const NOT_AVAILABLE = 'Not available'
+
 function CardValue({ value, tone }: { value: string | number; tone?: 'red' | 'emerald' }) {
   const color = tone === 'red' ? COLORS.red : tone === 'emerald' ? COLORS.emerald : COLORS.ink
-  return <Text style={[styles.cardValue, { color }]}>{value}</Text>
+  return <Text style={[styles.cardValue, { color }, value === NOT_AVAILABLE ? styles.cardValueText : {}]}>{value}</Text>
 }
 
 export default function MovementSummaryPdf({ data }: { data: MovementSummaryPdfData }) {
   const bannerPath = path.join(process.cwd(), 'public', 'letterhead-banner.png')
   const { summary } = data
 
-  const netTone = summary.netChange > 0 ? 'red' : summary.netChange < 0 ? 'emerald' : undefined
+  const { netChange } = summary
+  const netTone = netChange === null ? undefined : netChange > 0 ? 'red' : netChange < 0 ? 'emerald' : undefined
   const netValue =
-    summary.netChange > 0 ? `+${summary.netChange}` : summary.netChange < 0 ? `−${Math.abs(summary.netChange)}` : '0'
+    netChange === null ? NOT_AVAILABLE : netChange > 0 ? `+${netChange}` : netChange < 0 ? `−${Math.abs(netChange)}` : '0'
 
   const cards: { value: string | number; label: string; tone?: 'red' | 'emerald' }[] = [
     { value: summary.renewedGuards, label: `Guards renewed (${summary.renewedClearedDocs} docs cleared)`, tone: 'emerald' },
     { value: summary.newlyExpiredDocs, label: `Newly expired docs (${summary.newlyExpiredGuards} guards)`, tone: 'red' },
     { value: netValue, label: 'Net change in expired total', tone: netTone },
     { value: summary.backlogGuards, label: `New guards w/ expired docs (${summary.backlogDocs} docs)`, tone: 'red' },
-    { value: summary.leftScope, label: 'Left active scope' },
+    { value: summary.leftScope ?? NOT_AVAILABLE, label: 'Left active scope' },
   ]
 
   const subtitle = `Comparing imports ${data.prevLabel} → ${data.currLabel} · Generated ${data.generatedOn}`
@@ -125,6 +130,7 @@ export default function MovementSummaryPdf({ data }: { data: MovementSummaryPdfD
 
         {/* Reconciliation */}
         <Text style={styles.sectionHead}>Reconciliation</Text>
+        {netChange === null && <Text style={styles.rowLabel}>{UNCOUNTED_TOTALS_TEXT}</Text>}
         {summary.reconciliation.map((row, i) => {
           const isEdge = i === 0 || i === summary.reconciliation.length - 1
           const deltaTone = row.delta != null ? (row.delta > 0 ? styles.deltaPositive : row.delta < 0 ? styles.deltaNegative : undefined) : undefined

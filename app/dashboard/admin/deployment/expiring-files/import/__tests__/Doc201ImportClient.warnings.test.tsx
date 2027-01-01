@@ -93,6 +93,20 @@ describe('Doc201ImportClient — columns the file does not carry', () => {
     expect(done).toHaveTextContent('security licences skipped (column not in file)')
     expect(done).toHaveTextContent('2 went blank')
   })
+
+  // Failure caught: the done screen showing a blank or "0" total when the count after the save could not be read (#829).
+  it('shows the expired total as not available, not 0, when it could not be counted', async () => {
+    parseDoc201Import.mockResolvedValueOnce({ ok: true, preview })
+    commitDoc201Import.mockResolvedValueOnce({ ok: true, stats: { ...stats, totalExpiredActiveScope: null }, renewalConflicts: [], datesMovedEarlier: [] })
+    render(<Doc201ImportClient unfinished={[]} />)
+    fireEvent.submit(screen.getByRole('button', { name: 'Preview import' }).closest('form')!)
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm import' }))
+    await screen.findByText(/Import committed/)
+    const tile = screen.getByText('Total expired (active scope)').parentElement!
+    expect(within(tile).getByText('Not available')).toBeInTheDocument()
+    expect(within(tile).getByText('The count could not be read')).toBeInTheDocument()
+    expect(within(tile).queryByText('0')).toBeNull()
+  })
 })
 
 describe('Doc201ImportClient — guard codes shared by different people', () => {

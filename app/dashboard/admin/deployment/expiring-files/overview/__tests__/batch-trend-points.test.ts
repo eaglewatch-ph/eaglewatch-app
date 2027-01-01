@@ -1,5 +1,7 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, it, expect } from 'vitest'
-import { toBacklogPoints, deltaPairLabel, duplicateDateNote } from '../BatchTrendSection'
+import BatchTrendSection, { toBacklogPoints, deltaPairLabel, duplicateDateNote, uncountedNote } from '../BatchTrendSection'
 
 const batch = (over: Record<string, unknown> = {}) => ({
   id: 'b1',
@@ -114,5 +116,43 @@ describe('duplicateDateNote', () => {
       at('2026-09-11', 1), at('2026-09-11', 2),
     ])!
     expect(note).toContain('Jul 23, 2026, Aug 2, 2026 and 1 more date')
+  })
+})
+
+describe('an import whose expired total could not be counted', () => {
+  const counted = [
+    batch({ id: 'b1', stats: { totalExpiredActiveScope: 800, renewed: 4, newlyExpired: 2 } }),
+    batch({ id: 'b0', fileDate: '2026-06-15', importedAt: '2026-06-15T02:00:00.000Z' }),
+  ]
+  const uncounted = batch({ id: 'b2', fileDate: '2026-07-31', importedAt: '2026-07-31T02:00:00.000Z', stats: { totalExpiredActiveScope: null, renewed: 9, newlyExpired: 1 } })
+
+  // Failure caught: the uncounted import plotted as 0 (a false drop to nothing), or dropped without a word.
+  it('is not plotted, and is named as left out', () => {
+    const batches = [uncounted, ...counted]
+    expect(toBacklogPoints(batches).map((p) => p.batchId)).toEqual(['b0', 'b1'])
+    expect(uncountedNote(batches)).toBe('Left out: the import of Jul 31, 2026. Its expired total could not be counted.')
+    // A batch committed before the total existed has no key: nothing failed to be counted there.
+    expect(uncountedNote([...counted, batch({ stats: {} }), batch({ stats: null })])).toBeNull()
+  })
+
+  // Failure caught: an older import's renewed / newly expired counts printed as the latest import's.
+  it('does not call an older import the latest one', () => {
+    const html = renderToStaticMarkup(createElement(BatchTrendSection, { batches: [uncounted, ...counted] }))
+    expect(html).toContain('Left out: the import of Jul 31, 2026.')
+    expect(html).not.toContain('Latest import:')
+    // The closed card says which list its total is from, or the older total reads as today's.
+    expect(html).toContain('800 expired on the ')
+    // An uncounted OLDER import leaves the newest one its line.
+    const older = batch({ id: 'x', fileDate: '2026-06-01', importedAt: '2026-06-01T02:00:00.000Z', stats: { totalExpiredActiveScope: null } })
+    expect(renderToStaticMarkup(createElement(BatchTrendSection, { batches: [...counted, older] }))).toContain('Latest import: 4 renewed, 2 newly expired.')
+  })
+
+  // Failure caught: "left out Jul 31" while a Jul 31 point is plotted, so nobody knows which import supplied the total.
+  it('names the left-out import by its import time when another batch has its file date', () => {
+    const earlier = batch({ id: 'b3', fileDate: '2026-07-31', importedAt: '2026-07-31T01:00:00.000Z' })
+    const later = batch({ id: 'b4', fileDate: '2026-07-31', importedAt: '2026-07-31T07:05:00.000Z', stats: { totalExpiredActiveScope: null } })
+    expect(uncountedNote([later, earlier, ...counted])).toBe(
+      'Left out: the import of Jul 31, 2026 (imported Jul 31, 2026, 3:05 PM). Its expired total could not be counted.',
+    )
   })
 })

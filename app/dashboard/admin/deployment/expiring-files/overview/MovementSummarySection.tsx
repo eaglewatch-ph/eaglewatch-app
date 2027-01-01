@@ -2,7 +2,7 @@
 // Plain server-renderable component (no hooks) — renders the 5-card movement
 // summary comparing the two most recent committed 201-list imports, or an
 // explainer card when fewer than two imports exist yet.
-import type { MovementSummary } from '@/lib/doc201/movement'
+import { UNCOUNTED_TOTALS_TEXT, type MovementSummary } from '@/lib/doc201/movement'
 import { Button } from '@/components/ui/button'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import SectionCard from './SectionCard'
@@ -23,8 +23,9 @@ export default function MovementSummarySection({ data, pdfHref }: { data: Data; 
   }
 
   const { summary, currLabel, prevLabel } = data
-  const netTone = summary.netChange > 0 ? 'text-danger-fg' : summary.netChange < 0 ? 'text-success-fg' : 'text-foreground'
-  const netValue = summary.netChange > 0 ? `+${summary.netChange}` : summary.netChange < 0 ? `−${Math.abs(summary.netChange)}` : '0'
+  const { netChange, leftScope } = summary
+  const netTone = netChange !== null && netChange > 0 ? 'text-danger-fg' : netChange !== null && netChange < 0 ? 'text-success-fg' : 'text-foreground'
+  const netValue = netChange === null ? 'Not available' : netChange > 0 ? `+${netChange}` : netChange < 0 ? `−${Math.abs(netChange)}` : '0'
 
   const cards: { label: string; value: string | number; sub: string; tone: string }[] = [
     // "docs cleared" = renewals that actually moved a doc out of the expired
@@ -34,7 +35,7 @@ export default function MovementSummarySection({ data, pdfHref }: { data: Data; 
     { label: 'Newly expired docs', value: summary.newlyExpiredDocs, sub: `${summary.newlyExpiredGuards} guards`, tone: 'text-danger-fg' },
     { label: 'Net change in expired', value: netValue, sub: '', tone: netTone },
     { label: 'New guards w/ expired docs', value: summary.backlogGuards, sub: `${summary.backlogDocs} docs`, tone: 'text-danger-fg' },
-    { label: 'Left active scope', value: summary.leftScope, sub: 'expired docs removed', tone: 'text-foreground' },
+    { label: 'Left active scope', value: leftScope ?? 'Not available', sub: leftScope === null ? '' : 'expired docs removed', tone: 'text-foreground' },
   ]
 
   return (
@@ -61,27 +62,31 @@ export default function MovementSummarySection({ data, pdfHref }: { data: Data; 
         ))}
       </div>
 
-      <details className="mt-3">
-        <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">
-          Reconciliation ({summary.prevTotal} → {summary.currentTotal})
-        </summary>
-        <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
-          {summary.reconciliation.map((row, i) => (
-            <li key={i} className="flex items-center justify-between gap-2 tabular-nums">
-              <span>{row.label}</span>
-              <span>
-                {row.delta != null && (
-                  <span className={row.delta > 0 ? 'text-danger-fg' : row.delta < 0 ? 'text-success-fg' : 'text-muted-foreground'}>
-                    {row.delta > 0 ? '+' : ''}
-                    {row.delta}{' '}
-                  </span>
-                )}
-                <span className="font-medium text-foreground">→ {row.running}</span>
-              </span>
-            </li>
-          ))}
-        </ul>
-      </details>
+      {netChange === null ? (
+        <p className="mt-3 text-xs text-muted-foreground">{UNCOUNTED_TOTALS_TEXT}</p>
+      ) : (
+        <details className="mt-3">
+          <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">
+            Reconciliation ({summary.prevTotal} → {summary.currentTotal})
+          </summary>
+          <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
+            {summary.reconciliation.map((row, i) => (
+              <li key={i} className="flex items-center justify-between gap-2 tabular-nums">
+                <span>{row.label}</span>
+                <span>
+                  {row.delta != null && (
+                    <span className={row.delta > 0 ? 'text-danger-fg' : row.delta < 0 ? 'text-success-fg' : 'text-muted-foreground'}>
+                      {row.delta > 0 ? '+' : ''}
+                      {row.delta}{' '}
+                    </span>
+                  )}
+                  <span className="font-medium text-foreground">→ {row.running}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </SectionCard>
   )
 }

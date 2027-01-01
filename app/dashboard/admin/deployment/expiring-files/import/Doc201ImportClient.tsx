@@ -519,7 +519,9 @@ function statTiles(stats: Doc201BatchStats): StatTile[] {
     { label: 'Renewed', value: stats.renewed, tone: 'good' },
     { label: 'Newly expired', value: stats.newlyExpired, tone: stats.newlyExpired > 0 ? 'bad' : 'muted' },
     { label: 'Went blank', value: stats.wentBlank, tone: 'muted' },
-    { label: 'Total expired (active scope)', value: stats.totalExpiredActiveScope, tone: 'muted' },
+    stats.totalExpiredActiveScope === null
+      ? { label: 'Total expired (active scope)', value: 'Not available', tone: 'muted', note: 'The count could not be read' }
+      : { label: 'Total expired (active scope)', value: stats.totalExpiredActiveScope, tone: 'muted' },
     { label: 'Renewal conflicts', value: stats.renewalConflicts, tone: stats.renewalConflicts > 0 ? 'warn' : 'muted' },
     // Optional keys: batches committed before these existed never counted them.
     { label: 'Tracker sheet dates kept', value: stats.trackerDatesKept ?? 0, tone: (stats.trackerDatesKept ?? 0) > 0 ? 'warn' : 'muted' },

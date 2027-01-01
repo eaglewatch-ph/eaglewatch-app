@@ -558,7 +558,7 @@ export async function setTrainingGateMode(mode: 'off' | 'soft' | 'hard'): Promis
 
 /** Retro-enforcement mode (off|soft|hard). Same admin + rate-limit + audit as setTrainingGateMode. 'hard' locks guards
  *  out at once, so it is confirmed on counts made here and written by `switchRetroToHard`. */
-export async function setRetroEnforcementMode(mode: 'off' | 'soft' | 'hard', confirmed?: LockCounts): Promise<LockWriteResult> {
+export async function setRetroEnforcementMode(mode: 'off' | 'soft' | 'hard', confirmed?: ConfirmedSwitch): Promise<LockWriteResult> {
   const g = await requireSectionEdit('training'); if (!g.ok) return g
   if (!g.access.isAdmin) return { ok: false, error: 'Admin access required.' }
   if (mode !== 'off' && mode !== 'soft' && mode !== 'hard') return { ok: false, error: 'Invalid mode.' }
@@ -585,14 +585,17 @@ export async function setRetroEnforcementMode(mode: 'off' | 'soft' | 'hard', con
 }
 
 type LockCounts = { locked: number; newlyLocked: number }
-/** A write that can lock guards out. `confirm` on a refusal: nothing was written, and sending these two counts back goes ahead. */
+// A switch to hard also confirms the grace period its box named.
+type ConfirmedSwitch = LockCounts & { savedGrace: number }
+/** A write that can lock guards out. `confirm` on a refusal: nothing was written, and sending the counts back (for a switch
+ *  to hard, the grace period too) goes ahead. */
 type LockWriteResult = { ok: true } | { ok: false; error: string; confirm?: LockCounts & { savedGrace: number } }
 
 const SETTINGS_CHANGED = 'The training settings were changed by someone else just now, so nothing was changed here. Please try again.'
 
 /** The switch to hard, written only through `training_switch_retro_hard`, which refuses when the saved mode or grace
  *  differs, or a curriculum was enforced, an exemption removed or a refresher interval changed since they were read here. */
-async function switchRetroToHard(admin: any, userId: string, confirmed: LockCounts | undefined): Promise<LockWriteResult> {
+async function switchRetroToHard(admin: any, userId: string, confirmed: ConfirmedSwitch | undefined): Promise<LockWriteResult> {
   // Read once: the count is made on this reading and the write is compared with it, so a later change is refused.
   let basis
   try {
@@ -627,10 +630,11 @@ async function switchRetroToHard(admin: any, userId: string, confirmed: LockCoun
 
 /** Why `change` must not be written yet (`refused`), or the saved values it may be written against (`expected`), which
  *  the database write checks again under a row lock. The SAVED mode and grace decide, never the card's copy: a switch
- *  to hard, or a tightening while in hard, is written only when the confirmed counts are the counts true now. A read
- *  that does not load writes nothing. `confirmed` comes from the browser, so only those exact two numbers count. */
+ *  to hard, or a tightening while in hard, is written only when the confirmed counts are the counts true now, and a switch
+ *  only when the confirmed grace period is the saved one: equal counts can come from another period. A read that does
+ *  not load writes nothing. `confirmed` comes from the browser, so only those exact numbers count. */
 async function lockRefusal(
-  admin: any, change: RetroLockChange, confirmed: LockCounts | undefined,
+  admin: any, change: RetroLockChange, confirmed: (LockCounts & { savedGrace?: number }) | undefined,
 ): Promise<{ refused: Extract<LockWriteResult, { ok: false }>; expected?: undefined }
   | { refused?: undefined; expected: { p_expected_mode: string; p_expected_grace: number } }> {
   const { getTrainingDashboardSettingsStrict } = await import('@/lib/training/settings')
@@ -658,7 +662,8 @@ async function lockRefusal(
     console.error('[training] retro lock preview did not load', { error: e })
     return { refused: { ok: false, error: 'The number of guards could not be checked, so nothing was changed. Please try again.' } }
   }
-  if (confirmed?.locked === fresh.locked && confirmed.newlyLocked === fresh.newlyLocked) return { expected }
+  if (confirmed?.locked === fresh.locked && confirmed.newlyLocked === fresh.newlyLocked
+    && (!('switchToHard' in change) || confirmed.savedGrace === saved.retroGraceDays)) return { expected }
   return { refused: { ok: false, error: 'Confirm this change first. Nothing was changed.', confirm: { ...fresh, savedGrace: saved.retroGraceDays } } }
 }
 

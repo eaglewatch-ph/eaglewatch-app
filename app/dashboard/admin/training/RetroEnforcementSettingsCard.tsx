@@ -117,8 +117,8 @@ export function RetroEnforcementSettingsCard({
     setCurrent(next); toast.success(`Re-certification enforcement set to ${next}.`)
   }
   // The server decides whether a change needs confirming, from the saved mode and grace: this card's copy can be old.
-  // `confirmed`: the counts the box showed.
-  function switchToHard(confirmed?: LockCounts) {
+  // `confirmed`: the counts the box showed, and for a switch the grace period it named.
+  function switchToHard(confirmed?: LockCounts & { savedGrace: number }) {
     save('retro-mode', () => setRetroEnforcementMode('hard', confirmed), modeSaved('hard'), false, { kind: 'mode' })
   }
   function onSelect(next: Mode) {
@@ -140,8 +140,8 @@ export function RetroEnforcementSettingsCard({
       toast.success(`Grace set to ${dayCount(days)}.`)
     }, true, { kind: 'grace', days })
   }
-  function confirmLock({ locked, newlyLocked, ...change }: PendingLock) {
-    if (change.kind === 'mode') switchToHard({ locked, newlyLocked })
+  function confirmLock({ locked, newlyLocked, savedGrace, ...change }: PendingLock) {
+    if (change.kind === 'mode') switchToHard({ locked, newlyLocked, savedGrace })
     else if (change.kind === 'curriculum') enforceCurriculum(change, { locked, newlyLocked })
     else writeGrace(change.days, { locked, newlyLocked })
   }

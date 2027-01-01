@@ -610,9 +610,22 @@ describe('switching re-certification to Hard', () => {
     expect(writes()).toEqual([])
   })
 
+  // The grace period was shortened while the box was open: the same counts turned Hard on under a period the admin never saw.
+  it.each([
+    ['another period', 14],
+    ['no period', undefined],
+    ['text for the period', '7'],
+  ])('the same counts with %s ask again, with the saved period, and write nothing', async (_name, savedGrace) => {
+    saved('soft', 7)
+    await expect(set('hard', { ...COUNTS, savedGrace })).resolves.toEqual(
+      { ok: false, error: expect.stringMatching(/nothing was changed/i), confirm: { ...COUNTS, savedGrace: 7 } })
+    expect(writes()).toEqual([])
+    expect(logAuditEvent).not.toHaveBeenCalled()
+  })
+
   it('writes through the database check, with what was counted, once the counts match, and audits', async () => {
     saved('soft', 21)
-    await expect(set('hard', COUNTS)).resolves.toEqual({ ok: true })
+    await expect(set('hard', { ...COUNTS, savedGrace: 21 })).resolves.toEqual({ ok: true })
     expect(writes()).toEqual([switchWrite('soft', 21)])
     expect(logAuditEvent).toHaveBeenCalledTimes(1)
     expect(logAuditEvent).toHaveBeenCalledWith(expect.objectContaining({ action: 'training.retro_enforcement.change', metadata: { before: 'soft', after: 'hard' } }))
@@ -637,7 +650,7 @@ describe('switching re-certification to Hard', () => {
   // The settings, a curriculum or an exemption changed between the count and the write: reported as saved, it never was.
   it('a refusal by the database says the settings changed, with no audit row', async () => {
     h.rpc.mockResolvedValueOnce({ data: false, error: null })
-    await expect(set('hard', COUNTS)).resolves.toEqual({
+    await expect(set('hard', { ...COUNTS, savedGrace: 14 })).resolves.toEqual({
       ok: false, error: 'The training settings were changed by someone else just now, so nothing was changed here. Please try again.',
     })
     expect(logAuditEvent).not.toHaveBeenCalled()

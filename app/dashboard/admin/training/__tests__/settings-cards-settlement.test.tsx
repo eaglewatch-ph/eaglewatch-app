@@ -196,7 +196,7 @@ cells('RetroEnforcementSettingsCard.applyMode (hard, via the confirm panel)', {
     fireEvent.click(screen.getByRole('button', { name: 'Hard' }))
     await confirmWith('Turn on hard enforcement')
   },
-  called: () => expect(h.setRetroEnforcementMode).toHaveBeenLastCalledWith('hard', { locked: 3, newlyLocked: 3 }),
+  called: () => expect(h.setRetroEnforcementMode).toHaveBeenLastCalledWith('hard', { locked: 3, newlyLocked: 3, savedGrace: 7 }),
   settled: retroSettled, label: 'retro-mode', message: SAVE_MSG,
 })
 cells('RetroEnforcementSettingsCard.toggleCurriculum', {
@@ -313,7 +313,7 @@ describe('mode toggles follow the refreshed mode prop', () => {
     const { rerender } = render(view('off'))
     fireEvent.click(screen.getByRole('button', { name: 'Hard' }))
     await confirmWith('Turn on hard enforcement')
-    await waitFor(() => expect(h.setRetroEnforcementMode).toHaveBeenLastCalledWith('hard', { locked: 3, newlyLocked: 3 }))
+    await waitFor(() => expect(h.setRetroEnforcementMode).toHaveBeenLastCalledWith('hard', { locked: 3, newlyLocked: 3, savedGrace: 7 }))
     await retroSettled()
     expect(h.refresh).toHaveBeenCalledTimes(1)
     expect(screen.getByRole('button', { name: 'Off' })).toHaveAttribute('aria-pressed', 'true')
@@ -582,7 +582,7 @@ describe('hard mode: switching the mode to Hard', () => {
   beforeEach(() => { h.setRetroEnforcementMode.mockReset().mockResolvedValue({ ok: true }) })
 
   // The box named the page-load number while more guards had gone past the grace period since.
-  it('asks with the server’s number and period, keeps the old mode, and the confirm sends the counts back', async () => {
+  it('asks with the server’s number and period, keeps the old mode, and the confirm sends both back', async () => {
     h.setRetroEnforcementMode.mockResolvedValueOnce(ask(9, 9, 14))
     card(); pickHard()
     const open = await dialog()
@@ -592,7 +592,7 @@ describe('hard mode: switching the mode to Hard', () => {
     expect(h.toastSuccess).not.toHaveBeenCalled()
     expect(h.refresh).not.toHaveBeenCalled()
     await confirmWith('Turn on hard enforcement')
-    await waitFor(() => expect(h.setRetroEnforcementMode).toHaveBeenLastCalledWith('hard', { locked: 9, newlyLocked: 9 }))
+    await waitFor(() => expect(h.setRetroEnforcementMode).toHaveBeenLastCalledWith('hard', { locked: 9, newlyLocked: 9, savedGrace: 14 }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect([pressed('Off'), pressed('Hard')]).toEqual(['false', 'true'])
   })
@@ -613,7 +613,7 @@ describe('hard mode: switching the mode to Hard', () => {
     expect([pressed('Off'), pressed('Hard')]).toEqual(['true', 'false'])
     expect(h.toastSuccess).not.toHaveBeenCalled()
     await confirmWith('Turn on hard enforcement')
-    await waitFor(() => expect(h.setRetroEnforcementMode).toHaveBeenLastCalledWith('hard', { locked: 8, newlyLocked: 8 }))
+    await waitFor(() => expect(h.setRetroEnforcementMode).toHaveBeenLastCalledWith('hard', { locked: 8, newlyLocked: 8, savedGrace: 7 }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
   })
 

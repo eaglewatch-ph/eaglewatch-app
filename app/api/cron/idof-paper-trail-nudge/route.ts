@@ -4,8 +4,9 @@
 // app-created idof_entries older than 7 days still missing reported_by /
 // received_by / accounting acknowledged (backfilled/enriched sheet rows are
 // excluded), and fires an admin digest ONLY when the missing-entry set changed
-// since the last run (fingerprint cursor in app_settings). Bearer auth, admin
-// client, heartbeat + run-outcome recording live in withCronHealth.
+// since the last run (fingerprint cursor in app_settings). A line stored in parts
+// (lib/idof/split-lines.ts) is one entry, under its first part's id. Bearer auth,
+// admin client, heartbeat + run-outcome recording live in withCronHealth.
 import { withCronHealth } from '@/lib/cron-health/with-cron-health'
 import { idofPaperTrailNudge } from '@/lib/cron-health/registry'
 import { notifyAdmins } from '@/lib/notifications/admin-notify'
@@ -17,6 +18,7 @@ import {
   decidePaperTrailNudge,
   buildPaperTrailNudgeMessage,
 } from '@/lib/idof/paper-trail-nudge'
+import { groupSplitLines } from '@/lib/idof/split-lines'
 import { assertAdminNoticeDelivered } from '@/lib/notifications/notice-delivered'
 
 export const runtime = 'nodejs'
@@ -56,7 +58,7 @@ export const GET = withCronHealth(idofPaperTrailNudge, async (sb) => {
   // discipline MAX_PER_RUN pattern).
   const { data, error } = await sb
     .from('idof_entries')
-    .select('id, reported_by, reported_by_employee_id, received_by, accounting_confirmed_at, import_source, created_at, detachment:detachments!detachment_id(name)')
+    .select('id, reported_by, reported_by_employee_id, received_by, accounting_confirmed_at, import_source, created_at, detachment_id, request_type, post_assignment, idof_number, start_date, end_date, import_row_ref, augmentation_report_id, detachment:detachments!detachment_id(name)')
     .is('import_source', null)
     .gte('created_at', phtDayBoundsUtc(since).gteUtc)
     .lte('created_at', phtDayBoundsUtc(cutoff).lteUtc)
@@ -64,11 +66,15 @@ export const GET = withCronHealth(idofPaperTrailNudge, async (sb) => {
     .limit(200)
   if (error) throw new Error(`idof_entries fetch failed: ${error.message}`)
 
+  // Every field name, in the order the digest lists them.
+  const fieldOrder = missingPaperTrailFields({ reported_by: null, reported_by_employee_id: null, received_by: null, accounting_confirmed_at: null })
   const rows: NudgeRow[] = []
-  for (const e of (data ?? []) as any[]) {
-    const missing = missingPaperTrailFields(e)
+  // Group before dropping complete rows: a completed first part still gives the line its id.
+  for (const parts of groupSplitLines((data ?? []) as any[])) {
+    const gaps = new Set(parts.flatMap((p) => missingPaperTrailFields(p)))
+    const missing = fieldOrder.filter((f) => gaps.has(f))
     if (missing.length === 0) continue
-    rows.push({ entryId: e.id, detachmentName: e.detachment?.name ?? 'Unknown detachment', missing })
+    rows.push({ entryId: parts[0].id, detachmentName: parts[0].detachment?.name ?? 'Unknown detachment', missing })
   }
 
   const { data: fpRow } = await sb

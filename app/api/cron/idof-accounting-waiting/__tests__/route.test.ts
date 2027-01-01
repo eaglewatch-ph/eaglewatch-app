@@ -79,6 +79,21 @@ describe('idof-accounting-waiting route', () => {
     h.entries = { data: [], error: null, count: 0 }
     expect(await run()).toEqual({ skipped: true, reason: 'none_waiting' })
   })
+  // Catches (#809): a line whose hours changed counted and listed twice, or the total losing rows past the 200-row fetch bound.
+  it('counts a line stored in two parts once, also past the row bound, and says why the tab shows more', async () => {
+    const part = (id: string, start_date: string, end_date: string | null) => ({
+      id, start_date, end_date, accounting_informed_at: '2026-10-20', detachment: { name: 'Inoza Tower' },
+      detachment_id: 'd1', created_at: '2026-10-01T00:00:00+00:00', request_type: 'increase',
+      post_assignment: 'General', idof_number: null, import_row_ref: null, augmentation_report_id: null,
+    })
+    h.entries = { data: [part('e1', '2026-10-01', '2026-10-04'), part('e2', '2026-10-05', null)], error: null, count: 250 }
+    expect(await run()).toEqual({ fired: true, count: 249 })
+    const notice = h.notifyAdmins.mock.calls[0][0]
+    expect(notice.payload).toEqual({ count: 249 })
+    expect(notice.title).toBe('249 IDOF lines waiting on Accounting')
+    expect(notice.body).toContain('Inoza Tower (20 days); +248 more.')
+    expect(notice.body).toContain('The tab shows 250 rows because a line whose hours changed is listed once per part.')
+  })
   it('fires and reports the count', async () => {
     expect(await run()).toEqual({ fired: true, count: 1 })
     expect(h.notifyAdmins).toHaveBeenCalledTimes(1)

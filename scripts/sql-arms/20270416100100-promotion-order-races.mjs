@@ -58,7 +58,7 @@ CREATE TABLE public.profiles (id uuid PRIMARY KEY, roles text[] NOT NULL DEFAULT
   admin_classifications text[] NOT NULL DEFAULT '{}');
 CREATE TABLE public.admin_section_restrictions (classification text, section_key text, restricted_action text);
 CREATE TABLE public.detachments (id uuid PRIMARY KEY, name text NOT NULL, status text NOT NULL DEFAULT 'operational');
-CREATE TABLE public.employees (id uuid PRIMARY KEY);
+CREATE TABLE public.employees (id uuid PRIMARY KEY, is_placeholder boolean NOT NULL DEFAULT false);
 `
 
 const template = `

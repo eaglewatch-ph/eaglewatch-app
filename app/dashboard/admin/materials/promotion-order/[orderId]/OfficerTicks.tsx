@@ -1,0 +1,109 @@
+'use client'
+
+// The officer lines of one order: a tick and the date the paper came back from each, saved together.
+import { useState } from 'react'
+import { PhtDate } from '@/components/datetime/PhtDate'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { StatusChip } from '@/components/ui/status-chip'
+import { savePromotionSignatures } from '@/app/dashboard/admin/materials/promotion-order/actions'
+import type { SignatureLine } from '@/lib/promotion-order/types'
+import { TAP_MD } from '@/lib/ui/tap-target'
+import { useRecordWrite } from '@/lib/ui/use-record-write'
+import { cn } from '@/lib/utils'
+
+interface Props {
+  orderId: string
+  version: number
+  /** Today in Manila, from the server: the latest date that can be given. */
+  today: string
+  slots: SignatureLine[]
+  canEdit: boolean
+}
+
+export function OfficerTicks({ orderId, version, today, slots, canEdit }: Props) {
+  const { write, pending, error } = useRecordWrite()
+  /** Only the lines touched since the last save. */
+  const [edits, setEdits] = useState<Record<number, { ticked: boolean; date: string }>>({})
+  /** What the last save answered, shown until the page has it too. */
+  const [saved, setSaved] = useState<{ version: number; dates: Record<number, string | null> } | null>(null)
+  const answered = saved && saved.version > version ? saved : null
+
+  const rows = slots.map((slot) => {
+    const kept = answered ? answered.dates[slot.slotNo] : slot.signedOn
+    const { ticked, date } = edits[slot.slotNo] ?? { ticked: kept !== null, date: kept ?? '' }
+    const value = ticked ? date : null
+    return { slot, kept, ticked, date, value, changed: value !== kept, bad: ticked && (!date || date > today) }
+  })
+  const changed = rows.filter((r) => r.changed)
+  const bad = changed.some((r) => r.bad)
+
+  function save() {
+    write(
+      () => savePromotionSignatures({
+        orderId, version: answered?.version ?? version, slots: changed.map((r) => ({ slotNo: r.slot.slotNo, signedOn: r.value })),
+      }),
+      (result) => {
+        setSaved({ version: result.data.version, dates: Object.fromEntries(rows.map((r) => [r.slot.slotNo, r.value])) })
+        setEdits({})
+      },
+    )
+  }
+
+  return (
+    <div className="space-y-3">
+      <ul className="space-y-2">
+        {rows.map(({ slot, kept, ticked, date }) => {
+          const who = slot.name.trim() || 'No name'
+          const set = (next: { ticked: boolean; date: string }) => setEdits((e) => ({ ...e, [slot.slotNo]: next }))
+          return (
+            <li key={slot.slotNo} className="flex flex-col gap-2 rounded-md border p-3 md:flex-row md:items-center md:justify-between">
+              <div className="min-w-0 break-words text-sm">
+                <p className="font-semibold">{slot.roleLabel}</p>
+                <p className="text-muted-foreground">{slot.title ? `${who}, ${slot.title}` : who}</p>
+              </div>
+              {canEdit ? (
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className={cn('flex items-center gap-2 text-sm', TAP_MD)}>
+                    <input
+                      type="checkbox"
+                      className="size-5 accent-primary"
+                      aria-label={`Signed, ${slot.roleLabel}, ${slot.title || who}`}
+                      checked={ticked}
+                      disabled={pending}
+                      onChange={(e) => set({ ticked: e.target.checked, date: date || kept || today })}
+                    />
+                    Signed
+                  </label>
+                  {ticked && (
+                    <Input
+                      type="date"
+                      className={cn('w-44', TAP_MD)}
+                      aria-label={`Date signed, ${slot.roleLabel}, ${slot.title || who}`}
+                      max={today}
+                      value={date}
+                      disabled={pending}
+                      onChange={(e) => set({ ticked: true, date: e.target.value })}
+                    />
+                  )}
+                </div>
+              ) : kept ? (
+                <p className="text-sm">Signed <PhtDate ymd={kept} /></p>
+              ) : (
+                <p><StatusChip tone="warning">Still to sign</StatusChip></p>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+      {error && <Alert variant="destructive" role="alert"><AlertDescription>{error}</AlertDescription></Alert>}
+      {bad && <p className="text-sm text-danger-fg" role="alert">Give each ticked officer a date, today or earlier.</p>}
+      {canEdit && (
+        <Button type="button" variant="outline" className={cn('w-full md:w-auto', TAP_MD)} disabled={pending || bad || changed.length === 0} onClick={save}>
+          {pending ? 'Saving…' : 'Save signatures'}
+        </Button>
+      )}
+    </div>
+  )
+}

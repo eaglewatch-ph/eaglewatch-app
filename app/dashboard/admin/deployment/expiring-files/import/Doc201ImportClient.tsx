@@ -497,7 +497,7 @@ function licenceTotal(stats: Doc201BatchStats): number {
   return (stats.licensesCreated ?? 0) + (stats.licensesUpdated ?? 0)
 }
 
-function statTiles(stats: Doc201BatchStats): StatTile[] {
+function statTiles(stats: Doc201BatchStats, view: 'preview' | 'done'): StatTile[] {
   const lescSkipped = lescAbsent(stats)
   return [
     { label: 'Rows read', value: stats.rowsRead },
@@ -519,9 +519,14 @@ function statTiles(stats: Doc201BatchStats): StatTile[] {
     { label: 'Renewed', value: stats.renewed, tone: 'good' },
     { label: 'Newly expired', value: stats.newlyExpired, tone: stats.newlyExpired > 0 ? 'bad' : 'muted' },
     { label: 'Went blank', value: stats.wentBlank, tone: 'muted' },
-    stats.totalExpiredActiveScope === null
-      ? { label: 'Total expired (active scope)', value: 'Not available', tone: 'muted', note: 'The count could not be read' }
-      : { label: 'Total expired (active scope)', value: stats.totalExpiredActiveScope, tone: 'muted' },
+    // Counted only at commit; the preview's saved 0 is a placeholder.
+    ...(view === 'preview'
+      ? []
+      : [
+          stats.totalExpiredActiveScope === null
+            ? { label: 'Total expired (active scope)', value: 'Not available', tone: 'muted' as const, note: 'The count could not be read' }
+            : { label: 'Total expired (active scope)', value: stats.totalExpiredActiveScope, tone: 'muted' as const },
+        ]),
     { label: 'Renewal conflicts', value: stats.renewalConflicts, tone: stats.renewalConflicts > 0 ? 'warn' : 'muted' },
     // Optional keys: batches committed before these existed never counted them.
     { label: 'Tracker sheet dates kept', value: stats.trackerDatesKept ?? 0, tone: (stats.trackerDatesKept ?? 0) > 0 ? 'warn' : 'muted' },
@@ -536,11 +541,11 @@ const TONE_CLASS: Record<NonNullable<StatTile['tone']>, string> = {
   bad: 'text-red-700',
 }
 
-function StatGrid({ stats }: { stats: Doc201BatchStats }) {
+function StatGrid({ stats, view }: { stats: Doc201BatchStats; view: 'preview' | 'done' }) {
   return (
     <div className="space-y-2">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
-        {statTiles(stats).map((t) => (
+        {statTiles(stats, view).map((t) => (
           <div key={t.label} className="rounded-lg border border-gray-200 bg-white p-3">
             <div className={`${typeof t.value === 'string' ? 'text-lg' : 'text-2xl'} font-semibold ${TONE_CLASS[t.tone ?? 'muted']}`}>{t.value}</div>
             <div className="text-xs text-gray-500">{t.label}</div>
@@ -1335,7 +1340,7 @@ function PreviewView({
         onSetAsOfDate={onSetAsOfDate}
         redating={redating}
       />
-      <StatGrid stats={stats} />
+      <StatGrid stats={stats} view="preview" />
       <PerTypeTable stats={stats} />
       <TrackerDatesKeptTable rows={preview.trackerDatesKept} total={stats.trackerDatesKept ?? 0} ticked={ticked} onToggle={onToggleHeld} disabled={busy} />
       <RenewalConflictsTable rows={preview.renewalConflicts} />
@@ -1395,7 +1400,7 @@ function DoneView({ stats, renewalConflicts, datesMovedEarlier, datesMovedEarlie
         </p>
       )}
 
-      <StatGrid stats={stats} />
+      <StatGrid stats={stats} view="done" />
       <PerTypeTable stats={stats} />
       <TrackerDatesKeptTable rows={trackerDatesKept} total={stats.trackerDatesKept ?? 0} />
       <RenewalConflictsTable rows={renewalConflicts} />

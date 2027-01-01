@@ -1,4 +1,4 @@
--- supabase/migrations/20270418100000_dayoff_refusal_logged.sql
+-- supabase/migrations/20270418100100_dayoff_refusal_logged.sql
 -- #796: a Day-Off refused on a record staff added by hand left no trace. The Day-Off was saved and the record rightly kept its hours, but dtr_source_conflicts got no line, so the office
 -- never learnt the guard had reported a day off. Cause: the Day-Off branch logged a refusal only for a record whose source is not 'soundoff' (or a DAR-owned cell), and a record added by
 -- hand takes source 'soundoff' from the column default.

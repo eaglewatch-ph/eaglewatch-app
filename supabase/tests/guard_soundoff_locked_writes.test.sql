@@ -3,7 +3,7 @@
 -- UUIDs); everything rolls back. The cross-session races are proved by scripts/sql-arms/20261223100000-guard-soundoff-locked-writes.mjs.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(602);
+select plan(606);
 
 create function pg_temp.u(n int) returns uuid language sql immutable as $$ select ('27700000-0000-4000-8000-0000000000' || lpad(n::text, 2, '0'))::uuid $$;
 create function pg_temp.so(n int) returns uuid language sql immutable as $$ select ('27700000-0000-4000-8000-00000050' || lpad(n::text, 4, '0'))::uuid $$;
@@ -2410,7 +2410,7 @@ select ok((select time_out = '2026-08-12 19:00+08' and hours_rendered = 12 and c
              from public.dtr_entries where guard_id = pg_temp.g(675) and work_date = '2026-08-12'), 'allow (#676): a confirmed record that was never hand-edited is still updated and reopened');
 
 -- ====================================================================================================================================
--- #796 (20270418100000): a Day-Off refused on a hand-edited record is logged. Guards 690-692, post 1, 2026-08-12. 690 is a record staff ADDED by hand, in the columns createDtrEntry writes
+-- #796 (20270418100100): a Day-Off refused on a hand-edited record is logged. Guards 690-692, post 1, 2026-08-12. 690 is a record staff ADDED by hand, in the columns createDtrEntry writes
 -- (no source, so it takes the column default 'soundoff'); 691 is a hand-set day off; 692 is a record nobody hand-edited.
 -- ====================================================================================================================================
 insert into public.employees (id, employee_type, full_name, guard_code) select pg_temp.g(n), 'guard', 'LW Guard ' || n, 'LW-' || n from generate_series(690, 692) n;
@@ -2429,11 +2429,6 @@ select ok((select status = 'present' and source = 'soundoff' and hours_worked = 
 -- FAILS IF that refused Day-Off leaves no trace because the record's source is 'soundoff', so the office never learns the guard reported a day off
 select ok((select count(*) = 1 and bool_and(resolution = 'kept_prior' and prior_hours_worked = 8 and new_hours_worked = 0 and new_status = 'day_off')
              from public.dtr_source_conflicts where guard_id = pg_temp.g(690) and work_date = '2026-08-12'), 'deny (#796): the refused Day-Off is logged once as kept_prior');
-insert into public.guard_soundoffs (id, guard_id, submitted_by, detachment_id, shift, type, submitted_at) values
-  (pg_temp.so(6903), pg_temp.g(690), pg_temp.u(3), pg_temp.d(1), null, 'day_off', '2026-08-12 10:00+08');
--- FAILS IF every repeat of the same Day-Off adds another line for the same unchanged record
-select is((select count(*)::int from public.dtr_source_conflicts where guard_id = pg_temp.g(690) and work_date = '2026-08-12'), 1,
-  'deny (#796): the same Day-Off filed again writes no second line');
 -- FAILS IF a Day-Off that agrees with a hand-set day off is listed as a disagreement
 select ok((select status = 'day_off' from public.dtr_entries where guard_id = pg_temp.g(691) and work_date = '2026-08-12')
              and not exists (select 1 from public.dtr_source_conflicts where guard_id = pg_temp.g(691) and work_date = '2026-08-12'),

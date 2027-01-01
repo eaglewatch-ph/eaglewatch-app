@@ -57,6 +57,14 @@ export async function loadStoreNames(ids: string[]): Promise<Record<string, stri
   return Object.fromEntries((data ?? []).map((d) => [d.id, d.name]))
 }
 
+/** Whether the store is typed by hand to compare: it has no Copy. The caller has already read the store as the actor. */
+export async function loadCompare(detachmentId: string): Promise<boolean> {
+  const { data, error } = await createAdminClient()
+    .from('timesheet_compare_stores').select('detachment_id').eq('detachment_id', detachmentId).maybeSingle()
+  if (error) throw new Error('compare stores did not load', { cause: error })
+  return !!data
+}
+
 /** The name on a user account, for who saved a day. */
 export async function loadUserName(userId: string): Promise<string | null> {
   const { data, error } = await createAdminClient().from('profiles').select('full_name').eq('id', userId).maybeSingle()

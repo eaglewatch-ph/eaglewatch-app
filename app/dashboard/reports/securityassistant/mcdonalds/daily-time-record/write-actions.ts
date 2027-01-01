@@ -14,9 +14,10 @@ import {
   buildCheck, buildDays, CANNOT_CHANGE, changedSince, DID_NOT_GO, isKnownBy, isNote, isReason, isShift, NOTE_MAX, replyText, sameShift,
   shiftShown, STORE_CHANGED, viewDay, type DayIntent, type DayShown, type DayWrite, type ShiftShown, type ShiftTotal,
 } from '@/lib/timesheet/build-write'
+import { copyLine, copyPrint, copyStore, linesOf } from '@/lib/timesheet/copy'
 import { isHalfStart } from '@/lib/timesheet/filters'
 import { halfDates } from '@/lib/timesheet/half-month'
-import { loadTimesheetReads } from '@/lib/timesheet/load'
+import { loadCompare, loadTimesheetReads } from '@/lib/timesheet/load'
 import { printOf, storeState, type StoreState } from '@/lib/timesheet/store-state'
 import type { ReasonCode, RequestKind, Shift, StoreRead } from '@/lib/timesheet/types'
 import { toView, type StoreView } from '@/lib/timesheet/view'
@@ -44,6 +45,8 @@ export type AskInput = {
   shownDay?: DayShown
   shownShift?: ShiftShown
 }
+/** What the copy box shows: the dates, the guards in the order they paste, and a print per line and for the store. */
+export type CopyBoxData = { dates: string[]; lines: { guardId: string; name: string; print: string }[]; print: string }
 export type AnswerInput = {
   /** The store on screen: the one that asked, or the other one of a two-store question. */
   detachmentId: string
@@ -65,6 +68,9 @@ const SHIFT_CHANGED = 'This shift changed while you were looking. Look at it aga
 const LOOKS_DIFFERENT = 'This store changed while you were looking. Look at it again.'
 const NOT_CHECKED_CHANGED = 'This store changed while you were looking. It was not checked.'
 const WRITE_IN_NOTE = 'Write it down in the note.'
+const NOTHING_COPIED = 'This store changed since you opened this box. Nothing was copied. Close it and look again.'
+const NOT_MARKED = 'This store changed since you opened this box. It was not marked as copied.'
+const DID_NOT_LOAD = 'The store did not load. Try again.'
 const MAX_DAYS = 200
 const MAX_STORES = 200
 const CHOICES = ['ordered', 'hours', 'off', 'keep', 'use_new']
@@ -532,5 +538,102 @@ export const openAgain = withRateLimit(
     if ('error' in out) return out
     await audit(AUDIT_ACTIONS.timesheet.open_again, detachmentId, { half_start: halfStart })
     return { ok: true, data: { store: await viewAfter(gate.actor, detachmentId, halfStart) } }
+  },
+)
+
+// ---------------------------------------------------------------------------------------------------------------------------------------
+// Copy for the sheet
+
+type Copyable = { read: StoreRead; state: StoreState }
+
+/** A fresh read of a store that can be copied now: the viewer writes it, it reads Checked and nobody types it by hand to compare. */
+async function readCopyable(actor: string, detachmentId: string, halfStart: string): Promise<Copyable | { why: string } | null> {
+  const at = await readOne(actor, detachmentId, halfStart)
+  if (!at || !at.read.can_write) return null
+  if (at.state.status !== 'checked') return { why: 'not_checked' }
+  return (await loadCompare(detachmentId)) ? { why: 'compare_store' } : at
+}
+
+export const openCopy = withRateLimit(
+  null,
+  async (_user, detachmentId: string, halfStart: string): Promise<Result<CopyBoxData>> => {
+    const gate = await gatedWriter()
+    if ('error' in gate) return gate
+    if (!isStoreHalf(detachmentId, halfStart)) return { error: RELOAD }
+    try {
+      const at = await readCopyable(gate.actor, detachmentId, halfStart)
+      if (!at) return { error: CANNOT_CHANGE }
+      if ('why' in at) return { error: replyText({ status: 'refused', why: at.why }) }
+      const lines = linesOf(at.state)
+      return {
+        ok: true,
+        data: {
+          dates: at.state.dates,
+          lines: lines.map((l) => ({ guardId: l.guardId, name: at.read.names[l.guardId] ?? '', print: copyPrint([l], copyLine(l)) })),
+          print: copyPrint(lines, copyStore(at.state)),
+        },
+      }
+    } catch (error) {
+      console.error('[timesheet] store did not load to copy', { detachmentId, error })
+      return { error: DID_NOT_LOAD }
+    }
+  },
+)
+
+/** The only place the text leaves the server (recheck R2). `guardId` null is the whole store; `print` is the box's own. */
+export const takeCopy = withRateLimit(
+  null,
+  async (_user, detachmentId: string, halfStart: string, guardId: string | null, print: string): Promise<Result<{ text: string }>> => {
+    const gate = await gatedWriter()
+    if ('error' in gate) return gate
+    if (!isStoreHalf(detachmentId, halfStart) || (guardId !== null && !isUuid(guardId)) || typeof print !== 'string') {
+      return { error: RELOAD }
+    }
+    try {
+      const at = await readCopyable(gate.actor, detachmentId, halfStart)
+      if (!at) return { error: CANNOT_CHANGE }
+      if ('why' in at) return { error: NOTHING_COPIED }
+      const lines = linesOf(at.state).filter((l) => guardId === null || l.guardId === guardId)
+      const text = guardId === null ? copyStore(at.state) : lines.map(copyLine).join('\n')
+      return copyPrint(lines, text) === print ? { ok: true, data: { text } } : { error: NOTHING_COPIED }
+    } catch (error) {
+      console.error('[timesheet] store did not load to copy', { detachmentId, error })
+      return { error: DID_NOT_LOAD }
+    }
+  },
+)
+
+/** `print` is always the store print openCopy answered, never a fresh one (Fable 2). */
+export const markCopied = withRateLimit(
+  null,
+  async (_user, detachmentId: string, halfStart: string, print: string): Promise<Painted> => {
+    const gate = await gatedWriter()
+    if ('error' in gate) return gate
+    if (!isStoreHalf(detachmentId, halfStart) || typeof print !== 'string' || !print) return { error: RELOAD }
+    const out = await press(async () => {
+      const at = await readCopyable(gate.actor, detachmentId, halfStart)
+      if (!at) return { error: CANNOT_CHANGE }
+      if ('why' in at || copyPrint(linesOf(at.state), copyStore(at.state)) !== print) return { error: NOT_MARKED }
+      return call('timesheet_mark_copied', {
+        p_actor: gate.actor, p_detachment: detachmentId, p_half_start: halfStart, p_stamp: at.read.stamp, p_print: print,
+      })
+    })
+    if ('error' in out) return out
+    await audit(AUDIT_ACTIONS.timesheet.copy, detachmentId, { half_start: halfStart })
+    return { ok: true, data: { store: await viewAfter(gate.actor, detachmentId, halfStart) } }
+  },
+)
+
+/** A store typed by hand to compare has no Copy. The database lets only the head SA and head office say which. */
+export const setCompareStore = withRateLimit(
+  null,
+  async (_user, detachmentId: string, on: boolean): Promise<Result<{ compare: boolean }>> => {
+    const gate = await gatedWriter()
+    if ('error' in gate) return gate
+    if (!isUuid(detachmentId) || typeof on !== 'boolean') return { error: RELOAD }
+    const out = await press(() => call('timesheet_set_compare_store', { p_actor: gate.actor, p_detachment: detachmentId, p_on: on }))
+    if ('error' in out) return out
+    await audit(AUDIT_ACTIONS.timesheet.compare, detachmentId, { on })
+    return { ok: true, data: { compare: on } }
   },
 )

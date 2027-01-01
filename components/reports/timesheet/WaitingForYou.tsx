@@ -14,7 +14,7 @@ import type { Shift } from '@/lib/timesheet/types'
 import type { FullView, ViewDay, ViewRequest } from '@/lib/timesheet/view'
 import { TAP_ALWAYS } from '@/lib/ui/tap-target'
 import { dayLook } from './DayCell'
-import { PressError, Select, usePress, type Paint } from './press'
+import { asReason, PressError, ReasonSelect, Select, usePress, type Paint } from './press'
 import { requestWords, SHIFT_WORDS } from './ToSettle'
 
 type Code = Parameters<typeof answer>[1]['answer']
@@ -32,6 +32,8 @@ function Request({ view, q, onStore }: { view: FullView; q: ViewRequest; onStore
   const [other, setOther] = useState<{ view: FullView | null } | null>(null)
   const [typed, setHours] = useState('')
   const [pickedShift, setShift] = useState('')
+  const [reason, setReason] = useState('')
+  const [note, setNote] = useState('')
 
   useEffect(() => {
     if (!otherId) return
@@ -67,7 +69,12 @@ function Request({ view, q, onStore }: { view: FullView; q: ViewRequest; onStore
   const homeDay = asked ? here : there
   const shift = (pickedShift || (homeDay && 'shift' in homeDay ? homeDay.shift : null) || (guard ? view.usualShift[guard] : '') || '') as Shift | ''
   const hours = Number(typed)
-  const hoursOk = hours >= MIN_HOURS && hours <= MAX_HOURS && Number.isInteger(hours / HOUR_STEP) && !!shift
+  const lengths = (asked ? view : other?.view)?.shifts.find((s) => s.date === q.date && s.shift === shift)?.lengths
+  /** As on the day itself: hours that are not an ordered length need a reason, and so does a shift they put above its order. */
+  const needsReason = (!!typed && !lengths?.includes(hours)) || !!press.error?.startsWith('Pick a reason')
+  const noteNeeded = reason === 'other'
+  const hoursOk = hours >= MIN_HOURS && hours <= MAX_HOURS && Number.isInteger(hours / HOUR_STEP) && !!shift &&
+    (!needsReason || !!reason) && (!noteNeeded || !!note.trim())
   /** Both stores must be on screen before an answer that decides hours. */
   const loading = q.kind === 'two_stores' && !!otherId && !other
 
@@ -76,7 +83,10 @@ function Request({ view, q, onStore }: { view: FullView; q: ViewRequest; onStore
     if (here) shown[view.id] = shownOf(here)
     if (there && otherId) shown[otherId] = shownOf(there)
     const day = withDay && guard && q.date && shift
-      ? { guardId: guard, date: q.date, choice: 'hours' as const, hours, shift, shown: homeDay ? shownOf(homeDay) : { version: null, value: '' } }
+      ? {
+          guardId: guard, date: q.date, choice: 'hours' as const, hours, shift, reason: asReason(reason), note: note || undefined,
+          shown: homeDay ? shownOf(homeDay) : { version: null, value: '' },
+        }
       : undefined
     void press.run(`answer-${code}`, () => answer(q.id, {
       detachmentId: view.id, halfStart: view.halfStart, answer: code, shown, shownShift: numbers, print: view.print, day,
@@ -96,6 +106,15 @@ function Request({ view, q, onStore }: { view: FullView; q: ViewRequest; onStore
         <span className="block font-medium">Hours worked</span>
         <Input className={TAP_ALWAYS} type="number" step={HOUR_STEP} min={MIN_HOURS} max={MAX_HOURS} value={typed} onChange={(e) => setHours(e.target.value)} />
       </label>
+      {(needsReason || reason) && (
+        <>
+          <ReasonSelect value={reason} onChange={setReason} />
+          <label className="block space-y-1">
+            <span className="block font-medium">Note{noteNeeded ? '' : ' (optional)'}</span>
+            <Input className={TAP_ALWAYS} maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />
+          </label>
+        </>
+      )}
     </>
   )
 

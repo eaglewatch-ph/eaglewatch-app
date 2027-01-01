@@ -1,6 +1,7 @@
 // Waiting for you: only somebody the server says may answer gets answer buttons.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { answer } from '@/app/dashboard/reports/securityassistant/mcdonalds/daily-time-record/write-actions'
 import type { FullView, ViewRequest } from '@/lib/timesheet/view'
 import ToSettle from '../ToSettle'
 import WaitingForYou from '../WaitingForYou'
@@ -33,6 +34,29 @@ describe('an item the viewer may not answer', () => {
     rerender(<WaitingForYou view={view({ ...request, mayAnswer: true })} onStore={vi.fn()} />)
     expect(screen.getByRole('button', { name: /^Approve/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Not sure yet, hold' })).toBeInTheDocument()
+  })
+})
+
+describe('a day sent up', () => {
+  // Catches: the head SA's hours are not an ordered length, the server asks for a reason, and the box has none to pick.
+  it('asks for the reason of hours that are not ordered, and sends it', async () => {
+    const q = { ...request, id: 'q2', kind: 'sent_up' as const, guardId: 'g1', shift: null, by: 'head_sa' as const, mayAnswer: true }
+    const data = {
+      ...view(q), names: { g1: 'Alpha Guard' }, usualShift: { g1: 'DS' }, shifts: [{ date: '2026-12-01', shift: 'DS', lengths: [12], taken: 1, claimed: 0, waiting: 10 }],
+      lines: [{ guardId: 'g1', days: [{ mark: 'waiting', kind: 'sent_up', held: 10, version: null, value: 'v10' }] }],
+    } as unknown as FullView
+    render(<WaitingForYou view={data} onStore={vi.fn()} />)
+    const save = screen.getByRole('button', { name: 'Save these hours and close' })
+    fireEvent.change(screen.getByLabelText('Hours worked'), { target: { value: '12' } })
+    expect(save).toBeEnabled()
+    expect(screen.queryByLabelText('Reason')).not.toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('Hours worked'), { target: { value: '10' } })
+    expect(save).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'left_early' } })
+    fireEvent.click(save)
+    await waitFor(() => expect(vi.mocked(answer)).toHaveBeenCalled())
+    expect(vi.mocked(answer).mock.calls[0][1]).toMatchObject({ answer: 'done', day: { hours: 10, shift: 'DS', reason: 'left_early' } })
   })
 })
 

@@ -37,7 +37,7 @@ create function pg_temp.switch(
   p_mode text default 'soft', p_grace int default 21,
   p_curricula uuid[] default array['41400000-0000-4000-8000-000000000001']::uuid[],
   p_exemptions uuid[] default array['41400000-0000-4000-8000-0000000000e1']::uuid[],
-  p_modules jsonb default '[{"id": "41400000-0000-4000-8000-0000000000a1", "value": 90, "unit": "days"}]'
+  p_modules jsonb default '[{"id": "41400000-0000-4000-8000-0000000000a1", "curriculum_id": "41400000-0000-4000-8000-000000000001", "value": 90, "unit": "days"}]'
 ) returns boolean language sql as $$
   select public.training_switch_retro_hard(p_mode, p_grace, p_curricula, p_exemptions, p_modules) $$;
 
@@ -75,6 +75,16 @@ update public.training_modules set refresher_interval_value = 90 where id = '414
 update public.training_modules set status = 'published' where id = '41400000-0000-4000-8000-0000000000a2';
 select is(pg_temp.switch(), false, 'a required module with an interval published after the count refuses the switch');
 update public.training_modules set status = 'draft' where id = '41400000-0000-4000-8000-0000000000a2';
+
+-- a counted module moved into an enforced curriculum after the count was left out of the number: its guards were not counted
+update public.training_modules set status = 'published', curriculum_id = '41400000-0000-4000-8000-000000000001'
+ where id = '41400000-0000-4000-8000-0000000000a3';
+select is(
+  pg_temp.switch(p_modules => '[{"id": "41400000-0000-4000-8000-0000000000a1", "curriculum_id": "41400000-0000-4000-8000-000000000001", "value": 90, "unit": "days"},
+    {"id": "41400000-0000-4000-8000-0000000000a3", "curriculum_id": "41400000-0000-4000-8000-000000000002", "value": 90, "unit": "days"}]'),
+  false, 'a module moved into an enforced curriculum after the count refuses the switch');
+update public.training_modules set status = 'draft', curriculum_id = '41400000-0000-4000-8000-000000000002'
+ where id = '41400000-0000-4000-8000-0000000000a3';
 
 -- NULL taken as "nothing to compare" would let every later change through
 select throws_ok($$ select public.training_switch_retro_hard('soft', 21, null, '{}', '[]') $$, '22023', null, 'a NULL curricula list is refused');

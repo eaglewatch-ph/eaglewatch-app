@@ -594,7 +594,8 @@ type LockWriteResult = { ok: true } | { ok: false; error: string; confirm?: Lock
 const SETTINGS_CHANGED = 'The training settings were changed by someone else just now, so nothing was changed here. Please try again.'
 
 /** The switch to hard, written only through `training_switch_retro_hard`, which refuses when the saved mode or grace
- *  differs, or a curriculum was enforced, an exemption removed or a refresher interval changed since they were read here. */
+ *  differs, or a curriculum was enforced, an exemption removed or a module's refresher interval or curriculum changed since
+ *  they were read here. */
 async function switchRetroToHard(admin: any, userId: string, confirmed: ConfirmedSwitch | undefined): Promise<LockWriteResult> {
   // Read once: the count is made on this reading and the write is compared with it, so a later change is refused.
   let basis
@@ -615,7 +616,7 @@ async function switchRetroToHard(admin: any, userId: string, confirmed: Confirme
     ...check.expected,
     p_counted_curricula: basis.curriculumIds,
     p_counted_exemptions: basis.exemptions.map((x) => x.id),
-    p_counted_modules: basis.modules.map((m) => ({ id: m.id, value: m.refresher_interval_value, unit: m.refresher_interval_unit })),
+    p_counted_modules: basis.modules.map((m) => ({ id: m.id, curriculum_id: m.curriculum_id, value: m.refresher_interval_value, unit: m.refresher_interval_unit })),
   })
   if (error) {
     console.error('[training] save retro mode failed', { code: error.code })

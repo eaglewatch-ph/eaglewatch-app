@@ -16,9 +16,9 @@
 --   * Returns false, writing nothing, when: a row could not be locked; the saved mode or grace period is not the
 --     expected one; an enforced, active curriculum is not in p_counted_curricula; an exemption of p_counted_exemptions
 --     is gone; or a module of an enforced, active curriculum that the gate looks at (required, published, with a
---     refresher interval) is not in p_counted_modules ([{"id", "value", "unit"}]) with the same interval. Changes that
---     only loosen (a curriculum no longer enforced, an exemption added, a module that lost its interval, was unpublished
---     or is no longer required) do not refuse.
+--     refresher interval) is not in p_counted_modules ([{"id", "curriculum_id", "value", "unit"}]) with the same
+--     curriculum and interval. Changes that only loosen (a curriculum no longer enforced, an exemption added, a module
+--     that lost its interval, was unpublished or is no longer required) do not refuse.
 --   * Limit: guards' own enrolments, training progress and postings are not compared.
 --
 -- SECURITY INVOKER, search_path pinned. Only the service role calls it (setRetroEnforcementMode, after its own checks);
@@ -91,14 +91,15 @@ BEGIN
       RAISE SQLSTATE 'EWK01';
     END IF;
 
-    -- published, made required, given an interval or given another one after the count (the filter of training_gate_inputs)
+    -- published, made required, moved, given an interval or another one after the count (the filter of training_gate_inputs)
     IF EXISTS (
       SELECT 1 FROM public.training_modules m
         JOIN public.training_curricula c ON c.id = m.curriculum_id AND c.retro_enforced AND c.active
        WHERE m.is_required AND m.status = 'published' AND m.refresher_interval_value IS NOT NULL
          AND NOT EXISTS (
-           SELECT 1 FROM jsonb_to_recordset(p_counted_modules) AS counted(id uuid, value int, unit text)
-            WHERE counted.id = m.id AND counted.value = m.refresher_interval_value
+           SELECT 1 FROM jsonb_to_recordset(p_counted_modules) AS counted(id uuid, curriculum_id uuid, value int, unit text)
+            WHERE counted.id = m.id AND counted.curriculum_id = m.curriculum_id
+              AND counted.value = m.refresher_interval_value
               AND counted.unit IS NOT DISTINCT FROM m.refresher_interval_unit)
     ) THEN
       RAISE SQLSTATE 'EWK01';

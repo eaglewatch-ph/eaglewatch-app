@@ -576,7 +576,8 @@ describe('switching re-certification to Hard', () => {
   const ASK = (counts = COUNTS) => ({ ok: false, error: expect.stringMatching(/nothing was changed/i), confirm: { ...counts, savedGrace: 14 } })
   const switchWrite = (mode: string, grace: number) => ['training_switch_retro_hard', {
     p_expected_mode: mode, p_expected_grace: grace, p_counted_curricula: ['c-enforced'], p_counted_exemptions: ['x-exempt'],
-    p_counted_modules: [{ id: 'm-1', value: 90, unit: 'days' }],
+    // without the curriculum, a module moved into an enforced one after the count passes the database check
+    p_counted_modules: [{ id: 'm-1', curriculum_id: 'c-enforced', value: 90, unit: 'days' }],
   }]
 
   beforeEach(() => {

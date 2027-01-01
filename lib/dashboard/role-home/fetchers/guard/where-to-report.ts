@@ -51,13 +51,11 @@ export async function getGuardWhereToReport(
   const det = emp.detachments
   if (!det) return { ...empty, shift: emp.shift ?? null }
   // The site phone is read by the server, for the one site the read above returned.
-  const { data: site, error: siteError } = await createAdminClient().from('detachments')
+  const { data: site, error: siteError, status: siteStatus } = await createAdminClient().from('detachments')
     .select('contact_number').eq('id', det.id).maybeSingle()
-  if (siteError) {
-    if (opts.strict) throw new Error('where-to-report read failed')
-    console.error('[where-to-report] site phone read failed', { error: siteError })
-    return empty
-  }
+  if (opts.strict && (siteError || siteStatus === 0)) throw new Error('where-to-report read failed')
+  // Otherwise a failed read costs only the phone: the rest of the card still tells the guard where to go.
+  if (siteError) console.error('[where-to-report] site phone read failed', { error: siteError })
   // address_1 / address_2 / city frequently overlap or repeat whole segments in
   // the data (e.g. address_2 is a prefix of address_1, or the city already
   // appears in address_1). Dedupe at the comma-segment level — case/space-

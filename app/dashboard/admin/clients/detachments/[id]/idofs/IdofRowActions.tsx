@@ -19,6 +19,7 @@ import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { actionFailureText, maybeDoneText } from '@/lib/ui/failure-text'
 import type { IdofEntry } from '@/types/master-lists'
 import { updateIdof, deleteIdof, flagIdof, unflagIdof } from './actions'
+import IdofHoursFromDateDialog from './IdofHoursFromDateDialog'
 import { cn } from '@/lib/utils'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import { noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
@@ -34,13 +35,16 @@ interface Props {
   detachmentId: string
   detachmentName: string
   entry: IdofEntry
+  /** Server-computed canEditSection(access, 'clients'): without it "Hours changed on a date" is not offered. */
+  canEdit?: boolean
 }
 
-export default function IdofRowActions({ detachmentId, detachmentName, entry }: Props) {
+export default function IdofRowActions({ detachmentId, detachmentName, entry, canEdit = false }: Props) {
   const router = useRouter()
   const safeRefresh = useSafeRefresh()
   const [viewOpen, setViewOpen] = useState(false)
   const [flagOpen, setFlagOpen] = useState(false)
+  const [hoursOpen, setHoursOpen] = useState(false)
   const [, dupTransition] = useTransition()
   // Each confirm dialog owns its transition and open flag.
   const [deleteOpen, setDeleteOpen] = useState(false)
@@ -163,6 +167,12 @@ export default function IdofRowActions({ detachmentId, detachmentName, entry }: 
           <DropdownMenuItem onClick={onDuplicate}>
             Duplicate
           </DropdownMenuItem>
+          {/* Increase lines only: a decrease cancels an increase at the same hours, so its hours are corrected on the lines by hand. */}
+          {canEdit && entry.request_type === 'increase' && (
+            <DropdownMenuItem onClick={() => setHoursOpen(true)}>
+              Hours changed on a date
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem onClick={() => setFlagOpen(true)}>
             <Flag className={`w-3.5 h-3.5 mr-2 ${isFlagged ? 'text-amber-600 fill-amber-400' : ''}`} />
             {isFlagged ? 'View Flag Reason' : 'Flag (Missing Data)'}
@@ -177,6 +187,8 @@ export default function IdofRowActions({ detachmentId, detachmentName, entry }: 
         </DropdownMenuContent>
       </DropdownMenu>
 
+      {/* Mounted only while open, so each opening starts from the line's current hours with no date. */}
+      {hoursOpen && <IdofHoursFromDateDialog detachmentId={detachmentId} entry={entry} onClose={() => setHoursOpen(false)} />}
       <ViewEditDialog
         open={viewOpen}
         onOpenChange={setViewOpen}

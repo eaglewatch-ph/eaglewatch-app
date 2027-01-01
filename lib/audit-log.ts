@@ -197,6 +197,7 @@ export const AUDIT_ACTIONS = {
   idof: {
     hours_match: 'idof.hours_match',
     hours_unmatch: 'idof.hours_unmatch',
+    hours_change: 'idof.hours_change',
     import_preview: 'idof.import_preview',
     import_commit: 'idof.import_commit',
     import_revert: 'idof.import_revert',

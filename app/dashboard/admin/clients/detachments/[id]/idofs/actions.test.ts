@@ -12,8 +12,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const {
   requireAdmin, requireSectionEdit, requireAdminSectionEdit, redirect, revalidatePath, createClient,
-  snapshotStandards, notifyAfterIDOFWrite, notifyAccountingAfterIdofWrite, idofCountsChanged, adminRef,
+  snapshotStandards, notifyAfterIDOFWrite, notifyAccountingAfterIdofWrite, idofCountsChanged, logAuditEvent, adminRef,
 } = vi.hoisted(() => ({
+  logAuditEvent: vi.fn(),
   adminRef: { current: null as unknown },
   requireAdmin: vi.fn(),
   requireSectionEdit: vi.fn(),
@@ -38,7 +39,7 @@ vi.mock('@/lib/supabase/server', () => ({ createClient }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => adminRef.current }))
 vi.mock('@/lib/allowance/tier-crossing-orchestrator', () => ({ snapshotStandards, notifyAfterIDOFWrite }))
 vi.mock('@/lib/idof/accounting-notify', () => ({ notifyAccountingAfterIdofWrite, idofCountsChanged }))
-vi.mock('@/lib/audit-log', () => ({ logAuditEvent: vi.fn(), AUDIT_ACTIONS: { idof: { hours_match: 'hours_match', hours_unmatch: 'hours_unmatch' } } }))
+vi.mock('@/lib/audit-log', () => ({ logAuditEvent, AUDIT_ACTIONS: { idof: { hours_match: 'hours_match', hours_unmatch: 'hours_unmatch', hours_change: 'hours_change' } } }))
 // lib/datetime/pht is real EXCEPT for todayPHT, kept fixed so parse()'s
 // start_date fallback and duplicateIdof's request_date are deterministic.
 vi.mock('@/lib/datetime/pht', async (importOriginal) => ({
@@ -46,7 +47,7 @@ vi.mock('@/lib/datetime/pht', async (importOriginal) => ({
   todayPHT: () => '2026-09-25',
 }))
 
-import { createIdof, updateIdof, deleteIdof, unflagIdof, matchIdofHours, restoreIdofHours } from './actions'
+import { createIdof, updateIdof, deleteIdof, unflagIdof, matchIdofHours, restoreIdofHours, changeIdofHoursFromDate } from './actions'
 
 const DETACHMENT_ID = 'det-1'
 
@@ -612,115 +613,133 @@ describe('unflagIdof — surfaces a failed update instead of resolving', () => {
   })
 })
 
-// matchIdofHours({ revalidate }) — the opt-out for callers that router.refresh()
-// (bulkResolveDrift's modal). The default keeps the SA portal + detachment-page
-// revalidates for DutyCells' popover, which has no refresh of its own.
-describe('matchIdofHours — revalidate option', () => {
-  function matchStub() {
-    const writes: { table: string; payload: unknown }[] = []
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const chain = (table: string): any => {
-      let isUpdate = false
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const q: any = {
-        select: () => q,
-        in: () => q,
-        eq: () => q,
-        maybeSingle: async () => ({ data: { name: 'Test Site' }, error: null }),
-        update: (payload: unknown) => { isUpdate = true; writes.push({ table, payload }); return q },
-        then: (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) =>
-          Promise.resolve(isUpdate
-            ? { error: null }
-            : { data: [{ id: 'idof-1', hours_per_day: 8, idof_number: 'N1', detachment_id: DETACHMENT_ID }], error: null }).then(res, rej),
-      }
-      return q
-    }
-    return { writes, client: { from: chain, auth: { getUser: async () => ({ data: { user: { id: 'u1' } } }) } } }
-  }
-  const input = { detachmentId: DETACHMENT_ID, shift: 'ds' as const, idofIds: ['idof-1'], newHours: 12 }
+// The dated hours change (Set IDOF button, its Undo, and the row menu) writes only through two service-role RPCs.
+const LINE = { id: 'idof-1', hours: 8, start_date: '2026-01-01', end_date: null }
+// Microseconds on purpose: a Date round trip would drop them and every Undo would be refused as stale.
+const CHANGED_AT = '2026-09-25 03:04:05.123456+00'
 
-  it('default: writes, then revalidates the SA portals and the detachment page', async () => {
-    const { client, writes } = matchStub()
-    createClient.mockResolvedValue(client)
-    await expect(matchIdofHours(input)).resolves.toEqual({ ok: true })
-    expect(writes.some((w) => w.table === 'idof_entries')).toBe(true)
+function hoursStub(result: Record<string, unknown>) {
+  const rpc = vi.fn(async (_name: string, _args: Record<string, unknown>) => ({ data: result, error: null }))
+  const writes: { table: string; payload: unknown }[] = []
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const chain = (table: string): any => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const q: any = {
+      select: () => q, in: () => q, eq: () => q,
+      maybeSingle: async () => ({ data: { name: 'Test Site' }, error: null }),
+      update: (payload: unknown) => { writes.push({ table, payload }); return q },
+      then: (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) =>
+        Promise.resolve({ data: [{ id: 'idof-1', hours_per_day: 12, idof_number: 'N1' }], error: null }).then(res, rej),
+    }
+    return q
+  }
+  createClient.mockResolvedValue({ from: chain })
+  adminRef.current = { rpc }
+  return { rpc, writes }
+}
+const CHANGED = { outcome: 'changed', changed_at: CHANGED_AT, lines: [
+  { id: 'idof-1', new_id: 'idof-2', old_hours: 8, changed: true },
+  { id: 'idof-3', new_id: null, old_hours: 12, changed: false },
+] }
+
+describe('matchIdofHours — the new hours start on a date', () => {
+  const input = { detachmentId: DETACHMENT_ID, shift: 'ds' as const, lines: [LINE], fromDate: '2026-09-01', newHours: 12 }
+
+  it('sends the shown lines and the date, keeps the old hours before it, and audits each changed line with both ids', async () => {
+    const { rpc, writes } = hoursStub(CHANGED)
+    await expect(matchIdofHours({ ...input, reason: 'why' })).resolves.toEqual({
+      ok: true, undo: { changedAt: CHANGED_AT, lines: [{ id: 'idof-1', new_id: 'idof-2', old_hours: 8 }] },
+    })
+    expect(rpc).toHaveBeenCalledWith('change_idof_hours_from', {
+      p_detachment_id: DETACHMENT_ID, p_lines: [LINE], p_from: '2026-09-01', p_before: null, p_after: 12, p_actor: 'admin-1',
+    })
+    // The only direct table write left is the reconciliation stamp: never the IDOF line itself.
+    expect(writes).toEqual([{ table: 'detachments', payload: expect.objectContaining({ drift_reconciled_by: 'admin-1' }) }])
+    await vi.waitFor(() => expect(logAuditEvent).toHaveBeenCalledTimes(1))
+    expect(logAuditEvent).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'hours_match', resourceId: 'idof-1',
+      metadata: expect.objectContaining({ from_date: '2026-09-01', idof_id: 'idof-1', new_idof_id: 'idof-2', from: 8, to: 12, reason: 'why' }),
+    }))
+    expect(notifyAccountingAfterIdofWrite).not.toHaveBeenCalled()
     expect(revalidatePath).toHaveBeenCalledWith('/dashboard/reports/securityassistant/mcdonalds/manpower')
     expect(revalidatePath).toHaveBeenCalledWith(`/dashboard/admin/clients/detachments/${DETACHMENT_ID}`)
   })
 
-  it('{ revalidate: true }: same as the default', async () => {
-    const { client } = matchStub()
-    createClient.mockResolvedValue(client)
-    await matchIdofHours({ ...input, revalidate: true })
-    expect(revalidatePath).toHaveBeenCalled()
+  it('{ revalidate: false }: still changes and notifies, revalidates nothing', async () => {
+    const { rpc } = hoursStub(CHANGED)
+    await matchIdofHours({ ...input, revalidate: false })
+    expect(rpc).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(notifyAfterIDOFWrite).toHaveBeenCalledTimes(1))
+    expect(revalidatePath).not.toHaveBeenCalled()
   })
 
-  it('{ revalidate: false }: still writes (rows + stamp) and notifies, revalidates nothing', async () => {
-    const { client, writes } = matchStub()
-    createClient.mockResolvedValue(client)
-    await expect(matchIdofHours({ ...input, revalidate: false })).resolves.toEqual({ ok: true })
-    expect(writes).toEqual([
-      { table: 'idof_entries', payload: { hours_per_day: 12 } },
-      { table: 'detachments', payload: expect.objectContaining({ drift_reconciled_by: 'u1' }) },
-    ])
-    await vi.waitFor(() => expect(notifyAfterIDOFWrite).toHaveBeenCalledTimes(1)) // after() block (mock runs it un-awaited)
+  it('refuses a date after today on the server: the button settles a difference that exists today', async () => {
+    const { rpc } = hoursStub(CHANGED)
+    await expect(matchIdofHours({ ...input, fromDate: '2999-01-01' })).resolves.toEqual({ error: 'The new hours cannot start after today.' })
+    expect(rpc).not.toHaveBeenCalled()
+  })
+
+  it('a refusal says what to do, and writes no stamp and no audit entry', async () => {
+    const { writes } = hoursStub({ outcome: 'decrease_line', line_id: 'idof-1' })
+    await expect(matchIdofHours(input)).resolves.toEqual({ error: expect.stringContaining('paired with a decrease line') })
+    expect(writes).toEqual([])
+    expect(logAuditEvent).not.toHaveBeenCalled()
     expect(revalidatePath).not.toHaveBeenCalled()
   })
 })
 
-// restoreIdofHours({ revalidate }) — same opt-out for undoMatchIdofHours' caller
-// (the bulk modal's doUndoIdof router.refresh()es after the restore).
-describe('restoreIdofHours — revalidate option', () => {
-  // Rows currently at 12h, restored to a prior 8h → one real target.
-  function restoreStub() {
-    const writes: { table: string; payload: unknown }[] = []
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const chain = (table: string): any => {
-      let isUpdate = false
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const q: any = {
-        select: () => q,
-        in: () => q,
-        eq: () => q,
-        maybeSingle: async () => ({ data: { name: 'Test Site' }, error: null }),
-        update: (payload: unknown) => { isUpdate = true; writes.push({ table, payload }); return q },
-        then: (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) =>
-          Promise.resolve(isUpdate
-            ? { error: null }
-            : { data: [{ id: 'idof-1', hours_per_day: 12, idof_number: 'N1', detachment_id: DETACHMENT_ID }], error: null }).then(res, rej),
-      }
-      return q
-    }
-    return { writes, client: { from: chain } }
-  }
-  const input = { detachmentId: DETACHMENT_ID, shift: 'ds' as const, rows: [{ idofId: 'idof-1', priorHours: 8 }] }
+describe('restoreIdofHours — undo of a dated change', () => {
+  const undo = { changedAt: CHANGED_AT, lines: [{ id: 'idof-1', new_id: 'idof-2', old_hours: 8 }] }
+  const input = { detachmentId: DETACHMENT_ID, shift: 'ds' as const, undo }
 
-  it('default: restores, then revalidates the SA portals and the detachment page', async () => {
-    const { client, writes } = restoreStub()
-    createClient.mockResolvedValue(client)
+  it('hands the changed lines and the exact changed_at to the undo, then clears the stamp', async () => {
+    const { rpc, writes } = hoursStub({ outcome: 'undone' })
     await expect(restoreIdofHours(input)).resolves.toEqual({ ok: true })
-    expect(writes.some((w) => w.table === 'idof_entries')).toBe(true)
-    expect(revalidatePath).toHaveBeenCalledWith('/dashboard/reports/securityassistant/mcdonalds/manpower')
+    expect(rpc).toHaveBeenCalledWith('undo_idof_hours_change', {
+      p_detachment_id: DETACHMENT_ID, p_lines: undo.lines, p_changed_at: CHANGED_AT,
+    })
+    expect(writes).toEqual([{ table: 'detachments', payload: { drift_reconciled_at: null, drift_reconciled_by: null } }])
     expect(revalidatePath).toHaveBeenCalledWith(`/dashboard/admin/clients/detachments/${DETACHMENT_ID}`)
   })
 
-  it('{ revalidate: true }: same as the default', async () => {
-    const { client } = restoreStub()
-    createClient.mockResolvedValue(client)
-    await restoreIdofHours({ ...input, revalidate: true })
-    expect(revalidatePath).toHaveBeenCalledWith('/dashboard/reports/securityassistant/mcdonalds/manpower')
-    expect(revalidatePath).toHaveBeenCalledWith(`/dashboard/admin/clients/detachments/${DETACHMENT_ID}`)
+  it('hours outside 0 to 24 in the returned undo data never reach the database', async () => {
+    const { rpc } = hoursStub({ outcome: 'undone' })
+    const bad = { ...undo, lines: [{ id: 'idof-1', new_id: 'idof-2', old_hours: 0 }] }
+    await expect(restoreIdofHours({ ...input, undo: bad })).resolves.toEqual({ error: 'Invalid prior hours value.' })
+    expect(rpc).not.toHaveBeenCalled()
   })
 
-  it('{ revalidate: false }: still restores rows + clears the stamp and notifies, revalidates nothing', async () => {
-    const { client, writes } = restoreStub()
-    createClient.mockResolvedValue(client)
-    await expect(restoreIdofHours({ ...input, revalidate: false })).resolves.toEqual({ ok: true })
-    expect(writes).toEqual([
-      { table: 'idof_entries', payload: { hours_per_day: 8 } },
-      { table: 'detachments', payload: { drift_reconciled_at: null, drift_reconciled_by: null } },
-    ])
-    await vi.waitFor(() => expect(notifyAfterIDOFWrite).toHaveBeenCalledTimes(1))
+  it('a refused undo reports it and keeps the stamp, with no audit entry', async () => {
+    const { writes } = hoursStub({ outcome: 'stale', line_id: 'idof-1' })
+    await expect(restoreIdofHours({ ...input, revalidate: false })).resolves.toEqual({ error: expect.stringContaining('Nothing was undone') })
+    expect(writes).toEqual([])
+    expect(logAuditEvent).not.toHaveBeenCalled()
     expect(revalidatePath).not.toHaveBeenCalled()
+  })
+})
+
+describe('changeIdofHoursFromDate — the row menu', () => {
+  const input = { detachmentId: DETACHMENT_ID, line: LINE, fromDate: '2999-01-01', hoursBefore: 10, hoursAfter: 12, tellAccounting: true }
+
+  it('sends both hours (a future date is allowed), stamps no drift reconciliation, and tells Accounting only when ticked', async () => {
+    const { rpc, writes } = hoursStub(CHANGED)
+    await expect(changeIdofHoursFromDate(input)).resolves.toEqual({ ok: true })
+    expect(rpc).toHaveBeenCalledWith('change_idof_hours_from', expect.objectContaining({ p_from: '2999-01-01', p_before: 10, p_after: 12 }))
+    expect(writes).toEqual([])
+    await vi.waitFor(() => expect(notifyAccountingAfterIdofWrite).toHaveBeenCalledTimes(1))
+    expect(notifyAccountingAfterIdofWrite).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ idofId: 'idof-2', op: 'update' }))
+
+    notifyAccountingAfterIdofWrite.mockClear()
+    logAuditEvent.mockClear()
+    await changeIdofHoursFromDate({ ...input, tellAccounting: false })
+    await vi.waitFor(() => expect(logAuditEvent).toHaveBeenCalledTimes(1))
+    expect(notifyAccountingAfterIdofWrite).not.toHaveBeenCalled()
+  })
+
+  it('a refusal returns its sentence, with no audit entry and no notice', async () => {
+    hoursStub({ outcome: 'after_end', line_id: 'idof-1' })
+    await expect(changeIdofHoursFromDate(input)).resolves.toEqual({ error: expect.stringContaining('on or before its end date') })
+    expect(logAuditEvent).not.toHaveBeenCalled()
+    expect(notifyAccountingAfterIdofWrite).not.toHaveBeenCalled()
   })
 })

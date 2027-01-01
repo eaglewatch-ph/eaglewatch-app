@@ -24,7 +24,7 @@ export default function IdofLedgerTable({ rows, ghostRows, detachmentId, detachm
   detachmentId: string
   detachmentName: string
   emptyText: string
-  /** Server-computed canEditSection(access, 'clients'): without it the Accounting column shows dates only. */
+  /** Server-computed canEditSection(access, 'clients'): without it the Accounting column shows dates only and the row menu has no dated hours change. */
   canEdit?: boolean
 }) {
   return (
@@ -135,6 +135,7 @@ export default function IdofLedgerTable({ rows, ghostRows, detachmentId, detachm
                     detachmentId={detachmentId}
                     detachmentName={detachmentName}
                     entry={e}
+                    canEdit={canEdit}
                   />
                 </td>
               </tr>

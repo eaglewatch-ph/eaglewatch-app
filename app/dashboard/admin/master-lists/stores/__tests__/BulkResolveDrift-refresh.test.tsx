@@ -16,6 +16,7 @@ const { bulk, refresh, push, toast } = vi.hoisted(() => ({
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh, push }) }))
 vi.mock('sonner', () => ({ toast }))
+vi.mock('@/lib/datetime/today-context', () => ({ useToday: () => '2027-01-15' }))
 vi.mock('../bulk-drift-actions', () => ({
   bulkResolveDrift: bulk,
   undoBulkResolveDrift: vi.fn(),
@@ -27,7 +28,7 @@ import type { DriftingStore } from '../duty-utils'
 
 const store: DriftingStore = {
   detachmentId: 'det-1', name: 'Store A', shift: 'ds', windowStart: '08:00', windowHours: 12, idofHours: 8,
-  idofRates: [8], canReshapeWindow: true, idofRows: [{ id: 'i1', idofNumber: 'N1', currentHours: 8 }],
+  idofRates: [8], canReshapeWindow: true, idofRows: [{ id: 'i1', idofNumber: 'N1', currentHours: 8, hours: 8, startDate: '2026-01-01', endDate: null, bothShifts: false }],
 }
 
 function openModal() {
@@ -56,6 +57,7 @@ describe('BulkResolveDriftModal — refresh on every path', () => {
     bulk.mockResolvedValue({ ok: true, updated: 1, failed: [] })
     openModal()
     fireEvent.click(screen.getByRole('radio', { name: /Trust duty windows/ }))
+    fireEvent.change(screen.getByLabelText('New hours start on'), { target: { value: '2027-01-01' } })
     clickResolve()
     await waitFor(() => expect(screen.getByText('Updated 1 shift.')).toBeTruthy())
     await settled()

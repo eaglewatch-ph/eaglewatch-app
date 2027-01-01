@@ -48,7 +48,7 @@ vi.mock('@/lib/allowance/tier-crossing-orchestrator', () => ({ snapshotStandards
 vi.mock('@/lib/idof/accounting-notify', () => ({ notifyAccountingAfterIdofWrite: vi.fn(), idofCountsChanged: () => false }))
 vi.mock('@/lib/audit-log', () => ({ logAuditEvent: vi.fn(), AUDIT_ACTIONS: { idof: {} } }))
 
-import { createIdof, updateIdof, deleteIdof } from './actions'
+import { createIdof, updateIdof, deleteIdof, matchIdofHours, restoreIdofHours, changeIdofHoursFromDate } from './actions'
 import { createDetachment } from '../../actions'
 
 const DET = 'det-1'
@@ -67,6 +67,16 @@ function form(): FormData {
   return fd
 }
 
+// The dated hours change, its undo and the row menu write as service_role too.
+async function hoursWrites() {
+  const line = { id: 'idof-1', hours: 8, start_date: '2026-01-01', end_date: null }
+  return [
+    await matchIdofHours({ detachmentId: DET, shift: 'ds', lines: [line], fromDate: '2026-09-01', newHours: 12 }),
+    await restoreIdofHours({ detachmentId: DET, shift: 'ds', undo: { changedAt: 'x', lines: [{ id: 'idof-1', new_id: null, old_hours: 8 }] } }),
+    await changeIdofHoursFromDate({ detachmentId: DET, line, fromDate: '2026-09-01', hoursBefore: 8, hoursAfter: 12, tellAccounting: false }),
+  ]
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   profile.current = adminProfile('active')
@@ -83,6 +93,7 @@ describe('IDOF service-role writes — who may reach the RPC', () => {
     expect(await createIdof(DET, {}, form())).toEqual({ error: 'Your account is not active.' })
     expect(await updateIdof(DET, 'idof-1', {}, form())).toEqual({ error: 'Your account is not active.' })
     await expect(deleteIdof(DET, 'idof-1')).rejects.toThrow('Your account is not active.')
+    expect(await hoursWrites()).toEqual(Array(3).fill({ error: 'Your account is not active.' }))
     expect(rpc).not.toHaveBeenCalled()
   })
 
@@ -91,6 +102,7 @@ describe('IDOF service-role writes — who may reach the RPC', () => {
     expect(await createIdof(DET, {}, form())).toEqual({ error: 'Read-only access for your classification' })
     expect(await updateIdof(DET, 'idof-1', {}, form())).toEqual({ error: 'Read-only access for your classification' })
     await expect(deleteIdof(DET, 'idof-1')).rejects.toThrow('Read-only access for your classification')
+    expect(await hoursWrites()).toEqual(Array(3).fill({ error: 'Read-only access for your classification' }))
     expect(rpc).not.toHaveBeenCalled()
   })
 

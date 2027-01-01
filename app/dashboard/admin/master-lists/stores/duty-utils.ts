@@ -1,4 +1,5 @@
 import type { IdofEntry } from '@/types/master-lists'
+import type { IdofHoursLine } from '@/app/dashboard/admin/clients/detachments/[id]/idofs/idof-hours-change'
 import { addDaysPHT, dayOfWeekPHT } from '@/lib/datetime/pht'
 import { DETACHMENT_ACTIVE_STATUSES } from '@/lib/detachment-statuses'
 
@@ -646,7 +647,34 @@ export interface DriftingStore {
   idofHours: number            // representative (smallest) IDOF hours; drift guarantees ≥1 rate
   idofRates: number[]          // distinct contributing IDOF rates (sorted asc)
   canReshapeWindow: boolean    // true iff one duty window can represent the IDOF side (single rate)
-  idofRows: { id: string; idofNumber: string | null; currentHours: number }[]
+  idofRows: DriftIdofRow[]
+}
+
+/** A contributing IDOF line of a drifting shift: what the popover lists and what the dated hours change is sent. */
+export interface DriftIdofRow {
+  id: string
+  idofNumber: string | null
+  currentHours: number
+  /** The stored hours, start and end as shown: the write is refused if the line no longer reads like this. */
+  hours: number | null
+  startDate: string | null
+  endDate: string | null
+  /** Guards on both shifts, so changing this line's hours changes both. */
+  bothShifts: boolean
+}
+
+export function toDriftIdofRow(e: IdofEntry): DriftIdofRow {
+  return {
+    id: e.id, idofNumber: e.idof_number ?? null, currentHours: Number(e.hours_per_day),
+    hours: e.hours_per_day == null ? null : Number(e.hours_per_day),
+    startDate: e.start_date ?? null, endDate: e.end_date ?? null,
+    bothShifts: sumDs(e) > 0 && sumNs(e) > 0,
+  }
+}
+
+/** The row in the shape the hours change compares against the database. */
+export function toShownLine(r: DriftIdofRow): IdofHoursLine {
+  return { id: r.id, hours: r.hours, start_date: r.startDate, end_date: r.endDate }
 }
 
 export interface DriftSummary {
@@ -698,9 +726,7 @@ export function collectDriftingStores(
         idofHours: w.idofHours ?? 0, // driftForShift guarantees idofRates non-empty
         idofRates: w.idofRates,
         canReshapeWindow: w.idofRates.length === 1,
-        idofRows: idofRowsForShift(idofs, shift, opts?.date).map((e) => ({
-          id: e.id, idofNumber: e.idof_number ?? null, currentHours: Number(e.hours_per_day),
-        })),
+        idofRows: idofRowsForShift(idofs, shift, opts?.date).map(toDriftIdofRow),
       })
     }
   }

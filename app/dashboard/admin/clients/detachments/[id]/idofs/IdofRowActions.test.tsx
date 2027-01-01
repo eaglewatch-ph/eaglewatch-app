@@ -18,6 +18,7 @@ import { dialogBtn } from '@/__tests__/helpers/confirm-dialog'
 
 const actions = vi.hoisted(() => ({
   updateIdof: vi.fn(), deleteIdof: vi.fn(), duplicateIdof: vi.fn(), flagIdof: vi.fn(), unflagIdof: vi.fn(),
+  changeIdofHoursFromDate: vi.fn(),
 }))
 vi.mock('./actions', () => actions)
 
@@ -113,6 +114,50 @@ describe('IdofRowActions — onDelete error surfacing', () => {
     await waitFor(() => expect(toast.info).toHaveBeenCalledTimes(1))
     expect(replaceSpy).not.toHaveBeenCalled()
     expect(toast.error).not.toHaveBeenCalled()
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+})
+
+describe('IdofRowActions — Hours changed on a date', () => {
+  const ITEM = 'Hours changed on a date'
+  const openMenu = async () => {
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /actions$/ }))
+    return user
+  }
+
+  it('is not offered for a decrease line or without edit rights, and a report-owned line has no menu', async () => {
+    for (const [line, canEdit] of [[idofLine({ ds: 1, requestType: 'decrease' }), true], [entry, false]] as const) {
+      render(<IdofRowActions detachmentId="site" detachmentName="Site" entry={line} canEdit={canEdit} />)
+      await openMenu()
+      expect(screen.getByRole('menuitem', { name: 'Duplicate' })).toBeTruthy()
+      expect(screen.queryByRole('menuitem', { name: ITEM })).toBeNull()
+      cleanup()
+    }
+    render(<IdofRowActions detachmentId="site" detachmentName="Site" entry={{ ...entry, augmentation_report_id: 'r1' } as typeof entry} canEdit />)
+    expect(screen.queryByRole('button', { name: /actions$/ })).toBeNull()
+  })
+
+  it('saves nothing until something would change, sends the typed values, and keeps them when refused', async () => {
+    actions.changeIdofHoursFromDate.mockResolvedValue({ error: 'Reload the page and try again.' })
+    render(<IdofRowActions detachmentId="site" detachmentName="Site" entry={entry} canEdit />)
+    const user = await openMenu()
+    await user.click(screen.getByRole('menuitem', { name: ITEM }))
+    const save = await screen.findByRole('button', { name: 'Save' })
+    expect(screen.getByLabelText('Hours before')).toHaveValue(12)
+    expect(screen.getByLabelText('New hours start on')).toHaveValue('')
+    fireEvent.change(screen.getByLabelText('New hours start on'), { target: { value: '2999-03-01' } })
+    expect(save).toBeDisabled()
+    expect(screen.getByText('Nothing would change yet: enter different hours.')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Hours from that date'), { target: { value: '10' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Tell Accounting' }))
+    fireEvent.click(save)
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Reload the page and try again.'))
+    expect(actions.changeIdofHoursFromDate).toHaveBeenCalledWith({
+      detachmentId: 'site', line: { id: entry.id, hours: 12, start_date: '2026-01-01', end_date: null },
+      fromDate: '2999-03-01', hoursBefore: 12, hoursAfter: 10, tellAccounting: false,
+    })
+    expect(screen.getByLabelText('Hours from that date')).toHaveValue(10)
     expect(toast.success).not.toHaveBeenCalled()
   })
 })

@@ -6,14 +6,15 @@ import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { saveDutyShift } from './duty-actions'
-import { formatTime12, addHoursToTime, dutyWindowError, fmtHrs, isDutyIdofDrift, driftTipText, type WindowSource } from './duty-utils'
+import { formatTime12, addHoursToTime, dutyWindowError, fmtHrs, isDutyIdofDrift, driftTipText, toShownLine, type DriftIdofRow, type WindowSource } from './duty-utils'
 import { matchIdofHours } from '@/app/dashboard/admin/clients/detachments/[id]/idofs/actions'
 import { TAP_MD, TAP_CELL_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 import { isInDisabledFieldset } from '@/lib/ui/fieldset-gate'
-import { actionFailureText, failedText, maybeDoneText } from '@/lib/ui/failure-text'
+import { actionFailureText, maybeDoneText } from '@/lib/ui/failure-text'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { useSafeRefresh } from '@/lib/ui/safe-refresh'
+import { useToday } from '@/lib/datetime/today-context'
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 
 export interface ResolveContext {
@@ -27,7 +28,7 @@ export interface ResolveContext {
   // when drift is true, and isDutyIdofDrift() already requires idofHours != null.
   idofHours: number                // representative (smallest) rate; used only by the single-rate window reshape
   idofRates: number[]              // distinct contributing rates — drives the multi-rate guard + tooltip
-  idofRows: { id: string; idofNumber: string | null; currentHours: number }[]
+  idofRows: DriftIdofRow[]
 }
 
 // The button that carries a clickable cell's content; its ::after stretches it (click target and inset focus ring) over the cell.
@@ -254,11 +255,18 @@ function ResolveDriftPopover({
     () => Object.fromEntries(ctx.idofRows.map((r) => [r.id, true])),
   )
   const [reason, setReason] = useState('')
+  const [fromDate, setFromDate] = useState('') // no default: the admin says when the new hours began
   const [err, setErr] = useState<string | null>(null)
   const [isPending, startTransition] = useTransition()
+  const today = useToday()
+  const dateId = useId()
+  const safeRefresh = useSafeRefresh()
 
   const newEnd = ctx.windowStart ? addHoursToTime(ctx.windowStart, ctx.idofHours) : null
-  const selectedIds = ctx.idofRows.filter((r) => checked[r.id]).map((r) => r.id)
+  const selected = ctx.idofRows.filter((r) => checked[r.id])
+  const dateProblem = !fromDate ? 'Pick the date the new hours start on to save.'
+    : fromDate > today ? 'Pick today or an earlier date to save.' : null
+  const blockedByDate = dir === 'idof' && dateProblem !== null
   const shiftLabel = ctx.shift === 'ds' ? 'Day shift' : 'Night shift'
 
   const submit = () => startTransition(async () => {
@@ -270,17 +278,21 @@ function ResolveDriftPopover({
         if (windowErr) { setErr(windowErr); return }
         await saveDutyShift(ctx.detachmentId, ctx.shift, ctx.windowStart, newEnd, { reconciled: true })
       } else {
-        if (!selectedIds.length) { setErr('Select at least one IDOF row.'); return }
+        if (!selected.length) { setErr('Select at least one IDOF row.'); return }
         const res = await matchIdofHours({
           detachmentId: ctx.detachmentId, shift: ctx.shift,
-          idofIds: selectedIds, newHours: ctx.windowHours, reason: reason || undefined,
+          lines: selected.map(toShownLine), fromDate, newHours: ctx.windowHours, reason: reason || undefined,
         })
         if (res.error) { setErr(res.error); return }
+        if (res.unchanged) { setErr('Nothing to change: the ticked lines already have these hours.'); return }
       }
     } catch (e) {
       // Both writes can throw on a network/runtime failure; surface a short
-      // message instead of an unhandled rejection (CLAUDE.md §7).
-      setErr(actionFailureText(e, failedText('Save')))
+      // message instead of an unhandled rejection (CLAUDE.md §7). The write may
+      // have landed with only the response lost, so re-read once.
+      addBreadcrumbLazy('action.rejected', 'duty-cells:resolve')
+      setErr(actionFailureText(e, maybeDoneText('Save', 'saved')))
+      if (!isSignedOutRejection(e)) await safeRefresh({ startTransition })
       return
     }
     onClose()
@@ -288,7 +300,7 @@ function ResolveDriftPopover({
 
   // A portal, so no table or card can clip it or paint over it; it flips above and stays in the viewport by itself.
   return (
-    <Popover open onOpenChange={(next) => { if (!next) onClose() }}>
+    <Popover open onOpenChange={(next) => { if (!next && !isPending) onClose() }}>
     <PopoverAnchor virtualRef={anchorRef as React.RefObject<HTMLElement>} />
     <PopoverContent align="end" collisionPadding={8} aria-label={`Resolve drift · ${shiftLabel}`}
       onFocusOutside={(e) => e.preventDefault()}
@@ -349,6 +361,21 @@ function ResolveDriftPopover({
       )}
 
       {dir === 'idof' && (
+        <div className="mt-2">
+          <label htmlFor={dateId} className="mb-1 block text-xs font-semibold">New hours start on</label>
+          <Input
+            id={dateId} type="date" required max={today} value={fromDate}
+            onChange={(e) => { setFromDate(e.target.value); setErr(null) }}
+            aria-describedby={`${dateId}-help`} className={cn(TAP_MD, 'md:text-xs')}
+          />
+          <div id={`${dateId}-help`} className="mt-1 text-xs text-muted-foreground">
+            {dateProblem && <p className="text-warning-fg">{dateProblem}</p>}
+            <p>Before this date, each line keeps its old hours.</p>
+            {selected.some((r) => r.bothShifts) && <p>A ticked line covers day and night, so both shifts change.</p>}
+          </div>
+        </div>
+      )}
+      {dir === 'idof' && (
         <Input
           value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason (optional)"
           className={cn(TAP_MD, 'mt-2 md:text-xs')}
@@ -356,7 +383,7 @@ function ResolveDriftPopover({
       )}
       {err && <div role="alert" className="mt-2 text-xs text-danger-fg">{err}</div>}
       <div className="mt-3 flex gap-2">
-        <Button type="button" size="sm" disabled={isPending} onClick={submit} className={cn(TAP_MD, 'flex-1')}>
+        <Button type="button" size="sm" disabled={isPending || blockedByDate} onClick={submit} className={cn(TAP_MD, 'flex-1')}>
           {isPending ? 'Saving…' : 'Confirm'}
         </Button>
         <Button type="button" variant="outline" size="sm" disabled={isPending} onClick={onClose} className={TAP_MD}>

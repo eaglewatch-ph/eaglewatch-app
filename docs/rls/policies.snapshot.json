@@ -4294,7 +4294,7 @@
       "roles": [
         "authenticated"
       ],
-      "using": "true",
+      "using": "( SELECT is_active_user() AS is_active_user)",
       "check": null
     },
     {

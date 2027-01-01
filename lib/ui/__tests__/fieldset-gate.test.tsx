@@ -16,7 +16,7 @@ vi.mock('@/app/dashboard/admin/master-lists/_shared/slot-linking-actions', () =>
   linkSlot: vi.fn(), linkSlotsBulk: vi.fn(), linkTempOut: vi.fn(), revalidateManpowerPaths: vi.fn(),
 }))
 vi.mock('@/app/dashboard/admin/master-lists/_shared/slot-actions', () => ({
-  saveSlot: vi.fn(), clearSlot: vi.fn(), moveSlot: vi.fn(), getSlotHistory: vi.fn(),
+  saveSlot: vi.fn(), clearSlot: vi.fn(), moveSlot: vi.fn(), getSlotHistory: vi.fn(), getRecentStarters: vi.fn(async () => []),
 }))
 vi.mock('@/app/dashboard/admin/master-lists/stores/duty-actions', () => ({ saveDutyShift: vi.fn() }))
 vi.mock('@/app/dashboard/admin/clients/detachments/[id]/idofs/actions', () => ({ matchIdofHours: vi.fn() }))

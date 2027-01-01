@@ -22,6 +22,9 @@ const m = vi.hoisted(() => ({
   access: { isAdmin: true, userId: 'u1' },
   sectionView: vi.fn(async () => undefined),
   contact: '0917' as string | null,
+  soundoffRows: [] as Array<{ guard_id: string; submitted_at: string }>,
+  soundoffError: null as unknown,
+  soundoffCalls: [] as unknown[][],
 }))
 
 vi.mock('next/cache', () => ({ revalidatePath: m.revalidatePath }))
@@ -66,12 +69,18 @@ vi.mock('@/lib/supabase/server', () => ({
     },
     from: (table: string) => {
       if (table === 'employees') return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { full_name: 'Juan Cruz' }, error: null }) }) }) }
+      if (table === 'guard_soundoffs') {
+        const chain: Record<string, unknown> = {}
+        for (const k of ['select', 'eq', 'is', 'gte', 'order']) chain[k] = (...a: unknown[]) => { m.soundoffCalls.push([k, ...a]); return chain }
+        chain.limit = async () => ({ data: m.soundoffError ? null : m.soundoffRows, error: m.soundoffError })
+        return chain
+      }
       throw new Error(`${table} read on the session client`)
     },
   }),
 }))
 
-import { saveSlot, getSlotHistory } from '../slot-actions'
+import { saveSlot, getSlotHistory, getRecentStarters } from '../slot-actions'
 
 const setCall = () => m.rpcCalls.find((c) => c.fn === 'set_guard_slot')!
 
@@ -88,6 +97,9 @@ beforeEach(() => {
   m.historyStatus = undefined
   m.access = { isAdmin: true, userId: 'u1' }
   m.contact = '0917'
+  m.soundoffRows = []
+  m.soundoffError = null
+  m.soundoffCalls.length = 0
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
@@ -216,3 +228,42 @@ describe('getSlotHistory', () => {
     expect(m.historySelect).not.toHaveBeenCalled()
   })
 })
+
+describe('getRecentStarters', () => {
+  // Catches: an SA reading who reported at a store outside their scope.
+  it('an SA whose scope lacks the store is refused before any read', async () => {
+    m.access = { isAdmin: false, userId: 'u1' }
+    await expect(getRecentStarters('det-1')).rejects.toThrow(/not in your scope/)
+    expect(m.soundoffCalls).toEqual([])
+  })
+
+  // Catches: a guard listed twice or with an older Start; End, deleted, other-store or older reports counted.
+  it('returns each guard once with the newest Start, from this store\'s live Starts of the last 14 days', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-31T04:00:00Z'))
+    m.soundoffRows = [
+      { guard_id: 'g2', submitted_at: '2026-12-30T22:00:00+00:00' },
+      { guard_id: 'g1', submitted_at: '2026-12-29T22:00:00+00:00' },
+      { guard_id: 'g2', submitted_at: '2026-12-28T22:00:00+00:00' },
+    ]
+    await expect(getRecentStarters('det-1')).resolves.toEqual([
+      { guardId: 'g2', lastStartAt: '2026-12-30T22:00:00+00:00' },
+      { guardId: 'g1', lastStartAt: '2026-12-29T22:00:00+00:00' },
+    ])
+    expect(m.soundoffCalls).toEqual([
+      ['select', 'guard_id, submitted_at'],
+      ['eq', 'detachment_id', 'det-1'],
+      ['eq', 'type', 'start'],
+      ['is', 'deleted_at', null],
+      ['gte', 'submitted_at', '2026-12-17T04:00:00.000Z'],
+      ['order', 'submitted_at', { ascending: false }],
+      ['order', 'id', { ascending: false }],
+    ])
+  })
+
+  // Catches: a failed read passing as "nobody reported here", with nothing logged.
+  it('a failed read rejects with the fixed message', async () => {
+    m.soundoffError = { code: 'XX000', message: 'db text' }
+    await expect(getRecentStarters('det-1')).rejects.toThrow('Could not load the recent guards — try again.')
+  })
+})
+

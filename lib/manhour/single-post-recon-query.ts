@@ -1,12 +1,14 @@
 // lib/manhour/single-post-recon-query.ts — fetch the single-post recon views (service-role admin client).
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { DtrRow, SoundoffRow } from '@/lib/manhour/single-post-recon'
-import { addDaysPHT, eachDayPHT, phtDayBoundsUtc } from '@/lib/datetime/pht'
+import { addDaysPHT, eachDayPHT, phtDayBoundsUtc, todayPHT } from '@/lib/datetime/pht'
 import { fetchAllRows, fetchAllRowsConcurrent } from '@/lib/dashboard/fetch-all-rows'
 import { runWindowed } from '@/lib/supabase/chunked-in'
 
 /** Sound-off windows read at once on the all-sites read. */
 const SOUNDOFF_WINDOWS_AT_ONCE = 5
+/** Days per window for the Ends filed after the range: a request over months of them nears the API's 8 s limit. */
+const LATE_END_WINDOW_DAYS = 30
 
 /**
  * Coarse LOWER `submitted_at` bound for a work-date range, so the sound-off view's submitted_at index narrows the scan. There is
@@ -24,8 +26,9 @@ export function submittedAtBounds(from: string): { gteUtc: string } {
  * response cap, and a lost page throws: a short read would invent and hide flags.
  *
  * The all-sites sound-offs are split by `submitted_at` instead of paged as one query: the view computes `work_date` per row with a
- * function, so each OFFSET page would redo the whole period's work. One window per PHT day up to `to`, then a tail with no upper
- * bound for the Ends filed later (after `to`, only an End can still belong to the range: a Start or Day-off has its own date).
+ * function, so each OFFSET page would redo the whole period's work. One window per PHT day up to `to`, then 30-day windows up to
+ * today, the last one with no upper bound, for the Ends filed later (after `to`, only an End can still belong to the range: a Start
+ * or Day-off has its own date).
  */
 export async function fetchSinglePostReconData(
   admin: SupabaseClient,
@@ -46,11 +49,19 @@ export async function fetchSinglePostReconData(
       return fetchAllRows<SoundoffRow>(() => soundoffQuery().gte('submitted_at', bounds.gteUtc).eq('detachment_id', detachmentId))
     }
     const dayStart = (day: string) => phtDayBoundsUtc(day).gteUtc
-    const windows = [
-      ...eachDayPHT(addDaysPHT(from, -1), to).map((day) => () =>
-        soundoffQuery().gte('submitted_at', dayStart(day)).lt('submitted_at', dayStart(addDaysPHT(day, 1)))),
-      () => soundoffQuery().gte('submitted_at', dayStart(addDaysPHT(to, 1))).eq('type', 'end'),
-    ]
+    const between = (start: string, end: string) =>
+      soundoffQuery().gte('submitted_at', dayStart(start)).lt('submitted_at', dayStart(end))
+    const windows = eachDayPHT(addDaysPHT(from, -1), to).map((day) => () => between(day, addDaysPHT(day, 1)))
+    const today = todayPHT()
+    let lateFrom = addDaysPHT(to, 1)
+    for (let next = addDaysPHT(lateFrom, LATE_END_WINDOW_DAYS); next <= today; next = addDaysPHT(next, LATE_END_WINDOW_DAYS)) {
+      const start = lateFrom
+      const end = next
+      windows.push(() => between(start, end).eq('type', 'end'))
+      lateFrom = next
+    }
+    const lastFrom = lateFrom
+    windows.push(() => soundoffQuery().gte('submitted_at', dayStart(lastFrom)).eq('type', 'end'))
     const batches = await runWindowed(windows, SOUNDOFF_WINDOWS_AT_ONCE, (window) => fetchAllRows<SoundoffRow>(window))
     return batches.flat()
   }

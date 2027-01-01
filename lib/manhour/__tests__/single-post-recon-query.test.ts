@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchSinglePostReconData, submittedAtBounds } from '../single-post-recon-query'
 
@@ -126,8 +126,15 @@ describe('fetchSinglePostReconData — every site, past the 1,000-row response c
     so('edge-next', '2026-10-02', 'start', '2026-10-01T16:00:00.000Z'),
     so('edge-before-tail', '2026-10-05', 'end', '2026-10-05T15:59:59.999Z'),
     so('edge-tail', '2026-10-05', 'end', '2026-10-05T16:00:00.000Z'),
+    // Ends filed weeks later: both sides of the first 30-day edge (2026-11-05 00:00 PHT), and one in the open last window
+    so('late-before-edge', '2026-10-05', 'end', '2026-11-04T15:59:59.999Z'),
+    so('late-on-edge', '2026-10-05', 'end', '2026-11-04T16:00:00.000Z'),
+    so('late-open', '2026-10-05', 'end', '2026-12-20T03:00:00.000Z'),
   ]
   const tables = { v_single_post_dtr: dtrRows, v_single_post_soundoffs: soundoffRows }
+  // "Today" decides how many late windows there are.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-20T04:00:00.000Z') }) })
+  afterEach(() => { vi.useRealTimers() })
   const ids = (rows: unknown[]) => rows.map((r) => String((r as Row).id)).sort()
 
   // Catches: the overview and the Manhour home counting flags from only the first 1,000 time records / sound-offs.

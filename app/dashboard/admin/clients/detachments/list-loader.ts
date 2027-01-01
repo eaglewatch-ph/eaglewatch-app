@@ -37,6 +37,7 @@ export async function loadClientGroupsForFilter(db: Db): Promise<{ id: string; n
 
 /** Every detachment matching the query-level filters (not just the first 1,000). */
 export async function loadFilteredDetachmentRows<T>(db: Db, filter: DetachmentFilter, ctx: FilterCtx): Promise<T[]> {
+  // pii-read: service-role — DetachmentsContent passes the admin client after requireAdmin() in detachments/page.tsx
   return fetchAllRows<T>(() => applyDetachmentFilters(db.from('detachments').select(LIST_SELECT), filter, ctx))
 }
 

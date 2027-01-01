@@ -188,9 +188,10 @@ export async function updateClient(id: string, formData: FormData): Promise<{ ok
 
   const supabase = await createClient()
 
-  // Pre-update snapshot for the per-field audit diff (fetch before writing).
+  // Pre-update snapshot for the per-field audit diff (fetch before writing). It holds the recipient lists, which are read
+  // by the server, after requireAdmin() and the section-edit gate above.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data: beforeRow, error: beforeError } = await (supabase as any)
+  const { data: beforeRow, error: beforeError } = await (createAdminClient() as any)
     .from('clients')
     .select(['name', ...AUDIT_TRACKED_KEYS].join(', '))
     .eq('id', id)

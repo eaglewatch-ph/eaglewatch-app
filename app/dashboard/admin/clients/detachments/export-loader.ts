@@ -12,6 +12,7 @@
 // Used by Task 21 (CSV button) and Tasks 22/24 (PDFs).
 
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { tokenizeDetachmentSearch } from '@/lib/detachment-search-tokens'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { applyDetachmentFilters, resolveAndApplyPreset, readRowsOrThrow, type FilterClient } from '@/lib/detachments/apply-filters'
@@ -80,9 +81,11 @@ export async function loadAllForExport(params: {
   }
 
   // Fresh filtered query per page (builders are single-use); fetchAllRows
-  // pages through all matches with no row cap.
+  // pages through all matches with no row cap. The site phone and the contact presets are read by the server:
+  // exportDetachmentRows, the only caller, runs requireAdmin() and the Clients view gate first.
+  const contactsDb = createAdminClient()
   const buildQuery = () => {
-    let query = (supabase as any)
+    let query = (contactsDb as any)
       .from('detachments')
       .select('id, detachment_id, name, status, area, city, contact_number, ds_count, ns_count, client_id, duty_ds_start, duty_ds_end, duty_ns_start, duty_ns_end, shift_cutoff_time, clients(id, name, client_number, client_groups(id, name))')
       .order('name')
@@ -118,7 +121,7 @@ export async function loadAllForExport(params: {
   // from the hourly detachment_coverage_health snapshot; a pooled sub's row — health 'pooled', own numbers only — is
   // excluded, the pool is counted once at its main). A failed read REJECTS — an export must never download an
   // empty or partial file. Presets with nothing to resolve (dar_off, no_phone, drifting, data_gap) pass through.
-  raw = await resolveAndApplyPreset(supabase, raw, filter, clientsForSearch)
+  raw = await resolveAndApplyPreset(supabase, raw, filter, clientsForSearch, contactsDb)
 
   const driftInputs: DriftInput[] = raw.map((r) => ({
     id: r.id, name: r.name ?? '', status: r.status,

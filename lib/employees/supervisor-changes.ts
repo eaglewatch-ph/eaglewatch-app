@@ -19,8 +19,11 @@ export type SupervisorChangeCategory = 'promotions' | 'positions' | 'detachments
 export const SUPERVISOR_CHANGE_CATEGORY: Record<SupervisorChangeKind, SupervisorChangeCategory> = {
   promotion: 'promotions',
   position: 'positions',
+  // pii-read: open-columns — a filter chip's key, not a table
   added: 'detachments',
+  // pii-read: open-columns — a filter chip's key, not a table
   removed: 'detachments',
+  // pii-read: open-columns — a filter chip's key, not a table
   moved: 'detachments',
   demotion: 'demotions_roles',
   role: 'demotions_roles',

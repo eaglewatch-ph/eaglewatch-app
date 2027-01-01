@@ -4,6 +4,7 @@
 import { cn } from '@/lib/utils'
 import { WIDE_PAGE } from '@/lib/ui/page-width'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { getAdminAccess, canEditSection, canViewSection } from '@/lib/admin-rbac/access'
 import { tokenizeDetachmentSearch } from '@/lib/detachment-search-tokens'
 import { readPinnedDetachmentIds } from '@/lib/dashboard/actions/my-sites'
@@ -134,6 +135,9 @@ export default async function DetachmentsContent({ params }: { params: SearchPar
   // stalling them behind it. (requireAdmin() already gated the route above.)
   const accessP = getAdminAccess()
   const supabase = await createClient()
+  // Site and company contact details (the list columns, completeness and the contact presets) are read by the server:
+  // requireAdmin() in page.tsx, this component's only caller, gates the route.
+  const contactsDb = createAdminClient()
 
   // Suggested main / sub groupings (the card above the table): started here so it overlaps the main query, and only for
   // an admin who can edit Clients (the card's three actions are Clients writes). A failed read hides the card — it is
@@ -189,11 +193,11 @@ export default async function DetachmentsContent({ params }: { params: SearchPar
   if (!zeroPins) {
     // Paged like bulk's resolver (PostgREST caps one read at 1,000 rows) so the list, its section totals and
     // "select all matching" can never disagree. Fresh builder per page, unique id tiebreak — see list-loader.ts.
-    allRows = await loadFilteredDetachmentRows<RawRow>(supabase, filter, { clientList, pinnedIds, qTokens })
+    allRows = await loadFilteredDetachmentRows<RawRow>(contactsDb, filter, { clientList, pinnedIds, qTokens })
 
     // JS anti-join presets (the id-sets can exceed .in()/URL limits, so never
     // feed them into the query). Only fetch the set the active preset needs.
-    allRows = await resolveAndApplyPreset(supabase, allRows, filter, clientList)
+    allRows = await resolveAndApplyPreset(supabase, allRows, filter, clientList, contactsDb)
 
     // Drift is computed for the FULL filtered set (sort + filter need every row,
     // not just the visible page). Only explicit-window stores hit the IDOF load.
@@ -232,6 +236,9 @@ export default async function DetachmentsContent({ params }: { params: SearchPar
         hasIdof: idofSet.has(r.id), incidentCount: 0,
       }
       r.completeness = completenessScore(cRow)
+      // Read for the score only: the list does not show these, so they do not go to the client component.
+      delete (r as Partial<RawRow>).primary_contact
+      delete (r as Partial<RawRow>).client_email_recipients
     }
   }
 

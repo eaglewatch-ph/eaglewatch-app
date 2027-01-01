@@ -3,6 +3,7 @@
 import { requireAdmin } from '@/lib/auth'
 import { getAdminAccess, canViewSection } from '@/lib/admin-rbac/access'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { applyDetachmentFilters, resolveAndApplyPreset, readRowsOrThrow, type FilterClient } from '@/lib/detachments/apply-filters'
 import { readPinnedDetachmentIds } from '@/lib/dashboard/actions/my-sites'
@@ -115,12 +116,15 @@ export async function loadFilteredDetachmentBase(serialized: SerializedFilter): 
     if (pinnedIds.length === 0) return { filtered: [], terminatedCount: await terminatedPromise, supabase }
   }
 
+  // Site and company contact details are read by the server, after requireAdmin() and the lens check above.
+  const contactsDb = createAdminClient()
+
   // The one main query. Embed filter: .eq on the embedded resource path keeps
   // it a LEFT join (no !inner) — detachments without a DC still return, with
   // an empty detachment_supervisors array.
   const rowsPromise = fetchAllRows<RawDetachmentMapRow>(() =>
     applyDetachmentFilters(
-      (supabase as any).from('detachments').select(
+      (contactsDb as any).from('detachments').select(
         'id, name, status, detachment_id, client_id, clients(name), city, area, contact_number, latitude, longitude, geocode_precision, geocode_source, geocode_stale, ' +
         'duty_ds_start, duty_ds_end, duty_ns_start, duty_ns_end, shift_cutoff_time, drift_reconciled_at, ' + // drift_reconciled_at: for the Bundle 2 pin-popup "last reconciled" note
         'detachment_coverage_health!detachment_id(health, authorized, on_duty, computed_at, pooled_into_detachment_id), ' +
@@ -137,7 +141,7 @@ export async function loadFilteredDetachmentBase(serialized: SerializedFilter): 
   )
 
   const [raw, terminatedCount] = await Promise.all([rowsPromise, terminatedPromise])
-  const filtered = await resolveAndApplyPreset(supabase, raw, filter, clientList)
+  const filtered = await resolveAndApplyPreset(supabase, raw, filter, clientList, contactsDb)
   return { filtered, terminatedCount, supabase }
 }
 
@@ -152,7 +156,7 @@ export async function getDetachmentMapPins(serialized: SerializedFilter): Promis
   const rows = filtered.map(rawDetachmentToMapRow)
   const [driftingIds, dataGapIds] = await Promise.all([
     driftingIdsForRows(supabase, filtered as any, today),
-    dataGapIdsForRows(supabase, filtered as any),
+    dataGapIdsForRows(createAdminClient(), filtered as any),
     fillCommanderContacts(rows, "requireAdmin() + canViewSection(access,'clients') in map-actions.ts:getDetachmentMapPins"),
     fillPooledNames(supabase, rows),
   ])
@@ -177,8 +181,13 @@ export async function getDetachmentDrawerProps(id: string): Promise<DrawerProps 
   if (!canViewSection(access, 'clients')) return { error: 'No access to detachments' }
   const supabase = await createClient()
 
-  const { data: det } = await supabase.from('detachments')
+  // The site phone is read by the server, after requireAdmin() and the Clients view gate above.
+  const { data: det, error: detError } = await createAdminClient().from('detachments')
     .select('name, client_id, contact_number, address_1, address_2, city, uniform_type, duty_ds_start').eq('id', id).maybeSingle()
+  if (detError) {
+    console.error('[detachments] drawer site read failed', { error: detError })
+    return { error: 'Could not load the detachment. Try again.' }
+  }
   if (!det) return { error: 'Detachment not found' }
 
   // roster cluster: this detachment + any detachment that shares one of its

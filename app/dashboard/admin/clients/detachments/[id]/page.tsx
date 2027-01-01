@@ -111,6 +111,8 @@ export default async function EditDetachmentPage({
   const { id } = await params
   const sp = (await searchParams) ?? {}
   const supabase = await createClient()
+  // Site and company contact details are read by the server, after requireAdmin() above.
+  const contactsDb = createAdminClient()
 
   // Active DAR coverage: revoked_at IS NULL AND covering_until >= today.
   // Filters out already-expired coverage so the UI only lists currently
@@ -154,9 +156,9 @@ export default async function EditDetachmentPage({
     { data: subRowsRaw, error: subRowsError },
     mcdoStoreTypeLoaded,
   ] = await Promise.all([
-    supabase.from('detachments').select('*').eq('id', id).single(),
+    contactsDb.from('detachments').select('*').eq('id', id).single(),
     // client_number + client_groups: the Client ID / Group chips under the title (nested embed, not a second read).
-    (supabase as any).from('clients').select('id, name, client_email_recipients, client_number, client_groups(id, name)').order('name'),
+    (contactsDb as any).from('clients').select('id, name, client_email_recipients, client_number, client_groups(id, name)').order('name'),
     supabase.from('payroll_batches').select('id, batch_number').eq('active', true).order('batch_number'),
     getPinnedDetachmentIds(),
     // DAR coverage section: primary supervisors with employee name + status,

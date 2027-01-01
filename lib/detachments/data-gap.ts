@@ -26,9 +26,12 @@ export async function dataGapIdsForRows(
 
   // ONE query on clients (few rows, never URL-bloating) to resolve client-level
   // CI recipients — sites that inherit a non-empty client default are NOT a gap.
-  const { data: clientData } = await supabase
+  // pii-read: service-role — requireAdmin() + canViewSection(access,'clients') in map-actions.ts:getDetachmentMapPins
+  const { data: clientData, error: clientError } = await supabase
     .from('clients')
     .select('id, client_email_recipients')
+  // A failed read must not look like "no recipients": that would mark every inheriting site as a gap.
+  if (clientError) throw new Error(`Could not read the client email recipients: ${clientError.message}`)
   const clientRecipMap = new Map<string, string[]>()
   for (const c of (clientData ?? []) as { id: string; client_email_recipients: string[] | null }[]) {
     if ((c.client_email_recipients ?? []).length > 0) {
@@ -41,12 +44,15 @@ export async function dataGapIdsForRows(
   const idofSet = new Set<string>()
   for (let i = 0; i < ids.length; i += 50) {
     const chunk = ids.slice(i, i + 50)
-    const [{ data: cols }, { data: idof }] = await Promise.all([
+    const [{ data: cols, error: colsError }, { data: idof }] = await Promise.all([
+      // pii-read: service-role — requireAdmin() + canViewSection(access,'clients') in map-actions.ts:getDetachmentMapPins
       supabase.from('detachments')
         .select('id, status, client_id, client_email_recipients, contact_number, email, primary_contact, start_date, end_date, address_1, latitude, longitude')
         .in('id', chunk),
       supabase.from('idof_entries').select('detachment_id').in('detachment_id', chunk),
     ])
+    // A failed read must not look like "no gaps".
+    if (colsError) throw new Error(`Could not read the detachment contact fields: ${colsError.message}`)
     for (const c of (cols ?? [])) colRows.push(c)
     for (const e of (idof ?? []) as { detachment_id: string | null }[]) {
       if (e.detachment_id) idofSet.add(e.detachment_id)

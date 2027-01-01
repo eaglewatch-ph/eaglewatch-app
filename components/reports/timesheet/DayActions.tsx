@@ -129,6 +129,7 @@ export default function DayActions({ view, guardId, date, reply, onStore, onDone
   /** A saved day that another store claims too: a matter for the two-store question, and saved hours cannot be kept. */
   const claimed = day.mark === 'look_again' && detail.elsewhere.some((e) => e.kind === 'worked')
   const noKeep = claimed && day.mark === 'look_again' && day.saved.kind === 'worked'
+  const newOne = day.mark === 'look_again' && !!day.now && !day.elsewhereChanged
   const twoStores = claimed || day.mark === 'elsewhere' || (day.mark === 'decide' && day.why === 'two_stores')
   /** The shift is short of its hours: a day of it saved with a reason settles that. */
   const shiftAsks = view.items.some((i) => i.kind === 'shift_hours' && i.date === date && i.shift === shift)
@@ -161,7 +162,7 @@ export default function DayActions({ view, guardId, date, reply, onStore, onDone
       {day.mark === 'look_again' && (
         <div className="flex flex-wrap gap-2">
           {!noKeep && button('Keep', () => save('keep', 'Kept.'), noteNeeded)}
-          {day.now && !day.elsewhereChanged && button('Use the new one', () => save('use_new', 'Saved the new record.'), noteNeeded)}
+          {newOne && button('Use the new one', () => save('use_new', 'Saved the new record.'), noteNeeded)}
         </div>
       )}
 
@@ -209,7 +210,7 @@ export default function DayActions({ view, guardId, date, reply, onStore, onDone
       )}
 
       {(needsReason || shiftAsks || reason) && <ReasonSelect value={reason} onChange={touch(setReason)} />}
-      {(twoStores || DECIDE.has(day.mark) || reason || knownBy) && (
+      {!(checked && noKeep && !newOne) && (twoStores || DECIDE.has(day.mark) || reason || knownBy) && (
         <label className="block space-y-1">
           <span className="block font-medium">Note{reason === 'other' || knownBy === 'other' ? '' : ' (optional)'}</span>
           <Input className={TAP_ALWAYS} maxLength={200} value={note} onChange={(e) => touch(setNote)(e.target.value)} />

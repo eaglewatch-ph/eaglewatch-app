@@ -307,6 +307,8 @@ describe('an opened day: what it offers', () => {
     expect(within(panel).queryAllByRole('button', { name: 'Keep' })).toHaveLength(keeps)
     expect(within(panel).queryAllByRole('button', { name: 'This guard worked here' })).toHaveLength(asks)
     expect(within(panel).queryAllByText('This store is checked. Open it again to change it.')).toHaveLength(status === 'checked' ? 1 : 0)
+    // A note box with no button to send it takes words that are then lost.
+    expect(within(panel).queryAllByRole('textbox', { name: /^Note/ })).toHaveLength(status === 'checked' ? 0 : 1)
   })
 
   // Failure caught: a shift short of its man-hours asks for a reason, and no day of it has one to pick without typing wrong hours first.

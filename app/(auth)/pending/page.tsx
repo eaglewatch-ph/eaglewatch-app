@@ -1,4 +1,4 @@
-import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { getAuthUser } from '@/lib/auth'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
@@ -12,20 +12,21 @@ export const metadata = { title: 'Account Pending' }
 
 
 export default async function PendingPage() {
-  const supabase = await createClient()
   const user = await getAuthUser()
   if (!user) redirect('/login')
 
-  const { data: profile } = await supabase
+  // The person's own sign-up answers, read by the server: only ever by the session's own id.
+  const { data: profile } = await createAdminClient()
     .from('profiles')
     .select('profile_form_submitted_at, status, guard_code_input, first_name, middle_name, last_name, suffix, contact_number')
     .eq('id', user.id)
     .maybeSingle<Pick<Profile, 'profile_form_submitted_at' | 'status' | 'guard_code_input' | 'first_name' | 'middle_name' | 'last_name' | 'suffix' | 'contact_number'>>()
   const submitted = !!profile?.profile_form_submitted_at
-  // 'inactive' = the account was deactivated (e.g. the linked guard was
-  // offboarded — dismissed/resigned/backout/awol_permanent/deceased). That's
-  // a different state from a brand-new signup awaiting approval, so show a
-  // distinct message rather than "Awaiting approval".
+  // 'inactive' = the login was turned off: the linked guard was offboarded
+  // (dismissed/resigned/backout/awol_permanent/deceased), or a newer login
+  // replaced this one (#603). That's a different state from a brand-new signup
+  // awaiting approval, so show a distinct message, true for both, rather than
+  // "Awaiting approval".
   const deactivated = profile?.status === 'inactive'
   const fullName = [profile?.first_name, profile?.middle_name, profile?.last_name, profile?.suffix]
     .map((p) => (p ?? '').trim()).filter(Boolean).join(' ')
@@ -41,11 +42,10 @@ export default async function PendingPage() {
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
             </svg>
           </div>
-          <h1 className="text-xl font-bold text-gray-900 mb-2">Account deactivated</h1>
+          <h1 className="text-xl font-bold text-gray-900 mb-2">This login is turned off</h1>
           <p className="text-sm text-gray-500 mb-8">
-            Access for {user!.email} has been turned off because this account is no longer
-            tied to an active employee. If you believe this is a mistake, please contact
-            your supervisor or the admin team.
+            {user!.email} can no longer be used to sign in. If you have a newer login, sign
+            out and use that one. Otherwise ask HR or your supervisor.
           </p>
           <SignOutButton label="Sign out" />
         </div>

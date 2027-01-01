@@ -44,7 +44,7 @@ export async function geocodeAssignablePool(): Promise<GeocodePoolReturn> {
   // on them) — service-role, admin-gated by requireAdminSectionEdit above.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const admin = createAdminClient() as any
-  const { data: batch, count } = await admin
+  const { data: batch, count, error: batchError } = await admin
     // pii-read: service-role — requireAdminSectionEdit('human-resources') above.
     .from('employees')
     .select('id, street, barangay, city', { count: 'exact' })
@@ -53,6 +53,10 @@ export async function geocodeAssignablePool(): Promise<GeocodePoolReturn> {
     .is('latitude', null)
     .order('id', { ascending: true })
     .limit(BATCH_CAP)
+  if (batchError) {
+    console.error('[guard-fit] could not read the addresses still to look up', { error: batchError })
+    return { error: "Couldn't load the guard list. Try again." }
+  }
   const rows = (batch ?? []) as GeocodableEmployee[]
 
   // Written as the signed-in editor (x-ew-actor) so the employee edit history names them (#2746).
@@ -81,7 +85,10 @@ export async function saveFitWeights(weights: FitWeights): Promise<SaveReturn> {
   const { error } = await (supabase as any)
     .from('app_settings')
     .upsert([{ key: FIT_WEIGHTS_KEY, value: serializeFitWeights(weights), updated_at: new Date().toISOString() }], { onConflict: 'key' })
-  if (error) return { error: error.message }
+  if (error) {
+    console.error('[guard-fit] could not save the weights', { error })
+    return { error: "Couldn't save the weights. Try again." }
+  }
   revalidatePath('/dashboard/admin/human-resources/fit')
   revalidatePath('/dashboard/admin/human-resources/fit/settings')
   return { ok: true }

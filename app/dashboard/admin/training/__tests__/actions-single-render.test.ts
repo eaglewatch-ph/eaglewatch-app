@@ -40,6 +40,11 @@ describe('admin training actions — single render per click', () => {
 const h = vi.hoisted(() => ({
   revalidatePath: vi.fn(),
   getRetroLockPreview: vi.fn(async () => ({ locked: 5, newlyLocked: 2 })),
+  getRetroSwitchBasis: vi.fn(async () => ({
+    curriculumIds: ['c-enforced'],
+    exemptions: [{ id: 'x-exempt', curriculum_id: 'c-enforced', detachment_id: 'd-exempt' }],
+    modules: [{ id: 'm-1', curriculum_id: 'c-enforced', refresher_interval_value: 90, refresher_interval_unit: 'days' }],
+  })),
   savedSettings: vi.fn(async () => ({ retroEnforcementMode: 'soft', retroGraceDays: 14 })),
   rpc: vi.fn(async (_fn: string, _args: Record<string, unknown>) => ({ data: true as boolean | null, error: null })),
   upserts: [] as Record<string, unknown>[],
@@ -113,7 +118,7 @@ vi.mock('@/lib/audit-log', () => ({
   logAuditEvent: vi.fn(async () => undefined),
   resolveAuditContext: vi.fn(async () => ({ actor: { id: 'u-1', email: 'admin@example.test', role: 'admin' }, ip: '203.0.113.7', userAgent: 'vitest' })),
 }))
-vi.mock('@/lib/training/retro-admin', () => ({ getRetroLockPreview: h.getRetroLockPreview }))
+vi.mock('@/lib/training/retro-admin', () => ({ getRetroLockPreview: h.getRetroLockPreview, getRetroSwitchBasis: h.getRetroSwitchBasis }))
 vi.mock('@/lib/training/settings', async (original) => ({
   ...(await original<typeof import('@/lib/training/settings')>()), getTrainingDashboardSettingsStrict: h.savedSettings,
 }))
@@ -438,7 +443,7 @@ describe('a change that tightens the lock in hard mode', () => {
   // A card opened in Soft, before the scheduled switch, locked guards on one tick with no box.
   it('enforcing a curriculum without confirmed counts writes nothing and asks', async () => {
     await expect(enforce()).resolves.toEqual(ASK(14))
-    expect(h.getRetroLockPreview).toHaveBeenCalledWith({ enforceCurriculumId: ID })
+    expect(h.getRetroLockPreview).toHaveBeenCalledWith({ enforceCurriculumId: ID }, { retroEnforcementMode: 'hard', retroGraceDays: 14 })
     expect(writes()).toEqual([])
     expect(logAuditEvent).not.toHaveBeenCalled()
   })
@@ -447,7 +452,8 @@ describe('a change that tightens the lock in hard mode', () => {
   it('a period below the SAVED one writes nothing and asks, with the saved period', async () => {
     saved('hard', 21)
     await expect(shorten(10)).resolves.toEqual(ASK(21))
-    expect(h.getRetroLockPreview).toHaveBeenCalledWith({ graceDays: 10 })
+    // the period the database will compare is the one the count is made under
+    expect(h.getRetroLockPreview).toHaveBeenCalledWith({ graceDays: 10 }, { retroEnforcementMode: 'hard', retroGraceDays: 21 })
     expect(writes()).toEqual([])
     expect(logAuditEvent).not.toHaveBeenCalled()
   })
@@ -556,6 +562,122 @@ describe('a change that tightens the lock in hard mode', () => {
     expect(res).not.toHaveProperty('confirm')
     expect(h.getRetroLockPreview).not.toHaveBeenCalled()
     expect(writes()).toEqual([])
+  })
+})
+
+// Switching to Hard restricts everyone past the grace period at once, so it is confirmed on the number the server counted just now.
+describe('switching re-certification to Hard', () => {
+  const saved = (retroEnforcementMode: 'off' | 'soft' | 'hard', retroGraceDays = 14) =>
+    h.savedSettings.mockResolvedValue({ retroEnforcementMode, retroGraceDays })
+  const set = async (mode: 'off' | 'soft' | 'hard', confirmed?: unknown) =>
+    (await import('../actions')).setRetroEnforcementMode(mode, confirmed as never)
+  const writes = () => [...h.upserts, ...h.rpc.mock.calls]
+  const COUNTS = { locked: 5, newlyLocked: 2 }
+  const ASK = (counts = COUNTS) => ({ ok: false, error: expect.stringMatching(/nothing was changed/i), confirm: { ...counts, savedGrace: 14 } })
+  const switchWrite = (mode: string, grace: number) => ['training_switch_retro_hard', {
+    p_expected_mode: mode, p_expected_grace: grace, p_counted_curricula: ['c-enforced'], p_counted_exemptions: ['x-exempt'],
+    // without the curriculum, a module moved into an enforced one after the count passes the database check
+    p_counted_modules: [{ id: 'm-1', curriculum_id: 'c-enforced', value: 90, unit: 'days' }],
+  }]
+
+  beforeEach(() => {
+    h.upserts.length = 0
+    h.rpc.mockClear()
+    h.getRetroLockPreview.mockClear()
+    h.getRetroSwitchBasis.mockClear()
+    saved('soft')
+    vi.mocked(logAuditEvent).mockClear()
+  })
+
+  // One click wrote Hard on whatever number the page had loaded with.
+  it.each([
+    ['soft', COUNTS], ['off', COUNTS], ['soft', { locked: 0, newlyLocked: 0 }], ['off', { locked: 0, newlyLocked: 0 }],
+  ] as const)('from %s, counting %o: without confirmed counts it writes nothing and asks', async (from, counts) => {
+    saved(from)
+    h.getRetroLockPreview.mockResolvedValueOnce(counts)
+    await expect(set('hard')).resolves.toEqual(ASK(counts))
+    expect(h.getRetroLockPreview).toHaveBeenCalledWith(
+      { switchToHard: await h.getRetroSwitchBasis.mock.results[0].value }, { retroEnforcementMode: from, retroGraceDays: 14 })
+    expect(writes()).toEqual([])
+    expect(logAuditEvent).not.toHaveBeenCalled()
+  })
+
+  // More guards went past the grace period while the box was open: the old confirmation restricted them unasked.
+  it.each([
+    ['another total', { locked: 3, newlyLocked: 2 }],
+    ['null', null],
+  ])('confirmed counts that differ (%s) write nothing and return the fresh ones', async (_name, confirmed) => {
+    await expect(set('hard', confirmed)).resolves.toEqual(ASK())
+    expect(writes()).toEqual([])
+  })
+
+  // The grace period was shortened while the box was open: the same counts turned Hard on under a period the admin never saw.
+  it.each([
+    ['another period', 14],
+    ['no period', undefined],
+    ['text for the period', '7'],
+  ])('the same counts with %s ask again, with the saved period, and write nothing', async (_name, savedGrace) => {
+    saved('soft', 7)
+    await expect(set('hard', { ...COUNTS, savedGrace })).resolves.toEqual(
+      { ok: false, error: expect.stringMatching(/nothing was changed/i), confirm: { ...COUNTS, savedGrace: 7 } })
+    expect(writes()).toEqual([])
+    expect(logAuditEvent).not.toHaveBeenCalled()
+  })
+
+  it('writes through the database check, with what was counted, once the counts match, and audits', async () => {
+    saved('soft', 21)
+    await expect(set('hard', { ...COUNTS, savedGrace: 21 })).resolves.toEqual({ ok: true })
+    expect(writes()).toEqual([switchWrite('soft', 21)])
+    expect(logAuditEvent).toHaveBeenCalledTimes(1)
+    expect(logAuditEvent).toHaveBeenCalledWith(expect.objectContaining({ action: 'training.retro_enforcement.change', metadata: { before: 'soft', after: 'hard' } }))
+  })
+
+  // A second read between the count and the write could name as counted something the count never saw.
+  it('reads what the switch is judged on once, and counts on that very reading', async () => {
+    await set('hard', COUNTS)
+    expect(h.getRetroSwitchBasis).toHaveBeenCalledTimes(1)
+    const basis = await h.getRetroSwitchBasis.mock.results[0].value
+    expect((h.getRetroLockPreview.mock.calls[0] as unknown[])[0]).toEqual({ switchToHard: basis })
+  })
+
+  // A question in front of a mode that is already saved is noise; a plain write there would skip the database check.
+  it('already Hard: no question, still written through the database check', async () => {
+    saved('hard')
+    await expect(set('hard')).resolves.toEqual({ ok: true })
+    expect(h.getRetroLockPreview).not.toHaveBeenCalled()
+    expect(writes()).toEqual([switchWrite('hard', 14)])
+  })
+
+  // The settings, a curriculum or an exemption changed between the count and the write: reported as saved, it never was.
+  it('a refusal by the database says the settings changed, with no audit row', async () => {
+    h.rpc.mockResolvedValueOnce({ data: false, error: null })
+    await expect(set('hard', { ...COUNTS, savedGrace: 14 })).resolves.toEqual({
+      ok: false, error: 'The training settings were changed by someone else just now, so nothing was changed here. Please try again.',
+    })
+    expect(logAuditEvent).not.toHaveBeenCalled()
+  })
+
+  // A read that did not arrive, taken as "nothing there", let the switch through on no count.
+  it.each([
+    ['saved settings', h.savedSettings, 'The saved settings could not be checked, so nothing was changed. Please try again.'],
+    ['enforced curricula and exemptions', h.getRetroSwitchBasis, 'The enforced curricula and exemptions could not be checked, so nothing was changed. Please try again.'],
+    ['count', h.getRetroLockPreview, 'The number of guards could not be checked, so nothing was changed. Please try again.'],
+  ] as const)('writes nothing when the %s does not load', async (_name, read, error) => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    read.mockRejectedValueOnce(new Error('boom'))
+    await expect(set('hard', COUNTS)).resolves.toEqual({ ok: false, error })
+    expect(writes()).toEqual([])
+    spy.mockRestore()
+  })
+
+  // Off and Soft restrict nobody: a count or a question there would only be able to block leaving Hard.
+  it.each(['off', 'soft'] as const)('%s saves at once and counts nothing', async (mode) => {
+    saved('hard')
+    await expect(set(mode)).resolves.toEqual({ ok: true })
+    expect(h.upserts).toEqual([expect.objectContaining({ key: 'training.retro_enforcement_mode', value: mode })])
+    expect(h.rpc).not.toHaveBeenCalled()
+    expect(h.getRetroLockPreview).not.toHaveBeenCalled()
+    expect(h.getRetroSwitchBasis).not.toHaveBeenCalled()
   })
 })
 

@@ -7,12 +7,15 @@ import { NextResponse } from 'next/server'
 import { renderToBuffer } from '@react-pdf/renderer'
 import { createClient } from '@/lib/supabase/server'
 import { requireSaOrAdmin } from '@/lib/auth'
+import { getAdminAccess } from '@/lib/admin-rbac/access'
+import { passesSectionView } from '@/lib/admin-rbac/require'
 import { loadShiftRollup } from '@/lib/store-shifts/load-shift-rollup'
 import { buildBrandMatrix } from '@/lib/store-shifts/brand-matrix'
 import { buildPsStoresPdfData } from '@/lib/store-shifts/pdf/build-ps'
 import { PsStoresSummaryPdf } from '@/lib/store-shifts/pdf/PsStoresSummaryPdf'
 import { PS_CONFIG } from '@/lib/store-shifts/clients'
 import { pdfErrorResponse } from '@/lib/pdf/error-response'
+import { loadTerritorySelection } from '@/lib/sa-territories/pdf-selection'
 import { parsePsStoreFilters } from '@/lib/store-shifts/ps-store-filters'
 import { asOfFromSearchParams } from '@/lib/store-shifts/date-range'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
@@ -22,6 +25,9 @@ export const runtime = 'nodejs' // @react-pdf/renderer needs fs (fonts/logo)
 
 async function handleGET(req: Request) {
   await requireSaOrAdmin() // same gate as the Stores tab page
+  // ...and the page's section decision, before anything is loaded (as app/api/export/ci-stats does).
+  const admin = await getAdminAccess()
+  if (admin && !passesSectionView(admin, 'reports-sa')) return new NextResponse('Forbidden', { status: 403 })
   const supabase = await createClient()
   const searchParams = new URL(req.url).searchParams
   // ?asof= — the Dashboard's "IDOF authorization as of" date. getAll + the page's normalizer: a repeated key falls back
@@ -36,7 +42,12 @@ async function handleGET(req: Request) {
   // and man-hours/reliever tables are NOT filtered (whole-client aggregates
   // from a different pipeline) — see PsStoresPdfData.filterNote.
   const filters = parsePsStoreFilters(searchParams)
-  const data = buildPsStoresPdfData(roll, matrix, PS_CONFIG, filters)
+  // ?view=territories: the Territories list's own filters and predicate pick the stores. A failed read throws, so the
+  // PDF is never printed unfiltered.
+  const selection = searchParams.get('view') === 'territories'
+    ? await loadTerritorySelection(supabase, 'planet_sports', roll, searchParams)
+    : undefined
+  const data = buildPsStoresPdfData(roll, matrix, PS_CONFIG, filters, selection)
   const generatedAt = formatPhtDateTime(new Date(), 'medium')
   const buffer = await renderToBuffer(<PsStoresSummaryPdf data={data} generatedAt={generatedAt} />)
   const filename = `planet-sports-store-shifts-${roll.refDate}.pdf`

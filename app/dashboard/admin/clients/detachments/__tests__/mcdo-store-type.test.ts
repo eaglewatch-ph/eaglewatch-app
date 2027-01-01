@@ -88,6 +88,7 @@ vi.mock('@/lib/supabase/server', () => ({
 import { createDetachment, updateDetachment } from '../actions'
 import { resolveLocation } from '@/lib/detachments/resolve-location'
 import { logAuditEvent } from '@/lib/audit-log'
+import { readRequirementValues } from '@/lib/client-requirements/parse'
 
 // A first manhours line and one supervisor, which createDetachment requires for an active store.
 const SETUP: Record<string, string> = {
@@ -100,6 +101,7 @@ function form(over: Record<string, string | null> = {}) {
   const base: Record<string, string> = {
     name: 'Synthetic Post', city: 'Quezon City', area: 'NCR', status: 'single_post', reliever_ratio: '5:1', client_email_recipients: 'ops@example.com',
     client_id: MCDO, batch_id: '00000000-0000-4000-8000-0000000000b1', mcdo_store_type: 'franchise', mcdo_store_type_expected: '',
+    requirements_opened: JSON.stringify(readRequirementValues(() => null)),
   }
   for (const [k, v] of Object.entries({ ...base, ...over })) if (v !== null) fd.set(k, v)
   return fd

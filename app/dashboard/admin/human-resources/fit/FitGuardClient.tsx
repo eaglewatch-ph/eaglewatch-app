@@ -1,17 +1,25 @@
 'use client'
-import { useEffect, useRef, useState, useTransition } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import {
-  ShieldCheck, Fingerprint, GraduationCap, MapPinned, TriangleAlert, Info, Navigation,
+  ShieldCheck, Fingerprint, GraduationCap, MapPinned, TriangleAlert, Info,
   Building2, ExternalLink, Hash, Clock, Briefcase, Cake, Ruler, User, type LucideIcon,
 } from 'lucide-react'
 import EmployeePicker from '@/components/pickers/EmployeePicker'
 import { EMPLOYEE_ASSIGNABLE_STATUSES } from '@/lib/employee-statuses'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Panel } from '@/components/ui/panel'
+import { EmptyState } from '@/components/ui/empty-state'
+import { SegmentedToggle } from '@/components/ui/segmented-toggle'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Button } from '@/components/ui/button'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
+import { noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
+import { actionFailureText } from '@/lib/ui/failure-text'
+import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { cn } from '@/lib/utils'
 import { TAP_MD, TAP_SLOP_FIXED_MD } from '@/lib/ui/tap-target'
 import { whenStreamSettled } from '@/lib/ui/stream-settled'
@@ -37,7 +45,12 @@ function fmtDuration(months: number | null): string | null {
 
 export function FitGuardClient({ initialGuardId, initialGuardLabel }: { initialGuardId: string | null; initialGuardLabel: string | null }) {
   const router = useRouter()
+  const safeRefresh = useSafeRefresh()
   const [guardId, setGuardId] = useState(initialGuardId)
+  const [guardLabel, setGuardLabel] = useState(initialGuardLabel)
+  // The guard the URL named at the last render, and a key that re-seeds the picker when the URL (not the picker) moved.
+  const [urlGuardId, setUrlGuardId] = useState(initialGuardId)
+  const [pickerKey, setPickerKey] = useState(0)
   const [view, setView] = useState<GuardFitView | null>(null)
   const [err, setErr] = useState('')
   const [onlyNeed, setOnlyNeed] = useState(true)
@@ -45,80 +58,156 @@ export function FitGuardClient({ initialGuardId, initialGuardLabel }: { initialG
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [pinMode, setPinMode] = useState<'default' | 'experience'>('default')
   const [bandByDet, setBandByDet] = useState<Record<string, string> | null>(null)
+  const [bandErr, setBandErr] = useState('')
   const [roadChecks, setRoadChecks] = useState<Record<string, { roadKm: number; minutes: number }>>({})
-  const [pending, start] = useTransition()
-  // True only while the page-load run is parked behind the stream. Not a
-  // transition: an async transition held open keeps every other router update
+  const [roadBusy, setRoadBusy] = useState(false)
+  const [roadErr, setRoadErr] = useState('')
+  // Plain state, not a transition: an async transition held open keeps every other router update
   // on the page entangled behind it (lib/ui/stream-settled.ts).
-  const [waiting, setWaiting] = useState(false)
-  // Bumped by every run: a slower earlier run never overwrites a newer one.
+  const [loading, setLoading] = useState(false)
+  // Bumped by every run: only the latest one may set the list, the error and the loading state.
   const runGenRef = useRef(0)
+  // Bumped by every road check and by every change of guard.
+  const roadGenRef = useRef(0)
+  const bandsAskedRef = useRef(false)
   // Set by the first thing the USER changes; only the page-load run defers.
   const userChangedRef = useRef(false)
+
+  /** Nothing measured or ranked for the earlier guard stays on screen. */
+  function showGuard(id: string | null) {
+    setGuardId(id)
+    setView(null)
+    setErr('')
+    setSelectedId(null)
+    setRoadChecks({})
+    setRoadBusy(false)
+    setRoadErr('')
+  }
+
+  // Back, Forward or a link changed ?employeeId=: the page follows it.
+  if (initialGuardId !== urlGuardId) {
+    setUrlGuardId(initialGuardId)
+    if (initialGuardId !== guardId) {
+      showGuard(initialGuardId)
+      setGuardLabel(initialGuardLabel)
+      setPickerKey((k) => k + 1)
+    }
+  }
 
   function run(id: string) {
     const gen = ++runGenRef.current
     setErr('')
-    const dispatch = () => start(async () => {
+    setRoadErr('')
+    setLoading(true)
+    const dispatch = async () => {
       if (runGenRef.current !== gen) return
-      const r: SuggestResult = await suggestBetterPlacements({ guardId: id, onlyNeed, onlyEligible: onlyQualified })
-      if (runGenRef.current !== gen) return
-      if ('error' in r) { setErr(r.error); setView(null) } else setView(r.view)
-    })
-    if (userChangedRef.current) { setWaiting(false); dispatch(); return }
+      try {
+        const r: SuggestResult = await suggestBetterPlacements({ guardId: id, onlyNeed, onlyEligible: onlyQualified })
+        // These three actions only read: run the refresh an earlier rejected call still owes, even when this answer is superseded.
+        if (noteServerReached()) void safeRefresh()
+        if (runGenRef.current !== gen) return
+        if ('error' in r) { setErr(r.error); setView(null) } else setView(r.view)
+      } catch (e) {
+        if (runGenRef.current !== gen) return
+        addBreadcrumbLazy('action.rejected', 'human-resources:fit:suggest')
+        setView(null)
+        setErr(actionFailureText(e, "Couldn't load the site suggestions. Check your connection and try again."))
+        if (!isSignedOutRejection(e)) void safeRefresh()
+      }
+      setLoading(false)
+    }
+    if (userChangedRef.current) { void dispatch(); return }
     // The page-load run (the effect below fires on mount): not before the page
     // has finished streaming in (lib/ui/stream-settled.ts).
-    setWaiting(true)
-    void whenStreamSettled().then(() => {
-      if (runGenRef.current !== gen) return
-      setWaiting(false)
-      dispatch()
-    })
+    void whenStreamSettled().then(dispatch)
   }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { if (guardId) run(guardId) }, [guardId, onlyNeed, onlyQualified])
+  useEffect(() => {
+    if (guardId) { run(guardId); return }
+    runGenRef.current++
+    setLoading(false)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [guardId, onlyNeed, onlyQualified])
+  useEffect(() => { roadGenRef.current++ }, [guardId])
+
+  function chooseGuard(e: { id: string; full_name: string | null } | null) {
+    userChangedRef.current = true
+    showGuard(e?.id ?? null)
+    setGuardLabel(e?.full_name ?? null)
+    router.replace(e ? `/dashboard/admin/human-resources/fit?employeeId=${e.id}` : '/dashboard/admin/human-resources/fit')
+  }
+
+  async function roadCheck(id: string, detachmentIds: string[]) {
+    const gen = ++roadGenRef.current
+    setRoadErr('')
+    setRoadBusy(true)
+    try {
+      const r = await roadCheckTopPlacements(id, detachmentIds)
+      if (noteServerReached()) void safeRefresh()
+      if (roadGenRef.current !== gen) return
+      if (!r.ok) setRoadErr(r.error)
+      else setRoadChecks((prev) => ({ ...prev, ...Object.fromEntries(r.routes.map((x) => [x.detachmentId, x])) }))
+    } catch (e) {
+      if (roadGenRef.current !== gen) return
+      addBreadcrumbLazy('action.rejected', 'human-resources:fit:road-check')
+      setRoadErr(actionFailureText(e, 'Road check failed — check your connection and try again.'))
+      if (!isSignedOutRejection(e)) void safeRefresh()
+    }
+    setRoadBusy(false)
+  }
+
+  async function loadBands() {
+    if (bandByDet !== null || bandsAskedRef.current) return
+    bandsAskedRef.current = true
+    setBandErr('')
+    try {
+      const bands = await loadCrewExperienceBands()
+      if (noteServerReached()) void safeRefresh()
+      setBandByDet(bands)
+    } catch (e) {
+      addBreadcrumbLazy('action.rejected', 'human-resources:fit:crew-experience')
+      setBandErr(actionFailureText(e, "Couldn't load crew experience. Check your connection and try again."))
+      if (!isSignedOutRejection(e)) void safeRefresh()
+    }
+    bandsAskedRef.current = false
+  }
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[460px_1fr]">
-      <div className="space-y-3">
-        {!initialGuardId && (
-          <EmployeePicker
-            name="fit_guard" recentKey="fit" defaultValue={guardId ?? ''} defaultLabel={initialGuardLabel ?? ''}
-            placeholder="Search by name or guard code…" searchOpts={{ statusIn: EMPLOYEE_ASSIGNABLE_STATUSES }}
-            showTrainingBadge
-            onChange={(e) => { userChangedRef.current = true; setGuardId(e?.id ?? null); if (e) router.replace(`/dashboard/admin/human-resources/fit?employeeId=${e.id}`) }}
+    // min-w-0 / minmax(0,…): a long site line must not widen the page on a phone.
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[460px_minmax(0,1fr)]">
+      <div className="min-w-0 space-y-3">
+        <EmployeePicker
+          key={pickerKey}
+          name="fit_guard" recentKey="fit" defaultValue={guardId ?? ''} defaultLabel={guardLabel ?? ''}
+          placeholder="Search by name or guard code…" searchOpts={{ statusIn: EMPLOYEE_ASSIGNABLE_STATUSES }}
+          showTrainingBadge
+          onChange={chooseGuard}
+        />
+
+        {!guardId && (
+          <EmptyState
+            kind="nothing-yet"
+            message={<>Pick a guard to see which sites fit them best. Search above, or open this from a guard&apos;s profile with &ldquo;Suggest better placements&rdquo;.</>}
           />
         )}
 
-        {!guardId && !view && (
-          <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed bg-muted/30 px-6 py-12 text-center">
-            <Navigation className="size-7 text-muted-foreground" aria-hidden />
-            <p className="text-sm font-medium">Pick a guard to see their best-fit sites</p>
-            <p className="max-w-sm text-sm text-muted-foreground">Search above, or open this from a guard&apos;s profile via &ldquo;Suggest better placements.&rdquo;</p>
-          </div>
-        )}
+        {err && guardId && <LoadFailedAlert what="the site suggestions" error={err} onRetry={() => { userChangedRef.current = true; run(guardId) }} />}
 
-        {err && (
-          <div className="flex items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive" role="alert">
-            <TriangleAlert className="size-4 shrink-0" aria-hidden /> {err}
-          </div>
-        )}
+        {loading && <ScoringSkeleton />}
 
-        {(pending || waiting) && <ScoringSkeleton />}
-
-        {!(pending || waiting) && view && (
+        {!loading && view && guardId && (
           <>
             <GuardSummary view={view} />
 
             {!view.origin && (
               <Banner tone="warn" icon={TriangleAlert}>
-                No home geocode or current site — distance can&apos;t be measured for this guard yet. Add a home address
-                (auto-geocodes on save) or run the pool geocode under Weights.
+                This guard&apos;s home address isn&apos;t on the map yet and {view.inputs.detachmentId ? "their current site can't be measured from" : 'they have no current site'}, so distance can&apos;t be measured.
+                Add a home address on their profile, or use &ldquo;Find home addresses&rdquo; on the Weights page.
               </Banner>
             )}
             {view.origin?.source === 'current_site' && (
               <Banner tone="muted" icon={Info}>
-                Home not geocoded yet, so distance isn&apos;t counted in the score. The km below are from {view.origin.label} for reference only — run the pool geocode (Weights) to factor real commute.
+                This guard&apos;s home address isn&apos;t on the map yet, so distance isn&apos;t counted in the score. The km shown are from
+                their {view.origin.label}, for reference only. Use &ldquo;Find home addresses&rdquo; on the Weights page to count the commute.
               </Banner>
             )}
 
@@ -133,29 +222,45 @@ export function FitGuardClient({ initialGuardId, initialGuardLabel }: { initialG
               </div>
               {view.sites.length > 0 && (
                 <>
-                  <span className="ml-auto text-xs text-muted-foreground tabular-nums">{view.sites.length} sites</span>
-                  <button
-                    type="button"
-                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center text-xs font-medium text-blue-600 hover:underline disabled:opacity-50"
-                    disabled={pending}
-                    onClick={() => start(async () => {
-                      const top = view.sites.slice(0, 3).map((s) => s.detachmentId)
-                      const r = await roadCheckTopPlacements(guardId!, top)
-                      if (!r.ok) { setErr(r.error); return }
-                      setRoadChecks((prev) => ({ ...prev, ...Object.fromEntries(r.routes.map((x) => [x.detachmentId, x])) }))
-                    })}
-                    title="Fetch real road routes for the top 3 sites (cached afterward)"
-                  >
-                    Road-check top 3
-                  </button>
+                  <span className="ml-auto text-xs text-muted-foreground tabular-nums">{view.sites.length} {view.sites.length === 1 ? 'site' : 'sites'}</span>
+                  {view.origin?.source === 'home' && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className={TAP_MD}
+                      disabled={roadBusy}
+                      onClick={() => void roadCheck(guardId, view.sites.slice(0, 3).map((x) => x.detachmentId))}
+                      title="Fetch real road routes (kept for next time)"
+                    >
+                      {roadBusy ? 'Checking road travel…' : view.sites.length === 1 ? 'Check road travel for this site' : `Check road travel for the top ${Math.min(3, view.sites.length)}`}
+                    </Button>
+                  )}
                 </>
               )}
             </div>
 
+            {roadErr && view.origin?.source === 'home' && (
+              <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-danger-fg">
+                <p className="min-w-0 flex-1 break-words">{roadErr}</p>
+                <Button type="button" variant="outline" size="sm" className={TAP_MD} onClick={() => void roadCheck(guardId, view.sites.slice(0, 3).map((x) => x.detachmentId))}>
+                  Retry
+                </Button>
+              </div>
+            )}
+
             {view.sites.length === 0 ? (
-              <p className="rounded-lg border border-dashed bg-muted/30 p-6 text-center text-sm text-muted-foreground">
-                No matching sites for the current filters.
-              </p>
+              !view.origin ? (
+                <EmptyState kind="nothing-yet" message="Sites can't be ranked until this guard has a location." />
+              ) : onlyNeed || onlyQualified ? (
+                <EmptyState
+                  kind="no-match"
+                  message="No sites match these filters."
+                  onClearFilters={() => { userChangedRef.current = true; setOnlyNeed(false); setOnlyQualified(false) }}
+                />
+              ) : (
+                <EmptyState kind="nothing-yet" message={`No other sites within 100 km of this guard's ${view.origin.source === 'home' ? 'home' : 'current site'}.`} />
+              )
             ) : (
               <ul className="space-y-2">
                 {view.sites.map((s) => (
@@ -169,11 +274,11 @@ export function FitGuardClient({ initialGuardId, initialGuardLabel }: { initialG
                       searchedGuardYears={view.searchedGuardYears}
                     />
                     {roadChecks[s.detachmentId] && (
-                      <p className="mt-1 pl-1 text-[11px] text-indigo-700">
-                        Road route: {roadChecks[s.detachmentId].roadKm} km ·{' '}
+                      <p className="mt-1 pl-1 text-xs text-info-fg">
+                        By road: {roadChecks[s.detachmentId].roadKm} km ·{' '}
                         {Math.floor(roadChecks[s.detachmentId].minutes / 60) > 0
                           ? `${Math.floor(roadChecks[s.detachmentId].minutes / 60)}h ${roadChecks[s.detachmentId].minutes % 60}m`
-                          : `${roadChecks[s.detachmentId].minutes}m`} (congestion-adjusted)
+                          : `${roadChecks[s.detachmentId].minutes}m`}, allowing for traffic
                       </p>
                     )}
                   </li>
@@ -184,34 +289,19 @@ export function FitGuardClient({ initialGuardId, initialGuardLabel }: { initialG
         )}
       </div>
 
-      <div className="lg:sticky lg:top-4 space-y-2">
-        <div className="flex items-center gap-2 text-xs">
-          <span className="text-muted-foreground">Pins:</span>
-          <button
-            type="button"
-            onClick={() => setPinMode('default')}
-            aria-pressed={pinMode === 'default'}
-            className={cn(TAP_MD, 'inline-flex items-center md:inline-block px-2 py-0.5 rounded', pinMode === 'default' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-700')}
-          >
-            Need
-          </button>
-          <button
-            type="button"
-            onClick={async () => {
-              setPinMode('experience')
-              if (bandByDet === null) {
-                const b = await loadCrewExperienceBands()
-                setBandByDet(b)
-              }
-            }}
-            aria-pressed={pinMode === 'experience'}
-            className={cn(TAP_MD, 'inline-flex items-center md:inline-block px-2 py-0.5 rounded', pinMode === 'experience' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-700')}
-          >
-            Crew experience
-          </button>
+      <div className="min-w-0 space-y-2 lg:sticky lg:top-4">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="text-muted-foreground" aria-hidden>Pins:</span>
+          <SegmentedToggle
+            label="Map pin colours"
+            options={[{ value: 'default', label: 'Need' }, { value: 'experience', label: 'Crew experience' }]}
+            value={pinMode}
+            onChange={(v) => { setPinMode(v); if (v === 'experience') void loadBands() }}
+          />
         </div>
-        {pinMode === 'experience' && (
-          <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+        {pinMode === 'experience' && bandErr && <LoadFailedAlert what="crew experience" error={bandErr} onRetry={() => void loadBands()} />}
+        {pinMode === 'experience' && !bandErr && (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             {BANDS.map((b) => (
               <span key={b} className="inline-flex items-center gap-1">
                 <span className="inline-block w-3 h-3 rounded-full" style={{ backgroundColor: BAND_COLORS[b] }} />
@@ -227,7 +317,7 @@ export function FitGuardClient({ initialGuardId, initialGuardLabel }: { initialG
             selectedId={selectedId}
             onSelect={setSelectedId}
             stage={2}
-            loading={pending}
+            loading={loading}
             colorMode={pinMode}
             experienceBandByDet={bandByDet ?? undefined}
           />
@@ -242,23 +332,21 @@ function Banner({ tone, icon: Icon, children }: { tone: 'warn' | 'muted'; icon: 
     <div
       className={cn(
         'flex items-start gap-2 rounded-lg border p-2.5 text-xs',
-        tone === 'warn'
-          ? 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200'
-          : 'border-border bg-muted/40 text-muted-foreground',
+        tone === 'warn' ? 'border-warning-border bg-warning-surface text-warning-fg' : 'border-border bg-muted text-muted-foreground',
       )}
     >
       <Icon className="mt-px size-3.5 shrink-0" aria-hidden />
-      <span>{children}</span>
+      <span className="min-w-0 break-words">{children}</span>
     </div>
   )
 }
 
-function Stat({ icon: Icon, label, value, emphasize }: { icon: LucideIcon; label: string; value: string; emphasize?: boolean }) {
+function Stat({ icon: Icon, label, value }: { icon: LucideIcon; label: string; value: string }) {
   return (
-    <div className="flex items-center gap-1.5">
-      <Icon className="size-3.5 text-muted-foreground" aria-hidden />
+    <div className="flex min-w-0 items-center gap-1.5">
+      <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
       <span className="text-muted-foreground">{label}</span>
-      <span className={cn('font-medium tabular-nums', emphasize ? 'text-foreground' : 'text-foreground')}>{value}</span>
+      <span className="min-w-0 break-words font-medium tabular-nums text-foreground">{value}</span>
     </div>
   )
 }
@@ -268,27 +356,23 @@ function GuardSummary({ view }: { view: GuardFitView }) {
   const g = view.inputs
   const s = g.guard.signals
   const training = s.training.enrolled ? (s.training.requiredComplete ? 'complete' : `${Math.round(s.training.overallPct ?? 0)}%`) : '—'
-  const home = g.hasHomeGeocode ? 'geocoded' : g.city ? 'on file' : 'none'
+  const home = g.hasHomeGeocode ? 'on the map' : g.city ? 'address on file' : 'none'
   const atSite = fmtDuration(monthsBetween(g.currentSiteSince, today))
   const tenure = fmtDuration(monthsBetween(g.guard.startDate, today))
   const age = g.guard.birth_date ? String(ageOnDate(g.guard.birth_date, today)) : '—'
   const height = g.guard.height_feet != null ? `${g.guard.height_feet}'${g.guard.height_inches ?? 0}"` : '—'
   const gender = g.gender ? g.gender.charAt(0).toUpperCase() + g.gender.slice(1) : '—'
   return (
-    <Card className="gap-3">
-      <CardHeader>
-        <CardTitle className="text-base">
-          <Link
-            href={`/dashboard/admin/human-resources/employees/${g.guard.id}`}
-            className={cn(TAP_MD, 'inline-flex items-center gap-1 hover:underline')}
-          >
-            {g.fullName}
-            <ExternalLink className="size-3.5 text-muted-foreground" aria-hidden />
-          </Link>
-        </CardTitle>
-        <p className="text-xs capitalize text-muted-foreground">{g.guard.status.replace(/_/g, ' ')}</p>
-      </CardHeader>
-      <CardContent className="space-y-2.5 text-xs">
+    <Panel
+      title={
+        <Link href={`/dashboard/admin/human-resources/employees/${g.guard.id}`} className={cn(TAP_MD, 'inline-flex items-center gap-1 hover:underline')}>
+          {g.fullName}
+          <ExternalLink className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+        </Link>
+      }
+    >
+      <div className="space-y-2.5 text-xs">
+        <p className="capitalize text-muted-foreground">{g.guard.status.replace(/_/g, ' ')}</p>
         <div className="space-y-1">
           <Stat icon={Hash} label="Guard code" value={g.guardCode ?? '—'} />
           <Stat icon={Building2} label="Detachment" value={g.detachmentName ?? '—'} />
@@ -300,16 +384,16 @@ function GuardSummary({ view }: { view: GuardFitView }) {
         </div>
         <div className="space-y-1">
           <Stat icon={Briefcase} label="Tenure at Eaglewatch" value={tenure ?? '—'} />
-          <Stat icon={Clock} label="Tenure at Current Site" value={atSite ?? '—'} />
+          <Stat icon={Clock} label="Tenure at current site" value={atSite ?? '—'} />
         </div>
         <div className="flex flex-wrap gap-x-4 gap-y-1.5 border-t pt-2.5">
-          <Stat icon={ShieldCheck} label="IAS" value={s.iasCaseCount + (s.iasPenaltyTotal ? ` (${s.iasPenaltyTotal}d)` : '')} emphasize={s.iasCaseCount > 0} />
-          <Stat icon={Fingerprint} label="Violations" value={String(s.violationCount)} emphasize={s.violationCount > 0} />
+          <Stat icon={ShieldCheck} label="IAS cases" value={s.iasCaseCount + (s.iasPenaltyTotal ? ` (${s.iasPenaltyTotal}d)` : '')} />
+          <Stat icon={Fingerprint} label="Biometric violations" value={String(s.violationCount)} />
           <Stat icon={GraduationCap} label="Training" value={training} />
           <Stat icon={MapPinned} label="Home" value={home} />
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </Panel>
   )
 }
 

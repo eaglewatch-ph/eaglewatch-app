@@ -33,6 +33,7 @@
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import process from 'node:process'
+import { execPsql } from './lib/catalog-query.mjs'
 import { buildFkSql, parseInventory, compareInventory, censusProblems } from './lib/placeholder-history-invariant.mjs'
 
 const argv = process.argv.slice(2)
@@ -131,14 +132,9 @@ if (dockerArg) {
   process.exit(2)
 }
 
-/** Run SQL, return stdout. Throws with the server error text on failure. */
+/** Run SQL, return stdout. Throws with the server error text on failure, never with the connection string. */
 function run(sql) {
-  try {
-    return execFileSync(psqlArgv[0], psqlArgv[1], { input: sql, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] })
-  } catch (e) {
-    const out = `${e.stdout ?? ''}${e.stderr ?? ''}`.trim()
-    throw new Error(out || String(e))
-  }
+  return execPsql(psqlArgv[0], psqlArgv[1], sql, { url: psqlArgv[0] === 'psql' })
 }
 
 function query(setup = '') {

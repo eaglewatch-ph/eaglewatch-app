@@ -61,14 +61,14 @@ export default async function WebsiteLeadsTrashPage() {
   const deleterIds = [...new Set(raw.map((r) => r.deleted_by).filter((x): x is string => !!x))]
   const nameById = new Map<string, string>()
   if (deleterIds.length > 0) {
-    const people = await selectInChunks<{ id: string; first_name: string | null; last_name: string | null; full_name: string | null; email: string | null }>(
+    const people = await selectInChunks<{ id: string; first_name: string | null; last_name: string | null; full_name: string | null }>(
       deleterIds,
-      (chunk) => (supabase as any).from('profiles').select('id, first_name, last_name, full_name, email').in('id', chunk),
+      (chunk) => (supabase as any).from('profiles').select('id, first_name, last_name, full_name').in('id', chunk),
     )
     for (const p of people) {
       nameById.set(
         p.id,
-        p.full_name?.trim() || [p.first_name, p.last_name].filter(Boolean).join(' ').trim() || p.email || 'Admin',
+        p.full_name?.trim() || [p.first_name, p.last_name].filter(Boolean).join(' ').trim() || 'Admin',
       )
     }
   }

@@ -8,6 +8,7 @@ import { requireSectionEdit } from '@/lib/admin-rbac/require'
 import { getManpowerEditableDetachmentIds } from '@/lib/dtr-scope'
 import { emitSaShiftChange } from '@/lib/shift-audit/notify'
 import { dutyWindowError, isDutyWindowDbError, DUTY_WINDOW_MAX_MESSAGE } from './duty-utils'
+import { TERRITORIES_PATHS } from '@/lib/sa-territories/clients'
 
 const PATHS = [
   '/dashboard/admin/master-lists/stores',
@@ -15,6 +16,8 @@ const PATHS = [
   '/dashboard/reports/securityassistant/planet-sports/manpower',
   '/dashboard/reports/securityassistant/mcdonalds/soundoff',
   '/dashboard/reports/securityassistant/planet-sports/soundoff',
+  // Territories lists each store's hours and guards too: without these, Back from here shows the old ones.
+  ...TERRITORIES_PATHS,
 ]
 
 function revalidateAll(detachmentId: string) {

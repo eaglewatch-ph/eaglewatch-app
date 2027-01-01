@@ -10,6 +10,7 @@ import {
   TBD_COLOR,
   UNASSIGNED_COLOR,
   colorForAssignee,
+  unfilledColor,
 } from './palette'
 import type { ClassifiedStore, FacetFilter, StoreAssignee, TerritorySa } from './types'
 
@@ -75,6 +76,8 @@ export interface MapPin {
   moved: boolean
   /** Who covered it before the move (an SA name, a label, or "No SA"); null unless `moved`. */
   movedFrom: string | null
+  /** Unfilled posts when pins are coloured by them; null in SA colouring or when not available. */
+  unfilled?: number | null
 }
 
 export interface MapHome {
@@ -124,6 +127,10 @@ export interface MapModelInput {
   ownEmployeeId: string | null
   /** Proposed mode: store id -> who covers it today, for every store the overlay moves. */
   moves?: ReadonlyMap<string, StoreAssignee>
+  /** What PIN colour means (default 'sa'). Homes, lines and shaded territories always keep the SA colours. */
+  colorBy?: 'sa' | 'unfilled'
+  /** Store id -> unfilled posts, for 'unfilled'; a store missing here is "not available". */
+  unfilled?: ReadonlyMap<string, number>
 }
 
 /** Display name of an assignee for the "moved from" line. */
@@ -155,6 +162,8 @@ export function buildTerritoryMapModel(input: MapModelInput): TerritoryMapModel 
     const color = colorForAssignee(palette, assignee)
     const from = input.moves?.get(store.detachmentId)
     const position: LatLngTuple = [store.lat, store.lng]
+    const byUnfilled = input.colorBy === 'unfilled'
+    const unfilled = byUnfilled ? (input.unfilled?.get(store.detachmentId) ?? null) : null
     pins.push({
       id: store.detachmentId,
       name: store.name,
@@ -162,7 +171,8 @@ export function buildTerritoryMapModel(input: MapModelInput): TerritoryMapModel 
       position,
       key,
       saName: sa?.name ?? (assignee.kind === 'label' ? assignee.label : null),
-      color,
+      color: byUnfilled ? unfilledColor(unfilled) : color,
+      unfilled,
       needsReview: store.needsReview,
       needsReviewReason: store.needsReviewReason,
       km: home ? haversineKm(home, { lat: store.lat, lng: store.lng }) : null,

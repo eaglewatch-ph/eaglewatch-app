@@ -37,12 +37,22 @@ vi.mock('@/lib/rate-limit/wrap', () => ({
   rateLimitError: (_r: unknown, name: string) => ({ error: 'rate_limit_exceeded', message: `limited:${name}`, retryAfter: 60 }),
 }))
 vi.mock('@/lib/audit-log', async (orig) => ({ ...(await orig<typeof import('@/lib/audit-log')>()), logAuditEvent: h.logAuditEvent }))
-vi.mock('@/lib/supabase/server', () => ({
-  createClient: async () => ({
-    from: () => ({ select: () => ({ eq: (...a: unknown[]) => { h.profileEq(...a); return { maybeSingle: async () => h.profileEmail } } }) }),
-  }),
+// The service-role client: the caller's own address from `profileEmail`, every other table from the digest db.
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () =>
+    new Proxy({}, {
+      get: (_t, prop) => {
+        const db = h.db as Record<string | symbol, unknown>
+        if (prop === 'from') {
+          return (table: string) => table === 'profiles'
+            ? { select: () => ({ eq: (...a: unknown[]) => { h.profileEq(...a); return { maybeSingle: async () => h.profileEmail } } }) }
+            : (db.from as (t: string) => unknown).call(db, table)
+        }
+        const value = db?.[prop]
+        return typeof value === 'function' ? value.bind(db) : value
+      },
+    }),
 }))
-vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => h.db }))
 vi.mock('@/lib/deployment-stats/load', () => ({ loadStats: h.loadStats, loadImportState: h.loadImportState }))
 vi.mock('@/lib/deployment-stats/kpi-fill-load', () => ({ loadKpiAppFill: h.loadKpiAppFill }))
 vi.mock('@/lib/deployment-stats/monthly-pdf-build', () => ({ buildMonthlyPdf: h.buildMonthlyPdf }))

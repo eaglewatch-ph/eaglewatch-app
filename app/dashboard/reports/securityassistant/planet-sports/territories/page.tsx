@@ -25,12 +25,12 @@ export default async function PlanetSportsTerritoriesPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>
 }) {
   await requireSectionViewPage('reports-sa')
-  const { data, proposalEditor } = await loadTerritoriesPage(CLIENT, searchParams)
+  const { data, ...page } = await loadTerritoriesPage(CLIENT, searchParams)
 
   return (
     <>
       <PlanetSportsTabBar />
-      <TerritoryClient data={data} client={CLIENT} proposalEditor={proposalEditor} today={getRequestTodayPHT()} />
+      <TerritoryClient data={data} client={CLIENT} {...page} today={getRequestTodayPHT()} />
     </>
   )
 }

@@ -12,7 +12,8 @@ import { AUDIT_ACTIONS, logAuditEvent } from '@/lib/audit-log'
 import { getAdminAccess, canEditSection } from '@/lib/admin-rbac/access'
 import { loadOneEmployeePii } from '@/lib/employees/pii-lookup'
 import { selfSignupRefusalText, type LoginFacts } from './self-signup-refusal-text'
-import { comparePhones, compareNames, contactNumberUpdate, type Comparison, type ContactUpdate, type NameComparison } from './match-compare'
+import { comparePhones, compareNames, contactNumberUpdate, usedInLastWeek, type Comparison, type ContactUpdate, type NameComparison } from './match-compare'
+import { isDefiniteRefusal } from '@/lib/supabase/idempotency'
 import { todayPHT } from '@/lib/datetime/pht'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 import { countSuperAdmins } from '@/app/dashboard/admin/settings/admin-classifications/queries'
@@ -207,10 +208,10 @@ async function findEmployeeByGuardCode(
 // step's snapshot use what the permission gate read. A failed read must abort:
 // the database step would otherwise move the login but leave its address behind.
 async function readLinkTargetProfile(
-  supabase: Awaited<ReturnType<typeof createClient>>,
   userId: string,
 ): Promise<{ prof: LinkProfileRow } | { error: string }> {
-  const { data, error } = await supabase
+  // Read by the server: authorizeUserEdit(userId) in readLinkDecision has passed.
+  const { data, error } = await createAdminClient()
     .from('profiles')
     .select('first_name, middle_name, last_name, suffix, contact_number, email, full_name, profile_form_submitted_at, guard_code_input')
     .eq('id', userId)
@@ -236,8 +237,8 @@ type LinkDecision = {
   /** Every employee holding this account now (primary or additional login). */
   holderIds: string[]
   outcome: LinkOutcome
-  /** Whether this admin may edit an employee's contact number: the same Human Resources write gate as the employee form. */
-  canReplaceContact: boolean
+  /** The employee form's Human Resources write gate: needed to replace a contact number, or to turn an old login off (#603). */
+  canEditHr: boolean
 }
 
 // The read side shared by the preview and the link, so the dialog can never show
@@ -270,7 +271,7 @@ async function readLinkDecision(
   const supabase = await createClient()
   const found = await findEmployeeByGuardCode(supabase, code, expectedEmployeeId)
   if ('error' in found) return found
-  const profRead = await readLinkTargetProfile(supabase, userId)
+  const profRead = await readLinkTargetProfile(userId)
   if ('error' in profRead) return profRead
   const { emp } = found
 
@@ -321,10 +322,135 @@ async function readLinkDecision(
       : null
     if (reason) return { error: queueRefusalText(reason) }
   }
-  // Replacing an occupied contact number is an employee edit: the HR form's gate (requireSectionEdit('human-resources')), not just the
-  // right to manage this login. Without it the link still works; only the replace is withheld.
-  const canReplaceContact = canEditSection(await getAdminAccess(), 'human-resources')
-  return { auth, targetRoles, targetStatus: auth.targetStatus, emp, prof: profRead.prof, holderIds: [...holders.keys()], outcome, canReplaceContact }
+  // Replacing an occupied contact number, or turning an old login off, is an employee edit: the HR form's gate
+  // (requireSectionEdit('human-resources')), not just the right to manage this login. Without it the link still works; only those are withheld.
+  const canEditHr = canEditSection(await getAdminAccess(), 'human-resources')
+  return { auth, targetRoles, targetStatus: auth.targetStatus, emp, prof: profRead.prof, holderIds: [...holders.keys()], outcome, canEditHr }
+}
+
+/** The logins the employee already has, in either slot: never the account being linked, never a legacy NULL. */
+function otherLoginIds(emp: LinkEmployeeRow, userId: string): string[] {
+  return [...new Set([emp.user_id, ...(emp.linked_user_ids ?? [])])].filter((id): id is string => !!id && id !== userId)
+}
+
+// Replace the old login while linking (#603). The offer is worked out here for the preview AND again for the link, so the browser never says
+// which login goes off or with what roles; replace_employee_login checks all of it once more under row locks. Anything unreadable = no offer.
+type ReplaceOffer =
+  | { old: { id: string; roles: UserRole[]; lastSeenAt: string | null }; offReason: null }
+  /** `offReason`: why a login that IS on gets no offer (a fixed sentence); null when there is nothing to say. */
+  | { old: null; offReason: string | null }
+
+const noOffer = (offReason: string | null = null): ReplaceOffer => ({ old: null, offReason })
+const OLD_LOGIN_UNREADABLE_TEXT = 'The old login could not be checked. Close and open this again.'
+const OLD_LOGIN_UNPROVEN_TEXT = "The app can't confirm who holds the old login, so it can't be turned off here."
+
+async function readReplaceOffer(decision: LinkDecision, userId: string, queueMode: boolean): Promise<ReplaceOffer> {
+  const { auth, emp, outcome, canEditHr } = decision
+  if (outcome.kind !== 'link' || queueMode) return noOffer()
+  const ids = otherLoginIds(emp, userId)
+  if (ids.length === 0) return noOffer()
+  let unread: string | null = null // what a thrown read says: something only once a login is known to be on
+  try {
+    // Service role throughout: a login or an employee the admin's own read cannot see must still count.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const admin = createAdminClient() as any
+    const logins = await admin.from('profiles').select('id, status, roles, last_seen_at').in('id', ids)
+    if (logins.error || !logins.data) return noOffer()
+    const on = (logins.data as Array<{ id: string; status: string | null; roles: UserRole[] | null; last_seen_at: string | null }>)
+      .filter((p) => p.status === 'active')
+    if (on.length === 0) return noOffer()
+    unread = OLD_LOGIN_UNREADABLE_TEXT
+    // Cheapest first; the two database reads last.
+    if (!canEditHr) return noOffer('Turning off the old login needs Human Resources edit access.')
+    if (typeof emp.employee_type !== 'string' || !emp.employee_type) return noOffer("The old login can't be turned off here: this employee has no employee type.")
+    if (on.length > 1) return noOffer('More than one of their logins is on. Use Multiple logins to sort them out.')
+    const [old] = on
+    const roles = old.roles ?? []
+    if (isAdminRole(roles)) return noOffer("The old login is an admin account, so it can't be turned off here.")
+    if (old.id === auth.actorId) return noOffer("The old login is your own, so it can't be turned off here.")
+    // As sets: undoing it then gives back the same roles, and the person loses no screen.
+    const before = new Set(roles)
+    const after = new Set(outcome.newRoles)
+    if (before.size !== after.size || roles.some((r) => !after.has(r))) {
+      return noOffer("The old login has different roles from the new one, so it can't be turned off here.")
+    }
+    const [primary, alias] = await Promise.all([
+      admin.from('employees').select('id').eq('user_id', old.id),
+      admin.from('employees').select('id').contains('linked_user_ids', [old.id]),
+    ])
+    // A lost connection comes back with no error at all ({ data: null, status: 0 }): that is "could not check", never "nobody holds it".
+    if ([primary, alias].some((r) => r.error || r.status === 0 || !Array.isArray(r.data))) return noOffer(unread)
+    if ([...primary.data, ...alias.data].some((r: { id: string }) => r.id !== emp.id)) {
+      return noOffer("The old login is also on another employee's record, so it can't be turned off here.")
+    }
+    // A login that could not be turned back on is not turned off: only a plain `false` passes.
+    const marker = await admin.rpc('auth_login_is_self_signup_by_id', { p_uid: old.id })
+    if (marker.error) return noOffer(unread)
+    if (marker.data !== false) return noOffer(OLD_LOGIN_UNPROVEN_TEXT)
+    return { old: { id: old.id, roles, lastSeenAt: old.last_seen_at }, offReason: null }
+  } catch {
+    return noOffer(unread)
+  }
+}
+
+/** What became of the old login a link was asked to turn off. 'unknown' = the answer was lost, or this click linked nothing and did not look: the employee profile is the truth. */
+export type OldLoginResult = { state: 'off' } | { state: 'not_off'; reason: string } | { state: 'unknown' }
+
+const OLD_LOGIN_FAILED_REASON = 'something went wrong while turning it off'
+
+// Why replace_employee_login answered something other than ok (it wrote nothing): fixed words for the toast, never a database message.
+const OLD_LOGIN_REFUSED_REASONS: Record<string, string> = {
+  admin_account: 'it is an admin account',
+  own_login: 'it is your own login',
+  roles: 'the two logins have different roles',
+  other_holder: "it is also on another employee's record",
+  other_logins: 'more than one of their logins is on',
+  self_signup: "the app can't confirm who holds it",
+  unverified: 'it could not be checked',
+}
+
+function notOffReason(status: string, detail: string | null | undefined): string {
+  switch (status) {
+    case 'forbidden': return 'your access does not allow it'
+    case 'not_found': return 'the login or the employee no longer exists'
+    case 'employee_inactive': return 'the employee is no longer active'
+    case 'not_linked': return 'a login is no longer on this employee'
+    case 'not_on': return detail === 'new' ? 'the new login is not on' : 'it was no longer on'
+    case 'changed': return 'the account or employee changed while you were linking'
+    case 'refused': return OLD_LOGIN_REFUSED_REASONS[detail ?? ''] ?? OLD_LOGIN_FAILED_REASON
+    default: return OLD_LOGIN_FAILED_REASON
+  }
+}
+
+// The second step of a link that replaces a login: the link has already landed, so this NEVER throws and never answers { error }.
+// The database function writes its own audit row.
+async function turnOffReplacedLogin(args: {
+  p_actor_id: string
+  p_old: string
+  p_new: string
+  p_employee_id: string
+  p_expect: { employee_type: string; links_version: number; old_roles: UserRole[]; new_roles: UserRole[] }
+}): Promise<OldLoginResult> {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const admin = createAdminClient() as any
+    let reply = await admin.rpc('replace_employee_login', args)
+    // A deadlock rolled the whole call back (offboarding and rehire lock the other way round): one more try is safe.
+    if (reply.error?.code === '40P01') reply = await admin.rpc('replace_employee_login', args)
+    const { data, error, status } = reply
+    if (error) {
+      console.error('[admin-users] replacing the old login failed', { employeeId: args.p_employee_id, code: error.code, error })
+      // No proof the database refused it (connection lost, no code): it may have committed, so it is never retried.
+      if (!isDefiniteRefusal(error, status)) return { state: 'unknown' }
+      return { state: 'not_off', reason: error.code === '40P01' ? 'another change was in progress' : OLD_LOGIN_FAILED_REASON }
+    }
+    const result = (data ?? {}) as { status?: string; detail?: string | null }
+    if (result.status === 'ok') return { state: 'off' }
+    return result.status ? { state: 'not_off', reason: notOffReason(result.status, result.detail) } : { state: 'unknown' }
+  } catch (e) {
+    console.error('[admin-users] replacing the old login threw', { employeeId: args.p_employee_id, error: e })
+    return { state: 'unknown' }
+  }
 }
 
 /** What the admin saw in the confirmation; a link that would now do anything else is refused. */
@@ -344,6 +470,8 @@ export type LinkConfirmation = {
    * `replace` = the box was left ticked: the link then stores `typed` over `onFile`; numbers that no longer differ refuse the link.
    */
   contactOffer?: { onFile: string; typed: string; replace: boolean }
+  /** Present only when the admin ticked "Turn off this old login": the login shown beside the box. The link works the offer out again. */
+  replaceLogin?: { accountId: string }
 }
 
 function sameSet<T>(a: readonly T[], b: readonly T[]): boolean {
@@ -351,7 +479,8 @@ function sameSet<T>(a: readonly T[], b: readonly T[]): boolean {
 }
 
 export type LinkEmployeeResult =
-  | { ok: true; data: { outcome: 'linked' | 'already_linked'; roles: UserRole[] } }
+  // `oldLogin` only when the link was asked to turn the old login off.
+  | { ok: true; data: { outcome: 'linked' | 'already_linked'; roles: UserRole[]; oldLogin?: OldLoginResult } }
   | { error: string }
 
 // INVARIANT: this action MUST NOT modify employees.status. Linking an auth
@@ -365,6 +494,7 @@ export type LinkEmployeeResult =
 // everything or nothing — the slot, the carried fields, the account taken off any
 // other employee, and the profile. p_new_roles is only ever the roles THIS function
 // computed, never a value that came from the browser.
+// A ticked old login (#603) is a SECOND database step (replace_employee_login) after a fresh link only: when it fails, both logins stay on.
 //
 // `expectedEmployeeId`: the employee the admin saw. `matchedByName`: the suggestion came from a name match, not a code (refused when the
 // employee already has a login). `expected`: what the
@@ -386,7 +516,12 @@ export async function linkEmployeeByGuardCode(
   const code = guardCode.trim()
   const decision = await readLinkDecision(userId, code, expectedEmployeeId, matchedByName, queueMode)
   if ('error' in decision) return decision
-  const { auth, targetRoles, targetStatus, emp, prof, holderIds, outcome, canReplaceContact } = decision
+  const { auth, targetRoles, targetStatus, emp, prof, holderIds, outcome, canEditHr } = decision
+  // Nothing is written or read here, so it proves nothing about the old login: an earlier click whose answer was lost may have turned it off.
+  const alreadyLinked = (): LinkEmployeeResult => ({
+    ok: true,
+    data: { outcome: 'already_linked', roles: targetRoles, ...(expected?.replaceLogin ? { oldLogin: { state: 'unknown' } } : {}) },
+  })
 
   // Already linked is an idempotent no-op, intentionally BEFORE the offboard
   // refusal so re-confirming an existing link never errors (and never
@@ -395,7 +530,7 @@ export async function linkEmployeeByGuardCode(
   // both under the row lock.
   if (outcome.kind === 'already_linked') {
     // No revalidatePath: every caller router.refresh()es on success (one render per click).
-    return { ok: true, data: { outcome: 'already_linked', roles: targetRoles } }
+    return alreadyLinked()
   }
   if (outcome.kind === 'blocked_inactive') {
     return { error: inactiveText(emp.full_name, outcome.status) }
@@ -430,7 +565,7 @@ export async function linkEmployeeByGuardCode(
   const seenContact = expected?.contactOffer
   let replaceContact: ContactUpdate | null = null
   if (seenContact) {
-    if (seenContact.replace && !canReplaceContact) return { error: CONTACT_NOT_ALLOWED_TEXT }
+    if (seenContact.replace && !canEditHr) return { error: CONTACT_NOT_ALLOWED_TEXT }
     // Both numbers must still be the ones the admin saw (an unticked box included: a number that went blank meanwhile must not be
     // blank-filled with the one declined); the database step checks them again under its locks.
     if ((empContactNumber ?? '').trim() !== seenContact.onFile.trim()) return { error: CONTACT_CHANGED_TEXT }
@@ -439,6 +574,14 @@ export async function linkEmployeeByGuardCode(
       replaceContact = contactNumberUpdate(prof.contact_number, empContactNumber)
       if (!replaceContact) return { error: CONFIRM_AGAIN_TEXT }
     }
+  }
+
+  // The ticked old login: offered again and still the same one, read BEFORE the link (its roles are part of what the second step checks).
+  let replaceOld: { id: string; roles: UserRole[] } | null = null
+  if (expected?.replaceLogin) {
+    const { old } = await readReplaceOffer(decision, userId, queueMode)
+    if (!old || old.id !== expected.replaceLogin.accountId) return { error: CONFIRM_AGAIN_TEXT }
+    replaceOld = old
   }
 
   // Carry what the user submitted on /profile-setup onto the employee row when
@@ -509,11 +652,21 @@ export async function linkEmployeeByGuardCode(
         resourceId: userId,
         metadata: { employee_id: emp.id, guard_code: code, granted_roles: roles, ...(replaceContact ? { contact_number_replaced: true } : {}) },
       }).catch(() => {})
+      const oldLogin = replaceOld && expected
+        ? await turnOffReplacedLogin({
+            p_actor_id: auth.actorId,
+            p_old: replaceOld.id,
+            p_new: userId,
+            p_employee_id: emp.id,
+            // links_version is the PREVIEWED one: the function itself adds the one this link moved it by.
+            p_expect: { employee_type: emp.employee_type, links_version: expected.linksVersion, old_roles: replaceOld.roles, new_roles: roles },
+          })
+        : undefined
       // No revalidatePath: every caller router.refresh()es on success (one render per click).
-      return { ok: true, data: { outcome: 'linked', roles } }
+      return { ok: true, data: { outcome: 'linked', roles, ...(oldLogin ? { oldLogin } : {}) } }
     }
     case 'already_linked':
-      return { ok: true, data: { outcome: 'already_linked', roles: targetRoles } }
+      return alreadyLinked()
     case 'changed':
       // the person re-saved their details after the admin's screen was read: reloading is what helps (a reopened dialog fetches a fresh stamp but the page prop is still the old one)
       return { error: result.detail === 'profile_form_submitted_at'
@@ -567,8 +720,9 @@ const TURN_ON_SELF_SIGNUP_TEXT =
 /** What the admin's screen showed; the database step refuses when any of it has changed. */
 export type TurnLoginOnSeen = { employeeStatus: string; employeeType: string; roles: UserRole[] }
 
-// The profile card's button for a returned employee whose login stayed off at rehire (turn_login_back_on, 20270316100000: it
-// re-checks the admin, the employee, the link and the screen's snapshot under row locks, and writes the audit row itself). The
+// The profile card's button for a login that is off on a working employee (turn_login_back_on, 20270316100000: it
+// re-checks the admin, the employee, the link and the screen's snapshot under row locks, and writes the audit row itself). It is also the
+// undo of a login replaced at a link (#603). The
 // roles are the ones for the employee's current type, computed here as the link does.
 export async function turnLoginBackOn(
   userId: string,
@@ -646,10 +800,10 @@ export type LinkDetails = {
 }
 
 async function readExistingLogins(emp: LinkEmployeeRow, userId: string): Promise<LinkDetails['logins']> {
-  const ids = [...new Set([emp.user_id, ...(emp.linked_user_ids ?? [])])].filter((id): id is string => !!id && id !== userId)
+  const ids = otherLoginIds(emp, userId)
   if (ids.length === 0) return { rows: [], missing: 0 }
-  const supabase = await createClient()
-  const { data, error } = await supabase.from('profiles').select('id, email, status, last_seen_at').in('id', ids)
+  // Read by the server: only the preview calls this, after authorizeUserEdit(userId) in readLinkDecision.
+  const { data, error } = await createAdminClient().from('profiles').select('id, email, status, last_seen_at').in('id', ids)
   if (error || !data) return null
   const rows = (data as Array<{ id: string; email: string | null; status: string | null; last_seen_at: string | null }>)
     .map((p) => ({ id: p.id, email: p.email, accountStatus: p.status, lastSeenAt: p.last_seen_at }))
@@ -673,6 +827,10 @@ export type LinkPreview = {
   outcome: LinkOutcome
   /** Set when the account's typed number differs from the one on the employee's record (a link would then offer to replace it); else null. */
   contactUpdate: ContactUpdate | null
+  /** The one old login the link may also turn off (#603), a row of `details.logins`; null = no such offer. */
+  replaceLogin: { accountId: string; usedRecently: boolean } | null
+  /** Why a login of theirs that is on gets no offer; null when there is nothing to say. */
+  replaceOffReason: string | null
 }
 
 // Read-only twin of linkEmployeeByGuardCode: the same readLinkDecision, nothing is
@@ -686,13 +844,13 @@ export async function previewLinkByGuardCode(
 ): Promise<{ ok: true; data: LinkPreview } | { error: string }> {
   const decision = await readLinkDecision(userId, guardCode.trim(), expectedEmployeeId, matchedByName, queueMode)
   if ('error' in decision) return decision
-  const { emp, prof, outcome, canReplaceContact } = decision
+  const { emp, prof, outcome, canEditHr } = decision
   // The employee's number is read only for a link that would proceed and an account that typed one. Every admin gets the verdict; only one who
   // may edit contact numbers gets the two numbers (contactUpdate). contact_number is closed to `authenticated`: the same gate as the link's read.
   const empContactNumber = outcome.kind === 'link' && prof.contact_number
     ? (await loadOneEmployeePii(emp.id, ['contact_number'], 'authorizeUserEdit(userId) in readLinkDecision for previewLinkByGuardCode'))?.contact_number ?? null
     : null
-  const contactUpdate = outcome.kind === 'link' && canReplaceContact ? contactNumberUpdate(prof.contact_number, empContactNumber) : null
+  const contactUpdate = outcome.kind === 'link' && canEditHr ? contactNumberUpdate(prof.contact_number, empContactNumber) : null
   const detachment = Array.isArray(emp.detachments) ? emp.detachments[0] : emp.detachments
   const selfReportedName = [prof.first_name, prof.middle_name, prof.last_name, prof.suffix]
     .map((p) => (p ?? '').trim()).filter(Boolean).join(' ') || null
@@ -709,11 +867,15 @@ export async function previewLinkByGuardCode(
         logins: await readExistingLogins(emp, userId),
       }
     : null
+  const today = todayPHT()
+  const offer = await readReplaceOffer(decision, userId, queueMode)
   return {
     ok: true,
     data: {
       employee: { id: emp.id, full_name: emp.full_name }, selfReportedName, ...(accountName ? { accountName } : {}), outcome, contactUpdate, submittedAt: prof.profile_form_submitted_at ?? null,
-      linksVersion: emp.links_version, today: todayPHT(), details,
+      linksVersion: emp.links_version, today, details,
+      replaceLogin: offer.old ? { accountId: offer.old.id, usedRecently: usedInLastWeek(offer.old.lastSeenAt, today) } : null,
+      replaceOffReason: offer.offReason,
     },
   }
 }

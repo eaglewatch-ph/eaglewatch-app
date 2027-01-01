@@ -62,6 +62,7 @@ async function resolveUserNames(
   const missing = userIds.filter((id) => !names.has(id))
   if (missing.length) {
     const { data: profs } = await admin
+      // pii-read: service-role — the only caller passes createAdminClient()
       .from('profiles')
       .select('id, first_name, last_name, email')
       .in('id', missing)

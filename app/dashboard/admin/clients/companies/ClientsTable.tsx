@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState, useTransition } from 'react'
+import Link from 'next/link'
 import { usePathname, useSearchParams } from 'next/navigation'
 import { toast } from 'sonner'
 import DataTable, { type Column } from '@/components/master-lists/DataTable'
@@ -867,6 +868,12 @@ export default function ClientsTable({
             </button>
           </div>
         </form>
+      )}
+
+      {openRow && (
+        <Link href={`/dashboard/admin/clients/companies/requirements?client=${openRow.id}`} className={cn(TAP_MD, 'inline-flex items-center text-sm font-medium text-link underline')}>
+          Client requirements
+        </Link>
       )}
 
       {/* Head SA: its own Save, so it sits OUTSIDE the client edit <form> above. A viewer who

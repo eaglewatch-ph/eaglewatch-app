@@ -185,7 +185,7 @@ export function shapeTerritoryData(
 }
 
 /** Logs a failure by code only: the messages and rows of these reads can carry coordinates. */
-function logReadFailure(stage: string, e: unknown): void {
+export function logReadFailure(stage: string, e: unknown): void {
   const code = e instanceof FetchAllRowsError ? e.code : undefined
   console.error('[sa-territories] read failed', { kind: stage, code: code ?? 'unknown' })
 }
@@ -208,6 +208,34 @@ export async function resolveTerritoryClientId(
     throw new Error(TERRITORY_LOAD_ERROR)
   }
   return rows[0].id
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- structural Supabase client (repo pattern at the typed-Database boundary)
+async function readCurrentRows(supabase: any, clientId: string): Promise<TerritoryCurrentRow[]> {
+  try {
+    return await fetchAllRows<TerritoryCurrentRow>(
+      () => supabase.rpc('sa_territory_current', { p_client_id: clientId }),
+      1000,
+      { tiebreak: ['detachment_id', 'ds_id'] },
+    )
+  } catch (e) {
+    logReadFailure('stores', e)
+    throw new Error(TERRITORY_LOAD_ERROR)
+  }
+}
+
+/**
+ * The classified stores and their SAs' names, WITHOUT any home: no service-role read at all. For the filtered PDF, which
+ * must pick the same stores as the screen. Session client; call only after the route's gates.
+ */
+export async function loadTerritoryStores(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- as above
+  supabase: any,
+  clientKey: TerritoryClientKey,
+): Promise<{ stores: ClassifiedStore[]; sas: TerritorySa[] }> {
+  const rows = await readCurrentRows(supabase, await resolveTerritoryClientId(supabase, clientKey))
+  const { stores, sas } = shapeTerritoryData(rows, [], { isAdmin: false, ownEmployeeId: null, canSeeHomes: false })
+  return { stores, sas }
 }
 
 export interface TerritoryLoadViewer {
@@ -248,18 +276,7 @@ export async function loadTerritoryData(
 
   const clientId = await resolveTerritoryClientId(supabase, clientKey)
 
-  let rows: TerritoryCurrentRow[]
-  try {
-    rows = await fetchAllRows<TerritoryCurrentRow>(
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- hand-written Database type has no entry for this RPC (repo pattern)
-      () => (supabase as any).rpc('sa_territory_current', { p_client_id: clientId }),
-      1000,
-      { tiebreak: ['detachment_id', 'ds_id'] },
-    )
-  } catch (e) {
-    logReadFailure('stores', e)
-    throw new Error(TERRITORY_LOAD_ERROR)
-  }
+  const rows = await readCurrentRows(supabase, clientId)
 
   let homes: TerritoryHomeRow[] = []
   if (canSeeHomes) {

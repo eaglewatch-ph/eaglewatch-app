@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { PhtDateTime } from '@/components/datetime/PhtDateTime'
 import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { readFailed } from './read-status'
@@ -66,7 +67,8 @@ export default async function SupervisorProfileAuditTimeline({ employeeId }: { e
   const actorMap = new Map<string, string>()
   let actorsFailed = false
   if (actorIds.length > 0) {
-    const profilesRes = await (supabase as any)
+    // Read by the server: only the employee profile page renders this, behind requireAdmin().
+    const profilesRes = await (createAdminClient() as any)
       .from('profiles')
       .select('id, email')
       .in('id', actorIds)

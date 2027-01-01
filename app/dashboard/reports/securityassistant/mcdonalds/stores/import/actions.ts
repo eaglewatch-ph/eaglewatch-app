@@ -118,6 +118,7 @@ const LOAD_FAILED = 'Could not read the current stores, so nothing was changed. 
 // "new" (or close every store), so callers must stop. All rows, paged: the table passes 1,000.
 async function loadExisting(admin: ReturnType<typeof createAdminClient>): Promise<ExistingStore[] | null> {
   try {
+    // pii-read: service-role — callers pass the client built after requireAdminId and requireSectionEdit('reports-sa')
     return await fetchAllRows<ExistingStore>(() => (admin as any).from('mcdo_stores').select(
       'id, store_code, store_name, region, pc, om_name, om_phone, om_email, oc_name, oc_phone, oc_email, rgm_name, rgm_contact, rgm_email, manually_edited, closed_at, source_quarter, last_imported_at, updated_at, detachment_id, edited_at'))
   } catch (e) {

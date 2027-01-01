@@ -1,6 +1,6 @@
 import { digitsOnly, isValidPhPhone, normalizePhPhone } from '@/lib/detachments/phone'
 import { isPermanentOutStatus } from '@/lib/employee-statuses'
-import { formatShortDatePHT } from '@/lib/datetime/pht'
+import { diffDaysPHT, formatShortDatePHT, phtDateOf } from '@/lib/datetime/pht'
 import { formatTenure } from '@/lib/tenure'
 
 // How the details a sign-up typed compare with the possible match's employee record (the "Possible match" panel).
@@ -119,6 +119,11 @@ export function tenureText(startDate: string | null | undefined, today: string):
   if (startDate > today) return `Starts ${date}`
   const tenure = formatTenure(startDate, today)
   return tenure ? `${tenure}, started ${date}` : `Started ${date}`
+}
+
+/** Whether a login was used on the Manila `today` or one of the 6 days before: the amber line beside "Turn off this old login" (#603). */
+export function usedInLastWeek(lastSeenAt: string | null | undefined, today: string): boolean {
+  return !!lastSeenAt && diffDaysPHT(phtDateOf(lastSeenAt), today) < 7
 }
 
 // The sign-up rule behind `needs_admin_link` (_link_profile_to_employee / link_profile_via_guard_code: `v_emp_type in ('sa', 'supervisor')`,

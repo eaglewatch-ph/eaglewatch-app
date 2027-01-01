@@ -10,7 +10,7 @@ const only = (...keys: string[]) => ({ canView: (k: string) => keys.includes(k) 
 
 describe('hub tab lists and order', () => {
   it.each([
-    ['companies', ['companies', 'client-groups', 'logo-manager']],
+    ['companies', ['companies', 'client-requirements', 'client-groups', 'logo-manager']],
     ['discipline', ['overview', 'cases']],
     ['training', ['curricula', 'onboarding', 'refreshers', 'compliance', 'analytics', 'office-staff']],
     ['manhour-checks', ['biometrics', 'manpower-deviation', 'single-post-recon']],
@@ -42,8 +42,8 @@ describe('active tab per path (exact: detail pages and sibling pages show no str
 describe('effective access per tab', () => {
   const open = (hub: HubId, can: Parameters<typeof visibleHubTabs>[1]) => visibleHubTabs(HUBS[hub].tabs, can).map((t) => t.id)
   it('a read-only Clients viewer does not get the Logo Manager tab; an editor does', () => {
-    expect(open('companies', { canView: () => true, canEdit: () => false })).toEqual(['companies', 'client-groups'])
-    expect(open('companies', all())).toEqual(['companies', 'client-groups', 'logo-manager'])
+    expect(open('companies', { canView: () => true, canEdit: () => false })).toEqual(['companies', 'client-requirements', 'client-groups'])
+    expect(open('companies', all())).toEqual(['companies', 'client-requirements', 'client-groups', 'logo-manager'])
   })
   it('DAR without DMC shows DAR only; DMC needs the manhour layout gate too', () => {
     expect(open('dmc-dar', only('manhour'))).toEqual(['dar'])

@@ -21,6 +21,8 @@ const m = vi.hoisted(() => ({
   usersEdit: true,
   /** What the reads around a promotion answer, per table. */
   after: {} as Record<string, { data: unknown; error: { code: string } | null }>,
+  /** The eq / or / order calls made on supervisor_position_history. */
+  historyCalls: [] as unknown[][],
   rpc: vi.fn(),
   /** What resolveAuditContext returns (the session actor + client hints). */
   auditCtx: {} as { actor: { id?: string | null; email?: string | null; role?: string }; ip: string | null; userAgent: string | null },
@@ -60,14 +62,25 @@ vi.mock('@/lib/audit-log', () => ({
     user: { role: { grant: 'user.role.grant', revoke: 'user.role.revoke' } },
   },
 }))
-vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ rpc: m.rpc }) }))
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => ({
+    rpc: m.rpc,
+    from: () => ({
+      select: () => ({
+        in: async () => ({ data: [{ id: 'acc-1', email: 'a@example.com' }, { id: 'acc-2', email: 'b@example.com' }], error: null, status: 200 }),
+      }),
+    }),
+  }),
+}))
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     from: (table: string) => {
       const b: Record<string, unknown> = {}
       let eqValue: unknown
-      for (const f of ['select', 'in', 'is', 'neq']) b[f] = () => b
-      b.eq = (_col: string, v: unknown) => { eqValue = v; return b }
+      const record = (...call: unknown[]) => { if (table === 'supervisor_position_history') m.historyCalls.push(call) }
+      for (const f of ['select', 'in', 'is', 'neq', 'limit']) b[f] = () => b
+      for (const f of ['or', 'order']) b[f] = (...args: unknown[]) => { record(f, ...args); return b }
+      b.eq = (col: string, v: unknown) => { record('eq', col, v); eqValue = v; return b }
       b.maybeSingle = async () => (table in m.after
         ? m.after[table]
         : {
@@ -75,7 +88,7 @@ vi.mock('@/lib/supabase/server', () => ({
             error: null,
           })
       b.then = (resolve: (v: unknown) => unknown) =>
-        resolve(m.after[table] ?? { data: table === 'profiles' ? [{ id: 'acc-1', email: 'a@example.com' }, { id: 'acc-2', email: 'b@example.com' }] : [], error: null })
+        resolve(m.after[table] ?? { data: [], error: null })
       return b
     },
   }),
@@ -103,6 +116,7 @@ beforeEach(() => {
   m.rateAllowed = true
   m.usersEdit = true
   m.after = {}
+  m.historyCalls = []
   m.editDenied = new Set()
   m.missingProfiles = new Set()
   m.employee = { id: 'emp-1', employee_type: 'guard', user_id: 'acc-1', linked_user_ids: ['acc-2'] }
@@ -273,6 +287,36 @@ describe('the call and its refusals', () => {
     m.rpc.mockResolvedValue({ data: null, error: { code: 'P0001', message: 'reclassify_sa_conflict: that store already has a Security Assistant' } })
     expect(await promoteGuardToSupervisor({ employeeId: 'emp-1', position: 'Security Assistant', detachmentId: 'det-1', reason: 'x' }))
       .toEqual({ error: 'That store already has a Security Assistant. Pick another detachment, or remove the current one first.' })
+  })
+
+  // Failure caught: a demotion and a promotion on one day continue the old period, and the second step was refused because it expected today (issue 777).
+  it('expects the start of the period the promotion continues, and says that it continues one', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-03-04T20:00:00Z') }) // 2026-03-05 in Manila
+    m.after = { supervisor_position_history: { data: { started_on: '2025-01-10' }, error: null } }
+    const res = await promoteGuardToSupervisor({ employeeId: 'emp-1', position: 'Supervisor', detachmentId: 'det-1', reason: 'x' })
+    vi.useRealTimers()
+    expect(res).toHaveProperty('data.expected.position_since', '2025-01-10')
+    expect(res).toHaveProperty('data.periodKept', true)
+    // Failure caught: an old closed period, or another site's or position's period, being taken as the one that continues.
+    expect(m.historyCalls).toEqual(expect.arrayContaining([
+      ['eq', 'employee_id', 'emp-1'], ['eq', 'detachment_id', 'det-1'], ['eq', 'position', 'Supervisor'], ['eq', 'merged_away', false],
+      ['or', 'ended_on.is.null,ended_on.eq.2026-03-05'],
+    ]))
+    expect(m.historyCalls.find(([f]) => f === 'order')).toEqual(['order', 'ended_on', { ascending: false, nullsFirst: true }])
+  })
+
+  it('a continued period with no known start expects no date, not today', async () => {
+    m.after = { supervisor_position_history: { data: { started_on: null }, error: null } }
+    const res = await promoteGuardToSupervisor({ employeeId: 'emp-1', position: 'Supervisor', detachmentId: 'det-1', reason: 'x' })
+    expect(res).toHaveProperty('data.expected.position_since', null)
+    expect(res).toHaveProperty('data.periodKept', true)
+  })
+
+  it('a failed position history read still promotes, with nothing to expect', async () => {
+    m.after = { supervisor_position_history: { data: null, error: { code: '57014' } } }
+    const res = await promoteGuardToSupervisor({ employeeId: 'emp-1', position: 'Supervisor', detachmentId: 'det-1', reason: 'x' })
+    expect(res).toHaveProperty('ok', true)
+    expect(res).toHaveProperty('data.expected', null)
   })
 
   it('a failed "Supervisor since" read still promotes, with nothing to expect', async () => {

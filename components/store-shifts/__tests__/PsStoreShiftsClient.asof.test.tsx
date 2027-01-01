@@ -88,6 +88,23 @@ describe('PsStoreShiftsClient — IDOF authorization as of', () => {
     expect(screen.getByText('Staffing requirement').closest('div')!.textContent).toContain('6 posts')
   })
 
+  // Territories reads an area or brand no store of today's has as "All": such a cell's link would open unrelated stores.
+  it('a Brand × Area cell with no store today is plain text, not a link', () => {
+    const authMatrix: BrandMatrix = {
+      areas: ['NCR', 'Davao'],
+      rows: [
+        { brand: 'Planet Sports', cells: { NCR: 2, Davao: 3 }, total: 5, siteCount: 2 },
+        { brand: 'Closed Brand', cells: { NCR: 4 }, total: 4, siteCount: 1 },
+      ],
+      areaTotals: { NCR: 6, Davao: 3 }, grandTotal: 9, totalSites: 3,
+    }
+    renderClient(pastAuth, authMatrix)
+    const links = card('Brand × Area').getAllByRole('link').map((a) => a.getAttribute('aria-label'))
+    expect(links).toEqual(['Open Planet Sports in NCR on Territories'])
+    const closed = card('Brand × Area').getByText('Closed Brand').closest('tr') as HTMLElement
+    expect(within(closed).getByText('4', { selector: 'td:nth-child(2)' })).toBeTruthy()
+  })
+
   it('a past date: man-hours Authorized + difference, relievers and ratio badges are the as-of numbers', () => {
     renderClient(pastAuth, mkMatrix(2))
     expect(areaCells().slice(0, 4).map((c) => c.textContent)).toEqual(['12', '24', '-12 (does not match)', '0.4'])

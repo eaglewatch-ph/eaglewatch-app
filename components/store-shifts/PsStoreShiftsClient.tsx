@@ -169,16 +169,13 @@ export default function PsStoreShiftsClient({
     return m
   }, [dq, stores])
 
-  const brandOptions = useMemo(() => matrix.rows.map((r) => r.brand), [matrix])
   const mhd = useMemo(() => manhourDeviationLinker('planet-sports', trend.range), [trend.range])
   const period = { from: trend.range.from, to: trend.range.to }
   const territories = territoriesHref(PLANET_SPORTS_TERRITORY_CLIENT, {}, period)
-  // The links open today's stores: an area or brand only the as-of table has is not a filter there.
+  // The links open today's stores: a cell only the as-of table has gets none (Territories reads an unknown filter as "All").
+  const hasStore = (area: string, brand: string) => stores.some((s) => s.region === area && (s.brand ?? 'Other') === brand)
   const cellHref = (area: string, brand: string) =>
-    territoriesHref(PLANET_SPORTS_TERRITORY_CLIENT, {
-      region: matrix.areas.includes(area) ? { kind: 'value', value: area } : { kind: 'all' },
-      brand: brandOptions.includes(brand) ? brand : 'all',
-    }, period)
+    territoriesHref(PLANET_SPORTS_TERRITORY_CLIENT, { region: { kind: 'value', value: area }, brand }, period)
   // Which stores lack a usable duty window (the coverage note).
   const coverage = useMemo(() => windowCoverage(stores, dq, PS_CONFIG), [stores, dq])
   const saWorkload = useMemo(() => buildSaWorkload(stores, dq, shiftCounts), [stores, dq, shiftCounts])
@@ -306,6 +303,8 @@ export default function PsStoreShiftsClient({
                       <td key={a} className="px-3 py-1.5 text-right tabular-nums">
                         {n === 0 ? (
                           '—'
+                        ) : !hasStore(a, r.brand) ? (
+                          n
                         ) : (
                           <Link href={cellHref(a, r.brand)} aria-label={`Open ${r.brand} in ${a} on Territories`} className={`${DRILL_LINK} justify-end`}>
                             {n}

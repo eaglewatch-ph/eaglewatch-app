@@ -143,9 +143,14 @@ export default function McdoRegionTable({ rows, asOf, isToday, period, controls,
                   {isOpen && areas.map((a) => (
                     <tr key={a.area} className="border-b">
                       <th scope="row" className={cn(FIRST, 'pl-8 font-normal')}>
-                        <Link href={territoriesHref(MCDO_TERRITORY_CLIENT, { region: areaFilter(a.area) }, period)} className={DRILL_LINK}>
-                          {a.area}
-                        </Link>
+                        {a.hasStore ? (
+                          <Link href={territoriesHref(MCDO_TERRITORY_CLIENT, { region: areaFilter(a.area) }, period)} className={DRILL_LINK}>
+                            {a.area}
+                          </Link>
+                        ) : (
+                          // Territories reads an area none of today's stores has as "All".
+                          a.area
+                        )}
                       </th>
                       <td className={NUM}>{n(a.dayPosts)}</td>
                       {dash}

@@ -36,6 +36,8 @@ export interface McdoShiftLengthRow {
 export interface McdoAreaRow {
   /** 'Unspecified' = stores with no area. */
   area: string
+  /** A store of today's is in it: Territories can be filtered to it. */
+  hasStore: boolean
   dayPosts: number | null
   nightPosts: number | null
   manHoursScheduled: number | null
@@ -88,11 +90,13 @@ function areaRows(stores: readonly McdoStore[], authStores: McdoAuth['stores'], 
   const hours = new Map(buildRegionManHourSubRows(scoped(stores), scoped(authStores), region).map((r) => [r.area, r]))
   const areas = [...new Set([...posts.keys(), ...hours.keys()])]
   if (areas.length < 2) return []
+  const today = new Set(scoped(stores).filter((s) => s.region === region).map((s) => s.area ?? 'Unspecified'))
   return areas.map((area) => {
     const p = posts.get(area)
     const h = hours.get(area)
     return {
       area,
+      hasStore: today.has(area),
       dayPosts: p?.dayPosts ?? null,
       nightPosts: p?.nightPosts ?? null,
       manHoursScheduled: h?.scheduled ?? null,

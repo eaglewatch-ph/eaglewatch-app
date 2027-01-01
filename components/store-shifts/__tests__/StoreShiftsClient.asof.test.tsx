@@ -147,6 +147,14 @@ describe('StoreShiftsClient — IDOF authorization as of', () => {
     expect(authorized.slice(0, -1).reduce((a, b) => a + b, 0)).toBe(authorized.at(-1))
   })
 
+  // Territories reads a region no store of today's has as "All": a link on a closed area would open every store.
+  it('an area only the as-of cohort has is plain text; an area with a store today still links', () => {
+    renderClient(pastAuth)
+    open('Region 3 (Central Luzon)')
+    expect(within(rowOf('Pampanga')).getByRole('link', { name: 'Pampanga' }).getAttribute('href')).toContain('region=Pampanga')
+    expect(within(rowOf('Tarlac')).queryByRole('link')).toBeNull()
+  })
+
   it('a past date: relievers read the as-of view, split by day and night in the opened row', () => {
     renderClient(pastAuth)
     const combined = pastAuth.relievers.find((r) => r.region === 'Combined')!.cell

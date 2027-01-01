@@ -12,7 +12,7 @@
 // seen blocked before the first commits. Each arm has a CONTROL that runs the same check against a body with the lock it proves taken out.
 //
 //   A   two saves for different sites in one year get different numbers.
-//   B   two saves for one site: the second waits and is judged against the first one's order (date rule).
+//   B   two saves for one site: the second waits, is judged against the first one's order and is refused.
 //   C   the same request twice at once: one set of orders; a look-up during the first try waits for it, and says busy rather than none when it cannot.
 import fs from 'node:fs'
 import { assert, slice } from './lib/kit.mjs'
@@ -145,9 +145,9 @@ const checkNumbers = `${overlap(`fx.create_sql(12, '${SITE_2}')`)}
 ${must(`fx.reply('one') ->> 'result' = 'saved' AND fx.reply('two') ->> 'result' = 'saved'`, 'two saves must get different numbers')}
 ${assert(`fx.numbers() = '0001,0002'`, 'two saves must get consecutive numbers')}`
 
-// the second save is dated a day before the first
+// the second save saw no order and is dated a day before the first: the order it did not see answers first, as "changed"
 const checkOneSite = `${overlap(`fx.create_sql(12, '${SITE_1}', '2025-06-01')`)}
-${must(`fx.reply('one') ->> 'result' = 'saved' AND fx.reply('two') ->> 'result' = 'date_too_early'`, 'one site: the second save must be judged against the first')}
+${must(`fx.reply('one') ->> 'result' = 'saved' AND fx.reply('two') ->> 'result' = 'changed'`, 'one site: the second save must be judged against the first')}
 ${assert(`(SELECT count(*) = 1 FROM public.promotion_orders)`, 'one site: only the first order may exist')}`
 
 // the late look-up gives up after the 5 s lock time-out while the first try is still open; then the same save and a look-up wait it out
@@ -183,8 +183,8 @@ export default {
     ...pair('A. two saves for different sites in one year get consecutive numbers',
       'A control: a counter that is read without holding its row hands out the same number twice',
       { check: checkNumbers, payload: NO_COUNTER_LOCK, expectError: 'two saves must get different numbers' }),
-    ...pair('B. two saves for one site: the second waits and cannot date its order before the first',
-      'B control: without the site lock the second save breaks the date rule',
+    ...pair('B. two saves for one site: the second waits and is refused, having not seen the first order',
+      'B control: without the site lock the second save is not refused',
       { check: checkOneSite, payload: NO_SITE_LOCK, expectError: 'one site: the second save must be judged against the first' }),
     ...pair('C. the same request twice at once makes one set of orders, and a look-up waits for the first try',
       'C control: without the request lock a look-up during the first try answers none',

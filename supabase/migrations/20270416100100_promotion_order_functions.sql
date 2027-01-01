@@ -4,15 +4,15 @@
 -- The functions the app calls run for the service role only. Each takes the account it acts for and checks it first (42501). A malformed request is 22023. A
 -- refusal is an answer {"result": "<word>"} with nothing written. A lock not given within 5 s, or a deadlock, is answered as busy. Nothing here raises 40001.
 --
--- LOCK ORDER, everywhere: the request key (advisory) -> the sites by id (advisory, then the detachment rows FOR KEY SHARE) -> order rows by id -> file rows by
--- id -> the counters by year. Every function that adds or cancels an order takes the site locks first, so the newest order of a site cannot change under a save.
+-- LOCK ORDER, everywhere: the request key (advisory) -> the sites by id (advisory, then the detachment rows FOR KEY SHARE) -> the named employee rows FOR KEY
+-- SHARE -> order rows by id -> file rows by id -> the counters by year. Every function that adds or cancels an order takes the site locks first, so the newest order of a site cannot change under a save.
 --
 -- BACKOUT (after the files numbered after this one are backed out, before 20270416100000's):
 --   DROP FUNCTION public.create_promotion_orders(uuid, uuid, jsonb), public.find_promotion_orders(uuid, uuid),
 --     public.cancel_promotion_order(uuid, uuid, text, integer), public.waive_promotion_change(uuid, uuid, uuid, text, text),
 --     public.promotion_order_recompute(uuid), public.promotion_order_newest(uuid), public.promotion_order_request_orders(uuid, uuid),
 --     public.promotion_order_lock_request(uuid), public.promotion_order_lock_sites(uuid[]), public.promotion_order_lock_orders(uuid[]),
---     public.promotion_order_check_object(jsonb, text[], text[], text[], text[], text[]), public.can_edit_supervisor_orders_for(uuid),
+--     public.promotion_order_lock_people(uuid[], uuid[]), public.promotion_order_check_object(jsonb, text[], text[], text[], text[], text[]), public.can_edit_supervisor_orders_for(uuid),
 --     public.can_view_supervisor_records_for(uuid);
 
 -- ---- 1. who -------------------------------------------------------------------------------------------------------------------------------------------------
@@ -150,6 +150,23 @@ BEGIN
 END
 $fn$;
 
+-- The employees a request names: their rows are held until the transaction ends, so none can be deleted under the save. p_sites[i] is the site p_people[i] is
+-- listed under. Returns the site of the first one who is no longer there, NULL when all are.
+CREATE OR REPLACE FUNCTION public.promotion_order_lock_people(p_people uuid[], p_sites uuid[])
+RETURNS uuid
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+SET lock_timeout = '5s'
+AS $fn$
+BEGIN
+  PERFORM 1 FROM public.employees e WHERE e.id = ANY (p_people) ORDER BY e.id FOR KEY SHARE;
+  RETURN (SELECT x.site FROM unnest(p_people, p_sites) WITH ORDINALITY x(person, site, n)
+           WHERE NOT EXISTS (SELECT 1 FROM public.employees e WHERE e.id = x.person)
+           ORDER BY x.n LIMIT 1);
+END
+$fn$;
+
 -- The newest order of a site, over both kinds; cancelled ones do not count.
 CREATE OR REPLACE FUNCTION public.promotion_order_newest(p_detachment uuid)
 RETURNS uuid
@@ -256,6 +273,10 @@ DECLARE
   v_det     uuid[] := '{}';
   v_date    date[] := '{}';
   v_seen    uuid[] := '{}';
+  -- one entry per line that names an employee record, with its site
+  v_people  uuid[] := '{}';
+  v_at      uuid[] := '{}';
+  v_gone    uuid;
   v_today   date;
   v_year    integer;
   v_count   integer;
@@ -297,11 +318,15 @@ BEGIN
       FOR v_line IN SELECT l FROM jsonb_array_elements(v_site -> 'lines') l LOOP
         PERFORM public.promotion_order_check_object(v_line, '{name_printed,position,shift,label_printed,amount_printed,amount_source}',
           '{supervisor_since,position_since}', '{employee_id}', '{print_no,client_amount,agency_amount}', '{}');
-        IF coalesce(v_line ->> 'print_no', '') !~ '^[1-9][0-9]{0,5}$' OR v_line ->> 'name_printed' IS NULL
+        IF coalesce(v_line ->> 'print_no', '') !~ '^[1-9][0-9]{0,5}$' OR coalesce(v_line ->> 'name_printed', '') !~ '\S'
            OR coalesce(v_line ->> 'amount_source', '') NOT IN ('recorded', 'standard', 'none') THEN
           RAISE EXCEPTION 'create_promotion_orders: invalid line' USING ERRCODE = '22023';
         END IF;
         v_lines := v_lines + 1;
+        IF v_line ->> 'employee_id' IS NOT NULL THEN
+          v_people := array_append(v_people, (v_line ->> 'employee_id')::uuid);
+          v_at := array_append(v_at, (v_site ->> 'detachment_id')::uuid);
+        END IF;
       END LOOP;
     END LOOP;
     FOR v_slot IN SELECT g FROM jsonb_array_elements(v_order -> 'signatures') g LOOP
@@ -332,17 +357,20 @@ BEGIN
         RETURN jsonb_build_object('result', 'site_closed', 'detachment_id', v_det[i]);
       END IF;
     END LOOP;
+    v_gone := public.promotion_order_lock_people(v_people, v_at);
+    IF v_gone IS NOT NULL THEN RETURN jsonb_build_object('result', 'changed', 'detachment_id', v_gone); END IF;
+    -- before the dates: an order the user was not shown answers "changed", whatever its date
+    FOR i IN 1 .. cardinality(v_det) LOOP
+      IF public.promotion_order_newest(v_det[i]) IS DISTINCT FROM v_seen[i] THEN
+        RETURN jsonb_build_object('result', 'changed', 'detachment_id', v_det[i]);
+      END IF;
+    END LOOP;
     FOR i IN 1 .. cardinality(v_det) LOOP
       IF v_date[i] > v_today + 31 THEN
         RETURN jsonb_build_object('result', 'date_too_late', 'detachment_id', v_det[i]);
       END IF;
       IF v_date[i] < (SELECT o.order_date FROM public.promotion_orders o WHERE o.id = public.promotion_order_newest(v_det[i])) THEN
         RETURN jsonb_build_object('result', 'date_too_early', 'detachment_id', v_det[i]);
-      END IF;
-    END LOOP;
-    FOR i IN 1 .. cardinality(v_det) LOOP
-      IF public.promotion_order_newest(v_det[i]) IS DISTINCT FROM v_seen[i] THEN
-        RETURN jsonb_build_object('result', 'changed', 'detachment_id', v_det[i]);
       END IF;
     END LOOP;
 
@@ -481,6 +509,8 @@ COMMENT ON FUNCTION public.promotion_order_request_orders(uuid, uuid) IS
   'The orders saved under a request key, NULL for none; 42501 when another account made them. Internal.';
 COMMENT ON FUNCTION public.promotion_order_lock_sites(uuid[]) IS 'Takes the order locks of the sites, ids sorted, and holds the site rows. Internal.';
 COMMENT ON FUNCTION public.promotion_order_lock_orders(uuid[]) IS 'Locks the order rows FOR UPDATE, ids sorted. After the site locks. Internal.';
+COMMENT ON FUNCTION public.promotion_order_lock_people(uuid[], uuid[]) IS
+  'Holds the named employee rows; returns the site of the first one no longer there, NULL when all are. Internal.';
 COMMENT ON FUNCTION public.promotion_order_newest(uuid) IS
   'The newest order of a site that is not cancelled, by order date, then time saved. Internal.';
 COMMENT ON FUNCTION public.promotion_order_recompute(uuid) IS
@@ -495,7 +525,7 @@ COMMENT ON FUNCTION public.waive_promotion_change(uuid, uuid, uuid, text, text) 
 REVOKE ALL ON FUNCTION public.can_view_supervisor_records_for(uuid), public.can_edit_supervisor_orders_for(uuid),
   public.promotion_order_check_object(jsonb, text[], text[], text[], text[], text[]), public.promotion_order_lock_request(uuid),
   public.promotion_order_request_orders(uuid, uuid), public.promotion_order_lock_sites(uuid[]), public.promotion_order_lock_orders(uuid[]),
-  public.promotion_order_newest(uuid), public.promotion_order_recompute(uuid)
+  public.promotion_order_lock_people(uuid[], uuid[]), public.promotion_order_newest(uuid), public.promotion_order_recompute(uuid)
   FROM PUBLIC, anon, authenticated, service_role;
 
 REVOKE ALL ON FUNCTION public.find_promotion_orders(uuid, uuid), public.create_promotion_orders(uuid, uuid, jsonb),

@@ -160,7 +160,7 @@ select is((select string_agg(r.role || ' ' || p.proname, ', ' order by p.proname
               and p.proname in ('create_promotion_orders', 'find_promotion_orders', 'cancel_promotion_order', 'waive_promotion_change',
                                 'can_view_supervisor_records_for', 'can_edit_supervisor_orders_for', 'promotion_order_check_object', 'promotion_order_lock_request',
                                 'promotion_order_request_orders', 'promotion_order_lock_sites', 'promotion_order_lock_orders', 'promotion_order_newest',
-                                'promotion_order_recompute')),
+                                'promotion_order_recompute', 'promotion_order_lock_people')),
           'service_role cancel_promotion_order, service_role create_promotion_orders, service_role find_promotion_orders, service_role waive_promotion_change',
           'only the server runs the four functions, and nothing runs the helpers');
 

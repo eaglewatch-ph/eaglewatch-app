@@ -105,6 +105,8 @@ select is(pg_temp.create(12, pg_temp.ord('2001-05-01', pg_temp.site(201, 11))) -
 -- catches: the order its changes were worked out against not being recorded
 select is((select previous_order_id from public.promotion_order_sites where order_id = pg_temp.order_id(12)), pg_temp.order_id(11), 'the new order names the one it follows');
 select is(pg_temp.create(13, pg_temp.ord('2001-06-01', pg_temp.site(201, 11))) ->> 'result', 'changed', 'another order made since the page was opened: changed');
+-- catches: a user whose page does not show a later order being told only that the date is too early
+select is(pg_temp.create(13, pg_temp.ord('2001-04-30', pg_temp.site(201, 11))) ->> 'result', 'changed', 'dated before an order the page did not show: changed, not the date');
 
 -- ===== a refused save ===============================================================================================================================================
 -- catches: a first order or a used number left behind by a batch that was refused on its second order
@@ -115,6 +117,13 @@ select is(pg_temp.stock(), (select s from before), 'and nothing at all was writt
 -- catches: a refusal that leaves the request key used up
 select is(pg_temp.create(14, pg_temp.ord('2001-06-01', pg_temp.site(205)), pg_temp.ord('2001-06-01', pg_temp.site(206))) -> 'orders' -> 0 ->> 'order_number',
           'PO-2001-0004', 'the same key then saves, and takes the next number with no gap');
+
+-- catches: a record deleted since the page was opened surfacing as a raw foreign key error
+create temp table before2 as select pg_temp.stock() as s;
+create temp table r2b as
+  select pg_temp.create(19, pg_temp.ord('2001-06-01', jsonb_set(pg_temp.site(206, 14, 2), '{lines,0,employee_id}', to_jsonb(pg_temp.u(599))))) as v;
+select ok((select v ->> 'result' = 'changed' and pg_temp.said(v, 206) from r2b), 'a line naming a record that is gone: changed, naming the site');
+select is(pg_temp.stock(), (select s from before2), 'and nothing was written');
 
 -- ===== the same request again =======================================================================================================================================
 -- catches: a retry after a lost answer saving a second set, or being refused because the facts have moved on
@@ -167,10 +176,11 @@ select is(
        (10, 'no_line', jsonb_build_array(jsonb_set(g.o, '{sites,0,lines}', '[]'))),
        (11, 'no_site', jsonb_build_array(jsonb_set(g.o, '{sites}', '[]'))),
        (12, 'no_signer', jsonb_build_array(jsonb_set(g.o, '{signatures,0,name_printed}', '" "'))),
-       (13, 'site_twice', jsonb_build_array(g.o, g.o))) b(n, name, body)),
+       (13, 'site_twice', jsonb_build_array(g.o, g.o)),
+       (14, 'blank_name', jsonb_build_array(jsonb_set(g.o, '{sites,0,lines,0,name_printed}', '" "')))) b(n, name, body)),
   'no_order=SQLSTATE 22023 too_many=SQLSTATE 22023 date_word=SQLSTATE 22023 date_none=SQLSTATE 22023 unknown_key=SQLSTATE 22023 bad_id=SQLSTATE 22023 '
   || 'unknown_line_key=SQLSTATE 22023 paper_source=SQLSTATE 22023 text_amount=SQLSTATE 22023 no_line=SQLSTATE 22023 no_site=SQLSTATE 22023 '
-  || 'no_signer=SQLSTATE 22023 site_twice=SQLSTATE 22023',
+  || 'no_signer=SQLSTATE 22023 site_twice=SQLSTATE 22023 blank_name=SQLSTATE 22023',
   'each malformed request is refused as one');
 select is(pg_temp.stock(), (select s from before5), 'and none of them wrote anything');
 

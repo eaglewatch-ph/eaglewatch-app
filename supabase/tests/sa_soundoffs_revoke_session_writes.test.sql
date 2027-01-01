@@ -7,12 +7,13 @@
 --   * an authenticated session UPDATE / DELETE (the SA's own row, another SA's login, an admin) is refused with 42501, nothing changes
 --   * an authenticated INSERT into the SA's own record and a SELECT of it still work
 --   * #3224 (20270124110100): an authenticated own INSERT takes the server's time (now() +/- 60 s, inclusive; NULL refused), admins included; service role keeps explicit times
+--   * 20270420100000: an own End that names its Start (header x-ew-expected-start) lands only when that Start is still the latest live one; no header = as before
 -- The locked service-role functions (edit / retag / own-Trash) are proved by the sql-arms specs 20261020100001-*.mjs.
 --
 -- Synthetic fixtures only (.invalid addresses, fixed UUIDs); everything rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(29);
+select plan(33);
 
 insert into auth.users (id, email, aud, role) values
   ('d0b00000-0000-4000-8000-0000000000a1', 'pgtap-d0b-sa@pgtap.invalid',    'authenticated', 'authenticated'),
@@ -123,6 +124,34 @@ select set_config('request.jwt.claims', '', true);
 select is((select count(*)::int from public.sa_soundoffs
             where id in ('d0b05000-0000-4000-8000-000000000001', 'd0b05000-0000-4000-8000-000000000002') and deleted_at is null and cities = '{}'::text[]), 2,
           'both seeded rows are untouched after every refused write');
+
+-- ===== an End that names its Start (20270420100000) =========================================================================
+-- a2's first duty is closed and a second Start replaces it: an End confirmed for the first one must not take the second.
+insert into public.sa_soundoffs (id, sa_id, submitted_by, status, shift, type, submitted_at) values
+  ('d0b05000-0000-4000-8000-000000000021', 'd0b0e000-0000-4000-8000-0000000000e2', 'd0b00000-0000-4000-8000-0000000000a2', 'on_duty', 'DS', 'end',   timestamptz '2026-05-20 09:00:00+00'),
+  ('d0b05000-0000-4000-8000-000000000022', 'd0b0e000-0000-4000-8000-0000000000e2', 'd0b00000-0000-4000-8000-0000000000a2', 'on_duty', 'DS', 'start', timestamptz '2026-05-21 00:00:00+00');
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"d0b00000-0000-4000-8000-0000000000a2","role":"authenticated"}', true);
+-- FAILS IF an End checked against one Start can close the Start that replaced it (the wrong duty's hours change)
+select set_config('request.headers', json_build_object('x-ew-expected-start', 'd0b05000-0000-4000-8000-000000000002')::text, true);
+select throws_ok($$insert into public.sa_soundoffs (sa_id, submitted_by, status, shift, type, submitted_at)
+                   values ('d0b0e000-0000-4000-8000-0000000000e2', 'd0b00000-0000-4000-8000-0000000000a2', 'on_duty', 'DS', 'end', now() - interval '40 seconds')$$,
+                 'P0001', 'sa_end_start_changed', 'deny: an End naming a Start that is no longer the open one');
+select is((select count(*)::int from public.sa_soundoffs where sa_id = 'd0b0e000-0000-4000-8000-0000000000e2' and type = 'end' and submitted_at > timestamptz '2026-05-21 00:00:00+00'), 0,
+          'the refused End wrote nothing');
+select set_config('request.headers', json_build_object('x-ew-expected-start', 'D0B05000-0000-4000-8000-000000000022')::text, true);
+select lives_ok($$insert into public.sa_soundoffs (sa_id, submitted_by, status, shift, type, submitted_at)
+                  values ('d0b0e000-0000-4000-8000-0000000000e2', 'd0b00000-0000-4000-8000-0000000000a2', 'on_duty', 'DS', 'end', now() - interval '30 seconds')$$,
+                'allow: an End naming the open Start, whatever the letter case');
+-- an app from before the header: as before
+select set_config('request.headers', '', true);
+insert into public.sa_soundoffs (sa_id, submitted_by, status, shift, type, submitted_at)
+values ('d0b0e000-0000-4000-8000-0000000000e2', 'd0b00000-0000-4000-8000-0000000000a2', 'on_duty', 'DS', 'start', now() - interval '20 seconds');
+select lives_ok($$insert into public.sa_soundoffs (sa_id, submitted_by, status, shift, type, submitted_at)
+                  values ('d0b0e000-0000-4000-8000-0000000000e2', 'd0b00000-0000-4000-8000-0000000000a2', 'on_duty', 'DS', 'end', now() - interval '10 seconds')$$,
+                'allow: an End with no header');
+reset role;
+select set_config('request.jwt.claims', '', true);
 
 select * from finish();
 rollback;

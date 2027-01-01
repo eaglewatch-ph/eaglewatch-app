@@ -174,6 +174,14 @@ describe('loadStoreFacts', () => {
     expect(facts.soundoffsToday).toEqual({ ok: true, byStore: { s1: 1 } })
   })
 
+  // The read pages by offset: a filing arriving between two pages shifts the rows, and one comes back a second time.
+  it('counts a filing the pages repeat only once', async () => {
+    const filing = { id: 'g1', detachment_id: 's1' }
+    session({ guard_soundoffs: { rows: [filing, filing] } })
+    const facts = await loadStoreFacts(TERRITORY_CLIENTS.mcdo, admin, STORES, '2027-01-02')
+    expect(facts.soundoffsToday).toEqual({ ok: true, byStore: { s1: 1 } })
+  })
+
   it('a failed inspection read is not "never", and leaves the sound-offs working', async () => {
     session({ detachments: { error: { code: '42501', message: 'x' } }, guard_soundoffs: { rows: [{ id: 'g1', detachment_id: 's3' }] } })
     const facts = await loadStoreFacts(TERRITORY_CLIENTS.mcdo, admin, STORES, '2027-01-02')

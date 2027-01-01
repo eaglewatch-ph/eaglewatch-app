@@ -78,7 +78,8 @@ async function readSoundoffsToday(supabase: any, ids: string[], today: string): 
   const siteOfStore = new Map(homeStores.map((s) => [s.id, s.detachment_id]))
   const asked = new Set(ids)
   const byStore: Record<string, number> = {}
-  for (const f of filings) {
+  // Once per filing: the read pages by offset, so a filing arriving between two pages can repeat a row.
+  for (const f of new Map(filings.map((row) => [row.id, row])).values()) {
     const site = f.detachment_id ?? (f.type === 'day_off' && f.store_id ? siteOfStore.get(f.store_id) : undefined)
     // The read is not narrowed to the asked stores, so this is what keeps other stores out of an SA's payload.
     if (site && asked.has(site)) byStore[site] = (byStore[site] ?? 0) + 1

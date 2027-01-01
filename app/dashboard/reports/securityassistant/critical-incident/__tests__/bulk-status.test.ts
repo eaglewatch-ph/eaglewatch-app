@@ -496,6 +496,14 @@ describe('bulk sends take the client recipients from the server read', () => {
     }))
   })
 
+  // Failure caught: the site moves to another company between the two reads, and the send takes that company's lists.
+  it.each(sends)('%s: a contact read that names another company than the incident read sends and writes nothing', async (_name, status, run) => {
+    useTwoClients(status, { data: [{ ...SITE, client_id: 'c2' }] })
+    expect(await run()).toEqual({ error: CI_BULK_READ_FAILED })
+    expect(h.send).not.toHaveBeenCalled()
+    expect(fake.ops.filter((o) => o.kind !== 'select')).toEqual([])
+  })
+
   it.each(sends)('%s: a failed contact read sends and writes nothing', async (_name, status, run) => {
     useTwoClients(status, { error: { message: 'timeout' } })
     expect(await run()).toEqual({ error: CI_BULK_READ_FAILED })

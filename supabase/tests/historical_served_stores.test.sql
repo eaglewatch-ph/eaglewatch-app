@@ -18,7 +18,7 @@
 -- Dates: T = detachment_today_pht(). Parity cases use fixed absolute 2026 dates (all in the past).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(93);
+select plan(94);
 
 -- ---- users, client -------------------------------------------------------------------------------------------------------------------
 insert into auth.users (id, email, aud, role) values
@@ -1009,6 +1009,23 @@ reset role;
 set local role anon;
 select throws_ok($$select 1 from public.v_single_post_dtr limit 1$$, '42501', null, 'v_single_post_dtr: anon is denied');
 select throws_ok($$select 1 from public.v_single_post_soundoffs limit 1$$, '42501', null, 'v_single_post_soundoffs: anon is denied');
+reset role;
+
+-- A sound-off in the Trash is not evidence (20270420100000). Added after the exact expectations above, which it must not disturb: at
+-- single-post store 301, guard 409 has a live Start on T-2 and guard 416 has one the same day that is then moved to the Trash.
+select set_config('request.jwt.claims', '', true);
+do $d$
+begin
+  perform pg_temp.mkguard(416, pg_temp.sid(301));
+  perform pg_temp.mkso(pg_temp.sid(301), pg_temp.guid(416), 'start', public.detachment_today_pht() - 2, '11:00');
+  update public.guard_soundoffs set deleted_at = now() where guard_id = pg_temp.guid(416);
+end $d$;
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+select results_eq(
+  $$select guard_id from public.v_single_post_soundoffs where detachment_id = '5a5a5a5a-0000-4000-8000-000000000301' order by 1$$,
+  $$values ('5a5a5a5a-0000-4000-8000-000000004409'::uuid)$$,
+  'v_single_post_soundoffs: a sound-off in the Trash is absent while its live neighbour is present');
 reset role;
 
 -- ===== G. present-tense routines, pinned (unchanged by decision) ============================================================================

@@ -56,7 +56,7 @@ holds `super_admin` or `department_manager` without `admin`. It goes with the in
   regenerate inside the pinned CLI version; never loosen the diff.
 - `npm run verify:policy-snapshot` and `npm run verify:rls-admin-tier` are what the replay job runs.
 - `npm run audit:policy-drift` and `npm run audit:rls-admin-tier` are the weekly prod job (`RLS policy drift`,
-  label `rls-drift`, `definer-drift.yml`).
+  label `rls-drift`, `definer-drift.yml`). The weekly checks use a login that can only read the catalog.
 - `node scripts/rls-admin-tier/dry-run-wrap.mjs <migration>` gives a prod dry run that always rolls back (`DRY-RUN-OK`).
 - `node scripts/rls-admin-tier/check-unit-template.mjs <file.sql>` gates every T1 unit (the lock-timeout /
   transaction-timeout `DO $unit$` template). Its Vitest (`scripts/__tests__/check-unit-template.test.ts`)

@@ -21,23 +21,23 @@ export async function getGuardsMultipleLoginsData(): Promise<CardData> {
   const employees = (empData ?? []) as EmployeeLinks[]
 
   // Resolve which candidate ids are real profiles (chunked to avoid URL
-  // truncation per CLAUDE.md). Map id -> name/email for the item rows.
+  // truncation per CLAUDE.md). Map id -> name for the item rows.
   const candidateIds = Array.from(new Set(
     employees.flatMap((e) => {
       const { primary, aliases } = linkedAccountIds(e)
       return [primary, ...aliases].filter((x): x is string => !!x)
     }),
   ))
-  const profileRows = await selectInChunks<{ id: string; email: string | null; full_name: string | null }>(
+  const profileRows = await selectInChunks<{ id: string; full_name: string | null }>(
     candidateIds,
-    (chunk) => supabase.from('profiles').select('id, email, full_name').in('id', chunk),
+    (chunk) => supabase.from('profiles').select('id, full_name').in('id', chunk),
   )
   const profileById = new Map(profileRows.map((p) => [p.id, p]))
 
   const groups = groupMultiLoginEmployees(employees, (uid) => {
     const p = profileById.get(uid)
     if (!p) return null
-    return { email: p.email, fullName: p.full_name, lastActivity: null, lastSeen: null }
+    return { email: null, fullName: p.full_name, lastActivity: null, lastSeen: null }
   })
 
   const items = groups.slice(0, 3).map((g) => ({

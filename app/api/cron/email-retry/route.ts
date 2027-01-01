@@ -181,6 +181,7 @@ async function stillWanted(sbAny: any, row: QueueRow): Promise<boolean | Hold> {
     return current.some((e) => e.trim().toLowerCase() === row.to_email.trim().toLowerCase())
   }
 
+  // pii-read: service-role — cron route: withCronHealth checks the cron secret and passes the service-role client
   const { data: people, error: pplError } = await sbAny.from('profiles').select('id, status').eq('email', row.to_email).limit(1)
   if (pplError) throw new Error('email-retry: recipient read failed')
   const person = (people ?? [])[0] as { id: string; status: string } | undefined

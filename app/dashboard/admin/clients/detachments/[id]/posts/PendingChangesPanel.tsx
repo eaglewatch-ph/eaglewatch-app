@@ -35,10 +35,10 @@ async function resolveFilerName(userId: string): Promise<string> {
     if (empName) return empName
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { data: prof } = await (supabase as any)
-      .from('profiles').select('first_name, last_name, email').eq('id', userId).maybeSingle()
+      .from('profiles').select('first_name, last_name, full_name').eq('id', userId).maybeSingle()
     if (prof) {
       const name = [prof.first_name, prof.last_name].filter(Boolean).join(' ').trim()
-      return name || prof.email || '(unnamed)'
+      return name || prof.full_name || '(unnamed)'
     }
     return '(unnamed)'
   } catch {

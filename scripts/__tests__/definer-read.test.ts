@@ -10,7 +10,7 @@ import { describe, it, expect } from 'vitest'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { classifyDefinerRead, AUDIT_FUNCTION_NAME } from '../lib/definer-read.mjs'
 
@@ -75,53 +75,16 @@ describe('classifyDefinerRead', () => {
   })
 })
 
-/**
- * Run the real audit script with `@supabase/supabase-js` swapped for a stub.
- *
- * ⚠️ NOT via NODE_PATH. That was the first attempt and it silently did nothing:
- * NODE_PATH is a CommonJS mechanism, and the repo's own node_modules wins for a
- * bare ESM specifier regardless. The script loaded the REAL client, pointed it
- * at an unreachable host, and failed with a network error — which lands in the
- * same `unreadable` branch this test is about, so the empty-read case passed
- * while proving nothing. A module resolve hook is the thing that actually
- * intercepts, and the healthy-read case below is what exposed the difference.
- */
-function runAudit(rpcResult: string) {
-  const dir = mkdtempSync(join(tmpdir(), 'definer-'))
-  const stub = join(dir, 'stub-client.mjs')
-  const hooks = join(dir, 'hooks.mjs')
-  const setup = join(dir, 'setup.mjs')
-
-  writeFileSync(stub, `export const createClient = () => ({ rpc: async () => (${rpcResult}) })\n`)
-  writeFileSync(
-    hooks,
-    `export async function resolve(specifier, context, next) {\n` +
-      `  if (specifier === '@supabase/supabase-js') {\n` +
-      `    return { url: ${JSON.stringify(pathToFileURL(stub).href)}, shortCircuit: true }\n` +
-      `  }\n` +
-      `  return next(specifier, context)\n` +
-      `}\n`,
-  )
-  writeFileSync(
-    setup,
-    `import { register } from 'node:module'\n` +
-      `register(${JSON.stringify(pathToFileURL(hooks).href)})\n`,
-  )
-
-  return spawnSync(process.execPath, ['--import', setup, 'scripts/audit-definer-drift.mjs'], {
-    cwd: REPO_ROOT,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      NEXT_PUBLIC_SUPABASE_URL: 'https://stub.invalid',
-      SUPABASE_SERVICE_ROLE_KEY: 'stub-key',
-    },
-  })
+/** Run the real audit script over a saved read (--from-json, the path scripts/lib/catalog-query.mjs offers without a database). */
+function runAudit(rows: string) {
+  const file = join(mkdtempSync(join(tmpdir(), 'definer-')), 'read.json')
+  writeFileSync(file, `{ "${AUDIT_FUNCTION_NAME}": ${rows} }\n`)
+  return spawnSync(process.execPath, ['scripts/audit-definer-drift.mjs', `--from-json=${file}`], { cwd: REPO_ROOT, encoding: 'utf8' })
 }
 
-describe('audit-definer-drift.mjs, end to end against a stub client', () => {
+describe('audit-definer-drift.mjs, end to end', () => {
   it('FAILS on an empty read instead of reporting production clean', () => {
-    const res = runAudit('{ data: [], error: null }')
+    const res = runAudit('[]')
 
     expect(res.status).toBe(1)
     expect(res.stderr).toContain('FAILED to read production')
@@ -140,7 +103,7 @@ describe('audit-definer-drift.mjs, end to end against a stub client', () => {
         service_role_execute: true,
       },
     ])
-    const res = runAudit(`{ data: ${rows}, error: null }`)
+    const res = runAudit(rows)
 
     expect(res.status).toBe(1)
     expect(res.stderr).toContain(AUDIT_FUNCTION_NAME)
@@ -150,10 +113,25 @@ describe('audit-definer-drift.mjs, end to end against a stub client', () => {
   it('still completes the comparison on a healthy read', () => {
     // A read containing the audit function, with nothing exposed to anon or
     // authenticated — the shape of a genuinely clean production.
-    const res = runAudit(`{ data: ${JSON.stringify(healthy)}, error: null }`)
+    const res = runAudit(JSON.stringify(healthy))
 
     expect(res.status).toBe(0)
     expect(res.stdout).toContain('read 2 SECURITY DEFINER function(s) from production')
     expect(res.stdout).toContain('DRIFT: none')
+  })
+
+  // The other half of "unreadable": no connection at all must not look like a clean production.
+  it('FAILS when the query itself fails, and exits 2 with no connection unless --skip-without-url is passed', () => {
+    const env: NodeJS.ProcessEnv = { ...process.env }
+    delete env.DATABASE_URL
+    const run = (...args: string[]) => spawnSync(process.execPath, ['scripts/audit-definer-drift.mjs', ...args], { cwd: REPO_ROOT, encoding: 'utf8', env })
+
+    const broken = run('--from-json=/nonexistent/read.json')
+    expect(broken.status).toBe(1)
+    expect(broken.stderr).toContain('FAILED to read production')
+    expect(run('--prod').status).toBe(2)
+    const skipped = run('--prod', '--skip-without-url')
+    expect(skipped.status).toBe(0)
+    expect(skipped.stdout).toContain('SKIPPED')
   })
 })

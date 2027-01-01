@@ -129,6 +129,7 @@ export const CI_NPM_GUARDS = [
   'lint:use-server-exports',
   'lint:e2e-fixture',
   'lint:authz',
+  'lint:private-columns',
   'lint:push-revalidate',
   'lint:page-cover-keys',
   'lint:signed-out-catch',

@@ -16,9 +16,11 @@ const mocks = vi.hoisted(() => ({
   hasAdmin: true,
   writes: [] as string[],
   failReadOfProfile: null as string | null,   // a profiles read filtered by this id answers with an error
+  lostRead: null as string | null,   // a read with this `column=value` filter answers like a lost connection in supabase-js
   audit: vi.fn(async () => undefined),
   authUser: null as Record<string, unknown> | null,   // what auth.admin.getUserById answers (null = no such user)
   authLookupThrows: false,
+  canEditHr: true,
 }))
 
 vi.mock('server-only', () => ({}))
@@ -33,8 +35,8 @@ vi.mock('@/lib/audit-log', () => ({
   logAuditEvent: mocks.audit,
   AUDIT_ACTIONS: { user: { employee: { link: 'user.employee.link', unlink: 'x' }, account: { delete: 'user.account.delete' }, profile: { reset: 'x' }, role: { grant: 'x', revoke: 'x' } } },
 }))
-// The contact-number replace gate (HR edit) is not under test here: a stand-in so the link never reaches the real session lookup.
-vi.mock('@/lib/admin-rbac/access', () => ({ getAdminAccess: vi.fn(async () => ({})), canEditSection: () => true }))
+// The Human Resources edit gate: a stand-in (mocks.canEditHr) so the link never reaches the real session lookup.
+vi.mock('@/lib/admin-rbac/access', () => ({ getAdminAccess: vi.fn(async () => ({})), canEditSection: () => mocks.canEditHr }))
 vi.mock('@/lib/employees/pii-lookup', () => ({
   loadOneEmployeePii: vi.fn(async () => ({ contact_number: null, email: null, emails: [] })),
 }))
@@ -57,12 +59,14 @@ function makeClient(opts: { hideFromUser?: boolean } = {}) {
       const filters: Array<(r: Row) => boolean> = []
       const q: Record<string, unknown> = {}
       let eqId: unknown
+      let lost = false
       const readError = () => (table === 'profiles' && mocks.failReadOfProfile !== null && eqId === mocks.failReadOfProfile ? { message: 'read failed' } : null)
       const rows = () =>
         (mocks.db[table] ?? []).filter((r) => !(opts.hideFromUser && r.hidden_from_user) && filters.every((f) => f(r)))
       q.select = () => q
-      q.eq = (col: string, val: unknown) => { if (col === 'id') eqId = val; filters.push((r) => r[col] === val); return q }
+      q.eq = (col: string, val: unknown) => { if (col === 'id') eqId = val; lost ||= mocks.lostRead === `${col}=${val}`; filters.push((r) => r[col] === val); return q }
       q.contains = (col: string, vals: unknown[]) => {
+        lost ||= mocks.lostRead === `${col}=${vals}`
         filters.push((r) => Array.isArray(r[col]) && vals.every((v) => (r[col] as unknown[]).includes(v)))
         return q
       }
@@ -71,11 +75,12 @@ function makeClient(opts: { hideFromUser?: boolean } = {}) {
         filters.push((r) => typeof r[col] === 'string' && (r[col] as string).toLowerCase() === pattern.replace(/\\(.)/g, '$1').toLowerCase())
         return q
       }
-      for (const m of ['order', 'limit', 'in', 'is', 'or']) q[m] = () => q
+      q.in = (col: string, vals: unknown[]) => { filters.push((r) => vals.includes(r[col])); return q }
+      for (const m of ['order', 'limit', 'is', 'or']) q[m] = () => q
       for (const m of ['update', 'insert', 'delete', 'upsert']) q[m] = () => { mocks.writes.push(`${table}.${m}`); return q }
       q.maybeSingle = async () => (readError() ? { data: null, error: readError() } : { data: rows()[0] ?? null, error: null })
       q.single = async () => (readError() ? { data: null, error: readError() } : { data: rows()[0] ?? null, error: null })
-      q.then = (resolve: (v: unknown) => unknown) => resolve({ data: rows(), error: null })
+      q.then = (resolve: (v: unknown) => unknown) => resolve(lost ? { data: null, error: null, status: 0 } : { data: rows(), error: null })
       return q
     },
   }
@@ -102,7 +107,7 @@ vi.mock('@/lib/supabase/admin', () => ({
   },
 }))
 
-import { linkEmployeeByGuardCode, deleteUserAccount, bulkDeleteAccounts, resetProfileSetup, turnLoginBackOn } from '../actions'
+import { linkEmployeeByGuardCode, previewLinkByGuardCode, deleteUserAccount, bulkDeleteAccounts, resetProfileSetup, turnLoginBackOn } from '../actions'
 import type { UserEditAuth } from '@/lib/auth'
 import type { UserRole } from '@/types/auth'
 
@@ -132,12 +137,14 @@ beforeEach(() => {
   mocks.hasAdmin = true
   mocks.writes = []
   mocks.failReadOfProfile = null
+  mocks.lostRead = null
   mocks.gate.mockReset().mockResolvedValue(gateResult())
   mocks.rpc.mockReset().mockResolvedValue({ data: { status: 'ok', granted_roles: ['guard'], email: null }, error: null })
   mocks.createAdminClient.mockClear()
   mocks.audit.mockClear()
   mocks.authUser = null
   mocks.authLookupThrows = false
+  mocks.canEditHr = true
 })
 
 const lastRpc = () => mocks.rpc.mock.calls.at(-1) as [string, Record<string, unknown>]
@@ -614,5 +621,165 @@ describe('turnLoginBackOn', () => {
     expect(await turnLoginBackOn(ACCT, 'emp-1', seen)).toEqual({
       error: 'This login is also on the record of someone who has left, so it stays off. Unlink it from that record first, then try again.',
     })
+  })
+})
+
+// Replace the old login while linking (#603). The employee has one working login (old-acct); ACCT is linked and old-acct may be turned off.
+describe('linking and turning the old login off', () => {
+  const OLD = 'old-acct'
+  const CONFIRM_AGAIN = { error: 'What this link does changed — close and confirm again.' }
+  type Reply = { data?: unknown; error?: { code?: string; message?: string } | null; status?: number }
+  let replies: { link: Reply; marker: Reply; replace: Reply[] }
+
+  beforeEach(() => {
+    mocks.db.profiles.push(profile(OLD, ['guard'], 'active', { last_seen_at: new Date().toISOString() }))
+    mocks.db.employees = [emp({ user_id: OLD, links_version: 7 })]
+    replies = {
+      link: { data: { status: 'ok', granted_roles: ['guard'] }, error: null },
+      marker: { data: false, error: null },
+      replace: [{ data: { status: 'ok', detail: null }, error: null }],
+    }
+    mocks.rpc.mockImplementation(async (name: string) => {
+      if (name === 'link_account_to_employee') return replies.link
+      if (name === 'auth_login_is_self_signup_by_id') return replies.marker
+      return replies.replace.length > 1 ? replies.replace.shift() : replies.replace[0]
+    })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  const called = (name: string) => mocks.rpc.mock.calls.filter((c) => c[0] === name)
+  const preview = async (queueMode = false) => {
+    const res = await previewLinkByGuardCode(ACCT, 'G-001', undefined, false, queueMode)
+    if ('error' in res) throw new Error(res.error)
+    return res.data
+  }
+  // What the dialog sends for the preview it showed; `tick` = the account id beside the ticked box.
+  const confirmation = async (tick: string | null = OLD) => {
+    const { outcome, linksVersion } = await preview()
+    if (outcome.kind !== 'link') throw new Error(outcome.kind)
+    mocks.rpc.mockClear()
+    return {
+      slot: outcome.slot, newRoles: outcome.newRoles, removedRoles: outcome.removedRoles, movedFromIds: outcome.movedFrom.map((m) => m.id),
+      linksVersion, sets: outcome.linkDefaults, ...(tick ? { replaceLogin: { accountId: tick } } : {}),
+    }
+  }
+  const link = (expected: Awaited<ReturnType<typeof confirmation>>) => linkEmployeeByGuardCode(ACCT, 'G-001', 'emp-1', expected)
+
+  // Failure caught: a link turning a working login off although the admin never ticked the box.
+  it('nothing ticked: the old login is never touched and the answer is the plain one', async () => {
+    expect(await preview()).toMatchObject({ replaceLogin: { accountId: OLD, usedRecently: true }, replaceOffReason: null })
+    const expected = await confirmation(null)
+    expect(await link(expected)).toStrictEqual({ ok: true, data: { outcome: 'linked', roles: ['guard'] } })
+    expect(mocks.rpc.mock.calls.map((c) => c[0])).toEqual(['link_account_to_employee'])
+  })
+
+  // Failure caught: the wrong login turned off, the post-link version or browser roles sent (the database then always answers "changed"),
+  // or a second audit row beside the database's own.
+  it('ticked: one call after the link, with the previewed version and the roles the server read and granted', async () => {
+    const expected = await confirmation()
+    expect(await link(expected)).toEqual({ ok: true, data: { outcome: 'linked', roles: ['guard'], oldLogin: { state: 'off' } } })
+    expect(mocks.rpc.mock.calls.map((c) => c[0])).toEqual(['auth_login_is_self_signup_by_id', 'link_account_to_employee', 'replace_employee_login'])
+    expect(called('replace_employee_login')[0][1]).toEqual({
+      p_actor_id: 'admin-1', p_old: OLD, p_new: ACCT, p_employee_id: 'emp-1',
+      p_expect: { employee_type: 'guard', links_version: 7, old_roles: ['guard'], new_roles: ['guard'] },
+    })
+    expect(mocks.audit).toHaveBeenCalledTimes(1)
+  })
+
+  // Failure caught: a login turned off although this click linked nothing.
+  it('is not called after already_linked or a refused link', async () => {
+    const expected = await confirmation()
+    // 'unknown', not 'not_off': a retry after a lost answer may find the old login already off, and nothing here reads it.
+    const untouched = { ok: true, data: { outcome: 'already_linked', roles: ['guard'], oldLogin: { state: 'unknown' } } }
+    replies.link = { data: { status: 'already_linked' }, error: null }
+    expect(await link(expected)).toEqual(untouched)
+    replies.link = { data: { status: 'changed', detail: 'holders' }, error: null }
+    expect(await link(expected)).toHaveProperty('error')
+    replies.link = { data: null, error: { code: '08006' } }
+    expect(await link(expected)).toHaveProperty('error')
+    mocks.db.employees = [emp({ user_id: OLD, linked_user_ids: [ACCT], links_version: 8 })]
+    expect(await link(expected)).toEqual(untouched)
+    expect(called('replace_employee_login')).toEqual([])
+  })
+
+  // Failure caught, per row: a login turned off that must stay on, either offered in the pop-up or turned off after it stopped qualifying.
+  const ANOTHER = () => {
+    mocks.db.profiles.push(profile('second', ['guard'], 'active'))
+    mocks.db.employees = [emp({ user_id: OLD, linked_user_ids: [null, 'second'], links_version: 7 })]
+  }
+  const oldIs = (extra: Row) => () => { mocks.db.profiles = mocks.db.profiles.map((p) => (p.id === OLD ? { ...p, ...extra } : p)) }
+  const UNPROVEN = "The app can't confirm who holds the old login, so it can't be turned off here."
+  const UNREADABLE = 'The old login could not be checked. Close and open this again.'
+  it.each<[string, () => void, string]>([
+    ['no Human Resources edit', () => { mocks.canEditHr = false }, 'Turning off the old login needs Human Resources edit access.'],
+    ['no employee type', () => { mocks.db.employees = [emp({ user_id: OLD, links_version: 7, employee_type: '' })] }, "The old login can't be turned off here: this employee has no employee type."],
+    ['two other logins on', ANOTHER, 'More than one of their logins is on. Use Multiple logins to sort them out.'],
+    ['an admin-tier old login', oldIs({ roles: ['guard', 'department_manager'] }), "The old login is an admin account, so it can't be turned off here."],
+    ['the acting admin\'s own login', () => { mocks.gate.mockResolvedValue(gateResult({ actorId: OLD })) }, "The old login is your own, so it can't be turned off here."],
+    ['different roles', oldIs({ roles: ['guard', 'sa'] }), "The old login has different roles from the new one, so it can't be turned off here."],
+    ['another employee holding it', () => { mocks.db.employees.push(emp({ id: 'emp-9', guard_code: 'G-009', linked_user_ids: [OLD], hidden_from_user: true })) }, "The old login is also on another employee's record, so it can't be turned off here."],
+    ['a self sign-up login', () => { replies.marker = { data: true, error: null } }, UNPROVEN],
+    ['an unknown self sign-up answer', () => { replies.marker = { data: null, error: null } }, UNPROVEN],
+    ['a failed self sign-up check', () => { replies.marker = { data: null, error: { code: '57014' } } }, UNREADABLE],
+    ['a lost primary holder read', () => { mocks.lostRead = `user_id=${OLD}` }, UNREADABLE],
+    ['a lost alias holder read', () => { mocks.lostRead = `linked_user_ids=${OLD}` }, UNREADABLE],
+  ])('no offer, and a ticked confirm writes nothing: %s', async (_label, change, reason) => {
+    const expected = await confirmation()
+    change()
+    const shown = await preview()
+    expect(shown).toMatchObject({ replaceLogin: null, replaceOffReason: reason })
+    mocks.rpc.mockClear()
+    expect(await link(expected)).toEqual(CONFIRM_AGAIN)
+    expect(called('link_account_to_employee')).toEqual([])
+    expect(called('replace_employee_login')).toEqual([])
+  })
+
+  // Failure caught: a "why not" line (or a wasted Auth lookup) for an employee with no working login to turn off.
+  it('says nothing when no other login is on', async () => {
+    oldIs({ status: 'inactive' })()
+    expect(await preview()).toMatchObject({ replaceLogin: null, replaceOffReason: null })
+    expect(mocks.rpc).not.toHaveBeenCalled()
+  })
+
+  // Failure caught: a tick left over from another login, or a hand-built queue request, turning a login off.
+  it('refuses a tick naming another account, and any tick in the queue', async () => {
+    const expected = await confirmation('second')
+    expect(await link(expected)).toEqual(CONFIRM_AGAIN)
+    mocks.db.profiles[1] = profile(ACCT, ['guard'], 'pending', { profile_form_submitted_at: '2026-11-02T00:00:00Z', guard_code_input: 'G-001' })
+    const ticked = await confirmation()
+    expect(await preview(true)).toMatchObject({ replaceLogin: null, replaceOffReason: null })
+    mocks.rpc.mockClear()
+    expect(await linkEmployeeByGuardCode(ACCT, 'G-001', 'emp-1', ticked, '2026-11-02T00:00:00Z', false, true)).toEqual(CONFIRM_AGAIN)
+    expect(mocks.rpc).not.toHaveBeenCalled()
+  })
+
+  // Failure caught: a link that landed reported as failed, a deadlock not retried, or a write that may have committed sent a second time.
+  const deadlock = { data: null, error: { code: '40P01' }, status: 500 }
+  const ok = { data: { status: 'ok' }, error: null, status: 200 }
+  it.each<[string, Reply[], number, unknown]>([
+    ['a deadlock, then ok', [deadlock, ok], 2, { state: 'off' }],
+    ['two deadlocks', [deadlock, deadlock], 2, { state: 'not_off', reason: 'another change was in progress' }],
+    ['a database error', [{ data: null, error: { code: '23505', message: 'secret detail' }, status: 409 }], 1, { state: 'not_off', reason: 'something went wrong while turning it off' }],
+    ['a refusal', [{ data: { status: 'refused', detail: 'self_signup' }, error: null }], 1, { state: 'not_off', reason: "the app can't confirm who holds it" }],
+    ['a changed answer', [{ data: { status: 'changed', detail: 'links_version' }, error: null }], 1, { state: 'not_off', reason: 'the account or employee changed while you were linking' }],
+    ['no code', [{ data: null, error: { code: '', message: 'fetch failed' }, status: 0 }], 1, { state: 'unknown' }],
+    ['a lost connection', [{ data: null, error: { code: '08006' }, status: 500 }], 1, { state: 'unknown' }],
+    ['PostgREST without the database', [{ data: null, error: { code: 'PGRST002' }, status: 503 }], 1, { state: 'unknown' }],
+    ['an empty answer', [{ data: null, error: null }], 1, { state: 'unknown' }],
+  ])('after the link: %s', async (_label, replace, calls, oldLogin) => {
+    const expected = await confirmation()
+    replies.replace = [...replace]
+    expect(await link(expected)).toEqual({ ok: true, data: { outcome: 'linked', roles: ['guard'], oldLogin } })
+    expect(called('replace_employee_login')).toHaveLength(calls)
+  })
+
+  it('after the link: a thrown call is unknown, not an error, and not retried', async () => {
+    const expected = await confirmation()
+    mocks.rpc.mockImplementation(async (name: string) => {
+      if (name === 'replace_employee_login') throw new Error('socket hang up')
+      return name === 'link_account_to_employee' ? replies.link : replies.marker
+    })
+    expect(await link(expected)).toMatchObject({ ok: true, data: { oldLogin: { state: 'unknown' } } })
+    expect(called('replace_employee_login')).toHaveLength(1)
   })
 })

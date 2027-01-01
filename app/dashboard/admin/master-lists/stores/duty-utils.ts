@@ -649,6 +649,21 @@ export interface DriftingStore {
   idofRows: { id: string; idofNumber: string | null; currentHours: number }[]
 }
 
+/**
+ * "Update IDOFs" writes one shift at a time, so a signed record on two chosen shifts with different window lengths would keep only the
+ * last one written. Returns the first item that asks a shared record for a different length than an earlier item did, else null.
+ */
+export function sharedIdofConflict<T extends { idofIds?: string[]; newHours: number }>(items: T[]): T | null {
+  const hoursById = new Map<string, number>()
+  for (const item of items) {
+    for (const id of item.idofIds ?? []) {
+      if (hoursById.has(id) && hoursById.get(id) !== item.newHours) return item
+      hoursById.set(id, item.newHours)
+    }
+  }
+  return null
+}
+
 export interface DriftSummary {
   comparable: boolean // at least one shift has an explicit window AND ≥1 contributing IDOF rate
   anyDrift: boolean   // at least one shift drifts (explicit window != IDOF hours)

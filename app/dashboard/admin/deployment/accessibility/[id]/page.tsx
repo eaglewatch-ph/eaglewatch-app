@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { requireAdmin, getAuthUser } from '@/lib/auth'
 import { BreadcrumbName } from '@/components/nav/breadcrumbs/BreadcrumbContext'
 import { BackLink } from '@/components/nav/BackLink'
@@ -82,7 +83,8 @@ export default async function AccessibilityReportDetailPage({
 
   const [{ data: emp, error: empError }, { data: submitter, error: submitterError }, { data: profile }] = await Promise.all([
     supabase.from('employees').select('id, full_name, guard_code').eq('id', report.employee_id).maybeSingle<{ id: string; full_name: string | null; guard_code: string | null }>(),
-    supabase.from('profiles').select('id, email').eq('id', report.submitted_by ?? '00000000-0000-0000-0000-000000000000').maybeSingle<{ id: string; email: string }>(),
+    // The address is read by the server, after requireAdmin() above.
+    createAdminClient().from('profiles').select('id, email').eq('id', report.submitted_by ?? '00000000-0000-0000-0000-000000000000').maybeSingle<{ id: string; email: string }>(),
     supabase.from('profiles').select('roles, status').eq('id', user?.id ?? '').maybeSingle<{ roles: string[] | null; status: string }>(),
   ])
 

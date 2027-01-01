@@ -356,7 +356,7 @@ function LinkedAccountsCard({
   /** The viewer is a super admin: the link toast then offers Grant admin access for a head-office link. */
   isSuperAdmin?: boolean
 }) {
-  // Back = no longer terminal. A login still off then stayed off at rehire and waits for an admin.
+  // Back = no longer terminal. A login still off then stayed off at rehire, or was replaced by a newer one (#603); an admin can turn it on.
   const isBack = !!employeeStatus && !(EMPLOYEE_INACTIVE_STATUSES as readonly string[]).includes(employeeStatus)
   const rolesOnceOn = (a: LinkedAccount) =>
     displayRoles(withPreservedRbacRoles(a.roles, computeRolesForEmployeeType(employeeType))).map(getRoleLabel).join(', ') || 'none'
@@ -403,7 +403,7 @@ function LinkedAccountsCard({
                   {a.status === 'inactive' && isBack && (
                     <>
                       <p className="text-xs text-warning-fg mt-1">
-                        Login is off since this employee left. They are back, so an admin can turn it on again.
+                        This login is off. An admin can turn it on again.
                       </p>
                       {/* only a super admin may act on an admin-tier login */}
                       {canEditHr && (isSuperAdmin || !isAdminRole(a.roles)) && (

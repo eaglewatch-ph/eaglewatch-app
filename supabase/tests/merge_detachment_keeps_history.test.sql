@@ -21,7 +21,7 @@ select split_part(x, '.', 1), coalesce(nullif(split_part(x, '.', 2), ''), 'detac
     ('move', 'augmentation_reports beyond_12_hours client_exam_scores dar_supervisor_coverage detachment_ddos detachment_shift_change_requests deviation_actions doc201_renewal_submissions dtr_conflict_resolutions dtr_entries dtr_source_conflicts duty_extensions employee_classification_changes employee_employment_episodes employees guard_fatigue_alerts guard_movement_reports guard_movement_reports.prior_detachment_id guard_slot_history guard_soundoffs guard_uirs idof_entries idof_import_aliases inspection_assignments inspection_findings inspection_submissions notifications.related_detachment_id roster_drafts sa_critical_incidents sa_other_activities store_group_relievers stores supervisor_notifications temp_out_guards undertime_reports guard_requests guard_requests.admin_assigned_detachment_id'),
     ('keep_dst', 'admin_notifications dar_escalations ddo_regen_requests demand_snapshots detachment_roster_snapshots dmc_added_guards doc201_detachment_targets inspection_configs inspection_round_windows master_sheet_auto_pair_blocks screening_criteria training_cadence_overrides training_curriculum_assignments training_retro_exemptions'),
     ('custom', 'branch_guard_slots dar_entries dar_handover_notes dar_templates detachment_coverage_health detachment_dar_hours_history detachment_duplicate_dismissals.detachment_a_id detachment_duplicate_dismissals.detachment_b_id detachment_grouping_dismissals.main_id detachment_grouping_dismissals.sub_id detachment_post_proposals detachment_posts detachment_supervisor_allowance detachment_supervisors dq_notify_claims inspection_quadrants inspection_templates manhour_period_totals master_sheet_differences mcdo_detachment_recon mcdo_roving_stores sa_inspections_det sa_inspections_planet_sports_det sa_inspections_planet_sports_sp.store_id sa_inspections_sp.store_id sa_territory_proposal_rows supervisor_exit_snapshots unmanned_post_reviews timesheet_compare_stores timesheet_days timesheet_empty_posts timesheet_guards timesheet_periods timesheet_requests timesheet_requests.other_detachment_id'),
-    ('move', 'arrival_discipline_escalations awol_cases biometric_import_batches biometric_scan_events biometric_scans biometric_violations dar_relief_coverage.source_detachment_id deployment_soundoffs detachments.parent_detachment_id dmc_documents employee_offenses guard_movement_reports.borrowed_to_detachment_id ias_records manhour_documents master_sheet_links mcdo_stores single_post_recon_escalations supervisor_position_history')
+    ('move', 'arrival_discipline_escalations awol_cases biometric_import_batches biometric_scan_events biometric_scans biometric_violations dar_relief_coverage.source_detachment_id deployment_soundoffs detachments.parent_detachment_id dmc_documents employee_offenses guard_movement_reports.borrowed_to_detachment_id ias_records manhour_documents master_sheet_links mcdo_stores single_post_recon_escalations supervisor_position_history promotion_order_sites promotion_order_waivers')
   ) v(t, l), unnest(string_to_array(v.l, ' ')) x;
 
 -- catches: a new table with a foreign key to detachments (or a dropped one) that nobody planned for: it would be silently CASCADEd away (history lost) or block the merge
@@ -1427,6 +1427,37 @@ select is(pg_temp.pool_ids(pg_temp.u(40191), '2026-12-02'), pg_temp.srt(array[pg
 select ok((select regexp_replace(p.prosrc, '--[^\n]*', '', 'g') ~* 'begin\s+perform\s+pg_advisory_xact_lock\(hashtextextended\(''demand_snapshot_vs_merge_detachment'', 0\)\)' from pg_proc p where p.oid = 'public.merge_detachment(uuid,uuid)'::regprocedure), 'R2-B4: merge_detachment takes the demand snapshot advisory key as its first statement');
 select ok((select regexp_replace(p.prosrc, '--[^\n]*', '', 'g') ~* 'begin\s+perform\s+pg_advisory_xact_lock\(hashtextextended\(''demand_snapshot_vs_merge_detachment'', 0\)\)' from pg_proc p where p.oid = 'public.compute_demand_snapshot(date)'::regprocedure), 'R2-B4: compute_demand_snapshot takes the same key as its first statement');
 select ok(exists (select 1 from pg_locks l where l.locktype = 'advisory' and l.pid = pg_backend_pid() and l.granted and ((l.classid::bigint << 32) | l.objid::bigint) = hashtextextended('demand_snapshot_vs_merge_detachment', 0)), 'R2-B4: the merges above hold the key until their transaction ends');
+
+-- Promotion orders (supabase/migrations/20270416100300_merge_detachment_promotion_orders.sql): two stores that shared one order, a second order of the old store
+-- alone, and reasons for "no new order" of which one is held by both stores (same order, same difference)
+set local session_replication_role = replica;
+insert into public.detachments (id, name, area, city) values (pg_temp.u(9501), 'MG Old Store', 'NCR', 'Pgtap City'), (pg_temp.u(9502), 'MG Kept Store', 'NCR', 'Pgtap City');
+insert into public.promotion_orders (id, kind, order_number, order_date, request_key, created_by) values
+  (pg_temp.u(9511), 'app', 'PO-2999-9001', date '2999-01-01', pg_temp.u(9521), pg_temp.u(1)),
+  (pg_temp.u(9512), 'app', 'PO-2999-9002', date '2999-01-02', pg_temp.u(9522), pg_temp.u(1));
+insert into public.promotion_order_sites (order_id, site_no, detachment_id, detachment_name) values
+  (pg_temp.u(9511), 1, pg_temp.u(9501), 'MG Old Store'), (pg_temp.u(9511), 2, pg_temp.u(9502), 'MG Kept Store'), (pg_temp.u(9512), 1, pg_temp.u(9501), 'MG Old Store');
+insert into public.promotion_order_waivers (detachment_id, order_id, fingerprint, reason, created_by) values
+  (pg_temp.u(9501), pg_temp.u(9511), 'difference-a', 'old store, held by both', pg_temp.u(1)),
+  (pg_temp.u(9502), pg_temp.u(9511), 'difference-a', 'kept store, held by both', pg_temp.u(1)),
+  (pg_temp.u(9501), pg_temp.u(9511), 'difference-b', 'old store, another difference', pg_temp.u(1)),
+  (pg_temp.u(9501), pg_temp.u(9512), 'difference-a', 'old store, another order', pg_temp.u(1));
+set local session_replication_role = origin;
+
+-- catches: a merge refused because both stores hold the same reason (the unique key)
+select lives_ok($$select public.merge_detachment(pg_temp.u(9501), pg_temp.u(9502))$$, 'two stores that shared a promotion order are merged');
+-- catches: a printed site row lost or left without a store, or its printed name rewritten
+select is((select string_agg(right(o.order_number, 4) || ' ' || s.site_no || ' ' || (s.detachment_id is not distinct from pg_temp.u(9502)) || ' ' || s.detachment_name, ', '
+                            order by o.order_number, s.site_no)
+             from public.promotion_order_sites s join public.promotion_orders o on o.id = s.order_id where o.id in (pg_temp.u(9511), pg_temp.u(9512))),
+          '9001 1 true MG Old Store, 9001 2 true MG Kept Store, 9002 1 true MG Old Store', 'every printed site row is there, names the kept store and keeps its printed name');
+-- catches: reasons cascaded away with the old store, or a duplicate test that also drops another difference or another order, or drops the kept store's own
+select is((select string_agg((w.detachment_id = pg_temp.u(9502))::text || ' ' || w.reason, ', ' order by w.reason) from public.promotion_order_waivers w
+            where w.order_id in (pg_temp.u(9511), pg_temp.u(9512))),
+          'true kept store, held by both, true old store, another difference, true old store, another order', 'only the old store''s copy of the shared reason is dropped');
+-- catches: a row deleted by the merge with no copy left for a repair
+select is((select string_agg(r.row ->> 'reason', ', ') from public.detachment_merge_rows r where r.table_name = 'promotion_order_waivers' and r.action = 'deleted'),
+          'old store, held by both', 'the dropped reason is recorded with the merge');
 
 select * from finish();
 rollback;

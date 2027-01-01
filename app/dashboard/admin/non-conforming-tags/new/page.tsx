@@ -90,7 +90,7 @@ export default async function NewNonConformingTagPage({
     // Active labels with tag counts, lock flags and the admins' order; a failed read degrades to an empty picker.
     loadNctLabelOptions(),
     user
-      ? (supabase as any).from('profiles').select('full_name, email').eq('id', user.id).single()
+      ? (supabase as any).from('profiles').select('full_name').eq('id', user.id).single()
       : Promise.resolve({ data: null }),
     // The inline label actions run on the service key: the account must be ACTIVE (the HR edit right was checked above).
     isActiveAccount(),
@@ -107,7 +107,7 @@ export default async function NewNonConformingTagPage({
   }
   if (!emp) return guardNotFound
 
-  const taggedByLabel = profile?.full_name ?? profile?.email ?? user?.email ?? ''
+  const taggedByLabel = profile?.full_name ?? user?.email ?? ''
 
   return (
     <div className={cn(WIDE_PAGE, 'space-y-4 py-6')}>

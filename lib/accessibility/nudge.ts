@@ -69,6 +69,7 @@ export async function runAccessibilityNudge(sb: AnyClient, input: {
   // 100+ ids, so the subset read is chunked and fails loud (a failed chunk must
   // surface as an error, never as "0 applied"). Empty subset -> no rows.
   const profBase = () => sb
+    // pii-read: service-role — nudge actions (after their gate) and the cron route pass the service-role client
     .from('profiles')
     .select('id, email, full_name, roles, last_accessibility_at')
     .eq('status', 'active')

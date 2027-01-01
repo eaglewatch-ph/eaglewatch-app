@@ -7,6 +7,7 @@ import { employeeStatusText } from '@/lib/employees'
 import { phtDateOf } from '@/lib/datetime/pht'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { selectAllInChunks, selectInChunksStrict } from '@/lib/supabase/chunked-in'
+import { profileName } from '@/lib/profiles/profile-names'
 import { periodSiteName, type PositionHistoryRow } from './supervisor-periods'
 
 export type SupervisorChangeKind = 'promotion' | 'demotion' | 'role' | 'position' | 'added' | 'removed' | 'moved'
@@ -269,11 +270,11 @@ export async function loadSupervisorChanges(
 
   const people = new Map([...periods, ...classifications].map((r) => [r.employee_id, r.employees]))
   const userIds = [...new Set(events.flatMap((e) => [e.actorId, e.reasonAddedBy]).filter((v): v is string => !!v))]
-  const users = await selectInChunksStrict<{ id: string; full_name: string | null; email: string | null }>(
+  const users = await selectInChunksStrict<{ id: string; full_name: string | null; first_name: string | null; last_name: string | null }>(
     userIds,
-    (chunk) => supabase.from('profiles').select('id, full_name, email').in('id', chunk),
+    (chunk) => supabase.from('profiles').select('id, full_name, first_name, last_name').in('id', chunk),
   )
-  const userName = new Map(users.map((u) => [u.id, u.full_name || u.email]))
+  const userName = new Map(users.map((u) => [u.id, profileName(u) ?? `(account ${u.id.slice(0, 8)})`]))
 
   return events.map((e) => ({
     ...e,

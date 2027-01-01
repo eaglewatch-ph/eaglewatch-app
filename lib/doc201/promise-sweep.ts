@@ -108,6 +108,7 @@ async function optedOutSet(sb: AdminClient, userIds: string[], key: string): Pro
 async function emailsFor(sb: AdminClient, userIds: string[]): Promise<Map<string, string>> {
   const out = new Map<string, string>()
   for (const chunk of chunkIds([...new Set(userIds)])) {
+    // pii-read: service-role — the sweep cron passes the service-role client
     const { data, error } = await sb.from('profiles').select('id, email').in('id', chunk)
     if (error || !Array.isArray(data)) {
       console.error('[doc201-promise-sweep] recipient email read failed', { code: 'profiles_read' })

@@ -62,7 +62,16 @@ vi.mock('@/lib/audit-log', () => ({
     user: { role: { grant: 'user.role.grant', revoke: 'user.role.revoke' } },
   },
 }))
-vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ rpc: m.rpc }) }))
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => ({
+    rpc: m.rpc,
+    from: () => ({
+      select: () => ({
+        in: async () => ({ data: [{ id: 'acc-1', email: 'a@example.com' }, { id: 'acc-2', email: 'b@example.com' }], error: null, status: 200 }),
+      }),
+    }),
+  }),
+}))
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     from: (table: string) => {
@@ -79,7 +88,7 @@ vi.mock('@/lib/supabase/server', () => ({
             error: null,
           })
       b.then = (resolve: (v: unknown) => unknown) =>
-        resolve(m.after[table] ?? { data: table === 'profiles' ? [{ id: 'acc-1', email: 'a@example.com' }, { id: 'acc-2', email: 'b@example.com' }] : [], error: null })
+        resolve(m.after[table] ?? { data: [], error: null })
       return b
     },
   }),

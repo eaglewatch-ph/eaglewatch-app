@@ -673,6 +673,15 @@ jobs:
         if: ${{ matrix.part == 'lints' && steps.decide.outputs.run != 'false' && !cancelled() }}
         run: npm run lint:authz
 
+      - name: private column reads guard
+        # A login's client may name only the open columns of `profiles` and `mcdo_stores` (select, embed, filter, ordering,
+        # select after a write); contact columns are read by the server behind the screen's gate, and anything else gets
+        # permission denied (42501). scripts/check-private-column-reads.mjs has the rule and the `// pii-read:` marker. Parses
+        # with the TypeScript compiler API, so like native-confirm it needs `npm ci` and lives here, not in static-guards.yml.
+        # Runs even after an earlier red step.
+        if: ${{ matrix.part == 'lints' && steps.decide.outputs.run != 'false' && !cancelled() }}
+        run: npm run lint:private-columns
+
       - name: push-revalidate guard
         # A client handler that awaits a server action and then router.push()es shows PRE-ACTION data on Back (Next 16)
         # unless the action revalidated (docs/agent-guide/hard-rules.md#h21; scripts/check-push-revalidate.mjs has the

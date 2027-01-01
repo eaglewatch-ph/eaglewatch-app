@@ -378,7 +378,9 @@ Additional traps:
   step of `migration-replay.yml` after the whole history has replayed — and, since
   2026-09-22, against **live production** every Monday by the `Relation grant
   drift` job in `definer-drift.yml` (`npm run audit:relation-drift`, needs the
-  `SUPABASE_DB_URL` secret). The two answer different questions and you need both:
+  `SUPABASE_DB_URL` secret: the weekly checks use a login that can only read the
+  catalog, so a check that calls a new function needs a migration granting it to
+  `catalog_checker`). The two answer different questions and you need both:
   a from-zero replay can only ever confirm what the migrations say, so a grant
   added by hand in the SQL editor — or one a migration silently failed to remove —
   is invisible to it. That is not hypothetical: it is how two views carried

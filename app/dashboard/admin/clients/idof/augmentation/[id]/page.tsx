@@ -39,7 +39,7 @@ export default async function ReportDetail({
       ? (supabase as any).from('employees').select('full_name').eq('user_id', data.submitted_by).limit(1).maybeSingle()
       : Promise.resolve({ data: null }),
     data.submitted_by
-      ? (supabase as any).from('profiles').select('first_name, last_name, email').eq('id', data.submitted_by).maybeSingle()
+      ? (supabase as any).from('profiles').select('first_name, last_name, full_name').eq('id', data.submitted_by).maybeSingle()
       : Promise.resolve({ data: null }),
   ])
 
@@ -47,7 +47,7 @@ export default async function ReportDetail({
   const submitterName =
     empBySubmitter?.full_name ||
     profComposed ||
-    profSubmitter?.email ||
+    profSubmitter?.full_name ||
     '—'
 
   const title = 'Augmentation Report'

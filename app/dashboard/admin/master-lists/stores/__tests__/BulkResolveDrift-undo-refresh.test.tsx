@@ -22,7 +22,7 @@ vi.mock('../bulk-drift-actions', () => ({
   bulkResolveDrift: bulk, undoBulkResolveDrift: undoWindow, undoMatchIdofHours: undoIdof,
 }))
 
-import { ResolveDriftRowButton } from '../BulkResolveDrift'
+import { BulkResolveDriftBanner, ResolveDriftRowButton } from '../BulkResolveDrift'
 import type { DriftingStore } from '../duty-utils'
 
 const store: DriftingStore = {
@@ -100,6 +100,26 @@ describe('doUndoIdof — refresh on every path', () => {
     undo()
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('You do not have permission to undo.'))
     expect(refresh).not.toHaveBeenCalled()
+  })
+})
+
+describe('the Undo question', () => {
+  // Failure caught: the question names more signed records than were rewritten (unchanged rows, a record shared by day and night counted
+  // twice, or the rows of a shift that did not go through).
+  it('counts each rewritten record once, over the shifts that went through', async () => {
+    const row = (id: string, currentHours: number) => ({ id, idofNumber: null, currentHours })
+    bulk.mockResolvedValue({ ok: true, updated: 2, failed: [{ detachmentId: 'det-2', shift: 'ds', error: 'x' }] })
+    render(<BulkResolveDriftBanner clientLabel="Client A" stores={[
+      { ...store, idofRows: [row('i1', 8), row('i2', 12)] },
+      { ...store, shift: 'ns', idofRows: [row('i1', 8)] },
+      { ...store, detachmentId: 'det-2', name: 'Store B', idofRows: [row('i3', 8)] },
+    ]} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Resolve all drift' }))
+    fireEvent.click(screen.getByRole('radio', { name: /Trust duty windows/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Update 2 signed IDOFs' }))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
+    ;(toast.success.mock.calls[0][1] as ToastOpts).action.onClick()
+    expect(toast.warning.mock.calls[0][0]).toBe('Undo — restore 1 signed IDOF record?')
   })
 })
 

@@ -1,7 +1,10 @@
 // The "Link existing account" picker reads must page past PostgREST's 1,000-row cap. A read that stops after the first page drops
 // every account beyond it and stops excluding logins already linked to another employee (they would be offered again).
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { readAccountPicker, availableAccounts } from '@/app/dashboard/admin/human-resources/employees/account-picker-read'
+
+const h = vi.hoisted(() => ({ admin: null as unknown }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => h.admin }))
 
 // A range-honouring fake: each table is a fixed row list, served by the .range(from, to) window fetchAllRows asks for.
 function reader(tables: Record<string, unknown[]>) {
@@ -25,7 +28,9 @@ describe('readAccountPicker paging', () => {
     const employees = Array.from({ length: 1000 }, (_, i) => ({ user_id: `other-${i}`, linked_user_ids: [] as string[] }))
     employees.push({ user_id: null as unknown as string, linked_user_ids: ['p-late-linked'] })
 
-    const res = await readAccountPicker(reader({ profiles, employees }))
+    // Each fake serves one table only: the accounts read with the form's client, or the employee rows read with the server's, fails the list.
+    h.admin = reader({ profiles })
+    const res = await readAccountPicker(reader({ employees }))
     expect(res.failed).toBe(false)
     expect(res.profiles).toHaveLength(1002)
     expect(res.linkedRows).toHaveLength(1001)

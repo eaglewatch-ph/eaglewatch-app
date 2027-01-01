@@ -6,10 +6,11 @@
 
 import QRCode from 'qrcode'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { PageHeading } from '@/components/ui/page-heading'
 import SignUpQrPanel from './SignUpQrPanel'
 import WifiQrPanel from './WifiQrPanel'
 
-export const metadata = { title: 'WIFI QR' }
+export const metadata = { title: 'Wi-Fi QR code' }
 
 const WIFI_SSID = 'EWI_Guest'
 // Router auth is WPA2-Personal; the WIFI: QR payload spells that 'WPA'.
@@ -38,6 +39,9 @@ export default async function Page() {
   ])
   return (
     <>
+      <div className="mx-auto max-w-3xl px-6 pt-6">
+        <PageHeading title="Wi-Fi QR code" caption="Posters for the EWI office: the guest Wi-Fi, and sign-up for walk-in applicants." />
+      </div>
       {password && wifiCodes ? (
         <WifiQrPanel ssid={WIFI_SSID} password={password} svg={wifiCodes[0]} pngDataUrl={wifiCodes[1]} />
       ) : (

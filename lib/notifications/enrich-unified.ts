@@ -3,6 +3,7 @@ import { enrichInboxRows } from './resolve-detachment-names'
 import { renderPersonalNotif, personalNotifHref } from './render-personal'
 import { adminNotificationActions, adminNotificationHref, type NotificationAction } from './admin-notification-href'
 import { supervisorNotificationHref } from './supervisor-notification-href'
+import { profileName } from '@/lib/profiles/profile-names'
 
 // The unified select columns — exported so the bell loader can share the same query.
 export const UNIFIED_SELECT_COLS =
@@ -73,11 +74,11 @@ export async function enrichUnifiedRows(
   if (acknowledgedByIds.length > 0) {
     const { data: profiles, error: profilesError } = await (supabase as any)
       .from('profiles')
-      .select('id, full_name, email')
+      .select('id, full_name, first_name, last_name')
       .in('id', acknowledgedByIds)
     if (profilesError) console.error('[enrich-unified] acknowledger read failed', { error: profilesError })
     for (const p of profiles ?? []) {
-      profileMap[p.id] = p.full_name ?? p.email ?? ''
+      profileMap[p.id] = profileName(p) ?? ''
     }
   }
 

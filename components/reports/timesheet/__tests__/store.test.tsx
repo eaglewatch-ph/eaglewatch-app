@@ -3,21 +3,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { storeState } from '@/lib/timesheet/store-state'
-import type { DutyIdof, Rec, StoreRead } from '@/lib/timesheet/types'
+import type { DutyIdof, Rec, SavedDay, StoreRead } from '@/lib/timesheet/types'
 import { toView } from '@/lib/timesheet/view'
 import { parseFilters, type ListStore } from '@/lib/timesheet/filters'
 import OneDayView from '../OneDayView'
 import StoreList from '../StoreList'
 import TimesheetFilters from '../TimesheetFilters'
 
-const actions = vi.hoisted(() => ({ openStore: vi.fn(), openDay: vi.fn(), loadOneDay: vi.fn(), loadDtrCellSoundoffs: vi.fn() }))
+const actions = vi.hoisted(() => ({
+  openStore: vi.fn(), openDay: vi.fn(), loadOneDay: vi.fn(), loadDtrCellSoundoffs: vi.fn(), saveDays: vi.fn(),
+}))
 
 vi.mock('@/app/dashboard/reports/securityassistant/mcdonalds/daily-time-record/actions', () => ({
   openStore: actions.openStore, openDay: actions.openDay, loadOneDay: actions.loadOneDay,
 }))
 // The write actions and the picker are not under test here; their server modules must not load.
 vi.mock('@/app/dashboard/reports/securityassistant/mcdonalds/daily-time-record/write-actions', () => ({
-  saveDays: vi.fn(), undoBatch: vi.fn(), setEmptyPosts: vi.fn(), setNoOrder: vi.fn(), addGuard: vi.fn(), ask: vi.fn(), answer: vi.fn(),
+  saveDays: actions.saveDays, undoBatch: vi.fn(), setEmptyPosts: vi.fn(), setNoOrder: vi.fn(), addGuard: vi.fn(), ask: vi.fn(), answer: vi.fn(),
   takeBack: vi.fn(),
 }))
 vi.mock('@/components/pickers/EmployeePicker', () => ({ default: () => null }))
@@ -179,6 +181,56 @@ describe('an opened day', () => {
     const panel = await screen.findByRole('dialog')
     expect(await within(panel).findByText('12 hours.')).toBeInTheDocument()
     expect(within(panel).queryByText(/Nothing on record/)).not.toBeInTheDocument()
+  })
+
+  // Failure caught: until the day is read again, the panel says the old hours beside "Saved 11 hours." and its form can be pressed again.
+  it('shows the saved hours at once, before the day is read again', async () => {
+    actions.openStore.mockResolvedValue({ ok: true, data: view() })
+    actions.openDay.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        soundoffIds: { start: null, end: null, dayOff: null },
+        detail: { record: null, orders: [], relief: null, set: null, elsewhere: [] },
+        history: [],
+        day: { mark: 'count', hours: 12, shift: 'DS', by: 'record', version: null, value: 'v12' }, requests: [], unclear: false,
+      },
+    })
+    actions.openDay.mockReturnValue(new Promise(() => {}))
+    const saved: SavedDay = {
+      guard_id: 'g1', work_date: D, kind: 'worked', shift: 'DS', hours: 11, how: 'changed', reason: 'left_early', known_by: null, note: null,
+      needs: [], version: 1, saved_by: 'u1', saved_at: `${D}T20:00:00+08:00`, seen_record: record, seen_elsewhere: [], moved: false,
+      elsewhere_changed: false,
+    }
+    actions.saveDays.mockResolvedValue({ ok: true, data: { saved: 1, waiting: 0, batch: 'b1', store: view({ days: [saved] }) } })
+    open()
+    fireEvent.click(await screen.findByRole('button', { name: /Dec 1: 12 hours/ }))
+    const panel = await screen.findByRole('dialog')
+    fireEvent.change(await within(panel).findByRole('spinbutton', { name: 'Other hours' }), { target: { value: '11' } })
+    fireEvent.change(within(panel).getByRole('combobox', { name: 'Reason' }), { target: { value: 'left_early' } })
+    fireEvent.click(within(panel).getByRole('button', { name: 'Save hours' }))
+    await within(panel).findByText('Saved 11 hours.')
+    expect(actions.openDay).toHaveBeenCalledTimes(2)
+    expect(within(panel).getByText(/^11 hours/)).toBeInTheDocument()
+    expect(within(panel).queryByText('12 hours.')).not.toBeInTheDocument()
+    expect(within(panel).getByRole('spinbutton', { name: 'Other hours' })).toHaveValue(null)
+  })
+
+  // Failure caught: the head SA is told to send a day to the head SA.
+  it.each([['sa', 1], ['head_sa', 0], ['office', 0]] as const)('offers "Send to the head SA" to %s: %i', async (level, count) => {
+    actions.openStore.mockResolvedValue({ ok: true, data: view({}, { level }) })
+    actions.openDay.mockResolvedValue({
+      ok: true,
+      data: {
+        soundoffIds: { start: null, end: null, dayOff: null },
+        detail: { record: null, orders: [], relief: null, set: null, elsewhere: [] },
+        history: [], day: { mark: 'missing', version: null, value: '' }, requests: [], unclear: false,
+      },
+    })
+    open()
+    fireEvent.click(await screen.findByRole('button', { name: /Dec 2: Nothing on record/ }))
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByRole('combobox', { name: 'How do you know this guard worked?' })
+    expect(within(panel).queryAllByRole('button', { name: 'Send to the head SA' })).toHaveLength(count)
   })
 })
 

@@ -163,7 +163,12 @@ export default function DayActions({ view, guardId, date, reply, onStore, onDone
           {!shiftOfDay(day) && (
             <Select label="Shift" value={shift} options={Object.entries(SHIFT_WORDS)} onChange={(s) => setShift(s as Shift)} />
           )}
-          {full && <p>Every post is taken that day. Send it to the head SA if this guard worked too.</p>}
+          {full && (
+            <p>
+              Every post is taken that day.{' '}
+              {view.level === 'sa' ? 'Send it to the head SA if this guard worked too.' : 'If this guard worked too, the order must go up first.'}
+            </p>
+          )}
           {filling && !full && (
             <Select label="How do you know this guard worked?" value={knownBy} options={Object.entries(KNOWN_BY_LABELS)} onChange={touch(setKnownBy)} />
           )}
@@ -208,7 +213,7 @@ export default function DayActions({ view, guardId, date, reply, onStore, onDone
             () => send('two_stores', view.level === 'sa' ? 'Sent to the head SA.' : 'Answer it below, under Waiting for you.'),
             noteNeeded,
           )}
-          {DECIDE.has(day.mark) && button('Send to the head SA', () => send('sent_up', 'Sent to the head SA.'), noteNeeded)}
+          {view.level === 'sa' && DECIDE.has(day.mark) && button('Send to the head SA', () => send('sent_up', 'Sent to the head SA.'), noteNeeded)}
         </div>
       )}
       {press.busy && <p role="status">Saving…</p>}

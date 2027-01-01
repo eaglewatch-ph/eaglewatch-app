@@ -302,7 +302,8 @@ export function buildDays(
     if (kind === 'worked') {
       const s = shiftAfter(date, shift!)
       if (d.how === 'filled' && s.after.guards > s.limitPosts) {
-        return { error: `${taken(s.limitPosts)} Send it to the head SA if this guard worked too.` }
+        const next = view.level === 'sa' ? 'Send it to the head SA if this guard worked too.' : 'If this guard worked too, the order must go up first.'
+        return { error: `${taken(s.limitPosts)} ${next}` }
       }
       const withinLimit = s.after.guards <= s.limitPosts && (s.limitHours === null || s.after.hours <= s.limitHours)
       const approved =

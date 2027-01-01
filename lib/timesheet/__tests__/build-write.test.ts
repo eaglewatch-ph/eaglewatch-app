@@ -186,6 +186,8 @@ describe('buildDays: what does not fit', () => {
     const r = read([G1, G2, G3], { idofs: [idof(2)], records: [rec(G1), rec(G2)] })
     const fill = press(r, G3, { choice: 'ordered', shift: 'DS', hours: 12, knownBy: 'visited' })
     expect(refusal(r, [fill])).toMatch(/Both posts are taken that day/)
+    expect(refusal(r, [fill])).toMatch(/Send it to the head SA/)
+    expect(refusal({ ...r, level: 'head_sa' }, [fill])).not.toMatch(/head SA/)
   })
 
   it('refuses an off day while the shift is short, and takes it when the shift is covered', () => {

@@ -201,9 +201,14 @@ export default function DayPanel({ view, storeName, guardId, date, anchor, phone
   }, [])
 
   const painted: Paint = (store) => {
-    if (store && store.level !== 'cover') setRead(store)
+    if (store && store.level !== 'cover') {
+      setRead(store)
+      const now = store.lines.find((l) => l.guardId === guardId)?.days[store.dates.indexOf(date)]
+      const requests = store.requests.filter((q) => q.guardId === guardId && (q.date === null || q.date === date))
+      if (now) setReply((was) => was && { ...was, day: now, requests })
+    }
     onStore(store)
-    // The day is read again; what is on screen stays until it arrives.
+    // The day is read again for the rest: its record, who set it and its history.
     setAttempt((n) => n + 1)
   }
   const done = (words: string, back?: boolean) => {

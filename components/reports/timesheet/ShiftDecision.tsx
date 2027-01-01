@@ -57,7 +57,7 @@ export default function ShiftDecision({ view, item, onStore, onFill }: {
         {item.kind === 'shift_short' && s.short > 0 && button('Fill a guard', () => onFill(shift))}
         {item.kind === 'shift_short' && button(posts > 0 ? 'Post was empty' : 'No post was empty', () => start('empty'))}
         {item.kind === 'shift_over' && button('Extra duty', () => start('extra'))}
-        {item.kind !== 'shift_short' && button('Send to the head SA', () => start('up'))}
+        {item.kind !== 'shift_short' && view.level === 'sa' && button('Send to the head SA', () => start('up'))}
       </div>
       {open && (
         <div className="space-y-2">

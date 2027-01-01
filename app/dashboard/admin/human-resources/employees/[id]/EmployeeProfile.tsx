@@ -1440,7 +1440,6 @@ export default function EmployeeProfile({
   profileFacts = EMPTY_PROFILE_FACTS,
   supervisorProfile = null,
   supervisorLicenseRecord,
-  supervisorDetachmentId = null,
   supervisorSites = [],
   supervisorTrainings = [],
   supervisorAuditTimeline = null,
@@ -1480,6 +1479,7 @@ export default function EmployeeProfile({
   reclassifications = [],
   reclassificationsFailed = false,
   positionHistory,
+  promotionOrders,
   priorEmployment = [],
   serviceAwards = [],
   canEditHr = false,
@@ -1542,7 +1542,6 @@ export default function EmployeeProfile({
   supervisorProfile?: SupervisorProfile | null
   /** Security License record dates for the read-only issue-date line on the Supervisor Profile tab. */
   supervisorLicenseRecord?: LicenseRecordFact
-  supervisorDetachmentId?: string | null
   supervisorSites?: AssignedSite[]
   supervisorTrainings?: TrainingEntry[]
   supervisorAuditTimeline?: React.ReactNode
@@ -1632,6 +1631,8 @@ export default function EmployeeProfile({
   reclassificationsFailed?: boolean
   /** Server-rendered position history for the supervisor tab; null without the right to view it. */
   positionHistory?: React.ReactNode
+  /** The orders that name this employee (server-rendered), on the Supervisor tab. */
+  promotionOrders?: React.ReactNode
   /** Prior (outside-EW) employment rows for the Employment-tab card. Guard-only;
    *  empty for non-guards. */
   priorEmployment?: PriorEmploymentRow[] | null
@@ -1734,7 +1735,7 @@ export default function EmployeeProfile({
   // ?changeRole=1 (the edit form's Position hint) opens the dialog straight away.
   const [changeRoleOpen, setChangeRoleOpen] = useState(() => canEditHr && searchParams.get('changeRole') === '1')
   // Every active employee type uses the same supervisor_profiles row for
-  // license / allowance / training. Only screening + Promotion Order is
+  // license / allowance / training. Only screening is
   // supervisor/SA-specific (handled inside SupervisorProfileTab via the
   // `showScreening` prop). The tab label is swapped per type in tabLabel().
   const showSupervisorProfile =
@@ -1975,7 +1976,6 @@ export default function EmployeeProfile({
             licenseExpiryDate={(emp.license_expiry_date as string | null) ?? null}
             profile={supervisorProfile}
             licenseRecord={supervisorLicenseRecord}
-            detachmentId={supervisorDetachmentId}
             sites={supervisorSites}
             trainings={supervisorTrainings}
             auditTimeline={supervisorAuditTimeline}
@@ -1988,6 +1988,7 @@ export default function EmployeeProfile({
             today={today}
           />
           {positionHistory}
+          {promotionOrders}
         </div>
       )}
       {activeTab === 'Training' && (

@@ -39,12 +39,11 @@ export type SaRosterRow = {
   licenseExpiry: string | null
   screeningStart: string | null
   screeningDate: string | null
-  promotionOrder: string | null
   trainings: number
   allowance: { client: string | null; agency: string | null; total: string | null }
 }
 
-const COLUMN_COUNT = 17
+const COLUMN_COUNT = 16
 
 const positionChip = (r: SaRosterRow) => <StatusChip tone="neutral">{r.position}</StatusChip>
 
@@ -85,7 +84,7 @@ function SaRosterGrid({ rows }: { rows: SaRosterRow[] }) {
             <HeaderCell>Status</HeaderCell>
             <HeaderCell>Contact</HeaderCell>
             <th scope="colgroup" colSpan={2} className="text-left">License</th>
-            <th scope="colgroup" colSpan={3} className="text-left">Screening</th>
+            <th scope="colgroup" colSpan={2} className="text-left">Screening</th>
             <th scope="colgroup" colSpan={3} className="text-left">Allowance</th>
             <HeaderCell className="text-right">Trainings</HeaderCell>
             <HeaderCell className={cn('w-px text-right', PIN_END_TH)}>Action</HeaderCell>
@@ -95,7 +94,6 @@ function SaRosterGrid({ rows }: { rows: SaRosterRow[] }) {
             <HeaderCell rowSpan={1}>Expiry</HeaderCell>
             <HeaderCell rowSpan={1}>Screening start</HeaderCell>
             <HeaderCell rowSpan={1}>Screening date</HeaderCell>
-            <HeaderCell rowSpan={1}>Promotion order</HeaderCell>
             <HeaderCell rowSpan={1} className="text-right">Client subsidized</HeaderCell>
             <HeaderCell rowSpan={1} className="text-right">Agency subsidized</HeaderCell>
             <HeaderCell rowSpan={1} className="text-right" title="Client + Agency">Total actual</HeaderCell>
@@ -128,7 +126,6 @@ function SaRosterGrid({ rows }: { rows: SaRosterRow[] }) {
                         <td rowSpan={span} className={TD_TEXT}>{day(r.licenseExpiry) ?? dash}</td>
                         <td rowSpan={span} className={TD_TEXT}>{day(r.screeningStart) ?? dash}</td>
                         <td rowSpan={span} className={TD_TEXT}>{day(r.screeningDate) ?? dash}</td>
-                        <td rowSpan={span} className={TD_TEXT}>{day(r.promotionOrder) ?? dash}</td>
                         <td rowSpan={span} className={TD_MONEY}>{r.allowance.client ?? dash}</td>
                         <td rowSpan={span} className={TD_MONEY}>{r.allowance.agency ?? dash}</td>
                         <td rowSpan={span} className={cn(TD_MONEY, 'font-semibold')}>{r.allowance.total ?? dash}</td>
@@ -187,7 +184,6 @@ function SaRosterCards({ rows }: { rows: SaRosterRow[] }) {
                 { id: 'license-expiry', label: 'License expiry', value: day(r.licenseExpiry) },
                 { id: 'screening-start', label: 'Screening start', value: day(r.screeningStart) },
                 { id: 'screening-date', label: 'Screening date', value: day(r.screeningDate) },
-                { id: 'promotion-order', label: 'Promotion order', value: day(r.promotionOrder) },
                 { id: 'client', label: 'Client subsidized', value: r.allowance.client },
                 { id: 'agency', label: 'Agency subsidized', value: r.allowance.agency },
                 { id: 'total', label: 'Total actual', value: r.allowance.total },

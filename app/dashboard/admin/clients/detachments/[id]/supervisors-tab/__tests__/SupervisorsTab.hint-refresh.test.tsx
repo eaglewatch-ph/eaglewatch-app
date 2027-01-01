@@ -2,6 +2,8 @@ import { describe, expect, it, vi, afterEach } from 'vitest'
 import { render, screen, cleanup, act, waitFor } from '@testing-library/react'
 
 const loadSupervisorsTab = vi.fn()
+// The promotion order strip loads by itself and has its own test.
+vi.mock('@/components/promotion-order/OrderStatusStrip', () => ({ default: () => null }))
 vi.mock('../load-actions', () => ({ loadSupervisorsTab: (...a: unknown[]) => loadSupervisorsTab(...a) }))
 vi.mock('@/lib/ui/stream-settled', () => ({ whenStreamSettled: () => Promise.resolve() }))
 vi.mock('../PeopleTable', () => ({ default: () => null }))

@@ -12,7 +12,7 @@
 // takes a plain, JSON-serializable props object.
 //
 // No ₱ glyph is printed here, so no Arimo Font.register is needed (see the
-// eaglewatch-pdf-rendering skill — only lib/promotion-order/PromotionOrderPdf.tsx
+// eaglewatch-pdf-rendering skill — only lib/promotion-order/pdf/PromotionOrderSheetV1.tsx
 // needs that, for its manhour-cost line).
 
 import { Document, Page, View, Text, Image, StyleSheet } from '@react-pdf/renderer'

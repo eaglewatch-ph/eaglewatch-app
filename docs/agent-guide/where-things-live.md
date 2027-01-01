@@ -43,6 +43,7 @@
 | Managed dropdown (filter / add / rename / merge / delete, Undo) — city, religion, offense, uniform, NCT label, store type | `components/ManagedCombobox.tsx` + `components/managed-combobox/` + `lib/option-lists/` → skill `eaglewatch-employees-profiles` |
 | Client ID (`clients.client_number`) + Client Groups — parsing, DB error mapping, import core/reader, Companies view helpers | `lib/clients/` (`client-identity.ts`, `client-id-import.ts`, `client-id-import-read.ts`, `companies-view.ts`) |
 | Cmd-K company/site search incl. by Client ID | companies: `lib/client-search.ts`; sites (incl. Client ID number match): `lib/detachment-search.ts` |
+| Promotion orders: pages, saved orders, their rules and the printed sheet | pages `app/dashboard/admin/materials/promotion-order/`; library `lib/promotion-order/` (addresses `paths.ts`, reads `records.ts`, view rule `access.ts`); screen pieces `components/promotion-order/` |
 | HTML brainstorms, design reviews, ship reports, mockups | not in this tree: the private archive or `~/claude-notes` (`docs/` is an allowlist enforced by `npm run lint:pii`) |
 | Timesheet (McDonald's DTR page): settings, half months, types | `lib/timesheet/` (`config.ts`, `half-month.ts`, `types.ts`) |
 | Timesheet rules, all pure: one day, one store's half month, store list, filters | `lib/timesheet/` (`day-state.ts`, `store-state.ts`, `list.ts`, `filters.ts`) |

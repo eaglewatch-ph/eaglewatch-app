@@ -37,6 +37,10 @@ export interface LoadedPoolScope {
   supervisorRows: ReadonlyMap<string, readonly PoolSupervisorRow[]>
   storedByKey: ReadonlyMap<string, AllowanceRow>
   memberIds: string[]
+  /** The same loaded rows judged on another headcount day. */
+  scopeAt: (asOf: string) => PoolScope
+  /** Every member's headcount lines. */
+  idofsByDet: ReadonlyMap<string, readonly IdofEntry[]>
 }
 type AllowanceDbRow = AllowanceRow & { id: string; effective_from: string | null; updated_at: string | null }
 type SupDbRow = {
@@ -74,10 +78,9 @@ export async function loadPoolScope(
   const ids = Array.from(new Set(detachmentIds))
   const empty = new Map<string, never>()
   if (ids.length === 0) {
-    return {
-      scope: createPoolScope({ asOf, pools: empty, poolOf: empty, nameById: empty, idofsByDet: empty, supsByDet: empty, storedByKey: empty }),
-      supervisorRows: empty, storedByKey: empty, memberIds: [],
-    }
+    const scopeAt = (day: string) =>
+      createPoolScope({ asOf: day, pools: empty, poolOf: empty, nameById: empty, idofsByDet: empty, supsByDet: empty, storedByKey: empty })
+    return { scope: scopeAt(asOf), supervisorRows: empty, storedByKey: empty, memberIds: [], scopeAt, idofsByDet: empty }
   }
   const { pools, poolOf, rowsById } = await resolvePools(supabase, ids, opts.topologyDate)
   const members = new Set<string>(ids)
@@ -113,10 +116,8 @@ export async function loadPoolScope(
       [id, list.map(({ employee_id, position, shift }) => ({ employee_id, position, shift }))]))
   const storedByKey = pickStoredWinners(allowanceDb)                          // ONE winner per (det, emp), after every page loaded
 
-  const scope = createPoolScope({
-    asOf, pools, poolOf,
-    nameById: new Map([...rowsById].map(([id, r]): [string, string] => [id, r.name])),
-    idofsByDet: group(idofDb), supsByDet, storedByKey,
-  })
-  return { scope, supervisorRows, storedByKey, memberIds }
+  const nameById = new Map([...rowsById].map(([id, r]): [string, string] => [id, r.name]))
+  const idofsByDet = group(idofDb)
+  const scopeAt = (day: string) => createPoolScope({ asOf: day, pools, poolOf, nameById, idofsByDet, supsByDet, storedByKey })
+  return { scope: scopeAt(asOf), supervisorRows, storedByKey, memberIds, scopeAt, idofsByDet }
 }

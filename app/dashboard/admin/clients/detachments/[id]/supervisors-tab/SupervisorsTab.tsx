@@ -20,6 +20,7 @@ import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useTabActive } from '@/components/master-lists/TabActive'
+import OrderStatusStrip from '@/components/promotion-order/OrderStatusStrip'
 import PeopleTable from './PeopleTable'
 import ChangesList from './ChangesList'
 import DayOffCard from './DayOffCard'
@@ -124,6 +125,7 @@ export default function SupervisorsTab({ detachmentId, renderKey, canEdit }: Pro
           )}
         </p>
       )}
+      <OrderStatusStrip detachmentId={detachmentId} renderKey={renderKey} />
       <PeopleTable detachmentId={detachmentId} data={data} canEdit={canEdit} />
       <div className="grid gap-4 md:grid-cols-2">
         <DayOffCard detachmentId={detachmentId} dayOff={data.dayOff} canEdit={canEdit} />

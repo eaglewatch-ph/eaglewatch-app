@@ -33,17 +33,6 @@ describe('Supervisors list on a phone', () => {
   })
 })
 
-describe('Print order', () => {
-  it('is shown when the detachment has saved assignments', () => {
-    mount(tabData())
-    expect(screen.getByRole('link', { name: /Print order/ })).toHaveAttribute('href', expect.stringContaining('/omega/promotion-order?print=1'))
-  })
-  it('is hidden when no assignments are saved (the order would be an empty sheet)', () => {
-    mount(tabData({ assignedSupervisors: [], rows: [] }))
-    expect(screen.queryByRole('link', { name: /Print order/ })).toBeNull()
-  })
-})
-
 describe('a viewer without the edit right', () => {
   // Failure caught: buttons that can only fail when pressed.
   it('gets no control that changes anything', () => {

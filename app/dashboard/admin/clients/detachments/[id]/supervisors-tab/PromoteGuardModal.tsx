@@ -70,7 +70,7 @@ export default function PromoteGuardModal({ detachmentId, today, onClose, onProm
     if (q.trim().length < 2) { setResults([]); return }
     setSearching(true)
     try {
-      const rows = await searchEmployees(q, { employeeTypes: ['guard'], limit: 20 })
+      const rows = await searchEmployees(q, { employeeTypes: ['guard'], limit: 20, excludePlaceholders: true })
       setResults(rows)
     } finally {
       setSearching(false)

@@ -1,8 +1,4 @@
-// Client-safe pure helpers + types for the Promotion Order document. These
-// carry NO server-only dependencies (no `next/headers`, no Supabase client),
-// so they can be imported from both server routes and the `'use client'`
-// preview component. The data loader (`loadPromotionOrderData`) lives in
-// `./format`, which re-exports everything here for existing server importers.
+// Client-safe pure helpers of the Promotion Order pages: no server-only dependency.
 
 /**
  * Map the `detachment_supervisors.position` enum down to the shorthand
@@ -121,7 +117,7 @@ export function formatAllowance(raw: string | null): string {
   return raw
 }
 
-/** "2026-10-10" → "October 10, 2026". The caller resolves an undated order to the request's PHT day (`asOfDate`). */
+/** "2026-10-10" → "October 10, 2026". */
 export function formatLongDate(d: string): string {
   const date = new Date(`${d}T12:00:00Z`)
   return date.toLocaleDateString('en-US', {
@@ -141,14 +137,9 @@ export function formatShortDate(d: string | null): string {
   })
 }
 
-/** The order's YYYY-MM-DD for a download filename — pass `asOfDate`, never a bare `dateRaw` (null when undated). */
-export function formatFilenameDate(d: string): string {
-  return new Date(`${d}T12:00:00Z`).toISOString().slice(0, 10)
-}
-
 /** Earliest / latest year an order date may carry. A date input emits 0002-…, 0020-… while a year is being typed. */
-export const PROMOTION_ORDER_MIN_YEAR = 2000
-export const PROMOTION_ORDER_MAX_YEAR = 2100
+const PROMOTION_ORDER_MIN_YEAR = 2000
+const PROMOTION_ORDER_MAX_YEAR = 2100
 
 /** True for a real calendar date "YYYY-MM-DD" whose year is within 2000–2100. Gate for every order-date write / read. */
 export function isValidPromotionOrderDate(d: string | null | undefined): d is string {
@@ -158,76 +149,4 @@ export function isValidPromotionOrderDate(d: string | null | undefined): d is st
   if (y < PROMOTION_ORDER_MIN_YEAR || y > PROMOTION_ORDER_MAX_YEAR) return false
   const probe = new Date(`${d}T12:00:00Z`)
   return !Number.isNaN(probe.getTime()) && probe.toISOString().slice(0, 10) === d
-}
-
-export const LOAD_FAILED_TEXT = "Couldn't load this promotion order — refresh to try again."
-export const NO_ONE_ASSIGNED_TEXT = 'No one is assigned to this site yet.'
-export const ALL_PERMANENT_OUT_TEXT = 'Everyone assigned here is marked permanently out.'
-
-/** Why an order with no personnel rows is empty: nobody assigned, or everyone assigned is permanently out. */
-export function emptyOrderReason(data: { permanentOutCount: number }): string {
-  return data.permanentOutCount > 0 ? ALL_PERMANENT_OUT_TEXT : NO_ONE_ASSIGNED_TEXT
-}
-
-const MAX_SITES_SHOWN = 2
-const MAX_SITE_PART_LENGTH = 90
-
-/** Site part of a title/filename: first two names, then "+N more", capped in length. Path separators are neutralised. */
-function sitePart(siteNames: string[]): string {
-  const names = siteNames.map((n) => n.replace(/[\\/]/g, '-').replace(/\s+/g, ' ').trim()).filter(Boolean)
-  if (names.length === 0) return 'Detachment'
-  const shown = names.slice(0, MAX_SITES_SHOWN).join(' / ')
-  const rest = names.length - MAX_SITES_SHOWN
-  const joined = rest > 0 ? `${shown} +${rest} more` : shown
-  return joined.length > MAX_SITE_PART_LENGTH ? `${joined.slice(0, MAX_SITE_PART_LENGTH - 3).trimEnd()}...` : joined
-}
-
-/**
- * ONE source for the page title and the PDF filename of a Promotion Order, so the two never drift.
- * `title` = "Promotion Order – <site(s)> – <date>" (an employee's order carries `subject`, their name, before the sites);
- * `filename` is the same words as a header-safe ASCII ".pdf" name (the Content-Disposition header rejects non-Latin-1).
- * `asOfDate` is the order's YYYY-MM-DD — pass `data.asOfDate`, never a bare `dateRaw`.
- */
-export function promotionOrderNames(input: { siteNames: string[]; asOfDate: string; subject?: string | null }): { title: string; filename: string } {
-  const parts = ['Promotion Order']
-  const subject = (input.subject ?? '').replace(/\s+/g, ' ').trim()
-  if (subject) parts.push(subject.replace(/[\\/]/g, '-'))
-  parts.push(sitePart(input.siteNames), formatFilenameDate(input.asOfDate))
-  const title = parts.join(' \u2013 ')
-  const ascii = parts.join(' - ').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7e]/g, '').replace(/[\\/]/g, '-').replace(/["%;]/g, '').replace(/\s+/g, ' ').trim()
-  return { title, filename: `${ascii}.pdf` }
-}
-
-export interface PromotionOrderRow {
-  employee_id: string
-  name: string
-  label: string
-  allowance_raw: string | null
-  /** Per-person Start Date (supervisor_profiles.start_date), YYYY-MM-DD or null.
-   *  Distinct from the document's Promotion Order date. */
-  start_date: string | null
-}
-
-export interface PromotionOrderSignatory {
-  role_label: string
-  name: string
-  title: string
-}
-
-export interface PromotionOrderData {
-  detachmentName: string
-  /** Each site's own name, in sheet order — what `detachmentName` joins with " / ". */
-  siteNames: string[]
-  location: string
-  date: string         // long-formatted "August 16, 2025"
-  dateRaw: string | null
-  /** `dateRaw`, or the request's PHT day when the order is undated — what the document, reference and filename use. */
-  asOfDate: string
-  rows: PromotionOrderRow[]
-  /** Assignment rows left off the sheet because the person is permanently out (deceased / dismissed / resigned …). Tells an
-   *  empty sheet "nobody assigned" from "everyone assigned is out". */
-  permanentOutCount: number
-  signatories: PromotionOrderSignatory[]
-  referenceNumber: string
-  generatedAt: string   // formatted "2026-05-14 03:30 PHT"
 }

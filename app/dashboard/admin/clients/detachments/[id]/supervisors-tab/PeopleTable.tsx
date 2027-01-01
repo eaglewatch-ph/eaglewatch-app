@@ -5,7 +5,7 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { ChevronDown, Printer } from 'lucide-react'
+import { ChevronDown } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { ListCard } from '@/components/ui/list-card'
@@ -137,15 +137,6 @@ export default function PeopleTable({ detachmentId, data, canEdit }: Props) {
           )}
         </div>
         <div className="flex w-full flex-col gap-2 md:w-auto md:flex-row md:flex-wrap md:justify-end">
-          {/* The order lists SAVED assignments, so with none saved it would only open an empty sheet. */}
-          {rows.length > 0 && (
-            <Button asChild variant="outline" className={TAP_MD}>
-              <a href={`/dashboard/admin/clients/detachments/${detachmentId}/promotion-order?print=1`} target="_blank" rel="noreferrer" className={TAP_MD}>
-                <Printer className="size-4" aria-hidden="true" />
-                Print order
-              </a>
-            </Button>
-          )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button type="button" variant="outline" className={TAP_MD}>Allowance tools <ChevronDown className="size-4" aria-hidden="true" /></Button>

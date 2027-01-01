@@ -54,7 +54,7 @@ const walk = (dir: string, out: string[] = []): string[] => {
   return out
 }
 const SURFACES = [
-  'lib/allowance/compute.ts', 'lib/allowance/review.ts', 'lib/allowance/cross-detachment.ts', 'lib/promotion-order/format.ts',
+  'lib/allowance/compute.ts', 'lib/allowance/review.ts', 'lib/allowance/cross-detachment.ts', 'lib/promotion-order/facts.ts',
   'app/dashboard/admin/human-resources/supervisors/page.tsx',
   'lib/allowance/launchpad-count.ts', 'lib/allowance/tier-crossing-orchestrator.ts',
 ]

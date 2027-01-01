@@ -6,7 +6,7 @@
 // from the server module would drag `next/headers` + the service-role key into
 // the browser bundle, so the shapes — and the pure verdict math — live here and
 // the server module re-exports them. Same split as
-// `lib/promotion-order/format.ts` / `format-pure.ts`.
+// `lib/promotion-order/format-pure.ts`.
 
 import { buildGuardDoc201Summary, type GuardDoc201Record } from '@/lib/doc201/guard-summary'
 import { DOC201_GRID_SHORT_LABELS, type Doc201GridKey } from '@/lib/doc201/expiry'

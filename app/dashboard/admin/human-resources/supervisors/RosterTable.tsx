@@ -59,12 +59,11 @@ export type RosterRow = {
   screeningDate: string | null
   startDate: string | null
   tenure: string | null
-  promotionOrder: string | null
   trainings: number
   allowance: RosterAllowance
 }
 
-const COLUMN_COUNT = 20
+const COLUMN_COUNT = 19
 
 function startDate(r: RosterRow): ReactNode {
   if (!r.startDate) return null
@@ -148,7 +147,7 @@ function RosterGrid({ rows }: { rows: RosterRow[] }) {
             <HeaderCell>Status</HeaderCell>
             <HeaderCell>Contact</HeaderCell>
             <th scope="colgroup" colSpan={2} className="text-left">License</th>
-            <th scope="colgroup" colSpan={4} className="text-left">Screening and dates</th>
+            <th scope="colgroup" colSpan={3} className="text-left">Screening and dates</th>
             <th scope="colgroup" colSpan={5} className="text-left">Allowance</th>
             <HeaderCell className="text-right">Trainings</HeaderCell>
             <HeaderCell className={cn('w-px text-right', PIN_END_TH)}>Action</HeaderCell>
@@ -159,7 +158,6 @@ function RosterGrid({ rows }: { rows: RosterRow[] }) {
             <HeaderCell rowSpan={1}>Screening start</HeaderCell>
             <HeaderCell rowSpan={1}>Screening date</HeaderCell>
             <HeaderCell rowSpan={1}>Start date</HeaderCell>
-            <HeaderCell rowSpan={1}>Promotion order</HeaderCell>
             <HeaderCell rowSpan={1} className="text-right" title="Standard for the detachment, or for the group of detachments on the row">Standard</HeaderCell>
             <HeaderCell rowSpan={1} className="text-right">Client subsidized</HeaderCell>
             <HeaderCell rowSpan={1} className="text-right">Agency subsidized</HeaderCell>
@@ -198,7 +196,6 @@ function RosterGrid({ rows }: { rows: RosterRow[] }) {
                   <td className={TD_TEXT}>{day(r.screeningStart) ?? dash}</td>
                   <td className={TD_TEXT}>{day(r.screeningDate) ?? dash}</td>
                   <td className={TD_TEXT}>{startDate(r) ?? dash}</td>
-                  <td className={TD_TEXT}>{day(r.promotionOrder) ?? dash}</td>
                   <td className={TD_MONEY}>{standardCell(r)}</td>
                   <td className={TD_MONEY}>{r.allowance.client ?? dash}</td>
                   <td className={TD_MONEY}>{r.allowance.agency ?? dash}</td>
@@ -249,7 +246,6 @@ function RosterCards({ rows }: { rows: RosterRow[] }) {
                 { id: 'screening-start', label: 'Screening start', value: day(r.screeningStart) },
                 { id: 'screening-date', label: 'Screening date', value: day(r.screeningDate) },
                 { id: 'start-date', label: 'Start date', value: startDate(r) },
-                { id: 'promotion-order', label: 'Promotion order', value: day(r.promotionOrder) },
                 { id: 'standard', label: 'Standard allowance', value: standardCell(r) },
                 { id: 'client', label: 'Client subsidized', value: r.allowance.client },
                 { id: 'agency', label: 'Agency subsidized', value: r.allowance.agency },

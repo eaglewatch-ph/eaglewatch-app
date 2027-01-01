@@ -16,9 +16,9 @@ const ICON: Record<PrintLink['key'], typeof Printer> = {
 
 /** The detachment header's print/documents actions behind one accessible menu (Radix: arrow keys, Escape, focus return). */
 export default function PrintDocumentsMenu({
-  detachmentId, siblingIds, dcName,
-}: { detachmentId: string; siblingIds: string[]; dcName: string | null }) {
-  const links = printDocumentLinks(detachmentId, siblingIds, dcName)
+  detachmentId, siblingIds, dcName, materialsView,
+}: { detachmentId: string; siblingIds: string[]; dcName: string | null; materialsView: boolean }) {
+  const links = printDocumentLinks(detachmentId, siblingIds, dcName, materialsView)
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>

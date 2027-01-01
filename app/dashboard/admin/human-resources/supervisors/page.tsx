@@ -69,7 +69,6 @@ interface ProfileLite {
   screening_start_date: string | null
   screening_date: string | null
   start_date: string | null
-  promotion_order_date: string | null
 }
 
 /** Everything the Roster tab and the heading show. Throws when any read does not come back: a partial roster would look complete. */
@@ -154,7 +153,7 @@ async function loadRoster(supabase: Awaited<ReturnType<typeof createClient>>, pa
     // screening cell as "nothing on file".
     fetchAllRows<ProfileLite & { employee_id: string }>(() => (supabase as any)
       .from('supervisor_profiles')
-      .select(`employee_id, license_type, screening_start_date, screening_date, start_date, promotion_order_date`), 1000, { tiebreak: 'employee_id' }),
+      .select(`employee_id, license_type, screening_start_date, screening_date, start_date`), 1000, { tiebreak: 'employee_id' }),
     // Training entries are free-form — table shows a count badge. Paged (1,000-row cap, h18): an unpaged read under-counted past 1,000
     // entries; a failed page throws rather than showing short counts.
     fetchAllRows<{ employee_id: string }>(() => (supabase as any)
@@ -462,7 +461,6 @@ async function loadRoster(supabase: Awaited<ReturnType<typeof createClient>>, pa
       screeningDate: text(p?.screening_date),
       startDate,
       tenure: startDate ? formatTenure(startDate, today) : null,
-      promotionOrder: text(p?.promotion_order_date),
       trainings: trainingCountByEmpId.get(r.employee_id) ?? 0,
       allowance,
     }

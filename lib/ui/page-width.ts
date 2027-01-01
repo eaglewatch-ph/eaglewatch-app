@@ -17,7 +17,7 @@
 //   - Phone-first portals: `supervisors-portal/*`, `reports/guard/*`,
 //     `(kiosk)/*`, `client-portal/*`, `training/*`. Their narrow 2xl is
 //     intentional; on a phone 2xl vs 3xl is invisible.
-//   - Print sheets (e.g. `promotion-order` `po-sheet`, DAR `print/`) — fixed
+//   - Print sheets (e.g. DAR `print/`) — fixed
 //     paper widths.
 //   - Cap-matched chrome (e.g. ImpersonationBanner) — intentionally 1800px.
 //

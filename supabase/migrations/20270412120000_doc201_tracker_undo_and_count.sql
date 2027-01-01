@@ -5,7 +5,7 @@
 -- doc201_sheet_date_apply and doc201_sheet_check_accept, replaced: besides a current 'received' receipt, a current 'cleared'
 -- one (a receipt that was undone) is carried to the new record version, so the next upload does not mark the paper again.
 --
--- ROLLOUT. Needs 20270409100000 live first. Safe on either side of the code: until it is live the tab label shows no number.
+-- ROLLOUT. Needs 20270411200000 live first. Safe on either side of the code: until it is live the tab label shows no number.
 --
 -- PRE-CHECK (read-only). to_regprocedure of public.doc201_sheet_checks_open_count(text[]) is null; to_regprocedure of
 --   public.doc201_sheet_date_apply(uuid,text,uuid,date,date,integer[],uuid,uuid,bigint) and of
@@ -13,7 +13,7 @@
 -- EFFECT (read-only). The three functions are SECURITY DEFINER, search_path=public, EXECUTE for service_role only;
 --   pg_get_functiondef of the two replaced ones reads v_receipt.action IN ('received', 'cleared').
 -- BACKOUT (roll the code back first). DROP FUNCTION public.doc201_sheet_checks_open_count(text[]); run again the CREATE OR
---   REPLACE of doc201_sheet_date_apply from 20270409100000 and of doc201_sheet_check_accept from 20270326100000. Carried
+--   REPLACE of doc201_sheet_date_apply from 20270411200000 and of doc201_sheet_check_accept from 20270326100000. Carried
 --   'cleared' rows stay (the ledger is append-only).
 
 -- The open lines loadSheetChecks lists, by the same rules. p_left_statuses = EMPLOYEE_INACTIVE_STATUSES. The listed reasons
@@ -84,6 +84,10 @@ BEGIN
     RETURN jsonb_build_object('status', 'not_allowed');
   END IF;
 
+  -- the checks after a lock wait need a fresh snapshot per statement: a kept one would miss what committed during the wait
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'doc201_sheet_date_apply_isolation' USING ERRCODE = 'P0001';
+  END IF;
   -- an older upload must not put its dates back over a newer one: the sync's own key, shared and taken before any row lock, then
   -- the sync's own rule. A sync either committed before this and is seen here, or waits for this write.
   PERFORM pg_advisory_xact_lock_shared(hashtext('ew_doc201_sheet_checks_sync'));
@@ -92,6 +96,12 @@ BEGIN
   IF p_seen_sync > COALESCE((SELECT max(s.id) FROM public.doc201_sheet_check_syncs s), 0)
      OR EXISTS (SELECT 1 FROM public.doc201_sheet_check_syncs s WHERE s.import_id <> p_import_id AND s.id > COALESCE(p_seen_sync, 0)) THEN
     RETURN jsonb_build_object('status', 'superseded');
+  END IF;
+  -- once this upload has started recording originals its dates are closed. The upload's key, shared, so its dates still run side
+  -- by side; then the table, in its own statement: a first original that held the key has committed and is seen.
+  PERFORM pg_advisory_xact_lock_shared(hashtext('ew_doc201_sheet_upload:' || p_import_id::text));
+  IF EXISTS (SELECT 1 FROM public.doc201_sheet_upload_originals o WHERE o.import_id = p_import_id) THEN
+    RETURN jsonb_build_object('status', 'stale');
   END IF;
 
   -- locks: the open To check line (may not exist), the record (the writers' order: record first), this paper's renewals, the
@@ -213,7 +223,7 @@ REVOKE ALL ON FUNCTION public.doc201_sheet_date_apply(uuid, text, uuid, date, da
 GRANT EXECUTE ON FUNCTION public.doc201_sheet_date_apply(uuid, text, uuid, date, date, int[], uuid, uuid, bigint) TO service_role;
 
 COMMENT ON FUNCTION public.doc201_sheet_date_apply(uuid, text, uuid, date, date, int[], uuid, uuid, bigint) IS
-  'One paper of the tracker sheet upload (#595): the sheet''s expiry replaces the app''s (or creates the record), with the reminder tiers already crossed, the current receipt (received or undone) carried over and the tracker-date mark. Refuses anything once another upload synced after this preview, a guard who has left, a date of an approved renewal, a pending renewal, an "app is right" answer about the same two dates and a date on or before the issue date. Service role only.';
+  'One paper of the tracker sheet upload (#595): the sheet''s expiry replaces the app''s (or creates the record), with the reminder tiers already crossed, the current receipt (received or undone) carried over and the tracker-date mark. Refuses anything once another upload synced after this preview, a guard who has left, a date of an approved renewal, a pending renewal, an "app is right" answer about the same two dates and a date on or before the issue date, and anything once this upload has started recording originals. Service role only.';
 
 -- status: 'ok' | 'stale' (the record moved since the list was read) | 'sheet_moved' (a newer upload replaced the sheet date the person
 -- was shown; compared under the line lock) | 'closed' (the line is no longer open) | 'not_allowed'.

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeFakeAdmin } from '@/app/dashboard/admin/deployment/expiring-files/import/__tests__/fake-admin'
-import { COUNT_MIX } from '../../../scripts/sql-arms/20270412100000-doc201-tracker-undo-and-count.mjs'
+import { COUNT_MIX } from '../../../scripts/sql-arms/20270412120000-doc201-tracker-undo-and-count.mjs'
 
 const m = vi.hoisted(() => ({
   documentEdit: vi.fn(), sectionEdit: vi.fn(), rpc: vi.fn(), line: vi.fn(), audit: vi.fn(), revalidate: vi.fn(), admin: null as any,
@@ -82,7 +82,7 @@ describe('the list', () => {
   }
 
   // The tab label counts in the database (#667) and the list filters here: a rule changed on one side only shows a wrong number. The
-  // SQL arms of 20270412100000 run the count over this same mix and expect the same lines.
+  // SQL arms of 20270412120000 run the count over this same mix and expect the same lines.
   it('lists exactly the lines of the mix that the database counts', async () => {
     const tables: Record<string, unknown[]> = {
       doc201_sheet_checks: COUNT_MIX.lines,

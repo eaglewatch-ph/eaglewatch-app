@@ -1,19 +1,19 @@
-// scripts/sql-arms/20270412100000-doc201-tracker-undo-and-count.mjs
+// scripts/sql-arms/20270412120000-doc201-tracker-undo-and-count.mjs
 // replay-ok: Disposable SQL test fixture with synthetic rows, not a migration generator.
 //
-// Migration 20270412100000_doc201_tracker_undo_and_count.sql: the count on the To check tab (#667), and an undone receipt that
+// Migration 20270412120000_doc201_tracker_undo_and_count.sql: the count on the To check tab (#667), and an undone receipt that
 // stays undone when the tracker sheet's date moves the paper to a new version (#749), through both functions that do that.
 //
-// THE REAL CODE: the payload is the whole migration; the fixture is the one of 20270409100000-doc201-sheet-date-apply.mjs
+// THE REAL CODE: the payload is the whole migration; the fixture is the one of 20270411200000-doc201-sheet-date-apply.mjs
 // (the real record writer, version trigger, receipt ledger and receipt writer, sliced from their files), plus the upload's
 // doc201_sheet_original_receive.
 //
 // COUNT_MIX is also run through loadSheetChecks (lib/doc201/__tests__/sheet-checks-actions.test.ts): the database counts and
 // the list shows the same lines of it.
 import fs from 'node:fs'
-import dateApply from './20270409100000-doc201-sheet-date-apply.mjs'
+import dateApply from './20270411200000-doc201-sheet-date-apply.mjs'
 
-const MIG = 'supabase/migrations/20270412100000_doc201_tracker_undo_and_count.sql'
+const MIG = 'supabase/migrations/20270412120000_doc201_tracker_undo_and_count.sql'
 
 const E = (n) => `e7490000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const GEN = '97000000-0000-4000-8000-000000000001'
@@ -59,8 +59,10 @@ export const COUNT_MIX = {
   listed: [1, 3, 6, 7, 9, 11],
 }
 
-// the upload's receipt of an original (20270409100000), which the arms below ask about the carried undo
-const DATES_SQL = fs.readFileSync('supabase/migrations/20270409100000_doc201_sheet_date_apply.sql', 'utf8')
+// from 20270411200000: the uploads that started their originals, and the upload's receipt of an original, which the arms below ask
+// about the carried undo
+const DATES_SQL = fs.readFileSync('supabase/migrations/20270411200000_doc201_sheet_date_apply.sql', 'utf8')
+const STARTS = /CREATE TABLE IF NOT EXISTS public\.doc201_sheet_upload_originals[\s\S]*?TO service_role;/.exec(DATES_SQL)[0]
 const RECEIVE = /CREATE OR REPLACE FUNCTION public\.doc201_sheet_original_receive\([\s\S]*?\n\$\$;/.exec(DATES_SQL)[0]
 
 const sql = (v) =>(v === null ? 'NULL' : `'${v}'`)
@@ -119,6 +121,10 @@ const stillReceived = assert(
      AND l.for_generation = ${version} AND l.for_generation <> '${GEN}' FROM ${latest}) AND ${receipts} = 2`,
   'the receipt counts for the new version, one new row')
 
+const untouched = assert(
+  `(SELECT expiry_date = '2027-01-10' AND generation = '${GEN}' FROM public.employee_document_records WHERE employee_id = '${E(1)}') AND ${receipts} = 1`,
+  'the record and its receipt are untouched')
+
 const refused = (role) => `
 SET ROLE ${role};
 DO $t$
@@ -139,7 +145,7 @@ END $t$;
 RESET ROLE;`
 
 export default {
-  fixture: `${dateApply.fixture}\n${RECEIVE}`,
+  fixture: `${dateApply.fixture}\n${STARTS}\n${RECEIVE}`,
   payload: fs.readFileSync(MIG, 'utf8'),
   arms: [
     // Failure caught: HR undoes a receipt, the sheet's new date makes a new version with no trace of it, and the next upload
@@ -154,6 +160,24 @@ export default {
       check: `${status(apply, 'ok', 'apply must succeed')} ${stillReceived}`, expect: 'pass' },
     { name: '"the sheet is right": a received original is still carried', setup: received + openLine,
       check: `${status(accept, 'ok', 'accept must succeed')} ${stillReceived}`, expect: 'pass' },
+
+    // Failure caught: the replaced date function loses a rule #595 added: a repeated date call then writes after the originals of
+    // its upload, or misses what committed during a lock wait.
+    { name: 'sheet date: an upload that started its originals still writes no date',
+      setup: `${received}
+INSERT INTO public.doc201_sheet_upload_originals (import_id, actor) VALUES ('${IMPORT}', '${ACTOR}');`,
+      check: `${status(apply, 'stale', 'the dates of this upload are closed')} ${untouched}`, expect: 'pass' },
+    { name: 'sheet date: REPEATABLE READ is still refused', setup: received,
+      check: `
+BEGIN ISOLATION LEVEL REPEATABLE READ;
+DO $t$ BEGIN
+  PERFORM ${apply};
+  RAISE EXCEPTION 'the date function was not refused under REPEATABLE READ';
+EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM <> 'doc201_sheet_date_apply_isolation' THEN RAISE; END IF;
+END $t$;
+COMMIT;
+${untouched}`, expect: 'pass' },
 
     // Failure caught: the number on the tab differs from the lines the list shows.
     { name: 'count: each line of the mix counts exactly when the list shows it, and so does the whole mix', setup: mixRows,

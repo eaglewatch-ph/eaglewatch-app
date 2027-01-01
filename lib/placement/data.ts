@@ -6,6 +6,8 @@ import { resolveScreeningCriteria } from '@/lib/screening/resolve'
 import type { RawScreeningCriteria } from '@/lib/screening/types'
 import { DETACHMENT_ACTIVE_STATUSES } from '@/lib/detachment-statuses'
 import { selectInChunks } from '@/lib/supabase/chunked-in'
+import { loadClientRequirements } from '@/lib/client-requirements/load'
+import { effectiveMinYears } from '@/lib/client-requirements/resolve'
 import { computeClusterNeeds } from './cluster-needs'
 import type { PlacementSite } from './types'
 
@@ -61,7 +63,7 @@ export async function loadPlacementSites(): Promise<PlacementSite[]> {
   // 3) Screening criteria: batch-read client-default + detachment-override rows, resolve in JS.
   const SEL = 'id, client_id, detachment_id, min_age, max_age, min_height_cm, min_education, extra'
   const clientIds = [...new Set(rows.map((r) => r.client_id).filter(Boolean))] as string[]
-  const [detCrit, cliCrit, cmdrRows] = await Promise.all([
+  const [detCrit, cliCrit, cmdrRows, clientReqs] = await Promise.all([
     selectInChunks<RawScreeningCriteria>(detIds, (chunk) =>
       (supabase as any).from('screening_criteria').select(SEL).in('detachment_id', chunk)),
     clientIds.length
@@ -76,6 +78,8 @@ export async function loadPlacementSites(): Promise<PlacementSite[]> {
       .select('detachment_id, employee_id, employees!employee_id(full_name)')
       .eq('position', 'Detachment Commander')
       .then((r: { data: unknown }) => (r.data ?? []) as any[]),
+    // Throws on failure: a silently missing client minimum would show an unfit guard as fit.
+    loadClientRequirements(supabase),
   ])
   const detCritById = new Map<string, RawScreeningCriteria>()
   for (const c of detCrit) if (c.detachment_id) detCritById.set(c.detachment_id, c)
@@ -123,6 +127,6 @@ export async function loadPlacementSites(): Promise<PlacementSite[]> {
       r.client_id ? cliCritById.get(r.client_id) ?? null : null,
       detCritById.get(r.id) ?? null,
     ),
-    minYearsExperience: r.min_years_experience ?? null,
+    minYearsExperience: effectiveMinYears(clientReqs.get(r.client_id ?? '')?.values, r.min_years_experience),
   }))
 }

@@ -14,6 +14,7 @@ import { MasterSheetAccessError, MasterSheetConfigError, MasterSheetLayoutError 
 import { loadLatestRun, readAndSnapshot } from '@/lib/master-sheet/snapshot'
 import { runMasterSheetCheck } from '@/lib/master-sheet/run-check'
 import { loadUniformCanon } from '@/lib/master-sheet/load-inputs'
+import { loadClientRequirements } from '@/lib/client-requirements/load'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { importErrorText, linkErrorText, suggestPairs, type PairDetachment } from '@/lib/master-sheet/pairing'
 import { buildImportPreview, toPreviewItems, type DetachmentSpecRow, type ImportPreviewRow, type LinkRow } from '@/lib/master-sheet/import-plan'
@@ -23,7 +24,7 @@ const LABEL = 'Master sheet check'
 const PAGE = '/dashboard/admin/clients/detachments/maintenance/master-sheet'
 const READ_COOLDOWN_MS = 60_000
 
-const SPEC_COLS = 'id, name, status, batch_id, reliever_ratio, min_years_experience, height_req, lady_guard_required, lg_height_req, education_req, uniform_type, ppe_exposed, ojt_allowance, additional_req, final_interview_by, ojt_days, city, area, clients(name)'
+const SPEC_COLS = 'id, name, status, client_id, batch_id, reliever_ratio, min_years_experience, height_req, lady_guard_required, lg_height_req, education_req, uniform_type, ppe_exposed, ojt_allowance, additional_req, final_interview_by, ojt_days, city, area, clients(name)'
 
 // The edit gate AND the view gate (the page is view-gated, and an editor restricted from reading Clients must not get rows back through
 // an action), then the shared per-user rate limit (every action here reads the sheet or writes through a definer RPC).
@@ -213,7 +214,7 @@ export async function previewImport(): Promise<{ previewId: string; runId: strin
     // Every batch, not just the active ones: the preview shows the CURRENT batch number, and only an active batch is a target.
     const uniformCanon = await loadUniformCanon(admin)
     const batches = await fetchAllRows<{ id: string; batch_number: number; active: boolean }>(() => (admin as any).from('payroll_batches').select('id, batch_number, active'))
-    const preview = buildImportPreview(rows, links, dets, batches, uniformCanon)
+    const preview = buildImportPreview(rows, links, dets, batches, uniformCanon, await loadClientRequirements(admin))
     const { data, error } = await (admin as any).from('master_sheet_import_previews').insert({ run_id: runId, created_by: gate.access.userId, items: toPreviewItems(preview) }).select('id').single()
     /* eslint-enable @typescript-eslint/no-explicit-any */
     if (error || !data) return { error: 'Could not save the preview. Try again.' }

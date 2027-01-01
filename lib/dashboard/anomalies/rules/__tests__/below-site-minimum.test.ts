@@ -6,7 +6,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { belowSiteMinimumRule } from '../below-site-minimum'
 import type { AnomalyCtx } from '../../types'
 
-type Det = { id: string; name: string; min_years_experience: number }
+type Det = { id: string; name: string; min_years_experience: number | null; client_id?: string; status?: string }
 type Emp = { id: string; full_name: string; employee_type: string; status: string; detachment_id: string | null }
 type Fact = { id: string; det: string | null; st: string; ew: number; out: number; hs: string | null; os: string | null; lx: null }
 
@@ -30,11 +30,13 @@ const FACTS: Fact[] = [
   { id: 'e5', det: 'd9', st: 'on_duty', ew: 10, out: 0, hs: null, os: null, lx: null },
 ]
 
-function makeSupabase() {
+function makeSupabase(data: { dets?: Det[]; emps?: Emp[]; facts?: Fact[]; reqs?: { id: string; client_id: string; version: number; min_years_experience: number }[] } = {}) {
+  const { dets = DETS, emps = EMPS, facts = FACTS, reqs = [] } = data
+  const tables: Record<string, unknown[]> = { detachments: dets, employees: emps, client_requirements: reqs }
   const rpc = vi.fn(async (name: string, args?: { p_employee_ids?: string[] | null }) => {
-    if (name === 'get_guard_experience_facts') return { data: FACTS, error: null }
+    if (name === 'get_guard_experience_facts') return { data: facts, error: null }
     const ids = args?.p_employee_ids
-    return { data: ids == null ? FACTS : FACTS.filter((f) => ids.includes(f.id)), error: null }
+    return { data: ids == null ? facts : facts.filter((f) => ids.includes(f.id)), error: null }
   })
   const from = vi.fn((table: string) => {
     const filters: ((r: any) => boolean)[] = []
@@ -44,14 +46,16 @@ function makeSupabase() {
       not: (col: string) => { notNullCol = col; return b },
       eq: (col: string, v: unknown) => { filters.push((r) => r[col] === v); return b },
       in: (col: string, vs: unknown[]) => { filters.push((r) => vs.includes(r[col])); return b },
+      is: (col: string, v: null) => { filters.push((r) => (r[col] ?? null) === v); return b },
+      neq: (col: string, v: unknown) => { filters.push((r) => r[col] !== v); return b },
       order: () => b,
       range: (a: number, z: number) => {
-        const rows = table === 'employees' ? EMPS : DETS
+        const rows = tables[table]
         const out = rows.filter((r: any) => filters.every((f) => f(r)))
         return Promise.resolve({ data: out.slice(a, z + 1), error: null, status: 200 })
       },
       then: (res: (v: unknown) => unknown) => {
-        const rows = (table === 'detachments' ? DETS : EMPS) as any[]
+        const rows = tables[table] as any[]
         const out = rows.filter((r) => (notNullCol ? r[notNullCol] != null : true) && filters.every((f) => f(r)))
         return Promise.resolve({ data: out, error: null }).then(res)
       },
@@ -88,6 +92,20 @@ describe('belowSiteMinimumRule', () => {
     expect(res.count).toBe(0)
     expect(res.unavailable).toBeUndefined()
     expect(supabase.rpc).not.toHaveBeenCalled()
+  })
+
+  // Failure caught: a client's default minimum not reaching the sites that follow it, or overriding a site that set its own 0.
+  it("flags a guard under the client's minimum at a site with none of its own, not at a site with its own 0", async () => {
+    const supabase = makeSupabase({
+      dets: [
+        { id: 'd1', name: 'Site One', min_years_experience: null, client_id: 'c1', status: 'operational' },
+        { id: 'd2', name: 'Site Two', min_years_experience: 0, client_id: 'c1', status: 'operational' },
+      ],
+      reqs: [{ id: 'r1', client_id: 'c1', version: 1, min_years_experience: 2 }],
+    })
+    const res = await belowSiteMinimumRule.compute({ supabase } as unknown as AnomalyCtx)
+    expect(res.items.map((i) => i.id)).toEqual(['e1'])
+    expect(res.items[0].subText).toContain('site min 2')
   })
 
   it('is unavailable when the facts RPC errors', async () => {

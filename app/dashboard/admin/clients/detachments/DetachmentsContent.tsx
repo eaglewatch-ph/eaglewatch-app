@@ -23,6 +23,8 @@ import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 import { loadEmployeePii } from '@/lib/employees/pii-lookup'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { loadGroupingSuggestions } from '@/lib/detachments/grouping-suggestions'
+import { loadClientRequirements } from '@/lib/client-requirements/load'
+import { effectiveUniform } from '@/lib/client-requirements/resolve'
 
 const PAGE_SIZE = 50
 const SECTION_ORDER: DetachmentStatus[] = ['operational', 'single_post', 'terminated']
@@ -175,7 +177,7 @@ export default async function DetachmentsContent({ params }: { params: SearchPar
   // The later `await` still throws normally.
   facetsAndTotalP.catch(() => {})
   // Paged + error-checked (see list-loader.ts): a failed read propagates to the error boundary.
-  const [clientList, clientGroups] = await Promise.all([loadClientListForSearch(supabase), loadClientGroupsForFilter(supabase)])
+  const [clientList, clientGroups, clientReqs] = await Promise.all([loadClientListForSearch(supabase), loadClientGroupsForFilter(supabase), loadClientRequirements(supabase)])
   const clientNames: Record<string, string> = {}
   for (const c of clientList) clientNames[c.id] = c.name
   const groupNames: Record<string, string> = {}
@@ -394,7 +396,7 @@ export default async function DetachmentsContent({ params }: { params: SearchPar
     client_id: r.client_id, client_name: r.clients?.name ?? null,
     client_number: r.clients?.client_number ?? null, client_group_name: r.clients?.client_groups?.name ?? null,
     contact_number: r.contact_number, email: r.email, address_1: r.address_1, address_2: r.address_2,
-    uniform_type: r.uniform_type, duty_ds_start: r.duty_ds_start, start_date: r.start_date, end_date: r.end_date ?? null,
+    uniform_type: effectiveUniform(clientReqs.get(r.client_id ?? '')?.values, r.uniform_type), duty_ds_start: r.duty_ds_start, start_date: r.start_date, end_date: r.end_date ?? null,
     dc_name: dcMap.get(r.id)?.name ?? null, dc_contact: dcMap.get(r.id)?.contact ?? null,
     roster_cluster_ids: clusterMap.get(r.id) ?? [r.id],
     drift: r.drift ?? { status: 'none', sortValue: null, tooltip: null },

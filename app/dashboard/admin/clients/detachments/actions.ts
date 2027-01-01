@@ -236,12 +236,13 @@ function _parseFormDataInner(fd: FormData) {
     height_req: (fd.get('height_req') as string)?.trim() || null,
     education_req: (fd.get('education_req') as string)?.trim() || null,
     uniform_type: (fd.get('uniform_type') as string)?.trim() || null,
-    iot_required: fd.get('iot_required') === 'on',
+    // An unticked box says "same as client" (NULL), never a deliberate No: the form cannot say one yet. updateDetachment keeps a stored No.
+    iot_required: fd.get('iot_required') === 'on' ? true : null,
     additional_req: (fd.get('additional_req') as string)?.trim() || null,
     // master sheet check fields: unset stays null (a checkbox cannot say "unknown"), LG height rides along hidden while the flag is off
     ppe_exposed: fd.get('ppe_exposed') === 'true' ? true : fd.get('ppe_exposed') === 'false' ? false : null,
     ojt_allowance: fd.get('ojt_allowance') === 'true' ? true : fd.get('ojt_allowance') === 'false' ? false : null,
-    lady_guard_required: fd.get('lady_guard_required') === 'on',
+    lady_guard_required: fd.get('lady_guard_required') === 'on' ? true : null,
     lg_height_req: (fd.get('lg_height_req') as string)?.trim() || null,
     final_interview_by: (fd.get('final_interview_by') as string)?.trim() || null,
     primary_contact: (fd.get('primary_contact') as string)?.trim() || null,
@@ -671,11 +672,16 @@ export async function updateDetachment(
   // diff (after the update). geocode_source is included for the geocode
   // check but is not part of UPDATE_TRACKED_KEYS (it's a system column).
   const preUpdateSelect = [...UPDATE_TRACKED_KEYS, 'geocode_source'].join(', ')
-  const { data: currentData } = await (supabase as any)
+  const { data: currentData, error: currentError } = await (supabase as any)
     .from('detachments')
     .select(preUpdateSelect)
     .eq('id', id)
     .single()
+  // Without the stored row there is no telling which unticked boxes to clear: stop before any decision or write.
+  if (currentError || !currentData) {
+    console.error('[updateDetachment] could not read the detachment before saving', { detachmentId: id, error: currentError })
+    return { error: 'Could not read this detachment, so nothing was saved. Reload and try again.' }
+  }
   // Use a typed view for the phone validator — it only needs two columns.
   const currentLoc = currentData as {
     contact_number: string | null
@@ -691,6 +697,13 @@ export async function updateDetachment(
   // legacy value left untouched must not block an unrelated edit on this row.
   const phoneError = validateDetachmentPhones(parsed, currentLoc)
   if (phoneError) return { error: phoneError }
+
+  // An unticked requirement box clears only a stored Yes. A stored No (or "same as client") stays: the column is left out of the write and,
+  // because diffFields reads a missing key as null, out of the audit diff too.
+  const unticked = (['iot_required', 'lady_guard_required'] as const).filter((k) => !parsed[k])
+  const unsaid: string[] = unticked.filter((k) => (currentData as Record<string, unknown> | null)?.[k] !== true)
+  const clearing = unticked.filter((k) => !unsaid.includes(k))
+  for (const k of unsaid) delete (payload as Record<string, unknown>)[k]
 
   // Only guard a rename (or a re-parent onto another client). A row that already
   // collides with a sibling must stay editable — otherwise the two existing
@@ -809,7 +822,12 @@ export async function updateDetachment(
   const { status: _s, start_date: _sd, end_date: _ed, parent_detachment_id: _pd, is_main_office: _mo, supervisor_day_off: _off, ...rest } = payload as Record<string, unknown>
   // A batchless save (stored batch was null, see above) leaves the column out: writing null could erase a batch another admin assigned since the read.
   if (!payload.batch_id) delete rest.batch_id
-  const { error } = await supabase.from('detachments').update(rest as never).eq('id', id)
+  // A Yes is cleared only while it is still Yes: a No saved since the read (a sheet import) must survive. No row back = nothing written.
+  let write = supabase.from('detachments').update(rest as never).eq('id', id)
+  for (const k of clearing) write = write.eq(k, true)
+  const { data: written, error: writeError } = clearing.length ? await write.select('id') : await write
+  const stale = clearing.length > 0 && !written?.length ? { message: 'A requirement on this store was changed since — reload and try again.' } : null
+  const error = writeError ?? stale
   if (error) {
     if (!committed && !linkSaved) return { error: retiredRefMessage(error) ?? error.message }
     // Partial save: name what committed. The lifecycle triple is handed back (done) so the form's hidden baseline moves
@@ -839,7 +857,7 @@ export async function updateDetachment(
       const changes = diffFields(
         currentData as Record<string, unknown>,
         { ...(payload as Record<string, unknown>), ...lifecycleAfter },
-        FIELD_DIFF_KEYS,
+        FIELD_DIFF_KEYS.filter((k) => !unsaid.includes(k)),
       )
       if (changes.length > 0) {
         await logAuditEvent({

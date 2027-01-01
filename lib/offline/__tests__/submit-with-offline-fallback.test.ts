@@ -179,6 +179,20 @@ describe('submitWithOfflineFallback', () => {
     expect(online).not.toHaveBeenCalled()
   })
 
+  // #776: a Submit that is refused sends nothing, so it has even less claim on the slot another tab has written since.
+  it('online + pending upload: the block leaves another tab\'s draft alone', async () => {
+    const main = draftKey('guard-uir', 'u1')
+    writeDraft(main, { who_text: 'this tab' }, Date.now())
+    window.localStorage.setItem(main, JSON.stringify({ v: 1, savedAt: Date.now(), data: { who_text: 'other tab' } }))
+    const r = await submitWithOfflineFallback({
+      formId: 'guard-uir', userId: 'u1', clientSubmissionId: 'cs-1', online: vi.fn(), buildQueueItem: buildItem,
+      flushDraft: (atSubmit?: boolean) => { writeDraft(main, { who_text: 'this tab, last word' }, Date.now(), atSubmit) },
+      hasPendingUpload: true, hasUploadError: false,
+    })
+    expect(r).toEqual({ queued: false, blocked: true })
+    expect(window.localStorage.getItem(main)).toContain('other tab')
+  })
+
   it('offline ignores hasUploadError (an offline photo "errors" — stash its blob anyway)', async () => {
     setOnLine(false)
     const online = vi.fn()

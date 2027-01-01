@@ -2,6 +2,7 @@
  * @vitest-environment jsdom
  */
 import 'fake-indexeddb/auto'
+import { renderHook } from '@testing-library/react'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
   runQueueOnce, backoffMs, DRAIN_LOCK_NAME, LOCK_HELD_RECHECK_MS,
@@ -41,6 +42,7 @@ import { setRowFailed } from './helpers/queue-rows'
 import { markSignedOutLatch, resetSignedOutLatchForTests } from '@/lib/offline/notices'
 import { clearDraftsByPrefix, DEFAULT_TTL_MS, DRAFT_PREFIX, draftKey, writeDraft } from '@/lib/forms/draft-storage'
 import { submitWithOfflineFallback, type SubmitWithOfflineFallbackOpts } from '@/lib/offline/submit-with-offline-fallback'
+import { useControlledDraft } from '@/lib/forms/use-controlled-draft'
 vi.mock('@/lib/offline/local-session', async () => (await import('./helpers/local-user')).localSessionModule())
 
 const okUpload = vi.fn(async () => ({ ok: true as const, url: 'https://x/p.jpg' }))
@@ -1492,6 +1494,47 @@ describe('run-queue: draft clear is account-scoped (F13)', () => {
     await runQueueOnce({ upload: okUpload })
     expect(await listQueue()).toEqual([])
     expect(window.localStorage.getItem(main) ?? '').toContain('Gate 10')
+  })
+
+  // #776: the fields stay editable while the report is being written to the phone, and the queued screen drops a waiting autosave.
+  it('an edit typed while the report is being stored stays as the draft', async () => {
+    registerQueueHandler('f1', async () => ({ ok: true }))
+    const main = draftKey('f1', 'B')
+    let waiting: string | null = 'Gate 9'
+    const flushDraft = () => { if (waiting !== null) writeDraft(main, { post: waiting }, Date.now()); waiting = null }
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: false })
+    const queued = submitWithOfflineFallback({
+      formId: 'f1', userId: 'B', clientSubmissionId: 'cs1', online: async () => {}, flushDraft,
+      buildQueueItem: () => item({ userId: 'B' }), hasPendingUpload: false, hasUploadError: false,
+    })
+    waiting = 'Gate 10' // typed after the call, while the row is still being written
+    await queued
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
+    expect((await listQueue())[0].draftCopy).toEqual({ [main]: '{"post":"Gate 9"}' })
+    expect(window.localStorage.getItem(main) ?? '').toContain('Gate 10')
+    await runQueueOnce({ upload: okUpload })
+    expect(window.localStorage.getItem(main) ?? '').toContain('Gate 10')
+  })
+
+  // #776: the text on screen at Submit travels in the report, so it must not replace what another tab holds in the shared slot,
+  // neither at the flush nor 500 ms later from the autosave that was still waiting.
+  it('a report queued while another tab holds the draft slot leaves that tab\'s text, before and after the send', async () => {
+    registerQueueHandler('f1', async () => ({ ok: true }))
+    const main = draftKey('f1', 'B')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const form = renderHook(({ value }) => useControlledDraft(value, { storageKey: main }), { initialProps: { value: { post: '' } } })
+      form.rerender({ value: { post: 'this tab' } }) // its autosave is now waiting
+      window.localStorage.setItem(main, JSON.stringify({ v: 1, savedAt: Date.now(), data: { post: 'other tab' } }))
+      await queueFromForm({ flushDraft: form.result.current.flush, online: async () => { throw new TypeError('Failed to fetch') } })
+      vi.advanceTimersByTime(600)
+      expect(window.localStorage.getItem(main) ?? '').toContain('other tab')
+      form.unmount()
+    } finally { vi.useRealTimers() }
+    expect((await listQueue())[0].draftCopy).toEqual({ [main]: '{"post":"this tab"}' })
+    await runQueueOnce({ upload: okUpload })
+    expect(await listQueue()).toEqual([])
+    expect(window.localStorage.getItem(main) ?? '').toContain('other tab')
   })
 
   // #776: every tab shares one draft slot. What another tab typed into it was never part of this report.

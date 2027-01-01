@@ -38,10 +38,10 @@ export interface SubmitWithOfflineFallbackOpts {
   online: () => Promise<void | { saved: true }>
   /** Builds the queue payload from the form's current state (text + doneUrls + pendingPhotos blobs). */
   buildQueueItem: () => BuiltItem
-  /** Writes a waiting autosave to the draft now. Called at Submit, before the drafts are copied, and again just before the report is
-   *  stored, so an edit typed while the send was pending stays as the draft. A form that locks its fields while saving flushes itself,
-   *  before the lock. */
-  flushDraft?: () => void
+  /** Writes a waiting autosave to the draft now. Called with `true` at Submit, before the drafts are copied (another tab's draft is
+   *  left in place), and plain just before and after the report is stored, so an edit typed meanwhile stays as the draft. A form that
+   *  locks its fields while saving flushes itself with `true`, before the lock. */
+  flushDraft?: (atSubmit?: boolean) => void
   /** EagerUploader still uploading — block submit while online. */
   hasPendingUpload: boolean
   /** A photo errored AND we're online — block so the user fixes it first. */
@@ -78,6 +78,7 @@ async function enqueueFrom(opts: SubmitWithOfflineFallbackOpts, atSubmit: Record
     id: crypto.randomUUID(),
     clientSubmissionId: opts.clientSubmissionId,
   })
+  opts.flushDraft?.() // typed while the row was being stored: the queued screen drops an autosave still waiting
   showQueuedToast()
 }
 
@@ -87,7 +88,7 @@ export async function submitWithOfflineFallback(
   // Never queue a photo the queue could not send later, whatever the signal.
   if (opts.hasUnsendablePhoto) return { queued: false, blocked: true }
   // Taken before the online attempt: a form's fields can stay editable while it is pending.
-  opts.flushDraft?.()
+  opts.flushDraft?.(true)
   const atSubmit = pageDraftData()
   if (isOnline()) {
     // Online-only gates: don't submit while a photo is mid-upload or errored.

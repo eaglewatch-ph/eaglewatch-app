@@ -70,6 +70,7 @@ describe('SACriticalIncidentForm — the form is locked from Submit through the 
     type('who_text', 'ako po'); type('what_text', 'nagkaroon ng nakawan')
     submit(); await flush()
     expect(flushDraft).toHaveBeenCalledTimes(1)
+    expect(flushDraft).toHaveBeenCalledWith(true)                              // #776: at Submit, another tab's draft is left alone
     expect(enabledWhenFlushed).toEqual([true])
     await waitFor(() => expect(submitSACriticalIncident).toHaveBeenCalledTimes(1))
   })

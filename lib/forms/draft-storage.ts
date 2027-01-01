@@ -40,7 +40,7 @@ export function draftKey(formId: string, userId: string, recordId?: string): str
   return `${DRAFT_PREFIX}${formId}:${userId}${recordId ? `:${recordId}` : ''}`
 }
 
-// What THIS page last wrote or restored, by key, in the form readDraftData gives. Page memory, so one per tab: the stored slot is
+// What THIS page last wrote, restored or held back at Submit, by key, in the form readDraftData gives. Page memory, so one per tab: the stored slot is
 // shared by every tab and holds whatever was typed last, while a queued report may claim only what its own page had (#776).
 const pageDrafts = new Map<string, string>()
 
@@ -77,14 +77,21 @@ export function readDraft(
   }
 }
 
-/** Returns false when storage refused the write (quota, denied site data, SSR).
+/** Returns false when nothing was stored: storage refused the write (quota, denied site data, SSR), or `atSubmit` left the slot.
+ *  `atSubmit` is the write made as the report is submitted: its text travels in the report, so a stored draft this page did not
+ *  write or restore (another tab's) stays, and only this page's memory takes the data (#776).
  *  `savedAt` is REQUIRED — this module is client-reachable and a clock-reading
  *  default is exactly what `npm run lint:clock-render` blocks. Every real
  *  caller already writes from an effect/handler/debounce timer (post-mount),
  *  so `Date.now()` at the call site is safe — it's the DEFAULT that isn't. */
-export function writeDraft(key: string, data: Record<string, unknown>, savedAt: number): boolean {
+export function writeDraft(key: string, data: Record<string, unknown>, savedAt: number, atSubmit = false): boolean {
   if (typeof window === 'undefined') return false
   try {
+    const stored = atSubmit ? readDraftData([key], [])?.[key] : undefined
+    if (stored !== undefined && stored !== pageDrafts.get(key)) {
+      pageDrafts.set(key, JSON.stringify(data))
+      return false
+    }
     const envelope: DraftEnvelope = { v: 1, savedAt, data }
     // Only a draft that did not exist yet is a change worth announcing: autosave rewrites the same key on every
     // keystroke burst, and subscribers (DraftResumePill, NewAddressBanner) just need to learn that one appeared.

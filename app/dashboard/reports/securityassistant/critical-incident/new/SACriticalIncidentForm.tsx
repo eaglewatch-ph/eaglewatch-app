@@ -129,7 +129,7 @@ export default function SACriticalIncidentForm({ detachments, userId }: Props) {
     const clientSubmissionId = crypto.randomUUID()
     fd.set('client_submission_id', clientSubmissionId)
     // The lock below (disabled fieldset) makes FormData omit the controls, so write any pending debounced draft edit first.
-    flushDraft()
+    flushDraft(true)
     setBusy(true)
     // AI wording review (3b). Runs BEFORE telemetry so the timing measures only the save, not the writer's think
     // time. The form's own gates (native constraints, the photo-pending disable) already ran: this handler only

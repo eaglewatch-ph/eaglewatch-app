@@ -28,7 +28,7 @@ interface Options {
 export function useControlledDraft<T extends Record<string, unknown>>(
   value: T,
   { storageKey, enabled = true, debounceMs = 500, ttlMs }: Options,
-): { restored: Partial<T> | null; restoredAt: number | null; clear: () => void; flush: () => void } {
+): { restored: Partial<T> | null; restoredAt: number | null; clear: () => void; flush: (atSubmit?: boolean) => void } {
   const [restored, setRestored] = useState<Partial<T> | null>(null)
   const [restoredAt, setRestoredAt] = useState<number | null>(null)
   const restoredOnce = useRef(false)
@@ -37,7 +37,7 @@ export function useControlledDraft<T extends Record<string, unknown>>(
   const pausedRef = useRef(paused)
   useEffect(() => { pausedRef.current = paused })
   // The autosave still waiting on its timer, for flush(). The write effect's cleanup drops it together with the timer.
-  const waitingRef = useRef<(() => void) | null>(null)
+  const waitingRef = useRef<((atSubmit?: boolean) => void) | null>(null)
 
   // Restore once, on mount or when `enabled` flips true.
   useEffect(() => {
@@ -58,10 +58,10 @@ export function useControlledDraft<T extends Record<string, unknown>>(
     if (!enabled || paused) return
     const data = JSON.parse(json) as Record<string, unknown>
     if (isPristine(data)) return // never clobber a stored draft with blanks
-    const write = () => {
+    const write = (atSubmit?: boolean) => {
       clearTimeout(t)
       waitingRef.current = null
-      writeDraft(storageKey, data, Date.now())
+      writeDraft(storageKey, data, Date.now(), atSubmit)
     }
     const t = setTimeout(write, debounceMs)
     waitingRef.current = write
@@ -80,8 +80,9 @@ export function useControlledDraft<T extends Record<string, unknown>>(
     removeDraft(storageKey)
   }, [storageKey])
 
-  // Write a waiting autosave NOW; nothing waiting (or paused / disabled), nothing happens.
-  const flush = useCallback(() => { waitingRef.current?.() }, [])
+  // Write a waiting autosave NOW; nothing waiting (or paused / disabled), nothing happens. `atSubmit`: see writeDraft; the
+  // timer is dropped even when the slot is left to another tab.
+  const flush = useCallback((atSubmit?: boolean) => { waitingRef.current?.(atSubmit) }, [])
 
   return { restored, restoredAt, clear, flush }
 }

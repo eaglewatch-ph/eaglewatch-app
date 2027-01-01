@@ -35,24 +35,47 @@ export async function revertRun(
   if (run.status !== 'committed' && run.status !== 'failed')
     return { error: `Only committed or failed runs can be reverted (status: ${run.status})` }
 
-  const ids: string[] = run.created_entry_ids ?? []
-  for (let i = 0; i < ids.length; i += 50) {
-    const { error } = await (admin as any).from('idof_entries').delete().in('id', ids.slice(i, i + 50))
-    if (error) {
-      console.error('[idof-import] revert: delete failed', { runId, error })
-      return { error: userFacingDbError(error, 'Could not delete the imported rows — the run was left revertible, try again.') }
-    }
-  }
+  // "Hours changed on a date" splits a line and adds the copy to this run, and that can commit after the read above: handle what is
+  // listed, read again, and repeat until a read lists nothing new. A delete waits for the split's row lock, so once a line is gone
+  // any split of it has committed and the next read shows its copy.
+  const deleted = new Set<string>()
+  const cleared = new Set<string>()
+  let listed: { created_entry_ids?: string[] | null; enriched?: Record<string, string[]> | null } = run
+  for (;;) {
+    const ids = (listed.created_entry_ids ?? []).filter((id) => !deleted.has(id))
+    const enriched = Object.entries(listed.enriched ?? {}).filter(([id]) => !cleared.has(id))
+    if (ids.length === 0 && enriched.length === 0) break
 
-  const enriched: Record<string, string[]> = run.enriched ?? {}
-  for (const [entryId, fields] of Object.entries(enriched)) {
-    const patch: Record<string, null> = { import_source: null, import_row_ref: null, import_run_id: null }
-    for (const f of fields) patch[f] = null
-    const { error } = await (admin as any).from('idof_entries').update(patch).eq('id', entryId)
-    if (error) {
-      console.error('[idof-import] revert: un-enrich failed', { runId, error })
-      return { error: userFacingDbError(error, 'Could not undo the import on a row — the run was left revertible, try again.') }
+    for (let i = 0; i < ids.length; i += 50) {
+      const { error } = await (admin as any).from('idof_entries').delete().in('id', ids.slice(i, i + 50))
+      if (error) {
+        console.error('[idof-import] revert: delete failed', { runId, error })
+        return { error: userFacingDbError(error, 'Could not delete the imported rows — the run was left revertible, try again.') }
+      }
     }
+    ids.forEach((id) => deleted.add(id))
+
+    for (const [entryId, fields] of enriched) {
+      const patch: Record<string, null> = { import_source: null, import_row_ref: null, import_run_id: null }
+      for (const f of fields) patch[f] = null
+      const { error } = await (admin as any).from('idof_entries').update(patch).eq('id', entryId)
+      if (error) {
+        console.error('[idof-import] revert: un-enrich failed', { runId, error })
+        return { error: userFacingDbError(error, 'Could not undo the import on a row — the run was left revertible, try again.') }
+      }
+      cleared.add(entryId)
+    }
+
+    const { data: again, error: againError } = await (admin as any)
+      .from('idof_import_runs')
+      .select('created_entry_ids, enriched')
+      .eq('id', runId)
+      .maybeSingle()
+    if (againError || !again) {
+      console.error('[idof-import] revert: run re-read failed', { runId, error: againError })
+      return { error: userFacingDbError(againError, 'Could not undo the import on a row — the run was left revertible, try again.') }
+    }
+    listed = again
   }
 
   // The rows are already gone, so a failed status write must not look like success: retry once,
@@ -64,7 +87,7 @@ export async function revertRun(
       .eq('id', runId)
   let { error: statusError } = await markReverted()
   if (statusError) ({ error: statusError } = await markReverted())
-  const counts = { deleted: ids.length, cleared: Object.keys(enriched).length }
+  const counts = { deleted: deleted.size, cleared: cleared.size }
   if (statusError) {
     console.error('[idof-import] revert: status update failed', { runId, error: statusError })
     return { error: REVERT_STATUS_FAILED_MESSAGE, partial: counts }

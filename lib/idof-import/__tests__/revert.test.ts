@@ -8,6 +8,11 @@ import { revertRun } from '../revert'
 
 type DbErr = { code?: string; message: string } | null
 let loadResult: { data: unknown; error: DbErr }
+// What reads after the first one return (null = the same as loadResult).
+let rereadResult: { data: unknown; error: DbErr } | null
+let reads: number
+let deletedIds: string[]
+let clearedIds: string[]
 let deleteError: DbErr
 let updateError: DbErr
 // Results handed to successive idof_import_runs status updates (last one repeats).
@@ -18,15 +23,15 @@ const admin = {
   from: (table: string) => {
     if (table === 'idof_import_runs') {
       return {
-        select: () => ({ eq: () => ({ maybeSingle: async () => loadResult }) }),
+        select: () => ({ eq: () => ({ maybeSingle: async () => (reads++ && rereadResult) || loadResult }) }),
         update: () => ({
           eq: async () => statusResults[Math.min(statusCalls++, statusResults.length - 1)],
         }),
       }
     }
     return {
-      delete: () => ({ in: async () => ({ error: deleteError }) }),
-      update: () => ({ eq: async () => ({ error: updateError }) }),
+      delete: () => ({ in: async (_col: string, ids: string[]) => { deletedIds.push(...ids); return { error: deleteError } } }),
+      update: () => ({ eq: async (_col: string, id: string) => { clearedIds.push(id); return { error: updateError } } }),
     }
   },
 } as never
@@ -42,6 +47,10 @@ beforeEach(() => {
   updateError = null
   statusResults = [{ error: null }]
   statusCalls = 0
+  rereadResult = null
+  reads = 0
+  deletedIds = []
+  clearedIds = []
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
@@ -90,5 +99,24 @@ describe('revertRun — error text', () => {
     })
     expect(statusCalls).toBe(2)
     expect(console.error).toHaveBeenCalledWith('[idof-import] revert: status update failed', { runId: 'r1', error: RAW })
+  })
+})
+
+// "Hours changed on a date" splits a line and adds the copy to the run; that can commit after the revert has read it.
+describe('revertRun — a line split while it runs', () => {
+  const grown = { data: { created_entry_ids: ['e1', 'e1-copy'], enriched: { e2: ['guard_count'], 'e2-copy': ['guard_count'] } }, error: null }
+
+  it('reads the run again and takes the copies too, then marks it reverted', async () => {
+    rereadResult = grown
+    expect(await revertRun(admin, 'r1', 'u1')).toEqual({ ok: true, deleted: 2, cleared: 2 })
+    expect(deletedIds).toEqual(['e1', 'e1-copy'])
+    expect(clearedIds).toEqual(['e2', 'e2-copy'])
+    expect(statusCalls).toBe(1)
+  })
+
+  it('a failed second read leaves the run revertible: nothing is marked', async () => {
+    rereadResult = { data: null, error: RAW }
+    expect(await revertRun(admin, 'r1', 'u1')).toEqual({ error: 'Could not undo the import on a row — the run was left revertible, try again.' })
+    expect(statusCalls).toBe(0)
   })
 })

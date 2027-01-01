@@ -1428,5 +1428,36 @@ select ok((select regexp_replace(p.prosrc, '--[^\n]*', '', 'g') ~* 'begin\s+perf
 select ok((select regexp_replace(p.prosrc, '--[^\n]*', '', 'g') ~* 'begin\s+perform\s+pg_advisory_xact_lock\(hashtextextended\(''demand_snapshot_vs_merge_detachment'', 0\)\)' from pg_proc p where p.oid = 'public.compute_demand_snapshot(date)'::regprocedure), 'R2-B4: compute_demand_snapshot takes the same key as its first statement');
 select ok(exists (select 1 from pg_locks l where l.locktype = 'advisory' and l.pid = pg_backend_pid() and l.granted and ((l.classid::bigint << 32) | l.objid::bigint) = hashtextextended('demand_snapshot_vs_merge_detachment', 0)), 'R2-B4: the merges above hold the key until their transaction ends');
 
+-- Promotion orders (supabase/migrations/20270416100300_merge_detachment_promotion_orders.sql): two stores that shared one order, a second order of the old store
+-- alone, and reasons for "no new order" of which one is held by both stores (same order, same difference)
+set local session_replication_role = replica;
+insert into public.detachments (id, name, area, city) values (pg_temp.u(9501), 'MG Old Store', 'NCR', 'Pgtap City'), (pg_temp.u(9502), 'MG Kept Store', 'NCR', 'Pgtap City');
+insert into public.promotion_orders (id, kind, order_number, order_date, request_key, created_by) values
+  (pg_temp.u(9511), 'app', 'PO-2999-9001', date '2999-01-01', pg_temp.u(9521), pg_temp.u(1)),
+  (pg_temp.u(9512), 'app', 'PO-2999-9002', date '2999-01-02', pg_temp.u(9522), pg_temp.u(1));
+insert into public.promotion_order_sites (order_id, site_no, detachment_id, detachment_name) values
+  (pg_temp.u(9511), 1, pg_temp.u(9501), 'MG Old Store'), (pg_temp.u(9511), 2, pg_temp.u(9502), 'MG Kept Store'), (pg_temp.u(9512), 1, pg_temp.u(9501), 'MG Old Store');
+insert into public.promotion_order_waivers (detachment_id, order_id, fingerprint, reason, created_by) values
+  (pg_temp.u(9501), pg_temp.u(9511), 'difference-a', 'old store, held by both', pg_temp.u(1)),
+  (pg_temp.u(9502), pg_temp.u(9511), 'difference-a', 'kept store, held by both', pg_temp.u(1)),
+  (pg_temp.u(9501), pg_temp.u(9511), 'difference-b', 'old store, another difference', pg_temp.u(1)),
+  (pg_temp.u(9501), pg_temp.u(9512), 'difference-a', 'old store, another order', pg_temp.u(1));
+set local session_replication_role = origin;
+
+-- catches: a merge refused because both stores hold the same reason (the unique key)
+select lives_ok($$select public.merge_detachment(pg_temp.u(9501), pg_temp.u(9502))$$, 'two stores that shared a promotion order are merged');
+-- catches: a printed site row lost or left without a store, or its printed name rewritten
+select is((select string_agg(right(o.order_number, 4) || ' ' || s.site_no || ' ' || (s.detachment_id is not distinct from pg_temp.u(9502)) || ' ' || s.detachment_name, ', '
+                            order by o.order_number, s.site_no)
+             from public.promotion_order_sites s join public.promotion_orders o on o.id = s.order_id where o.id in (pg_temp.u(9511), pg_temp.u(9512))),
+          '9001 1 true MG Old Store, 9001 2 true MG Kept Store, 9002 1 true MG Old Store', 'every printed site row is there, names the kept store and keeps its printed name');
+-- catches: reasons cascaded away with the old store, or a duplicate test that also drops another difference or another order, or drops the kept store's own
+select is((select string_agg((w.detachment_id = pg_temp.u(9502))::text || ' ' || w.reason, ', ' order by w.reason) from public.promotion_order_waivers w
+            where w.order_id in (pg_temp.u(9511), pg_temp.u(9512))),
+          'true kept store, held by both, true old store, another difference, true old store, another order', 'only the old store''s copy of the shared reason is dropped');
+-- catches: a row deleted by the merge with no copy left for a repair
+select is((select string_agg(r.row ->> 'reason', ', ') from public.detachment_merge_rows r where r.table_name = 'promotion_order_waivers' and r.action = 'deleted'),
+          'old store, held by both', 'the dropped reason is recorded with the merge');
+
 select * from finish();
 rollback;

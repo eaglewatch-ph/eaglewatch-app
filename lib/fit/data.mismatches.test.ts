@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('server-only', () => ({}))
 vi.mock('@/lib/datetime/request-now', () => ({ getRequestTodayPHT: () => '2027-02-01' }))
 vi.mock('@/lib/employees/pii-lookup', () => ({ loadEmployeePii: async () => new Map(), loadOneEmployeePii: async () => null }))
-vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({}) }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ rpc: async () => ({ data: [], error: null }) }) }))
 vi.mock('@/lib/placement/data', () => ({ loadPlacementSites: async () => [] }))
 
 const fail = { table: '' }
@@ -17,15 +17,19 @@ vi.mock('@/lib/supabase/server', () => ({
         ? { data: null, error: { code: '57014', message: 'timeout' }, status: 500 }
         : { data: table === 'employees' ? [guard] : [], error: null, status: 200 })
       const b: Record<string, unknown> = {}
-      for (const m of ['select', 'in', 'not', 'eq', 'order']) b[m] = () => b
+      for (const m of ['select', 'in', 'not', 'eq', 'order', 'limit']) b[m] = () => b
       b.range = async () => result()
+      b.maybeSingle = async () => {
+        const r = result()
+        return { ...r, data: Array.isArray(r.data) ? r.data[0] ?? null : r.data }
+      }
       b.then = (resolve: (r: unknown) => unknown) => resolve(result())
       return b
     },
   }),
 }))
 
-import { loadMismatchedDeployments } from './data'
+import { loadFitSitesForGuard, loadMismatchedDeployments } from './data'
 
 describe('loadMismatchedDeployments', () => {
   it('answers when every read works', async () => {
@@ -36,5 +40,19 @@ describe('loadMismatchedDeployments', () => {
   it('rejects when the criteria read fails, instead of reporting no mismatches', async () => {
     fail.table = 'screening_criteria'
     await expect(loadMismatchedDeployments()).rejects.toThrow()
+  })
+})
+
+// The failure caught: a lost read answered "Guard not found.", or quietly ranked without the guard's start date at the
+// site or their experience (so the "below the site minimum" warning went missing).
+describe('loadFitSitesForGuard', () => {
+  it('answers when every read works', async () => {
+    fail.table = ''
+    await expect(loadFitSitesForGuard('g1')).resolves.toMatchObject({ inputs: { fullName: 'Pgtap G' } })
+  })
+
+  it.each(['employees', 'guard_movement_reports', 'v_guard_experience_days'])('rejects when the %s read fails', async (table) => {
+    fail.table = table
+    await expect(loadFitSitesForGuard('g1')).rejects.toThrow('timeout')
   })
 })

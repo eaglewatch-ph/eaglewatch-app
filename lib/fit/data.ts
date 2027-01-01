@@ -127,7 +127,7 @@ async function earliestMovementToDetachment(
   detachmentId: string | null,
 ): Promise<string | null> {
   if (!detachmentId) return null
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('guard_movement_reports')
     .select('effective_date')
     .eq('guard_id', guardId)
@@ -137,17 +137,20 @@ async function earliestMovementToDetachment(
     .order('effective_date', { ascending: true })
     .limit(1)
     .maybeSingle()
+  if (error) throw new Error(`earliestMovementToDetachment: ${error.message}`)
   return data?.effective_date ?? null
 }
 
 /** Load one guard's screening/tenure fields + signals + home coords. */
 async function loadGuardFitInputs(guardId: string): Promise<GuardFitInputsInternal | null> {
   const supabase = await createClient()
-  const { data: emp } = await (supabase as any)
+  const { data: emp, error: empError } = await (supabase as any)
     .from('employees')
     .select('id, full_name, guard_code, status, start_date, detachment_id, detachments!detachment_id(name)')
     .eq('id', guardId)
     .maybeSingle()
+  // A lost read is not "no such guard": throw, so the caller says it could not be loaded.
+  if (empError) throw new Error(`loadGuardFitInputs: ${empError.message}`)
   if (!emp) return null
 
   // Screening/roster attributes + home coords are all closed `employees`
@@ -260,7 +263,11 @@ export async function loadFitSitesForGuard(
       .select('ew_days, outside_days, has_usable_start')
       .eq('employee_id', guardId)
       .maybeSingle()
-      .then((r: { data: any }) => r.data),
+      .then((r: { data: any; error: { message: string } | null }) => {
+        // Without it the "below the site minimum" warning would just be missing.
+        if (r.error) throw new Error(`loadFitSitesForGuard experience: ${r.error.message}`)
+        return r.data
+      }),
   ])
   const searchedGuardYears =
     exp && exp.has_usable_start ? ((exp.ew_days ?? 0) + (exp.outside_days ?? 0)) / 365.25 : null

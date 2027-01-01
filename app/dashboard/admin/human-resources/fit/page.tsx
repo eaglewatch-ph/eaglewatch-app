@@ -20,8 +20,9 @@ export default async function FitPage({ searchParams }: { searchParams: Promise<
   let initialLabel: string | null = null
   if (employeeId && canEdit) {
     const supabase = await createClient()
-    const { data } = await (supabase as any).from('employees').select('full_name').eq('id', employeeId).maybeSingle()
-    initialLabel = data?.full_name ?? null
+    const { data, error } = await (supabase as any).from('employees').select('full_name').eq('id', employeeId).maybeSingle()
+    if (error) console.error('[guard-fit] could not load the chosen guard name', { guardId: employeeId, error })
+    initialLabel = error ? "Guard name couldn't be loaded" : data?.full_name ?? 'Unknown guard'
   }
   return (
     <div className={cn(WIDE_PAGE, 'py-6 space-y-4')}>

@@ -16,6 +16,10 @@ const h = vi.hoisted(() => ({
   /** What ci_claim_email_send answers (the default: this request wins the one-send-at-a-time claim). */
   claim: { outcome: 'won', token: 'tok' } as { outcome: string; token?: string },
   rpcCalls: [] as Array<{ name: string; args: Record<string, unknown> }>,
+  /** The service-role client (site / company contacts). */
+  admin: null as unknown,
+  /** The login's incident read error (`.single()` with no row answers PGRST116). */
+  incidentError: null as { code?: string; message: string } | null,
   /** The filters of the post-send last_emailed snapshot update (table sa_critical_incidents), in call order. */
   snapshotFilters: null as Array<[string, string, unknown]> | null,
 }))
@@ -31,7 +35,7 @@ vi.mock('@/lib/audit-log', async (orig) => ({ ...(await orig<object>()), logAudi
 vi.mock('@/lib/notifications/email', () => ({ emailDeliveryAvailable: vi.fn(async () => true) }))
 vi.mock('@/lib/email', () => ({ sendIncidentEmail: vi.fn(async () => ({ ok: true })) }))
 vi.mock('@/lib/critical-incidents/incident-share-link', async (orig) => ({ ...(await orig<object>()), resolveIncidentShareLink: vi.fn(async () => null) }))
-vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn(), hasAdminClient: () => false }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => h.admin, hasAdminClient: () => false }))
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     auth: { getUser: async () => ({ data: { user: h.user } }) },
@@ -45,7 +49,7 @@ vi.mock('@/lib/supabase/server', () => ({
       for (const m of ['eq', 'is']) chain[m] = (col: string, val: unknown) => { h.snapshotFilters?.push([m, col, val]); return chain }
       chain.or = (expr: string) => { h.snapshotFilters?.push(['or', '', expr]); return chain }
       chain.update = () => { if (table === 'sa_critical_incidents') h.snapshotFilters = []; return chain }
-      chain.single = async () => ({ data: table === 'profiles' ? { status: 'active', roles: h.roles } : h.incident })
+      chain.single = async () => (table === 'profiles' ? { data: { status: 'active', roles: h.roles } } : { data: h.incident, error: h.incidentError })
       chain.maybeSingle = async () => ({ data: { value: '' } }) // app_settings: always-notify mailbox off
       chain.upsert = (...a: unknown[]) => { h.upsert(table, ...a); return Promise.resolve({ error: h.upsertError }) }
       return chain
@@ -54,6 +58,7 @@ vi.mock('@/lib/supabase/server', () => ({
 }))
 
 import { resendIncidentEmail, resendIncidentEmailToLastRecipients } from '../actions'
+import { createFakeSupabase } from './fake-supabase'
 import { CI_REVIEW_EMAIL_IN_FLIGHT, CI_STATUS_CONFLICT } from '@/lib/critical-incidents/status-transition'
 
 function fd(e: Record<string, string>) { const f = new FormData(); for (const [k, v] of Object.entries(e)) f.set(k, v); return f }
@@ -68,6 +73,8 @@ beforeEach(() => {
   h.claim = { outcome: 'won', token: 'tok' }
   h.rpcCalls = []
   h.snapshotFilters = null
+  h.admin = null
+  h.incidentError = null
 })
 
 describe('resendIncidentEmail: which returned errors follow a write', () => {
@@ -219,5 +226,28 @@ describe('resendIncidentEmailToLastRecipients: refuses a review email still in f
   it('the review send finished (or the claim is old): the replay goes out', async () => {
     h.incident = { id: 'i1', submitted_by: 'u2', detachments: null, status: 'email_sent', reviewed_at: '2026-01-01T00:00:00Z', last_emailed_at: '2026-01-01T00:00:05Z', last_email_recipients: snap }
     expect(await resendIncidentEmailToLastRecipients('i1')).toMatchObject({ success: true, to: ['a@x.com'] })
+  })
+})
+
+// Failure caught: a recipients read that failed is answered "Incident not found.", so the admin stops looking instead of
+// trying again.
+describe('resends: a failed read is not a missing incident', () => {
+  const run = [
+    ['resendIncidentEmail', () => resendIncidentEmail('i1', {}, fd({}))],
+    ['resendIncidentEmailToLastRecipients', () => resendIncidentEmailToLastRecipients('i1')],
+  ] as const
+
+  it.each(run)('%s: failed contact read → retry text, nothing written', async (_name, send) => {
+    const failed = createFakeSupabase(() => ({ error: { message: 'timeout' } }))
+    h.admin = failed.client
+    h.incident = { id: 'i1', status: 'email_sent', detachments: { id: 'd1', name: 'S' } }
+    expect(await send()).toEqual({ error: 'Could not read the recipients. Nothing was sent. Try again.' })
+    expect(h.upsert).not.toHaveBeenCalled()
+    expect(h.rpcCalls).toEqual([])
+  })
+
+  it.each(run)('%s: no such incident still says so', async (_name, send) => {
+    h.incidentError = { code: 'PGRST116', message: 'no rows' }
+    expect(await send()).toEqual({ error: 'Incident not found.' })
   })
 })

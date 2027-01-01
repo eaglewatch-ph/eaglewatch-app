@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createFakeSupabase, hasFilter, type FakeOp, type FakeResult } from './fake-supabase'
 
-const h = vi.hoisted(() => ({ client: null as unknown, send: vi.fn() }))
+const h = vi.hoisted(() => ({ client: null as unknown, admin: null as unknown, send: vi.fn() }))
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('next/navigation', () => ({ redirect: vi.fn() }))
 vi.mock('@/lib/admin-rbac/require', () => ({
@@ -13,7 +13,7 @@ vi.mock('@/lib/audit-log', async (orig) => ({ ...(await orig<object>()), logAudi
 vi.mock('@/lib/notifications/email', () => ({ emailDeliveryAvailable: vi.fn(async () => true) }))
 vi.mock('@/lib/email', () => ({ sendIncidentEmail: h.send }))
 vi.mock('@/lib/critical-incidents/incident-share-link', async (orig) => ({ ...(await orig<object>()), resolveIncidentShareLink: vi.fn(async () => null) }))
-vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn(), hasAdminClient: () => false }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => h.admin, hasAdminClient: () => false }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => h.client }))
 
 import { bulkUpdateIncidentStatus, bulkReopenIncidents, bulkResendIncidentEmail } from '../actions'
@@ -463,5 +463,43 @@ describe('bulk: review-round fixes', () => {
     use()
     await bulkReopenIncidents(['r'], 'unresolved')
     expect(updates()[0].filters.some((f) => f[0] === 'or')).toBe(false)
+  })
+})
+
+// Failure caught: a bulk send reads its incidents on the caller's own login, which cannot read a site's or a client's
+// addresses, and so leaves the client out of To, cc and bcc without a word.
+describe('bulk sends take the client recipients from the server read', () => {
+  const CONTACT_COLUMN = /client_email_|\bemail\b/
+  const SITE = {
+    id: 'd1', email: null, client_id: 'c1', client_email_recipients: [],
+    clients: { client_email_recipients: ['to@client.ph'], client_email_cc: ['cc@client.ph'], client_email_bcc: ['bcc@client.ph'] },
+  }
+  function useTwoClients(status: string, contacts: FakeResult) {
+    use((op) => {
+      if (op.table !== 'sa_critical_incidents' || op.kind !== 'select') return undefined
+      if (CONTACT_COLUMN.test(op.columns ?? '')) return { error: { message: 'permission denied' } }
+      return { data: [{ ...mk('a', status), detachments: { id: 'd1', name: 'S', client_id: 'c1' } }] }
+    })
+    const admin = createFakeSupabase((op) => (op.table === 'detachments' ? contacts : { data: null }))
+    h.admin = admin.client
+  }
+  const sends = [
+    ['review & email', 'resolved', () => bulkUpdateIncidentStatus(['a'], 'email_sent', '')],
+    ['resend', 'email_sent', () => bulkResendIncidentEmail(['a'], '')],
+  ] as const
+
+  it.each(sends)('%s mails the client To, cc and bcc', async (_name, status, run) => {
+    useTwoClients(status, { data: [SITE] })
+    expect(await run()).toMatchObject({ ok: true, processed: 1, skippedNoRecipients: 0 })
+    expect(h.send).toHaveBeenCalledWith(expect.objectContaining({
+      recipientEmails: ['to@client.ph'], ccEmails: ['cc@client.ph'], bccEmails: ['bcc@client.ph'],
+    }))
+  })
+
+  it.each(sends)('%s: a failed contact read sends and writes nothing', async (_name, status, run) => {
+    useTwoClients(status, { error: { message: 'timeout' } })
+    expect(await run()).toEqual({ error: CI_BULK_READ_FAILED })
+    expect(h.send).not.toHaveBeenCalled()
+    expect(fake.ops.filter((o) => o.kind !== 'select')).toEqual([])
   })
 })

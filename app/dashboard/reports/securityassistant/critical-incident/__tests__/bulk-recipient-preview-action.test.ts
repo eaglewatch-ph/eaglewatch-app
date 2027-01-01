@@ -20,10 +20,16 @@ vi.mock('@/lib/notifications/delivery-status', () => ({
 
 import { getBulkCiRecipientPreview } from '../actions'
 
+// What the login's own read returns: no contact columns.
 const incident = (id: string) => ({
   id, submitted_by: `sa-${id}`, detachment_id: 'd1',
-  detachments: { name: 'Store', email: null, client_email_recipients: [], client_id: 'c1', clients: { client_email_recipients: [], client_email_cc: [], client_email_bcc: [] } },
+  detachments: { id: 'd1', name: 'Store', client_id: 'c1' },
 })
+// What only the service-role read returns.
+const SITE = {
+  id: 'd1', email: null, client_id: 'c1', client_email_recipients: [],
+  clients: { client_email_recipients: ['to@client.ph'], client_email_cc: ['cc@client.ph'], client_email_bcc: ['bcc@client.ph'] },
+}
 let ids: string[] = []
 let fake: ReturnType<typeof createFakeSupabase>
 let adminFake: ReturnType<typeof createFakeSupabase>
@@ -33,6 +39,7 @@ function use(adminRespond: (op: FakeOp) => FakeResult | undefined = () => undefi
     if (op.table === 'app_settings') return { data: { value: '' } }
     if (op.table === 'notification_settings') return { data: null }
     if (op.table === 'sa_critical_incidents') {
+      if (/client_email_|\bemail\b/.test(op.columns ?? '')) return { error: { message: 'permission denied' } }
       const inF = op.filters.find((f) => f[0] === 'in')
       const want = (inF?.[2] as string[]) ?? []
       return { data: ids.filter((i) => want.includes(i)).map(incident) }
@@ -41,6 +48,7 @@ function use(adminRespond: (op: FakeOp) => FakeResult | undefined = () => undefi
   })
   adminFake = createFakeSupabase((op) => {
     const o = adminRespond(op); if (o) return o
+    if (op.table === 'detachments') return { data: [SITE] }
     const inF = op.filters.find((f) => f[0] === 'in')
     return { data: ((inF?.[2] as string[]) ?? []).map((id) => ({ id, email: `${id}@eaglewatch.ph` })) }
   })
@@ -90,6 +98,15 @@ describe('getBulkCiRecipientPreview', () => {
     const r = await getBulkCiRecipientPreview(['a'])
     expect(r).toMatchObject({ ok: true, data: { bounceCheckFailed: true, bounced: w } })
     expect(h.lookup).toHaveBeenCalledWith(expect.arrayContaining(['sa-a@eaglewatch.ph']))
+  })
+
+  // Failure caught: the dialog shows no client recipients (or nothing at all) because the contacts are not merged into the read.
+  it('lists the client To, cc and bcc from the server read', async () => {
+    ids = ['a']
+    const r = await getBulkCiRecipientPreview(['a'])
+    expect(r.data?.variants[0].groups).toMatchObject({
+      client_recipients: ['to@client.ph'], client_cc: ['cc@client.ph'], client_bcc: ['bcc@client.ph'],
+    })
   })
 
   it('C15: a successful lookup carries no flag', async () => {

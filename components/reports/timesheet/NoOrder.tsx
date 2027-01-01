@@ -17,7 +17,9 @@ export default function NoOrder({ view, onStore }: { view: FullView; onStore: Pa
   const [reason, setReason] = useState('')
   const asked = (['DS', 'NS'] as const).filter((k) => view.shifts.some((s) => s.shift === k && s.orderedPosts > 0 && s.orderedHours === null))
   if (!view.canWrite || view.period?.status === 'checked' || !asked.length) return null
-  const length = (k: 'DS' | 'NS') => (asked.includes(k) ? Number(hours[k]) : null)
+  // A shift it does not ask about keeps what was saved: a null would clear it.
+  const saved = { DS: view.noOrder.ds, NS: view.noOrder.ns }
+  const length = (k: 'DS' | 'NS') => (asked.includes(k) ? Number(hours[k]) : saved[k])
   const ready = asked.every((k) => {
     const n = Number(hours[k])
     return n >= MIN_HOURS && n <= MAX_HOURS && Number.isInteger(n / HOUR_STEP)

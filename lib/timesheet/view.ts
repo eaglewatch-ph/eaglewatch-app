@@ -10,7 +10,7 @@ import { changedSinceCopy } from './copy'
 import { clockHours, recordHours, setByHand, shownValue, type DayState, type DayValue } from './day-state'
 import { printOf, type Line, type OpenItem, type ShiftState, type StoreCounts, type StoreState, type StoreStatus } from './store-state'
 import type {
-  DayKind, HistoryRow, How, KnownBy, OffKind, OpenRequest, ReasonCode, RequestKind, Shift, StoreLevel, StoreRead,
+  DayKind, HistoryRow, How, KnownBy, Numeric, OffKind, OpenRequest, ReasonCode, RequestKind, Shift, StoreLevel, StoreRead,
 } from './types'
 
 /** A day as the browser gets it. A waiting day also carries the hours that wait: saved, or on record at this store. */
@@ -79,6 +79,8 @@ export type FullView = Shared & {
   canWrite: boolean
   /** The store's client: the guard picker offers that client's guards. */
   clientId: string
+  /** The shift lengths saved for a store with no order on file, this half month. */
+  noOrder: { ds: number | null; ns: number | null }
   print: string
   status: StoreStatus
   shifts: ShiftState[]
@@ -101,6 +103,8 @@ export type FullView = Shared & {
 export type StoreView = CoveredView | FullView
 
 export type ByHandDay = { guardId: string; date: string; kind: DayKind; hours: number | null; how: How; knownBy: KnownBy | null }
+
+const numberOf = (n: Numeric | null | undefined): number | null => (n == null ? null : Number(n))
 
 const lineOf = (line: ViewLine, keep: number[]): ViewLine => ({
   guardId: line.guardId,
@@ -240,6 +244,7 @@ export function toView(read: StoreRead, state: StoreState, names: ViewNames = {}
     level,
     canWrite: read.can_write,
     clientId: facts.store.client_id,
+    noOrder: { ds: numberOf(facts.period?.no_order?.ds), ns: numberOf(facts.period?.no_order?.ns) },
     print: printOf(state),
     status: state.status,
     dates: [...state.dates],

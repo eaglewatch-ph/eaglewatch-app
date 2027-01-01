@@ -6,11 +6,12 @@ import { storeState } from '@/lib/timesheet/store-state'
 import type { DutyIdof, Rec, StoreRead } from '@/lib/timesheet/types'
 import { toView, type FullView } from '@/lib/timesheet/view'
 import FillBox from '../FillBox'
+import NoOrder from '../NoOrder'
 import RoundedList from '../RoundedList'
 
-const actions = vi.hoisted(() => ({ saveDays: vi.fn(), undoBatch: vi.fn() }))
+const actions = vi.hoisted(() => ({ saveDays: vi.fn(), undoBatch: vi.fn(), setNoOrder: vi.fn() }))
 vi.mock('@/app/dashboard/reports/securityassistant/mcdonalds/daily-time-record/write-actions', () => ({
-  saveDays: actions.saveDays, undoBatch: actions.undoBatch,
+  saveDays: actions.saveDays, undoBatch: actions.undoBatch, setNoOrder: actions.setNoOrder,
 }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }))
 
@@ -25,7 +26,7 @@ const record = (date: string, hours: number): Rec => ({
   time_in: `${date}T07:00:00+08:00`, time_out: `${date}T19:30:00+08:00`, source: 'soundoff', edited: false,
 })
 
-function view(facts: Partial<StoreRead['facts']> = {}): FullView {
+function view(facts: Partial<StoreRead['facts']> = {}, store: Partial<StoreRead['facts']['store']> = {}): FullView {
   const read: StoreRead = {
     detachment_id: 's1', level: 'sa', can_write: true, stamp: 'stamp-0001', names: { g1: 'Alpha Guard' }, own_guard_ids: [],
     usual_shift: { g1: 'DS' }, offers: [], answers: {},
@@ -33,7 +34,7 @@ function view(facts: Partial<StoreRead['facts']> = {}): FullView {
       detachment_id: 's1', half_start: D, half_end: '2026-12-15',
       store: {
         id: 's1', status: 'operational', start_date: null, ds_count: null, ns_count: null, duty_ds_start: null, duty_ds_end: null,
-        duty_ns_start: null, duty_ns_end: null, shift_cutoff_time: '07:00', client_id: 'c1', dar_owns_hours_from: null,
+        duty_ns_start: null, duty_ns_end: null, shift_cutoff_time: '07:00', client_id: 'c1', dar_owns_hours_from: null, ...store,
       },
       idofs: [ORDER], served: [D, '2026-12-02'], roster: [{ guard_id: 'g1', from_date: D, to_date: '2026-12-02', via: 'assigned' }],
       records: [], elsewhere: [], relief: [], days: [], empty_posts: [], requests: [], period: null, silent: [], ...facts,
@@ -100,5 +101,18 @@ describe('filling a short shift', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Undo' }))
     await screen.findByText('Undone.')
     expect(actions.undoBatch).toHaveBeenCalledWith('s1', D, actions.saveDays.mock.calls[0][2])
+  })
+})
+
+describe('a store with no order', () => {
+  // Catches: saving the night length wipes the day length the store was already given this half month.
+  it('sends the saved length of the shift it does not ask about', () => {
+    actions.setNoOrder.mockResolvedValue({ ok: true, data: { store: null } })
+    const period = { status: 'open' as const, checked_by: null, checked_at: null, no_order: { ds: '12.00', ns: null } }
+    render(<NoOrder view={view({ idofs: [], period }, { ds_count: 1, ns_count: 1 })} onStore={vi.fn()} />)
+    expect(screen.queryByRole('spinbutton', { name: 'Day shift: hours per guard' })).not.toBeInTheDocument()
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Night shift: hours per guard' }), { target: { value: '10' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save the shift lengths' }))
+    expect(actions.setNoOrder).toHaveBeenCalledWith('s1', D, expect.objectContaining({ ds: 12, ns: 10 }))
   })
 })

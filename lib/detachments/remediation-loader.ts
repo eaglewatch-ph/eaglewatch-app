@@ -49,19 +49,25 @@ export type DetachmentRemediationData = {
 
 export async function loadDetachmentRemediation(
   supabase: SupabaseClient,
-  opts: { includeTerminated?: boolean } = {},
+  // `contactsDb` reads the site and company contact fields, which only the server reads: a screen passes the service-role
+  // client after its own gate. The cron's `supabase` is already that client.
+  opts: { includeTerminated?: boolean; contactsDb?: SupabaseClient } = {},
 ): Promise<DetachmentRemediationData> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const sb = supabase as any
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const contacts = (opts.contactsDb ?? supabase) as any
   const [active, terminated, clients, idof, incidents] = await Promise.all([
-    fetchAllRows<any>(() => sb.from('detachments').select(REMEDIATION_ACTIVE_COLS)
+    // pii-read: service-role — requireAdmin() (page), requireAdminExportAccess (CSV) or the cron's own client
+    fetchAllRows<any>(() => contacts.from('detachments').select(REMEDIATION_ACTIVE_COLS)
       .in('status', ['operational', 'single_post']).order('name')),
     opts.includeTerminated
       ? fetchAllRows<any>(() => sb.from('detachments').select(TERMINATED_COLS)
         .eq('status', 'terminated').order('name'))
       : Promise.resolve([]),
     fetchAllRows<{ id: string; name: string; client_email_recipients: string[] | null }>(
-      () => sb.from('clients').select('id, name, client_email_recipients'),
+      // pii-read: service-role — requireAdmin() (page), requireAdminExportAccess (CSV) or the cron's own client
+      () => contacts.from('clients').select('id, name, client_email_recipients'),
     ),
     fetchAllRows<{ detachment_id: string | null }>(() => sb.from('idof_entries').select('detachment_id')),
     fetchAllRows<any>(() => sb.from('sa_critical_incidents')

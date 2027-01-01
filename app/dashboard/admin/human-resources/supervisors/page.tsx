@@ -6,6 +6,7 @@ import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { PageHeading } from '@/components/ui/page-heading'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 import { loadClientRequirements } from '@/lib/client-requirements/load'
 import { effectiveUniform } from '@/lib/client-requirements/resolve'
@@ -90,7 +91,8 @@ async function loadRoster(supabase: Awaited<ReturnType<typeof createClient>>, pa
   // Paged + error-checked (fetchAllRows throws): the pool and the cluster grouping below must never be built from a short read (E-R2).
   const [detOptionsTyped, clientReqs] = await Promise.all([
     fetchAllRows<DetInfo>(() =>
-      (supabase as any)
+      // The site phone is read by the server, behind requireAdmin() and the section gate of this page.
+      (createAdminClient() as any)
         .from('detachments')
         .select('id, name, client_id, city, area, contact_number, address_1, address_2, uniform_type, duty_ds_start, parent_detachment_id, status, end_date, reliever_ratio')
         .neq('status', 'terminated')

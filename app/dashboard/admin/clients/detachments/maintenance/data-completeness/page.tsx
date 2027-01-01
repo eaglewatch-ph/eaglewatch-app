@@ -1,6 +1,7 @@
 import { cn } from '@/lib/utils'
 import { WIDE_PAGE } from '@/lib/ui/page-width'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { requireAdmin } from '@/lib/auth'
 import { REMEDIATION_FIELDS, type RemediationFieldKey } from '@/lib/detachments/remediation'
 import { loadDetachmentRemediation } from '@/lib/detachments/remediation-loader'
@@ -33,7 +34,7 @@ export default async function Page({
   // use (lib/detachments/remediation-loader.ts), so the three cannot disagree
   // about which site is missing what. Every read is paged.
   const [{ activeRows, terminatedRows, clientNames }, stores] = await Promise.all([
-    loadDetachmentRemediation(supabase as any, { includeTerminated: true }),
+    loadDetachmentRemediation(supabase as any, { includeTerminated: true, contactsDb: createAdminClient() }),
     fetchAllRows<any>(() => (supabase as any).from('stores').select(STORE_COLS)),
   ])
 

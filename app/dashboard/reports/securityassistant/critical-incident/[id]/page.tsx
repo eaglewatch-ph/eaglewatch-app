@@ -1,6 +1,7 @@
 import { photoHref } from '@/lib/storage/media-href'
 import { notFound, redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
+import { withSiteContacts } from '@/lib/critical-incidents/site-contacts'
 import { getAuthUser } from '@/lib/auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { hasSuperAdminRole, isAdminRole, activeRolesOf } from '@/lib/roles'
@@ -51,12 +52,19 @@ export default async function SACriticalIncidentDetailPage({
 
   const adminSb = createAdminClient()
   const [{ data }, { data: notifData }, { data: liveTok }, assignableUsers, uirsBefore, showSaCoaching, nudgeStatus] = await Promise.all([
+    // The recipient lists of the site and its company are added by the server, behind the role check above.
     supabase
       .from('sa_critical_incidents')
-      .select('*, detachments(name, client_id, client_email_recipients, clients(client_email_recipients)), security_assistants:employees(full_name), owner:profiles!assigned_to(full_name)')
+      .select('*, detachments(id, name, client_id), security_assistants:employees(full_name), owner:profiles!assigned_to(full_name)')
       .eq('id', id)
       .is('deleted_at', null)
-      .single(),
+      .single()
+      .then(async (res) => {
+        const merged = await withSiteContacts(res)
+        // A failed contact read is an error of the page, never a report without recipients.
+        if (!res.error && merged.error) throw new Error('Could not load the report. Try again.')
+        return merged
+      }),
     // Saved recipient defaults. `notification_settings` is admin-only at the RLS
     // layer (its one policy is the `'admin' = any(profiles.roles)` check), and
     // this route also admits supervisors and SAs — so ask only when the answer

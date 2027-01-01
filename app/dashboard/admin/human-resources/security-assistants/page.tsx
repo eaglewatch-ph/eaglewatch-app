@@ -5,6 +5,7 @@ import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { PageHeading } from '@/components/ui/page-heading'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 import { loadClientRequirements } from '@/lib/client-requirements/load'
 import { effectiveUniform } from '@/lib/client-requirements/resolve'
@@ -59,7 +60,8 @@ async function loadSaRoster(supabase: Awaited<ReturnType<typeof createClient>>, 
   // Every read is paged (PostgREST's 1,000-row cap, h18; fetchAllRows adds the unique id / PK tiebreak, h17) and a failed page THROWS:
   // a failed read shows the load-failed panel, never a roster built from a short pool (#3185).
   const [detOptions, profileRows, trainingRows, allowanceRows, clientReqs] = await Promise.all([
-    fetchAllRows<DetInfo>(() => supabase
+    // The site phone is read by the server, behind requireAdmin() and the section gate of this page.
+    fetchAllRows<DetInfo>(() => createAdminClient()
       .from('detachments')
       .select('id, name, client_id, city, area, contact_number, address_1, address_2, uniform_type, duty_ds_start')
       .neq('status', 'terminated')

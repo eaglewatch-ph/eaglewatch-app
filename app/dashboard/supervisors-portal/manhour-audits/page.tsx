@@ -212,6 +212,7 @@ export default async function ManhourAuditsPage({
     batch_id: string | null
   }
   const detBatchRows: DetachmentPayrollBatch[] = affectedDetIds.length
+    // pii-read: open-columns — reads id and batch_id, filtered by id
     ? await fetchInChunks<DetachmentPayrollBatch>(
         supabase,
         'detachments',

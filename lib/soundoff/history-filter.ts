@@ -96,6 +96,7 @@ export async function loadClientHistoryDetachments(
   const to = isDay(win.to) ? win.to : null
   const rows = await fetchAllRows<{ id: string; client_id: string | null; status: string; end_date: string | null }>(() =>
     supabase
+      // pii-read: open-columns — the filter is built from status, end date and other open columns
       .from('detachments')
       .select('id, client_id, status, end_date')
       .eq('client_id', clientId)

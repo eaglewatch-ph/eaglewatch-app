@@ -7,6 +7,7 @@
 
 import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { sendEmail } from '@/lib/notifications/email'
 import { logAuditEvent, AUDIT_ACTIONS } from '@/lib/audit-log'
 import { selectInChunks } from '@/lib/supabase/chunked-in'
@@ -84,7 +85,8 @@ export async function loadDdosToEmail(supabase: SupabaseClient, scope: EmailScop
 
   // detachment_ddos has a single FK to detachments → bare embed is safe.
   const recs = await selectInChunks<DdoEmailRec>(ddoIds, (chunk) =>
-    (supabase as any)
+    // The site address is read by the server; every caller is a gated Materials action or the cron.
+    (createAdminClient() as any)
       .from('detachment_ddos')
       .select('id, detachment_id, ddo_no, period_label, voided_at, detachments(name, email, ddo_email_paused, clients(ddo_email_paused))')
       .in('id', chunk),

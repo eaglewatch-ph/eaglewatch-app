@@ -1,5 +1,6 @@
 import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { DETACHMENT_ACTIVE_STATUSES } from '@/lib/detachment-statuses'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { getDdoDueDay } from '@/lib/ddo/settings'
@@ -47,7 +48,8 @@ export async function loadDdoDashboard(supabase: SupabaseClient): Promise<DdoDas
 
   const [detRows, recRows, regenRows] = await Promise.all([
     fetchAllRows<DetQueryRow>(() =>
-      (supabase as any)
+      // The site address is read by the server; every caller is a gated Materials screen or the cron.
+      (createAdminClient() as any)
         .from('detachments')
         .select('id, name, area, email, client_id, ddo_email_paused, ddo_auto_email_enabled, ddo_email_day, clients(name, ddo_email_paused, ddo_auto_email_enabled, ddo_email_day)')
         .in('status', [...DETACHMENT_ACTIVE_STATUSES])

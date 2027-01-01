@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { Fragment } from 'react'
 import { createClient } from '@/lib/supabase/server'
+import { DETACHMENT_OPEN_COLUMNS } from '@/lib/detachments/open-columns'
 import { requireSaOrAdminPage } from '@/lib/auth'
 import GuardSlotCell from '@/app/dashboard/admin/master-lists/_shared/GuardSlotCell'
 import { relieverPlace } from '@/app/dashboard/admin/master-lists/_shared/reliever-place'
@@ -86,7 +87,7 @@ export default async function PlanetSportsManpowerPage() {
     { data: saAssignmentsData },
     phoneLoad,
   ] = await Promise.all([
-    supaAny.from('detachments').select('*, clients!inner(name)').eq('clients.name', 'Planet Sports')
+    supaAny.from('detachments').select(`${DETACHMENT_OPEN_COLUMNS}, clients!inner(name)`).eq('clients.name', 'Planet Sports')
       .order('store_group', { ascending: true, nullsFirst: false }).order('name', { ascending: true }),
     // Phone columns are closed to the session client: names here, phones merged from the gated RPCs.
     supaAny.from('branch_guard_slots').select('detachment_id, slot_number, guard_name, employee_id'),

@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { requireAdminExportAccess } from '@/lib/export-auth'
 import { toCsv, csvResponse, type CsvColumn } from '@/lib/csv'
 import { todayPHT } from '@/lib/datetime/pht'
@@ -14,7 +15,7 @@ export async function GET() {
 
   const supabase = await createClient()
   const { activeRows, terminatedRows, clientNames } =
-    await loadDetachmentRemediation(supabase as any, { includeTerminated: true })
+    await loadDetachmentRemediation(supabase as any, { includeTerminated: true, contactsDb: createAdminClient() })
 
   const rows = [...activeRows, ...terminatedRows]
     .map((r) => ({

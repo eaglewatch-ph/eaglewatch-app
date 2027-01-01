@@ -15,6 +15,7 @@
 // • clients — distinct client_id across those active detachments.
 
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { EMPLOYEE_ON_DUTY_COUNTED_STATUSES } from '@/lib/employee-statuses'
 import { getDetachmentMapPins } from '@/app/dashboard/admin/clients/detachments/map/map-actions'
@@ -100,7 +101,8 @@ export async function loadShowcaseData(): Promise<ShowcaseData> {
     // Terminated toggle. No coverage-health/commander embeds (terminated sites
     // have none → health defaults to grey); .not(...is null) keeps unmapped
     // terminated rows out (they can't plot anyway).
-    (supabase as any)
+    // The site phone is read by the server; this loader has already returned unless the viewer may see the Clients section.
+    (createAdminClient() as any)
       .from('detachments')
       .select(
         'id, name, status, detachment_id, client_id, clients(name), city, area, contact_number, latitude, longitude, geocode_precision, geocode_source',

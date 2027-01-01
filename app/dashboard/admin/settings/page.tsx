@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { requireAdmin, getAuthUser } from '@/lib/auth'
 import SettingsForm from './SettingsForm'
 import SettingsSectionTabs from './SettingsSectionTabs'
@@ -65,7 +66,8 @@ export default async function SettingsPage({
   ] = await Promise.all([
     supabase.from('app_settings').select('*'),
     isSuperAdmin ? loadImpersonatableUsers() : Promise.resolve([]),
-    (supabase as any)
+    // The count filters on a contact column, read by the server after requireAdmin() above.
+    (createAdminClient() as any)
       .from('detachments')
       .select('id', { count: 'exact', head: true })
       .in('status', ['operational', 'single_post'])

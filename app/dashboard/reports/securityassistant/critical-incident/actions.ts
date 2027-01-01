@@ -7,6 +7,7 @@ import { safeExtension } from '@/lib/storage/safe-extension'
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
+import { withSiteContacts } from '@/lib/critical-incidents/site-contacts'
 import { isDuplicateClientSubmission } from '@/lib/supabase/idempotency'
 import { createAdminClient, hasAdminClient } from '@/lib/supabase/admin'
 import { requireSaOrAdmin, requireUser, getAdminContext } from '@/lib/auth'
@@ -115,12 +116,12 @@ function normalizeClientList(list: string[] | null | undefined): string[] {
 
 /** The field set IncidentEmailFields renders from (+ id, submitted_by) — one
  *  string so the settings-test / bulk-email / bulk-resend selects can't drift. */
-const CI_EMAIL_SELECT_FIELDS = 'id, submitted_by, risk_category, incident_type, incident_date, created_at, resolved_at, criticality_rating, agency_rating, guard_rating, photo_urls, video_urls, cctv_form_url, cctv_requested, cctv_given_to_police, who_text, what_text, when_text, where_text, why_text, how_text, investigation_result, actions_taken, recommendation, resolution_notes, incident_ref, time_spent_mins, latitude, longitude, detachments(name, email, client_email_recipients, client_id, clients(client_email_recipients, client_email_cc, client_email_bcc)), security_assistants:employees(full_name)'
+const CI_EMAIL_SELECT_FIELDS = 'id, submitted_by, risk_category, incident_type, incident_date, created_at, resolved_at, criticality_rating, agency_rating, guard_rating, photo_urls, video_urls, cctv_form_url, cctv_requested, cctv_given_to_police, who_text, what_text, when_text, where_text, why_text, how_text, investigation_result, actions_taken, recommendation, resolution_notes, incident_ref, time_spent_mins, latitude, longitude, detachments(id, name, client_id), security_assistants:employees(full_name)'
 
 /** Deliberately minimal — the bulk preview resolves *recipients*, not a send,
  *  so it does NOT reuse CI_EMAIL_SELECT_FIELDS (photos/videos/narrative text).
  *  Do not "helpfully" consolidate this back into the big one. */
-const CI_RECIPIENT_PREVIEW_SELECT_FIELDS = 'id, submitted_by, detachment_id, detachments(name, email, client_email_recipients, client_id, clients(client_email_recipients, client_email_cc, client_email_bcc))'
+const CI_RECIPIENT_PREVIEW_SELECT_FIELDS = 'id, submitted_by, detachment_id, detachments(id, name, client_id)'
 
 /** Display + body fields needed to render an incident email. */
 type IncidentEmailFields = {
@@ -400,12 +401,13 @@ export async function getIncidentAutoRecipients(incidentId: string): Promise<{
   const view = await requireSectionView('reports-sa')
   if (!view.ok) return empty
 
-  const { data: incident } = await supabase
+  const { data: incident, error: incidentError } = await withSiteContacts(await supabase
     .from('sa_critical_incidents')
-    .select('submitted_by, detachments(email, client_email_recipients, client_id, clients(client_email_recipients, client_email_cc, client_email_bcc))')
+    .select('submitted_by, detachments(id, client_id)')
     .eq('id', incidentId)
     .is('deleted_at', null)
-    .maybeSingle()
+    .maybeSingle())
+  if (incidentError) throw new Error('Could not read the recipients. Try again.')
   if (!incident) return empty
 
   const inc = incident as unknown as {
@@ -529,12 +531,12 @@ export async function getIncidentEmailPreview(
   const view = await requireSectionView('reports-sa')
   if (!view.ok) return { error: view.error }
 
-  const { data: incRow } = await supabase
+  const { data: incRow } = await withSiteContacts(await supabase
     .from('sa_critical_incidents')
     .select(CI_EMAIL_SELECT_FIELDS)
     .eq('id', incidentId)
     .is('deleted_at', null)
-    .maybeSingle()
+    .maybeSingle())
   if (!incRow) return { error: 'Incident not found.' }
   const inc = incRow as unknown as IncidentEmailFields & { id: string; submitted_by: string | null }
 
@@ -753,11 +755,11 @@ export async function getBulkCiRecipientPreview(ids: string[]): Promise<{
       } | null
     }>(
       uniqueIds,
-      (chunk) => supabase
+      async (chunk) => withSiteContacts(await supabase
         .from('sa_critical_incidents')
         .select(CI_RECIPIENT_PREVIEW_SELECT_FIELDS)
         .in('id', chunk)
-        .is('deleted_at', null),
+        .is('deleted_at', null)),
     )
 
     const [emailMap, alwaysToEmails, { data: notifSettings }] = await Promise.all([
@@ -921,13 +923,13 @@ export async function sendCiSettingsTestEmail(): Promise<{
     const supabase = await createClient()
     // Same field set dispatchIncidentEmail renders from (IncidentEmailFields + id + submitted_by).
     // security_assistants embed matches the resend/bulk paths (FK-hinted alias over `employees`).
-    const { data: incRow } = await supabase
+    const { data: incRow } = await withSiteContacts(await supabase
       .from('sa_critical_incidents')
       .select(CI_EMAIL_SELECT_FIELDS)
       .is('deleted_at', null)
       .order('created_at', { ascending: false })
       .limit(1)
-      .maybeSingle()
+      .maybeSingle())
     if (!incRow) {
       return { error: 'No critical incidents on file to base the test on. File one first, or use the per-site deliverability test in Detachment Data Completeness.' }
     }
@@ -1534,12 +1536,12 @@ export async function updateIncidentStatus(
   const ccEmailsRaw = (formData.get('cc_emails') as string)?.trim() ?? null
   const bccEmailsRaw = (formData.get('bcc_emails') as string)?.trim() ?? null
 
-  const { data: incident } = await supabase
+  const { data: incident } = await withSiteContacts(await supabase
     .from('sa_critical_incidents')
-    .select('*, detachments(name, email, client_email_recipients, client_id, clients(client_email_recipients, client_email_cc, client_email_bcc)), security_assistants:employees(full_name)')
+    .select('*, detachments(id, name, client_id), security_assistants:employees(full_name)')
     .eq('id', id)
     .is('deleted_at', null)
-    .maybeSingle()
+    .maybeSingle())
   if (!incident) return { error: 'Incident not found.' }
   const inc = incident as unknown as IncidentEmailFields & { submitted_by: string }
   const [emailMap, alwaysToEmails] = await Promise.all([
@@ -1645,12 +1647,12 @@ export async function resendIncidentEmail(
   const prefs = readGroupPrefsFromForm(formData)
   const now = new Date().toISOString()
 
-  const { data: incident } = await supabase
+  const { data: incident } = await withSiteContacts(await supabase
     .from('sa_critical_incidents')
-    .select('*, detachments(name, email, client_email_recipients, client_id, clients(client_email_recipients, client_email_cc, client_email_bcc)), security_assistants:employees(full_name)')
+    .select('*, detachments(id, name, client_id), security_assistants:employees(full_name)')
     .eq('id', id)
     .is('deleted_at', null)
-    .single()
+    .single())
   if (!incident) return { error: 'Incident not found.' }
 
   const inc = incident as unknown as IncidentEmailFields & {
@@ -1726,12 +1728,12 @@ export async function resendIncidentEmailToLastRecipients(
   const gate = await requireSectionEdit('reports-sa')
   if (!gate.ok) return { error: gate.error }
 
-  const { data: incident } = await supabase
+  const { data: incident } = await withSiteContacts(await supabase
     .from('sa_critical_incidents')
-    .select('*, detachments(name, email, client_email_recipients, client_id, clients(client_email_recipients, client_email_cc, client_email_bcc)), security_assistants:employees(full_name)')
+    .select('*, detachments(id, name, client_id), security_assistants:employees(full_name)')
     .eq('id', id)
     .is('deleted_at', null)
-    .single()
+    .single())
   if (!incident) return { error: 'Incident not found.' }
 
   const inc = incident as unknown as IncidentEmailFields & {

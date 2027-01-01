@@ -1,4 +1,5 @@
 import { ON_SITE_COMMAND_POSITIONS, positionRank } from '@/lib/allowance/types'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { loadEmployeePii } from '@/lib/employees/pii-lookup'
 import { isPermanentOutStatus } from '@/lib/employee-statuses'
 
@@ -43,12 +44,20 @@ export async function getGuardWhereToReport(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const sb = supabase as any
   const { data: emp, error: empError, status: empStatus } = await sb.from('employees')
-    .select('shift, detachment_id, detachments!detachment_id(id, name, address_1, address_2, city, latitude, longitude, contact_number)')
+    .select('shift, detachment_id, detachments!detachment_id(id, name, address_1, address_2, city, latitude, longitude)')
     .eq('id', employeeId).maybeSingle()
   if (opts.strict && (empError || empStatus === 0)) throw new Error('where-to-report read failed')
   if (!emp) return empty
   const det = emp.detachments
   if (!det) return { ...empty, shift: emp.shift ?? null }
+  // The site phone is read by the server, for the one site the read above returned.
+  const { data: site, error: siteError } = await createAdminClient().from('detachments')
+    .select('contact_number').eq('id', det.id).maybeSingle()
+  if (siteError) {
+    if (opts.strict) throw new Error('where-to-report read failed')
+    console.error('[where-to-report] site phone read failed', { error: siteError })
+    return empty
+  }
   // address_1 / address_2 / city frequently overlap or repeat whole segments in
   // the data (e.g. address_2 is a prefix of address_1, or the city already
   // appears in address_1). Dedupe at the comma-segment level — case/space-
@@ -108,6 +117,6 @@ export async function getGuardWhereToReport(
     supervisorEmployeeId: picked?.employees?.id ?? null,
     supervisorPhone,
     supervisorRole: picked?.position ?? null,
-    detachmentPhone: det.contact_number ?? null,
+    detachmentPhone: site?.contact_number ?? null,
   }
 }

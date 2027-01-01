@@ -81,6 +81,7 @@ export const clearDutyWindow = withRateLimit(
     const c = COLS[input.shift]
     const supabase = await createClient()
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    // pii-read: open-columns — the columns are the duty start and end pair of one shift
     const { data: row } = await (supabase as any).from('detachments')
       .select(`id, ${c.start}, ${c.end}`).eq('id', input.detId).maybeSingle()
     if (!row) return { ok: false, error: 'Store not found.' }
@@ -96,6 +97,7 @@ export const clearDutyWindow = withRateLimit(
     // makes a 0-row update (changed row, RLS, row vanished) visible instead of
     // reporting a success that changed nothing.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    // pii-read: open-columns — the columns are the duty start and end pair of one shift
     let upd = (supabase as any).from('detachments')
       .update({ [c.start]: null, [c.end]: null }).eq('id', input.detId)
     upd = start == null ? upd.is(c.start, null) : upd.eq(c.start, start)
@@ -139,6 +141,7 @@ export const undoClearDutyWindow = withRateLimit(
     const c = COLS[t.shift]
     const supabase = await createClient()
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    // pii-read: open-columns — the columns are the duty start and end pair of one shift
     const { data: row } = await (supabase as any).from('detachments')
       .select(`id, ${c.start}, ${c.end}`).eq('id', t.detId).maybeSingle()
     if (!row) return { ok: false, error: 'Store not found.' }
@@ -147,6 +150,7 @@ export const undoClearDutyWindow = withRateLimit(
     // re-set landing between the read above and this write cannot be clobbered
     // (0 rows hit → skipped, never a silent overwrite or a false success).
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    // pii-read: open-columns — the columns are the duty start and end pair of one shift
     const { data: hit, error } = await (supabase as any).from('detachments')
       .update({ [c.start]: t.start ?? null, [c.end]: t.end ?? null })
       .eq('id', t.detId).is(c.start, null).is(c.end, null).select('id')

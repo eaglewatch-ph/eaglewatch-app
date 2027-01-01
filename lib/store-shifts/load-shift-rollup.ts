@@ -1,4 +1,5 @@
 import { loadSlotPhones, withSlotPhones } from '@/lib/manpower/guard-phones'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 import { buildSaRefsMap } from '@/lib/mcdo-stores/sa-name'
 import { computeShiftCount, type ShiftCountInput, type ShiftSummary, type StoreShiftRow } from './shift-count'
@@ -77,7 +78,8 @@ export async function loadShiftRollup(
   let detData: DetRow[]
   try {
     detData = await fetchAllRows<DetRow>(
-      () => supabase
+      // The franchise owner is read by the server; every caller passes its own screen, route or cron gate first.
+      () => createAdminClient()
         .from('detachments')
         .select('id, name, city, area, status, ds_count, ns_count, start_date, end_date, franchise_owner, reliever_ratio, parent_detachment_id, parent:detachments!parent_detachment_id(reliever_ratio, status, end_date), sa_name_raw, shift_cutoff_time, ddo_shift_hours, duty_ds_start, duty_ds_end, duty_ns_start, duty_ns_end, clients!inner(name)')
         .eq('clients.name', config.clientName)

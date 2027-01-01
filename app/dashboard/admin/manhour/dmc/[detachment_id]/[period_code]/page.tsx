@@ -61,8 +61,8 @@ export default async function SingleDmcPage({
   const sb = supabase as any
   const admin = createAdminClient()
 
-  // Resolve detachment
-  const { data: det } = await sb
+  // Resolve detachment. The signatory and portal fields are read by the server, after the DMC section gate above.
+  const { data: det } = await (admin as any)
     .from('detachments')
     .select('id, name, client_id, batch_id, dmc_signatory_name, dmc_signatory_title')
     .eq('id', detachmentId)
@@ -77,7 +77,7 @@ export default async function SingleDmcPage({
   }
 
   // Resolve client
-  const { data: client } = await sb
+  const { data: client } = await (admin as any)
     .from('clients')
     .select('id, name, signature_mode, dmc_portal_email, dmc_portal_signatory_name, is_dmc_enabled')
     .eq('id', det.client_id)

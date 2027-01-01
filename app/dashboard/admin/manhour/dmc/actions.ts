@@ -564,7 +564,8 @@ export async function sendForDigitalSigning(input: {
   if (typeof input.periodCode !== 'string' || !PERIOD_CODE_RE.test(input.periodCode)) return { ok: false, error: PERIOD_CODE_REFUSED }
 
   const supabase = await createClient()
-  const sb = supabase as any
+  // The portal address is read by the server, after the DMC edit gate above.
+  const sb = createAdminClient() as any
 
   const { data: client } = await sb
     .from('clients')

@@ -123,7 +123,8 @@ export default function FillBox({ view, onStore, start }: {
               <ul>
                 {rows.map((s) => (
                   <li key={s.date}>
-                    <label className="flex min-h-[44px] items-center gap-2">
+                    <label className={`${TAP_ALWAYS} flex items-center gap-2`}>
+                      {/* tap-ok: the wrapping label is the 44px target */}
                       <Checkbox checked={ticked(s.date)} onCheckedChange={(v) => setTicks((was) => ({ ...was, [s.date]: v === true }))} />
                       {formatShortDatePHT(s.date)}
                     </label>

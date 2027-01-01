@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { formatShortDatePHT } from '@/lib/datetime/pht'
+import { HOUR_STEP } from '@/lib/timesheet/config'
 import type { FullView, RoundedDay } from '@/lib/timesheet/view'
 import { TAP_ALWAYS } from '@/lib/ui/tap-target'
 import { asReason, PressError, ReasonSelect, usePress, type Paint } from './press'
@@ -38,8 +39,9 @@ export default function RoundedList({ view, onStore }: { view: FullView; onStore
       <ul className="divide-y">
         {view.rounded.map((r) => (
           <li key={keyOf(r)} className="space-y-1 py-2">
-            <label className="flex min-h-[44px] items-start gap-2 break-words">
+            <label className={`${TAP_ALWAYS} flex items-start gap-2 break-words`}>
               {writes && (
+                // tap-ok: the wrapping label is the 44px target
                 <Checkbox
                   className="mt-1"
                   aria-label={`Accept ${name(r)}, ${formatShortDatePHT(r.date)}`}
@@ -53,7 +55,8 @@ export default function RoundedList({ view, onStore }: { view: FullView; onStore
                 {r.arrived === null ? '' : r.arrived ? ' The relief arrived.' : ' The relief has not arrived or not answered.'}
               </span>
             </label>
-            {writes && (keeping === keyOf(r) ? (
+            {/* The server takes half hours only. Any other figure is set by hand in the day's own "Other hours". */}
+            {writes && Number.isInteger(r.typed / HOUR_STEP) && (keeping === keyOf(r) ? (
               <div className="space-y-2">
                 <p>Keeping {r.typed} hours sends this day to head office.</p>
                 <ReasonSelect value={reason} onChange={setReason} />

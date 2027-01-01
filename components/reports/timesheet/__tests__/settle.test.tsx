@@ -56,6 +56,13 @@ describe('the rounded days', () => {
     expect(screen.getByRole('checkbox', { name: /Dec 2/ })).not.toBeChecked()
     expect(screen.getByRole('button', { name: 'Accept the ordered hours for 1 day' })).toBeEnabled()
   })
+
+  // Catches: a Keep button the server always refuses, because the typed hours are not a half-hour step.
+  it('offers Keep only for hours the server can take', () => {
+    render(<RoundedList view={view({ records: [record(D, 12.4), record('2026-12-02', 12.5)] })} onStore={vi.fn()} />)
+    expect(screen.queryByRole('button', { name: 'Keep 12.4' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Keep 12.5' })).toBeInTheDocument()
+  })
 })
 
 describe('filling a short shift', () => {

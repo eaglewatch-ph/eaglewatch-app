@@ -6,17 +6,16 @@ import { StatusChip } from '@/components/ui/status-chip'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { addDaysPHT } from '@/lib/datetime/pht'
-import type { Finding, ShiftStatus, ShiftView } from '@/lib/soundoff/shift-board'
+import type { Finding, ShiftView } from '@/lib/soundoff/shift-board'
 import type { DetachmentStatus, RequiredBreakdown } from '../soundoff-page-data'
 import { ShiftChip, findingText, shiftLabel } from '../shift-status'
+import { NO_FILE_FOR } from '../soundoff-board-types'
 import { dutyKey, uirQueueHref, type ShiftKey } from './board-logic'
 import { GuardLine } from './GuardLine'
 import type { BoardContext } from './context'
 
 /** Findings that name a guard of ANOTHER shift or store: they stay under the status. */
 const NOT_ON_A_LINE = new Set<Finding['kind']>(['earlier_open', 'closes_other_store', 'ended_other_store'])
-/** A guard is missing, so filing a Start or End for one is the way out. No End has its own button. */
-const NO_FILE_FOR: readonly ShiftStatus[] = ['no_end', 'ended_time_unknown']
 
 const linkClass = `inline-flex items-center gap-1 rounded text-info-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${TAP_MD}`
 

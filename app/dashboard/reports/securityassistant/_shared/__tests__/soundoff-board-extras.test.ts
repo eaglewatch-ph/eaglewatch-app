@@ -69,6 +69,34 @@ describe('loadBoardExtras — the rest', () => {
   })
 })
 
+describe('loadBoardExtras — assigned guards for "File for a guard"', () => {
+  const post = (n: number, guard: string | null, name: string | null = `Guard ${n}`) =>
+    ({ detachment_id: 'd1', slot_number: n, guard_name: name, employee_id: guard, guard_phone: `phone-${n}` })
+  const short = { ...view('partial_on_duty'), needsAction: true }
+
+  // FAILS IF "File for a guard" on a past short shift opens without the store's guards, or the list carries a phone.
+  it('gives a past short shift the store\'s linked guards in post order, once each, id and name only', async () => {
+    const slots = [post(3, 'g3'), post(1, 'g1'), post(2, null), post(4, 'g4', null), post(5, 'g1')]
+    const out = await run({ branch_guard_slots: slots }, store({ dsShift: short }), 'past')
+    expect(out.assignedGuards).toStrictEqual({ d1: [{ guardId: 'g1', name: 'Guard 1' }, { guardId: 'g3', name: 'Guard 3' }] })
+  })
+
+  // FAILS IF a phone read that errors also empties the list of the store's own guards.
+  it('still gives them when the phone read fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const out = await run({ branch_guard_slots: [post(1, 'g1')], branch_guard_slot_phones: 'fail' },
+      store({ dsShift: { ...view('no_start'), needsAction: true } }))
+    expect(out.callGuards).toEqual({})
+    expect(out.assignedGuards).toEqual({ d1: [{ guardId: 'g1', name: 'Guard 1' }] })
+  })
+
+  // FAILS IF the board reads the posts of a store that shows no "File for a guard" button.
+  it('has no entry for a store whose only problem is a missing End', async () => {
+    const out = await run({ branch_guard_slots: [post(1, 'g1')] }, store({ dsShift: { ...view('no_end'), needsAction: true } }))
+    expect(out.assignedGuards).toEqual({})
+  })
+})
+
 describe('loadBoardExtras — reliever and open periods', () => {
   const data = { dateValue: '2026-10-07', viewing: 'today', saSections: [{ groups: [{ detachments: [store()], firstId: 'd1' }] }] } as unknown as BoardExtrasArgs['data']
   const load = (answers: Record<string, unknown[] | 'fail'>) => loadBoardExtras({ supabase: client(answers) as never, data, ownSiteIds: ['d1'] })

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 
 let params = ''
 vi.mock('next/navigation', () => ({
@@ -10,7 +10,10 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/lib/store-groups/actions', () => ({ moveStoreGroupBranch: vi.fn(), setStoreGroupName: vi.fn(), setStoreGroupReliever: vi.fn() }))
 vi.mock('@/components/reports/dmc/DmcNewSoundoffsBanner', () => ({ DmcNewSoundoffsBanner: () => null }))
 vi.mock('@/components/reports/EditShiftTimesModal', () => ({ default: () => null }))
-vi.mock('../FileForGuardDialog', () => ({ FileForGuardDialog: ({ onPick }: { onPick: (g: { id: string; name: string }) => void }) => <button type="button" onClick={() => onPick({ id: 'g9', name: 'Guard Picked' })}>pick guard</button> }))
+vi.mock('../FileForGuardDialog', () => ({ FileForGuardDialog: ({ assigned, onPick }: { assigned: { name: string }[]; onPick: (g: { id: string; name: string }) => void }) => <>
+  <button type="button" onClick={() => onPick({ id: 'g9', name: 'Guard Picked' })}>pick guard</button>
+  <ol aria-label="assigned guards">{assigned.map((g, i) => <li key={i}>{g.name}</li>)}</ol>
+</> }))
 type Box = { target: { startSoundoff: { id: string } | null; endSoundoff: { id: string } | null }; closesStartId?: string; initialTab?: string; formShift?: string; uirShort?: boolean; viewer?: { ownEmployeeIds?: string[] }; canFile?: boolean }
 const boxes: Box[] = []
 vi.mock('@/components/reports/dmc/GuardBox', () => ({ default: (props: Box) => { boxes.push(props); return null } }))
@@ -177,6 +180,18 @@ describe('incident reports filed at the store', () => {
 })
 
 describe('filing for a guard', () => {
+  // FAILS IF the box drops the store's guards who are not on the call list, puts them above it, or lists a guard twice.
+  it('lists the call-list guard first, then the other assigned guards, nobody twice', () => {
+    const short = store('a', { dsShift: shift('no_start', { needsAction: true }) })
+    render(<SoundoffBoard {...props({ saSections: sections(short), extras: extras({
+      callGuards: { 'a:DS': [{ guardId: 'g2', name: 'Guard Bravo', phone: 'phone-2', lastWorkedThisShift: true }] },
+      assignedGuards: { a: [{ guardId: 'g1', name: 'Guard Alpha' }, { guardId: 'g2', name: 'Guard Bravo' }] },
+    }) })} />)
+    fireEvent.click(screen.getByRole('button', { name: 'File for a guard' }))
+    const listed = within(screen.getByRole('list', { name: 'assigned guards' })).getAllByRole('listitem')
+    expect(listed.map((li) => li.textContent)).toEqual(['Guard Bravo', 'Guard Alpha'])
+  })
+
   // FAILS IF File End is offered where the create action refuses: a closed period, or an admin without the guard-report edit.
   it.each([
     ['a closed period', { extras: extras({ openToFile: { day: [], lastNight: ['a'] } }) }],

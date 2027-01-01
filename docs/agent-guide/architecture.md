@@ -46,8 +46,8 @@ staff typed (`manually_edited_at` set and `hours_rendered` or `hours_worked` not
 
 - **One read, one stamp.** `timesheet_read` returns a store's half month from one snapshot, with a stamp of it. Sessions and anon hold nothing on the
   tables; `service_role` only reads them.
-- **Every write is a `service_role`-only function** that takes the stamp and answers `changed` when the facts moved (`timesheet_take_back` and
-  `timesheet_undo_batch` decide no new hours and take none). The app gates first and passes the gate's user id as the actor.
+- **Every write is a `service_role`-only function.** Those that settle, answer, check or copy hours take the stamp and answer `changed` when the
+  facts moved (take back, undo, adding or removing a guard and the compare switch take none). The app gates first and passes the gate's user id as the actor.
 - **"Above the order" belongs to the shift**, never to one guard: the limit is the larger of the order and what office approved for that date and
   shift, and hours above it are in no total.
 - **Look again is worked out, never stored:** what a save saw is compared with the records now (`lib/timesheet/day-state.ts`).

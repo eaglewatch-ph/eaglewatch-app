@@ -37,8 +37,8 @@ describe('makeSoundoffHandler', () => {
     } finally { vi.useRealTimers() }
   })
   // #761. Catches: a row whose clock once went back sent with an age that looks valid again, so its Start is filed on a day
-  // nobody can tell; and a queued End told "no open Start" when its duty was already ended (the SA action compares its save time).
-  it('sends "clock moved back" once it was seen, on the confirm re-submit too; an End keeps its own age', async () => {
+  // nobody can tell, or its End closes a duty filed after it with no proof that the duty is its own (#789).
+  it('sends "clock moved back" once it was seen, on the confirm re-submit and for an End too', async () => {
     vi.useFakeTimers({ now: 10_000_000 })
     try {
       const ages: unknown[] = []
@@ -53,7 +53,7 @@ describe('makeSoundoffHandler', () => {
       for (const payload of [[['type', 'start']], [['type', 'day_off']], [['type', 'end']], [['entry_type', 'end']]]) {
         await h(item({ savedAt: 4_000_000, clockWentBack: true, payload: payload as Array<[string, string]> }), {})
       }
-      expect(ages.slice(2)).toEqual(['-60001', '-60001', '16000000', '16000000'])
+      expect(ages.slice(2)).toEqual(['-60001', '-60001', '-60001', '-60001'])
     } finally { vi.useRealTimers() }
   })
   // #761. Catches: a retry saying "not recorded" (for good) while the first request is still saving it.

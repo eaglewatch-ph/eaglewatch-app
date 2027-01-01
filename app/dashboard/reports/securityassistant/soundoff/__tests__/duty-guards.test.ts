@@ -217,6 +217,15 @@ describe('submitSASoundoff — which Start a queued End may close', () => {
     expect(inserted()).toBe(false)
   })
 
+  // Catches: an End proven to be this duty's, but with an unknown save time, told "no open Start" when its duty was already ended.
+  it('says already ended for a proven End whose save time is unknown', async () => {
+    const start = { id: 's3', submitted_at: '2026-05-05T08:00:00+08:00', shift: 'NS', client_submission_id: 'cs-start' }
+    const closed = { id: 'e3', submitted_at: '2026-05-05T08:30:00+08:00', shift: 'NS' }
+    fake = fakeSupabase({ tables: { sa_soundoffs: { select: [{ data: start }, { data: closed }], insert: { error: null } } } })
+    expect((await submitSASoundoff({}, end(-2, { expected_start_id: 's3' }))).already_ended).toMatchObject({ id: 'e3' })
+    expect(inserted()).toBe(false)
+  })
+
   // Catches: the proof rule refusing a genuine End (the duty stays open and the SA's hours are not recorded).
   it.each<[string, number, Record<string, string>]>([
     ['of the Start queued before it on the phone (stamped when it was sent)', 3, { queued_start_submission: 'cs-start' }],

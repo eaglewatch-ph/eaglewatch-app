@@ -105,13 +105,12 @@ export function makeSoundoffHandler<R extends SoundoffResult>(submit: SubmitSoun
     injectPhotoUrls(fd, item, uploadedUrls)
     // The action ignores `prev` on replay; a blank initial state is fine. The save time is read afresh for every send, so the action
     // can stop a Start / Day-Off from an earlier day (#761). A clock once seen earlier than the save time stays distrusted: the age is
-    // sent as "moved back". Not for an End: it is never stopped for its day, and the actions compare its save time with the duty it would meet.
+    // sent as "moved back". For an End too: with no save time to trust, it closes a duty only when something says that duty is its own (#789).
     let clockWentBack = item.clockWentBack === true
     const send = () => {
       const age = Date.now() - item.savedAt
       clockWentBack ||= age < -CLOCK_SLACK_MS
-      const isEnd = fd.get('type') === 'end' || fd.get('entry_type') === 'end'
-      fd.set(SAVED_MS_AGO_FIELD, String(clockWentBack && !isEnd ? Math.min(age, -CLOCK_SLACK_MS - 1) : age))
+      fd.set(SAVED_MS_AGO_FIELD, String(clockWentBack ? Math.min(age, -CLOCK_SLACK_MS - 1) : age))
       return submit({} as R, fd)
     }
     try {

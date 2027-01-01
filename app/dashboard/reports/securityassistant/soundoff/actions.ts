@@ -201,7 +201,8 @@ export async function submitSASoundoff(
       // Start at all do we fall back to the "file a Start first" message.
       // A queued End (#761): that closing End is THIS duty's only when it was filed after this one was saved; an older one
       // closed an earlier duty and this End's Start never arrived, so it must not be told "already ended" or to file a Start now.
-      if (closingEnd && (!savedOffline || (savedOffline.at !== null && Date.parse(closingEnd.submitted_at) >= savedOffline.at))) {
+      // With an unknown save time (at = null) only an End proven to be this duty's gets past the check above.
+      if (closingEnd && (!savedOffline || savedOffline.at === null || Date.parse(closingEnd.submitted_at) >= savedOffline.at)) {
         return {
           already_ended: {
             id: closingEnd.id,

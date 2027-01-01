@@ -10,7 +10,7 @@ import { classifyDeploymentFit } from '@/lib/fit/classify'
 import { getFitWeights } from '@/lib/fit/settings'
 import { haversineKm } from '@/lib/geo/haversine'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
-import { selectInChunks } from '@/lib/supabase/chunked-in'
+import { selectAllInChunks } from '@/lib/supabase/chunked-in'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { rosterSlots } from './sizing'
 import { rankCandidates, partitionByGroup } from './candidates'
@@ -49,13 +49,16 @@ function composeAddress(r: {
 export async function loadRosterTarget(detachmentId: string): Promise<RosterTarget | null> {
   const supabase = await createClient()
 
-  const { data: det } = await (supabase as any)
+  // A lost read throws in all three below: read as "nothing there" it would call the site missing, or rank
+  // guards as if it had no screening limits.
+  const { data: det, error: detError } = await (supabase as any)
     .from('detachments')
     .select(
       'id, name, city, area, address_1, address_2, latitude, longitude, reliever_ratio, md_bdo_pattern, client_id, clients!client_id(name)',
     )
     .eq('id', detachmentId)
     .maybeSingle()
+  if (detError) throw new Error(detError.message)
 
   if (!det) return null
 
@@ -76,8 +79,10 @@ export async function loadRosterTarget(detachmentId: string): Promise<RosterTarg
           .eq('client_id', clientId)
           .is('detachment_id', null)
           .maybeSingle()
-      : Promise.resolve({ data: null }),
+      : Promise.resolve({ data: null, error: null }),
   ])
+  const critError = detCritRows.error ?? clientCritRows.error
+  if (critError) throw new Error(critError.message)
 
   const detCrit: RawScreeningCriteria | null = detCritRows.data ?? null
   const clientCrit: RawScreeningCriteria | null = clientCritRows.data ?? null
@@ -261,7 +266,7 @@ export async function loadCandidatePool(
   // detachment name. Fetch detachments to get client_ids.
   const sourceDetRows =
     distinctSourceDetIds.length > 0
-      ? await selectInChunks<any>(distinctSourceDetIds, (chunk) =>
+      ? await selectAllInChunks<any>(distinctSourceDetIds, (chunk) =>
           (supabase as any)
             .from('detachments')
             .select('id, client_id')
@@ -278,7 +283,7 @@ export async function loadCandidatePool(
 
   const [sourceDetCritRows, sourceClientCritRows] = await Promise.all([
     distinctSourceDetIds.length > 0
-      ? selectInChunks<any>(distinctSourceDetIds, (chunk) =>
+      ? selectAllInChunks<any>(distinctSourceDetIds, (chunk) =>
           (supabase as any)
             .from('screening_criteria')
             .select('id, client_id, detachment_id, min_age, max_age, min_height_cm, min_education, extra')
@@ -286,7 +291,7 @@ export async function loadCandidatePool(
         )
       : Promise.resolve([] as any[]),
     sourceClientIds.length > 0
-      ? selectInChunks<any>(sourceClientIds, (chunk) =>
+      ? selectAllInChunks<any>(sourceClientIds, (chunk) =>
           (supabase as any)
             .from('screening_criteria')
             .select('id, client_id, detachment_id, min_age, max_age, min_height_cm, min_education, extra')
@@ -309,7 +314,7 @@ export async function loadCandidatePool(
   // -------------------------------------------------------------------------
   const availabilityDateMap = new Map<string, string | null>()
   if (sliceIds.length > 0) {
-    const returnRows = await selectInChunks<any>(sliceIds, (chunk) =>
+    const returnRows = await selectAllInChunks<any>(sliceIds, (chunk) =>
       (supabase as any)
         .from('guard_movement_reports')
         .select('guard_id, expected_return')
@@ -322,7 +327,7 @@ export async function loadCandidatePool(
     // Pick the latest expected_return per guard. Each guard_id appears in exactly
     // one chunk, and within a chunk rows are ordered expected_return DESC, so the
     // first row seen for any guard across the flattened result is its latest —
-    // safe even though selectInChunks concatenates parallel chunk responses.
+    // safe even though selectAllInChunks pages each chunk (id breaks ties) and concatenates them.
     const seen = new Set<string>()
     for (const r of returnRows) {
       if (!seen.has(r.guard_id)) {

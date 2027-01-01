@@ -1,5 +1,5 @@
 'use client'
-import { useEffect, useRef, useState, useTransition } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import {
@@ -12,6 +12,12 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Button } from '@/components/ui/button'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
+import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
+import { useSafeRefresh } from '@/lib/ui/safe-refresh'
+import { actionFailureText } from '@/lib/ui/failure-text'
+import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { cn } from '@/lib/utils'
 import { TAP_MD, TAP_SLOP_FIXED_MD } from '@/lib/ui/tap-target'
 import { whenStreamSettled } from '@/lib/ui/stream-settled'
@@ -37,7 +43,12 @@ function fmtDuration(months: number | null): string | null {
 
 export function FitGuardClient({ initialGuardId, initialGuardLabel }: { initialGuardId: string | null; initialGuardLabel: string | null }) {
   const router = useRouter()
+  const safeRefresh = useSafeRefresh()
   const [guardId, setGuardId] = useState(initialGuardId)
+  const [guardLabel, setGuardLabel] = useState(initialGuardLabel)
+  // The guard the URL named at the last render, and a key that re-seeds the picker when the URL (not the picker) moved.
+  const [urlGuardId, setUrlGuardId] = useState(initialGuardId)
+  const [pickerKey, setPickerKey] = useState(0)
   const [view, setView] = useState<GuardFitView | null>(null)
   const [err, setErr] = useState('')
   const [onlyNeed, setOnlyNeed] = useState(true)
@@ -45,50 +56,124 @@ export function FitGuardClient({ initialGuardId, initialGuardLabel }: { initialG
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [pinMode, setPinMode] = useState<'default' | 'experience'>('default')
   const [bandByDet, setBandByDet] = useState<Record<string, string> | null>(null)
+  const [bandErr, setBandErr] = useState('')
   const [roadChecks, setRoadChecks] = useState<Record<string, { roadKm: number; minutes: number }>>({})
-  const [pending, start] = useTransition()
-  // True only while the page-load run is parked behind the stream. Not a
-  // transition: an async transition held open keeps every other router update
+  const [roadBusy, setRoadBusy] = useState(false)
+  const [roadErr, setRoadErr] = useState('')
+  // Plain state, not a transition: an async transition held open keeps every other router update
   // on the page entangled behind it (lib/ui/stream-settled.ts).
-  const [waiting, setWaiting] = useState(false)
-  // Bumped by every run: a slower earlier run never overwrites a newer one.
+  const [loading, setLoading] = useState(false)
+  // Bumped by every run: only the latest one may set the list, the error and the loading state.
   const runGenRef = useRef(0)
+  // Bumped by every road check and by every change of guard.
+  const roadGenRef = useRef(0)
+  const bandsAskedRef = useRef(false)
   // Set by the first thing the USER changes; only the page-load run defers.
   const userChangedRef = useRef(false)
+
+  /** Nothing measured or ranked for the earlier guard stays on screen. */
+  function showGuard(id: string | null) {
+    setGuardId(id)
+    setView(null)
+    setErr('')
+    setSelectedId(null)
+    setRoadChecks({})
+    setRoadBusy(false)
+    setRoadErr('')
+  }
+
+  // Back, Forward or a link changed ?employeeId=: the page follows it.
+  if (initialGuardId !== urlGuardId) {
+    setUrlGuardId(initialGuardId)
+    if (initialGuardId !== guardId) {
+      showGuard(initialGuardId)
+      setGuardLabel(initialGuardLabel)
+      setPickerKey((k) => k + 1)
+    }
+  }
 
   function run(id: string) {
     const gen = ++runGenRef.current
     setErr('')
-    const dispatch = () => start(async () => {
+    setRoadErr('')
+    setLoading(true)
+    const dispatch = async () => {
       if (runGenRef.current !== gen) return
-      const r: SuggestResult = await suggestBetterPlacements({ guardId: id, onlyNeed, onlyEligible: onlyQualified })
-      if (runGenRef.current !== gen) return
-      if ('error' in r) { setErr(r.error); setView(null) } else setView(r.view)
-    })
-    if (userChangedRef.current) { setWaiting(false); dispatch(); return }
+      try {
+        const r: SuggestResult = await suggestBetterPlacements({ guardId: id, onlyNeed, onlyEligible: onlyQualified })
+        if (runGenRef.current !== gen) return
+        if ('error' in r) { setErr(r.error); setView(null) } else setView(r.view)
+      } catch (e) {
+        if (runGenRef.current !== gen) return
+        addBreadcrumbLazy('action.rejected', 'human-resources:fit:suggest')
+        setView(null)
+        setErr(actionFailureText(e, "Couldn't load the site suggestions. Check your connection and try again."))
+        if (!isSignedOutRejection(e)) void safeRefresh()
+      }
+      setLoading(false)
+    }
+    if (userChangedRef.current) { void dispatch(); return }
     // The page-load run (the effect below fires on mount): not before the page
     // has finished streaming in (lib/ui/stream-settled.ts).
-    setWaiting(true)
-    void whenStreamSettled().then(() => {
-      if (runGenRef.current !== gen) return
-      setWaiting(false)
-      dispatch()
-    })
+    void whenStreamSettled().then(dispatch)
   }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { if (guardId) run(guardId) }, [guardId, onlyNeed, onlyQualified])
+  useEffect(() => {
+    if (guardId) { run(guardId); return }
+    runGenRef.current++
+    setLoading(false)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [guardId, onlyNeed, onlyQualified])
+  useEffect(() => { roadGenRef.current++ }, [guardId])
+
+  function chooseGuard(e: { id: string; full_name: string | null } | null) {
+    userChangedRef.current = true
+    showGuard(e?.id ?? null)
+    setGuardLabel(e?.full_name ?? null)
+    router.replace(e ? `/dashboard/admin/human-resources/fit?employeeId=${e.id}` : '/dashboard/admin/human-resources/fit')
+  }
+
+  async function roadCheck(id: string, detachmentIds: string[]) {
+    const gen = ++roadGenRef.current
+    setRoadErr('')
+    setRoadBusy(true)
+    try {
+      const r = await roadCheckTopPlacements(id, detachmentIds)
+      if (roadGenRef.current !== gen) return
+      if (!r.ok) setRoadErr(r.error)
+      else setRoadChecks((prev) => ({ ...prev, ...Object.fromEntries(r.routes.map((x) => [x.detachmentId, x])) }))
+    } catch (e) {
+      if (roadGenRef.current !== gen) return
+      addBreadcrumbLazy('action.rejected', 'human-resources:fit:road-check')
+      setRoadErr(actionFailureText(e, 'Road check failed — check your connection and try again.'))
+      if (!isSignedOutRejection(e)) void safeRefresh()
+    }
+    setRoadBusy(false)
+  }
+
+  async function loadBands() {
+    if (bandByDet !== null || bandsAskedRef.current) return
+    bandsAskedRef.current = true
+    setBandErr('')
+    try {
+      setBandByDet(await loadCrewExperienceBands())
+    } catch (e) {
+      addBreadcrumbLazy('action.rejected', 'human-resources:fit:crew-experience')
+      setBandErr(actionFailureText(e, "Couldn't load crew experience. Check your connection and try again."))
+      if (!isSignedOutRejection(e)) void safeRefresh()
+    }
+    bandsAskedRef.current = false
+  }
 
   return (
     <div className="grid gap-4 lg:grid-cols-[460px_1fr]">
       <div className="space-y-3">
-        {!initialGuardId && (
-          <EmployeePicker
-            name="fit_guard" recentKey="fit" defaultValue={guardId ?? ''} defaultLabel={initialGuardLabel ?? ''}
-            placeholder="Search by name or guard code…" searchOpts={{ statusIn: EMPLOYEE_ASSIGNABLE_STATUSES }}
-            showTrainingBadge
-            onChange={(e) => { userChangedRef.current = true; setGuardId(e?.id ?? null); if (e) router.replace(`/dashboard/admin/human-resources/fit?employeeId=${e.id}`) }}
-          />
-        )}
+        <EmployeePicker
+          key={pickerKey}
+          name="fit_guard" recentKey="fit" defaultValue={guardId ?? ''} defaultLabel={guardLabel ?? ''}
+          placeholder="Search by name or guard code…" searchOpts={{ statusIn: EMPLOYEE_ASSIGNABLE_STATUSES }}
+          showTrainingBadge
+          onChange={chooseGuard}
+        />
 
         {!guardId && !view && (
           <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed bg-muted/30 px-6 py-12 text-center">
@@ -98,15 +183,11 @@ export function FitGuardClient({ initialGuardId, initialGuardLabel }: { initialG
           </div>
         )}
 
-        {err && (
-          <div className="flex items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive" role="alert">
-            <TriangleAlert className="size-4 shrink-0" aria-hidden /> {err}
-          </div>
-        )}
+        {err && guardId && <LoadFailedAlert what="the site suggestions" error={err} onRetry={() => { userChangedRef.current = true; run(guardId) }} />}
 
-        {(pending || waiting) && <ScoringSkeleton />}
+        {loading && <ScoringSkeleton />}
 
-        {!(pending || waiting) && view && (
+        {!loading && view && guardId && (
           <>
             <GuardSummary view={view} />
 
@@ -134,23 +215,29 @@ export function FitGuardClient({ initialGuardId, initialGuardLabel }: { initialG
               {view.sites.length > 0 && (
                 <>
                   <span className="ml-auto text-xs text-muted-foreground tabular-nums">{view.sites.length} sites</span>
-                  <button
+                  <Button
                     type="button"
-                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center text-xs font-medium text-blue-600 hover:underline disabled:opacity-50"
-                    disabled={pending}
-                    onClick={() => start(async () => {
-                      const top = view.sites.slice(0, 3).map((s) => s.detachmentId)
-                      const r = await roadCheckTopPlacements(guardId!, top)
-                      if (!r.ok) { setErr(r.error); return }
-                      setRoadChecks((prev) => ({ ...prev, ...Object.fromEntries(r.routes.map((x) => [x.detachmentId, x])) }))
-                    })}
-                    title="Fetch real road routes for the top 3 sites (cached afterward)"
+                    variant="outline"
+                    size="sm"
+                    className={TAP_MD}
+                    disabled={roadBusy}
+                    onClick={() => void roadCheck(guardId, view.sites.slice(0, 3).map((x) => x.detachmentId))}
+                    title="Fetch real road routes (kept for next time)"
                   >
-                    Road-check top 3
-                  </button>
+                    {roadBusy ? 'Checking road travel…' : view.sites.length === 1 ? 'Check road travel for this site' : `Check road travel for the top ${Math.min(3, view.sites.length)}`}
+                  </Button>
                 </>
               )}
             </div>
+
+            {roadErr && (
+              <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-danger-fg">
+                <p className="min-w-0 flex-1 break-words">{roadErr}</p>
+                <Button type="button" variant="outline" size="sm" className={TAP_MD} onClick={() => void roadCheck(guardId, view.sites.slice(0, 3).map((x) => x.detachmentId))}>
+                  Retry
+                </Button>
+              </div>
+            )}
 
             {view.sites.length === 0 ? (
               <p className="rounded-lg border border-dashed bg-muted/30 p-6 text-center text-sm text-muted-foreground">
@@ -197,20 +284,15 @@ export function FitGuardClient({ initialGuardId, initialGuardLabel }: { initialG
           </button>
           <button
             type="button"
-            onClick={async () => {
-              setPinMode('experience')
-              if (bandByDet === null) {
-                const b = await loadCrewExperienceBands()
-                setBandByDet(b)
-              }
-            }}
+            onClick={() => { setPinMode('experience'); void loadBands() }}
             aria-pressed={pinMode === 'experience'}
             className={cn(TAP_MD, 'inline-flex items-center md:inline-block px-2 py-0.5 rounded', pinMode === 'experience' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-700')}
           >
             Crew experience
           </button>
         </div>
-        {pinMode === 'experience' && (
+        {pinMode === 'experience' && bandErr && <LoadFailedAlert what="crew experience" error={bandErr} onRetry={() => void loadBands()} />}
+        {pinMode === 'experience' && !bandErr && (
           <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
             {BANDS.map((b) => (
               <span key={b} className="inline-flex items-center gap-1">
@@ -227,7 +309,7 @@ export function FitGuardClient({ initialGuardId, initialGuardLabel }: { initialG
             selectedId={selectedId}
             onSelect={setSelectedId}
             stage={2}
-            loading={pending}
+            loading={loading}
             colorMode={pinMode}
             experienceBandByDet={bandByDet ?? undefined}
           />

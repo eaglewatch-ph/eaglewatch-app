@@ -25,6 +25,8 @@ export interface FactLine {
   agency: string | null
   /** This site's OWN recorded amount, never the pooled one. null = nothing recorded here. */
   recorded: CanonicalAmount
+  /** For someone counted on a main detachment from this sub: the main's own recorded amount. Else null. */
+  mainRecorded: CanonicalAmount
   /** A roster placeholder, not a real record: the order cannot be saved with it. */
   isPlaceholder: boolean
 }

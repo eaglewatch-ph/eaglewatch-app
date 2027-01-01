@@ -9,6 +9,7 @@ vi.mock('@/lib/allowance/tiers', () => ({
 }))
 
 import { comparisonDay, loadOrderFacts } from '../facts'
+import { buildOrderLines } from '../lines'
 
 type Rows = Record<string, Record<string, unknown>[]>
 /** Answers every read of a table with its rows; `eq` / `in` filters on a column the rows carry are applied. */
@@ -78,6 +79,29 @@ describe('loadOrderFacts, people and pools', () => {
     const facts = await loadOrderFacts(client(pool), ['s'], '2026-12-30')
     expect(facts.standardFor(['s'], 'dc', '2026-12-30')).toBe('3000.00')
     Object.assign(tier, { threshold: 0, amount: 1000 })
+  })
+})
+
+describe('loadOrderFacts, a sub-only order', () => {
+  // The standard would be printed over the amount recorded for someone counted on the main.
+  it('prints what is recorded on the main, and the standard only with nothing recorded there', async () => {
+    Object.assign(tier, { amount: 3000 })
+    const pool: Rows = {
+      detachments: [detachment('m'), { ...detachment('s'), parent_detachment_id: 'm' }],
+      detachment_supervisors: ['m', 's'].map((d) => assigned(d, 'dc', 'Detachment Commander')),
+      idof_entries: [{
+        id: 'p', detachment_id: 's', post_type: 'permanent', request_type: 'increase', start_date: '2024-01-01', end_date: null,
+        ...Object.fromEntries(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].flatMap((d) => [[`${d}_ds_count`, 8], [`${d}_ns_count`, 8]])),
+      }],
+    }
+    const recorded = { id: 'r1', detachment_id: 'm', employee_id: 'dc', client_subsidized: '2700', agency_subsidized: null, count_override: null, standard_override: null, effective_from: '2025-01-01' }
+    const printed = async (rows: Rows) => {
+      const facts = await loadOrderFacts(client(rows), ['s'], '2026-12-30')
+      return buildOrderLines(facts.sites, (ids, id) => facts.standardFor(ids, id, '2026-12-30')).printed
+    }
+    expect(await printed({ ...pool, detachment_supervisor_allowance: [recorded] })).toEqual([expect.objectContaining({ amount: '2700.00', source: 'recorded' })])
+    expect(await printed(pool)).toEqual([expect.objectContaining({ amount: '3000.00', source: 'standard' })])
+    Object.assign(tier, { amount: 1000 })
   })
 })
 

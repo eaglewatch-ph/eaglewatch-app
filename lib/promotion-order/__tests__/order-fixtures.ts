@@ -3,7 +3,7 @@ import type { FactLine, FactSite, OrderLine, OrderSite } from '../types'
 
 export const factLine = (detachmentId: string, employeeId: string, over: Partial<FactLine> = {}): FactLine => ({
   detachmentId, employeeId, name: `Sample, ${employeeId}`, position: 'Supervisor', shift: 'DS', label: 'SPV',
-  supervisorSince: '2024-01-05', positionSince: '2025-02-01', client: null, agency: null, recorded: null, isPlaceholder: false, ...over,
+  supervisorSince: '2024-01-05', positionSince: '2025-02-01', client: null, agency: null, recorded: null, mainRecorded: null, isPlaceholder: false, ...over,
 })
 
 export const factSite = (id: string, lines: FactLine[], over: Partial<FactSite> = {}): FactSite => ({

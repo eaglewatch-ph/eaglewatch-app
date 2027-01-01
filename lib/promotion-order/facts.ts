@@ -108,6 +108,9 @@ export async function loadOrderFacts(
   const toLine = (r: SupRow): FactLine => {
     const key = allowanceKey(r.detachment_id, r.employee_id)
     const stored = pooled.storedByKey.get(key)
+    // The pool was loaded whole, so the main's row is here also when only the sub was asked for.
+    const role = pooled.scope.rowRole(r.detachment_id, r.employee_id)
+    const onMain = role.kind === 'counted-on-main' ? pooled.storedByKey.get(allowanceKey(role.pool.mainId, r.employee_id)) : undefined
     return {
       detachmentId: r.detachment_id,
       employeeId: r.employee_id,
@@ -120,6 +123,7 @@ export async function loadOrderFacts(
       client: canonicalAmount(stored?.client_subsidized),
       agency: canonicalAmount(stored?.agency_subsidized),
       recorded: stored ? canonicalAmount(ownTotalActual(stored)) : null,
+      mainRecorded: onMain ? canonicalAmount(ownTotalActual(onMain)) : null,
       isPlaceholder: r.employees?.is_placeholder === true,
     }
   }

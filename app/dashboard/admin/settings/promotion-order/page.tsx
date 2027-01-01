@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server'
 import { requireAdmin } from '@/lib/auth'
 import { getAdminAccess, canEditSettings } from '@/lib/admin-rbac/access'
 import SignatoriesEditor, { type Signatory } from './SignatoriesEditor'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 
@@ -16,10 +17,16 @@ export default async function PromotionOrderSettingsPage() {
   const supabase = await createClient()
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data } = await (supabase as any)
+  const { data, error, status } = await (supabase as any)
     .from('promotion_order_signatories')
     .select('id, role_label, name, title, sort_order')
+    // The order the save function compares in.
     .order('sort_order', { ascending: true })
+    .order('created_at', { ascending: true })
+    .order('id', { ascending: true })
+  // A list that did not load must not look empty: a save from it would be a different list.
+  const failed = !!error || status === 0
+  if (failed) console.error('[promotion-order] could not read the signatories', { error })
 
   type Row = Signatory & { sort_order: number }
   const rows = ((data ?? []) as Row[]).map(({ id, role_label, name, title }) => ({
@@ -44,7 +51,9 @@ export default async function PromotionOrderSettingsPage() {
         is the order they render top-to-bottom on the sheet.
       </p>
 
-      <SignatoriesEditor initial={rows} canEdit={canEdit} />
+      {failed
+        ? <LoadFailedAlert what="the signatories" />
+        : <SignatoriesEditor initial={rows} canEdit={canEdit} />}
     </div>
   )
 }

@@ -15,6 +15,7 @@ const TABS: { label: string; href: string; title?: string; sevenDayBadge?: boole
   { label: 'Manpower',          href: '/dashboard/reports/securityassistant/mcdonalds/manpower' },
   { label: 'Sound-off',         href: '/dashboard/reports/securityassistant/mcdonalds/soundoff' },
   { label: 'DMC',               href: '/dashboard/reports/securityassistant/mcdonalds/dtr' },
+  { label: 'DTR',               href: '/dashboard/reports/securityassistant/mcdonalds/daily-time-record', title: "Check the guards' hours per half month" },
   // The inspection list lives under Sound-off & Inspection since #1292; this tab
   // keeps it where SAs look for it (a cross-link, like UIR).
   { label: 'Inspection',        href: INSPECTION_LIST_PATH.mcdo },

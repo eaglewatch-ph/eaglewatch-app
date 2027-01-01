@@ -96,13 +96,13 @@ describe('UnlinkedSlotsSection Clear slot confirmation', () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Slot cleared'))
   })
 
-  it('a REJECTED call toasts fixed wording (never the exception text), keeps the inline row error and the row, closes, and a retry works', async () => {
+  it('a REJECTED call shows fixed wording on the row only (never the exception text), keeps the row, closes, and a retry works', async () => {
     clearSlot.mockRejectedValueOnce(new Error('Forbidden: this detachment is not in your scope.'))
     await openClearFor('McDo Bravo')
     fireEvent.click(await dialogBtn('Clear slot'))
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Clear failed — check your connection and try again.'))
-    expect(toast.error).not.toHaveBeenCalledWith('Forbidden: this detachment is not in your scope.') // rule S: never the exception's own text
     expect(await screen.findByText('Clear failed — reload and try again.')).toBeInTheDocument()
+    expect(screen.queryByText(/Forbidden: this detachment/)).toBeNull() // rule S: never the exception's own text
+    expect(toast.error).not.toHaveBeenCalled() // the same news is not said twice
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(screen.getByText('McDo Bravo')).toBeInTheDocument()
     expect(toast.success).not.toHaveBeenCalled()
@@ -113,22 +113,20 @@ describe('UnlinkedSlotsSection Clear slot confirmation', () => {
     expect(clearSlot).toHaveBeenCalledTimes(2)
   })
 
-  it('a production-redacted server error (digest, boilerplate message) gets a neutral toast and keeps the inline row error', async () => {
+  it('a production-redacted server error (digest, boilerplate message) gets the neutral row error, not the boilerplate', async () => {
     const boilerplate = 'An error occurred in the Server Components render. The specific message is omitted in production builds to avoid leaking sensitive details.'
     clearSlot.mockRejectedValueOnce(Object.assign(new Error(boilerplate), { digest: '1234567890' }))
     await openClearFor('McDo Bravo')
     fireEvent.click(await dialogBtn('Clear slot'))
-    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
-    expect(toast.error).toHaveBeenCalledWith('Could not clear this slot — reload and try again.')
-    expect(toast.error).not.toHaveBeenCalledWith(boilerplate)
     expect(await screen.findByText('Clear failed — reload and try again.')).toBeInTheDocument()
+    expect(screen.queryByText(/Server Components render/)).toBeNull()
   })
 
   it('a rejection with no message gets the same fixed wording', async () => {
     clearSlot.mockRejectedValueOnce('boom')
     await openClearFor('McDo Bravo')
     fireEvent.click(await dialogBtn('Clear slot'))
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Clear failed — check your connection and try again.'))
+    expect(await screen.findByText('Clear failed — reload and try again.')).toBeInTheDocument()
   })
 
   it('a NEXT_REDIRECT rejection toasts nothing, shows no inline error, and leaks no rejection', async () => {

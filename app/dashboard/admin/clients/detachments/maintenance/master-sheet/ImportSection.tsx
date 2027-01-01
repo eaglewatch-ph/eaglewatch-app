@@ -97,7 +97,8 @@ export default function ImportSection({ canEdit, actions, onDone }: { canEdit: b
               <ul className="mt-2 space-y-1">
                 {pickUnits(r).map((u) => {
                   const k = unitKey(r.sheetRowId, r.detachmentId, u.key)
-                  const label = u.changes.map((c) => fieldDef(c.field).label).join(' + ')
+                  const shown = u.changes.filter((c) => !c.writeOnly)
+                  const label = shown.map((c) => fieldDef(c.field).label).join(' + ')
                   const who = `${differs(r) ? `${r.name} → ${r.detachmentName}` : r.name}${r.detachmentDetail ? ` — ${r.detachmentDetail}` : ''}`
                   return (
                     <li key={k} className="flex flex-wrap items-center gap-2 text-sm">
@@ -108,7 +109,7 @@ export default function ImportSection({ canEdit, actions, onDone }: { canEdit: b
                         <span className="font-medium">{label}</span>
                       </label>
                       <span className="text-gray-500">{u.kind === 'fill' ? 'fill' : 'change'}:</span>
-                      <span className="text-gray-700">{u.changes.map((c) => `${show(c.appShown !== undefined ? c.appShown : c.app)} → ${show(c.sheet)}`).join(', ')}</span>
+                      <span className="text-gray-700">{shown.map((c) => `${show(c.appShown !== undefined ? c.appShown : c.app)} → ${show(c.sheet)}`).join(', ')}</span>
                     </li>
                   )
                 })}

@@ -20,7 +20,7 @@ function row(over: Partial<SheetRow> & { rowId: string }): SheetRow {
 
 function det(id: string, over: Partial<DetachmentCheckRow> = {}): DetachmentCheckRow {
   return {
-    id, name: id.toUpperCase(), status: 'operational', batch_id: null, reliever_ratio: null, min_years_experience: null, height_req: null, lady_guard_required: false, lg_height_req: null,
+    id, name: id.toUpperCase(), status: 'operational', client_id: null, batch_id: null, reliever_ratio: null, min_years_experience: null, height_req: null, lady_guard_required: false, lg_height_req: null,
     education_req: null, uniform_type: null, ppe_exposed: null, ojt_allowance: null, additional_req: null, final_interview_by: null, ojt_days: null,
     duty_ds_start: null, duty_ns_end: null, supervisor_day_off: null, ds_count: null, ns_count: null, start_date: null, ...over,
   }
@@ -34,7 +34,7 @@ function idof(ds: number[], ns: number[], over: Partial<IdofEntry> = {}): IdofEn
 const same = (n: number) => Array<number>(7).fill(n)
 
 function run(over: Partial<DiffInput> & { rows: SheetRow[] }) {
-  return computeDifferences({ links: [], dets: [], idofsByDetachment: new Map(), batches: [], todayPht: MON, ...over })
+  return computeDifferences({ links: [], dets: [], idofsByDetachment: new Map(), batches: [], todayPht: MON, clientReqs: new Map(), ...over })
 }
 const link = (sheet_row_id: string, detachment_id: string) => ({ sheet_row_id, detachment_id, skip_reason: null })
 const heads = (d: ReturnType<typeof run>) => d.filter((x) => x.kind === 'headcount')

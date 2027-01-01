@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
-import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react'
-import { nextRedirect } from '@/__tests__/helpers/confirm-dialog'
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from '@testing-library/react'
+import { deferred, nextRedirect } from '@/__tests__/helpers/confirm-dialog'
 import { toast } from '@/__tests__/helpers/sonner-mock'
 import { resetSafeRefresh, settleProbes, stubPing } from '@/__tests__/helpers/safe-refresh'
 import { OFFLINE_TOAST_TEXT, UNSAVED_EDITS_TOAST_TEXT } from '@/lib/ui/safe-refresh'
@@ -23,6 +23,7 @@ import TempOutSection from '../TempOutSection'
 
 const SAVE_REJECTED = 'Save failed — check your connection and try again. It may already be saved.'
 const ADD_REJECTED = 'Add failed — check your connection and try again. It may already be added.'
+const END_BEFORE_START = 'The end date is before the start date.'
 
 const rows = [
   { id: 'to-1', detachment_id: 'd1', guard_name: 'Alice Cruz', guard_phone: '0917', reason: 'VL', branch_name: 'Branch One' },
@@ -77,6 +78,33 @@ describe('TempOutSection edit save failure', () => {
     expect(await screen.findByText(SAVE_REJECTED)).toBeInTheDocument()
   })
 
+  // Failure caught: the last attempt's sentence stays up during the next Save, so a save still running reads as failed.
+  it('the next Save clears the old sentence while it runs', async () => {
+    updateTempOut.mockRejectedValueOnce(new Error('Failed to fetch'))
+    openEdit()
+    clickSave()
+    expect(await screen.findByText(SAVE_REJECTED)).toBeInTheDocument()
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+    const second = deferred<void>()
+    updateTempOut.mockReturnValueOnce(second.promise)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled())
+    clickSave()
+    await waitFor(() => expect(updateTempOut).toHaveBeenCalledTimes(2))
+    expect(screen.queryByText(SAVE_REJECTED)).toBeNull()
+    await act(async () => { second.resolve() }) // a transition left open would hold every later test's buttons
+  })
+
+  // Failure caught: a temp-out that ends before it starts is stored.
+  it('an end date before the start date is named and not sent', () => {
+    openEdit()
+    const [start, end] = Array.from(document.querySelectorAll('input[type="date"]')) as HTMLInputElement[]
+    fireEvent.change(start, { target: { value: '2026-10-05' } })
+    fireEvent.change(end, { target: { value: '2026-10-01' } })
+    clickSave()
+    expect(screen.getByText(END_BEFORE_START)).toBeInTheDocument()
+    expect(updateTempOut).not.toHaveBeenCalled()
+  })
+
   it('a NEXT_REDIRECT rejection shows nothing and re-reads nothing', async () => {
     updateTempOut.mockRejectedValueOnce(nextRedirect())
     openEdit()
@@ -117,6 +145,17 @@ describe('TempOutSection add failure', () => {
     await settleProbes()
     expect(refresh).not.toHaveBeenCalled()
     expect(screen.getByText(ADD_REJECTED)).toBeInTheDocument()
+  })
+
+  // Failure caught: the add form (its own fields, its own Save) stores a temp-out that ends before it starts.
+  it('an end date before the start date is named and not sent', () => {
+    openAdd()
+    const [start, end] = Array.from(document.querySelectorAll('input[type="date"]')) as HTMLInputElement[]
+    fireEvent.change(start, { target: { value: '2026-10-05' } })
+    fireEvent.change(end, { target: { value: '2026-10-01' } })
+    clickSave()
+    expect(screen.getByText(END_BEFORE_START)).toBeInTheDocument()
+    expect(addTempOut).not.toHaveBeenCalled()
   })
 
   it('a NEXT_REDIRECT rejection shows nothing and re-reads nothing', async () => {

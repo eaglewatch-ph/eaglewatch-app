@@ -12,6 +12,28 @@ import type { Doc201GridKey } from './expiry'
 export type Doc201RenewalStatus =
   | 'pending' | 'approved' | 'rejected' | 'withdrawn' | 'confirmed_by_import'
 
+/** An approved submission, as selected from doc201_renewal_submissions. */
+export interface Doc201ApprovedSubmission {
+  id: string
+  employee_id: string
+  document_type_id: string
+  proposed_expiry: string
+  /** Set when HR corrected the date on approval. */
+  approved_expiry: string | null
+  decided_at: string | null
+}
+
+const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+
+/**
+ * The date HR approved, per `${employee_id}:${document_type_id}`: corrected, else as proposed, of the LATEST approval
+ * (decided_at, then id). Pass approved rows only.
+ */
+export function latestApprovedExpiry(approved: Doc201ApprovedSubmission[]): Map<string, string> {
+  const oldestFirst = [...approved].sort((a, b) => byText(a.decided_at ?? '', b.decided_at ?? '') || byText(a.id, b.id))
+  return new Map(oldestFirst.map((s) => [`${s.employee_id}:${s.document_type_id}`, s.approved_expiry ?? s.proposed_expiry]))
+}
+
 /** One submission, shaped for portal/admin UI (plain data). */
 export type Doc201PendingSubmission = {
   id: string

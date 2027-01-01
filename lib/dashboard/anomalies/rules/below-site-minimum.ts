@@ -1,11 +1,12 @@
 // lib/dashboard/anomalies/rules/below-site-minimum.ts
-// Guards posted at a detachment with a min_years_experience whose total experience
-// (include outside) is below it. Empty until an owner sets a site minimum.
+// Guards posted at a detachment with a minimum years of experience (its own, else its client's) whose total experience
+// (include outside) is below it. Empty until an owner sets a minimum.
 import type { AnomalyRule, AnomalyResult, AnomalyItem, AnomalyCtx } from '../types'
 import { guardsBelowMinimum } from '@/lib/experience/minimums'
 import type { GuardFact } from '@/lib/experience/types'
 import { EMPLOYEE_ON_DUTY_COUNTED_STATUSES } from '@/lib/employee-statuses'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
+import { loadClientRequirements } from '@/lib/client-requirements/load'
 
 const KEY = 'below-site-minimum'
 const LABEL = 'Below site minimum experience'
@@ -33,6 +34,28 @@ export const belowSiteMinimumRule: AnomalyRule = {
       .not('min_years_experience', 'is', null)
     if (detErr) return UNAVAILABLE
     const dets = (detData ?? []) as { id: string; name: string; min_years_experience: number }[]
+
+    // A site with no minimum of its own follows its client's. Read AFTER the own-minimum query, so a site that switches to "follow"
+    // between the two reads is still in one of them.
+    try {
+      const defaults = new Map<string, number>()
+      for (const [clientId, row] of await loadClientRequirements(supabase as never)) {
+        if (row.values.min_years_experience !== null) defaults.set(clientId, row.values.min_years_experience)
+      }
+      const followers = await selectAllInChunks<{ id: string; name: string; client_id: string }>(
+        [...defaults.keys()],
+        (chunk) =>
+          (supabase as any)
+            .from('detachments')
+            .select('id, name, client_id')
+            .in('client_id', chunk)
+            .is('min_years_experience', null)
+            .neq('status', 'terminated'),
+      )
+      for (const f of followers) dets.push({ id: f.id, name: f.name, min_years_experience: defaults.get(f.client_id)! })
+    } catch {
+      return UNAVAILABLE
+    }
     if (dets.length === 0) return EMPTY_OK
     const minByDet = new Map(dets.map((d) => [d.id, d.min_years_experience]))
     const detNameById = new Map(dets.map((d) => [d.id, d.name]))

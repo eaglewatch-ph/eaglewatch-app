@@ -424,6 +424,9 @@ export const AUDIT_ACTIONS = {
   },
   employee: {
     reclassify: 'employee.reclassify',
+    // HR > Supervisors: a reason added to an old promotion or role change; typed "Supervisor since" / position dates (ids only).
+    promotion_reason_add: 'employee.promotion_reason.add',
+    supervisor_dates_save: 'employee.supervisor_dates.save',
     // Supervisor profile Date of Expiry written through doc201_manual_license_write (ids only, no dates).
     license_expiry_update: 'employee.license_expiry.update',
     archive_guard_code: 'employee.archive_guard_code',

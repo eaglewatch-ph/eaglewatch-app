@@ -1,0 +1,299 @@
+// lib/timesheet/view.ts
+//
+// What the browser gets of one store: an allowlist, built field by field from the read and the worked-out state (never "the read minus
+// something"). No order rows, nothing a check kept, no stamp, no other store. Client files import the TYPES only: the print needs
+// node:crypto through store-state.
+import type { DmcCellSoundoffIds } from '@/lib/dmc/cell-types'
+import { isNoonPhtAnchor } from '@/lib/datetime/pht'
+import { isNonWorkingStatus } from '@/lib/dtr/hours'
+import { clockHours, recordHours, type DayState } from './day-state'
+import { printOf, type Line, type OpenItem, type ShiftState, type StoreCounts, type StoreState, type StoreStatus } from './store-state'
+import type { DayKind, HistoryRow, How, KnownBy, OffKind, ReasonCode, RequestKind, Shift, StoreLevel, StoreRead } from './types'
+
+/** A day as the browser gets it. A waiting day also carries the hours that wait: saved, or on record at this store. */
+export type ViewDay = DayState & { held?: number }
+export type ViewLine = Omit<Line, 'days'> & { days: ViewDay[] }
+
+export type ViewRequest = {
+  id: string
+  kind: RequestKind
+  date: string | null
+  shift: Shift | null
+  guardId: string | null
+  status: 'open' | 'held'
+  reason: ReasonCode | null
+  note: string | null
+  askedAt: string
+  by: 'head_sa' | 'office' | null
+  mayAnswer: boolean
+  takeBack: boolean
+}
+
+type Shared = {
+  id: string
+  halfStart: string
+  /** The columns: every line's `days` follows this list. */
+  dates: string[]
+  lines: ViewLine[]
+  names: Record<string, string>
+  period: { status: 'open' | 'checked'; by: string | null; at: string | null } | null
+}
+
+/** A store the viewer only covers: the lines of the covered dates, names and period. */
+export type CoveredView = Shared & { level: 'cover'; canWrite: false }
+
+export type FullView = Shared & {
+  level: Exclude<StoreLevel, 'cover'>
+  canWrite: boolean
+  print: string
+  status: StoreStatus
+  shifts: ShiftState[]
+  items: OpenItem[]
+  counts: StoreCounts
+  ownGuards: string[]
+  usualShift: Record<string, Shift>
+  offers: { guardId: string | null; name: string; slot: number }[]
+  silent: { guardId: string; before: [boolean, boolean]; soundedNow: boolean }[]
+  requests: ViewRequest[]
+}
+
+export type StoreView = CoveredView | FullView
+
+const lineOf = (line: ViewLine, keep: number[]): ViewLine => ({
+  guardId: line.guardId,
+  group: line.group,
+  days: keep.map((i) => line.days[i]),
+  total: line.total,
+  own: line.own,
+  unclear: line.unclear,
+})
+
+function held(read: StoreRead, guardId: string, date: string): number | null {
+  const saved = read.facts.days.find((d) => d.guard_id === guardId && d.work_date === date)
+  if (saved) return saved.kind === 'worked' ? Number(saved.hours) : null
+  const record = read.facts.records.find((r) => r.guard_id === guardId && r.work_date === date)
+  return record && !isNonWorkingStatus(record.status) ? recordHours(record) : null
+}
+
+const withHeld = (read: StoreRead, dates: string[], line: Line): ViewLine => ({
+  ...line,
+  days: line.days.map((day, i) => {
+    const hours = day.mark === 'waiting' ? held(read, line.guardId, dates[i]) : null
+    return hours === null ? day : { ...day, held: hours }
+  }),
+})
+
+/** The names of these guards and no others. */
+const namesOf = (read: StoreRead, guardIds: (string | null)[]): Record<string, string> =>
+  Object.fromEntries(guardIds.flatMap((id) => (id && read.names[id] !== undefined ? [[id, read.names[id]] as const] : [])))
+
+export function toView(read: StoreRead, state: StoreState): StoreView {
+  const { facts, level } = read
+  const period = facts.period
+    ? { status: facts.period.status, by: facts.period.checked_by, at: facts.period.checked_at }
+    : null
+  const shared = { id: read.detachment_id, halfStart: facts.half_start, period }
+
+  if (level === 'cover') {
+    const keep = state.dates.flatMap((date, i) => (facts.served.includes(date) ? [i] : []))
+    const lines = state.lines.map((l) => lineOf(withHeld(read, state.dates, l), keep)).filter((l) => l.days.some((d) => d.mark !== 'blank'))
+    return {
+      ...shared, level, canWrite: false, dates: keep.map((i) => state.dates[i]), lines,
+      names: namesOf(read, lines.map((l) => l.guardId)),
+    }
+  }
+
+  const keep = state.dates.map((_, i) => i)
+  const lines = state.lines.map((l) => lineOf(withHeld(read, state.dates, l), keep))
+  const onLines = new Set(lines.map((l) => l.guardId))
+  const offers = read.offers.map((o) => ({ guardId: o.guard_id, name: o.name, slot: o.slot }))
+  const requests = facts.requests.flatMap((q): ViewRequest[] => {
+    if (q.status === 'answered') return []
+    const answer = read.answers[q.id]
+    return [{
+      id: q.id, kind: q.kind, date: q.work_date, shift: q.shift, guardId: q.guard_id, status: q.status, reason: q.reason, note: q.note,
+      askedAt: q.asked_at, by: answer?.by ?? null, mayAnswer: !!answer?.may, takeBack: !!answer?.take_back,
+    }]
+  })
+  const offered = offers.flatMap((o) => (o.guardId ? [o.guardId] : []))
+
+  return {
+    ...shared,
+    level,
+    canWrite: read.can_write,
+    print: printOf(state),
+    status: state.status,
+    dates: [...state.dates],
+    lines,
+    shifts: state.shifts,
+    items: state.items,
+    counts: state.counts,
+    names: namesOf(read, [...onLines, ...state.items.map((i) => i.guardId), ...requests.map((q) => q.guardId)]),
+    ownGuards: read.own_guard_ids.filter((id) => onLines.has(id)),
+    usualShift: Object.fromEntries(Object.entries(read.usual_shift).filter(([id]) => onLines.has(id) || offered.includes(id))),
+    offers,
+    silent: facts.silent
+      .filter((s) => onLines.has(s.guard_id))
+      .map((s) => ({ guardId: s.guard_id, before: s.before, soundedNow: s.sounded_now })),
+    requests,
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------
+// One date of a store, for the One day view. Its own allowlist: what that view and the opened day use, and nothing of the half month.
+
+export type ShiftNumbers = Pick<
+  ShiftState,
+  'date' | 'shift' | 'orderedHours' | 'limitHours' | 'claimed' | 'waiting' | 'short' | 'over'
+>
+/** What beside the numbers says how a shift stands: its open items, and the requests that name no guard. */
+export type ShiftNotes = {
+  items: Pick<OpenItem, 'kind' | 'date' | 'shift'>[]
+  requests: Pick<ViewRequest, 'guardId' | 'date' | 'shift' | 'by'>[]
+}
+
+export type OneDayLine = { guardId: string; day: ViewDay; unclear: boolean }
+
+type OneDayShared = { id: string; date: string; lines: OneDayLine[]; names: Record<string, string> }
+
+export type OneDayStore =
+  | (OneDayShared & { level: 'cover' })
+  | (OneDayShared & ShiftNotes & { level: Exclude<StoreLevel, 'cover'>; shifts: ShiftNumbers[] })
+
+const SHIFT_ITEMS: ReadonlySet<OpenItem['kind']> = new Set(['shift_short', 'shift_over', 'shift_hours'])
+
+/** null: the store's view does not hold the date (a covering SA who does not cover it). */
+export function toOneDay(view: StoreView, date: string): OneDayStore | null {
+  const at = view.dates.indexOf(date)
+  if (at < 0) return null
+  const lines = view.lines
+    .map((l): OneDayLine => ({ guardId: l.guardId, day: l.days[at], unclear: l.unclear }))
+    .filter((l) => l.day.mark !== 'blank')
+  const names = Object.fromEntries(lines.flatMap((l) => (l.guardId in view.names ? [[l.guardId, view.names[l.guardId]]] : [])))
+  const shared = { id: view.id, date, lines, names }
+  if (view.level === 'cover') return { ...shared, level: view.level }
+  return {
+    ...shared,
+    level: view.level,
+    shifts: view.shifts
+      .filter((s) => s.date === date)
+      .map((s) => ({
+        date: s.date, shift: s.shift, orderedHours: s.orderedHours, limitHours: s.limitHours, claimed: s.claimed, waiting: s.waiting,
+        short: s.short, over: s.over,
+      })),
+    items: view.items
+      .filter((i) => i.date === date && SHIFT_ITEMS.has(i.kind))
+      .map((i) => ({ kind: i.kind, date: i.date, shift: i.shift })),
+    requests: view.requests
+      .filter((q) => q.date === date && !q.guardId)
+      .map((q) => ({ guardId: q.guardId, date: q.date, shift: q.shift, by: q.by })),
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------
+// One opened day. Built field by field like the store, and only for a guard and date the store's view already shows.
+
+/** A time on the record. `not_recorded`: the noon stamp that stands for a time the office filled in without one. */
+export type RecordTime = string | 'not_recorded' | null
+
+export type DayDetail = {
+  record: { status: string; hours: number | null; clock: number | null; start: RecordTime; end: RecordTime } | null
+  /** The order of the day's shift, or of both when the shift is not known. Empty for a covering SA. */
+  orders: { shift: Shift; posts: number; hours: number | null }[]
+  relief: { arrived: boolean; reason: string | null } | null
+  set: { how: How; at: string; by: string | null; reason: ReasonCode | null; knownBy: KnownBy | null; note: string | null } | null
+  /** One per row another store has for the day. `store` is null where the viewer may not be told which store. */
+  elsewhere: { kind: 'worked' | OffKind; store: string | null }[]
+}
+
+export type DayHistory = {
+  at: string
+  by: string | null
+  action: string
+  kind: DayKind | null
+  hours: number | null
+  shift: Shift | null
+  reason: ReasonCode | null
+  knownBy: KnownBy | null
+  note: string | null
+}
+
+/**
+ * What opening a day answers. `soundoffIds`: the sound-offs filed at this store; the card loads them itself. `day`, `requests` and
+ * `unclear` are of the same read as the detail: the store on screen may be older.
+ */
+export type DayReply = {
+  soundoffIds: DmcCellSoundoffIds
+  detail: DayDetail
+  history: DayHistory[]
+  day: ViewDay
+  /** The open requests of this guard and date; none for a covering SA. */
+  requests: ViewRequest[]
+  unclear: boolean
+}
+
+const timeOf = (at: string | null): RecordTime => (!at ? null : isNoonPhtAnchor(at) ? 'not_recorded' : at)
+
+/** `names.stores`: by id, the names of the other stores the read left visible. `names.setBy`: who saved the day. */
+export function toDayDetail(
+  read: StoreRead,
+  state: StoreState,
+  guardId: string,
+  date: string,
+  names: { stores: Record<string, string>; setBy: string | null },
+): DayDetail {
+  const { facts } = read
+  const here = <T extends { guard_id: string; work_date: string }>(rows: T[]) =>
+    rows.filter((r) => r.guard_id === guardId && r.work_date === date)
+  const [record] = here(facts.records)
+  const [saved] = here(facts.days)
+  const relief = here(facts.relief)
+  const off = !!record && isNonWorkingStatus(record.status)
+  const clock = record ? clockHours(record) : null
+
+  const shift = (saved?.kind === 'worked' ? saved.shift : record?.shift) ?? read.usual_shift[guardId] ?? null
+  const orders = (['DS', 'NS'] as const)
+    .filter((s) => read.level !== 'cover' && (!shift || s === shift))
+    .flatMap((s) => {
+      const row = state.shifts.find((x) => x.date === date && x.shift === s)
+      if (row) return [{ shift: s, posts: row.orderedPosts, hours: row.orderedHours }]
+      // A shift with nothing ordered and nothing on it has no row in the state.
+      return shift ? [{ shift: s, posts: 0, hours: 0 }] : []
+    })
+
+  return {
+    record: record
+      ? {
+          status: record.status,
+          hours: off ? null : recordHours(record),
+          clock: clock === null ? null : Math.round(clock * 100) / 100,
+          start: timeOf(record.time_in),
+          end: timeOf(record.time_out),
+        }
+      : null,
+    orders,
+    relief: relief.length
+      ? { arrived: relief.every((r) => r.arrived), reason: relief.flatMap((r) => (r.reason ? [r.reason] : [])).join('; ') || null }
+      : null,
+    set: saved
+      ? { how: saved.how, at: saved.saved_at, by: names.setBy, reason: saved.reason, knownBy: saved.known_by, note: saved.note }
+      : null,
+    elsewhere: here(facts.elsewhere).map((e) => ({
+      kind: e.kind,
+      store: e.detachment_id ? (names.stores[e.detachment_id] ?? null) : null,
+    })),
+  }
+}
+
+export const toDayHistory = (rows: HistoryRow[]): DayHistory[] =>
+  rows.map((r) => ({
+    at: r.at,
+    by: r.who,
+    action: r.action,
+    kind: r.kind,
+    hours: r.hours === null ? null : Number(r.hours),
+    shift: r.shift,
+    reason: r.reason,
+    knownBy: r.known_by,
+    note: r.note,
+  }))

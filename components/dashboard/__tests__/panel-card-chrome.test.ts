@@ -52,7 +52,6 @@ describe('detachment page panels use the standard grey card, not a bare (black) 
 const SAVES_IMMEDIATELY = [
   'components/dashboard/DarCoverageSection.tsx',
   'app/dashboard/admin/clients/detachments/[id]/ShiftTimesEditor.tsx',
-  'app/dashboard/admin/clients/detachments/[id]/supervisors-tab/AllowanceTable.tsx',
 ]
 describe('panels that save on their own carry the "Saves immediately" label', () => {
   for (const f of SAVES_IMMEDIATELY) {

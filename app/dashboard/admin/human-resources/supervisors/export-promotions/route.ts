@@ -1,46 +1,29 @@
 // app/dashboard/admin/human-resources/supervisors/export-promotions/route.ts
 //
-// CSV export for the Promotions history tab. Honors the same query params
-// as the tab (dir = promote|demote|lateral). Capped at 5,000 rows.
-// Resolves changed_by UUIDs → emails via a single profiles lookup.
+// CSV export of "Promotions and changes". Honors the same query params as the tab (dir, from, to, q). Capped at 5,000 rows.
 
 import { NextRequest } from 'next/server'
-import { parseDirectionFilter, reclassifyDirectionShortLabel } from '@/lib/employees/reclassify-pure'
 import { requireAdminExportAccess } from '@/lib/export-auth'
 import { createClient } from '@/lib/supabase/server'
-import { todayPHT } from '@/lib/datetime/pht'
-import { promotionsHistoryQuery } from '@/lib/employees/promotions-query'
+import { formatDatePHT, todayPHT } from '@/lib/datetime/pht'
+import { loadSupervisorChanges, type SupervisorChange } from '@/lib/employees/supervisor-changes'
 import { toCsv, csvResponse, type CsvColumn } from '@/lib/csv'
-import { selectInChunksStrict } from '@/lib/supabase/chunked-in'
-import { fetchKeysetRows } from '@/lib/dashboard/fetch-keyset-rows'
-import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
+import { CHANGE_WORD, changeFromTo, changeSite, changedBy, filterChanges, parseChangeFilter } from '../changes-list'
 
 export const dynamic = 'force-dynamic'
 
 const MAX_ROWS = 5000
 
-type ExportRow = {
-  date: string
-  person: string
-  guard_code: string
-  direction: string
-  from_type: string
-  to_type: string
-  detachment: string
-  reason: string
-  changed_by: string
-}
-
-const COLUMNS: CsvColumn<ExportRow>[] = [
-  { header: 'Date (PHT)',   accessor: (r) => r.date },
-  { header: 'Person',       accessor: (r) => r.person },
-  { header: 'Guard Code',   accessor: (r) => r.guard_code },
-  { header: 'Direction',    accessor: (r) => r.direction },
-  { header: 'From',         accessor: (r) => r.from_type },
-  { header: 'To',           accessor: (r) => r.to_type },
-  { header: 'Detachment',   accessor: (r) => r.detachment },
-  { header: 'Reason',       accessor: (r) => r.reason },
-  { header: 'Changed by',   accessor: (r) => r.changed_by },
+const COLUMNS: CsvColumn<SupervisorChange>[] = [
+  { header: 'Date (PHT)',   accessor: (c) => formatDatePHT(c.date) },
+  { header: 'Person',       accessor: (c) => c.employeeName ?? '' },
+  { header: 'Guard Code',   accessor: (c) => c.guardCode ?? '' },
+  { header: 'Change',       accessor: (c) => CHANGE_WORD[c.kind] },
+  { header: 'From',         accessor: (c) => changeFromTo(c).from },
+  { header: 'To',           accessor: (c) => changeFromTo(c).to },
+  { header: 'Detachment',   accessor: (c) => changeSite(c) },
+  { header: 'Reason',       accessor: (c) => c.reason ?? c.cause ?? '' },
+  { header: 'Changed by',   accessor: (c) => changedBy(c) },
 ]
 
 export async function GET(req: NextRequest) {
@@ -48,80 +31,21 @@ export async function GET(req: NextRequest) {
   const denied = await requireAdminExportAccess('human-resources')
   if (denied) return denied
 
-  const sp   = req.nextUrl.searchParams
-  const dir  = sp.get('dir') ?? ''
-  const from = sp.get('from') ?? ''
-  const to   = sp.get('to') ?? ''
-  const qStr = sp.get('q') ?? ''
-
-  const supabase = await createClient()
-
-  // The API answers at most 1,000 rows per request, so a plain .limit(MAX_ROWS + 1) silently stopped at 1,000 changes and the truncation note below could
-  // never fire. fetchKeysetRows pages the (changed_at desc, id desc) order by keyset; repeated .or() calls AND in PostgREST, so the search group and the cursor combine.
-  let read
+  const sp = req.nextUrl.searchParams
+  let changes
   try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    read = await fetchKeysetRows<Record<string, any>>(
-      () => promotionsHistoryQuery(supabase, { direction: parseDirectionFilter(dir), from, to, q: qStr }),
-      { sort: { column: 'changed_at', ascending: false }, maxRows: MAX_ROWS },
-    )
+    changes = await loadSupervisorChanges(await createClient())
   } catch (e) {
     // Fixed text: the database message stays on the server.
-    console.error('[supervisors] could not export the promotions history', { error: e })
-    return new Response('Export failed: could not read the promotions history', { status: 500 })
+    console.error('[supervisors] could not export the promotions and changes', { error: e })
+    return new Response('Export failed: could not read the promotions and changes', { status: 500 })
   }
-
-  type RawRow = {
-    id: string
-    employee_id: string
-    guard_code: string | null
-    from_type: string
-    to_type: string
-    direction: string
-    reason: string | null
-    changed_at: string
-    changed_by: string | null
-    employees: { full_name?: string | null } | null
-    detachments: { name?: string | null } | null
-  }
-
-  const { rows: pageRowsRead, truncated } = read
-  const pageRows = pageRowsRead as RawRow[]
-
-  // Resolve changed_by UUIDs → emails, chunked (up to 5,000 changes can name more people than one .in() carries); a lost lookup fails the export.
-  const changedByIds = Array.from(
-    new Set(pageRows.map((r) => r.changed_by).filter((v): v is string => !!v))
-  )
-  const emailById = new Map<string, string>()
-  try {
-    const profiles = await selectInChunksStrict<{ id: string; email: string | null }>(
-      changedByIds,
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (chunk) => (supabase as any).from('profiles').select('id, email').in('id', chunk),
-    )
-    for (const p of profiles) if (p.email) emailById.set(p.id, p.email)
-  } catch (e) {
-    console.error('[supervisors] could not read who made the promotions changes', { error: e })
-    return new Response('Export failed: could not read who made the changes', { status: 500 })
-  }
-
-  const rows: ExportRow[] = pageRows.map((r) => ({
-    date: formatPhtDateTime(new Date(r.changed_at), 'medium'),
-    person:     r.employees?.full_name ?? '',
-    guard_code: r.guard_code ?? '',
-    direction:  reclassifyDirectionShortLabel(r.direction),
-    from_type:  r.from_type,
-    to_type:    r.to_type,
-    detachment: r.detachments?.name ?? '',
-    reason:     r.reason ?? '',
-    changed_by: r.changed_by ? (emailById.get(r.changed_by) ?? '') : '',
-  }))
-
-  const today = todayPHT()
-  const csv = toCsv(COLUMNS, rows)
-  const notice = truncated
-    ? `# Export limited to first ${MAX_ROWS} rows — use the direction filter to narrow the window.\r\n`
+  const rows = filterChanges(changes, {
+    kind: parseChangeFilter(sp.get('dir')), from: sp.get('from') ?? '', to: sp.get('to') ?? '', q: sp.get('q') ?? '',
+  })
+  const notice = rows.length > MAX_ROWS
+    ? `# Export limited to first ${MAX_ROWS} rows — use the filters to narrow the window.\r\n`
     : ''
 
-  return csvResponse(`reclassifications-${today}.csv`, notice + csv)
+  return csvResponse(`promotions-and-changes-${todayPHT()}.csv`, notice + toCsv(COLUMNS, rows.slice(0, MAX_ROWS)))
 }

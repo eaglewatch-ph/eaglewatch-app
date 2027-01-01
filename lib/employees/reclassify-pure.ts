@@ -25,6 +25,9 @@ export const SUPERVISOR_SLOT_TITLES = [
   'Supervisor Reliever',
 ] as const
 
+/** What a promoted guard becomes: a chain-of-command title (a supervisor), or Security Assistant. */
+export type PromotionPosition = (typeof SUPERVISOR_SLOT_TITLES)[number] | 'Security Assistant'
+
 export interface ReclassifyDecision {
   ok: boolean
   error?: string
@@ -78,18 +81,13 @@ export function planDemotion(currentType: string): ReclassifyDecision {
   return planReclassification(currentType, 'guard')
 }
 
-/** A reason is required for anything but a promotion. */
+/** Every role change needs a reason, a promotion included. */
 export function reasonRequired(direction: ReclassifyDirection): boolean {
-  return direction !== 'promote'
+  return Boolean(direction)
 }
 
 /** History label (profile timeline, Promotions tab, export). Unknown values fall
  *  back to a neutral label so a future direction never renders blank. */
-/** Short noun for table badges / the CSV export ('Promote', 'Demote', 'Role change'). */
-export function reclassifyDirectionShortLabel(direction: string): string {
-  return direction === 'promote' ? 'Promote' : direction === 'demote' ? 'Demote' : 'Role change'
-}
-
 export function reclassifyDirectionLabel(direction: string): string {
   switch (direction) {
     case 'promote': return 'Promoted'
@@ -97,16 +95,6 @@ export function reclassifyDirectionLabel(direction: string): string {
     case 'lateral': return 'Changed role'
     default: return 'Changed role'
   }
-}
-
-/** The directions the history surfaces accept in a URL filter. */
-export const RECLASSIFY_DIRECTION_FILTERS = ['promote', 'demote', 'lateral'] as const
-export type ReclassifyDirectionFilter = (typeof RECLASSIFY_DIRECTION_FILTERS)[number]
-
-export function parseDirectionFilter(value: string | null | undefined): ReclassifyDirectionFilter | undefined {
-  return (RECLASSIFY_DIRECTION_FILTERS as readonly string[]).includes(value ?? '')
-    ? (value as ReclassifyDirectionFilter)
-    : undefined
 }
 
 // ---------------------------------------------------------------------------

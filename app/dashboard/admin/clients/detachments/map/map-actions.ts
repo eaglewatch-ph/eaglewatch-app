@@ -19,6 +19,8 @@ import { dataGapIdsForRows } from '@/lib/detachments/data-gap'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
 import { fillCommanderContacts } from './commander-contacts'
 import { fillPooledNames } from './pooled-names'
+import { loadClientRequirements } from '@/lib/client-requirements/load'
+import { effectiveUniform } from '@/lib/client-requirements/resolve'
 
 const ACTIVE = ['operational', 'single_post']
 
@@ -176,7 +178,7 @@ export async function getDetachmentDrawerProps(id: string): Promise<DrawerProps 
   const supabase = await createClient()
 
   const { data: det } = await supabase.from('detachments')
-    .select('name, contact_number, address_1, address_2, city, uniform_type, duty_ds_start').eq('id', id).maybeSingle()
+    .select('name, client_id, contact_number, address_1, address_2, city, uniform_type, duty_ds_start').eq('id', id).maybeSingle()
   if (!det) return { error: 'Detachment not found' }
 
   // roster cluster: this detachment + any detachment that shares one of its
@@ -192,11 +194,18 @@ export async function getDetachmentDrawerProps(id: string): Promise<DrawerProps 
     for (const r of (data ?? []) as { detachment_id: string }[]) cluster.add(r.detachment_id)
   }
 
-  const d = det as { name: string; contact_number: string | null; address_1: string | null; address_2: string | null; city: string; uniform_type: string | null; duty_ds_start: string | null }
+  // The uniform shown is the site's own, else its client's. A failed read says so: it must not copy out as "no uniform".
+  const clientReqs = await loadClientRequirements(supabase).catch((error: unknown) => {
+    console.error('[detachments] client requirements read failed', { error })
+    return null
+  })
+  if (!clientReqs) return { error: 'Could not load the detachment. Try again.' }
+
+  const d = det as { name: string; client_id: string | null; contact_number: string | null; address_1: string | null; address_2: string | null; city: string; uniform_type: string | null; duty_ds_start: string | null }
   return {
     clipboard: {
       name: d.name, contact_number: d.contact_number, address_1: d.address_1, address_2: d.address_2,
-      city: d.city, uniform_type: d.uniform_type, duty_ds_start: d.duty_ds_start,
+      city: d.city, uniform_type: effectiveUniform(clientReqs.get(d.client_id ?? '')?.values, d.uniform_type), duty_ds_start: d.duty_ds_start,
     },
     rosterClusterIds: [...cluster],
   }

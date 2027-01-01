@@ -12,7 +12,7 @@ import type { BatchOption } from './batch-options'
 import { ScreeningCriteriaFields } from '@/components/screening/ScreeningCriteriaFields'
 import type { RawScreeningCriteria, ResolvedScreeningCriteria } from '@/lib/screening/types'
 import { isValidPhPhone } from '@/lib/detachments/phone'
-import { EMAIL_COLLISION_WARNING, MISSING_RECIPIENTS_NUDGE, DEPARTED_SUPERVISOR_WARNING_TAIL } from '@/lib/detachments/remediation'
+import { EMAIL_COLLISION_WARNING, MISSING_RECIPIENTS_NUDGE } from '@/lib/detachments/remediation'
 import { formatDistance, hasConfirmedDuplicate, type SimilarDetachment } from '@/lib/detachments/similar-names'
 import { findSimilarDetachmentNames } from './similar-name-actions'
 import type { PoolStanding } from '@/lib/detachments/pools'
@@ -464,11 +464,10 @@ export default function DetachmentForm({
   const showSinglePostWarning = clientIsDominant && status === 'operational'
 
   const saveWarning = state?.warning ?? initialWarning
-  // The banner's jump button. A warning that is only about the supervisor roster has no email field to send anyone to.
+  // The banner's jump button.
   const warningAction = !saveWarning || saveWarning.startsWith(NOT_SAVED_PREFIX) ? null
     : saveWarning.includes(EMAIL_COLLISION_WARNING) ? 'Review email fields'
-    : saveWarning.includes(MISSING_RECIPIENTS_NUDGE) || !saveWarning.endsWith(DEPARTED_SUPERVISOR_WARNING_TAIL) ? 'Add recipients'
-    : null
+    : 'Add recipients'
 
   // EagerUploader uploads photos immediately on selection. By submit time the
   // hidden <input name="photo_url"> already carries the finished URL — real
@@ -1033,39 +1032,40 @@ export default function DetachmentForm({
           {darCoverageSlot}
         </div>
 
-        {/* Tab 5: Supervisors. The panel loads its own data the first time this
-            tab is shown, so it needs to know when that happens — the other tabs'
-            slots arrive already-rendered from the server. */}
-        <div {...panelProps('supervisors')} className={activeTab !== 'supervisors' ? 'hidden' : 'space-y-4'}>
-          <TabActive active={activeTab === 'supervisors'}>
-            {supervisorsTabSlot ?? (!isEditing && <NewSupervisorsSection required={needsSetup} />)}
-          </TabActive>
-          <section className={CARD}>
-            <h3 className={CARD_TITLE}>Supervisor day-off</h3>
-            <p className="text-xs text-gray-500">{SAVED_WITH_FORM}</p>
-            <div className="flex flex-wrap gap-2" role="group" aria-label="Supervisor day-off">
-              {([
-                { value: 'standard',  label: 'Standard (rotating)' },
-                { value: 'monday',    label: 'Mon' },
-                { value: 'tuesday',   label: 'Tue' },
-                { value: 'wednesday', label: 'Wed' },
-                { value: 'thursday',  label: 'Thu' },
-                { value: 'friday',    label: 'Fri' },
-                { value: 'saturday',  label: 'Sat' },
-                { value: 'sunday',    label: 'Sun' },
-              ] as { value: SupervisorDayOff; label: string }[]).map((opt) => (
-                <label key={opt.value} className={cn(TAP_MD, 'inline-flex min-w-[44px] items-center justify-center gap-1.5 rounded-full border border-gray-300 px-3 text-sm text-gray-700 cursor-pointer has-[:checked]:border-blue-500 has-[:checked]:bg-blue-50')}>
-                  {/* tap-ok: native checkbox — the wrapping <label> above carries TAP_MD and forwards the tap */}
-                  <input type="checkbox" name="supervisor_day_off" value={opt.value}
-                    defaultChecked={(dv.supervisor_day_off ?? []).includes(opt.value)}
-                    className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
-                  {opt.label}
-                </label>
-              ))}
-            </div>
-            <p className="text-xs text-gray-400 mt-1">Pick one or more. Empty = unset.</p>
-          </section>
-        </div>
+        {/* Tab 5: Supervisors. On Add Detachment the people and the day-off are saved with the form. On a saved detachment the
+            tab saves by itself and renders outside the <form>, below. */}
+        {!isEditing && (
+          <div {...panelProps('supervisors')} className={activeTab !== 'supervisors' ? 'hidden' : 'space-y-4'}>
+            <TabActive active={activeTab === 'supervisors'}>
+              <NewSupervisorsSection required={needsSetup} />
+            </TabActive>
+            <section className={CARD}>
+              <h3 className={CARD_TITLE}>Supervisor day-off</h3>
+              <p className="text-xs text-gray-500">{SAVED_WITH_FORM}</p>
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Supervisor day-off">
+                {([
+                  { value: 'standard',  label: 'Standard (rotating)' },
+                  { value: 'monday',    label: 'Mon' },
+                  { value: 'tuesday',   label: 'Tue' },
+                  { value: 'wednesday', label: 'Wed' },
+                  { value: 'thursday',  label: 'Thu' },
+                  { value: 'friday',    label: 'Fri' },
+                  { value: 'saturday',  label: 'Sat' },
+                  { value: 'sunday',    label: 'Sun' },
+                ] as { value: SupervisorDayOff; label: string }[]).map((opt) => (
+                  <label key={opt.value} className={cn(TAP_MD, 'inline-flex min-w-[44px] items-center justify-center gap-1.5 rounded-full border border-gray-300 px-3 text-sm text-gray-700 cursor-pointer has-[:checked]:border-blue-500 has-[:checked]:bg-blue-50')}>
+                    {/* tap-ok: native checkbox — the wrapping <label> above carries TAP_MD and forwards the tap */}
+                    <input type="checkbox" name="supervisor_day_off" value={opt.value}
+                      defaultChecked={(dv.supervisor_day_off ?? []).includes(opt.value)}
+                      className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
+                    {opt.label}
+                  </label>
+                ))}
+              </div>
+              <p className="text-xs text-gray-400 mt-1">Pick one or more. Empty = unset.</p>
+            </section>
+          </div>
+        )}
 
         {/* Tab 6: Requirements */}
         <div {...panelProps('requirements')} className={activeTab !== 'requirements' ? 'hidden' : 'space-y-4'}>
@@ -1313,6 +1313,12 @@ export default function DetachmentForm({
           </div>
         </div>
       </form>
+      {/* Loads its own data the first time the tab is shown. Its controls must never post with Save Detachment. */}
+      {isEditing && (
+        <div {...panelProps('supervisors')} className={activeTab !== 'supervisors' ? 'hidden' : 'space-y-4'}>
+          <TabActive active={activeTab === 'supervisors'}>{supervisorsTabSlot}</TabActive>
+        </div>
+      )}
       {subDetachmentsSlot && (
         <div data-testid="sub-detachments-outside-form"
           className={activeTab !== 'sub-detachments' ? 'hidden' : 'mt-4 space-y-4'}>
@@ -1353,7 +1359,10 @@ export default function DetachmentForm({
             Cancel
           </Link>
           <span className="text-xs text-gray-500">
-            {dirty ? <span className="font-medium text-amber-700">Unsaved changes</span> : 'Save Detachment saves every tab.'}
+            {dirty ? <span className="font-medium text-amber-700">Unsaved changes</span>
+              : !isEditing ? 'Save Detachment saves every tab.'
+              : activeTab === 'supervisors' ? 'This tab saves by itself.'
+              : 'Save Detachment saves every tab except Supervisors.'}
           </span>
         </div>
       </div>

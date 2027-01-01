@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   RECLASSIFY_FAILED_MESSAGE, RECLASSIFY_RETRY_MESSAGE, RECLASSIFY_UNCONFIRMED_MESSAGE,
   RECLASSIFY_RPC_ARG_KEYS, isReclassifyUncertain, reclassifyErrorToken,
-  currentSlotsText, directionFor, mapReclassifyError, parseDirectionFilter, planDemotion, planPromotion, planReclassification,
+  currentSlotsText, directionFor, mapReclassifyError, planDemotion, planPromotion, planReclassification,
   reasonRequired, reclassifyDirectionLabel, roleTargetOptions, skipReasonText, slotsRemovedText, terminalBlocksTarget, validTargets,
 } from './reclassify-pure'
 
@@ -37,8 +37,8 @@ describe('planReclassification', () => {
     expect(directionFor('supervisor', 'sa')).toBe('lateral')
   })
 
-  it('requires a reason for demote and lateral only', () => {
-    expect(reasonRequired('promote')).toBe(false)
+  it('requires a reason in every direction, a promotion included', () => {
+    expect(reasonRequired('promote')).toBe(true)
     expect(reasonRequired('demote')).toBe(true)
     expect(reasonRequired('lateral')).toBe(true)
   })
@@ -59,12 +59,6 @@ describe('history labels', () => {
     expect(reclassifyDirectionLabel('demote')).toBe('Demoted')
     expect(reclassifyDirectionLabel('lateral')).toBe('Changed role')
     expect(reclassifyDirectionLabel('whatever')).toBe('Changed role')
-  })
-  it('parses the URL direction filter including lateral', () => {
-    expect(parseDirectionFilter('lateral')).toBe('lateral')
-    expect(parseDirectionFilter('promote')).toBe('promote')
-    expect(parseDirectionFilter('nope')).toBeUndefined()
-    expect(parseDirectionFilter(undefined)).toBeUndefined()
   })
 })
 

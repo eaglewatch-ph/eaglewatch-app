@@ -3,11 +3,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { __resetUrlParamsOptimistic } from '@/lib/use-url-params'
 
 // The failure caught: a direction or page link built from the last rendered URL dropped a search that was still loading.
-const { push, replace, url, loader, history } = vi.hoisted(() => ({
+const { push, replace, url, history, addReason } = vi.hoisted(() => ({
   push: vi.fn(),
   replace: vi.fn(),
   url: new URLSearchParams('view=promotions&page=2'),
-  loader: vi.fn(),
+  addReason: vi.fn(),
   // `dropped` names a table whose read gets no reply: status 0 with neither data nor error.
   history: { rows: [] as Array<Record<string, unknown>>, firstPageFails: false, dropped: '' },
 }))
@@ -45,58 +45,61 @@ vi.mock('../PromotionsFilterBar', async () => {
     },
   }
 })
-vi.mock('@/lib/employees/reclassification-history', () => ({ loadReclassificationHistory: loader }))
 vi.mock('server-only', () => ({}))
-// Stands in for PostgREST with an exact count: a range starting past the total is an error (PGRST103) with no rows and no count.
+// Stands in for PostgREST: the history is the role changes; positions and exits are empty.
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     from: (table: string) => {
       const b: Record<string, unknown> = {}
-      const reply = () => history.dropped === table
-        ? { data: null, count: null, error: null, status: 0 }
-        : { data: [], error: null, status: 200 }
-      for (const f of ['select', 'order', 'ilike', 'or', 'eq']) b[f] = () => b
-      for (const f of ['limit', 'in']) b[f] = async () => reply()
-      b.range = async (from: number, to: number) =>
-        history.dropped === table
-          ? reply()
-          : from === 0 && history.firstPageFails
-          ? { data: null, count: null, error: { code: '57014' } }
-          : from > history.rows.length
-          ? { data: null, count: null, error: { code: 'PGRST103' } }
-          : { data: history.rows.slice(from, to + 1), count: history.rows.length, error: null }
+      const rows = () => (table === 'employee_classification_changes' ? history.rows : [])
+      const reply = (from = 0, to = Infinity) => history.dropped === table
+        ? { data: null, error: null, status: 0 }
+        : history.firstPageFails && table === 'employee_classification_changes'
+        ? { data: null, error: { code: '57014' }, status: 500 }
+        : { data: rows().slice(from, to + 1), error: null, status: 200 }
+      for (const f of ['select', 'order', 'eq', 'in']) b[f] = () => b
+      b.range = async (from: number, to: number) => reply(from, to)
+      b.then = (resolve: (v: unknown) => unknown) => resolve(reply())
       return b
     },
   }),
 }))
-vi.mock('@/components/datetime/PhtDateTime', () => ({ PhtDateTime: () => null }))
 vi.mock('@/components/admin/queue-page/ExportCsvButton', () => ({ default: () => null }))
+vi.mock('@/lib/ui/safe-refresh', () => ({ useSafeRefresh: () => async () => {}, UNSAVED_EDITS_TOAST_TEXT: '' }))
+vi.mock('../actions', () => ({ addPromotionReason: addReason }))
 
 import PromotionsTab from '../PromotionsTab'
 
 const pushed = () => Object.fromEntries(new URL(push.mock.lastCall![0] as string, 'http://localhost').searchParams)
+/** Promotions without a reason, one a day, newest last. */
+const changes = (n: number) => Array.from({ length: n }, (_, i) => ({
+  id: `r${String(i).padStart(3, '0')}`, employee_id: `e${i}`, from_type: 'guard', to_type: 'supervisor', direction: 'promote',
+  detachment_id: null, position: null, reason: null, reason_added_by: null, reason_added_at: null,
+  changed_at: '2026-01-05T00:00:00Z', changed_by: null, employees: { full_name: `Sample Person ${i}`, guard_code: null }, detachments: null,
+}))
 
 beforeEach(() => {
   __resetUrlParamsOptimistic()
   for (const k of ['dir', 'q', 'from', 'to']) url.delete(k)
   push.mockClear()
   replace.mockClear()
+  addReason.mockReset()
   history.rows = []
   history.firstPageFails = false
   history.dropped = ''
-  loader.mockReset().mockResolvedValue({ rows: [], total: 120, pageSize: 50, page: 2 })
 })
 
 describe('Promotions tab links', () => {
-  it('a direction link and the pager keep a search that is still loading', async () => {
+  it('a kind link and the pager keep a search that is still loading', async () => {
+    history.rows = changes(120)
     render(await PromotionsTab({ page: 2 }))
     fireEvent.click(screen.getByText('Pending search'))
 
-    fireEvent.click(screen.getByText('Demotions'))
-    expect(pushed()).toEqual({ view: 'promotions', q: 'sample', dir: 'demote' })
+    fireEvent.click(screen.getByText('Demotions and role changes'))
+    expect(pushed()).toEqual({ view: 'promotions', q: 'sample', dir: 'demotions_roles' })
 
     fireEvent.click(screen.getByText('3'))
-    expect(pushed()).toEqual({ view: 'promotions', q: 'sample', dir: 'demote', page: '3' })
+    expect(pushed()).toEqual({ view: 'promotions', q: 'sample', dir: 'demotions_roles', page: '3' })
     expect(push.mock.lastCall![1]).toEqual({ scroll: true })
   })
 })
@@ -104,27 +107,20 @@ describe('Promotions tab links', () => {
 describe('Promotions tab with a filter that matches nothing', () => {
   // Caught: Clear filters dropped the tab from the URL (the page fell back to the roster) or left a filter on.
   it('offers Clear filters, which keeps the tab', async () => {
-    loader.mockResolvedValue({ rows: [], total: 0, pageSize: 50, page: 1 })
-    for (const [k, v] of Object.entries({ dir: 'demote', q: 'nobody', from: '2026-01-05', to: '2026-01-09' })) url.set(k, v)
-    render(await PromotionsTab({ page: 1, direction: 'demote', q: 'nobody', from: '2026-01-05', to: '2026-01-09' }))
+    for (const [k, v] of Object.entries({ dir: 'demotions_roles', q: 'nobody', from: '2026-01-05', to: '2026-01-09' })) url.set(k, v)
+    render(await PromotionsTab({ page: 1, kind: 'demotions_roles', q: 'nobody', from: '2026-01-05', to: '2026-01-09' }))
     fireEvent.click(screen.getAllByRole('button', { name: 'Clear filters' })[0])
     expect(replace.mock.lastCall![0]).toBe('/dashboard/admin/human-resources/supervisors?view=promotions')
   })
 })
 
 describe('Promotions tab page past the end of the list', () => {
-  // Caught: a page number taken from a longer list showed "No reclassifications yet." with no pager although rows match.
-  // 100 rows is the edge where the database answers with an empty page instead of an error.
+  // Caught: a page number taken from a longer list showed an empty list with no pager although rows match.
   it.each([
     { matching: 5, shown: 5, lastPage: null },
     { matching: 100, shown: 50, lastPage: '2' },
   ])('page 3 of $matching rows shows the last page that exists', async ({ matching, shown, lastPage }) => {
-    const actual = await vi.importActual<typeof import('@/lib/employees/reclassification-history')>('@/lib/employees/reclassification-history')
-    loader.mockImplementation(actual.loadReclassificationHistory)
-    history.rows = Array.from({ length: matching }, (_, i) => ({
-      id: `r${i}`, employee_id: `e${i}`, guard_code: null, from_type: 'guard', to_type: 'supervisor', direction: 'promote',
-      reason: null, changed_at: '2026-01-05T00:00:00Z', changed_by: null, employees: { full_name: `Sample Person ${i}` }, detachments: null,
-    }))
+    history.rows = changes(matching)
 
     render(await PromotionsTab({ page: 3 }))
 
@@ -134,31 +130,56 @@ describe('Promotions tab page past the end of the list', () => {
     if (lastPage) expect(screen.getByText(lastPage, { selector: 'a' }).getAttribute('aria-current')).toBe('page')
     else expect(screen.queryByText('1', { selector: 'a' })).toBeNull()
   })
+
+  // Caught: changes of one instant in no fixed order, so a line shows on two pages and another on none (h17).
+  it('puts every line on exactly one page, whatever order the reads answer in', async () => {
+    const names = async (page: number) => {
+      const view = render(await PromotionsTab({ page }))
+      const found = within(screen.getByRole('table')).getAllByText(/^Sample Person/).map((e) => e.textContent)
+      view.unmount()
+      return found
+    }
+    history.rows = changes(60)
+    const first = await names(1)
+    history.rows = changes(60).reverse()
+    expect(new Set([...first, ...await names(2)]).size).toBe(60)
+  })
 })
 
 describe('Promotions tab when a read fails', () => {
-  // Caught: page 3 of a shorter list, then a database error on the page-1 read, showed "No reclassifications yet." although rows match.
-  it('shows the load-failed alert, not an empty list', async () => {
-    const actual = await vi.importActual<typeof import('@/lib/employees/reclassification-history')>('@/lib/employees/reclassification-history')
-    loader.mockImplementation(actual.loadReclassificationHistory)
-    history.firstPageFails = true
+  // Caught: a database error, or a request that got no reply, showed an empty history (or a dash for every name).
+  it.each([
+    { failure: 'error', dropped: '' },
+    { failure: 'dropped', dropped: 'employee_classification_changes' },
+    { failure: 'dropped', dropped: 'profiles' },
+  ])('shows the load-failed alert, not an empty list ($failure $dropped)', async ({ failure, dropped }) => {
+    history.rows = changes(1).map((r) => ({ ...r, changed_by: 'u1' }))
+    history.firstPageFails = failure === 'error'
+    history.dropped = dropped
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
 
     render(await PromotionsTab({ page: 3 }))
 
-    expect(screen.getByRole('alert').textContent).toContain('the promotions history')
-    expect(screen.queryByText('No promotions, demotions or role changes yet.')).toBeNull()
+    expect(screen.getByRole('alert').textContent).toContain('the promotions and changes')
+    expect(screen.queryByText('No promotions or changes yet.')).toBeNull()
     log.mockRestore()
   })
 })
 
-describe('Promotions history when a read gets no reply', () => {
-  // Caught: a dropped request read as an empty result: "0 changes", or a dash for every Changed by.
-  it.each(['employee_classification_changes', 'profiles'])('a dropped %s read fails the load', async (table) => {
-    const actual = await vi.importActual<typeof import('@/lib/employees/reclassification-history')>('@/lib/employees/reclassification-history')
-    history.rows = [{ id: 'r1', employee_id: 'e1', changed_by: 'u1', changed_at: '2026-01-05T00:00:00Z' }]
-    history.dropped = table
+describe('Add reason', () => {
+  // Caught: a refused save closed the box or emptied it, and the typed reason was gone.
+  it('keeps what was typed when the save is refused', async () => {
+    history.rows = changes(1)
+    addReason.mockResolvedValue({ error: 'Not saved. Someone else is saving. Try again in a moment.' })
+    render(await PromotionsTab({ page: 1, canEdit: true }))
+    const table = within(screen.getByRole('table'))
 
-    await expect(actual.loadReclassificationHistory({})).rejects.toThrow('Could not read the promotions history')
+    fireEvent.click(table.getByRole('button', { name: 'Add reason' }))
+    fireEvent.change(table.getByRole('textbox'), { target: { value: 'Passed the exam' } })
+    fireEvent.click(table.getByRole('button', { name: 'Save' }))
+
+    expect((await table.findByRole('alert')).textContent).toContain('Someone else is saving')
+    expect((table.getByRole('textbox') as HTMLInputElement).value).toBe('Passed the exam')
+    expect(addReason).toHaveBeenCalledWith('r000', 'Passed the exam')
   })
 })

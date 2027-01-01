@@ -104,6 +104,8 @@ interface World {
   trackerError?: unknown
   /** An error reading doc201_renewal_submissions. */
   renewalError?: unknown
+  /** An error for every read of the named table. */
+  tableErrors?: Record<string, unknown>
   /** An error for doc201_mark_tracker_dates. */
   markError?: unknown
   /** document_types.id per record key (default: TYPE_IDS). */
@@ -179,6 +181,7 @@ function world(w: World) {
   const handler: Handler = (table, calls) => {
     if (table === 'doc201_tracker_dates') return w.trackerError ? { error: w.trackerError } : { data: w.tracker ?? [] }
     if (table === 'doc201_renewal_submissions' && w.renewalError) return { error: w.renewalError }
+    if (w.tableErrors?.[table]) return { error: w.tableErrors[table] }
     if (isBatchTable(table)) {
       if (hasCall(calls, 'gt')) return w.committedError ? { error: w.committedError } : { data: w.committed ?? [] }
       if (isClaim(table, calls)) {
@@ -350,10 +353,36 @@ describe('commit claim (lease)', () => {
     expect(chains.some((c) => isRelease(c.table, c.calls))).toBe(true)
   })
 
+  // Failure caught (#818): the records read fails, every paper on file looks new, and Confirm stages that as the plan.
+  it('a failed records read on the first attempt stages nothing, writes nothing and releases the claim', async () => {
+    const row = {
+      rowIndex: 1, guardCode: '100', name: 'Alpha, Ana A.', fileStatus: 'Active', detachmentName: null, licenseExpiry: null,
+      expiries: Object.fromEntries(DOC201_DOC_KEYS.map((k) => [k, null])),
+    }
+    const { chains, rpcCalls } = world({
+      batch: { ...stuckBatch(null), parsed_payload: { rows: [row], fileDate: '2026-10-27' } },
+      employees: [{ id: 'e1', guard_code: '100', full_name: 'Alpha, Ana A.', status: 'on_duty', license_expiry_date: null }],
+      tableErrors: { employee_document_records: { message: 'down' } },
+    })
+    expect(await commitDoc201Import({ importId: 'b1' })).toEqual({ error: 'Could not read the guards and papers on file. Nothing has been saved \u2014 please try again.' })
+    expect(chains.some((c) => isStage(c.table, c.calls))).toBe(false)
+    expect(rpcCalls).toEqual([])
+    expect(chains.some((c) => isRelease(c.table, c.calls))).toBe(true)
+  })
+
+  // Failure caught: a Finish whose read fails claims nothing was saved (part of it may be), or keeps the claim and blocks the retry.
+  it('a failed read on a retry says nothing MORE was saved and releases the claim', async () => {
+    const { chains, rpcCalls } = world({ batch: stuckBatch(basePlan({})), tableErrors: { employees: { message: 'down' } } })
+    expect(await commitDoc201Import({ importId: 'b1' })).toEqual({ error: 'Could not read the guards and papers on file. Nothing more has been saved \u2014 please try again.' })
+    expect(rpcCalls).toEqual([])
+    expect(chains.some((c) => isRelease(c.table, c.calls))).toBe(true)
+  })
+
   it('releases the claim when the commit throws', async () => {
     const fake = world({ batch: stuckBatch(basePlan({})) })
     const base = fake.admin.from
-    fake.admin.from = (t: string) => { if (t === 'document_types') throw new Error('boom'); return base(t) }
+    // not one of the guarded reads: those return an error instead of throwing
+    fake.admin.from = (t: string) => { if (t === 'employee_document_records') throw new Error('boom'); return base(t) }
     await expect(commitDoc201Import({ importId: 'b1' })).rejects.toThrow('boom')
     expect(fake.chains.some((c) => isRelease(c.table, c.calls))).toBe(true)
   })

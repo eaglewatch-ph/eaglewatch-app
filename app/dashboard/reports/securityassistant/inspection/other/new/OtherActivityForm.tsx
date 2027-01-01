@@ -156,7 +156,6 @@ export default function OtherActivityForm({
     if (busy || submittedRef.current) return
     setError(null)
     const fd = new FormData(e.currentTarget)
-    flushDraft() // a pending debounced edit is written now, so the copy taken if this is queued holds what is sent (#776)
     const clientSubmissionId = crypto.randomUUID()
     fd.set('client_submission_id', clientSubmissionId)
     setBusy(true)
@@ -175,6 +174,7 @@ export default function OtherActivityForm({
           if (r?.error) { serverError = true; setError(r.error) }
         },
         buildQueueItem: () => buildQueueItem(fd),
+        flushDraft,
       })
       if (res.blocked) { submit.set('blocked'); setError('Finish or remove the photo first, then submit.'); return }
       if (res.queued) { submit.set('queued'); setQueued(true); return }

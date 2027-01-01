@@ -310,8 +310,6 @@ function Beyond12FormInner({
   const finalLocked = mode === 'edit' && initial?.stage === 'final'
 
   function buildQueueItem(fd: FormData): BuiltItem {
-    // Write a waiting autosave before the draft is copied onto the queued report, so the copy holds what is sent (#776).
-    flush()
     const entries: Array<[string, string]> = []
     for (const [k, v] of fd.entries()) if (typeof v === 'string') entries.push([k, v])
     return { formId: FORM_ID, userId, kind: 'formdata', payload: entries, doneUrls: [], pendingPhotos: [], label: 'Beyond 12 hours report' }
@@ -367,6 +365,7 @@ function Beyond12FormInner({
           }
         },
         buildQueueItem: () => buildQueueItem(fd),
+        flushDraft: flush,
       })
       if (res.queued) { telemetry.set('queued'); setQueued(true); return }
       if (failed) telemetry.set('error')

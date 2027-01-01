@@ -542,18 +542,21 @@ async function applyReplay(a: Attempt, replay: Replay, now: () => number, deps: 
     // Only the item's OWN account's draft (exact key, plus per-record variants): another account's
     // unsubmitted draft for the same form is not ours to clear (F13).
     // (Beyond 12 supervisor: only the replayed detachment's draft, nothing for an edit; see replay-draft-clear.ts.)
-    const targets = draftClearTargets(item)
-    if (item.draftCopy) {
-      // A draft is the sent report's only while it still holds the data copied when the report was queued (#776): changed data,
-      // or a key made since, is a newer unsent one. Judged key by key; an autosave's new save time alone changes nothing.
-      for (const [key, data] of Object.entries(readDraftData(targets.exact, targets.prefixes) ?? {})) {
-        if (item.draftCopy[key] === data) removeDraft(key)
+    // A draft expires after DEFAULT_TTL_MS: past that age the report's own is gone, so one found now is newer and unsent,
+    // even when it holds the same text.
+    if (now() - item.savedAt <= DEFAULT_TTL_MS) {
+      const targets = draftClearTargets(item)
+      if (item.draftCopy) {
+        // A draft is the sent report's only while it still holds the data copied for the queued report (#776): changed data,
+        // or a key made since, is a newer unsent one. Judged key by key; an autosave's new save time alone changes nothing.
+        for (const [key, data] of Object.entries(readDraftData(targets.exact, targets.prefixes) ?? {})) {
+          if (item.draftCopy[key] === data) removeDraft(key)
+        }
+      } else {
+        // A row queued without the copy (by the older app).
+        for (const key of targets.exact) removeDraft(key)
+        for (const prefix of targets.prefixes) clearDraftsByPrefix(prefix)
       }
-    } else if (now() - item.savedAt <= DEFAULT_TTL_MS) {
-      // A row queued without the copy. A draft expires after DEFAULT_TTL_MS: past that age the report's own is gone, so one
-      // found now is newer and unsent.
-      for (const key of targets.exact) removeDraft(key)
-      for (const prefix of targets.prefixes) clearDraftsByPrefix(prefix)
     }
     if (result.note && ownerSignedIn(item) && !notedAnnounced.has(item.id)) { notedAnnounced.add(item.id); deps.onNote?.(item, result.note) }
   } else if (result.transient) {

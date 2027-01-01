@@ -129,7 +129,6 @@ export default function SAInspectionDetForm({
     )
     if (visitErr) { setError(visitErr); return }
     const fd = new FormData(e.currentTarget)
-    flushDraft() // a pending debounced edit is written now, so the copy taken if this is queued holds what is sent (#776)
     // One id per UNCHANGED payload (double tap / unchanged retry reuse it; an edit mints a new one): lib/offline/stable-submission-id.ts.
     const pendingPhotos = items.filter((i) => i.status !== 'done' && i.file).map((i) => ({ name: (i.file as File).name, size: (i.file as File).size, lastModified: (i.file as File).lastModified }))
     const clientSubmissionId = stableSubmissionId(submissionRef, `${draftKey('sa-inspection-det-ps', userId)}:submission`, snapshotKeyOf(fd, pendingPhotos), Date.now())
@@ -150,6 +149,7 @@ export default function SAInspectionDetForm({
           if (r?.error) { serverError = true; setError(r.error) }
         },
         buildQueueItem: () => buildQueueItem(fd),
+        flushDraft,
       })
       if (res.blocked) { submit.set('blocked'); setError('Finish or remove the photo first, then submit.'); return }
       if (res.queued) { submit.set('queued'); setQueued(true); return }

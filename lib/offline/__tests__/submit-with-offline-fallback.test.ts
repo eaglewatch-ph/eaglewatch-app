@@ -14,7 +14,7 @@ import { idbClear, _resetOfflineDBForTests, openOfflineDB } from '@/lib/offline/
 import { showQueuedToast } from '@/lib/offline/queued-toast'
 import { SignedOutError } from '@/lib/offline/signed-out-error'
 import { SIGNED_OUT_BODY, SIGNED_OUT_DIGEST } from '@/lib/auth/signed-out'
-import { draftKey, writeDraft } from '@/lib/forms/draft-storage'
+import { clearDraftsByPrefix, DRAFT_PREFIX, draftKey, readDraft, writeDraft } from '@/lib/forms/draft-storage'
 
 function setOnLine(v: boolean) {
   Object.defineProperty(navigator, 'onLine', { configurable: true, value: v })
@@ -33,6 +33,7 @@ describe('submitWithOfflineFallback', () => {
     mockLocalUser('u1')
     _resetOfflineDBForTests(); await openOfflineDB(); await idbClear('queue')
     setOnLine(true); vi.clearAllMocks()
+    clearDraftsByPrefix(DRAFT_PREFIX) // also forgets what "this page" wrote in the test before
     _resetQueueRetryStreakForTests()
   })
 
@@ -43,15 +44,21 @@ describe('submitWithOfflineFallback', () => {
     writeDraft(main, { who_text: 'x' }, Date.now())
     writeDraft(`${main}:photos`, { urls: ['p'] }, Date.now())
     writeDraft(draftKey('guard-uir', 'u2'), { who_text: 'not mine' }, Date.now())
+    // Restored after a reload and never written again (photo and native drafts): the read is all this page has of it.
+    window.localStorage.setItem(`${main}:videos`, JSON.stringify({ v: 1, savedAt: Date.now(), data: { urls: ['v'] } }))
+    readDraft(`${main}:videos`)
     await submitWithOfflineFallback({
       formId: 'guard-uir', userId: 'u1', clientSubmissionId: 'cs-1', online: vi.fn(), buildQueueItem: buildItem,
       hasPendingUpload: false, hasUploadError: false,
     })
-    expect((await listQueue())[0].draftCopy).toEqual({ [main]: '{"who_text":"x"}', [`${main}:photos`]: '{"urls":["p"]}' })
+    expect((await listQueue())[0].draftCopy).toEqual({
+      [main]: '{"who_text":"x"}', [`${main}:photos`]: '{"urls":["p"]}', [`${main}:videos`]: '{"urls":["v"]}',
+    })
   })
 
-  // #776 / h11: blocked storage must cost the copy, never the report.
-  it('offline: a draft that cannot be read still queues the report, without the copy', async () => {
+  // #776 / h11: blocked storage must cost the copy, never the report. The row still carries an (empty) copy: a row without one
+  // is read as the older app's and clears the whole draft family when sent.
+  it('offline: a draft that cannot be read still queues the report, with an empty copy', async () => {
     setOnLine(false)
     const spy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new DOMException('denied', 'SecurityError') })
     try {
@@ -63,7 +70,7 @@ describe('submitWithOfflineFallback', () => {
     } finally { spy.mockRestore() }
     const [row] = await listQueue()
     expect(row.payload).toEqual([['a', 'b']])
-    expect(row.draftCopy).toBeUndefined()
+    expect(row.draftCopy).toEqual({})
   })
 
   it('online: runs the online submit and does not queue', async () => {

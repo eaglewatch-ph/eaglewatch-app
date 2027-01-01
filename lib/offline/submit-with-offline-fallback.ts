@@ -21,7 +21,7 @@ import { isSignedOut } from '@/lib/auth/signed-out'
 import { SignedOutError } from './signed-out-error'
 import { showQueuedToast } from './queued-toast'
 import { draftClearTargets } from './replay-draft-clear'
-import { readDraftData } from '@/lib/forms/draft-storage'
+import { pageDraftData } from '@/lib/forms/draft-storage'
 
 type BuiltItem = Omit<QueueItem, 'v' | 'status' | 'attempts' | 'savedAt' | 'id' | 'clientSubmissionId'>
 
@@ -38,6 +38,10 @@ export interface SubmitWithOfflineFallbackOpts {
   online: () => Promise<void | { saved: true }>
   /** Builds the queue payload from the form's current state (text + doneUrls + pendingPhotos blobs). */
   buildQueueItem: () => BuiltItem
+  /** Writes a waiting autosave to the draft now. Called at Submit, before the drafts are copied, and again just before the report is
+   *  stored, so an edit typed while the send was pending stays as the draft. A form that locks its fields while saving flushes itself,
+   *  before the lock. */
+  flushDraft?: () => void
   /** EagerUploader still uploading — block submit while online. */
   hasPendingUpload: boolean
   /** A photo errored AND we're online — block so the user fixes it first. */
@@ -58,15 +62,19 @@ export interface SubmitWithOfflineFallbackOpts {
 // which words each correctly; blaming a full disk for a blocked origin sends the
 // guard to delete photos over a browser setting. PR4's draft preserves the typed
 // text regardless.
-async function enqueueFrom(opts: SubmitWithOfflineFallbackOpts): Promise<void> {
+async function enqueueFrom(opts: SubmitWithOfflineFallbackOpts, atSubmit: Record<string, string>): Promise<void> {
   const built = opts.buildQueueItem()
-  // What the form's drafts hold right now, so a later send clears those and not a newer half-typed report (#776). Drafts are
-  // typed text and photo links (photo bytes ride pendingPhotos), so the data itself is kept. Unreadable storage: no copy.
-  const targets = draftClearTargets(built)
-  const draftCopy = readDraftData(targets.exact, targets.prefixes)
+  // The form's drafts as they stood at Submit, the moment the payload describes, so a later send clears those and not a newer
+  // half-typed report (#776). Drafts are typed text and photo links (photo bytes ride pendingPhotos), so the data itself is kept.
+  // Always stored, empty when there is none: only a row queued by the older app has no copy.
+  const { exact, prefixes } = draftClearTargets(built)
+  const draftCopy = Object.fromEntries(
+    Object.entries(atSubmit).filter(([key]) => exact.includes(key) || prefixes.some((p) => key.startsWith(p))),
+  )
+  opts.flushDraft?.() // an edit made since Submit is not in this report: written to the draft, it differs from the copy
   await enqueue({
     ...built,
-    ...(draftCopy ? { draftCopy } : {}),
+    draftCopy,
     id: crypto.randomUUID(),
     clientSubmissionId: opts.clientSubmissionId,
   })
@@ -78,6 +86,9 @@ export async function submitWithOfflineFallback(
 ): Promise<{ queued: boolean; blocked?: boolean }> {
   // Never queue a photo the queue could not send later, whatever the signal.
   if (opts.hasUnsendablePhoto) return { queued: false, blocked: true }
+  // Taken before the online attempt: a form's fields can stay editable while it is pending.
+  opts.flushDraft?.()
+  const atSubmit = pageDraftData()
   if (isOnline()) {
     // Online-only gates: don't submit while a photo is mid-upload or errored.
     if (opts.hasPendingUpload || opts.hasUploadError) {
@@ -99,7 +110,7 @@ export async function submitWithOfflineFallback(
         throw e
       }
       if (isNetworkError(e)) {                // dropped mid-flight → queue
-        await enqueueFrom(opts)
+        await enqueueFrom(opts, atSubmit)
         return { queued: true }
       }
       throw e                                 // validation/auth/unknown → surface
@@ -109,6 +120,6 @@ export async function submitWithOfflineFallback(
   // Blob in pendingPhotos (buildQueueItem includes it), so a TRANSIENT upload error
   // (stalled / session / network / an HTTP 429-503) is ignored here; a known-permanent one (hasUnsendablePhoto)
   // was already blocked above.
-  await enqueueFrom(opts)
+  await enqueueFrom(opts, atSubmit)
   return { queued: true }
 }

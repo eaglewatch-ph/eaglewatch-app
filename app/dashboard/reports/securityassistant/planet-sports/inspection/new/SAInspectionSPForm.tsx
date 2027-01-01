@@ -766,8 +766,6 @@ export default function SAInspectionSPForm({ detachments, minsSinceLast, todayPh
   }
 
   function buildQueueItem(fd: FormData): BuiltItem {
-    // Write a waiting autosave before the draft is copied onto the queued report, so the copy holds what is sent (#776).
-    flushDraft()
     const done = items.filter((i) => i.status === 'done' && i.url).map((i) => i.url as string)
     const pending = items.filter((i) => i.status !== 'done' && i.file)
     const entries: Array<[string, string]> = []
@@ -821,6 +819,7 @@ export default function SAInspectionSPForm({ detachments, minsSinceLast, todayPh
           if (r?.error) { serverError = true; setValidationError(r.error) }
         },
         buildQueueItem: () => buildQueueItem(fd),
+        flushDraft,
       })
       if (res.blocked) { submit.set('blocked'); setValidationError('Finish or remove the photo first, then submit.'); return }
       if (res.queued) { filing.reset(); submit.set('queued'); setQueued(true); return }

@@ -433,10 +433,12 @@ describe('Beyond12Form — draft', () => {
   // before the copy is taken: fired afterwards it changes the draft, and the sent report comes back as an unsent one.
   it('an autosave still waiting when the report is saved on the phone is written before the draft is copied', async () => {
     let copied = ''
-    // As the real helper does: build the queue item, then copy the stored draft.
-    mocks.fallback.mockImplementation(async (opts: { buildQueueItem: () => unknown }) => {
-      opts.buildQueueItem()
+    // As the real helper does: flush, copy the draft at Submit, build the queue item, flush again.
+    mocks.fallback.mockImplementation(async (opts: { flushDraft: () => void; buildQueueItem: () => unknown }) => {
+      opts.flushDraft()
       copied = localStorage.getItem(key(DET))!
+      opts.buildQueueItem()
+      opts.flushDraft()
       return { queued: true }
     })
     renderForm()

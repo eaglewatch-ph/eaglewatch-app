@@ -231,6 +231,51 @@ describe('queue', () => {
   })
 })
 
+// #761 / #789: a Start that was sent leaves the queue, so the End has to note which Start it follows at the moment it is saved.
+describe('enqueue notes the Start queued before an End', () => {
+  beforeEach(async () => {
+    mockLocalUser('u1')
+    _resetOfflineDBForTests()
+    await idbClear('queue')
+  })
+  const clearQueue = () => idbClear('queue')
+  let n = 0
+  async function save(formId: string, type: string, over: Partial<NewItem> = {}) {
+    const id = `q${++n}`
+    const field = formId === 'sa-soundoff' ? 'entry_type' : 'type'
+    await enqueue(baseItem({ id, formId, clientSubmissionId: `cs-${id}`, payload: [[field, type]], ...over }))
+    await new Promise((r) => setTimeout(r, 2)) // a later savedAt for the next row
+    return { id, cs: `cs-${id}` }
+  }
+  const noted = async (id: string) =>
+    ((await listQueue()).find((r) => r.id === id)!.payload as Array<[string, string]>).find(([k]) => k === 'queued_start_submission')?.[1]
+
+  // Catches: a genuine queued Start + End pair arriving with nothing to tell them apart from an unrelated Start, so the End is refused.
+  it.each(['guard-soundoff', 'sa-soundoff'])('%s: the End carries the Start\'s submission id, also when that Start was refused', async (form) => {
+    const start = await save(form, 'start')
+    expect(await noted((await save(form, 'end')).id)).toBe(start.cs)
+    await clearQueue()
+    const stopped = await save(form, 'start')
+    await setRowFailed(stopped.id, 'stopped')
+    expect(await noted((await save(form, 'end')).id)).toBe(stopped.cs)
+  })
+
+  // Catches: an End claiming an older Start that is not the one it follows.
+  it('adds nothing when the newest row of the same account and family is not a Start', async () => {
+    expect(await noted((await save('guard-soundoff', 'end')).id)).toBeUndefined() // nothing queued
+    await clearQueue()
+    await save('guard-soundoff', 'start')
+    await save('guard-soundoff', 'end')
+    expect(await noted((await save('guard-soundoff', 'end')).id)).toBeUndefined() // newest is an End
+    await clearQueue()
+    await save('sa-soundoff', 'start') // the other family
+    mockLocalUser('u2')
+    await save('guard-soundoff', 'start', { userId: 'u2' }) // another account on this phone
+    mockLocalUser('u1')
+    expect(await noted((await save('guard-soundoff', 'end')).id)).toBeUndefined()
+  })
+})
+
 describe('enqueue names why a write failed (#1962)', () => {
   beforeEach(async () => {
     mockLocalUser('u1')

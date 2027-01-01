@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { ONE_STORE_DB_REFUSAL, ONE_STORE_DB_REFUSAL_SELF } from '@/lib/soundoff/one-store-per-day'
 import { ONE_DAY_OFF_MESSAGE } from '@/lib/soundoff/day-off-rule'
 import {
-  fakeSupabase, dayOffViolation, clientSubmissionViolation, type TableScript,
+  fakeSupabase, dayOffViolation, clientSubmissionViolation, type Result, type TableScript,
 } from '@/lib/soundoff/__tests__/fake-supabase'
 
 let fake = fakeSupabase({ tables: {} })
@@ -759,10 +759,12 @@ describe('submitGuardSoundoff — sent on a later day than it was saved', () => 
 
   // Catches: time in transit, a fast phone or a small clock correction moving yesterday's save onto today (a save time is only known to a minute).
   it.each([
-    ['day_off', 'saved 23:59:58 on a phone 10 s fast', 3_000],
-    ['start', 'saved 23:59:50 on a phone set back 40 s before sending', -25_000],
-  ])('refuses a %s near midnight: %s', async (type, _case, ageMs) => {
-    vi.setSystemTime(new Date('2026-10-01T00:00:05+08:00'))
+    ['day_off', 'saved 23:59:58 on a phone 10 s fast', '00:00:05', 3_000],
+    ['start', 'saved 23:59:50 on a phone set back 40 s before sending', '00:00:05', -25_000],
+    // The clock correction and a slow request add up: together more than a minute.
+    ['day_off', 'saved 23:59:59 on a phone 55 s fast, on a slow link', '00:01:14', 10_000],
+  ])('refuses a %s near midnight: %s', async (type, _case, receivedAt, ageMs) => {
+    vi.setSystemTime(new Date(`2026-10-01T${receivedAt}+08:00`))
     const fd = late(type, 0)
     fd.set('saved_ms_ago', String(ageMs))
     useSubmit(null, null, true)
@@ -772,7 +774,7 @@ describe('submitGuardSoundoff — sent on a later day than it was saved', () => 
   })
 
   it('files a Day-Off saved just after midnight and sent at once', async () => {
-    vi.setSystemTime(new Date('2026-10-01T00:05:00+08:00'))
+    vi.setSystemTime(new Date('2026-10-01T00:10:00+08:00'))
     useSubmit(null, null, true)
     expect(await submitGuardSoundoff({}, late('day_off', 0))).toEqual({ ok: true })
   })
@@ -805,5 +807,67 @@ describe('submitGuardSoundoff — sent on a later day than it was saved', () => 
     const online = late('end', 1)
     online.delete('saved_ms_ago')
     expect((await submitGuardSoundoff({}, online)).error).toMatch(/File a Start of Duty first/)
+  })
+})
+
+// #761 / #789: a queued End saved before the open Start was filed is that Start's End only when something says so.
+describe('submitGuardSoundoff — which Start a queued End may close', () => {
+  const HOUR = 3_600_000
+  // Filed at 8 AM; it is now 9 AM (Manila), so an End saved 3 hours ago was saved at 6 AM.
+  const OPEN = { id: 'st-3', submitted_at: '2026-10-01T00:00:00Z', shift: 'NS', detachment_id: null }
+  beforeEach(() => { vi.useFakeTimers({ now: Date.parse('2026-10-01T09:00:00+08:00'), toFake: ['Date'] }) })
+  afterEach(() => { vi.useRealTimers() })
+  const end = (hoursAgo: number, extra: Record<string, string> = {}) => {
+    const fd = dayOffForm(true)
+    fd.set('type', 'end')
+    fd.set('hours_rendered', '8')
+    fd.set('photo_url', 'https://x/p.jpg')
+    fd.set('saved_ms_ago', String(hoursAgo * HOUR))
+    for (const [k, v] of Object.entries(extra)) fd.set(k, v)
+    return fd
+  }
+  // The open Start's own submission id is 'cs-start'.
+  const openDuty = (startRead: Result = { data: { client_submission_id: 'cs-start' } }) => {
+    const tables = submitTables(null, null)
+    // The other reads keep their order: replay lookup, duplicate check, then the one-store reads.
+    const others = [{ data: null }, { data: null }, ...NO_OTHER_STORE_READS]
+    tables.guard_soundoffs.select = (filters) => (filters.some((f) => f[1] === 'id' && f[2] === OPEN.id) ? startRead : others.shift() ?? { data: null })
+    tables.guard_soundoffs.insert = { data: { id: 'n1' }, error: null }
+    fake = fakeSupabase({ tables, rpc: { my_open_start: openStartSeq([OPEN]) } })
+  }
+  const inserted = () => fake.calls.some((c) => c.op === 'insert' && c.table === 'guard_soundoffs')
+
+  // Catches: a night End saved at 6 AM closing the Start somebody filed at 8 AM, which records a short duty as the guard's hours.
+  it.each<[string, number, Record<string, string>]>([
+    ['saved before it, with no proof', 3, {}],
+    ['saved before it, queued after another Start', 3, { queued_start_submission: 'cs-other' }],
+    ['with an unknown save time (phone clock moved back)', -2, {}],
+  ])('writes nothing for an End %s', async (_case, hoursAgo, extra) => {
+    openDuty()
+    const res = await submitGuardSoundoff({}, end(hoursAgo, extra))
+    expect(res).toMatchObject({ late: true, error: expect.stringMatching(/Do not file a new Start/) })
+    expect(inserted()).toBe(false)
+  })
+
+  // Catches: the proof rule refusing a genuine End (the duty stays open and the guard's hours are not recorded).
+  it.each<[string, number, Record<string, string>]>([
+    ['of the Start queued before it on the phone (stamped when it was sent)', 3, { queued_start_submission: 'cs-start' }],
+    ['saved after a Start filed online', 0, {}],
+    ['naming the open Start, although the save time reads a day early', 27, { expected_start_id: 'st-3' }],
+    ['naming the open Start, with the phone clock moved back', -2, { expected_start_id: 'st-3' }],
+    ['of the Start queued before it, with the phone clock moved back', -2, { queued_start_submission: 'cs-start' }],
+  ])('files an End %s', async (_case, hoursAgo, extra) => {
+    openDuty()
+    const res = await submitGuardSoundoff({}, end(hoursAgo, extra))
+    expect(res).toEqual({ ok: true })
+    expect(inserted()).toBe(true)
+  })
+
+  // Catches: a database time-out on the proof read failing a genuine queued End for good.
+  it('stays queued when the open Start cannot be read for the proof', async () => {
+    openDuty({ data: null, error: { code: '57014', message: 'timeout' } })
+    const res = await submitGuardSoundoff({}, end(3, { queued_start_submission: 'cs-start' }))
+    expect(res.retryAfter).toBeGreaterThan(0)
+    expect(inserted()).toBe(false)
   })
 })

@@ -187,6 +187,49 @@ describe('submitSASoundoff — a queued End against a later duty', () => {
   })
 })
 
+// #761 / #789: a queued End saved before the latest Start was filed is that Start's End only when something says so.
+describe('submitSASoundoff — which Start a queued End may close', () => {
+  // Filed at 8 AM; it is now 9 AM (Manila), so an End saved 3 hours ago was saved at 6 AM.
+  beforeEach(() => { vi.useFakeTimers({ now: Date.parse('2026-05-05T09:00:00+08:00'), toFake: ['Date'] }) })
+  afterEach(() => { vi.useRealTimers() })
+  const end = (hoursAgo: number, extra: Record<string, string> = {}) => {
+    const fd = new FormData()
+    fd.set('entry_type', 'end')
+    fd.set('photo_url', 'https://example.test/p.jpg')
+    fd.set('saved_ms_ago', String(hoursAgo * 3_600_000))
+    for (const [k, v] of Object.entries(extra)) fd.set(k, v)
+    return fd
+  }
+  const openDuty = () => {
+    const start = { id: 's3', submitted_at: '2026-05-05T08:00:00+08:00', shift: 'NS', client_submission_id: 'cs-start' }
+    fake = fakeSupabase({ tables: { sa_soundoffs: { select: [{ data: start }, { data: null }], insert: { error: null } } } })
+  }
+  const inserted = () => fake.calls.some((c) => c.op === 'insert')
+
+  // Catches: a night End saved at 6 AM closing the Start filed at 8 AM, which records a short duty as the SA's hours.
+  it.each<[string, number, Record<string, string>]>([
+    ['saved before it, with no proof', 3, {}],
+    ['saved before it, queued after another Start', 3, { queued_start_submission: 'cs-other' }],
+    ['with an unknown save time (phone clock moved back)', -2, {}],
+  ])('writes nothing for an End %s', async (_case, hoursAgo, extra) => {
+    openDuty()
+    expect(await submitSASoundoff({}, end(hoursAgo, extra))).toMatchObject({ late: true, error: expect.stringMatching(/Do not file a new Start/) })
+    expect(inserted()).toBe(false)
+  })
+
+  // Catches: the proof rule refusing a genuine End (the duty stays open and the SA's hours are not recorded).
+  it.each<[string, number, Record<string, string>]>([
+    ['of the Start queued before it on the phone (stamped when it was sent)', 3, { queued_start_submission: 'cs-start' }],
+    ['saved after a Start filed online', 0, {}],
+    ['naming the open Start, although the save time reads a day early', 27, { expected_start_id: 's3' }],
+    ['naming the open Start, with the phone clock moved back', -2, { expected_start_id: 's3' }],
+  ])('files an End %s', async (_case, hoursAgo, extra) => {
+    openDuty()
+    await expect(submitSASoundoff({}, end(hoursAgo, extra))).rejects.toMatchObject({ digest: expect.stringContaining('sa_soundoff_submitted') })
+    expect(inserted()).toBe(true)
+  })
+})
+
 describe('updateSASoundoff — the audit row says what changed', () => {
   // The write is the service-role RPC edit_sa_soundoff_guarded; `saved` is the STORED row it returns as `after` (null = echo the submitted values).
   function setupEdit(saved: Record<string, unknown> | null = null) {

@@ -36,7 +36,7 @@
 import { idbGetAll, idbGetAllChecked, idbGet, idbPutChecked, idbDelete, idbTransaction } from './idb'
 import { localSessionUser } from './local-session'
 import { isSignedOutLatched } from './notices'
-import { CLOCK_SLACK_MS } from '@/lib/soundoff/late-send'
+import { CLOCK_SLACK_MS, QUEUED_START_FIELD } from '@/lib/soundoff/late-send'
 
 export const QUEUE_VERSION = 1
 
@@ -272,16 +272,42 @@ export class OfflineQueueError extends Error {
   }
 }
 
-export async function enqueue(
-  item: Omit<QueueItem, 'v' | 'status' | 'attempts' | 'savedAt'>,
-): Promise<void> {
-  // A7: admitted only under the item's own account, read from the cookie NOW. Checked first, before any storage.
+type NewQueueItem = Omit<QueueItem, 'v' | 'status' | 'attempts' | 'savedAt'>
+
+/** 'start' / 'end' / 'day_off' of a queued sound-off: the guard form posts `type`, the SA form `entry_type`. */
+function soundoffType(payload: QueueItem['payload']): string | undefined {
+  return Array.isArray(payload) ? payload.find(([k]) => k === 'type' || k === 'entry_type')?.[1] : undefined
+}
+
+/**
+ * A queued End notes the Start queued before it on this phone (newest row of its account and family, whatever its status), so the server
+ * can tell its own Start from a later one (lib/soundoff/late-send.ts, #789). Read at enqueue: a Start that was sent leaves the queue.
+ * idbGetAll answers [] on a failed read, so this never blocks the save.
+ */
+async function withQueuedStart(item: NewQueueItem): Promise<NewQueueItem> {
+  const family = orderingFamily(item.formId)
+  if (family === null || !Array.isArray(item.payload) || soundoffType(item.payload) !== 'end') return item
+  const newest = (await idbGetAll<QueueItem>('queue'))
+    .filter((r) => r.userId === item.userId && orderingFamily(r.formId) === family)
+    .reduce<QueueItem | null>((a, b) => (a && isOlder(b, a) ? a : b), null)
+  if (!newest || soundoffType(newest.payload) !== 'start') return item
+  return { ...item, payload: [...item.payload, [QUEUED_START_FIELD, newest.clientSubmissionId]] }
+}
+
+/** A7: admitted only under the item's own account, read from the cookie NOW. */
+function assertOwner(userId: string): void {
   const session = localSessionUser()
-  if (session.kind !== 'user' || session.id !== item.userId || isSignedOutLatched(session)) {
+  if (session.kind !== 'user' || session.id !== userId || isSignedOutLatched(session)) {
     throw new OfflineQueueError('NOT_SIGNED_IN_AS_OWNER')
   }
+}
+
+export async function enqueue(item: NewQueueItem): Promise<void> {
+  assertOwner(item.userId) // first, before any storage
+  const noted = await withQueuedStart(item)
+  assertOwner(item.userId) // again: the account may have changed during that read
   const full: QueueItem = {
-    ...item,
+    ...noted,
     v: QUEUE_VERSION,
     status: 'pending',
     attempts: 0,

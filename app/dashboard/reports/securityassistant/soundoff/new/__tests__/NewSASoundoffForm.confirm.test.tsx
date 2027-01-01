@@ -200,3 +200,16 @@ describe('NewSASoundoffForm quick-restart confirm', () => {
     expect((submitSASoundoff.mock.calls[1][1] as FormData).get('confirm_quick_restart')).toBe('1')
   })
 })
+
+// #761: the End names the open Start the form showed, which proves which duty it closes when the phone's save time cannot.
+describe('NewSASoundoffForm End of Duty', () => {
+  it('sends the id of the open Start it was shown with', async () => {
+    submitSASoundoff.mockResolvedValue({})
+    const { container } = render(<NewSASoundoffForm cities={['Cebu']} userId="u1" openDuty={{ id: 'open-1', submitted_at: '2026-10-05T01:00:00Z', shift: 'DS' }} />)
+    fireEvent.click(screen.getByLabelText('End of Duty'))
+    fireEvent.click(screen.getByLabelText('Day Shift (DS)'))
+    fireEvent.submit(container.querySelector('form')!)
+    await waitFor(() => expect(submitSASoundoff).toHaveBeenCalled())
+    expect((submitSASoundoff.mock.calls[0][1] as FormData).get('expected_start_id')).toBe('open-1')
+  })
+})

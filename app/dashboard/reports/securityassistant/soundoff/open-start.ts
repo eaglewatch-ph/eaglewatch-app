@@ -4,7 +4,7 @@
 // the dashboard's start→next-end pairing: the latest Start is open iff no
 // later End exists.
 
-export type OpenSaStart = { id: string; submitted_at: string; shift: string | null }
+export type OpenSaStart = { id: string; submitted_at: string; shift: string | null; client_submission_id?: string | null }
 
 export async function findOpenSaStart(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -13,7 +13,7 @@ export async function findOpenSaStart(
 ): Promise<{ openStart: OpenSaStart | null; closingEnd: OpenSaStart | null; latestStart: OpenSaStart | null }> {
   const { data: latestStart } = await supabase
     .from('sa_soundoffs')
-    .select('id, submitted_at, shift')
+    .select('id, submitted_at, shift, client_submission_id')
     .eq('sa_id', saId)
     .eq('type', 'start')
     .is('deleted_at', null)

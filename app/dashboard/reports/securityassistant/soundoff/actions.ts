@@ -8,7 +8,7 @@ import { isDuplicateClientSubmission } from '@/lib/supabase/idempotency'
 import { userFacingDbError } from '@/lib/supabase/user-facing-error'
 import { failedText } from '@/lib/ui/failure-text'
 import { ONE_DAY_OFF_MESSAGE, isOneDayOffViolation } from '@/lib/soundoff/day-off-rule'
-import { endSavedBeforeStartDay, lateSendRefusal, queuedEndNoStartMessage, queuedSave } from '@/lib/soundoff/late-send'
+import { endNeedsStartProof, isQueuedStartOf, lateSendRefusal, queuedEndNoStartMessage, queuedSave } from '@/lib/soundoff/late-send'
 import { isSoundoffFilingTimeRefused } from '@/lib/soundoff/own-site-scope'
 import { END_START_CHANGED_MESSAGE, isEndStartChanged } from '@/lib/soundoff/end-open-start-rule'
 import { findEmployeeIdForUser, findEmployeeIdForUserRead, requireUser } from '@/lib/auth'
@@ -156,8 +156,14 @@ export async function submitSASoundoff(
   if (type === 'start' || type === 'end' || type === 'day_off') {
     const { openStart, closingEnd, latestStart } = await findOpenSaStart(supabase, sa.id)
     seenStartAt = openStart?.submitted_at ?? null
-    // A queued End saved before that duty's day is neither its End nor proof it was already ended (#761).
-    if (type === 'end' && latestStart && endSavedBeforeStartDay(savedOffline, latestStart.submitted_at)) {
+    // A queued End that could be another duty's needs proof of its Start (#761, #789): the form named it, or it is the Start queued before
+    // this End on the phone. Without it, that duty is neither closed by this End nor proof it was already ended.
+    if (
+      type === 'end' && latestStart &&
+      latestStart.id !== formData.get('expected_start_id') &&
+      !isQueuedStartOf(formData, latestStart.client_submission_id) &&
+      endNeedsStartProof(savedOffline, latestStart.submitted_at)
+    ) {
       return lateResult(queuedEndNoStartMessage('sa'))
     }
     if (type === 'start' && openStart) {

@@ -404,6 +404,9 @@ export default function NewSASoundoffForm({ cities, userId, openDuty = null }: {
           </div>
         </div>
 
+        {/* The Start this End was filed against, kept in the offline queue payload: it proves which duty a queued End closes (#761). */}
+        {type === 'end' && openDuty && <input type="hidden" name="expected_start_id" value={openDuty.id} />}
+
         {isDayOff && openDuty && !state?.day_off_open_duty && (
           <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
             <p className="font-semibold">⚠ Heads up — you still have an open duty.</p>

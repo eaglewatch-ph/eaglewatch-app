@@ -20,7 +20,7 @@ import { isDuplicateClientSubmission } from '@/lib/supabase/idempotency'
 import { withDeadlockRetry } from '@/lib/dar/db-error'
 import { userFacingDbError } from '@/lib/supabase/user-facing-error'
 import { ONE_DAY_OFF_MESSAGE, isOneDayOffViolation } from '@/lib/soundoff/day-off-rule'
-import { endSavedBeforeStartDay, lateSendRefusal, queuedEndNoStartMessage, queuedSave } from '@/lib/soundoff/late-send'
+import { QUEUED_START_FIELD, endNeedsStartProof, isQueuedStartOf, lateSendRefusal, queuedEndNoStartMessage, queuedSave } from '@/lib/soundoff/late-send'
 import { addDaysPHT, phtDateOf, phtDayBoundsUtc, isNoonPhtAnchor, formatPhtTimeIso } from '@/lib/datetime/pht'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
@@ -585,8 +585,18 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
     if (type === 'end' && !openStart) {
       return { error: noOpenStart }
     }
-    // A queued End saved before the day of the open Start is not that duty's End (#761). Before the micro-shift question below: a replay confirms that one by itself.
-    if (type === 'end' && openStart && endSavedBeforeStartDay(savedOffline, openStart.submitted_at)) return lateResult(noOpenStart)
+    // A queued End that could be another duty's needs proof of its Start (#761, #789): the form named it, or it is the Start queued before this End on the phone. Before the micro-shift question below: a replay confirms that one by itself.
+    if (type === 'end' && openStart && openStart.id.toLowerCase() !== expectedStartId && endNeedsStartProof(savedOffline, openStart.submitted_at)) {
+      let startSubmission: string | null = null
+      if (formData.get(QUEUED_START_FIELD)) {
+        // my_open_start does not return the submission id.
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const { data, error } = await (supabase as any).from('guard_soundoffs').select('client_submission_id').eq('id', openStart.id).maybeSingle()
+        if (error) return { error: SOUNDOFF_BUSY_RETRY, retryAfter: 30 }
+        startSubmission = (data?.client_submission_id as string | null | undefined) ?? null
+      }
+      if (!isQueuedStartOf(formData, startSubmission)) return lateResult(noOpenStart)
+    }
     // The open Start is not the one the form was rendered against (staff trashed it, another took its place): re-file, never retried onto the replacement.
     if (type === 'end' && openStart && expectedStartId && openStart.id.toLowerCase() !== expectedStartId) return { error: OPEN_START_CHANGED_MESSAGE }
     // Micro-shift confirm: an End filed minutes after its own Start is almost

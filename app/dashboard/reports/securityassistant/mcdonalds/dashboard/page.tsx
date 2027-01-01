@@ -3,7 +3,9 @@
 // McDonald's Dashboard = the full Stores analytics page (the old Stores tab
 // redirects here). A real SA — or an admin viewing ?as=<SA> — gets their task
 // home ("My day") on top; an admin without ?as= gets a slim "View as SA" bar.
-// ?from/?to (trend range) and ?asof (IDOF authorization date) are server-read; store-list keys are client-only.
+// ?from/?to (trend range) and ?asof (IDOF authorization date) are server-read; store-list keys are client-only:
+// a link that carries one is forwarded to Territories (territoriesForwardHref), where the store list lives.
+import { redirect } from 'next/navigation'
 import { Suspense } from 'react'
 import McDonaldsTabBar from '@/components/nav/McDonaldsTabBar'
 import { SaHomeView } from '@/components/sa-home/SaHomeView'
@@ -12,6 +14,7 @@ import { requireSaOrAdminPage } from '@/lib/auth'
 import McdoStoresAnalytics from '@/components/store-shifts/McdoStoresAnalytics'
 import { AnalyticsSkeleton, SaHomeSkeleton } from '@/components/store-shifts/AnalyticsSkeleton'
 import { requireSectionViewPage } from '@/lib/admin-rbac/require'
+import { territoriesForwardHref } from '@/lib/sa-territories/dashboard-links'
 
 export const metadata = { title: "McDonald's Dashboard" }
 export const dynamic = 'force-dynamic'
@@ -22,7 +25,10 @@ export default async function McDonaldsDashboardPage({
   await requireSectionViewPage('reports-sa')
   // Friendly denial (supervisor following an old link → home, not Forbidden); the gate's own role read also says who is viewing.
   const access = await requireSaOrAdminPage()
-  const { as, from, to, asof } = await searchParams
+  const params = await searchParams
+  const forward = territoriesForwardHref('mcdo', params)
+  if (forward) redirect(forward)
+  const { as, from, to, asof } = params
   const showSaHome = access.isSa || (access.isAdmin && !!as)
 
   return (

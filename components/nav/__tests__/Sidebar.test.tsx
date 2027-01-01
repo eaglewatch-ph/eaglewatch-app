@@ -362,11 +362,11 @@ describe('Sidebar', () => {
 
   it('section restrictions hide whole groups; Management is never section-gated', async () => {
     const r = await render('restrictedDeployment', true)
-    for (const g of ['Clients', 'Human Resources']) expect(r.groups).not.toContain(g)
-    // Discipline / Materials now carry pages gated by other sections (Discipline Statistics → deployment,
-    // Promotion Order → no section key), so they show with exactly the rows this viewer can open (owner 2026-11-11).
+    // Both Materials rows open pages of the Materials section, so without it the group goes.
+    for (const g of ['Clients', 'Human Resources', 'Materials']) expect(r.groups).not.toContain(g)
+    // Discipline carries a page gated by another section (Discipline Statistics → deployment), so it shows with exactly the
+    // rows this viewer can open (owner 2026-11-11).
     expect(r.groupLabels('Discipline')).toEqual(['Discipline Statistics'])
-    expect(r.groupLabels('Materials')).toEqual(['Promotion Order'])
     // Manhour goes too: its DMC page sits under the manhour layout gate as well as manhour-dmc, so
     // manhour-dmc alone opens nothing (the DMC & DAR entry would only bounce).
     expect(r.groups).not.toContain('Manhour')
@@ -376,12 +376,10 @@ describe('Sidebar', () => {
     expect(r.groupLabels('Management')).not.toContain('Post Proposals')
     const none = await render('restrictedEverything', true)
     // Security Assistant is section-gated (reports-sa) like its pages: a plain admin barred from it loses the group…
-    // Materials stays for any admin: its Promotion Order page has no section key (owner 2026-11-11).
-    expect(none.groups).toEqual(['Materials', 'Management', 'Guard', 'Supervisor'])
-    expect(none.groupLabels('Materials')).toEqual(['Promotion Order'])
+    expect(none.groups).toEqual(['Management', 'Guard', 'Supervisor'])
     // …while an admin who also holds the sa role keeps it (their reports-sa pages open).
     const saRole = await render('restrictedEverythingSaRole', true)
-    expect(saRole.groups).toEqual(['Materials', 'Management', 'Guard', 'Supervisor', 'Security Assistant'])
+    expect(saRole.groups).toEqual(['Management', 'Guard', 'Supervisor', 'Security Assistant'])
   })
 
   it('IDOF hub: one Manhour entry (owner 2026-09-28) — Augmentation / Post Proposals are hub tabs, not sidebar links', async () => {

@@ -5,7 +5,8 @@ import { isGroupVisible, isLinkVisible, visibleNavLinks, type NavViewer } from '
 
 const STATS = '/dashboard/admin/deployment/statistics/discipline'
 const AWOL = '/dashboard/admin/human-resources/experience/awol-90d'
-const PROMO = '/dashboard/admin/settings/promotion-order'
+const PROMO = '/dashboard/admin/materials/promotion-order'
+const SIGNATORIES = '/dashboard/admin/settings/promotion-order'
 
 const viewer = (over: Partial<NavViewer> = {}): NavViewer => ({
   roles: [], isAdmin: false, isSuperAdmin: false, arrivalEnabled: true, guideVisible: true, canView: () => false, ...over,
@@ -46,7 +47,8 @@ describe('sidebar clean-up 2: Discipline + Materials rows (owner 2026-11-11)', (
     expect(isNavLinkActive(AWOL, link('AWOL 90-Day List'))).toBe(true)
     expect(isNavLinkActive(AWOL, link('Experience'))).toBe(false)
     expect(isNavLinkActive(PROMO, link('Promotion Order'))).toBe(true)
-    expect(isNavLinkActive(PROMO, link('App Settings'))).toBe(false)
+    expect(isNavLinkActive(SIGNATORIES, link('Promotion Order'))).toBe(true)
+    expect(isNavLinkActive(SIGNATORIES, link('App Settings'))).toBe(false)
   })
 
   it('the old parent rows still light on their other pages', () => {
@@ -57,7 +59,7 @@ describe('sidebar clean-up 2: Discipline + Materials rows (owner 2026-11-11)', (
 
   it('group highlight paths cover the new pages', () => {
     expect(group('Discipline').paths).toEqual(expect.arrayContaining([STATS, AWOL]))
-    expect(group('Materials').paths).toContain(PROMO)
+    expect(group('Materials').paths).toEqual(expect.arrayContaining([PROMO, SIGNATORIES]))
   })
 
   it('Discipline group: a restricted admin sees exactly the rows they can open', () => {
@@ -72,8 +74,9 @@ describe('sidebar clean-up 2: Discipline + Materials rows (owner 2026-11-11)', (
     expect(isGroupVisible(group('Discipline'), onlySection('materials'))).toBe(false)
   })
 
-  it('Materials group: Promotion Order needs no section key; Duty Detail Order needs materials', () => {
-    expect(rows('Materials', onlySection('deployment'))).toEqual(['Promotion Order'])
+  it('Materials group: both rows need materials', () => {
+    expect(rows('Materials', onlySection('deployment'))).toEqual([])
+    expect(isGroupVisible(group('Materials'), onlySection('deployment'))).toBe(false)
     expect(rows('Materials', onlySection('materials'))).toEqual(['Duty Detail Order', 'Promotion Order'])
     expect(rows('Materials', admin())).toEqual(['Duty Detail Order', 'Promotion Order'])
   })
@@ -85,7 +88,7 @@ describe('sidebar clean-up 2: Discipline + Materials rows (owner 2026-11-11)', (
 
   it('Cmd-K lists each moved page once', () => {
     const hrefs = visibleNavLinks(admin(), { palette: true }).map((x) => x.link.href)
-    for (const h of [STATS, AWOL, PROMO]) expect(hrefs.filter((x) => x === h)).toHaveLength(1)
+    for (const h of [STATS, AWOL, PROMO, SIGNATORIES]) expect(hrefs.filter((x) => x === h)).toHaveLength(1)
   })
 
   it('Supervisor Accessibility archive: a Cmd-K jump under Management, never a sidebar row, gated by reports-admin', () => {

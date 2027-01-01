@@ -14,6 +14,7 @@
 
 import { allNavLinks } from '@/lib/nav/admin-nav'
 import { HUBS } from '@/lib/nav/hubs'
+import { promotionOrderPaths } from '@/lib/promotion-order/paths'
 import { INSPECTION_DETAIL_BASE, INSPECTION_LIST_PATH } from '@/lib/soundoff/soundoff-inspection-routes'
 
 /** Exact URL patterns whose label differs from what the folder name gives. */
@@ -26,6 +27,9 @@ export const PATH_LABELS: Record<string, string> = {
   '/dashboard/supervisors-portal/daily-reports': 'Daily Reports (DAR)',
   '/dashboard/supervisors-portal/critical-incidents': 'My Critical Incidents',
   '/dashboard/admin/manhour': 'Manhour',
+  [`${promotionOrderPaths.list}/make`]: 'Make orders',
+  // Not a page: STEP_HREF_OVERRIDES below links it to the list.
+  [`${promotionOrderPaths.list}/site`]: 'Detachments',
   '/dashboard/admin/address-flags': 'Profile flags',
   '/dashboard/admin/training': 'Training',
   '/dashboard/reports/guard': 'Guard',
@@ -65,6 +69,7 @@ export const STEP_HREF_OVERRIDES: Readonly<Record<string, string>> = {
   [INSPECTION_DETAIL_BASE.mcdo]: INSPECTION_LIST_PATH.mcdo,
   [INSPECTION_DETAIL_BASE.planet_sports]: INSPECTION_LIST_PATH.planet_sports,
   [INSPECTION_DETAIL_BASE.planet_sports_det]: INSPECTION_LIST_PATH.planet_sports_det,
+  [`${promotionOrderPaths.list}/site`]: promotionOrderPaths.list,
 }
 
 /** Folder names that don't title-case well. */
@@ -141,6 +146,7 @@ export const PARAM_LABELS: Record<string, string> = {
   saId: 'SA',
   detachment_id: 'Detachment',
   detachmentId: 'Detachment',
+  orderId: 'Order',
   batch_id: 'Batch',
   violation_id: 'Violation',
   idofId: 'IDOF',

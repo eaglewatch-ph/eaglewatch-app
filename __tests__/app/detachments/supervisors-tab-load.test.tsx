@@ -19,6 +19,8 @@ import SupervisorsTab from '@/app/dashboard/admin/clients/detachments/[id]/super
 
 const loadSupervisorsTab = vi.hoisted(() => vi.fn())
 
+// The promotion order strip loads by itself and has its own test.
+vi.mock('@/components/promotion-order/OrderStatusStrip', () => ({ default: () => null }))
 vi.mock('@/app/dashboard/admin/clients/detachments/[id]/supervisors-tab/load-actions', () => ({
   loadSupervisorsTab,
 }))

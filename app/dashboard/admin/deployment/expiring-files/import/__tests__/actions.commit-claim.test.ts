@@ -110,6 +110,10 @@ interface World {
   markError?: unknown
   /** document_types.id per record key (default: TYPE_IDS). */
   typeIds?: Record<string, string>
+  /** What the expired-total count after the save answers (default: 0); may throw. */
+  expiredCount?: () => { count?: number; error?: unknown }
+  /** The final status update throws. */
+  flipThrows?: boolean
 }
 
 /** The apply function, as far as these tests need it: the same fence, the same
@@ -191,6 +195,7 @@ function world(w: World) {
         return { data: row }
       }
       if (isFlip(table, calls)) {
+        if (w.flipThrows) throw new Error('boom')
         const ok = model.fence.status === 'preview' && model.fence.plan
           && model.fence.claimedAt === eqValue(calls, 'commit_started_at')
           && calls.some(([m, a]) => m === 'not' && a[0] === 'commit_plan' && a[1] === 'is' && a[2] === null)
@@ -227,7 +232,7 @@ function world(w: World) {
       return { data: [...model.licences].map(([id, v]) => ({ id, license_expiry_date: v })).filter((r) => ids.has(r.id)) }
     }
     if (table === 'employees' && w.employees) return { data: w.employees }
-    if (table === 'employee_document_records') return { count: 0 }
+    if (table === 'employee_document_records') return w.expiredCount ? w.expiredCount() : { count: 0 }
     return { data: [] }
   }
   const rpcHandler: RpcHandler = (fn, args, index) => {
@@ -379,12 +384,10 @@ describe('commit claim (lease)', () => {
   })
 
   it('releases the claim when the commit throws', async () => {
-    const fake = world({ batch: stuckBatch(basePlan({})) })
-    const base = fake.admin.from
-    // not one of the guarded reads: those return an error instead of throwing
-    fake.admin.from = (t: string) => { if (t === 'employee_document_records') throw new Error('boom'); return base(t) }
+    // the final update: the reads and the expired-total count answer an error instead of throwing
+    const { chains } = world({ batch: stuckBatch(basePlan({})), flipThrows: true })
     await expect(commitDoc201Import({ importId: 'b1' })).rejects.toThrow('boom')
-    expect(fake.chains.some((c) => isRelease(c.table, c.calls))).toBe(true)
+    expect(chains.some((c) => isRelease(c.table, c.calls))).toBe(true)
   })
 
   it('a claim write error refuses with a retry text and stages nothing', async () => {
@@ -1247,5 +1250,20 @@ describe('an old-system import keeps the tracker sheet dates', () => {
     expect(refused.rpcCalls).toEqual([])
     world({ batch })
     expect(await commitDoc201Import({ importId: 'b1' })).toMatchObject({ ok: true })
+  })
+})
+
+describe('the expired total counted after the save', () => {
+  // Failure caught: a count that could not be read is stored and shown as "0 expired" (#829), or it turns the finished import into an error.
+  it.each<[string, () => { count?: number; error?: unknown }]>([
+    ['answers an error', () => ({ error: { code: '57014' } })],
+    ['throws', () => { throw new TypeError('fetch failed') }],
+    ['comes back without a number', () => ({})],
+  ])('stores null, not 0, and still commits when the count %s', async (_, expiredCount) => {
+    const { chains } = world({ batch: stuckBatch(basePlan({})), expiredCount })
+    const res = await commitDoc201Import({ importId: 'b1' })
+    expect(res).toMatchObject({ ok: true, stats: { totalExpiredActiveScope: null } })
+    const flip = chains.find((c) => isFlip(c.table, c.calls))!
+    expect((callArgs(flip.calls, 'update') as any[])[0].stats.totalExpiredActiveScope).toBeNull()
   })
 })

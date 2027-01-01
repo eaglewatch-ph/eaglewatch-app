@@ -1443,12 +1443,22 @@ async function pruneAbandonedPreviews(admin: Admin, keepId: string): Promise<voi
 
 // Total expired docs (past expiry) across active-scope employees, scoped to the
 // doc201 types so unrelated expired document types don't inflate the headline.
-async function countExpiredActiveScope(admin: Admin, today: string, typeIds: string[]): Promise<number> {
-  const { count } = await (admin as any)
-    .from('employee_document_records')
-    .select('id, employees!employee_id!inner(status)', { count: 'exact', head: true })
-    .in('document_type_id', typeIds)
-    .lt('expiry_date', today)
-    .not('employees.status', 'in', `(${(EMPLOYEE_INACTIVE_STATUSES as readonly string[]).join(',')})`)
-  return count ?? 0
+// null = the count could not be read (never 0). It runs after the writes, so it never throws.
+async function countExpiredActiveScope(admin: Admin, today: string, typeIds: string[]): Promise<number | null> {
+  try {
+    const { count, error } = await (admin as any)
+      .from('employee_document_records')
+      .select('id, employees!employee_id!inner(status)', { count: 'exact', head: true })
+      .in('document_type_id', typeIds)
+      .lt('expiry_date', today)
+      .not('employees.status', 'in', `(${(EMPLOYEE_INACTIVE_STATUSES as readonly string[]).join(',')})`)
+    if (error) {
+      console.error('[doc201 import] expired total count failed', { code: error.code })
+      return null
+    }
+    return typeof count === 'number' ? count : null
+  } catch (e) {
+    console.error('[doc201 import] expired total count failed', e instanceof Error ? e : undefined)
+    return null
+  }
 }

@@ -130,7 +130,7 @@ export default async function DtrConfirmationAuditPage({
       action:          r.action,
       auditedAtLabel:  formatPhtDateTime(r.audited_at, 'medium'),
       detachment_name: r.detachment_id ? detNameById.get(r.detachment_id) ?? null : null,
-      actor_label:     r.actor_id ? profileName(act) ?? `(unnamed account ${r.actor_id.slice(0, 8)})` : '—',
+      actor_label:     r.actor_id ? profileName(act) ?? `(account ${r.actor_id.slice(0, 8)})` : '—',
       guard_label:     [guard?.guard_code, guard?.full_name].filter(Boolean).join(' · ') || '—',
     }
   })

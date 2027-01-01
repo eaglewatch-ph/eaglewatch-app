@@ -122,7 +122,7 @@ export async function GET(req: NextRequest) {
       guard:      [guard?.guard_code, guard?.full_name].filter(Boolean).join(' · ') || '',
       detachment: r.detachment_id ? detNameById.get(r.detachment_id) ?? '' : '',
       // No actor id column here: an account with no name is told apart by the start of its id.
-      actor:      r.actor_id ? profileName(act) ?? `(unnamed account ${r.actor_id.slice(0, 8)})` : '',
+      actor:      r.actor_id ? profileName(act) ?? `(account ${r.actor_id.slice(0, 8)})` : '',
     }
   })
 

@@ -443,7 +443,8 @@ function keyClient(ctx, node, depth = 0) {
   const n = unwrap(node)
   if (ts.isIdentifier(n)) {
     const { decl } = lookup(ctx, n)
-    if (decl && ts.isVariableDeclaration(decl) && decl.initializer) return keyClient(ctx, decl.initializer, depth + 1)
+    const held = decl && ts.isVariableDeclaration(decl) ? assigned(ctx, decl) : []
+    if (held.length) return combine(held.map((e) => keyClient(ctx, e, depth + 1)))
   }
   const branches = ts.isConditionalExpression(n) ? [n.whenTrue, n.whenFalse]
     : ts.isBinaryExpression(n) && EITHER.has(n.operatorToken.kind) ? [n.left, n.right] : null

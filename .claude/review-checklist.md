@@ -6,7 +6,7 @@ Distilled from about 1,500 accepted findings on 328 pull requests (December 2026
 - **Confirmation = effect:** the dialog names exactly what will change (rows, amounts, dates, people). If that moved since it opened, refuse and show the new state; never apply the new state silently.
 - **Unknown is not none:** when a query fails, gets no answer or returns no count, the page must not claim there are 0 or none, and a guarded action must not go through. Tell the user the data is not available.
 - **Lost reply:** a write whose answer never came may have saved. Do not say it was not saved or that nothing changed; make the retry safe to repeat (same operation id) and re-read.
-- **Two at once:** think of two tabs, two users and a cron on the same row. Lock first, then read (also under REPEATABLE READ), take locks in the existing order, and write the audit row in the same transaction.
+- **Two at once:** think of two tabs, two users and a cron on the same row. Lock first, then read, take locks in the existing order, and write the audit row in the same transaction. A lock does not refresh a REPEATABLE READ snapshot: where the read after the lock must be fresh, refuse anything but READ COMMITTED.
 - **Typed text survives:** a refresh, retry, refused save, tab change or second tab never discards or overwrites what someone is typing, including text typed while a save is running.
 - **Selections expire:** clear or re-check ticks, picked people and open dialogs when the filter, page, site, tab or row behind them changes. Nothing off screen gets acted on.
 - **Pending search:** Clear, Back, a tab click, another filter and Export must each cancel or include the search still waiting in its debounce.

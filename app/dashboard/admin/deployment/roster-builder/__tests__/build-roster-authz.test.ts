@@ -56,4 +56,12 @@ describe('buildRoster', () => {
     await expect(buildRoster('det-1', 'surplus')).rejects.toThrow('NEXT_REDIRECT')
     expect(h.loadCandidatePool).not.toHaveBeenCalled()
   })
+
+  // Catches: a lost read (the saved fit weights, the pool) putting the error's own text on the screen.
+  it('answers a plain sentence when the pool cannot be loaded, never the error text', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    h.loadCandidatePool.mockRejectedValue(new Error('getFitWeights: secret detail'))
+    expect(await buildRoster('det-1', 'surplus')).toEqual({ error: "Couldn't load the roster \u2014 reload and try again." })
+    log.mockRestore()
+  })
 })

@@ -1,9 +1,11 @@
 'use server'
 
+import { unstable_rethrow } from 'next/navigation'
 import { requireAdmin, requireUser } from '@/lib/auth'
 import { requireAdminSection, requireAdminSectionEdit } from '@/lib/admin-rbac/require'
 import { gate, rateLimitError } from '@/lib/rate-limit/wrap'
 import { loadRosterTarget, loadCandidatePool, listRosterDrafts, getRosterDraft } from '@/lib/roster/data'
+import { loadFailedText } from '@/lib/ui/failure-text'
 import type { RosterPlan, TransferMode } from '@/lib/roster/types'
 
 // ---------------------------------------------------------------------------
@@ -28,7 +30,12 @@ export async function buildRoster(
     const target = await loadRosterTarget(detachmentId)
     if (!target) return { error: 'Detachment not found.' }
 
-    const plan = await loadCandidatePool(target, { transferMode })
+    const plan = await loadCandidatePool(target, { transferMode }).catch((e: unknown) => {
+      unstable_rethrow(e)
+      console.error('[roster-builder] could not build the roster', { error: e })
+      return null
+    })
+    if (!plan) return { error: loadFailedText('the roster') }
     return { ok: true as const, data: plan }
   } catch (err: unknown) {
     if (err instanceof Error && (err as any).digest?.startsWith('NEXT_REDIRECT')) throw err

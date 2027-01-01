@@ -30,7 +30,8 @@ saved as a sound-off and logged `kept_prior` in `dtr_source_conflicts` (that lin
 shows the clock hours, `hours_worked`, not the typed ones). An End still
 completes a hand-edited record that has no hours, logged `overwritten`. A
 Day-Off changes no hand-edited record (hours or not) and is logged `kept_prior`,
-except on a hand-set day off, which agrees with it.
+except on a hand-set day off, which agrees with it (when its source is
+`soundoff` and the DAR does not own the day; otherwise it is still logged).
 
 **Exception — DAR sites.** At a detachment that owns its hours in the DAR
 (`dar_owns_hours(detachment, date)` — a current `detachments.dar_owns_hours_from`

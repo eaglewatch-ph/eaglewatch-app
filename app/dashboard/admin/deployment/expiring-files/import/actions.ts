@@ -393,6 +393,33 @@ function runMatchPhase(
   }
 }
 
+const sameExpiries = (a: Map<string, string>, b: Map<string, string>) =>
+  a.size === b.size && [...a].every(([key, expiry]) => b.get(key) === expiry)
+
+/**
+ * The licences, current records and renewals one preview compares, read as they stood together. An approval writes its date and
+ * becomes an applied approval in one transaction, so equal approved dates before and after the other reads mean none landed in
+ * between. Otherwise a date on record would not match its approval, and an older file date would be listed as an update instead of
+ * a renewal conflict. Bounded: after three tries the last read stands, since the commit reads everything again. Null when the
+ * renewals could not be read.
+ */
+async function readPreviewState(admin: Admin, rows: Doc201ParsedRow[], typeIds: string[]) {
+  let before = await loadRenewalMaps(admin)
+  for (let attempt = 1; before; attempt++) {
+    const { employees, licenseByEmployee } = await loadEmployeesLite(admin)
+    const employeesById = new Map(employees.map((e) => [e.id, e]))
+    const mp = runMatchPhase(rows, buildEmployeeIndexes(employees), employeesById)
+    const currentByKey = await loadCurrentRecords(admin, mp.matched.map((m) => m.employeeId), typeIds)
+    const renewals = await loadRenewalMaps(admin)
+    if (!renewals) return null
+    if (attempt === 3 || sameExpiries(before.approvedExpiryByKey, renewals.approvedExpiryByKey)) {
+      return { licenseByEmployee, employeesById, mp, currentByKey, renewals }
+    }
+    before = renewals
+  }
+  return null
+}
+
 /**
  * Match + diff a set of parsed rows against live DB state and shape the preview
  * numbers. Shared by the upload path and by `setDoc201PreviewAsOfDate`, which
@@ -423,21 +450,13 @@ async function buildPreviewStats(
   fileDateConflict: FileDateConflict | null
 } | null> {
   const { typeIdByKey, reminderDaysByType } = await resolveTypes(admin)
-  const { employees, licenseByEmployee } = await loadEmployeesLite(admin)
   const lescTypeId = await resolveLescTypeId(admin)
-  const idx = buildEmployeeIndexes(employees)
-  const employeesById = new Map(employees.map((e) => [e.id, e]))
-  const mp = runMatchPhase(input.rows, idx, employeesById)
-
-  const currentByKey = await loadCurrentRecords(admin, mp.matched.map((m) => m.employeeId), Object.values(typeIdByKey))
+  const read = await readPreviewState(admin, input.rows, Object.values(typeIdByKey))
+  if (!read) return null
+  const { licenseByEmployee, employeesById, mp, currentByKey, renewals: { pendingByKey, approvedExpiryByKey } } = read
   const committedBatches = await loadCommittedBatchSummaries(admin)
   const fileDateConflict = checkFileDate(input.fileDate, committedBatches)
   const previousImportDate = await loadPreviousImportDate(admin, input.excludeBatchId)
-  // Read AFTER the licences and current records, as the commit does: an approval finishing in between would otherwise be on the
-  // record but missing here, and the preview would list the older file date as an update. Null: the caller stops.
-  const renewals = await loadRenewalMaps(admin)
-  if (!renewals) return null
-  const { pendingByKey, approvedExpiryByKey } = renewals
   const diff = diffDoc201({ matched: mp.matched, currentByKey, typeIdByKey, reminderDaysByType, today: input.fileDate ?? todayPHT(), previousImportDate, pendingByKey, approvedExpiryByKey, lescTypeId: lescTypeId ?? undefined, currentLicenseByEmployee: licenseByEmployee, absentOptionalColumns: input.absentOptionalColumns, source: input.source, trackerByKey: input.trackerByKey })
 
   const docLabelByTypeId = buildDocLabelByTypeId(typeIdByKey, lescTypeId)

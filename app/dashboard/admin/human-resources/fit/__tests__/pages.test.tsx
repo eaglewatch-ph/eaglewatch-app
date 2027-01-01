@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 
 // The failures caught: a lost read on these pages passed off as a blank name or as the built-in weights (which Save
 // would then write over the real ones), and a load-failed box with no way to try again.
@@ -16,7 +16,7 @@ vi.mock('@/lib/supabase/server', () => ({
 }))
 vi.mock('@/lib/fit/data', () => ({ loadMismatchedDeployments: m.mismatches }))
 vi.mock('../FitGuardClient', () => ({ FitGuardClient: ({ initialGuardLabel }: { initialGuardLabel: string | null }) => <div data-testid="label">{initialGuardLabel}</div> }))
-vi.mock('../settings/FitWeightsForm', () => ({ FitWeightsForm: () => <div data-testid="weights-form" /> }))
+vi.mock('../settings/actions', () => ({ saveFitWeights: vi.fn(), geocodeAssignablePool: vi.fn() }))
 
 import FitPage from '../page'
 import FitSettingsPage from '../settings/page'
@@ -49,15 +49,29 @@ describe('Guard Fit pages when a read is lost', () => {
 
   it('shows Retry instead of a weights form when the saved weights could not be read', async () => {
     m.read = LOST
-    render(await FitSettingsPage())
+    const { rerender } = render(await FitSettingsPage())
     expect(screen.getByRole('alert').textContent).toContain("Couldn't load the saved weights.")
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
-    expect(screen.queryByTestId('weights-form')).toBeNull()
+    expect(screen.queryByRole('slider')).toBeNull()
+    // Retry that works: the sliders start from what was read.
+    m.read = { data: null, error: null }
+    rerender(await FitSettingsPage())
+    expect(screen.getAllByRole('slider')[0].getAttribute('aria-valuenow')).toBe('35')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('keeps the moved sliders when a later read of the saved weights is lost', async () => {
+    const { rerender } = render(await FitSettingsPage())
+    fireEvent.keyDown(screen.getAllByRole('slider')[0], { key: 'ArrowRight' })
+    m.read = LOST
+    rerender(await FitSettingsPage())
+    expect(screen.getByRole('alert').textContent).toContain("Couldn't load the saved weights.")
+    expect(screen.getAllByRole('slider')[0].getAttribute('aria-valuenow')).toBe('36')
   })
 
   it('shows the form when no weights were ever saved', async () => {
     render(await FitSettingsPage())
-    expect(screen.getByTestId('weights-form')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Save weights' })).toBeTruthy()
   })
 
   it('offers Retry when the guards who do not fit could not be loaded', async () => {

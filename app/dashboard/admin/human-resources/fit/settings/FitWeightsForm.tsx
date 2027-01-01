@@ -4,6 +4,7 @@ import { MapPin, Bus, ShieldCheck, Fingerprint, Clock, GraduationCap, Briefcase,
 import { Button } from '@/components/ui/button'
 import { Slider } from '@/components/ui/slider'
 import { Panel } from '@/components/ui/panel'
+import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { UNSAVED_EDITS_TOAST_TEXT, noteServerReached, useSafeRefresh } from '@/lib/ui/safe-refresh'
 import { actionFailureText, failedText, maybeDoneText } from '@/lib/ui/failure-text'
@@ -23,17 +24,27 @@ const FACTOR_BAR: Record<FitFactorKey, string> = {
   distance: 'bg-sky-500', commute: 'bg-indigo-500', discipline: 'bg-violet-500', attendance: 'bg-amber-500', tenure: 'bg-emerald-500', experience: 'bg-cyan-500', training: 'bg-rose-500',
 }
 
-export function FitWeightsForm({ initial, canEdit }: { initial: FitWeights; canEdit: boolean }) {
-  const [w, setW] = useState<FitWeights>(initial)
+/** `initial` = the saved weights, or null when this render could not read them. */
+export function FitWeightsForm({ initial, canEdit }: { initial: FitWeights | null; canEdit: boolean }) {
+  // A later re-read that is lost must not take the moved sliders with it: the last weights that were read stay the baseline.
+  const [lastRead, setLastRead] = useState(initial)
+  if (initial && initial !== lastRead) setLastRead(initial)
+  const saved = initial ?? lastRead
+  const [edited, setW] = useState<FitWeights | null>(initial)
   const [status, setStatus] = useState<{ ok: boolean; msg: string } | null>(null)
   const [geo, setGeo] = useState<{ ok: boolean; msg: string } | null>(null)
   const safeRefresh = useSafeRefresh()
   const [pending, start] = useTransition()
   const [geoPending, startGeo] = useTransition()
 
+  const lost = <LoadFailedAlert what="the saved weights" />
+  const w = edited ?? saved
+  // Never read at all: no sliders, or Save would write the built-in weights over the real ones.
+  if (!saved || !w) return lost
+
   const sum = ORDER.reduce((a, k) => a + w[k], 0)
   const pct = (k: FitFactorKey) => (sum > 0 ? Math.round((w[k] / sum) * 100) : 0)
-  const dirty = ORDER.some((k) => w[k] !== initial[k])
+  const dirty = ORDER.some((k) => w[k] !== saved[k])
 
   const save = () => start(async () => {
     setStatus(null)
@@ -65,6 +76,7 @@ export function FitWeightsForm({ initial, canEdit }: { initial: FitWeights; canE
 
   return (
     <div className="space-y-4">
+      {!initial && lost}
       <Panel title="Factor weights">
         <div className="space-y-5">
           <p className="text-sm text-muted-foreground">
@@ -120,7 +132,7 @@ export function FitWeightsForm({ initial, canEdit }: { initial: FitWeights; canE
                 {pending && <Loader2 className="size-4 animate-spin" aria-hidden />}
                 {pending ? 'Saving…' : 'Save weights'}
               </Button>
-              <Button className={TAP_MD} variant="ghost" disabled={pending || !dirty} onClick={() => { setW(initial); setStatus(null) }}>
+              <Button className={TAP_MD} variant="ghost" disabled={pending || !dirty} onClick={() => { setW(saved); setStatus(null) }}>
                 <RotateCcw className="size-4" aria-hidden /> Reset
               </Button>
               {status && (

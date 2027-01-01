@@ -5,7 +5,6 @@ import { requireAdminSection, requireSectionEdit } from '@/lib/admin-rbac/requir
 import { getFitWeights } from '@/lib/fit/settings'
 import { FitSubNav } from '../FitSubNav'
 import { FitWeightsForm } from './FitWeightsForm'
-import { LoadFailedAlert } from '@/components/ui/load-failed-alert'
 import { PageHeading } from '@/components/ui/page-heading'
 import { Panel } from '@/components/ui/panel'
 import { TAP_MD } from '@/lib/ui/tap-target'
@@ -25,7 +24,7 @@ export default async function FitSettingsPage() {
     <div className={cn(FORM_PAGE, 'py-6 space-y-4')}>
       <PageHeading title="Fit score weights" caption="How much each factor counts when scoring how well a guard fits a site. Changes apply everywhere that score is shown." />
       <FitSubNav />
-      {weights ? <FitWeightsForm initial={weights} canEdit={edit.ok} /> : <LoadFailedAlert what="the saved weights" />}
+      <FitWeightsForm initial={weights} canEdit={edit.ok} />
       <Panel title="Prior industry experience">
         <p className="text-sm text-muted-foreground">This factor&apos;s data is loaded in bulk from past employment records.</p>
         <Link

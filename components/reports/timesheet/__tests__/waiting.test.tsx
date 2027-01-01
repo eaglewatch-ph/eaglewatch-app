@@ -108,7 +108,7 @@ describe('what a question lists', () => {
 
 describe('two stores, a guard with no day at the asking store', () => {
   const q: ViewRequest = {
-    ...request, id: 'q3', kind: 'two_stores', guardId: 'g1', shift: null, by: 'head_sa', mayAnswer: true, asked: true, claimGone: false,
+    ...request, id: 'q3', kind: 'two_stores', guardId: 'g1', shift: null, by: 'head_sa', mayAnswer: true, asked: true, claimGone: null,
     other: { id: null, store: 'Sample Store South', hours: null },
   }
   const data = (lines: unknown[]) => ({ ...view(q), names: { g1: 'Alpha Guard' }, usualShift: {}, lines }) as unknown as FullView
@@ -117,7 +117,7 @@ describe('two stores, a guard with no day at the asking store', () => {
   it.each([
     ['no line', []],
     ['a blank day', [{ guardId: 'g1', days: [{ mark: 'blank', version: null, value: 'blank' }] }]],
-  ])('offers only the other store and hold, with %s', async (_name, lines) => {
+  ])('offers only the other store, closing and hold, with %s', async (_name, lines) => {
     render(<WaitingForYou view={data(lines)} onStore={vi.fn()} />)
     expect(screen.queryByRole('button', { name: 'Worked at this store' })).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Hours worked')).not.toBeInTheDocument()
@@ -125,6 +125,20 @@ describe('two stores, a guard with no day at the asking store', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Worked at Sample Store South' }))
     await waitFor(() => expect(vi.mocked(answer).mock.lastCall).toMatchObject(['q3', { answer: 'there', shown: {} }]))
     expect(Object.keys(vi.mocked(answer).mock.lastCall![1].shown!)).toEqual([])
+  })
+
+  // Catches: no store has the hours any more, and the only button that would close the question is always refused.
+  it('can close the question when the read cannot tell whether a claim is left', async () => {
+    render(<WaitingForYou view={data([])} onStore={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Close this question' }))
+    await waitFor(() => expect(vi.mocked(answer).mock.lastCall).toMatchObject(['q3', { answer: 'gone' }]))
+  })
+
+  // Catches: closing is offered although the read shows a claim is still there.
+  it('offers no closing while a claim is known to be left', () => {
+    render(<WaitingForYou view={{ ...data([]), requests: [{ ...q, claimGone: false }] }} onStore={vi.fn()} />)
+    expect(screen.getByRole('button', { name: 'Worked at Sample Store South' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Close this question' })).not.toBeInTheDocument()
   })
 })
 

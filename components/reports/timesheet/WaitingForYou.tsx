@@ -173,9 +173,11 @@ function Request({ view, q, onStore }: { view: FullView; q: ViewRequest; onStore
             ) : (
               <>
                 {!noHome && hoursFields}
+                {q.claimGone === null && <p>If no store has this guard&apos;s hours any more, close the question.</p>}
                 <div className="flex flex-wrap gap-2">
                   {!noHome && button(`Worked at ${homeName}`, () => send('here', true), loading || !hoursOk)}
                   {button(`Worked at ${awayName}`, () => send('there'), loading)}
+                  {q.claimGone === null && button('Close this question', () => send('gone'), loading)}
                 </div>
               </>
             )

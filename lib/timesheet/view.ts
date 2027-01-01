@@ -45,8 +45,8 @@ export type ViewRequest = {
   other?: { id: string | null; store: string | null; hours: number | null }
   /** Two stores only: this store asked, so 'here' means this store. */
   asked?: boolean
-  /** Two stores only: no worked claim is left at another store, so the question can be closed ('gone'). */
-  claimGone?: boolean
+  /** Two stores only: no worked claim is left at another store, so the question can be closed ('gone'). Null: this read cannot tell. */
+  claimGone?: boolean | null
 }
 
 /** A day of the rounded list: what was typed against what is ordered, and the relief (`arrived` null: no report). */
@@ -216,7 +216,7 @@ function twoStores(read: StoreRead, q: OpenRequest, names: ViewNames): Pick<View
     asked,
     // The read looks at other stores only for guards on this store's list: off it, no claim shown does not mean none.
     claimGone: asked
-      ? !claims.length && facts.roster.some((s) => s.guard_id === q.guard_id)
+      ? (facts.roster.some((s) => s.guard_id === q.guard_id) ? !claims.length : null)
       : !!q.detachment_id && !claimedHere && !claims.some((e) => e.detachment_id !== q.detachment_id),
   }
 }

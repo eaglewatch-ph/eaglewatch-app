@@ -523,6 +523,9 @@ select is(pg_temp.ans(905, pg_temp.rid('two_stores', '2026-11-20', 82), 'there')
 select is(concat_ws(' | ', pg_temp.row(81, '2026-11-20'), pg_temp.row(81, '2026-11-20', 2), pg_temp.req(pg_temp.rid('two_stores', '2026-11-20', 81)),
                     pg_temp.row(82, '2026-11-20'), pg_temp.row(82, '2026-11-20', 2)),
           'no row | no row | answered/there/by01 | no row | worked/12.00/filled', 'no day written, B''s stays');
+-- catches: "worked at the other store" is saved although no store has the guard's hours any more
+select is(pg_temp.ans(905, pg_temp.rid('two_stores', '2026-11-20', 83), 'there'), 'changed', 'not "there" with no claim left');
+select is(pg_temp.ans(905, pg_temp.rid('two_stores', '2026-11-20', 84), 'there'), 'changed', 'nor over a day saved as off at B');
 select is(pg_temp.ans(905, pg_temp.rid('two_stores', '2026-11-20', 83), 'gone'), 'ok +', 'with no claim left it is "gone"');
 select is(pg_temp.ans(905, pg_temp.rid('two_stores', '2026-11-20', 84), 'gone'), 'ok +', 'a day saved as off at B replaces its record');
 select is(pg_temp.ans(905, pg_temp.rid('two_stores', '2026-11-20', 85), 'there'), 'ok +', 'on the list on another date only: "there" closes it');

@@ -220,8 +220,8 @@ describe('toView: what the settle and copy screens need', () => {
       other: { id: null, store: null, hours: null }, claimGone: false,
     })
     expect(full(read({ ...facts, elsewhere: [] })).requests[0].claimGone).toBe(true)
-    // A guard off this store's list: the read looks at no other store for them, so nothing says the claim is gone.
-    expect(full(read({ ...facts, roster: [], elsewhere: [] })).requests[0].claimGone).toBe(false)
+    // A guard off this store's list: the read looks at no other store for them, so whether the claim is gone is not known.
+    expect(full(read({ ...facts, roster: [], elsewhere: [] })).requests[0].claimGone).toBeNull()
   })
 
   // Catches: a form that does not ask what the save refuses without, or a card listing a day its answer leaves alone.

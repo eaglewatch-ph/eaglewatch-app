@@ -106,6 +106,10 @@ describe('filterListStores', () => {
     expect(ids({ issuesOnly: true }, mcdo, { ok: false })).toHaveLength(6)
     expect(ids({ q: 'c-3' })).toEqual(['3'])
     expect(ids({ q: 'ana reyes' })).toHaveLength(6)
+    // A store only the roll-up knows is found by the listed SA it shows.
+    const outside = joinStores([], loaded([roll('x', { saRefs: [{ name: 'Ben Rollup', employeeId: 'b' }] })]))
+    const found = filterListStores(outside, { ...DEFAULT_LIST_FILTERS, q: 'ben cruz' }, { client: mcdo, saNames, rollup: null })
+    expect(found.map((s) => s.id)).toEqual(['x'])
   })
 
   it('URL keys round-trip; defaults, garbage and the other client\'s keys are dropped', () => {

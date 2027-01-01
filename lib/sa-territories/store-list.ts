@@ -118,7 +118,10 @@ export function listStoreKey(s: TerritoryListStore): string {
   return s.assignee.kind === 'not_in_territories' ? NOT_IN_TERRITORIES_KEY : assigneeKey(s.assignee)
 }
 
-/** The SA names a store row shows: the assignee, or every assigned name on a needs-review store. */
+/**
+ * The SA names of a listed store: the assignee, or every assigned name on a needs-review store. The roll-up lists every
+ * supervisor, so a store only it knows names just those in the page's SA list.
+ */
 export function storeSaNames(s: TerritoryListStore, saNames: ReadonlyMap<string, string>): string[] {
   const name = (id: string) => saNames.get(id) ?? 'Unknown SA'
   switch (s.assignee.kind) {
@@ -128,20 +131,16 @@ export function storeSaNames(s: TerritoryListStore, saNames: ReadonlyMap<string,
       return [s.assignee.label]
     case 'needs_review':
       return s.saEmployeeIds.map(name)
+    case 'not_in_territories':
+      return (s.roll?.saRefs ?? []).flatMap((r) => (r.employeeId === null ? [] : (saNames.get(r.employeeId) ?? [])))
     default:
       return []
   }
 }
 
-/**
- * The SA column of the Territories exports: what the screen names for the store. The roll-up lists every supervisor, so
- * a store only the roll-up knows names just those in the page's SA list (and any store can show a "Saved name").
- */
+/** The SA column of the Territories exports: what the screen names for the store, a "Saved name" included. */
 export function storeSaText(s: TerritoryListStore, saNames: ReadonlyMap<string, string>): string {
   if (s.savedSaName) return `Saved name: ${s.savedSaName}`
-  if (s.assignee.kind === 'not_in_territories') {
-    return (s.roll?.saRefs ?? []).flatMap((r) => (r.employeeId === null ? [] : (saNames.get(r.employeeId) ?? []))).join(', ')
-  }
   return storeSaNames(s, saNames).join(', ')
 }
 

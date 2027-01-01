@@ -91,6 +91,15 @@ describe('filterListStores', () => {
     },
   )
 
+  // The Planet Sports Dashboard's search finds a store by its area name; a drill across must not lose those rows.
+  it('search matches the area name for Planet Sports only, as its Dashboard list does', () => {
+    const dashboard = filterPsStores(rolls, { ...DEFAULT_PS_FILTERS, q: 'ncr' }, new Set(noWindowIds)).map((s) => s.id)
+    expect(dashboard).toHaveLength(6)
+    expect(ids({ q: 'ncr' }, ps)).toEqual(dashboard)
+    expect(ids({ q: 'ncr' }, ps, null)).toEqual(dashboard)
+    expect(ids({ q: 'ncr' })).toEqual([])
+  })
+
   it('does not empty the list while the roll-up is missing, and searches code and SA name', () => {
     expect(ids({ issuesOnly: true, shift: 'night' }, mcdo, null)).toHaveLength(6)
     expect(ids({ issuesOnly: true }, mcdo, { ok: false })).toHaveLength(6)

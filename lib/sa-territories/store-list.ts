@@ -273,7 +273,8 @@ export function filterListStores(
         s.city,
         s.code,
         s.savedSaName,
-        client.hasBrandFacet ? s.roll?.brand : null,
+        // The Planet Sports Dashboard's search also matches the area name (`filterPsStores`).
+        ...(client.hasBrandFacet ? [s.roll?.brand, s.roll?.region, s.area] : []),
         ...storeSaNames(s, ctx.saNames),
       ]
       if (!hay.some((v) => v?.toLowerCase().includes(needle))) return false

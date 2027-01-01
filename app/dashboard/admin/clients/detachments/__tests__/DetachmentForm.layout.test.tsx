@@ -1,10 +1,22 @@
-import { describe, expect, it, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup } from '@testing-library/react'
+import { describe, expect, it, vi, afterEach, beforeEach } from 'vitest'
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from '@testing-library/react'
 import { MISSING_RECIPIENTS_NUDGE } from '@/lib/detachments/remediation'
 import { REMEDIATION_FIELD_TAB } from '@/lib/detachments/remediation-targets'
 import { createNudgeText } from '../new/create-nudge'
+import { focusFormFieldByName } from '@/lib/detachments/focus-field'
 
 const nav = vi.hoisted(() => ({ query: '' }))
+const loadDefaults = vi.hoisted(() => vi.fn())
+vi.mock('@/app/dashboard/admin/clients/companies/requirements/load-actions', () => ({ loadRequirementDefaults: loadDefaults }))
+// The real picker writes through a popover; here the company is a plain select that reports the change the same way.
+vi.mock('@/components/clients/ClientPicker', () => ({
+  default: (p: { name: string; clients: { id: string; name: string }[]; defaultValue: string; onChange: (id: string) => void }) => (
+    <select aria-label="Company" name={p.name} defaultValue={p.defaultValue} onChange={(e) => p.onChange(e.target.value)}>
+      <option value="">None</option>
+      {p.clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+    </select>
+  ),
+}))
 vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(nav.query),
   usePathname: () => '/dashboard/admin/clients/detachments/det-1',
@@ -25,6 +37,9 @@ vi.mock('@/components/pickers/DetachmentPicker', () => ({
 }))
 
 import DetachmentForm, { FORM_ID } from '../DetachmentForm'
+import { changedRequirementUnits, type RequirementValues } from '@/lib/client-requirements/fields'
+import { readOpenedRequirements, readRequirementValues } from '@/lib/client-requirements/parse'
+import type { DetachmentFormState } from '@/lib/detachments/lifecycle-form'
 
 const NO_PERMS = { canAdd: false, canManage: false }
 function renderForm(over: Partial<React.ComponentProps<typeof DetachmentForm>> = {}) {
@@ -45,6 +60,7 @@ function renderForm(over: Partial<React.ComponentProps<typeof DetachmentForm>> =
 const panelOf = (container: HTMLElement, name: string) =>
   container.querySelector(`[name="${name}"]`)?.closest('[data-tab-panel]')?.getAttribute('data-tab-panel')
 
+beforeEach(() => { loadDefaults.mockReset().mockResolvedValue({ ok: true, values: null }) })
 afterEach(() => { cleanup(); nav.query = '' })
 
 describe('DetachmentForm — layout', () => {
@@ -88,7 +104,7 @@ describe('DetachmentForm — layout', () => {
     ['ddo_shift_hours', 'dmc-billing'], ['dmc_signatory_name', 'dmc-billing'], ['reliever_ratio', 'manhours'],
     ['min_years_experience', 'requirements'], ['batch_id', 'dar'], ['shift_cutoff_time', 'dar'],
     ['primary_contact', 'basic'], ['client_email_recipients', 'basic'],
-    ['name', 'basic'], ['area', 'basic'], ['ojt_days', 'deployment'], ['remarks', 'deployment'],
+    ['name', 'basic'], ['area', 'basic'], ['ojt_days', 'requirements'], ['remarks', 'deployment'],
   ])('%s lives on the %s tab', (name, tab) => {
     const { container } = renderForm({ defaultValues: { id: 'det-1', client_id: 'globe' } })
     expect(panelOf(container, name)).toBe(tab)
@@ -265,25 +281,114 @@ describe('DetachmentForm — Supervisors tab count', () => {
   })
 })
 
-describe('DetachmentForm — master sheet requirement fields', () => {
-  it('Height (LG) appears only after ticking Lady guard required', () => {
-    renderForm({ defaultValues: { id: 'det-1', client_id: 'globe', lady_guard_required: false } as never })
-    expect(screen.getByLabelText('Height (SG)')).toBeInTheDocument()
-    expect(screen.queryByLabelText('Height (LG)')).toBeNull()
-    fireEvent.click(screen.getByLabelText('Lady guard required'))
-    expect(screen.getByLabelText('Height (LG)')).toBeInTheDocument()
+const asks = (over: Partial<RequirementValues> = {}): RequirementValues => ({ ...readRequirementValues(() => null), ...over })
+const byClient: Record<string, RequirementValues> = {
+  globe: asks({ ojt_days: 3, height_req: "5'4", additional_req: 'Drug test', lady_guard_required: true, lg_height_req: "5'3", ppe_exposed: true }),
+  acme: asks({ ojt_days: 7 }),
+}
+const answerByClient = () => loadDefaults.mockImplementation(async (id: string) => ({ ok: true, values: byClient[id] }))
+const group = (name: string) => screen.getByRole('group', { name: `${name} requirement` })
+const input = (container: HTMLElement, name: string) => container.querySelector(`input[name="${name}"]:not([type="hidden"])`) as HTMLInputElement
+
+describe('DetachmentForm — client requirements tab', () => {
+  // Failure caught: a follower saved with a copy of the client's value, so a later change of the client's default no longer reaches it.
+  it('a following field submits blank, after the defaults load and after the Company changes', async () => {
+    answerByClient()
+    const { form, container } = renderForm({
+      clients: [{ id: 'globe', name: 'Globe Telecom' }, { id: 'acme', name: 'Acme Test Co' }],
+      defaultValues: { id: 'det-1', client_id: 'globe' } as never,
+    })
+    await waitFor(() => expect(within(group('OJT days')).getByText('Same as client')).toBeInTheDocument())
+    const blank = () => {
+      const fd = new FormData(form)
+      expect([fd.get('ojt_days'), fd.get('height_req'), fd.get('additional_req'), fd.get('lady_guard_required'), fd.get('ppe_exposed')])
+        .toEqual(['', '', '', '', ''])
+      expect(fd.get('lg_height_req')).toBeNull()
+    }
+    blank()
+    expect(screen.getByRole('option', { name: 'Same as client (Yes, height 5\'3)' })).toBeInTheDocument()
+    // A jump to the field still finds it.
+    expect(focusFormFieldByName('ojt_days', container)).toBe(true)
+
+    fireEvent.change(screen.getByLabelText('Company'), { target: { value: 'acme' } })
+    await waitFor(() => expect(within(group('OJT days')).getByText('7')).toBeInTheDocument())
+    expect(screen.getByText('Fields marked Same as client now follow Acme Test Co.')).toBeInTheDocument()
+    blank()
+    expect(screen.getByRole('link', { name: "Open Acme Test Co's requirements" }))
+      .toHaveAttribute('href', '/dashboard/admin/clients/companies/requirements?client=acme')
   })
 
-  it("a stored LG height still posts while the flag is off, so an unrelated save cannot clear it", () => {
-    const { form } = renderForm({ defaultValues: { id: 'det-1', client_id: 'globe', lady_guard_required: false, lg_height_req: "5'3" } as never })
-    const fd = new FormData(form)
-    expect(fd.get('lg_height_req')).toBe("5'3")
-    expect(fd.get('lady_guard_required')).toBeNull()
-    // unticking after typing keeps what was typed
-    fireEvent.click(screen.getByLabelText('Lady guard required'))
-    fireEvent.change(screen.getByLabelText('Height (LG)'), { target: { value: "5'4" } })
-    fireEvent.click(screen.getByLabelText('Lady guard required'))
-    expect(new FormData(form).get('lg_height_req')).toBe("5'4")
+  // Failure caught: "Use client's" leaving the old own value in the post.
+  it('"Use client\'s" submits blank', async () => {
+    answerByClient()
+    const { form } = renderForm({ defaultValues: { id: 'det-1', client_id: 'globe', ojt_days: 5 } as never })
+    const ojt = () => within(group('OJT days'))
+    await waitFor(() => expect(ojt().getByRole('button', { name: "Use client's" })).toBeInTheDocument())
+    expect(ojt().getByText('Only this detachment')).toBeInTheDocument()
+    fireEvent.click(ojt().getByRole('button', { name: "Use client's" }))
+    expect(new FormData(form).get('ojt_days')).toBe('')
+    expect(screen.getByText('Unsaved changes')).toBeInTheDocument()
+  })
+
+  // Failure caught: the baseline not moving after a save, so changing a value back was read as "untouched" and stayed at the first edit.
+  it('3 -> 5 -> 3 in one open form posts the second change against the saved 5', async () => {
+    const posted: FormData[] = []
+    const action = vi.fn(async (_: DetachmentFormState, fd: FormData): Promise<DetachmentFormState> => {
+      posted.push(fd)
+      return { ok: true, requirements: readRequirementValues((c) => fd.get(c)) }
+    })
+    const { form, container } = renderForm({ action, defaultValues: { id: 'det-1', client_id: 'globe', ojt_days: 3 } as never })
+    for (const value of ['5', '3']) {
+      fireEvent.change(input(container, 'ojt_days'), { target: { value } })
+      await act(async () => { fireEvent.submit(form) })
+    }
+    const second = posted[1]
+    expect(readOpenedRequirements(second)!.ojt_days).toBe(5)
+    expect(second.get('ojt_days')).toBe('3')
+    expect(changedRequirementUnits(readOpenedRequirements(second)!, readRequirementValues((c) => second.get(c)))).toEqual(['ojt_days'])
+  })
+
+  // Failure caught: the form keeping a value another editor had switched to follow and writing it back on the next save, or a save's
+  // reply wiping what was typed while it was pending.
+  it('an untouched field takes what a save found stored; typing done meanwhile is kept', async () => {
+    let answer: (r: DetachmentFormState) => void = () => {}
+    const posted: FormData[] = []
+    const action = vi.fn((_: DetachmentFormState, fd: FormData) => {
+      posted.push(fd)
+      return new Promise<DetachmentFormState>((resolve) => { answer = resolve })
+    })
+    const { form, container } = renderForm({
+      action, defaultValues: { id: 'det-1', client_id: 'globe', ojt_days: 3, height_req: "5'2" } as never,
+    })
+    await act(async () => { fireEvent.submit(form) })
+    fireEvent.change(input(container, 'height_req'), { target: { value: "5'6" } })
+    await act(async () => { answer({ ok: true, requirements: asks({ height_req: "5'2" }) }) })
+    await act(async () => { fireEvent.submit(form) })
+    const next = posted[1]
+    expect([next.get('ojt_days'), next.get('height_req')]).toEqual(['', "5'6"])
+    expect(changedRequirementUnits(readOpenedRequirements(next)!, readRequirementValues((c) => next.get(c)))).toEqual(['height_req'])
+  })
+
+  // Failure caught: a height posted (and shown) under a lady-guard No.
+  it('Height (LG) shows only on Yes, and a No posts none', () => {
+    const { form } = renderForm({ defaultValues: { id: 'det-1', client_id: 'globe', lady_guard_required: true, lg_height_req: "5'3" } as never })
+    expect(screen.getByLabelText('Height (LG)')).toHaveValue("5'3")
+    fireEvent.change(screen.getByLabelText('Lady guard'), { target: { value: 'false' } })
+    expect(screen.queryByLabelText('Height (LG)')).toBeNull()
+    expect(new FormData(form).get('lg_height_req')).toBeNull()
+  })
+
+  // Failure caught: a failed defaults read shown as "the client asks nothing", or locking the site's own values.
+  it('a failed load says so with Retry, and own values stay editable', async () => {
+    loadDefaults.mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue({ ok: true, values: byClient.globe })
+    const { container } = renderForm({ defaultValues: { id: 'det-1', client_id: 'globe', ojt_days: 5 } as never })
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent("Couldn't load the client's requirements"))
+    fireEvent.change(input(container, 'ojt_days'), { target: { value: '6' } })
+    expect(input(container, 'ojt_days')).toHaveValue(6)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(within(group('OJT days')).getByText('Client: 3')).toBeInTheDocument()
   })
 
   it('PPE and OJT allowance stay "not set" until chosen; final interviewer and the relabelled additional field post', () => {

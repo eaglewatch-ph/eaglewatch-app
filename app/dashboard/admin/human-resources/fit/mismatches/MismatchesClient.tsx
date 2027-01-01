@@ -36,7 +36,7 @@ export function MismatchesClient({ rows }: { rows: MismatchRow[] }) {
         <p className="text-sm font-medium">No mismatched deployments</p>
         <p className="max-w-md text-sm text-muted-foreground">
           Guards can only be judged once their site has screening criteria set — add requirements on a detachment&apos;s
-          Requirements tab, and any deployed guard who doesn&apos;t fit will appear here.
+          Client requirements tab, and any deployed guard who doesn&apos;t fit will appear here.
         </p>
       </div>
     )

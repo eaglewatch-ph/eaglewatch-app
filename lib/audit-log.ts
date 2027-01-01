@@ -407,6 +407,8 @@ export const AUDIT_ACTIONS = {
     data_remediation: 'client.data_remediation',
     head_sas_set:     'client.head_sas.set',
     ids_import:       'client.ids.import',
+    /** Field names, followed detachment ids and counts, never values. */
+    requirements_update: 'client.requirements.update',
   },
   client_group: {
     create: 'client_group.create',

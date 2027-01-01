@@ -1,3 +1,5 @@
+import type { ImportField } from './fields'
+
 // Shapes shared by the master-sheet reader, parser, snapshot and import code. The parsed row is saved as JSON in
 // master_sheet_rows.data, and the SQL helper master_sheet_import_projection() reads these exact key names.
 
@@ -23,6 +25,8 @@ export type Specs = {
   additionalInterview: string | null
   finalInterviewBy: string | null
   ojtDays: number | null
+  /** The fields whose cell says N/A ("none here"), apart from the lady guard. Absent on reads saved before this key existed. */
+  none?: ImportField[]
 }
 
 export type SheetRow = {

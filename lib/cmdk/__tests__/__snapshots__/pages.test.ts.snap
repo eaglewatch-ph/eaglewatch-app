@@ -12,6 +12,7 @@ exports[`admin palette output is pinned > admin pagesForViewer output is unchang
   "/dashboard/admin/cron-health",
   "/dashboard/admin/clients/detachments",
   "/dashboard/admin/clients/companies",
+  "/dashboard/admin/clients/companies/requirements",
   "/dashboard/admin/clients/companies/groups",
   "/dashboard/admin/clients/companies/logos",
   "/dashboard/admin/clients/batches",

@@ -5,7 +5,7 @@ import { requireAdmin } from '@/lib/auth'
 import { requireSectionEdit } from '@/lib/admin-rbac/require'
 import { matchIdofHours, restoreIdofHours } from '@/app/dashboard/admin/clients/detachments/[id]/idofs/actions'
 import { saveDutyShift } from './duty-actions'
-import { addHoursToTime } from './duty-utils'
+import { addHoursToTime, sharedIdofConflict } from './duty-utils'
 
 export interface BulkResolveItem {
   detachmentId: string
@@ -38,6 +38,10 @@ export async function bulkResolveDrift(input: {
 
   const { direction, items, reason } = input
   if (!items?.length) return { error: 'No drifting shifts selected.' }
+  // Before the first write: a refusal part-way through would leave the earlier shifts rewritten.
+  if (direction === 'idof' && sharedIdofConflict(items)) {
+    return { error: 'Two ticked shifts use the same signed IDOF record, but their duty windows are different lengths. Nothing was changed. Untick one shift, or correct one duty window first.' }
+  }
 
   let updated = 0
   // `shift` is included so the client can filter the Undo list to ONLY the

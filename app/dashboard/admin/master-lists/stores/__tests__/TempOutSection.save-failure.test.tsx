@@ -197,6 +197,8 @@ describe('TempOutSection add failure', () => {
     openAdd()
     clickSave()
     expect(await screen.findByText(ADD_REJECTED)).toBeInTheDocument()
+    // the sentence can show while the save is still pending, and Cancel is locked until it settles
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled())
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     fireEvent.click(screen.getByRole('button', { name: /Add Temporary Out Guard/ }))
     expect(screen.queryByText(ADD_REJECTED)).toBeNull()

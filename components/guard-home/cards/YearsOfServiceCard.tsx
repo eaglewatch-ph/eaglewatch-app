@@ -4,8 +4,7 @@ import { getGuardServiceSnapshot } from '@/lib/dashboard/role-home/fetchers/guar
 import { fmtDate, humanizeDaysAway } from '@/lib/experience/format'
 import { loadEmploymentHistory } from '@/lib/experience/employment-history-load'
 import { EmploymentHistoryReadError } from '@/lib/experience/employment-history-read-error'
-import { formatDaysYrMo } from '@/lib/experience/employment-history'
-import { sumMergedDays } from '@/lib/experience/intervals'
+import { priorEmploymentNote } from '@/lib/experience/employment-history'
 import type { RoleHomeContext } from '@/lib/dashboard/role-home/types'
 
 // Guard-facing recognition surface — Eagle Watch tenure, next milestone, and
@@ -59,16 +58,7 @@ export default async function YearsOfServiceCard({ ctx }: { ctx: RoleHomeContext
       )}
       {history?.hasPrior && (
         <p className="mt-2 text-xs text-gray-500">
-          {(() => {
-            const priors = history.employments.filter(e => !e.isCurrent)
-            const codes = priors.map(e => e.guardCode ?? '—').join(', ')
-            const dated = priors.every(e => e.startDate && e.endDate)
-            if (!dated) return <>+ earlier employment under {codes} — dates not yet on file</>
-            // Interval-merge before summing (same as buildEmploymentHistory's
-            // totalDays) — priors can overlap and must not be double-counted.
-            const days = sumMergedDays(priors.map(e => ({ start: e.startDate!, end: e.endDate! })))
-            return <>+ {formatDaysYrMo(days)} under {codes}</>
-          })()}
+          {priorEmploymentNote(history.employments)}
         </p>
       )}
     </CardShell>

@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { bulkResolveDrift, undoBulkResolveDrift, undoMatchIdofHours, type UndoWindowItem, type UndoIdofItem } from './bulk-drift-actions'
-import { fmtHrs, addHoursToTime, type DriftingStore } from './duty-utils'
+import { fmtHrs, addHoursToTime, sharedIdofConflict, type DriftingStore } from './duty-utils'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { cn } from '@/lib/utils'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
@@ -16,6 +16,12 @@ import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { StatusChip } from '@/components/ui/status-chip'
 
 function keyOf(s: DriftingStore): string { return `${s.detachmentId}:${s.shift}` }
+
+// Distinct signed records whose hours an "update IDOFs" run changes. Same comparison as matchIdofHours: a row already at the window hours
+// is not rewritten. A Set, as one row can serve both shifts.
+function changedRecordCount(shifts: DriftingStore[]): number {
+  return new Set(shifts.flatMap((s) => s.idofRows.filter((r) => Number(r.currentHours) !== s.windowHours).map((r) => r.id))).size
+}
 
 // Toast shown when an Undo call rejects (network drop / deploy): some shifts may already be restored.
 // The "list has been refreshed" sentence is added only when the probed refresh actually ran.
@@ -61,8 +67,11 @@ function BulkResolveDriftModal({ stores, clientLabel, onClose }: {
 
   const selected = stores.filter((s) => checked[keyOf(s)] && (direction === 'idof' || s.canReshapeWindow))
   const done = !!result && !result.error && result.failed === 0
-  // Same comparison as matchIdofHours: a row already at the window hours is not rewritten. A Set, as one row can serve both shifts.
-  const signedCount = new Set(selected.flatMap((s) => s.idofRows.filter((r) => Number(r.currentHours) !== s.windowHours).map((r) => r.id))).size
+  const signedCount = changedRecordCount(selected)
+  // The server refuses the same case: one signed record cannot be set to two lengths.
+  const conflict = direction === 'idof'
+    ? sharedIdofConflict(selected.map((s) => ({ name: s.name, idofIds: s.idofRows.map((r) => r.id), newHours: s.windowHours })))
+    : null
   const mixedCount = stores.filter((s) => !s.canReshapeWindow).length
 
   // Restore the prior duty windows for a window-direction resolve (Undo from the
@@ -124,9 +133,9 @@ function BulkResolveDriftModal({ stores, clientLabel, onClose }: {
       if (repaint) void safeRefresh()
     }
   }
-  const confirmAndUndoIdof = (items: UndoIdofItem[]) => {
-    const totalRows = items.reduce((n, i) => n + i.rows.length, 0)
-    toast.warning(`Undo — restore ${totalRows} signed IDOF record${totalRows === 1 ? '' : 's'}?`, {
+  // `count`: the records the run really rewrote. `items` also carries unchanged and shared rows, which the restore skips.
+  const confirmAndUndoIdof = (items: UndoIdofItem[], count: number) => {
+    toast.warning(`Undo — restore ${count} signed IDOF record${count === 1 ? '' : 's'}?`, {
       description: 'This rewrites billing & deviation back and is written to the audit log.',
       duration: Infinity,
       action: { label: 'Restore', onClick: () => { void doUndoIdof(items) } },
@@ -180,8 +189,9 @@ function BulkResolveDriftModal({ stores, clientLabel, onClose }: {
           // Signed-record rewrite: refresh immediately (like window), but offer a
           // DELIBERATE, confirm-gated Undo on the toast. Capture each row's
           // pre-resolve hours so the restore can put them back exactly.
-          const undoItems: UndoIdofItem[] = selected
-            .filter((s) => !failedSet.has(keyOf(s)))
+          const written = selected.filter((s) => !failedSet.has(keyOf(s)))
+          const writtenCount = changedRecordCount(written)
+          const undoItems: UndoIdofItem[] = written
             .map((s) => ({
               detachmentId: s.detachmentId, shift: s.shift,
               rows: s.idofRows.map((r) => ({ idofId: r.id, priorHours: r.currentHours })),
@@ -190,7 +200,7 @@ function BulkResolveDriftModal({ stores, clientLabel, onClose }: {
             `Updated IDOF records for ${updated} shift${updated === 1 ? '' : 's'}`,
             undoItems.length > 0
               // 12s (vs window's 10s) — a touch longer to read + act on the two-step undo.
-              ? { duration: 12000, action: { label: 'Undo…', onClick: () => { confirmAndUndoIdof(undoItems) } } }
+              ? { duration: 12000, action: { label: 'Undo…', onClick: () => { confirmAndUndoIdof(undoItems, writtenCount) } } }
               : undefined,
           )
         }
@@ -259,6 +269,13 @@ function BulkResolveDriftModal({ stores, clientLabel, onClose }: {
               {mixedCount === 1
                 ? <>1 shift has multiple IDOF rates and can&apos;t be matched by one window — switch to &ldquo;update IDOFs&rdquo; to resolve it.</>
                 : <>{mixedCount} shifts have multiple IDOF rates and can&apos;t be matched by one window — switch to &ldquo;update IDOFs&rdquo; to resolve them.</>}
+            </div>
+          )}
+
+          {conflict && (
+            <div role="alert" className="break-words rounded-md bg-warning-bg px-2 py-1 text-xs text-warning-fg">
+              {conflict.name}: the day shift and the night shift use the same signed IDOF record, but their duty windows are different
+              lengths. One record can hold only one length. Untick one shift, or correct one duty window first.
             </div>
           )}
 
@@ -332,7 +349,7 @@ function BulkResolveDriftModal({ stores, clientLabel, onClose }: {
               {done ? 'Close' : 'Cancel'}
             </Button>
             <Button type="button" size="sm" variant={direction === 'idof' ? 'destructive' : 'default'}
-              disabled={isPending || selected.length === 0 || done} onClick={submit} className={TAP_MD}>
+              disabled={isPending || selected.length === 0 || done || !!conflict} onClick={submit} className={TAP_MD}>
               {isPending ? 'Resolving…'
                 : direction === 'idof' ? `Update ${signedCount} signed IDOF${signedCount === 1 ? '' : 's'}`
                   : `Resolve ${selected.length}`}

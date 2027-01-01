@@ -23,6 +23,8 @@
 //   B   the same window against reclassify_employee, store groups off. CONTROL: without NOWAIT reclassify is the deadlock victim.
 //   B2  the first list of a new detachment (sync_detachment_supervisors as 20270409100100 leaves it, then 20270417100000) vs reclassify_employee
 //       with a slot at that detachment, store groups off: both commit. CONTROL: without 20270417100000 one of them is ended with 40P01.
+//   B3  a late first list for a site that already has one, while a resignation holds the named person, store groups on: the list is refused at
+//       once and the resignation commits. CONTROL: 20270417100000 without its early refusal waits for the person and the resignation is the loser.
 //   C   two first allowances for one person + site: the second waits, one active row. CONTROL: without the advisory lock, 23505.
 //   D   the circle of three: a filing for Y, a one-person save for X, a batch for X and Y (save_supervisor_amounts, set_supervisor_since):
 //       all three commit. CONTROL: the batch without its up-front people locks closes the circle and one of them fails.
@@ -41,6 +43,9 @@ const CORE = '20270128120000_gm_filing_core.sql'
 // only the function patch of 20270409100100: its rights and policies are not what these arms judge
 const FIRST_LIST = slice(mig('20270409100100_supervisor_list_function_writes.sql'), 'DO $patch$', '$patch$;')
 const PEOPLE_FIRST = read('20270417100000_supervisor_list_people_lock_first.sql')
+// the function patch alone (the effects check would refuse it), without the refusal ahead of the people lock
+const LATE_LIST_WAITS = once(slice(mig('20270417100000_supervisor_list_people_lock_first.sql'), 'DO $patch$', '$patch$;'),
+  'IF NOT v_service AND EXISTS (SELECT 1 FROM public.detachment_supervisors ds', 'IF false AND EXISTS (SELECT 1 FROM public.detachment_supervisors ds')
 
 // ---- control mutations: each must hit exactly the stated number of times, inside one function, or a control could be the real migration ----
 function inFunction(name, from, to, times = 1, sql = FNS) {
@@ -285,6 +290,29 @@ SELECT fx.finish('other');
 ${must(`fx.outcome('parked') = 'ok' AND fx.outcome('other') = 'ok'`, 'first list: the list and the role change must both commit')}
 ${assert(`(SELECT employee_type FROM public.employees WHERE id = fx.e(1)) = 'sa' AND (SELECT array_agg(position) FROM public.detachment_supervisors WHERE employee_id = fx.e(1) AND detachment_id = '${D2}') = ARRAY['Security Assistant']`, 'first list: the later role change must be what is left')}`
 
+// ---- B3: the filing holds person 1, then a first list naming person 1 arrives for D2, which person 2 already leads -------------------------
+// The list's own deadlock check is off the table (60 s): if it waits for the person, the resignation is the one that loses.
+const checkLateList = `
+${conn('file')}
+SELECT fx.conn('list', '60s');
+${begin('file')}
+SELECT fx.exec('file', format('DO $b$ BEGIN PERFORM 1 FROM public.employees WHERE id = %L FOR UPDATE; END $b$', fx.e(1)));
+SELECT fx.send('list', fx.first_list_sql(1));
+DO $w$ BEGIN
+  FOR i IN 1..300 LOOP
+    PERFORM pg_stat_clear_snapshot();
+    EXIT WHEN dblink_is_busy('list') = 0
+      OR EXISTS (SELECT 1 FROM pg_stat_activity w WHERE w.application_name = 'sph_list' AND cardinality(pg_blocking_pids(w.pid)) > 0);
+    PERFORM pg_sleep(0.05);
+  END LOOP;
+END $w$;
+SELECT fx.send('file', fx.file_sql(1));
+SELECT fx.finish('file');
+${commit('file')}
+SELECT fx.finish('list');
+${must(`fx.reply('file') ->> 'status' = 'committed' AND fx.outcome('list') = 'EWT01'`, 'late list: the resignation must commit and the list must be refused')}
+${assert(`fx.status(1) = 'resigned' AND (SELECT array_agg(employee_id) FROM public.detachment_supervisors WHERE detachment_id = '${D2}') = ARRAY[fx.e(2)]`, 'late list: the list that was there must be untouched')}`
+
 // ---- C: two first allowances ---------------------------------------------------------------------------------------------------------------
 const checkAllowance = `
 ${conn('one', 'two')}
@@ -372,6 +400,11 @@ export default {
     ...pair('B2. first list vs reclassify_employee with a slot at the same new detachment, store groups off: no deadlock, both commit',
       'B2 control: without the people lock first, one of the two is ended as a deadlock (40P01)',
       { setup: two, payload: `${payloadOf(FNS)}\n${FIRST_LIST}\n${PEOPLE_FIRST}`, check: checkFirstList, broken: { payload: `${payloadOf(FNS)}\n${FIRST_LIST}` }, expectError: 'other=40P01' }),
+    ...pair('B3. late first list vs a resignation that holds the named person, store groups on: the list is refused at once, the resignation commits',
+      'B3 control: without the early refusal the list waits for the person and the resignation is ended as a deadlock (40P01)',
+      { setup: `${groups(true)}\n${two}\nINSERT INTO public.detachment_supervisors (detachment_id, employee_id, position, shift) VALUES ('${D2}', fx.e(2), 'Supervisor', 'DS');`,
+        payload: `${payloadOf(FNS)}\n${FIRST_LIST}\n${PEOPLE_FIRST}`, check: checkLateList,
+        broken: { payload: `${payloadOf(FNS)}\n${FIRST_LIST}\n${LATE_LIST_WAITS}` }, expectError: 'file=40P01' }),
     ...pair('C. two first allowances for one person + site: the second waits, one active row, neither fails',
       'C control: without the advisory lock the second call fails on the unique index',
       { setup: two, check: checkAllowance, broken: { payload: NO_ALLOWANCE_LOCK }, expectError: 'neither allowance call may fail' }),

@@ -5,7 +5,11 @@
 -- at one detachment could wait for each other and Postgres ended one of them (40P01, issue 780). Now both take the person first.
 --
 -- FOR KEY SHARE is the lock the foreign key takes anyway: it waits for a role change or a filing that holds the employee row, and for nothing
--- that only edits other columns. ORDER BY id: one order for every list. Nothing else in the function changes.
+-- that only edits other columns. ORDER BY id: one order for every list.
+--
+-- A signed-in caller whose detachment already has a list is refused before the people are locked, as it was before this file: waiting for a person
+-- first would hold the store_group_renumber lock against a permanent-out filing that holds this person and needs that lock. The same refusal under
+-- the detachment lock stays the deciding one. Nothing else in the function changes.
 --
 -- BACKOUT: CREATE OR REPLACE the function (same signature, grants, SECURITY DEFINER and SET search_path) with its live body minus the added lines.
 DO $patch$
@@ -16,7 +20,11 @@ DECLARE
        '  -- every caller locks the detachment row, so a promotion to this detachment is saved before this save or waits for it' || chr(10)
     || '  PERFORM 1 FROM public.detachments d WHERE d.id = p_detachment_id FOR NO KEY UPDATE;' || chr(10);
   v_new    constant text :=
-       '  -- the listed people before the detachment row: the order of reclassify_employee, so the two wait in line instead of for each other' || chr(10)
+       '  -- a list that is already there is refused before anyone is waited for; checked again under the detachment lock below' || chr(10)
+    || '  IF NOT v_service AND EXISTS (SELECT 1 FROM public.detachment_supervisors ds WHERE ds.detachment_id = p_detachment_id) THEN' || chr(10)
+    || '    RAISE EXCEPTION ''This detachment already has a supervisor list. Supervisors are saved one person at a time.'' USING ERRCODE = ''EWT01'';' || chr(10)
+    || '  END IF;' || chr(10)
+    || '  -- the listed people before the detachment row: the order of reclassify_employee, so the two wait in line instead of for each other' || chr(10)
     || '  PERFORM 1 FROM public.employees e' || chr(10)
     || '    WHERE e.id IN (SELECT (t.elem->>''employee_id'')::uuid FROM jsonb_array_elements(coalesce(p_rows, ''[]''::jsonb)) AS t(elem))' || chr(10)
     || '    ORDER BY e.id FOR KEY SHARE;' || chr(10)
@@ -49,6 +57,11 @@ BEGIN
   IF strpos(v_src, 'ORDER BY e.id FOR KEY SHARE;') = 0
      OR strpos(v_src, 'ORDER BY e.id FOR KEY SHARE;') > strpos(v_src, 'FROM public.detachments d WHERE d.id = p_detachment_id FOR NO KEY UPDATE;') THEN
     problems := problems || 'sync_detachment_supervisors does not lock the listed people before the detachment'::text;
+  END IF;
+  IF strpos(v_src, 'already has a supervisor list') = 0
+     OR strpos(v_src, 'already has a supervisor list') > strpos(v_src, 'ORDER BY e.id FOR KEY SHARE;')
+     OR strpos(substr(v_src, strpos(v_src, 'FROM public.detachments d WHERE d.id = p_detachment_id FOR NO KEY UPDATE;')), 'already has a supervisor list') = 0 THEN
+    problems := problems || 'sync_detachment_supervisors does not refuse an existing list both before the people lock and under the detachment lock'::text;
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = v_sync AND p.prosecdef AND p.proconfig = ARRAY['search_path=public, pg_temp']) THEN
     problems := problems || 'sync_detachment_supervisors is not SECURITY DEFINER with search_path=public, pg_temp'::text;

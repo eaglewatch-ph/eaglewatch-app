@@ -23,6 +23,7 @@ const nameOf = (view: FullView, guardId: string) => view.names[guardId] ?? 'Name
 const dayOf = (view: FullView | null, guardId: string, date: string): ViewDay | undefined =>
   view?.lines.find((l) => l.guardId === guardId)?.days[view.dates.indexOf(date)]
 const shownOf = (day: ViewDay) => ({ version: day.version ?? null, value: day.value ?? '' })
+const guardCount = (n: number) => `${n} ${n === 1 ? 'guard' : 'guards'}`
 
 function Request({ view, q, onStore }: { view: FullView; q: ViewRequest; onStore: Paint }) {
   const press = usePress(onStore)
@@ -108,7 +109,7 @@ function Request({ view, q, onStore }: { view: FullView; q: ViewRequest; onStore
       <p>{requestWords(q)}</p>
       {q.note && <p>Note: {q.note}</p>}
       {q.kind === 'over_order' && row && (
-        <p>{numbers.guards} guards and {numbers.hours} hours; ordered {row.orderedPosts} guards{row.orderedHours === null ? '' : ` and ${row.orderedHours} hours`}.</p>
+        <p>{guardCount(numbers.guards)} and {numbers.hours} hours; ordered {guardCount(row.orderedPosts)}{row.orderedHours === null ? '' : ` and ${row.orderedHours} hours`}.</p>
       )}
       {waiting.length > 0 && <ul className="list-disc pl-5">{waiting.map((w) => <li key={w}>{w}</li>)}</ul>}
       {q.kind === 'two_stores' && (
@@ -129,7 +130,7 @@ function Request({ view, q, onStore }: { view: FullView; q: ViewRequest; onStore
         <div className="space-y-2">
           {(q.kind === 'over_order' || q.kind === 'repeat_fill') && (
             <div className="flex flex-wrap gap-2">
-              {button(q.kind === 'over_order' ? `Approve ${numbers.guards} guards, ${numbers.hours} hours` : 'Approve the filled days', () => send('approve'))}
+              {button(q.kind === 'over_order' ? `Approve ${guardCount(numbers.guards)}, ${numbers.hours} hours` : 'Approve the filled days', () => send('approve'))}
               {button('Refuse', () => send('refuse'))}
             </div>
           )}

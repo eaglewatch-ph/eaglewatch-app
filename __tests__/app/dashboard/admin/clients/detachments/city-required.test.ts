@@ -31,7 +31,13 @@ function makeClient() {
   const q: Record<string, unknown> = {}
   for (const m of ['select', 'delete', 'eq', 'in', 'is', 'not', 'order', 'limit']) q[m] = () => q
   q.insert = (...a: unknown[]) => { mocks.insert(...a); return q }
-  q.update = (...a: unknown[]) => { mocks.update(...a); return q }
+  // An update that succeeds returns its row.
+  q.update = (...a: unknown[]) => {
+    mocks.update(...a)
+    const write: Record<string, unknown> = { then: (resolve: (v: unknown) => unknown) => resolve({ data: [{ id: 'det-1' }], error: null }) }
+    write.eq = write.select = () => write
+    return write
+  }
   // The stored row's lifecycle triple equals what fields() posts (operational, start 2026-01-05, no end date), so an edit that
   // changes only the city leaves the lifecycle untouched and never calls the lifecycle RPC.
   q.single = async () => ({ data: { id: 'new-id', area: 'NCR', status: 'operational', start_date: '2026-01-05', end_date: null, ...mocks.stored }, error: null })

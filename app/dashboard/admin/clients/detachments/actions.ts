@@ -133,6 +133,8 @@ const VALID_RELIEVER_RATIOS: RelieverRatio[] = ['4:1', '5:1', '6:1']
 
 const BATCH_REQUIRED_ERROR = 'Choose a payroll batch for this store. The DMC and payroll periods need it.'
 const OUT_OF_DATE_ERROR = 'This page is out of date. Reload it and save again.'
+// An update that matches no row returns no error.
+const NOT_UPDATED_ERROR = 'The detachment was not updated: it may have been removed, or your access changed. Reload and try again.'
 
 function parseFormData(fd: FormData): ReturnType<typeof _parseFormDataInner> | { _error: string } {
   return _parseFormDataInner(fd)
@@ -625,16 +627,17 @@ export async function updateDetachment(
   if (formData.get('supervisors_loaded') !== null) return { error: 'This page is out of date. Nothing was saved. Reload the page and try again.' }
   const supabase = await createClient()
 
-  // EagerUploader pre-uploads on selection; the finished URL arrives via the
-  // hidden <input name="photo_url">. Empty string means no new photo —
-  // leave photo_url unchanged by omitting it from the payload.
-  const preUploaded = (formData.get('photo_url') as string | null)?.trim()
-  const photoUrl: string | undefined = preUploaded || undefined
-
   // Before anything: without the values the form opened with, a blank field cannot be told from an untouched one.
   const opened = readOpenedRequirements(formData)
   const openedForm = readOpenedFormValues(formData)
   if (!opened || !openedForm) return { error: OUT_OF_DATE_ERROR }
+
+  // EagerUploader pre-uploads on selection; the finished URL arrives via the
+  // hidden <input name="photo_url">. Empty string means no new photo, and a URL
+  // this form already saved is not new either (the uploader keeps it) —
+  // leave photo_url unchanged by omitting it from the payload.
+  const preUploaded = (formData.get('photo_url') as string | null)?.trim()
+  const photoUrl: string | undefined = preUploaded && preUploaded !== openedForm.get('photo_url') ? preUploaded : undefined
 
   const parsed = parseFormData(formData)
   if ('_error' in parsed) return { error: parsed._error }
@@ -795,8 +798,9 @@ export async function updateDetachment(
     const linkChanges = diffFields(before, after, LINK_KEYS)
     if (linkChanges.length > 0) {
       const link = Object.fromEntries(linkChanges.map((c) => [c.field, c.after]))
-      const { error: linkError } = await supabase.from('detachments').update(link as never).eq('id', id)
+      const { data: linked, error: linkError } = await supabase.from('detachments').update(link as never).eq('id', id).select('id')
       if (linkError) return { error: mapTerminationDbError(linkError) }
+      if (!linked?.length) return { error: NOT_UPDATED_ERROR }
       linkSaved = true
       for (const c of linkChanges) saved.add(c.field)
       storedRequirements = toRequirementValues(currentData as Record<string, unknown>)
@@ -836,9 +840,11 @@ export async function updateDetachment(
   // A batchless save (stored batch was null, see above) leaves the column out: writing null could erase a batch another admin assigned since the read.
   if (!payload.batch_id) delete rest.batch_id
   // Nothing left to write: no update. The row comes back as stored (the uniform trigger may re-spell a label).
-  const { data: written, error } = Object.keys(rest).length === 0
+  const { data: written, error: writeError } = Object.keys(rest).length === 0
     ? { data: [current], error: null }
     : await supabase.from('detachments').update(rest as never).eq('id', id).select(REQUIREMENT_COLUMNS.join(', '))
+  const row = (written as unknown as Record<string, unknown>[] | null)?.[0]
+  const error = writeError ?? (row ? null : { message: NOT_UPDATED_ERROR })
   if (error) {
     if (!committed && !linkSaved) return { error: retiredRefMessage(error) ?? error.message }
     // Partial save: name what committed. The lifecycle triple is handed back (done) so the form's hidden baseline moves
@@ -847,9 +853,9 @@ export async function updateDetachment(
     return done({ error: `The ${parts.join(' and ')} ${parts.length === 1 && parts[0] === 'main/sub link' ? 'was' : 'were'} saved, but the other changes were not: ${retiredRefMessage(error) ?? error.message}` })
   }
 
-  const row = (written as unknown as Record<string, unknown>[] | null)?.[0]
   if (row) storedRequirements = toRequirementValues(row)
   for (const column of changed) saved.add(column)
+  if (photoUrl) saved.add('photo_url')
 
   // The McDo store type goes in right after the post write, before any best-effort step that can return early.
   if (storeType.change) {

@@ -43,31 +43,40 @@ export async function upsertScreeningCriteriaFromForm(
   const supabase = await createClient()
   const filterCol = 'clientId' in scope ? 'client_id' : 'detachment_id'
   const filterVal = 'clientId' in scope ? scope.clientId : scope.detachmentId
-  const write: Partial<ScreeningPatch> = changed ? Object.fromEntries(changed.map((c) => [c, patch[c]])) : patch
-  let next = patch
+  const key = { [filterCol]: filterVal, updated_at: new Date().toISOString() }
   if (changed) {
-    const { data: stored, error } = await (supabase as any)
-      .from('screening_criteria').select('min_age, max_age, min_height_cm, min_education').eq(filterCol, filterVal).maybeSingle()
-    if (error) throw new Error(error.message)
-    next = {
-      min_age: stored?.min_age ?? null, max_age: stored?.max_age ?? null,
-      min_height_cm: stored?.min_height_cm ?? null, min_education: stored?.min_education ?? null,
-      ...write,
+    // Another editor may be saving this scope: nothing is decided on an earlier read.
+    const write: Partial<ScreeningPatch> = Object.fromEntries(changed.map((c) => [c, patch[c]]))
+    const update = () => (supabase as any).from('screening_criteria')
+      .update({ ...write, ...key }).eq(filterCol, filterVal).select('min_age, max_age, min_height_cm, min_education')
+    let { data: rows, error } = await update()
+    if (!error && !rows?.length) {
+      if (Object.values(write).every((v) => v == null)) return
+      error = (await (supabase as any).from('screening_criteria').insert({ ...write, ...key })).error
+      // Another editor created the row in between.
+      if (error?.code === '23505') ({ data: rows, error } = await update())
     }
+    if (error) throw new Error(error.message)
+    if (rows?.[0] && screeningPatchIsEmpty(rows[0])) {
+      // Only while it is still empty at the moment of the delete.
+      const { error: deleteError } = await (supabase as any).from('screening_criteria').delete().eq(filterCol, filterVal)
+        .is('min_age', null).is('max_age', null).is('min_height_cm', null).is('min_education', null)
+      if (deleteError) throw new Error(deleteError.message)
+    }
+    return
   }
-  if (screeningPatchIsEmpty(next)) {
+  if (screeningPatchIsEmpty(patch)) {
     const { error } = await (supabase as any).from('screening_criteria').delete().eq(filterCol, filterVal)
     if (error) throw new Error(error.message)
     return
   }
   const { data: existing } = await (supabase as any)
     .from('screening_criteria').select('id').eq(filterCol, filterVal).maybeSingle()
-  const key = { [filterCol]: filterVal, updated_at: new Date().toISOString() }
   if (existing?.id) {
-    const { error } = await (supabase as any).from('screening_criteria').update({ ...write, ...key }).eq('id', existing.id)
+    const { error } = await (supabase as any).from('screening_criteria').update({ ...patch, ...key }).eq('id', existing.id)
     if (error) throw new Error(error.message)
   } else {
-    const { error } = await (supabase as any).from('screening_criteria').insert({ ...next, ...key })
+    const { error } = await (supabase as any).from('screening_criteria').insert({ ...patch, ...key })
     if (error) throw new Error(error.message)
   }
 }

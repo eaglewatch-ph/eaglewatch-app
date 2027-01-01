@@ -16,7 +16,7 @@ const FIELDS = [
   'remarks', 'timekeeping_mode', 'md_bdo_pattern', 'dar_submit_deadline_minutes', 'dtr_filing_start_date',
   'dtr_filing_start_confirmed', 'dmc_signatory_name', 'dmc_signatory_title', 'dmc_signatory_email', 'dmc_signatory_phone',
   'ddo_email_paused', 'ddo_auto_email_enabled', 'ddo_email_day', 'parent_detachment_id', 'is_main_office',
-  'screen_min_age', 'screen_max_age', 'screen_min_height_ft', 'screen_min_height_in', 'screen_min_education',
+  'screen_min_age', 'screen_max_age', 'screen_min_height_ft', 'screen_min_height_in', 'screen_min_education', 'photo_url',
 ] as const
 const RADIOS: readonly string[] = ['timekeeping_mode']
 
@@ -91,6 +91,8 @@ export function openedFormValues(row: Record<string, unknown>, screening: object
     screen_min_height_ft: height ? option(height.feet, FEET, '') : '',
     screen_min_height_in: height ? String(height.inches) : '',
     screen_min_education: text(s.min_education),
+    // The uploader opens empty and keeps a finished URL after the save: compared like a field, one upload is written once.
+    photo_url: '',
   }
 }
 

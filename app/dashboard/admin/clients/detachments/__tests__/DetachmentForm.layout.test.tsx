@@ -323,15 +323,44 @@ describe('DetachmentForm — what the form opened with (#675)', () => {
   it('when the page brings a newer row, every untouched field still matches what it is compared with', () => {
     const props = { action: vi.fn(async () => ({})), clients, batches: [], cityOptions: [], cityPerms: NO_PERMS,
       cityDegraded: false, uniformTypeOptions: [], uniformTypePerms: NO_PERMS, uniformTypeDegraded: false, userId: 'user-1' }
-    const newer = { ...stored, client_id: 'acme', address_2: 'Added by someone else', parent_detachment_id: 'main-1', contact_number: '09000000002' }
+    const newer = { ...stored, client_id: 'acme', area: 'Luzon', address_2: 'Added by someone else', parent_detachment_id: 'main-1', contact_number: '09000000002' }
     const { container, rerender } = render(<DetachmentForm {...props} defaultValues={stored as never} />)
     rerender(<DetachmentForm {...props} defaultValues={newer as never} />)
     const fd = new FormData(container.querySelector(`form#${FORM_ID}`) as HTMLFormElement)
-    for (const field of ['client_id', 'parent_detachment_id', 'address_2', 'contact_number', 'remarks']) {
+    for (const field of ['client_id', 'area', 'parent_detachment_id', 'address_2', 'contact_number', 'remarks']) {
       expect([field, fd.get(field)]).toEqual([field, opened(fd)[field]])
     }
-    // Company and "Part of" show the new row, so they are compared with it.
-    expect([fd.get('client_id'), fd.get('parent_detachment_id')]).toEqual(['acme', 'main-1'])
+    // Company, Area and "Part of" show the new row, so they are compared with it.
+    expect([fd.get('client_id'), fd.get('area'), fd.get('parent_detachment_id')]).toEqual(['acme', 'Luzon', 'main-1'])
+    // Nobody here changed the Area: "Part of" must not ask for it to be saved first.
+    expect(input(container, 'parent_detachment_id').dataset.disabled).toBe('false')
+  })
+
+  // Failure caught: someone else assigning a batch under the open form, whose blank selector then turns required and
+  // blocks every save.
+  it('a batch assigned by someone else leaves the blank selector optional', () => {
+    const props = { action: vi.fn(async () => ({})), clients, batches: [{ id: 'b1', batch_number: 1 }], cityOptions: [], cityPerms: NO_PERMS,
+      cityDegraded: false, uniformTypeOptions: [], uniformTypePerms: NO_PERMS, uniformTypeDegraded: false, userId: 'user-1' }
+    const { container, rerender } = render(<DetachmentForm {...props} defaultValues={stored as never} />)
+    rerender(<DetachmentForm {...props} defaultValues={{ ...stored, batch_id: 'b1' } as never} />)
+    expect([input(container, 'batch_id').value, input(container, 'batch_id').required]).toEqual(['', false])
+  })
+
+  // Failure caught: the form not remembering the photo it saved, so the next save sends it as a new one.
+  it('a saved photo becomes part of what the form is compared with', async () => {
+    const posted: FormData[] = []
+    const action = vi.fn(async (_: DetachmentFormState, fd: FormData): Promise<DetachmentFormState> => {
+      posted.push(fd)
+      return { ok: true, saved: ['photo_url'] }
+    })
+    const { form, container } = renderForm({ action, clients, defaultValues: stored as never })
+    const url = 'https://example.com/first.jpg'
+    // The uploader puts its finished URL in this hidden input and keeps it there after the save.
+    input(container, 'photo_url').value = url
+    await act(async () => { fireEvent.submit(form) })
+    input(container, 'photo_url').value = url
+    await act(async () => { fireEvent.submit(form) })
+    expect(posted.map((fd) => [fd.get('photo_url'), opened(fd).photo_url])).toEqual([[url, ''], [url, url]])
   })
 })
 

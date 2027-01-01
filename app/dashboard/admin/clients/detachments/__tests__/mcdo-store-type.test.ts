@@ -124,7 +124,7 @@ beforeEach(() => {
   m.adminRpc.mockResolvedValue({ data: [{ outcome: 'saved', id: 'idof-1', store_status: 'single_post', store_end_date: null }], error: null })
   m.results = {
     'detachments.select': { data: { name: 'Synthetic Post', area: 'NCR', client_id: 'other-client', status: 'single_post', start_date: null, end_date: null }, error: null },
-    'detachments.update': { data: null, error: null },
+    'detachments.update': { data: [{ id: POST }], error: null },
     'detachments.insert': { data: { id: POST }, error: null },
     'detachment_supervisors.select': { data: [], error: null },
     'employees.select': { data: [{ id: 'sup-1', full_name: 'Synthetic Supervisor', employee_type: 'supervisor', status: 'on_duty' }], error: null },

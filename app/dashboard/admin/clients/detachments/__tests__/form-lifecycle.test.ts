@@ -244,7 +244,7 @@ describe('updateDetachment lifecycle (P5)', () => {
     expect(mocks.rpc).toHaveBeenCalledWith('save_detachment_lifecycle', expect.objectContaining({ p_reopen: 'mistake', p_reopened_on: null }))
     vi.clearAllMocks()
     mocks.gate.mockResolvedValue({ ok: true })
-    mocks.update.mockResolvedValue({ error: null })
+    mocks.update.mockResolvedValue({ data: [{ id: ID }], error: null })
     mocks.supRows.mockResolvedValue({ data: [], error: null })
     mocks.rpc.mockResolvedValue(rpcSaved())
     mocks.current.value = row({ status: 'terminated' })
@@ -329,7 +329,7 @@ describe('main/sub link step (Task 16, spec 5.3)', () => {
 
   it('saves the main/sub link BEFORE the lifecycle step, so reactivate + reparent in one edit works', async () => {
     const calls: string[] = []
-    mocks.update.mockImplementation(async (payload: Record<string, unknown>) => { calls.push(`update:${Object.keys(payload).join(',')}`); return { error: null } })
+    mocks.update.mockImplementation(async (payload: Record<string, unknown>) => { calls.push(`update:${Object.keys(payload).join(',')}`); return { data: [{ id: ID }], error: null } })
     mocks.rpc.mockImplementation(async (fn: string) => {
       if (fn === 'save_detachment_lifecycle') { calls.push('lifecycle'); return rpcSaved() }
       return { data: null, error: null }
@@ -374,7 +374,7 @@ describe('main/sub link step (Task 16, spec 5.3)', () => {
 
   it('link saved, lifecycle unchanged, then the field update fails: the error names the saved link', async () => {
     mocks.current.value = row({ status: 'operational' })
-    mocks.update.mockResolvedValueOnce({ error: null }).mockResolvedValueOnce({ error: { message: 'boom' } })
+    mocks.update.mockResolvedValueOnce({ data: [{ id: ID }], error: null }).mockResolvedValueOnce({ error: { message: 'boom' } })
     const res = await updateDetachment(ID, {}, fdOf({ status: 'operational', parent_detachment_id: MAIN, remarks: 'note',
       initial_status: 'operational', initial_start_date: '', initial_end_date: '' }))
     expect(res.error).toBe('The main/sub link was saved, but the other changes were not: boom')
@@ -382,7 +382,7 @@ describe('main/sub link step (Task 16, spec 5.3)', () => {
   })
 
   it('link AND lifecycle saved, then the field update fails: the error names both and carries the committed triple', async () => {
-    mocks.update.mockResolvedValueOnce({ error: null }).mockResolvedValueOnce({ error: { message: 'boom' } })
+    mocks.update.mockResolvedValueOnce({ data: [{ id: ID }], error: null }).mockResolvedValueOnce({ error: { message: 'boom' } })
     const res = await updateDetachment(ID, {}, reactivateWithMain())
     expect(res.error).toBe('The main/sub link and status and dates were saved, but the other changes were not: boom')
     expect(res.lifecycle).toEqual({ status: 'operational', startDate: null, endDate: null })
@@ -510,7 +510,7 @@ describe('updateDetachment client requirements', () => {
     expect(saved.requirements).toEqual({ ...NONE_STORED, ojt_days: 5, uniform_type: 'Type A' })
 
     mocks.current.value = row({ ojt_days: 5 })
-    mocks.update.mockResolvedValueOnce({ error: null }).mockResolvedValueOnce({ data: null, error: { message: 'boom' } })
+    mocks.update.mockResolvedValueOnce({ data: [{ id: ID }], error: null }).mockResolvedValueOnce({ data: null, error: { message: 'boom' } })
     const partial = await edit({ parent_detachment_id: 'main-1', ojt_days: '3', requirements_opened: openedWith({ ojt_days: 5 }) })
     expect(partial.error).toMatch(/link was saved/)
     expect(partial.requirements).toEqual({ ...NONE_STORED, ojt_days: 5 })
@@ -595,7 +595,7 @@ describe('updateDetachment writes only what the editor changed (#675)', () => {
 
   // Failure caught: a partial save not telling the form what it committed, so a change back reads as untouched.
   it('a partial save reports the committed link columns only', async () => {
-    mocks.update.mockResolvedValueOnce({ error: null }).mockResolvedValueOnce({ data: null, error: { message: 'boom' } })
+    mocks.update.mockResolvedValueOnce({ data: [{ id: ID }], error: null }).mockResolvedValueOnce({ data: null, error: { message: 'boom' } })
     const r = await edit({ parent_detachment_id: 'main-1', remarks: 'note' })
     expect(r.error).toMatch(/link was saved/)
     expect(r.saved).toEqual(['parent_detachment_id'])
@@ -605,15 +605,43 @@ describe('updateDetachment writes only what the editor changed (#675)', () => {
     const stored = { id: 'sc-1', min_age: 21, max_age: 45, min_height_cm: 167.64, min_education: 'College Graduate' }
     const writes: { op: string; row?: Record<string, unknown> }[] = []
     let current: Record<string, unknown> | null = stored
+    // Another editor saving between this save's own steps.
+    let meanwhile: ((step: 'read' | 'update' | 'insert' | 'delete') => void) | null = null
+    const onlyAge = { ...stored, max_age: null, min_height_cm: null, min_education: null }
     // The real writer against a one-row table.
     const useRealScreening = async () => {
       const actual = await vi.importActual<typeof import('@/lib/screening/data')>('@/lib/screening/data')
       mocks.screening.mockImplementation(actual.upsertScreeningCriteriaFromForm)
+      // A write runs when it is awaited, against the row as it is then.
+      const query = (run: (onlyIfNull: string[]) => unknown) => {
+        const onlyIfNull: string[] = []
+        const q = {
+          eq: () => q, select: () => q, is: (column: string) => { onlyIfNull.push(column); return q },
+          then: (done: (r: unknown) => unknown, failed: (e: unknown) => unknown) => Promise.resolve(run(onlyIfNull)).then(done, failed),
+        }
+        return q
+      }
       mocks.screeningTable.mockImplementation(() => ({
-        select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: current, error: null }) }) }),
-        update: (r: Record<string, unknown>) => ({ eq: async () => { writes.push({ op: 'update', row: r }); return { error: null } } }),
-        insert: async (r: Record<string, unknown>) => { writes.push({ op: 'insert', row: r }); return { error: null } },
-        delete: () => ({ eq: async () => { writes.push({ op: 'delete' }); return { error: null } } }),
+        select: () => ({ eq: () => ({ maybeSingle: async () => { const data = current; meanwhile?.('read'); return { data, error: null } } }) }),
+        update: (r: Record<string, unknown>) => query(() => {
+          meanwhile?.('update')
+          writes.push({ op: 'update', row: r })
+          if (current) current = { ...current, ...r }
+          return { data: current ? [current] : [], error: null }
+        }),
+        insert: async (r: Record<string, unknown>) => {
+          meanwhile?.('insert')
+          if (current) return { error: { code: '23505', message: 'duplicate key' } }
+          writes.push({ op: 'insert', row: r })
+          current = r
+          return { error: null }
+        },
+        delete: () => query((onlyIfNull) => {
+          meanwhile?.('delete')
+          writes.push({ op: 'delete' })
+          if (current && onlyIfNull.every((c) => current![c] == null)) current = null
+          return { error: null }
+        }),
       }))
     }
     // The form as it opened, with the stored criteria filled in.
@@ -624,7 +652,7 @@ describe('updateDetachment writes only what the editor changed (#675)', () => {
       f.set('detachment_opened', JSON.stringify(values))
       return f
     }
-    beforeEach(async () => { writes.length = 0; current = stored; await useRealScreening() })
+    beforeEach(async () => { writes.length = 0; current = stored; meanwhile = null; await useRealScreening() })
 
     // Failure caught: an old form putting its blank (or older) criteria over the ones someone else saved.
     it('untouched criteria are not written at all', async () => {
@@ -645,13 +673,68 @@ describe('updateDetachment writes only what the editor changed (#675)', () => {
 
     // Failure caught: clearing your one field deleting a row that still holds someone else's criteria.
     it('deletes the row only when nothing is left in it', async () => {
-      const onlyAge = { ...stored, max_age: null, min_height_cm: null, min_education: null }
       await updateDetachment(ID, {}, screenFd({ screen_min_age: '' }, onlyAge))
       expect(writes.map((w) => w.op)).toEqual(['update'])
       writes.length = 0
       current = onlyAge
       await updateDetachment(ID, {}, screenFd({ screen_min_age: '' }, onlyAge))
-      expect(writes.map((w) => w.op)).toEqual(['delete'])
+      expect(writes.map((w) => w.op)).toEqual(['update', 'delete'])
+      expect(current).toBeNull()
     })
+
+    // Failure caught: the delete deciding on an earlier read and taking a criterion another editor has just added with it.
+    it('keeps a criterion another editor adds while the last one is being cleared', async () => {
+      current = onlyAge
+      meanwhile = (step) => { if (step === 'delete') current = { ...current, min_education: 'College Graduate' } }
+      const r = await updateDetachment(ID, {}, screenFd({ screen_min_age: '' }, onlyAge))
+      expect(r.error).toBeUndefined()
+      expect(current).toMatchObject({ min_age: null, min_education: 'College Graduate' })
+    })
+
+    // Failure caught: a row another editor removed during this save coming back with the values read before the removal.
+    it('writes only its own field into a row removed during the save', async () => {
+      meanwhile = (step) => { if (step === 'read' || step === 'update') { current = null; meanwhile = null } }
+      const r = await updateDetachment(ID, {}, screenFd({ screen_max_age: '50' }))
+      expect(r.error).toBeUndefined()
+      expect(Object.keys(current!).sort()).toEqual(['detachment_id', 'max_age', 'updated_at'])
+    })
+
+    // Failure caught: two editors adding the first criteria at once, and the second one's save failing on the duplicate row.
+    it('adds its field to a row another editor creates during the save', async () => {
+      current = null
+      meanwhile = (step) => { if (step === 'insert') { current = { min_education: 'College Graduate' }; meanwhile = null } }
+      const r = await updateDetachment(ID, {}, screenFd({ screen_max_age: '50' }, null))
+      expect(r.error).toBeUndefined()
+      expect(current).toMatchObject({ max_age: 50, min_education: 'College Graduate' })
+    })
+  })
+
+  // Failure caught: the uploader keeping its finished URL, so a later save of the same form writes that photo back over a
+  // newer one someone else uploaded.
+  it('a photo this form already saved is not written again; a newly uploaded one is', async () => {
+    const first = 'https://example.com/first.jpg'
+    const r = await edit({ photo_url: first })
+    expect(written()).toEqual({ photo_url: first })
+    expect(r.saved).toEqual(['photo_url'])
+    const detachment_opened = JSON.stringify({ ...openedFormValues(row(), null), photo_url: first })
+    mocks.update.mockClear()
+    await edit({ detachment_opened, photo_url: first, remarks: 'note' })
+    expect(written()).toEqual({ remarks: 'note' })
+    mocks.update.mockClear()
+    await edit({ detachment_opened, photo_url: 'https://example.com/second.jpg' })
+    expect(written()).toEqual({ photo_url: 'https://example.com/second.jpg' })
+  })
+
+  // Failure caught: an update that matched no row (removed meanwhile) reported and audited as saved, moving the form's baseline.
+  it.each([
+    ['the field update', { remarks: 'note' }],
+    ['the main/sub link', { parent_detachment_id: 'main-1' }],
+  ] as [string, Record<string, string>][])('%s matching no row is an error: nothing is reported saved or audited', async (_step, change) => {
+    mocks.update.mockResolvedValueOnce({ data: [], error: null })
+    const r = await edit(change)
+    expect(r.error).toBe('The detachment was not updated: it may have been removed, or your access changed. Reload and try again.')
+    expect(r.ok).toBeUndefined()
+    expect(r.saved).toBeUndefined()
+    expect(mocks.audit).not.toHaveBeenCalled()
   })
 })

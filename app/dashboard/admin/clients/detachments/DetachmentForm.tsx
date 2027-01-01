@@ -306,13 +306,14 @@ export default function DetachmentForm({
   // select stays uncontrolled (its `key`-based re-init on soft-nav is load-
   // bearing) and we mirror its value into state via onChange + an effect.
   const isEditing = !!dv.id
-  // A store created without a batch (the IDOF import stub) may stay batchless on edit; the server grandfathers it.
-  const batchRequired = !isEditing || !!dv.batch_id
   // What the controls mounted with. An edit form keeps showing it when the page re-renders with a newer row, so an untouched
-  // field posts what it opened with and stays unwritten. Company and "Part of" do follow the row, and what they are compared
-  // with follows them (their effects below).
+  // field posts what it opened with and stays unwritten. Company, Area and "Part of" do follow the row, and what they are
+  // compared with follows them (their effects below).
   const [mounted] = useState(() => ({ row: dv, screening: detachmentScreening ?? null }))
   const shown = isEditing ? mounted.row : dv
+  // A store created without a batch (the IDOF import stub) may stay batchless on edit; the server grandfathers it. Judged on
+  // what the select shows, or a batch assigned meanwhile would turn the blank select required.
+  const batchRequired = !isEditing || !!shown.batch_id
   // What the server compares this post with (hidden input): it moves per field, with each save that committed that field.
   const [openedValues, setOpenedValues] = useState(
     () => openedFormValues(dv as Record<string, unknown>, detachmentScreening ?? null),
@@ -386,6 +387,11 @@ export default function DetachmentForm({
   // Area is controlled so the Part-of picker can follow it (it offers only mains in the same area). `detachments.area` is
   // NOT NULL, so the 'NCR' fallback only matters on create.
   const [area, setArea] = useState(dv.area ?? 'NCR')
+  useEffect(() => {
+    const next = dv.area ?? 'NCR'
+    setArea(next)
+    setOpenedValues((o) => ({ ...o, area: next }))
+  }, [dv.area])
   // Must be a STABLE reference: DetachmentPicker re-runs its search effect whenever searchOpts changes identity.
   // Same company as this detachment (live as the Company picker changes); never itself, never another sub,
   // never the main office. The integrity trigger is the backstop for same company + area.

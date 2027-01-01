@@ -334,28 +334,34 @@ export function RosterBuilderClient({ initialPlan, detachmentId, initialDrafts, 
     setLoadError(null)
     setModeError(null)
     startLoad(async () => {
-      const r = await getDraft(draftId)
-      if ('error' in r) {
-        setLoadError(r.error)
-        return
-      }
-      const draft = r.data
-      // Rebuild in the draft's transfer mode; the switch moves only with the list.
-      const mode = (draft.transfer_mode === 'any' ? 'any' : 'surplus') as TransferMode
-      const rebuilt = await buildRoster(detachmentId, mode)
-      if (!('ok' in rebuilt) || !rebuilt.ok) {
-        setLoadError('error' in rebuilt ? rebuilt.error : 'Failed to rebuild roster.')
-        return
-      }
-      setPlan(rebuilt.data)
-      setTransferMode(mode)
+      try {
+        const r = await getDraft(draftId)
+        if ('error' in r) {
+          setLoadError(r.error)
+          return
+        }
+        const draft = r.data
+        // Rebuild in the draft's transfer mode; the switch moves only with the list.
+        const mode = (draft.transfer_mode === 'any' ? 'any' : 'surplus') as TransferMode
+        const rebuilt = await buildRoster(detachmentId, mode)
+        if (!('ok' in rebuilt) || !rebuilt.ok) {
+          setLoadError('error' in rebuilt ? rebuilt.error : 'Failed to rebuild roster.')
+          return
+        }
+        setPlan(rebuilt.data)
+        setTransferMode(mode)
 
-      // Restore selected candidates from the saved JSONB
-      type SavedCandidate = { guardId: string }
-      const saved = Array.isArray(draft.candidates)
-        ? (draft.candidates as SavedCandidate[]).map((c) => c.guardId)
-        : []
-      setSelected(new Set(saved))
+        // Restore selected candidates from the saved JSONB
+        type SavedCandidate = { guardId: string }
+        const saved = Array.isArray(draft.candidates)
+          ? (draft.candidates as SavedCandidate[]).map((c) => c.guardId)
+          : []
+        setSelected(new Set(saved))
+      } catch (e) {
+        if (isNextRedirect(e)) return
+        addBreadcrumbLazy('action.rejected', 'roster-builder:load-draft')
+        setLoadError(actionFailureText(e, loadFailedText('the draft')))
+      }
     })
   }
 

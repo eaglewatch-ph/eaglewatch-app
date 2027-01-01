@@ -7,10 +7,11 @@ vi.mock('sonner', async () => (await import('@/__tests__/helpers/sonner-mock')).
 const deleteRosterDraft = vi.fn()
 const buildRoster = vi.fn()
 const listDrafts = vi.fn()
+const getDraft = vi.fn()
 vi.mock('../actions', () => ({
   buildRoster: (...a: unknown[]) => buildRoster(...a),
   saveRosterDraft: vi.fn(),
-  getDraft: vi.fn(),
+  getDraft: (...a: unknown[]) => getDraft(...a),
   deleteRosterDraft: (...a: unknown[]) => deleteRosterDraft(...a),
   listDrafts: (...a: unknown[]) => listDrafts(...a),
 }))
@@ -206,5 +207,26 @@ describe('RosterBuilderClient transfer-mode switch', () => {
     expect(buildRoster).toHaveBeenCalledWith('det-1', 'any')
     expect(radio('Surplus-only transfers')).toBeChecked()
     expect(radio('Any on-duty transfers')).not.toBeChecked()
+  })
+})
+
+describe('RosterBuilderClient draft load', () => {
+  // Catches: a rejected load (network drop, deploy) replacing the page with the error screen, or leaving the
+  // switch on the draft's mode over the old list.
+  it('a rejected load shows the fixed sentence and keeps the earlier list, mode and selection', async () => {
+    getDraft.mockResolvedValueOnce({ ok: true, data: { ...D1, transfer_mode: 'any', candidates: [] } })
+    buildRoster.mockRejectedValueOnce(new Error('Failed to find Server Action'))
+    const guard = {
+      guardId: 'g-1', fullName: 'Test Guard', guardCode: null, status: 'reserve', group: 'available',
+      distanceKm: null, homeLat: null, homeLng: null, availabilityDate: null, screening: null,
+      fit: { overall: 80, subscores: [] },
+    }
+    render(<RosterBuilderClient initialPlan={{ ...PLAN, available: [guard] } as never} detachmentId="det-1" initialDrafts={[D1]} canEdit />)
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Test Guard' }))
+    fireEvent.click(screen.getAllByRole('button', { name: /^Alpha draft/ })[0])
+    expect((await screen.findAllByText("Couldn't load the draft \u2014 reload and try again."))[0]).toBeInTheDocument()
+    expect(breadcrumb).toHaveBeenCalledWith('action.rejected', 'roster-builder:load-draft')
+    expect(screen.getByRole('checkbox', { name: 'Select Test Guard' })).toBeChecked()
+    expect(screen.getAllByRole('radio', { name: 'Surplus-only transfers' })[0]).toBeChecked()
   })
 })

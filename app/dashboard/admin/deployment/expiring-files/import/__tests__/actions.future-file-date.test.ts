@@ -195,6 +195,26 @@ describe('parseDoc201Import — approved renewals', () => {
     })
   })
 
+  // Failure caught: a second approval lands after the record was read, so the newest approval no longer matches that older read and
+  // the preview lists the file's older date as an update instead of a renewal conflict.
+  it('lists a conflict when a second approval lands right after the current records are read', async () => {
+    mocks.parseWorkbook.mockReturnValue({ rows: [row], totalRows: 1, absentOptionalColumns: [], ignoredDateColumns: [] })
+    const second = { ...approval, id: 's2', approved_expiry: '2028-06-30', decided_at: '2026-11-11T03:59:00+00:00' }
+    let landed = false
+    world(undefined, {
+      ...tables(() => ({ data: landed ? [approval, second] : [approval] })),
+      employee_document_records: () => {
+        const expiry_date = landed ? '2028-06-30' : '2027-06-30'
+        landed = true
+        return { data: [{ employee_id: 'e1', document_type_id: 't-nbi_clearance', expiry_date }] }
+      },
+    })
+    expect(await upload('list_20261028.xls')).toMatchObject({
+      ok: true,
+      preview: { stats: { recordsUpdated: 0, renewalConflicts: 1 }, renewalConflicts: [{ existing: '2028-06-30', incoming: '2026-12-01' }] },
+    })
+  })
+
   // Failure caught: an approval still being applied (approved, its claim not cleared) hides the date the record holds, so an older
   // file date overwrites it, and a claim that reverts leaves the corrected date lost.
   it('keeps protecting the applied date while a later approval is still being applied', async () => {

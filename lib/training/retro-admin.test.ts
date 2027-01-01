@@ -79,12 +79,13 @@ describe('a read that does not load', () => {
   )
 
   // The confirm box would have said "nobody more is restricted" over a read that never arrived.
-  it.each(['app_settings', 'training_retro_exemptions', 'training_enrollments', 'training_module_completions'])(
+  // (The settings are not read here: the action reads them and hands them in.)
+  it.each(['training_retro_exemptions', 'training_enrollments', 'training_module_completions'])(
     'the lock preview throws when %s is lost',
     async (table) => {
       for (const [, reply] of LOST) {
-        db.replies = { app_settings: HARD, training_enrollments: enrolled(1), [table]: reply }
-        await expect(getRetroLockPreview({ graceDays: 0 })).rejects.toThrow()
+        db.replies = { training_enrollments: enrolled(1), [table]: reply }
+        await expect(getRetroLockPreview({ graceDays: 0 }, { retroEnforcementMode: 'hard', retroGraceDays: 14 })).rejects.toThrow()
       }
     },
   )
@@ -128,6 +129,7 @@ describe('getRetroEnforcementImpact named roster', () => {
 
 describe('getRetroLockPreview', () => {
   const NOW = new Date('2026-12-30T00:00:00Z')
+  const SAVED = { retroEnforcementMode: 'hard', retroGraceDays: 14 } as const
   const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000).toISOString()
   // One incomplete enrolment: who, on which curriculum, assigned how long ago, at which site.
   const row = (guard: string, curriculum: 'c1' | 'c2', days: number, over: { enforced?: boolean; site?: string } = {}) => ({
@@ -141,10 +143,10 @@ describe('getRetroLockPreview', () => {
     db.replies = { app_settings: HARD, training_enrollments: ok([row('g', 'c2', 60)]) }
     const widened = ['training_enrollments', 'retro_enforced.eq.true,id.eq.c2', { referencedTable: 'training_curricula' }]
     db.ors.length = 0
-    await getRetroLockPreview({ enforceCurriculumId: 'c2' }, NOW)
+    await getRetroLockPreview({ enforceCurriculumId: 'c2' }, SAVED, NOW)
     expect(db.ors).toContainEqual(widened)
     db.ors.length = 0
-    await getRetroLockPreview({ graceDays: 7 }, NOW)
+    await getRetroLockPreview({ graceDays: 7 }, SAVED, NOW)
     expect(db.ors.filter(([, , opts]) => (opts as { referencedTable?: string }).referencedTable === 'training_curricula')).toEqual([])
   })
 
@@ -160,22 +162,27 @@ describe('getRetroLockPreview', () => {
       ]),
       training_retro_exemptions: ok([{ curriculum_id: 'c2', detachment_id: 'd2' }]),
     }
-    await expect(getRetroLockPreview({ enforceCurriculumId: 'c2' }, NOW)).resolves.toEqual({ locked: 3, newlyLocked: 2 })
+    await expect(getRetroLockPreview({ enforceCurriculumId: 'c2' }, SAVED, NOW)).resolves.toEqual({ locked: 3, newlyLocked: 2 })
   })
 
   // A card left open after someone else enforced the curriculum promised new restrictions that were already in force.
   it('a curriculum already enforced locks nobody more', async () => {
     db.replies = { app_settings: HARD, training_enrollments: ok([row('g', 'c2', 60, { enforced: true })]) }
-    await expect(getRetroLockPreview({ enforceCurriculumId: 'c2' }, NOW)).resolves.toEqual({ locked: 1, newlyLocked: 0 })
+    await expect(getRetroLockPreview({ enforceCurriculumId: 'c2' }, SAVED, NOW)).resolves.toEqual({ locked: 1, newlyLocked: 0 })
   })
 
   // Nobody is locked in Soft or Off, so the switch restricts every guard past grace: counted as locked already, the box says nobody.
   it.each([['soft', 2], ['off', 2], ['hard', 0]])('a switch to hard from %s: %i of the locked guards are newly locked', async (mode, newlyLocked) => {
-    db.replies = {
-      app_settings: ok([{ key: 'training.retro_enforcement_mode', value: mode }, { key: 'training.retro_grace_days', value: '14' }]),
-      training_enrollments: ok([row('long', 'c1', 30), row('over', 'c1', 20), row('in-grace', 'c1', 3)]),
-    }
-    await expect(getRetroLockPreview({ switchToHard: true }, NOW)).resolves.toEqual({ locked: 2, newlyLocked })
+    db.replies = { training_enrollments: ok([row('long', 'c1', 30), row('over', 'c1', 20), row('in-grace', 'c1', 3)]) }
+    await expect(getRetroLockPreview({ switchToHard: true }, { retroEnforcementMode: mode as 'off', retroGraceDays: 14 }, NOW))
+      .resolves.toEqual({ locked: 2, newlyLocked })
+  })
+
+  // A period changed and changed back between two reads: counted under one period, then compared with and saved under another.
+  it('counts under the grace period it is given, not one read again', async () => {
+    db.replies = { app_settings: HARD, training_enrollments: ok([row('g', 'c1', 10)]) } // the table says 14 days
+    await expect(getRetroLockPreview({ switchToHard: true }, { retroEnforcementMode: 'soft', retroGraceDays: 7 }, NOW))
+      .resolves.toEqual({ locked: 1, newlyLocked: 1 })
   })
 
   // A curriculum named as counted while not enforced would let a tick made after the count through the database check.
@@ -189,10 +196,7 @@ describe('getRetroLockPreview', () => {
 
   // The box before shortening the grace period counted every locked guard as a new restriction.
   it('a smaller grace period: newly locked are only the guards the saved period still spares', async () => {
-    db.replies = {
-      app_settings: HARD, // saved grace: 14 days
-      training_enrollments: ok([row('locked-already', 'c1', 30), row('newly', 'c1', 10), row('in-grace', 'c1', 3)]),
-    }
-    await expect(getRetroLockPreview({ graceDays: 7 }, NOW)).resolves.toEqual({ locked: 2, newlyLocked: 1 })
+    db.replies = { training_enrollments: ok([row('locked-already', 'c1', 30), row('newly', 'c1', 10), row('in-grace', 'c1', 3)]) }
+    await expect(getRetroLockPreview({ graceDays: 7 }, SAVED, NOW)).resolves.toEqual({ locked: 2, newlyLocked: 1 })
   })
 })

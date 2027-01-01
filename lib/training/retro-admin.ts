@@ -6,7 +6,7 @@ import 'server-only'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { fetchAllRows } from '@/lib/dashboard/fetch-all-rows'
 import { selectAllInChunks } from '@/lib/supabase/chunked-in'
-import { getTrainingDashboardSettings, getTrainingDashboardSettingsStrict } from '@/lib/training/settings'
+import { getTrainingDashboardSettings, getTrainingDashboardSettingsStrict, type TrainingDashboardSettings } from '@/lib/training/settings'
 import {
   evaluateRetroGate, type RetroCurriculumFact,
   summarizeAssignmentWarning, type AssignmentTrainingWarning,
@@ -181,10 +181,12 @@ export type RetroLockChange = { enforceCurriculumId: string } | { graceDays: num
 
 /** How many guards hard mode locks once `change` is saved (`locked`), and how many of those are not locked under the
  *  saved settings (`newlyLocked`; for a switch to hard that is all of them unless the saved mode is hard already).
+ *  `saved` is the caller's own read of the mode and grace, the one the write is compared with: they are not read again.
  *  One load, judged by the live gate's evaluator. THROWS when a read does not load. */
-export async function getRetroLockPreview(change: RetroLockChange, now = new Date()): Promise<{ locked: number; newlyLocked: number }> {
-  const admin = createAdminClient() as any
-  const { retroEnforcementMode: savedMode, retroGraceDays: savedGrace } = await getTrainingDashboardSettingsStrict(admin)
+export async function getRetroLockPreview(
+  change: RetroLockChange, saved: Pick<TrainingDashboardSettings, 'retroEnforcementMode' | 'retroGraceDays'>, now = new Date(),
+): Promise<{ locked: number; newlyLocked: number }> {
+  const { retroEnforcementMode: savedMode, retroGraceDays: savedGrace } = saved
   const nextGrace = 'graceDays' in change ? change.graceDays : savedGrace
   const guards = await loadEnforcedGuardFacts(undefined, 'enforceCurriculumId' in change ? change.enforceCurriculumId : undefined)
   const nowMs = now.getTime()

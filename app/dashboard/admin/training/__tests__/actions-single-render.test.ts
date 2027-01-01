@@ -439,7 +439,7 @@ describe('a change that tightens the lock in hard mode', () => {
   // A card opened in Soft, before the scheduled switch, locked guards on one tick with no box.
   it('enforcing a curriculum without confirmed counts writes nothing and asks', async () => {
     await expect(enforce()).resolves.toEqual(ASK(14))
-    expect(h.getRetroLockPreview).toHaveBeenCalledWith({ enforceCurriculumId: ID })
+    expect(h.getRetroLockPreview).toHaveBeenCalledWith({ enforceCurriculumId: ID }, { retroEnforcementMode: 'hard', retroGraceDays: 14 })
     expect(writes()).toEqual([])
     expect(logAuditEvent).not.toHaveBeenCalled()
   })
@@ -448,7 +448,8 @@ describe('a change that tightens the lock in hard mode', () => {
   it('a period below the SAVED one writes nothing and asks, with the saved period', async () => {
     saved('hard', 21)
     await expect(shorten(10)).resolves.toEqual(ASK(21))
-    expect(h.getRetroLockPreview).toHaveBeenCalledWith({ graceDays: 10 })
+    // the period the database will compare is the one the count is made under
+    expect(h.getRetroLockPreview).toHaveBeenCalledWith({ graceDays: 10 }, { retroEnforcementMode: 'hard', retroGraceDays: 21 })
     expect(writes()).toEqual([])
     expect(logAuditEvent).not.toHaveBeenCalled()
   })
@@ -589,7 +590,7 @@ describe('switching re-certification to Hard', () => {
     saved(from)
     h.getRetroLockPreview.mockResolvedValueOnce(counts)
     await expect(set('hard')).resolves.toEqual(ASK(counts))
-    expect(h.getRetroLockPreview).toHaveBeenCalledWith({ switchToHard: true })
+    expect(h.getRetroLockPreview).toHaveBeenCalledWith({ switchToHard: true }, { retroEnforcementMode: from, retroGraceDays: 14 })
     expect(writes()).toEqual([])
     expect(logAuditEvent).not.toHaveBeenCalled()
   })

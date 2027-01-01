@@ -646,7 +646,7 @@ async function lockRefusal(
   const { getRetroLockPreview } = await import('@/lib/training/retro-admin')
   let fresh: LockCounts
   try {
-    fresh = await getRetroLockPreview(change)
+    fresh = await getRetroLockPreview(change, saved)
   } catch (e) {
     unstable_rethrow(e)
     console.error('[training] retro lock preview did not load', { error: e })

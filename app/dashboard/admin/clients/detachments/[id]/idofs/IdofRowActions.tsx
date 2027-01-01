@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { startTransition, useActionState, useState, useTransition } from 'react'
+import { startTransition, useActionState, useId, useState, useTransition } from 'react'
 import { Flag, MoreHorizontal } from 'lucide-react'
 import { toast } from 'sonner'
 import {
@@ -20,6 +20,7 @@ import { actionFailureText, maybeDoneText } from '@/lib/ui/failure-text'
 import type { IdofEntry } from '@/types/master-lists'
 import { updateIdof, deleteIdof, flagIdof, unflagIdof } from './actions'
 import IdofHoursFromDateDialog from './IdofHoursFromDateDialog'
+import { AutoCloseQuestion } from './idof-form-parts'
 import { loadedLineKey } from './parse-idof-form'
 import type { IdofSaveResult } from './save-idof'
 import { PhtDate } from '@/components/datetime/PhtDate'
@@ -244,6 +245,7 @@ function ViewEditDialog({
   entry: IdofEntry
 }) {
   const { writeParams } = useUrlParams()
+  const autoCloseHelpId = useId()
   const [state, formAction, isPending] = useActionState(async (prev: IdofSaveResult, formData: FormData) => {
     const result = await updateIdof(detachmentId, entry.id, prev, formData)
     const saved = result?.saved
@@ -368,6 +370,11 @@ function ViewEditDialog({
               defaultValue={entry.remarks ?? ''}
               className={cn(TAP_MD, 'w-full border border-gray-300 rounded px-2 py-1 text-base md:text-sm')} />
           </div>
+
+          {/* Shown only when the save asks for it: this window has no ledger to tell beforehand. */}
+          {state?.ask && (
+            <AutoCloseQuestion name="auto_close_when_ended" helpId={autoCloseHelpId} defaultValue={entry.auto_close_when_ended} />
+          )}
 
           {state?.error && <p className="text-xs text-red-600">{state.error}</p>}
 

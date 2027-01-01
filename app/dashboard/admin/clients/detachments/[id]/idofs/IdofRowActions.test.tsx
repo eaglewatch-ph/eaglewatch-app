@@ -225,6 +225,29 @@ describe('IdofRowActions — the windows inside the store form', () => {
     expect(await screen.findByRole('dialog')).toBeTruthy()
   })
 
+  // The last temporary line with no stored answer: without the question in the window every save is refused.
+  it('asks "close this store automatically?" after a save that needs it, and posts the answer with what was typed', async () => {
+    const QUESTION = { name: /Close this store automatically/ }
+    actions.updateIdof
+      .mockResolvedValueOnce({ error: 'Answer the question first.', field: 'auto_close_when_ended', ask: true })
+      .mockResolvedValueOnce({ saved: {} })
+    render(<IdofRowActions detachmentId="site" detachmentName="Site" entry={entry} canEdit />)
+    openView()
+    await screen.findByRole('button', { name: 'Save' })
+    expect(screen.queryByRole('group', QUESTION)).toBeNull()
+    const remarks = document.querySelector<HTMLTextAreaElement>('textarea[name="remarks"]')!
+    fireEvent.change(remarks, { target: { value: 'Typed before the question' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('group', QUESTION)).toBeTruthy()
+    expect(remarks.value).toBe('Typed before the question')
+    fireEvent.click(screen.getByRole('radio', { name: 'No, keep the store open' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(actions.updateIdof).toHaveBeenCalledTimes(2))
+    const posted = actions.updateIdof.mock.calls[1][3] as FormData
+    expect(posted.get('auto_close_when_ended')).toBe('no')
+    expect(posted.get('remarks')).toBe('Typed before the question')
+  })
+
   // The windows are portals, but React change events still bubble from them to a <form> around the row.
   it('typing in a window does not reach the surrounding form (which would mark the store as unsaved)', async () => {
     const changed = vi.fn()

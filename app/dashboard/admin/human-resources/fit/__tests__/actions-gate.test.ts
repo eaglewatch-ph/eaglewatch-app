@@ -76,6 +76,20 @@ describe('the Guard Fit server actions are gated on ADMIN, not supervisor', () =
     expect(loadFitSitesForGuard).toHaveBeenCalledTimes(1)
   })
 
+  it('suggestBetterPlacements answers with fixed text when the sites cannot be loaded', async () => {
+    requireAdminSectionEdit.mockResolvedValue(ADMITTED)
+    createAdminClient.mockReturnValue({
+      from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null }) }) }) }),
+    })
+    loadFitSitesForGuard.mockRejectedValue(new Error('read timed out'))
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    const { suggestBetterPlacements } = await import('../actions')
+    await expect(suggestBetterPlacements({ guardId: 'g1' }))
+      .resolves.toEqual({ error: "Couldn't load the site suggestions. Try again." })
+    spy.mockRestore()
+  })
+
   it('roadCheckTopPlacements refuses a non-admin before reading home coordinates', async () => {
     requireAdminSectionEdit.mockResolvedValue(DENIED)
 

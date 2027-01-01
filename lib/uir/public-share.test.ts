@@ -62,9 +62,9 @@ describe('photoHref on a shared report', () => {
   it('passes through absolute URLs', () => {
     expect((vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://proj.supabase.co'), photoHref('https://x/b.jpg'))).toBe('https://x/b.jpg')
   })
-  it('builds a public storage URL for a bare path', () => {
+  it('builds the app link for a bare path', () => {
     expect((vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://proj.supabase.co'), photoHref('uir/u1/a.jpg'))).toBe(
-      'https://proj.supabase.co/storage/v1/object/public/photos/uir/u1/a.jpg',
+      '/media/photos/uir/u1/a.jpg',
     )
   })
 })

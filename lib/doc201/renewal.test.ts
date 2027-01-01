@@ -255,7 +255,7 @@ describe('renewalIssueDateProblem', () => {
   })
 
   // The six renewals rejected on 8-10 Sept 2026 as "date mismatch" that were
-  // really spent paper: David 7520 barangay, issued 2025-10-23, six months.
+  // really spent paper: e.g. a barangay clearance issued 2025-10-23, six months.
   it('catches paper that has already run out', () => {
     const p = renewalIssueDateProblem({ issueDate: '2025-10-23', computedExpiry: '2026-04-23', today })
     expect(p?.kind).toBe('already_expired')

@@ -84,9 +84,10 @@ export default function NewSASoundoffForm({ cities, userId, openDuty = null }: {
   // that must be restored to re-show the conditional `otherCity` input.
   // Draft cleared by FlashToast on ?flash=sa_soundoff_submitted landing.
   const [draftDismissed, setDraftDismissed] = useState(false)
-  const { restored, restoredAt, clear: clearDraft } = useControlledDraft(
+  const { restored, restoredAt, clear: clearDraft, flush: flushDraft } = useControlledDraft(
     { type, otherEnabled, otherCity },
-    { storageKey: draftKey('sa-soundoff', userId) },
+    // Off once saved on this phone: a waiting autosave would change the draft after it was copied onto the queued report (#776).
+    { storageKey: draftKey('sa-soundoff', userId), enabled: !queued },
   )
   useEffect(() => {
     if (!restored) return
@@ -278,6 +279,7 @@ export default function NewSASoundoffForm({ cities, userId, openDuty = null }: {
           }
         },
         buildQueueItem,
+        flushDraft,
       })
       if (res.blocked) {
         submit.set('blocked')

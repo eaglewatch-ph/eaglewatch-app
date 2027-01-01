@@ -1,4 +1,4 @@
-// The sound-off duty guards added after JO Ruperto's split duty (2026-10-07):
+// The sound-off duty guards added after an SA's split duty (2026-10-07):
 // a Start filed minutes after an End asks first, and an edit records what it
 // actually changed.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
@@ -69,6 +69,30 @@ beforeEach(() => {
   softDelete.mockReset()
   mergeAdmin.rpc.mockReset()
   adminGate.mockReset().mockResolvedValue({ ok: true, access: { userId: 'admin1', isAdmin: true } })
+})
+
+describe('submitSASoundoff — the open-Start read fails (#816)', () => {
+  const RETRY = { error: 'The system was busy and your sound-off was not saved. Please try again.', retryAfter: 30 }
+  const FAILED = { data: null, error: { message: 'fetch failed' } }
+  const inserts = () => fake.calls.filter((c) => c.op === 'insert')
+  const form = (entry: 'start' | 'end') => {
+    const fd = startForm()
+    fd.set('entry_type', entry)
+    return fd
+  }
+
+  it('an End whose Start read errors stays queued, instead of failing for good as "No open Start"', async () => {
+    fake = fakeSupabase({ tables: { sa_soundoffs: { select: [FAILED], insert: { error: null } } } })
+    expect(await submitSASoundoff({}, form('end'))).toEqual(RETRY)
+    expect(inserts()).toHaveLength(0)
+  })
+
+  it.each(['end', 'start'] as const)('a failed End read never treats a closed Start as open (%s)', async (entry) => {
+    const start = { id: 's1', submitted_at: minutesAgo(600), shift: 'DS' }
+    fake = fakeSupabase({ tables: { sa_soundoffs: { select: [{ data: start }, FAILED, { data: null }], insert: { error: null } } } })
+    expect(await submitSASoundoff({}, form(entry))).toEqual(RETRY)
+    expect(inserts()).toHaveLength(0)
+  })
 })
 
 describe('submitSASoundoff — Start minutes after an End', () => {

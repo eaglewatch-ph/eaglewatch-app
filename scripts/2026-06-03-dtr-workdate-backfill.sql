@@ -10,7 +10,7 @@
 --   STEP B  — DRY RUN: delete+replay+restore, compute verification metrics,
 --             then RAISE to force a full ROLLBACK (nothing persists). Read the
 --             metrics off the raised message.
---   [human gate: metrics must be ds_in_off=0, impossible=0, caracas=0,
+--   [human gate: metrics must be ds_in_off=0, impossible=0, sample_guard=0,
 --    preserved_mismatch=0, ns_out_off>0]
 --   STEP C  — REAL RUN: identical delete+replay+restore as one atomic DO block
 --             (no RAISE) — completes and persists.
@@ -41,7 +41,7 @@ DECLARE
   v_ds_in_off        int;
   v_impossible       int;
   v_ns_out_off       int;
-  v_caracas          int;
+  v_sample_guard     int;
   v_preserved_mism   int;
 BEGIN
   DELETE FROM public.dtr_entries
@@ -78,7 +78,7 @@ BEGIN
   INTO v_ds_in_off, v_impossible, v_ns_out_off
   FROM public.dtr_entries WHERE source='soundoff';
 
-  SELECT count(*) INTO v_caracas FROM public.dtr_entries
+  SELECT count(*) INTO v_sample_guard FROM public.dtr_entries
   WHERE guard_id='31e8b448-3da8-4eea-bb6e-8c8e9bdd5c4a' AND work_date IN ('2026-05-15','2026-05-23');
 
   SELECT count(*) INTO v_preserved_mism
@@ -89,8 +89,8 @@ BEGIN
       OR d.hours_rendered     IS DISTINCT FROM b.hours_rendered
       OR d.status             IS DISTINCT FROM b.status);
 
-  RAISE EXCEPTION 'DRYRUN ds_in_off=% impossible=% ns_out_off=% caracas=% preserved_mismatch=%',
-    v_ds_in_off, v_impossible, v_ns_out_off, v_caracas, v_preserved_mism;
+  RAISE EXCEPTION 'DRYRUN ds_in_off=% impossible=% ns_out_off=% sample_guard=% preserved_mismatch=%',
+    v_ds_in_off, v_impossible, v_ns_out_off, v_sample_guard, v_preserved_mism;
 END $$;
 
 

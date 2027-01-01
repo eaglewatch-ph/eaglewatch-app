@@ -405,7 +405,7 @@ describe('resolveSlotHome', () => {
     expect(resolveSlotHome([], duty([]))).toBeNull()
   })
 
-  it('a single line-slot link wins even with zero duty (live: San Pablo @ Northgrove)', () => {
+  it('a single line-slot link wins even with zero duty', () => {
     expect(resolveSlotHome([{ detachmentId: 'northgrove', slotNumber: 2 }], duty([]))).toBe('northgrove')
   })
 
@@ -466,9 +466,9 @@ describe('resolveExamHomeStore', () => {
     dutyAnchorInScope: null,
   }
 
-  it('the slot link outranks the employee record (live: Taslimin @ Caloocan-MCU)', () => {
-    // The record still said Timog Tobias — out of JO Marlon's scope — while the
-    // Manpower slot put him at MCU, which is Aquino's. The grid rendered the row
+  it('the slot link outranks the employee record', () => {
+    // The record still named a store outside the SA's scope, while the Manpower
+    // slot put the guard at a store inside it. The grid rendered the row
     // editable off the slot; the save gate used to see only the record and
     // refused it. Both now read this.
     expect(

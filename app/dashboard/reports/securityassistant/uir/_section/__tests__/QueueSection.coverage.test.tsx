@@ -12,7 +12,7 @@ vi.mock('@/lib/ai-grammar/pending', () => ({
 
 const rpcCalls = vi.hoisted(() => [] as Array<{ name: string; args: Record<string, unknown> }>)
 // The viewer's own store ids in the mocked client scope; the RPC ORs store ids with detachment ids like the real one.
-const scopeStores = vi.hoisted(() => ({ ids: [] as string[], dets: ['det-own'] as string[] }))
+const scopeStores = vi.hoisted(() => ({ ids: [] as string[], dets: ['det-own'] as string[], clientDets: ['det-own', 'det-cov', 'det-x', 'det-store'] }))
 // Rows answered by the chunked reads (selectAllInChunks), keyed by the table the chunk callback queries; empty unless a test sets them.
 const chunkRows = vi.hoisted(() => ({ byTable: {} as Record<string, unknown[]>, lastTable: '' }))
 const PENDING_ROWS = [
@@ -75,7 +75,7 @@ vi.mock('@/lib/uir/scope', async (orig) => ({
   ...(await orig<typeof import('@/lib/uir/scope')>()),
   resolveClientUirScopeChecked: async () => ({
     ok: true,
-    scope: { clientId: 'c1', storeIds: scopeStores.ids, clientStoreIdsAll: scopeStores.ids, detachmentIds: scopeStores.dets, clientDetachmentIdsAll: ['det-own', 'det-cov', 'det-x', 'det-store'] },
+    scope: { clientId: 'c1', storeIds: scopeStores.ids, clientStoreIdsAll: scopeStores.ids, detachmentIds: scopeStores.dets, clientDetachmentIdsAll: scopeStores.clientDets },
   }),
   applyUirClientFilter: (q: unknown) => q,
 }))
@@ -107,7 +107,7 @@ const shortfallCall = () => rpcCalls.find((c) => c.name === 'uir_shortfall_by_gu
 
 const shortfallCalls = () => rpcCalls.filter((c) => c.name === 'uir_shortfall_by_guard')
 
-beforeEach(() => { shortOverride.coveredByCall = null; shortOverride.ownByCall = null; shortOverride.byDay = null; rpcCalls.length = 0; loadWindows.mockReset(); scopeStores.ids = []; scopeStores.dets = ['det-own']; chunkRows.byTable = {}; directRows.byTable = {}; directRows.failTables = []; sa.headClientIds = []; ai.hint = false; ai.scopes.length = 0 })
+beforeEach(() => { shortOverride.coveredByCall = null; shortOverride.ownByCall = null; shortOverride.byDay = null; rpcCalls.length = 0; loadWindows.mockReset(); scopeStores.ids = []; scopeStores.dets = ['det-own']; scopeStores.clientDets = ['det-own', 'det-cov', 'det-x', 'det-store']; sa.storeIds = ['store-own']; sa.detachmentIds = ['det-own']; chunkRows.byTable = {}; directRows.byTable = {}; directRows.failTables = []; sa.headClientIds = []; ai.hint = false; ai.scopes.length = 0 })
 
 describe('UIR queue for a covering SA', () => {
   it('lists covered-site UIRs, marked view-only, and leaves the own-scope surfaces on the own sites', async () => {
@@ -486,5 +486,49 @@ describe('UIR queue SA filter on the viewer themself', () => {
     loadWindows.mockResolvedValue({ ok: true, windows: [] })
     const client = await run()
     expect(client.props.sas).toEqual([])
+  })
+})
+
+// The queue's store dropdown: a report carries the post, so the pick narrows the site arrays of every read, never guard_uirs.store_id.
+describe('UIR queue filtered to one site', () => {
+  const uid = (n: number) => `00000000-0000-4000-8000-00000000000${n}`
+  const [POST, STORE, BARE_POST, COVERED, OUTSIDE] = [1, 2, 3, 4, 5].map(uid)
+  const reads = () => rpcCalls.filter((c) => /^uir_(queue_section|scope_count|shortfall_by_guard)$/.test(c.name)).map((c) => c.args)
+  const arms = () => reads().map((a) => [a.p_store_ids, a.p_detachment_ids])
+
+  beforeEach(() => {
+    scopeStores.ids = [STORE]; scopeStores.dets = [POST, BARE_POST]; scopeStores.clientDets = [POST, BARE_POST, COVERED, OUTSIDE]
+    sa.storeIds = [STORE]; sa.detachmentIds = [POST, BARE_POST]
+    chunkRows.byTable = { stores: [{ id: STORE, name: 'Demo Store' }] }
+    directRows.byTable = { stores: [{ id: STORE, detachment_id: POST }], detachments: [{ id: BARE_POST, name: 'Demo Post' }] }
+    loadWindows.mockResolvedValue({ ok: true, windows: [{ detachmentId: COVERED, from: '2026-11-01', until: '2026-11-10' }] })
+  })
+
+  it('narrows the list, its counts and the shortfall to the same site, and sends no store_id filter', async () => {
+    const client = await run(new URLSearchParams({ store: STORE }))
+    expect(reads().length).toBeGreaterThan(5)
+    // The covered post is not the picked one: its own shortfall read is not even made.
+    expect(new Set(arms().map((a) => JSON.stringify(a)))).toEqual(new Set([JSON.stringify([[STORE], [POST]])]))
+    expect(reads().every((a) => a.p_store_id === null)).toBe(true)
+    expect(client.props.stores).toEqual([{ id: STORE, name: 'Demo Store' }])
+  })
+
+  it('a post without a stores row is listed by itself and named in the dropdown', async () => {
+    const client = await run(new URLSearchParams({ store: BARE_POST }))
+    expect(new Set(arms().map((a) => JSON.stringify(a)))).toEqual(new Set([JSON.stringify([[], [BARE_POST]])]))
+    expect(client.props.stores).toContainEqual({ id: BARE_POST, name: 'Demo Post' })
+  })
+
+  it('a covered post can be picked: the list and the shortfall read that site only', async () => {
+    await run(new URLSearchParams({ store: COVERED }))
+    expect(listCall().args.p_detachment_ids).toEqual([COVERED])
+    expect(shortfallCalls().map((c) => c.args.p_detachment_ids)).toEqual([[], [COVERED]])
+  })
+
+  it('a site outside the viewer\'s scope reads nothing, never the whole list, and is not named', async () => {
+    directRows.byTable.detachments = [{ id: OUTSIDE, name: 'Elsewhere' }]
+    const client = await run(new URLSearchParams({ store: OUTSIDE }))
+    expect(new Set(arms().map((a) => JSON.stringify(a)))).toEqual(new Set([JSON.stringify([[], []])]))
+    expect(client.props.stores).toEqual([{ id: STORE, name: 'Demo Store' }])
   })
 })

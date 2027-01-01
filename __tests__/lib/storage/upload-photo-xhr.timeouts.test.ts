@@ -193,7 +193,7 @@ describe('uploadWithProgress token', () => {
     expect(fetchMock).not.toHaveBeenCalled()
     FakeXHR.last!.status = 200
     FakeXHR.last!.onload!()
-    await expect(p).resolves.toEqual({ ok: true, url: 'https://cdn.test/sp/u1/1-a.jpg' })
+    await expect(p).resolves.toEqual({ ok: true, url: '/media/photos/sp/u1/1-a.jpg' })
   })
 
   it('keeps NO_SESSION when getSession answers with no session (signed out)', async () => {

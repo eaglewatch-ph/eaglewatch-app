@@ -15,6 +15,7 @@ import { requireAdminSectionEdit } from '@/lib/admin-rbac/require'
 import { todayPHT } from '@/lib/datetime/pht'
 import { prepareDetEdit, prepareDetSubmit, type DetExisting } from '@/lib/sa-inspections/det-actions'
 import { MSG_FILING_CHECK_FAILED, MSG_CLIENT_ID_USED, MSG_VISIT_ALREADY_FILED, MSG_VISIT_EDIT_COLLIDES, visitDbErrorMessage } from '@/lib/sa-inspections/visit-fields'
+import { mediaPath } from '@/lib/storage/media-ref'
 
 const LIST_PATH = '/dashboard/reports/securityassistant/inspection/det'
 
@@ -26,7 +27,7 @@ async function uploadPhoto(supabase: Awaited<ReturnType<typeof createClient>>, u
   const path = `sa-inspections-det/${userId}/${Date.now()}.${safeExtension(file, 'jpg')}`
   const { error } = await supabase.storage.from('photos').upload(path, file, { contentType: file.type })
   if (error) return { url: null, error: error.message }
-  return { url: supabase.storage.from('photos').getPublicUrl(path).data.publicUrl, error: null }
+  return { url: mediaPath({ bucket: 'photos', key: path }), error: null }
 }
 
 // authz-ok: role-checked — `canOpenSoundoffInspection` (admin tier or SA) before the idempotency probe's result is used and before any insert;

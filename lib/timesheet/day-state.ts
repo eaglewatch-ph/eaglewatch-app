@@ -138,12 +138,50 @@ function lookAgain(i: DayInput, saved: SavedDay): DayState | null {
   return { mark: 'look_again', saved: savedValue(saved), now: valueOf(now), elsewhereChanged: saved.elsewhere_changed }
 }
 
+/**
+ * Was a saved day set by hand? Keep holds a value wherever it came from, so a kept day is by hand while it differs from the record seen at
+ * the save; with no record seen, only kept worked hours are.
+ */
+export function setByHand(saved: SavedDay): boolean {
+  if (saved.how !== 'kept') return saved.how === 'changed' || saved.how === 'filled'
+  const rec = saved.seen_record
+  if (!rec) return saved.kind === 'worked'
+  const seen: DayValue = isNonWorkingStatus(rec.status)
+    ? { kind: rec.status as OffKind, shift: null, hours: null }
+    : { kind: 'worked', shift: rec.shift, hours: recordHours(rec) }
+  return !sameValue(seen, savedValue(saved))
+}
+
 /** The saved row's own value. */
 function savedState(saved: SavedDay): DayState {
-  const by: By = saved.how === 'changed' || saved.how === 'filled' ? 'hand' : 'checked'
+  const by: By = setByHand(saved) ? 'hand' : 'checked'
   if (saved.kind === 'worked') return { mark: 'count', hours: Number(saved.hours), shift: saved.shift as Shift, by }
   if (saved.kind === 'other_store') return { mark: 'elsewhere' }
   return { mark: 'off', why: saved.kind, by, elsewhere: false }
+}
+
+/**
+ * Would worked hours on this day rest on nothing: no record here, no saved worked day, no worked claim at another store? Then somebody has to
+ * say how the guard is known to have worked (the database's own "fill").
+ */
+export const restsOnNothing = (record: Rec | undefined | null, saved: SavedDay | undefined | null, elsewhere: Elsewhere[]): boolean =>
+  !record && saved?.kind !== 'worked' && !elsewhere.some((e) => e.kind === 'worked')
+
+/**
+ * What a day says, as one string. The page sends it back with the saved version, and the server compares it with its own fresh read, so it
+ * holds everything a press would act on. `held` is the hours that wait (view.ts).
+ */
+export function shownValue(day: DayState & { held?: number }): string {
+  switch (day.mark) {
+    case 'count': return `count ${day.shift} ${day.hours}`
+    case 'off': return `off ${day.why}`
+    case 'half': return `half ${day.side} ${day.shift}`
+    case 'round': return `round ${day.shift} ${day.typed} ${day.ordered} ${day.relief}`
+    case 'decide': return `decide ${day.why} ${day.shift} ${day.hours}`
+    case 'waiting': return `waiting ${day.kind} ${day.held ?? ''}`
+    case 'look_again': return `look_again ${JSON.stringify([day.saved, day.now, day.elsewhereChanged])}`
+    default: return day.mark
+  }
 }
 
 export function dayState(i: DayInput): DayState {

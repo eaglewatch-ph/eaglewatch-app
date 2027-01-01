@@ -16,6 +16,7 @@ vi.mock('sonner', async () => (await import('@/__tests__/helpers/sonner-mock')).
 import { stubPing, settleProbes, resetSafeRefresh } from '@/__tests__/helpers/safe-refresh'
 import { toast } from '@/__tests__/helpers/sonner-mock'
 import EditShiftTimesModal from '../EditShiftTimesModal'
+import { clickWhenEnabled, confirmBtn, dialog } from '@/__tests__/helpers/confirm-dialog'
 
 function renderModal(extra: { onClose?: () => void; onSaved?: () => void } = {}) {
   const onClose = extra.onClose ?? vi.fn()
@@ -136,5 +137,48 @@ describe('EditShiftTimesModal — a throw after a successful save is not a faile
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
     expect(onClose).toHaveBeenCalledTimes(1)
     expect(saveDutyShift).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('EditShiftTimesModal — the guard order and Clear', () => {
+  const night = (props: { layout?: 'phone' | 'laptop' } = {}) => render(
+    <EditShiftTimesModal detachmentId="det-1" detachmentName="Store A" shift="ns" currentStart="19:00:00" currentEnd="07:00:00" orderHours={12} onClose={vi.fn()} {...props} />,
+  )
+
+  // FAILS IF a window across midnight is measured as anything but 12 h, or a difference from the order blocks the save.
+  it('measures across midnight, warns when it differs, and still saves', async () => {
+    saveDutyShift.mockResolvedValue(undefined)
+    night({ layout: 'phone' })
+    expect(screen.getByText('These hours are 12 h.')).toBeTruthy()
+    expect(screen.queryByRole('status')).toBeNull()
+    fireEvent.change(screen.getByDisplayValue('07:00'), { target: { value: '05:00' } })
+    expect(screen.getByRole('status').textContent).toBe('These hours are 10 h, the order says 12 h. You can still save.')
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(saveDutyShift).toHaveBeenCalledWith('det-1', 'ns', '19:00', '05:00', { revalidate: false }))
+  })
+
+  // FAILS IF Enter on Clear or Cancel saves the typed hours instead of doing what the button says.
+  it('Enter saves only from a time input', async () => {
+    saveDutyShift.mockResolvedValue(undefined)
+    night()
+    const end = screen.getByDisplayValue('07:00')
+    fireEvent.change(end, { target: { value: '05:00' } })
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Clear' }), { key: 'Enter' })
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Cancel' }), { key: 'Enter' })
+    expect(saveDutyShift).not.toHaveBeenCalled()
+    fireEvent.keyDown(end, { key: 'Enter' })
+    await waitFor(() => expect(saveDutyShift).toHaveBeenCalledTimes(1))
+    expect(saveDutyShift).toHaveBeenCalledWith('det-1', 'ns', '19:00', '05:00', { revalidate: false })
+  })
+
+  // FAILS IF Clear wipes a store's hours on one tap, or sends empty strings the database refuses.
+  it('Clear asks first, then saves both times as empty', async () => {
+    saveDutyShift.mockResolvedValue(undefined)
+    night()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(saveDutyShift).not.toHaveBeenCalled()
+    await dialog()
+    await clickWhenEnabled(confirmBtn('Clear hours'))
+    await waitFor(() => expect(saveDutyShift).toHaveBeenCalledWith('det-1', 'ns', null, null, { revalidate: false }))
   })
 })

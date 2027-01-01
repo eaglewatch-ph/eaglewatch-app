@@ -50,6 +50,24 @@ sound-off"). → skills `eaglewatch-dtr-dmc`, `eaglewatch-dar`.
 **Typed hours keep the confirmation.** A staff edit of a sound-off (`edit_guard_soundoff_locked`) un-confirms the anchored cell, except one whose hours
 staff typed (`manually_edited_at` set and `hours_rendered` or `hours_worked` not null): those hours do not change with the edit, so it stays confirmed.
 
+#### The timesheet (McDonald's DTR page): a separate record beside `dtr_entries`
+
+`securityassistant/mcdonalds/daily-time-record` settles and checks a half month (1-15, 16-end) of guard hours per store. It **never writes
+`dtr_entries`**: saved days live in `timesheet_*` tables.
+
+- **One read, one stamp.** `timesheet_read` returns a store's half month from one snapshot, with a stamp of it. Sessions and anon hold nothing on the
+  tables; `service_role` only reads them.
+- **Every write is a `service_role`-only function.** Those that settle, answer, check or copy hours take the stamp and answer `changed` when the
+  facts moved (take back, undo, adding or removing a guard and the compare switch take none). The app gates first and passes the gate's user id as the actor.
+- **"Above the order" belongs to the shift**, never to one guard: the limit is the larger of the order and what office approved for that date and
+  shift, and hours above it are in no total.
+- **Look again is worked out, never stored:** what a save saw is compared with the records now (`lib/timesheet/day-state.ts`).
+- **The browser sends intent only** (guard, date, hours, reason, what the page showed). The action reads the facts again and builds the rest; what goes
+  back is an allowlist (`toView`).
+- **Copy only from a checked store** that is not a compare store, and the text leaves the server only on that press (`takeCopy`).
+- **The client's facts** (order lengths, rounding, sheet columns) live only in `lib/timesheet/config.ts`; `timesheet_clients` says which clients have
+  the page. No client name in a table or function.
+
 <a id="a3"></a>
 
 ### 3. Required headcount = IDOF, not `detachments.ds_count`

@@ -15,7 +15,7 @@ import { resolveClientUirScopeChecked } from '@/lib/uir/scope'
 import { ownScopeOfPage, isUirInOwnRowScope, UIR_OUTSIDE_YOUR_SITES } from '@/lib/uir/row-scope'
 import { UIR_SECTIONS, type UirSectionKey } from '@/lib/uir/sections'
 import { selectInChunks } from '@/lib/supabase/chunked-in'
-import { isHeadSelfPick, loadPickedSaSites } from '@/lib/uir/store-detachments'
+import { isHeadSelfPick, loadPickedSaSites, loadPickedSiteNarrowing } from '@/lib/uir/store-detachments'
 import { logAuditEvent, AUDIT_ACTIONS } from '@/lib/audit-log'
 import { partitionReassign, buildReassignPatch, REASSIGN_CAP } from '@/lib/reports/reassign'
 import { notifyAdmins } from '@/lib/notifications/admin-notify'
@@ -399,6 +399,16 @@ export async function getUirSectionIds(
     effDetIds = scope.detachmentIds.filter((id) => pDets.has(id))
   }
 
+  // The store pick narrows the same way as the queue's own reads. Fail CLOSED: a failed read must not select across every site.
+  try {
+    const sitePick = await loadPickedSiteNarrowing(supabase, filters.storeId)
+    effStoreIds = sitePick.stores(effStoreIds)
+    effDetIds = sitePick.detachments(effDetIds)
+  } catch (error) {
+    console.error('[getUirSectionIds] picked site read failed', { error })
+    return { ids: [], capped: false, total: 0, error: 'Could not load the full match list.' }
+  }
+
   // The "AI suggestions" id set (Pending only): fail CLOSED with a fixed message and no ids.
   let onlyIds: string[] | undefined
   if (filters.ai === true && status === 'pending') {
@@ -420,7 +430,7 @@ export async function getUirSectionIds(
     p_store_ids: effStoreIds,
     p_detachment_ids: effDetIds,
     p_status: status,
-    p_store_id: filters.storeId ?? null,
+    p_store_id: null,
     p_guard: filters.guard || null,
     p_from: filters.from ? phtDayStart(filters.from) : null,
     p_to: filters.to ? phtDayEnd(filters.to) : null,

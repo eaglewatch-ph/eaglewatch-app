@@ -2,7 +2,7 @@
 -- a per-user "read scoped" RLS policy — so the trigger's MAX(seq) SELECT
 -- only saw the caller's own UIRs. With one UIR already on a given day
 -- (filed by Guard A), Guard B's trigger saw zero rows, picked seq 0001,
--- and hit the unique constraint on uir_ref. SG Diaz hit this even after
+-- and hit the unique constraint on uir_ref. A guard hit this even after
 -- the earlier race-condition fix because the issue is RLS, not racing.
 --
 -- Switch the trigger to SECURITY DEFINER so the SELECT reads the full

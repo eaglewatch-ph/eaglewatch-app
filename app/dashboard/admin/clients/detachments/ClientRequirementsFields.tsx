@@ -15,6 +15,7 @@ import {
 import { readRequirementValues, toRequirementInputs, type RequirementInputs } from '@/lib/client-requirements/parse'
 import { actionFailureText } from '@/lib/ui/failure-text'
 import { whenStreamSettled } from '@/lib/ui/stream-settled'
+import { onPageVisibilityChange } from '@/lib/ui/use-page-visible'
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { TAP_MD, TAP_SELECT_MD } from '@/lib/ui/tap-target'
 import type { ManagedOption, OptionListPerms } from '@/lib/option-lists/types'
@@ -24,26 +25,38 @@ const LOAD_FAILED = "Couldn't load the client's requirements"
 
 export type RequirementDefaultsState = 'none' | 'loading' | 'ready' | 'failed'
 
-/** The chosen company's requirements, reloaded when the company changes. A reply for another company is never shown. */
+/**
+ * The chosen company's requirements: loaded when the company changes, re-read behind the shown values when the page is visible again
+ * (a lost re-read changes nothing). A reply for another company, or older than the one shown, is never shown.
+ */
 export function useRequirementDefaults(clientId: string) {
   const [attempt, setAttempt] = useState(0)
   const key = `${clientId}:${attempt}`
-  const [loaded, setLoaded] = useState<{ key: string; values: RequirementValues | null; error: string | null } | null>(null)
+  const [loaded, setLoaded] = useState<{ key: string; read: number; values: RequirementValues | null; error: string | null } | null>(null)
+  const reads = useRef(0)
   useEffect(() => {
     if (!clientId) return
     let cancelled = false
-    whenStreamSettled()
-      .then(() => (cancelled ? null : loadRequirementDefaults(clientId)))
-      .then((res) => {
-        if (cancelled || !res) return
-        setLoaded('ok' in res ? { key, values: res.values, error: null } : { key, values: null, error: res.error })
-      })
-      .catch((e: unknown) => {
-        if (cancelled) return
-        addBreadcrumbLazy('action.rejected', 'detachments:requirement-defaults')
-        setLoaded({ key, values: null, error: actionFailureText(e, LOAD_FAILED) })
-      })
-    return () => { cancelled = true }
+    const load = (background: boolean) => {
+      const read = ++reads.current
+      const show = (values: RequirementValues | null, error: string | null) =>
+        setLoaded((shown) => (shown && shown.read > read ? shown : { key, read, values, error }))
+      whenStreamSettled()
+        .then(() => (cancelled ? null : loadRequirementDefaults(clientId)))
+        .then((res) => {
+          if (cancelled || !res) return
+          if ('ok' in res) show(res.values, null)
+          else if (!background) show(null, res.error)
+        })
+        .catch((e: unknown) => {
+          if (cancelled) return
+          addBreadcrumbLazy('action.rejected', 'detachments:requirement-defaults')
+          if (!background) show(null, actionFailureText(e, LOAD_FAILED))
+        })
+    }
+    load(false)
+    const stop = onPageVisibilityChange((visibility) => { if (visibility === 'visible') load(true) })
+    return () => { cancelled = true; stop() }
   }, [clientId, key])
   const current = loaded?.key === key ? loaded : null
   const state: RequirementDefaultsState = !clientId ? 'none' : !current ? 'loading' : current.error ? 'failed' : 'ready'

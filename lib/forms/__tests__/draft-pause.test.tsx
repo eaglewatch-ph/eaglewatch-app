@@ -63,6 +63,19 @@ describe('useControlledDraft under DraftPauseContext', () => {
     expect(stored().data).toEqual({ reason: 'first account draft' })
   })
 
+  // #776: a waiting edit must reach storage before a queued report copies the draft; a pause must still drop it.
+  it('flush() writes a waiting edit at once, and writes nothing after a pause', async () => {
+    const { rerender, result } = setup()
+    rerender({ value: { reason: 'typed' } })
+    await act(async () => { result.current.flush() })
+    expect(stored().data).toEqual({ reason: 'typed' })
+    rerender({ value: { reason: 'typed before the switch' } })
+    paused = true
+    rerender({ value: { reason: 'typed before the switch' } })
+    await act(async () => { result.current.flush() })
+    expect(stored().data).toEqual({ reason: 'typed' })
+  })
+
   it('paused: restore on mount is unchanged', () => {
     const savedAt = Date.now() - 5000
     localStorage.setItem(KEY, JSON.stringify({ v: 1, savedAt, data: { reason: 'first account draft' } }))

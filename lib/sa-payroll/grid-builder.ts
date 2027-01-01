@@ -33,7 +33,7 @@ export type CellSlot = {
 // A cell can carry a primary event plus one stacked "extra" event when a
 // shorter event (typically a sound-off start/end at exactly XX:HH) lands in
 // the same hour as a longer-running event. Without this, the lower-priority
-// event was silently dropped — see JO Marlon, 28 Apr 18:00 (inspection until
+// event was silently dropped — e.g. one SA's 18:00 cell (inspection until
 // 18:07 + sound-off end at 18:30 sharing the same hour cell).
 export type Cell = (CellSlot & {
   extra?: CellSlot | null

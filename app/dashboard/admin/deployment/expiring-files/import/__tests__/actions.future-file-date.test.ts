@@ -25,12 +25,15 @@ import { parseDoc201Import } from '../actions'
 // Today is 2026-11-11 (PHT). The upload action must apply the same "not in the
 // future" bound the manual as-of edit does to the date parsed from the filename.
 const NOW = new Date('2026-11-11T04:00:00.000Z')
+const READ_FAILED = 'Could not read the guards and papers on file. Nothing has been saved \u2014 please try again.'
 
 type Answer = { data?: unknown; error?: unknown }
-function world(trackerError?: unknown, tables: Record<string, Answer | ((calls: Call[]) => Answer)> = {}) {
+// A table function that returns nothing for a query leaves it to the default answer.
+function world(trackerError?: unknown, tables: Record<string, Answer | ((calls: Call[]) => Answer | undefined)> = {}) {
   const fake = makeFakeAdmin((table, calls: Call[]) => {
     const answer = tables[table]
-    if (answer) return typeof answer === 'function' ? answer(calls) : answer
+    const own = typeof answer === 'function' ? answer(calls) : answer
+    if (own) return own
     if (table === 'document_types' && hasCall(calls, 'in')) {
       return { data: DOC201_DOC_KEYS.map((key) => ({ id: `t-${key}`, key, reminder_days: null })) }
     }
@@ -252,6 +255,39 @@ describe('parseDoc201Import — approved renewals', () => {
     mocks.parseWorkbook.mockReturnValue({ rows: [row], totalRows: 1, absentOptionalColumns: [], ignoredDateColumns: [] })
     const { chains } = world(undefined, tables({ error: { message: 'down' } }))
     expect(await upload('list_20261028.xls')).toEqual({ error: expect.stringContaining('Nothing has been saved') })
+    expect(chains.some((c) => c.table === 'doc201_import_batches' && hasCall(c.calls, 'insert'))).toBe(false)
+  })
+
+  // Failure caught (#818): the re-read after an approval fails, becomes "no papers", and the ones on file are staged as new.
+  it('stops when the current records cannot be read again after an approval landed', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    mocks.parseWorkbook.mockReturnValue({ rows: [row], totalRows: 1, absentOptionalColumns: [], ignoredDateColumns: [] })
+    let reads = 0
+    const { chains } = world(undefined, {
+      ...tables(() => ({ data: reads ? [approval] : [] })),
+      employee_document_records: () => (reads++ ? { error: { message: 'down' } } : { data: [] }),
+    })
+    expect(await upload('list_20261028.xls')).toEqual({ error: READ_FAILED })
+    expect(reads).toBe(2)
+    expect(chains.some((c) => c.table === 'doc201_import_batches' && hasCall(c.calls, 'insert'))).toBe(false)
+  })
+})
+
+describe('parseDoc201Import — a failed read stops the preview', () => {
+  const selects = (columns: string) => (calls: Call[]) => callArgs(calls, 'select')?.[0] === columns
+
+  // Failure caught: the read degrades to "nothing there" and the preview is staged from it (every row unmatched, the licence
+  // column skipped, the newly expired count or the same-date warning wrong), or it throws an uncaught "missing key".
+  it.each<[string, string, (calls: Call[]) => boolean]>([
+    ['employees', 'employees', () => true],
+    ['document types', 'document_types', (calls) => hasCall(calls, 'in')],
+    ['licence type', 'document_types', (calls) => !hasCall(calls, 'in')],
+    ['previous import date', 'doc201_import_batches', selects('file_date, imported_at')],
+    ['committed imports', 'doc201_import_batches', selects('file_date, imported_at, source_filename')],
+  ])('%s', async (_what, table, isTheRead) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { chains } = world(undefined, { [table]: (calls) => (isTheRead(calls) ? { error: { message: 'down' } } : undefined) })
+    expect(await upload('list_20261028.xls')).toEqual({ error: READ_FAILED })
     expect(chains.some((c) => c.table === 'doc201_import_batches' && hasCall(c.calls, 'insert'))).toBe(false)
   })
 })

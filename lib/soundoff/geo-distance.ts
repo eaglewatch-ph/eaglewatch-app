@@ -5,9 +5,9 @@
 // mis-tap files there — and because pickSoundoffDefaultDetachment() defaults to
 // the guard's MOST-RECENTLY-USED store, that single mistake becomes the
 // pre-selected default for every sound-off after it. Two guards were locked in
-// for weeks ([name removed] from 2026-07-23, [name removed] from 2026-08-14, 445 hrs booked
-// to the wrong client) before anyone noticed, and a third site (Taslimin →
-// Timog, 81 rows) hit the identical shape independently.
+// for weeks (from 2026-07-23 and from 2026-08-14, 445 hrs booked
+// to the wrong client) before anyone noticed, and a third guard at another
+// site (81 rows) hit the identical shape independently.
 //
 // A misfiled sound-off and a genuinely unauthorized post look IDENTICAL in duty
 // data — GPS is the only thing that separates them. `guard_soundoffs` already

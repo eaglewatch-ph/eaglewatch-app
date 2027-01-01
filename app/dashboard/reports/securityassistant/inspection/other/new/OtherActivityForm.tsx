@@ -70,9 +70,11 @@ export default function OtherActivityForm({
   const submittedRef = useRef(false)
   const [queued, setQueued] = useState(false)
   const formRef = useRef<HTMLFormElement>(null)
-  const { restoredAt, discard } = useNativeDraft(formRef, {
+  const { restoredAt, discard, flush: flushDraft } = useNativeDraft(formRef, {
     storageKey: draftKey('sa-other-activity', userId),
     exclude: ['activity_date', 'end_date', 'time_in', 'time_out'],
+    // Off once saved on this phone: a waiting autosave would change the draft after it was copied onto the queued report (#776).
+    enabled: !queued,
   })
   const online = useOnlineStatus()
   const startSubmitTelemetry = useSubmitTelemetry('sa-other-activity')
@@ -172,6 +174,7 @@ export default function OtherActivityForm({
           if (r?.error) { serverError = true; setError(r.error) }
         },
         buildQueueItem: () => buildQueueItem(fd),
+        flushDraft,
       })
       if (res.blocked) { submit.set('blocked'); setError('Finish or remove the photo first, then submit.'); return }
       if (res.queued) { submit.set('queued'); setQueued(true); return }

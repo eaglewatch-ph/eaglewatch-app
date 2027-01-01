@@ -1,7 +1,10 @@
 import { createClient } from '@/lib/supabase/server'
 import { getAuthUser, getMyActiveRoles } from '@/lib/auth'
 import { redirect } from 'next/navigation'
-import DutyMonitorClient from './DutyMonitorClient'
+import SoundoffBoard from '../../_shared/board/SoundoffBoard'
+import { loadBoardExtras } from '../../_shared/soundoff-board-extras'
+import { getRequestLayout } from '@/lib/ui/request-layout'
+import { getManpowerEditableDetachmentIds } from '@/lib/dtr-scope'
 import McDonaldsTabBar from '@/components/nav/McDonaldsTabBar'
 import { buildSoundoffPageData } from '../../_shared/soundoff-page-data'
 import { getSaActionableDetachmentIds } from '@/lib/dtr-scope'
@@ -75,11 +78,26 @@ export default async function GuardDutyMonitorPage({
     isAdmin: isAdminTier, isSa: isSA, adminAccess, clientId: data.clientId,
   })
 
+  // Read after the page data: the reports, streaks and numbers are keyed on the duties it lists.
+  const [extras, initialLayout, hoursEditableIds] = await Promise.all([
+    loadBoardExtras({ supabase, data, ownSiteIds: saScopeIds }),
+    getRequestLayout(),
+    // The save action's own rule: the admin tier everywhere, an SA at their client's sites, nobody else.
+    isAdminTier ? Promise.resolve(null)
+      : isSA ? getManpowerEditableDetachmentIds(supabase, user.id, false).then((r) => r ?? [])
+        : Promise.resolve<string[]>([]),
+  ])
+
   return (
     <div>
       <McDonaldsTabBar />
       {data.groupsUnavailable && <div className="px-4 pt-4"><GroupsUnavailableNotice /></div>}
-      <DutyMonitorClient
+      <SoundoffBoard
+        client="mcdonalds"
+        extras={extras}
+        initialLayout={initialLayout}
+        isSA={isSA}
+        hoursEditableIds={hoursEditableIds}
         saSections={data.saSections}
         saGroups={data.saGroups}
         dayOffTotal={data.dayOffTotal}
@@ -91,6 +109,7 @@ export default async function GuardDutyMonitorPage({
         isAdmin={isAdmin}
         userIsAdminTier={isAdminTier}
         canEditMasterLists={canEditMasterLists}
+        canEditGuardReports={!isAdminTier || canEditSection(adminAccess, 'reports-guard')}
         userId={user.id}
         saDetachmentIds={saScopeIds}
         ownEmployeeIds={ownEmployeeIds}

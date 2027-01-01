@@ -98,9 +98,9 @@ describe('GET mcdonalds store-shifts pdf — section access', () => {
 
 // The Territories PDF must print the list on screen, not the whole client: the stores come from the Territories predicate.
 describe('GET mcdonalds store-shifts pdf — ?view=territories', () => {
-  const territory = (id: string, area: string) => ({
+  const territory = (id: string, area: string, storeRegion: string | null = null) => ({
     assignee: { kind: 'unassigned' },
-    store: { detachmentId: id, name: `Store ${id}`, storeCode: null, area, city: null, storeRegion: null, lat: 14, lng: 121,
+    store: { detachmentId: id, name: `Store ${id}`, storeCode: null, area, city: null, storeRegion, lat: 14, lng: 121,
       status: 'operational', saEmployeeIds: [], needsReview: false, needsReviewReason: null },
   })
   const store = (id: string) => ({
@@ -151,6 +151,15 @@ describe('GET mcdonalds store-shifts pdf — ?view=territories', () => {
       perStore: [store('in'), store('out'), { ...store('extra'), area: 'Bohol' }],
     })
     await call('?view=territories&region=Bohol')
+    expect([...selection().ids]).toEqual(['extra'])
+  })
+
+  it('"No group" prints only a store the roll-up alone has, never every store instead', async () => {
+    loadTerritoryStores.mockResolvedValue({ stores: [territory('in', 'Cebu', 'NORTH'), territory('out', 'NCR', 'NORTH')], sas: [] })
+    loadShiftRollup.mockResolvedValue({
+      refDate: TODAY, auth: { stores: [] }, dq: [], rows: [], perStore: [store('in'), store('out'), store('extra')],
+    })
+    await call('?view=territories&group=none')
     expect([...selection().ids]).toEqual(['extra'])
   })
 

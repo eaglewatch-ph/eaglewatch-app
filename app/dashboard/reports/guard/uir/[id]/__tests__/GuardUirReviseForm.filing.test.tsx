@@ -244,6 +244,7 @@ describe('GuardUirReviseForm — filing step', () => {
     edit('when_text', 'edited within the debounce window')
     submit(); await flush()
     expect(flushDraft).toHaveBeenCalledTimes(1)
+    expect(flushDraft).toHaveBeenCalledWith(true)                              // #776: at Submit, another tab's draft is left alone
     expect(enabledWhenFlushed).toEqual([true])
     expect(textarea('when_text')).toBeDisabled()                               // and the lock did follow
     fetchFilingCheck.mockResolvedValue({ status: 'ready', items: [] })

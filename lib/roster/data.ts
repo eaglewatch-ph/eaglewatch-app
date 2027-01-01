@@ -416,7 +416,7 @@ export async function loadCandidatePool(
   // Stage 8: Score, rank, partition, filter + sort transfers
   // -------------------------------------------------------------------------
   const ctx: RankTargetContext = { criteria: target.criteria, need: target.need }
-  const weights = await getFitWeights()
+  const weights = await getFitWeights({ strict: true }) // the built-in weights would rank differently without saying so
 
   const ranked = rankCandidates(candidateInputs, ctx, weights, asOf)
   const { available, transfer } = partitionByGroup(ranked)

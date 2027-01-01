@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { requireAdminSectionEdit } from '@/lib/admin-rbac/require'
 import { withRateLimit } from '@/lib/rate-limit/wrap'
 import { createAdminClient, createAdminClientAs } from '@/lib/supabase/admin'
-import { selectInChunks, selectInChunksStrict } from '@/lib/supabase/chunked-in'
+import { selectInChunksStrict } from '@/lib/supabase/chunked-in'
 import { logAuditEvent } from '@/lib/audit-log'
 import { EMPLOYEE_INACTIVE_STATUSES } from '@/lib/employee-statuses'
 import { parseDoc201Workbook } from '@/lib/doc201/parse'
@@ -83,6 +83,9 @@ const EXPIRING_FILES_PATH = '/dashboard/admin/deployment/expiring-files'
 const TRACKER_ROW_CAP = 2000
 const TRACKER_CHECK_FAILED = 'Could not check the dates from HR\u2019s tracker sheet. Nothing has been saved \u2014 please try again.'
 const RENEWAL_CHECK_FAILED = 'Could not check the approved renewals. Nothing has been saved \u2014 please try again.'
+const IMPORT_READ_FAILED = 'Could not read the guards and papers on file. Nothing has been saved \u2014 please try again.'
+/** A Finish: part of the plan may already be written. */
+const IMPORT_RETRY_READ_FAILED = 'Could not read the guards and papers on file. Nothing more has been saved \u2014 please try again.'
 const SOURCE_REQUIRED = 'Choose where this file is from: HR\'s old system or HR\'s tracker sheet. Nothing has been saved.'
 /** An upload must say where its file is from; a stored batch reads anything else as the old system (sourceOf). */
 const isSource = (v: unknown): v is Doc201ImportSource => v === 'old_system' || v === 'tracker_sheet'
@@ -442,21 +445,29 @@ async function buildPreviewStats(
     source: Doc201ImportSource
     trackerByKey: Map<string, { expiry: string; replacedExpiry: string | null }>
   },
-): Promise<{
+): Promise<{ error: string } | {
   stats: Doc201BatchStats
   renewalConflictRows: Doc201RenewalConflictRow[]
   datesMovedEarlierRows: Doc201EarlierDateRow[]
   trackerDatesKeptRows: Doc201TrackerDateKeptRow[]
   fileDateConflict: FileDateConflict | null
-} | null> {
-  const { typeIdByKey, reminderDaysByType } = await resolveTypes(admin)
-  const lescTypeId = await resolveLescTypeId(admin)
-  const read = await readPreviewState(admin, input.rows, Object.values(typeIdByKey))
-  if (!read) return null
-  const { licenseByEmployee, employeesById, mp, currentByKey, renewals: { pendingByKey, approvedExpiryByKey } } = read
-  const committedBatches = await loadCommittedBatchSummaries(admin)
+}> {
+  const read = await readsOrNull(async () => {
+    const types = await resolveTypes(admin)
+    const lescTypeId = await resolveLescTypeId(admin)
+    return {
+      ...types,
+      lescTypeId,
+      state: await readPreviewState(admin, input.rows, Object.values(types.typeIdByKey)),
+      committedBatches: await loadCommittedBatchSummaries(admin),
+      previousImportDate: await loadPreviousImportDate(admin, input.excludeBatchId),
+    }
+  })
+  if (!read) return { error: IMPORT_READ_FAILED }
+  if (!read.state) return { error: RENEWAL_CHECK_FAILED }
+  const { typeIdByKey, reminderDaysByType, lescTypeId, committedBatches, previousImportDate } = read
+  const { licenseByEmployee, employeesById, mp, currentByKey, renewals: { pendingByKey, approvedExpiryByKey } } = read.state
   const fileDateConflict = checkFileDate(input.fileDate, committedBatches)
-  const previousImportDate = await loadPreviousImportDate(admin, input.excludeBatchId)
   const diff = diffDoc201({ matched: mp.matched, currentByKey, typeIdByKey, reminderDaysByType, today: input.fileDate ?? todayPHT(), previousImportDate, pendingByKey, approvedExpiryByKey, lescTypeId: lescTypeId ?? undefined, currentLicenseByEmployee: licenseByEmployee, absentOptionalColumns: input.absentOptionalColumns, source: input.source, trackerByKey: input.trackerByKey })
 
   const docLabelByTypeId = buildDocLabelByTypeId(typeIdByKey, lescTypeId)
@@ -543,7 +554,7 @@ export const parseDoc201Import = withRateLimit(null, async (
     ignoredDateColumns: parsed.ignoredDateColumns,
     fileDate,
   })
-  if (!built) return { error: RENEWAL_CHECK_FAILED }
+  if ('error' in built) return built
   const { stats, renewalConflictRows, datesMovedEarlierRows, trackerDatesKeptRows, fileDateConflict } = built
 
   // Stage the preview batch row (holds parsed rows for re-diff on commit).
@@ -624,7 +635,7 @@ export const setDoc201PreviewAsOfDate = withRateLimit(null, async (
     fileDate: input.fileDate,
     excludeBatchId: input.importId,
   })
-  if (!built) return { error: RENEWAL_CHECK_FAILED }
+  if ('error' in built) return built
   const { stats, renewalConflictRows, datesMovedEarlierRows, trackerDatesKeptRows, fileDateConflict } = built
 
   const nextPayload = { ...payload, fileDate: input.fileDate, absentOptionalColumns, ignoredDateColumns, fileDateConflict, inferredAsOf }
@@ -831,7 +842,9 @@ async function commitClaimedBatch(
     const blocked = await unfinishedImportBlock(admin, input.importId)
     if (blocked) return blockedResult(blocked)
 
-    const conflictNow = checkFileDate(fileDate, await loadCommittedBatchSummaries(admin))
+    const committed = await readsOrNull(() => loadCommittedBatchSummaries(admin))
+    if (!committed) return { error: IMPORT_READ_FAILED }
+    const conflictNow = checkFileDate(fileDate, committed)
     if (conflictWorsened(payload.fileDateConflict ?? null, conflictNow) && conflictNow) {
       const when = fileDateLabel(conflictNow.fileDate)
       return {
@@ -846,9 +859,13 @@ async function commitClaimedBatch(
   // Match phase: rerun on every attempt from TODAY's employees. The write phase
   // uses the staged plan, and so do the reported match results (plan.matchStats);
   // this recompute is used for staging and for a plan that predates matchStats.
-  const { typeIdByKey, reminderDaysByType } = await resolveTypes(admin)
-  const { employees, licenseByEmployee } = await loadEmployeesLite(admin)
-  const lescTypeId = await resolveLescTypeId(admin)
+  const read = await readsOrNull(async () => ({
+    ...(await resolveTypes(admin)),
+    ...(await loadEmployeesLite(admin)),
+    lescTypeId: await resolveLescTypeId(admin),
+  }))
+  if (!read) return { error: batch.commit_plan ? IMPORT_RETRY_READ_FAILED : IMPORT_READ_FAILED }
+  const { typeIdByKey, reminderDaysByType, employees, licenseByEmployee, lescTypeId } = read
   const idx = buildEmployeeIndexes(employees)
   const employeesById = new Map(employees.map((e) => [e.id, e]))
   const mp = runMatchPhase(payload.rows, idx, employeesById)
@@ -888,8 +905,12 @@ async function commitClaimedBatch(
     if (unseen) {
       return { error: 'A guard code in this file now points to a different person than when the preview was made. Nothing has been saved — upload the file again to see the new comparison.' }
     }
-    const currentByKey = await loadCurrentRecords(admin, mp.matched.map((m) => m.employeeId), Object.values(typeIdByKey))
-    const previousImportDate = await loadPreviousImportDate(admin, input.importId)
+    const onFile = await readsOrNull(async () => ({
+      currentByKey: await loadCurrentRecords(admin, mp.matched.map((m) => m.employeeId), Object.values(typeIdByKey)),
+      previousImportDate: await loadPreviousImportDate(admin, input.importId),
+    }))
+    if (!onFile) return { error: IMPORT_READ_FAILED }
+    const { currentByKey, previousImportDate } = onFile
     const renewals = await loadRenewalMaps(admin)
     if (!renewals) return { error: RENEWAL_CHECK_FAILED }
     const { pendingByKey, approvedExpiryByKey } = renewals
@@ -1277,11 +1298,29 @@ async function notifyDroppedColumns(
 
 // ---- local helpers ----
 
+/** Runs reads the import cannot go on without; null when one failed. Only reads go in, so no control flow is caught. */
+async function readsOrNull<T>(reads: () => Promise<T>): Promise<T | null> {
+  try {
+    return await reads()
+  } catch (e) {
+    console.error('[doc201 import] read failed', e instanceof Error ? e : undefined)
+    return null
+  }
+}
+
+/** A failed read (an error, or an error-less status 0 reply) must never pass for "nothing on file". */
+function assertRead({ error, status }: { error: { message: string } | null; status?: number }): void {
+  if (error) throw new Error(error.message)
+  if (status === 0) throw new Error('Request never reached the server')
+}
+
 async function resolveTypes(admin: Admin): Promise<{
   typeIdByKey: Record<Doc201DocKey, string>
   reminderDaysByType: Record<Doc201DocKey, number[]>
 }> {
-  const { data } = await admin.from('document_types').select('id, key, reminder_days').in('key', DOC201_DOC_KEYS as unknown as string[])
+  const res = await admin.from('document_types').select('id, key, reminder_days').in('key', DOC201_DOC_KEYS as unknown as string[])
+  assertRead(res)
+  const { data } = res
   const typeIdByKey = {} as Record<Doc201DocKey, string>
   const reminderDaysByType = {} as Record<Doc201DocKey, number[]>
   for (const r of (data ?? []) as { id: string; key: Doc201DocKey; reminder_days: number[] | null }[]) {
@@ -1303,24 +1342,23 @@ async function loadEmployeesLite(admin: Admin): Promise<{
 }> {
   const employees: Doc201EmployeeLite[] = []
   const licenseByEmployee = new Map<string, string | null>()
-  const PAGE = 1000
-  for (let from = 0; ; from += PAGE) {
-    const { data } = await admin.from('employees').select('id, guard_code, full_name, status, license_expiry_date').order('id').range(from, from + PAGE - 1)
-    const rows = (data ?? []) as { id: string; guard_code: string | null; full_name: string | null; status: string | null; license_expiry_date: string | null }[]
-    for (const r of rows) {
-      employees.push({ id: r.id, guardCode: r.guard_code, fullName: r.full_name, status: r.status })
-      licenseByEmployee.set(r.id, r.license_expiry_date)
-    }
-    if (rows.length < PAGE) break
+  const rows = await fetchAllRows<{ id: string; guard_code: string | null; full_name: string | null; status: string | null; license_expiry_date: string | null }>(
+    () => admin.from('employees').select('id, guard_code, full_name, status, license_expiry_date'),
+  )
+  for (const r of rows) {
+    employees.push({ id: r.id, guardCode: r.guard_code, fullName: r.full_name, status: r.status })
+    licenseByEmployee.set(r.id, r.license_expiry_date)
   }
   return { employees, licenseByEmployee }
 }
 
-/** document_types.id for `security_license`. The row is seeded, but this
- *  degrades to null rather than throwing: a missing type must disable the LESC
- *  channel, never abort an otherwise-valid import. */
+/** document_types.id for `security_license`. The row is seeded, but a MISSING
+ *  row degrades to null rather than throwing: it must disable the LESC channel,
+ *  never abort an otherwise-valid import. A failed read throws. */
 async function resolveLescTypeId(admin: Admin): Promise<string | null> {
-  const { data } = await admin.from('document_types').select('id').eq('key', 'security_license').maybeSingle()
+  const res = await admin.from('document_types').select('id').eq('key', 'security_license').maybeSingle()
+  assertRead(res)
+  const { data } = res
   return (data as { id: string } | null)?.id ?? null
 }
 
@@ -1328,7 +1366,7 @@ async function resolveLescTypeId(admin: Admin): Promise<string | null> {
 // rows whose expiry_date is NULL). Presence in the map = the record exists —
 // which stops the diff from mis-classifying a null-expiry row as an insert.
 async function loadCurrentRecords(admin: Admin, employeeIds: string[], typeIds: string[]): Promise<Map<string, string | null>> {
-  const rows = await selectInChunks<{ employee_id: string; document_type_id: string; expiry_date: string | null }>(
+  const rows = await selectInChunksStrict<{ employee_id: string; document_type_id: string; expiry_date: string | null }>(
     employeeIds,
     (chunk) => admin.from('employee_document_records').select('employee_id, document_type_id, expiry_date').in('document_type_id', typeIds).in('employee_id', chunk),
   )
@@ -1343,7 +1381,9 @@ async function loadCurrentRecords(admin: Admin, employeeIds: string[], typeIds: 
 async function loadPreviousImportDate(admin: Admin, excludeId?: string): Promise<string | null> {
   let q = (admin as any).from('doc201_import_batches').select('file_date, imported_at').eq('status', 'committed').order('imported_at', { ascending: false }).limit(1)
   if (excludeId) q = q.neq('id', excludeId)
-  const { data } = await q.maybeSingle()
+  const res = await q.maybeSingle()
+  assertRead(res)
+  const { data } = res
   if (!data) return null
   const fd = data.file_date as string | null
   if (fd) return fd
@@ -1355,12 +1395,14 @@ async function loadPreviousImportDate(admin: Admin, excludeId?: string): Promise
 // row is not history. 100 is far above the real count (4 as of 2026-08-12, a
 // biweekly cadence) and bounds the read regardless.
 async function loadCommittedBatchSummaries(admin: Admin): Promise<CommittedBatchSummary[]> {
-  const { data } = await (admin as any)
+  const res = await (admin as any)
     .from('doc201_import_batches')
     .select('file_date, imported_at, source_filename')
     .eq('status', 'committed')
     .order('imported_at', { ascending: false })
     .limit(100)
+  assertRead(res)
+  const { data } = res
   return ((data ?? []) as any[]).map((b) => ({
     fileDate: b.file_date ?? null,
     importedAt: b.imported_at,

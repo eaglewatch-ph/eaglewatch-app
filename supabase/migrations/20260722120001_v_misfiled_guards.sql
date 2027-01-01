@@ -2,8 +2,8 @@
 -- OTHER than their home assignment (employees.detachment_id). They keep filing
 -- at the store they actually cover, so their duty is invisible to whoever
 -- monitors that store's home roster until an admin reassigns them. 109 guards
--- were in this state as of 2026-07 (reported via SG Caracas: 85 recent sound-offs
--- at McDo Retiro vs 6 at his home McDo Edsa Caloocan).
+-- were in this state as of 2026-07 (reported via one guard: 85 recent sound-offs
+-- at the store actually covered vs 6 at the home store).
 --
 -- Definition of "misfiled": over the trailing 45 days the guard's DOMINANT
 -- (most-frequent) sound-off detachment differs from their home assignment, with

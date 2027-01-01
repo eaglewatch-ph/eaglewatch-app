@@ -33,9 +33,9 @@ beforeEach(() => { h.buckets.mockReset(); h.chunked.mockReset(); vi.spyOn(consol
 describe('loadCompiledListTitle', () => {
   it('(a) chain stores of one SA group -> the Overview group label; SA keys are loaded for the chosen chain ids only', async () => {
     dets([{ id: 'a', name: 'A', client_id: MCD.id }, { id: 'b', name: 'B', client_id: MCD.id }])
-    buckets({ a: ['e1', 'Marlon, Leonor'], b: ['e1', 'Marlon, Leonor'] })
+    buckets({ a: ['e1', 'Ana, Ben'], b: ['e1', 'Ana, Ben'] })
     const sb = fakeSupabase([MCD])
-    expect(await loadCompiledListTitle(sb, ['a', 'b'])).toBe('McDonalds · Marlon, Leonor')
+    expect(await loadCompiledListTitle(sb, ['a', 'b'])).toBe('McDonalds · Ana, Ben')
     expect(sb.flagFilters).toEqual([['clients', 'gapless_store_groups', true]])
     expect(h.buckets.mock.calls[0][1]).toEqual(['a', 'b'])
   })

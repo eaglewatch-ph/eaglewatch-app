@@ -57,7 +57,7 @@ export function soundoffExportColumns(clientNameById: ReadonlyMap<string, string
     { header: 'Hours Rendered', accessor: (r) => r.hours_rendered ?? '' },
     { header: 'Latitude', accessor: (r) => r.latitude ?? '' },
     { header: 'Longitude', accessor: (r) => r.longitude ?? '' },
-    // A public link goes out as stored; the app's own link is made absolute, so it opens from the file.
+    // Every stored photo leaves as the absolute app link, so it opens from the file.
     { header: 'Photo URL', accessor: (r) => (r.photo_lost_at ? 'Photo no longer available' : exportMediaLink(r.photo_url, appOrigin) ?? '') },
     { header: 'Photo Source', accessor: (r) => r.photo_source ?? '' },
     { header: 'Edited', accessor: (r) => [r.edit_reason_code, r.edit_reason_detail].filter((x) => !!x).join(': ') },

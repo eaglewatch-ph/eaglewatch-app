@@ -4,10 +4,10 @@
 // (`employees.detachment_id`) for weeks at a time without the record being
 // updated — 109 active guards were in this state as of 2026-07. Defaulting the
 // picker to their stale home meant sound-offs silently landed at the wrong
-// store, invisible to whoever monitors where they actually work (reported: SG
-// Caracas — 85 recent sound-offs at McDo Retiro vs 6 at his home McDo Edsa
-// Caloocan; his day's start filed at the home default and never showed up in
-// Retiro's monitoring until it was deleted and re-filed).
+// store, invisible to whoever monitors where they actually work (reported
+// by a guard with 85 recent sound-offs at the store actually covered vs 6 at
+// the home store; that day's start filed at the home default and never showed
+// up in the other store's monitoring until it was deleted and re-filed).
 //
 // So prefer the guard's MOST-RECENTLY-USED active detachment (where they last
 // actually filed) and fall back to home only when there's no usable recent

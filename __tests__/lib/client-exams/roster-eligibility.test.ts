@@ -1,7 +1,6 @@
 // Who belongs on a client's exam roster for a quarter.
 //
-// Every case below is a real 2026-Q2 McDonald's row that the owner or an SA
-// reported, kept as a test because the two halves of the rule pull against each
+// Every case below is a shape the owner or an SA reported, kept as a test because the two halves of the rule pull against each
 // other: `employees.detachment_id` lags transfers in BOTH directions, so
 // neither the record nor duty history can decide alone.
 
@@ -36,31 +35,31 @@ describe('hasLeftClient', () => {
     expect(hasLeftClient(row({ assignedToClient: true, lastClientDay: null }))).toBe(false)
   })
 
-  it('Carvel: record says Abiva, but McDonald’s is still his latest duty → stays', () => {
+  it('record says another client, but McDonald’s is still the latest duty → stays', () => {
     expect(
       hasLeftClient(
         row({
           assignedToClient: false,
-          lastClientDay: '2026-08-25', // McDo Store 180
+          lastClientDay: '2026-08-25', // at the client
           lastAnyDay: '2026-08-25',
         }),
       ),
     ).toBe(false)
   })
 
-  it('Tavenk: worked McDo past the quarter, but has since moved to a Shell site → left', () => {
+  it('worked McDo past the quarter, but has since moved to another client → left', () => {
     expect(
       hasLeftClient(
         row({
           assignedToClient: false,
           lastClientDay: '2026-08-12', // last McDo day
-          lastAnyDay: '2026-08-25', // SLT1, Shell
+          lastAnyDay: '2026-08-25', // at another client
         }),
       ),
     ).toBe(true)
   })
 
-  it('Delos Santos: last McDo day is inside the quarter and he is at Accenture now → left', () => {
+  it('last McDo day is inside the quarter and now assigned to another client → left', () => {
     expect(
       hasLeftClient(
         row({
@@ -101,15 +100,15 @@ describe('isExamRosterEligible', () => {
   })
 
   // The rule below REPLACES an earlier one that kept an AWOL guard who had
-  // worked any part of the quarter. Bautista (18641) was the row that showed
-  // why that was wrong: six days of 2026-Q2, gone on 14 May, and a permanently
+  // worked any part of the quarter. One reported row showed why that was
+  // wrong: a few days of duty, then no contact, and a permanently
   // unfillable row for the rest of the encoding window. Owner ruled 2026-08-26
   // that an AWOL guard leaves the sheet regardless of quarter duty.
   it.each(EXAM_AWOL_STATUSES)('%s is dropped even having worked the quarter', (status) => {
     expect(isExamRosterEligible(row({ status, dutyDaysInQuarter: 7 }))).toBe(false)
   })
 
-  it('Bautista: AWOL notice sent, worked 6 days of the quarter → dropped', () => {
+  it('AWOL notice sent, worked 6 days of the quarter → dropped', () => {
     expect(
       isExamRosterEligible(row({ status: 'awol_notice_sent', dutyDaysInQuarter: 6 })),
     ).toBe(false)
@@ -121,7 +120,7 @@ describe('isExamRosterEligible', () => {
     expect(isExamRosterEligible(row({ status, dutyDaysInQuarter: 7 }))).toBe(true)
   })
 
-  it('Magno: AWOL unverified, no duty — but real scores are encoded → stays', () => {
+  it('AWOL unverified, no duty — but real scores are encoded → stays', () => {
     expect(
       isExamRosterEligible(
         row({ status: 'awol_unverified', dutyDaysInQuarter: 0, hasEncodedScore: true }),
@@ -129,7 +128,7 @@ describe('isExamRosterEligible', () => {
     ).toBe(true)
   })
 
-  it('Angeles: AWOL notice sent, no duty, only a text note ("resigned") → dropped', () => {
+  it('AWOL notice sent, no duty, only a text note ("resigned") → dropped', () => {
     // hasEncodedScore is false for a text-only cell — that is the whole point
     // of counting numeric scores rather than rows.
     expect(
@@ -161,7 +160,7 @@ describe('isExamRosterEligible', () => {
   })
 
   it('an on-duty guard covering one day elsewhere is NOT treated as departed', () => {
-    // Five guards ([name removed]) are all assigned to McDonald's
+    // Five guards were all assigned to McDonald's
     // and each had a more recent day at another site. An earlier cut of this
     // rule dropped all five.
     expect(

@@ -122,3 +122,21 @@ describe('assignmentProgress', () => {
     expect(assignmentProgress(assignment, posts, membership, subs).filed).toBe(0)
   })
 })
+
+// Failure caught: a filing whose photo was just uploaded (the value is the app link) is refused as "has not finished".
+describe('photo answers', () => {
+  it('accepts the app link and a public link, and refuses a local preview', () => {
+    const q = { type: 'photo', required: true } as Parameters<typeof validateAnswer>[0]
+    expect(validateAnswer(q, '/media/photos/post-inspections/u/a.jpg')).toBeNull()
+    expect(validateAnswer(q, 'https://x/p.jpg')).toBeNull()
+    expect(validateAnswer(q, 'blob:https://x/1')).toBe('Photo upload has not finished.')
+  })
+
+  // Failure caught: a video is saved as the answer to a required photo, and the reviewer's <img> shows nothing.
+  it('refuses a video link in both spellings', () => {
+    const q = { type: 'photo', required: true } as Parameters<typeof validateAnswer>[0]
+    const key = 'incidents/video/11111111-1111-4111-8111-111111111111/1.mp4'
+    expect(validateAnswer(q, `/media/videos/${key}`)).toBe('Photo upload has not finished.')
+    expect(validateAnswer(q, `https://demo.supabase.co/storage/v1/object/public/videos/${key}`)).toBe('Photo upload has not finished.')
+  })
+})

@@ -25,7 +25,7 @@ const sb = {
     }
     if (t === 'idof_entries') {
       const q: Record<string, unknown> = { then: (res: (v: unknown) => unknown) => res({ data: [{ id: 'e1', detachment: { name: 'Alpha' } }], error: null }) }
-      for (const m of ['select', 'is', 'gte', 'lte', 'order', 'limit']) q[m] = () => q
+      for (const m of ['select', 'is', 'gte', 'lte', 'order', 'range']) q[m] = () => q
       return q
     }
     const q = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: { value: '2026-07-06' } }), upsert }

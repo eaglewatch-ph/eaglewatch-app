@@ -29,8 +29,8 @@ export default function SoundoffScopeToggle({
   }
 
   const base = `inline-flex items-center px-3 py-1.5 text-sm font-medium rounded-lg border ${TAP_MD}`
-  const on = 'bg-white text-slate-900 border-white'
-  const off = 'bg-slate-700 text-slate-200 border-slate-600 hover:bg-slate-600'
+  const on = 'bg-foreground text-background border-foreground'
+  const off = 'bg-card text-foreground border-input hover:bg-muted'
 
   return (
     <nav aria-label="Stores shown" className="flex items-center gap-1.5">

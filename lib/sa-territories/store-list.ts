@@ -176,7 +176,7 @@ export const DEFAULT_LIST_FILTERS: TerritoryListFilters = {
 export interface ListFilterOptions {
   /** `regionOptions(joinStores(...), client.regionGroup)`: every listed store, the roll-up's own included. */
   regions: readonly FacetOption[]
-  /** `groupOptions(stores)`. */
+  /** `groupOptions(joinStores(...))`: the same stores. */
   groups: readonly FacetOption[]
   /** The brand list once the roll-up is there (`listBrands`); null = not known yet, so any brand is kept. */
   brands: readonly string[] | null

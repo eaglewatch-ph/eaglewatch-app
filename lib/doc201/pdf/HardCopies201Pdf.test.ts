@@ -149,7 +149,7 @@ describe('HardCopiesPack201Pdf (bulk)', () => {
 })
 
 describe('HardCopiesList201Pdf (compiled, ?layout=list)', () => {
-  const list = { ...pack, label: 'McDonalds · Marlon, Leonor' }
+  const list = { ...pack, label: 'McDonalds · Ana, Ben' }
   it('is ONE table on one page over every site: no cover, no page per site, "Guard Name - Detachment" names in site then guard order', async () => {
     const pages = await layoutPages(HardCopiesList201Pdf({ data: list }))
     expect(pages).toHaveLength(1)
@@ -171,7 +171,7 @@ describe('HardCopiesList201Pdf (compiled, ?layout=list)', () => {
     const [page] = await layoutPages(HardCopiesList201Pdf({ data: list }))
     const text = page.text.join(' | ')
     expect(text.toUpperCase()).toContain('201 HARD COPIES OUTSTANDING')
-    for (const t of ['McDonalds · Marlon, Leonor', 'Originals owed', 'Page 1 of 1', 'Other documents: TIN']) expect(text).toContain(t)
+    for (const t of ['McDonalds · Ana, Ben', 'Originals owed', 'Page 1 of 1', 'Other documents: TIN']) expect(text).toContain(t)
     const cruz = page.rows[1]
     expect(cruz.cellTexts[DOC201_GRID_KEYS.indexOf('nbi_clearance')]).toEqual(['bring orig.', 'due 20 Nov'])
     expect(cruz.cellTexts[DOC201_GRID_KEYS.indexOf('drug_test')]).toEqual(['bring orig.', 'past due'])
@@ -185,6 +185,6 @@ describe('HardCopiesList201Pdf (compiled, ?layout=list)', () => {
 
   it('has the generic title only when there is no label', async () => {
     const [page] = await layoutPages(HardCopiesList201Pdf({ data: { ...list, label: null } }))
-    expect(page.text.join(' ')).not.toContain('Aquino')
+    expect(page.text.join(' ').toUpperCase()).not.toContain('ANA, BEN')
   }, 30000)
 })

@@ -12,8 +12,8 @@ const EDSA = 'edsa-det'
 const TERMINATED = 'terminated-det'
 
 describe('pickSoundoffDefaultDetachment', () => {
-  it('prefers the most-recently-used active detachment over a stale home (Caracas case)', () => {
-    // Home says Edsa, but he actually files at Retiro.
+  it('prefers the most-recently-used active detachment over a stale home', () => {
+    // Home says one store, but the guard actually files at another.
     expect(
       pickSoundoffDefaultDetachment({
         recentDetachmentIds: [RETIRO, RETIRO, EDSA],

@@ -91,7 +91,7 @@ function restoreInto(form: HTMLFormElement, data: Record<string, unknown>, exclu
 export function useNativeDraft(
   formRef: React.RefObject<HTMLFormElement | null>,
   { storageKey, exclude, enabled = true, debounceMs = 500, ttlMs }: Options,
-): { restoredAt: number | null; discard: () => void; clear: () => void; flush: () => void } {
+): { restoredAt: number | null; discard: () => void; clear: () => void; flush: (atSubmit?: boolean) => void } {
   const [restoredAt, setRestoredAt] = useState<number | null>(null)
   const restoredOnce = useRef(false)
   // Paused (see DraftPauseContext): no write, no remove. Part of the save effect's deps, so its cleanup cancels a queued timer.
@@ -99,7 +99,7 @@ export function useNativeDraft(
   const pausedRef = useRef(paused)
   useEffect(() => { pausedRef.current = paused })
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const persistRef = useRef<(() => void) | null>(null)
+  const persistRef = useRef<((atSubmit?: boolean) => void) | null>(null)
   // Freeze the exclude set on first use — excludes are static per form.
   const excludedRef = useRef<Set<string> | null>(null)
   if (excludedRef.current === null) {
@@ -124,10 +124,10 @@ export function useNativeDraft(
     if (!enabled || paused) return
     const form = formRef.current
     if (!form) return
-    const persist = () => {
+    const persist = (atSubmit?: boolean) => {
       const data = serializeForm(form, excludedRef.current!)
       if (isPristine(data)) return
-      writeDraft(storageKey, data, Date.now())
+      writeDraft(storageKey, data, Date.now(), atSubmit)
     }
     persistRef.current = persist
     const onEdit = () => {
@@ -150,12 +150,13 @@ export function useNativeDraft(
   // Write a pending debounced edit NOW. A submit that locks the form (a
   // disabled fieldset) must call this first: FormData omits disabled controls,
   // so a timer that fires after the lock would see a pristine snapshot and
-  // skip the write, losing an edit made within the debounce window.
-  const flush = useCallback(() => {
+  // skip the write, losing an edit made within the debounce window. `atSubmit`: see writeDraft; the timer is dropped even
+  // when the slot is left to another tab.
+  const flush = useCallback((atSubmit?: boolean) => {
     if (!timer.current) return
     clearTimeout(timer.current)
     timer.current = null
-    persistRef.current?.()
+    persistRef.current?.(atSubmit)
   }, [])
 
   // clear()/discard() are called by consumers AFTER an awaited action, from the callback they captured at submit time, so

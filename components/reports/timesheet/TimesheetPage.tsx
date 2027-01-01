@@ -17,6 +17,8 @@ import {
 } from '@/lib/timesheet/filters'
 import { halfDates, halfLabel, nextHalf, prevHalf } from '@/lib/timesheet/half-month'
 import { TAP_ICON_MD, TAP_MD } from '@/lib/ui/tap-target'
+import CheckReadyStores from './CheckReadyStores'
+import ExportPrint from './ExportPrint'
 import MarksLegend from './MarksLegend'
 import OneDayView from './OneDayView'
 import SaGroup from './SaGroup'
@@ -38,7 +40,7 @@ export type TimesheetPageProps = {
   waiting: WaitingItem[]
 }
 
-function WaitingList({ items }: { items: WaitingItem[] }) {
+function WaitingList({ items, onOpen }: { items: WaitingItem[]; onOpen: (storeId: string) => void }) {
   return (
     <Panel title={`Waiting for an answer (${items.length})`}>
       <ul className="divide-y">
@@ -54,6 +56,9 @@ function WaitingList({ items }: { items: WaitingItem[] }) {
             <p className="text-muted-foreground">
               {!item.what ? 'Waiting for an answer' : item.what === 'own_line' ? "An SA's own hours" : WAITING_WHAT[item.what]}. {WAITING_WHO[item.by]}
             </p>
+            <Button type="button" variant="outline" className={TAP_MD} onClick={() => onOpen(item.storeId)}>
+              {item.what === 'own_line' ? 'Review this line' : 'Open the store'}
+            </Button>
           </li>
         ))}
       </ul>
@@ -69,6 +74,7 @@ export default function TimesheetPage({
   const searchParams = useSearchParams()
   const [pending, startTransition] = useTransition()
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({})
+  const [stale, setStale] = useState<Record<string, number>>({})
   const filters: Filters = { ...parseFilters(searchParams, { seesAll }), half }
 
   // Read from the address bar, not from the render: a debounced search can write after another change.
@@ -82,7 +88,12 @@ export default function TimesheetPage({
 
   const stores = groups.flatMap((g) => g.stores)
   const matching = stores.filter((s) => matchesAll(s, filters))
-  const list = { half, openId: filters.store, onOpen: (store: string | null) => show({ store }) }
+  const ownLines: Record<string, string[]> = {}
+  for (const item of waiting) {
+    // An own line's key is `own|store|guard` (lib/timesheet/list.ts).
+    if (item.what === 'own_line') (ownLines[item.storeId] ??= []).push(item.key.split('|')[2])
+  }
+  const list = { half, openId: filters.store, onOpen: (store: string | null) => show({ store }), ownLines, stale }
   const day = filters.day && halfDates(half).includes(filters.day) ? filters.day : defaultDay
   const year = half.slice(0, 4) === currentHalf.slice(0, 4) ? '' : `, ${half.slice(0, 4)}`
 
@@ -140,7 +151,17 @@ export default function TimesheetPage({
             onShow={show}
             onGo={go}
           />
-          {waiting.length > 0 && <WaitingList items={waiting} />}
+          <ExportPrint query={filtersToParams(filters).toString()} />
+          {/* The head SA and head office check one SA at a time. All of that SA's stores: no search or chip narrows them. */}
+          {filters.view !== 'day' && (!seesAll || filters.sa) && (
+            <CheckReadyStores
+              key={`${half}|${filters.sa}`}
+              half={half}
+              list={stores}
+              onChecked={(ids) => setStale((was) => ({ ...was, ...Object.fromEntries(ids.map((id) => [id, (was[id] ?? 0) + 1])) }))}
+            />
+          )}
+          {waiting.length > 0 && <WaitingList items={waiting} onOpen={(store) => show({ store, view: 'store' })} />}
           {!matching.length ? (
             stores.length ? (
               <EmptyState

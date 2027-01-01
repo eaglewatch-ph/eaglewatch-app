@@ -19,6 +19,7 @@ import { MISSING_USER_ID_MESSAGE, isBlankUserId, noteMissingUserId } from '@/lib
 import { addBreadcrumbLazy } from '@/lib/monitoring/sentry-lazy'
 import { reportUploadRecovery } from '@/lib/monitoring/report-upload-recovery'
 import { actionFailureText, failedText } from '@/lib/ui/failure-text'
+import { mediaPath } from '@/lib/storage/media-ref'
 
 // `accountMismatch` / `sessionTimeout` are only ever set when the caller passed `expectedUserId` (see below).
 // `missingUserId`: a blank `userId` / `expectedUserId` was passed, so nothing was requested (retryable once signed in).
@@ -32,7 +33,7 @@ export type MultiUploadResult =
   | { ok: false; error: string }
 
 /**
- * Upload a single photo. Returns the public URL on success.
+ * Upload a single photo. Returns the app's photo link on success.
  *
  * @param file   The compressed file (run through compressImage first).
  * @param userId Authenticated user's id — included in the storage path so the
@@ -45,7 +46,7 @@ export type MultiUploadResult =
  *               authenticated user); it's purely for organization + later
  *               cleanup.
  * @param bucket `photos` (default; the other ~30 callers) or `videos` (useEagerUploads' NO_SESSION fallback for
- *               a `bucket: 'videos'` uploader). Routes the upload AND the public URL.
+ *               a `bucket: 'videos'` uploader). Routes the upload AND the returned link.
  * @param expectedUserId When set (useEagerUploads' NO_SESSION fallback), the browser session is re-checked first and the
  *               upload happens ONLY for a session of exactly this user, and WITH that session's own access token (a plain
  *               fetch, like upload-photo-xhr.ts): supabase-js storage would read the session again, un-time-boxed, so a
@@ -115,7 +116,7 @@ export async function uploadPhotoDirect(
   } catch (e) {
     return { ok: false, error: actionFailureText(e, failedText(`Uploading the ${bucket === 'videos' ? 'video' : 'photo'}`)) }
   }
-  const url = supabase.storage.from(bucket).getPublicUrl(path).data.publicUrl
+  const url = mediaPath({ bucket, key: path })
   // Photo thumbnail (part B), best effort and off the result path; also the NO_SESSION fallback of the eager uploader. Photos only.
   // With the NO_SESSION fallback's verified token the thumbnail is sent with that same token (never a second, un-time-boxed session read).
   if (bucket === 'photos') void uploadThumbBestEffort(file, 'photos', path, verifiedToken ? { token: verifiedToken } : {})

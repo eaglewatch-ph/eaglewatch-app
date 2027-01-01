@@ -26,7 +26,7 @@ vi.mock('@/lib/monitoring/use-submit-telemetry', () => ({
   useSubmitTelemetry: () => () => ({ set: vi.fn(), flush: vi.fn() }),
 }))
 vi.mock('@/lib/forms/use-native-draft', () => ({
-  useNativeDraft: () => ({ restoredAt: null, discard: vi.fn() }),
+  useNativeDraft: () => ({ restoredAt: null, discard: vi.fn(), flush: vi.fn() }),
 }))
 vi.mock('@/components/reports/LocationCapture', () => ({ default: () => null }))
 vi.mock('@/components/reports/DetachmentPicker', () => ({ default: () => null }))

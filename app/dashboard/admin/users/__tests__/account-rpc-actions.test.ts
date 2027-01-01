@@ -685,7 +685,8 @@ describe('linking and turning the old login off', () => {
   // Failure caught: a login turned off although this click linked nothing.
   it('is not called after already_linked or a refused link', async () => {
     const expected = await confirmation()
-    const untouched = { ok: true, data: { outcome: 'already_linked', roles: ['guard'], oldLogin: { state: 'not_off', reason: 'this account was already linked, so nothing was changed' } } }
+    // 'unknown', not 'not_off': a retry after a lost answer may find the old login already off, and nothing here reads it.
+    const untouched = { ok: true, data: { outcome: 'already_linked', roles: ['guard'], oldLogin: { state: 'unknown' } } }
     replies.link = { data: { status: 'already_linked' }, error: null }
     expect(await link(expected)).toEqual(untouched)
     replies.link = { data: { status: 'changed', detail: 'holders' }, error: null }

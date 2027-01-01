@@ -392,11 +392,10 @@ async function readReplaceOffer(decision: LinkDecision, userId: string, queueMod
   }
 }
 
-/** What became of the old login a link was asked to turn off. 'unknown' = the answer was lost: the employee profile is the truth. */
+/** What became of the old login a link was asked to turn off. 'unknown' = the answer was lost, or this click linked nothing and did not look: the employee profile is the truth. */
 export type OldLoginResult = { state: 'off' } | { state: 'not_off'; reason: string } | { state: 'unknown' }
 
 const OLD_LOGIN_FAILED_REASON = 'something went wrong while turning it off'
-const OLD_LOGIN_LINKED_BEFORE: OldLoginResult = { state: 'not_off', reason: 'this account was already linked, so nothing was changed' }
 
 // Why replace_employee_login answered something other than ok (it wrote nothing): fixed words for the toast, never a database message.
 const OLD_LOGIN_REFUSED_REASONS: Record<string, string> = {
@@ -517,9 +516,10 @@ export async function linkEmployeeByGuardCode(
   const decision = await readLinkDecision(userId, code, expectedEmployeeId, matchedByName, queueMode)
   if ('error' in decision) return decision
   const { auth, targetRoles, targetStatus, emp, prof, holderIds, outcome, canEditHr } = decision
+  // Nothing is written or read here, so it proves nothing about the old login: an earlier click whose answer was lost may have turned it off.
   const alreadyLinked = (): LinkEmployeeResult => ({
     ok: true,
-    data: { outcome: 'already_linked', roles: targetRoles, ...(expected?.replaceLogin ? { oldLogin: OLD_LOGIN_LINKED_BEFORE } : {}) },
+    data: { outcome: 'already_linked', roles: targetRoles, ...(expected?.replaceLogin ? { oldLogin: { state: 'unknown' } } : {}) },
   })
 
   // Already linked is an idempotent no-op, intentionally BEFORE the offboard

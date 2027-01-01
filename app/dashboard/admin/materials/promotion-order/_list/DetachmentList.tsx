@@ -50,7 +50,7 @@ export default function DetachmentList({ list, canEdit, showSignatories, canFill
   const { writeParams } = useUrlParams()
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set())
   const [tickHint, setTickHint] = useState(false)
-  const [waiving, setWaiving] = useState<PromotionListSite | null>(null)
+  const [opened, setWaiving] = useState<PromotionListSite | null>(null)
   const [reason, setReason] = useState('')
   const { write, pending, error, setError } = useRecordWrite()
 
@@ -88,12 +88,15 @@ export default function DetachmentList({ list, canEdit, showSignatories, canFill
   const unique = (values: (string | null)[]) => [...new Set(values.filter((v): v is string => !!v))].sort((a, b) => a.localeCompare(b))
   const commanders = groupByCommander(list.sites)
 
+  // The row as it is now: after a refusal the page is read again, and the dialog shows and sends what that read found.
+  const waiving = opened && (list.sites.find((s) => s.id === opened.id) ?? opened)
   const openWaive = (site: PromotionListSite) => { setReason(''); setError(null); setWaiving(site) }
   const saveWaive = () => {
     const newest = waiving?.status.newest
-    if (!waiving || !newest) return
+    const fingerprint = waiving?.status.fingerprint
+    if (!waiving || !newest || !fingerprint) return
     write(
-      () => waivePromotionChange({ detachmentId: waiving.id, orderId: newest.id, reason: reason.trim() }),
+      () => waivePromotionChange({ detachmentId: waiving.id, orderId: newest.id, fingerprint, reason: reason.trim() }),
       () => setWaiving(null),
     )
   }
@@ -261,9 +264,12 @@ export default function DetachmentList({ list, canEdit, showSignatories, canFill
         confirmLabel="Save"
         pendingLabel="Saving…"
         pending={pending}
-        confirmDisabled={!reason.trim()}
+        confirmDisabled={!reason.trim() || !waiving?.status.fingerprint}
         onConfirm={saveWaive}
       >
+        <ul className="max-h-40 overflow-y-auto break-words text-sm">
+          {waiving?.status.changes.map((c, i) => <li key={i}>{changeText(c)}</li>)}
+        </ul>
         <label className="block space-y-1 text-sm font-medium">
           Reason
           <Textarea value={reason} onChange={(e) => setReason(e.target.value)} className="text-base md:text-sm" />

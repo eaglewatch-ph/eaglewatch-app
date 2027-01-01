@@ -10,13 +10,13 @@ import {
 
 const m = vi.hoisted(() => ({
   access: vi.fn(), rpc: vi.fn(), download: vi.fn(), remove: vi.fn(), signedUrl: vi.fn(), named: vi.fn(),
-  buildDrafts: vi.fn(), loadSiteStatus: vi.fn(), audit: vi.fn(), session: vi.fn(),
+  buildDrafts: vi.fn(), loadSiteStatus: vi.fn(), audit: vi.fn(), session: vi.fn(), revalidate: vi.fn(),
 }))
 
 vi.mock('@/lib/admin-rbac/access', async (original) => ({ ...(await original<object>()), getAdminAccess: m.access }))
 vi.mock('@/lib/auth', () => ({ requireAdmin: vi.fn() }))
 vi.mock('@/lib/rate-limit/wrap', () => ({ gate: vi.fn(async () => ({ allowed: true })), rateLimitError: vi.fn() }))
-vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
+vi.mock('next/cache', () => ({ revalidatePath: m.revalidate }))
 vi.mock('@/lib/audit-log', async (original) => ({ ...(await original<object>()), logAuditEvent: m.audit }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: m.session }))
 vi.mock('@/lib/supabase/admin', () => ({
@@ -70,7 +70,7 @@ describe('who may call', () => {
     savePromotionOrders: save,
     cancelPromotionOrder: () => cancelPromotionOrder({ orderId: ID, reason: 'wrong date', version: 1 }),
     savePromotionSignatures: () => savePromotionSignatures({ orderId: ID, slots: [{ slotNo: 1, signedOn: '2027-01-02' }], version: 1 }),
-    waivePromotionChange: () => waivePromotionChange({ detachmentId: SITE, orderId: ID, reason: 'same people' }),
+    waivePromotionChange: () => waivePromotionChange({ detachmentId: SITE, orderId: ID, reason: 'same people', fingerprint: 'seen' }),
     startScanUpload: () => startScanUpload({ submissionId: KEY, orderId: ID, mime: 'application/pdf', bytes: 10 }),
     finishScanUpload: finish,
     attachScanToOrders: () => attachScanToOrders({ fileId: KEY, orderIds: [ID] }),
@@ -137,6 +137,23 @@ describe('savePromotionOrders', () => {
     answers({ find_promotion_orders: [{ result: 'none' }, found] })
     m.buildDrafts.mockResolvedValue(drafts('now'))
     expect(await save()).toEqual(answered)
+  })
+})
+
+describe('waivePromotionChange', () => {
+  const waive = () => waivePromotionChange({ detachmentId: SITE, orderId: ID, reason: 'same people', fingerprint: 'seen' })
+  const today = (fingerprint: string, waived = false) => m.loadSiteStatus.mockResolvedValue({ newest: { id: ID }, fingerprint, waived })
+
+  // A change made after the page was read would be waved off unseen; one already waved off would stay on the list as it was.
+  it('waves off only the difference the page showed, and renders again when that is already recorded', async () => {
+    answers({ waive_promotion_change: [{ result: 'saved' }] })
+    today('now')
+    expect(await waive()).toEqual({ error: expect.any(String), reread: true })
+    expect(m.rpc).not.toHaveBeenCalled()
+
+    today('seen', true)
+    expect(await waive()).toEqual({ ok: true, data: { repeat: true } })
+    expect(m.revalidate).toHaveBeenCalled()
   })
 })
 

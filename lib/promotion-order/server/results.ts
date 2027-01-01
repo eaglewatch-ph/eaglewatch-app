@@ -72,7 +72,7 @@ const TEXTS: { [F in PromotionFunction]: Record<PromotionRefusalWords[F], string
     busy: 'Not cancelled. Someone else is saving. Try again in a moment.',
   },
   waive_promotion_change: {
-    changed: 'Not saved. There is a newer order for this detachment. Reload the page and check it.',
+    changed: 'Not saved. This detachment changed since you looked. Check what changed and try again.',
     reason_needed: 'Not saved. Give a reason.',
     busy: BUSY,
   },

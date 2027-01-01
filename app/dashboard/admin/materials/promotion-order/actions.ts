@@ -117,12 +117,16 @@ export async function waivePromotionChange(input: {
   detachmentId: string
   /** The newest order as the page showed it. */
   orderId: string
+  /** Of the difference the page showed. */
+  fingerprint: string
   reason: string
 }): Promise<ActionResult<{ repeat: boolean }>> {
   const who = await gateEdit()
   if ('error' in who) return who
-  const { detachmentId, orderId, reason } = input
-  if (!isUuid(detachmentId) || !isUuid(orderId) || typeof reason !== 'string') return { error: BAD_REQUEST_TEXT }
+  const { detachmentId, orderId, fingerprint, reason } = input
+  if (!isUuid(detachmentId) || !isUuid(orderId) || typeof fingerprint !== 'string' || !fingerprint || typeof reason !== 'string') {
+    return { error: BAD_REQUEST_TEXT }
+  }
   if (!reason.trim()) return promotionFailure('waive_promotion_change', 'reason_needed')
   let status: Awaited<ReturnType<typeof loadSiteStatus>>
   try {
@@ -133,8 +137,14 @@ export async function waivePromotionChange(input: {
     return { error: PROMOTION_RETRY_TEXT }
   }
   if (status.newest?.id !== orderId) return promotionFailure('waive_promotion_change', 'changed')
-  if (status.waived) return { ok: true, data: { repeat: true } }
   if (!status.fingerprint) return { error: NOTHING_TO_WAIVE_TEXT, reread: true }
+  // Only what was on screen is waved off.
+  if (status.fingerprint !== fingerprint) return promotionFailure('waive_promotion_change', 'changed')
+  if (status.waived) {
+    // Someone else recorded it: the list this page shows is behind.
+    revalidatePromotionOrders()
+    return { ok: true, data: { repeat: true } }
+  }
   const res = await callPromotionFunction('waive_promotion_change',
     { p_actor: who.actorId, p_detachment: detachmentId, p_order: orderId, p_fingerprint: status.fingerprint, p_reason: reason },
     { id: orderId, detachmentId })

@@ -239,7 +239,7 @@ export const NAV_SECTIONS: NavSection[] = [
           { id: 'allowance-review', label: 'Allowance Review', href: '/dashboard/admin/human-resources/supervisors?view=allowance', paletteOnly: true },
           // AWOL 90-Day List lives under /experience but has its own row in the Discipline group (owner 2026-11-11), so it must not light this one too.
           { label: 'Experience', href: '/dashboard/admin/human-resources/experience', gated: true, excludePrefixes: ['/dashboard/admin/human-resources/experience/awol-90d'] },
-          { label: 'WIFI QR', href: '/dashboard/admin/human-resources/wifi-qr', icon: 'wifi', gated: true, palette: { keywords: ['wi-fi'] } },
+          { label: 'Wi-Fi QR code', href: '/dashboard/admin/human-resources/wifi-qr', icon: 'wifi', gated: true, palette: { keywords: ['wi-fi'] } },
           // Admins who also see Deployment use the Old Scans tab of 201 Files Audit instead: the sidebar row is for HR-only viewers (Cmd-K keeps this one entry, whose page redirects the others to the tab).
           { label: 'Old Scans', href: '/dashboard/admin/human-resources/scan-retention', gated: true, hiddenWhenViewable: '/dashboard/admin/deployment/expiring-files', palette: { label: 'Old Scans', keywords: ['201 scans', 'retention', 'old files', 'old scans'] } },
         ],

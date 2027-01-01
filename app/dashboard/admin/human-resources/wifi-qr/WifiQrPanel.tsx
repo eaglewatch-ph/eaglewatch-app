@@ -7,32 +7,40 @@
 import { useRef, useState } from 'react'
 import { useResetTimer } from '@/lib/hooks/use-reset-timer'
 import Image from 'next/image'
-import { Printer, Download, Copy, Check, Wifi } from 'lucide-react'
-import { cn } from '@/lib/utils'
+import { Printer, Download, Copy, Check } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { TAP_MD } from '@/lib/ui/tap-target'
 import { printPoster } from './print-poster'
 
 function CopyButton({ value, what }: { value: string; what: string }) {
-  const [copied, setCopied] = useState(false)
+  const [state, setState] = useState<'idle' | 'copied' | 'refused'>('idle')
   const flashTimer = useResetTimer()
   return (
-    <button
-      type="button"
-      title={`Copy ${what}`}
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(value)
-          setCopied(true)
-          flashTimer.after(() => setCopied(false), 1500)
-        } catch {
-          /* clipboard unavailable (http / permissions) — button is a convenience only */
-        }
-      }}
-      className={cn(TAP_MD, 'no-print inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-50')}
-    >
-      {copied ? <Check className="h-3.5 w-3.5 text-green-600" /> : <Copy className="h-3.5 w-3.5" />}
-      {copied ? 'Copied' : 'Copy'}
-    </button>
+    <div className="no-print flex max-w-[12rem] flex-col items-end gap-1">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className={TAP_MD}
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(value)
+            setState('copied')
+            flashTimer.after(() => setState('idle'), 1500)
+          } catch {
+            // No clipboard (http, or permission refused): say so, or the last thing copied gets pasted instead.
+            setState('refused')
+          }
+        }}
+      >
+        {state === 'copied' ? <Check className="text-success-fg" aria-hidden="true" /> : <Copy aria-hidden="true" />}
+        {state === 'copied' ? 'Copied' : 'Copy'}{' '}
+        <span className="sr-only">{what}</span>
+      </Button>
+      {state === 'refused' && (
+        <p role="alert" className="text-right text-xs text-danger-fg">Couldn&apos;t copy the {what}. Select it and copy it by hand.</p>
+      )}
+    </div>
   )
 }
 
@@ -52,62 +60,55 @@ export default function WifiQrPanel({
     <div className="mx-auto max-w-3xl p-6">
       <div className="no-print mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="flex items-center gap-2 text-2xl font-bold text-gray-900">
-            <Wifi className="h-6 w-6 text-purple-600" /> WIFI QR
-          </h1>
-          <p className="mt-1 text-sm text-gray-500">
-            Office guest Wi-Fi for guards and visitors — print the poster or let them scan it from your screen.
-          </p>
+          <h2 className="text-xl font-semibold text-foreground">Office guest Wi-Fi</h2>
+          <p className="mt-1 text-sm text-muted-foreground">Print the poster, or let guards and visitors scan it from your screen.</p>
         </div>
-        <div className="flex items-center gap-2">
-          <a
-            href={pngDataUrl}
-            download={`${ssid}-wifi-qr.png`}
-            className={cn(TAP_MD, 'inline-flex items-center gap-1.5 rounded-md border px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50')}
-          >
-            <Download className="h-4 w-4" /> Download PNG
-          </a>
-          <button
-            type="button"
-            onClick={() => printPoster(cardRef.current)}
-            className={cn(TAP_MD, 'inline-flex items-center gap-1.5 rounded-md bg-purple-600 px-3 py-2 text-sm font-medium text-white hover:bg-purple-700')}
-          >
-            <Printer className="h-4 w-4" /> Print poster
-          </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button asChild variant="outline" className={TAP_MD}>
+            {/* tap-ok: Button asChild — Radix Slot merges the parent's inline-flex + TAP_MD onto this link */}
+            <a href={pngDataUrl} download={`${ssid}-wifi-qr.png`}>
+              <Download aria-hidden="true" /> Download PNG
+            </a>
+          </Button>
+          <Button type="button" onClick={() => printPoster(cardRef.current)} className={TAP_MD}>
+            <Printer aria-hidden="true" /> Print poster
+          </Button>
         </div>
       </div>
 
-      <div ref={cardRef} data-poster="wifi" className="print-root mx-auto max-w-lg rounded-2xl border-2 border-gray-900 bg-white p-8 text-center shadow-sm">
+      <div ref={cardRef} data-poster="wifi" className="print-root mx-auto max-w-lg rounded-2xl border-2 border-foreground bg-card p-8 text-center shadow-sm">
         <Image src="/logo.png" alt="Eagle Watch" width={72} height={72} className="mx-auto object-contain" />
-        <h2 className="mt-3 text-2xl font-extrabold tracking-tight text-gray-900">EWI Office Wi-Fi</h2>
-        <p className="mt-1 text-sm font-medium text-gray-600">Free Wi-Fi for guards &amp; visitors</p>
+        <h3 className="mt-3 text-2xl font-extrabold tracking-tight text-foreground">EWI Office Wi-Fi</h3>
+        <p className="mt-1 text-sm font-medium text-muted-foreground">Free Wi-Fi for guards &amp; visitors</p>
 
         <div
+          role="img"
+          aria-label="QR code to join the guest Wi-Fi"
           className="mx-auto mt-6 w-64 max-w-full [&_svg]:h-auto [&_svg]:w-full"
           dangerouslySetInnerHTML={{ __html: svg }}
         />
-        <p className="mt-4 text-base font-semibold text-gray-800">
+        <p className="mt-4 text-base font-semibold text-foreground">
           Scan with your phone camera to connect
         </p>
 
-        <div className="mx-auto mt-6 max-w-xs space-y-2 rounded-lg bg-gray-50 p-4 text-left text-sm print:bg-white">
+        <div className="mx-auto mt-6 max-w-xs space-y-2 rounded-lg bg-muted p-4 text-left text-sm print:bg-card">
           <div className="flex items-center justify-between gap-2">
-            <div>
-              <div className="text-xs uppercase tracking-wide text-gray-500">Network</div>
-              <div className="font-mono font-semibold text-gray-900">{ssid}</div>
+            <div className="min-w-0">
+              <div className="text-xs text-muted-foreground">Network</div>
+              <div className="break-all font-mono font-semibold text-foreground">{ssid}</div>
             </div>
             <CopyButton value={ssid} what="network name" />
           </div>
           <div className="flex items-center justify-between gap-2">
-            <div>
-              <div className="text-xs uppercase tracking-wide text-gray-500">Password</div>
-              <div className="font-mono font-semibold text-gray-900">{password}</div>
+            <div className="min-w-0">
+              <div className="text-xs text-muted-foreground">Password</div>
+              <div className="break-all font-mono font-semibold text-foreground">{password}</div>
             </div>
             <CopyButton value={password} what="password" />
           </div>
         </div>
 
-        <p className="mt-5 text-xs text-gray-400">Eagle Watch Integrated Security Agency, Inc.</p>
+        <p className="mt-5 text-xs text-muted-foreground">Eagle Watch Integrated Security Agency, Inc.</p>
       </div>
     </div>
   )

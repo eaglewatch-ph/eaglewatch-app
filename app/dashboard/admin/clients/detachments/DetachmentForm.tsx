@@ -308,7 +308,7 @@ export default function DetachmentForm({
   const isEditing = !!dv.id
   // What the controls mounted with. An edit form keeps showing it when the page re-renders with a newer row, so an untouched
   // field posts what it opened with and stays unwritten. Company, Area and "Part of" do follow the row, and what they are
-  // compared with follows them (below); a Company or Area chosen here and not yet saved stays, with what it is compared with.
+  // compared with always follows them (below); a Company or Area chosen here and not yet saved stays on screen.
   const [mounted] = useState(() => ({ row: dv, screening: detachmentScreening ?? null }))
   const shown = isEditing ? mounted.row : dv
   // A store created without a batch (the IDOF import stub) may stay batchless on edit; the server grandfathers it. Judged on
@@ -366,8 +366,8 @@ export default function DetachmentForm({
     if (clientId === openedValues.client_id || clientId === rowClient) {
       if (rowClient !== clientId) setPickerMounts((n) => n + 1)
       setClientId(rowClient)
-      setOpenedValues((o) => ({ ...o, client_id: rowClient }))
     }
+    setOpenedValues((o) => ({ ...o, client_id: rowClient }))
   }
   // Re-sync when the prefilled client changes via a soft (RSC) navigation —
   // e.g. the inquiry-conversion "Create client" redirect adds ?client_id=….
@@ -405,10 +405,8 @@ export default function DetachmentForm({
   useEffect(() => { setRowArea(dv.area ?? 'NCR') }, [dv.area])
   if (rowArea !== null) {
     setRowArea(null)
-    if (area === openedValues.area || area === rowArea) {
-      setArea(rowArea)
-      setOpenedValues((o) => ({ ...o, area: rowArea }))
-    }
+    if (area === openedValues.area || area === rowArea) setArea(rowArea)
+    setOpenedValues((o) => ({ ...o, area: rowArea }))
   }
   // Must be a STABLE reference: DetachmentPicker re-runs its search effect whenever searchOpts changes identity.
   // Same company as this detachment (live as the Company picker changes); never itself, never another sub,

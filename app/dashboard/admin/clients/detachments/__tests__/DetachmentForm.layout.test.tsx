@@ -356,13 +356,31 @@ describe('DetachmentForm — what the form opened with (#675)', () => {
     await act(async () => { fireEvent.submit(form) })
     expect(shown()).toEqual(['Luzon', 'acme'])
     expect([posted[0].get('area'), posted[0].get('client_id')]).toEqual(['Luzon', 'acme'])
-    expect([opened(posted[0]).area, opened(posted[0]).client_id]).toEqual(['NCR', 'globe'])
+    expect([opened(posted[0]).area, opened(posted[0]).client_id]).toEqual(['Visayas', 'zed'])
     row({ area: 'Luzon', client_id: 'acme' })
     expect(input(container, 'parent_detachment_id').dataset.disabled).toBe('false')
     row({ area: 'Mindanao', client_id: 'globe' })
     expect(shown()).toEqual(['Mindanao', 'globe'])
     await act(async () => { fireEvent.submit(form) })
     expect([opened(posted[1]).area, opened(posted[1]).client_id]).toEqual(['Mindanao', 'globe'])
+  })
+
+  // Failure caught: choosing the first value again after a newer row read as untouched, so the row's value stayed stored
+  // while the form reported success.
+  it('after a newer row, choosing the opened Area and Company again is still sent as a change', () => {
+    const props = { action: vi.fn(async () => ({})), clients: [...clients, { id: 'zed', name: 'Zed Test Co' }], batches: [], cityOptions: [],
+      cityPerms: NO_PERMS, cityDegraded: false, uniformTypeOptions: [], uniformTypePerms: NO_PERMS, uniformTypeDegraded: false, userId: 'user-1' }
+    const { container, rerender } = render(<DetachmentForm {...props} defaultValues={stored as never} />)
+    const choose = (area: string, company: string) => {
+      fireEvent.change(input(container, 'area'), { target: { value: area } })
+      fireEvent.change(screen.getByLabelText('Company'), { target: { value: company } })
+    }
+    choose('Luzon', 'acme')
+    rerender(<DetachmentForm {...props} defaultValues={{ ...stored, area: 'Visayas', client_id: 'zed' } as never} />)
+    choose('NCR', 'globe')
+    const fd = new FormData(container.querySelector(`form#${FORM_ID}`) as HTMLFormElement)
+    expect([fd.get('area'), fd.get('client_id')]).toEqual(['NCR', 'globe'])
+    expect([opened(fd).area, opened(fd).client_id]).toEqual(['Visayas', 'zed'])
   })
 
   // Failure caught: someone else assigning a batch under the open form, whose blank selector then turns required and

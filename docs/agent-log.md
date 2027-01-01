@@ -456,3 +456,4 @@ full record.
 - 2027-01-01 · #815 · Territories page: SA list beside a taller map, stores and details under each SA · risk high · rounds 5 · arbiter 5 (fix-verify 2, opus 4) · substitute 1 · merged · Codex 7d: 900 runs (361 high)
 - 2027-01-01 · #841 · Guard Guide: the back-to-duty sample shows the proof that is really needed · risk low · rounds 1 · arbiter 0 · merged — prod smoke pending · Codex 7d: 907 runs (361 high)
 - 2027-01-01 · #820 · McDonald's DTR page: settle the days, check a store, copy its hours (#699) · risk high · rounds 3 · arbiter 3 · awaiting-owner-merge · Codex 7d: 910 runs (362 high)
+- 2027-01-01 · #817 · Undone receipts stay undone after a new tracker date; lighter To check count; import preview reads approvals consistently (#749, #667, #792) · risk high · rounds 2 · arbiter 1 · merged · Codex 7d: 910 runs (362 high)

@@ -478,3 +478,4 @@ full record.
 - 2027-01-01 · #858 · Review checklist: what past reviews kept finding · risk high · rounds 2 · arbiter 2 · merged · Codex 7d: 951 runs (372 high)
 - 2027-01-01 · #866 · Placement Finder: typing no longer moves the map, and a dropped pin no longer saves another place's address (#840, #848) · risk low · rounds 1 · arbiter 0 · awaiting-owner-merge · Codex 7d: 954 runs (374 high)
 - 2027-01-01 · #852 · Promotion Orders are saved: list, make, print and signed copy · risk high · rounds 4 · arbiter 4 (fix-verify 1, opus 3) · awaiting-owner-merge · Codex 7d: 955 runs (375 high)
+- 2027-01-01 · #865 · Staff can no longer add a second Start for a guard who already has one (#821) · risk medium · rounds 1 · arbiter 1 · awaiting-owner-merge · Codex 7d: 955 runs (375 high)

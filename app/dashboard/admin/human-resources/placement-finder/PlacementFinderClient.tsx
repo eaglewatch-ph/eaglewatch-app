@@ -227,7 +227,7 @@ export function PlacementFinderClient({ canEdit, initialEmployeeId, initialEmplo
 
         {canEdit && origin && sites.length > 0 && !employeeId && (
           <SaveApplicantBlock origin={origin} address={address} matched={shown} stage2={stage2}
-            credentials={{ birthDate, heightFt, heightIn, education }} />
+            credentials={{ birthDate, heightFt, heightIn, education }} searching={pending} />
         )}
       </div>
 
@@ -286,12 +286,13 @@ export function PlacementFinderClient({ canEdit, initialEmployeeId, initialEmplo
   )
 }
 
-function SaveApplicantBlock({ origin, address, matched, stage2, credentials }: {
+function SaveApplicantBlock({ origin, address, matched, stage2, credentials, searching }: {
   origin: Origin
   address: string
   matched: RankedPlacementSite[]
   stage2: boolean
   credentials: { birthDate: string; heightFt: string; heightIn: string; education: string }
+  searching: boolean // the pin may already be new while `matched` is still the last search's
 }) {
   const [open, setOpen] = useState(false)
   const [first, setFirst] = useState('')
@@ -301,6 +302,7 @@ function SaveApplicantBlock({ origin, address, matched, stage2, credentials }: {
   const [pending, start] = useTransition()
 
   function save() {
+    if (searching) return
     setMsg(null)
     start(async () => {
       const res = await saveAsApplicant({
@@ -327,8 +329,8 @@ function SaveApplicantBlock({ origin, address, matched, stage2, credentials }: {
         <input value={last} onChange={(e) => setLast(e.target.value)} placeholder="Last name" className={cn(TAP_MD, 'rounded border px-2 py-1 text-base md:text-sm')} />
       </div>
       <input value={contact} onChange={(e) => setContact(e.target.value)} placeholder="Contact number" className={cn(TAP_MD, 'w-full rounded border px-2 py-1 text-base md:text-sm')} />
-      <button onClick={save} disabled={pending || !first || !last} className={cn(TAP_MD, 'w-full rounded bg-green-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50')}>
-        {pending ? 'Saving…' : 'Create applicant'}
+      <button onClick={save} disabled={searching || pending || !first || !last} className={cn(TAP_MD, 'w-full rounded bg-green-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50')}>
+        {pending ? 'Saving…' : searching ? 'Finding nearby sites…' : 'Create applicant'}
       </button>
       {msg && <p className="text-sm text-red-600">{msg}</p>}
     </div>

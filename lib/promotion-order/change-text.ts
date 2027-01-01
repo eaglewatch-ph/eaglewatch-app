@@ -1,12 +1,14 @@
 // One change of an order in words. Client-safe (changes.ts, which compares orders, is server-side).
 import { formatShortDatePHT } from '@/lib/datetime/pht'
 import { amountText } from './amount'
-import type { OrderChange } from './types'
+import type { ListedChange } from './types'
 
 const day = (date: string) => formatShortDatePHT(date, { year: true })
 
-export function changeText(change: OrderChange): string {
+export function changeText(change: ListedChange): string {
   switch (change.kind) {
+    case 'notCompared':
+      return `${change.name}: not compared, the people on its last order are not listed`
     case 'added':
       return `${change.name} added as ${change.label}${change.since ? `, from ${day(change.since)}` : ''}`
     case 'removed':

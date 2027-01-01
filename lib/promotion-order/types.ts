@@ -113,6 +113,8 @@ export type OrderChange =
   | { kind: 'removed'; employeeId: string | null; name: string; label: string | null; reason: string | null }
   | { kind: 'position' | 'shift' | 'label'; employeeId: string | null; name: string; from: string | null; to: string | null; since: string | null }
   | { kind: 'amount'; employeeId: string | null; name: string; from: CanonicalAmount; to: CanonicalAmount }
+/** What an order lists as changed. `notCompared`: a detachment (`name`) whose earlier order does not list its people. */
+export type ListedChange = OrderChange | { kind: 'notCompared'; name: string }
 /** Shown, but never changes the status. */
 export type OrderNote = { kind: 'name' | 'supervisorSince' | 'positionSince'; employeeId: string | null; name: string; from: string | null; to: string | null }
 
@@ -141,7 +143,7 @@ export interface SavedOrder {
   batchNo: number
   sites: OrderSite[]
   signatures: SignatureLine[]
-  changes: OrderChange[] | null
+  changes: ListedChange[] | null
   allowanceBefore: string | null
   allowanceAfter: string | null
 }
@@ -207,7 +209,7 @@ export interface OrderDraft {
   sites: (OrderSite & { detachmentId: string; seenOrderId: string | null })[]
   printed: PrintedLine[]
   signatures: { roleLabel: string; name: string; title: string | null }[]
-  changes: OrderChange[] | null
+  changes: ListedChange[] | null
   allowanceBefore: string | null
   allowanceAfter: string | null
   readiness: ReadinessItem[]

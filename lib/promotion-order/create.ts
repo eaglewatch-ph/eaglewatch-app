@@ -13,7 +13,7 @@ import { loadSiteOrders, statusOrderOf } from './records'
 import { CURRENT_LAYOUT } from './sheet'
 import { loadSignatories } from './signatories'
 import { newestOrder } from './status'
-import type { AmountSource, DraftSet, FactSite, OrderChange, OrderDraft, SavedOrder } from './types'
+import type { AmountSource, DraftSet, FactSite, ListedChange, OrderDraft, SavedOrder } from './types'
 
 /** One order of `create_promotion_orders`' p_orders. The order of each array is the printed order. */
 export interface CreateOrderPayload {
@@ -46,40 +46,39 @@ export interface CreateOrderPayload {
   signatures: { role_label: string; name_printed: string; title_printed: string | null }[]
 }
 
-/** What differs from the newest earlier order of each site, and what that earlier one totalled; everyone on a site making its
- *  first order is added. null for a first order, and when nothing differs but a site cannot be compared (a paper without its
- *  people). */
+/** What differs from the newest earlier order of each site, and what those earlier ones totalled; everyone on a site making its
+ *  first order is added. A site whose earlier order cannot be compared (a paper without its people) is listed as not compared,
+ *  and then there is no total from before. null only for a first order: no site has an earlier one. */
 function againstPrevious(
   built: readonly BuiltSite[], previous: ReadonlyMap<string, SavedOrder>, records: RemovalRecords,
 ): Pick<OrderDraft, 'changes' | 'allowanceBefore'> {
-  const changes = new Map<string, OrderChange>()
+  if (previous.size === 0) return { changes: null, allowanceBefore: null }
+  const changes = new Map<string, ListedChange>()
   const before: { printNo: number; amount: string | null }[] = []
-  let compared = false
   let unknown = false
   // Someone on two sites of the order is said once.
   const add = (found: ReturnType<typeof compareOrder>) => {
     for (const change of found.flatMap((f) => f.changes)) changes.set(JSON.stringify(change), change)
   }
   for (const order of new Set(previous.values())) {
+    const ids = built.filter((s) => previous.get(s.detachmentId) === order).map((s) => s.detachmentId)
     if (order.kind === 'paper' && !order.peopleListed) {
       unknown = true
+      for (const { detachmentId, name } of built.filter((s) => ids.includes(s.detachmentId))) {
+        changes.set(detachmentId, { kind: 'notCompared', name })
+      }
       continue
     }
-    const ids = built.filter((s) => previous.get(s.detachmentId) === order).map((s) => s.detachmentId)
     const saved = order.sites.filter((s) => s.detachmentId && ids.includes(s.detachmentId))
-    compared = true
     for (const line of printedLinesOf(saved)) before.push({ printNo: before.length, amount: line.amount })
     add(compareOrder(saved, built.filter((s) => ids.includes(s.detachmentId)), {
       peopleOnly: order.kind === 'paper',
       removalReason: (employeeId, detachmentId) => removalReason({ employeeId, detachmentId, since: order.madeOn }, records),
     }))
   }
-  if (compared) {
-    const first = built.filter((s) => !previous.has(s.detachmentId))
-    add(compareOrder(first.map((s) => ({ ...s, lines: [] })), first))
-  }
-  const known = compared && !(unknown && changes.size === 0)
-  return { changes: known ? [...changes.values()] : null, allowanceBefore: sumAmounts(before) }
+  const first = built.filter((s) => !previous.has(s.detachmentId))
+  add(compareOrder(first.map((s) => ({ ...s, lines: [] })), first))
+  return { changes: [...changes.values()], allowanceBefore: unknown ? null : sumAmounts(before) }
 }
 
 /** Over everything that will be printed and the order each site was shown beside, but not the "generated" time. */

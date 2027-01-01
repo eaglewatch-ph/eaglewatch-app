@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { OrderFacts } from '../facts'
 import { factLine, factSite } from './order-fixtures'
 
@@ -17,6 +17,7 @@ vi.mock('../records', async (original) => ({
 }))
 
 import { buildDrafts, toCreatePayload } from '../create'
+import { coverData } from '../pdf/CoverSheet'
 import { sheetFor } from '../pdf/layouts'
 import PromotionOrderSheetV1 from '../pdf/PromotionOrderSheetV1'
 import { toSavedOrder } from '../records'
@@ -57,16 +58,43 @@ describe('a saved order', () => {
 })
 
 describe('what changed on a joint order', () => {
+  const draft = async (ids: string[]) => (await buildDrafts({}, [{ siteIds: ids }], '2026-12-30', '2026-12-30'))
+  /** The newest order of `id` as a paper without its people. */
+  const paperOf = async (id: string) => {
+    const paper = { ...stored(toCreatePayload(await draft([id]))[0]), id: 'p1', kind: 'paper' as const, peopleListed: false }
+    return { ...paper, sites: paper.sites.map((s) => ({ ...s, lines: [] })) }
+  }
+  const notCompared = { kind: 'notCompared', name: 'Site d' }
+  const added = expect.objectContaining({ kind: 'added', employeeId: 'e3' })
+
+  beforeEach(() => {
+    facts.sites = [factSite('c', [factLine('c', 'e3', { recorded: '1000.00', client: '1000.00' })]), factSite('d', [factLine('d', 'e4')])]
+    onRecord.length = 0
+  })
+
   // The cover sheet the officers sign would say "No change" over people it puts on an order for the first time.
-  it('lists the people of a site making its first order, and says nothing when a site cannot be compared', async () => {
-    facts.sites = [factSite('c', [factLine('c', 'e3')]), factSite('d', [factLine('d', 'e4')])]
-    const draft = async (ids: string[]) => (await buildDrafts({}, [{ siteIds: ids }], '2026-12-30', '2026-12-30'))
-    onRecord.splice(0, onRecord.length, stored(toCreatePayload(await draft(['c']))[0]))
+  it('lists the people of a site making its first order', async () => {
+    onRecord.push(stored(toCreatePayload(await draft(['d']))[0]))
+    expect((await draft(['c', 'd'])).orders[0].changes).toEqual([added])
 
-    expect((await draft(['c', 'd'])).orders[0].changes).toEqual([expect.objectContaining({ kind: 'added', employeeId: 'e4' })])
+    onRecord.splice(0, 1, await paperOf('d'))
+    expect((await draft(['c', 'd'])).orders[0].changes).toEqual([notCompared, added])
+  })
 
-    const paper = { ...stored(toCreatePayload(await draft(['d']))[0]), id: 'p1', kind: 'paper', peopleListed: false }
-    onRecord.push({ ...paper, sites: paper.sites.map((s) => ({ ...s, lines: [] })) })
-    expect((await draft(['c', 'd'])).orders[0].changes).toBeNull()
+  // The cover sheet would say "First order" of a site that has one, or give a total before that leaves a site out.
+  it('says which site was not compared, with no total from before', async () => {
+    const paper = await paperOf('d')
+    onRecord.push(stored(toCreatePayload(await draft(['c']))[0]), paper)
+    const joint = await draft(['c', 'd'])
+    expect(joint.orders[0]).toMatchObject({ changes: [notCompared], allowanceBefore: null })
+
+    const lone = await draft(['d'])
+    expect(lone.orders[0].changes).toEqual([notCompared])
+
+    for (const set of [joint, lone]) {
+      const [row] = coverData([stored(toCreatePayload(set)[0])]).rows
+      expect(row.changes).toEqual(['Site d: not compared, the people on its last order are not listed'])
+      expect(row.allowance).not.toContain('was')
+    }
   })
 })

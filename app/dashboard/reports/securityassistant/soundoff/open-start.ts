@@ -10,7 +10,7 @@ export async function findOpenSaStart(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   supabase: any,
   saId: string,
-): Promise<{ openStart: OpenSaStart | null; closingEnd: OpenSaStart | null }> {
+): Promise<{ openStart: OpenSaStart | null; closingEnd: OpenSaStart | null; latestStart: OpenSaStart | null }> {
   const { data: latestStart } = await supabase
     .from('sa_soundoffs')
     .select('id, submitted_at, shift')
@@ -20,7 +20,7 @@ export async function findOpenSaStart(
     .order('submitted_at', { ascending: false })
     .limit(1)
     .maybeSingle()
-  if (!latestStart) return { openStart: null, closingEnd: null }
+  if (!latestStart) return { openStart: null, closingEnd: null, latestStart: null }
   const { data: laterEnd } = await supabase
     .from('sa_soundoffs')
     .select('id, submitted_at, shift')
@@ -32,6 +32,6 @@ export async function findOpenSaStart(
     .limit(1)
     .maybeSingle()
   return laterEnd
-    ? { openStart: null, closingEnd: laterEnd }
-    : { openStart: latestStart, closingEnd: null }
+    ? { openStart: null, closingEnd: laterEnd, latestStart }
+    : { openStart: latestStart, closingEnd: null, latestStart }
 }

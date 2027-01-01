@@ -18,7 +18,7 @@ import { isNextRedirect, isNetworkError, serverRetryMs, rateLimitedFlag, account
 import { isSignedOutRejection } from '@/lib/auth/signed-out'
 import { injectPhotoUrls } from './inject-photos'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
-import { CLOCK_SLACK_MS, SAVED_AT_FIELD, SAVED_MS_AGO_FIELD } from '@/lib/soundoff/late-send'
+import { CLOCK_SLACK_MS, SAVED_MS_AGO_FIELD } from '@/lib/soundoff/late-send'
 
 interface SoundoffResult {
   ok?: true
@@ -105,14 +105,13 @@ export function makeSoundoffHandler<R extends SoundoffResult>(submit: SubmitSoun
     injectPhotoUrls(fd, item, uploadedUrls)
     // The action ignores `prev` on replay; a blank initial state is fine. The save time is read afresh for every send, so the action
     // can stop a Start / Day-Off from an earlier day (#761). A clock once seen earlier than the save time stays distrusted: the age is
-    // sent as "moved back". Not for an End: it is never stopped for its day, and the SA action compares its save time with the closing End.
+    // sent as "moved back". Not for an End: it is never stopped for its day, and the actions compare its save time with the duty it would meet.
     let clockWentBack = item.clockWentBack === true
     const send = () => {
       const age = Date.now() - item.savedAt
       clockWentBack ||= age < -CLOCK_SLACK_MS
       const isEnd = fd.get('type') === 'end' || fd.get('entry_type') === 'end'
       fd.set(SAVED_MS_AGO_FIELD, String(clockWentBack && !isEnd ? Math.min(age, -CLOCK_SLACK_MS - 1) : age))
-      fd.set(SAVED_AT_FIELD, String(item.savedAt))
       return submit({} as R, fd)
     }
     try {

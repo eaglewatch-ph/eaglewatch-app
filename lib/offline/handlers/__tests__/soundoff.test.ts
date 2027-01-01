@@ -20,20 +20,20 @@ describe('makeSoundoffHandler', () => {
     expect(await h(item(), {})).toEqual({ ok: true })
   })
   // #761. Catches: the server not knowing a queued sound-off is from an earlier day, so it records it on the day it arrives.
-  it('tells the server when the entry was saved and how long ago, afresh on the confirm re-submit', async () => {
+  it('tells the server how long ago the entry was saved, afresh on the confirm re-submit', async () => {
     vi.useFakeTimers({ now: 10_000_000 })
     try {
       const sent: unknown[] = []
       const submit = vi.fn(async (_prev: object, fd: FormData) => {
-        sent.push([fd.get('saved_ms_ago'), fd.get('saved_at')])
+        sent.push(fd.get('saved_ms_ago'))
         vi.setSystemTime(10_005_000) // the first answer took 5 s
         return sent.length === 1 ? { quick_restart: {} } : { ok: true as const }
       })
       await makeSoundoffHandler(submit)(item({ savedAt: 4_000_000 }), {})
-      expect(sent).toEqual([['6000000', '4000000'], ['6005000', '4000000']])
+      expect(sent).toEqual(['6000000', '6005000'])
       // A clock moved back since saving: the negative age goes as it is, so the server can tell (never clamped to "just saved").
       await makeSoundoffHandler(submit)(item({ savedAt: 17_205_000 }), {})
-      expect(sent.at(-1)).toEqual(['-7200000', '17205000'])
+      expect(sent.at(-1)).toEqual('-7200000')
     } finally { vi.useRealTimers() }
   })
   // #761. Catches: a row whose clock once went back sent with an age that looks valid again, so its Start is filed on a day

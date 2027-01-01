@@ -8,7 +8,8 @@ import { isDuplicateClientSubmission } from '@/lib/supabase/idempotency'
 import { userFacingDbError } from '@/lib/supabase/user-facing-error'
 import { failedText } from '@/lib/ui/failure-text'
 import { ONE_DAY_OFF_MESSAGE, isOneDayOffViolation } from '@/lib/soundoff/day-off-rule'
-import { lateSendRefusal, queuedEndNoStartMessage, queuedSave } from '@/lib/soundoff/late-send'
+import { endSavedBeforeStartDay, lateSendRefusal, queuedEndNoStartMessage, queuedSave } from '@/lib/soundoff/late-send'
+import { isSoundoffFilingTimeRefused } from '@/lib/soundoff/own-site-scope'
 import { END_START_CHANGED_MESSAGE, isEndStartChanged } from '@/lib/soundoff/end-open-start-rule'
 import { findEmployeeIdForUser, findEmployeeIdForUserRead, requireUser } from '@/lib/auth'
 import { ROLE_CHECK_RETRY } from '@/lib/soundoff/soundoff-inspection-routes'
@@ -153,8 +154,12 @@ export async function submitSASoundoff(
   // has no matching End. End requires an open Start. Day-off is blocked while
   // a duty is open (mirrors the guard-side day-off guard, #578).
   if (type === 'start' || type === 'end' || type === 'day_off') {
-    const { openStart, closingEnd } = await findOpenSaStart(supabase, sa.id)
+    const { openStart, closingEnd, latestStart } = await findOpenSaStart(supabase, sa.id)
     seenStartAt = openStart?.submitted_at ?? null
+    // A queued End saved before that duty's day is neither its End nor proof it was already ended (#761).
+    if (type === 'end' && latestStart && endSavedBeforeStartDay(savedOffline, latestStart.submitted_at)) {
+      return lateResult(queuedEndNoStartMessage('sa'))
+    }
     if (type === 'start' && openStart) {
       return {
         open_session: {
@@ -242,8 +247,10 @@ export async function submitSASoundoff(
     return { error: 'A photo is required for Start/End of Duty submissions.' }
   }
 
-  // The database stamps the filing time, and midnight can pass after the check at the top (#761): judge a queued Start / Day-Off again.
-  const lateNow = lateSendRefusal(savedOffline, entryType, 'sa', Date.now())
+  // Midnight can pass after the check at the top (#761): a queued Start / Day-Off is judged again and filed at that same instant, not
+  // at the database's later one. The database accepts a time within 60 s of its own.
+  const writeMs = Date.now()
+  const lateNow = lateSendRefusal(savedOffline, entryType, 'sa', writeMs)
   if (lateNow) return lateResult(lateNow)
 
   const { error } = await supabase.from('sa_soundoffs').insert({
@@ -257,9 +264,12 @@ export async function submitSASoundoff(
     photo_url:              photoUrl,
     cities:                 cities.length > 0 ? cities : null,
     client_submission_id:   clientSubmissionId,
+    ...(savedOffline && type !== 'end' && { submitted_at: new Date(writeMs).toISOString() }),
   } as never)
 
   if (error) {
+    // The stamp above waited too long to reach the database: nothing was written, and the retry takes a fresh one.
+    if (isSoundoffFilingTimeRefused(error)) return { error: failedText('Submit'), retryAfter: 30 }
     if (isDuplicateClientSubmission(error)) {
       revalidatePath(LIST_PATH)
       redirect(`${LIST_PATH}?flash=sa_soundoff_submitted`)

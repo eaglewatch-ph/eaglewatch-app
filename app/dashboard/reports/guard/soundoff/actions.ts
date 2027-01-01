@@ -20,7 +20,7 @@ import { isDuplicateClientSubmission } from '@/lib/supabase/idempotency'
 import { withDeadlockRetry } from '@/lib/dar/db-error'
 import { userFacingDbError } from '@/lib/supabase/user-facing-error'
 import { ONE_DAY_OFF_MESSAGE, isOneDayOffViolation } from '@/lib/soundoff/day-off-rule'
-import { lateSendRefusal, queuedEndNoStartMessage, queuedSave } from '@/lib/soundoff/late-send'
+import { endSavedBeforeStartDay, lateSendRefusal, queuedEndNoStartMessage, queuedSave } from '@/lib/soundoff/late-send'
 import { addDaysPHT, phtDateOf, phtDayBoundsUtc, isNoonPhtAnchor, formatPhtTimeIso } from '@/lib/datetime/pht'
 import { formatPhtDateTime } from '@/lib/datetime/pht-datetime'
 import { getRequestTodayPHT } from '@/lib/datetime/request-now'
@@ -585,6 +585,8 @@ async function submitGuardSoundoffImpl(formData: FormData): Promise<SubmitResult
     if (type === 'end' && !openStart) {
       return { error: noOpenStart }
     }
+    // A queued End saved before the day of the open Start is not that duty's End (#761). Before the micro-shift question below: a replay confirms that one by itself.
+    if (type === 'end' && openStart && endSavedBeforeStartDay(savedOffline, openStart.submitted_at)) return lateResult(noOpenStart)
     // The open Start is not the one the form was rendered against (staff trashed it, another took its place): re-file, never retried onto the replacement.
     if (type === 'end' && openStart && expectedStartId && openStart.id.toLowerCase() !== expectedStartId) return { error: OPEN_START_CHANGED_MESSAGE }
     // Micro-shift confirm: an End filed minutes after its own Start is almost

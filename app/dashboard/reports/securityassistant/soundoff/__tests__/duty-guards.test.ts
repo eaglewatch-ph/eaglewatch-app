@@ -110,6 +110,31 @@ describe('submitSASoundoff — queued, sent later', () => {
     expect(fake.calls.some((c) => c.op === 'insert')).toBe(false)
   })
 
+  // Catches: the database dating a queued Start at the insert, after midnight, although its day was checked before that.
+  it('files a queued Start at the instant its day was checked; an online filing keeps the database time', async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-09-30T20:00:00+08:00'), toFake: ['Date'] })
+    const empty = () => fakeSupabase({ tables: { sa_soundoffs: { select: { data: null }, insert: { error: null } } } })
+    const inserted = () => (fake.calls.find((c) => c.op === 'insert')?.payload ?? {}) as { submitted_at?: string }
+    const filed = { digest: expect.stringContaining('sa_soundoff_submitted') }
+    fake = empty()
+    const queued = startForm()
+    queued.set('saved_ms_ago', '3000')
+    await expect(submitSASoundoff({}, queued)).rejects.toMatchObject(filed)
+    expect(inserted().submitted_at).toBe('2026-09-30T12:00:00.000Z')
+    fake = empty()
+    await expect(submitSASoundoff({}, startForm())).rejects.toMatchObject(filed)
+    expect(inserted()).not.toHaveProperty('submitted_at')
+  })
+
+  // Catches: a stalled request, whose time the database refuses as too old, failing the queued Start for good.
+  it('keeps a queued Start whose filing time the database refused as too old', async () => {
+    const error = { code: '42501', message: "A sound-off's time is set when it is filed; only a payroll correction can change it." }
+    fake = fakeSupabase({ tables: { sa_soundoffs: { select: { data: null }, insert: { error } } } })
+    const fd = startForm()
+    fd.set('saved_ms_ago', '3000')
+    expect((await submitSASoundoff({}, fd)).retryAfter).toBeGreaterThan(0)
+  })
+
   // Catches: the End queued behind a stopped Start being told its duty is "already ended" by an older duty's End, or to file a Start now.
   it('keeps already_ended for a queued End only when the closing End was filed after it was saved', async () => {
     const endForm = (savedMinutesAgo: number | null) => {
@@ -126,6 +151,39 @@ describe('submitSASoundoff — queued, sent later', () => {
     expect((await submitSASoundoff({}, endForm(60))).already_ended).toMatchObject({ id: 'e1' })
     setupClosedDuty(120)
     expect((await submitSASoundoff({}, endForm(null))).already_ended).toMatchObject({ id: 'e1' })
+  })
+})
+
+// #761: a queued End saved before the day of a duty's Start cannot be that duty's End.
+describe('submitSASoundoff — a queued End against a later duty', () => {
+  // Saved Monday 5 PM (Manila), sent Tuesday 6 PM.
+  beforeEach(() => { vi.useFakeTimers({ now: Date.parse('2026-05-05T18:00:00+08:00'), toFake: ['Date'] }) })
+  afterEach(() => { vi.useRealTimers() })
+  const mondayEnd = () => {
+    const fd = new FormData()
+    fd.set('entry_type', 'end')
+    fd.set('photo_url', 'https://example.test/p.jpg')
+    fd.set('saved_ms_ago', String(25 * 3_600_000))
+    return fd
+  }
+  const tuesdayDuty = (end: unknown) => {
+    const start = { id: 's2', submitted_at: '2026-05-05T08:00:00+08:00', shift: 'DS' }
+    fake = fakeSupabase({ tables: { sa_soundoffs: { select: [{ data: start }, { data: end }, { data: null }], insert: { error: null } } } })
+  }
+
+  // Catches: Monday's End closing the Start filed on Tuesday, which changes Tuesday's paid hours.
+  it('leaves a Start filed on a later day open', async () => {
+    tuesdayDuty(null)
+    expect((await submitSASoundoff({}, mondayEnd())).error).toMatch(/tell head office.*Do not file a new Start/)
+    expect(fake.calls.some((c) => c.op === 'insert')).toBe(false)
+  })
+
+  // Catches: Monday's missing duty reported as "already ended" because Tuesday's duty has an End, so it gets discarded.
+  it('is not told that a later duty was its own', async () => {
+    tuesdayDuty({ id: 'e2', submitted_at: '2026-05-05T17:00:00+08:00', shift: 'DS' })
+    const res = await submitSASoundoff({}, mondayEnd())
+    expect(res.already_ended).toBeUndefined()
+    expect(res.error).toMatch(/tell head office.*Do not file a new Start/)
   })
 })
 

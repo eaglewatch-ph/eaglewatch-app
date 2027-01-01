@@ -44,11 +44,13 @@ export function isSoundoffGuardChangeRefused(err: DbError): boolean {
 export const SOUNDOFF_GUARD_CHANGE_REFUSED_MESSAGE = 'You can only file sound-offs for yourself.'
 
 /**
- * guard_soundoffs_filing_time_trg refused an own filing whose time is not the server's now (42501, fixed message): a stalled request carrying an old stamp.
- * The app stamps its own time, so this only answers a filing that waited too long; the caller retries with a fresh stamp.
+ * The database refused an own filing whose time is not its now (42501, fixed message): guard_soundoffs_filing_time_trg, or for
+ * sa_soundoffs the provenance guard. The app stamps its own time, so this only answers a filing that waited too long; the caller
+ * retries with a fresh stamp.
  */
 export function isSoundoffFilingTimeRefused(err: DbError): boolean {
-  return err?.code === '42501' && err?.message === 'soundoff_filing_time_refused'
+  return err?.code === '42501' && (err.message === 'soundoff_filing_time_refused' ||
+    err.message === "A sound-off's time is set when it is filed; only a payroll correction can change it.")
 }
 
 /** The same trigger refused an own filing that carries a backfill reason code (42501, fixed message): own filings are never backfills. */

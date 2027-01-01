@@ -757,19 +757,35 @@ describe('submitGuardSoundoff — sent on a later day than it was saved', () => 
     expect(inserted()).toBe(false)
   })
 
-  // Catches: time spent in transit pushing the estimated save time past midnight (saved 23:59:58, sent 00:00:01, received 00:00:05).
-  it('takes the phone\'s save time when it agrees with the age, and ignores a phone clock that is wrong', async () => {
+  // Catches: time in transit, a fast phone or a small clock correction moving yesterday's save onto today (a save time is only known to a minute).
+  it.each([
+    ['day_off', 'saved 23:59:58 on a phone 10 s fast', 3_000],
+    ['start', 'saved 23:59:50 on a phone set back 40 s before sending', -25_000],
+  ])('refuses a %s near midnight: %s', async (type, _case, ageMs) => {
     vi.setSystemTime(new Date('2026-10-01T00:00:05+08:00'))
-    const sent = (savedAt: string) => {
-      const fd = late('day_off', 0)
-      fd.set('saved_ms_ago', '3000')
-      fd.set('saved_at', String(Date.parse(savedAt)))
-      return fd
-    }
+    const fd = late(type, 0)
+    fd.set('saved_ms_ago', String(ageMs))
     useSubmit(null, null, true)
-    expect((await submitGuardSoundoff({}, sent('2026-09-30T23:59:58+08:00'))).error).toMatch(/saved on Sep 30, 2026/)
+    const res = await submitGuardSoundoff({}, fd)
+    expect(res).toMatchObject({ late: true, error: expect.stringMatching(/saved close to midnight.*file it again now.*ask your SA/) })
+    expect(inserted()).toBe(false)
+  })
+
+  it('files a Day-Off saved just after midnight and sent at once', async () => {
+    vi.setSystemTime(new Date('2026-10-01T00:05:00+08:00'))
     useSubmit(null, null, true)
-    expect(await submitGuardSoundoff({}, sent('2026-09-30T23:50:02+08:00'))).toEqual({ ok: true }) // 10 minutes wrong
+    expect(await submitGuardSoundoff({}, late('day_off', 0))).toEqual({ ok: true })
+  })
+
+  // Catches: the End of a stopped Start closing a Start filed on a later day (which changes that duty's paid hours),
+  // with the replay confirming the short-shift question by itself.
+  it('never lets a queued End close a Start from a later day than it was saved', async () => {
+    const OPEN = { id: 'st-2', submitted_at: '2026-10-01T00:55:00Z', shift: 'DS', detachment_id: null } // 8:55 AM today
+    fake = fakeSupabase({ tables: submitTables(null, null), rpc: { my_open_start: openStartSeq([OPEN]) } })
+    const res = await submitGuardSoundoff({}, late('end', 12)) // saved 9 PM the day before
+    expect(res.error).toMatch(/Do not file a new Start/)
+    expect(res.micro_shift).toBeUndefined()
+    expect(inserted()).toBe(false)
   })
 
   // Catches: a phone clock corrected backwards turning an entry from an earlier day into a fresh filing.
